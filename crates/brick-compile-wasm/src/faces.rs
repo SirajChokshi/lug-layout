@@ -5,7 +5,12 @@ use brick_solid::lattice::{AxisPose, LatticeReceptor};
 
 use crate::frame::Request;
 use crate::wire;
+use brick_compile::unseatable::{unseatable, ConnectorSite, Unseatable};
 use brick_connect::{constants, FaceSection, Gender, SnapShape};
+use brick_ldraw::model::ModelInstance;
+use brick_math::units::SIXTEENTHS_PER_LDU;
+
+use crate::request::FreeConnector;
 
 const INSTANCE_PARTS: &str = wire::face_segment::INSTANCE_PARTS;
 const PART_STARTS: &str = wire::face_segment::PART_STARTS;
@@ -28,6 +33,21 @@ const COORDINATES: usize = 3;
 const DIRECTION_CODES: u8 = constants::axis::ALL.len() as u8;
 const MALE: u8 = constants::gender::MALE;
 const FEMALE: u8 = constants::gender::FEMALE;
+
+fn site_of(face: &PartFace) -> ConnectorSite {
+    let pose = AxisPose::of_face(face.origin, face.direction);
+    ConnectorSite {
+        gender: face.gender,
+        origin: face
+            .origin
+            .map(|c| f64::from(c) / f64::from(SIXTEENTHS_PER_LDU)),
+        axis: pose.map_or([0.0; 3], |pose| pose.axis),
+        caps: face.caps,
+        slide: face.slide,
+        group: face.group.clone(),
+        sections: face.sections.clone(),
+    }
+}
 
 pub struct DrawnFaces {
     instance_parts: Vec<usize>,
@@ -278,6 +298,54 @@ impl DrawnFaces {
 
     pub fn receptors_of_part(&self, part: usize) -> Vec<LatticeReceptor> {
         self.parts[part].iter().filter_map(receptor).collect()
+    }
+
+    pub fn connector_sites(
+        &self,
+        free: &[FreeConnector],
+        geometry: &[ModelInstance],
+        piece: Option<&[bool]>,
+    ) -> Unseatable {
+        let mut parts: Vec<Vec<ConnectorSite>> = self
+            .parts
+            .iter()
+            .map(|faces| faces.iter().map(site_of).collect())
+            .collect();
+        for connector in free {
+            if let Some(sites) = parts.get_mut(connector.part) {
+                sites.push(ConnectorSite {
+                    gender: if connector.male {
+                        Gender::Male
+                    } else {
+                        Gender::Female
+                    },
+                    origin: connector.origin,
+                    axis: connector.axis,
+                    caps: connector.caps,
+                    slide: connector.slide,
+                    group: connector.group.clone().filter(|token| !token.is_empty()),
+                    sections: connector
+                        .sections
+                        .iter()
+                        .map(|section| FaceSection {
+                            code: section.code,
+                            size: section.size,
+                            length: section.length,
+                        })
+                        .collect(),
+                });
+            }
+        }
+        let per_instance: Vec<&[ConnectorSite]> = self
+            .instance_parts
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                piece.is_none_or(|mask| mask.get(*index).copied().unwrap_or(false))
+            })
+            .map(|(_, &part)| parts[part].as_slice())
+            .collect();
+        unseatable(geometry, &per_instance)
     }
 
     pub fn of_instances(&self) -> Vec<&[PartFace]> {

@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 60;
+pub const PROTOCOL: u32 = 61;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -79,6 +79,7 @@ pub struct State {
     pub(crate) checker: brick_layout::check::Checker,
     pub(crate) edits: crate::edits::Edits,
     pub(crate) check_mates: Vec<brick_layout::check::PluginMate>,
+    pub(crate) unseatable_staging: crate::check::UnseatableStaging,
     pub(crate) walkers: crate::walk::Walkers,
     connectors: Vec<Connector>,
     candidates: Vec<i32>,
@@ -228,6 +229,7 @@ impl State {
             checker: brick_layout::check::Checker::default(),
             edits: crate::edits::Edits::default(),
             check_mates: Vec::new(),
+            unseatable_staging: Default::default(),
             walkers: crate::walk::Walkers::default(),
             connectors: Vec::new(),
             candidates: vec![0; CANDIDATES * CANDIDATE_WORDS],
