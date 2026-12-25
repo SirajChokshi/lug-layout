@@ -349,7 +349,7 @@ it("pairs own bricks that two overlapping imports bring in", async () => {
   const learned = catalog.pierCourses();
   const [lower, upper] = learned.courses.map((course) => course.part);
   expect(learned.courses).toHaveLength(2);
-  expect(pool.known[1]).toContain(lower);
+  expect(learned.courses.filter((course) => pool.known[1]?.includes(course.part))).toHaveLength(1);
   expect(learned.stacks.has(`${lower}\u0000${upper}`)).toBe(true);
   const overlapped = 2 * PIER_PLATES + 5 * BRICK_PLATES;
   expect(await pier(overlapped)).toEqual([
