@@ -162,9 +162,13 @@ export class RulerTool implements NoteTool {
     if (id !== null) this.host.choose(id);
   }
 
+  dropPress(): void {
+    this.gesture = null;
+  }
+
   cancel(): boolean {
     const drafting = this.gesture !== null;
-    this.gesture = null;
+    this.dropPress();
     return drafting;
   }
 

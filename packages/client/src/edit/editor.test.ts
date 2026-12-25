@@ -47209,6 +47209,131 @@ async function selectedUserBaseplate() {
   };
 }
 
+it("lays, fills, draws, places and picks nothing when the system cancels the pointer, and each tool still works on the next drag: track, a train on the rails, a baseplate fill, a road fill, a table, a ruler, a zone, a label, a legend and a ruler note", async () => {
+  const { editor, backend, catalog, container, wagons } = await startTrainEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  const plans = container.get(PLAN_SERVICE);
+  const annotations = container.get(ANNOTATION_SERVICE);
+  const outcomes = container.get(OUTCOMES);
+  container.get(LAYER_SERVICE).create("Notes", "notes");
+  await loadCatalogItem(catalog, BASEPLATE);
+  await loadCatalogItem(catalog, ROAD_PLATE);
+  const layout = () => {
+    const { history, placements, trains, rulers, track } = editor.snapshot();
+    return {
+      undo: history.undoDepth,
+      redo: history.redoDepth,
+      placements,
+      trains: trains.length,
+      rulers,
+      track: track?.pieces ?? 0,
+      tables: plans.plans().flatMap((plan) => plan.footprint.tables).length,
+      notes: annotations.notes().length,
+      messages: outcomes.latest()?.serial ?? 0,
+    };
+  };
+  const touch = (clientX: number): PointerInput => ({ ...tablePointer(clientX), touch: true });
+  const drag = (from: Ground, to: Ground, pointer: typeof touch, cancelled: boolean): void => {
+    backend.aim(...from);
+    if (!pointer(0).touch) input.pointerMove(pointer(0));
+    input.pointerDown(pointer(0));
+    input.pointerMove(pointer(10));
+    backend.aim(...to);
+    input.pointerMove(pointer(40));
+    input.pointerUp(pointer(40), cancelled);
+    input.pointerLeave();
+  };
+  const added = (before: ReturnType<typeof layout>, after: ReturnType<typeof layout>) =>
+    Object.fromEntries(
+      Object.entries(after)
+        .map(([what, count]) => [what, count - before[what as keyof typeof before]] as const)
+        .filter(([, more]) => more !== 0),
+    );
+  const committedBy = async (arm: () => unknown, from: Ground, to: Ground, pointer = touch) => {
+    await arm();
+    const armed = editor.snapshot().mode;
+    const before = layout();
+    drag(from, to, pointer, true);
+    const cancelled = layout();
+    const { mode, fillDraft, rulerDraft, noteTool, track } = editor.snapshot();
+    const drafts = [fillDraft, noteTool?.draft ?? null, track?.drag ?? null];
+    const settled = mode === armed && !rulerDraft && drafts.every((draft) => draft === null);
+    drag(from, to, pointer, false);
+    return {
+      cancelled: added(before, cancelled),
+      settled,
+      finished: added(cancelled, layout()),
+    };
+  };
+
+  const byTool = {
+    track: await committedBy(() => editor.chooseItem(TRACK_ITEM_ID), [-400, 3200], [400, 3200]),
+    train: await committedBy(() => chosen(editor, wagons), [-500, 0], [-300, 0], tablePointer),
+    baseplates: await committedBy(() => chosen(editor, BASEPLATE), [-6400, 0], [-5000, 0]),
+    roads: await committedBy(() => chosen(editor, ROAD_PLATE), [-6400, 3200], [-5000, 3200]),
+    table: await committedBy(() => editor.setTableTool(true), [6410, 0], [7370, 960]),
+    ruler: await committedBy(() => editor.setMeasuring(true), [0, 6400], [400, 6400]),
+    zone: await committedBy(() => editor.setNoteTool("zone"), [6400, 3200], [6800, 3600]),
+    label: await committedBy(() => editor.setNoteTool("text"), [7600, 6400], [8000, 6400]),
+    legend: await committedBy(() => editor.setNoteTool("legend"), [7600, 3200], [8000, 3200]),
+    rulerNote: await committedBy(() => editor.setNoteTool("ruler"), [6400, 6400], [6800, 6400]),
+  };
+
+  const once = { cancelled: {}, settled: true };
+  expect(byTool).toEqual({
+    track: { ...once, finished: { undo: 1, messages: 1, track: 3 } },
+    train: { ...once, finished: { undo: 1, messages: 1, trains: 1 } },
+    baseplates: { ...once, finished: { undo: 1, messages: 1, placements: 3 } },
+    roads: { ...once, finished: { undo: 1, messages: 1, placements: 3 } },
+    table: { ...once, finished: { undo: 1, messages: 1, tables: 1 } },
+    ruler: { ...once, finished: { rulers: 1 } },
+    zone: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
+    label: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
+    legend: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
+    rulerNote: { ...once, finished: { undo: 1, messages: 1, notes: 1 } },
+  });
+}, 240_000);
+
+it("a cancelled press clicks nothing: it doesn't pick the model under it, and it keeps the corners already set of a zone being drawn", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  const annotations = container.get(ANNOTATION_SERVICE);
+  container.get(LAYER_SERVICE).create("Notes", "notes");
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  const press = (at: Ground, cancelled: boolean): void => {
+    backend.aim(...at);
+    input.pointerMove(tablePointer(0));
+    input.pointerDown(tablePointer(0));
+    input.pointerUp(tablePointer(0), cancelled);
+  };
+  press([0, 0], true);
+  const pickedByCancelled = editor.snapshot().selection;
+  press([0, 0], false);
+  const pickedByClick = editor.snapshot().selection?.members.map(({ item }) => item);
+
+  editor.setNoteTool("zone");
+  press([2000, 2000], false);
+  press([2400, 2000], false);
+  press([3000, 3000], true);
+  press([2400, 2400], false);
+  editor.finishNote();
+
+  expect({ pickedByCancelled, pickedByClick, outlines: zones(annotations) }).toMatchObject({
+    pickedByCancelled: null,
+    pickedByClick: [BASEPLATE],
+    outlines: [
+      {
+        outline: [
+          [2000, 2000],
+          [2400, 2000],
+          [2400, 2400],
+        ],
+      },
+    ],
+  });
+}, 120_000);
+
 describe("the showcase view, through the input controller", () => {
   it("H turns the showcase view on, putting down a held tool, and H again turns it off", async () => {
     const { editor, input, showcase } = await selectedUserBaseplate();
