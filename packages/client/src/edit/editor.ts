@@ -3730,6 +3730,7 @@ export class Editor implements IEditor, IEditedWorld {
     storageWarnings: [],
     readOnly: false,
     opening: null,
+    loadingLibrary: null,
     unsavedEdits: false,
     storageKept: "unknown",
     importCompaction: { status: "waiting" },

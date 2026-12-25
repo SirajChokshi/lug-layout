@@ -3633,6 +3633,163 @@ it("numbers a kept, unplaced model an opened world archive carries after the sto
   });
 });
 
+class HeldLibraryWorld extends BaseplateWorld {
+  readonly asked: string[] = [];
+  private readonly outcomes = new Map<string, PromiseWithResolvers<ModelFileOutcome>>();
+
+  override addImportedModel(file: LibraryImport): Promise<ModelFileOutcome> {
+    this.asked.push(file.name);
+    return this.outcomeOf(file.name).promise;
+  }
+
+  land(name: string): void {
+    this.outcomeOf(name).resolve({ kind: "added", item: name });
+  }
+
+  refuse(name: string): void {
+    this.outcomeOf(name).resolve({ kind: "refused", reason: "it draws nothing" });
+  }
+
+  fail(name: string): void {
+    this.outcomeOf(name).reject(new Error("the parts library can't be reached"));
+  }
+
+  private outcomeOf(name: string): PromiseWithResolvers<ModelFileOutcome> {
+    const outcome = this.outcomes.get(name) ?? Promise.withResolvers<ModelFileOutcome>();
+    this.outcomes.set(name, outcome);
+    return outcome;
+  }
+}
+
+describe("a reopened world whose unplaced models are still loading", () => {
+  const NAMES = ["my-wall.ldr", "my-shed.ldr", "my-gate.ldr"];
+
+  async function reopened() {
+    const origin = new IDBFactory();
+    const seeding = await sessionOnIndexedDb({ origin });
+    const files = await Promise.all(NAMES.map((name, at) => customModel(name, at + 2)));
+    await seeding.repository.putImportedFiles(
+      files.map((file) => ({ ...file, bytes: file.bytes.slice(), number: 1 })),
+    );
+    const models = files.map((file) => file.sha256).toSorted();
+    const { id } = await seeding.repository.create({ ...SHOW, models }, [], []);
+    const edited = new HeldLibraryWorld();
+    const tab = await sessionOnIndexedDb({ origin, edited });
+    expect(await tab.session.openWorld(id)).toBe(true);
+    const storedModels = async () => {
+      const stored = await tab.repository.read(id);
+      return stored.ok ? stored.value.manifest.models : stored.issues;
+    };
+    const exportedFiles = async () => {
+      const archive = await tab.repository.readArchive((await tab.session.exportWorld()).bytes);
+      if (!archive.ok) throw new Error("the export can't be read back");
+      return {
+        models: archive.value.manifest.models,
+        files: archive.value.imports.map((file) => file.sha256).toSorted(),
+      };
+    };
+    return { ...tab, edited, origin, id, models, storedModels, exportedFiles };
+  }
+
+  it("saves an edit and exports every model file before the first of them is in", async () => {
+    const { session, edited, models, storedModels, exportedFiles } = await reopened();
+    const atOpen = { opening: session.view().opening, loading: session.view().loadingLibrary };
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+
+    expect(atOpen).toEqual({ opening: null, loading: { models: 3, imported: 0 } });
+    expect(session.view().world).toMatchObject({ save: "saved", placements: 1 });
+    expect(await storedModels()).toEqual(models);
+    expect(await exportedFiles()).toEqual({ models, files: models });
+    expect(edited.asked).toHaveLength(1);
+  });
+
+  it("names a model that fails, loads the others, and keeps every file in saves, exports and a re-import", async () => {
+    const { session, repository, edited, models, storedModels, exportedFiles } = await reopened();
+    edited.fail("my-wall.ldr");
+    edited.refuse("my-shed.ldr");
+    edited.land("my-gate.ldr");
+    await vi.waitFor(() => expect(session.view().loadingLibrary).toBeNull());
+    const told = session.view().fileError;
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const exported = await session.exportWorld();
+    const files = await exportedFiles();
+    const stored = await storedModels();
+    const elsewhere = new HeldLibraryWorld();
+    const other = await sessionOnIndexedDb({ edited: elsewhere });
+    elsewhere.land("my-wall.ldr");
+    elsewhere.refuse("my-shed.ldr");
+    elsewhere.land("my-gate.ldr");
+    const imported = await other.session.importWorld(exported.bytes);
+    const carried = await Promise.all(models.map((sha) => other.repository.importedFile(sha)));
+
+    expect(edited.asked.toSorted()).toEqual(NAMES.toSorted());
+    expect(told).toMatch(/can't be reached|draws nothing/u);
+    expect(told).toContain("and 1 more");
+    expect(stored).toEqual(models);
+    expect(files).toEqual({ models, files: models });
+    expect(imported).toBe(true);
+    expect(carried.map((file) => file?.sha256)).toEqual(models);
+    expect((await repository.list()).length).toBeGreaterThan(0);
+  });
+
+  it("loads a model at once when the builder adds its file while others are ahead of it, and stays whole", async () => {
+    const { session, repository, edited, models, exportedFiles } = await reopened();
+    const [last = ""] = NAMES.filter((name) => !edited.asked.includes(name)).slice(-1);
+    edited.land(last);
+    const { name, bytes } = await customModel(last, NAMES.indexOf(last) + 2);
+    const added = await session.addModelFile({ name, bytes }, "quiet");
+    const loadingThen = session.view().loadingLibrary;
+    for (const each of NAMES) edited.land(each);
+    await vi.waitFor(() => expect(session.view().loadingLibrary).toBeNull());
+    const numbers = await Promise.all(models.map((sha) => repository.importedFile(sha)));
+
+    expect(added.kind).toBe("added");
+    expect(loadingThen).toEqual({ models: 3, imported: 0 });
+    expect(await exportedFiles()).toEqual({ models, files: models });
+    expect(numbers.map((file) => file?.number)).toEqual([1, 1, 1]);
+  });
+
+  it("stops loading them when another world opens, which keeps none of them, and loads them all on the way back", async () => {
+    const { session, edited, id, models, storedModels, exportedFiles } = await reopened();
+    expect(await session.newWorld("Other")).toBe(true);
+    for (const name of NAMES) edited.land(name);
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const inOther = { loading: session.view().loadingLibrary, ...(await exportedFiles()) };
+    const askedInOther = edited.asked.length;
+    await session.openWorld(id);
+    await vi.waitFor(() => expect(session.view().loadingLibrary).toBeNull());
+
+    expect(inOther).toEqual({ loading: null, models: undefined, files: [] });
+    expect(askedInOther).toBe(1);
+    expect(await storedModels()).toEqual(models);
+    expect(await exportedFiles()).toEqual({ models, files: models });
+  });
+
+  it("deletes the world while they load and opens another without them", async () => {
+    const { session, repository, edited, id, exportedFiles } = await reopened();
+    expect(await session.deleteWorld(id)).toBe(true);
+    for (const name of NAMES) edited.land(name);
+
+    expect((await repository.list()).some((world) => world.id === id)).toBe(false);
+    expect(session.view().loadingLibrary).toBeNull();
+    expect(await exportedFiles()).toEqual({ models: undefined, files: [] });
+  });
+
+  it("is whole in the next tab when this one closes after an edit and before they're in", async () => {
+    const { session, edited, origin, models } = await reopened();
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const next = await sessionOnIndexedDb({ origin, edited: new HeldLibraryWorld() });
+    const archive = await next.repository.readArchive((await next.session.exportWorld()).bytes);
+
+    expect(next.session.view()).toMatchObject({ opening: null, world: { placements: 1 } });
+    expect(archive.ok ? archive.value.manifest.models : archive.issues).toEqual(models);
+  });
+});
+
 const SHOW: WorldHeader = {
   name: "Show",
   bundleVersion: "test",
