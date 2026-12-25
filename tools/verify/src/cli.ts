@@ -32,9 +32,15 @@ import {
 } from "./github.ts";
 import { groupTester, known, mergeGitHubWouldMake, ownCheck, type Flake } from "./group.ts";
 import { runSteps } from "./run.ts";
-import type { Scope } from "./scope.ts";
-import { laneJobs, leftToMain, stepsFor, type Change, type LaneJob } from "./steps.ts";
-import { mainRunDecision, outputsOf, summaryOf, type MainRun } from "./tested.ts";
+import {
+  laneJobs,
+  leftByAGroupRun,
+  leftToMain,
+  stepsFor,
+  type Change,
+  type LaneJob,
+} from "./steps.ts";
+import { GROUP_PREFIX, mainRunDecision, outputsOf, summaryOf, type MainRun } from "./tested.ts";
 
 interface JobResult {
   readonly result: string;
@@ -88,8 +94,15 @@ async function run(): Promise<void> {
   stdout.write(`${head} passed ${results.length} steps\n`);
 }
 
+function groupRun(): boolean {
+  return (
+    env["GITHUB_EVENT_NAME"] === "push" &&
+    (env["GITHUB_REF_NAME"] ?? "").startsWith(GROUP_PREFIX)
+  );
+}
+
 function mergeCommit(): Change {
-  return changeBetween(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD"));
+  return changeBetween(git("rev-parse", "HEAD^1"), git("rev-parse", "HEAD"), groupRun());
 }
 
 function inOwnCheck(job: LaneJob): boolean {
@@ -146,19 +159,9 @@ function check(needsJson: string): void {
     const waiting = [...new Set(inGroup.map(({ lane }) => lane))].join(", ");
     stdout.write(`left to the run pnpm land starts before it merges: ${waiting}\n`);
   }
-  const later = leftToMain(change.scope);
+  const later = leftToMain(change.scope, change.whole);
   if (later.length > 0) stdout.write(`left to main's run: ${later.join(", ")}\n`);
 }
-
-const EVERY_KIND_OF_CHANGE: Scope = {
-  verify: true,
-  code: true,
-  rust: true,
-  pipeline: true,
-  e2e: true,
-  libraryConnectors: true,
-  libraryBake: true,
-};
 
 async function tested(outputFile: string, summaryFile: string): Promise<void> {
   const thisRun: MainRun = {
@@ -171,7 +174,7 @@ async function tested(outputFile: string, summaryFile: string): Promise<void> {
       refuseUnless(git("rev-parse", "HEAD") === commit, `the checkout isn't at ${commit}`);
       return treeOf(commit);
     },
-    leftToMain: () => leftToMain(EVERY_KIND_OF_CHANGE),
+    leftToMain: leftByAGroupRun,
     pushRunsOfGroups: newestPushRuns,
     tip: () => tipOf(MAIN),
     mainRunsOf,

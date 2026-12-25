@@ -141,7 +141,7 @@ export function inputHashes(commit: string): (step: Step) => string {
   };
 }
 
-export function changeBetween(base: string, head: string): Change {
+export function changeBetween(base: string, head: string, whole = false): Change {
   const files = filesChanged(base, head);
-  return { base, files, scope: runScope(files, base), specs: specsAt(head) };
+  return { base, files, scope: runScope(files, base), specs: specsAt(head), whole };
 }

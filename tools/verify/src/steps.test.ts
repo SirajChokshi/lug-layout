@@ -19,13 +19,13 @@ const SPECS = readdirSync(join(REPO_ROOT, "tools/e2e/tests")).filter((file) =>
 );
 
 function clientCommand(file: string): string | undefined {
-  return stepsFor({ base: "base", files: [file], specs: SPECS, scope: EVERYTHING }).find(
+  return stepsFor({ base: "base", files: [file], specs: SPECS, scope: EVERYTHING, whole: false }).find(
     ({ id }) => id === "client-tests",
   )?.command;
 }
 
 function proves(file: string): boolean {
-  return stepsFor({ base: "base", files: [file], specs: [], scope: EVERYTHING }).some(
+  return stepsFor({ base: "base", files: [file], specs: [], scope: EVERYTHING, whole: false }).some(
     ({ id }) => id === "prove",
   );
 }
@@ -35,7 +35,7 @@ describe("the steps a change needs", () => {
     const nothing = parseScope(
       "verify=false\nverify-code=false\nverify-rust=false\nverify-pipeline=false\ne2e=false\nlibrary-connectors=false\nlibrary-bake=false\n",
     );
-    expect(stepsFor({ base: "base", files: ["README.md"], specs: [], scope: nothing })).toEqual([]);
+    expect(stepsFor({ base: "base", files: ["README.md"], specs: [], scope: nothing, whole: false })).toEqual([]);
     expect(leftToMain(nothing)).toEqual([]);
   });
 
@@ -55,7 +55,13 @@ describe("the steps a change needs", () => {
   });
 
   it("deal every step but the setup to a job, and more browser jobs to a change that touches more", () => {
-    const small = { base: "base", files: ["infra/main.tf"], specs: SPECS, scope: EVERYTHING };
+    const small = {
+      base: "base",
+      files: ["infra/main.tf"],
+      specs: SPECS,
+      scope: EVERYTHING,
+      whole: false,
+    };
     const large = { ...small, files: ["packages/storage/src/world-saves.ts"] };
     const lanes = new Set(laneJobs(small).map(({ lane }) => lane));
     const undealt = stepsFor(small).filter(({ lane }) => lane === null || !lanes.has(lane));
