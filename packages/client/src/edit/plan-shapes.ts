@@ -176,4 +176,8 @@ export class PlanShapes {
     cached.byTurn[rot] = shape;
     return shape;
   }
+
+  forget(id: string): void {
+    this.byPlaceable.delete(id);
+  }
 }
