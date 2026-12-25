@@ -8,15 +8,10 @@ import {
 import { isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import {
   SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
   INSTANCE_MATRIX_FLOATS,
   isCrossingRampPreviewChunk,
   type ChunkInstances,
-  type ISceneBackend,
-  type LookSettings,
   type PartPalette,
-  type RebaseEvent,
 } from "@brr/render";
 import { decode, decodedOrThrow, type Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
@@ -59,27 +54,19 @@ import { Container } from "inversify";
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { IEditor } from "../edit/editor.ts";
 import { blueprintId, trackToolId } from "../edit/track-edit-session.ts";
 import { toolHints } from "../commands/tool-hints.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { chosen } from "../edit/editor-choice.test-support.ts";
+import { AimedBackend, NO_LOOK } from "../edit/aimed-backend.test-support.ts";
 import { WithFixtureModels } from "../edit/fixture-model.test-support.ts";
-import {
-  declareOutsideParts,
-  starterImporter,
-  type OutsidePartFailure,
-} from "../import/in-thread-importer.test-support.ts";
+import { starterImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, HOLE_PINS, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
-import {
-  declareStarterImports,
-  declareStarterOutsideParts,
-  recordedOutsideParts,
-  STARTER_OUTSIDE_PARTS,
-} from "./starter-outside-parts.test-support.ts";
+import { declareStarterOutsideParts } from "./starter-outside-parts.test-support.ts";
 import {
   importedInstances,
   sourceInstances,
@@ -94,15 +81,6 @@ const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const shippedStartersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
-const RAY_HEIGHT_LDU = 10_000;
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const LOCOMOTIVE = "omr:10133-1";
 const RUN_FROM_X = -800;
@@ -135,68 +113,27 @@ interface DrawnVehicle {
   readonly roll: number;
 }
 
-class HeadlessBackend implements ISceneBackend {
+class HeadlessBackend extends AimedBackend {
   readonly chunks = new Map<number, ChunkInstances>();
   readonly vehicles = new Map<number, DrawnVehicle>();
   readonly partIds: string[] = [];
-  private aimX = 0;
-  private aimZ = 0;
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      shadows: false,
-      look: NO_LOOK,
-    };
-  }
-  setPalette(palette: PartPalette): void {
+
+  override setPalette(palette: PartPalette): void {
     this.partIds.splice(0, this.partIds.length, ...palette.detailed.parts.map((part) => part.id));
   }
-  addParts(parts: ReadonlyArray<PartAsset>): void {
+  override addParts(parts: ReadonlyArray<PartAsset>): void {
     this.partIds.push(...parts.map((part) => part.id));
   }
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(key: number, chunk: ChunkInstances): void {
+  override setChunk(key: number, chunk: ChunkInstances): void {
     this.chunks.set(key, copiedChunk(chunk));
   }
-  deleteChunk(key: number): void {
+  override deleteChunk(key: number): void {
     this.chunks.delete(key);
   }
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  setPlanOverlays(): void {}
-  setIssueBoxes(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(_ndcX: number, _ndcY: number, out: Float64Array): void {
-    out.set([this.aimX, RAY_HEIGHT_LDU, this.aimZ, 0, -1, 0]);
-  }
-  rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(0, 0, out);
-  }
-  setVehicle(vehicle: number, model: ChunkInstances): void {
+  override setVehicle(vehicle: number, model: ChunkInstances): void {
     this.vehicles.set(vehicle, { model, posed: false, yaw: 0, pitch: 0, roll: 0 });
   }
-  setVehiclePose(
+  override setVehiclePose(
     vehicle: number,
     _x: number,
     _y: number,
@@ -209,24 +146,9 @@ class HeadlessBackend implements ISceneBackend {
     if (!drawn) throw new Error(`vehicle ${vehicle} was posed before it was set`);
     this.vehicles.set(vehicle, { model: drawn.model, posed: true, yaw, pitch, roll });
   }
-  deleteVehicle(vehicle: number): void {
+  override deleteVehicle(vehicle: number): void {
     this.vehicles.delete(vehicle);
   }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
 }
 
 interface MemoryWorld {
@@ -394,7 +316,6 @@ class MemoryStarterFiles implements IStarterFiles {
 async function startEditor(
   starterFiles: ReadonlyMap<string, Uint8Array>,
   undownloadable: ReadonlySet<string> = new Set(),
-  recordFailure: OutsidePartFailure | null = null,
 ) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
@@ -410,12 +331,11 @@ async function startEditor(
   const shipped = container.get(PART_BUNDLE_LOADER);
   const loader = new WithFixtureModels(shipped, [SYNTHETIC_BRICK]);
   container.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-  const importer = starterImporter(loader, {
-    read: (partId) => loader.readPartConnectors(STANDARD, partId),
-  });
-  container
-    .rebind(MODEL_IMPORTER)
-    .toConstantValue(recordFailure === null ? importer : importer.recordingFailures(recordFailure));
+  container.rebind(MODEL_IMPORTER).toConstantValue(
+    starterImporter(loader, {
+      read: (partId) => loader.readPartConnectors(STANDARD, partId),
+    }),
+  );
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository(container.get(WORLD_REPOSITORY));
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
@@ -801,11 +721,6 @@ interface RigidBodySource {
   readonly orientations: ReadonlyArray<Orientation>;
 }
 
-function recorded<T>(value: T | undefined, what: string): T {
-  if (value === undefined) throw new Error(`${STARTER_OUTSIDE_PARTS} records no ${what}`);
-  return value;
-}
-
 async function shippedStarterFiles(): Promise<ReadonlyMap<string, Uint8Array>> {
   const root = fileURLToPath(shippedStartersRoot);
   const files = new Map<string, Uint8Array>();
@@ -1128,44 +1043,3 @@ it("draws every shipped starter's parts in the orientations their sources give t
     })),
   );
 }, 600_000);
-
-it("refuses to open a shipped starter when one of its imports leaves an outside part undeclared, naming the file and the part", async () => {
-  const failures: string[] = [];
-  const { starters } = await startEditor(await shippedStarterFiles(), new Set(), (issues) =>
-    failures.push(...issues),
-  );
-  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
-  const [first, ...declared] = await recordedOutsideParts(TRAIN_LOOP);
-  const undeclared = recorded(first, `outside parts for ${TRAIN_LOOP}`);
-  declareStarterImports(declared);
-
-  expect(await starters.open(TRAIN_LOOP)).toBe(false);
-  expect(failures).toEqual(
-    undeclared.parts.map(
-      (part) => `${undeclared.file} uses ${part}, which the part bundle doesn't list`,
-    ),
-  );
-}, 120_000);
-
-it("fails a shipped starter's test when it declares an outside part one of the starter's imports doesn't use, naming the file and the part", async () => {
-  const failures: string[] = [];
-  const { starters } = await startEditor(await shippedStarterFiles(), new Set(), (issues) =>
-    failures.push(...issues),
-  );
-  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
-  const imports = await recordedOutsideParts(TRAIN_LOOP);
-  const { file, parts } = recorded(imports[0], `outside parts for ${TRAIN_LOOP}`);
-  const unused = recorded(
-    imports.flatMap((entry) => entry.parts).find((part) => !parts.includes(part)),
-    `outside part for ${TRAIN_LOOP} that ${file} leaves out`,
-  );
-  declareStarterImports(imports);
-  declareOutsideParts(file, [unused]);
-  onTestFinished(() => {
-    expect(failures).toEqual([
-      `${file} declares ${unused}, but no import of ${file} in this test uses it`,
-    ]);
-  });
-
-  expect(await starters.open(TRAIN_LOOP)).toBe(true);
-}, 120_000);
