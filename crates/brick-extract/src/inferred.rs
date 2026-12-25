@@ -73,6 +73,17 @@ pub struct Inference {
     pub issues: Vec<Issue>,
 }
 
+impl Inference {
+    fn finish(mut self) -> Inference {
+        for connectors in [&mut self.connectors, &mut self.off_lattice] {
+            for connector in connectors {
+                *connector = finished(connector, &mut self.issues);
+            }
+        }
+        self
+    }
+}
+
 const SHAPE_CODES: [(SectionShape, &str); 5] = [
     (SectionShape::Round, "R"),
     (SectionShape::Axle, "A"),
@@ -711,17 +722,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 }),
             }
         }
-        let kept = std::mem::take(&mut inference.connectors);
-        inference.connectors = kept
-            .iter()
-            .map(|connector| finished(connector, &mut inference.issues))
-            .collect();
-        let refused = std::mem::take(&mut inference.off_lattice);
-        inference.off_lattice = refused
-            .iter()
-            .map(|connector| finished(connector, &mut inference.issues))
-            .collect();
-        inference
+        inference.finish()
     }
 
     fn identified(&self, connector: Connector, inference: &mut Inference) {
@@ -773,33 +774,14 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             if male.identified {
                 self.keep(male.connector, male.exact_anchor, &mut inference);
             } else {
-                let m = &male.connector.placement.m;
                 let (size, length) = match &male.connector.shape {
                     Shape::Cylinder { sections, .. } => (sections[0].radius, sections[0].length),
                     _ => (0.0, 0.0),
                 };
-                inference.issues.push(Issue::Uninferred {
-                    origin: [m[3], m[7], m[11]],
-                    reason: Uninferred::UnidentifiedSize { size, length },
-                });
-                inference.off_lattice.push(male.connector);
+                self.unidentified(male.connector, size, length, &mut inference);
             }
         }
-        let finish = |connectors: Vec<Connector>, issues: &mut Vec<Issue>| -> Vec<Connector> {
-            connectors
-                .iter()
-                .map(|connector| finished(connector, issues))
-                .collect()
-        };
-        inference.connectors = finish(
-            std::mem::take(&mut inference.connectors),
-            &mut inference.issues,
-        );
-        inference.off_lattice = finish(
-            std::mem::take(&mut inference.off_lattice),
-            &mut inference.issues,
-        );
-        inference
+        inference.finish()
     }
 
     pub fn drawn_receptors(&mut self, path: &str) -> Vec<DrawnReceptor> {
