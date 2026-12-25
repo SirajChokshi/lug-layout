@@ -7,6 +7,7 @@ import {
   normalizedSearchText,
   ownOrFiledQuality,
   phraseScore,
+  qualityRank,
   searchWords,
   spaced,
   textScore,
@@ -81,6 +82,7 @@ const PRODUCED_COLOR: Pick<MatchScores, "exact" | "prefix"> = {
 };
 const NAMED_AND_FILED = 3;
 const LEAD_WORD = 1;
+const WHOLE_WORDS = qualityRank("exact");
 const SPACE = " ";
 const PHRASE_BREAK = "|";
 const CATALOG_NUMBER_KEYWORD = /^(?:bricklink|rebrickable)\s+(\S+)$/iu;
@@ -317,9 +319,7 @@ export class LibraryPartIndex {
   search(query: LibraryQuery, limit: number, excluded: ReadonlySet<string>): LibraryPartMatches {
     if (!query.includesAnything) return { hits: [], offered: [], total: 0 };
     const asTyped = this.ranked(query.terms, excluded);
-    const found = asTyped.ranked.some(({ quality }) => quality === "exact")
-      ? asTyped.ranked
-      : this.withCompounds(query, asTyped.ranked, excluded);
+    const found = this.withCompounds(query, asTyped.ranked, excluded);
     const { ranked, offered } =
       found.length + asTyped.offered.length > 0
         ? { ranked: found, offered: asTyped.offered }
@@ -365,7 +365,9 @@ export class LibraryPartIndex {
   ): ReadonlyArray<Ranked> {
     const found = new Map<number, Ranked>();
     const compounded = query.compounds.flatMap((terms) => this.ranked(terms, excluded).ranked);
-    for (const match of [...compounded, ...asTyped]) {
+    if (compounded.length === 0) return asTyped;
+    const whole = asTyped.filter(({ quality }) => qualityRank(quality) >= WHOLE_WORDS);
+    for (const match of [...whole, ...compounded, ...asTyped]) {
       if (!found.has(match.part)) found.set(match.part, match);
     }
     return [...found.values()];
