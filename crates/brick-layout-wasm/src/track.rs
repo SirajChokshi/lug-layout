@@ -2,8 +2,8 @@ use brick_math::zeta16::Pose16;
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
     end_miss, fit_miss, rail_meetings, rests_on_studded_top, yard_ladder, Algebraic, ClearClosure,
-    Clearance, ClosureEnds, EndAt, EndMiss, EndRail, Exchange, Frame, KitFrames, LaidAt, Outcome,
-    PieceMove, Placed, Step, Turnout, WidePose, HEADINGS,
+    Clearance, ClosureEnds, EndAt, EndMiss, EndRail, Entry, Exchange, Frame, KitFrames, LaidAt,
+    Outcome, PieceMove, Placed, Step, SupportQuery, Turnout, WidePose, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -22,6 +22,8 @@ pub const CLOSURE_BLOCKED: i32 = 1;
 pub const CLOSURE_LIMIT: i32 = 2;
 pub const CLOSURE_NEEDS_SUPPORT: i32 = 3;
 pub const CLOSURE_PENDING: i32 = 4;
+pub const CLOSURE_NEEDS_CLEARING: i32 = 5;
+const CLEARING_ASKED: u32 = 1;
 pub const UNKNOWN_CLEARANCE: i32 = -40;
 pub const UNKNOWN_KIT: i32 = -41;
 pub const UNKNOWN_CLOSURE: i32 = -42;
@@ -33,6 +35,8 @@ pub const ODD_OUTLINE: i32 = -47;
 
 const COEFFICIENTS: usize = 8;
 pub(crate) const KIT_HEADER_FLOATS: usize = 2 + 2 * COEFFICIENTS;
+pub(crate) const ENTRY_FLOATS: usize = COEFFICIENTS + 1;
+const PLACEMENT_FLOATS: usize = 2 + COEFFICIENTS;
 pub(crate) const FRAME_FLOATS: usize = COEFFICIENTS + 2 + HEADINGS * 4;
 pub(crate) const ENDS_FLOATS: usize = 2 + COEFFICIENTS + 1;
 pub(crate) const NO_RUN: u32 = u32::MAX;
@@ -122,6 +126,16 @@ fn kit_of(floats: &[f64], lengths: &[u32], frames: usize) -> Option<KitFrames> {
         }
         built.push(Frame::new(delta, turn, length_ldu, boxes, outlines));
     }
+    let entries = &floats[at..];
+    if entries.len() != frames * ENTRY_FLOATS {
+        return None;
+    }
+    for (frame, staged) in built.iter_mut().zip(entries.as_chunks::<ENTRY_FLOATS>().0) {
+        frame.entry = Entry {
+            coefficients: coefficients(staged)?,
+            heading: staged[COEFFICIENTS] as i32,
+        };
+    }
     Some(KitFrames {
         frames: built,
         max_step_ldu: header[0],
@@ -143,22 +157,23 @@ fn run_of(words: &[u32], at: &mut usize) -> Option<Vec<u8>> {
     Some(moves)
 }
 
-fn algebraic_of(words: &[u32], fewest_pieces: f64) -> Option<Algebraic> {
-    let mut at = 0;
+fn algebraic_of(words: &[u32], fewest_pieces: f64, consumed: &mut usize) -> Option<Algebraic> {
+    let at = consumed;
+    *at = 0;
     let run = if *words.first()? == NO_RUN {
-        at = 1;
+        *at = 1;
         None
     } else {
-        Some(run_of(words, &mut at)?)
+        Some(run_of(words, at)?)
     };
-    let count = *words.get(at)? as usize;
-    at += 1;
-    if count > (words.len() - at) / RUN_MIN_WORDS {
+    let count = *words.get(*at)? as usize;
+    *at += 1;
+    if count > (words.len() - *at) / RUN_MIN_WORDS {
         return None;
     }
     let mut within_turns = Vec::with_capacity(count);
     for _ in 0..count {
-        within_turns.push(run_of(words, &mut at)?);
+        within_turns.push(run_of(words, at)?);
     }
     Some(Algebraic {
         run,
@@ -530,6 +545,31 @@ impl State {
         }
     }
 
+    pub fn track_placement(&mut self, handle: u32, frame: u32, heading: i32) -> i32 {
+        let Some(kit) = get(&self.tracks.kits, handle) else {
+            return UNKNOWN_KIT;
+        };
+        let frame = frame as usize;
+        if frame >= kit.frames.len() {
+            return FRAME_NOT_IN_KIT;
+        }
+        let Some(staged) = self.floats.get(..PLACEMENT_FLOATS) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(coefficients) = coefficients(&staged[2..]) else {
+            return BAD_TRACK_STAGING;
+        };
+        let placement = kit.placement(frame, heading, &coefficients, staged[0], staged[1]);
+        self.out.clear();
+        self.out.push(placement.heading as u32);
+        for studs in [placement.x_studs, placement.z_studs] {
+            let bits = studs.to_bits();
+            self.out.push(bits as u32);
+            self.out.push((bits >> 32) as u32);
+        }
+        0
+    }
+
     pub fn track_kit_drop(&mut self, handle: u32) {
         if let Some(entry) = self.tracks.kits.get_mut(handle as usize) {
             *entry = None;
@@ -552,9 +592,10 @@ impl State {
         ) else {
             return BAD_TRACK_STAGING;
         };
+        let mut consumed = 0;
         let (Some(final_coefficients), Some(algebraic)) = (
             coefficients(&floats[2..]),
-            algebraic_of(words, floats[2 + COEFFICIENTS]),
+            algebraic_of(words, floats[2 + COEFFICIENTS], &mut consumed),
         ) else {
             return BAD_TRACK_STAGING;
         };
@@ -573,11 +614,17 @@ impl State {
             start_owner: begin.start_owner,
             goal_owner: begin.goal_owner,
         };
+        let mut closure = ClearClosure::new(ends, algebraic);
+        match &words[consumed..] {
+            [] => {}
+            [CLEARING_ASKED] => closure.ask_clearing(),
+            _ => return BAD_TRACK_STAGING,
+        }
         let job = Job {
             kit: begin.kit,
             clearance: begin.clearance,
             studless_tops: begin.studless_tops,
-            closure: ClearClosure::new(ends, algebraic),
+            closure,
         };
         slot(&mut self.tracks.jobs, job)
     }
@@ -588,7 +635,10 @@ impl State {
         }
     }
 
-    pub fn closure_answer(&mut self, handle: u32, supported: bool) -> i32 {
+    pub fn closure_answer(&mut self, handle: u32, supported: bool, skips: usize) -> i32 {
+        let Some(staged) = self.words.get(..skips) else {
+            return BAD_TRACK_STAGING;
+        };
         match self
             .tracks
             .jobs
@@ -597,13 +647,21 @@ impl State {
         {
             None => UNKNOWN_CLOSURE,
             Some(job) => {
-                if job.closure.answer(supported) {
+                if job.closure.answer(supported, staged) {
                     0
                 } else {
                     NOTHING_ASKED
                 }
             }
         }
+    }
+
+    fn stage_query(&mut self, query: SupportQuery, left: u32) {
+        self.out
+            .extend_from_slice(&[u32::from(query.frame), u32::from(query.heading)]);
+        self.out
+            .extend(query.coefficients.iter().map(|&c| c as i32 as u32));
+        self.out.push(left);
     }
 
     pub fn closure_advance(&mut self, handle: u32, budget: u32) -> i32 {
@@ -632,12 +690,20 @@ impl State {
         match step {
             Step::Pending => CLOSURE_PENDING,
             Step::NeedSupport(query) => {
-                self.out
-                    .extend_from_slice(&[u32::from(query.frame), u32::from(query.heading)]);
-                self.out
-                    .extend(query.coefficients.iter().map(|&c| c as i32 as u32));
-                self.out.push(left);
+                self.stage_query(query, left);
                 CLOSURE_NEEDS_SUPPORT
+            }
+            Step::NeedClearing(query) => {
+                let placement = job.closure.placement(kit, &query);
+                self.stage_query(query.piece, left);
+                self.out.push(query.blocker as u32);
+                self.out.push(placement.heading as u32);
+                for studs in [placement.x_studs, placement.z_studs] {
+                    let bits = studs.to_bits();
+                    self.out.push(bits as u32);
+                    self.out.push((bits >> 32) as u32);
+                }
+                CLOSURE_NEEDS_CLEARING
             }
             Step::Done(Outcome::Exact(moves)) => {
                 self.out.push(moves.len() as u32);
@@ -714,6 +780,12 @@ pub extern "C" fn brr_layout_track_kit_new(frames: usize, floats: usize) -> i32 
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_track_placement(handle: u32, frame: u32, heading: i32) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_placement(handle, frame, heading))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_track_kit_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.track_kit_drop(handle));
 }
@@ -783,8 +855,8 @@ pub extern "C" fn brr_layout_closure_advance(handle: u32, budget: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32) -> i32 {
-    STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0))
+pub extern "C" fn brr_layout_closure_answer(handle: u32, supported: u32, skips: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.closure_answer(handle, supported != 0, skips))
 }
 
 #[allow(unsafe_code)]
