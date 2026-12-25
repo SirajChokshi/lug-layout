@@ -14982,6 +14982,40 @@ it("selects a laid track piece by clicking it and deletes it as one step that un
   expect(layoutState(editor)).toEqual(deleted);
 });
 
+function trackGestures(editor: IEditor, backend: AimedBackend) {
+  const lays: ReadonlyArray<() => void> = [
+    () => {
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+    },
+    () => {
+      editor.dropTrackEnd();
+      editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`);
+      backend.aim(16 * STUD, 0);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+    },
+    () => {
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [51 * STUD, 100 * STUD], [99 * STUD, 100 * STUD]);
+    },
+    () => dragTrack(editor, backend, [163 * STUD, 100 * STUD], [211 * STUD, 100 * STUD]),
+    () => dragTrack(editor, backend, [99 * STUD, 100 * STUD], [163 * STUD, 100 * STUD]),
+    () => {
+      editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+      backend.aim(0, 200 * STUD);
+      editor.pointerMove(0, 0);
+      editor.click(0, 0, 0);
+    },
+  ];
+  const throwSwitch = (): void => {
+    const lever = editor.snapshot().track?.switches[0];
+    if (!lever) throw new Error("the laid switch has no lever");
+    throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  };
+  return { lays, throwSwitch };
+}
+
 it("undoes and redoes model and track edits in the order they happened, each track gesture one step named by what it laid", async () => {
   const { editor, backend } = await startEditor([]);
   const place = placer(editor, backend);
@@ -14994,40 +15028,25 @@ it("undoes and redoes model and track edits in the order they happened, each tra
 
   await place(BASEPLATE, 0, 0);
   record();
-  editor.chooseItem(TRACK_ITEM_ID);
-  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
-  record();
-  editor.dropTrackEnd();
-  editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`);
-  backend.aim(16 * STUD, 0);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-  const heldCommit = editor.snapshot().track?.lastCommit;
-  record();
-  editor.chooseItem(TRACK_ITEM_ID);
-  dragTrack(editor, backend, [51 * STUD, 100 * STUD], [99 * STUD, 100 * STUD]);
-  record();
-  dragTrack(editor, backend, [163 * STUD, 100 * STUD], [211 * STUD, 100 * STUD]);
-  record();
-  dragTrack(editor, backend, [99 * STUD, 100 * STUD], [163 * STUD, 100 * STUD]);
-  const closureCommit = editor.snapshot().track?.lastCommit;
-  record();
-  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
-  backend.aim(0, 200 * STUD);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-  record();
-  const lever = editor.snapshot().track?.switches[0];
-  if (!lever) throw new Error("the laid switch has no lever");
+  const { lays, throwSwitch } = trackGestures(editor, backend);
+  const commits = lays.map((lay) => {
+    lay();
+    const commit = editor.snapshot().track?.lastCommit;
+    record();
+    return commit;
+  });
   const drawnBeforeThrow = drawnChunks(backend);
-  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  throwSwitch();
   const drawnAfterThrow = drawnChunks(backend);
   record();
   await place(BASEPLATE, 64 * STUD, 0);
   record();
   let drawnAfterUndoingThrow = "";
 
-  expect({ heldCommit, closureCommit }).toEqual({ heldCommit: "joined", closureCommit: "joined" });
+  expect({ heldCommit: commits[1], closureCommit: commits[4] }).toEqual({
+    heldCommit: "joined",
+    closureCommit: "joined",
+  });
   expect(labels).toEqual([
     "place",
     "lay 2 pieces",
@@ -15128,36 +15147,8 @@ it("sends the plan each track step's rows and saves its lifted pieces, on commit
   let drawnFirstLay = "";
   let drawnFirstLayUndone = "";
   let drawnFirstLayRedone = "";
-  const gestures: Array<() => void> = [
-    () => {
-      editor.chooseItem(TRACK_ITEM_ID);
-      dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
-    },
-    () => {
-      editor.dropTrackEnd();
-      editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_CURVE}`);
-      backend.aim(16 * STUD, 0);
-      editor.pointerMove(0, 0);
-      editor.click(0, 0, 0);
-    },
-    () => {
-      editor.chooseItem(TRACK_ITEM_ID);
-      dragTrack(editor, backend, [51 * STUD, 100 * STUD], [99 * STUD, 100 * STUD]);
-    },
-    () => dragTrack(editor, backend, [163 * STUD, 100 * STUD], [211 * STUD, 100 * STUD]),
-    () => dragTrack(editor, backend, [99 * STUD, 100 * STUD], [163 * STUD, 100 * STUD]),
-    () => {
-      editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
-      backend.aim(0, 200 * STUD);
-      editor.pointerMove(0, 0);
-      editor.click(0, 0, 0);
-    },
-    () => {
-      const lever = editor.snapshot().track?.switches[0];
-      if (!lever) throw new Error("the laid switch has no lever");
-      throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
-    },
-  ];
+  const { lays, throwSwitch } = trackGestures(editor, backend);
+  const gestures = [...lays, throwSwitch];
   const committed = gestures.map((gesture, i) => {
     const seen = step(gesture);
     if (i === 0) drawnFirstLay = drawnChunks(backend);
@@ -15948,30 +15939,10 @@ it("lays a piece onto a road plate's roadway, reports it unsupported, and says w
 }, 120_000);
 
 it("saves the world without a track run once it is undone, and with it again once it is redone", async () => {
-  vi.stubGlobal("requestAnimationFrame", () => 0);
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "disclaimer",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  const realLoader = container.get(PART_BUNDLE_LOADER);
-  container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
-  const backend = new HeadlessBackend();
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository();
-  container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  await container.get(HOLE_PINS).start();
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(WORLD_REPOSITORY).toConstantValue(repository),
+  );
 
   await placer(editor, backend)(BASEPLATE, 0, 0);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -16062,24 +16033,10 @@ function refusedBake(fileName: string): ImportResult {
   };
 }
 
-class RefusingModelImporter implements IModelImporter {
+class StubbedImporterMethods {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
-
-  constructor(private readonly refused: (fileName: string) => ImportResult) {}
-
-  async importText(fileName: string): Promise<ImportResult> {
-    return this.refused(fileName);
-  }
-
-  async importStudio(fileName: string): Promise<ImportResult> {
-    return this.refused(fileName);
-  }
-
-  async importPiece(fileName: string): Promise<ImportResult> {
-    return this.refused(fileName);
-  }
 
   studioSource(fileName: string): Promise<StudioSource> {
     return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
@@ -16099,6 +16056,26 @@ class RefusingModelImporter implements IModelImporter {
 
   blueBrickParts(): Promise<BlueBrickPartPlacements> {
     return Promise.reject(new Error("this test imports no BlueBrick maps"));
+  }
+}
+
+class RefusingModelImporter extends StubbedImporterMethods implements IModelImporter {
+  constructor(
+    private readonly refused: (fileName: string) => ImportResult | Promise<ImportResult>,
+  ) {
+    super();
+  }
+
+  async importText(fileName: string): Promise<ImportResult> {
+    return this.refused(fileName);
+  }
+
+  async importStudio(fileName: string): Promise<ImportResult> {
+    return this.refused(fileName);
+  }
+
+  async importPiece(fileName: string): Promise<ImportResult> {
+    return this.refused(fileName);
   }
 }
 
@@ -16126,30 +16103,17 @@ it.each([
 ])(
   "resolves a model file whose bake $bake as not imported, says why, and lets go of the held item, so neither the drop nor the next click places anything",
   async ({ refused, reason }) => {
-    vi.stubGlobal("requestAnimationFrame", () => 0);
-    const container = new Container();
-    container.load(
-      ...mainThreadModules({
-        bundleBaseUrl: "unused",
-        disclaimer: "disclaimer",
-        engine: await layoutEngine(),
-      }),
-    );
-    container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-    const realLoader = container.get(PART_BUNDLE_LOADER);
-    container.rebind(PART_BUNDLE_LOADER).toConstantValue(new ModelSubsetLoader(realLoader, []));
-    container.rebind(SCENE_BACKEND).toConstantValue(new HeadlessBackend());
-    container.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
-    const record = await realLoader.loadModelRecord("standard", PLACEABLE_SET);
-    container.rebind(MODEL_IMPORTER).toConstantValue(new RefusingModelImporter(refused(record)));
-    const editor = container.get(EDITOR);
-    const canvas = {
-      clientWidth: 640,
-      clientHeight: 480,
-      dataset: {},
-    } as unknown as HTMLCanvasElement;
-    await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-    await container.get(HOLE_PINS).start();
+    const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new RefusingModelImporter(async (fileName) =>
+            refused(await loader.loadModelRecord("standard", PLACEABLE_SET))(fileName),
+          ),
+        );
+    });
     await chosen(editor, BASEPLATE);
 
     const imported = await editor.importModelFile({
@@ -16175,12 +16139,16 @@ it.each([
   120_000,
 );
 
-async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
+async function reportedImport(editor: IEditor, file: ModelFileInput) {
   const imported = await editor.importModelFiles([
     { name: file.name, read: () => Promise.resolve(file.bytes) },
   ]);
   await imported.reported;
-  return imported.offered > 0;
+  return imported;
+}
+
+async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
+  return (await reportedImport(editor, file)).offered > 0;
 }
 
 it("tells a builder about their own model's import in one notice that follows it into the palette, then shows each later result in its place, a refused import as a warning and a world file that can't open as an error, gone once dismissed", async () => {
@@ -16251,9 +16219,9 @@ it("says when an import leaves parts undrawn, names them and why in a warning th
   };
 
   const holeyFile = (name: string) => ({ name, bytes: holeyWall });
-  await importedAndSaid(editor, holeyFile("my-holey-wall.ldr"));
+  const first = await reportedImport(editor, holeyFile("my-holey-wall.ldr"));
   const partial = imported();
-  await importedAndSaid(editor, holeyFile("my-holey-wall.ldr"));
+  const second = await reportedImport(editor, holeyFile("my-holey-wall.ldr"));
   const again = imported();
   await importedAndSaid(editor, holeyFile("renamed-wall.ldr"));
   const renamed = imported();
@@ -16287,6 +16255,10 @@ it("says when an import leaves parts undrawn, names them and why in a warning th
       file: "renamed-wall.ldr",
       panel: `Import renamed-wall.ldr: ${alreadyText("renamed-wall.ldr")}`,
     },
+  });
+  expect({ first: first.held, again: second.held }).toEqual({
+    first: expect.stringMatching(/^import:/u),
+    again: first.held,
   });
 }, 120_000);
 
@@ -17305,26 +17277,6 @@ it("reports every file of a batch when one of them can't be read: the file befor
   });
 }, 120_000);
 
-it("says a file a builder imports again is already in Your models and holds it, instead of saying nothing", async () => {
-  const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
-  const outcomes = container.get(OUTCOMES);
-  const wall = pickedFile("my-wall.ldr", "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n");
-
-  const first = await editor.importModelFiles([wall]);
-  await first.reported;
-  const again = await editor.importModelFiles([wall]);
-  await again.reported;
-
-  expect({ again: again.held, said: saidLast(outcomes) }).toEqual({
-    again: first.held,
-    said: {
-      status: "no-change",
-      headline: "Import my-wall.ldr",
-      detail: "my-wall.ldr is already in Your models, so it isn't added again",
-    },
-  });
-}, 120_000);
-
 it("names a builder's file when it imports but can't be stored on this device, keeps saying so on the World card, and keeps it placeable in this tab", async () => {
   const { editor, backend, container } = await startImportingEditor(
     (archives) => new FileRefusingRepository(archives),
@@ -17543,13 +17495,12 @@ it("lists each different file a builder imports under one name as that name with
   for (const color of [2, 4, 1]) {
     items.push(await importUserFile(editor, MY_TRACK_MODULE, trackModuleIn(color)));
   }
-  const listed = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.label;
   const third = `${MY_TRACK_MODULE} (3) · ${TEST_AUTHOR}`;
   await vi.waitFor(() => expect(saidLast(outcomes)?.detail ?? "").toContain(third));
 
   expect({
     distinct: new Set(items).size,
-    labels: items.map(listed),
+    labels: items.map((item) => listedLabel(editor, item)),
     said: saidLast(outcomes)?.detail,
   }).toEqual({
     distinct: 3,
@@ -17672,46 +17623,20 @@ const FAILED_STUD_CHECK = "the stud cover bake stopped";
 const MY_STRAY_BRICK_FILE = "my-stray-brick.ldr";
 const MY_FAILS_LATER_FILE = "my-fails-later-brick.ldr";
 
-class FailsLaterStudCheckImporter implements IModelImporter {
+class WrappedImporterMethods {
+  constructor(protected readonly inner: IModelImporter) {}
+
   cancelImports(): void {}
-
-  private readonly gate = Promise.withResolvers<void>();
-
-  constructor(
-    private readonly inner: IModelImporter,
-    private readonly failFile: string,
-  ) {}
 
   async warmCompiler(): Promise<void> {}
 
-  release(): void {
-    this.gate.resolve();
-  }
-
-  async importText(
+  importPiece(
     fileName: string,
-    text: string,
+    bytes: Uint8Array,
+    piece: ModelPiece,
     lod?: BundleLod,
-    onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
-    const result = await this.inner.importText(fileName, text, lod);
-    if (fileName !== this.failFile) return result;
-    if (!result.bake) throw new Error(`${fileName} didn't bake, so its check can't fail later`);
-    const { bake, report, studio: _studio, ...shape } = result;
-    const { studCover: _studCover, ...placement } = bake;
-    onPlaced?.({
-      ...shape,
-      sections: report.sections,
-      fileInstanceCount: report.instanceCount,
-      refusedConnectorRecords: report.refusedConnectorRecords,
-      bake: placement,
-    });
-    await this.gate.promise;
-    throw new Error(FAILED_STUD_CHECK);
-  }
-
-  importPiece(fileName: string): Promise<ImportResult> {
-    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
+    return this.inner.importPiece(fileName, bytes, piece, lod);
   }
 
   importStudio(fileName: string): Promise<ImportResult> {
@@ -17742,13 +17667,44 @@ class FailsLaterStudCheckImporter implements IModelImporter {
   }
 }
 
-class FailingStudCheckImporter implements IModelImporter {
-  constructor(private readonly inner: IModelImporter) {}
+class FailsLaterStudCheckImporter extends WrappedImporterMethods implements IModelImporter {
+  private readonly gate = Promise.withResolvers<void>();
 
-  cancelImports(): void {}
+  constructor(
+    inner: IModelImporter,
+    private readonly failFile: string,
+  ) {
+    super(inner);
+  }
 
-  async warmCompiler(): Promise<void> {}
+  release(): void {
+    this.gate.resolve();
+  }
 
+  async importText(
+    fileName: string,
+    text: string,
+    lod?: BundleLod,
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const result = await this.inner.importText(fileName, text, lod);
+    if (fileName !== this.failFile) return result;
+    if (!result.bake) throw new Error(`${fileName} didn't bake, so its check can't fail later`);
+    const { bake, report, studio: _studio, ...shape } = result;
+    const { studCover: _studCover, ...placement } = bake;
+    onPlaced?.({
+      ...shape,
+      sections: report.sections,
+      fileInstanceCount: report.instanceCount,
+      refusedConnectorRecords: report.refusedConnectorRecords,
+      bake: placement,
+    });
+    await this.gate.promise;
+    throw new Error(FAILED_STUD_CHECK);
+  }
+}
+
+class FailingStudCheckImporter extends WrappedImporterMethods implements IModelImporter {
   async importText(
     fileName: string,
     text: string,
@@ -17776,37 +17732,9 @@ class FailingStudCheckImporter implements IModelImporter {
       },
     };
   }
-
-  importStudio(fileName: string): Promise<ImportResult> {
-    return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
-  }
-
-  importPiece(fileName: string): Promise<ImportResult> {
-    return Promise.reject(new Error(`${fileName}: this test takes no piece out`));
-  }
-
-  studioSource(fileName: string): Promise<StudioSource> {
-    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
-  }
-
-  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
-    return this.inner.rollingDiagnostics([], "standard");
-  }
-
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
-  }
-
-  blueBrickLayout(): Promise<never> {
-    return Promise.reject(new Error("this test opens no BlueBrick maps"));
-  }
-
-  blueBrickParts(): Promise<never> {
-    return Promise.reject(new Error("this test opens no BlueBrick maps"));
-  }
 }
 
-it("still lists a user's off-lattice parts in the Import report when the model's stud check fails, beside the failure", async () => {
+it("still lists a user's off-lattice parts in the Import report when the model's stud check fails, beside the failure, and records them in the saved import report", async () => {
   const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
@@ -17819,7 +17747,7 @@ it("still lists a user's off-lattice parts in the Import report when the model's
         ),
       );
   });
-  await importUserFile(
+  const item = await importUserFile(
     editor,
     MY_STRAY_BRICK_FILE,
     usersBricks(MY_STRAY_BRICK_FILE, [
@@ -17835,16 +17763,14 @@ it("still lists a user's off-lattice parts in the Import report when the model's
     status: shown?.status,
     reason: shown?.reason,
     reported: shown?.report !== null,
-    offLattice: shown?.offLattice.map(({ part, at }) => ({
-      part,
-      at: at.map((ldu) => Number(ldu.toFixed(4))),
-    })),
+    offLattice: offLatticeShown(editor),
   }).toEqual({
     status: "check-failed",
     reason: `stud check failed: ${FAILED_STUD_CHECK}`,
     reported: true,
     offLattice: [{ part: "3001.dat", at: [160.4, 0, 0] }],
   });
+  expect(editor.snapshot().importReports.get(item)?.offLattice).toEqual(shown?.offLattice);
 }, 120_000);
 
 function startEditorImportingInThread() {
@@ -18157,10 +18083,7 @@ it("lists each off-lattice brick of a user's file by its own line's name for the
       part.reference,
       "partId" in part ? part.partId : null,
     ]),
-    offLattice: shown?.offLattice.map(({ part, at }) => ({
-      part,
-      at: at.map((ldu) => Number(ldu.toFixed(4))),
-    })),
+    offLattice: offLatticeShown(editor),
   }).toEqual({
     named: [
       ["3001.dat", "ldraw:3001"],
@@ -18199,35 +18122,6 @@ it("records a user's off-lattice parts in the saved import report through a stud
 
   expect(await editor.importModelFile({ name: MY_SHED_FILE, bytes })).toBe(true);
   expect(editor.snapshot().modelImport?.offLattice).toEqual(live?.offLattice);
-}, 120_000);
-
-it("records a user's off-lattice parts in the saved import report when the model's stud check fails, not only in the live Import report", async () => {
-  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
-    bound
-      .rebind(MODEL_IMPORTER)
-      .toConstantValue(
-        new FailingStudCheckImporter(
-          new InThreadModelImporter(
-            bound.get(PART_BUNDLE_LOADER),
-            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
-          ),
-        ),
-      );
-  });
-  const item = await importUserFile(
-    editor,
-    MY_STRAY_BRICK_FILE,
-    usersBricks(MY_STRAY_BRICK_FILE, [
-      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 160.4 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-    ]),
-  );
-  const live = editor.snapshot().modelImport;
-  expect(live?.status).toBe("check-failed");
-  expect(live?.offLattice.length ?? 0).toBeGreaterThan(0);
-  expect(editor.snapshot().importReports.get(item)?.offLattice).toEqual(live?.offLattice);
 }, 120_000);
 
 it("records a failed import's off-lattice list from its own report, not a later import's live list, when its check fails with no report", async () => {
@@ -18291,16 +18185,10 @@ function placementOf(result: ImportResult): PlacedImport {
   };
 }
 
-class CrashingImporter implements IModelImporter {
-  cancelImports(): void {}
-
+class CrashingImporter extends WrappedImporterMethods implements IModelImporter {
   private hung = false;
   private placesFirst = false;
   private readonly crashed = Promise.withResolvers<void>();
-
-  constructor(private readonly inner: IModelImporter) {}
-
-  async warmCompiler(): Promise<void> {}
 
   hang(): void {
     this.hung = true;
@@ -18330,42 +18218,6 @@ class CrashingImporter implements IModelImporter {
     this.crashedOn.push(fileName);
     this.threw.resolve();
     throw new Error(WORKER_CRASH);
-  }
-
-  importPiece(
-    fileName: string,
-    bytes: Uint8Array,
-    piece: ModelPiece,
-    lod?: BundleLod,
-  ): Promise<ImportResult> {
-    return this.inner.importPiece(fileName, bytes, piece, lod);
-  }
-
-  importStudio(fileName: string): Promise<ImportResult> {
-    return Promise.reject(new Error(`${fileName}: this test imports no Studio files`));
-  }
-
-  studioSource(fileName: string): Promise<StudioSource> {
-    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
-  }
-
-  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
-    return this.inner.rollingDiagnostics([], "standard");
-  }
-
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
-  }
-
-  blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
-    return this.inner.blueBrickLayout(bytes);
-  }
-
-  blueBrickParts(
-    bytes: Uint8Array,
-    targets: ReadonlyArray<BlueBrickPartTarget>,
-  ): Promise<BlueBrickPartPlacements> {
-    return this.inner.blueBrickParts(bytes, targets);
   }
 }
 
@@ -18713,11 +18565,7 @@ function importedRecord(
   };
 }
 
-class GatedModelImporter implements IModelImporter {
-  cancelImports(): void {}
-
-  async warmCompiler(): Promise<void> {}
-
+class GatedModelImporter extends StubbedImporterMethods implements IModelImporter {
   private result: ImportResult | null = null;
   private passing: {
     readonly gated: ReadonlyArray<string>;
@@ -18775,26 +18623,6 @@ class GatedModelImporter implements IModelImporter {
     onPlaced?: PlacementListener,
   ): Promise<ImportResult> {
     return this.importText(fileName, "", lod, onPlaced);
-  }
-
-  studioSource(fileName: string): Promise<StudioSource> {
-    return Promise.reject(new Error(`${fileName}: this test reads no Studio source`));
-  }
-
-  async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
-    return {};
-  }
-
-  layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
-    return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
-  }
-
-  blueBrickLayout(): Promise<BlueBrickLayout> {
-    return Promise.reject(new Error("this test imports no BlueBrick maps"));
-  }
-
-  blueBrickParts(): Promise<BlueBrickPartPlacements> {
-    return Promise.reject(new Error("this test imports no BlueBrick maps"));
   }
 }
 
