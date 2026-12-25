@@ -223,6 +223,13 @@ const NO_MOVES: ReadonlyArray<TrackMove> = [];
 const NO_CLEARING = (): ClearedBlock | null => null;
 const LOOP_BACK_PIECES = 4;
 
+interface MovedStroke {
+  readonly xLdu: number;
+  readonly zLdu: number;
+  readonly stroke: StrokePath;
+  points: number;
+}
+
 export type SupportedPiece = (
   frame: MoveFrame,
   pose: Pose16,
@@ -432,6 +439,8 @@ export class TrackDrag {
   private smartRoute: SmartRoute | null = null;
   private routeSmart: SmartRoute | null = null;
   private smartSkip: SmartSkip | null = null;
+  private readonly drawn: number[] = [];
+  private moved: MovedStroke | null = null;
   private skipBlocker = NO_OBSTACLE;
   private skipField: DragField | null = null;
   private skipFound: SmartSkip | null = null;
@@ -489,8 +498,30 @@ export class TrackDrag {
     return this.field;
   }
 
+  private readonly strokeMovedBy = (xLdu: number, zLdu: number): StrokePath => {
+    if (xLdu === 0 && zLdu === 0) return this.stroke;
+    let moved = this.moved;
+    if (!moved || moved.xLdu !== xLdu || moved.zLdu !== zLdu) {
+      const stroke = new StrokePath(
+        this.press.hitX + xLdu,
+        this.press.hitZ + zLdu,
+        STROKE_SPACING_LDU,
+      );
+      moved = { xLdu, zLdu, stroke, points: 0 };
+      this.moved = moved;
+    }
+    for (; moved.points < this.drawn.length; moved.points += 2) {
+      moved.stroke.extend(
+        (this.drawn[moved.points] ?? 0) + xLdu,
+        (this.drawn[moved.points + 1] ?? 0) + zLdu,
+      );
+    }
+    return moved.stroke;
+  };
+
   extend(hitX: number, hitZ: number): void {
     this.stroke.extend(hitX, hitZ);
+    this.drawn.push(hitX, hitZ);
     this.hitX = hitX;
     this.hitZ = hitZ;
     this.reroute();
@@ -555,7 +586,12 @@ export class TrackDrag {
   ): SmartRoute | null {
     if (!this.smart || this.seatsPending) return null;
     return this.smart.plan(
-      { pose: start, fixed: this.fromEnd !== null, owner: this.site.startOwner },
+      {
+        pose: start,
+        fixed: this.fromEnd !== null,
+        owner: this.site.startOwner,
+        strokeMovedBy: this.strokeMovedBy,
+      },
       this.stroke,
       this.field,
       followed,

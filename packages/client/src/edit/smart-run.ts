@@ -124,6 +124,7 @@ export interface SmartStart {
   readonly pose: Pose16;
   readonly fixed: boolean;
   readonly owner: number;
+  readonly strokeMovedBy: (xLdu: number, zLdu: number) => StrokePath;
 }
 
 export interface SmartRoute {
@@ -160,6 +161,7 @@ interface Crossed {
   readonly exit: Pose16;
   readonly exitArc: number;
   readonly owner: number;
+  readonly movedBy: PlanPoint | null;
 }
 
 interface Window {
@@ -194,6 +196,7 @@ interface StepFrom {
 
 interface StepIn {
   readonly stroke: StrokePath;
+  readonly movedBy: SmartStart["strokeMovedBy"];
   readonly field: DragField;
   readonly signature: string;
 }
@@ -424,14 +427,14 @@ export class SmartRun {
 
   private planned(
     start: SmartStart,
-    stroke: StrokePath,
+    drawn: StrokePath,
     field: DragField,
     followed: FollowedRun,
     goal: StrokeGoal | null,
   ): SmartRoute | null {
     const first = this.liftedAt(field, followed.blocker, NO_REPLACED);
     if (first === null) return null;
-    if (!this.strays(stroke)) {
+    if (!this.strays(drawn)) {
       return this.refused(
         start.pose,
         followed.blocker,
@@ -448,6 +451,7 @@ export class SmartRun {
     }
     const { clearance, support } = field;
     const base = clearance.count;
+    let stroke = drawn;
     try {
       let anchor = start.pose;
       let owner = start.owner;
@@ -471,7 +475,7 @@ export class SmartRun {
         const stepped = this.step(
           kind,
           { blocked: through, anchor, fixed, owner, segment, fromArc },
-          { stroke, field, signature },
+          { stroke, movedBy: start.strokeMovedBy, field, signature },
         );
         const { crossed } = stepped;
         if (!crossed) {
@@ -484,6 +488,7 @@ export class SmartRun {
           return this.refused(runStart, segment.blocker, base, noFit, miss);
         }
         if (!fixed) runStart = crossed.start;
+        if (crossed.movedBy) stroke = start.strokeMovedBy(crossed.movedBy.x, crossed.movedBy.z);
         if (kind === "leave") branched = true;
         moves.push(...crossed.lead, crossed.move);
         for (const placement of crossed.fit.replaces) {
@@ -766,15 +771,23 @@ export class SmartRun {
     kind: StepKind,
     from: StepFrom,
     window: Window,
-    { stroke, field, signature }: StepIn,
+    { stroke: drawn, movedBy: strokeMovedBy, field, signature }: StepIn,
   ): CrossedAt {
     const { clearance } = field;
-    const { tried, missed } = this.ranked(kind, from.blocked, stroke, window);
+    const { tried, missed } = this.ranked(kind, from.blocked, drawn, window);
     for (const fit of tried) {
       if (![...fit.replaces].every((placement) => this.liftableCached(placement))) continue;
-      const ends = this.carriedEnds(kind, fit, stroke, window);
+      const met = this.carriedEnds(kind, fit, drawn, window);
+      const movedBy = kind === "cross" && !from.fixed ? this.offStroke(drawn, fit, window) : null;
+      const stroke = movedBy ? strokeMovedBy(movedBy.x, movedBy.z) : drawn;
+      const ends = movedBy ? this.carriedEnds(kind, fit, stroke, window) : met;
       const id = clearance.add(fit.outline);
-      const lead = this.leadOf(kind, from, fit, ends, id, { stroke, field, signature });
+      const lead = this.leadOf(kind, from, fit, ends, id, {
+        stroke,
+        movedBy: strokeMovedBy,
+        field,
+        signature,
+      });
       const move = lead ? trackMove(fit.piece, ends.entry, ends.exit) : null;
       const laid = lead && move ? layMoves(lead.start, [...lead.moves, move]) : null;
       const placed = laid?.placed[laid.placed.length - 1];
@@ -792,6 +805,7 @@ export class SmartRun {
           exit: laid.end,
           exitArc: ends.exitArc,
           owner: id,
+          movedBy,
         },
         missed: null,
         miss: NO_FIT_MISS,
@@ -910,6 +924,16 @@ export class SmartRun {
     return forward
       ? { entry: a, exit: b, entryPose: poseA, entryArc: arcA, exitArc: arcB }
       : { entry: b, exit: a, entryPose: poseB, entryArc: arcB, exitArc: arcA };
+  }
+
+  private offStroke(stroke: StrokePath, fit: SmartFit, window: Window): PlanPoint | null {
+    this.project(stroke, fit.centreX, fit.centreZ, window);
+    const tangent = this.projection[PROJECTED_TANGENT] ?? Number.NaN;
+    const local = fit.piece.connectors[fit.carries[1]];
+    const outward = (fit.placement.heading + (local?.heading ?? 0)) * HEADING_RADIANS;
+    if (headingError("cross", outward, tangent) > HEADING_RADIANS / 2) return null;
+    stroke.pointAt(this.projection[PROJECTED_ARC] ?? window.fromArc, this.at);
+    return { x: fit.centreX - (this.at[0] ?? 0), z: fit.centreZ - (this.at[1] ?? 0) };
   }
 
   private connectorPose(fit: SmartFit, connector: number): Pose16 {
