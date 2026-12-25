@@ -26878,11 +26878,14 @@ it("constructs no typed array once warm while hovers slice, settle and publish, 
   const meshes = new PathGate(new BundleDirectoryFetcher(), new Set());
   const { editor, backend, frame } = await setTwoStudsIntoSet(meshes);
   const sweep = async () => {
+    let refused = 0;
     for (let x = 0; x <= 1_400; x += 20) {
       backend.aim(x, 320);
       editor.pointerMove(0, 0);
       await settledHover(editor, frame);
+      if (editor.snapshot().hover?.refusal) refused++;
     }
+    return refused;
   };
   const slicing = slowClock();
   try {
@@ -26896,18 +26899,12 @@ it("constructs no typed array once warm while hovers slice, settle and publish, 
   await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
     timeout: 60_000,
   });
-  const refusals = () => (editor.snapshot().hover?.refusal ? 1 : 0);
   let refused = 0;
   const sliced = slowClock();
   let constructed: number;
   try {
     constructed = await typedArraysConstructedDuring(async () => {
-      for (let x = 0; x <= 1_400; x += 20) {
-        backend.aim(x, 320);
-        editor.pointerMove(0, 0);
-        await settledHover(editor, frame);
-        refused += refusals();
-      }
+      refused = await sweep();
     });
   } finally {
     sliced.mockRestore();
