@@ -21,7 +21,7 @@ import {
   REPO_ROOT,
 } from "./git.ts";
 import { merge, newestFinishedMainCheck, openPullRequestOf, pullRequest } from "./github.ts";
-import { groupTester, mergeGitHubWouldMake, ownCheck, type Flake } from "./group.ts";
+import { groupTester, known, mergeGitHubWouldMake, ownCheck, type Flake } from "./group.ts";
 import { jobsToRunAgain } from "./retry.ts";
 import { runSteps } from "./run.ts";
 import { laneJobs, leftToMain, stepsFor, type Change, type LaneJob } from "./steps.ts";
@@ -155,14 +155,13 @@ function asked(
 ): Asked | LeftOut {
   const pull = pullRequest(number);
   if (pull.merged) return { number, why: "is merged already" };
-  git("fetch", "--quiet", "origin", `refs/pull/${number}/head`);
-  const head = git("rev-parse", "FETCH_HEAD");
+  const head = pull.head.sha;
+  refuseUnless(known(head), `the repository doesn't hold ${head}, the head of #${number}`);
   const refusal = (why: string): Asked => {
     return { number, head, title: pull.title, message: "", refused: why, ownCheck: NO_CHECK };
   };
   if (pull.state !== "open" || pull.draft) return refusal("isn't open and ready");
   if (pull.base.ref !== MAIN) return refusal(`targets ${pull.base.ref}, not ${MAIN}`);
-  if (pull.head.sha !== head) return refusal("was pushed to just now");
   if (failedCheck !== undefined) return refusal(failedCheck);
   if (mergedTree(mainTip, head) === null) {
     return refusal(`conflicts with ${MAIN}; merge ${MAIN} into it and push`);
@@ -224,6 +223,7 @@ async function land(
   try {
     while (waiting.length > 0) {
       const mainTip = fetched(MAIN);
+      git("fetch", "--quiet", "origin", ...waiting.map((number) => `refs/pull/${number}/head`));
       const answers = waiting.map((number) =>
         asked(number, mainTip, stopped.signal, failedChecks.get(number)),
       );

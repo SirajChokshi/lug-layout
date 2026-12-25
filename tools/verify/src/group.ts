@@ -101,7 +101,7 @@ function retriesJobs(tree: string): boolean {
   return git("show", `${tree}:${WORKFLOW_FILE}`).includes(RETRY_BRANCH_PREFIX);
 }
 
-function known(commit: string): boolean {
+export function known(commit: string): boolean {
   const here = (): boolean => succeeds("git", ["cat-file", "-e", `${commit}^{commit}`]);
   return here() || (succeeds("git", ["fetch", "--quiet", "origin", commit]) && here());
 }
