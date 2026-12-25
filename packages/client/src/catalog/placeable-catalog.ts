@@ -109,6 +109,7 @@ import { boxOfInstances, studPrimitiveBoxes } from "../running-gear/instance-box
 import {
   fileColorCodes,
   recolored,
+  recoloredParts,
   withFileColorCodes,
   type FileColorCodes,
   type FileColored,
@@ -1110,8 +1111,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private installMerged(palette: MergedParts, before: number): void {
     if (this.palette !== palette || this.installedColors === 0) return;
     this.backend.addParts(palette.parts.slice(before));
+    this.installColors();
+  }
+
+  private installColors(): void {
     const colors = this.colors();
-    if (colors.size === this.installedColors) return;
+    if (this.installedColors === 0 || colors.size === this.installedColors) return;
     this.installedColors = colors.size;
     this.backend.setColors(colors.toPaletteColors(), colors.ldrawColors());
   }
@@ -1619,7 +1624,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const palette = this.requirePalette();
     const before = palette.parts.length;
     const model = inFileColors(authored, fileColorCodes(parts.fileColors, this.colors()));
-    const remapped = palette.remap(model, set.parts);
+    this.installColors();
+    const remapped = palette.remap(model, recoloredParts(set.parts, model));
     const credit = {
       name: file.name,
       source: `${IMPORTED_SOURCE} ${file.name}`,
@@ -2154,7 +2160,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     for (const { partId, source: from } of result.compiled) this.compiledSources.set(partId, from);
     const palette = this.requirePalette();
     const before = palette.parts.length;
-    const remapped = palette.remap(model, set.parts);
+    this.installColors();
+    const remapped = palette.remap(model, recoloredParts(set.parts, model));
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
     const kept = assembly.nodeWithToken(spec.keep);
     const label =
