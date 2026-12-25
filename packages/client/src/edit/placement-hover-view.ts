@@ -56,6 +56,8 @@ function sectionProfile(code: number): SectionProfile {
       return "finger";
     case COMPILER_WIRE.section.sphere:
       return "sphere";
+    case COMPILER_WIRE.section.box:
+      return "box";
     default:
       throw new RangeError(`snap section code ${code} has no profile`);
   }
@@ -71,9 +73,10 @@ export function connectorKind(
   const first = shapes.firstSection(shape);
   const sections: ConnectorSectionView[] = [];
   for (let s = first; s < first + shapes.sectionCount(shape); s++) {
+    const profile = sectionProfile(shapes.internedCode(s));
     sections.push({
-      profile: sectionProfile(shapes.internedCode(s)),
-      sizeLdu: shapes.internedSize(s),
+      profile,
+      sizeLdu: profile === "box" ? 0 : shapes.internedSize(s),
       lengthLdu: shapes.span(s),
     });
   }

@@ -1,4 +1,4 @@
-use brick_connect::SnapShape;
+use brick_connect::{SnapShape, BOX};
 use rustc_hash::FxHashMap;
 
 use crate::axis::Axis;
@@ -268,6 +268,9 @@ fn engagement(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> 
         from: start.min(end),
         to: start.max(end),
         radius: widest,
+        whole_parts: shapes
+            .get(own as usize)
+            .is_some_and(|shape| shape.sections().any(|section| section.code == BOX)),
     }
 }
 
