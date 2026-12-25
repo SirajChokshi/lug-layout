@@ -72,6 +72,7 @@ import {
 } from "@brr/storage";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { eventDraft } from "../event/event-details.ts";
@@ -79,6 +80,7 @@ import { NO_PLANS } from "../plan/plan-document.ts";
 import {
   CONTRIBUTOR_ROSTER,
   EDITOR,
+  INPUT_CONTROLLER,
   EDITOR_CAMERA,
   EVENT_DETAILS,
   LAYER_SERVICE,
@@ -297,6 +299,10 @@ class BaseplateWorld implements IEditedWorld {
 
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>> {
     return this.load(stored, "", async () => undefined);
+  }
+
+  settleGesture(): Promise<boolean> {
+    return Promise.resolve(true);
   }
 
   async addArrived(): Promise<ReadonlyArray<Issue>> {
@@ -1302,6 +1308,12 @@ class RecordingWorldSaves implements IWorldSaves {
   }
 
   listen(): () => void {
+    return () => undefined;
+  }
+
+  tell(): void {}
+
+  hear(): () => void {
     return () => undefined;
   }
 }
@@ -3625,7 +3637,13 @@ async function sessionOnIndexedDb({
   edited = new BaseplateWorld(),
 }: IndexedDbTab = {}) {
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "disclaimer",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
   container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
   container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
   container.rebind(INDEXED_DB).toConstantValue(origin);
@@ -5208,6 +5226,191 @@ describe("a stale tab without Web Locks", () => {
       stored: await storedColumns(origin, id),
     }).toEqual({ savedElsewhere: false, readOnly: false, stored: [0, 1, 2] });
   });
+});
+
+function refusedReasons(container: Container) {
+  return (
+    container
+      .get(OUTCOMES)
+      .latest()
+      ?.outcome.reasons.map(({ code }) => code) ?? []
+  );
+}
+
+describe("two tabs taking turns editing one world", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("closes every broadcast channel the editing and the following tab opened once both sessions are disposed", async () => {
+    const opened = new Set<BroadcastChannel>();
+    class CountingChannel extends BroadcastChannel {
+      constructor(name: string) {
+        super(name);
+        opened.add(this);
+      }
+
+      override close(): void {
+        opened.delete(this);
+        super.close();
+      }
+    }
+    vi.stubGlobal("BroadcastChannel", CountingChannel);
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const second = await sessionOnIndexedDb({ origin });
+    const taken = await second.session.takeEditing();
+    const openBeforeDispose = opened.size;
+
+    first.session.dispose();
+    second.session.dispose();
+
+    expect({
+      taken,
+      readOnly: [first.session.view().readOnly, second.session.view().readOnly],
+      openBeforeDispose: openBeforeDispose > 0,
+      stillOpen: [...opened].map((channel) => channel.name),
+    }).toEqual({
+      taken: true,
+      readOnly: [true, false],
+      openBeforeDispose: true,
+      stillOpen: [],
+    });
+  }, 30_000);
+
+  it("moves editing to the following tab with the editing tab's last edit saved, and hands it back when that tab asks", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const second = await sessionOnIndexedDb({ origin });
+    const following = second.container.get(INPUT_CONTROLLER).followingOtherTab();
+    first.session.placementsEdited(first.edited.place(1));
+
+    const taken = await second.session.takeEditing();
+    const afterTake = {
+      first: first.session.view().readOnly,
+      second: second.session.view().readOnly,
+      shown: second.edited.placements,
+    };
+    second.session.placementsEdited(second.edited.place(2));
+    const back = await first.session.takeEditing();
+
+    expect({
+      following,
+      taken,
+      afterTake,
+      back,
+      first: first.session.view().readOnly,
+      second: second.session.view().readOnly,
+      shown: first.edited.placements,
+    }).toEqual({
+      following: true,
+      taken: true,
+      afterTake: { first: true, second: false, shown: 2 },
+      back: true,
+      first: false,
+      second: true,
+      shown: 3,
+    });
+  }, 30_000);
+
+  it("leaves editing where it is, and says so, when the editing tab can't save its edits", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const second = await sessionOnIndexedDb({ origin });
+    vi.spyOn(first.repository, "save").mockRejectedValue(new Error("the disk failed"));
+    first.session.placementsEdited(first.edited.place(1));
+    await vi.waitFor(() => expect(first.session.view().world?.save).toBe("failed"));
+
+    const taken = await second.session.takeEditing();
+
+    expect({
+      taken,
+      first: first.session.view().readOnly,
+      unsaved: first.session.view().unsavedEdits,
+      second: second.session.view().readOnly,
+      said: refusedReasons(second.container),
+    }).toEqual({
+      taken: false,
+      first: false,
+      unsaved: true,
+      second: true,
+      said: [REASON.otherTabKeptEditing],
+    });
+  }, 30_000);
+
+  it("isn't asked for by a tab that another tab's newer save left stale in a browser without Web Locks, so the newer tab keeps editing", async () => {
+    vi.stubGlobal("navigator", {});
+    const origin = new IDBFactory();
+    const stale = await sessionOnIndexedDb({ origin });
+    stale.session.placementsEdited(stale.edited.place(0));
+    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    const newer = await sessionOnIndexedDb({ origin });
+    stale.session.placementsEdited(stale.edited.place(1));
+    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    newer.session.placementsEdited(newer.edited.place(2));
+    await vi.waitFor(() => expect(newer.session.view().world?.save).toBe("failed"));
+    newer.container.get(EDITOR);
+    const following = newer.container.get(INPUT_CONTROLLER).followingOtherTab();
+
+    const taken = await newer.session.takeEditing();
+    stale.session.placementsEdited(stale.edited.place(3));
+    await vi.waitFor(() => expect(stale.session.view().unsavedEdits).toBe(false));
+    const id = stale.session.view().world?.id ?? "";
+    const stored = await stale.repository.read(id);
+
+    expect({
+      savedElsewhere: newer.session.view().savedElsewhere,
+      following,
+      taken,
+      said: refusedReasons(newer.container),
+      newer: newer.session.view().readOnly,
+      stale: stale.session.view().readOnly,
+      stored: stored.ok
+        ? stored.value.shards.flatMap((shard) => shard.placements.map((p) => p.x / BASEPLATE_LDU))
+        : null,
+    }).toEqual({
+      savedElsewhere: true,
+      following: false,
+      taken: false,
+      said: [REASON.savedElsewhere],
+      newer: true,
+      stale: false,
+      stored: [0, 1, 3],
+    });
+  }, 30_000);
+
+  it("gives editing to the following tab when the tab that had it lets the world go", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const second = await sessionOnIndexedDb({ origin });
+    expect(await second.session.takeEditing()).toBe(true);
+
+    await second.session.newWorld("Other");
+    await vi.waitFor(() => expect(first.session.view().readOnly).toBe(false));
+    first.session.placementsEdited(first.edited.place(1));
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const id = first.session.view().world?.id ?? "";
+    const stored = await first.repository.read(id);
+
+    expect({
+      save: first.session.view().world?.save,
+      stored: stored.ok
+        ? stored.value.shards.flatMap((shard) => shard.placements.map((p) => p.x / BASEPLATE_LDU))
+        : null,
+    }).toEqual({ save: "saved", stored: [0, 1] });
+  }, 30_000);
 });
 
 describe("floor-plan underlay", () => {
