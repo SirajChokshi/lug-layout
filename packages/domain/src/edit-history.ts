@@ -439,17 +439,7 @@ export class EditHistory {
   }
 
   placeConsist(pose: ConsistPose): AppliedEdit {
-    return this.record({
-      kind: "place",
-      changes: [],
-      consists: [{ ref: new TrainRef(this), before: null, after: pose, ridesAlong: false }],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes: null,
-      event: null,
-      layers: null,
-      groups: null,
-    });
+    return this.commitConsist("place", { consist: null, to: pose });
   }
 
   replaceConsist(
@@ -457,35 +447,15 @@ export class EditHistory {
     pose: ConsistPose,
     kind: "place" | "move" = "place",
   ): AppliedEdit {
-    const ref = this.ownConsist(consist);
-    if (!ref.handle?.live) throw new Error("consist is not on the layout");
-    return this.record({
-      kind,
-      changes: [],
-      consists: [{ ref, before: ref.handle.pose, after: pose, ridesAlong: false }],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes: null,
-      event: null,
-      layers: null,
-      groups: null,
-    });
+    return this.commitConsist(kind, { consist, to: pose });
   }
 
   removeConsist(consist: ConsistRef): AppliedEdit {
-    const ref = this.ownConsist(consist);
-    if (!ref.handle?.live) throw new Error("consist is not on the layout");
-    return this.record({
-      kind: "remove",
-      changes: [],
-      consists: [{ ref, before: ref.handle.pose, after: null, ridesAlong: false }],
-      track: NO_TRACK_CHANGE,
-      plan: null,
-      notes: null,
-      event: null,
-      layers: null,
-      groups: null,
-    });
+    return this.commitConsist("remove", { consist, to: null });
+  }
+
+  private commitConsist(kind: EditKind, request: ConsistRequest): AppliedEdit {
+    return this.commit(kind, [], NO_TRACK_CHANGE, null, null, null, [request]);
   }
 
   layerEdit(change: LayerChange): AppliedEdit {

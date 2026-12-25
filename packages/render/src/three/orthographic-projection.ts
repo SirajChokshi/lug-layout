@@ -1,22 +1,10 @@
-import {
-  WebGLCoordinateSystem,
-  WebGPUCoordinateSystem,
-  type OrthographicCamera,
-} from "three/webgpu";
+import { WebGLCoordinateSystem, type OrthographicCamera } from "three/webgpu";
 
 export function writeOrthographicProjection(
   camera: OrthographicCamera,
   projection: Float64Array,
 ): void {
-  const view = camera.view;
   const coordinateSystem = camera.coordinateSystem;
-  if (
-    (view !== null && view.enabled) ||
-    (coordinateSystem !== WebGLCoordinateSystem && coordinateSystem !== WebGPUCoordinateSystem)
-  ) {
-    camera.updateProjectionMatrix();
-    return;
-  }
   const doubleZoom = 2 * camera.zoom;
   const halfWidth = (camera.right - camera.left) / doubleZoom;
   const halfHeight = (camera.top - camera.bottom) / doubleZoom;
