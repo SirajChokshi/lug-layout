@@ -4189,6 +4189,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly planTrack: PlanTrackFacts = {
     overlapOf: (model, mated) => this.trackOverlapOf(model, mated),
     tableCovered: (model) => this.tableCoveredUnder(model),
+    offGrid: (model) => this.trackWorld.tracksOffGrid(model),
   };
   private readonly heldTrackPose: HeldTrackPose = { turn: null, xStuds: 0, zStuds: 0, yPlates: 0 };
   private readonly probeSeatsStud = (cellX: number, cellZ: number, baseLdu: number): boolean => {
@@ -5829,8 +5830,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.reportClearance();
     this.clearanceDirty = true;
     this.publishTrainClearance();
-    this.trackWorld.refreshCrossings();
+    this.refreshCrossings();
     this.showMarkers();
+  }
+
+  private refreshCrossings(): void {
+    this.trackWorld.refreshCrossings();
+    const { laid, carriers } = this.trackWorld.trackOverRoad();
+    this.plans.setTrackOverRoad(laid, carriers);
   }
 
   private forgetLayout(): void {
@@ -5841,7 +5848,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
       this.plans.setRaisedTrack(NO_RAISED_TRACK, NO_RAISED_TRACK);
     }
-    this.trackWorld.refreshCrossings();
+    this.refreshCrossings();
     this.showMarkers();
   }
 
