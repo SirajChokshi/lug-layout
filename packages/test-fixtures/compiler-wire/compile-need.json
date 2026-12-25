@@ -402,6 +402,24 @@
               "file": "p/stud15.dat",
               "stud": true,
               "title": "Stud Truncated Laterally Straight 40D for Round  2 x  2 Parts"
+            },
+            {
+              "derivation": "8-8sphe of radius 8 centred on the origin, on a radius-4 bar; the ball's centre is the origin",
+              "file": "p/joint8ball.dat",
+              "snaps": ["SNAP_GEN [gender=M] [bounding=sph 8] [match=size] [placement=free]"],
+              "title": "Joint-8 Ball with Straight Bar"
+            },
+            {
+              "derivation": "socket lips mirrored about y = 0 and x = 0 around the origin; the shadow of 98263 and 63082 centres its sph 8 socket on this primitive's origin",
+              "file": "p/joint8socket2.dat",
+              "snaps": ["SNAP_GEN [gender=F] [bounding=sph 8] [match=size] [placement=free]"],
+              "title": "Joint-8 Socket Free Square"
+            },
+            {
+              "derivation": "socket lips above and below the origin; its HELP places joint8ball.dat at the origin, and joint8socket1.dat is only this primitive",
+              "file": "p/joint8socket3.dat",
+              "snaps": ["SNAP_GEN [gender=F] [bounding=sph 8] [match=size] [placement=free]"],
+              "title": "Joint-8 Socket with Friction without Backside"
             }
           ],
           "source": {
