@@ -336,6 +336,12 @@ export const PlacedCatalogTrack = v.pipe(
 );
 export type PlacedCatalogTrack = v.InferOutput<typeof PlacedCatalogTrack>;
 
+export const RailRides = v.strictObject({
+  railPart: v.string(),
+  ends: v.array(v.array(v.string())),
+});
+export type RailRides = v.InferOutput<typeof RailRides>;
+
 export const TrackCatalog = v.pipe(
   v.object({
     n: v.literal(ZETA16_ORDER),
@@ -347,6 +353,14 @@ export const TrackCatalog = v.pipe(
         v.array(Integer),
         v.description(
           "the LDraw colours the pinned LDConfig.ldr names electric contacts; a rail drawn in one carries power",
+        ),
+      ),
+    ),
+    railRides: v.optional(
+      v.pipe(
+        v.array(RailRides),
+        v.description(
+          "the pinned library's railway wheelsets that ride each rail's heads, from the track gate; a connector's railPart names its rail",
         ),
       ),
     ),
