@@ -257,6 +257,7 @@ export class LocalStorageHotbarStore implements IHotbarStore {
 export interface IHotbar {
   subscribe(listener: () => void): () => void;
   snapshot(): Hotbar;
+  kept(): Hotbar;
   pick(slot: number): void;
   togglePin(slot: number): void;
 }
@@ -293,6 +294,10 @@ export class HotbarService implements IHotbar {
 
   snapshot(): Hotbar {
     return this.shown;
+  }
+
+  kept(): Hotbar {
+    return this.hotbar;
   }
 
   pick(slot: number): void {

@@ -298,7 +298,7 @@ export interface GroundSettings {
   readonly underlay?: GroundUnderlay;
 }
 
-export type GuideKind = "ruler" | "axis" | "draft" | "refused";
+export type GuideKind = "ruler" | "axis" | "draft" | "refused" | "added" | "removed" | "moved";
 
 export interface GuideSegment {
   readonly kind: GuideKind;
@@ -406,6 +406,7 @@ export interface ISceneBackend {
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
+  setVersionGuides(segments: Float64Array, count: number): void;
   setNoteShapes(shapes: NoteShapes): void;
   setEnvelope(shape: EnvelopeShape | null): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;

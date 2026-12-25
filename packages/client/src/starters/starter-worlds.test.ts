@@ -51,6 +51,7 @@ import {
 import {
   WORLD_REPOSITORY,
   type IWorldRepository,
+  type StoredNames,
   type StoredWorld,
   type StoredWorldCheck,
   type WorldChange,
@@ -178,6 +179,7 @@ class HeadlessBackend implements ISceneBackend {
   setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -364,8 +366,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return undefined;
   }
 
-  async importNumbers(): Promise<ReadonlyMap<string, ReadonlyArray<number>>> {
-    return new Map();
+  async importNames(): Promise<StoredNames> {
+    return { stored: new Map(), taken: new Map() };
   }
 }
 
