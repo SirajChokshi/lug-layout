@@ -5070,4 +5070,64 @@ describe("worlds and models left unreachable", () => {
     expect(await importing).toMatchObject({ kind: "added" });
     expect(whileImporting).toBe(1);
   });
+
+  it("saves an edit made while a world file is still being read, and keeps it when the new world takes over", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const { bytes } = await shedArchive(repository);
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const id = session.view().world?.id ?? "";
+    const landing = Promise.withResolvers<void>();
+    const readArchive = repository.readArchive.bind(repository);
+    vi.spyOn(repository, "readArchive").mockImplementation(async (input) => {
+      await landing.promise;
+      return readArchive(input);
+    });
+    const storedPlacements = async () => {
+      const stored = await repository.read(id);
+      return stored.ok ? stored.value.manifest.placements : null;
+    };
+    const importing = session.importWorld(bytes);
+    await vi.waitFor(() => expect(repository.readArchive).toHaveBeenCalled());
+
+    session.placementsEdited(edited.place(1));
+    const whileReading = await vi
+      .waitFor(async () => expect(await storedPlacements()).toBe(2))
+      .then(storedPlacements, storedPlacements);
+    landing.resolve();
+
+    expect(await importing).toBe(true);
+    expect(session.view().world?.id).not.toBe(id);
+    expect({ whileReading, after: await storedPlacements() }).toEqual({
+      whileReading: 2,
+      after: 2,
+    });
+  });
+
+  it("says it's saving, not saved, while an edit waits behind another file action", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const landing = Promise.withResolvers<void>();
+    const list = repository.list.bind(repository);
+    vi.spyOn(repository, "list").mockImplementation(async () => {
+      await landing.promise;
+      return list();
+    });
+    const { bytes } = await shedArchive(repository);
+    const importing = session.importWorld(bytes);
+    await vi.waitFor(() => expect(repository.list).toHaveBeenCalled());
+
+    session.placementsEdited(edited.place(0));
+    const said = await vi
+      .waitFor(() => expect(session.view().world?.save).toBe("saving"))
+      .then(
+        () => session.view().world?.save,
+        () => session.view().world?.save,
+      );
+    landing.resolve();
+    await importing;
+
+    expect(said).toBe("saving");
+  });
 });

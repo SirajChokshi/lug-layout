@@ -1574,6 +1574,9 @@ export class WorldSession implements IWorldSession {
   }
 
   private saveInTurn(): void {
+    if (this.current && this.unsavedContent() && this.state.world?.save === "saved") {
+      this.setWorldView(this.current, { save: "saving" });
+    }
     if (this.savesDuringAction === null) {
       void this.inFileQueue(() => this.saveNow());
     } else {
@@ -3788,7 +3791,7 @@ export class WorldSession implements IWorldSession {
   ): Promise<void> {
     const started = performance.now();
     const kept = await this.keepOpenWorld();
-    const archive = await read();
+    const archive = await this.savingMeanwhile(read);
     if (!archive.ok) throw issuesError(archive.issues);
     const { manifest, shards, notes, imports } = archive.value;
     const decoded = storedContents(manifest, shards, notes);
