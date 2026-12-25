@@ -431,6 +431,12 @@ function holdsMarkers(
   return true;
 }
 
+function padTile(tile: MarkerTile, margin: number): void {
+  tile.bounds.sphereOf(tile.geometry);
+  const sphere = tile.geometry.boundingSphere;
+  if (sphere) sphere.radius += margin;
+}
+
 function disposeMesh(mesh: Mesh): void {
   mesh.geometry.dispose();
   mesh.dispose();
@@ -552,7 +558,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private filling: Group | null = null;
   private readonly overlays = new Group();
   private readonly markerGroup = new Group();
+  private readonly worldMarkerGroup = new Group();
   private markerTiles = new Map<number, MarkerTile>();
+  private worldMarkers: MarkerTile | null = null;
+  private worldMarkersStale = false;
   private markerPaddingScale = -1;
   private readonly trackJoins = new PlanTrackJoins();
   private readonly markerLduPerPx = uniform(new Vector2(1, 0));
@@ -591,8 +600,16 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.standIns.visible = false;
     this.markerGroup.matrixAutoUpdate = false;
     this.markerGroup.visible = false;
+    this.worldMarkerGroup.matrixAutoUpdate = false;
+    this.worldMarkerGroup.visible = false;
     this.overlays.matrixAutoUpdate = false;
-    this.overlays.add(this.markerGroup, this.trackJoins.group, this.held.group, this.fitHeld);
+    this.overlays.add(
+      this.markerGroup,
+      this.worldMarkerGroup,
+      this.trackJoins.group,
+      this.held.group,
+      this.fitHeld,
+    );
     this.root.add(this.overlays);
   }
 
@@ -699,12 +716,28 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.markerAnchorX = 0;
     this.markerAnchorZ = 0;
     this.placeGroup(this.markerGroup, 0, 0);
+    this.worldMarkersStale = true;
+    if (this.worldMarkerGroup.visible) this.refreshWorldMarkers();
     this.padMarkerTiles();
+  }
+
+  private refreshWorldMarkers(): void {
+    if (!this.worldMarkersStale) return;
+    this.worldMarkersStale = false;
+    const markers = [...this.markerTiles.values()].flatMap((tile) => tile.markers);
+    const all = markers.map((_, m) => m);
+    const held = this.worldMarkers;
+    if (held && holdsMarkers(held.markers, markers, all)) return;
+    if (held) disposeMesh(held.mesh);
+    this.worldMarkers =
+      all.length === 0 ? null : this.addMarkerTile(markers, all, this.worldMarkerGroup);
+    this.padWorldMarkers();
   }
 
   private addMarkerTile(
     markers: ReadonlyArray<EdgeMarker>,
     tile: ReadonlyArray<number>,
+    group: Group = this.markerGroup,
   ): MarkerTile {
     const head = markers[tile[0] ?? 0];
     if (!head) throw new Error("a marker tile holds no marker");
@@ -742,17 +775,24 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     mesh.renderOrder = PLAN_MARKER_RENDER_ORDER;
     mesh.position.set(anchorX, 0, anchorZ);
     mesh.updateMatrix();
-    this.markerGroup.add(mesh);
-    return { mesh, geometry, bounds, markers: tile.map((index) => markers[index] ?? head) };
+    group.add(mesh);
+    return {
+      mesh,
+      geometry,
+      bounds,
+      markers: tile.map((index) => markers[index] ?? head),
+    };
   }
 
   private padMarkerTiles(): void {
     const margin = (LEAST_MARKER_PX * this.lduPerPx.value.x) / 2;
-    for (const tile of this.markerTiles.values()) {
-      tile.bounds.sphereOf(tile.geometry);
-      const sphere = tile.geometry.boundingSphere;
-      if (sphere) sphere.radius += margin;
-    }
+    for (const tile of this.markerTiles.values()) padTile(tile, margin);
+    this.padWorldMarkers();
+  }
+
+  private padWorldMarkers(): void {
+    if (this.worldMarkers)
+      padTile(this.worldMarkers, (LEAST_MARKER_PX * this.lduPerPx.value.x) / 2);
   }
 
   setTrackJoins(joins: ReadonlyArray<TrackJoinMarker>): void {
@@ -850,6 +890,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       this.placeGroup(batch.standIn, batch.originX, batch.originZ);
     }
     this.placeGroup(this.markerGroup, this.markerAnchorX, this.markerAnchorZ);
+    this.placeGroup(this.worldMarkerGroup, 0, 0);
     this.held.rebase(renderOriginX, renderOriginZ);
     this.fitHeld.visible = false;
     this.trackJoins.rebase(renderOriginX, renderOriginZ);
@@ -867,12 +908,15 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.lduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
     this.markerLduPerPx.value.x = scale[PLAN_LDU_PER_PX] ?? 0;
     this.trackJoins.setScale(scale);
-    this.markerGroup.visible = true;
     if (this.lduPerPx.value.x !== this.markerPaddingScale) {
       this.markerPaddingScale = this.lduPerPx.value.x;
       this.padMarkerTiles();
     }
     const detail = detailAt(scale);
+    const far = detail === NO_DETAIL;
+    this.markerGroup.visible = !far;
+    this.worldMarkerGroup.visible = far;
+    if (far) this.refreshWorldMarkers();
     if (detail === this.detail) return;
     this.detail = detail;
     for (const batch of this.batches.values()) {

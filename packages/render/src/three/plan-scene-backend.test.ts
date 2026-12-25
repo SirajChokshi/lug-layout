@@ -531,7 +531,83 @@ describe("the plan scene", () => {
     });
   });
 
-  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour, however far the plan is zoomed out", () => {
+  it("draws every edge marker in one world-wide draw at the far tier and in chunk tiles once zoomed in", () => {
+    const backend = backendWithPalette();
+    backend.setMarkers([
+      { box: markerBox(0), kind: "joined" },
+      { box: markerBox(3 * CHUNK_LDU), kind: "open" },
+      { box: markerBox(6 * CHUNK_LDU), kind: "ramp" },
+    ]);
+    const [overlays] = backend.plan.root.children;
+    const drawn = () =>
+      (overlays?.children ?? [])
+        .filter((group) => group.visible)
+        .flatMap((group) => group.children.filter((mesh) => mesh.visible))
+        .map((mesh) => (mesh as Mesh).geometry as InstancedBufferGeometry)
+        .filter((geometry) => geometry.hasAttribute("markerBox"))
+        .map((geometry) => geometry.instanceCount);
+    backend.plan.prepare(planScale(1, 20));
+    const farOut = drawn();
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 0.5));
+    const near = drawn();
+    backend.plan.prepare(planScale(1, 20));
+    const farAgain = drawn();
+
+    expect({ farOut, near, farAgain }).toEqual({
+      farOut: [3],
+      near: [1, 1, 1],
+      farAgain: [3],
+    });
+  });
+
+  it("updates the far tier's world-wide marker draw when markers change and keeps it when they don't", () => {
+    const backend = backendWithPalette();
+    const near = { box: markerBox(0), kind: "joined" } as const;
+    const far = { box: markerBox(3 * CHUNK_LDU), kind: "open" } as const;
+    backend.setMarkers([near, far]);
+    backend.plan.prepare(planScale(1, 20));
+    const [overlays] = backend.plan.root.children;
+    const world = () =>
+      (overlays?.children ?? [])
+        .filter((group) => group.visible)
+        .flatMap((group) => group.children)
+        .filter((mesh) => (mesh as Mesh).geometry.hasAttribute("markerBox")) as Mesh[];
+    const [first] = world();
+    backend.setMarkers([
+      { ...near, box: { ...near.box } },
+      { ...far, box: { ...far.box } },
+    ]);
+    const [unchanged] = world();
+    backend.setMarkers([
+      near,
+      { ...far, kind: "mismatch" },
+      { box: markerBox(6 * CHUNK_LDU), kind: "flush" },
+    ]);
+    const [changed] = world();
+    const geometry = changed?.geometry as InstancedBufferGeometry | undefined;
+    const colors = Array.from(geometry?.getAttribute("markerColor").array ?? []);
+    const [red = 0, green = 0, blue = 0] = new Color(0xe0202a).toArray();
+
+    expect({
+      keptWhenUnchanged: unchanged === first,
+      draws: world().length,
+      count: geometry?.instanceCount,
+      showsChangedKind: colors.some(
+        (_, i) =>
+          i % 4 === 0 &&
+          Math.abs((colors[i] ?? 0) - red) < 1e-6 &&
+          Math.abs((colors[i + 1] ?? 0) - green) < 1e-6 &&
+          Math.abs((colors[i + 2] ?? 0) - blue) < 1e-6,
+      ),
+    }).toEqual({
+      keptWhenUnchanged: true,
+      draws: 1,
+      count: 3,
+      showsChangedKind: true,
+    });
+  });
+
+  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour", () => {
     const backend = backendWithPalette();
     backend.setMarkers([
       { box: markerBox(0), kind: "joined" },
@@ -541,8 +617,6 @@ describe("the plan scene", () => {
     ]);
     const [overlays] = backend.plan.root.children;
     const [markers] = overlays?.children ?? [];
-    backend.plan.prepare(planScale(1, 1));
-    const shownWhileSmall = markers?.visible;
     backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
     const meshes = markers?.children ?? [];
     const geometry = (meshes[0] as Mesh | undefined)?.geometry as InstancedBufferGeometry;
@@ -553,13 +627,11 @@ describe("the plan scene", () => {
     ]);
 
     expect({
-      shownWhileSmall,
       shown: markers?.visible,
       draws: meshes.length,
       count: geometry.instanceCount,
       colors,
     }).toEqual({
-      shownWhileSmall: true,
       shown: true,
       draws: 1,
       count: 4,
