@@ -4,7 +4,6 @@ export interface KeyChord {
   readonly key: string;
   readonly mod?: boolean;
   readonly shift?: boolean;
-  readonly alt?: boolean;
 }
 
 export interface KeyInput {
@@ -46,7 +45,7 @@ export function chordMatches(chord: KeyChord, input: KeyInput): boolean {
   const key = normalKey(input.key);
   if (key !== chord.key) return false;
   if ((input.ctrlKey || input.metaKey) !== (chord.mod ?? false)) return false;
-  if (input.altKey !== (chord.alt ?? false)) return false;
+  if (input.altKey) return false;
   return !shiftCounts(key) || input.shiftKey === (chord.shift ?? false);
 }
 
@@ -55,10 +54,9 @@ export function altKeyName(platform: KeyPlatform): string {
 }
 
 export function chordKeys(chord: KeyChord, platform: KeyPlatform): ReadonlyArray<string> {
-  const [mod, shift, alt] = MODIFIER_NAMES[platform];
+  const [mod, shift] = MODIFIER_NAMES[platform];
   const keys: string[] = [];
   if (chord.mod) keys.push(mod);
-  if (chord.alt) keys.push(alt);
   if (chord.shift) keys.push(shift);
   keys.push(KEY_NAMES[chord.key] ?? chord.key.toUpperCase());
   return keys;

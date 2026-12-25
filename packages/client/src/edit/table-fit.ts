@@ -89,7 +89,7 @@ export class TableFit {
       if (region === undefined || !placementInside(region, at, 0)) continue;
       if ((verdict & OVERHANGS) === 0 && !this.boundOnTables(region, catalogIndex, pose)) {
         outline ??= this.outlineAt(catalogIndex, pose);
-        if (trackOffTables(region, at, 0, outline, this.scratch)) verdict |= OVERHANGS;
+        if (trackOffTables(region, at, 0, outline)) verdict |= OVERHANGS;
       }
       if (
         (verdict & CROSSES_SEAM) === 0 &&
