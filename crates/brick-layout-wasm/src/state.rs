@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 55;
+pub const PROTOCOL: u32 = 56;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -70,7 +70,7 @@ pub struct State {
     #[cfg(feature = "roads")]
     pub(crate) roads: crate::roads::Roads,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
-    detail: u32,
+    pub(crate) detail: u32,
     pub(crate) shapes: Shapes,
     pub(crate) world: World,
     pub(crate) proposals: Proposals,
