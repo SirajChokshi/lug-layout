@@ -4304,6 +4304,34 @@ describe("layers", () => {
     });
   }, 120_000);
 
+  it("shows the selected note's own layer in the Notes panel's layer list and moves the note to the layer picked there, one undo step that leaves the layer for new notes as it was", async () => {
+    const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const signs = container.get(LAYER_SERVICE).create("Signs", "notes");
+    if (!signs.ok) throw new Error("the layer wasn't created");
+    const shown = () => ({
+      listed: editor.snapshot().noteTool?.layer,
+      zones: zones(annotations).map((zone) => zone.layer),
+    });
+    editor.setNoteTool("zone");
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+    const drawn = shown();
+    container.get(NOTE_EDIT_SESSION).setLayer(signs.value);
+    const moved = shown();
+    editor.undo(0);
+    const undone = shown();
+    editor.cancelGesture();
+    const deselected = shown();
+
+    expect({ drawn, moved, undone, deselected }).toEqual({
+      drawn: { listed: NOTES_LAYER.id, zones: [NOTES_LAYER.id] },
+      moved: { listed: signs.value, zones: [signs.value] },
+      undone: { listed: NOTES_LAYER.id, zones: [NOTES_LAYER.id] },
+      deselected: { listed: NOTES_LAYER.id, zones: [NOTES_LAYER.id] },
+    });
+  }, 240_000);
+
   it("snaps a saved ruler only to models on shown layers: on a user's own model whose layer is hidden its end is free, and once shown it attaches", async () => {
     const { editor, backend, annotations, placed, container } = await noteToolEditor();
     const layers = container.get(LAYER_SERVICE);
