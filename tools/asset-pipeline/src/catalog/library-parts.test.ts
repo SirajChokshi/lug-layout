@@ -104,6 +104,12 @@ const partGroups = new Map([
   ["3471", "Plants & Trees"],
 ]);
 
+const partNames = new Map([
+  ["3001", "Brick 2 x 4 with Tubes, 1 1/3 High [Farmer's]"],
+  ["3471", "Tree Pine Large 4 x 4 x 6 2/3"],
+  ["3010", "Brick 1 x 4"],
+]);
+
 const derived = deriveLibraryParts(
   {
     ldrawParts,
@@ -112,6 +118,7 @@ const derived = deriveLibraryParts(
     inventoryColors: inventoryColorCounts(inventoryCsv),
     ldrawColors: new Set([1, 2, 4, 15, 71, 151]),
     partGroups,
+    partNames,
     unseated: new Set(),
   },
   {},
@@ -160,6 +167,17 @@ describe("library part index", () => {
     expect(listedPart("3633").group).toBeNull();
     expect(derived.file.categories).toEqual(["Brick", "Fence", "Plant"]);
     expect(derived.file.groups).toEqual(["Bricks", "Plants & Trees"]);
+  });
+
+  it("keeps the words of a part's Rebrickable name that its LDraw title and keywords lack, once each and in order", () => {
+    const { id, otherWords } = derived.file.parts;
+
+    expect(id.map((number, index) => [number, otherWords[index]])).toEqual([
+      ["3001", "with tubes 1 1/3 high farmer's"],
+      ["3010", ""],
+      ["3471", "large 6 2/3"],
+      ["3633", ""],
+    ]);
   });
 
   it("counts how many inventory lines list a part in any colour, the ones whose colour maps to no LDConfig colour included", () => {

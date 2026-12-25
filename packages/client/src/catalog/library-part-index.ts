@@ -151,6 +151,7 @@ class LibraryPartRows {
   readonly parts: LibraryPartView[] = [];
   readonly titleText: string[] = [];
   readonly tagText: string[] = [];
+  readonly otherText: string[] = [];
   readonly shelfText: string[] = [];
   readonly titlePhrase: string[] = [];
   readonly tagPhrase: string[] = [];
@@ -190,7 +191,8 @@ class LibraryPartRows {
 
   addNext(): void {
     const { file } = this.list;
-    const { id, title, category, keywords, rebrickable, group, uses, colorCount } = file.parts;
+    const { id, title, otherWords, category, keywords, rebrickable, group, uses, colorCount } =
+      file.parts;
     const i = this.parts.length;
     const count = colorCount[i] ?? 0;
     const produced: CatalogColorView[] = [];
@@ -231,6 +233,7 @@ class LibraryPartRows {
       spaced(withSpellingsAndStems(withSizeForms([...ownTitle, ...joinedWords(moulded)]))),
     );
     this.tagText.push(spaced(withSpellingsAndStems(withSizeForms(tags.flat()))));
+    this.otherText.push(spaced(withSpellingsAndStems(searchWords(otherWords[i] ?? ""))));
     this.shelfText.push(spaced(withSpellingsAndStems(shelved.flat())));
     this.titlePhrase.push(spaced(ownTitle));
     this.tagPhrase.push(tags.map(spaced).join(PHRASE_BREAK));
@@ -247,6 +250,7 @@ class LibraryPartRows {
     this.words.add(i, this.numberText[i] ?? "");
     this.words.add(i, this.titleText[i] ?? "");
     this.words.add(i, this.tagText[i] ?? "");
+    this.words.add(i, this.otherText[i] ?? "");
   }
 }
 
@@ -254,6 +258,7 @@ export class LibraryPartIndex {
   private readonly parts: ReadonlyArray<LibraryPartView>;
   private readonly titleText: ReadonlyArray<string>;
   private readonly tagText: ReadonlyArray<string>;
+  private readonly otherText: ReadonlyArray<string>;
   private readonly shelfText: ReadonlyArray<string>;
   private readonly titlePhrase: ReadonlyArray<string>;
   private readonly tagPhrase: ReadonlyArray<string>;
@@ -284,6 +289,7 @@ export class LibraryPartIndex {
     this.parts = rows.parts;
     this.titleText = rows.titleText;
     this.tagText = rows.tagText;
+    this.otherText = rows.otherText;
     this.shelfText = rows.shelfText;
     this.titlePhrase = rows.titlePhrase;
     this.tagPhrase = rows.tagPhrase;
@@ -434,6 +440,10 @@ export class LibraryPartIndex {
     }
   }
 
+  private otherScore(index: number, term: QueryTerm): number {
+    return term.kind === "word" ? textScore(this.otherText[index] ?? "", term.word, TAG) : 0;
+  }
+
   private candidates(
     terms: ReadonlyArray<QueryTerm>,
     named: ReadonlyArray<NamedColors>,
@@ -493,7 +503,11 @@ export class LibraryPartIndex {
         score += PRODUCED_COLOR.prefix;
         quality = weaker(quality, "named-prefix");
       } else {
-        return null;
+        const other = this.otherScore(index, term);
+        if (other === 0) return null;
+        score += other;
+        quality = weaker(quality, other >= TAG.exact ? "exact" : "prefix");
+        ownMatches++;
       }
       if (colors.length === 0) return null;
     }

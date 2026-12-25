@@ -6,6 +6,7 @@ import { LibraryQuery } from "./library-query.ts";
 interface Part {
   readonly id: string;
   readonly title: string;
+  readonly otherWords?: string;
   readonly category: string;
   readonly keywords?: ReadonlyArray<string>;
   readonly rebrickable?: string;
@@ -164,6 +165,7 @@ function index(
       parts: {
         id: parts.map((part) => part.id),
         title: parts.map((part) => part.title),
+        otherWords: parts.map((part) => part.otherWords ?? ""),
         category: parts.map((part) => categories.indexOf(part.category)),
         keywords: parts.map((part) => [...(part.keywords ?? [])]),
         rebrickable: parts.map((part) => part.rebrickable ?? part.id),
@@ -432,6 +434,30 @@ describe("library part search", () => {
     expect(ids("fense")).toEqual([]);
     expect(ids("fnc")).toEqual([]);
     expect(ids("3002")).toEqual([]);
+  });
+
+  it("finds a part by a word only its Rebrickable name has, behind the parts whose own title has it, and not when nothing else it needs is there", () => {
+    const parts: ReadonlyArray<Part> = [
+      { id: "2453", title: "Pillar 1 x 1 x 5", category: "Brick", colors: [4] },
+      {
+        id: "3940",
+        title: "Support 2 x 2 x 11 Pillar",
+        otherWords: "column girder",
+        category: "Support",
+        uses: 900,
+        colors: [4],
+      },
+      { id: "4287", title: "Slope Girder", category: "Slope", colors: [4] },
+    ];
+
+    expect(matches("girder", parts)).toEqual([
+      ["4287", "named", [4]],
+      ["3940", "exact", [4]],
+    ]);
+    expect(matches("support col", parts)).toEqual([["3940", "prefix", [4]]]);
+    expect(matches("red girders 2x2", parts)).toEqual([["3940", "exact", [4]]]);
+    expect(matches("slope column", parts)).toEqual([]);
+    expect(matches("support -column", parts)).toEqual([["3940", "named", [4]]]);
   });
 
   it("counts the parts by which of several words they hold, a colour word held by every part made in that colour", () => {

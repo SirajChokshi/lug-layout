@@ -1705,11 +1705,12 @@ export const CrosswalkFile = v.object({
 });
 export type CrosswalkFile = v.InferOutput<typeof CrosswalkFile>;
 
-export const LIBRARY_PARTS_FORMAT = 3;
+export const LIBRARY_PARTS_FORMAT = 4;
 
 const LibraryPartColumns = v.strictObject({
   id: v.array(v.string()),
   title: v.array(v.string()),
+  otherWords: v.array(v.string()),
   category: v.array(Count),
   keywords: v.array(v.array(v.string())),
   rebrickable: v.array(v.string()),
@@ -1734,6 +1735,7 @@ export const LibraryPartsFile = v.pipe(
     const count = parts.id.length;
     const perPart = [
       parts.title,
+      parts.otherWords,
       parts.category,
       parts.keywords,
       parts.rebrickable,
