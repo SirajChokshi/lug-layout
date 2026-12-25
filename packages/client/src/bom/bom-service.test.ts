@@ -124,7 +124,12 @@ it("asks each shop for a sticker sheet per copy of the model that uses it, not p
   vi.spyOn(loader, "loadRealSetInputs").mockResolvedValue(null);
   const service = container.get(BOM_SERVICE);
   const bom = await service.billOfMaterials(
-    { bomInput: threeVansAndTwoShops, bomRevision: () => "1", bomWorld: () => 0 },
+    {
+      bomInput: threeVansAndTwoShops,
+      bomRevision: () => "1",
+      bomWorld: () => 0,
+      exportName: () => "",
+    },
     { kind: "world" },
   );
   const owningTwo = await service.ownVsBuy(bom, owning(2));
