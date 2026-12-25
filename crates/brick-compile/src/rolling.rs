@@ -887,16 +887,12 @@ impl Profile {
             }
             let ring = Ring::in_angular_order(level.to_vec());
             let circle = ring.circle()?;
-            let around = ring.around(circle.centre);
-            let goes_around = (0..around.len()).all(|i| {
-                let (a, b) = (around[i], around[(i + 1) % around.len()]);
-                a[0] * b[1] - a[1] * b[0] > 0.0 && turn_cosine(a, b) >= roundness.coarse_turn_cosine
-            });
-            goes_around.then_some(FullRing {
-                along,
-                circle,
-                facets: level.len(),
-            })
+            ring.goes_around(circle.centre, roundness)
+                .then_some(FullRing {
+                    along,
+                    circle,
+                    facets: level.len(),
+                })
         };
         let last = levels.len() - 1;
         let mut rings = Vec::new();
@@ -1193,10 +1189,13 @@ impl Ring {
         Circle::fitted(&self.points, &self.chords, fitted)
     }
 
-    fn around(&self, centre: [f64; 2]) -> Vec<[f64; 2]> {
+    fn goes_around(&self, centre: [f64; 2], roundness: Roundness) -> bool {
         let mut around: Vec<[f64; 2]> = self.points.iter().map(|p| offset(*p, centre)).collect();
         around.sort_by(|a, b| by_angle(*a, *b));
-        around
+        (0..around.len()).all(|i| {
+            let (a, b) = (around[i], around[(i + 1) % around.len()]);
+            a[0] * b[1] - a[1] * b[0] > 0.0 && turn_cosine(a, b) >= roundness.coarse_turn_cosine
+        })
     }
 }
 
@@ -1518,44 +1517,30 @@ impl<'a> Strip<'a> {
         radii
     }
 
-    fn arcs(&self, roundness: Roundness) -> Option<UnreadRow> {
-        let (reference_ring, circle) = self.reference_circle()?;
-        if self.rings[reference_ring].points.len() < roundness.coarse_facets {
-            return None;
-        }
-        let radii = self.radii_about(reference_ring, &circle);
-        let candidate = self.candidate(circle.centre, vec![circle.centre], radii);
-        match candidate.orientation {
-            Orientation::Inward => None,
-            Orientation::Unknown => Some(candidate.row(UnreadBand::Facing(candidate.place()))),
-            Orientation::Outward => Some(candidate.row(UnreadBand::Arcs(candidate.place()))),
-        }
-    }
-
-    fn open_candidate(&self, roundness: Roundness) -> Option<BandCandidate> {
-        let (reference_ring, circle) = self.reference_circle()?;
-        let ring = &self.rings[reference_ring];
-        if ring.points.len() < roundness.coarse_facets {
-            return None;
-        }
-        let radii = self.radii_about(reference_ring, &circle);
-        let around = ring.around(circle.centre);
-        let goes_round = (0..around.len()).all(|i| {
-            let (a, b) = (around[i], around[(i + 1) % around.len()]);
-            a[0] * b[1] - a[1] * b[0] > 0.0 && turn_cosine(a, b) >= roundness.coarse_turn_cosine
-        });
-        goes_round.then(|| self.candidate(circle.centre, vec![circle.centre], radii))
-    }
-
     fn reading(&self, roundness: Roundness) -> BandReading {
         if self.is_closed() {
             return self.closed_reading(roundness);
         }
-        match self.open_candidate(roundness) {
-            Some(candidate) => candidate.unread_when_outward(UnreadBand::Partial),
-            None => self
-                .arcs(roundness)
-                .map_or(BandReading::NotRound, BandReading::Noted),
+        let Some((reference_ring, circle)) = self.reference_circle() else {
+            return BandReading::NotRound;
+        };
+        let ring = &self.rings[reference_ring];
+        if ring.points.len() < roundness.coarse_facets {
+            return BandReading::NotRound;
+        }
+        let radii = self.radii_about(reference_ring, &circle);
+        let candidate = self.candidate(circle.centre, vec![circle.centre], radii);
+        if ring.goes_around(circle.centre, roundness) {
+            return candidate.unread_when_outward(UnreadBand::Partial);
+        }
+        match candidate.orientation {
+            Orientation::Inward => BandReading::NotRound,
+            Orientation::Unknown => {
+                BandReading::Noted(candidate.row(UnreadBand::Facing(candidate.place())))
+            }
+            Orientation::Outward => {
+                BandReading::Noted(candidate.row(UnreadBand::Arcs(candidate.place())))
+            }
         }
     }
 
