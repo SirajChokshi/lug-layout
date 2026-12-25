@@ -26,6 +26,8 @@ import {
   PLAN_SHEET_FILE,
   REBRICKABLE_CSV_FILE,
   planManifest,
+  planShards,
+  worldShardOfPlan,
   type PlanOutputs,
   type PlanRecordV2,
 } from "@brr/schema/plan";
@@ -36,7 +38,6 @@ import {
   WORLD_NAME_MAX_LENGTH,
   WorldName,
   canonicalJson,
-  migrateShardV1,
   noteShardEntry,
   noteShards,
   referencedImports,
@@ -49,7 +50,6 @@ import {
   issuesReason,
   worldNotes,
   worldShards,
-  worldShardsV1,
   type ConsistRecordV1,
   type EventRecordV2,
   type ImportedFile,
@@ -3507,7 +3507,7 @@ export class WorldSession implements IWorldSession {
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = this.importedModelCredits([...imported, ...trainImports]);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
-    const shards = worldShardsV1(placements, track);
+    const shards = planShards(placements, track);
     const event = this.events.event();
     await this.sheetSetsLoaded();
     const sheets = this.sheetSets.records(planId);
@@ -3548,7 +3548,7 @@ export class WorldSession implements IWorldSession {
         const archive = await this.repository.readPlanArchive(file.bytes);
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, imports } = archive.value;
-        const shards = archive.value.shards.map(migrateShardV1);
+        const shards = archive.value.shards.map(worldShardOfPlan);
         await this.placeCarried(
           manifest.bundleVersion,
           shards,
@@ -3633,7 +3633,7 @@ export class WorldSession implements IWorldSession {
       return {
         name: planFileName(fileName, manifest.plan),
         bundleVersion: manifest.bundleVersion,
-        shards: plan.value.shards.map(migrateShardV1),
+        shards: plan.value.shards.map(worldShardOfPlan),
         imports,
         vehicleFiles: [],
         trains: [],
