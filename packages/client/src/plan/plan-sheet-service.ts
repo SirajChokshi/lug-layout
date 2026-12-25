@@ -6,6 +6,7 @@ import {
   regionOriginZ,
   rectsOverlap,
   studPointText,
+  wallBounds,
   type LduRect,
   type OutlineRing,
   type PlanIssue,
@@ -167,7 +168,7 @@ function onSheetNames(
 
 function sheetProblems(
   issues: ReadonlyArray<PlanIssue>,
-  numberOf: ReadonlyMap<string, number>,
+  placementOf: ReadonlyMap<string, SheetPlacement>,
   sheetNameOf: ReadonlyMap<string, SheetName>,
   room: LduRect,
 ): ReadonlyArray<SheetProblem> {
@@ -176,9 +177,7 @@ function sheetProblems(
     .map((issue) => ({
       severity: issue.severity,
       message: onSheetNames(issue, sheetNameOf, room),
-      numbers: [
-        ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
-      ],
+      placements: issue.placements.flatMap((key) => placementOf.get(placementKeyText(key)) ?? []),
     }));
 }
 
@@ -186,7 +185,7 @@ function shortfallProblems(shortfalls: ReadonlyArray<string>): ReadonlyArray<She
   return shortfalls.map((shortfall) => ({
     severity: "warning",
     message: `Tables owned: ${shortfall}`,
-    numbers: [],
+    placements: [],
   }));
 }
 
@@ -362,6 +361,7 @@ export class PlanSheetService implements IPlanSheetService {
     const region = plans.plans().find((plan) => plan.id === planId);
     if (!region) throw new Error(`no plan ${planId}`);
     const view = plans.regionView(planId);
+    const walls = wallBounds(region);
     const shapes = source.planSheetShapes();
     const issues = plans.issues(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
@@ -392,21 +392,20 @@ export class PlanSheetService implements IPlanSheetService {
         };
       }),
     );
-    const numberOf = new Map<string, number>();
+    const placementOf = new Map<string, SheetPlacement>();
     const sheetNameOf = new Map<string, SheetName>();
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
       const name = nameOf(shapes, rows, row);
-      numberOf.set(placementKeyText(rows.keyOf(row)), number);
       sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
         label: rows.labelOf(row),
         onSheet: `${number} · ${name}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
       const tablesUnder = plans.tablesUnder(planId, row);
-      placements.push({
+      const placement: SheetPlacement = {
         number,
         name,
         label: rows.labelOf(row),
@@ -417,7 +416,9 @@ export class PlanSheetService implements IPlanSheetService {
         colours,
         issue: marked.get(placementKeyText(rows.keyOf(row))) ?? null,
         ...(tablesUnder.length > 1 ? { acrossTables: tablesUnder } : {}),
-      });
+      };
+      placements.push(placement);
+      placementOf.set(placementKeyText(rows.keyOf(row)), placement);
       if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
     const shortfalls = shortTableTypes(region, plans.tableTypes()).map(tableShortText);
@@ -426,7 +427,7 @@ export class PlanSheetService implements IPlanSheetService {
       event: sheetEvent(this.events.event()),
       originX: regionOriginX(region),
       originZ: regionOriginZ(region),
-      room: view.room,
+      room: walls,
       rooms: region.footprint.rooms.map(({ rect }) => mmRectInWorld(region, rect)),
       tables: view.tables.map((table) => this.sheetTable(region, table)),
       obstacles: region.footprint.obstacles.map(({ name, rect, kind }) => ({
@@ -445,7 +446,7 @@ export class PlanSheetService implements IPlanSheetService {
       notes: source.planSheetNotes(),
       partsList: partsList === null ? null : sheetPartsList(planId, partsList),
       verdict: this.verdictOf(planId, unchecked, [
-        ...sheetProblems(issues, numberOf, sheetNameOf, view.room),
+        ...sheetProblems(issues, placementOf, sheetNameOf, walls),
         ...shortfallProblems(shortfalls),
       ]),
       tableShortfalls: shortfalls,

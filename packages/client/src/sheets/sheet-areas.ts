@@ -271,7 +271,7 @@ function venueOver(
 function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<TableTop>): AreaView {
   const placements = onTable(sheet, table, tables);
   const placed = placementsBox(placements);
-  const numbers = new Set(placements.map((placement) => placement.number));
+  const standing = new Set(placements);
   const crop = union([table.surface, ...(placed ? [placed] : [])]);
   return {
     sheet: {
@@ -282,7 +282,7 @@ function tableView(sheet: PlanSheet, table: TableTop, tables: ReadonlyArray<Tabl
       verdict: {
         ...sheet.verdict,
         problems: sheet.verdict.problems.filter((problem) =>
-          problem.numbers.some((number) => numbers.has(number)),
+          problem.placements.some((placement) => standing.has(placement)),
         ),
       },
     },
