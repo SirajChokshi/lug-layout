@@ -17268,7 +17268,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private heldByOwnTrack({ models, pieces }: GroupEdit): ReadonlySet<number> {
     const support = this.trackWorld.support();
-    if (support === null || !pieces.some(({ index }) => index === null)) return NO_COMPONENTS;
+    if (support === null || pieces.length === 0) return NO_COMPONENTS;
     const known = this.ownTrackHolds.get(pieces);
     if (known?.support === support && known.models === models) return known.components;
     if (!models.every(({ placeable }) => this.connectorTables.loaded(placeable))) {
