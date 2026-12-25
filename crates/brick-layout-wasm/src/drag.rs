@@ -1,0 +1,725 @@
+use lug_engine::track::polygon::{edge_normals, outline_box, rotated, Polygon};
+use lug_engine::track::stroke::{
+    Asked, Entry, Follow, FollowStart, Goal, StrokeError, StrokePath, StrokeSite, StudlessScan,
+};
+use lug_engine::track::{Clearance, KitFrames, Placed, HEADINGS};
+
+use crate::state::State;
+use crate::track::{
+    get, slot, taken, Begin, Job, Tracks, Work, BAD_TRACK_STAGING, CELL_OUT_OF_RANGE,
+    FRAME_NOT_IN_KIT, NOTHING_ASKED, UNKNOWN_CLEARANCE, UNKNOWN_CLOSURE, UNKNOWN_KIT,
+};
+
+pub const DRAG_CHANNEL: u32 = u32::MAX - 1;
+const OP_FOLLOW: u32 = 0;
+const OP_STUDLESS: u32 = 1;
+const OP_BLOCKER: u32 = 3;
+const OP_COVERING: u32 = 4;
+const OP_PROJECT: u32 = 5;
+const FLAG_GOAL: u32 = 1;
+const FLAG_CLEARS: u32 = 2;
+const FLAG_BOX: u32 = 4;
+const FLAG_BESIDE: u32 = 8;
+const COEFFICIENTS: usize = 8;
+const ENTRY_FLOATS: usize = COEFFICIENTS + 1;
+const BOX_FLOATS: usize = 4;
+const POINT_FLOATS: usize = 3;
+pub const DRAG_DONE: i32 = 16;
+pub const DRAG_NEEDS_SUPPORT: i32 = 17;
+pub const DRAG_NEEDS_CLEAR: i32 = 18;
+
+pub fn opens(words: &[u32]) -> bool {
+    words.first() == Some(&DRAG_CHANNEL)
+}
+
+#[derive(Default)]
+pub(crate) struct QueryScratch {
+    points: Vec<f64>,
+    normals: Vec<f64>,
+    joined: Vec<i32>,
+    skipped: Vec<i32>,
+    ids: Vec<i32>,
+    stroke: StrokePath,
+}
+
+pub enum Drag {
+    Follow(Box<Follow>),
+    Studless(StudlessScan),
+}
+
+impl QueryScratch {
+    pub(crate) fn reserve(&mut self) {
+        const ROOM: usize = 1 << 12;
+        for room in [&mut self.points, &mut self.normals] {
+            room.reserve(ROOM.saturating_sub(room.len()));
+        }
+        for room in [&mut self.joined, &mut self.skipped, &mut self.ids] {
+            room.reserve(ROOM.saturating_sub(room.len()));
+        }
+    }
+}
+
+impl Drag {
+    pub fn release(&self, clearance: &mut Clearance) {
+        match self {
+            Drag::Follow(follow) => follow.release(clearance),
+            Drag::Studless(scan) => scan.release(clearance),
+        }
+    }
+}
+
+fn blocker_input(
+    words: &[u32],
+    floats: &[f64],
+    joined: &mut Vec<i32>,
+    skipped: &mut Vec<i32>,
+) -> Option<(u32, [f64; 2], Option<[f64; 4]>)> {
+    let flags = *words.get(3)?;
+    let joined_count = *words.get(4)? as usize;
+    let skipped_count = *words.get(5)? as usize;
+    let ids = words.get(6..6 + joined_count + skipped_count)?;
+    joined.clear();
+    skipped.clear();
+    joined.extend(ids[..joined_count].iter().map(|&id| id as i32));
+    skipped.extend(ids[joined_count..].iter().map(|&id| id as i32));
+    let shift = [*floats.first()?, *floats.get(1)?];
+    let given = if flags & FLAG_BOX != 0 {
+        Some(floats.get(2..2 + BOX_FLOATS)?.try_into().ok()?)
+    } else {
+        None
+    };
+    Some((flags, shift, given))
+}
+
+fn failure(error: StrokeError) -> i32 {
+    match error {
+        StrokeError::Staging => BAD_TRACK_STAGING,
+        StrokeError::Frame => FRAME_NOT_IN_KIT,
+        StrokeError::Clearance(_) => CELL_OUT_OF_RANGE,
+    }
+}
+
+struct Words<'a> {
+    words: &'a [u32],
+    at: usize,
+}
+
+impl Words<'_> {
+    fn next(&mut self) -> Option<u32> {
+        let word = *self.words.get(self.at)?;
+        self.at += 1;
+        Some(word)
+    }
+
+    fn frames(&mut self, count: usize) -> Option<Vec<usize>> {
+        let frames = self.words.get(self.at..self.at + count)?;
+        self.at += count;
+        Some(frames.iter().map(|&frame| frame as usize).collect())
+    }
+}
+
+fn coefficients(floats: &[f64]) -> Option<[f64; COEFFICIENTS]> {
+    floats.get(..COEFFICIENTS)?.try_into().ok()
+}
+
+fn push_float(out: &mut Vec<u32>, value: f64) {
+    let bits = value.to_bits();
+    out.push(bits as u32);
+    out.push((bits >> 32) as u32);
+}
+
+fn with_site<R>(
+    tracks: &mut Tracks,
+    handles: [u32; 3],
+    work: impl FnOnce(&mut StrokeSite<'_>) -> R,
+) -> Result<R, i32> {
+    let [kit, clearance, tops] = handles;
+    let Tracks {
+        clearances, kits, ..
+    } = tracks;
+    let kit: &KitFrames = get(kits, kit).ok_or(UNKNOWN_KIT)?;
+    let (clearance, studless_tops) = taken(clearances, clearance, tops).ok_or(UNKNOWN_CLEARANCE)?;
+    Ok(work(&mut StrokeSite {
+        kit,
+        clearance,
+        studless_tops,
+    }))
+}
+
+impl State {
+    pub(crate) fn drag_begin(&mut self, begin: Begin) -> i32 {
+        let words = match self.words.get(..begin.words) {
+            Some(words) => words,
+            None => return BAD_TRACK_STAGING,
+        };
+        let mut read = Words { words, at: 1 };
+        let Some(op) = read.next() else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(float_count) = read.next() else {
+            return BAD_TRACK_STAGING;
+        };
+        let floats = match self.floats.get(..float_count as usize) {
+            Some(floats) => floats,
+            None => return BAD_TRACK_STAGING,
+        };
+        match op {
+            OP_FOLLOW => self.follow_begin(begin),
+            OP_STUDLESS => self.studless_begin(begin),
+            OP_BLOCKER => self.blocker_query(begin),
+            OP_COVERING => self.covering_query(begin),
+            OP_PROJECT => self.project_query(begin),
+            _ => {
+                let _ = floats;
+                BAD_TRACK_STAGING
+            }
+        }
+    }
+
+    fn staged(&self, words: usize) -> Option<(Vec<u32>, Vec<f64>)> {
+        let staged = self.words.get(..words)?;
+        let floats = self.floats.get(..*staged.get(2)? as usize)?;
+        Some((staged.to_vec(), floats.to_vec()))
+    }
+
+    fn follow_begin(&mut self, begin: Begin) -> i32 {
+        let Some((words, floats)) = self.staged(begin.words) else {
+            return BAD_TRACK_STAGING;
+        };
+        let parsed = (|| {
+            let mut read = Words {
+                words: &words,
+                at: 3,
+            };
+            let flags = read.next()?;
+            let frames = read.next()? as usize;
+            let points = read.next()? as usize;
+            let start = coefficients(&floats)?;
+            let mut at = COEFFICIENTS;
+            let goal = coefficients(&floats[at..])?;
+            at += COEFFICIENTS;
+            let from_arc = *floats.get(at)?;
+            at += 1;
+            let mut entries = Vec::with_capacity(frames);
+            for _ in 0..frames {
+                let block = floats.get(at..at + ENTRY_FLOATS)?;
+                entries.push(Entry {
+                    connector: coefficients(block)?,
+                    heading: block[COEFFICIENTS] as i32,
+                });
+                at += ENTRY_FLOATS;
+            }
+            let stroke = StrokePath::of(floats.get(at..at + points * POINT_FLOATS)?)?;
+            Some(FollowStart {
+                stroke,
+                start,
+                heading: begin.start_heading as usize,
+                entries,
+                goal: (flags & FLAG_GOAL != 0).then_some(Goal {
+                    coefficients: goal,
+                    heading: begin.final_heading as usize,
+                    owner: begin.goal_owner,
+                }),
+                start_owner: begin.start_owner,
+                clears: flags & FLAG_CLEARS != 0,
+                from_arc,
+            })
+        })();
+        let Some(from) = parsed else {
+            return BAD_TRACK_STAGING;
+        };
+        if begin.start_heading as usize >= HEADINGS || begin.final_heading as usize >= HEADINGS {
+            return BAD_TRACK_STAGING;
+        }
+        let handles = [begin.kit, begin.clearance, begin.studless_tops];
+        match with_site(&mut self.tracks, handles, |site| Follow::new(site, from)) {
+            Err(code) => code,
+            Ok(Err(error)) => failure(error),
+            Ok(Ok(follow)) => self.keep(begin, Drag::Follow(Box::new(follow))),
+        }
+    }
+
+    fn keep(&mut self, begin: Begin, drag: Drag) -> i32 {
+        slot(
+            &mut self.tracks.jobs,
+            Job {
+                kit: begin.kit,
+                clearance: begin.clearance,
+                studless_tops: begin.studless_tops,
+                work: Work::Drag(drag),
+            },
+        )
+    }
+
+    fn run_input(&self, words: usize) -> Option<(Vec<usize>, [f64; COEFFICIENTS])> {
+        let (words, floats) = self.staged(words)?;
+        let mut read = Words {
+            words: &words,
+            at: 3,
+        };
+        let count = read.next()? as usize;
+        Some((read.frames(count)?, coefficients(&floats)?))
+    }
+
+    fn studless_begin(&mut self, begin: Begin) -> i32 {
+        let Some((frames, start)) = self.run_input(begin.words) else {
+            return BAD_TRACK_STAGING;
+        };
+        if begin.start_heading as usize >= HEADINGS {
+            return BAD_TRACK_STAGING;
+        }
+        let handles = [begin.kit, begin.clearance, begin.studless_tops];
+        let made = with_site(&mut self.tracks, handles, |site| {
+            StudlessScan::new(
+                site,
+                frames,
+                start,
+                begin.start_heading as usize,
+                [begin.start_owner, begin.goal_owner],
+            )
+        });
+        match made {
+            Err(code) => code,
+            Ok(Err(error)) => failure(error),
+            Ok(Ok(scan)) => self.keep(begin, Drag::Studless(scan)),
+        }
+    }
+
+    fn blocker_query(&mut self, begin: Begin) -> i32 {
+        let Some(words) = self.words.get(..begin.words) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(floats) = words
+            .get(2)
+            .and_then(|&count| self.floats.get(..count as usize))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let QueryScratch {
+            points,
+            normals,
+            joined,
+            skipped,
+            ..
+        } = &mut self.tracks.query;
+        let Some((flags, shift, given)) = blocker_input(words, floats, joined, skipped) else {
+            return BAD_TRACK_STAGING;
+        };
+        let outline = &floats[if given.is_some() { 2 + BOX_FLOATS } else { 2 }..];
+        if !outline.len().is_multiple_of(2) {
+            return BAD_TRACK_STAGING;
+        }
+        let (x, z) = if given.is_some() {
+            points.clear();
+            points.extend_from_slice(outline);
+            (shift[0], shift[1])
+        } else {
+            rotated(
+                outline,
+                begin.start_heading as i32,
+                shift[0],
+                shift[1],
+                points,
+            );
+            (0.0, 0.0)
+        };
+        let bounds = given.unwrap_or_else(|| outline_box(points));
+        normals.clear();
+        edge_normals(points, normals);
+        let placed = Placed {
+            outline: Polygon { points, normals },
+            bounds: &bounds,
+            x,
+            z,
+        };
+        let clearances = &self.tracks.clearances;
+        let Some(clearance) = get(clearances, begin.clearance) else {
+            return UNKNOWN_CLEARANCE;
+        };
+        let found = if flags & FLAG_BESIDE != 0 {
+            let Some(joined_in) = get(clearances, begin.studless_tops) else {
+                return UNKNOWN_CLEARANCE;
+            };
+            let pair = [
+                joined.first().copied().unwrap_or(-1),
+                joined.get(1).copied().unwrap_or(-1),
+            ];
+            clearance.blocker_beside_joins(placed, joined_in, pair)
+        } else {
+            clearance.blocker_except(placed, joined, skipped)
+        };
+        match found {
+            Ok(hit) => {
+                self.out.clear();
+                self.out.push(hit as u32);
+                0
+            }
+            Err(_) => CELL_OUT_OF_RANGE,
+        }
+    }
+
+    fn covering_query(&mut self, begin: Begin) -> i32 {
+        let Tracks {
+            clearances, query, ..
+        } = &mut self.tracks;
+        let Some(clearance) = get(clearances, begin.clearance) else {
+            return UNKNOWN_CLEARANCE;
+        };
+        let (Some(&x), Some(&z)) = (self.floats.first(), self.floats.get(1)) else {
+            return BAD_TRACK_STAGING;
+        };
+        match clearance.covering(x, z, &mut query.ids) {
+            Ok(()) => {
+                self.out.clear();
+                self.out.extend(query.ids.iter().map(|&id| id as u32));
+                query.ids.len() as i32
+            }
+            Err(_) => CELL_OUT_OF_RANGE,
+        }
+    }
+
+    fn project_query(&mut self, begin: Begin) -> i32 {
+        let floats = self
+            .words
+            .get(..begin.words)
+            .and_then(|words| words.get(2))
+            .and_then(|&count| self.floats.get(..count as usize));
+        let Some((query, points)) = floats.and_then(|floats| floats.split_at_checked(5)) else {
+            return BAD_TRACK_STAGING;
+        };
+        let stroke = &mut self.tracks.query.stroke;
+        if !stroke.read(points) {
+            return BAD_TRACK_STAGING;
+        }
+        let [distance, arc, tangent] =
+            stroke.projection(query[0], query[1], query[2], query[3], query[4]);
+        self.out.clear();
+        for value in [distance, arc, tangent] {
+            push_float(&mut self.out, value);
+        }
+        0
+    }
+
+    pub(crate) fn drag_advance(&mut self, handle: u32) -> i32 {
+        let Tracks {
+            clearances,
+            kits,
+            jobs,
+            ..
+        } = &mut self.tracks;
+        let Some(Job {
+            kit,
+            clearance,
+            studless_tops,
+            work: Work::Drag(drag),
+        }) = jobs.get_mut(handle as usize).and_then(Option::as_mut)
+        else {
+            return UNKNOWN_CLOSURE;
+        };
+        let Some(kit) = get(kits, *kit) else {
+            return UNKNOWN_KIT;
+        };
+        let Some((clearance, studless_tops)) = taken(clearances, *clearance, *studless_tops) else {
+            return UNKNOWN_CLEARANCE;
+        };
+        let mut site = StrokeSite {
+            kit,
+            clearance,
+            studless_tops,
+        };
+        let out = &mut self.out;
+        out.clear();
+        let asked = match drag {
+            Drag::Follow(follow) => follow.advance(&mut site),
+            Drag::Studless(scan) => scan.advance(&mut site),
+        };
+        match asked {
+            Err(error) => failure(error),
+            Ok(Some(Asked::Clear { blocker, placement })) => {
+                out.extend([
+                    blocker as u32,
+                    placement.frame as u32,
+                    placement.heading as u32,
+                ]);
+                push_float(out, placement.studs[0]);
+                push_float(out, placement.studs[1]);
+                DRAG_NEEDS_CLEAR
+            }
+            Ok(Some(Asked::Support {
+                frame,
+                heading,
+                coefficients,
+            })) => {
+                out.extend([frame as u32, heading as u32]);
+                for coefficient in coefficients {
+                    push_float(out, coefficient);
+                }
+                DRAG_NEEDS_SUPPORT
+            }
+            Ok(None) => {
+                match drag {
+                    Drag::Follow(follow) => {
+                        let Some(followed) = follow.followed() else {
+                            return NOTHING_ASKED;
+                        };
+                        out.extend([
+                            followed.frames.len() as u32,
+                            followed.blocked as u32,
+                            followed.blocker as u32,
+                            u32::from(followed.joined),
+                        ]);
+                        out.extend(followed.frames.iter().map(|&frame| frame as u32));
+                        for &progress in &followed.progress {
+                            push_float(out, progress);
+                        }
+                    }
+                    Drag::Studless(scan) => {
+                        let Some(scanned) = scan.scanned() else {
+                            return NOTHING_ASKED;
+                        };
+                        out.extend([scanned.supported as u32, scanned.blocker as u32]);
+                    }
+                }
+                DRAG_DONE
+            }
+        }
+    }
+
+    pub(crate) fn drag_answer(&mut self, handle: u32, yes: bool, skips: usize) -> i32 {
+        let Some(skips) = self.words.get(..skips) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Tracks {
+            clearances,
+            kits,
+            jobs,
+            ..
+        } = &mut self.tracks;
+        let Some(Job {
+            kit,
+            clearance,
+            studless_tops,
+            work: Work::Drag(drag),
+        }) = jobs.get_mut(handle as usize).and_then(Option::as_mut)
+        else {
+            return UNKNOWN_CLOSURE;
+        };
+        let Some(kit) = get(kits, *kit) else {
+            return UNKNOWN_KIT;
+        };
+        let Some((clearance, studless_tops)) = taken(clearances, *clearance, *studless_tops) else {
+            return UNKNOWN_CLEARANCE;
+        };
+        let mut site = StrokeSite {
+            kit,
+            clearance,
+            studless_tops,
+        };
+        let answered = match drag {
+            Drag::Follow(follow) => Ok(follow.answer(&site, yes, skips)),
+            Drag::Studless(scan) => scan
+                .top(&site)
+                .and_then(|top| scan.answer(&mut site, yes, top)),
+        };
+        match answered {
+            Ok(true) => 0,
+            Ok(false) => NOTHING_ASKED,
+            Err(error) => failure(error),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::track::{ENTRY_FLOATS, FRAME_FLOATS, KIT_HEADER_FLOATS};
+
+    const LENGTH: f64 = 160.0;
+    const NONE: i32 = -1;
+
+    struct World {
+        state: State,
+        kit: u32,
+        clearance: u32,
+        tops: u32,
+    }
+
+    fn world() -> World {
+        let mut state = State::new(None);
+        let square = |x0: f64, z0: f64, x1: f64, z1: f64| vec![x0, z0, x1, z0, x1, z1, x0, z1];
+        let outline = square(0.0, -40.0, LENGTH, 40.0);
+        let mut floats = vec![LENGTH, LENGTH];
+        for k in 0..COEFFICIENTS {
+            floats.push(f64::from(u8::from(k == 0)));
+        }
+        for k in 0..COEFFICIENTS {
+            floats.push(f64::from(u8::from(k == 4)));
+        }
+        assert_eq!(floats.len(), KIT_HEADER_FLOATS);
+        let mut frame = vec![0.0; FRAME_FLOATS];
+        frame[0] = LENGTH / 20.0;
+        frame[COEFFICIENTS + 1] = LENGTH;
+        for heading in 0..HEADINGS {
+            let at = COEFFICIENTS + 2 + heading * 4;
+            frame[at..at + 4].copy_from_slice(&[0.0, -40.0, LENGTH, 40.0]);
+        }
+        floats.extend(frame);
+        for _ in 0..HEADINGS {
+            floats.extend(&outline);
+        }
+        floats.extend([0.0; ENTRY_FLOATS]);
+        state.floats = floats;
+        state.words = vec![outline.len() as u32; HEADINGS];
+        let kit = state.track_kit_new(1, state.floats.len()) as u32;
+        let clearance = state.clearance_new() as u32;
+        let tops = state.clearance_new() as u32;
+        World {
+            state,
+            kit,
+            clearance,
+            tops,
+        }
+    }
+
+    fn obstacles(world: &mut World, handle: u32, rects: &[[f64; 2]]) {
+        world.state.words = vec![8; rects.len()];
+        world.state.floats = rects
+            .iter()
+            .flat_map(|&[x0, x1]| [x0, -10.0, x1, -10.0, x1, 10.0, x0, 10.0])
+            .collect();
+        let count = world.state.floats.len();
+        assert!(world.state.clearance_add(handle, rects.len(), count) >= 0);
+    }
+
+    fn request(world: &mut World, words: &[u32], floats: &[f64]) -> i32 {
+        let mut staged = vec![DRAG_CHANNEL, words[0], floats.len() as u32];
+        staged.extend_from_slice(&words[1..]);
+        world.state.words = staged;
+        world.state.floats = floats.to_vec();
+        let begin = Begin {
+            kit: world.kit,
+            clearance: world.clearance,
+            studless_tops: world.tops,
+            start_heading: 0,
+            final_heading: 0,
+            start_owner: NONE,
+            goal_owner: NONE,
+            words: world.state.words.len(),
+        };
+        world.state.closure_begin(begin)
+    }
+
+    fn follow_floats() -> Vec<f64> {
+        let mut floats = vec![0.0; COEFFICIENTS * 2];
+        floats.push(0.0);
+        floats.extend([0.0; COEFFICIENTS]);
+        floats.push(8.0);
+        for k in 0..=64 {
+            let x = f64::from(k) * 10.0;
+            floats.extend([x, 0.0, x]);
+        }
+        floats
+    }
+
+    #[test]
+    fn only_the_channel_word_opens_the_drag() {
+        assert!(opens(&[DRAG_CHANNEL]));
+        assert!(!opens(&[]));
+        assert!(!opens(&[u32::MAX]));
+        assert!(!opens(&[0]));
+    }
+
+    #[test]
+    fn refuses_an_unknown_op_and_a_short_staging() {
+        let mut world = world();
+        assert_eq!(request(&mut world, &[99], &[]), BAD_TRACK_STAGING);
+        assert_eq!(
+            request(&mut world, &[OP_FOLLOW, FLAG_CLEARS, 1, 65], &[0.0; 4]),
+            BAD_TRACK_STAGING
+        );
+        assert_eq!(
+            request(&mut world, &[OP_STUDLESS, 1, 7], &[0.0; COEFFICIENTS]),
+            FRAME_NOT_IN_KIT
+        );
+    }
+
+    #[test]
+    fn a_follow_asks_once_per_cleared_obstacle_and_reports_with_drag_codes() {
+        let mut world = world();
+        let clearance = world.clearance;
+        obstacles(
+            &mut world,
+            clearance,
+            &[[1.2 * LENGTH, 1.4 * LENGTH], [1.5 * LENGTH, 1.7 * LENGTH]],
+        );
+        let handle = request(
+            &mut world,
+            &[OP_FOLLOW, FLAG_CLEARS, 1, 65],
+            &follow_floats(),
+        ) as u32;
+        let mut asked = Vec::new();
+        while world.state.closure_advance(handle, 0) == DRAG_NEEDS_CLEAR {
+            let blocker = world.state.out[0];
+            asked.push(blocker);
+            assert_eq!(world.state.out.len(), 7);
+            world.state.words = vec![blocker];
+            assert_eq!(
+                world.state.closure_answer(handle, true, 2),
+                BAD_TRACK_STAGING
+            );
+            assert_eq!(world.state.closure_answer(handle, true, 1), 0);
+            assert!(asked.len() <= 2);
+        }
+        assert_eq!(asked, vec![0, 1]);
+        assert_eq!(world.state.closure_advance(handle, 0), DRAG_DONE);
+        assert_eq!(world.state.out[0], 4);
+        assert_eq!(world.state.out[2] as i32, NONE);
+        world.state.closure_drop(handle);
+        assert_eq!(world.state.clearance_count(clearance), 2);
+    }
+
+    #[test]
+    fn a_studless_scan_asks_for_support_with_its_own_code() {
+        let mut world = world();
+        let tops = world.tops;
+        obstacles(&mut world, tops, &[[1.2 * LENGTH, 1.4 * LENGTH]]);
+        let handle = request(&mut world, &[OP_STUDLESS, 3, 0, 0, 0], &[0.0; COEFFICIENTS]) as u32;
+        assert_eq!(world.state.closure_advance(handle, 0), DRAG_NEEDS_SUPPORT);
+        assert_eq!(world.state.out[0], 0);
+        assert_eq!(world.state.closure_answer(handle, false, 0), 0);
+        assert_eq!(world.state.closure_advance(handle, 0), DRAG_DONE);
+        assert_eq!(world.state.out[0], 1);
+        assert_eq!(world.state.closure_answer(handle, true, 0), NOTHING_ASKED);
+        world.state.closure_drop(handle);
+    }
+
+    #[test]
+    fn blocker_and_covering_queries_answer_from_the_staged_outline() {
+        let mut world = world();
+        let clearance = world.clearance;
+        obstacles(&mut world, clearance, &[[0.0, LENGTH], [20.0, LENGTH]]);
+        let outline = [0.0, -5.0, 30.0, -5.0, 30.0, 5.0, 0.0, 5.0];
+        let mut floats = vec![10.0, 0.0, 0.0, -5.0, 30.0, 5.0];
+        floats.extend(outline);
+        assert_eq!(
+            request(
+                &mut world,
+                &[OP_BLOCKER, FLAG_BOX, 2, 0, NONE as u32, NONE as u32],
+                &floats
+            ),
+            0
+        );
+        assert_eq!(world.state.out[0], 0);
+        assert_eq!(
+            request(
+                &mut world,
+                &[OP_BLOCKER, FLAG_BOX, 2, 1, 0, NONE as u32, 1],
+                &floats
+            ),
+            0
+        );
+        assert_eq!(world.state.out[0] as i32, NONE);
+        assert_eq!(request(&mut world, &[OP_COVERING], &[30.0, 0.0]), 2);
+        assert_eq!(&world.state.out[..2], &[0, 1]);
+    }
+}

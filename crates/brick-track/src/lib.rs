@@ -1,16 +1,23 @@
 #![doc = include_str!("../README.md")]
 
+pub mod branch_side;
 pub mod clear_closure;
 pub mod clearance;
+#[cfg(feature = "facts")]
+mod closed_sides;
 pub mod kit;
 pub mod ladder;
 pub mod laid;
 pub mod miss;
 #[cfg(feature = "layout")]
 pub mod network;
+#[cfg(feature = "facts")]
+pub mod pier_course;
+pub mod plan_track;
 pub mod polygon;
 pub mod rails;
 pub mod run_frame;
+pub mod stroke;
 pub mod studded_top;
 pub mod swap;
 pub mod wide;
@@ -37,4 +44,8 @@ pub use swap::{Exchange, LaidAt};
 pub use wide::{Position, WidePose};
 
 #[cfg(feature = "layout")]
-pub use layout::{TrackLayout, DESCRIPTOR, END};
+pub use layout::{TrackLayout, END};
+
+#[cfg(any(feature = "layout", feature = "facts"))]
+pub const DESCRIPTOR: brick_plugin::Descriptor =
+    brick_plugin::Descriptor::new(brick_plugin::PluginId::new("track"), 1);
