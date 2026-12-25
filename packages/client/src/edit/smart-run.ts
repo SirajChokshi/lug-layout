@@ -1016,6 +1016,7 @@ export class SmartRun {
     query[QUERY_FROM_ARC] = window.fromArc;
     query[QUERY_TO_ARC] = window.toArc;
     query[QUERY_TANGENT_HALF_SPAN] = this.outlines.maxLengthLdu / 2;
+    this.router.bindStroke(stroke);
     stroke.project(query, this.projection);
   }
 
