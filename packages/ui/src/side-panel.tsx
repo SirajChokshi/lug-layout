@@ -2,7 +2,7 @@ import type { IPanelLayout } from "@brr/client";
 import type { ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { SIDE_PANEL_ID } from "./skip-links.tsx";
-import { usePanelLayout } from "./use-panel-layout.ts";
+import { useSnapshot } from "./use-snapshot.ts";
 
 const SIDE_PANEL_BODY_ID = "side-panel-body";
 
@@ -17,7 +17,7 @@ export function SidePanel({
   readonly drawerOpen: boolean | null;
   readonly children: ReactNode;
 }) {
-  const { side } = usePanelLayout(panels);
+  const { side } = useSnapshot(panels);
   const foldable = compact && drawerOpen === null;
   const open = drawerOpen ?? (!foldable || side !== false);
   return (

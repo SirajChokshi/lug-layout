@@ -21,7 +21,7 @@ import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
-import { useHotbarSnapshot } from "./use-hotbar.ts";
+import { useSnapshot } from "./use-snapshot.ts";
 
 interface ToolStatusProps {
   readonly snapshot: EditorSnapshot;
@@ -224,34 +224,16 @@ function HotbarSlots({ snapshot, hotbar, slots }: HotbarSlotsProps) {
   );
 }
 
-function UnreachableBundle({
+function StartFailure({
   error,
-  onTryAgain,
+  children,
 }: {
   readonly error: string | null;
-  readonly onTryAgain: () => void;
+  readonly children: ReactNode;
 }) {
   return (
     <div className="tool-start-failure">
-      <button type="button" data-action="try-again" onClick={onTryAgain}>
-        Try again
-      </button>
-      {error !== null && (
-        <details className="tool-start-detail">
-          <summary>Details</summary>
-          <p>{error}</p>
-        </details>
-      )}
-    </div>
-  );
-}
-
-function MissingLayoutEngine({ error }: { readonly error: string | null }) {
-  return (
-    <div className="tool-start-failure">
-      <button type="button" data-action="reload" onClick={() => window.location.reload()}>
-        Reload
-      </button>
+      {children}
       {error !== null && (
         <details className="tool-start-detail">
           <summary>Details</summary>
@@ -280,10 +262,18 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
             {detail !== null && <span className="tool-detail">{detail}</span>}
           </span>
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
-            <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
+            <StartFailure error={snapshot.error}>
+              <button type="button" data-action="try-again" onClick={onTryAgain}>
+                Try again
+              </button>
+            </StartFailure>
           )}
           {snapshot.status === "error" && snapshot.startNotice === "engine" && (
-            <MissingLayoutEngine error={snapshot.error} />
+            <StartFailure error={snapshot.error}>
+              <button type="button" data-action="reload" onClick={() => window.location.reload()}>
+                Reload
+              </button>
+            </StartFailure>
           )}
           {view.hints.length > 0 && (
             <ul className="tool-hints">
@@ -303,7 +293,7 @@ export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatus
 }
 
 export function HotbarDock({ snapshot, hotbar, outcomes, shellMode, driving }: HotbarDockProps) {
-  const hotbarSnapshot = useHotbarSnapshot(hotbar);
+  const hotbarSnapshot = useSnapshot(hotbar);
   const slots = useMemo(
     () => hotbarView(hotbarSnapshot, snapshot.catalog),
     [hotbarSnapshot, snapshot.catalog],

@@ -1,12 +1,11 @@
 import {
   PROJECTED_IN_VIEW,
-  PROJECTED_NDC_X,
-  PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   type ITrainPlay,
   type PlaySwitchView,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { screenX, screenY, setVisible } from "./overlay-projection.ts";
 import {
   followSwitchHover,
   hoverLever,
@@ -18,7 +17,7 @@ import {
   usePointedSwitch,
 } from "./pointed-switch.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
-import { usePlaySnapshot } from "./use-play.ts";
+import { useSnapshot } from "./use-snapshot.ts";
 
 const LEVER_RISE_PX = 24;
 const LEVER_ARM_PX = 15;
@@ -83,12 +82,10 @@ function placeLevers(
     if (!lever) continue;
     const o = i * PROJECTION_FLOATS;
     const visible = points[o + PROJECTED_IN_VIEW] === 1;
-    if ((lever.node.getAttribute("visibility") === "visible") !== visible) {
-      lever.node.setAttribute("visibility", visible ? "visible" : "hidden");
-    }
+    setVisible(lever.node, visible);
     if (!visible) continue;
-    const x = (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
-    const y = ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
+    const x = screenX(points, o, width);
+    const y = screenY(points, o, height);
     lever.translate.setTranslate(x, y);
     if (
       seen &&
@@ -249,7 +246,7 @@ function Lever({
 }
 
 export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
-  const { status, switches } = usePlaySnapshot(play);
+  const { status, switches } = useSnapshot(play);
   const pointed = usePointedSwitch();
   const layerRef = useRef<SVGSVGElement>(null);
   const count = status === "running" ? switches.length : 0;

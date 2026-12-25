@@ -26,9 +26,8 @@ import type { IconName } from "./icons/glyphs.ts";
 import { commandLabel } from "./command-menus.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { CommandKeys } from "./keys.tsx";
-import { useCommandPaletteSnapshot } from "./use-command-palette-search.ts";
 import { useDialogFocus } from "./use-dialog-focus.ts";
-import { usePlaySnapshot } from "./use-play.ts";
+import { useSnapshot } from "./use-snapshot.ts";
 
 interface CommandPaletteProps {
   readonly editor: IEditor;
@@ -241,8 +240,8 @@ export function CommandPalette({
   const dialogRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   useDialogFocus(dialogRef, inputRef);
-  const playSnapshot = usePlaySnapshot(play);
-  const { find } = useCommandPaletteSnapshot(search);
+  const playSnapshot = useSnapshot(play);
+  const { find } = useSnapshot(search);
   const results = useMemo(
     () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot, showcaseOn)),
     [find, query, snapshot, playSnapshot, showcaseOn],

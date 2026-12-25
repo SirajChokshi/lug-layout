@@ -2,8 +2,9 @@ import type { IEditor, IShowcase, WorldFileView } from "@brr/client";
 import { useId, useRef } from "react";
 import { exportWorldFile } from "./file-menu.tsx";
 import { Icon } from "./icons/icon.tsx";
-import { pictureStatusText, useShowcaseSnapshot } from "./showcase-bar.tsx";
+import { pictureStatusText } from "./showcase-bar.tsx";
 import type { ShellSnapshot } from "./use-editor.ts";
+import { useSnapshot } from "./use-snapshot.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -97,7 +98,7 @@ export function WorldTitle({
   readonly showcase: IShowcase;
   readonly narrow: boolean;
 }) {
-  const { picture } = useShowcaseSnapshot(showcase);
+  const { picture } = useSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
   const { world, storageError, readOnly, opening } = snapshot;
   if (world === null) return null;

@@ -1,4 +1,5 @@
 import type { BomFiles } from "@brr/client";
+import { downloadBlob } from "./download.ts";
 
 interface Download {
   readonly label: string;
@@ -28,13 +29,8 @@ const DOWNLOADS: ReadonlyArray<Download> = [
   },
 ];
 
-function save(files: BomFiles, stem: string, download: Download): void {
-  const url = URL.createObjectURL(new Blob([download.body(files)], { type: download.type }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `${stem}.${download.suffix}`;
-  anchor.click();
-  URL.revokeObjectURL(url);
+function save(files: BomFiles, stem: string, { suffix, type, body }: Download): void {
+  downloadBlob(`${stem}.${suffix}`, new Blob([body(files)], { type }));
 }
 
 export function PartsListDownloads({

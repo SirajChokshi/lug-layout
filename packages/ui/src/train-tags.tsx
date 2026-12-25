@@ -1,15 +1,14 @@
 import {
   PROJECTED_IN_VIEW,
-  PROJECTED_NDC_X,
-  PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   STUD_LDU,
   type ITrainPlay,
   type PlayTrainView,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { screenX, screenY, setVisible } from "./overlay-projection.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
-import { usePlaySnapshot } from "./use-play.ts";
+import { useSnapshot } from "./use-snapshot.ts";
 
 const TAG_RISE_PX = 34;
 const DRIVEN_POINTER_PX = 10;
@@ -53,14 +52,9 @@ function placeTags(
     if (!tag) continue;
     const o = i * PROJECTION_FLOATS;
     const visible = points[o + PROJECTED_IN_VIEW] === 1;
-    if ((tag.node.getAttribute("visibility") === "visible") !== visible) {
-      tag.node.setAttribute("visibility", visible ? "visible" : "hidden");
-    }
+    setVisible(tag.node, visible);
     if (!visible) continue;
-    tag.translate.setTranslate(
-      (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width,
-      ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height - TAG_RISE_PX,
-    );
+    tag.translate.setTranslate(screenX(points, o, width), screenY(points, o, height) - TAG_RISE_PX);
   }
 }
 
@@ -73,8 +67,8 @@ function shortName(train: PlayTrainView): string {
   return name.length > TAG_LABEL_CHARACTERS ? `${name.slice(0, TAG_LABEL_CHARACTERS - 1)}…` : name;
 }
 
-function speedText(train: PlayTrainView): string {
-  return (Math.abs(train.speedLduPerS) / STUD_LDU).toFixed(1);
+export function studsPerSecond(lduPerS: number): string {
+  return (Math.abs(lduPerS) / STUD_LDU).toFixed(1);
 }
 
 function Tag({
@@ -90,7 +84,7 @@ function Tag({
   const hitRef = useRef<SVGRectElement>(null);
   const pointerRef = useRef<SVGPathElement>(null);
   const name = shortName(train);
-  const speed = speedText(train);
+  const speed = studsPerSecond(train.speedLduPerS);
   const label = driven ? `Driving · ${name} · ${speed}` : `${name} · ${speed}`;
   useLayoutEffect(() => {
     const text = textRef.current;
@@ -132,7 +126,7 @@ function Tag({
 }
 
 export function TrainTags({ play }: { readonly play: ITrainPlay }) {
-  const { status, trains, driven } = usePlaySnapshot(play);
+  const { status, trains, driven } = useSnapshot(play);
   const layerRef = useRef<SVGSVGElement>(null);
   const count = status === "running" ? trains.length : 0;
   useEffect(() => {

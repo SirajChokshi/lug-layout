@@ -1,21 +1,8 @@
-import type {
-  IInputController,
-  IShowcase,
-  PictureScale,
-  PictureStatus,
-  ShowcaseSnapshot,
-} from "@brr/client";
-import { useSyncExternalStore } from "react";
+import type { IInputController, IShowcase, PictureScale, PictureStatus } from "@brr/client";
 import { downloadBlob } from "./download.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
-
-export function useShowcaseSnapshot(showcase: IShowcase): ShowcaseSnapshot {
-  return useSyncExternalStore(
-    (listener) => showcase.subscribe(listener),
-    () => showcase.snapshot(),
-  );
-}
+import { useSnapshot } from "./use-snapshot.ts";
 
 export function savePictureFile(showcase: IShowcase, scale: PictureScale): void {
   void showcase.savePicture(scale).then((saved) => {
@@ -47,7 +34,7 @@ export function ShowcaseBar({
   readonly showcase: IShowcase;
   readonly input: IInputController;
 }) {
-  const { on, picture } = useShowcaseSnapshot(showcase);
+  const { on, picture } = useSnapshot(showcase);
   const status = pictureStatusText(picture);
   return (
     <section aria-label="Showcase" hidden={!on}>

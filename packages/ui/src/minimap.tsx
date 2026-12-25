@@ -14,8 +14,8 @@ import {
   type TrackRouteView,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
-import { usePanelLayout } from "./use-panel-layout.ts";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useSnapshot } from "./use-snapshot.ts";
 
 const OPEN_BY_DEFAULT_MIN_VIEWPORT_PX = 860;
 const CPU_BACKED_2D: CanvasRenderingContext2DSettings = { willReadFrequently: true };
@@ -222,7 +222,6 @@ function gestureScale(event: Event): number | null {
 interface PlanMap {
   readonly version: number;
   readonly overview: OverviewView;
-  readonly placed: number;
   readonly routes: ReadonlyArray<TrackRouteView>;
 }
 
@@ -249,7 +248,6 @@ function usePlanMap(editor: IEditor, plans: IPlanService): PlanMap {
         cached.current = {
           version,
           overview: overviewOf(plans),
-          placed: plans.placementCount(),
           routes: editor.trackRoutes(),
         };
       }
@@ -437,7 +435,7 @@ function MinimapCanvas({
 
 export function Minimap({ editor, camera, plans, panels, mode, snapshot }: MinimapProps) {
   const [playOpens] = useState(() => window.innerHeight >= OPEN_BY_DEFAULT_MIN_VIEWPORT_PX);
-  const open = usePanelLayout(panels).minimap ?? minimapOpenByDefault(mode, playOpens);
+  const open = useSnapshot(panels).minimap ?? minimapOpenByDefault(mode, playOpens);
   const placed = usePlacedCount(plans);
   const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
   return (

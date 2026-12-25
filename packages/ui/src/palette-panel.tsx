@@ -57,8 +57,8 @@ import { AssemblyRow, useAssemblyPlacement } from "./assembly-results.tsx";
 import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
-import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 import { usePlacedModels } from "./use-editor.ts";
+import { useSnapshot } from "./use-snapshot.ts";
 
 const PALETTE_LIST_ID = "palette-list";
 
@@ -1040,7 +1040,7 @@ export const PalettePanel = memo(function PalettePanel({
     setFilter,
     browsingSets,
     hiddenThirdParty,
-  } = usePaletteSearchSnapshot(search);
+  } = useSnapshot(search);
   const partPlacement = useLibraryPlacement(libraryPlacer);
   const setPlacement = useOmrPlacement(palette.omrSetPlacer);
   const assemblyPlacement = useAssemblyPlacement(palette.assemblyPlacer);

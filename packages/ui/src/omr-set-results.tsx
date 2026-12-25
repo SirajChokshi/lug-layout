@@ -1,12 +1,13 @@
-import type {
-  IEditor,
-  IOmrSetPlacer,
-  OmrModelView,
-  OmrPlacementView,
-  OmrSetView,
+import {
+  MODEL_FILE_ACCEPT,
+  type IEditor,
+  type IOmrSetPlacer,
+  type OmrModelView,
+  type OmrPlacementView,
+  type OmrSetView,
 } from "@brr/client";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { importModelFiles, MODEL_FILE_ACCEPT } from "./model-files.ts";
+import { importModelFiles } from "./model-files.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const KB = 1024;

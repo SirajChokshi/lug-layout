@@ -1,12 +1,6 @@
-import type { IEditor } from "@brr/client";
+import { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT, type IEditor } from "@brr/client";
 import { useMemo, useRef, type ChangeEvent, type ReactNode } from "react";
-import {
-  BLUEBRICK_FILE_ACCEPT,
-  importModelFiles,
-  LAYOUT_FILE_ACCEPT,
-  MODEL_FILE_ACCEPT,
-  openBlueBrickFile,
-} from "./model-files.ts";
+import { BLUEBRICK_FILE_ACCEPT, importModelFiles, openBlueBrickFile } from "./model-files.ts";
 
 export interface ModelFilePicker {
   pickModels(): void;

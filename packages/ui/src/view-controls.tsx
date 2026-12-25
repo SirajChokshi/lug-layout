@@ -1,23 +1,16 @@
 import {
   commandSpec,
-  type CameraSnapshot,
   type IEditor,
   type IEditorCamera,
   type ScrollChoice,
   type ShowcaseCommandId,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
-import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
+import { useRef, type KeyboardEvent, type PointerEvent } from "react";
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
 import { Menu, type MenuItem } from "./menu.tsx";
-
-function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
-  return useSyncExternalStore(
-    (listener) => camera.subscribe(listener),
-    () => camera.snapshot(),
-  );
-}
+import { useSnapshot } from "./use-snapshot.ts";
 
 const SCROLL_CHOICES: ReadonlyArray<{ readonly choice: ScrollChoice; readonly label: string }> = [
   { choice: "auto", label: "Scroll: Auto" },
@@ -112,7 +105,7 @@ export function ViewControls({
   showcaseOn,
   onShowcaseCommand,
 }: ViewControlsProps) {
-  const view = useCameraSnapshot(camera);
+  const view = useSnapshot(camera);
   const selection = snapshot.selection;
   const plan = view.mode === "plan";
   return (

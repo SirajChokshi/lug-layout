@@ -9,15 +9,6 @@ import {
 
 export type CheckedRule = Exclude<PlanRuleId, "unchecked">;
 
-export interface CheckWords {
-  readonly passing: string;
-  readonly failing: string;
-}
-
-export function checkWords({ passing, failing }: CheckWords, issueCount: number): string {
-  return issueCount === 0 ? passing : failing;
-}
-
 export function tallyClass({ errors, warnings }: IssueTally): string {
   if (errors > 0) return "plan-errors";
   return warnings > 0 ? "plan-warnings" : "plan-ok";

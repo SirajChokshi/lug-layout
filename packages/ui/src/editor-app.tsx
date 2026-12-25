@@ -82,14 +82,13 @@ import { RoadsPanel } from "./roads-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
 import { ShellModeSwitch, ShellSection } from "./shell-mode.tsx";
-import { ShowcaseBar, savePictureFile, useShowcaseSnapshot } from "./showcase-bar.tsx";
+import { ShowcaseBar, savePictureFile } from "./showcase-bar.tsx";
 import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { SwitchLevers } from "./switch-levers.tsx";
 import { SwitchRoutes } from "./switch-routes.tsx";
 import { TrainTags } from "./train-tags.tsx";
 import { TrackToolSection } from "./track-panel.tsx";
-import { usePlaySnapshot } from "./use-play.ts";
 import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
 import { HotbarDock, ToolStatus } from "./tool-hud.tsx";
@@ -115,6 +114,7 @@ import { useFileCommands } from "./file-menu.tsx";
 import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
 import { SkipLinks } from "./skip-links.tsx";
+import { useSnapshot } from "./use-snapshot.ts";
 
 const PLAN_HEADINGS: ReadonlyArray<string> = ["Event", "Plan"];
 const STATS_HEADINGS: ReadonlyArray<string> = ["Stats"];
@@ -210,8 +210,6 @@ function EditorState({ editor }: { readonly editor: IEditor }) {
       id="edit-state"
       ref={dump}
       data-placements={snapshot.placements}
-      data-samples={snapshot.latencies.length}
-      data-measuring={snapshot.measuring ? "1" : "0"}
       data-held-item={held?.item}
       data-held-tables={held?.tables}
     />
@@ -400,8 +398,8 @@ function EditorShell({
 }: EditorAppProps) {
   const snapshot = useShellSnapshot(editor);
   const refusedClicks = useRefusedClicks(editor);
-  const playSnapshot = usePlaySnapshot(play);
-  const showcaseOn = useShowcaseSnapshot(showcase).on;
+  const playSnapshot = useSnapshot(play);
+  const showcaseOn = useSnapshot(showcase).on;
   const welcome = useWelcome(starters);
   const [overlay, setOverlay] = useState<ShellCommandId | null>(null);
   const [chosenMode, setChosenMode] = useState<ShellMode>("build");
@@ -568,7 +566,6 @@ function EditorShell({
         snapshot.opening === null ? "" : `${snapshot.opening.imported}/${snapshot.opening.models}`
       }
       data-unsaved={snapshot.unsavedEdits ? "1" : "0"}
-      data-road-pieces={snapshot.roads.placements}
       data-mode={snapshot.mode}
       data-shell-mode={mode}
       data-showcase={showcaseOn ? "on" : "off"}

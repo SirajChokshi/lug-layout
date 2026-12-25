@@ -71,7 +71,7 @@ import {
   type RefObject,
 } from "react";
 import { downloadBlob } from "./download.ts";
-import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
+import { tallyClass } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
 import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
@@ -1319,8 +1319,6 @@ export function IssueRows({
   );
 }
 
-const TABLES_OWNED: CheckWords = { passing: "Tables owned", failing: "Tables to get" };
-
 function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly planId: string }) {
   const region = plans.plans().find((plan) => plan.id === planId);
   if (!region) return null;
@@ -1331,7 +1329,7 @@ function TablesOwned({ plans, planId }: { readonly plans: IPlanService; readonly
   return (
     <li data-check="tablesOwned" data-check-errors={0} data-check-warnings={short.length}>
       <span className={tallyClass(counts)}>{issueTallyText(counts)}</span>{" "}
-      {checkWords(TABLES_OWNED, short.length)}
+      {short.length === 0 ? "Tables owned" : "Tables to get"}
       {short.length > 0 && (
         <ul className="plan-issues">
           {short.map((need) => (

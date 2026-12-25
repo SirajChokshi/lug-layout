@@ -1,7 +1,5 @@
 import { BLUEBRICK_MAP_FILE, type ChosenFile, type IEditor, type ImportedFiles } from "@brr/client";
 
-export { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT } from "@brr/client";
-
 export const BLUEBRICK_FILE_ACCEPT = ".bbm";
 
 function chosenFile(file: File, folder: boolean): ChosenFile {

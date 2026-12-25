@@ -1,8 +1,8 @@
 import type { IPanelLayout } from "@brr/client";
 import type { ReactNode } from "react";
 import { Icon } from "./icons/icon.tsx";
-import { usePanelLayout } from "./use-panel-layout.ts";
 import { LIBRARY_ID } from "./skip-links.tsx";
+import { useSnapshot } from "./use-snapshot.ts";
 
 const LIBRARY_BODY_ID = "library-body";
 
@@ -17,7 +17,7 @@ export function LibraryColumn({
   readonly drawerOpen: boolean | null;
   readonly children: ReactNode;
 }) {
-  const { library: columnOpen } = usePanelLayout(panels);
+  const { library: columnOpen } = useSnapshot(panels);
   const open = drawerOpen ?? columnOpen;
   return (
     <aside
