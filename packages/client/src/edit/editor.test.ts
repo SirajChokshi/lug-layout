@@ -15650,7 +15650,9 @@ it('says what Smart track does as S turns it off and on, says "Smart track is of
   runEditorAction(editor, camera, "toggle-smart-track", 0);
   const turnedOn = said();
 
-  expect(lineToLine.released).toMatch(/(^|; )Smart track: [a-z][^;]*$/u);
+  expect(lineToLine.released).toMatch(
+    /(^|; )Smart track: [a-z][^;]*; 9V meets 6 Studs Wide \(rails 6\.25 vs 6\.2 LDU wide\)$/u,
+  );
   expect(quiet).toEqual([]);
   expect(turnedOff).toEqual(["Smart track off: a drawn run stops where it meets laid track"]);
   expect(across).toEqual({
@@ -28519,6 +28521,7 @@ describe("selection groups", () => {
           cause: null,
           opensJoins: 0,
           trackJoins: 0,
+          mixedRails: null,
           placement: expect.objectContaining({
             pose: { x: 640, z: 0, yPlates: 0, rot: 0 },
             accepted: true,
@@ -29297,6 +29300,7 @@ describe("selection groups with laid track", () => {
           cause: null,
           opensJoins: 0,
           trackJoins: 1,
+          mixedRails: null,
           placement: null,
           leaves: [],
           plan: [],
@@ -49903,6 +49907,14 @@ interface RecordedTrackRun {
   readonly answers: ReadonlyArray<unknown>;
 }
 
+function withoutMixedRails<Shown extends { readonly mixedRails: unknown } | null>(
+  shown: Shown,
+): Shown {
+  if (shown === null) return shown;
+  const { mixedRails: _mixedRails, ...kept } = shown;
+  return kept as Shown;
+}
+
 async function recordedTrackRun(seed: number): Promise<RecordedTrackRun> {
   const gz = await readFile(TRACK_PARITY_ANSWERS);
   const runs: ReadonlyArray<RecordedTrackRun> = JSON.parse(gunzipSync(gz).toString("utf8"));
@@ -49997,7 +50009,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
           for (let t = 0; t < turns; t++) editor.rotate(0);
           backend.aim(...at);
           editor.pointerMove(0, 0);
-          const held = editor.snapshot().track?.held ?? null;
+          const held = withoutMixedRails(editor.snapshot().track?.held ?? null);
           editor.click(0, 0, 0);
           did = { lay: piece, turns, at, held };
         } else if (roll < 0.45) {
@@ -50039,7 +50051,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
           const { closures } = await scannedLoops(editor, frame);
           const closed = closures.length > 0 && rand() < 0.7 ? choose(closures).key : null;
           if (closed !== null) editor.closeTrackLoop(closed, 0);
-          did = { loops: closures, closed };
+          did = { loops: closures.map(withoutMixedRails), closed };
         } else if (roll < 0.84) {
           editor.undo(0);
           did = "undo";
@@ -50048,7 +50060,7 @@ for (const seed of TRACK_PARITY_SEEDS) {
           editor.chooseItem(`${TRACK_PIECE_PREFIX}${NINE_VOLT_STRAIGHT}`);
           backend.aim(...at);
           editor.pointerMove(0, 0);
-          did = { hover: at, held: editor.snapshot().track?.held ?? null };
+          did = { hover: at, held: withoutMixedRails(editor.snapshot().track?.held ?? null) };
         }
         const { laidTrack, trackEnds } = editor.dump();
         const { pieces, openEnds, joins } = editor.snapshot().track ?? {};
@@ -50329,6 +50341,259 @@ it("my own model using one subfile, a baseplate and a brick left at the inherite
     sceneSrgb: colours.sceneSrgb,
   });
 }, 120_000);
+
+const WIDE_HALT_PARTS = [
+  "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  ...[-240, -80, 80, 240].flatMap((x) => [
+    `1 71 ${x} 0 -110 1 0 0 0 1 0 0 0 1 3460.dat`,
+    `1 71 ${x} 0 -130 1 0 0 0 1 0 0 0 1 3460.dat`,
+  ]),
+];
+const HALT_HALF = 16 * STUD;
+const HALT_AWAY = 32 * STUD;
+const MIXED_RAILS = "Mixed track systems";
+
+type MixedRailsEditor = Awaited<ReturnType<typeof startImportingEditor>>;
+
+const NINE_VOLT_HALT_PARTS = WIDE_HALT_PARTS.map((part) => part.replace("53401.dat", "74746.dat"));
+const WIDTH_NOTE = "LDU wide)";
+
+async function haltBesideLaid(
+  laid: string,
+  gapStraights: number,
+  parts: ReadonlyArray<string> = WIDE_HALT_PARTS,
+): Promise<MixedRailsEditor & { readonly halt: string; readonly line: number }> {
+  const started = await startImportingEditor();
+  const { editor, backend } = started;
+  const halt = await importUserFile(
+    editor,
+    "my-wide-halt.ldr",
+    userRoadFile("my-wide-halt.ldr", parts),
+  );
+  await placer(editor, backend)(halt, 0, HALT_AWAY);
+  editor.chooseItem(null);
+  const [west] = editor.dump().trackEnds.toSorted((a, b) => a.xLdu - b.xLdu);
+  if (!west) throw new Error("my-wide-halt.ldr carries no track");
+  editor.undo(0);
+  const line = west.zLdu - HALT_AWAY;
+  const laidEast = west.xLdu - gapStraights * 2 * HALT_HALF;
+  editor.chooseItem(laid);
+  dragTrack(editor, backend, [laidEast - 4 * HALT_HALF, line], [laidEast, line]);
+  editor.dropTrackEnd();
+  editor.chooseItem(null);
+  return { ...started, halt, line };
+}
+
+function railsSaid(editor: IEditor): string {
+  const snapshot = editor.snapshot();
+  return [
+    toolHints(snapshot).detail ?? "",
+    ...(placementFeedback(snapshot)?.lines ?? []).map(lineText),
+    ...(snapshot.track?.loops.closures ?? []).map((closure) =>
+      "mixedRails" in closure ? String(closure.mixedRails ?? "") : "",
+    ),
+  ].join(" | ");
+}
+
+function mixedSaid(editor: IEditor): boolean {
+  return railsSaid(editor).includes(MIXED_RAILS);
+}
+
+function railNotes(editor: IEditor) {
+  const said = railsSaid(editor);
+  return { mixed: said.includes(MIXED_RAILS), widths: said.includes(WIDTH_NOTE) };
+}
+
+function chipWord(editor: IEditor): string | null {
+  const feedback = placementFeedback(editor.snapshot());
+  return feedback ? (placementVerdict(feedback.tone)?.word ?? null) : null;
+}
+
+async function movedHalt({ editor, backend, halt }: Awaited<ReturnType<typeof haltBesideLaid>>) {
+  await placer(editor, backend)(halt, 0, HALT_AWAY);
+  selectAt(editor, backend, 0, HALT_AWAY);
+  backend.aim(0, HALT_AWAY);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.selectDragMove(0, 0);
+  const seen = { chip: chipWord(editor), mixed: mixedSaid(editor), notes: railNotes(editor) };
+  editor.selectDragEnd(0, 0, 0);
+  return seen;
+}
+
+async function pastedHalt({ editor, backend, halt }: Awaited<ReturnType<typeof haltBesideLaid>>) {
+  await placer(editor, backend)(halt, 0, HALT_AWAY);
+  selectAt(editor, backend, 0, HALT_AWAY);
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(0, HALT_AWAY);
+  editor.pointerMove(0, 0);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const seen = { chip: chipWord(editor), mixed: mixedSaid(editor), notes: railNotes(editor) };
+  editor.click(0, 0, 0);
+  return seen;
+}
+
+async function extendedHalt(
+  { editor, backend, halt, line }: Awaited<ReturnType<typeof haltBesideLaid>>,
+  brush: string,
+) {
+  await placer(editor, backend)(halt, 0, HALT_AWAY);
+  editor.chooseItem(brush);
+  backend.aim(HALT_HALF, line + HALT_AWAY);
+  editor.pointerMove(0, 0);
+  const offered = railNotes(editor);
+  editor.extendTrack("straight", 0);
+  const laid = railNotes(editor);
+  return { notes: { mixed: offered.mixed || laid.mixed, widths: offered.widths || laid.widths } };
+}
+
+async function closedGap(
+  { editor, backend, halt, frame }: Awaited<ReturnType<typeof haltBesideLaid>>,
+  brush: string,
+) {
+  await placer(editor, backend)(halt, 0, 0);
+  editor.chooseItem(brush);
+  editor.dropTrackEnd();
+  const [gap] = (await scannedLoops(editor, frame)).closures;
+  if (!gap) throw new Error("no loop closes the gap beside my-wide-halt.ldr");
+  const offered = railNotes(editor);
+  editor.closeTrackLoop(gap.key, 0);
+  const laid = railNotes(editor);
+  return { notes: { mixed: offered.mixed || laid.mixed, widths: offered.widths || laid.widths } };
+}
+
+it.each([
+  {
+    name: "6 Studs Wide halt on 9V",
+    laid: TRACK_ITEM_ID,
+    parts: WIDE_HALT_PARTS,
+    chip: "Fits",
+    mixed: false,
+  },
+  {
+    name: "9V halt on 12V",
+    laid: TWELVE_VOLT_TRACK,
+    parts: NINE_VOLT_HALT_PARTS,
+    chip: "Fits, with a warning",
+    mixed: true,
+  },
+])(
+  "reads $chip on the chip by the pointer when a builder's own $name track is moved or pasted",
+  async ({ laid, parts, chip, mixed }) => {
+    const moved = await movedHalt(await haltBesideLaid(laid, 0, parts));
+    const pasted = await pastedHalt(await haltBesideLaid(laid, 0, parts));
+    expect({
+      moved: { chip: moved.chip, mixed: moved.mixed },
+      pasted: { chip: pasted.chip, mixed: pasted.mixed },
+    }).toEqual({ moved: { chip, mixed }, pasted: { chip, mixed } });
+  },
+  240_000,
+);
+
+it.each([
+  {
+    name: "6 Studs Wide halt against laid 9V",
+    laid: TRACK_ITEM_ID,
+    brush: TRACK_ITEM_ID,
+    parts: WIDE_HALT_PARTS,
+    mixed: false,
+    widths: true,
+  },
+  {
+    name: "6 Studs Wide halt against laid 6 Studs Wide",
+    laid: PLASTIC_TRACK,
+    brush: PLASTIC_TRACK,
+    parts: WIDE_HALT_PARTS,
+    mixed: false,
+    widths: false,
+  },
+  {
+    name: "9V halt against laid 12V",
+    laid: TWELVE_VOLT_TRACK,
+    brush: TWELVE_VOLT_TRACK,
+    parts: NINE_VOLT_HALT_PARTS,
+    mixed: true,
+    widths: true,
+  },
+])(
+  "calls a builder's own $name track mixed track systems only when the rails carry different wheelsets, moving it, pasting it, extending from it and closing a gap beside it",
+  async ({ laid, brush, parts, mixed, widths }) => {
+    const seen = {
+      move: (await movedHalt(await haltBesideLaid(laid, 0, parts))).notes,
+      paste: (await pastedHalt(await haltBesideLaid(laid, 0, parts))).notes,
+      extension: (await extendedHalt(await haltBesideLaid(laid, 0, parts), brush)).notes,
+      loop: (await closedGap(await haltBesideLaid(laid, 1, parts), brush)).notes,
+    };
+    const expected = { mixed, widths };
+    expect(seen).toEqual({
+      move: expected,
+      paste: expected,
+      extension: expected,
+      loop: expected,
+    });
+  },
+  480_000,
+);
+
+async function heldHaltChip(laid: string, parts: ReadonlyArray<string>) {
+  const { editor, backend } = await haltBesideLaid(laid, 0);
+  const halt = await importUserFile(
+    editor,
+    "my-wide-halt.ldr",
+    userRoadFile("my-wide-halt.ldr", parts),
+  );
+  await chosen(editor, halt);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  return { chip: chipWord(editor), ...railNotes(editor) };
+}
+
+it.each([
+  {
+    name: "6 Studs Wide halt on 9V",
+    laid: TRACK_ITEM_ID,
+    parts: WIDE_HALT_PARTS,
+    chip: "Fits",
+    mixed: false,
+  },
+  {
+    name: "9V halt on 12V",
+    laid: TWELVE_VOLT_TRACK,
+    parts: NINE_VOLT_HALT_PARTS,
+    chip: "Fits, with a warning",
+    mixed: true,
+  },
+])(
+  "notes the rails on the pointer chip for a $name and reads $chip",
+  async ({ laid, parts, chip, mixed }) => {
+    expect(await heldHaltChip(laid, parts)).toEqual({ chip, mixed, widths: true });
+  },
+  240_000,
+);
+
+it("notes only the rail widths, without calling them mixed track systems, when a Smart stroke lays a 9V crossing into 9V track", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SMART_TRACK_STORE).toConstantValue(new MemorySmartTrackStore(true)),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, 0], [128 * STUD, 0]);
+  const crossing = heldTrackStroke(editor, backend, catalog, [
+    [72 * STUD, -40 * STUD],
+    [72 * STUD, 40 * STUD],
+  ]);
+  const note = "9V Crossing 32087 in a 9V run (rails 7 vs 6.25 LDU wide)";
+  expect({
+    noted: crossing.detail?.includes(note) ?? false,
+    released: crossing.released.detail?.includes(note) ?? false,
+    headline: `${crossing.detail} ${crossing.released.detail}`.includes(MIXED_RAILS),
+  }).toEqual({ noted: true, released: true, headline: false });
+}, 240_000);
 
 it("keeps a user's own held model on the same spot when P swaps 3D and the plan under an unmoved pointer, and aims under the pointer again once it moves", async () => {
   const { editor, backend, container, frame } = await startImportingEditor();
