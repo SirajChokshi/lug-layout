@@ -2388,7 +2388,7 @@ function brickFloor(brick: Placeable, ends: ReadonlyArray<Pose16>): GroundItem[]
   return items;
 }
 
-it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise; while the stud seats at a band are pending, the pieces judged there, and a ramp resting on one of them, are unmeasured and the others keep their verdicts", async () => {
+async function rampUpToLevel() {
   const [baseplate, brick] = await Promise.all([
     loosePart(GROUND_BASEPLATE),
     fixtureModel(CUSTOM_BRICK),
@@ -2406,6 +2406,11 @@ it("rests a ramp's end on the level piece it joins while that piece is held, and
   );
   const level = ramp + 1;
   const levelEnds = [0, 1].map((c) => layout.connectorPose(straight, highEnd, c));
+  return { layout, onBaseplate, brick, ramp, level, highEnd, levelEnds };
+}
+
+it("rests a ramp's end on the level piece it joins while that piece is held, and on studs at that end's height without one, and tilts it otherwise; while the stud seats at a band are pending, the pieces judged there, and a ramp resting on one of them, are unmeasured and the others keep their verdicts", async () => {
+  const { layout, onBaseplate, brick, ramp, level, highEnd, levelEnds } = await rampUpToLevel();
   const verdicts = (items: ReadonlyArray<GroundItem>, pendingPlates: number | null = null) => {
     const pendingBottom = layout.verticalRange()[0] + (pendingPlates ?? 0) * PLATE_LDU;
     const pending =
@@ -2443,6 +2448,30 @@ it("rests a ramp's end on the level piece it joins while that piece is held, and
     unmeasured: [],
   });
   expect(onStudsAlone).toEqual({ unsupported: [], unmeasured: [] });
+});
+
+it("keeps the verdict on a ramp open after a lift while the studs under the level piece it joins are still loading, unless the ramp's own end has studs", async () => {
+  const { layout, onBaseplate, brick, ramp, highEnd, levelEnds } = await rampUpToLevel();
+  const rampAfterLift = (
+    staying: ReadonlyArray<GroundItem>,
+    underLevel: ReadonlyArray<GroundItem>,
+    levelSeatsPending: boolean,
+  ) => {
+    const ground = placeGround([onBaseplate, ...staying]);
+    layout.setBands(
+      bandsOver(placeGround([onBaseplate, ...underLevel]), layout, () => levelSeatsPending),
+    );
+    return layout.supportAfter([ramp], (range) => ({
+      obstacles: trackObstacles(ground, range, NO_TRACK_PARTS),
+      pending: false,
+    }));
+  };
+  const levelFloor = brickFloor(brick, levelEnds);
+
+  expect(rampAfterLift([], [], true)).toEqual({ kind: "pending" });
+  expect(rampAfterLift([], [], false)).toEqual({ kind: "lost", piece: ramp });
+  expect(rampAfterLift([], levelFloor, false)).toEqual({ kind: "kept" });
+  expect(rampAfterLift(brickFloor(brick, [highEnd]), [], true)).toEqual({ kind: "kept" });
 });
 
 const REACH_SEED = 581;
