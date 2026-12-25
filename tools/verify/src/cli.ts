@@ -145,9 +145,11 @@ function check(needsJson: string): void {
   const { here: jobs, inGroup } = lanesOf(change);
   const early = jobs.some((job) => job.early);
   const built = jobs.some((job) => !job.early);
+  const ready = needs["plan"]?.outputs?.["ready"] === "true";
   const wanted = Object.entries({
     plan: true,
-    inputs: built && needs["plan"]?.outputs?.["ready"] !== "true",
+    inputs: built && !ready,
+    library: jobs.some((job) => !job.early && job.bake) && !ready,
     early,
     built,
   });

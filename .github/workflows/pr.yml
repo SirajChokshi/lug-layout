@@ -47,8 +47,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/lane-inputs
-      - if: ${{ contains(fromJSON(needs.plan.outputs.built).*.bake, true) }}
-        uses: ./.github/actions/library-prebuild
+
+  library:
+    needs: plan
+    if: ${{ needs.plan.outputs.ready != 'true' && contains(fromJSON(needs.plan.outputs.built).*.bake, true) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/library-prebuild
 
   early:
     name: ${{ matrix.name }}
@@ -81,7 +88,7 @@ jobs:
 
   built:
     name: ${{ matrix.name }}
-    needs: [plan, inputs]
+    needs: [plan, inputs, library]
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.built != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -112,7 +119,7 @@ jobs:
           held-out: ${{ matrix.heldOut }}
 
   check:
-    needs: [plan, inputs, early, built]
+    needs: [plan, inputs, library, early, built]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
