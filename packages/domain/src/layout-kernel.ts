@@ -47,7 +47,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 63;
+export const LAYOUT_PROTOCOL = 64;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -906,6 +906,14 @@ export interface LayoutExports {
   readonly brr_layout_closure_drop: Call;
   readonly brr_layout_out_floats: Call;
   readonly brr_layout_bounds_grow: Call;
+  readonly brr_layout_routes_new: Call;
+  readonly brr_layout_routes_drop: Call;
+  readonly brr_layout_routes_find: Call;
+  readonly brr_layout_routes_assign: Call;
+  readonly brr_layout_routes_dispatch: Call;
+  readonly brr_layout_routes_follow: Call;
+  readonly brr_layout_routes_motion: Call;
+  readonly brr_layout_routes_turned: Call;
   readonly brr_layout_guideway_new: Call;
   readonly brr_layout_guideway_refused: Call;
   readonly brr_layout_guideway_riding: Call;
@@ -1096,6 +1104,14 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_closure_drop",
   "brr_layout_out_floats",
   "brr_layout_bounds_grow",
+  "brr_layout_routes_new",
+  "brr_layout_routes_drop",
+  "brr_layout_routes_find",
+  "brr_layout_routes_assign",
+  "brr_layout_routes_dispatch",
+  "brr_layout_routes_follow",
+  "brr_layout_routes_motion",
+  "brr_layout_routes_turned",
   "brr_layout_guideway_new",
   "brr_layout_guideway_refused",
   "brr_layout_guideway_riding",
@@ -1310,6 +1326,14 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_closure_drop: take("brr_layout_closure_drop"),
     brr_layout_out_floats: take("brr_layout_out_floats"),
     brr_layout_bounds_grow: take("brr_layout_bounds_grow"),
+    brr_layout_routes_new: take("brr_layout_routes_new"),
+    brr_layout_routes_drop: take("brr_layout_routes_drop"),
+    brr_layout_routes_find: take("brr_layout_routes_find"),
+    brr_layout_routes_assign: take("brr_layout_routes_assign"),
+    brr_layout_routes_dispatch: take("brr_layout_routes_dispatch"),
+    brr_layout_routes_follow: take("brr_layout_routes_follow"),
+    brr_layout_routes_motion: take("brr_layout_routes_motion"),
+    brr_layout_routes_turned: take("brr_layout_routes_turned"),
     brr_layout_guideway_new: take("brr_layout_guideway_new"),
     brr_layout_guideway_refused: take("brr_layout_guideway_refused"),
     brr_layout_guideway_riding: take("brr_layout_guideway_riding"),
@@ -2270,6 +2294,30 @@ export interface KernelRidingTrain {
   readonly links: ReadonlyArray<KernelRidingLink>;
   readonly legs: ReadonlyArray<readonly [number, number]>;
 }
+
+export interface KernelRouteGraph {
+  readonly successorStart: ArrayLike<number>;
+  readonly successors: ArrayLike<number>;
+  readonly edgePlacement: ArrayLike<number>;
+  readonly edgeLengthLdu: ArrayLike<number>;
+}
+
+export interface KernelTrainRoute {
+  readonly kind: "loop" | "shuttle";
+  readonly behind: boolean;
+  readonly lengthLdu: number;
+  readonly edges: Int32Array;
+}
+
+export const ROUTE_FOLLOW_OFF = -89;
+export const ROUTE_FOLLOW_TURN = -94;
+export const ROUTE_MOTION_MANUAL = 0;
+export const ROUTE_MOTION_RUN = 1;
+export const ROUTE_MOTION_HOLD = 2;
+export const ROUTE_MOTION_TURN = 3;
+export const ROUTE_MOTION_LOST = 4;
+const ROUTE_HEADER_WORDS = 5;
+const ROUTE_KIND_SHUTTLE = 1;
 
 export type KernelGuide =
   | { readonly kind: "axle"; readonly xLdu: number; readonly zLdu: number }
@@ -4741,6 +4789,85 @@ export class LayoutKernel {
 
   envelopeDrop(handle: number): void {
     this.exports.brr_layout_envelope_drop(handle);
+  }
+
+  routesNew(graph: KernelRouteGraph, trains: number): number {
+    const edges = graph.edgeLengthLdu.length;
+    const successors = graph.successors.length;
+    const words = new Uint32Array(edges * 2 + 1 + successors);
+    let w = 0;
+    for (let e = 0; e <= edges; e++) words[w++] = graph.successorStart[e] ?? 0;
+    for (let s = 0; s < successors; s++) words[w++] = graph.successors[s] ?? 0;
+    for (let e = 0; e < edges; e++) words[w++] = graph.edgePlacement[e] ?? 0;
+    const floats = this.floatsView(edges);
+    for (let e = 0; e < edges; e++) floats[e] = graph.edgeLengthLdu[e] ?? 0;
+    this.stageWords(words);
+    const handle = this.exports.brr_layout_routes_new(edges, successors, trains);
+    if (handle < 0) throw this.failure(handle);
+    return handle;
+  }
+
+  routesDrop(handle: number): void {
+    this.exports.brr_layout_routes_drop(handle);
+  }
+
+  routesFind(handle: number, train: number, edge: number): KernelTrainRoute[] {
+    const count = this.exports.brr_layout_routes_find(handle, train, edge);
+    if (count < 0) throw this.failure(count);
+    const at = this.exports.brr_layout_out() >>> 0;
+    const buffer = this.exports.memory.buffer;
+    const words = new Uint32Array(buffer, at);
+    const view = new DataView(buffer, at);
+    const found: KernelTrainRoute[] = [];
+    let w = 0;
+    for (let r = 0; r < count; r++) {
+      const size = words[w + 4] ?? 0;
+      found.push({
+        kind: words[w] === ROUTE_KIND_SHUTTLE ? "shuttle" : "loop",
+        behind: words[w + 1] === 1,
+        lengthLdu: view.getFloat64(w * 4 + 8, true),
+        edges: Int32Array.from(
+          words.subarray(w + ROUTE_HEADER_WORDS, w + ROUTE_HEADER_WORDS + size),
+        ),
+      });
+      w += ROUTE_HEADER_WORDS + size;
+    }
+    return found;
+  }
+
+  routesAssign(handle: number, train: number, route: number, front: number): boolean {
+    const status = this.exports.brr_layout_routes_assign(handle, train, route, front);
+    if (status < 0) throw this.failure(status);
+    return status === 1;
+  }
+
+  routesDispatch(handle: number, fronts: ArrayLike<number>, chosen: Int32Array): number {
+    this.stageWords(Uint32Array.from(fronts));
+    const status = this.exports.brr_layout_routes_dispatch(handle);
+    if (status < 0) throw this.failure(status);
+    const at = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const words = this.memoryInts();
+    for (let t = 0; t < chosen.length; t++) chosen[t] = words[at + t] ?? -1;
+    return status;
+  }
+
+  routesFollow(handle: number, train: number, edge: number): number {
+    return this.exports.brr_layout_routes_follow(handle, train, edge);
+  }
+
+  routesMotion(
+    handle: number,
+    train: number,
+    front: number,
+    offsetLdu: number,
+    stopped: boolean,
+  ): number {
+    return this.exports.brr_layout_routes_motion(handle, train, front, offsetLdu, stopped ? 1 : 0);
+  }
+
+  routesTurned(handle: number, train: number, front: number): void {
+    const status = this.exports.brr_layout_routes_turned(handle, train, front);
+    if (status < 0) throw this.failure(status);
   }
 
   private floatsView(count: number): Float64Array {

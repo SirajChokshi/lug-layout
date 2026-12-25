@@ -21,6 +21,8 @@ mod network;
 mod rest;
 #[cfg(feature = "roads")]
 mod roads;
+#[cfg(feature = "rolling")]
+mod routes;
 mod seam;
 mod slanted;
 mod solver;
