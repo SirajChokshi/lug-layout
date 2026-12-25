@@ -93,7 +93,7 @@ function detailJson(details: ReadonlyArray<Detail>): string {
       importSeconds,
       outcomes: Object.fromEntries(checks.outcomes),
       skippedAndReported: checks.skippedAndReported,
-      connectorSources: Object.fromEntries(checks.connectorSources),
+      connectorRecords: Object.fromEntries(checks.connectorRecords),
       drawnInstances: checks.drawnInstances,
     })),
     null,
@@ -125,7 +125,7 @@ it(
     const details: Detail[] = [];
     const run = async (set: InputSet, label: string, input: HeldOutInput): Promise<void> => {
       const { outcome, seconds } = await imports.run(input);
-      const checks = await checkInput(outcome, bundle, memo);
+      const checks = checkInput(outcome, bundle, memo);
       checked.push({
         set,
         checks,
