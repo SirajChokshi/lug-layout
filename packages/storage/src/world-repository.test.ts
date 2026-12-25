@@ -18,7 +18,7 @@ import {
 import v1Manifest from "../../test-fixtures/world-schema/v1/manifest.json" with { type: "json" };
 import v1ShardWest from "../../test-fixtures/world-schema/v1/shards/-1_0.json" with { type: "json" };
 import v1Shard from "../../test-fixtures/world-schema/v1/shards/0_0.json" with { type: "json" };
-import { IDBFactory } from "fake-indexeddb";
+import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
 import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
 import type { PersistentStorage } from "./persistent-storage.ts";
@@ -331,6 +331,73 @@ it("refuses a change to a world whose stored copy is gone, writing nothing and c
   await expect(overwrite).rejects.toThrow(`world ${id} is stored already`);
   const kept = await worlds.read(id);
   expect(kept.ok ? kept.value.shards.length : kept.issues).toBe(2);
+});
+
+function fullOnce(storeName: string): void {
+  const put = IDBObjectStore.prototype.put;
+  const { mockRestore } = vi
+    .spyOn(IDBObjectStore.prototype, "put")
+    .mockImplementation(function refusedOnCommit(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      const request = put.apply(this, args);
+      if (this.name !== storeName) return request;
+      mockRestore();
+      const { transaction } = this;
+      request.addEventListener("success", () => {
+        transaction.abort();
+        const error = new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        Object.defineProperty(transaction, "error", { value: error });
+      });
+      return request;
+    });
+}
+
+it.each(["manifest", "worlds"])(
+  "leaves no second copy when a new world is created again after full storage refused its %s entry",
+  async (storeName) => {
+    const factory = new IDBFactory();
+    const worlds = repositoryOn(factory);
+    const shards = worldShards(
+      [{ ref: "ldraw:3811", color: 2, x: 0, z: 0, yPlates: 0, rot: 0 }],
+      [],
+    );
+    fullOnce(storeName);
+
+    await expect(worlds.create(HEADER, shards, [])).rejects.toThrow("The quota has been exceeded.");
+    const left = (await factory.databases()).filter(({ name }) => name?.startsWith("brr-world-"));
+    const { id } = await worlds.create(HEADER, shards, []);
+    await worlds.relistStored();
+
+    expect({ left, listed: (await worlds.list()).map((world) => world.id) }).toEqual({
+      left: [],
+      listed: [id],
+    });
+  },
+);
+
+function shardsAt(x: number) {
+  return worldShards([{ ref: "ldraw:3811", color: 2, x, z: 0, yPlates: 0, rot: 0 }], []);
+}
+
+it("lists a restored world on a second try after full storage refused its list entry, and still refuses to restore different contents over it", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  const { id } = await worlds.create(HEADER, shardsAt(0), []);
+  await worlds.remove(id);
+  fullOnce("worlds");
+
+  await expect(worlds.restore(id, HEADER, shardsAt(0), [])).rejects.toThrow(
+    "The quota has been exceeded.",
+  );
+  await expect(worlds.restore(id, HEADER, shardsAt(640), [])).rejects.toThrow(
+    `world ${id} is stored already`,
+  );
+  const restored = await worlds.restore(id, HEADER, shardsAt(0), []);
+  const read = await worlds.read(id);
+
+  expect(await worlds.list()).toEqual([restored]);
+  expect(read.ok ? read.value.shards : read.issues).toEqual(shardsAt(0));
 });
 
 function deletion(factory: IDBFactory, name: string): Promise<"blocked" | "deleted"> {

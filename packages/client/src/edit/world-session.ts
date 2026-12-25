@@ -1950,7 +1950,7 @@ export class WorldSession implements IWorldSession {
       }
       unstoredModels = [];
       const summary = check.manifest
-        ? await this.repository.relist(id)
+        ? await this.withRoomToStore(() => this.repository.relist(id))
         : await this.storeWholeWorld(current, id);
       if (!check.manifest) {
         this.sheetSets.storeAgain();
@@ -2038,7 +2038,9 @@ export class WorldSession implements IWorldSession {
         this.unlistWorld(id);
         return false;
       }
-      if (manifest && (await this.repository.relist(id)) !== null) return true;
+      if (manifest && (await this.withRoomToStore(() => this.repository.relist(id))) !== null) {
+        return true;
+      }
       await this.repository.remove(id);
     } finally {
       lease.release();
@@ -2121,7 +2123,7 @@ export class WorldSession implements IWorldSession {
     try {
       worlds = await this.repository.list();
       if (worlds.length === 0) {
-        await this.repository.relistStored();
+        await this.withRoomToStore(() => this.repository.relistStored());
         worlds = await this.repository.list();
       }
     } catch (error) {
@@ -2806,8 +2808,9 @@ export class WorldSession implements IWorldSession {
     if (current.underlay) {
       await this.storeModelFiles([await this.storedUnderlayFile(current.underlay.file)]);
     }
+    const header = this.header(current);
     const summary = await this.withRoomToStore(() =>
-      this.repository.restore(id, this.header(current), whole.shards, whole.notes),
+      this.repository.restore(id, header, whole.shards, whole.notes),
     );
     this.restoringWorld = id;
     try {
@@ -3067,7 +3070,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private async forgetWorld(id: string): Promise<void> {
-    await this.repository.tombstone(id);
+    await this.withRoomToStore(() => this.repository.tombstone(id));
     this.deletedWorlds.add(id);
     this.deletedHere.add(id);
     try {
