@@ -11,14 +11,18 @@ import {
 } from "@brr/math";
 import { applyToPoint, type Affine } from "../ldraw/affine.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
-import { INHERIT_COLOR } from "../ldraw/walk.ts";
 import { decodeZeta16, type TrackPiece } from "@brr/schema/bundle";
 import type * as v from "valibot";
+import {
+  formatNumber,
+  rotationY,
+  toLdraw,
+  translated,
+  type ScenePlacement,
+} from "../verify/scenes.ts";
 import { bundlePartId, ldrawPartOf } from "./track-catalog.ts";
 import { findTrackEnds, LDU_PER_STUD } from "./track-ends.ts";
 
-const DECIMALS = 6;
-const SCENE_AUTHOR = "Brick Railroad tools/asset-pipeline (cli.ts facts)";
 const STEP_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
 const HALF_STEP_RADIANS = STEP_RADIANS / 2;
 
@@ -29,7 +33,7 @@ interface ChainStep {
   readonly next?: number;
 }
 
-export interface LayoutSpec {
+interface LayoutSpec {
   readonly name: string;
   readonly title: string;
   readonly steps: ReadonlyArray<ChainStep>;
@@ -52,7 +56,7 @@ interface LayoutCheck {
   readonly measuredHeadingErrorDegreesMax: number;
 }
 
-export interface CatalogScene {
+interface CatalogScene {
   readonly ldraw: string;
   readonly check: LayoutCheck;
 }
@@ -107,22 +111,13 @@ function countJoins(placed: ReadonlyArray<Placed>): { joins: number; open: numbe
   return { joins: joins / 2, open: ends.length - joins, total: ends.length };
 }
 
-function rotationY(angle: number): ReadonlyArray<number> {
-  const cos = Math.cos(angle);
-  const sin = Math.sin(angle);
-  return [cos, 0, -sin, 0, 1, 0, sin, 0, cos];
-}
-
 function ldrawPlacement(item: Placed): Affine {
   const origin = zeta16ToStuds(item.pose.position);
   const rotation = item.pose.heading * STEP_RADIANS;
   const { xLdu, zLdu, headingHalfSteps } = item.piece.partFrame;
   const x = origin.x * LDU_PER_STUD + xLdu * Math.cos(rotation) - zLdu * Math.sin(rotation);
   const z = origin.z * LDU_PER_STUD + xLdu * Math.sin(rotation) + zLdu * Math.cos(rotation);
-  const [a = 1, b = 0, c = 0, d = 0, e = 1, f = 0, g = 0, h = 0, i = 1] = rotationY(
-    -(rotation + headingHalfSteps * HALF_STEP_RADIANS),
-  );
-  return [a, b, c, d, e, f, g, h, i, x, 0, -z];
+  return translated(rotationY(-(rotation + headingHalfSteps * HALF_STEP_RADIANS)), x, -z);
 }
 
 function roundedAffine(transform: Affine): Affine {
@@ -145,31 +140,11 @@ function roundedAffine(transform: Affine): Affine {
   ];
 }
 
-function formatNumber(value: number): string {
-  const rounded = Number(value.toFixed(DECIMALS));
-  return String(Object.is(rounded, -0) ? 0 : rounded);
-}
-
-function toLdraw(spec: LayoutSpec, placements: ReadonlyArray<readonly [string, Affine]>): string {
-  return [
-    `0 ${spec.title}`,
-    `0 Name: ${spec.name}.ldr`,
-    `0 Author: ${SCENE_AUTHOR}, placed from the track catalog's exact ℤ[ζ₁₆] connector poses`,
-    ...placements.map(([part, [a, b, c, d, e, f, g, h, i, x, y, z]]) =>
-      [1, INHERIT_COLOR, x, y, z, a, b, c, d, e, f, g, h, i]
-        .map((value) => formatNumber(value))
-        .concat(`${part}.dat`)
-        .join(" "),
-    ),
-    "",
-  ].join("\n");
-}
-
 function measuredGaps(
   library: LdrawLibrary,
-  placements: ReadonlyArray<readonly [string, Affine]>,
+  placements: ReadonlyArray<ScenePlacement>,
 ): { gaps: ReadonlyArray<number>; headingErrors: ReadonlyArray<number> } {
-  const ends = placements.flatMap(([part, transform]) =>
+  const ends = placements.flatMap(({ part, transform }) =>
     findTrackEnds(library, part).map((end) => {
       const [x, , z] = applyToPoint(transform, [end.x, 0, end.z]);
       const [a, , c, , , , g, , i] = transform;
@@ -206,9 +181,10 @@ export function catalogScene(
   const { joins, open, total } = countJoins(placed);
   if (open !== 0)
     throw new Error(`${spec.name}: ${open} connectors are open; the layout does not close exactly`);
-  const placements = placed.map(
-    (item) => [ldrawPartOf(item.piece.part), roundedAffine(ldrawPlacement(item))] as const,
-  );
+  const placements = placed.map((item) => ({
+    part: ldrawPartOf(item.piece.part),
+    transform: roundedAffine(ldrawPlacement(item)),
+  }));
   const { gaps, headingErrors } = measuredGaps(library, placements);
   const unverifiedPieces = [
     ...new Set(
@@ -216,7 +192,11 @@ export function catalogScene(
     ),
   ];
   return {
-    ldraw: toLdraw(spec, placements),
+    ldraw: toLdraw(
+      spec.title,
+      "placed from the track catalog's exact ℤ[ζ₁₆] connector poses",
+      placements,
+    ),
     check: {
       name: spec.name,
       status: unverifiedPieces.length === 0 ? "certified" : "unverified",

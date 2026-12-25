@@ -48,7 +48,7 @@ function attachByEnd(
   return translated(rotation, target.x - x, target.z - z);
 }
 
-function formatNumber(value: number): string {
+export function formatNumber(value: number): string {
   const rounded = Number(value.toFixed(DECIMALS));
   return String(Object.is(rounded, -0) ? 0 : rounded);
 }

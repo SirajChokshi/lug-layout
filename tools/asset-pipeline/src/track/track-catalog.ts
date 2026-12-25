@@ -18,6 +18,7 @@ import {
   ZETA16_ORDER,
   type ExactRationalText,
 } from "@brr/math";
+import { LDRAW_NAMESPACE } from "../catalog/crosswalk.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { nativeTrack, rootsOf } from "./native-track.ts";
 import { railProfile, rememberRailProfiles, type RailProfile } from "./rail-profile.ts";
@@ -364,7 +365,6 @@ function vendorSystem(source: MeasuredCurveSource, interlock: NativeCurveInterlo
   return `${source.id}: it keeps its source's profile, because ${interlock.face}${bands}`;
 }
 
-const BUNDLE_PART_PREFIX = "ldraw:";
 const DEGREES_PER_RADIAN = 180 / Math.PI;
 const FIELD_TEST = "field test: unique ℤ[ζ₁₆] candidate, residual ≤ 0.0005 LDU per coordinate";
 const REFERENCE_END = "reference end";
@@ -374,14 +374,13 @@ const MEASURED_REFERENCE =
 const RADIAL_JOINT = "radial joint plane";
 const BANDS_PER_PAIR = 2;
 
-export function bundlePartId(part: string): `${typeof BUNDLE_PART_PREFIX}${string}` {
-  return `${BUNDLE_PART_PREFIX}${part}`;
+export function bundlePartId(part: string): `${typeof LDRAW_NAMESPACE}${string}` {
+  return `${LDRAW_NAMESPACE}${part}`;
 }
 
 export function ldrawPartOf(bundleId: string): string {
-  if (!bundleId.startsWith(BUNDLE_PART_PREFIX))
-    throw new Error(`${bundleId} is not an LDraw part id`);
-  return bundleId.slice(BUNDLE_PART_PREFIX.length);
+  if (!bundleId.startsWith(LDRAW_NAMESPACE)) throw new Error(`${bundleId} is not an LDraw part id`);
+  return bundleId.slice(LDRAW_NAMESPACE.length);
 }
 
 function rationalText(value: unknown): ExactRationalText {

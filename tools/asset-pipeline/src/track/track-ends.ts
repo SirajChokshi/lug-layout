@@ -2,7 +2,6 @@ import type { TrackEnd } from "@brr/schema/bundle";
 import { CERTIFIED_RESIDUAL_LIMIT_LDU, ZETA16_STEP_RADIANS } from "@brr/math";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { memoized, nativeTrack, rootsOf } from "./native-track.ts";
-import { exactPlanPoint, type ExactPlanPoint, type RationalPoint } from "./plan-geometry.ts";
 
 export const LDU_PER_STUD = 20;
 export const PART_FRAME_HEADING_GRID = ZETA16_STEP_RADIANS / 2;
@@ -16,25 +15,15 @@ export interface TrackEndPose {
   readonly toleranceLdu: number;
 }
 
-export interface FaceTrackEnd extends TrackEndPose {
-  readonly face: readonly [ExactPlanPoint, ExactPlanPoint];
-  readonly outwardNormal: ExactPlanPoint;
-}
-
 export interface PartTrackEnds {
-  readonly ends: ReadonlyArray<FaceTrackEnd>;
+  readonly ends: ReadonlyArray<TrackEndPose>;
   readonly relative: ReadonlyArray<TrackEnd>;
   readonly entryInward: number | null;
 }
 
-interface NativeEnd extends TrackEndPose {
-  readonly face: readonly [RationalPoint, RationalPoint];
-  readonly outwardNormal: RationalPoint;
-}
-
 interface NativeEnds {
   readonly part: string;
-  readonly ends?: ReadonlyArray<NativeEnd>;
+  readonly ends?: ReadonlyArray<TrackEndPose>;
   readonly relative?: ReadonlyArray<TrackEnd>;
   readonly entryInward?: number | null;
   readonly error?: string;
@@ -71,8 +60,6 @@ function decoded(row: NativeEnds): PartTrackEnds {
       z: end.z,
       outward: end.outward,
       toleranceLdu: end.toleranceLdu,
-      face: [exactPlanPoint(end.face[0]), exactPlanPoint(end.face[1])],
-      outwardNormal: exactPlanPoint(end.outwardNormal),
     })),
     relative: (row.relative ?? []).map(relativeEnd),
     entryInward: row.entryInward ?? null,
@@ -91,6 +78,6 @@ export function partTrackEnds(library: LdrawLibrary, part: string): PartTrackEnd
   });
 }
 
-export function findTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<FaceTrackEnd> {
+export function findTrackEnds(library: LdrawLibrary, part: string): ReadonlyArray<TrackEndPose> {
   return partTrackEnds(library, part).ends;
 }

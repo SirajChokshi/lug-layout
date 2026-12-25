@@ -3,7 +3,7 @@ import type { LdrawLibrary } from "../ldraw/library.ts";
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU, ZETA16_ORDER } from "@brr/math";
 import { measureRailProfile } from "../track/rail-profile.ts";
 import type { TrackCatalogReport } from "../track/track-catalog.ts";
-import { libraryPartId } from "../track/track-gate.ts";
+import { bundlePartId } from "../track/track-catalog.ts";
 import * as v from "valibot";
 import {
   composeDivergingWithCurve,
@@ -110,7 +110,9 @@ export function buildGeometryReport(
   const trackEnds = new Map(
     trackParts.map((part) => [part, reportTrackEnds(libraries.official, part)]),
   );
-  const byPiece = new Map(trackParts.map((part) => [libraryPartId(part), trackEnds.get(part)]));
+  const byPiece = new Map<string, TrackEndReport | undefined>(
+    trackParts.map((part) => [bundlePartId(part), trackEnds.get(part)]),
+  );
   const baseplates = BASEPLATES.map((part) => measureBaseplate(libraries.official, part));
   return {
     trackEnds: [...trackEnds.values()],
@@ -131,7 +133,7 @@ export function buildGeometryReport(
       const profile = measureRailProfile(libraries.official, part);
       if (profile === null) return [];
       return [
-        { ...profile, tightestCurveLdu: tightestCurveLdu(catalog.pieces, libraryPartId(part)) },
+        { ...profile, tightestCurveLdu: tightestCurveLdu(catalog.pieces, bundlePartId(part)) },
       ];
     }),
     baseplates,

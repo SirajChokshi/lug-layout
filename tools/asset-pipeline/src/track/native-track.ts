@@ -1,33 +1,19 @@
 import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildCompilerBins } from "../compiler-bins.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const BINARY = join(REPO_ROOT, "target", "release", "track-geometry");
 const OUTPUT_LIMIT = 1 << 30;
 
-let built = false;
-
-export function buildTrackGeometry(): void {
-  if (built) return;
-  const result = spawnSync(
-    "cargo",
-    ["build", "--release", "--quiet", "-p", "brick-compile-cli", "--bin", "track-geometry"],
-    { cwd: REPO_ROOT, stdio: "inherit" },
-  );
-  if (result.status !== 0) {
-    throw new Error(`building track-geometry exited with ${result.status ?? result.signal}`);
-  }
-  built = true;
-}
-
 export function rootsOf(library: LdrawLibrary): ReadonlyArray<string> {
   return library.roots.map((root) => resolve(root));
 }
 
 export function nativeTrack(request: object): unknown {
-  buildTrackGeometry();
+  buildCompilerBins("track-geometry");
   const result = spawnSync(BINARY, [], {
     input: JSON.stringify(request),
     encoding: "utf8",

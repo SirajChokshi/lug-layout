@@ -1,36 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { exactRationalToFloat64 } from "@brr/math";
-import { afterAll, describe, expect, it } from "vitest";
-import { LdrawLibrary } from "../ldraw/library.ts";
+import { describe, expect, it } from "vitest";
 import { derivedTrack } from "../verify/facts.ts";
 import type { MeasuredCurveSource } from "./track-catalog.ts";
-import { libraryPartCandidate, type GatedPart, type TrackGate } from "./track-gate.ts";
+import { PINNED_LIBRARIES, scratchLibrary } from "./scratch-library.test-support.ts";
+import { gateCandidates, type GatedPart, type TrackGate } from "./track-gate.ts";
 
-const PINNED_LIBRARIES = ["../../../../.cache/ldraw-audit/", "../../../../.cache/ldraw/"].map(
-  (path) => fileURLToPath(new URL(path, import.meta.url)),
-);
-const root = mkdtempSync(join(tmpdir(), "track-gate-"));
-mkdirSync(join(root, "parts"), { recursive: true });
-mkdirSync(join(root, "p"), { recursive: true });
-writeFileSync(
-  join(root, "p", "head.dat"),
-  ["0 Head top", "4 16 -1 0 -1 1 0 -1 1 0 1 -1 0 1"].join("\n"),
-);
-
-function writePart(name: string, title: string, lines: ReadonlyArray<string>): void {
-  writeFileSync(
-    join(root, "parts", `${name}.dat`),
-    [
-      `0 ${title}`,
-      `0 Name: ${name}.dat`,
-      "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-      ...lines,
-    ].join("\r\n"),
-  );
-}
+const scratch = scratchLibrary("track-gate-", PINNED_LIBRARIES.toReversed());
+const { writePart } = scratch;
 
 function endFace(x: number): string {
   return `4 16 ${x} 0 -80 ${x} 0 80 ${x} 8 80 ${x} 8 -80`;
@@ -49,12 +25,12 @@ writePart("user-hand-made-straight", "User-made straight: two rail heads over a 
   endFace(160),
 ]);
 
-const library = new LdrawLibrary([root, ...PINNED_LIBRARIES]);
-
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+const library = scratch.library();
 
 function bandsInLdu(part: string): ReadonlyArray<ReadonlyArray<readonly [number, number]>> {
-  return libraryPartCandidate(library, part).ends.map((bands) =>
+  const [candidate] = gateCandidates(library, [part], []);
+  if (candidate === undefined) throw new Error(`no gate candidate for ${part}`);
+  return candidate.ends.map((bands) =>
     bands.map((band) => [exactRationalToFloat64(band.from), exactRationalToFloat64(band.to)]),
   );
 }

@@ -8,9 +8,8 @@ import * as v from "valibot";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { nativeTrack, rootsOf } from "./native-track.ts";
 import { interval, type Interval } from "./plan-geometry.ts";
-import type { MeasuredCurveSource } from "./track-catalog.ts";
+import { bundlePartId, type MeasuredCurveSource } from "./track-catalog.ts";
 
-const LDRAW_NAMESPACE = "ldraw";
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 
 export interface GateCandidate {
@@ -51,10 +50,6 @@ interface NativeCandidate {
   readonly ends: ReadonlyArray<ReadonlyArray<readonly [unknown, unknown]>>;
 }
 
-export function libraryPartId(part: string): string {
-  return `${LDRAW_NAMESPACE}:${part}`;
-}
-
 export function gateCandidates(
   library: LdrawLibrary,
   parts: ReadonlyArray<string>,
@@ -71,15 +66,9 @@ export function gateCandidates(
     })),
   }) as NativeCandidate[];
   return rows.map((row) => ({
-    part: row.namespace === undefined ? libraryPartId(row.part) : `${row.namespace}:${row.part}`,
+    part: row.namespace === undefined ? bundlePartId(row.part) : `${row.namespace}:${row.part}`,
     ends: row.ends.map((bands) => bands.map(interval)),
   }));
-}
-
-export function libraryPartCandidate(library: LdrawLibrary, part: string): GateCandidate {
-  const [candidate] = gateCandidates(library, [part], []);
-  if (candidate === undefined) throw new Error(`track-geometry returned no candidate for ${part}`);
-  return candidate;
 }
 
 export function isRidden(part: GatedPart): boolean {

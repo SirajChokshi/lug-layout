@@ -1,38 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
-import { LdrawLibrary } from "../ldraw/library.ts";
+import { describe, expect, it } from "vitest";
 import { measureRailProfile } from "./rail-profile.ts";
+import { PINNED_LIBRARIES, scratchLibrary } from "./scratch-library.test-support.ts";
 
 const SWITCH_FACE_RULE_TIMEOUT_MS = 30_000;
-const PINNED_LIBRARIES = ["../../../../.cache/ldraw/", "../../../../.cache/ldraw-audit/"].map(
-  (path) => fileURLToPath(new URL(path, import.meta.url)),
-);
-const root = mkdtempSync(join(tmpdir(), "rail-profile-"));
-mkdirSync(join(root, "parts", "s"), { recursive: true });
-mkdirSync(join(root, "p"), { recursive: true });
+const scratch = scratchLibrary("rail-profile-", PINNED_LIBRARIES);
+const { writePart } = scratch;
 writeFileSync(
-  join(root, "p", "head.dat"),
-  ["0 Head top", "4 16 -1 0 -1 1 0 -1 1 0 1 -1 0 1"].join("\n"),
-);
-writeFileSync(
-  join(root, "parts", "s", "head-tenth.dat"),
+  join(scratch.root, "parts", "s", "head-tenth.dat"),
   ["0 ~Rail head at a tenth", "1 16 0 0 0 1 0 0 0 1 0 0 0 0.1 head.dat"].join("\n"),
 );
-
-function writePart(name: string, title: string, lines: ReadonlyArray<string>): void {
-  writeFileSync(
-    join(root, "parts", `${name}.dat`),
-    [
-      `0 ${title}`,
-      `0 Name: ${name}.dat`,
-      "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-      ...lines,
-    ].join("\r\n"),
-  );
-}
 
 const DECK = [
   "4 16 -160 8 -80 160 8 -80 160 8 80 -160 8 80",
@@ -67,13 +45,10 @@ writePart("user-curve", "User-made part: a 9V curve off the origin", [
   "1 16 -900 0 40 1 0 0 0 1 0 0 0 1 74747.dat",
 ]);
 
-afterAll(() => rmSync(root, { recursive: true, force: true }));
-
 describe("rail profiles", () => {
-  const library = new LdrawLibrary([root, ...PINNED_LIBRARIES]);
+  const library = scratch.library();
 
   it("read a user-made track's rails one stud inside its first end, composing the decimal literals exactly", () => {
-    expect(53.1 - 46.9).toBe(6.200000000000003);
     expect(measureRailProfile(library, "user-decimal-rails")).toEqual({
       part: "user-decimal-rails",
       section: { x: "-140", z: "0", across: "z" },

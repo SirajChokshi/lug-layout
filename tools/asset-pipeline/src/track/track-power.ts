@@ -5,7 +5,7 @@ import { ldconfigColors } from "../ldraw/ldconfig-colors.ts";
 
 const ELECTRIC_CONTACT = "Electric_Contact_";
 
-export const POWER_RULE =
+const POWER_RULE =
   "Decided Dec 1: an end's rails carry power when the colour its rail heads are drawn in on its end face is one the pinned LDConfig.ldr names an electric contact (Electric_Contact_*); a piece is powered when every end with a rail colour has a contact colour, unpowered when none has, and neither when no end has one or they disagree. Reason: power is read from the part's own geometry, as the real-world compatibility rule requires, and LDConfig.ldr is the pinned source that names contact colours. Not taken: a list of powered part numbers, systems or kinds. Decided Dec 7: when the top of an end face holds several colours, the one contact colour among them is the end's rail colour, and with no single contact colour there the end is unmeasured, its colours given as the reason. Reason: a conductor strip at the top of the face beside the running rails carries the power. Not taken: reading such a face as unknown with no reason.";
 
 export interface ContactColor {
@@ -13,9 +13,9 @@ export interface ContactColor {
   readonly name: string;
 }
 
-export type PieceRails = "powered" | "unpowered" | "neither";
+type PieceRails = "powered" | "unpowered" | "neither";
 
-export interface UnmeasuredEnd {
+interface UnmeasuredEnd {
   readonly connector: number;
   readonly colors: ReadonlyArray<number | null>;
 }

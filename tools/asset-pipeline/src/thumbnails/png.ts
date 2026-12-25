@@ -6,7 +6,7 @@ const COLOR_TYPE_RGBA = 6;
 const IHDR_BYTES = 13;
 const CHUNK_OVERHEAD_BYTES = 12;
 
-export interface PngImage {
+interface PngImage {
   readonly width: number;
   readonly height: number;
 }

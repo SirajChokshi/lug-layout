@@ -6,6 +6,7 @@ import type { Palette } from "@brr/schema/bundle";
 import { CATALOG_LAYOUTS, catalogScene } from "../track/catalog-scenes.ts";
 import {
   buildTrackCatalog,
+  bundlePartId,
   type MeasuredCurveSource,
   type TrackCatalogReport,
 } from "../track/track-catalog.ts";
@@ -13,7 +14,6 @@ import { contactColorsOf } from "../track/track-power.ts";
 import {
   gateCandidates,
   isRidden,
-  libraryPartId,
   type GateCandidate,
   type TrackGate,
 } from "../track/track-gate.ts";
@@ -229,7 +229,7 @@ export function derivedTrack(
 ): DerivedTrack {
   const ridden = new Set(gate.parts.filter(isRidden).map(({ part }) => part));
   return {
-    parts: paletteParts.filter(({ id }) => ridden.has(libraryPartId(id))).map(({ id }) => id),
+    parts: paletteParts.filter(({ id }) => ridden.has(bundlePartId(id))).map(({ id }) => id),
     thirdParty: thirdParty.map((source) => ({
       ...source,
       parts: source.parts.filter((part) => ridden.has(`${source.namespace}:${part}`)),

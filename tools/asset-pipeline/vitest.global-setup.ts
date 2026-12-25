@@ -1,5 +1,5 @@
-import { buildTrackGeometry } from "./src/track/native-track.ts";
+import { buildCompilerBins } from "./src/compiler-bins.ts";
 
 export function setup(): void {
-  buildTrackGeometry();
+  buildCompilerBins("track-geometry");
 }

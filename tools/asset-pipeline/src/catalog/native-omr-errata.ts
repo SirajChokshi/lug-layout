@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import * as v from "valibot";
+import { buildCompilerBins } from "../compiler-bins.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const ERRATA_BINARY = "omr-errata";
@@ -50,30 +51,8 @@ const RewriteOutput = v.object({ lines: v.array(v.string()) });
 export type NativePartUse = v.InferOutput<typeof PartUse>;
 export type NativeUses = v.InferOutput<typeof UsesOutput>;
 
-let built = false;
-
 function binary(name: string): string {
-  if (!built) {
-    const result = spawnSync(
-      "cargo",
-      [
-        "build",
-        "--release",
-        "--quiet",
-        "-p",
-        "brick-compile-cli",
-        "--bin",
-        ERRATA_BINARY,
-        "--bin",
-        PART_USES_BINARY,
-      ],
-      { cwd: REPO_ROOT, stdio: "inherit" },
-    );
-    if (result.status !== 0) {
-      throw new Error(`building the OMR errata bins exited with ${result.status ?? result.signal}`);
-    }
-    built = true;
-  }
+  buildCompilerBins(ERRATA_BINARY, PART_USES_BINARY);
   return join(REPO_ROOT, "target", "release", name);
 }
 

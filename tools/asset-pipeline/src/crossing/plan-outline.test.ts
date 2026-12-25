@@ -1,7 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { LdrawLibrary } from "../ldraw/library.ts";
-import { walkPart, type PlacedPolygon } from "../ldraw/walk.ts";
+import type { PlacedPolygon } from "../ldraw/walk.ts";
+import { polygonsOf } from "./level-crossing.ts";
 import { outlineAreaLdu2, planOutline } from "./plan-outline.ts";
 
 const MICRO = 1_000_000;
@@ -14,9 +15,7 @@ const pinnedLibrary = new LdrawLibrary([
 ]);
 
 function pinnedOutline(part: string) {
-  const polygons: PlacedPolygon[] = [];
-  walkPart(pinnedLibrary, `${part}.dat`, { polygon: (polygon) => void polygons.push(polygon) });
-  return planOutline(polygons);
+  return planOutline(polygonsOf(pinnedLibrary, `${part}.dat`));
 }
 
 function flatQuad(minX: number, minZ: number, maxX: number, maxZ: number, y = 0): PlacedPolygon {

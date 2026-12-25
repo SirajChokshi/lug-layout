@@ -54,7 +54,7 @@ export function walkPart(
     }
     visitedFiles.add(name);
     for (const line of file.lines) {
-      if (line.kind === "geometry" && (line.type === 3 || line.type === 4)) {
+      if (line.kind === "geometry") {
         visitor.polygon?.({
           color: resolveColor(Number(line.tokens[0]), parent.color),
           vertices: polygonVertices(line).map((vertex) => applyToPoint(parent.world, vertex)),

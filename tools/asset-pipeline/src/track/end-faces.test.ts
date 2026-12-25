@@ -1,33 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
-import { LdrawLibrary } from "../ldraw/library.ts";
+import { describe, expect, it } from "vitest";
+import { PINNED_LIBRARIES, scratchLibrary } from "./scratch-library.test-support.ts";
 import { findTrackEnds } from "./track-ends.ts";
 
-const PINNED_LIBRARIES = ["../../../../.cache/ldraw/", "../../../../.cache/ldraw-audit/"].map(
-  (path) => fileURLToPath(new URL(path, import.meta.url)),
-);
-const root = mkdtempSync(join(tmpdir(), "end-faces-"));
-mkdirSync(join(root, "parts"), { recursive: true });
-mkdirSync(join(root, "p"), { recursive: true });
-writeFileSync(
-  join(root, "p", "head.dat"),
-  ["0 Head top", "4 16 -1 0 -1 1 0 -1 1 0 1 -1 0 1"].join("\n"),
-);
-
-function writePart(name: string, title: string, lines: ReadonlyArray<string>): void {
-  writeFileSync(
-    join(root, "parts", `${name}.dat`),
-    [
-      `0 ${title}`,
-      `0 Name: ${name}.dat`,
-      "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-      ...lines,
-    ].join("\r\n"),
-  );
-}
+const scratch = scratchLibrary("end-faces-", PINNED_LIBRARIES);
+const { writePart } = scratch;
 
 function endFace(x: number, from: number, to: number): string {
   return `4 16 ${x} 0 ${from} ${x} 0 ${to} ${x} 8 ${to} ${x} 8 ${from}`;
@@ -104,14 +80,12 @@ writePart("user-printed-offset", "Hand-built part: a 9V straight placed at a 3-d
   "1 16 10.125 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
 ]);
 
-afterAll(() => rmSync(root, { recursive: true, force: true }));
-
 function facing(outward: number): readonly [number, number] {
   return [Math.round(Math.cos(outward)) + 0, Math.round(Math.sin(outward)) + 0];
 }
 
 describe("track ends from end faces", () => {
-  const library = new LdrawLibrary([root, ...PINNED_LIBRARIES]);
+  const library = scratch.library();
   const ends = (part: string) =>
     findTrackEnds(library, part).map((end) => ({
       x: end.x,

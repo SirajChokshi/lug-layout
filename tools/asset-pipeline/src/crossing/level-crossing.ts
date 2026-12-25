@@ -1,4 +1,5 @@
 import type { CrossingRamp, CrossingTrackSystem, Palette, TrackPiece } from "@brr/schema/bundle";
+import { LDRAW_NAMESPACE } from "../catalog/crosswalk.ts";
 import type { LdrawLibrary } from "../ldraw/library.ts";
 import { walkPart, type PlacedPolygon } from "../ldraw/walk.ts";
 import { measureRailProfile } from "../track/rail-profile.ts";
@@ -6,8 +7,6 @@ import { planOutline, type BakedOutline } from "./plan-outline.ts";
 import { measureStud, rampFacts } from "./ramp-facts.ts";
 
 export const LEVEL_CROSSING_FILE = "level-crossing.json";
-
-const BUNDLE_PART_PREFIX = "ldraw:";
 
 type CatalogPiece = Pick<TrackPiece, "part" | "kind" | "system" | "status">;
 
@@ -23,7 +22,7 @@ export interface LevelCrossingData {
   readonly ramps: ReadonlyArray<CrossingRamp>;
 }
 
-function polygonsOf(library: LdrawLibrary, file: string): PlacedPolygon[] {
+export function polygonsOf(library: LdrawLibrary, file: string): PlacedPolygon[] {
   const polygons: PlacedPolygon[] = [];
   const { missingFiles } = walkPart(library, file, { polygon: (p) => void polygons.push(p) });
   if (missingFiles.size > 0) {
@@ -33,7 +32,7 @@ function polygonsOf(library: LdrawLibrary, file: string): PlacedPolygon[] {
 }
 
 function partName(partId: string): string {
-  return partId.startsWith(BUNDLE_PART_PREFIX) ? partId.slice(BUNDLE_PART_PREFIX.length) : partId;
+  return partId.startsWith(LDRAW_NAMESPACE) ? partId.slice(LDRAW_NAMESPACE.length) : partId;
 }
 
 function partFile(partId: string): string {
@@ -79,7 +78,7 @@ export function levelCrossingData(
   const stud = measureStud(polygonsOf(library, studPrimitive));
   const ramps: CrossingRamp[] = [];
   for (const part of palette.parts) {
-    const id = `${BUNDLE_PART_PREFIX}${part.id}`;
+    const id = `${LDRAW_NAMESPACE}${part.id}`;
     const file = partFile(part.id);
     const title = library.load(file)?.header.title ?? part.id;
     const ramp = rampFacts(id, title, polygonsOf(library, file), stud);
