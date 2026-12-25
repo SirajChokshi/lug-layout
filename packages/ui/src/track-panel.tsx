@@ -206,6 +206,8 @@ function commitText(track: TrackView): string {
       return "refused: the layout changed while the run's piers were being built";
     case "refused-layer":
       return "refused: the active layer is locked or hidden";
+    case "refused-piers":
+      return "refused: the run's piers can't be built";
     case "switch-straight":
       return "switch thrown to the straight route";
     case "switch-branching":
@@ -634,9 +636,15 @@ function TrackLoops({ editor, track }: { readonly editor: IEditor; readonly trac
                 onFocus={() => editor.previewTrackLoop(closure.key)}
                 onBlur={() => editor.previewTrackLoop(null)}
                 onClick={(event) => editor.closeTrackLoop(closure.key, event.timeStamp)}
-                title={`${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`}
+                title={
+                  closure.mixedRails === null
+                    ? `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`
+                    : `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart · ${closure.mixedRails}`
+                }
               >
-                {`Close with ${piecesText(closure.pieces)}`}
+                {closure.mixedRails === null
+                  ? `Close with ${piecesText(closure.pieces)}`
+                  : `Close with ${piecesText(closure.pieces)} · ${closure.mixedRails}`}
               </button>
             </li>
           ))}

@@ -1,4 +1,5 @@
 import {
+  broughtTableCount,
   memberSheetsHtml,
   type BillOfMaterials,
   type IBomService,
@@ -32,7 +33,6 @@ export function memberName(
   builders: ReadonlyArray<ContributorRecordV2>,
   builder: number | null,
 ): string {
-  if (builder === null) return UNOWNED;
   return builders.find((found) => found.id === builder)?.name ?? UNOWNED;
 }
 
@@ -40,7 +40,6 @@ export function memberColor(
   builders: ReadonlyArray<ContributorRecordV2>,
   builder: number | null,
 ): string | null {
-  if (builder === null) return null;
   return builders.find((found) => found.id === builder)?.color ?? null;
 }
 
@@ -118,12 +117,16 @@ export function MemberOverview({
     return bom === undefined ? [] : [{ member, bom }];
   });
   const listed = sheets.filter(
-    ({ member, bom }) => member.builder !== null || bom.placements > 0 || bom.notCounted.length > 0,
+    ({ member, bom }) =>
+      member.builder !== null ||
+      bom.placements > 0 ||
+      bom.notCounted.length > 0 ||
+      bom.broughtTables.length > 0,
   );
   return (
     <div className="member-sheets" aria-busy={shown === null}>
       <p className="bom-note">
-        Each builder's sheet is what the models they own bring. Open one for its wanted list. Laid
+        Each builder's sheet is the models and tables they bring. Open one for its wanted list. Laid
         track and trains have no owner yet, so they stay with No owner.
       </p>
       {shown?.error && <p className="error">{shown.error}</p>}
@@ -141,6 +144,8 @@ export function MemberOverview({
               <span className="bom-meta" data-member-parts={bom.parts}>
                 {counted(bom.placements, "model or track piece", "models and track pieces")} ·{" "}
                 {counted(bom.parts, "part", "parts")}
+                {bom.broughtTables.length > 0 &&
+                  ` · ${counted(broughtTableCount(bom.broughtTables), "table", "tables")}`}
               </span>
             </button>
           </li>
