@@ -25,6 +25,7 @@ import {
   type ImportProgressListener,
   type ImportResult,
   type PlacementListener,
+  type BundlePartsListener,
   type ImportSources,
   type ImportWorkerRequest,
   type IPartRecords,
@@ -63,6 +64,7 @@ export interface IImportWorkerService {
     request: ImportWorkerRequest,
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult>;
   prefetchRecords(request: PrefetchRecordsRequest): Promise<void>;
   rollingDiagnostics(request: RollingDiagnosticsRequest): Promise<RollingDiagnosticsRows>;
@@ -237,6 +239,7 @@ export class ImportWorkerService implements IImportWorkerService {
     request: ImportWorkerRequest,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
     const { compiler, key } = await this.compilers.load();
     const helpers = this.bakeHelpers.helpers();
@@ -266,9 +269,9 @@ export class ImportWorkerService implements IImportWorkerService {
     try {
       switch (input.kind) {
         case "ldraw":
-          return await engine.importText(input.job, onPlaced);
+          return await engine.importText(input.job, onPlaced, [], onBundleParts);
         case "studio":
-          return await importStudioFile(engine, compiler, mirror, input, onPlaced);
+          return await importStudioFile(engine, compiler, mirror, input, onPlaced, onBundleParts);
         default: {
           const unhandled: never = input;
           throw new Error(`unhandled import input ${JSON.stringify(unhandled)}`);
