@@ -11,6 +11,7 @@ import {
 } from "./plan-region.ts";
 import { placementLabel } from "./plan-rows.ts";
 import { BOX_STRIDE, type PlacementKey, type PlanIssue } from "./plan-rules.ts";
+import { roomFloat64, roomInt32, roomUint8 } from "./typed-array-room.ts";
 
 export const TRACK_OPEN_END = 0;
 export const TRACK_UNJOINED_ENDS = 1;
@@ -37,27 +38,6 @@ const INITIAL_ISSUES = 8;
 const INITIAL_OWNERS = 8;
 const DEGREES_PER_STEP = 360 / ZETA16_ORDER;
 const TWO_ENDS = 2;
-
-function roomUint8(array: Uint8Array<ArrayBuffer>, length: number): Uint8Array<ArrayBuffer> {
-  if (array.length >= length) return array;
-  const grown = new Uint8Array(Math.max(length, array.length * 2));
-  grown.set(array);
-  return grown;
-}
-
-function roomInt32(array: Int32Array<ArrayBuffer>, length: number): Int32Array<ArrayBuffer> {
-  if (array.length >= length) return array;
-  const grown = new Int32Array(Math.max(length, array.length * 2));
-  grown.set(array);
-  return grown;
-}
-
-function roomFloat64(array: Float64Array<ArrayBuffer>, length: number): Float64Array<ArrayBuffer> {
-  if (array.length >= length) return array;
-  const grown = new Float64Array(Math.max(length, array.length * 2));
-  grown.set(array);
-  return grown;
-}
 
 export class TrackIssueRows {
   count = 0;

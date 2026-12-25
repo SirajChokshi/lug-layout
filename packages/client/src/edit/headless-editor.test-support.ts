@@ -3,7 +3,6 @@ import type {
   BackendInfo,
   BufferMemory,
   ChunkInstances,
-  EdgeMarker,
   EnvelopeShape,
   FarModelPlacement,
   GhostGlyphs,
@@ -11,7 +10,6 @@ import type {
   GhostVerdict,
   GroundSettings,
   ISceneBackend,
-  LookSettings,
   PaletteColors,
   PartMeshUpdate,
   PartPalette,
@@ -23,20 +21,14 @@ import type {
 import { RAY_NDC_X, RAY_NDC_Y } from "@brr/render";
 import { readFile } from "node:fs/promises";
 import type { ViewCamera } from "../camera/view-camera.ts";
+import { NO_LOOK } from "./aimed-backend.test-support.ts";
 import { copiedChunk } from "./copied-chunk.test-support.ts";
+
+export { NO_LOOK };
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 export const RAY_HEIGHT_LDU = 10_000;
 export const NDC_SPAN_LDU = 4_000;
-
-export const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 
 export class BundleDirectoryFetcher implements IAssetFetcher {
   async bytes(path: string): Promise<ArrayBuffer> {
@@ -66,7 +58,6 @@ export class HeadlessBackend implements ISceneBackend {
   }
   readonly partIds: string[] = [];
   readonly chunks = new Map<number, ChunkInstances>();
-  readonly chunksSet: number[] = [];
   readonly farModels = new Map<number, FarModelPlacement>();
   private readonly detailedMeshes: PartMesh[] = [];
   private colors: PaletteColors | null = null;
@@ -131,7 +122,6 @@ export class HeadlessBackend implements ISceneBackend {
   }
   setChunk(key: number, chunk: ChunkInstances): void {
     this.chunks.set(key, copiedChunk(chunk));
-    this.chunksSet.push(key);
   }
   deleteChunk(key: number): void {
     this.chunks.delete(key);
@@ -188,10 +178,7 @@ export class HeadlessBackend implements ISceneBackend {
     this.verdict = verdict;
   }
   setPlanOverlays(): void {}
-  markers: ReadonlyArray<EdgeMarker> = [];
-  setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
-    this.markers = markers;
-  }
+  setMarkers(): void {}
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private heldTrackEnds: ReadonlyArray<TrackEndMarker> | null = null;
   trackJoins: ReadonlyArray<TrackJoinMarker> = [];

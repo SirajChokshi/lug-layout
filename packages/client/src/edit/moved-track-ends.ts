@@ -188,10 +188,6 @@ export class StillOpenEnds {
     }
   }
 
-  get size(): number {
-    return this.ends.count;
-  }
-
   rejoined(moved: MovedTrackEnds): number {
     const landed = moved.ends;
     let kept = 0;
