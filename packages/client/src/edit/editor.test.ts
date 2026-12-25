@@ -51603,3 +51603,37 @@ it("replaces every laid 9V straight with a plastic straight whose ends land exac
     "has no pose whose ends land exactly on this piece's ends",
   );
 }, 120_000);
+
+it("a held user's straight held across the end of laid 9V track a few studs past it stays where it is held, while the same straight held along the track still snaps onto the end", async () => {
+  const { editor, backend, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  await settledChoice(editor);
+  dragTrack(editor, backend, [0, 0], [640, 0]);
+  const oneStraight = await importUserFile(
+    editor,
+    "my-one-straight.ldr",
+    usersBricks("my-one-straight.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat"]),
+  );
+  const offerAt = async (turns: number, x: number) => {
+    await chosen(editor, oneStraight);
+    for (let t = 0; t < turns; t++) editor.rotate(0);
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const placement = (await settledHover(editor, frame))?.placement ?? null;
+    return placement ? { pose: placement.pose, trackJoins: placement.trackJoins } : null;
+  };
+
+  expect({ across: await offerAt(1, 780), along: await offerAt(0, 760) }).toEqual({
+    across: { pose: { x: 780, z: 0, yPlates: 0, rot: 1 }, trackJoins: 0 },
+    along: { pose: { x: 800, z: 0, yPlates: 0, rot: 0 }, trackJoins: 1 },
+  });
+}, 240_000);

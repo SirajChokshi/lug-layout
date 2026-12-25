@@ -767,7 +767,7 @@ function heldFitText(held: TrackPieceView): string | null {
   return held.snapped ? "attaches exactly" : null;
 }
 
-function heldPieceView(track: TrackView): HintView | null {
+function heldPieceView(track: TrackView, byKeyboard: boolean): HintView | null {
   const held = track.held;
   if (!held) return null;
   const blocked = held.onLaid ? null : held.blocked;
@@ -790,7 +790,20 @@ function heldPieceView(track: TrackView): HintView | null {
   return {
     ...shown,
     hints: [
-      gesture("Click", held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it"),
+      ...(byKeyboard
+        ? [
+            key(
+              "cursor-commit",
+              held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it here",
+            ),
+            key("cursor-forward", "move"),
+          ]
+        : [
+            gesture(
+              "Click",
+              held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it",
+            ),
+          ]),
       ...(held.connectors > 1 ? [key("next-connector", "next end")] : []),
       key("flip-switch", "mirror"),
       key("rotate", "turn"),
@@ -1228,7 +1241,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
           hints: [key("cancel", "cancel stroke")],
         };
       }
-      const holding = track ? heldPieceView(track) : null;
+      const holding = track ? heldPieceView(track, snapshot.keyboardCursor !== null) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
       if (track?.extend) return extendView(track.extend, released, track, track.smart);
