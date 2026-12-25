@@ -14,9 +14,9 @@ const RUN_SCOPE_CLI = "tools/asset-pipeline/src/run-scope/cli.ts";
 const SPEC_DIRECTORY = "tools/e2e/tests";
 const WORKFLOW_FILE = ".github/workflows/ci.yml";
 
-export function output(command: string, args: ReadonlyArray<string>): string {
+export function output(command: string, args: ReadonlyArray<string>, cwd = REPO_ROOT): string {
   return execFileSync(command, args, {
-    cwd: REPO_ROOT,
+    cwd,
     encoding: "utf8",
     maxBuffer: OUTPUT_LIMIT_BYTES,
     stdio: ["ignore", "pipe", "inherit"],
@@ -35,8 +35,33 @@ export function isAncestor(ancestor: string, commit: string): boolean {
   return succeeds("git", ["merge-base", "--is-ancestor", ancestor, commit]);
 }
 
-export function treeOf(commit: string): string {
-  return git("rev-parse", `${commit}^{tree}`);
+export function treeOf(commit: string, repository = REPO_ROOT): string {
+  return output("git", ["rev-parse", `${commit}^{tree}`], repository).trim();
+}
+
+export function mergedTree(ours: string, theirs: string, repository = REPO_ROOT): string | null {
+  const merge = spawnSync("git", ["merge-tree", "--write-tree", "--no-messages", ours, theirs], {
+    cwd: repository,
+    encoding: "utf8",
+  });
+  if (merge.status === 0) return merge.stdout.trim();
+  if (merge.status === 1) return null;
+  throw new Error(`git merge-tree ${ours} ${theirs} failed: ${merge.stderr}`);
+}
+
+export function commitOf(
+  tree: string,
+  parents: ReadonlyArray<string>,
+  paragraphs: ReadonlyArray<string>,
+  repository = REPO_ROOT,
+): string {
+  const args = [
+    "commit-tree",
+    tree,
+    ...parents.flatMap((parent) => ["-p", parent]),
+    ...paragraphs.flatMap((paragraph) => ["-m", paragraph]),
+  ];
+  return output("git", args, repository).trim();
 }
 
 export function commitsBetween(base: string, head: string): ReadonlyArray<Commit> {
