@@ -42,6 +42,14 @@ const MODE_NAMES: ReadonlyArray<TrainRouteState> = [
 const SPAN_LO = 0;
 const SPAN_HI = 1;
 const SPAN_EDGE = 2;
+const REFUSAL_HOLD_CHANGES = 0;
+const REFUSAL_EDGE = 1;
+const REFUSAL_OFFSET = 2;
+const REFUSAL_BODY_LENGTH = 3;
+const REFUSAL_TARGET = 4;
+const REFUSAL_FRONT_SEQ = 5;
+const REFUSAL_HELD_BY = 6;
+const REFUSAL_STRIDE = 7;
 
 export class BlockKeeper {
   chain = new Int32Array(3 * 64);
@@ -70,6 +78,8 @@ export class BlockKeeper {
   private readonly reverseFromOffset = new Float64Array(1);
   private readonly penalty: Float64Array;
   private readonly occupiedPenaltyLdu: number;
+  private holdChanges = 0;
+  private readonly refusal: Float64Array;
 
   constructor(
     readonly blocks: BlockMap,
@@ -97,6 +107,7 @@ export class BlockKeeper {
     this.route = new Int32Array(graph.edgeCount);
     this.reverseRoute = new Int32Array(graph.edgeCount);
     this.penalty = new Float64Array(graph.placementCount);
+    this.refusal = new Float64Array(trainCapacity * REFUSAL_STRIDE).fill(-1);
     let total = 0;
     for (let edge = 0; edge < graph.edgeCount; edge++) total += blocks.edgeLengthLdu[edge] ?? 0;
     this.occupiedPenaltyLdu = total;
@@ -269,7 +280,11 @@ export class BlockKeeper {
     if (mode === MODE_MANUAL) {
       this.extendAhead(train, trains, switchStates);
     } else if (mode === MODE_WAITING && speedLduPerS === 0) {
-      this.acquireRoute(train, frontEdge, trains);
+      if (this.refusalStands(train, frontEdge, trains)) {
+        this.heldBy[train] = this.refusal[train * REFUSAL_STRIDE + REFUSAL_HELD_BY] ?? NO_TRAIN;
+      } else {
+        this.acquireRoute(train, frontEdge, trains);
+      }
     }
     const now = this.mode[train];
     if ((now === MODE_WAITING || now === MODE_REVERSING) && speedLduPerS === 0) {
@@ -391,6 +406,7 @@ export class BlockKeeper {
     const at = train * this.blocks.graph.placementCount + placement;
     const holds = (this.trainHolds[at] ?? 0) + 1;
     this.trainHolds[at] = holds;
+    this.holdChanges++;
     if (holds !== 1) return;
     const holders = (this.placementHolders[placement] ?? 0) + 1;
     this.placementHolders[placement] = holders;
@@ -406,6 +422,7 @@ export class BlockKeeper {
     const at = train * this.blocks.graph.placementCount + placement;
     const holds = (this.trainHolds[at] ?? 0) - 1;
     this.trainHolds[at] = holds;
+    this.holdChanges++;
     if (holds !== 0) return;
     const holders = (this.placementHolders[placement] ?? 0) - 1;
     this.placementHolders[placement] = holders;
@@ -542,6 +559,18 @@ export class BlockKeeper {
     );
   }
 
+  private refusalStands(train: number, frontEdge: number, trains: KeeperTrains): boolean {
+    const at = train * REFUSAL_STRIDE;
+    return (
+      this.refusal[at + REFUSAL_HOLD_CHANGES] === this.holdChanges &&
+      this.refusal[at + REFUSAL_EDGE] === frontEdge &&
+      this.refusal[at + REFUSAL_OFFSET] === trains.trainOffset[train] &&
+      this.refusal[at + REFUSAL_BODY_LENGTH] === trains.trainBodyLength[train] &&
+      this.refusal[at + REFUSAL_TARGET] === this.targetBlock[train] &&
+      this.refusal[at + REFUSAL_FRONT_SEQ] === this.frontSeq[train]
+    );
+  }
+
   private acquireRoute(train: number, frontEdge: number, trains: KeeperTrains): void {
     for (let p = 0; p < this.penalty.length; p++) {
       this.penalty[p] = this.otherHolder(p, train) === NO_TRAIN ? 0 : this.occupiedPenaltyLdu;
@@ -565,6 +594,14 @@ export class BlockKeeper {
     }
     if (!ahead) {
       this.heldBy[train] = this.routeHolder(train, this.route, count);
+      const at = train * REFUSAL_STRIDE;
+      this.refusal[at + REFUSAL_HOLD_CHANGES] = this.holdChanges;
+      this.refusal[at + REFUSAL_EDGE] = frontEdge;
+      this.refusal[at + REFUSAL_OFFSET] = trains.trainOffset[train] ?? 0;
+      this.refusal[at + REFUSAL_BODY_LENGTH] = trains.trainBodyLength[train] ?? 0;
+      this.refusal[at + REFUSAL_TARGET] = target;
+      this.refusal[at + REFUSAL_FRONT_SEQ] = this.frontSeq[train] ?? 0;
+      this.refusal[at + REFUSAL_HELD_BY] = this.heldBy[train] ?? NO_TRAIN;
       return;
     }
     while ((this.ringNext[train] ?? 0) - 1 > (this.frontSeq[train] ?? 0)) this.dropNewest(train);
