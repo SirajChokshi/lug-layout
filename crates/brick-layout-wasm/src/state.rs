@@ -16,7 +16,7 @@ use brick_layout::{
     WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 36;
+pub const PROTOCOL: u32 = 37;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -66,6 +66,7 @@ pub struct State {
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
     pub(crate) support: brick_layout::support::SupportChains,
+    pub(crate) covers: crate::cover::Covers,
     #[cfg(feature = "roads")]
     pub(crate) roads: crate::roads::Roads,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
@@ -213,6 +214,7 @@ impl State {
             network: Network::default(),
             rests: crate::rest::Rests::default(),
             support: brick_layout::support::SupportChains::default(),
+            covers: crate::cover::Covers::default(),
             #[cfg(feature = "roads")]
             roads: crate::roads::Roads::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
