@@ -1,4 +1,4 @@
-import { isRot90, type Pose16 } from "@brr/math";
+import { SIXTEENTHS_PER_LDU, isRot90, type Pose16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { type TwinProfiles } from "./layout-twin-profiles.ts";
@@ -12,7 +12,7 @@ import {
   type StudSolid,
 } from "./solid-contact.ts";
 
-export const LAYOUT_PROTOCOL = 42;
+export const LAYOUT_PROTOCOL = 43;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const SUPPORT_HELD = 0;
@@ -1707,7 +1707,12 @@ export interface SnapAim {
   riseSixteenths: number;
   targetPlacement: number;
   target: number;
+  screen: Float64Array | null;
 }
+
+export const SCREEN_REACH = { xToX: 0, zToX: 1, xToY: 2, zToY: 3, px: 4 } as const;
+export const SCREEN_FLOATS = 5;
+const UNLIMITED_SNAP_SIXTEENTHS = 2 ** 30 - 1;
 
 function checkWindow(window: KernelSnapWindow): void {
   const whole =
@@ -2132,13 +2137,25 @@ export class LayoutKernel {
   }
 
   snap(aim: SnapAim): number {
+    const screen = aim.screen;
+    const onScreen =
+      screen !== null &&
+      (screen[SCREEN_REACH.px] ?? 0) > 0 &&
+      aim.reachSixteenths < UNLIMITED_SNAP_SIXTEENTHS;
+    if (onScreen) {
+      const at = this.stageFloats(SCREEN_FLOATS);
+      for (let i = 0; i < SCREEN_REACH.px; i++) {
+        this.floatView[at + i] = (screen[i] ?? 0) / SIXTEENTHS_PER_LDU;
+      }
+      this.floatView[at + SCREEN_REACH.px] = screen[SCREEN_REACH.px] ?? 0;
+    }
     const count = this.exports.brr_layout_snap(
       aim.xSixteenths,
       aim.zSixteenths,
       aim.heightSixteenths,
       aim.heading,
       aim.anchor,
-      aim.reachSixteenths,
+      onScreen ? -Math.max(1, aim.behindSixteenths) : aim.reachSixteenths,
       aim.behindSixteenths,
       aim.riseSixteenths,
       aim.targetPlacement,
