@@ -10,11 +10,11 @@ export function idleTime(): Promise<void> {
   );
 }
 
-export function idleSlices(): () => Promise<void> {
+export function idleSlices(wait: () => Promise<void> = idleTime): () => Promise<void> {
   let sliceStarted = performance.now();
   return async () => {
     if (performance.now() - sliceStarted < IDLE_SLICE_MS) return;
-    await idleTime();
+    await wait();
     sliceStarted = performance.now();
   };
 }

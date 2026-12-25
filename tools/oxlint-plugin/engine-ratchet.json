@@ -44,7 +44,7 @@
     "packages/client/src/edit/track-obstacles.ts": 396,
     "packages/client/src/edit/track-piers.ts": 397,
     "packages/client/src/edit/track-studs.ts": 146,
-    "packages/client/src/edit/track-support.ts": 541,
+    "packages/client/src/edit/track-support.ts": 540,
     "packages/client/src/layout/kernel-body-index.ts": 261,
     "packages/client/src/layout/track-network.ts": 165,
     "packages/client/src/play/play-obstacles.ts": 268,
@@ -347,9 +347,6 @@
     ],
     "packages/client/src/edit/plan-reach.ts": [
       "packages/domain/src/track/track-clearance.ts#OUTLINE_BOX_FLOATS"
-    ],
-    "packages/client/src/edit/plan-shapes.ts": [
-      "packages/client/src/connect/placeable-volumes.ts#FrozenVolumes"
     ],
     "packages/client/src/edit/smart-run.ts": [
       "packages/domain/src/track/clear-closure.ts#shortClearClosure",

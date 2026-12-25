@@ -27,10 +27,10 @@ import {
 } from "@brr/math";
 import type { TrackPartFrame } from "@brr/schema/bundle";
 import { cellKey, type StudSeats } from "./track-obstacles.ts";
+import { quarterTurned } from "./turn.ts";
 
 const STUD_CENTRE_SIXTEENTHS = STUD_SIXTEENTHS / 2;
 const HALF_STEPS_PER_QUARTER_TURN = 8;
-const QUARTER_TURNS = 4;
 const QUARTER_COS = [1, 0, -1, 0] as const;
 const QUARTER_SIN = [0, 1, 0, -1] as const;
 const HALF_STEP_RADIANS = Math.PI / HALF_STEPS_PER_QUARTER_TURN / 2;
@@ -178,18 +178,17 @@ interface PartPose {
   readonly exact: boolean;
 }
 
-function quarter(turns: number): number {
-  return ((turns % QUARTER_TURNS) + QUARTER_TURNS) % QUARTER_TURNS;
-}
-
 function exactPartPose(frame: TrackPartFrame, placement: Pose16): PartPose | null {
   if (!isLatticePose16(placement)) return null;
   if (frame.headingHalfSteps % HALF_STEPS_PER_QUARTER_TURN !== 0) return null;
   const frameX = frame.xLdu * SIXTEENTHS_PER_LDU;
   const frameZ = frame.zLdu * SIXTEENTHS_PER_LDU;
   if (!Number.isInteger(frameX) || !Number.isInteger(frameZ)) return null;
-  const pieceQuarter = quarter(normalizeHeading16(placement.heading) / QUARTER_TURN_16);
-  const partQuarter = quarter(pieceQuarter + frame.headingHalfSteps / HALF_STEPS_PER_QUARTER_TURN);
+  const pieceQuarter = quarterTurned(normalizeHeading16(placement.heading) / QUARTER_TURN_16, 0);
+  const partQuarter = quarterTurned(
+    pieceQuarter,
+    frame.headingHalfSteps / HALF_STEPS_PER_QUARTER_TURN,
+  );
   const pieceCos = QUARTER_COS[pieceQuarter] ?? 1;
   const pieceSin = QUARTER_SIN[pieceQuarter] ?? 0;
   const at = zeta16ToStuds(placement.position);

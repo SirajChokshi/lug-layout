@@ -1093,23 +1093,9 @@ class PlacedEntry implements PlacedModel {
     rayBounds[5] = box.maxZ;
     if (!rayEntersBounds(ray, rayBounds, rayRange)) return NO_PART_HIT;
     const boxes = this.placeable.partBoxes;
-    const { cos, sin } = this;
     let nearest = NO_PART_HIT;
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
-      const loX = boxes[b] ?? 0;
-      const loZ = boxes[b + 2] ?? 0;
-      const hiX = boxes[b + 3] ?? 0;
-      const hiZ = boxes[b + 5] ?? 0;
-      const ax = this.x + cos * loX + sin * loZ;
-      const az = this.z - sin * loX + cos * loZ;
-      const bx = this.x + cos * hiX + sin * hiZ;
-      const bz = this.z - sin * hiX + cos * hiZ;
-      rayBounds[0] = Math.min(ax, bx);
-      rayBounds[1] = this.yLdu + (boxes[b + 1] ?? 0);
-      rayBounds[2] = Math.min(az, bz);
-      rayBounds[3] = Math.max(ax, bx);
-      rayBounds[4] = this.yLdu + (boxes[b + 4] ?? 0);
-      rayBounds[5] = Math.max(az, bz);
+      this.pose.worldBox(boxes, b, this.yLdu, rayBounds, 0);
       if (!rayEntersBounds(ray, rayBounds, rayRange)) continue;
       const entry = rayRange[0] ?? Number.POSITIVE_INFINITY;
       if (entry < (out[0] ?? Number.POSITIVE_INFINITY)) {
@@ -1143,30 +1129,16 @@ class PlacedEntry implements PlacedModel {
     const groundX = ground[0] ?? 0;
     const groundZ = ground[1] ?? 0;
     const boxes = this.placeable.partBoxes;
-    const { cos, sin } = this;
     let found = false;
     for (let b = 0, instance = 0; b < boxes.length; b += BOX_FLOATS, instance++) {
       if (without.has(instance)) continue;
-      const loX = boxes[b] ?? 0;
-      const loZ = boxes[b + 2] ?? 0;
-      const hiX = boxes[b + 3] ?? 0;
-      const hiZ = boxes[b + 5] ?? 0;
-      const ax = this.x + cos * loX + sin * loZ;
-      const az = this.z - sin * loX + cos * loZ;
-      const bx = this.x + cos * hiX + sin * hiZ;
-      const bz = this.z - sin * hiX + cos * hiZ;
-      const minX = Math.min(ax, bx);
-      const maxX = Math.max(ax, bx);
-      const minZ = Math.min(az, bz);
-      const maxZ = Math.max(az, bz);
-      const top = this.yLdu + (boxes[b + 4] ?? 0);
-      const overGround = groundX >= minX && groundX <= maxX && groundZ >= minZ && groundZ <= maxZ;
-      bounds[0] = minX;
-      bounds[1] = this.yLdu + (boxes[b + 1] ?? 0);
-      bounds[2] = minZ;
-      bounds[3] = maxX;
-      bounds[4] = top;
-      bounds[5] = maxZ;
+      this.pose.worldBox(boxes, b, this.yLdu, bounds, 0);
+      const top = bounds[4] ?? 0;
+      const overGround =
+        groundX >= (bounds[0] ?? 0) &&
+        groundX <= (bounds[3] ?? 0) &&
+        groundZ >= (bounds[2] ?? 0) &&
+        groundZ <= (bounds[5] ?? 0);
       const hits = overGround
         ? rayEntersBounds(ray, bounds, rayRange)
         : rayEntersTopFace(ray, bounds, rayRange);
