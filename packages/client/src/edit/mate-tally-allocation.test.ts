@@ -1,89 +1,22 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { SCENE_BACKEND } from "@brr/render";
 import { measureSteady } from "@brr/config/allocation";
-import { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
-import {
-  InThreadModelImporter,
-  servedConnectors,
-} from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
-import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
+import type { AimedBackend } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
-import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import type { PlacementHover } from "./placement-hover.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import {
+  connectorImporter,
+  imported,
+  settledAt,
+  startFramedEditor,
+  usersFile,
+} from "./framed-editor.test-support.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const STUD = 20;
-const SETTLE_FRAMES = 10_000;
-const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-async function startEditor() {
-  let scheduled: FrameRequestCallback | null = null;
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    scheduled = callback;
-    return 1;
-  });
-  const backend = new AimedBackend();
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  const loader = container.get(PART_BUNDLE_LOADER);
-  container
-    .rebind(MODEL_IMPORTER)
-    .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  const frame = async (): Promise<void> => {
-    const callback = scheduled;
-    if (!callback) throw new Error("no frame is scheduled");
-    scheduled = null;
-    callback(performance.now());
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  };
-  return { editor, backend, frame };
-}
-
-function userRoadFile(name: string, parts: ReadonlyArray<string>): Uint8Array {
-  return new TextEncoder().encode(
-    [
-      `0 ${name}, a user's own model`,
-      `0 Name: ${name}`,
-      "0 Author: lug-layout test",
-      `0 !LICENSE ${CC_BY_4}`,
-      ...parts,
-      "",
-    ].join("\n"),
-  );
-}
-
-async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
-  expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  const item = editor.snapshot().modelImport?.item;
-  if (!item) throw new Error(`${name} didn't import`);
-  return item;
-}
 
 async function queueSettled(editor: IEditor): Promise<void> {
   while (editor.snapshot().queuedPlacement !== null) {
@@ -108,27 +41,6 @@ function settledPlacer(editor: IEditor, backend: AimedBackend) {
   };
 }
 
-function unsettled(placement: PlacementHover | null | undefined): boolean {
-  return placement?.settled === false || placement?.turnSettled === false;
-}
-
-async function settledAt(
-  editor: IEditor,
-  backend: AimedBackend,
-  frame: () => Promise<void>,
-  x: number,
-  z: number,
-): Promise<void> {
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  for (let frames = 0; unsettled(editor.snapshot().hover?.placement); frames++) {
-    if (frames >= SETTLE_FRAMES) {
-      throw new Error(`the hover is still unsettled after ${SETTLE_FRAMES} frames`);
-    }
-    await frame();
-  }
-}
-
 const MY_SIXTEEN_BY_SIXTEEN_PLATE = [
   "1 71 0 0 -80 1 0 0 0 1 0 0 0 1 92438.dat",
   "1 71 0 0 80 1 0 0 0 1 0 0 0 1 92438.dat",
@@ -151,16 +63,21 @@ interface WindowBytes {
 }
 
 it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 on pointer moves that seat it afresh for exactly the young and old bytes a window of a user's own 1 x 1 plate on the same studs, each fully settled after both have been held once, with inlining off", async () => {
-  const { editor, backend, frame } = await startEditor();
-  const big = await importUserFile(
+  const started = await startFramedEditor({
+    importer: connectorImporter,
+    simWorker: true,
+    missingFrameThrows: true,
+  });
+  const { editor, backend } = started;
+  const big = await imported(
     editor,
     "my-16x16-plate.ldr",
-    userRoadFile("my-16x16-plate.ldr", MY_SIXTEEN_BY_SIXTEEN_PLATE),
+    usersFile("my-16x16-plate.ldr", MY_SIXTEEN_BY_SIXTEEN_PLATE),
   );
-  const small = await importUserFile(
+  const small = await imported(
     editor,
     "my-1x1-plate.ldr",
-    userRoadFile("my-1x1-plate.ldr", MY_ONE_BY_ONE_PLATE),
+    usersFile("my-1x1-plate.ldr", MY_ONE_BY_ONE_PLATE),
   );
   expect((await settledPlacer(editor, backend)(BASEPLATE, 0, 0)).reason).toBeNull();
   let moves = 0;
@@ -176,7 +93,7 @@ it("tallies the 256 studs a user's own 16 x 16 plate takes on a 3811 on pointer 
   };
   const holding = async (item: string) => {
     await chosen(editor, item);
-    await settledAt(editor, backend, frame, 0, 0);
+    await settledAt(started, 0, 0);
   };
   const steadyWindow = async (item: string): Promise<WindowBytes> => {
     await holding(item);

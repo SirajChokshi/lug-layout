@@ -1,17 +1,15 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { SCENE_BACKEND } from "@brr/render";
-import { Container } from "inversify";
-import { expect, it, vi } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
-import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
+import { expect, it } from "vitest";
+import type { AimedBackend } from "./aimed-backend.test-support.ts";
 import { placeAt } from "./aimed-editor.test-support.ts";
 import type { IEditor } from "./editor.ts";
-import { builtBundleFetcher } from "./fixture-model.test-support.ts";
+import {
+  CentredBackend,
+  imported,
+  plainImporter,
+  startFramedEditor,
+} from "./framed-editor.test-support.ts";
 import type { PlacementHover } from "./placement-hover.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const SETTLE_FRAMES = 10_000;
 const BASEPLATE = "ldraw:3811@2";
@@ -39,51 +37,6 @@ const SAME_STUD_WINDOWS = { windowCalls: 4000, warmWindows: 20, windows: 25 };
 const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const SAME_STUD_DRAG_TIMEOUT_MS = 120_000;
 
-const CENTRE_NDC = new Float64Array(2);
-
-class CentredBackend extends AimedBackend {
-  override rayThroughNdc(_ndc: Float64Array, out: Float64Array): void {
-    super.rayThroughNdc(CENTRE_NDC, out);
-  }
-}
-
-async function startEditor() {
-  const backend = new CentredBackend();
-  let scheduled: FrameRequestCallback | null = null;
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    scheduled = callback;
-    return 1;
-  });
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  container
-    .rebind(MODEL_IMPORTER)
-    .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
-  const editor = container.get(EDITOR);
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  const frame = async (): Promise<void> => {
-    const callback = scheduled;
-    if (!callback) throw new Error("no frame is scheduled");
-    scheduled = null;
-    callback(performance.now());
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  };
-  return { editor, backend, frame };
-}
-
 function myModuleOnItsOwnBaseplate(): Uint8Array {
   return new TextEncoder().encode(
     [
@@ -96,14 +49,6 @@ function myModuleOnItsOwnBaseplate(): Uint8Array {
       "",
     ].join("\n"),
   );
-}
-
-async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
-  expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  const item = editor.snapshot().modelImport?.item;
-  if (!item) throw new Error(`${name} didn't import`);
-  return item;
 }
 
 function unsettled(placement: PlacementHover | null | undefined): boolean {
@@ -135,9 +80,13 @@ function sameStudMove(backend: AimedBackend, editor: IEditor): () => void {
 it(
   "a drag of my own module across a field of plates, its plates lifted, allocates nothing on moves that keep it on the same stud: every measured window allocates no young or old bytes beyond the empty probe's, with no collections, once allocationWindows has settled and confirmed it",
   async () => {
-    const { editor, backend, frame } = await startEditor();
+    const { editor, backend, frame } = await startFramedEditor({
+      importer: plainImporter,
+      backend: new CentredBackend(),
+      missingFrameThrows: true,
+    });
     for (const [x, z] of TABLE_QUARTERS) await placeAt(editor, backend, BASEPLATE, x, z);
-    const module = await importUserFile(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
+    const module = await imported(editor, MY_MODULE_FILE, myModuleOnItsOwnBaseplate());
     await placeAt(editor, backend, module, MODULE_AWAY_X, 0);
     editor.chooseItem(null);
     backend.aim(MODULE_AWAY_X, 0);
