@@ -2701,10 +2701,10 @@ const FOLDER_DROPPED =
 interface ImportBatch {
   cancelled: boolean;
   readonly fromKeyboard: boolean;
-  stop?(reason: ImportCancelled): void;
 }
 
-interface FileBatch extends ImportBatch {
+interface FileBatch {
+  cancelled: boolean;
   readonly stopped: Promise<never>;
   stop(reason: ImportCancelled): void;
 }
@@ -2732,7 +2732,7 @@ async function readChosen(file: ChosenFile): Promise<Uint8Array | UnreadFile> {
   }
 }
 
-function stopIfCancelled(batch: ImportBatch): void {
+function stopIfCancelled(batch: FileBatch): void {
   if (batch.cancelled) throw new ImportCancelled();
 }
 
@@ -4340,6 +4340,7 @@ export class Editor implements IEditor, IEditedWorld {
   private importTurn: Promise<unknown> = Promise.resolve();
   private retryFiles: ReadonlyArray<ChosenFile> = [];
   private readonly rejoinedNames = new Map<string, string>();
+  private readonly fileBatches = new Set<FileBatch>();
   private readonly pendingChecks = new Map<string, PendingCheck>();
   private readonly offeredItems = new Map<string, OfferedItem>();
   private nextSearchId = 1;
@@ -6736,12 +6737,14 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   cancelImport(): boolean {
-    if (this.importBatches.size === 0 || this.state.modelImport?.status !== "importing") {
+    const batches = this.importBatches.size + this.fileBatches.size;
+    if (batches === 0 || this.state.modelImport?.status !== "importing") {
       return false;
     }
-    for (const batch of this.importBatches) {
+    for (const batch of this.importBatches) batch.cancelled = true;
+    for (const batch of this.fileBatches) {
       batch.cancelled = true;
-      batch.stop?.(new ImportCancelled());
+      batch.stop(new ImportCancelled());
     }
     this.catalog.cancelImports();
     return true;
@@ -6923,8 +6926,8 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<T> {
     const { promise: stopped, reject: stop } = Promise.withResolvers<never>();
     stopped.catch(() => undefined);
-    const batch: FileBatch = { cancelled: false, fromKeyboard: false, stopped, stop };
-    this.importBatches.add(batch);
+    const batch: FileBatch = { cancelled: false, stopped, stop };
+    this.fileBatches.add(batch);
     let shown = importing;
     this.update({ modelImport: shown });
     const outer = this.layoutFiles;
@@ -6936,7 +6939,7 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       return await work(batch);
     } finally {
-      this.importBatches.delete(batch);
+      this.fileBatches.delete(batch);
       this.layoutFiles = outer;
     }
   }
@@ -6944,7 +6947,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async layOutFile(
     file: ModelFileInput,
     layout: Omit<ModelImportView, "status" | "reason">,
-    batch: ImportBatch,
+    batch: FileBatch,
   ): Promise<boolean> {
     const action = layoutAction(file.name);
     const read = await this.catalog.layoutParts(file.name, file.bytes).then(
@@ -7140,7 +7143,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async blueBrickGroup(
     file: ModelFileInput,
     layout: BlueBrickLayout,
-    batch: ImportBatch,
+    batch: FileBatch,
   ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
     const targets = new Map<number, BlueBrickTarget | BlueBrickLeftOut>();
     for (const { entry } of layout.parts) {
