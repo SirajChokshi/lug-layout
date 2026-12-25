@@ -668,6 +668,11 @@ export class ViewCamera {
     this.framing = boxes;
   }
 
+  glideAfter(x: number, z: number): void {
+    if (this.tweening) this.follow(x, z);
+    else this.centreOn(x, z);
+  }
+
   centreOn(x: number, z: number): void {
     requireFiniteTarget(x, z);
     if (!this.tweening) this.to.copy(this.pose);
