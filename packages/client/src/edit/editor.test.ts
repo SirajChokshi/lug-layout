@@ -426,7 +426,11 @@ import {
   planVerdictText,
 } from "../plan/plan-verdict.ts";
 import { realSetsText } from "../plan/real-elements-text.ts";
-import { fixtureBundleLoader, WithFixtureModels } from "./fixture-model.test-support.ts";
+import {
+  FIXTURE_LOD,
+  fixtureBundleLoader,
+  WithFixtureModels,
+} from "./fixture-model.test-support.ts";
 import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
 import { TrackDrawing, type TrackEndView, type TrackRouteView } from "./track-drawing.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
@@ -626,11 +630,12 @@ class ModelSubsetLoader implements IPartBundleLoader {
 
   async loadIndex(lod: BundleLod): Promise<BundleIndex> {
     const index = await this.loader.loadIndex(lod);
-    const imported = this.userLoader
-      ? (await this.userLoader.loadIndex(lod)).models
-          .filter((m) => this.userModels.includes(m.name))
-          .map(importedByUser)
-      : [];
+    const imported =
+      this.userLoader && lod === FIXTURE_LOD
+        ? (await this.userLoader.loadIndex(lod)).models
+            .filter((m) => this.userModels.includes(m.name))
+            .map(importedByUser)
+        : [];
     return {
       ...index,
       models: [...index.models.filter((m) => this.models.includes(m.name)), ...imported],
@@ -35764,6 +35769,14 @@ function isFarModelMesh(path: string): boolean {
   return path.startsWith("far/model-") && path.endsWith(".glb");
 }
 
+async function farModelMeshPath(name: string): Promise<string> {
+  const index: { models: ReadonlyArray<{ name: string; farMesh?: { file: string } | null }> } =
+    JSON.parse(await new BundleDirectoryFetcher().text("far/manifest.json"));
+  const file = index.models.find((model) => model.name === name)?.farMesh?.file;
+  if (file === undefined) throw new Error(`${name} has no far mesh in the bundle`);
+  return `far/${file}`;
+}
+
 class PathGate implements IAssetFetcher {
   readonly started: string[] = [];
   readonly finishedAt = new Map<string, number>();
@@ -36178,6 +36191,19 @@ class FarIndexGapLoader extends ModelSubsetLoader {
   }
 }
 
+class FarMeshlessIndexLoader extends ModelSubsetLoader {
+  override async loadIndex(lod: BundleLod): Promise<BundleIndex> {
+    const index = await super.loadIndex(lod);
+    return { ...index, models: index.models.map((model) => ({ ...model, farMesh: null })) };
+  }
+}
+
+class UnreachableFarModelLoader extends ModelSubsetLoader {
+  override loadFarModelMesh(name: string): Promise<PartMesh | null> {
+    return Promise.reject(new Error(`the far model of ${name} is out of reach`));
+  }
+}
+
 class PriorityRecordingLoader extends ModelSubsetLoader {
   readonly firstPriority = new Map<string, FetchPriority>();
 
@@ -36439,6 +36465,97 @@ describe("part mesh streaming", () => {
     });
   }, 120_000);
 
+  it("asks for a set's far model ahead of every part mesh when a stored world opens at the far tier, and holds none of the set's part meshes while that far model loads or once it has", async () => {
+    const models = [STREAMED_SET];
+    const { repository, empty, built } = await storedWorld(models, `omr:${STREAMED_SET}`);
+    const detailedPaths = await partMeshPaths("standard");
+    const farPaths = await partMeshPaths("far");
+    const farModel = await farModelMeshPath(STREAMED_SET);
+    const gated = new Set([...detailedPaths.values(), ...farPaths.values(), farModel]);
+    const gate = new PathGate(new UnpackedMeshFetcher(), gated);
+    const { editor, backend } = await streamingEditor({
+      models,
+      tier: "far",
+      fetcher: gate,
+      repository,
+    });
+    expect(await editor.openWorld(empty)).toBe(true);
+    const held = () => ({
+      far: backend.heldPaths("far", farPaths).size,
+      detailed: backend.heldPaths("detailed", detailedPaths).size,
+      farModels: meshesOf(editor).farModelMeshes,
+    });
+    const startedBefore = gate.started.length;
+    gate.close((path) => gated.has(path));
+
+    expect(await editor.openWorld(built)).toBe(true);
+    await vi.waitFor(
+      () => expect(gate.started.length).toBeGreaterThan(startedBefore + 1),
+      STREAM_WAIT,
+    );
+    const loading = { firstAskedFor: gate.started[startedBefore], ...held() };
+    gate.open();
+    await vi.waitFor(() => expect(meshesSettled(meshesOf(editor))).toBe(true), STREAM_WAIT);
+
+    expect({ placements: editor.snapshot().placements, loading, settled: held() }).toEqual({
+      placements: 1,
+      loading: {
+        firstAskedFor: farModel,
+        far: 0,
+        detailed: 0,
+        farModels: { wanted: 1, loaded: 0, failed: 0, absent: 0 },
+      },
+      settled: { far: 0, detailed: 0, farModels: { wanted: 1, loaded: 1, failed: 0, absent: 0 } },
+    });
+  }, 240_000);
+
+  it.each([
+    {
+      farModel: "the far bundle lists none for it",
+      loader: (real: IPartBundleLoader, models: ReadonlyArray<string>): IPartBundleLoader =>
+        new FarMeshlessIndexLoader(real, models),
+      farModels: { wanted: 1, loaded: 0, failed: 0, absent: 1 },
+      error: null,
+    },
+    {
+      farModel: "the far bundle lists one that isn't there",
+      loader: (real: IPartBundleLoader, models: ReadonlyArray<string>): IPartBundleLoader =>
+        new FarIndexGapLoader(real, models, "", STREAMED_SET),
+      farModels: { wanted: 1, loaded: 0, failed: 0, absent: 1 },
+      error: null,
+    },
+    {
+      farModel: "its far model can't be fetched",
+      loader: (real: IPartBundleLoader, models: ReadonlyArray<string>): IPartBundleLoader =>
+        new UnreachableFarModelLoader(real, models),
+      farModels: { wanted: 1, loaded: 0, failed: 1, absent: 0 },
+      error: `the far model of ${STREAMED_SET} is out of reach`,
+    },
+  ])(
+    "draws a set of a stored world opened at the far tier from its parts' far meshes when $farModel",
+    async ({ loader, farModels, error }) => {
+      const models = [STREAMED_SET];
+      const { repository, built } = await storedWorld(models, `omr:${STREAMED_SET}`);
+      const farPaths = await partMeshPaths("far");
+      const { editor, backend } = await streamingEditor({
+        models,
+        tier: "far",
+        repository,
+        loader: (real) => loader(real, models),
+      });
+
+      expect(await editor.openWorld(built)).toBe(true);
+      await vi.waitFor(() => expect(meshesSettled(meshesOf(editor))).toBe(true), STREAM_WAIT);
+
+      expect({
+        partFarMeshesHeld: backend.heldPaths("far", farPaths).size > 0,
+        farModels: meshesOf(editor).farModelMeshes,
+        error: editor.snapshot().farTierError,
+      }).toEqual({ partFarMeshesHeld: true, farModels, error });
+    },
+    240_000,
+  );
+
   it.each([
     {
       holder: "a stored world opened at the near tier, then switched to mid",
@@ -36563,7 +36680,7 @@ describe("part mesh streaming", () => {
   }, 240_000);
 });
 
-it("loads and applies a placed set's far model once, however often the set is placed, even while its far mesh is still loading", async () => {
+it("applies a placed set's far model to every placement of it while its far mesh is still loading, and loads that mesh once however often the set is placed", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
   container.load(
@@ -36599,12 +36716,19 @@ it("loads and applies a placed set's far model once, however often the set is pl
   loader.farFiles.open();
   expect((await farTierSettled(editor)).farTier).toBe("ready");
   expect((await place(SET, 2560, 0)).placements).toBe(2);
+  const loading = farModels();
   loader.farModelMesh.open();
-  await vi.waitFor(() => expect(backend.farModelUses).toHaveLength(2));
+  await vi.waitFor(() => expect(backend.farModelMeshLoads).toBe(1));
   const settled = farModels();
   expect((await place(SET, 5120, 0)).placements).toBe(3);
 
-  expect({ settled, placedAgain: farModels() }).toEqual({
+  expect({ loading, settled, placedAgain: farModels() }).toEqual({
+    loading: {
+      meshLoads: 0,
+      uses: 2,
+      placementsUsing: 2,
+      counts: { wanted: 1, loaded: 0, failed: 0, absent: 0 },
+    },
     settled: {
       meshLoads: 1,
       uses: 2,
