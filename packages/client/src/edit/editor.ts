@@ -775,6 +775,7 @@ import {
   type NotePointer,
   type NoteToolKind,
 } from "../notes/note-tool.ts";
+import { planLayerAdded } from "../plan/plan-document.ts";
 import type { IPlanService, PlanLayers } from "../plan/plan-service.ts";
 import { guideGridAround, placementsBox } from "../plan/placements-box.ts";
 import {
@@ -15315,7 +15316,19 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (layout === null) {
-      this.show(this.history.commit("plan", [], NO_TRACK_CHANGE, change), performance.now());
+      this.show(
+        this.history.commit(
+          "plan",
+          [],
+          NO_TRACK_CHANGE,
+          change,
+          null,
+          null,
+          [],
+          this.planLayerFor(change),
+        ),
+        performance.now(),
+      );
       return;
     }
     const { edit, placement, reasons } = layout;
@@ -15331,6 +15344,7 @@ export class Editor implements IEditor, IEditedWorld {
       null,
       null,
       this.ridingRequests(edit, placement),
+      this.planLayerFor(change),
     );
     this.show(applied, performance.now(), undefined, undefined, {
       changes: layoutChanges(applied, this.subjectNames),
@@ -15388,6 +15402,18 @@ export class Editor implements IEditor, IEditedWorld {
       if (locked !== null) return locked;
     }
     return null;
+  }
+
+  private planLayerFor(change: PlanChange): DocumentChange | null {
+    if (change.after.regions.length === 0) return null;
+    const before = this.layers.table();
+    const added = planLayerAdded(before);
+    if (!added) return null;
+    return {
+      notes: null,
+      event: null,
+      layers: { action: "create", layer: added.id, before, after: added.table },
+    };
   }
 
   private notesEdited(change: NoteChange): void {
@@ -23117,6 +23143,10 @@ export class Editor implements IEditor, IEditedWorld {
       requests,
       this.trackChange(pieces, targets.piecePoses),
       change,
+      null,
+      null,
+      [],
+      this.planLayerFor(change),
     );
     this.show(opened, performance.now());
     if (change.after.activePlanId !== null) this.camera.viewPlan(change.after.activePlanId);
