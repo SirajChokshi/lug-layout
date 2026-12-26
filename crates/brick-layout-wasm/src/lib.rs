@@ -33,6 +33,7 @@ mod tile_align;
 mod tiling;
 #[cfg(feature = "track")]
 mod track;
+mod upper_parts;
 mod volumes;
 mod walk;
 
