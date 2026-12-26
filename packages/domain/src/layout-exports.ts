@@ -240,6 +240,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_roads_overlap: take("brr_layout_roads_overlap", 9),
     brr_layout_roads_describe: take("brr_layout_roads_describe", 9),
     brr_layout_roads_snaps: take("brr_layout_roads_snaps", 11),
+    brr_layout_roads_crossing: take("brr_layout_roads_crossing", 9),
     brr_layout_roads_resting: take("brr_layout_roads_resting", 4),
     brr_layout_roads_lift: take("brr_layout_roads_lift", 8),
     brr_layout_roads_refill: take("brr_layout_roads_refill", 9),

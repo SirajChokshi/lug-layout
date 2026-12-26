@@ -67,7 +67,7 @@ import {
   type RoadMeetingRows,
   RoadSnaps,
 } from "../kernel-roads.ts";
-import type { RoadCellVolumes } from "../layout-kernel.ts";
+import type { RoadCellVolumes, RoadHeldColumns } from "../layout-kernel.ts";
 import { RefillTiles } from "../kernel-roads.ts";
 import type { RoadPlacement, RoadSurface } from "../road-joins.ts";
 import type { CarriedModel, KernelHoleWorld } from "./kernel-hole-world.ts";
@@ -1861,6 +1861,42 @@ export class LayoutSession {
         }
         return;
       }
+      case LAYOUT_ASK.roadCrossing: {
+        const view = this.roadView(cursor.next());
+        const surface = this.roadSurface(cursor.next());
+        const at = {
+          x: cursor.next(),
+          z: cursor.next(),
+          yLdu: cursor.next(),
+          rot: cursor.next(),
+        };
+        cursor.next();
+        let columns = this.crossingColumns.get(surface);
+        if (cursor.next() === 1) {
+          const minX = cursor.next();
+          const minZ = cursor.next();
+          const width = cursor.next();
+          const depth = cursor.next();
+          const start = new Int32Array(cursor.next());
+          for (let i = 0; i < start.length; i++) start[i] = cursor.next();
+          const heights = new Int32Array(cursor.next());
+          for (let i = 0; i < heights.length; i++) heights[i] = cursor.next();
+          columns = { minX, minZ, columns: width, rows: depth, start, heights };
+          this.crossingColumns.set(surface, columns);
+        }
+        if (columns === undefined) throw new RangeError("the held model's cells weren't sent");
+        const snaps = this.roads().crossing(view, surface, columns, at);
+        words.push(snaps.length);
+        for (const snap of snaps) {
+          words.push(snap.x);
+          words.push(snap.z);
+          words.push(snap.yPlates);
+          words.push(snap.rot);
+          words.push(snap.trackJoins);
+          words.push(snap.roadCells);
+        }
+        return;
+      }
       case LAYOUT_ASK.roadStreetSides: {
         const sides = this.roads().streetSides(this.roadSurface(cursor.next()));
         words.push(sides.length);
@@ -2754,6 +2790,7 @@ export class LayoutSession {
 
   private roadWorld: KernelRoadWorld | null = null;
   private readonly roadSurfaces = new Map<number, RoadSurface>();
+  private readonly crossingColumns = new WeakMap<RoadSurface, RoadHeldColumns>();
   private readonly roadCells = new Map<number, RoadCellVolumes>();
   private readonly roadBodies = new Map<number, number>();
   private readonly roadViews = new Map<number, number>();

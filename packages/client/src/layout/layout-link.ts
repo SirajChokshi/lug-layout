@@ -2165,6 +2165,10 @@ export class LayoutLink {
     this.post(endpoint, { kind: "connectors", call });
   }
 
+  get connectorVersion(): number {
+    return this.connectorEpoch;
+  }
+
   private generationOf(op: number): number {
     if (STATELESS_ASKS.has(op)) return STATELESS;
     return CONNECTOR_ASKS.has(op) ? this.connectorEpoch : this.worldA;

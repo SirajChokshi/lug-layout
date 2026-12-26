@@ -14,6 +14,9 @@ export { RoadFit } from "./road-fit.ts";
 export { RoadMeeting, UNNAMED_PARTNER } from "./road-meeting.ts";
 export {
   KernelRoadWorld,
+  type CrossingSnap,
+  type RoadHeldColumns,
+  type RoadKernelPose,
   LIVE_ROAD_VIEW,
   NO_REFILL,
   RefillTiles,

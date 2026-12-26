@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 89;
+export const LAYOUT_PROTOCOL = 90;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -339,6 +339,15 @@ export interface RoadKernelPose {
   readonly z: number;
   readonly yLdu: number;
   readonly rot: number;
+}
+
+export interface RoadHeldColumns {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly columns: number;
+  readonly rows: number;
+  readonly start: ArrayLike<number>;
+  readonly heights: ArrayLike<number>;
 }
 
 export interface RoadPlacedBox {
@@ -6959,6 +6968,41 @@ export class LayoutKernel {
         turn.turns,
         fixedYLdu === null ? ROAD_RESTING_HEIGHT : ROAD_FIXED_HEIGHT,
         fixedYLdu ?? tablePlates,
+      ),
+    );
+  }
+
+  roadsCrossing(
+    world: number,
+    view: number,
+    key: number,
+    cursor: RoadKernelPose,
+    columns: RoadHeldColumns | null,
+  ): number {
+    let count = 0;
+    if (columns !== null) {
+      count = 4 + columns.start.length + columns.heights.length;
+      const at = this.reserveWords(count);
+      const words = this.wordView;
+      words[at] = columns.minX;
+      words[at + 1] = columns.minZ;
+      words[at + 2] = columns.columns;
+      words[at + 3] = columns.rows;
+      let w = at + 4;
+      for (let i = 0; i < columns.start.length; i++) words[w++] = columns.start[i] ?? 0;
+      for (let i = 0; i < columns.heights.length; i++) words[w++] = columns.heights[i] ?? 0;
+    }
+    return this.roads(
+      this.exports.brr_layout_roads_crossing(
+        world,
+        view,
+        lowHalf(key),
+        highHalf(key),
+        cursor.x,
+        cursor.z,
+        cursor.yLdu,
+        cursor.rot,
+        count,
       ),
     );
   }
