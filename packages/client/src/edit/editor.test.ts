@@ -36211,14 +36211,14 @@ it("fills joined tables with a user's model on a fixed grid and out to the allow
   const { planId } = plans.drawTable({
     minX: 0,
     minZ: 0,
-    maxX: 12 * STUD_LDU,
-    maxZ: 32 * STUD_LDU,
+    maxX: 20 * STUD_LDU,
+    maxZ: 63 * STUD_LDU,
   });
   plans.drawTable({
-    minX: 12 * STUD_LDU,
+    minX: 20 * STUD_LDU,
     minZ: 0,
-    maxX: 31 * STUD_LDU,
-    maxZ: 32 * STUD_LDU,
+    maxX: 32 * STUD_LDU,
+    maxZ: 63 * STUD_LDU,
   });
   await chosen(editor, brick);
   editor.cycleFillGrid();
@@ -36226,18 +36226,19 @@ it("fills joined tables with a user's model on a fixed grid and out to the allow
   editor.cycleFillGrid();
   expect(editor.snapshot().fillGridStuds).toBe(32);
 
-  editor.fillTables(0);
-  const separate = editor.snapshot().placements;
-  editor.undo(0);
+  const fillAndUndo = () => {
+    editor.fillTables(0);
+    const placed = editor.snapshot().placements;
+    if (placed > 0) editor.undo(0);
+    return placed;
+  };
+  const separate = fillAndUndo();
   plans.joinTables(planId, 1, 2, true);
-  editor.fillTables(0);
-  const joined = editor.snapshot().placements;
-  editor.undo(0);
+  const joined = fillAndUndo();
   plans.updatePlan(planId, { maxOverhangMm: 8 });
-  editor.fillTables(0);
-  const overhanging = editor.snapshot().placements;
+  const overhanging = fillAndUndo();
 
-  expect({ separate, joined, overhanging }).toEqual({ separate: 0, joined: 0, overhanging: 1 });
+  expect({ separate, joined, overhanging }).toEqual({ separate: 0, joined: 1, overhanging: 2 });
 }, 120_000);
 
 it("fills the active plan's tables with a user's model, inside the tables, and the plan counts every tile", async () => {
