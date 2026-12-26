@@ -3,6 +3,7 @@ import { Autopilot } from "./blocks/autopilot.ts";
 import { BlockKeeper } from "./blocks/block-keeper.ts";
 import { BlockMap, type BlockTopology } from "./blocks/block-map.ts";
 import { RoutePlanner } from "./routing/route-planner.ts";
+import { TrainRoutes } from "./routing/train-routes.ts";
 import { SimSession, type SimScenario } from "./sim-session.ts";
 import { SIM_TICK_HZ, Simulation, type SimCapacity } from "./simulation.ts";
 
@@ -21,7 +22,19 @@ export function createSimSession(scenario: SimScenario): SimSession {
     keeper && seed !== null ? autopilot(keeper, seed, capacity) : null,
     scenario.obstacles ?? null,
   );
+  scenario.switchStates?.forEach((state, index) => simulation.setSwitch(index, state));
   for (const train of scenario.trains) simulation.addTrain(train.spec, train.placement);
+  if (railway?.kernel) {
+    simulation.attachRoutes(
+      TrainRoutes.open(
+        railway.kernel,
+        railway.topology,
+        track,
+        simulation.trains,
+        simulation.trainEdge.subarray(0, simulation.trains),
+      ),
+    );
+  }
   return new SimSession(simulation);
 }
 

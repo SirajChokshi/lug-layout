@@ -279,8 +279,28 @@ export const TrackPiece = v.pipe(
     routes: v.array(TrackRoute),
     size: TrackPieceSize,
     partFrame: TrackPartFrame,
+    railTopY: v.optional(
+      v.pipe(
+        ExactDecimalText,
+        v.description(
+          "the measured top of the piece's identified rail head in the piece's own LDraw frame (−Y up); absent when the piece's ends identify to no rail profile",
+        ),
+      ),
+    ),
+    undersideLdu: v.optional(
+      v.pipe(
+        Finite,
+        v.description(
+          "how far the piece's own origin sits above its underside, the height the layout's end plates are measured from",
+        ),
+      ),
+    ),
+    riseLdu: v.optional(
+      v.pipe(Finite, v.description("the piece's own height from its underside to its top")),
+    ),
     thirdParty: v.optional(ThirdPartyProvenance),
     poseSource: v.optional(LdrawHelpPose),
+    railJoint: v.optional(v.literal(true)),
   }),
   v.check(
     (piece) =>
@@ -432,6 +452,8 @@ const TrackGate = v.pipe(
     railwayWheelsets: v.array(v.object({ part: v.string(), wheelset: Count })),
     endFaceParts: v.optional(v.array(v.string())),
     unsurveyedParts: v.optional(v.array(v.string())),
+    subplacements: v.optional(v.array(v.unknown())),
+    looseRails: v.optional(v.array(v.string())),
   }),
   v.description(
     "the railway wheelsets of the bundle closure, by part and wheelset index; a part is track when one rides an end's rail heads, read from that part's own compiled rolling surfaces. endFaceParts lists every pinned library part whose own geometry has an end face, and unsurveyedParts every one the survey could not read: an import tries those, and every custom part, as track",
@@ -454,6 +476,9 @@ export const LibraryEndFaces = v.strictObject({
   parts: v.array(v.string()),
   unreadable: v.array(v.strictObject({ part: v.string(), error: v.string() })),
   placed: v.array(PlacedCatalogTrack),
+  subplacements: v.optional(v.array(v.unknown())),
+  looseRails: v.optional(v.array(v.string())),
+  refusals: v.optional(v.array(v.strictObject({ part: v.string(), reason: v.string() }))),
 });
 export type LibraryEndFaces = v.InferOutput<typeof LibraryEndFaces>;
 
@@ -470,6 +495,12 @@ export const LibrarySeats = v.strictObject({
   unplaceable: v.array(v.string()),
 });
 export type LibrarySeats = v.InferOutput<typeof LibrarySeats>;
+
+export const LibraryPins = v.strictObject({
+  rule: v.string(),
+  joining: v.array(v.string()),
+});
+export type LibraryPins = v.InferOutput<typeof LibraryPins>;
 
 const modelSectionEntries = {
   name: v.string(),
@@ -563,12 +594,37 @@ const ModelFilePartCells = v.pipe(
     cell: v.array(Count),
     instance: v.array(Count),
     boxes: v.array(Integer),
+    surfaceVertices: v.optional(v.string()),
+    surfaceIndices: v.optional(v.string()),
+    surfaceMeshes: v.optional(v.string()),
+    surfaceInstanceMesh: v.optional(v.string()),
+    surfaceInstanceMatrix: v.optional(v.string()),
+    aims: v.optional(v.array(Integer)),
   }),
+  v.check(
+    ({ cell, aims }) =>
+      aims === undefined ||
+      (aims.length % 2 === 0 &&
+        aims.every((value, k) => k % 2 === 1 || (value >= 0 && value < cell.length))),
+    "the part aims are not entry and level pairs",
+  ),
   v.check(
     ({ cell, instance, boxes }) =>
       instance.length === cell.length && boxes.length === cell.length * PART_CELL_BOX_INTS,
     "the part cell arrays disagree on their entry count",
   ),
+  v.check((cells) => {
+    const packed = [
+      cells.surfaceVertices,
+      cells.surfaceIndices,
+      cells.surfaceMeshes,
+      cells.surfaceInstanceMesh,
+      cells.surfaceInstanceMatrix,
+    ];
+    return (
+      packed.every((field) => field === undefined) || packed.every((field) => field !== undefined)
+    );
+  }, "the part surfaces are only partly given"),
   v.check(
     ({ boxes }) =>
       Array.from({ length: boxes.length / PART_CELL_BOX_INTS }, (_, k) => k).every((k) => {
@@ -591,6 +647,23 @@ const FieldStuds = v.pipe(
   ),
 );
 
+const SiteVec3 = v.pipe(v.tuple([Finite, Finite, Finite]), v.readonly());
+
+export const UnseatableConnectors = v.object({
+  sites: v.array(
+    v.object({
+      male: v.boolean(),
+      origin: SiteVec3,
+      axis: SiteVec3,
+      caps: Count,
+      slide: v.boolean(),
+      group: v.optional(v.string()),
+      sections: v.array(v.object({ code: Count, size: Finite, length: Finite })),
+    }),
+  ),
+});
+export type UnseatableConnectors = v.InferOutput<typeof UnseatableConnectors>;
+
 export const ModelFileCells = v.pipe(
   v.object({
     origin: v.tuple([Finite, Finite]),
@@ -603,6 +676,7 @@ export const ModelFileCells = v.pipe(
     columnTop: v.array(ColumnPlates),
     footing: InstanceFooting,
     partCells: v.optional(ModelFilePartCells),
+    unseatable: v.optional(UnseatableConnectors),
     fieldStuds: v.optional(FieldStuds, null),
   }),
   v.check(
@@ -744,6 +818,12 @@ export const ModelErratum = v.object({
   summary: v.string(),
 });
 export type ModelErratum = v.InferOutput<typeof ModelErratum>;
+
+export const PinnedOmrErrataFile = v.strictObject({
+  files: v.record(Sha256Hex, v.pipe(v.array(ModelErratum), v.minLength(1))),
+  models: v.record(Sha256Hex, v.string()),
+});
+export type PinnedOmrErrataFile = v.InferOutput<typeof PinnedOmrErrataFile>;
 
 const IntegerVec3 = v.tuple([Integer, Integer, Integer]);
 const CountVec3 = v.tuple([Count, Count, Count]);
@@ -1558,6 +1638,35 @@ export type TablePlane = v.InferOutput<typeof TablePlane>;
 
 const Positive = v.pipe(Count, v.minValue(1));
 
+const PierMatingShape = v.strictObject({
+  caps: v.pipe(Integer, v.minValue(0), v.maxValue(255)),
+  slide: v.boolean(),
+  group: v.nullable(v.string()),
+  sections: v.array(v.tuple([Integer, v.number(), v.number()])),
+});
+
+const PierScreen = v.strictObject({
+  unreadable: v.boolean(),
+  faces: v.array(
+    v.strictObject({
+      gender: Integer,
+      origin: v.nullable(v.tuple([Integer, Integer, Integer])),
+      direction: v.nullable(Integer),
+      caps: Integer,
+      slide: v.boolean(),
+      group: v.nullable(v.string()),
+      sections: v.array(v.tuple([Integer, v.number(), v.number()])),
+    }),
+  ),
+});
+
+export type PierScreen = v.InferOutput<typeof PierScreen>;
+
+const PierMating = v.strictObject({
+  studs: v.array(PierMatingShape),
+  holes: v.array(PierMatingShape),
+});
+
 export const PierCourse = v.object({
   part: v.string(),
   plates: Positive,
@@ -1567,6 +1676,7 @@ export const PierCourse = v.object({
   centreZ: Integer,
   topSixteenths: Integer,
   bottomSixteenths: Integer,
+  mating: v.optional(PierMating),
   producedColors: v.array(Integer),
 });
 export type PierCourse = v.InferOutput<typeof PierCourse>;
@@ -1603,6 +1713,39 @@ export const MeshPackRef = v.object({
 });
 export type MeshPackRef = v.InferOutput<typeof MeshPackRef>;
 
+const MeasuredPierCourse = v.strictObject({
+  ...v.omit(PierCourse, ["producedColors"]).entries,
+  mating: PierMating,
+});
+const KnownPierCourses = v.strictObject({
+  courses: v.array(MeasuredPierCourse),
+  caps: v.array(MeasuredPierCourse),
+});
+export type MeasuredPierCourse = v.InferOutput<typeof MeasuredPierCourse>;
+const PierPair = v.tuple([Integer, Integer]);
+
+export const MeasuredPierCourses = v.pipe(
+  v.strictObject({
+    courses: v.array(MeasuredPierCourse),
+    stacks: v.array(PierPair),
+    caps: v.array(MeasuredPierCourse),
+    capStacks: v.array(PierPair),
+    refused: v.array(v.strictObject({ part: v.string(), error: v.string() })),
+  }),
+  v.check(
+    ({ courses, stacks }) => stacks.every((pair) => pair.every(indexOf(courses.length))),
+    "every stacked pair names two of the pier courses",
+  ),
+  v.check(
+    ({ courses, caps, capStacks }) =>
+      capStacks.every(
+        ([lower, cap]) => indexOf(courses.length)(lower) && indexOf(caps.length)(cap),
+      ),
+    "every capped pair names a pier course and a cap",
+  ),
+);
+export type MeasuredPierCourses = v.InferOutput<typeof MeasuredPierCourses>;
+
 export const BundleIndex = v.object({
   bundleVersion: v.pipe(v.string(), v.regex(/^[0-9a-f]{16}$/u)),
   unit: v.literal("LDU"),
@@ -1633,6 +1776,7 @@ export const BundleIndex = v.object({
   connectivity: FileRef,
   crosswalk: FileRef,
   connectorPacks: v.optional(ConnectorPacks),
+  joiningParts: v.optional(v.array(v.string())),
   catalogPack: v.optional(FileRef),
   meshPacks: v.optional(v.array(MeshPackRef)),
   partTable: FileRef,
@@ -1641,6 +1785,7 @@ export const BundleIndex = v.object({
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
+  omrErrata: v.optional(HashedFileRef),
   realSetInputs: v.optional(FileRef),
   realElementStandIns: v.optional(v.array(RealElementStandIn)),
   elementExistence: v.optional(HashedFileRef),
@@ -1853,6 +1998,17 @@ export type OmrLibraryPin = v.InferOutput<typeof OmrLibraryPin>;
 
 export const OMR_SETS_FORMAT = 1;
 
+export const ModelShape = v.pipe(v.string(), v.regex(/^[0-9a-f]{32}$/u));
+
+export const OmrShapesFile = v.strictObject({
+  authoredPoseParts: v.array(v.string()),
+  models: v.record(
+    v.string(),
+    v.strictObject({ sha256: Sha256Hex, shape: v.nullable(ModelShape) }),
+  ),
+});
+export type OmrShapesFile = v.InferOutput<typeof OmrShapesFile>;
+
 export const OmrSetsFile = v.pipe(
   v.strictObject({
     format: v.literal(OMR_SETS_FORMAT),
@@ -1873,17 +2029,39 @@ export const OmrSetsFile = v.pipe(
       sha256: v.array(Sha256Hex),
       bytes: v.array(v.pipe(Count, v.minValue(1))),
       set: v.array(Count),
+      shape: v.array(v.nullable(ModelShape)),
+    }),
+    palette: v.strictObject({
+      file: v.array(v.string()),
+      variant: v.array(v.string()),
+      set: v.array(v.string()),
+      sha256: v.array(Sha256Hex),
+      shape: v.array(v.nullable(ModelShape)),
+      name: v.array(v.string()),
+      year: v.array(Integer),
+      theme: v.array(Count),
     }),
   }),
-  v.check(({ themes, sets, models }) => {
+  v.check(({ themes, sets, models, palette }) => {
     const setCount = sets.number.length;
     const modelCount = models.file.length;
+    const paletteCount = palette.file.length;
     return (
       [sets.name, sets.year, sets.theme, sets.parts].every((c) => c.length === setCount) &&
       [models.variant, models.sha256, models.bytes, models.set].every(
         (c) => c.length === modelCount,
       ) &&
-      sets.theme.every((theme) => theme < themes.length) &&
+      models.shape.length === modelCount &&
+      [
+        palette.variant,
+        palette.set,
+        palette.sha256,
+        palette.shape,
+        palette.name,
+        palette.year,
+        palette.theme,
+      ].every((c) => c.length === paletteCount) &&
+      [...sets.theme, ...palette.theme].every((theme) => theme < themes.length) &&
       models.set.every((set) => set < setCount)
     );
   }, "OMR set columns are inconsistent"),
@@ -2008,6 +2186,20 @@ const ContactColorList = v.pipe(
   ),
 );
 
+export const ShadowPatchManifest = v.looseObject({
+  patches: v.array(v.looseObject({ part: v.string(), status: v.string() })),
+});
+export type ShadowPatchManifest = v.InferOutput<typeof ShadowPatchManifest>;
+
+export const CompilerConnectorInputs = v.strictObject({
+  primitives: v.nullable(PrimitiveConnectorTable),
+  sectionVocabulary: SectionVocabulary,
+  cavityProbe: v.string(),
+  infer: StringList,
+  shadowPatchManifest: v.nullable(ShadowPatchManifest),
+});
+export type CompilerConnectorInputs = v.InferOutput<typeof CompilerConnectorInputs>;
+
 export const TrackGeometryQuery = v.pipe(
   v.variant("op", [
     v.strictObject({
@@ -2027,7 +2219,21 @@ export const TrackGeometryQuery = v.pipe(
     v.strictObject({
       op: v.literal("import-pieces"),
       parts: StringList,
+      subplacements: v.optional(v.array(v.unknown())),
       catalogParts: StringList,
+      catalogCarriers: v.optional(
+        v.array(
+          v.strictObject({
+            part: v.string(),
+            kind: v.string(),
+            radiusStuds: v.nullable(Count),
+            turnSteps: v.nullable(Count),
+            straightStuds: v.nullable(Count),
+            railColors: v.array(v.nullable(Integer)),
+            railJoint: v.optional(v.literal(true)),
+          }),
+        ),
+      ),
       contactColors: ContactColorList,
       rails: v.array(
         v.strictObject({
@@ -2038,9 +2244,23 @@ export const TrackGeometryQuery = v.pipe(
       wheelsets: v.array(v.strictObject({ surfaces: v.array(RollingSurface), wheelset: Count })),
       interlock: TrackInterlock,
     }),
+    v.strictObject({
+      op: v.literal("pier-courses"),
+      parts: v.array(
+        v.strictObject({
+          id: v.string(),
+          reference: v.string(),
+          screen: v.optional(PierScreen),
+        }),
+      ),
+      known: v.optional(KnownPierCourses),
+      studPrimitives: StringList,
+      unofficialAllowlist: StringList,
+      connectors: CompilerConnectorInputs,
+    }),
   ]),
   v.description(
-    "a question about the track geometry of library parts, answered by brick_compile::track_geometry exactly as the native track-geometry binary answers it",
+    "a question about the track geometry of library parts, answered by brick_compile::track_geometry exactly as the native track-geometry binary answers it, or by the plugin that measures the asked part facts",
   ),
 );
 export type TrackGeometryQuery = v.InferOutput<typeof TrackGeometryQuery>;
@@ -2053,20 +2273,6 @@ export const InferredConnectorRecords = v.strictObject({
   connectors: v.nullable(CompilerConnectorRecord),
 });
 export type InferredConnectorRecords = v.InferOutput<typeof InferredConnectorRecords>;
-
-export const ShadowPatchManifest = v.looseObject({
-  patches: v.array(v.looseObject({ part: v.string(), status: v.string() })),
-});
-export type ShadowPatchManifest = v.InferOutput<typeof ShadowPatchManifest>;
-
-export const CompilerConnectorInputs = v.strictObject({
-  primitives: v.nullable(PrimitiveConnectorTable),
-  sectionVocabulary: SectionVocabulary,
-  cavityProbe: v.string(),
-  infer: StringList,
-  shadowPatchManifest: v.nullable(ShadowPatchManifest),
-});
-export type CompilerConnectorInputs = v.InferOutput<typeof CompilerConnectorInputs>;
 
 export const BakeShard = v.pipe(
   v.strictObject({ from: Count, to: Count, of: Count, visibilityOnly: v.boolean() }),
@@ -2299,6 +2505,13 @@ export const RidesHead = v.pipe(
 );
 export type RidesHead = v.InferOutput<typeof RidesHead>;
 
+export const OffGridInstance = v.strictObject({
+  instance: Count,
+  at: v.pipe(v.tuple([Integer, Integer, Integer]), v.readonly()),
+  heading: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(15)),
+});
+export type OffGridInstance = v.InferOutput<typeof OffGridInstance>;
+
 const FrameOffset = v.pipe(Vec3, v.readonly());
 const OriginFrame = v.strictObject({
   offset: v.pipe(
@@ -2355,6 +2568,19 @@ export const CompilerLayoutFrames = v.strictObject({
   }),
 });
 export type CompilerLayoutFrames = v.InferOutput<typeof CompilerLayoutFrames>;
+
+const LduVec3 = v.pipe(v.tuple([Finite, Finite, Finite]), v.readonly());
+
+const FreeConnectorInput = v.strictObject({
+  part: Count,
+  male: v.boolean(),
+  origin: LduVec3,
+  axis: LduVec3,
+  caps: Count,
+  slide: v.boolean(),
+  group: v.exactOptional(v.string()),
+  sections: v.array(v.strictObject({ code: Count, size: Finite, length: Finite })),
+});
 
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
@@ -2418,6 +2644,7 @@ export const CompilerRequest = v.variant("op", [
         "for a visibility-only shard: the seat offset the placement shard found, so this shard moves the model into the same frame before it draws the glyph",
       ),
     ),
+    freeConnectors: v.exactOptional(v.array(FreeConnectorInput)),
   }),
 ]);
 export type CompilerRequest = v.InferOutput<typeof CompilerRequest>;
@@ -2512,6 +2739,7 @@ export const CompilerModelRead = v.strictObject({
   damagedLines: v.array(LineNumber),
   fileColors: v.optional(v.array(FileColor), []),
   instances: Count,
+  shape: v.nullable(ModelShape),
   lsynth: v.array(
     v.strictObject({
       label: v.string(),
@@ -2639,6 +2867,22 @@ export const CompilerBaked = v.strictObject({
   latticeIssue: v.exactOptional(v.string()),
   latticeReason: v.exactOptional(CompilerReason),
   seatRefusals: v.exactOptional(v.array(SeatRefusal)),
+  offGridInstances: v.exactOptional(v.array(OffGridInstance)),
+  unseatable: v.exactOptional(
+    v.strictObject({
+      sites: v.array(
+        v.strictObject({
+          male: v.boolean(),
+          origin: SiteVec3,
+          axis: SiteVec3,
+          caps: Count,
+          slide: v.boolean(),
+          group: v.exactOptional(v.string()),
+          sections: v.array(v.strictObject({ code: Count, size: Finite, length: Finite })),
+        }),
+      ),
+    }),
+  ),
   cover: v.strictObject({
     studs: Count,
     coveredStuds: Count,
@@ -2730,6 +2974,7 @@ const ImportedTrackPiece = v.strictObject({
   ),
   size: v.strictObject(trackPieceSizeEntries),
   partFrame: v.strictObject(TrackPartFrame.entries),
+  railTopY: ExactDecimalText,
 });
 type ImportedTrackPiece = v.InferOutput<typeof ImportedTrackPiece>;
 
@@ -2750,6 +2995,7 @@ export const ImportedTrackPart = v.pipe(
       v.array(v.strictObject({ riders: v.array(Count), reason: v.nullable(v.string()) })),
     ),
     refusal: v.optional(v.string()),
+    looseRail: v.optional(v.literal(true)),
     piece: v.optional(ImportedTrackPiece),
     system: v.optional(
       v.union([
@@ -2859,6 +3105,36 @@ const SubmodelTree = v.object({
   names: v.array(v.string()),
 });
 
+export const ModelFileUndrawn = v.pipe(
+  v.object({
+    sections: v.string(),
+    names: v.array(v.string()),
+    at: v.array(Count),
+    part: v.array(Count),
+    color: v.array(Integer),
+    matrix: v.array(Finite),
+    transform: v.array(Finite),
+    submodel: v.array(Integer),
+    rest: v.array(v.object({ bounds: Bounds, studs: v.array(Finite) })),
+    lattice: v.nullable(ModelLattice),
+    cover: ModelFileCover,
+  }),
+  v.check(
+    ({ names, at, part, color, matrix, transform, submodel, rest }) =>
+      rest.length === names.length &&
+      rest.every((shape) => shape.studs.length % MATRIX_FLOATS === 0) &&
+      part.length === at.length &&
+      color.length === at.length &&
+      submodel.length === at.length &&
+      matrix.length === at.length * MATRIX_FLOATS &&
+      transform.length === at.length * MATRIX_FLOATS &&
+      part.every((index) => index < names.length) &&
+      at.every((index, k) => k === 0 || index > (at[k - 1] ?? -1)),
+    "undrawn instance columns must match and rise",
+  ),
+);
+export type ModelFileUndrawn = v.InferOutput<typeof ModelFileUndrawn>;
+
 export const ModelFile = v.pipe(
   v.object({
     name: v.string(),
@@ -2886,12 +3162,15 @@ export const ModelFile = v.pipe(
         }),
       ),
     ),
+    undrawnSource: v.optional(v.string()),
+    undrawn: v.optional(ModelFileUndrawn),
     instances: v.object({
       part: v.array(Count),
       color: v.array(Integer),
       matrix: v.array(Finite),
     }),
     partTransforms: v.array(Finite),
+    offGridInstances: v.optional(v.array(OffGridInstance)),
     submodels: SubmodelTree,
     authoredIdentification: v.optional(AuthoredIdentification),
   }),
@@ -2907,15 +3186,16 @@ export const ModelFile = v.pipe(
     ({ instances, submodels }) => submodelTreeFits(submodels, instances.part.length),
     "model sub-model tree is inconsistent",
   ),
-  v.check(
-    ({ instances, submodels, authoredIdentification }) =>
+  v.check(({ instances, submodels, authoredIdentification, undrawn }) => {
+    const published = instances.part.length + (undrawn?.at.length ?? 0);
+    return (
       authoredIdentification === undefined ||
       ([authoredIdentification.rows, authoredIdentification.excludedRotated].every((lines) =>
-        authoredLinesFit(lines, instances.part.length, submodels.parent.length),
+        authoredLinesFit(lines, published, submodels.parent.length),
       ) &&
-        carriedPartsFit(authoredIdentification.carried, instances.part.length)),
-    "authored identification names an instance or placement the model doesn't have",
-  ),
+        carriedPartsFit(authoredIdentification.carried, published))
+    );
+  }, "authored identification names an instance or placement the model doesn't have"),
   v.check(
     ({ parts, shapes }) =>
       shapes.length === parts.length && shapes.every((shape, i) => shape.id === parts[i]),
@@ -3070,6 +3350,7 @@ export const PaletteModel = v.strictObject({
   retrieved: v.string(),
   notDrawn: v.optional(v.array(v.strictObject({ section: v.string(), reason: v.string() }))),
   set: v.optional(v.strictObject(ModelSet.entries)),
+  identifyAuthored: v.optional(v.literal(true)),
 });
 export type PaletteModel = v.InferOutput<typeof PaletteModel>;
 

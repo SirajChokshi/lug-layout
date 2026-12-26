@@ -16,10 +16,12 @@ import {
   CrosswalkFile,
   decodeCatalogPack,
   ElementExistenceFile,
+  PinnedOmrErrataFile,
   LibraryPartsFile,
   OmrSetsFile,
   RealSetInputsFile,
   ModelFile,
+  type ModelFileUndrawn,
   PartShape,
   PartTableFile,
   RollingDiagnosticsFile,
@@ -41,7 +43,7 @@ import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
 import { NO_SEAT_OFFSET } from "./part-bundle.ts";
-import { modelPartCells } from "./model-part-cells.ts";
+import { modelPartCells, packedSurfaces } from "./model-part-cells.ts";
 import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
   parseFarMeshGlb,
@@ -65,6 +67,7 @@ import type {
   PartModelLattice,
   ModelFarMesh,
   ModelRecord,
+  UndrawnParts,
   PartAsset,
   PartMesh,
   PartShapeRecord,
@@ -142,9 +145,12 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
           cells.partCells.boxes,
           width * depth,
           label,
+          packedSurfaces(cells.partCells, width),
+          cells.partCells.aims ?? [],
         )
       : null,
     fieldStuds: cells.fieldStuds,
+    ...(cells.unseatable === undefined ? {} : { unseatable: cells.unseatable }),
   };
 }
 
@@ -270,6 +276,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly crosswalkMaps = new Map<BundleLod, Promise<CatalogCrosswalk>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
   private readonly realSetInputFiles = new Map<BundleLod, Promise<RealSetInputsFile | null>>();
+  private readonly omrErrataFiles = new Map<BundleLod, Promise<PinnedOmrErrataFile | null>>();
   private readonly elementExistenceFiles = new Map<
     BundleLod,
     Promise<ElementExistenceFile | null>
@@ -415,6 +422,8 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       model: { ...partModel(file), ...glyph },
       parts: file.shapes.map((shape) => shapeRecord(shape, names)),
       identification: file.authoredIdentification ?? null,
+      undrawnSource: file.undrawnSource ?? null,
+      undrawn: file.undrawn === undefined ? null : undrawnParts(file.undrawn, file.name),
     };
   }
 
@@ -553,25 +562,21 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   private flexibleDonorsFile(lod: BundleLod): Promise<CompilerFlexibleDonors | null> {
-    let pinned = this.flexibleDonorTables.get(lod);
-    if (pinned === undefined) {
-      pinned = this.loadIndex(lod).then(async ({ compiler }) => {
-        if (!compiler?.flexibleDonors) return null;
-        const { file, sha256 } = compiler.flexibleDonors;
-        const path = `${lod}/${file}`;
-        const bytes = await this.bytes(path, "structural");
-        const digest = await sha256Hex(bytes);
-        if (digest !== sha256) {
-          throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
-        }
-        return decodedOrThrow(
-          decode(CompilerFlexibleDonors, JSON.parse(new TextDecoder().decode(bytes))),
-          path,
-        );
-      });
-      this.flexibleDonorTables.set(lod, pinned);
-    }
-    return pinned;
+    return this.cached(this.flexibleDonorTables, lod, async () => {
+      const { compiler } = await this.loadIndex(lod);
+      if (!compiler?.flexibleDonors) return null;
+      const { file, sha256 } = compiler.flexibleDonors;
+      const path = `${lod}/${file}`;
+      const bytes = await this.bytes(path, "structural");
+      const digest = await sha256Hex(bytes);
+      if (digest !== sha256) {
+        throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
+      }
+      return decodedOrThrow(
+        decode(CompilerFlexibleDonors, JSON.parse(new TextDecoder().decode(bytes))),
+        path,
+      );
+    });
   }
 
   async loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
@@ -589,7 +594,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   async importContext(lod: BundleLod): Promise<ImportContext> {
     const manifest = await this.loadManifest(lod);
     if (!manifest.compiler) throw new Error(`bundle ${manifest.bundleVersion} ships no compiler`);
-    const sectionVocabulary = await this.pinnedSectionVocabulary(lod);
+    const [sectionVocabulary, omrErrata] = await Promise.all([
+      this.pinnedSectionVocabulary(lod),
+      this.loadOmrErrata(lod),
+    ]);
     const flexibleDonors = await this.flexibleDonorsFile(lod);
     return {
       bundleVersion: manifest.bundleVersion,
@@ -612,6 +620,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,
       libraryFiles: bundleRelative(lod, manifest.compiler.libraryFiles),
+      omrErrata,
     };
   }
 
@@ -746,6 +755,14 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     });
   }
 
+  private loadOmrErrata(lod: BundleLod): Promise<PinnedOmrErrataFile | null> {
+    return this.cached(this.omrErrataFiles, lod, async () => {
+      const { omrErrata } = await this.loadIndex(lod);
+      if (omrErrata === undefined) return null;
+      return this.hashedJson(PinnedOmrErrataFile, lod, omrErrata);
+    });
+  }
+
   private async hashedJson<const TSchema extends v.GenericSchema>(
     schema: TSchema,
     lod: BundleLod,
@@ -849,7 +866,7 @@ function compiledPartAsset(
 
 interface StudArrays {
   readonly studPrimitiveIndex: Uint8Array;
-  readonly studColors: Uint16Array;
+  readonly studColors: Uint32Array;
   readonly studMatrices: Float32Array;
 }
 
@@ -860,7 +877,7 @@ function studArrays(
 ): StudArrays {
   const studCount = studs.length;
   const studPrimitiveIndex = new Uint8Array(studCount);
-  const studColors = new Uint16Array(studCount);
+  const studColors = new Uint32Array(studCount);
   const studMatrices = new Float32Array(studCount * MATRIX_FLOATS);
   for (let i = 0; i < studCount; i++) {
     const stud = studs[i];
@@ -898,6 +915,31 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
   };
 }
 
+function undrawnParts(undrawn: ModelFileUndrawn, label: string): UndrawnParts {
+  return {
+    sections: undrawn.sections,
+    names: undrawn.names,
+    at: Uint32Array.from(undrawn.at),
+    part: Uint16Array.from(undrawn.part),
+    ldrawColor: Uint32Array.from(undrawn.color),
+    matrices: Float32Array.from(undrawn.matrix),
+    partTransforms: Float64Array.from(undrawn.transform),
+    submodel: Int32Array.from(undrawn.submodel),
+    rest: undrawn.rest.map((shape) => ({
+      boundsMin: shape.bounds.min,
+      boundsMax: shape.bounds.max,
+      studMatrices: Float32Array.from(shape.studs),
+    })),
+    lattice: modelLattice(undrawn.lattice),
+    studCover: {
+      studs: undrawn.cover.studs,
+      covered: undrawn.cover.coveredStuds,
+      visibleBits: Uint32Array.from(undrawn.cover.visibleBits),
+    },
+    cells: modelCells(undrawn.cover.cells, label),
+  };
+}
+
 function partModel(file: ModelFile): PartModel {
   const { cover } = file;
   return {
@@ -914,6 +956,7 @@ function partModel(file: ModelFile): PartModel {
     ldrawColor: Uint32Array.from(file.instances.color),
     matrices: Float32Array.from(file.instances.matrix),
     partTransforms: Float64Array.from(file.partTransforms),
+    offGridInstances: file.offGridInstances ?? [],
     submodels: {
       count: file.submodels.parent.length,
       parent: Int32Array.from(file.submodels.parent),

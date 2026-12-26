@@ -26,6 +26,7 @@
           ],
           "kind": "straight",
           "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "railTopY": "-16",
           "routes": [
             {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
           ],
@@ -61,6 +62,7 @@
           ],
           "kind": "straight",
           "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "railTopY": "-16",
           "routes": [
             {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
           ],
@@ -98,6 +100,7 @@
           ],
           "kind": "straight",
           "partFrame": {"headingHalfSteps":0.0,"xLdu":160.0,"zLdu":-0.0},
+          "railTopY": "-16",
           "routes": [
             {"from":0,"lengthLdu":320.0,"segments":[{"kind":"straight","lengthLdu":320.0}],"to":1}
           ],
@@ -126,9 +129,10 @@
         ],
         "part": "my-tee",
         "placed": [],
-        "refusal": "my-tee: 3 ends with routes 0-1 match no track piece kind"
+        "refusal": "my-tee route 0→2: no path family keeps both rails on rail heads (arc 0.178)"
       },
       {"part":"my-missing","unreadable":"my-nowhere.dat is not in the library"},
+      {"faceEnds":0,"gate":[],"looseRail":true,"part":"my-loose-legacy-rail","placed":[]},
       {
         "faceEnds": 0,
         "gate": [{"reason":null,"riders":[0]},{"reason":null,"riders":[0]}],
@@ -165,6 +169,7 @@
           ],
           "kind": "curve",
           "partFrame": {"headingHalfSteps":25.0,"xLdu":218.50052204752396,"zLdu":21.520507967660414},
+          "railTopY": "-23.25",
           "routes": [
             {
               "from": 0,
@@ -187,21 +192,10 @@
   },
   "request": {
     "library": {
-      "absent": [
-        "1-8cyli.dat",
-        "1-8edge.dat",
-        "5-16cyli.dat",
-        "5-16edge.dat",
-        "parts/1-8cyli.dat",
-        "parts/1-8edge.dat",
-        "parts/5-16cyli.dat",
-        "parts/5-16edge.dat"
-      ],
+      "absent": ["4-4disc.dat","4-4ring3.dat","parts/4-4disc.dat","parts/4-4ring3.dat"],
       "files": [
-        {"bytes":[0,806],"path":"p/1-8cyli.dat"},
-        {"bytes":[806,480],"path":"p/1-8edge.dat"},
-        {"bytes":[1286,946],"path":"p/5-16cyli.dat"},
-        {"bytes":[2232,437],"path":"p/5-16edge.dat"}
+        {"bytes":[0,1137],"path":"p/4-4disc.dat"},
+        {"bytes":[1137,1628],"path":"p/4-4ring3.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
@@ -219,6 +213,7 @@
           "53400",
           "32087",
           "3228bc01",
+          "3229bc01",
           "3240bc01",
           "3241ac01"
         ],
@@ -1007,6 +1002,7 @@
           "my-siding",
           "my-tee",
           "my-missing",
+          "my-loose-legacy-rail",
           "FxTrackR56"
         ],
         "rails": [

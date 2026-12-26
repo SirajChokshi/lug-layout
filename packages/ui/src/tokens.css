@@ -97,6 +97,10 @@
   --route-set: var(--ref-blue-600);
   --route-closed: var(--ref-gray-600);
   --route-halo: var(--ref-gray-0);
+  --train-route-1: var(--ref-blue-600);
+  --train-route-2: var(--ref-orange-600);
+  --train-route-3: var(--ref-violet-600);
+  --train-route-4: var(--ref-green-600);
 
   --icon-ink: var(--ref-gray-800);
   --icon-tone: var(--ref-gray-400);
@@ -126,6 +130,14 @@
   --cue-refused: var(--status-danger);
   --cue-warns: var(--status-warn);
   --plan-table-rim: var(--ref-plan-table-rim);
+  --display-skirt-slate: #3e485a;
+  --display-skirt-black: #1c1c1e;
+  --display-skirt-navy: #1f3a68;
+  --display-skirt-red: #9b2335;
+  --display-skirt-green: #2f6b45;
+  --display-skirt-cream: #d8ccb0;
+  --display-outside-room: #8f8a80;
+  --display-room-backdrop: #ece7dd;
 
   --plan-ground: var(--ref-plan-ground);
 
@@ -173,6 +185,8 @@
   --layout-narrow-max-width: 700px;
   --layout-narrow-max-height: 500px;
   --layout-narrow-search-basis: 112px;
+  --dialog-width-narrow: 400px;
+  --dialog-inset: var(--space-8);
   --dialog-wide-max-width: 1100px;
   --dialog-chrome-height: 260px;
   --layer-hud: 5;

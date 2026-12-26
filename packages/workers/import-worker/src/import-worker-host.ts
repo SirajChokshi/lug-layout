@@ -1,6 +1,9 @@
 import {
+  LayoutModuleTables,
   blueBrickParts,
+  correctedPinnedOmr,
   framedLayoutParts,
+  withoutByteOrderMark,
   layoutParts,
   transferablesOf,
   type BlueBrickLayoutRequest,
@@ -13,11 +16,14 @@ import {
   type ImportProgressListener,
   type ImportWorkerResponse,
   type LayoutPartsRequest,
+  type ModelTableRequest,
+  type ModelTableResponse,
   type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
   type ThumbnailRequest,
   type UseCompilerRequest,
+  type UseLayoutModuleRequest,
   type WriteLayoutRequest,
 } from "@brr/import";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
@@ -41,6 +47,8 @@ import {
 const PROGRESS_POST_INTERVAL_MS = 100;
 
 type FailedReply = Extract<ImportWorkerResponse, { readonly kind: "failed" }>;
+
+const NO_LAYOUT_MODULE = "the import worker was never given the layout module";
 
 function failureOf(error: unknown): FailedReply {
   if (error instanceof PartLibraryUnanswered) {
@@ -66,8 +74,13 @@ function failureOf(error: unknown): FailedReply {
 
 @injectable()
 export class ImportWorkerHost {
+  private modelTables: LayoutModuleTables | null = null;
   private readonly endpoint: RpcEndpoint<
-    ImportWorkerResponse | ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts,
+    | ImportWorkerResponse
+    | ImportWorkerPlaced
+    | ImportWorkerProgress
+    | ImportWorkerBundleParts
+    | ModelTableResponse,
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
@@ -77,6 +90,8 @@ export class ImportWorkerHost {
     | BlueBrickPartsRequest
     | ThumbnailRequest
     | UseCompilerRequest
+    | UseLayoutModuleRequest
+    | ModelTableRequest
     | FlushBakesRequest
     | PrefetchRecordsRequest
     | BakeHelperHandoff
@@ -152,12 +167,22 @@ export class ImportWorkerHost {
         case "layoutParts":
           this.compilers
             .load()
-            .then(({ compiler }) =>
+            .then(async ({ compiler }) =>
               message.frames === undefined
                 ? {
                     parts: framedLayoutParts(
                       compiler,
-                      layoutParts(compiler, message.fileName, message.text),
+                      layoutParts(
+                        compiler,
+                        message.fileName,
+                        (
+                          await correctedPinnedOmr(
+                            message.text,
+                            message.omrErrata ?? null,
+                            message.sourceSha256,
+                          )
+                        )?.text ?? withoutByteOrderMark(message.text),
+                      ),
                     ),
                   }
                 : { parts: [], frames: compiler.layoutFrames(message.frames) },
@@ -206,6 +231,12 @@ export class ImportWorkerHost {
         case "useCompiler":
           this.compilers.use(message);
           return;
+        case "useLayoutModule":
+          this.modelTables = new LayoutModuleTables(message.module);
+          return;
+        case "modelTable":
+          this.replyModelTable(id, message);
+          return;
         case "useBakeHelpers":
           this.bakeHelpers.use(message.ports);
           return;
@@ -224,5 +255,15 @@ export class ImportWorkerHost {
         }
       }
     });
+  }
+
+  private replyModelTable(id: number, { staged }: ModelTableRequest): void {
+    try {
+      if (this.modelTables === null) throw new Error(NO_LAYOUT_MODULE);
+      const out = this.modelTables.modelTable(staged);
+      this.endpoint.reply(id, { kind: "modelTable", out }, [out.buffer]);
+    } catch (error) {
+      this.endpoint.reply(id, failureOf(error));
+    }
   }
 }

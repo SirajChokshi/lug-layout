@@ -99,6 +99,11 @@ impl TrackingLibrary {
         }
     }
 
+    #[cfg(feature = "plugins")]
+    pub fn holds(&self, path: &str) -> bool {
+        self.files.contains_key(path)
+    }
+
     pub fn take_requested(&self) -> Vec<String> {
         std::mem::take(&mut *self.requested.borrow_mut())
             .into_iter()

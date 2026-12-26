@@ -448,6 +448,22 @@ it("indexes every colour a brush offers, so a piece offered only in its second c
   });
 });
 
+it("runs trains on the same rails whichever kit is picked up when two kits are laid equally", async () => {
+  const bundle = await trackBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const kits = [NINE_VOLT_STRAIGHT, PLASTIC_STRAIGHT];
+  for (const [index, kit] of kits.entries()) {
+    layPiece(layout, placeableIndex(layout, kit), studPose(0, 32 * index, 0));
+  }
+  const rails = [...kits, ...kits].map((kit) => {
+    expect(layout.useSystem(kit)).toBe(true);
+    const { railPart, railTopY, halfWidthLdu } = layout.playTrack();
+    return { railPart, railTopY, halfWidthLdu };
+  });
+
+  expect(new Set(rails.map((rail) => JSON.stringify(rail))).size).toBe(1);
+});
+
 it("ties each stud of laid track to the track part that carries it", () => {
   const owners = new Set<number>();
   const parts = new Set<number>();
@@ -1318,6 +1334,43 @@ it("holds back every close while a model's studs are still being checked, says h
   expect(checked.closures.length).toBeGreaterThanOrEqual(2);
 });
 
+function tablesSplitAt(seamLdu: number) {
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -4000, minZ: -4000, maxX: seamLdu, maxZ: 4000 });
+  plans.drawTable({ minX: seamLdu, minZ: -4000, maxX: 4000, maxZ: 4000 });
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, [], drawing);
+  plans.apply(delta);
+  return { plans, planId };
+}
+
+it("keeps the loop preview across a table seam drawn across its closure", async () => {
+  const layout = (await openOval())();
+  layout.closer.advance(Number.POSITIVE_INFINITY);
+  const [offer] = layout.closer.closures();
+  if (!offer) throw new Error("the open oval offers nothing to close");
+  layout.closer.preview(offer.key);
+  const clear = layout.ghost()?.instances.count;
+  const seam = -80;
+  const { plans, planId } = tablesSplitAt(seam);
+  layout.aimTables(plans.tableRegions());
+  const crossed = layout.ghost()?.instances.count;
+  const committed = layout.loopPlan(offer.key);
+  plans.removePlan(planId);
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, [], drawing);
+  plans.apply(delta);
+  layout.aimTables(plans.tableRegions());
+  const restored = layout.ghost()?.instances.count;
+
+  expect({ clear, crossed, committed: committed === null, restored }).toEqual({
+    clear: offer.moves.length,
+    crossed: offer.moves.length,
+    committed: false,
+    restored: offer.moves.length,
+  });
+});
+
 it("drops its offers and the preview while the ends change, offers again once a rescan finds the same ends, previewing the same pair, and drops the preview of a pair it closed", async () => {
   const layout = (await openOval())();
   layout.closer.advance(Number.POSITIVE_INFINITY);
@@ -1654,7 +1707,12 @@ function blockSeen(block: TrackBlock | null | undefined) {
 
 function placeGround(items: ReadonlyArray<GroundItem>): ReadonlyArray<PlacedModel> {
   const history = new EditHistory(new World());
-  const placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
+  const placed = new PlacedChunks(
+    new RecordingBackend(),
+    new RecordingPlanScene(),
+    undefined,
+    kernel,
+  );
   const refs = items.map((item) => item.placeable);
   const refOf = (refId: number): Placeable => {
     const placeable = refs[refId];
@@ -4250,4 +4308,50 @@ it("never swaps a piece into an overlap, judging the swapped pieces against each
     "swap",
   ]);
   expect([0, 1, 2].map((p) => layout.laidPiece(p))).toEqual(before);
+});
+
+it("gives replaced track the owner and group all the lifted pieces share, and neither when they don't share one", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const straight = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === NINE_VOLT_STRAIGHT);
+  layPiece(yard, straight, studPose(0, 0, 0));
+  layPiece(yard, straight, studPose(16, 0, 0));
+  const own = (
+    owners: ReadonlyArray<number | undefined>,
+    groups: ReadonlyArray<number | null> = [null, null],
+  ) => {
+    const lift = owners.map((_, at) => yard.laidPiece(at));
+    yard.applyTrack({
+      lift,
+      lay: lift.map((at, i) => {
+        const { owner: _owner, ...rest } = at;
+        const owner = owners[i];
+        const tagged = { ...rest, group: groups[i] ?? null };
+        return owner === undefined ? tagged : { ...tagged, owner };
+      }),
+    });
+  };
+  const replace = () => {
+    const order = [1, 0].map((at) => yard.laidPiece(at));
+    const replacement = {
+      pieces: order.map((at) => ({ piece: at.piece, placement: at.pose })),
+      ends: [],
+    };
+    yard.applyTrack(yard.arrangementChange(replacement, studPose(0, 0, 0), 0, new Set([0, 1])));
+    return Array.from({ length: yard.pieceCount }, (_, at) => {
+      const laid = yard.laidPiece(at);
+      return `${laid.owner ?? "none"} in ${laid.group ?? "no group"}`;
+    });
+  };
+  own([7, 7], [2, 2]);
+  const shared = replace();
+  own([7, 3], [2, 5]);
+  const split = replace();
+
+  expect({ shared, split }).toEqual({
+    shared: ["7 in 2", "7 in 2"],
+    split: ["none in no group", "none in no group"],
+  });
 });

@@ -187,7 +187,31 @@ pub enum Operation {
         glyph: bool,
         #[serde(default)]
         seat_offset: Option<[f64; 2]>,
+        #[serde(default)]
+        free_connectors: Vec<FreeConnector>,
     },
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FreeConnector {
+    pub part: usize,
+    pub male: bool,
+    pub origin: [f64; 3],
+    pub axis: [f64; 3],
+    pub caps: u8,
+    pub slide: bool,
+    #[serde(default)]
+    pub group: Option<String>,
+    pub sections: Vec<FreeSection>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FreeSection {
+    pub code: u8,
+    pub size: f64,
+    pub length: f64,
 }
 
 #[derive(Deserialize)]

@@ -23,6 +23,7 @@ const BRICKLINK_KEYWORD = "BrickLink";
 const REBRICKABLE_KEYWORD = "Rebrickable";
 const LDRAW_KEYWORD_VIA = "ldraw-keyword";
 const BRICKLINK_STICKER_SHEET = /stk\d+[a-z]?$/u;
+const HISTORY_SEPARATOR = /[\s,;:()]+/u;
 const STICKER_SHORTCUT_CATEGORY = "Sticker Shortcut";
 
 export interface ApiPart {
@@ -51,6 +52,8 @@ export interface LdrawPartFacts {
   readonly ldrawOrg: string;
   readonly license: string;
   readonly components: ReadonlyArray<LdrawComponent>;
+  readonly history?: ReadonlyArray<string>;
+  readonly aliasOf?: string;
 }
 
 export interface CrosswalkInputs {
@@ -310,6 +313,7 @@ class PartResolver {
   private readonly replacementsByTitle = new Map<string, string[]>();
   private readonly currentByTitle = new Map<string, string[]>();
   private readonly variantsByName = new Map<string, string[]>();
+  private readonly canonicalByTitle = new Map<string, string[]>();
   private readonly inputs: CrosswalkInputs;
   private readonly assemblyIds: AssemblyIdsByPiece;
 
@@ -327,6 +331,7 @@ class PartResolver {
       if (fileKind(facts) !== "canonical") continue;
       const key = replacementKey(id, facts.title);
       if (key !== undefined) pushTo(this.replacementsByTitle, key, id);
+      pushTo(this.canonicalByTitle, replacementTitle(facts.title).toLowerCase(), id);
       pushTo(this.currentByTitle, replacementTitle(facts.title), id);
       if (VARIANT_LETTER.test(id.slice(-1))) pushTo(this.variantsByName, id.slice(0, -1), id);
     }
@@ -406,6 +411,7 @@ class PartResolver {
       this.fromReplacement(id, this.sameNumberReplacement(id)) ??
       this.fromReplacement(id, this.renumberedReplacement(id)) ??
       this.fromAgreeingVariants(id) ??
+      this.fromReplacement(id, this.linkedReplacement(id)) ??
       direct
     );
   }
@@ -440,6 +446,32 @@ class PartResolver {
     if (titled.length !== 1 || only === undefined) return undefined;
     const { rebrickable, bricklink } = this.resolveDirect(only);
     return rebrickable === id || bricklink === id ? only : undefined;
+  }
+
+  private linkedReplacement(id: string): string | undefined {
+    const facts = this.inputs.ldrawParts.get(id);
+    if (facts === undefined) return undefined;
+    const candidates = this.canonicalByTitle.get(replacementTitle(facts.title).toLowerCase()) ?? [];
+    const [replacement] = candidates;
+    if (candidates.length !== 1 || replacement === undefined) return undefined;
+    return this.linksTo(id, facts, replacement) ? replacement : undefined;
+  }
+
+  private linksTo(id: string, facts: LdrawPartFacts, replacement: string): boolean {
+    if (facts.aliasOf === replacement) return true;
+    const target = this.inputs.ldrawParts.get(replacement);
+    if (
+      keywordIds(target, BRICKLINK_KEYWORD).includes(id) ||
+      keywordIds(target, REBRICKABLE_KEYWORD).includes(id)
+    ) {
+      return true;
+    }
+    return (target?.history ?? []).some((line) =>
+      line
+        .toLowerCase()
+        .split(HISTORY_SEPARATOR)
+        .some((word) => word.replace(/\.+$/u, "").replace(/\.dat$/u, "") === id),
+    );
   }
 
   private fromReplacement(id: string, replacement: string | undefined): CrosswalkPart | null {
