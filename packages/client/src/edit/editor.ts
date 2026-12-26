@@ -30,10 +30,12 @@ import {
   WORLD_TRACK_FRAME,
   countPlacements,
   SLOT_LIVE,
+  type ChunkView,
   ownerAt,
   groupAt,
   PlacedCounts,
   EditHistory,
+  isStoredHistory,
   GroupTable,
   groupingChange,
   ungroupingChange,
@@ -57,6 +59,9 @@ import {
   type AppliedEdit,
   type KernelModelAt,
   type AppliedGroupChange,
+  type HistoryBinding,
+  type HistoryNames,
+  type StoredHistory,
   type ConsistHandle,
   type ConsistAnchor,
   type ConsistPose,
@@ -284,7 +289,7 @@ import {
   type TrackRecordV2,
   type WorldShardV2,
 } from "@brr/schema/world";
-import type { LibraryImport } from "@brr/storage";
+import { contentSha256, type LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
   lsynthInputs,
@@ -731,7 +736,6 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
-import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
@@ -989,7 +993,6 @@ export interface HistoryView {
   readonly redoTitle: string | null;
   readonly undoDepth: number;
   readonly redoDepth: number;
-  readonly began: HistoryBegan;
 }
 
 export interface RoadIssueView {
@@ -1485,6 +1488,23 @@ function cellsView(cells: ModelCells): ModelBakeView["cells"] {
     },
     partCellEntries: partCells?.instance.length ?? null,
   };
+}
+
+export interface KeptUndoHistory {
+  readonly stamp: string;
+  readonly history: StoredHistory;
+  readonly titles: ReadonlyArray<readonly [number, string]>;
+}
+
+function isKeptUndoHistory(value: unknown): value is KeptUndoHistory {
+  if (typeof value !== "object" || value === null) return false;
+  const kept = value as Record<string, unknown>;
+  return (
+    typeof kept["stamp"] === "string" &&
+    STAMP_DIGEST.test(kept["stamp"]) &&
+    isStoredHistory(kept["history"]) &&
+    Array.isArray(kept["titles"])
+  );
 }
 
 export interface EditorDump {
@@ -3875,17 +3895,6 @@ function groupAction(kind: EditKind, kitName: string | null): OutcomeAction {
   }
 }
 
-function historyStart(stored: StoredContents, worldsLoaded: number): HistoryBegan {
-  const held =
-    stored.shards.length +
-    stored.consists.length +
-    stored.notes.length +
-    stored.stations.length +
-    stored.plans.regions.length;
-  if (held === 0) return "new";
-  return worldsLoaded === 1 ? "load" : "open";
-}
-
 function blueBrickAction(file: string): OutcomeAction {
   return { name: `Import ${file} as a world`, done: `"${file}" opened as a world`, object: "" };
 }
@@ -4403,6 +4412,33 @@ class ItemPartLines implements PartSink {
   }
 }
 
+const STAMP_TEXT = new TextEncoder();
+const STAMP_DIGEST = /^[0-9a-f]{64}$/;
+let stampBytes = new Uint8Array(4096);
+
+function digestText(text: string): Promise<string> {
+  const bytes = STAMP_TEXT.encodeInto(text, stampBytes);
+  if (bytes.read < text.length) {
+    stampBytes = new Uint8Array(Math.max(stampBytes.length * 2, text.length * 3));
+    return digestText(text);
+  }
+  return contentSha256(stampBytes.subarray(0, bytes.written));
+}
+
+function chunkStamp(world: World, chunk: ChunkView, refs: ReadonlyArray<string>): string {
+  const name = world.nameIn(chunk);
+  const parts: string[] = [String(chunk.key)];
+  for (let slot = 0; slot < chunk.count; slot++) {
+    if (((chunk.flags[slot] ?? 0) & SLOT_LIVE) === 0) continue;
+    const refId = chunk.refId[slot] ?? 0;
+    parts.push(
+      `${refs[refId] ?? ""},${chunk.colorId[slot]},${chunk.x[slot]},${chunk.z[slot]},${chunk.yPlates[slot]},${chunk.rot[slot]},${chunk.layer[slot]},${groupAt(chunk, slot)},${ownerAt(chunk, slot)},${name(slot)}`,
+    );
+  }
+  const [key, ...placements] = parts;
+  return [key, ...placements.toSorted()].join(";");
+}
+
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
@@ -4453,7 +4489,6 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: null,
       undoDepth: 0,
       redoDepth: 0,
-      began: "new",
     },
     lastLatency: null,
     joinSerial: 0,
@@ -4623,8 +4658,12 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly deferredSwaps: Array<[Placeable, Placeable]> = [];
   private readonly retriedSwaps = new WeakSet<Placeable>();
   private stepTitles = new Map<number, string>();
-  private historyBegan: HistoryBegan = "new";
-  private worldsLoaded = 0;
+  private readonly stampChunks = new Map<
+    number,
+    { readonly revision: number; readonly digest: string }
+  >();
+  private stampWorld: World | null = null;
+  private stampRefs: ReadonlyArray<string> | null = null;
   private readonly worldClosedListeners: Array<() => void> = [];
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
@@ -10640,7 +10679,7 @@ export class Editor implements IEditor, IEditedWorld {
           const cursor = this.cursorShift(moving);
           const shown =
             this.failedTablesGroup(moving, cursor) ?? this.matedFallback(moving, placement, cursor);
-          this.showHeld(moving, shown, cursor);
+          this.showHeld(moving, this.heldOnLevel(moving, shown), cursor);
           return;
         }
         const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
@@ -14593,7 +14632,6 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: this.stepTitle(this.history.nextRedoSerial()),
       undoDepth: this.history.undoDepth,
       redoDepth: this.history.redoDepth,
-      began: this.historyBegan,
     };
   }
 
@@ -19302,7 +19340,10 @@ export class Editor implements IEditor, IEditedWorld {
     const settled = this.query.group ?? aimed;
     if (!settled) return settled;
     const cursor = this.cursorShift(held);
-    return this.failedTablesGroup(held, cursor) ?? this.matedFallback(held, settled, cursor);
+    return this.heldOnLevel(
+      held,
+      this.failedTablesGroup(held, cursor) ?? this.matedFallback(held, settled, cursor),
+    );
   }
 
   private endGesture(): void {
@@ -21631,7 +21672,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   undo(eventTimeMs: number): void {
     const next = this.history.nextUndo();
-    const empty = emptyUndoReason({ redoDepth: this.history.redoDepth, began: this.historyBegan });
+    const empty = REASON.nothingToUndo;
     if (this.historyStepBlocked(UNDO, next, empty)) return;
     this.replay(this.history.undo(), eventTimeMs, "undo");
   }
@@ -22082,6 +22123,135 @@ export class Editor implements IEditor, IEditedWorld {
       poses.every((pose) => placed.has(placementKey(pose))) &&
       track.every((record) => laid.has(laidPieceKey(record)))
     );
+  }
+
+  undoHistoryRevision(): number {
+    return this.history.revision;
+  }
+
+  async undoHistory(): Promise<KeptUndoHistory | null> {
+    const names = this.historyNames();
+    const history = this.history.stored(names, this.historyBinding());
+    if (history === null) return null;
+    const stamp = this.historyStamp();
+    return {
+      stamp: await stamp,
+      history,
+      titles: [...history.done, ...history.undone].flatMap(({ serial }) => {
+        const title = this.stepTitles.get(serial);
+        return title === undefined ? [] : [[serial, title] as const];
+      }),
+    };
+  }
+
+  async restoreUndoHistory(kept: unknown): Promise<boolean> {
+    if (!isKeptUndoHistory(kept)) return false;
+    const history = this.history;
+    const revision = history.revision;
+    const stamp = await this.historyStamp();
+    if (kept.stamp !== stamp || this.history !== history || history.revision !== revision)
+      return false;
+    if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
+      return false;
+    this.stepTitles = new Map(kept.titles);
+    await this.loadKeptPlaceables();
+    if (this.history !== history) return false;
+    this.update({ history: this.historyView() });
+    return true;
+  }
+
+  private async loadKeptPlaceables(): Promise<void> {
+    const loaded = await Promise.allSettled(
+      [...this.history.namedRefs()].map((refId) => this.catalog.load(refId)),
+    );
+    const placeables = loaded.flatMap((result) =>
+      result.status === "fulfilled" ? [result.value] : [],
+    );
+    for (const placeable of placeables) this.requestMeshes(placeable);
+    await Promise.allSettled(placeables.map((placeable) => this.connectorTables.load(placeable)));
+  }
+
+  private historyNames(): HistoryNames {
+    const drawing = this.trackWorld.drawing();
+    let pieces: Map<string, number> | null = null;
+    return {
+      refName: (refId) => this.catalog.refs()[refId] ?? null,
+      refId: (name, colorId) => this.catalog.resolveRef(name, colorId)?.refId ?? null,
+      pieceName: (piece) => {
+        if (!drawing) return null;
+        try {
+          return drawing.pieceByIndex(piece).piece.id;
+        } catch {
+          return null;
+        }
+      },
+      pieceIndex: (name) => {
+        if (!drawing) return null;
+        if (pieces === null) {
+          pieces = new Map();
+          for (const part of drawing.pieceParts()) {
+            if (!pieces.has(part.piece.id)) pieces.set(part.piece.id, part.catalogIndex);
+          }
+        }
+        return pieces.get(name) ?? null;
+      },
+    };
+  }
+
+  private historyBinding(): HistoryBinding {
+    return {
+      placementRef: (handle) => this.placed.placementOf(handle),
+      consists: () => this.consists.consists(),
+      consistRef: (handle) => this.consistRefs.get(handle) ?? null,
+    };
+  }
+
+  private async historyStamp(): Promise<string> {
+    const world = this.world;
+    const refs = this.catalog.refs();
+    const known = this.stampRefs;
+    if (
+      this.stampWorld !== world ||
+      known === null ||
+      known.length !== refs.length ||
+      known.some((ref, index) => ref !== refs[index])
+    ) {
+      this.stampChunks.clear();
+      this.stampWorld = world;
+      this.stampRefs = refs;
+    }
+    const chunks = world.chunks();
+    const digests: string[] = [];
+    for (const chunk of chunks) {
+      if (chunk.liveCount === 0) continue;
+      const cached = this.stampChunks.get(chunk.key);
+      if (cached && cached.revision === chunk.revision) {
+        digests.push(cached.digest);
+        continue;
+      }
+      const digest = await digestText(chunkStamp(world, chunk, refs));
+      this.stampChunks.set(chunk.key, { revision: chunk.revision, digest });
+      digests.push(digest);
+    }
+    digests.sort();
+    const rest = JSON.stringify(
+      [
+        digests,
+        this.trackRecords(),
+        this.consistRecords(),
+        this.annotations.records(),
+        this.plans.plans(),
+        this.plans.activePlanId(),
+        this.plans.tableTypes(),
+        this.layers.table().layers,
+        this.groupTable.groups,
+        this.events.event(),
+        this.stationList,
+        this.stationRouteList,
+      ],
+      (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
+    );
+    return digestText(rest);
   }
 
   contents(): WorldContents {
@@ -22587,8 +22757,6 @@ export class Editor implements IEditor, IEditedWorld {
     await leaveOpenWorld();
     const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
     if (!restored.ok) return restored.issues;
-    this.worldsLoaded += 1;
-    this.historyBegan = historyStart(stored, this.worldsLoaded);
     this.replaceWorld(restored.value, opening);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;
