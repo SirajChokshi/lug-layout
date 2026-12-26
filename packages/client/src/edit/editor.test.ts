@@ -3341,8 +3341,9 @@ const SPANNING_TICKS = 8 * 60;
 const BOUNDARY_LDU = -8 * STUD;
 const HALF_STRAIGHT_STUDS = 8;
 const LEAVING_DIRECTION = 1;
+const BODY_MIDDLE_LDU = 80;
 
-it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train, and the lever stays marked refused until that train has left it", async () => {
+it("names the train that holds another at a switch: the held train's readout and a lever under the hold each say which train, the lever stays marked refused until that train has left it, and a click takes whichever of a train and a switch is nearer the eye", async () => {
   const sim = new InThreadSim();
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -3387,7 +3388,26 @@ it("names the train that holds another at a switch: the held train's readout and
   const { notice, switches } = play.snapshot();
   const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
   play.drive(0);
+  const waiting = play.snapshot().trains[approaching];
+  const points = held.switches[0];
+  if (!waiting || !points) throw new Error("the approaching train or the switch isn't running");
+  const sightLine = [
+    points.x - waiting.xLdu,
+    points.y - BODY_MIDDLE_LDU,
+    points.z - waiting.zLdu,
+  ] as const;
+  const clickAlong = (along: ReadonlyArray<number>) => {
+    vi.spyOn(backend, "rayThrough").mockImplementationOnce((_ndcX, _ndcY, out) => out.set(along));
+    return [play.click(0, 0), play.snapshot().driven, play.snapshot().notice];
+  };
   play.chooseDriven(onTheSwitch);
+  const clickedInFront = clickAlong([
+    waiting.xLdu - sightLine[0],
+    BODY_MIDDLE_LDU - sightLine[1],
+    waiting.zLdu - sightLine[2],
+    ...sightLine,
+  ]);
+  const clickedOnTheSwitch = clickAlong([points.x, RAY_HEIGHT_LDU, points.z / 2, 0, -1, 0]);
   play.drive(LEAVING_DIRECTION * TRAIN_SPEED_LDU_PER_S);
   let justLeft: SwitchLock | null = null;
   for (let tick = 0; tick < HOLD_TICKS && justLeft === null; tick++) {
@@ -3399,6 +3419,13 @@ it("names the train that holds another at a switch: the held train's readout and
   sim.advance(HOLD_TICKS);
   play.chooseDriven(onTheSwitch);
   const left = play.snapshot().switches[0];
+  backend.aim(points.x, points.z);
+  const clickedClear = play.click(0, 0);
+  await vi.waitFor(() => {
+    sim.advance(1);
+    play.chooseDriven(onTheSwitch);
+    expect(play.snapshot().switches[0]?.leg).not.toBe(left?.leg);
+  });
   play.stop();
 
   expect(labels.toSorted()).toEqual([LOCOMOTIVE_NAME, "my-container-and-tank-wagons.ldr"]);
@@ -3416,6 +3443,11 @@ it("names the train that holds another at a switch: the held train's readout and
     ],
     [null, false],
   ]);
+  expect({ clickedInFront, clickedOnTheSwitch, clickedClear }).toEqual({
+    clickedInFront: [true, approaching, null],
+    clickedOnTheSwitch: [true, onTheSwitch, null],
+    clickedClear: true,
+  });
   expect(justLeft).toEqual({
     holder: onTheSwitch + 1,
     hold: sim.frameLayout().switchHoldBehind,
