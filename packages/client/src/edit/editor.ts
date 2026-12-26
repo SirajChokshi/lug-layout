@@ -121,6 +121,7 @@ import {
   type TrackChange,
   MateReport,
   type LatticePose,
+  type LiftVerdict,
   type OverlapHit,
   type SnapMating,
   type SnapShapes,
@@ -751,6 +752,7 @@ import {
   importOutcome,
   importSkips,
   NO_SKIPS,
+  unreadConnectorParts,
   withReason,
   type ImportedFileResult,
   type ImportSkips,
@@ -896,6 +898,7 @@ import {
   type ChosenFile,
   type ImportedFiles,
 } from "./chosen-files.ts";
+import { withPartFiles } from "./part-files.ts";
 import {
   rollingDiagnosticsPanel,
   type RollingDiagnosticsPanel,
@@ -1493,6 +1496,7 @@ export interface EditorSnapshot
   readonly rulerDraft: boolean;
   readonly hoveredTable: string | null;
   readonly activePlan: string | null;
+  readonly tableDrag: boolean;
   readonly tablePress: TablePress | null;
   readonly drawingAisles: boolean;
   readonly pressedTable: number | null;
@@ -3134,6 +3138,7 @@ class LiftOffered implements LiftOffer {
   withheld: Reason | null = null;
   refills = 0;
   waits = false;
+  clear = false;
 }
 
 interface RefillPlates {
@@ -3299,7 +3304,7 @@ const NOTHING_DRAWN = "nothing in the file is drawn";
 const ANOTHER_WORLD_OPENED =
   "another world was opened while its parts were loading, so none of it was placed: import it again";
 const FOLDER_DROPPED =
-  "folders can't be imported: drop the LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files inside it";
+  "folders can't be imported: drop the LDraw (.ldr, .mpd, .dat), Studio (.io) or BlueBrick (.bbm) files inside it";
 
 interface CancellableImport {
   cancelled: boolean;
@@ -4858,6 +4863,7 @@ export class Editor implements IEditor, IEditedWorld {
     rulerDraft: false,
     hoveredTable: null,
     activePlan: null,
+    tableDrag: false,
     tablePress: null,
     drawingAisles: false,
     pressedTable: null,
@@ -5726,6 +5732,7 @@ export class Editor implements IEditor, IEditedWorld {
     readonly members: ReadonlyArray<CarriedModel>;
   } | null = null;
   private readonly groupPins = new WeakSet<PlacementRef>();
+  private readonly joiningPins = new WeakSet<PlacementRef>();
   private awaitedTables: ReadonlyArray<ModelMember> | null = null;
   private failedTables: ReadonlyArray<ModelMember> | null = null;
   private failedTablesReason = "";
@@ -6664,7 +6671,11 @@ export class Editor implements IEditor, IEditedWorld {
     onProgress: ImportProgressWatcher | undefined,
   ): Promise<ModelFileOutcome> {
     const announced = notice === "announce";
-    const outcome = await this.catalog.addImported(file, onProgress);
+    const outcome = await this.catalog.addImported(
+      file,
+      onProgress,
+      announced ? "required" : "optional",
+    );
     switch (outcome.kind) {
       case "refused": {
         const reported = { ...importing, report: outcome.report, studio: outcome.studio };
@@ -8460,9 +8471,10 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private async startBatch(
-    files: ReadonlyArray<ChosenFile>,
+    chosenFiles: ReadonlyArray<ChosenFile>,
     batch: ImportBatch,
   ): Promise<ImportedFiles> {
+    const files = await withPartFiles(chosenFiles, this.catalog);
     const started: StartedImport[] = [];
     const packed = await withFolderModels(files);
     for (const file of packed) {
@@ -8579,7 +8591,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (chosen !== null) this.chooseForBatch(batch, chosen);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
-      const result = { kind: "already", file: file.name, item: added.item } as const;
+      const unread = unreadConnectorParts(this.state.importReports.get(added.item)?.report ?? null);
+      const result = { kind: "already", file: file.name, item: added.item, unread } as const;
       return { chosen, offered: true, result: Promise.resolve(result) };
     }
     const item = this.state.catalog.find((entry) => entry.id === added.item);
@@ -11680,7 +11693,7 @@ export class Editor implements IEditor, IEditedWorld {
     const baseTopLdu = tops[BASE_TOP] ?? 0;
     const topLdu = tops[HIGHEST_TOP] ?? 0;
     if (topLdu <= baseTopLdu) {
-      return this.offerOf(pose, this.liftUnder(placeable, connected, pose, this.cursorLift));
+      return this.flatOffer(placeable, connected, window, pose, baseTopLdu);
     }
     if (window.cells === 0) {
       const lift = this.liftUnder(placeable, connected, pose, this.cursorLift);
@@ -11709,6 +11722,68 @@ export class Editor implements IEditor, IEditedWorld {
       cursorLift ?? this.liftUnder(placeable, connected, pose, this.cursorLift),
       window,
       steps,
+    );
+  }
+
+  private flatOffer(
+    placeable: Placeable,
+    connected: Connected,
+    window: PlacementWindow,
+    pose: LatticePose,
+    baseTopLdu: number,
+  ): LiftOffer {
+    const cursorLift = this.liftUnder(placeable, connected, pose, this.cursorLift);
+    if (cursorLift.kind === "lifts" || window.cells === 0) return this.offerOf(pose, cursorLift);
+    const steps = this.measureLiftCover(placeable, connected, pose, window, baseTopLdu);
+    for (let s = 0; s < steps; s++) {
+      const cover = this.stepCover(s + 1);
+      if (cover === "exposed") continue;
+      const at = this.liftStepAt(pose, s, window);
+      if (cover === "covered") {
+        const swap = this.liftUnder(placeable, connected, at, this.stepLift);
+        if (swap.kind !== "lifts") continue;
+        const clear = this.clearStepAsNear(placeable, connected, pose, window, s, steps);
+        return clear === null
+          ? this.offerOf(this.liftStepAt(pose, s, window), swap)
+          : this.clearOffer(clear);
+      }
+      if (this.fitsClear(placeable, connected, at)) return this.clearOffer(at);
+    }
+    return this.offerOf(pose, cursorLift);
+  }
+
+  private clearStepAsNear(
+    placeable: Placeable,
+    connected: Connected,
+    pose: LatticePose,
+    window: PlacementWindow,
+    swapStep: number,
+    steps: number,
+  ): LatticePose | null {
+    const reach = this.liftStepReach(swapStep, window);
+    for (let s = swapStep + 1; s < steps && this.liftStepReach(s, window) === reach; s++) {
+      if (this.stepCover(s + 1) !== "apart") continue;
+      const at = this.liftStepAt(pose, s, window);
+      if (this.fitsClear(placeable, connected, at)) return at;
+    }
+    return null;
+  }
+
+  private liftStepReach(s: number, window: PlacementWindow): number {
+    const across = 2 * window.cells + 1;
+    return Math.floor((this.liftSteps[s] ?? 0) / (across * across));
+  }
+
+  private clearOffer(at: LatticePose): LiftOffer {
+    const offer = this.offerOf(at, NO_LIFT);
+    offer.clear = true;
+    return offer;
+  }
+
+  private fitsClear(placeable: Placeable, connected: Connected, pose: LatticePose): boolean {
+    return (
+      this.search.accepts(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.liftChoice.overlap) &&
+      this.heldPoseRefusal(placeable, pose) === null
     );
   }
 
@@ -11916,6 +11991,7 @@ export class Editor implements IEditor, IEditedWorld {
     offer.pose = pose;
     offer.refills = 0;
     offer.waits = false;
+    offer.clear = false;
     switch (lift.kind) {
       case "lifts":
         offer.lifts = this.liftViews.of(lift.lifted, lift.lifted.size, this.viewOfPlaced);
@@ -12005,13 +12081,17 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private mayLiftCleanly(step: number): boolean {
-    let covered = false;
+    return this.stepCover(step) === "covered";
+  }
+
+  private stepCover(step: number): LiftVerdict {
+    let cover: LiftVerdict = "apart";
     for (let f = 0; f < this.liftNearbyCount; f++) {
       const verdict = this.liftCover.verdict(f, step);
-      if (verdict === "exposed") return false;
-      if (verdict === "covered") covered = true;
+      if (verdict === "exposed") return verdict;
+      if (verdict === "covered") cover = verdict;
     }
-    return covered;
+    return cover;
   }
 
   private liftCovered(lifted: LiftedModels, step: number): boolean {
@@ -15672,8 +15752,18 @@ export class Editor implements IEditor, IEditedWorld {
       this.query.placement?.replacesTrack !== undefined
         ? this.trackChange(this.pieceMembers(inserted.replaces), null)
         : NO_TRACK_CHANGE;
-    this.show(this.history.commit("place", requests, change, null, grouping), eventTimeMs);
+    const applied = this.history.commit("place", requests, change, null, grouping);
+    this.noteJoiningPins(applied, pinned.length);
+    this.show(applied, eventTimeMs);
     this.keepPlacedChain(placeable.id);
+  }
+
+  private noteJoiningPins(edit: AppliedEdit, pins: number): ReadonlySet<PlacementRef> {
+    const added = new Set(
+      edit.changes.slice(edit.changes.length - pins).map(({ placement }) => placement),
+    );
+    for (const pin of added) this.joiningPins.add(pin);
+    return added;
   }
 
   private historyView(): HistoryView {
@@ -15746,7 +15836,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (summary === null || serial === null) return;
     const plan = edit.plan && planEditOutcome(edit.plan, this.planBoxes());
     const changes = [
-      ...(plan ? plan.changes : editChanges(edit, this.subjectNames)),
+      ...(plan ? plan.changes : editChanges(edit, this.subjectNames, this.joiningPins)),
       ...(extra?.changes ?? []),
     ];
     if (!changes.some((change) => change.kind !== "skipped")) return;
@@ -15849,7 +15939,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.planLayerFor(change),
     );
     this.show(applied, performance.now(), undefined, undefined, {
-      changes: layoutChanges(applied, this.subjectNames),
+      changes: layoutChanges(applied, this.subjectNames, this.joiningPins),
       reasons,
     });
   }
@@ -18394,6 +18484,7 @@ export class Editor implements IEditor, IEditedWorld {
       rulers: this.measure?.count ?? 0,
       rulerDraft: this.measure?.drafting ?? false,
       hoveredTable: tables?.hoveredTable ?? null,
+      tableDrag: tables?.dragging ?? false,
       tablePress: tables?.press ?? null,
       drawingAisles: tables?.drawingAisles ?? false,
       pressedTable: tables?.pressedTable ?? null,
@@ -22757,13 +22848,12 @@ export class Editor implements IEditor, IEditedWorld {
         ...models.map(({ pose }) => pose.group),
         ...pieces.map(({ group }) => group),
       ]) {
-        for (
-          let id = tag ?? undefined;
-          id !== undefined && !seen.has(id);
-          id = copiedGroups.group(id)?.parent
-        ) {
+        for (let id = tag ?? undefined; id !== undefined && !seen.has(id);) {
           seen.add(id);
-          used.add(copiedGroups.group(id)?.owner);
+          const group = copiedGroups.group(id);
+          if (!group) break;
+          used.add(group.owner);
+          id = group.parent;
         }
       }
     }
@@ -23257,16 +23347,16 @@ export class Editor implements IEditor, IEditedWorld {
         ),
       },
     }));
-    const requests = [...lifts, ...moves, ...pinned, ...(placement.refill ?? NO_REFILL_REQUESTS)];
-    const pieces = builders
-      ? edit.pieces.map(({ owner: arrived, ...piece }): PieceMember => {
-          if (arrived === undefined) return piece;
-          const owner = builders.get(arrived);
-          return owner === undefined ? piece : { ...piece, owner };
-        })
-      : edit.pieces;
+    const requests = [...lifts, ...moves, ...(placement.refill ?? NO_REFILL_REQUESTS), ...pinned];
     const change = this.trackChange(
-      pieces,
+      builders === null
+        ? edit.pieces
+        : edit.pieces.map((piece) => {
+            if (piece.index !== null || piece.owner === undefined) return piece;
+            const { owner: arrived, ...unowned } = piece;
+            const owner = builders.get(arrived);
+            return owner === undefined ? unowned : { ...unowned, owner };
+          }),
       placement.piecePoses,
       grouping.groupOf,
       landed?.pieceLayers ?? null,
@@ -23289,11 +23379,8 @@ export class Editor implements IEditor, IEditedWorld {
       consists,
       landed?.document ?? null,
     );
+    const seatedPins = this.noteJoiningPins(applied, pins.length);
     const view = this.show(applied, eventTimeMs);
-    const pinsFrom = lifts.length + moves.length;
-    const seatedPins = new Set(
-      applied.changes.slice(pinsFrom, pinsFrom + pins.length).map((seated) => seated.placement),
-    );
     for (const seated of seatedPins) this.groupPins.add(seated);
     const members =
       pins.length === 0
@@ -23385,33 +23472,31 @@ export class Editor implements IEditor, IEditedWorld {
     edit: GroupEdit,
     builders: ReadonlyMap<number, number> | null,
   ): CommitGrouping {
-    const source = edit.copiedGroups;
+    let source = edit.copiedGroups;
     if (!source) return LOOSE_GROUPING;
     const tags = [
       ...edit.models.map(({ pose }) => pose.group),
       ...edit.pieces.map(({ group }) => group),
     ];
     if (tags.every((tag) => tag === null)) return LOOSE_GROUPING;
+    if (builders !== null) {
+      const mapped = GroupTable.of(
+        source.groups.map((group) => {
+          if (group.owner === undefined) return group;
+          const { owner: arrived, ...unowned } = group;
+          const owner = builders.get(arrived);
+          return owner === undefined ? unowned : { ...unowned, owner };
+        }),
+        "groups",
+      );
+      if (!mapped.ok) throw new Error(`copied groups can't be made: ${issueText(mapped.issues)}`);
+      source = mapped.value;
+    }
     const copies = this.groupTable.copiesOf(source, tags);
     if (!copies.ok) {
       throw new Error(`copied groups can't be made: ${issueText(copies.issues)}`);
     }
-    const { groups, copyOf } = copies.value;
-    let { table } = copies.value;
-    if (builders) {
-      for (const id of groups) {
-        const group = table.group(id);
-        if (group?.owner === undefined) continue;
-        const remapped = table.relabelled(id, {
-          name: group.name,
-          owner: builders.get(group.owner) ?? null,
-        });
-        if (!remapped.ok) {
-          throw new Error(`copied groups can't be made: ${issueText(remapped.issues)}`);
-        }
-        table = remapped.value;
-      }
-    }
+    const { table, groups, copyOf } = copies.value;
     return {
       change: { action: "group", groups, before: this.groupTable, after: table },
       groupOf: copyOf,
@@ -23419,16 +23504,36 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   undo(eventTimeMs: number): void {
+    if (this.cancelledUnfinished()) return;
     const next = this.history.nextUndo();
     const empty = REASON.nothingToUndo;
     if (this.historyStepBlocked(UNDO, next, empty)) return;
-    this.replay(this.history.undo(), eventTimeMs, "undo");
+    this.replay(eventTimeMs, "undo");
   }
 
   redo(eventTimeMs: number): void {
+    if (this.cancelledUnfinished()) return;
     const next = this.history.nextRedo();
     if (this.historyStepBlocked(REDO, next, REASON.nothingToRedo)) return;
-    this.replay(this.history.redo(), eventTimeMs, "redo");
+    this.replay(eventTimeMs, "redo");
+  }
+
+  private cancelledUnfinished(): boolean {
+    const { fillTool, measure, tables } = this;
+    if (measure?.drafting || tables?.dragging) {
+      measure?.cancel();
+      tables?.cancel();
+      this.showGuides();
+      return true;
+    }
+    const unfinished =
+      this.gesture !== null ||
+      this.clickQueued() ||
+      this.railDragging ||
+      (fillTool?.drafting === true && !fillTool.cancelled) ||
+      (this.notes.view().noteTool?.draft ?? null) !== null;
+    if (unfinished) this.cancelGesture();
+    return unfinished;
   }
 
   private historyStepBlocked(
@@ -23450,10 +23555,11 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private replay(edit: AppliedEdit | null, eventTimeMs: number, direction: ReplayDirection): void {
-    if (!edit) return;
+  private replay(eventTimeMs: number, direction: ReplayDirection): void {
     const heldTable = this.state.mode === "table" ? (this.tables?.armedTable ?? null) : null;
     this.cancelGesture();
+    const edit = direction === "undo" ? this.history.undo() : this.history.redo();
+    if (!edit) return;
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;
     const before = this.selection.members;
     const update = this.show(edit, eventTimeMs);
@@ -24580,8 +24686,8 @@ export class Editor implements IEditor, IEditedWorld {
     await leaveOpenWorld();
     const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
     if (!restored.ok) return restored.issues;
-    this.worldsLoaded += 1;
     this.copied = this.copied && this.copiedElsewhere(this.copied);
+    this.worldsLoaded += 1;
     this.replaceWorld(restored.value, opening);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;

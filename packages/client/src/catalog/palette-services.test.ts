@@ -88,7 +88,7 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { AssembledFileText, ChosenFileText, BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
   InThreadModelImporter,
@@ -507,6 +507,10 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
   async layoutParts(): Promise<ReadonlyArray<LayoutPart>> {
     throw new Error(WORKER_UNREACHABLE);
   }
@@ -569,6 +573,12 @@ class CountingImporter implements IModelImporter {
 
   rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return this.importer.rollingDiagnostics([]);
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.importer.assemblePartFiles(files);
   }
 
   layoutParts(

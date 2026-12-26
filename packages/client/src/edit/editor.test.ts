@@ -36,7 +36,9 @@ import type {
   BundleLod,
   BundleManifest,
   BundleModelEntry,
+  AssembledFileText,
   CatalogPart,
+  ChosenFileText,
   ElementExistenceFile,
   LibraryPartsFile,
   OmrSetsFile,
@@ -7277,6 +7279,12 @@ class HeldImporter implements IModelImporter {
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows> {
     return this.inner.rollingDiagnostics(partIds, lod);
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
   }
 
   layoutParts(
@@ -19953,6 +19961,7 @@ const OFF_THE_GRID_IN_THE_GAP: ReadonlyArray<Ground> = [
   [0, -280],
   [300, -260],
 ].map(([dx = 0, dz = 0]) => [THE_GAP[0] + dx, THE_GAP[1] + dz]);
+const PAST_REACH_OF_THE_GAP: Ground = [1100, 420];
 const ON_MY_ROAD: Ground = [960, 880];
 
 async function besideMyRoadAmongGrass() {
@@ -19965,7 +19974,7 @@ async function besideMyRoadAmongGrass() {
   return started;
 }
 
-it("road-snaps a road baseplate held anywhere over the gap a user's road continues into between their grass baseplates onto the 32-stud grid, flush with that road, and a click or a drag takes that pose; road snap off, or a cursor on the user's road, leaves it refused at the cursor", async () => {
+it("road-snaps a road baseplate held anywhere over the gap a user's road continues into between their grass baseplates onto the 32-stud grid, flush with that road, and a click or a drag takes that pose; road snap off, it settles in the gap only from within magnetic reach, and past that, or with the cursor on the user's road, it's refused at the cursor", async () => {
   const { editor, backend, frame } = await besideMyRoadAmongGrass();
   const hovered = [];
   for (const [x, z] of OFF_THE_GRID_IN_THE_GAP) {
@@ -19982,13 +19991,14 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
   const [offX = 0, offZ = 0] = OFF_THE_GRID_IN_THE_GAP[0] ?? [];
   editor.setSnapRoads(false);
   const snapOff = await settledAt(editor, backend, frame, offX, offZ);
+  const snapOffPastReach = await settledAt(editor, backend, frame, ...PAST_REACH_OF_THE_GAP);
   editor.setSnapRoads(true);
   await placer(editor, backend)(GREY_ROAD, 3200, 320);
   editor.chooseItem(null);
   expect(selectAt(editor, backend, 3200, 320)?.item).toBe(GREY_ROAD);
   dragGroup(editor, backend, [3200, 320], [offX, offZ]);
 
-  expect({ hovered, clicked, onMyRoad, snapOff }).toEqual({
+  expect({ hovered, clicked, onMyRoad, snapOff, snapOffPastReach }).toEqual({
     hovered: OFF_THE_GRID_IN_THE_GAP.map(() => ({ pose: [...THE_GAP], snap: "snapped" })),
     clicked: {
       placed: [GAP_ON_THE_GRID],
@@ -19996,7 +20006,8 @@ it("road-snaps a road baseplate held anywhere over the gap a user's road continu
       roads: expect.objectContaining({ joinedCells: 32, mismatchedCells: 0, overlaps: 0 }),
     },
     onMyRoad: { pose: [...ON_MY_ROAD], snap: "refused" },
-    snapOff: { pose: [offX, offZ], snap: null },
+    snapOff: { pose: [...THE_GAP], snap: null },
+    snapOffPastReach: { pose: [...PAST_REACH_OF_THE_GAP], snap: null },
   });
   expect(posesOf(editor).filter((pose) => pose.startsWith(GREY_ROAD))).toEqual([GAP_ON_THE_GRID]);
 }, 240_000);
@@ -22591,6 +22602,10 @@ class RefusingModelImporter implements IModelImporter {
     return {};
   }
 
+  assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    return Promise.reject(new Error("this test chooses no part files"));
+  }
+
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
     return Promise.reject(new Error(`${fileName}: this test imports no layouts`));
   }
@@ -22684,6 +22699,41 @@ it.each([
   },
   120_000,
 );
+
+it("refuses a chosen model whose custom part's connectors couldn't be fetched and offers it again, and the next try adds it", async () => {
+  let unread = true;
+  let record: ModelRecord | null = null;
+  const importer = new RefusingModelImporter((fileName) => {
+    if (record === null) throw new Error("the model's record isn't loaded");
+    const baked = importedRecord(fileName, record);
+    const refusedConnectorRecords = unread
+      ? [{ partId: REFUSED_PART, reason: REFUSED_REASON, unread: true as const }]
+      : [];
+    return { ...baked, report: { ...baked.report, refusedConnectorRecords } };
+  });
+  const { editor, container } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(MODEL_IMPORTER).toConstantValue(importer),
+  );
+  record = await container.get(PART_BUNDLE_LOADER).loadModelRecord("standard", PLACEABLE_SET);
+  const file = pickedFile("printed.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 printed.dat\n");
+  const first = await editor.importModelFiles([file]);
+  await first.reported;
+  const said = saidLast(container.get(OUTCOMES))?.detail;
+  const retry = editor.snapshot().importRetry;
+  unread = false;
+  const again = await editor.retryImport();
+  await again.reported;
+
+  expect({ offered: first.offered, said, retry, again: again.offered }).toEqual({
+    offered: 0,
+    said: "the part library didn't send what ldraw:3023 needs to snap to other parts",
+    retry: ["printed.ldr"],
+    again: 1,
+  });
+}, 120_000);
 
 async function importedAndSaid(editor: IEditor, file: ModelFileInput): Promise<boolean> {
   const imported = await editor.importModelFiles([
@@ -24706,6 +24756,12 @@ class FailsLaterStudCheckImporter implements IModelImporter {
     return this.inner.rollingDiagnostics([], "standard");
   }
 
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
+  }
+
   layoutParts(
     fileName: string,
     text: string,
@@ -24796,6 +24852,12 @@ class FailingStudCheckImporter implements IModelImporter {
 
   rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return this.inner.rollingDiagnostics([], "standard");
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
   }
 
   layoutParts(
@@ -25416,6 +25478,12 @@ class CrashingImporter implements IModelImporter {
 
   rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return this.inner.rollingDiagnostics([], "standard");
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
   }
 
   layoutParts(
@@ -26055,6 +26123,10 @@ class GatedModelImporter implements IModelImporter {
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
+  }
+
+  assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    return Promise.reject(new Error("this test chooses no part files"));
   }
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
@@ -28113,6 +28185,10 @@ class BakedRecordImporter implements IModelImporter {
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
+  }
+
+  assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    return Promise.reject(new Error("this test chooses no part files"));
   }
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
@@ -30351,6 +30427,7 @@ function pinHint(editor: IEditor, frame: () => Promise<void>) {
   );
 }
 
+const PAST_A_SLICE_MS = 50;
 const PIN_COLUMNS = [-260, -240, -220, 220, 240, 260];
 
 async function topRankedPins(container: Container, item: string, pose: LatticePose) {
@@ -30699,6 +30776,58 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
       refusal: null,
     },
     allDeleted: [],
+  });
+}, 120_000);
+
+it("joins my own module on the first click when its placement search takes longer than a frame, says what I placed and how many pins joined it, and never offers those pins as a replacement for it", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await chosen(editor, module);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  await pinHint(editor, frame);
+  let nowMs = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => (nowMs += PAST_A_SLICE_MS));
+  try {
+    backend.aim(600, 0);
+    editor.click(0, 0, 0);
+  } finally {
+    clock.mockRestore();
+  }
+  await queueSettled(editor);
+  const said = container.get(OUTCOMES).latest()?.text.headline;
+  const placed = posesOf(editor);
+  const choices = replaceChoices(editor.snapshot().catalog, module);
+  editor.chooseItem(null);
+  selectAt(editor, backend, 640, 0);
+  editor.deleteSelection(0);
+  editor.undo(0);
+  const deleteUndone = container.get(OUTCOMES).latest()?.text.headline;
+  editor.undo(0);
+
+  const pins = placed.filter((line) => !line.startsWith(module));
+  expect({
+    refusal: editor.lastRefusal,
+    modules: placed.filter((line) => line.startsWith(module)),
+    pins: pins.length,
+    said,
+    choices,
+    deleteUndone,
+    undone: container.get(OUTCOMES).latest()?.text.headline,
+  }).toEqual({
+    refusal: null,
+    modules: [`${module} 0,0 y0`, `${module} 640,0 y0`],
+    pins: PIN_COLUMNS.length,
+    said: `Placed ${PIN_HOLE_MODULE}, joined with ${PIN_COLUMNS.length} pins`,
+    choices: [],
+    deleteUndone: `Undid delete ${PIN_COLUMNS.length + 1} models`,
+    undone: `Undid place ${PIN_HOLE_MODULE}`,
   });
 }, 120_000);
 
@@ -31668,6 +31797,33 @@ it("finishes a click on my own module queued while the hole world loads before a
   });
 }, 240_000);
 
+it.each(["undo", "redo"] as const)(
+  "takes back only a click on my own module that waits for the hole world on %s, and leaves the baseplate placed before it for the next undo",
+  async (step) => {
+    const { editor, module, clickAt, holeWorldLoaded } =
+      await holdingMyModuleWhileTheHoleWorldLoads();
+    await chosen(editor, BASEPLATE);
+    clickAt(0, 1280);
+    await chosen(editor, module);
+    clickAt(660, 0);
+    const queued = editor.snapshot().queuedPlacement?.item;
+    editor[step](0);
+    const cancelled = { ...queuedOf(editor), placed: posesOf(editor) };
+    await holeWorldLoaded();
+    const loaded = posesOf(editor);
+    editor.undo(0);
+
+    const kept = [`${BASEPLATE} 0,1280 y0`];
+    expect({ queued, cancelled, loaded, undone: posesOf(editor) }).toEqual({
+      queued: module,
+      cancelled: { queuedPlacement: null, placed: kept },
+      loaded: kept,
+      undone: [],
+    });
+  },
+  120_000,
+);
+
 it("puts down a track tool picked while a click on my own module waits for the hole world once that click settles, keeps my module held when no track was picked, and keeps a track tool picked after it", async () => {
   const trackPicked = await afterQueuedClick((editor) => {
     editor.chooseItem(TRACK_ITEM_ID);
@@ -32491,6 +32647,93 @@ async function heldOverAFilledTable(hold: (editor: IEditor) => Promise<string>) 
   );
   return { editor, held, place, table, hint: { tone, detail }, lifts };
 }
+
+it.each([
+  { name: "the 44336 road plate", hold: () => Promise.resolve(GREY_ROAD) },
+  {
+    name: "my own one-plate file, a white 3811 in an .ldr,",
+    hold: (editor: IEditor) =>
+      importUserFile(
+        editor,
+        MY_ONE_PLATE_FILE,
+        new TextEncoder().encode("1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n"),
+      ),
+  },
+])(
+  "$name held a stud or two off a filled table's 3811, or off a hole the size of one, settles on it in magnetic placement, while one that covers plates only in part within reach, one placed precisely and one beside the table stay at the cursor",
+  async ({ hold }) => {
+    const { editor, backend, frame } = await startImportingEditor();
+    const held = await hold(editor);
+    const place = placer(editor, backend);
+    for (const [x, z] of FILLED_TABLE) if (x !== 640 || z !== 0) await place(BASEPLATE, x, z);
+    const table = posesOf(editor);
+    await chosen(editor, held);
+    const hovered = async (x: number, z: number) => {
+      backend.aim(x, z);
+      editor.pointerMove(0, 0);
+      const shown = (await settledHover(editor, frame))?.placement;
+      return {
+        at: [shown?.pose.x, shown?.pose.z],
+        accepted: shown?.accepted,
+        lifts: (shown?.lifts ?? []).map(({ pose }) => [pose.x, pose.z]),
+      };
+    };
+
+    const offAPlate = await hovered(20, 40);
+    const offAHole = await hovered(600, 20);
+    const coversInPart = await hovered(-320, 0);
+    const besideTheTable = await hovered(1620, 0);
+    editor.setPlacementMode("precise");
+    const precise = await hovered(20, 40);
+    editor.setPlacementMode("assist");
+    await place(held, 20, 40);
+    await place(held, 600, 20);
+
+    expect({ offAPlate, offAHole, coversInPart, besideTheTable, precise }).toEqual({
+      offAPlate: { at: [0, 0], accepted: true, lifts: [[0, 0]] },
+      offAHole: { at: [640, 0], accepted: true, lifts: [] },
+      coversInPart: { at: [-320, 0], accepted: false, lifts: [] },
+      besideTheTable: { at: [1620, 0], accepted: true, lifts: [] },
+      precise: { at: [20, 40], accepted: false, lifts: [] },
+    });
+    expect(posesOf(editor)).toEqual(
+      [
+        `${held} 0,0 y0`,
+        `${held} 640,0 y0`,
+        ...table.filter((pose) => pose !== `${BASEPLATE} 0,0 y0`),
+      ].toSorted(),
+    );
+  },
+  120_000,
+);
+
+it("my own flat plate held as far from clear ground as from covering a smaller plate takes the clear ground on either side, and covers the plate from nearer to it", async () => {
+  const { editor, backend, frame } = await startImportingEditor();
+  const plate = (name: string, part: string) =>
+    importUserFile(
+      editor,
+      name,
+      new TextEncoder().encode(`1 4 0 0 0 1 0 0 0 1 0 0 0 1 ${part}.dat\n`),
+    );
+  const small = await plate("my-2x4-plate.ldr", "3020");
+  const large = await plate("my-4x8-plate.ldr", "3035");
+  await placer(editor, backend)(small, 0, 0);
+  await chosen(editor, large);
+  const hovered = [];
+  for (const x of [80, -80, 60, -60]) {
+    backend.aim(x, 0);
+    editor.pointerMove(0, 0);
+    const shown = (await settledHover(editor, frame))?.placement;
+    hovered.push({ x: shown?.pose.x, accepted: shown?.accepted, lifts: shown?.lifts.length });
+  }
+
+  expect(hovered).toEqual([
+    { x: 120, accepted: true, lifts: 0 },
+    { x: -120, accepted: true, lifts: 0 },
+    { x: 40, accepted: true, lifts: 1 },
+    { x: -40, accepted: true, lifts: 1 },
+  ]);
+}, 120_000);
 
 it.each([
   {
@@ -36225,6 +36468,103 @@ describe("selection groups", () => {
     );
   }, 120_000);
 
+  it.each(["drag", "paste", "box"] as const)(
+    "only cancels an unfinished %s of a user's model on Ctrl+Z or redo, undoing and redoing nothing, and the next one walks the history",
+    async (kind) => {
+      const { editor, backend } = await rowBesideBaseplate();
+      const place = placer(editor, backend);
+      await place(BASEPLATE, 0, 0);
+      await place(HELD_ROW, 1280, 0);
+      selectAt(editor, backend, 1280, 0);
+      const placed = posesOf(editor);
+      dragGroup(editor, backend, [1280, 0], [1280, 1000]);
+      const moved = posesOf(editor);
+      const begin = () => {
+        selectAt(editor, backend, 1280, 1000);
+        if (kind === "paste") {
+          editor.copySelection();
+          editor.pasteClipboard();
+        } else {
+          backend.aim(kind === "box" ? 640 : 1280, 1000);
+          editor.selectDragStart(0, 0, false);
+        }
+        backend.aim(1600, 1400);
+        editor.pointerMove(0, 0);
+        editor.selectDragMove(0, 0);
+        return editor.snapshot().gesture?.kind;
+      };
+      const settle = () => {
+        const cancelled = editor.snapshot().gesture;
+        editor.selectDragEnd(0, 0, 0);
+        return { cancelled, poses: posesOf(editor), selected: selectedItems(editor) };
+      };
+
+      const held = begin();
+      editor.undo(0);
+      const undoneMidway = settle();
+      editor.undo(0);
+      const undone = posesOf(editor);
+      editor.redo(0);
+      const redone = posesOf(editor);
+      dragGroup(editor, backend, [1280, 1000], [1280, 2000]);
+      editor.undo(0);
+      begin();
+      editor.redo(0);
+      const redoneMidway = settle();
+
+      const kept = { cancelled: null, poses: moved, selected: [HELD_ROW] };
+      expect({ held, undoneMidway, undone, redone, redoneMidway }).toEqual({
+        held: kind === "drag" ? "move" : kind,
+        undoneMidway: kept,
+        undone: placed,
+        redone: moved,
+        redoneMidway: kept,
+      });
+      expect(editor.snapshot().history.redo).not.toBeNull();
+    },
+    120_000,
+  );
+
+  it("cancels a paste of a user's model on Ctrl+Z in a world with nothing to undo", async () => {
+    const { editor, backend } = await rowBesideBaseplate();
+    await placer(editor, backend)(HELD_ROW, 0, 0);
+    selectAt(editor, backend, 0, 0);
+    editor.copySelection();
+    editor.undo(0);
+    const beforePaste = commandEnabled("undo", editor.snapshot());
+    editor.pasteClipboard();
+    const pasting = commandEnabled("undo", editor.snapshot());
+    editor.undo(0);
+
+    expect({ beforePaste, pasting, gesture: editor.snapshot().gesture }).toEqual({
+      beforePaste: false,
+      pasting: true,
+      gesture: null,
+    });
+  }, 120_000);
+
+  it("puts a dragged user's model back when it's released off the canvas, and still moves it on the canvas", async () => {
+    const { editor, backend, container } = await rowBesideBaseplate();
+    const input = container.get(INPUT_CONTROLLER);
+    await placer(editor, backend)(HELD_ROW, 0, 0);
+    selectAt(editor, backend, 0, 0);
+    const release = (offCanvas: boolean) => {
+      backend.aim(0, 0);
+      input.pointerDown(tablePointer(0));
+      input.pointerMove(tablePointer(40));
+      backend.aim(0, 1000);
+      input.pointerMove(tablePointer(40));
+      const gesture = editor.snapshot().gesture?.kind;
+      input.pointerUp(tablePointer(40), false, offCanvas);
+      return { gesture, poses: posesOf(editor) };
+    };
+
+    expect({ off: release(true), on: release(false) }).toEqual({
+      off: { gesture: "move", poses: [`${HELD_ROW} 0,0 y0`] },
+      on: { gesture: "move", poses: [`${HELD_ROW} 0,1000 y0`] },
+    });
+  }, 120_000);
+
   it("drags a user's model through placement: it lands flush beside a 3811, is refused one stud in, shows each pose as it goes, and Esc leaves it where it was", async () => {
     const { editor, backend } = await rowBesideBaseplate();
     const place = placer(editor, backend);
@@ -38811,6 +39151,10 @@ class ImporterBringing implements IModelImporter {
 
   async rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return {};
+  }
+
+  assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    return Promise.reject(new Error("this test chooses no part files"));
   }
 
   layoutParts(fileName: string): Promise<ReadonlyArray<LayoutPart>> {
@@ -44439,6 +44783,67 @@ function laidState(editor: IEditor) {
   };
 }
 
+it("refills a one-straight gap between two of a user's own track files with the straight pointed anywhere over the gap, joining both ends, and leaves it at the cursor once the cursor is off where it would lie", async () => {
+  const { editor, backend } = await startImportingEditor();
+  editor.chooseItem(TRACK_ITEM_ID);
+  const nothingLaid = commandBlocker("extend-straight", editor.snapshot())?.reason;
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]),
+  );
+  const place = placer(editor, backend);
+  await place(file, -1.5 * ONE_STRAIGHT_LDU, 0);
+  await place(file, 1.5 * ONE_STRAIGHT_LDU, 0);
+  const before = laidState(editor);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74746`);
+  const snappedAt = (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    return heldSnap(editor).snapped;
+  };
+  const beside = snappedAt(0, 10 * STUD);
+  const over = [-6, -3, 0, 3, 6].map((x) => snappedAt(x * STUD, 0));
+  snappedAt(0, 0);
+  editor.click(0, 0, 0);
+
+  expect(nothingLaid?.code).toBe(REASON.noTrackToExtend);
+  expect({ beside, over }).toEqual({ beside: false, over: [true, true, true, true, true] });
+  expect(laidState(editor)).toMatchObject({ laid: before.laid + 1, ends: before.ends - 2 });
+}, 120_000);
+
+it("keeps a held straight on the open end beside the cursor at the drawing height, not in a gap in the bridge above it, and fills that gap when the drawing height is the bridge's", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74746`);
+  const lay = (x: number, z: number) => {
+    backend.aim(x * STUD, z * STUD);
+    editor.pointerMove(0, 0);
+    editor.click(0, 0, 0);
+  };
+  const joinsAt = (x: number, z: number) => {
+    backend.aim(x * STUD, z * STUD);
+    editor.pointerMove(0, 0);
+    return editor.snapshot().track?.held?.joins;
+  };
+  lay(0, 0);
+  editor.setTrackBuildPiers(false);
+  editor.raiseTrack(BRIDGE_PLATES);
+  joinsAt(60, 60);
+  editor.rotate(0, 1);
+  lay(15, 8);
+  lay(15, -24);
+  const bridge = joinsAt(15, 0);
+  editor.raiseTrack(-BRIDGE_PLATES);
+  const ground = joinsAt(15, 0);
+
+  expect({ ground, bridge }).toEqual({ ground: 1, bridge: 2 });
+}, 120_000);
+
 it("drops track blueprints as one undo step each: a passing siding in place of the straights laid off a user's own track file, clear of its baseplate and one straight longer on '.', a reversing loop on the run's open end, and an oval on open ground", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const camera = container.get(EDITOR_CAMERA);
@@ -45772,7 +46177,7 @@ const MY_REPEATED_STRAIGHT = new URL(
   import.meta.url,
 );
 
-const WEST_OF_THE_FILE: PlanPoint = [-20 * STUD, 0];
+const WEST_OF_THE_FILE: PlanPoint = [-40 * STUD, 0];
 
 it("offers a held straight no end of a user's file that repeats one 9V straight, where the file's two coincident ends crowd each point, neither as the end it attaches to nor as its snap, and offers the ends of the same file with the straight written once", async () => {
   const offered = async (name: string, bytes: Uint8Array) => {
@@ -47241,6 +47646,45 @@ const SIGNAL_ON_THE_TABLE = { x: 400, z: 320 };
 const SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING = { x: 20, z: 420, yPlates: 1 };
 const NOT_HELD =
   "isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.";
+
+const MESH_BRICK = [
+  "0 Mesh brick",
+  "4 16 20 0 20 -20 0 20 -20 0 -20 20 0 -20",
+  "4 16 20 24 20 20 24 -20 -20 24 -20 -20 24 20",
+  "4 16 20 0 20 20 24 20 -20 24 20 -20 0 20",
+  "4 16 20 0 -20 -20 0 -20 -20 24 -20 20 24 -20",
+  "4 16 -20 0 20 -20 24 20 -20 24 -20 -20 0 -20",
+  "4 16 20 0 20 20 0 -20 20 24 -20 20 24 20",
+  "",
+].join("\n");
+
+it("places a builder's own .dat that nothing can snap to on a baseplate, and the plan leaves its support unchecked instead of saying it isn't held", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+    },
+  );
+  const place = placer(editor, backend);
+  const mesh = await importUserFile(editor, "my-mesh.dat", new TextEncoder().encode(MESH_BRICK));
+  await place(BASEPLATE, 0, 0);
+  await place(mesh, 0, 0);
+  editor.chooseItem(null);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({
+    placed: editor.dump().placements.refId.length,
+    unsupported: plans.issues(planId).filter(({ rule }) => rule === "unsupported"),
+    holdUnknown: plans.contents(planId)?.holdUnknownModels,
+  }).toEqual({ placed: 2, unsupported: [], holdUnknown: 1 });
+}, 120_000);
 
 async function usersModelsReopened(
   trackFrom: readonly [number, number],
@@ -52065,6 +52509,12 @@ class StudsLandLaterImporter implements IModelImporter {
 
   rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
     return this.inner.rollingDiagnostics([], "standard");
+  }
+
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.inner.assemblePartFiles(files);
   }
 
   layoutParts(
@@ -58890,17 +59340,21 @@ describe("names and owners", () => {
     clickGround(editor, backend, 4000, 4000);
     editor.chooseItem(null);
     const after = editor.dump();
+    const ownerName = (owner: number | null | undefined): string =>
+      owner === null || owner === undefined
+        ? "none"
+        : (roster.contributor(owner)?.name ?? `unknown ${owner}`);
     const placedKit = {
       models: after.placements.refId
         .flatMap((ref, i) =>
           (after.placements.x[i] ?? 0) >= 3000
-            ? [`${after.refs[ref] ?? ref} ${after.placements.owner[i] ?? "none"}`]
+            ? [`${after.refs[ref] ?? ref} ${ownerName(after.placements.owner[i])}`]
             : [],
         )
         .toSorted(),
       track: [
         ...new Set(
-          after.laidTrack.slice(before.laidTrack.length).map((piece) => piece.owner ?? "none"),
+          after.laidTrack.slice(before.laidTrack.length).map((piece) => ownerName(piece.owner)),
         ),
       ],
     };
@@ -58914,13 +59368,13 @@ describe("names and owners", () => {
       models: again.placements.refId
         .flatMap((ref, i) =>
           (again.placements.x[i] ?? 0) >= 7000
-            ? [`${again.refs[ref] ?? ref} ${again.placements.owner[i] ?? "none"}`]
+            ? [`${again.refs[ref] ?? ref} ${ownerName(again.placements.owner[i])}`]
             : [],
         )
         .toSorted(),
       track: [
         ...new Set(
-          again.laidTrack.slice(after.laidTrack.length).map((piece) => piece.owner ?? "none"),
+          again.laidTrack.slice(after.laidTrack.length).map((piece) => ownerName(piece.owner)),
         ),
       ],
     };
@@ -58977,12 +59431,12 @@ describe("names and owners", () => {
       skipped: [0, 0],
       kitOwners: [lin.value, sourceGrace.value, "none"].toSorted(),
       placedKit: {
-        models: [`${BASEPLATE} none`, `${cottage} 2`].toSorted(),
-        track: [grace.value],
+        models: [`${BASEPLATE} none`, `${cottage} Lin`].toSorted(),
+        track: ["Grace"],
       },
       sharedNameKit: {
-        models: [`${BASEPLATE} none`, `${cottage} 2`].toSorted(),
-        track: [grace.value],
+        models: [`${BASEPLATE} none`, `${cottage} Lin`].toSorted(),
+        track: ["Grace"],
       },
     });
     expect(roster.contributors().map(({ id, name }) => [id, name])).toEqual([
@@ -60351,6 +60805,78 @@ function tablePointer(clientX: number): PointerInput {
     view: { left: 0, top: 0, right: 1, bottom: 1 },
   };
 }
+
+it("only cancels an unfinished table drag, ruler drag or fill drag on Ctrl+Z, and leaves the last edit for the next one", async () => {
+  const { editor, backend, catalog, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const tables = () => plans.plans().flatMap((plan) => plan.footprint.tables).length;
+  const press = (from: Ground, to: Ground): void => {
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+  };
+  const undoMidway = (from: Ground, to: Ground) => {
+    press(from, to);
+    editor.undo(0);
+    editor.dragEnd(0, 0, 0);
+    return {
+      tables: tables(),
+      placements: editor.snapshot().placements,
+      rulers: editor.snapshot().labels.filter((label) => label.kind === "ruler").length,
+    };
+  };
+  editor.setTableTool(true);
+  press([1290, 1300], [2250, 2090]);
+  editor.dragEnd(0, 0, 0);
+  const table = undoMidway([3290, 1300], [4250, 2090]);
+  const tableToolKept = editor.snapshot().mode;
+  editor.setMeasuring(true);
+  const ruler = undoMidway([0, 0], [400, 0]);
+  await loadCatalogItem(catalog, BASEPLATE);
+  editor.chooseItem(BASEPLATE);
+  await vi.waitFor(() => expect(editor.snapshot().pendingItem).toBeNull());
+  const fill = undoMidway([-4000, 0], [-2000, 0]);
+  editor.undo(0);
+
+  const kept = { tables: 1, placements: 0, rulers: 0 };
+  expect({ table, tableToolKept, ruler, fill, undone: tables() }).toEqual({
+    table: kept,
+    tableToolKept: "table",
+    ruler: kept,
+    fill: kept,
+    undone: 0,
+  });
+}, 240_000);
+
+it.each(["undo", "redo"] as const)(
+  "offers %s to cancel the first table or ruler of a new world while it's being drawn",
+  async (step) => {
+    const { editor, backend } = await startImportingEditor();
+    const drawing = (arm: () => void) => {
+      arm();
+      const before = commandEnabled(step, editor.snapshot());
+      backend.aim(0, 0);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      backend.aim(960, 960);
+      editor.dragMove(0, 0);
+      const during = commandEnabled(step, editor.snapshot());
+      editor[step](0);
+      const cancelled = commandEnabled(step, editor.snapshot());
+      editor.dragEnd(0, 0, 0);
+      return { before, during, cancelled, after: editor.snapshot().history.undo };
+    };
+
+    const offered = { before: false, during: true, cancelled: false, after: null };
+    expect({
+      table: drawing(() => editor.setTableTool(true)),
+      ruler: drawing(() => editor.setMeasuring(true)),
+    }).toEqual({ table: offered, ruler: offered });
+  },
+  120_000,
+);
 
 it("takes a table press through the input controller: over a drawn table's edge it publishes a resize cursor, inside it a move cursor, none once the tool is put down, and a drag from the edge resizes the table", async () => {
   const { editor, backend, container } = await startImportingEditor();

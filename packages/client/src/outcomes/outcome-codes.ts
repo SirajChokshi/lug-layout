@@ -40,6 +40,7 @@ export const CHANGE = {
   opened: "lug:opened",
   saved: "lug:saved",
   loopClosed: "lug:loop-closed",
+  pinned: "lug:pinned",
   tableResized: "lug:table-resized",
   tableTurned: "lug:table-turned",
 } as const;
@@ -56,6 +57,8 @@ export const REASON = {
   partMeshUnloaded: "lug:part-mesh-unloaded",
   unknownColour: "lug:unknown-colour",
   looseGeometry: "lug:loose-geometry",
+  nothingSnaps: "lug:nothing-snaps",
+  connectorsUnread: "lug:connectors-unread",
   connectorsUnreadHere: "lug:connectors-unread-here",
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",

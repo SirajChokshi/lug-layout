@@ -82,7 +82,7 @@ export function useModelFilePicker(
         type="file"
         accept={MODEL_FILE_ACCEPT}
         multiple
-        aria-label="Import a model file (.io, .ldr, .mpd)"
+        aria-label="Import a model file (.io, .ldr, .mpd, .dat)"
         onChange={onImportModel}
       />
       <input

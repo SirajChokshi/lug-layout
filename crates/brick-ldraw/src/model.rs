@@ -26,7 +26,7 @@ const RESERVED_COLOR_CODES: [u32; 2] = [INHERIT_COLOR, EDGE_COLOR];
 pub const MODEL_ROOT: i64 = -1;
 const MODEL_ORG: &str = "model";
 const UNOFFICIAL_PREFIX: &str = "unofficial_";
-const PART_FILE_EXTENSION: &str = ".dat";
+pub(crate) const PART_FILE_EXTENSION: &str = ".dat";
 const MODEL_LINE: &str = "0 !LDRAW_ORG Model\n";
 const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
@@ -600,25 +600,11 @@ impl Section {
         })
     }
 
-    fn declared_model(&self) -> Option<bool> {
-        self.header
-            .ldraw_org
-            .as_deref()
-            .filter(|declared| !declared.trim().is_empty())
-            .map(|declared| {
-                declared.split_whitespace().any(|word| {
-                    word.to_ascii_lowercase()
-                        .trim_start_matches(UNOFFICIAL_PREFIX)
-                        == MODEL_ORG
-                })
-            })
-    }
-
     fn is_part(&self) -> bool {
         if self.flexible {
             return true;
         }
-        match self.declared_model() {
+        match declares_model(&self.header) {
             Some(model) => !model,
             None => self.named_as_part || self.has_geometry(),
         }
@@ -635,6 +621,20 @@ impl Section {
     }
 }
 
+pub(crate) fn declares_model(header: &Header) -> Option<bool> {
+    header
+        .ldraw_org
+        .as_deref()
+        .filter(|declared| !declared.trim().is_empty())
+        .map(|declared| {
+            declared.split_whitespace().any(|word| {
+                word.to_ascii_lowercase()
+                    .trim_start_matches(UNOFFICIAL_PREFIX)
+                    == MODEL_ORG
+            })
+        })
+}
+
 fn main_section(sections: &[Section]) -> usize {
     match sections {
         [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws_anything() => 1,
@@ -645,7 +645,7 @@ fn main_section(sections: &[Section]) -> usize {
 fn names_its_model_as_a_part(sections: &[Section]) -> bool {
     sections.get(main_section(sections)).is_some_and(|main| {
         main.name.ends_with(PART_FILE_EXTENSION)
-            && main.declared_model() != Some(false)
+            && declares_model(&main.header) != Some(false)
             && !main.has_geometry()
     })
 }
@@ -751,13 +751,13 @@ fn ends_file(line: &str) -> bool {
             .is_some_and(|word| word.eq_ignore_ascii_case("NOFILE"))
 }
 
-struct SplitSections {
-    names: Vec<String>,
-    bodies: Vec<String>,
+pub(crate) struct SplitSections {
+    pub(crate) names: Vec<String>,
+    pub(crate) bodies: Vec<String>,
     first_lines: Vec<usize>,
 }
 
-fn split_sections(source: &str) -> SplitSections {
+pub(crate) fn split_sections(source: &str) -> SplitSections {
     let mut names = Vec::new();
     let mut bodies: Vec<String> = Vec::new();
     let mut first_lines = Vec::new();
@@ -861,7 +861,7 @@ fn inferred_in(sections: &[Section]) -> BTreeSet<String> {
     let mut inferred = BTreeSet::new();
     for section in sections {
         if section.name.ends_with(PART_FILE_EXTENSION)
-            && section.declared_model().is_none()
+            && declares_model(&section.header).is_none()
             && !section.has_geometry()
         {
             inferred.insert(section.name.clone());

@@ -128,7 +128,25 @@ export function importSkips(
       count: occurrences,
     });
   }
-  return list.finish();
+  const unsnappable = report.parts.filter(
+    (part) => part.kind === "custom" && part.instances > 0 && part.connectors?.total === 0,
+  );
+  const skips = list.finish();
+  return unsnappable.length === 0
+    ? skips
+    : withReason(skips, { code: REASON.nothingSnaps, subjects: unsnappable.map(partSubject) });
+}
+
+export function unreadConnectorParts(
+  report: Pick<ImportReport, "refusedConnectorRecords"> | null,
+): ReadonlyArray<Subject> {
+  return (report?.refusedConnectorRecords ?? [])
+    .filter(({ unread }) => unread === true)
+    .map(({ partId }) => ({
+      kind: SUBJECT.part,
+      id: partId,
+      name: partId.slice(partId.lastIndexOf("/") + 1),
+    }));
 }
 
 export function withReason(skips: ImportSkips, reason: Reason): ImportSkips {
@@ -145,7 +163,12 @@ export type ImportedFileResult =
       readonly skips: ImportSkips;
       readonly realSetUnread?: RealSetUnread;
     }
-  | { readonly kind: "already"; readonly file: string; readonly item: string }
+  | {
+      readonly kind: "already";
+      readonly file: string;
+      readonly item: string;
+      readonly unread: ReadonlyArray<Subject>;
+    }
   | {
       readonly kind: "refused";
       readonly file: string;
@@ -261,6 +284,9 @@ export function importOutcome(
         break;
       case "already":
         outcome.because({ code: REASON.alreadyImported, subjects: [file] });
+        if (result.unread.length > 0) {
+          outcome.because({ code: REASON.connectorsUnreadHere, subjects: [...result.unread] });
+        }
         break;
       case "refused":
         outcome.skipFile(

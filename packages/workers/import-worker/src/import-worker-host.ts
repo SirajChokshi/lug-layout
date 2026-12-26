@@ -15,6 +15,7 @@ import {
   type ImportWorkerRequest,
   type ImportProgressListener,
   type ImportWorkerResponse,
+  type AssemblePartFilesRequest,
   type LayoutPartsRequest,
   type ModelTableRequest,
   type ModelTableResponse,
@@ -85,6 +86,7 @@ export class ImportWorkerHost {
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
+    | AssemblePartFilesRequest
     | WriteLayoutRequest
     | StudioSourceRequest
     | BlueBrickLayoutRequest
@@ -200,6 +202,15 @@ export class ImportWorkerHost {
             .then(({ compiler }) => compiler.writeLayout(message.layout))
             .then(
               (text) => this.endpoint.reply(id, { kind: "writeLayout", text }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+            );
+          return;
+        case "assemblePartFiles":
+          this.compilers
+            .load()
+            .then(({ compiler }) => compiler.assemblePartFiles(message.files))
+            .then(
+              (files) => this.endpoint.reply(id, { kind: "assemblePartFiles", files }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;

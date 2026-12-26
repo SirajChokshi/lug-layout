@@ -14,6 +14,7 @@ import {
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
+  FLAG_HOLD_UNKNOWN,
   FLAG_ROAD_PART_SKIPPED,
   FLAG_UNMEASURED,
   MEETING_AXIS,
@@ -696,7 +697,11 @@ export class PlanFacts {
     const elements = this.elements?.(model.placeable) ?? null;
     const unmeasured = searchable && unmapped !== null && elements !== null ? 0 : FLAG_UNMEASURED;
     const skipped = model.placeable.skippedRoadParts > 0 ? FLAG_ROAD_PART_SKIPPED : 0;
-    facts[FACT_FLAGS] = unmeasured | skipped;
+    const holdUnknown =
+      searchable && this.search.connectorCount(id) === 0 && !this.stands(model, id)
+        ? FLAG_HOLD_UNKNOWN
+        : 0;
+    facts[FACT_FLAGS] = unmeasured | skipped | holdUnknown;
     let meetingsChanged = false;
     if (searchable) {
       this.walked.add(model.id);

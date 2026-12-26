@@ -39,7 +39,12 @@ import {
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
-import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
+import type {
+  AssembledFileText,
+  BundleLod,
+  ChosenFileText,
+  RecordedIdentification,
+} from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
 import { expect, TestRunner } from "vitest";
 import { ImportCancelled } from "./import-cancelled.ts";
@@ -797,6 +802,12 @@ export class InThreadModelImporter implements IModelImporter {
     return {};
   }
 
+  async assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return (await this.compiler()).assemblePartFiles(files);
+  }
+
   async layoutParts(
     fileName: string,
     text: string,
@@ -920,6 +931,15 @@ export class RetiringWorkerPool implements IImportWorkerPool {
     return engineModuleBytes("compiler").then((bytes) =>
       createHash("sha256").update(bytes).digest("hex"),
     );
+  }
+
+  async assemblePartFiles({
+    files,
+  }: {
+    readonly files: ReadonlyArray<ChosenFileText>;
+  }): Promise<ReadonlyArray<AssembledFileText>> {
+    this.compiler ??= new BrickCompiler(await compiledCompiler());
+    return this.compiler.assemblePartFiles(files);
   }
 
   async writeLayout({ layout }: { readonly layout: LayoutFileInput }): Promise<string> {

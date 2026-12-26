@@ -179,6 +179,7 @@ export {
   type BlueBrickLayoutRequest,
   type BlueBrickPartsRequest,
   type LayoutPartsRequest,
+  type AssemblePartFilesRequest,
   type WriteLayoutRequest,
   type ModelTableRequest,
   type ModelTableResponse,

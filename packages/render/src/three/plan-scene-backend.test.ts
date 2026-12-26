@@ -1075,6 +1075,46 @@ describe("the plan scene", () => {
     expect({ waiting, settled }).toEqual({ waiting: [0], settled: [1] });
   });
 
+  it("shows a model's studs in every area they reach once its only part arrives, whichever area loads first", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.expectMesh(0);
+    const owner = 5;
+    const partArea = 2;
+    const studOwners = Uint32Array.of(owner);
+    const withPart = {
+      ...chunkWithStuds(0, UPRIGHT),
+      owners: Uint32Array.of(owner),
+      studOwners,
+    };
+    const studsOnly = {
+      ...withPart,
+      count: 0,
+      partIndex: new Uint16Array(0),
+      colorIndex: new Uint16Array(0),
+      matrices: new Float32Array(0),
+      owners: new Uint32Array(0),
+    };
+    const areas = [0, 1, partArea, 3];
+    for (const key of areas) backend.setChunk(key, key === partArea ? withPart : studsOnly);
+    const studsShown = () =>
+      areas.map((key) => {
+        const row = backend["chunks"].get(key)?.meshes.find((mesh) => mesh instanceof StudMesh);
+        if (!(row instanceof StudMesh)) return null;
+        const index = (row.studBasisAndColorIndex.array[0] ?? 0) & 0xffff;
+        return backend["studBases"].columns
+          .subarray(index * 12, index * 12 + 12)
+          .some((v) => v !== 0);
+      });
+    const waiting = studsShown();
+    backend.settleMissingMesh(0);
+    const settled = studsShown();
+    expect({ waiting, settled }).toEqual({
+      waiting: [false, false, false, false],
+      settled: [true, true, true, true],
+    });
+  });
+
   it("keeps a laid part's studs when its area moves to a tier whose far mesh isn't in, since its detailed mesh is drawn there", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;

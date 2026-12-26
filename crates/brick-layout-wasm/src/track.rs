@@ -21,7 +21,7 @@ use lug_engine::track::{
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
-use crate::state::State;
+use crate::state::{OverAim, State};
 use crate::STATE;
 
 pub const AIM_OPEN_GROUND: u32 = 0;
@@ -1954,6 +1954,27 @@ pub extern "C" fn brr_layout_track_descent(
 #[no_mangle]
 pub extern "C" fn brr_layout_track_outer_loop_at(cursor_x: i32, cursor_z: i32) -> i32 {
     STATE.with_borrow(|state| state.track_outer_loop_at(cursor_x, cursor_z))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_snap_over(
+    x: i32,
+    z: i32,
+    height: i32,
+    heading: i32,
+    anchor: i32,
+    outlines: usize,
+    floats: usize,
+) -> i32 {
+    let aim = OverAim {
+        x,
+        z,
+        height,
+        heading,
+        anchor,
+    };
+    STATE.with_borrow_mut(|state| state.track_snap_over(&aim, outlines, floats))
 }
 
 #[allow(unsafe_code)]

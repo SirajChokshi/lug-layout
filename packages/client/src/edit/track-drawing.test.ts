@@ -755,6 +755,31 @@ it("lays a passing siding from the real 9V switches that closes exactly and keep
   expect(reopened.openEnds()).toHaveLength(2);
 });
 
+it("lays the next piece level into a gap in reopened raised track, and ramps it toward a height the builder then sets", async () => {
+  const bundle = await trackAndRoadBundle();
+  const first = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const straight = first.arrangementOfPiece(
+    bundle.trackCatalog.pieces.findIndex((piece) => piece.id === "ldraw:74746"),
+  );
+  for (const x of [-16, 16]) {
+    first.applyTrack(first.arrangementChange(straight, studPose(x, 0, 0), 7));
+  }
+  const reopened = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  expect(reopened.restore(first.records()).ok).toBe(true);
+  const from = reopened
+    .endPoses()
+    .findIndex(({ position, heading }) => position[0] === 0n && heading === 0);
+  const joinsAhead = () => reopened.joinedEnd(from, reopened.kit.straight) !== null;
+
+  const untouched = joinsAhead();
+  reopened.setDrawingPlates(3);
+  reopened.setDrawingPlates(0);
+  expect({ untouched, chosenGround: joinsAhead() }).toEqual({
+    untouched: true,
+    chosenGround: false,
+  });
+});
+
 const RASTER_CELL_LDU = 2;
 const RASTER_KEY_STRIDE = 2 ** 24;
 const RASTER_KEY_OFFSET = 2 ** 23;

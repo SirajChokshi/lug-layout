@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod beside;
+pub mod body;
 pub mod branch_end;
 pub mod branch_side;
 pub mod clear_closure;
@@ -47,6 +48,7 @@ mod layout;
 pub use beside::{
     beside_sites, BesideCandidate, BesideEnd, BesidePiece, BesideRole, BesideRoute, BesideSite,
 };
+pub use body::Body;
 pub use branch_end::{branch_end, BranchAim, BranchEnd};
 pub use clear_closure::{
     Algebraic, ClearClosure, ClearQuery, ClosureEnds, Outcome, Step, SupportQuery,

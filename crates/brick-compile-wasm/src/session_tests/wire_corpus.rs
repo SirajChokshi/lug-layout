@@ -784,6 +784,24 @@ fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("read-studio-rejected", &compiler, &refused);
 }
 
+fn assemble_part_files(corpus: &mut Corpus, inputs: &Inputs) {
+    let mut compiler = inputs.compiler();
+    let assembled = compiler.call(
+        &json!({
+            "op": "assemblePartFiles",
+            "files": [
+                { "name": "hut.ldr", "text": "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-custom.dat\n", "part": false },
+                { "name": "plain.ldr", "text": "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n", "part": false },
+                { "name": "my-custom.dat", "text": "0 My custom part\n3 16 0 0 0 20 0 0 0 0 20\n", "part": true },
+            ],
+        }),
+        &[],
+        None,
+    );
+    assert_eq!(assembled.status(), "assembled", "{}", assembled.header);
+    corpus.record("assemble-part-files", &compiler, &assembled);
+}
+
 fn write_layout(corpus: &mut Corpus, inputs: &Inputs) {
     let zero = ["0", "0", "0", "0", "0", "0", "0", "0"];
     let layout = json!({
@@ -2269,6 +2287,7 @@ fn generated() -> Corpus {
     let mut corpus = Corpus::default();
     read_model(&mut corpus, &inputs);
     read_studio(&mut corpus, &inputs);
+    assemble_part_files(&mut corpus, &inputs);
     write_layout(&mut corpus, &inputs);
     read_bluebrick(&mut corpus, &inputs);
     relay_bluebrick(&mut corpus, &inputs);
