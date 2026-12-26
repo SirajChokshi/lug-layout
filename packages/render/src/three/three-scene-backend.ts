@@ -2984,6 +2984,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     after.y = before.y;
     after.z = before.z;
     after.yaw = before.yaw;
+    after.pitch = before.pitch;
+    after.roll = before.roll;
     this.placeVehicle(after);
     this.showVehicleOnLevel(after);
   }
