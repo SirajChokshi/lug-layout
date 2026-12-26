@@ -30,6 +30,7 @@ import { studsText } from "./size-labels.ts";
 import type { ScreenSide, StreetFacing } from "./street-facing.ts";
 import type { TrackRoom } from "./track-drawing.ts";
 import { trackRoomText, trackRoomWarns } from "./track-room-text.ts";
+import type { CoupledEnd } from "../trains/rail-yard.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
 
@@ -77,9 +78,16 @@ export interface PlacementFeedback {
   readonly lines: ReadonlyArray<PlacementLine>;
 }
 
+export interface RailCoupling {
+  readonly end: CoupledEnd;
+  readonly train: string;
+}
+
 interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
+  readonly onRails?: boolean;
+  readonly couples?: RailCoupling | null;
   readonly placement: PlacementHover | null;
   readonly streetFacing?: StreetFacing | null;
   readonly plan?: ReadonlyArray<HeldPlanHint>;
@@ -153,6 +161,7 @@ export interface SettleView extends PlacementModeView {
 }
 
 const PLACE_MODE = "place";
+const ON_THE_RAILS = "On the rails";
 const SELECT_MODE = "select";
 
 export function itemLabel(catalog: ReadonlyArray<LabelledItem>, id: string | null): string {
@@ -882,6 +891,35 @@ function loadingFeedback(view: PlacementView, pendingItem: string): PlacementFee
   };
 }
 
+export function railDetail(couples: RailCoupling | null): string {
+  if (couples === null) return "follows the rails";
+  return couples.end === "rear"
+    ? `couples behind ${couples.train}`
+    : `couples in front of ${couples.train}`;
+}
+
+function ridesRails(hover: PlacementHoverInput): boolean {
+  return hover.onRails === true;
+}
+
+function railTone(hover: PlacementHoverInput): PlacementTone {
+  if (hover.waiting) return "waiting";
+  return hover.refusal === null ? "fits" : "refused";
+}
+
+function railLines(hover: PlacementHoverInput): PlacementLine[] {
+  if (hover.waiting) return [line("waiting", hover.waiting)];
+  if (hover.refusal !== null) return [line("refusal", hover.refusal)];
+  const couples = hover.couples ?? null;
+  return [
+    line("rails", couples === null ? ON_THE_RAILS : `${ON_THE_RAILS}, ${railDetail(couples)}`),
+  ];
+}
+
+function hoverTone(view: PlacementView, hover: PlacementHoverInput): PlacementTone {
+  return ridesRails(hover) ? railTone(hover) : heldTone(view, hover);
+}
+
 function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const group = heldGroup(view);
   if (group) return groupFeedback(view, group);
@@ -890,10 +928,11 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   }
   const hover = heldHover(view);
   if (!hover) return null;
-  const tone = heldTone(view, hover);
+  const tone = hoverTone(view, hover);
   const lands = tone === "fits" || tone === "mates" || tone === "warns";
-  const lines = heldLines(hover, tone);
-  if (lands) lines.push(...roadLines(view));
+  const riding = ridesRails(hover);
+  const lines = riding ? railLines(hover) : heldLines(hover, tone);
+  if (lands && !riding) lines.push(...roadLines(view));
   if (hover.streetFacing) lines.push(line("street", streetText(hover.streetFacing)));
   const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
   if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
@@ -998,11 +1037,12 @@ export function ghostVerdict(
   const { hover } = view;
   if (view.mode !== PLACE_MODE || hover === null || view.fillDraft !== null) return null;
   const precise = shownMode(view) === "precise";
-  const tone = heldTone(view, hover);
+  const tone = hoverTone(view, hover);
   if (view.ghostSettled || tone === "pending" || tone === "waiting") {
     return { tone: null, hit: null, blockers: NO_BLOCKERS, precise };
   }
-  const hit = hover.placement?.accepted === false ? hover.placement.hit : null;
+  const hit =
+    hover.placement?.accepted === false && !ridesRails(hover) ? hover.placement.hit : null;
   return {
     tone,
     hit: hit ? hitBox(hit) : null,
