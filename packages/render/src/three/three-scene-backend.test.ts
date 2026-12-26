@@ -3742,3 +3742,288 @@ it("draws a vehicle's rows where its pose moves and turns them, not where its mo
     overEmptyGround: { chunkCulling: 0, threeJs: 0 },
   });
 });
+
+const WELL_PAST_REST_MS = 1_000;
+const SEE_THROUGH_INDEX = 2;
+const PLAIN_AND_SEE_THROUGH_SRGB = Uint8Array.of(200, 0, 0, 0, 0, 200, 201, 26, 9);
+const EDGE_ID_MODULUS = 2048;
+const HELD_ITEM = 7;
+const MOST_MERGED_BYTES = 48_000_000;
+const HEAVY_TRIANGLES = 550;
+const HEAVY_PARTS = 40;
+const HEAVY_SQUARE_CHUNKS = 5;
+const HEAVY_SQUARE_VIEW_RISE = 3_000;
+const OUT_OF_SIGHT_LDU = 1_000 * CHUNK_LDU;
+
+function restingBackend(parts: ReadonlyArray<PartAsset> = [part("a", 20), part("b", 30)]) {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts, studPrimitives: [stud()] },
+    colors: plasticColors(PLAIN_AND_SEE_THROUGH_SRGB, Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT)),
+    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  });
+  backend.setFarStuds([stud()]);
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  backend["renderer"] = {
+    info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
+    render: () => undefined,
+  } as unknown as WebGPURenderer;
+  backend.forceTier("mid");
+  return backend;
+}
+
+function handedAndSeeThroughChunk(owner = 0): ChunkInstances {
+  const placed = [...HANDED_TRANSFORMS, ...HANDED_TRANSFORMS, translatedX(IDENTITY, 240)];
+  const last = placed.length - 1;
+  const { studs } = handedChunk();
+  return {
+    originX: 0,
+    originZ: 0,
+    count: placed.length,
+    partIndex: Uint16Array.from(placed, (_, i) => (i < HANDED_TRANSFORMS.length ? 0 : 1)),
+    colorIndex: Uint16Array.from(placed, (_, i) => (i === last ? SEE_THROUGH_INDEX : i % 2)),
+    matrices: Float32Array.from(placed.flat()),
+    owners: new Uint32Array(placed.length).fill(owner),
+    studs,
+    studOwners: new Uint32Array(studs.count).fill(owner),
+  };
+}
+
+function rest(backend: ThreeSceneBackend): void {
+  backend.renderFrame(frameStats());
+  vi.advanceTimersByTime(WELL_PAST_REST_MS);
+  backend.renderFrame(frameStats());
+}
+
+function shownMeshes(group: Object3D): Mesh[] {
+  return group.children.filter((child) => child instanceof Mesh).filter(({ visible }) => visible);
+}
+
+function chunkMeshes(backend: ThreeSceneBackend): Mesh[] {
+  return shownMeshes(placedRecord(backend).group);
+}
+
+function isMergedMesh(object: Object3D): boolean {
+  return object instanceof Mesh && !(object instanceof InstancedMesh || object instanceof StudMesh);
+}
+
+function mergedMeshes(backend: ThreeSceneBackend): Mesh[] {
+  const chunks: Map<number, PlacedRecord> = backend["chunks"];
+  return Array.from(chunks.values())
+    .flatMap(({ group }) => shownMeshes(group))
+    .filter(isMergedMesh);
+}
+
+function outlineIdText(edgeId: number, instance: number): string {
+  const slotOffset = edgeId % EDGE_ID_MODULUS;
+  return `${Math.floor(edgeId / EDGE_ID_MODULUS)}/${(instance + slotOffset) % EDGE_ID_MODULUS}`;
+}
+
+function vectorText(vector: Vector3): string {
+  return vector
+    .toArray()
+    .map((value) => (Math.round(value * 1e4) / 1e4 + 0).toString())
+    .join(" ");
+}
+
+function cornersText(
+  geometry: BufferGeometry,
+  matrix: Matrix4,
+  lookOf: (vertex: number) => string,
+): string[] {
+  const { index } = geometry;
+  if (!index) throw new Error("drawn geometry has no index");
+  const positions = geometry.getAttribute("position");
+  const normals = geometry.getAttribute("normal");
+  const normalMatrix = new Matrix3().getNormalMatrix(matrix);
+  const corners = Array.from({ length: index.count }, (_, c) => {
+    const vertex = index.getX(c);
+    const at = new Vector3().fromBufferAttribute(positions, vertex).applyMatrix4(matrix);
+    const normal = new Vector3()
+      .fromBufferAttribute(normals, vertex)
+      .applyNormalMatrix(normalMatrix);
+    return `${vectorText(at)} facing ${vectorText(normal)} ${lookOf(vertex)}`;
+  });
+  return Array.from({ length: corners.length / 3 }, (_, t) =>
+    corners.slice(t * 3, t * 3 + 3).join(", "),
+  );
+}
+
+function drawnPartTriangles(backend: ThreeSceneBackend): string[] {
+  return chunkMeshes(backend)
+    .flatMap((mesh) => {
+      if (mesh instanceof StudMesh) return [];
+      if (mesh instanceof ColorIndexedMesh) {
+        return Array.from({ length: mesh.count }, (_, i) => {
+          const matrix = new Matrix4().fromArray(mesh.instanceMatrix.array, i * 16);
+          const look = `colour ${mesh.instanceColorIndex.getX(i)} id ${outlineIdText(edgeIdOf(mesh), i)}`;
+          return cornersText(mesh.geometry, matrix, () => look);
+        }).flat();
+      }
+      const looks = mesh.geometry.getAttribute("mergedColorAndEdge");
+      return cornersText(
+        mesh.geometry,
+        new Matrix4(),
+        (vertex) => `colour ${looks.getX(vertex)} id ${outlineIdText(looks.getY(vertex), 0)}`,
+      );
+    })
+    .toSorted();
+}
+
+function drawnKinds(backend: ThreeSceneBackend) {
+  const meshes = chunkMeshes(backend);
+  const rows = meshes.filter((mesh) => mesh instanceof ColorIndexedMesh);
+  return {
+    merged: mergedMeshes(backend).length,
+    plainRows: rows.filter((mesh) => !materialOf(mesh).transparent).length,
+    seeThroughRows: rows.filter((mesh) => materialOf(mesh).transparent).length,
+    studRows: meshes.filter((mesh) => mesh instanceof StudMesh).length,
+  };
+}
+
+function heavyPart(id: string): PartAsset {
+  const vertices = Array.from({ length: HEAVY_TRIANGLES * 3 }, (_, v) => v);
+  return {
+    ...part(id, 20),
+    mesh: {
+      positions: Float32Array.from(vertices.flatMap((v) => [v % 20, (v * 7) % 20, (v * 3) % 20])),
+      normals: Float32Array.from(vertices.flatMap(() => [0, 0, 1])),
+      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.from(vertices) }],
+    },
+  };
+}
+
+function geometryBytes(geometry: BufferGeometry): number {
+  const attributes = [geometry.getAttribute("position"), geometry.getAttribute("normal")];
+  return [geometry.index, ...attributes, geometry.getAttribute("mergedColorAndEdge")].reduce(
+    (bytes, attribute) => bytes + (attribute?.array.byteLength ?? 0),
+    0,
+  );
+}
+
+describe("a mid chunk whose rows have rested", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("draws its plain parts as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, and leaves its see-through parts and studs in their own rows", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, handedAndSeeThroughChunk());
+    backend.renderFrame(frameStats());
+    const before = { kinds: drawnKinds(backend), triangles: drawnPartTriangles(backend) };
+
+    rest(backend);
+
+    expect(before.kinds.plainRows).toBeGreaterThan(1);
+    expect(drawnKinds(backend)).toEqual({ ...before.kinds, merged: 1, plainRows: 0 });
+    expect(drawnPartTriangles(backend)).toEqual(before.triangles);
+  });
+
+  it("asks for no frame until its rows have rested, and for none once they are merged", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, handedAndSeeThroughChunk());
+    drawUntilRest(backend);
+    const waiting = backend.needsFrame();
+    vi.advanceTimersByTime(WELL_PAST_REST_MS);
+    const rested = backend.needsFrame();
+    drawUntilRest(backend);
+
+    expect({ waiting, rested, after: backend.needsFrame(), ...drawnKinds(backend) }).toMatchObject({
+      waiting: false,
+      rested: true,
+      after: false,
+      merged: 1,
+    });
+  });
+
+  it.each<{ readonly how: string; readonly change: (backend: ThreeSceneBackend) => void }>([
+    {
+      how: "is edited",
+      change: (backend) => backend.setChunk(1, handedChunk(HANDED_REBUILD_SHIFT_LDU)),
+    },
+    { how: "is drawn near", change: (backend) => backend.forceTier("near") },
+    { how: "is drawn far", change: (backend) => backend.forceTier("far") },
+    {
+      how: "holds an item with a part still loading",
+      change: (backend) => backend.expectMesh(1, "far"),
+    },
+    {
+      how: "gets another mesh for one of its parts",
+      change: (backend) => backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]),
+    },
+  ])("draws row by row again as soon as it $how", ({ change }) => {
+    const rested = restingBackend();
+    rested.setChunk(1, handedAndSeeThroughChunk(HELD_ITEM));
+    rest(rested);
+    const merged = mergedMeshes(rested).length;
+    change(rested);
+    const neverRested = restingBackend();
+    neverRested.setChunk(1, handedAndSeeThroughChunk(HELD_ITEM));
+    neverRested.renderFrame(frameStats());
+    change(neverRested);
+
+    expect(merged).toBe(1);
+    expect(chunkMeshes(rested).map(chunkRowText)).toEqual(
+      chunkMeshes(neverRested).map(chunkRowText),
+    );
+  });
+
+  it("draws its merged mesh again on returning to mid, and disposes it once when the chunk is removed", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, handedAndSeeThroughChunk());
+    rest(backend);
+    const [merged] = mergedMeshes(backend);
+    if (!merged) throw new Error("the chunk wasn't merged");
+    const disposed = vi.fn<() => void>();
+    merged.geometry.addEventListener("dispose", disposed);
+    backend.forceTier("near");
+    backend.forceTier("mid");
+    const returned = mergedMeshes(backend);
+    const keptWhileAway = disposed.mock.calls.length;
+
+    backend.deleteChunk(1);
+
+    expect({
+      same: returned.length === 1 && returned[0] === merged,
+      keptWhileAway,
+      disposed: disposed.mock.calls.length,
+      left: mergedMeshes(backend).length,
+    }).toEqual({ same: true, keptWhileAway: 0, disposed: 1, left: 0 });
+  });
+
+  it("keeps merged meshes within their memory budget however many chunks rest, taking room for the chunks in view from those that have left mid", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    backend.forceTier(null);
+    const everyPart = chunkWith(parts.map((_, i) => ({ part: i })));
+    const mergedInView = (squareX: number) => {
+      const x = squareX + (HEAVY_SQUARE_CHUNKS * CHUNK_LDU) / 2;
+      showView(backend, x, HEAVY_SQUARE_VIEW_RISE, x - squareX, x, 0, x - squareX + 1);
+      rest(backend);
+      const chunks: Map<number, PlacedRecord> = backend["chunks"];
+      const held = Array.from(chunks.values()).flatMap(({ group }) =>
+        group.children.filter((child): child is Mesh => isMergedMesh(child)),
+      );
+      return {
+        shown: mergedMeshes(backend).length,
+        bytes: held.reduce((sum, { geometry }) => sum + geometryBytes(geometry), 0),
+      };
+    };
+    for (let i = 0; i < HEAVY_SQUARE_CHUNKS ** 2; i++) {
+      const originX = (i % HEAVY_SQUARE_CHUNKS) * CHUNK_LDU;
+      const originZ = Math.floor(i / HEAVY_SQUARE_CHUNKS) * CHUNK_LDU;
+      backend.setChunk(2 * i, { ...everyPart, originX, originZ });
+      backend.setChunk(2 * i + 1, { ...everyPart, originX: originX + OUT_OF_SIGHT_LDU, originZ });
+    }
+
+    const first = mergedInView(0);
+    const second = mergedInView(OUT_OF_SIGHT_LDU);
+
+    expect(first.shown).toBeLessThan(HEAVY_SQUARE_CHUNKS ** 2);
+    expect(first.bytes).toBeGreaterThan(MOST_MERGED_BYTES / 2);
+    expect(first.bytes).toBeLessThanOrEqual(MOST_MERGED_BYTES);
+    expect(second.shown).toBe(first.shown);
+    expect(second.bytes).toBeLessThanOrEqual(MOST_MERGED_BYTES);
+  });
+});
