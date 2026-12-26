@@ -1,5 +1,6 @@
 import {
   STUD_LDU,
+  isWithinReachLdu,
   addExactRational,
   divideExactRational,
   exactRational,
@@ -39,6 +40,7 @@ import webColors from "./dotnet-web-colors.json" with { type: "json" };
 type BlueBrickNoteAnchor = "center" | "from" | "to";
 
 export type BlueBrickNoteIssue =
+  | { readonly kind: "skippedLayer"; readonly position: number; readonly layerType: string }
   | { readonly kind: "gridLayer"; readonly layer: number }
   | { readonly kind: "renamedLayer"; readonly layer: number; readonly name: string }
   | { readonly kind: "ungrouped"; readonly layer: number; readonly groups: number }
@@ -257,10 +259,9 @@ function simpleOutlines(cells: ReadonlyArray<GridPoint>): GridPoint[][] {
       if (only) outlines.push(corners(only));
       continue;
     }
-    pending.push(
-      ...components(piece.filter(([x]) => x < cut)),
-      ...components(piece.filter(([x]) => x >= cut)),
-    );
+    for (const side of [piece.filter(([x]) => x < cut), piece.filter(([x]) => x >= cut)]) {
+      for (const part of components(side)) pending.push(part);
+    }
   }
   return outlines;
 }
@@ -362,6 +363,14 @@ function eventOf(
   return kept.length === 0 ? null : kept.reduce((event, field) => ({ ...event, ...field }));
 }
 
+function skippedLayers(map: BlueBrickMap): BlueBrickNoteIssue[] {
+  return map.issues.flatMap((issue) =>
+    issue.kind === "skippedLayer"
+      ? [{ kind: "skippedLayer", position: issue.position, layerType: issue.layerType }]
+      : [],
+  );
+}
+
 function layerTable(
   map: BlueBrickMap,
   issues: BlueBrickNoteIssue[],
@@ -405,8 +414,47 @@ function moved(
   return x.exact && z.exact ? [] : [{ kind: "moved", layer, item, at, dx: x.shift, dz: z.shift }];
 }
 
+interface BlueBrickArea {
+  readonly x: BlueBrickDecimal;
+  readonly y: BlueBrickDecimal;
+  readonly width: BlueBrickDecimal;
+  readonly height: BlueBrickDecimal;
+}
+
+export function blueBrickCentre({ x, y, width, height }: BlueBrickArea): {
+  readonly x: number;
+  readonly z: number;
+} {
+  return {
+    x: inLdu(middle(x, width), STUD_LDU).value,
+    z: inLdu(middle(y, height), STUD_LDU).value,
+  };
+}
+
+export function blueBrickAreaBeyondReach({ x, y, width, height }: BlueBrickArea): boolean {
+  return [
+    exact(x),
+    addExactRational(exact(x), exact(width)),
+    exact(y),
+    addExactRational(exact(y), exact(height)),
+  ].some((edge) => !isWithinReachLdu(inLdu(edge, STUD_LDU).value));
+}
+
+export function blueBrickDecimalInRange(value: BlueBrickDecimal): boolean {
+  return Number.isFinite(exactRationalToFloat64(exact(value)));
+}
+
+export function blueBrickAreaInRange({ x, y, width, height }: BlueBrickArea): boolean {
+  return [
+    exact(x),
+    addExactRational(exact(x), exact(width)),
+    exact(y),
+    addExactRational(exact(y), exact(height)),
+  ].every((edge) => Number.isFinite(inLdu(edge, STUD_LDU).value));
+}
+
 export function blueBrickNotes(map: BlueBrickMap): BlueBrickNotes {
-  const issues: BlueBrickNoteIssue[] = [];
+  const issues: BlueBrickNoteIssue[] = skippedLayers(map);
   const notes: NoteRecordV2[] = [];
   const { layers, layerIds } = layerTable(map, issues);
   const add = (layer: number, item: number, note: NoteRecordV2): boolean => {

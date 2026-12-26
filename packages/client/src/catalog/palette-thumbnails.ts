@@ -139,6 +139,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
       return await this.renderer.renderThumbnail(source);
     } catch (error) {
       this.notDrawn(itemId, error);
+      if (error instanceof ImportCancelled) this.request(itemId);
       return null;
     }
   }

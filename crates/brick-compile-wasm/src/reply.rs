@@ -704,7 +704,7 @@ impl From<StudioError> for Reply {
                 StudioError::Empty => "empty",
                 StudioError::Incomplete => "incomplete",
                 StudioError::LdrawText => "ldrawText",
-                StudioError::NotZip(_) => "notZip",
+                StudioError::NotZip(_) | StudioError::TooLong => "notZip",
                 StudioError::Encrypted => "encrypted",
                 StudioError::NoModel { .. } => "noModel",
             },

@@ -4,6 +4,7 @@ import {
   BundleManifest,
   LevelCrossingFacts,
   LibraryEndFaces,
+  LibraryPins,
   OmrLibraryPin,
   SectionVocabularyFile,
   TablePlane,
@@ -193,6 +194,7 @@ import {
   attachShadowLibrary,
   attachLibraryFiles,
   attachElementExistence,
+  attachOmrErrata,
   attachLibraryParts,
   attachOmrSets,
   attachRealSetInputs,
@@ -353,7 +355,7 @@ async function paletteAndFixtureModels(palette: Palette): Promise<ReadonlyArray<
 async function restoreModels(palette: Palette): Promise<void> {
   const { present, downloaded, pruned } = await restoreFiles(
     palette.omrSource,
-    omrFiles(await paletteAndFixtureModels(palette)),
+    omrFiles(await paletteAndFixtureModels(palette), await readOmrErrata(omrErrataPath)),
     omrRoot,
   );
   process.stdout.write(
@@ -421,6 +423,7 @@ async function closureRoots(
         ...e2e.picks.map(({ part }) => `${part}.dat`),
         ...writtenLibraryReferences(e2e.written, library),
         ...RUST_TEST_LIBRARY_PARTS,
+        ...(await joiningParts()).map((part) => `${part}.dat`),
       ],
     ),
     vocabularySnaps: inferred.vocabularySnaps,
@@ -603,7 +606,12 @@ async function verifyCommand(): Promise<void> {
       lock.files,
     )),
     ...(await verifyModels(await paletteAndFixtureModels(palette), modelRoots)),
-    ...(await verifyOmrErrata(await readOmrErrata(omrErrataPath), palette.models, modelRoots)),
+    ...(await verifyOmrErrata(
+      await readOmrErrata(omrErrataPath),
+      palette.models,
+      modelRoots,
+      await readOmrLibrary(),
+    )),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "crosswalk")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "inventory-check")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "categories")),
@@ -1472,6 +1480,12 @@ interface SharedBuild {
   readonly outlines: CatalogOutlines;
 }
 
+async function joiningParts(): Promise<ReadonlyArray<string>> {
+  const path = join(repoRoot, BUNDLE_DATA_FILES.libraryPins);
+  return decodedOrThrow(decode(LibraryPins, JSON.parse(await readFile(path, "utf8"))), path)
+    .joining;
+}
+
 const SEARCH_FILES_LOD: BundleLod = "standard";
 
 async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
@@ -1530,6 +1544,8 @@ async function buildLod(
     join(repoRoot, BUNDLE_DATA_FILES.trackCatalog),
     "--part-roles",
     partRolesPath,
+    "--joining-parts",
+    join(repoRoot, BUNDLE_DATA_FILES.libraryPins),
   ]);
   await attachPierCourseColors(
     join(out, MANIFEST_FILE),
@@ -1548,6 +1564,7 @@ async function buildLod(
   await attachRealSets(out, shared.realSets, new ElementExistence(shared.elementExistence.file));
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
+  await attachOmrErrata(out, await readOmrErrata(omrErrataPath));
   if (offersSearchFiles) {
     await attachLibraryParts(out, shared.libraryParts.file);
     await attachOmrSets(out, shared.omrSets.file);

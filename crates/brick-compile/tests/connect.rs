@@ -6,10 +6,10 @@ use brick_compile::compile::stud_primitives_from_table;
 #[cfg(not(target_os = "wasi"))]
 use brick_connect::SPHERE;
 use brick_connect::{
-    engaged_offset, mating_faces, Caps, Connector, FacePose, FaceSection, Gender, Grid, MatingFace,
-    PosedFace, Section, SectionShape, Shape, SnapShape, Source, Status, Unreadable, BOX, CAP_FAR,
-    CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS,
-    MALE_FINGER, ROUND, SQUARE,
+    engaged_offset, mating_faces, Caps, Connector, FacePose, FaceSection, Gender, Grid, Mate,
+    MatingFace, PosedFace, Section, SectionShape, Shape, SnapShape, Source, Status, Unreadable,
+    BOX, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT,
+    FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
@@ -251,7 +251,7 @@ fn lower_tiers_fill_only_empty_slots_and_never_slots_a_clear_wiped() {
          1 16 0 0 80 1 0 0 0 1 0 0 0 1 old.dat\n\
          1 16 0 0 -10 {TOWARD_PLUS_Z} end.dat\n\
          1 16 0 0 10 {TOWARD_MINUS_Z} end.dat\n\
-         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
+         0 BFC INVERTNEXT\n         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
     );
     let [probe, probe_wall] = stud_probe();
     let library = memory(&[
@@ -391,7 +391,7 @@ fn published_records_keep_one_face_per_exact_slot_and_receptor_from_the_highest_
          1 16 0 0 0 1 0 0 0 1 0 0 0 1 zz-body.dat\n\
          1 16 0 0 -10 {TOWARD_PLUS_Z} end.dat\n\
          1 16 0 0 10 {TOWARD_MINUS_Z} end.dat\n\
-         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
+         0 BFC INVERTNEXT\n         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
     );
     let [probe, probe_wall] = stud_probe();
     let library = memory(&[
@@ -532,12 +532,123 @@ fn a_partly_held_connector_keeps_a_free_male_face_without_deciding_its_end() {
         .any(|issue| matches!(issue, Issue::FreeFaceWithheld { .. })));
 }
 
+#[test]
+fn a_shadow_stud_the_part_does_not_draw_is_withheld_and_reported() {
+    let block = "0 Block\n0 BFC CERTIFY CCW\n1 16 0 8 0 20 0 0 0 -8 0 0 0 20 box5.dat\n";
+    let stud = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat\n";
+    let post = |radius: u8| {
+        format!(
+            "1 16 0 -4 0 {radius} 0 0 0 4 0 0 0 {radius} 4-4cyli.dat\n\
+             1 16 0 -4 0 {radius} 0 0 0 1 0 0 0 {radius} 4-4disc.dat\n"
+        )
+    };
+    let four_studs = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [grid=C 2 C 2 20 20]\n";
+    let middle_stud = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4]\n";
+    let copied = format!("0 !LDCAD SNAP_INCL [ref=zz-plain.dat]\n{middle_stud}");
+    let sunken = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=0 12 0]\n";
+    let cases = [
+        (
+            "parts/zz-plain.dat",
+            custom_plate(2, 2, &[]),
+            four_studs,
+            vec![],
+        ),
+        (
+            "parts/zz-jumper.dat",
+            format!("{block}{stud}"),
+            copied.as_str(),
+            vec![
+                [-10.0, 0.0, 10.0],
+                [-10.0, 0.0, -10.0],
+                [10.0, 0.0, 10.0],
+                [10.0, 0.0, -10.0],
+            ],
+        ),
+        (
+            "parts/zz-bare.dat",
+            block.to_string(),
+            middle_stud,
+            vec![[0.0, 0.0, 0.0]],
+        ),
+        (
+            "parts/zz-wide-post.dat",
+            format!("{block}{}", post(7)),
+            middle_stud,
+            vec![],
+        ),
+        (
+            "parts/zz-thin-post.dat",
+            format!("{block}{}", post(4)),
+            middle_stud,
+            vec![],
+        ),
+        ("parts/zz-sunken.dat", block.to_string(), sunken, vec![]),
+        (
+            "parts/zz-no-facing.dat",
+            block.replace("0 BFC CERTIFY CCW\n", "") + &post(7),
+            middle_stud,
+            vec![],
+        ),
+    ];
+    let library = with_parts(
+        pinned("ldraw"),
+        &cases
+            .iter()
+            .map(|(part, text, _, _)| (*part, text.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let shadow = memory(
+        &cases
+            .iter()
+            .map(|(part, _, snaps, _)| (*part, *snaps))
+            .collect::<Vec<_>>(),
+    );
+    let table: Value =
+        serde_json::from_str(&fs::read_to_string(table_path()).expect("table")).expect("json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
+        InferredFeatures::new(
+            &library,
+            shadow_vocabulary(&pinned("ldcad-shadow")),
+            "p/stud.dat",
+        )
+        .expect("the pinned stud measures"),
+    );
+    for (part, _, _, undrawn) in cases {
+        let extraction = extractor.extract(part);
+        let reported: Vec<Vec3> = extraction
+            .issues
+            .iter()
+            .filter_map(|issue| match issue {
+                Issue::UndrawnPlug { plug } => Some(plug.origin),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reported, undrawn, "{part}");
+        let claimed = faces_of(&extraction.connectors);
+        let published = PartRecords::of(&extraction).connectivity.faces;
+        assert!(
+            claimed
+                .iter()
+                .filter(|face| face.source == Source::Shadow && !undrawn.contains(&face.origin))
+                .all(|face| published.contains(face)),
+            "{part}"
+        );
+        assert!(
+            published.iter().all(|face| !undrawn.contains(&face.origin)),
+            "{part}"
+        );
+        assert!(!claimed.is_empty(), "{part}");
+    }
+}
+
 fn peghole_pair(at_free_end: &str) -> String {
     format!(
         "0 Peghole Pair\n0 BFC CERTIFY CCW\n\
          1 16 0 0 10 1 0 0 0 0 1 0 -1 0 peghole.dat\n\
          1 16 0 0 -10 1 0 0 0 0 1 0 1 0 peghole.dat\n\
-         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n{at_free_end}"
+         0 BFC INVERTNEXT\n         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n{at_free_end}"
     )
 }
 
@@ -2110,6 +2221,87 @@ fn a_face_already_held_gets_no_second_receptor() {
             ..
         }
     )));
+}
+
+#[test]
+fn a_bore_in_a_socket_twice_as_wide_is_a_receptor_of_its_own_and_a_closer_reading_is_the_same_hole()
+{
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            ("parts/socketed.dat", custom_plate(2, 2, &[])),
+            ("parts/reread.dat", custom_plate(2, 2, &[])),
+            ("parts/snug.dat", custom_plate(2, 2, &[])),
+        ],
+    );
+    let centre = |sections: &str| {
+        format!("0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs={sections}] [pos=0 8 0]\n")
+    };
+    let shadow = with_parts(
+        pinned("ldcad-shadow"),
+        &[
+            ("parts/socketed.dat", centre("S 16 4")),
+            ("parts/reread.dat", centre("S 6 4")),
+            ("parts/snug.dat", centre("R 8 4")),
+        ],
+    );
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, tube_table()),
+        InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+            .expect("the pinned stud measures"),
+    );
+    let mut at_the_centre = |path: &str| -> Vec<MatingFace> {
+        let records = PartRecords::of(&extractor.extract(path));
+        records
+            .connectivity
+            .faces
+            .into_iter()
+            .chain(records.connectors.faces)
+            .filter(|face| face.gender == Gender::Female && face.origin == [0.0, -8.0, 0.0])
+            .collect()
+    };
+    let read = |faces: &[MatingFace]| -> Vec<(Source, u8, f64)> {
+        faces
+            .iter()
+            .map(|face| (face.source, face.sections[0].code, face.sections[0].size))
+            .collect()
+    };
+    let socketed = at_the_centre("parts/socketed.dat");
+    assert_eq!(
+        read(&socketed),
+        vec![
+            (Source::Shadow, SQUARE, 16.0),
+            (Source::Inferred, ROUND, 6.0)
+        ]
+    );
+    assert_eq!(
+        read(&at_the_centre("parts/reread.dat")),
+        vec![(Source::Shadow, SQUARE, 6.0)]
+    );
+    assert_eq!(
+        read(&at_the_centre("parts/snug.dat")),
+        vec![(Source::Shadow, ROUND, 8.0)]
+    );
+    let stud = SnapShape::new(
+        CAP_ROOT,
+        false,
+        None,
+        &[FaceSection {
+            code: ROUND,
+            size: 6.0,
+            length: 4.0,
+        }],
+    )
+    .expect("a stud");
+    let grips: Vec<bool> = socketed
+        .iter()
+        .map(|face| {
+            let receptor = SnapShape::of_face(face).expect("a readable receptor");
+            Mate::new(&stud, &receptor).offsets().contains(0)
+        })
+        .collect();
+    assert_eq!(grips, vec![false, true]);
 }
 
 #[test]

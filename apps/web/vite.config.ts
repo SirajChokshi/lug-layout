@@ -1,10 +1,18 @@
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, loadEnv, type Connect, type HtmlTagDescriptor, type Plugin } from "vite";
+import {
+  build,
+  defineConfig,
+  loadEnv,
+  type Connect,
+  type HtmlTagDescriptor,
+  type Plugin,
+} from "vite";
 import {
   BUNDLE_MANIFEST_FILE_PATTERN,
   EDITOR_LOD,
@@ -176,6 +184,105 @@ const bundleCacheHeaders: Plugin = {
   },
 };
 
+const OFFLINE_WORKER_SOURCE = fileURLToPath(new URL("./src/offline-worker.ts", import.meta.url));
+const OFFLINE_WORKER_PATH = "/offline-worker.js";
+const OFFLINE_SHELL_SLOT = /\bOFFLINE_SHELL\b/gu;
+const GITHUB_RAW_ROOT = "https://raw.githubusercontent.com/";
+
+function directoryUrl(url: string): string {
+  return url.replace(/\/?$/u, "/");
+}
+
+function offlineDataRoots(env: Record<string, string>, remote: RemoteBundle | null): string[] {
+  const bucket = remote === null ? "/" : directoryUrl(remote.baseUrl);
+  const ldraw = env["VITE_LDRAW_LIBRARY_BASE_URL"] ?? "";
+  const roots = [
+    ...(remote === null
+      ? ["/bundle/", "/library-bake/", "/library-connectors/", "/shadow-library/"]
+      : [bucket]),
+    ...[
+      "VITE_LIBRARY_BAKE_BASE_URL",
+      "VITE_LIBRARY_CONNECTORS_BASE_URL",
+      "VITE_SHADOW_LIBRARY_BASE_URL",
+    ].flatMap((name) => {
+      const value = env[name];
+      return value === undefined || value === "" ? [] : [directoryUrl(value)];
+    }),
+    GITHUB_RAW_ROOT,
+    ...(ldraw === "" ? [] : [directoryUrl(ldraw)]),
+  ];
+  return [...new Set(roots)];
+}
+
+async function bundledOfflineWorker(): Promise<string> {
+  const output = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      write: false,
+      target: "es2022",
+      rolldownOptions: {
+        input: OFFLINE_WORKER_SOURCE,
+        output: { format: "es", codeSplitting: false },
+      },
+    },
+  });
+  const results = Array.isArray(output) ? output : [output];
+  for (const result of results) {
+    if (!("output" in result)) continue;
+    for (const chunk of result.output) {
+      if (chunk.type === "chunk" && chunk.isEntry) return chunk.code;
+    }
+  }
+  throw new Error("the offline worker did not bundle");
+}
+
+function offlineShell(dataRoots: readonly string[]): Plugin {
+  let bundled = "";
+  return {
+    name: "brr-offline-shell",
+    apply: "build",
+    async buildStart() {
+      bundled = await bundledOfflineWorker();
+    },
+    transform: {
+      order: "pre",
+      handler(code) {
+        return code.includes('"./offline-worker.ts"')
+          ? code.replace(
+              'new URL("./offline-worker.ts", import.meta.url)',
+              `new URL(${JSON.stringify(OFFLINE_WORKER_PATH)}, location.href)`,
+            )
+          : null;
+      },
+    },
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        const files = Object.keys(bundle);
+        const shell = [
+          "/index.html",
+          ...files
+            .filter((file) => file.startsWith("assets/"))
+            .map((file) => `/${encodeURI(file)}`)
+            .toSorted(),
+        ];
+        const slots = bundled.match(OFFLINE_SHELL_SLOT) ?? [];
+        if (slots.length === 0) throw new Error("the offline worker has no OFFLINE_SHELL slot");
+        const version = createHash("sha256")
+          .update(JSON.stringify({ shell, dataRoots }))
+          .digest("hex")
+          .slice(0, 16);
+        const patched = bundled.replace(
+          OFFLINE_SHELL_SLOT,
+          JSON.stringify({ version, shell, dataRoots }),
+        );
+        this.emitFile({ type: "asset", fileName: OFFLINE_WORKER_PATH.slice(1), source: patched });
+      },
+    },
+  };
+}
+
 function remoteBundleOf(env: Record<string, string>): RemoteBundle | null {
   const baseUrl = env["VITE_BUNDLE_BASE_URL"] ?? "";
   const remote = ABSOLUTE_HTTP_URL.test(baseUrl);
@@ -233,8 +340,21 @@ export default defineConfig(({ mode, isPreview }) => {
         : {},
     plugins:
       remote === null
-        ? [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell]
-        : [react(), wasmModulesBuilt, bundleCacheHeaders, shell],
+        ? [
+            react(),
+            wasmModulesBuilt,
+            bundleCacheHeaders,
+            libraryBakeFiles,
+            shell,
+            offlineShell(offlineDataRoots(env, remote)),
+          ]
+        : [
+            react(),
+            wasmModulesBuilt,
+            bundleCacheHeaders,
+            shell,
+            offlineShell(offlineDataRoots(env, remote)),
+          ],
     worker: { plugins: () => [wasmModulesBuilt] },
     publicDir: remote === null ? assetBundleRoot : false,
     build: {

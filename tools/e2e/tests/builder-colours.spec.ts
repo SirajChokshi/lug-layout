@@ -43,7 +43,7 @@ test("a coordinator colours the 2D plan by builder, sees which of a user's own m
   await editor.escape();
 
   await page.locator(".builders-panel > summary").click();
-  await expect(page.getByLabel("Colour the 2D plan by builder")).toHaveCount(0);
+  await expect(page.getByLabel("Colour by builder")).toHaveCount(0);
   for (const name of ["Ada", "Grace"]) {
     await page.locator('.builders-panel input[aria-label="New builder\'s name"]').fill(name);
     await page.getByRole("button", { name: "Add builder" }).click();
@@ -64,7 +64,7 @@ test("a coordinator colours the 2D plan by builder, sees which of a user's own m
   await page.locator('[data-action="fit-all"]').click();
   await page.screenshot({ path: test.info().outputPath("own-colours.png") });
 
-  await page.getByLabel("Colour the 2D plan by builder").check();
+  await page.getByLabel("Colour by builder").check();
   await page.locator(".canvas-key > summary").click();
   await expect
     .poll(() => builderKey(page))

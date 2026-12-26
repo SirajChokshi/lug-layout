@@ -139,9 +139,10 @@ test("the hall's Main plan sheet states, in one title line, the verdict the plan
 }) => {
   const { panel } = await hallOfTwoPlans(page);
   await panel.locator("> select").selectOption({ index: 0 });
-  const tally = panel.locator("[data-plan-errors]");
+  const active = await panel.getAttribute("data-active-plan");
+  const tally = page.locator(`.layout-checks [data-plan-check="${active}"] [data-plan-errors]`);
   const errors = Number(await tally.getAttribute("data-plan-errors"));
-  const shown = (await tally.textContent()) ?? "";
+  const shown = (await tally.locator("[data-plan-verdict-text]").textContent()) ?? "";
   const texts = await mainSheetTexts(page);
   const listed = Number(await panel.locator("[data-not-made]").getAttribute("data-not-made"));
   const notMadeYet = texts

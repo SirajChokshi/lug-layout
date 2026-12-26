@@ -15,6 +15,7 @@ export function loadSession(
   const built = simTrackFromGraph(load.graph, load.routeSegments, load.routeLifts ?? []);
   const scenario: SimScenario = {
     track: built.track,
+    ...(load.switchStates ? { switchStates: load.switchStates } : {}),
     capacity: load.capacity,
     trains: load.trains,
     railway: {

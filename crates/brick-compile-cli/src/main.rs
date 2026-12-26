@@ -23,7 +23,7 @@ use brick_compile_cli::shipped::{
     acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
 };
 use brick_compile_cli::{
-    read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
+    read_json, read_section_vocabulary, stem, strings, verified_patch_paths, LazyLibrary,
 };
 use brick_extract::TechnicPrimitives;
 use brick_extract::{
@@ -76,6 +76,7 @@ struct Args {
     third_party_root: Option<PathBuf>,
     track_catalog: Option<PathBuf>,
     part_roles: PathBuf,
+    joining_parts: PathBuf,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -111,6 +112,7 @@ fn parse_args() -> Result<Args, String> {
         third_party_root: values.get("--third-party-root").map(PathBuf::from),
         track_catalog: values.get("--track-catalog").map(PathBuf::from),
         part_roles: take("--part-roles")?.into(),
+        joining_parts: take("--joining-parts")?.into(),
     })
 }
 
@@ -456,7 +458,12 @@ fn part_cells<'s, L: Library>(
         .lattice(&baked.instances, &drawn_shapes)
         .map_err(|e| format!("{reference}: {e}"))?;
     let cover = baker
-        .cover(&baked.instances, lattice.as_ref(), CoverShard::WHOLE)
+        .cover(
+            &baked.instances,
+            &drawn_shapes,
+            lattice.as_ref(),
+            CoverShard::WHOLE,
+        )
         .map_err(|e| format!("{reference}: {e}"))?;
     let per_instance = vec![sites; baked.instances.len()];
     let found = unseatable(&baked.instances, &per_instance);
@@ -781,6 +788,43 @@ fn connector_records<L: Library, S: Library>(
         );
     }
     Ok(indexes)
+}
+
+struct JoiningParts {
+    ids: Vec<String>,
+    unbundled: Vec<Value>,
+}
+
+fn joining_parts<L: Library>(
+    library: &L,
+    listing: &Value,
+    bundled: &[Value],
+    credits: &mut BTreeMap<String, Value>,
+) -> Result<JoiningParts, String> {
+    let known: BTreeSet<&str> = bundled
+        .iter()
+        .filter_map(|part| part["id"].as_str())
+        .collect();
+    let mut joining = JoiningParts {
+        ids: Vec::new(),
+        unbundled: Vec::new(),
+    };
+    for name in strings(listing, "joining")? {
+        let id = format!("{LDRAW_NAMESPACE}:{name}");
+        if !known.contains(id.as_str()) {
+            let path = format!("parts/{name}.dat");
+            let file = library
+                .parsed(&path)
+                .ok_or_else(|| format!("{path} joins pin holes but isn't pinned"))?;
+            let entry = credit(&path, &file.header);
+            joining
+                .unbundled
+                .push(json!({ "id": id, "path": path, "license": file.header.license }));
+            credits.entry(path).or_insert(entry);
+        }
+        joining.ids.push(id);
+    }
+    Ok(joining)
 }
 
 fn derived_track_parts(
@@ -1348,7 +1392,7 @@ fn run(args: &Args) -> Result<(), String> {
             Some(cached) => (cached["file"].clone(), cached["summary"].clone()),
             None => {
                 let cover = baker
-                    .cover(&drawn, lattice.as_ref(), CoverShard::WHOLE)
+                    .cover(&drawn, &drawn_shapes, lattice.as_ref(), CoverShard::WHOLE)
                     .map_err(|e| format!("{file}: {e}"))?;
                 let pair = (cover_json(&cover), cover_summary(&cover));
                 if let (Some(path), Lod::Standard) = (&cached, args.lod) {
@@ -1506,8 +1550,14 @@ fn run(args: &Args) -> Result<(), String> {
             )
             .map_err(|e| format!("{file}: {e}"))?;
             let whole = overlay.instances;
+            let whole_shapes = whole
+                .iter()
+                .map(|instance| overlay_baker.lattice_shape(&instance.part))
+                .collect::<Result<Vec<LatticeShape>, _>>()
+                .map_err(|e| format!("{file}: {e}"))?;
+            let drawn: Vec<&LatticeShape> = whole_shapes.iter().collect();
             let whole_cover = overlay_baker
-                .cover(&whole, lattice.as_ref(), CoverShard::WHOLE)
+                .cover(&whole, &drawn, lattice.as_ref(), CoverShard::WHOLE)
                 .map_err(|e| format!("{file}: {e}"))?;
             let mut whole_lattice = lattice_json.clone();
             if let Some(lattice) = &lattice {
@@ -1715,7 +1765,14 @@ fn run(args: &Args) -> Result<(), String> {
         }
         parts.push(summary);
     }
-    let indexes = connector_records(&mut extractor, &mut extractions, &parts, &args.out)?;
+    let joining = joining_parts(
+        &library,
+        &read_json(&args.joining_parts)?,
+        &parts,
+        &mut credits,
+    )?;
+    let recorded: Vec<Value> = parts.iter().chain(&joining.unbundled).cloned().collect();
+    let indexes = connector_records(&mut extractor, &mut extractions, &recorded, &args.out)?;
     let connectivity_source = &palette["connectivitySource"];
     let connectivity_index = json!({
         "package": "connectivity",
@@ -1773,6 +1830,7 @@ fn run(args: &Args) -> Result<(), String> {
         "compiler": compiler,
         "connectors": { "file": CONNECTOR_INDEX_FILE },
         "connectivity": { "file": CONNECTIVITY_INDEX_FILE },
+        "joiningParts": joining.ids,
         "rollingDiagnostics": { "file": ROLLING_DIAGNOSTICS_FILE },
         "pierCourses": pier_courses.json(),
     });

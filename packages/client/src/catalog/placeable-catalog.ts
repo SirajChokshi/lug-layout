@@ -4,6 +4,7 @@ import {
   PART_BUNDLE_LOADER,
   PART_CELL_HEIGHT_INTS,
   PART_CELL_PLAN_INTS,
+  directColorCode,
   undrawnPart,
   type IPartBundleLoader,
   type ModelPartCells,
@@ -65,6 +66,7 @@ import {
   type BundleIndex,
   type BundleLod,
   type BundleModelEntry,
+  type ModelErratum,
   type RealSetMatch,
   type NotDrawnSection,
   type OmrSetsFile,
@@ -156,6 +158,7 @@ import { RequestOrder } from "./request-order.ts";
 import {
   correctedCopyText,
   framedCopyText,
+  pinnedOmrText,
   type FramedPinnedFile,
   type RecordedCorrections,
 } from "./recorded-corrections.ts";
@@ -171,6 +174,7 @@ import {
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { ImportProgressRelay, type ImportProgressWatcher } from "./import-progress-relay.ts";
+import type { BuilderSwatch } from "../contributors/builder-paint.ts";
 
 export interface CatalogColorView {
   readonly code: number;
@@ -204,6 +208,7 @@ export interface CatalogItemView {
   readonly numbered?: NumberedName;
   readonly officialSet?: true;
   readonly trackBrushes?: ReadonlyArray<string>;
+  readonly laysParts?: ReadonlyArray<string>;
   readonly listing?: CatalogListing;
   readonly theme?: ReadonlyArray<string>;
   readonly assemblies?: SetAssemblies;
@@ -237,6 +242,11 @@ export type CheckedStuds =
       readonly studio: StudioReport | null;
       readonly instanceReference: Uint32Array | null;
     };
+
+export interface StudRecheck {
+  readonly pending: Placeable;
+  readonly checked: Promise<CheckedStuds>;
+}
 
 export interface RealSetUnread {
   readonly set: string;
@@ -355,6 +365,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   parts(): ReadonlyArray<PartAsset>;
   studPrimitiveBoxes(): ReadonlyArray<Float64Array>;
   colors(): ColorTable;
+  drawColors(srgbs: ReadonlyArray<number>): ReadonlyArray<BuilderSwatch>;
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
   realSetOf(ref: string): RealSetMatch | null;
@@ -373,10 +384,12 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
   prefetchImports(files: ReadonlyArray<ImportedFile>): void;
+  detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null>;
   cancelImports(): void;
   addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   pierCourses(): LearnedPierCourses;
+  pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
@@ -398,6 +411,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   unresolved(placeable: Placeable): number;
   shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
+  recheckStuds(itemId: string): StudRecheck | null;
   baked(
     placeable: Placeable,
   ): Pick<PartModel, "lattice" | "cells" | "glyph" | "offGridInstances"> | null;
@@ -534,7 +548,7 @@ function restStandIns(template: PartShapeAsset, undrawn: UndrawnParts): PartShap
     boundsMin: shape.boundsMin,
     boundsMax: shape.boundsMax,
     studPrimitiveIndex: new Uint8Array(shape.studMatrices.length / MATRIX_WIDTH),
-    studColors: new Uint16Array(shape.studMatrices.length / MATRIX_WIDTH),
+    studColors: new Uint32Array(shape.studMatrices.length / MATRIX_WIDTH),
     studMatrices: shape.studMatrices,
     technic: null,
     rolling: null,
@@ -856,6 +870,12 @@ interface AddedPlaceable {
   readonly credit: ModelCredit;
   readonly slot: CatalogSlot;
   readonly realSetUnread: RealSetUnread | null;
+}
+
+interface UncheckedImport {
+  readonly file: LibraryImport;
+  readonly placeable: Placeable;
+  readonly model: PlacementModel;
 }
 
 type RealSetLoad =
@@ -1187,6 +1207,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly adoptionCancels = new Set<AdoptionCancel>();
   private readonly finishedImports = new WeakSet<StartedImport>();
   private readonly importing = new Set<string>();
+  private readonly failedChecks = new Map<string, UncheckedImport>();
   private preparing: Promise<unknown> | null = null;
   private warmed = false;
   private nextPrepared: ImportedFile | null = null;
@@ -1353,6 +1374,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   colors(): ColorTable {
     if (!this.colorTable) throw new Error("the catalog has no colour table before it starts");
     return this.colorTable;
+  }
+
+  drawColors(srgbs: ReadonlyArray<number>): ReadonlyArray<BuilderSwatch> {
+    const colors = this.colors();
+    const swatches = srgbs.map((srgb) => {
+      const code = directColorCode(srgb);
+      return { index: colors.indexOfCode(code), code };
+    });
+    if (this.installedColors !== 0 && colors.size !== this.installedColors) {
+      this.installedColors = colors.size;
+      this.backend.setColors(colors.toPaletteColors(), colors.ldrawColors());
+    }
+    return swatches;
   }
 
   private requirePalette(): MergedParts {
@@ -1703,7 +1737,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       );
     }
     const text = ldrawFileText(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress, onBundleParts);
+    return this.importer.importText(
+      file.name,
+      text,
+      this.lod,
+      onPlaced,
+      onProgress,
+      onBundleParts,
+      file.sha256,
+    );
   }
 
   private recordedCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
@@ -1776,12 +1818,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return sameBytes(wrapped, copy.bytes) ? framed : null;
   }
 
+  async pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>> {
+    return (await this.loader.importContext(this.lod)).omrErrata?.files ?? {};
+  }
+
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
     if (STUDIO_FILE.test(name)) {
       await this.importer.studioSource(name, bytes.slice(), this.lod);
       throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
     }
-    return this.importer.layoutParts(name, ldrawFileText(bytes));
+    return this.importer.layoutParts(name, ldrawFileText(bytes), await contentSha256(bytes));
   }
 
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
@@ -1815,7 +1861,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return { text, customFiles: [] };
     }
     if (!STUDIO_FILE.test(file.name)) {
-      return { text: ldrawFileText(file.bytes), customFiles: [] };
+      const text = ldrawFileText(file.bytes);
+      return {
+        text: pinnedOmrText(file, text, (await this.loader.importContext(this.lod)).omrErrata),
+        customFiles: [],
+      };
     }
     const studio = await this.importer.studioSource(file.name, file.bytes.slice(), this.lod);
     return { text: studio.ldraw, customFiles: studio.customFiles };
@@ -1908,6 +1958,50 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.nextPrepared = null;
       if (next !== null) this.prepareImport(next);
     });
+  }
+
+  async detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null> {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice()));
+    const sha256 = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const known = this.itemRefId(importRef(sha256));
+    if (known !== null) return this.load(known);
+    const file = { sha256, name, bytes };
+    const result = await this.importedResult(
+      file,
+      () => undefined,
+      () => undefined,
+      () => undefined,
+    ).catch(() => null);
+    const bake = result?.bake;
+    if (!result || !bake || bake.lattice === null || bake.cells === null) return null;
+    const set = await this.loader.loadPartSet(this.lod, result.partIds, result.compiled);
+    const palette = this.requirePalette();
+    const before = palette.parts.length;
+    const model = inFileColors(
+      {
+        ...placedModel({ ...result, sections: result.report.sections, bake }),
+        studCover: bake.studCover,
+      },
+      fileColorCodes(result.fileColors, this.colors()),
+    );
+    const remapped = palette.remap(model, set.parts);
+    for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
+    this.keepOriginFrame(sha256, bake.originFrame ?? null);
+    return withFileColorCodes(
+      drawnModel(
+        this.roads,
+        importRef(sha256),
+        name,
+        name,
+        remapped,
+        { name, source: `${IMPORTED_SOURCE} ${name}`, sections: model.sections },
+        palette.parts,
+        this.colors(),
+        null,
+        this.variantOffsets.get(importRef(sha256)) ?? NO_VARIANT_OFFSET,
+      ),
+      remapped,
+    );
   }
 
   private startImport(file: ImportedFile): StartedImport {
@@ -2018,9 +2112,23 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       credit: added.credit,
       realSetUnread: added.realSetUnread,
       pending: added.placeable,
-      checked: imported.then(
-        (result) => this.checkStuds(added.placeable, added.model, result),
-        (error: unknown) => ({
+      checked: this.studCheck({ file, placeable: added.placeable, model: added.model }, imported),
+    };
+  }
+
+  private studCheck(
+    unchecked: UncheckedImport,
+    imported: Promise<ImportResult>,
+  ): Promise<CheckedStuds> {
+    const { placeable, model } = unchecked;
+    const noted = (checked: CheckedStuds): CheckedStuds => {
+      if (checked.kind === "failed") this.failedChecks.set(placeable.id, unchecked);
+      return checked;
+    };
+    return imported.then(
+      (result) => noted(this.checkStuds(placeable, model, result)),
+      (error: unknown) =>
+        noted({
           kind: "failed",
           failure: reasonOfError(error) ?? {
             code: REASON.failed,
@@ -2031,8 +2139,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           studio: null,
           instanceReference: null,
         }),
-      ),
-    };
+    );
+  }
+
+  recheckStuds(itemId: string): StudRecheck | null {
+    const failed = this.failedChecks.get(itemId);
+    if (failed === undefined) return null;
+    this.failedChecks.delete(itemId);
+    const { imported } = this.startImport(failed.file);
+    return { pending: failed.placeable, checked: this.studCheck(failed, imported) };
   }
 
   private async completeImport(

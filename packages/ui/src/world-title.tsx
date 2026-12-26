@@ -1,8 +1,9 @@
 import type { IEditor, IShowcase, WorldFileView } from "@brr/client";
 import { useId, useRef } from "react";
+import { useConfirmations } from "./confirm-dialog.tsx";
 import { exportWorldFile } from "./file-menu.tsx";
 import { Icon } from "./icons/icon.tsx";
-import { pictureStatusText, useShowcaseSnapshot } from "./showcase-bar.tsx";
+import { useShowcaseSnapshot, useShownPictureStatus } from "./showcase-bar.tsx";
 import type { ShellSnapshot } from "./use-editor.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -27,7 +28,7 @@ function mayBeCleared(snapshot: ShellSnapshot): boolean {
   );
 }
 
-function saveGlance(save: WorldFileView["save"]): string {
+function saveGlance(save: Exclude<WorldFileView["save"], "deleted">): string {
   switch (save) {
     case "saving":
       return "Saving…";
@@ -111,27 +112,28 @@ export function WorldTitle({
   readonly showcase: IShowcase;
   readonly narrow: boolean;
 }) {
+  const confirmations = useConfirmations();
   const { picture } = useShowcaseSnapshot(showcase);
-  const pictureStatus = pictureStatusText(picture);
+  const pictureStatus = useShownPictureStatus(picture);
   const { world, storageError, readOnly, opening, savedElsewhere } = snapshot;
   if (world === null) return null;
   const readOnlyFlag = readOnlyFlagOf(world.newerStations, savedElsewhere);
   return (
     <div className="world-title" data-world-id={world.id ?? ""} data-save={world.save}>
       <span className="world-title-name">{world.name}</span>
-      {opening === null ? (
+      {opening !== null ? (
+        <span className="world-save" data-opening="1">
+          {opening.models === 0
+            ? "Opening"
+            : `Opening, ${opening.imported} of ${opening.models} models`}
+        </span>
+      ) : world.save === "deleted" ? null : (
         <span
           className={narrow && world.save === "saved" ? "world-save visually-hidden" : "world-save"}
           data-save={world.save}
           title={contentsText(world)}
         >
           {saveGlance(world.save)}
-        </span>
-      ) : (
-        <span className="world-save" data-opening="1">
-          {opening.models === 0
-            ? "Opening"
-            : `Opening, ${opening.imported} of ${opening.models} models`}
         </span>
       )}
       {world.save === "failed" && !savedElsewhere && (
@@ -147,14 +149,19 @@ export function WorldTitle({
           data-action="open-newer-save"
           title="Another tab saved a newer copy of this world"
           onClick={() => {
-            if (
-              !snapshot.unsavedEdits ||
-              window.confirm(
-                `Open the newer copy of "${world.name}"? The edits this tab couldn't save will be dropped.`,
-              )
-            ) {
+            if (!snapshot.unsavedEdits) {
               void editor.discardUnsavedEdits();
+              return;
             }
+            void confirmations
+              .ask({
+                title: `Open the newer copy of "${world.name}"?`,
+                detail: "The edits this tab couldn't save will be dropped.",
+                action: "Open newer copy",
+              })
+              .then((confirmed) => {
+                if (confirmed) void editor.discardUnsavedEdits();
+              });
           }}
         >
           Open newer save

@@ -23,14 +23,15 @@
   z-index: var(--layer-overlay);
   display: grid;
   place-items: center;
-  padding: var(--space-8);
+  padding: var(--dialog-inset);
   background: var(--surface-scrim);
 }
 
 .shortcut-sheet,
 .cmdk,
 .welcome,
-.worlds-dialog {
+.worlds-dialog,
+.confirm-dialog {
   border-radius: var(--radius-lg);
   background: var(--surface-panel-solid);
   color: var(--text-primary);
@@ -64,11 +65,52 @@
 
 .worlds-dialog {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: var(--space-6);
   width: min(620px, 100%);
   max-height: calc(100vh - 48px);
   box-sizing: border-box;
   padding: var(--space-6) var(--space-7) var(--space-7);
+}
+
+.confirm-dialog {
+  display: grid;
+  gap: var(--space-4);
+  width: min(var(--dialog-width-narrow), 100%);
+  max-height: calc(100vh - 2 * var(--dialog-inset));
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: var(--space-6) var(--space-7) var(--space-7);
+}
+
+.confirm-dialog h2 {
+  margin: 0;
+  font-size: var(--text-display);
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog p {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.confirm-actions .button-danger {
+  border-color: var(--status-danger);
+  color: var(--status-danger);
+  font-weight: var(--weight-medium);
+}
+
+.confirm-actions .button-danger:hover {
+  background: var(--status-danger-soft);
 }
 
 .dialog-head {

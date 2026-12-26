@@ -83,6 +83,56 @@ describe("GroupTable", () => {
     expect(created.ok && created.value.id).toBe(0);
   });
 
+  it("adopts a file's groups under one new outermost group: a copy of each group an arriving member is in, directly or through a group inside it, keeps its name and nesting under a free id, and owners and the groups nothing arrives in stay behind", () => {
+    const groups = table([STATION, YARD]);
+    const carried = [
+      { id: 0, name: "Street", owner: 3 },
+      { id: 1, name: "Corner", parent: 0 },
+      { id: 2, name: "Depot" },
+      { id: 4, name: "Emptied" },
+      { id: 6, name: "Shed", parent: 4 },
+    ];
+    const adopted = groups.adopted("Alice's world", carried, [1, null, 2, 1, 8]);
+
+    expect(adopted.ok && adopted.value).toEqual({
+      id: 10,
+      inside: new Map([
+        [0, 11],
+        [1, 12],
+        [2, 13],
+      ]),
+      table: table([
+        STATION,
+        YARD,
+        { id: 10, name: "Alice's world" },
+        { id: 11, name: "Street", parent: 10 },
+        { id: 12, name: "Corner", parent: 11 },
+        { id: 13, name: "Depot", parent: 10 },
+      ]),
+    });
+    expect(groups.groups).toEqual([STATION, YARD]);
+  });
+
+  it("gives adopted groups the free ids below the highest once the ids above it run out", () => {
+    const groups = table([
+      { id: 1, name: "Low" },
+      { id: GROUP_ID_MAX - 1, name: "High" },
+    ]);
+    const carried = [
+      { id: 5, name: "Street" },
+      { id: 6, name: "Corner", parent: 5 },
+    ];
+    const adopted = groups.adopted("Kit", carried, [6]);
+
+    expect(adopted.ok && [adopted.value.id, [...adopted.value.inside]]).toEqual([
+      GROUP_ID_MAX,
+      [
+        [5, 0],
+        [6, 2],
+      ],
+    ]);
+  });
+
   it("refuses to nest a group that's inside another, or one it doesn't list", () => {
     const groups = table([STATION, PLATFORM]);
 
