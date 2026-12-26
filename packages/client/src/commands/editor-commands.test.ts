@@ -121,7 +121,7 @@ describe("shortcut map", () => {
     expect(commandForKey(press("/"), true, anyEnabled)).toBeNull();
   });
 
-  it("gives a field nobody has typed in undo and redo, and no other key", () => {
+  it("gives a field nobody has typed in undo, redo and save, and no other key", () => {
     expect([
       fromUntouchedField("z", { ctrlKey: true }),
       fromUntouchedField("z", { ctrlKey: true, shiftKey: true }),
@@ -133,7 +133,7 @@ describe("shortcut map", () => {
       fromUntouchedField("s", { ctrlKey: true }),
       fromUntouchedField("Backspace"),
       fromUntouchedField("3"),
-    ]).toEqual([null, null, null, null, null]);
+    ]).toEqual([null, null, "save", null, null]);
   });
 
   it("still opens and closes the palette with Cmd+K or Ctrl+K from a field", () => {

@@ -674,6 +674,8 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "s", mod: true }],
     keywords: "store keep autosave",
+    whileTyping: true,
+    claimsKey: true,
   },
   {
     id: "redo",
@@ -1406,8 +1408,8 @@ function pasteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.gesture === null ? null : refused(REASON.dragging);
 }
 
-function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  const cancellable =
+function cancelsInHand(snapshot: EditorSnapshot): boolean {
+  return (
     (snapshot.keyboardCursor !== null && snapshot.selection === null) ||
     (snapshot.mode === "track" && snapshot.track?.drag != null) ||
     snapshot.gesture !== null ||
@@ -1415,9 +1417,23 @@ function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
     snapshot.armedTable !== null ||
     snapshot.drawingAisles ||
     snapshot.noteTool?.draft != null ||
-    snapshot.noteTool?.selected != null ||
-    snapshot.modelImport?.status === "importing";
-  return cancellable ? null : nothingToDo(REASON.nothingToCancel);
+    snapshot.noteTool?.selected != null
+  );
+}
+
+function cancelsImport(snapshot: EditorSnapshot): boolean {
+  return (
+    snapshot.modelImport?.status === "importing" &&
+    snapshot.mode === "select" &&
+    snapshot.selection === null &&
+    !cancelsInHand(snapshot)
+  );
+}
+
+function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
+  return cancelsInHand(snapshot) || cancelsImport(snapshot)
+    ? null
+    : nothingToDo(REASON.nothingToCancel);
 }
 
 function closeLoopBlocker(snapshot: EditorSnapshot): CommandBlock | null {
@@ -1736,7 +1752,8 @@ export function runEditorAction(
       const snapshot = editor.snapshot();
       const stroking = snapshot.mode === "track" && snapshot.track?.drag != null;
       if (stroking) editor.dropTrackEnd();
-      else if (!editor.cancelImport()) editor.cancelGesture();
+      else if (cancelsImport(snapshot)) editor.cancelImport();
+      else editor.cancelGesture();
       return;
     }
     case "select-tool": {

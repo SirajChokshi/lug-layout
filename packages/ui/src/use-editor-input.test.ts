@@ -137,9 +137,14 @@ function byRole(role: string, name: string): HTMLElement {
   return screen.getByRole(role, { name });
 }
 
-function refusalsFrom(outcomes: IOutcomes, target: HTMLElement, key: string): number {
+function refusalsFrom(
+  outcomes: IOutcomes,
+  target: HTMLElement,
+  key: string,
+  init: KeyboardEventInit = {},
+): number {
   const before = outcomes.recent().length;
-  press(target, key);
+  press(target, key, init);
   return outcomes.recent().length - before;
 }
 
@@ -181,12 +186,52 @@ describe("editor keys and focused controls", () => {
     expect(press(summary, " ")).toBe(false);
   });
 
+  it("keeps Ctrl+S from the browser's own save dialog in a text field and on the layout, even while the editor can't save", () => {
+    render(createElement(Layout, null, CONTROLS));
+    const field = byRole("textbox", "X studs");
+    field.focus();
+    expect({
+      field: press(field, "s", { ctrlKey: true }),
+      layout: press(document.body, "s", { ctrlKey: true }),
+    }).toEqual({ field: true, layout: true });
+  });
+
   it("opens a dialog once for a held ? or Ctrl+K, however many times the key repeats", () => {
     const opened: ShellCommandId[] = [];
     render(createElement(Layout, { onShellCommand: (id) => opened.push(id) }));
     hold("?", { shiftKey: true }, 5);
     hold("k", { ctrlKey: true }, 4);
     expect(opened).toEqual(["show-shortcuts", "open-palette"]);
+  });
+
+  it("takes Ctrl+Z and Cmd+Z for the layout after a choice in a dropdown, but leaves them to a text field and plain letters to the dropdown", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    const owner = createElement(
+      "select",
+      { key: "owner", "aria-label": "Owner" },
+      createElement("option", null, "No owner"),
+      createElement("option", null, "Zoe"),
+    );
+    render(createElement(Layout, { made }, [...CONTROLS, owner]));
+    const dropdown = byRole("combobox", "Owner");
+    const field = byRole("textbox", "X studs");
+    await user.selectOptions(dropdown, "Zoe");
+    dropdown.focus();
+    const undone = (target: HTMLElement, init: KeyboardEventInit): number =>
+      refusalsFrom(made.outcomes, target, "z", init);
+    const fromDropdown = {
+      ctrl: undone(dropdown, { ctrlKey: true }),
+      cmd: undone(dropdown, { metaKey: true }),
+      letterLeft: !press(dropdown, "z"),
+    };
+    await user.type(field, "4");
+    expect({ ...fromDropdown, field: undone(field, { ctrlKey: true }) }).toEqual({
+      ctrl: 1,
+      cmd: 1,
+      letterLeft: true,
+      field: 0,
+    });
   });
 
   it("lets a control reached from the keyboard keep the keys it acts on, and gives the layout every other key", () => {
@@ -236,6 +281,25 @@ describe("editor keys and focused controls", () => {
       radioSpace: 0,
       checkboxEnter: 0,
       checkboxSpace: 0,
+    });
+  });
+
+  it("closes an open menu on Escape when none of its items can be picked", async () => {
+    const user = userEvent.setup();
+    const item = { action: "undo", label: "Undo", disabled: true, onSelect: () => {} };
+    render(
+      createElement(
+        Layout,
+        null,
+        createElement(Menu, { key: "edit", label: "Edit", items: () => [item] }),
+      ),
+    );
+    await user.click(byRole("button", "Edit"));
+    const opened = screen.queryByRole("menu") !== null;
+    await user.keyboard("{Escape}");
+    expect({ opened, open: screen.queryByRole("menu") !== null }).toEqual({
+      opened: true,
+      open: false,
     });
   });
 

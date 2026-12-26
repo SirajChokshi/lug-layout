@@ -411,7 +411,7 @@ export class InputController implements IInputController {
   }
 
   private claims(focus: KeyFocus, key: string, spec: CommandSpec): boolean {
-    if (spec.claimsKey === true) return focus.kind !== "text";
+    if (spec.claimsKey === true) return focus.kind !== "text" || spec.whileTyping === true;
     return focus.kind === "control" && controlOwnsKey(focus.role, key);
   }
 

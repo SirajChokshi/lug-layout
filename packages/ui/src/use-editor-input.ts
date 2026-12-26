@@ -131,6 +131,15 @@ class FocusOrigins {
   }
 }
 
+function pressFocus(event: KeyboardEvent, origins: FocusOrigins): KeyFocus {
+  const { target } = event;
+  const origin = origins.of(target);
+  if (target instanceof HTMLSelectElement && (event.ctrlKey || event.metaKey)) {
+    return { kind: "control", role: "button", origin, inDialog: target.closest(DIALOG) !== null };
+  }
+  return keyFocus(target, origin);
+}
+
 function keyPress(event: KeyboardEvent, origins: FocusOrigins): KeyPress {
   return {
     key: event.key,
@@ -141,7 +150,7 @@ function keyPress(event: KeyboardEvent, origins: FocusOrigins): KeyPress {
     repeat: event.repeat,
     composing: event.isComposing,
     timeStampMs: event.timeStamp,
-    focus: keyFocus(event.target, origins.of(event.target)),
+    focus: pressFocus(event, origins),
   };
 }
 
