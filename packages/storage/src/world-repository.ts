@@ -1349,11 +1349,11 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async readArchive(bytes: Uint8Array): Promise<Decoded<WorldArchive>> {
     const zip = savedArchive(await readZip(bytes));
-    return zip.ok ? this.readFiles(zip.value, readWorldArchive) : zip;
+    return zip.ok ? this.readFiles(zip.value, readWorldArchive, "kept") : zip;
   }
 
   readWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<Decoded<WorldFiles>> {
-    return this.readFiles(files, readWorldFiles);
+    return this.readFiles(files, readWorldFiles, "kept");
   }
 
   packPlanArchive(archive: PlanArchive): Uint8Array {
@@ -1370,12 +1370,13 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>> {
     const zip = savedArchive(await readZip(bytes));
-    return zip.ok ? this.readFiles(zip.value, readPlanFiles) : zip;
+    return zip.ok ? this.readFiles(zip.value, readPlanFiles, "refused") : zip;
   }
 
   private async readFiles<T extends ArchiveTexts>(
     files: ReadonlyMap<string, Uint8Array>,
     readTexts: (texts: ReadonlyMap<string, string>) => Decoded<T>,
+    missingModels: "kept" | "refused",
   ): Promise<Decoded<T & { readonly imports: ReadonlyArray<ImportedFile> }>> {
     const texts = new Map<string, string>();
     const imports: ImportedFile[] = [];
@@ -1409,7 +1410,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     );
     const carried = new Set(imports.map((file) => file.sha256));
     for (const sha256 of referenced) {
-      if (!carried.has(sha256)) {
+      if (!carried.has(sha256) && missingModels === "refused") {
         issues.push({
           path: `${IMPORT_DIRECTORY}${sha256}`,
           message: "is used by a placement but missing",

@@ -7418,6 +7418,14 @@ async function worldKeepingShed(factory: IDBFactory) {
   return { ...held, shed, imports, listed, libraryIn, authored: layeredPoses(authoring.editor) };
 }
 
+async function forgetModelFiles(factory: IDBFactory): Promise<void> {
+  const files = await openedDatabase(factory, "brr-imports");
+  const clearing = files.transaction("files", "readwrite");
+  clearing.objectStore("files").clear();
+  await new Promise((resolve) => clearing.addEventListener("complete", resolve));
+  files.close();
+}
+
 describe("a reopened world whose own models are still importing", () => {
   const OPENING_TABLE = { minX: -1600, minZ: 320, maxX: 1600, maxZ: 2240 };
 
@@ -8067,11 +8075,7 @@ describe("a reopened world whose own models are still importing", () => {
   it("doesn't say it saved a world again when the file of one of its models was never stored here", async () => {
     const factory = new IDBFactory();
     await authoredWorld(factory);
-    const files = await openedDatabase(factory, "brr-imports");
-    const clearing = files.transaction("files", "readwrite");
-    clearing.objectStore("files").clear();
-    await new Promise((resolve) => clearing.addEventListener("complete", resolve));
-    files.close();
+    await forgetModelFiles(factory);
     const { editor } = await heldEditor(factory, Promise.resolve());
     await modelsIn(editor);
     const told = editor.snapshot().fileError;
@@ -8081,6 +8085,44 @@ describe("a reopened world whose own models are still importing", () => {
     expect(editor.snapshot().fileError).toBe(told);
     expect(await editor.newWorld("Next")).toBe(true);
     expect(editor.snapshot().fileError).toBeNull();
+  }, 240_000);
+
+  it("exports a world with a model whose file this browser no longer has, says so, and opens that export with the model not loaded, or drawn in a browser that has its file", async () => {
+    const factory = new IDBFactory();
+    const { cottage, authored } = await authoredWorld(factory);
+    await forgetModelFiles(factory);
+    const { editor, container } = await heldEditor(factory, Promise.resolve());
+    await modelsIn(editor);
+
+    const exported = await editor.exportWorld();
+    exported.delivered();
+    const said = saidLast(container.get(OUTCOMES));
+    const { editor: without } = await heldEditor(new IDBFactory(), Promise.resolve());
+    const openedWithout = await without.importWorld(exported.bytes);
+    const { editor: having } = await storingEditor(new IDBFactory());
+    await importUserFile(having, "my-cottage.mpd", userFileWithOwnPart("my-cottage.mpd", CC_BY_4));
+    const openedHaving = await having.importWorld(exported.bytes);
+    await modelsIn(having);
+
+    const model = cottage.slice("import:".length, "import:".length + 8);
+    expect(said).toEqual({
+      status: "partly-applied",
+      headline: `Exported "World 1" to ${exported.fileName}, skipped 1 file`,
+      detail: `this browser doesn't have the file of imported model ${model}, so the export keeps where it stands and lists it as not loaded`,
+    });
+    expect({
+      openedWithout,
+      drawnWithout: layeredPoses(without).length,
+      notLoaded: without.snapshot().unloaded.map(({ what }) => what),
+      openedHaving,
+      drawnHaving: layeredPoses(having),
+    }).toEqual({
+      openedWithout: true,
+      drawnWithout: authored.length - 1,
+      notLoaded: [expect.stringContaining(`imported model ${model}`)],
+      openedHaving: true,
+      drawnHaving: authored,
+    });
   }, 240_000);
 
   it("opens a world without the one model that can't be placed any more, naming it and keeping it in the file, and carries none of that world's models into the next world opened", async () => {
