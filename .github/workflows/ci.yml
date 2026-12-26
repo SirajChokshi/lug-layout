@@ -35,8 +35,6 @@ jobs:
       verify-rust: ${{ steps.scope.outputs.verify-rust }}
       verify-pipeline: ${{ steps.scope.outputs.verify-pipeline }}
       e2e: ${{ steps.scope.outputs.e2e }}
-      library-connectors: ${{ steps.scope.outputs.library-connectors }}
-      library-bake: ${{ steps.scope.outputs.library-bake }}
       run: ${{ steps.head.outputs.run }}
       e2e-test-seconds: ${{ steps.e2e-test-seconds.outputs.seconds }}
     steps:
@@ -774,7 +772,7 @@ jobs:
       - compile-parity
       - track-geometry-parity
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - env:
           BUNDLE: ${{ needs.bundle.result }}
