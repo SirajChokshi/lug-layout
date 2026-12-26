@@ -120,6 +120,7 @@ export type {
   VehicleEnd,
   VehicleSelectionView,
 } from "./edit/editor.ts";
+export { LISTED_ROAD_ISSUES } from "./edit/editor.ts";
 export {
   ANY_SELECTION,
   type BoxRule,
@@ -635,6 +636,7 @@ export { TRACK_REASON, type TrackReasonCode } from "./edit/track-reasons.ts";
 export {
   canvasKey,
   heldModelJoin,
+  roadsMeet,
   type CanvasCue,
   type CanvasKeyEntry,
   type CanvasKeyGroup,

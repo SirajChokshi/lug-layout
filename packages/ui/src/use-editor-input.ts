@@ -474,7 +474,7 @@ export function keepFocusNear(pressed: HTMLElement, within: string): void {
   if (focusedByPointer(pressed)) return;
   const homes: HTMLElement[] = [];
   for (let home = pressed.parentElement; home !== null; home = home.parentElement) {
-    homes.push(home);
+    if (!home.classList.contains("inspector-section-body")) homes.push(home);
     if (home.matches(within)) break;
   }
   setTimeout(() => {

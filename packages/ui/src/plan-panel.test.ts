@@ -782,7 +782,9 @@ it("lists a plan's checks in Checks and not again in the Plan panel, which goes 
     inChecks: document.querySelector("details.layout-checks .plan-checks") !== null,
     inPlan: document.querySelector("details.plan-panel .plan-checks") !== null,
     order: Array.from(
-      document.querySelectorAll("details.plan-panel h3, details.plan-panel > .plan-actions button"),
+      document.querySelectorAll(
+        "details.plan-panel h3, details.plan-panel .inspector-section-body > .plan-actions button",
+      ),
       (element) => (element.textContent ?? "").split(":")[0],
     ),
   }).toEqual({

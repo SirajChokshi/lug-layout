@@ -918,12 +918,21 @@
   font-variant-numeric: tabular-nums;
 }
 
+.palette-size:empty {
+  display: none;
+}
+
 .palette-title {
+  grid-area: 2 / 1 / auto / -1;
+  overflow: hidden;
   color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .palette-row-colors {
-  grid-column: 2;
+  grid-area: 1 / 2;
+  justify-self: end;
   color: var(--text-muted);
   font-size: var(--text-caption);
 }
@@ -986,6 +995,7 @@ button:has(> .palette-drag-surface) {
 
 .palette-picker {
   margin: 0 0 var(--space-4);
+  padding-top: var(--space-2);
 }
 
 .palette-colors {
@@ -1217,7 +1227,11 @@ button:has(> .palette-drag-surface) {
 }
 
 .palette-result-title {
-  padding-right: 26px;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-right: 26px;
   font-weight: var(--weight-medium);
 }
 

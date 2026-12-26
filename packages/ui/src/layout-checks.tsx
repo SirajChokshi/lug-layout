@@ -1,3 +1,4 @@
+import { InspectorSection } from "./inspector-section.tsx";
 import {
   checksHeldWarning,
   issueTallyText,
@@ -146,21 +147,20 @@ export function LayoutChecks({
     revealCanvas();
   };
   return (
-    <details
+    <InspectorSection
+      title="Checks"
       className="layout-checks"
-      aria-label="Checks"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary>
-        <h2>Checks</h2>
+      glance={
         <span
           className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}
           data-sandbox-warnings={outside.length}
         >
           {glanceText(plans, outside.length, placed, heldWarning)}
         </span>
-      </summary>
+      }
+      open={open}
+      onOpenChange={setOpen}
+    >
       {heldWarning === null ? null : (
         <p className="plan-warnings checks-held" data-checks-held={heldWarning}>
           {heldWarning}
@@ -223,6 +223,6 @@ export function LayoutChecks({
         currentRow={currentRow}
         onShow={show}
       />
-    </details>
+    </InspectorSection>
   );
 }

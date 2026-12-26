@@ -63,6 +63,7 @@ import {
   type VenueList,
 } from "@brr/client";
 import { UnderlaySection } from "./underlay-section.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import {
   createContext,
   memo,
@@ -2279,12 +2280,12 @@ export function PlanPanel({
   const [open, setOpen] = useState(true);
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const activeId = active?.id ?? null;
-  const heading = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDetailsElement>(null);
   const headingToFocus = useRef<string | null>(null);
   useEffect(() => {
     if (headingToFocus.current === null || headingToFocus.current !== activeId) return;
     headingToFocus.current = null;
-    heading.current?.focus();
+    panel.current?.querySelector("summary")?.focus();
   });
   if (activeId !== openedFor) {
     setOpenedFor(activeId);
@@ -2306,7 +2307,7 @@ export function PlanPanel({
       else revealedPrint.current = printRequests;
       return;
     }
-    const printing = heading.current?.closest(".plan-panel")?.querySelector(".print-sheets");
+    const printing = panel.current?.querySelector(".print-sheets");
     if (!printing) return;
     revealedPrint.current = printRequests;
     printing.scrollIntoView({ block: "start" });
@@ -2318,17 +2319,15 @@ export function PlanPanel({
     setOpen(true);
   }
   return (
-    <details
+    <InspectorSection
+      ref={panel}
+      title="Plan"
       className="plan-panel"
-      aria-label="Plan"
+      glance={<span className="plan-glance">{planGlance(active, plans)}</span>}
       data-active-plan={active?.id ?? ""}
       open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onOpenChange={setOpen}
     >
-      <summary ref={heading}>
-        <h2>Plan</h2>
-        <span className="plan-glance">{planGlance(active, plans)}</span>
-      </summary>
       {regions.length > 1 && (
         <select
           aria-label="Active plan"
@@ -2405,6 +2404,6 @@ export function PlanPanel({
           }}
         />
       </PlanEdits>
-    </details>
+    </InspectorSection>
   );
 }

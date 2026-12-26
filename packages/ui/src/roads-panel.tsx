@@ -1,4 +1,6 @@
 import {
+  LISTED_ROAD_ISSUES,
+  roadsMeet,
   type CanvasCue,
   type IEditor,
   type IEditorCamera,
@@ -9,6 +11,7 @@ import type { ShellSnapshot } from "./use-editor.ts";
 import { useCanvasReveal } from "./canvas-reveal.ts";
 import { CueGlyph } from "./canvas-key.tsx";
 import { CrossingSummary } from "./crossing-summary.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -71,6 +74,39 @@ function issueText(snapshot: ShellSnapshot, issue: RoadIssueView): string {
   return issue.status === "mismatch" ? `Doesn't line up: ${where}` : `Open end: ${where}`;
 }
 
+function RoadIssues({
+  camera,
+  snapshot,
+  issues,
+  label,
+}: {
+  readonly camera: IEditorCamera;
+  readonly snapshot: ShellSnapshot;
+  readonly issues: ReadonlyArray<RoadIssueView>;
+  readonly label: string;
+}) {
+  const revealCanvas = useCanvasReveal();
+  return (
+    <ol className="road-issues" aria-label={label}>
+      {issues.map((issue, index) => (
+        <li key={index} data-status={issue.status}>
+          <CueGlyph cue={EDGE_CUES[issue.status]} />
+          <span>{issueText(snapshot, issue)}</span>
+          <button
+            type="button"
+            onClick={() => {
+              camera.focus(issue.frame);
+              revealCanvas();
+            }}
+          >
+            Show
+          </button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 interface RoadsPanelProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
@@ -84,78 +120,86 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
     camera.focus(frame);
     revealCanvas();
   };
-  if (roads.placements === 0) return null;
   const crossings = snapshot.track?.crossings ?? [];
+  if (!roadsMeet(roads, crossings)) return null;
+  const mismatches = roads.toLookAt.filter((issue) => issue.status === "mismatch");
+  const openEnds = roads.toLookAt.filter((issue) => issue.status === "open");
+  const more = roads.toLookAt.length === LISTED_ROAD_ISSUES ? "+" : "";
   return (
     <section
-      className="inspector roads-panel"
+      className="roads-panel"
       aria-label="Roads"
       data-joined={roads.joinedCells}
       data-flush={roads.flushCells}
       data-open={roads.openCells}
       data-mismatched={roads.mismatchedCells}
     >
-      <h2>Roads</h2>
-      <ul className="road-key" aria-label="Road and sidewalk edges, in studs">
-        {KEY.map(({ kind, label, meaning, cells }) => (
-          <li key={kind} data-kind={kind} title={`${label}: ${meaning}`}>
-            <CueGlyph cue={EDGE_CUES[kind]} />
-            <span>{label}</span>
-            <strong>{integer.format(cells(roads))}</strong>
-          </li>
-        ))}
-      </ul>
-      <label className="road-joins-toggle">
-        <input
-          type="checkbox"
-          checked={showJoins}
-          onChange={(event) => editor.setShowJoins(event.target.checked)}
-        />
-        Show edges on the table <kbd className="key-hint">{shortcutText("toggle-joins")}</kbd>
-      </label>
-      {roads.toLookAt.length > 0 && (
-        <ol className="road-issues" aria-label="Road edges to look at">
-          {roads.toLookAt.map((issue, index) => (
-            <li key={index} data-status={issue.status}>
-              <CueGlyph cue={EDGE_CUES[issue.status]} />
-              <span>{issueText(snapshot, issue)}</span>
-              <button type="button" onClick={() => show(issue.frame)}>
-                Show
-              </button>
+      <InspectorSection title="Roads" className="inspector" aria-label={undefined}>
+        <ul className="road-key" aria-label="Road and sidewalk edges, in studs">
+          {KEY.filter(({ cells }) => cells(roads) > 0).map(({ kind, label, meaning, cells }) => (
+            <li key={kind} data-kind={kind} title={`${label}: ${meaning}`}>
+              <CueGlyph cue={EDGE_CUES[kind]} />
+              <span>{label}</span>
+              <strong>{integer.format(cells(roads))}</strong>
             </li>
           ))}
-        </ol>
-      )}
-      {crossings.length > 0 && (
-        <div className="road-crossings">
-          <h3>Level crossings</h3>
-          <ol aria-label="Level crossings">
-            {crossings.map((crossing, index) => (
-              <li
-                key={`${index}-${crossing.roadwayCells}`}
-                data-suggested={crossing.suggested}
-                data-placed={crossing.placed}
-              >
-                <CrossingSummary crossing={crossing} index={index} />
-                <div className="road-crossing-actions">
-                  {crossing.suggested > 0 && (
-                    <button
-                      type="button"
-                      disabled={snapshot.readOnly}
-                      onClick={(event) => void editor.placeCrossingRamps(index, event.timeStamp)}
-                    >
-                      {`Place ${integer.format(crossing.suggested)} ${crossing.suggested === 1 ? "ramp" : "ramps"}`}
+        </ul>
+        <label className="road-joins-toggle">
+          <input
+            type="checkbox"
+            checked={showJoins}
+            onChange={(event) => editor.setShowJoins(event.target.checked)}
+          />
+          Show edges on the table <kbd className="key-hint">{shortcutText("toggle-joins")}</kbd>
+        </label>
+        {mismatches.length > 0 && (
+          <RoadIssues
+            camera={camera}
+            snapshot={snapshot}
+            issues={mismatches}
+            label="Road edges to look at"
+          />
+        )}
+        {openEnds.length > 0 && (
+          <details className="road-open-ends">
+            <summary>
+              {openEnds.length}
+              {more} open {openEnds.length === 1 && more === "" ? "end" : "ends"}
+            </summary>
+            <RoadIssues camera={camera} snapshot={snapshot} issues={openEnds} label="Open ends" />
+          </details>
+        )}
+        {crossings.length > 0 && (
+          <div className="road-crossings">
+            <h3>Level crossings</h3>
+            <ol aria-label="Level crossings">
+              {crossings.map((crossing, index) => (
+                <li
+                  key={`${index}-${crossing.roadwayCells}`}
+                  data-suggested={crossing.suggested}
+                  data-placed={crossing.placed}
+                >
+                  <CrossingSummary crossing={crossing} index={index} />
+                  <div className="road-crossing-actions">
+                    {crossing.suggested > 0 && (
+                      <button
+                        type="button"
+                        disabled={snapshot.readOnly}
+                        onClick={(event) => void editor.placeCrossingRamps(index, event.timeStamp)}
+                      >
+                        {`Place ${integer.format(crossing.suggested)} ${crossing.suggested === 1 ? "ramp" : "ramps"}`}
+                      </button>
+                    )}
+                    <button type="button" onClick={() => show(crossing.frame)}>
+                      Show
                     </button>
-                  )}
-                  <button type="button" onClick={() => show(crossing.frame)}>
-                    Show
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+      </InspectorSection>
     </section>
   );
 }

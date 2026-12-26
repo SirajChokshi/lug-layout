@@ -781,9 +781,7 @@ function EditorShell({
           />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
           <TrackToolSection editor={editor} snapshot={snapshot} />
-          {snapshot.mode === "select" && (
-            <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
-          )}
+          <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
           <ChromeSnapshot editor={editor}>
             {(live) => (
               <SelectionPanel
