@@ -257,6 +257,7 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
+import { ShadowMirror } from "@brr/import";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 import { pinnedOmrModel as pinnedOmrIndexEntry } from "../catalog/omr-set-index.ts";
@@ -6681,6 +6682,78 @@ describe("a reopened world whose own models are still importing", () => {
     expect(opened).toEqual({ readOnly: false, shown: authored, warned: 0 });
     expect(countedOnceIn).toEqual({ notLoaded: 0, blocking: [], uncounted: [] });
     expect(layeredPoses(reopened.editor)).toEqual(authored);
+  }, 240_000);
+
+  it("warns when a saved world opens with a builder's own part whose joins couldn't be read, and opens without that warning once the part library answers", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    const file = new TextDecoder()
+      .decode(userFileWithOwnPart("signal-hut.mpd", CC_BY_4))
+      .replaceAll("my-brick.dat", "printed-roof.dat");
+    const hut = await importUserFile(
+      authoring.editor,
+      "signal-hut.mpd",
+      new TextEncoder().encode(file),
+    );
+    const place = placer(authoring.editor, authoring.backend);
+    await place(BASEPLATE, 0, 1280);
+    await place(hut, -200, 1280);
+    await vi.waitFor(
+      () =>
+        expect(authoring.editor.snapshot()).toMatchObject({
+          unsavedEdits: false,
+          world: { save: "saved", placements: 2 },
+        }),
+      { timeout: 60_000 },
+    );
+    const authored = layeredPoses(authoring.editor);
+    const imports = Promise.withResolvers<void>();
+    const shadow = vi
+      .spyOn(ShadowMirror.prototype, "manifest")
+      .mockRejectedValue(new Error("GET shadow-library.json failed with 503"));
+    try {
+      const { editor } = await startEditor(
+        [USER_BRICK],
+        new BundleDirectoryFetcher(),
+        [USER_BRICK],
+        (bound) => {
+          const inThread = new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+          ).allowingUnreadConnectors();
+          bound.rebind(MODEL_IMPORTER).toConstantValue(new HeldImporter(inThread, imports.promise));
+          bound.rebind(INDEXED_DB).toConstantValue(factory);
+        },
+        false,
+      );
+      const warnings = () => editor.snapshot().storageWarnings;
+      const whileImporting = { opening: editor.snapshot().opening, warnings: warnings() };
+      imports.resolve();
+      await modelsIn(editor);
+      const unread =
+        "nothing can snap to printed-roof.dat yet, because the part library didn't answer when this world opened: reload the page to try again";
+      await vi.waitFor(() => expect(warnings()).toEqual([unread]), { timeout: 60_000 });
+      const first = editor.snapshot().world?.id ?? "";
+      const left = await editor.newWorld("Elsewhere");
+      const elsewhere = warnings();
+      const back = await editor.openWorld(first);
+      await vi.waitFor(() => expect(warnings()).toEqual([unread]), { timeout: 60_000 });
+
+      expect(whileImporting).toEqual({ opening: { models: 1, imported: 0 }, warnings: [] });
+      expect({ left, elsewhere, back }).toEqual({ left: true, elsewhere: [], back: true });
+      expect(layeredPoses(editor)).toEqual(authored);
+      shadow.mockRestore();
+      const reloaded = await storingEditor(factory);
+      if (reloaded.editor.snapshot().world?.id !== first) await reloaded.editor.openWorld(first);
+      await modelsIn(reloaded.editor);
+      await vi.waitFor(() => expect(reloaded.editor.snapshot().studChecks).toBe(0), {
+        timeout: 60_000,
+      });
+      expect(layeredPoses(reloaded.editor)).toEqual(authored);
+      expect(reloaded.editor.snapshot().storageWarnings).toEqual([]);
+    } finally {
+      imports.resolve();
+      shadow.mockRestore();
+    }
   }, 240_000);
 
   it.each([{ ruled: false }, { ruled: true }])(
