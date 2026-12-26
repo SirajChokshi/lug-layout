@@ -3039,11 +3039,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     const waiting = this.meshesWait();
     record.needsRebuild = waiting;
-    record.tier = TIER_UNSET;
-    if (waiting) this.releaseHolds(record);
-    else {
+    if (waiting) {
+      record.tier = TIER_UNSET;
+      this.releaseHolds(record);
+    } else {
       this.measureStudPitch(record);
-      record.applyTier(this.tierOf(record), this.studsShownAt(record));
+      const tier = this.tierOf(record);
+      record.tier = TIER_UNSET;
+      record.applyTier(tier, this.studsShownAt(record));
       this.syncNeeds(record);
     }
     this.mergeOnceRested(record);
@@ -5065,12 +5068,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (this.forcedTier !== null) return this.forcedTier;
     const studPitchPx = record.studPitchPx;
     const held = record.tier;
-    const nearFloor =
-      held === TIER_NEAR ? NEAR_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE : NEAR_MIN_STUD_PITCH_PX;
+    const comesFromBelowNear = held === TIER_MID || held === TIER_FAR;
+    const nearFloor = comesFromBelowNear
+      ? NEAR_MIN_STUD_PITCH_PX
+      : NEAR_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE;
     const midFloor =
-      held === TIER_MID || held === TIER_NEAR
-        ? MID_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE
-        : MID_MIN_STUD_PITCH_PX;
+      held === TIER_FAR ? MID_MIN_STUD_PITCH_PX : MID_MIN_STUD_PITCH_PX * TIER_LEAVE_SHARE;
     if (studPitchPx >= nearFloor) return TIER_NEAR;
     return studPitchPx >= midFloor ? TIER_MID : TIER_FAR;
   }

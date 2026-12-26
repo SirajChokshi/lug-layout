@@ -1377,6 +1377,61 @@ it("draws a chunk's studs while any of them could show detail, and skips them on
   expect({ fading, flat }).toEqual({ fading: 1, flat: 0 });
 });
 
+function levelBackend() {
+  const backend = edgeBackend();
+  backend.resize(640, 480);
+  const focalPx = 480 / (2 * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360));
+  return {
+    backend,
+    levelAt: (studPitchPx: number) => {
+      showView(backend, 10, 20 + (20 * focalPx) / studPitchPx, 0, 10, 0, 1);
+      return placedRecord(backend).tier;
+    },
+  };
+}
+
+it.each([
+  { level: "near", drawnAtPx: 13, heldAtPx: 11.5 },
+  { level: "mid, coming from closer", drawnAtPx: 2.5, heldAtPx: 2.2 },
+  { level: "mid, coming from further", drawnAtPx: 10, heldAtPx: 11.5 },
+  { level: "far", drawnAtPx: 1.5, heldAtPx: 2.2 },
+])(
+  "keeps a chunk between two levels at $level when it is edited or a part mesh arrives",
+  ({ drawnAtPx, heldAtPx }) => {
+    const { backend, levelAt } = levelBackend();
+    backend.setChunk(1, partsAndStudAt(0, 0));
+    const drawn = levelAt(drawnAtPx);
+    const held = levelAt(heldAtPx);
+
+    backend.setChunk(1, partsAndStudAt(0, 0));
+    const edited = placedRecord(backend).tier;
+    backend.setPartMeshes([
+      { index: 0, level: "detailed", part: part("a", 20) },
+      { index: 0, level: "far", part: part("a", 20) },
+    ]);
+
+    expect([held, edited, placedRecord(backend).tier]).toEqual([drawn, drawn, drawn]);
+  },
+);
+
+it.each([
+  { aboveBothPx: 13, betweenPx: 11.5 },
+  { aboveBothPx: 2.5, betweenPx: 2.2 },
+])(
+  "first draws a chunk at $betweenPx px a stud, between two levels, at the finer one",
+  ({ aboveBothPx, betweenPx }) => {
+    const { backend, levelAt } = levelBackend();
+    backend.setChunk(1, partsAndStudAt(0, 0));
+    const finer = levelAt(aboveBothPx);
+    levelAt(betweenPx);
+    backend.deleteChunk(1);
+
+    backend.setChunk(1, partsAndStudAt(0, 0));
+
+    expect(placedRecord(backend).tier).toBe(finer);
+  },
+);
+
 it("keeps edge ids when colours are appended, and refuses colours that change which colours share an look slot", () => {
   const backend = edgeBackend();
   backend.forceTier("near");
@@ -2305,6 +2360,7 @@ it("outlines the ghost's bounds in precise mode only, whatever its tone, and kee
 interface PlacedRecord {
   readonly group: Object3D;
   readonly meshCount: number;
+  readonly tier: number;
 }
 
 interface Rebuild {
