@@ -4746,7 +4746,7 @@ function laidGroups(editor: IEditor): ReadonlyArray<number | null> {
 }
 
 describe("groups", () => {
-  it("groups a user's own models so a click on any one selects its outermost group, nests a group in a new one, ungroups one level at a time, keeps each as one undo step, moves a group whole, pastes copies ungrouped and reopens with every group kept", async () => {
+  it("groups a user's own models so a click on any one selects its outermost group, nests a group in a new one, ungroups one level at a time, keeps each as one undo step, moves a group whole, pastes copies as a group of their own and reopens with every group kept", async () => {
     const repository = new MemoryRepository();
     const { editor, backend } = await startImportingEditor(() => repository);
     const cottage = await importUserFile(
@@ -4848,9 +4848,9 @@ describe("groups", () => {
       ].toSorted(),
       pasted: [
         `${BASEPLATE} 0,0 in none`,
-        `${cottage} 0,-200 in none`,
+        `${cottage} 0,-200 in 1`,
         `${cottage} 0,40 in 0`,
-        `${cottage} 200,-200 in none`,
+        `${cottage} 200,-200 in 1`,
         `${cottage} 200,40 in 0`,
       ].toSorted(),
       undone: ["place", "move", 'ungroup "Group 2"', 'group "Group 2"', 'group "Group 1"'],
@@ -14032,7 +14032,7 @@ it("selects a train rather than the track it stands on wherever its parts are dr
     note: editor.snapshot().selectionNote,
   }).toEqual({
     partial: ["track"],
-    note: "Copied 1: trains on the rails aren't copied yet",
+    note: "Copied 1: a train is copied only with all the track it stands on",
   });
 
   editor.selectAll();
@@ -14042,8 +14042,8 @@ it("selects a train rather than the track it stands on wherever its parts are dr
     clipboard: editor.snapshot().clipboard,
     note: editor.snapshot().selectionNote,
   }).toEqual({
-    clipboard: selected,
-    note: `Copied ${selected}: trains on the rails aren't copied yet`,
+    clipboard: selected + 1,
+    note: `Copied ${selected + 1}`,
   });
 }, 120_000);
 
@@ -26453,6 +26453,91 @@ it("a group of my own models dragged by one without holes, beside a placed modul
   });
 }, 120_000);
 
+async function pastedBesideHoles(grouped: boolean) {
+  const { editor, backend, frame } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const gripFile = "my-grip-brick.ldr";
+  const grip = await importUserFile(
+    editor,
+    gripFile,
+    usersBricks(gripFile, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  await place(module, 2000, 0);
+  await place(grip, 2000, 600);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  if (grouped) editor.groupSelection(0);
+  editor.copySelection();
+  editor.pasteClipboard();
+  backend.aim(660, 600);
+  editor.pointerMove(0, 0);
+  await vi.waitFor(
+    async () => {
+      await frame();
+      editor.pointerMove(0, 0);
+      expect(shownHint(editor.snapshot()).detail ?? "").toMatch(/Adds \d+ × .+ to join /u);
+    },
+    { timeout: 30_000 },
+  );
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  const { refs, placements } = editor.dump();
+  const placed = placements.refId.map((ref, i) => ({
+    item: refs[ref] ?? "",
+    x: placements.x[i] ?? 0,
+    z: placements.z[i] ?? 0,
+    group: placements.group[i] ?? null,
+  }));
+  const pins = placed.filter(({ item }) => item !== module && item !== grip);
+  const pasted = placed.filter(
+    ({ item, x, z }) =>
+      (item === module || item === grip) && !PLACED_BEFORE_THE_PASTE.has(`${x},${z}`),
+  );
+  const source = placed.find(({ item, x }) => item === module && x === 2000);
+  const pastedGrip = pasted.find(({ item }) => item === grip);
+  if (pastedGrip) selectAt(editor, backend, pastedGrip.x, pastedGrip.z);
+  return {
+    pins: pins.length,
+    pinGroups: [...new Set(pins.map(({ group }) => group))],
+    pastedGroups: [...new Set(pasted.map(({ group }) => group))],
+    sourceGroup: source?.group ?? null,
+    selectedWithThePastedGrip: selectedItems(editor).length,
+  };
+}
+
+const PLACED_BEFORE_THE_PASTE = new Set(["0,0", "2000,0", "2000,600"]);
+
+it("pastes a copy of my own grouped module and grip beside a placed module whose empty Technic holes line up, puts the pins it seats in the pasted copy of the group so selecting the paste takes them, and leaves a loose copy's pins loose", async () => {
+  const grouped = await pastedBesideHoles(true);
+  const loose = await pastedBesideHoles(false);
+  const [pastedGroup] = grouped.pastedGroups;
+
+  expect({ grouped, loose }).toEqual({
+    grouped: {
+      pins: grouped.pins,
+      pinGroups: [pastedGroup],
+      pastedGroups: [expect.any(Number)],
+      sourceGroup: expect.any(Number),
+      selectedWithThePastedGrip: 2 + grouped.pins,
+    },
+    loose: {
+      pins: grouped.pins,
+      pinGroups: [null],
+      pastedGroups: [null],
+      sourceGroup: null,
+      selectedWithThePastedGrip: 1,
+    },
+  });
+  expect(grouped.sourceGroup).not.toBe(pastedGroup);
+  expect(grouped.pins).toBeGreaterThan(0);
+}, 240_000);
+
 async function pinnedInventoryLines(container: Container): Promise<(part: string) => number> {
   const library = await container.get(LIBRARY_PART_CATALOG).load();
   if (!library) throw new Error("the bundle ships no library parts file");
@@ -36772,6 +36857,67 @@ it("carries a train standing on a user's own track file through a held move that
   });
   expect(dropped).toMatchObject({ refusal: null, undo: "move", trains: [[CABOOSE, true]] });
   expect(dropped.vehicles).toEqual(stood);
+}, 120_000);
+
+it("pastes a user's own track file and the train on it onto a raised module, checking the train at the module's height rather than the table's", async () => {
+  const { editor, backend, catalog, frame } = await startEditor(
+    [PLAIN_MODULE_MODEL, CABOOSE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = bound.get(PART_BUNDLE_LOADER);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  await loadCatalogItem(catalog, PLAIN_MODULE);
+  await loadCatalogItem(catalog, CABOOSE);
+  const file = await importUserFile(
+    editor,
+    "my-9v-halt.ldr",
+    userRoadFile("my-9v-halt.ldr", [
+      "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -16 -120 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 15 0 -40 -120 1 0 0 0 1 0 0 0 1 3022.dat",
+    ]),
+  );
+  const place = settledPlacer(editor, backend);
+  await place(PLAIN_MODULE, 0, 0);
+  await place(file, 0, 0);
+  const onModule = editor.dump().placements;
+  const raised = Math.max(...onModule.yPlates);
+  expect(selectAt(editor, backend, 0, -6 * STUD)?.item).toBe(file);
+  editor.deleteSelection(0);
+  await place(file, 0, TABLE_AWAY_Z);
+  await place(CABOOSE, 0, TABLE_AWAY_Z);
+  editor.chooseItem(null);
+  editor.setPlacementMode("precise");
+  expect(selectAt(editor, backend, 0, TABLE_AWAY_Z - 6 * STUD)?.item).toBe(file);
+  editor.copySelection();
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.pasteClipboard();
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const gesture = await settledGesture(editor, frame);
+  const held = gesture?.kind === "paste" ? gesture : null;
+  editor.click(0, 0, 0);
+  const dropped = groupOutcome(editor);
+
+  expect(raised).toBeGreaterThan(0);
+  expect(held).toMatchObject({ kind: "paste", models: 1, trains: 1, refusal: null });
+  expect(dropped).toMatchObject({ refusal: null, undo: "place" });
+  expect(trainsOf(editor)).toEqual([
+    [CABOOSE, true],
+    [CABOOSE, true],
+  ]);
+  const after = editor.dump().placements;
+  const haltHeights = after.refId.flatMap((ref, i) =>
+    editor.dump().refs[ref] === file ? [after.yPlates[i]] : [],
+  );
+  expect(haltHeights.toSorted()).toEqual([0, raised]);
 }, 120_000);
 
 it("lets a user's own track file with a caboose on it be dragged from the table onto a raised module and back, checking the caboose at the height it is carried to", async () => {
@@ -51313,8 +51459,8 @@ describe("names and owners", () => {
 
     expect({ pasted, note: editor.snapshot().selectionNote }).toEqual({
       pasted: [
-        expect.objectContaining({ target: "model", owner }),
-        expect.objectContaining({ target: "model", owner }),
+        expect.objectContaining({ target: "group", name: "Street", owner }),
+        expect.objectContaining({ target: "group", name: "Street", owner }),
       ],
       note: "Street was Maria's. Set the owner again if the models still are.",
     });
