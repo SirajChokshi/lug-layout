@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use brick_math::units::STUD_LDU;
 
 use crate::polygon::{contains, outline_box, plane_hypot};
@@ -7,6 +10,11 @@ const CURVE_REACH_PIECES: f64 = 3.0;
 const SLIP_PIECES: f64 = 0.25;
 const LEAVE: u8 = 0;
 const JOIN: u8 = 1;
+const NONE: f64 = 0.0;
+const FOUND: f64 = 1.0;
+const MISSING: f64 = 2.0;
+const RESET: f64 = 3.0;
+const SHARED_NEIGHBOURS: f64 = -1.0;
 
 type Point = [f64; 2];
 
@@ -45,15 +53,40 @@ impl<'a> Reader<'a> {
     }
 }
 
-struct Piece<'a> {
+struct Piece {
     curved: bool,
     reachable: bool,
     bounds: [f64; 4],
     frame: Point,
     pose: Point,
-    outline: &'a [f64],
-    routes: &'a [f64],
-    neighbours: Vec<usize>,
+    outline: Vec<f64>,
+    routes: Vec<f64>,
+    neighbours: Rc<[usize]>,
+}
+
+pub struct StrokeLines {
+    generation: Option<f64>,
+    pieces: Vec<Option<Piece>>,
+    empty: Piece,
+}
+
+impl Default for StrokeLines {
+    fn default() -> Self {
+        Self {
+            generation: None,
+            pieces: Vec::new(),
+            empty: Piece {
+                curved: false,
+                reachable: false,
+                bounds: [0.0; 4],
+                frame: [0.0; 2],
+                pose: [0.0; 2],
+                outline: Vec::new(),
+                routes: Vec::new(),
+                neighbours: Rc::from([]),
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -72,15 +105,95 @@ struct Query<'a> {
     max_length: f64,
     frame: Point,
     stroke: &'a [f64],
-    pieces: Vec<Piece<'a>>,
+    pieces: &'a [Option<Piece>],
+    empty: &'a Piece,
+    missing: RefCell<Vec<usize>>,
+    checked: RefCell<Vec<f64>>,
 }
 
 fn index(value: f64, count: usize) -> Option<usize> {
     (value >= 0.0 && value.fract() == 0.0 && value < count as f64).then_some(value as usize)
 }
 
-impl<'a> Query<'a> {
-    fn read(input: &'a [f64]) -> Option<Self> {
+enum Loaded {
+    Ready,
+    Reset,
+}
+
+impl StrokeLines {
+    fn load(&mut self, r: &mut Reader<'_>) -> Option<Loaded> {
+        let generation = r.next()?;
+        let total = r.next()?;
+        if total < 0.0 || total.fract() != 0.0 || total > u32::MAX as f64 {
+            return None;
+        }
+        let total = total as usize;
+        if self.generation != Some(generation) {
+            self.pieces.clear();
+            self.pieces.resize_with(total, || None);
+            self.generation = Some(generation);
+        }
+        if self.pieces.len() != total {
+            return None;
+        }
+        let updates = r.list(2)?;
+        for &[placement, reachable] in updates.as_chunks::<2>().0 {
+            let placement = index(placement, total)?;
+            if let Some(piece) = self.pieces.get_mut(placement).and_then(Option::as_mut) {
+                piece.reachable = reachable != 0.0;
+            }
+        }
+        let count = r.count()?;
+        let mut reset = false;
+        for _ in 0..count {
+            let placement = index(r.next()?, total)?;
+            let curved = r.next()? != 0.0;
+            let reachable = r.next()? != 0.0;
+            let laid = r.next()? != 0.0;
+            let bounds = [r.next()?, r.next()?, r.next()?, r.next()?];
+            let frame = r.point()?;
+            let pose = r.point()?;
+            let outline = r.list(2)?.to_vec();
+            let routes = r.list(4)?.to_vec();
+            let neighbours: Rc<[usize]> = if r.values.first() == Some(&SHARED_NEIGHBOURS) {
+                r.next()?;
+                let source = index(r.next()?, total)?;
+                match self.pieces.get(source).and_then(Option::as_ref) {
+                    Some(piece) => Rc::clone(&piece.neighbours),
+                    None => {
+                        reset = true;
+                        Rc::from([])
+                    }
+                }
+            } else {
+                r.list(1)?
+                    .iter()
+                    .map(|&n| index(n, total))
+                    .collect::<Option<Vec<_>>>()?
+                    .into()
+            };
+            *self.pieces.get_mut(placement)? = Some(Piece {
+                curved,
+                reachable,
+                bounds: if laid { bounds } else { outline_box(&outline) },
+                frame,
+                pose,
+                outline,
+                routes,
+                neighbours,
+            });
+        }
+        if !r.values.is_empty() {
+            return None;
+        }
+        if reset {
+            self.pieces.iter_mut().for_each(|piece| *piece = None);
+            return Some(Loaded::Reset);
+        }
+        Some(Loaded::Ready)
+    }
+
+    pub fn find(&mut self, input: &[f64]) -> Option<Vec<f64>> {
         let mut r = Reader { values: input };
         let mode = match r.next()? {
             0.0 => LEAVE,
@@ -96,46 +209,84 @@ impl<'a> Query<'a> {
         if stroke.is_empty() {
             return None;
         }
-        let count = r.count()?;
-        let mut pieces = Vec::with_capacity(count);
-        for _ in 0..count {
-            let curved = r.next()? != 0.0;
-            let reachable = r.next()? != 0.0;
-            let laid = r.next()? != 0.0;
-            let bounds = [r.next()?, r.next()?, r.next()?, r.next()?];
-            let piece_frame = r.point()?;
-            let pose = r.point()?;
-            let outline = r.list(2)?;
-            let routes = r.list(4)?;
-            let neighbours = r
-                .list(1)?
-                .iter()
-                .map(|&n| index(n, count))
-                .collect::<Option<Vec<_>>>()?;
-            pieces.push(Piece {
-                curved,
-                reachable,
-                bounds: if laid { bounds } else { outline_box(outline) },
-                frame: piece_frame,
-                pose,
-                outline,
-                routes,
-                neighbours,
-            });
+        match self.load(&mut r)? {
+            Loaded::Ready => {}
+            Loaded::Reset => return Some(vec![RESET]),
         }
-        if !r.values.is_empty() {
-            return None;
-        }
-        Some(Self {
+        let query = Query {
             mode,
-            start: index(start, count)?,
+            start: index(start, self.pieces.len())?,
             from,
             blocked_arc,
             max_length,
             frame,
             stroke,
-            pieces,
-        })
+            pieces: &self.pieces,
+            empty: &self.empty,
+            missing: RefCell::new(Vec::new()),
+            checked: RefCell::new(Vec::new()),
+        };
+        let found = match query.mode {
+            LEAVE => query.leave(),
+            _ => {
+                let joined = query.join();
+                if joined.is_none() && query.missing.borrow().is_empty() {
+                    query.end()
+                } else {
+                    joined
+                }
+            }
+        };
+        let mut missing = query.missing.into_inner();
+        if !missing.is_empty() {
+            let mut seen = std::collections::HashSet::new();
+            missing.retain(|p| seen.insert(*p));
+            let mut out = Vec::with_capacity(missing.len() + 1);
+            out.push(MISSING);
+            out.extend(missing.into_iter().map(|p| p as f64));
+            return Some(out);
+        }
+        let checked = query.checked.into_inner();
+        let mut out = Vec::with_capacity(checked.len() + 8);
+        out.push(if found.is_some() { FOUND } else { NONE });
+        out.push((checked.len() / 2) as f64);
+        out.extend(checked);
+        if let Some(met) = found {
+            let side = met.side.unwrap_or([0.0, 0.0]);
+            out.extend([
+                met.placement as f64,
+                met.arc,
+                f64::from(u8::from(met.side.is_some())),
+                side[0],
+                side[1],
+                met.last as f64,
+            ]);
+        }
+        Some(out)
+    }
+}
+
+impl Query<'_> {
+    fn piece(&self, placement: usize) -> &Piece {
+        match self.pieces.get(placement).and_then(Option::as_ref) {
+            Some(piece) => piece,
+            None => {
+                self.missing.borrow_mut().push(placement);
+                self.empty
+            }
+        }
+    }
+
+    fn waiting(&self) -> bool {
+        !self.missing.borrow().is_empty()
+    }
+
+    fn reachable(&self, placement: usize) -> bool {
+        let reachable = self.piece(placement).reachable;
+        self.checked
+            .borrow_mut()
+            .extend([placement as f64, f64::from(u8::from(reachable))]);
+        reachable
     }
 
     fn length(&self) -> f64 {
@@ -172,11 +323,12 @@ impl<'a> Query<'a> {
     fn under(&self, near: usize, [x, z]: Point) -> Option<usize> {
         let x = x + self.frame[0];
         let z = z + self.frame[1];
-        self.pieces[near]
-            .neighbours
-            .iter()
-            .copied()
-            .find(|&p| contains(self.pieces[p].outline, x, z))
+        for &p in self.piece(near).neighbours.iter() {
+            if contains(&self.piece(p).outline, x, z) {
+                return Some(p);
+            }
+        }
+        None
     }
 
     fn beside(&self, near: usize, [x, z]: Point) -> usize {
@@ -184,8 +336,8 @@ impl<'a> Query<'a> {
         let z = z + self.frame[1];
         let mut nearest = near;
         let mut nearest_ldu = f64::INFINITY;
-        for &p in &self.pieces[near].neighbours {
-            let [min_x, min_z, max_x, max_z] = self.pieces[p].bounds;
+        for &p in self.piece(near).neighbours.iter() {
+            let [min_x, min_z, max_x, max_z] = self.piece(p).bounds;
             let dx = (min_x - x).max(0.0).max(x - max_x);
             let dz = (min_z - z).max(0.0).max(z - max_z);
             let distance = plane_hypot(dx, dz);
@@ -199,7 +351,7 @@ impl<'a> Query<'a> {
     }
 
     fn nearest_on(&self, placement: usize, [x, z]: Point) -> Point {
-        let piece = &self.pieces[placement];
+        let piece = &self.piece(placement);
         let x = x + self.frame[0] - piece.frame[0];
         let z = z + self.frame[1] - piece.frame[1];
         let mut nearest = piece.pose;
@@ -256,6 +408,9 @@ impl<'a> Query<'a> {
         let mut straight_arc = 0.0;
         let mut left: Option<Met> = None;
         for arc in self.samples(0.0) {
+            if self.waiting() {
+                return None;
+            }
             let point = self.point_at(arc);
             let Some(under) = self.under(last.unwrap_or(self.start), point) else {
                 if let Some(found) = left {
@@ -265,7 +420,7 @@ impl<'a> Query<'a> {
                     continue;
                 }
                 let previous = last?;
-                if !self.pieces[previous].reachable {
+                if !self.reachable(previous) {
                     return None;
                 }
                 let reached = arc - straight_arc <= CURVE_REACH_PIECES * self.max_length;
@@ -282,7 +437,7 @@ impl<'a> Query<'a> {
                 });
                 continue;
             };
-            if last.is_none() && !self.pieces[under].reachable {
+            if last.is_none() && !self.reachable(under) {
                 return None;
             }
             last = Some(under);
@@ -290,7 +445,7 @@ impl<'a> Query<'a> {
                 straight = None;
             }
             left = None;
-            if self.pieces[under].curved {
+            if self.piece(under).curved {
                 continue;
             }
             straight = Some(under);
@@ -303,6 +458,9 @@ impl<'a> Query<'a> {
         let mut near = self.start;
         let mut from = self.from.max(self.blocked_arc - self.max_length);
         while from > self.from {
+            if self.waiting() {
+                return None;
+            }
             if self.under(self.start, self.point_at(from)).is_none() {
                 break;
             }
@@ -312,6 +470,9 @@ impl<'a> Query<'a> {
         let mut joined: Option<Met> = None;
         let mut on_arc = 0.0;
         for arc in self.samples(from) {
+            if self.waiting() {
+                return None;
+            }
             let point = self.point_at(arc);
             let Some(under) = self.under(near, point) else {
                 if joined.is_some() {
@@ -335,8 +496,8 @@ impl<'a> Query<'a> {
                     });
                 }
                 Some(found) => {
-                    if self.pieces[found.placement].curved
-                        && !self.pieces[under].curved
+                    if self.piece(found.placement).curved
+                        && !self.piece(under).curved
                         && arc - found.arc <= CURVE_REACH_PIECES * self.max_length
                     {
                         found.side = Some(self.side_of(under, found.placement, side));
@@ -357,6 +518,9 @@ impl<'a> Query<'a> {
         let mut i = 0.0;
         let mut side = None;
         while i <= count {
+            if self.waiting() {
+                return None;
+            }
             let point = self.point_at((length - i * STEP_LDU).max(0.0));
             if self.under(placement, point).is_none() {
                 side = Some(point);
@@ -371,26 +535,4 @@ impl<'a> Query<'a> {
             last: placement,
         })
     }
-}
-
-pub fn find(input: &[f64]) -> Option<Vec<f64>> {
-    let query = Query::read(input)?;
-    let found = match query.mode {
-        LEAVE => query.leave(),
-        _ => query.join().or_else(|| query.end()),
-    };
-    Some(match found {
-        None => Vec::new(),
-        Some(met) => {
-            let side = met.side.unwrap_or([0.0, 0.0]);
-            vec![
-                met.placement as f64,
-                met.arc,
-                f64::from(u8::from(met.side.is_some())),
-                side[0],
-                side[1],
-                met.last as f64,
-            ]
-        }
-    })
 }

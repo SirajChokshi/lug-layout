@@ -772,32 +772,19 @@ export interface KernelBranchSide {
   readonly choices: ReadonlyArray<KernelBranchChoice>;
 }
 
-export interface KernelStrokeLinePiece {
-  readonly curved: boolean;
-  readonly reachable: boolean;
-  readonly box: KernelPointBox | null;
-  readonly frame: KernelPoint;
-  readonly pose: KernelPoint;
-  readonly outline: Float64Array;
-  readonly routes: ReadonlyArray<readonly [KernelPoint, KernelPoint]>;
-  readonly neighbours: ReadonlyArray<number>;
-}
-
-export interface KernelPointBox {
-  readonly minX: number;
-  readonly minZ: number;
-  readonly maxX: number;
-  readonly maxZ: number;
-}
-
 export interface KernelStrokeLines {
   readonly kind: "leave" | "join";
+  readonly start: number;
   readonly fromArc: number;
   readonly blockedArc: number;
   readonly maxLengthLdu: number;
   readonly frame: KernelPoint;
   readonly stroke: Float64Array;
-  readonly pieces: ReadonlyArray<KernelStrokeLinePiece>;
+  readonly generation: number;
+  readonly placements: number;
+  readonly pieceCount: number;
+  readonly pieces: Float64Array;
+  readonly reachability: Float64Array;
 }
 
 export interface KernelStrokeLine {
@@ -3951,56 +3938,33 @@ export class LayoutKernel {
     return Array.from({ length: kept }, (_, k) => words[out + k] ?? 0);
   }
 
-  trackStrokeLines(asked: KernelStrokeLines): KernelStrokeLine | null {
-    const input: number[] = [
-      asked.kind === "leave" ? 0 : 1,
-      0,
-      asked.fromArc,
-      asked.blockedArc,
-      asked.maxLengthLdu,
-      asked.frame.x,
-      asked.frame.z,
-      asked.stroke.length / 3,
-    ];
-    for (const value of asked.stroke) input.push(value);
-    input.push(asked.pieces.length);
-    for (const piece of asked.pieces) {
-      const { box } = piece;
-      input.push(
-        piece.curved ? 1 : 0,
-        piece.reachable ? 1 : 0,
-        box === null ? 0 : 1,
-        box?.minX ?? 0,
-        box?.minZ ?? 0,
-        box?.maxX ?? 0,
-        box?.maxZ ?? 0,
-        piece.frame.x,
-        piece.frame.z,
-        piece.pose.x,
-        piece.pose.z,
-        piece.outline.length / 2,
-      );
-      for (const value of piece.outline) input.push(value);
-      input.push(piece.routes.length);
-      for (const [from, to] of piece.routes) input.push(from.x, from.z, to.x, to.z);
-      input.push(piece.neighbours.length);
-      for (const neighbour of piece.neighbours) input.push(neighbour);
-    }
-    this.floatsView(input.length).set(input);
-    const count = this.exports.brr_layout_track_stroke_lines(input.length);
+  trackStrokeLines(asked: KernelStrokeLines): Float64Array {
+    const length = 12 + asked.stroke.length + asked.reachability.length + asked.pieces.length;
+    const input = this.floatsView(length);
+    input[0] = asked.kind === "leave" ? 0 : 1;
+    input[1] = asked.start;
+    input[2] = asked.fromArc;
+    input[3] = asked.blockedArc;
+    input[4] = asked.maxLengthLdu;
+    input[5] = asked.frame.x;
+    input[6] = asked.frame.z;
+    input[7] = asked.stroke.length / 3;
+    input.set(asked.stroke, 8);
+    let at = 8 + asked.stroke.length;
+    input[at++] = asked.generation;
+    input[at++] = asked.placements;
+    input[at++] = asked.reachability.length / 2;
+    input.set(asked.reachability, at);
+    at += asked.reachability.length;
+    input[at++] = asked.pieceCount;
+    input.set(asked.pieces, at);
+    const count = this.exports.brr_layout_track_stroke_lines(length);
     if (count < 0) throw this.failure(count);
-    if (count === 0) return null;
-    const out = new Float64Array(
+    return new Float64Array(
       this.exports.memory.buffer,
       this.exports.brr_layout_floats(count) >>> 0,
       count,
-    );
-    return {
-      piece: out[0] ?? 0,
-      arc: out[1] ?? 0,
-      side: out[2] === 1 ? { x: out[3] ?? 0, z: out[4] ?? 0 } : null,
-      last: out[5] ?? 0,
-    };
+    ).slice();
   }
 
   trackBeside({ start, pieces, candidates }: KernelBeside): ReadonlyArray<KernelBesideSite> {

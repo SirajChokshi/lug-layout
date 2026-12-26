@@ -103,7 +103,6 @@ import {
   type KernelBesideSite,
   poseLdu,
   type KernelStrokeLine,
-  type KernelStrokeLinePiece,
   type KernelStrokeLines,
   type StrokePath,
   type RouteEnds,
@@ -655,6 +654,12 @@ export interface SmartDragOptions {
 
 const ANY_PIECE_LIFTS: SmartDragOptions = { liftRefusal: () => null, thirdParty: false };
 const SMART_SITE_PIECES = 5;
+const STROKE_FOUND = 1;
+const STROKE_MISSING = 2;
+const STROKE_RESET = 3;
+const NO_STROKE_DATA: Float64Array<ArrayBuffer> = new Float64Array(0);
+const NO_STROKE_ROUTES: ReadonlyArray<{ readonly from: number; readonly to: number }> = [];
+let strokeCacheGeneration = 0;
 
 interface ScoredInsertion {
   readonly insertion: TrackInsertion;
@@ -2566,6 +2571,43 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly besideRuns = new Map<number, BesideRun>();
   private planningFrame: TrackFrame = WORLD_TRACK_FRAME;
   private readonly besideFits = new Map<string, ReadonlyArray<SmartFit>>();
+  private readonly strokeCache: {
+    generation: number;
+    engine: unknown;
+    combined: TrackLayout | null;
+    graph: TrackGraph | null;
+    boxes: Float64Array | null;
+    changes: number;
+    bands: number;
+    tables: number;
+    sent: Uint8Array;
+    seen: Uint32Array;
+    queue: Int32Array;
+    epoch: number;
+    shared: Map<ReadonlyArray<number>, number>;
+    bounds: Float64Array;
+    initial: Int32Array;
+    data: Float64Array;
+    length: number;
+  } = {
+    generation: 0,
+    engine: null,
+    combined: null,
+    graph: null,
+    boxes: null,
+    changes: -1,
+    bands: -1,
+    tables: -1,
+    sent: new Uint8Array(0),
+    seen: new Uint32Array(0),
+    queue: new Int32Array(0),
+    epoch: 0,
+    shared: new Map(),
+    bounds: new Float64Array(4),
+    initial: new Int32Array(1),
+    data: new Float64Array(256),
+    length: 0,
+  };
   private smartFitsVersion = -1;
   private smartFitsBands = -1;
   private smartFitsTables = -1;
@@ -4125,72 +4167,295 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   private strokeLines(
     start: number,
-    asked: Omit<KernelStrokeLines, "frame" | "stroke" | "pieces">,
+    asked: Pick<KernelStrokeLines, "kind" | "fromArc" | "blockedArc" | "maxLengthLdu">,
     stroke: StrokePath,
     reachable: (placement: number) => boolean,
   ): KernelStrokeLine | null {
     this.freshSmartFits();
-    const placements = [start];
-    const indices = new Map<number, number>([[start, 0]]);
-    const neighbours: Array<ReadonlyArray<number>> = [];
-    for (let at = 0; at < placements.length; at++) {
-      const placement = placements[at] ?? start;
-      const near =
-        placement >= this.layout.count
-          ? this.besideRun(placement).pieces
-          : this.runNeighbours(placement);
-      neighbours.push(near);
-      for (const next of near) {
-        if (indices.has(next)) continue;
-        indices.set(next, placements.length);
-        placements.push(next);
-      }
-    }
+    const engine = this.kernel();
     const { combined } = this;
-    const boxes = this.pieceBoxes;
-    const pieces = placements.map((placement, i): KernelStrokeLinePiece => {
-      const at = placement * PIECE_BOX_FLOATS;
-      const frame = combined.frame(placement);
-      return {
-        curved: this.curved(placement),
-        reachable: asked.kind === "leave" ? reachable(placement) : true,
-        box:
-          placement < this.layout.count
-            ? {
-                minX: boxes[at] ?? 0,
-                minZ: boxes[at + 2] ?? 0,
-                maxX: boxes[at + 3] ?? 0,
-                maxZ: boxes[at + 5] ?? 0,
-              }
-            : null,
-        frame: { x: frame.xLdu, z: frame.zLdu },
-        pose: poseLdu(combined.pose(placement)),
-        outline: this.smartOutline(placement),
-        routes: (this.pieces[combined.piece(placement)]?.routes ?? []).map(
-          ({ from, to }) =>
-            [
-              poseLdu(combined.connectorPose(placement, from)),
-              poseLdu(combined.connectorPose(placement, to)),
-            ] as const,
-        ),
-        neighbours: (neighbours[i] ?? []).map((next) => indices.get(next) ?? 0),
-      };
-    });
+    const cache = this.strokeCache;
+    if (
+      cache.generation === 0 ||
+      cache.engine !== engine ||
+      cache.combined !== combined ||
+      cache.graph !== this.graph ||
+      cache.boxes !== this.pieceBoxes ||
+      cache.changes !== this.changes ||
+      cache.bands !== this.bandsVersion ||
+      cache.tables !== this.tablesChanged
+    ) {
+      cache.generation = ++strokeCacheGeneration;
+      cache.engine = engine;
+      cache.combined = combined;
+      cache.graph = this.graph;
+      cache.boxes = this.pieceBoxes;
+      cache.changes = this.changes;
+      cache.bands = this.bandsVersion;
+      cache.tables = this.tablesChanged;
+      cache.sent = new Uint8Array(combined.count);
+      cache.seen = new Uint32Array(combined.count);
+      cache.queue = new Int32Array(combined.count);
+      cache.epoch = 0;
+      cache.shared.clear();
+    }
     const points = new Float64Array(stroke.points * 3);
     stroke.copyInto(points, 0);
-    const found = this.kernel().trackStrokeLines({
-      ...asked,
-      frame: { x: this.planningFrame.xLdu, z: this.planningFrame.zLdu },
-      stroke: points,
-      pieces,
-    });
-    return found === null
-      ? null
-      : {
-          ...found,
-          piece: placements[found.piece] ?? start,
-          last: placements[found.last] ?? start,
-        };
+    const frame = { x: this.planningFrame.xLdu, z: this.planningFrame.zLdu };
+    const bounds = cache.bounds;
+    bounds[0] = Number.POSITIVE_INFINITY;
+    bounds[1] = Number.POSITIVE_INFINITY;
+    bounds[2] = Number.NEGATIVE_INFINITY;
+    bounds[3] = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < points.length; i += 3) {
+      const x = (points[i] ?? 0) + frame.x;
+      const z = (points[i + 1] ?? 0) + frame.z;
+      bounds[0] = Math.min(bounds[0] ?? x, x);
+      bounds[1] = Math.min(bounds[1] ?? z, z);
+      bounds[2] = Math.max(bounds[2] ?? x, x);
+      bounds[3] = Math.max(bounds[3] ?? z, z);
+    }
+    let pieces = NO_STROKE_DATA;
+    let pieceCount = 0;
+    let reachability = NO_STROKE_DATA;
+    if (cache.sent[start] !== 1) {
+      cache.initial[0] = start;
+      pieceCount = this.packStrokePieces(
+        cache.initial,
+        1,
+        start,
+        asked.kind === "leave",
+        reachable,
+      );
+      pieces = this.packedStrokeData(pieceCount);
+    }
+    for (;;) {
+      const out = engine.trackStrokeLines({
+        ...asked,
+        start,
+        frame,
+        stroke: points,
+        generation: cache.generation,
+        placements: combined.count,
+        pieceCount,
+        pieces,
+        reachability,
+      });
+      pieces = NO_STROKE_DATA;
+      pieceCount = 0;
+      reachability = NO_STROKE_DATA;
+      const status = out[0];
+      if (status === STROKE_RESET) {
+        cache.sent.fill(0);
+        cache.shared.clear();
+        cache.initial[0] = start;
+        pieceCount = this.packStrokePieces(
+          cache.initial,
+          1,
+          start,
+          asked.kind === "leave",
+          reachable,
+        );
+        pieces = this.packedStrokeData(pieceCount);
+        continue;
+      }
+      if (status === STROKE_MISSING) {
+        const count = out.length - 1;
+        for (let i = 1; i < out.length; i++) {
+          if (cache.sent[out[i] ?? 0] === 1) {
+            cache.sent.fill(0);
+            cache.shared.clear();
+            break;
+          }
+        }
+        pieceCount = this.packStrokePieces(
+          out.subarray(1),
+          count,
+          start,
+          asked.kind === "leave",
+          reachable,
+        );
+        pieces = this.packedStrokeData(pieceCount);
+        continue;
+      }
+      const checked = out[1] ?? 0;
+      let changed = 0;
+      for (let i = 0; i < checked; i++) {
+        const placement = out[2 + i * 2] ?? 0;
+        if (reachable(placement) !== (out[3 + i * 2] === 1)) changed++;
+      }
+      if (changed > 0) {
+        reachability = new Float64Array(changed * 2);
+        let at = 0;
+        for (let i = 0; i < checked; i++) {
+          const placement = out[2 + i * 2] ?? 0;
+          const now = reachable(placement);
+          if (now !== (out[3 + i * 2] === 1)) {
+            reachability[at++] = placement;
+            reachability[at++] = now ? 1 : 0;
+          }
+        }
+        continue;
+      }
+      if (status !== STROKE_FOUND) return null;
+      const at = 2 + checked * 2;
+      return {
+        piece: out[at] ?? start,
+        arc: out[at + 1] ?? 0,
+        side: out[at + 2] === 1 ? { x: out[at + 3] ?? 0, z: out[at + 4] ?? 0 } : null,
+        last: out[at + 5] ?? start,
+      };
+    }
+  }
+
+  private strokeNeighbours(placement: number): ReadonlyArray<number> {
+    return placement >= this.layout.count
+      ? this.besideRun(placement).pieces
+      : this.runNeighbours(placement);
+  }
+
+  private strokeOverlaps(placement: number): boolean {
+    const outline = this.smartOutline(placement);
+    const bounds = this.strokeCache.bounds;
+    let minX = Number.POSITIVE_INFINITY;
+    let minZ = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxZ = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < outline.length; i += 2) {
+      const x = outline[i] ?? 0;
+      const z = outline[i + 1] ?? 0;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    return (
+      maxX >= (bounds[0] ?? 0) &&
+      minX <= (bounds[2] ?? 0) &&
+      maxZ >= (bounds[1] ?? 0) &&
+      minZ <= (bounds[3] ?? 0)
+    );
+  }
+
+  private packStrokePieces(
+    requested: ArrayLike<number>,
+    requestedCount: number,
+    start: number,
+    leaving: boolean,
+    reachable: (placement: number) => boolean,
+  ): number {
+    const cache = this.strokeCache;
+    const { seen, queue, sent } = cache;
+    cache.epoch = (cache.epoch + 1) >>> 0;
+    if (cache.epoch === 0) {
+      seen.fill(0);
+      cache.epoch = 1;
+    }
+    const epoch = cache.epoch;
+    let queued = 0;
+    let nearbyOnly = false;
+    if (requestedCount > SMART_SITE_PIECES) {
+      for (let i = 0; i < requestedCount; i++) {
+        if (this.strokeOverlaps(requested[i] ?? start)) {
+          nearbyOnly = true;
+          break;
+        }
+      }
+    }
+    for (let i = 0; i < requestedCount; i++) {
+      const placement = requested[i] ?? start;
+      if (nearbyOnly && !this.strokeOverlaps(placement)) continue;
+      if (seen[placement] === epoch) continue;
+      seen[placement] = epoch;
+      queue[queued++] = placement;
+    }
+    let expandedModel: ReadonlyArray<number> | null = null;
+    for (let i = 0; i < queued; i++) {
+      const placement = queue[i] ?? start;
+      const model = placement >= this.layout.count;
+      if (!model && placement !== start && !this.strokeOverlaps(placement)) continue;
+      const near = this.strokeNeighbours(placement);
+      if (model) {
+        if (near === expandedModel) continue;
+        expandedModel = near;
+      }
+      for (let k = 0; k < near.length; k++) {
+        const next = near[k] ?? placement;
+        if (seen[next] === epoch) continue;
+        if (model && !this.strokeOverlaps(next)) continue;
+        seen[next] = epoch;
+        queue[queued++] = next;
+      }
+    }
+
+    const { combined } = this;
+    const boxes = this.pieceBoxes;
+    cache.length = 0;
+    let count = 0;
+    for (let i = 0; i < queued; i++) {
+      const placement = queue[i] ?? start;
+      if (sent[placement] === 1) continue;
+      const laid = placement < this.layout.count;
+      const at = placement * PIECE_BOX_FLOATS;
+      const frame = combined.frame(placement);
+      const outline = this.smartOutline(placement);
+      const routes = this.pieces[combined.piece(placement)]?.routes ?? NO_STROKE_ROUTES;
+      const near = this.strokeNeighbours(placement);
+      const shared = laid ? undefined : cache.shared.get(near);
+      const size =
+        15 + outline.length + routes.length * 4 + (shared === undefined ? near.length : 1);
+      if (cache.length + size > cache.data.length) {
+        const grown = new Float64Array(Math.max(cache.data.length * 2, cache.length + size));
+        grown.set(cache.data.subarray(0, cache.length));
+        cache.data = grown;
+      }
+      const data = cache.data;
+      let w = cache.length;
+      data[w++] = placement;
+      data[w++] = this.curved(placement) ? 1 : 0;
+      data[w++] = !leaving || reachable(placement) ? 1 : 0;
+      data[w++] = laid ? 1 : 0;
+      data[w++] = laid ? (boxes[at] ?? 0) : 0;
+      data[w++] = laid ? (boxes[at + 2] ?? 0) : 0;
+      data[w++] = laid ? (boxes[at + 3] ?? 0) : 0;
+      data[w++] = laid ? (boxes[at + 5] ?? 0) : 0;
+      data[w++] = frame.xLdu;
+      data[w++] = frame.zLdu;
+      const pose = this.placementStuds(combined.pose(placement));
+      data[w++] = (pose[0] ?? 0) * STUD_LDU;
+      data[w++] = (pose[1] ?? 0) * STUD_LDU;
+      data[w++] = outline.length / 2;
+      data.set(outline, w);
+      w += outline.length;
+      data[w++] = routes.length;
+      for (let r = 0; r < routes.length; r++) {
+        const route = routes[r];
+        if (!route) continue;
+        const from = this.placementStuds(combined.connectorPose(placement, route.from));
+        data[w++] = (from[0] ?? 0) * STUD_LDU;
+        data[w++] = (from[1] ?? 0) * STUD_LDU;
+        const to = this.placementStuds(combined.connectorPose(placement, route.to));
+        data[w++] = (to[0] ?? 0) * STUD_LDU;
+        data[w++] = (to[1] ?? 0) * STUD_LDU;
+      }
+      if (shared !== undefined) {
+        data[w++] = -1;
+        data[w++] = shared;
+      } else {
+        data[w++] = near.length;
+        for (let k = 0; k < near.length; k++) data[w++] = near[k] ?? 0;
+        if (!laid) cache.shared.set(near, placement);
+      }
+      cache.length = w;
+      sent[placement] = 1;
+      count++;
+    }
+    return count;
+  }
+
+  private packedStrokeData(count: number): Float64Array {
+    const cache = this.strokeCache;
+    return count === 0 ? NO_STROKE_DATA : cache.data.slice(0, cache.length);
   }
 
   private endAhead(placement: number, localX: number, localZ: number): Pose16 | null {
