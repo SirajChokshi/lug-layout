@@ -226,3 +226,17 @@ export function tableSeams(
   });
   return { edges: Float64Array.from(edges), pairs, sides, slackLdu: slackLdu > 0 ? slackLdu : 0 };
 }
+
+const movedBack = new WeakMap<Float64Array, Float64Array>();
+
+export function seamsMovedBack(seams: Float64Array, x: number, z: number): Float64Array {
+  const moved = movedBack.get(seams) ?? Float64Array.from(seams);
+  movedBack.set(seams, moved);
+  for (let seam = 0; seam < seams.length; seam += SEAM_FLOATS) {
+    const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
+    moved[seam + EDGE_LINE] = (seams[seam + EDGE_LINE] ?? Number.NaN) - (alongX ? z : x);
+    moved[seam + EDGE_FROM] = (seams[seam + EDGE_FROM] ?? Number.NaN) - (alongX ? x : z);
+    moved[seam + EDGE_TO] = (seams[seam + EDGE_TO] ?? Number.NaN) - (alongX ? x : z);
+  }
+  return moved;
+}

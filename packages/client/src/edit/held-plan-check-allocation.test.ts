@@ -301,7 +301,10 @@ const LAYOUTS: ReadonlyArray<Layout> = [
     model: "my-siding.ldr",
     tables: ABUTTING_TABLES,
     maxReachMm: NO_REACH_LIMIT_MM,
-    hints: overhangs(130, 130),
+    hints: [
+      [{ kind: "overhang", mm: 130 }, { kind: "seam" }],
+      [{ kind: "overhang", mm: 130 }, { kind: "seam" }],
+    ],
   },
   {
     layout: "two tables 7 mm apart",

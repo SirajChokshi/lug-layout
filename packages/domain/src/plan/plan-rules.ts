@@ -51,6 +51,7 @@ import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.t
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { reachContext, type ReachContext } from "./plan-reach.ts";
 import {
+  carriedTrackCrossesSeam,
   curveOutlineCrossesSeam,
   outlineMeetsObstacle,
   outlineOutOfReach,
@@ -853,16 +854,6 @@ function placeOccupancy(
   return kept / RECT_FLOATS;
 }
 
-function crossesSeam(
-  seams: Float64Array,
-  seam: number,
-  rects: Float64Array,
-  count: number,
-  slackLdu = 0,
-): boolean {
-  return rectsCrossSeam(seams, seam, rects, count, slackLdu);
-}
-
 const OFF_TABLE_FLAGS = PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES;
 
 function outlineOffTable(coverage: CoverageContext, outline: TrackOutline): boolean {
@@ -960,7 +951,7 @@ function anyOutlineCrossesAnySeam(
 
 function crossesAnySeam(seams: TableSeams, rects: Float64Array, count: number): boolean {
   for (let seam = 0; seam < seams.edges.length; seam += SEAM_FLOATS) {
-    if (crossesSeam(seams.edges, seam, rects, count, seams.slackLdu)) return true;
+    if (rectsCrossSeam(seams.edges, seam, rects, count, seams.slackLdu)) return true;
   }
   return false;
 }
@@ -1124,7 +1115,7 @@ export function heldPlanFacts(
   box: Float64Array,
   shape: PlanShape | null,
   bodyBox: Float64Array | null,
-  carriesTrack: boolean,
+  trackAtOrigin: ReadonlyArray<TrackOutline> | null,
   anchorX: number,
   anchorZ: number,
   scratch: CoverageScratch,
@@ -1149,11 +1140,12 @@ export function heldPlanFacts(
       return false;
     }
   } else {
-    const fitBox = carriesTrack ? bodyBox : box;
+    const fitBox = trackAtOrigin === null ? box : bodyBox;
     if (fitBox !== null && !heldOffTable(ctx.coverage, fitBox, 0, scratch, out)) return false;
   }
-  if (footingCount > 0 && ctx.seams.edges.length > 0) {
-    if (crossesAnySeam(ctx.seams, scratch.footing, footingCount)) out.seam = true;
+  if (crossesAnySeam(ctx.seams, scratch.footing, footingCount)) out.seam = true;
+  if (trackAtOrigin !== null && !out.seam) {
+    out.seam = carriedTrackCrossesSeam(trackAtOrigin, ctx.coverage, ctx.seams, anchorX, anchorZ);
   }
   const reach = ctx.reach;
   if (arm === FIT_MEASURED && reach !== null) {
@@ -1450,24 +1442,23 @@ function axisMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): Axis
       true,
       (move) =>
         clearedByMove(ctx.coverage, edges, axis, outlines, move) &&
-        footingClearedByMove(edges, axis, body, move),
+        footingClearedByMove(ctx.seams, axis, body, move),
     ),
   };
 }
 
 function footingClearedByMove(
-  edges: Float64Array,
+  { edges, slackLdu }: TableSeams,
   axis: number,
   body: MovingBody,
   move: number,
 ): boolean {
   const footing = body.footing ?? new Float64Array(0);
-  const count = footing.length / RECT_FLOATS;
   for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
     if (edges[seam + EDGE_AXIS] !== axis) continue;
     movedSeam.set(edges.subarray(seam, seam + SEAM_FLOATS));
     movedSeam[EDGE_LINE] = (edges[seam + EDGE_LINE] ?? Number.NaN) - move;
-    if (crossesSeam(movedSeam, 0, footing, count)) return false;
+    if (rectsCrossSeam(movedSeam, 0, footing, footing.length / RECT_FLOATS, slackLdu)) return false;
   }
   return true;
 }
@@ -1493,9 +1484,8 @@ function footingClearances(
 }
 
 function footingMoves(ctx: PlanRegionContext, axis: number, body: MovingBody): NearestMoves {
-  const edges = ctx.seams.edges;
   const candidates = footingClearances(ctx.coverage, axis, body.footing ?? new Float64Array(0));
-  const clears = (move: number): boolean => footingClearedByMove(edges, axis, body, move);
+  const clears = (move: number): boolean => footingClearedByMove(ctx.seams, axis, body, move);
   return nearestMoves(ctx, axis, body, candidates, false, clears);
 }
 
@@ -1665,7 +1655,7 @@ function footingSeamIssue(
     "seam",
     key,
     label,
-    (seam) => crossesSeam(ctx.seams.edges, seam, footing, count, ctx.seams.slackLdu),
+    (seam) => rectsCrossSeam(ctx.seams.edges, seam, footing, count, ctx.seams.slackLdu),
     (seam, sides) => modelMoveClause(ctx, seam, body, sides),
   );
 }
