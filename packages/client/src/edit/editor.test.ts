@@ -9317,6 +9317,19 @@ it("leaves a named model's name on the model when a piece is taken out of it, an
   expect(names?.filter((name) => name === "Maria's station")).toHaveLength(1);
 }, 240_000);
 
+it("calls a named model by its name while one of its pieces is selected", async () => {
+  const editor = await namedStation("Maria's station");
+
+  const piece = editor.snapshot().selection?.primary;
+
+  if (piece?.kind !== "child") throw new Error("no piece is selected");
+  expect(piece.of).toBe("Maria's station");
+  expect(piece.assembly.path.map((step) => step.label)).toEqual([
+    "Maria's station",
+    "My figure (2)",
+  ]);
+}, 240_000);
+
 it("takes a piece out of a user's own set where it stands as two whole models from the file in the set's own frame, deletes a piece of what is left, undoes and redoes each as one step, and reopens with the pieces", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
