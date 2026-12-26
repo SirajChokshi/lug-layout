@@ -1,4 +1,4 @@
-use brick_layout::tiling::{BoxLdu, ExcludedTile, TileSize, TilingCover, TilingPlate};
+use brick_layout::tiling::{BoxLdu, ExcludedTile, TileSize, TilingCover, TilingPlate, TilingTops};
 
 use crate::lattice::BAD_STAGING;
 use crate::state::State;
@@ -8,6 +8,7 @@ const HELD_WORDS: usize = 2;
 const BOX_WORDS: usize = 4;
 const PLATE_WORDS: usize = 3;
 const EXCLUDED_WORDS: usize = 3;
+const TOPS_WORDS: usize = 4;
 
 struct Counts {
     regions: usize,
@@ -82,18 +83,86 @@ impl State {
                 plate: plate as usize,
             })
             .collect();
+        let end = HELD_WORDS + r + b + p + excluded * EXCLUDED_WORDS;
+        let extra = if self.staged_words > end {
+            let Some(extra) = self.words.get(end..self.staged_words) else {
+                return BAD_STAGING;
+            };
+            extra
+        } else {
+            &[]
+        };
         let mut cover = TilingCover::default();
-        cover.cover(&region_boxes, &blocked_boxes, &sizes, held, &bans, limit);
+        let mut groups = Vec::new();
+        let mut exact_regions = Vec::new();
+        let mut grid_mode = false;
+        if extra.is_empty() {
+            cover.cover(&region_boxes, &blocked_boxes, &sizes, held, &bans, limit);
+        } else {
+            let n = region_boxes.len();
+            if extra.len() < TOPS_WORDS + n + n * BOX_WORDS {
+                return BAD_STAGING;
+            }
+            let existing_count = extra[3] as usize;
+            let existing_at = TOPS_WORDS + n + n * BOX_WORDS;
+            if existing_count
+                .checked_mul(BOX_WORDS)
+                .and_then(|c| c.checked_add(existing_at))
+                != Some(extra.len())
+            {
+                return BAD_STAGING;
+            }
+            groups = extra[TOPS_WORDS..TOPS_WORDS + n]
+                .iter()
+                .map(|&g| g as usize)
+                .collect();
+            exact_regions = boxes(&extra[TOPS_WORDS + n..existing_at]);
+            let existing = boxes(&extra[existing_at..]);
+            let grid = (extra[1] != 0 || extra[2] != 0).then_some(TileSize {
+                width: extra[1] as usize,
+                depth: extra[2] as usize,
+            });
+            if grid.is_some_and(|g| g.width == 0 || g.depth == 0) || (extra[0] as i32) < 0 {
+                return BAD_STAGING;
+            }
+            grid_mode = grid.is_some();
+            cover.cover_tops(
+                &exact_regions,
+                &blocked_boxes,
+                &sizes,
+                held,
+                &bans,
+                limit,
+                &TilingTops {
+                    groups: &groups,
+                    overhang: extra[0] as i32,
+                    grid,
+                    existing: &existing,
+                },
+            );
+        }
         let stud = brick_math::units::STUD_LDU;
         self.out.clear();
-        self.out.push(cover.bare as u32);
+        self.out
+            .push(if grid_mode { cover.wanted } else { cover.bare } as u32);
         for tile in &cover.tiles {
-            let [x0, z0] = TilingCover::origin(region_boxes[tile.region]);
+            let [x0, z0] = if groups.is_empty() {
+                TilingCover::origin(region_boxes[tile.region])
+            } else {
+                TilingCover::tops_origin(TilingCover::group_bounds(
+                    &exact_regions,
+                    &groups,
+                    tile.region,
+                ))
+            };
             self.out.extend([
                 tile.plate as u32,
                 (x0 + tile.x as i32 * stud) as u32,
                 (z0 + tile.z as i32 * stud) as u32,
             ]);
+        }
+        if !groups.is_empty() {
+            self.out.push(cover.existing as u32);
         }
         self.out.len() as i32
     }

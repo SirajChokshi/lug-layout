@@ -1,9 +1,43 @@
-import { COMMAND_GROUPS, COMMANDS, POINTER_GESTURES } from "@brr/client";
+import {
+  COMMAND_GROUPS,
+  COMMANDS,
+  POINTER_GESTURES,
+  type CommandGroup,
+  type CommandSpec,
+} from "@brr/client";
 import { useRef } from "react";
-import { CommandKeys } from "./keys.tsx";
+import { CommandKeys, DirectionKeys } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 
-export function ShortcutSheet({ onClose }: { readonly onClose: () => void }) {
+interface SheetRow {
+  readonly spec: CommandSpec;
+  readonly more: CommandSpec[];
+}
+
+function sheetRows(group: CommandGroup, dev: boolean): ReadonlyArray<SheetRow> {
+  const rows: SheetRow[] = [];
+  const merged = new Map<string, SheetRow>();
+  for (const spec of COMMANDS) {
+    if (spec.group !== group || spec.keys.length === 0 || (spec.dev === true && !dev)) continue;
+    const known = spec.rowTitle === undefined ? undefined : merged.get(spec.rowTitle);
+    if (known) {
+      known.more.push(spec);
+      continue;
+    }
+    const row: SheetRow = { spec, more: [] };
+    rows.push(row);
+    if (spec.rowTitle !== undefined) merged.set(spec.rowTitle, row);
+  }
+  return rows;
+}
+
+export function ShortcutSheet({
+  dev = false,
+  onClose,
+}: {
+  readonly dev?: boolean;
+  readonly onClose: () => void;
+}) {
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useDialogFocus(dialogRef, closeRef);
@@ -30,16 +64,22 @@ export function ShortcutSheet({ onClose }: { readonly onClose: () => void }) {
             <section key={group} className="shortcut-group" data-group={group}>
               <h3>{group}</h3>
               <dl>
-                {COMMANDS.filter((spec) => spec.group === group && spec.keys.length > 0).map(
-                  (spec) => (
-                    <div key={spec.id} data-command={spec.id}>
-                      <dt>{spec.title}</dt>
-                      <dd>
+                {sheetRows(group, dev).map(({ spec, more }) => (
+                  <div key={spec.id} data-command={spec.id}>
+                    <dt>
+                      {spec.where
+                        ? `${spec.rowTitle ?? spec.title} (${spec.where})`
+                        : (spec.rowTitle ?? spec.title)}
+                    </dt>
+                    <dd>
+                      {more.length > 0 ? (
+                        <DirectionKeys specs={[spec, ...more]} />
+                      ) : (
                         <CommandKeys id={spec.id} />
-                      </dd>
-                    </div>
-                  ),
-                )}
+                      )}
+                    </dd>
+                  </div>
+                ))}
               </dl>
             </section>
           ))}

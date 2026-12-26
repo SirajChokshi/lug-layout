@@ -44,13 +44,13 @@ function tally(rows: ReadonlyArray<PlanRow>, rule: string): string {
 function endRow(page: Page, mark: "continues" | "dead-end") {
   return page
     .locator(
-      `.plan-checks > li[data-check="trackOpenEnd"] .plan-issues [data-action="mark-end-${mark}"]`,
+      `.layout-checks .plan-checks > li[data-check="trackOpenEnd"] .plan-issues [data-action="mark-end-${mark}"]`,
     )
     .first();
 }
 
 async function shot(page: Page, name: string): Promise<void> {
-  await page.locator(".plan-checks").scrollIntoViewIfNeeded();
+  await page.locator("details.layout-checks").scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
@@ -84,7 +84,7 @@ test("my MILS straight modules chained flush on two tables stand on them by thei
   await endRow(page, "continues").click();
   await editor.saved();
   const marked = await editor.planRows();
-  const counts = page.locator(".plan-marked-ends [data-ends-continue]");
+  const counts = page.locator(".layout-checks .plan-marked-ends [data-ends-continue]");
   const markedCounts = [
     await counts.getAttribute("data-ends-continue"),
     await counts.getAttribute("data-dead-ends"),
@@ -96,7 +96,9 @@ test("my MILS straight modules chained flush on two tables stand on them by thei
   await editor.escape();
   const nudged = await editor.planRows();
   const nudgedCount = await counts.getAttribute("data-ends-continue");
-  const stale = await page.locator('.plan-marked-list li[data-stale="true"]').count();
+  const stale = await page
+    .locator('.layout-checks .plan-marked-list li[data-stale="true"]')
+    .count();
   await shot(page, "mils-chain-nudged");
 
   expect({
@@ -157,7 +159,7 @@ test("my MILS corner module across the corner of an L of two butted tables stand
   await page.locator('.plan-joints [data-joint="1-2"] input').check();
   await editor.saved();
   const oneTop = await seamRows();
-  const seamCheck = page.locator('.plan-checks > li[data-check="seam"]');
+  const seamCheck = page.locator('.layout-checks .plan-checks > li[data-check="seam"]');
   const seamErrors = await seamCheck.getAttribute("data-check-errors");
   await shot(page, "corner-one-top");
   await editor.undo();
@@ -205,7 +207,7 @@ test("the two dead-end sidings of my own yard, marked as dead ends by design, ar
   await editor.placeAt(yard.item, { x: 0, z: 0 });
   await editor.escape();
   const laid = await editor.planRows();
-  const counts = page.locator(".plan-marked-ends [data-dead-ends]");
+  const counts = page.locator(".layout-checks .plan-marked-ends [data-dead-ends]");
 
   await endRow(page, "dead-end").click();
   await editor.saved();

@@ -1,11 +1,17 @@
 import seconds from "./test-seconds.json" with { type: "json" };
+import unitSeconds from "./test-unit-seconds.json" with { type: "json" };
 import { GENERATED_INPUTS_CHECK, nodeProjectsWithAllocation } from "@brr/config/vitest-preset";
 
 export default nodeProjectsWithAllocation(
   "client",
   [],
   [GENERATED_INPUTS_CHECK, "./vitest.global-setup.ts"],
-  ["./src/import/outside-part-teardown.test-support.ts", "./src/sim/sim-engine.test-support.ts"],
+  [
+    "./src/import/outside-part-teardown.test-support.ts",
+    "./src/sim/sim-engine.test-support.ts",
+    "./src/layout/seam-engine.test-support.ts",
+    "./src/catalog/bundle-file-reads-once.test-support.ts",
+  ],
   {
     parts: {
       "src/edit/editor.test.ts": 60,
@@ -18,5 +24,6 @@ export default nodeProjectsWithAllocation(
       "src/edit/group-drag-allocation.test.ts": 2,
     },
     seconds,
+    unitSeconds,
   },
 );

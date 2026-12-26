@@ -13,7 +13,9 @@ use brick_extract::{
     PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
 };
 use brick_ldraw::colors::ColourTable;
-use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, BakedModel, ModelInstance};
+use brick_ldraw::model::{
+    bake_model, bake_model_with, BakeOptions, BakedModel, ModelInstance, ModelSource,
+};
 use brick_ldraw::Library;
 use serde_json::Value;
 
@@ -210,7 +212,7 @@ impl Pipeline {
         let faces = self.drawn_faces(&authored.instances);
         let mask: Vec<bool> = faces.iter().map(Option::is_some).collect();
         let drawn: Vec<&[PartFace]> = faces.iter().flatten().map(Vec::as_slice).collect();
-        let kept = keep_authored_joints(text, &identified, &mask, &drawn)
+        let kept = keep_authored_joints(&ModelSource::read(text, None), &identified, &mask, &drawn)
             .expect("the authored joints are kept");
         bake_model_with(text, kept.options(&identified)).expect("the model reads")
     }

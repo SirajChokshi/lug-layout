@@ -35,7 +35,7 @@ import type { IEditor, LayoutEditIntent } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
-import type { ITrainPlay } from "../play/train-play.ts";
+import { inPlay, type ITrainPlay } from "../play/train-play.ts";
 import { showcaseDrag } from "../showcase/showcase-drag.ts";
 import type { IShowcase, PictureScale } from "../showcase/showcase.ts";
 import { EDITOR, EDITOR_CAMERA, HOTBAR, OUTCOMES, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
@@ -101,8 +101,10 @@ export interface InputShell {
   runShellCommand(id: ShellCommandId): void;
   savePicture(scale: PictureScale): void;
   overlayOpen(): boolean;
+  devCommands(): boolean;
   closeOverlay(): void;
   focusLayout(focused?: () => void): void;
+  commitFocusedField?(): void;
 }
 
 export type RunnableCommandId = Exclude<CommandId, "pick-slot">;
@@ -196,6 +198,9 @@ export class InputController implements IInputController {
   private readonly ignoredTouches = new Set<number>();
   private readonly twoFingers: TwoFingerTouch;
   private readonly fingersAnchor = new Float64Array(3);
+  private fingersOnSurface = false;
+  private readonly panAnchor = new Float64Array(3);
+  private panOnSurface = false;
 
   constructor(
     @inject(EDITOR) private readonly editor: IEditor,
@@ -270,11 +275,11 @@ export class InputController implements IInputController {
 
   mode(): InputMode {
     if (this.shell?.overlayOpen() === true) return "overlay";
-    return this.playing() ? "play" : "edit";
+    return this.play.snapshot().status === "running" ? "play" : "edit";
   }
 
   private playing(): boolean {
-    return this.play.snapshot().status === "running";
+    return inPlay(this.play.snapshot().status);
   }
 
   private viewing(): boolean {
@@ -354,7 +359,11 @@ export class InputController implements IInputController {
     if (key === ALT) return this.altPressed(press, typing);
     const overlay = this.shell?.overlayOpen() === true;
     const untouched = typing && focus.singleLine && !focus.inDialog && !focus.edited;
-    const match = commandForKey(press, typing, (id) => this.enabled(id), untouched);
+    const bound = commandForKey(press, typing, (id) => this.enabled(id), untouched);
+    const match =
+      bound !== null && (commandSpec(bound.id).dev !== true || this.shell?.devCommands() === true)
+        ? bound
+        : null;
     const spec = match === null ? null : commandSpec(match.id);
     const takes = this.editorTakes(focus, key);
     const panKey = key === SPACE && !typing && !overlay && takes;
@@ -382,7 +391,9 @@ export class InputController implements IInputController {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
     }
-    this.runMatch(match, press.timeStampMs);
+    if (!(match.id === "draw-track" && this.editor.snapshot().mode === "track")) {
+      this.runMatch(match, press.timeStampMs);
+    }
     if (
       drivesHeldPart(match.id) &&
       focus.kind === "control" &&
@@ -411,7 +422,7 @@ export class InputController implements IInputController {
   }
 
   private claims(focus: KeyFocus, key: string, spec: CommandSpec): boolean {
-    if (spec.claimsKey === true) return focus.kind !== "text";
+    if (spec.claimsKey === true) return focus.kind !== "text" || spec.whileTyping === true;
     return focus.kind === "control" && controlOwnsKey(focus.role, key);
   }
 
@@ -464,6 +475,7 @@ export class InputController implements IInputController {
   }
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
+    if (match.id === "save") this.shell?.commitFocusedField?.();
     if (match.id === "pick-slot") {
       this.keyboardPick = this.hotbar.snapshot().slots[match.slot] !== undefined;
       this.hotbar.pick(match.slot);
@@ -521,6 +533,7 @@ export class InputController implements IInputController {
     if (pointer.touch && this.drag?.touch === true) return this.secondFinger(this.drag, pointer);
     const kind = this.dragKindFor(pointer);
     const { ndcX, ndcY } = pointer;
+    if (kind === "pan") this.grabView(ndcX, ndcY);
     const pending = pointer.touch;
     const toolDrag =
       kind === "click" &&
@@ -559,12 +572,12 @@ export class InputController implements IInputController {
       this.ignoredTouches.add(pointer.pointerId);
       return false;
     }
-    const onSurface = this.editor.surfaceAt(
+    this.fingersOnSurface = this.editor.surfaceAt(
       (first.lastNdcX + pointer.ndcX) / 2,
       (first.lastNdcY + pointer.ndcY) / 2,
       this.fingersAnchor,
     );
-    if (!onSurface) this.anchorOnTarget(this.fingersAnchor);
+    if (!this.fingersOnSurface) this.anchorOnTarget(this.fingersAnchor);
     this.twoFingers.begin(
       pointer.view,
       first.pointerId,
@@ -595,11 +608,16 @@ export class InputController implements IInputController {
   private settleTouch(active: Drag): void {
     active.pending = false;
     if (active.kind !== "click" || this.playing() || this.viewing()) return;
+    this.editor.pointerMove(active.startNdcX, active.startNdcY);
     if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
   }
 
   private panView(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
-    this.camera.pan(fromNdcX, fromNdcY, toNdcX, toNdcY);
+    this.camera.pan(fromNdcX, fromNdcY, toNdcX, toNdcY, this.panOnSurface ? this.panAnchor : null);
+  }
+
+  private grabView(ndcX: number, ndcY: number): void {
+    this.panOnSurface = this.editor.surfaceAt(ndcX, ndcY, this.panAnchor);
   }
 
   private pinchView(scaleRatio: number, ndcX: number, ndcY: number): void {
@@ -608,7 +626,11 @@ export class InputController implements IInputController {
   }
 
   private moveFingers(move: Float64Array): void {
-    this.camera.twoFingerMoveAbout(move, this.fingersAnchor);
+    this.camera.twoFingerMoveAbout(
+      move,
+      this.fingersAnchor,
+      this.fingersOnSurface ? this.fingersAnchor : null,
+    );
   }
 
   private anchorOnTarget(out: Float64Array): void {
@@ -625,10 +647,12 @@ export class InputController implements IInputController {
   private startDragging(active: Drag, pointer: PointerInput): void {
     if (this.viewing()) {
       active.kind = showcaseDrag(active.kind === "extend", this.camera.snapshot().mode === "plan");
+      if (active.kind === "pan") this.grabView(active.startNdcX, active.startNdcY);
       return;
     }
     if (active.kind === "extend") {
       active.kind = "pan";
+      this.grabView(active.startNdcX, active.startNdcY);
       this.panView(active.startNdcX, active.startNdcY, pointer.ndcX, pointer.ndcY);
       return;
     }
@@ -748,6 +772,8 @@ export class InputController implements IInputController {
 
   doubleClick(pointer: PointerInput): void {
     if (this.playing() || this.viewing()) return;
-    this.editor.selectTrackPath(pointer.ndcX, pointer.ndcY, pointer.shiftKey ? "network" : "run");
+    const { ndcX, ndcY, shiftKey } = pointer;
+    const path = this.editor.selectTrackPath(ndcX, ndcY, shiftKey ? "network" : "run");
+    if (!path && !shiftKey) this.editor.selectPiece(ndcX, ndcY);
   }
 }

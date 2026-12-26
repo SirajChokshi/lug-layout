@@ -77,6 +77,18 @@ const WHEELS_ON_AN_AXLE: &str = "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat
 1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-axle.dat
 ";
 
+const WHEELSET_IN_ONE_FILE: &str = "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
+1 16 -52 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
+1 16 -46 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
+1 16 52 0 0 0 -6 0 21 0 0 0 0 -21 4-4cyli.dat
+1 16 46 0 0 0 -2 0 29 0 0 0 0 -29 4-4cyli.dat
+";
+
+const AXLE_WITH_ONE_WHEEL_MOULDED_ON: &str = "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
+1 16 -52 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
+1 16 -46 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
+";
+
 const WAGON_ON_MY_WHEELSETS: &str = "0 A wagon on my own wheelsets
 1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
 1 0 120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat
@@ -325,6 +337,63 @@ fn my_trains_turned_to_thirty_and_forty_five_degrees_part_into_the_same_cars_whe
     }
 }
 
+const STUDDED_BOGIE_PLATE_FRAMES: [(&str, &str, [&str; 2]); 3] = [
+    (
+        "1 0 0 0 1 0 0 0 1",
+        "1 0 0 0 1 0 0 0 1",
+        ["30 0 0", "-30 0 0"],
+    ),
+    (
+        "1 0 0 0 -1 0 0 0 -1",
+        "1 0 0 0 -1 0 0 0 -1",
+        ["30 0 0", "-30 0 0"],
+    ),
+    (
+        "0 -1 0 1 0 0 0 0 1",
+        "0 1 0 -1 0 0 0 0 1",
+        ["0 30 0", "0 -30 0"],
+    ),
+];
+
+#[test]
+fn a_bogie_plate_with_studs_beside_its_pin_turns_on_that_pin_however_its_own_file_is_turned() {
+    for (inside, placed, studs) in STUDDED_BOGIE_PLATE_FRAMES {
+        let plate = format!(
+            "1 16 0 0 0 {inside} 4092a.dat\n{}",
+            studs
+                .map(|at| format!("1 16 {at} {inside} stud.dat\n"))
+                .concat()
+        );
+        let text = FIRST_WAGON.replace(
+            "1 0 0 0 1 0 0 0 1 4092a.dat",
+            &format!("{placed} my-studded-bogie-plate.dat"),
+        );
+        let vehicles = Pipeline::new()
+            .with_part(
+                "parts/my-studded-bogie-plate.dat",
+                &part("my-studded-bogie-plate.dat", &plate),
+            )
+            .vehicles(&text)
+            .expect("the wagon is read");
+
+        assert_eq!(
+            vehicles
+                .iter()
+                .map(|vehicle| (
+                    vehicle
+                        .bogies
+                        .iter()
+                        .map(|bogie| (bogie.pivot[0], bogie.axles.len()))
+                        .collect::<Vec<_>>(),
+                    vehicle.fixed_axles.len()
+                ))
+                .collect::<Vec<_>>(),
+            vec![(vec![(140.0, 2), (-140.0, 2)], 0)],
+            "a plate whose own file is turned by {inside}"
+        );
+    }
+}
+
 #[test]
 fn a_buffer_beam_pinned_on_a_bogie_turns_with_that_bogie() {
     let text = format!(
@@ -485,6 +554,75 @@ fn wheels_from_my_own_parts_ride_the_rails_by_their_flanges_and_plain_rollers_do
             (contact.rail_top_y - (axle_height - crown_radius)).abs() < 0.01,
             "{contact:?}"
         );
+    }
+}
+
+#[test]
+fn my_wheelset_rides_the_same_whether_its_wheels_and_axle_are_drawn_apart_or_run_together_in_one_piece(
+) {
+    let drawn_apart = with_my_wheelsets(FLANGED_WHEEL)
+        .vehicles(WAGON_ON_MY_WHEELSETS)
+        .expect("the wheels drawn apart are read");
+    let in_one_file = Pipeline::new().with_part(
+        "parts/my-wheelset.dat",
+        &part("my-wheelset.dat", WHEELSET_IN_ONE_FILE),
+    );
+    let without_part_headers = [
+        ("parts/my-wheel.dat", FLANGED_WHEEL),
+        ("parts/my-axle.dat", AXLE),
+        ("parts/my-wheelset.dat", WHEELS_ON_AN_AXLE),
+    ]
+    .into_iter()
+    .fold(Pipeline::new(), |pipeline, (path, body)| {
+        pipeline.with_part(
+            path,
+            &format!("0 My printed part\n0 BFC CERTIFY CCW\n{body}"),
+        )
+    });
+    let one_wheel_moulded_on = with_my_wheelsets(FLANGED_WHEEL).with_part(
+        "parts/my-axle.dat",
+        &part("my-axle.dat", AXLE_WITH_ONE_WHEEL_MOULDED_ON),
+    );
+    let pressed_together = [120, -120].iter().fold(
+        "0 A wagon on my own axles, each with one wheel moulded on\n1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat\n"
+            .to_string(),
+        |text, x| {
+            format!(
+                "{text}1 0 {x} -46 0 0 0 1 0 1 0 -1 0 0 my-axle.dat\n\
+                 1 0 {x} -46 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat\n"
+            )
+        },
+    );
+    let ride = |vehicles: &[Vehicle]| {
+        vehicles
+            .iter()
+            .map(|vehicle| {
+                (
+                    vehicle.fixed_axles.len(),
+                    vehicle
+                        .rail_contacts
+                        .iter()
+                        .map(|contact| {
+                            (
+                                contact.rail_part.clone(),
+                                (contact.rail_top_y * 1e9).round(),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for (pipeline, wagon) in [
+        (in_one_file, WAGON_ON_MY_WHEELSETS),
+        (without_part_headers, WAGON_ON_MY_WHEELSETS),
+        (one_wheel_moulded_on, pressed_together.as_str()),
+    ] {
+        let read = pipeline
+            .vehicles(wagon)
+            .expect("the wheelset run together is read");
+        assert_eq!(ride(&read), ride(&drawn_apart));
     }
 }
 
@@ -1166,5 +1304,38 @@ const MY_FIGURE: &str = "0 FILE my-figure.ldr
 fn a_figure_whose_head_sits_just_past_the_dust_bound_keeps_head_torso_hips_and_legs_together() {
     for (a, b) in [(1, 0), (1, 2), (2, 5), (2, 6)] {
         keeps_the_joint(MY_FIGURE, a, b);
+    }
+}
+
+const PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES: &str =
+    "0 A locomotive on two fixed axles with a pony truck
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 -200 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -40 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -40 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -40 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 7 200 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
+1 0 200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+#[test]
+fn a_truck_no_body_receives_is_refused_naming_its_offset_instead_of_left_behind() {
+    let whole = refusal(PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES);
+    assert!(matches!(whole, VehicleError::OffTheRails(_)), "{whole:?}");
+    let seated = "1 7 200 -71 0 1";
+    let shifted = PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES.replace(seated, "1 7 200 -71 4 1");
+    assert_ne!(shifted, PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES);
+    match refusal(&shifted) {
+        VehicleError::Misjoined { reason, miss } => {
+            assert_eq!(*reason, VehicleError::BogieUnderManyBodies { bodies: 0 });
+            assert_eq!(
+                (miss.part.as_str(), miss.other.as_str(), miss.across),
+                ("3680c01.dat", "4093b.dat", 4.0)
+            );
+        }
+        other => panic!("the truck should be refused, but reads as {other:?}"),
     }
 }

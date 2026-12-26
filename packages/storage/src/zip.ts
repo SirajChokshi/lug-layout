@@ -23,6 +23,8 @@ const METHOD_DEFLATED = 8;
 const DOS_TIME_MIDNIGHT = 0;
 const DOS_DATE_1980_01_01 = (1 << 5) | 1;
 const CRC32_POLYNOMIAL = 0xedb88320;
+const MEBIBYTE = 2 ** 20;
+const MAX_UNPACKED_BYTES = 1024 * MEBIBYTE;
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -179,7 +181,6 @@ function readCentralDirectory(bytes: Uint8Array, issues: Issue[]): CentralEntry[
   }
   const count = view.getUint16(end + 10, true);
   let at = view.getUint32(end + 16, true);
-  const names = new TextDecoder("utf-8", { fatal: true });
   const entries: CentralEntry[] = [];
   for (let i = 0; i < count; i++) {
     if (at + CENTRAL_HEADER_BYTES > end || view.getUint32(at, true) !== CENTRAL_HEADER_SIGNATURE) {
@@ -193,11 +194,13 @@ function readCentralDirectory(bytes: Uint8Array, issues: Issue[]): CentralEntry[
     const nameLength = view.getUint16(at + 28, true);
     const extraLength = view.getUint16(at + 30, true);
     const commentLength = view.getUint16(at + 32, true);
+    const flags = view.getUint16(at + 8, true);
+    const names = new TextDecoder("utf-8", { fatal: (flags & UTF8_NAMES_FLAG) !== 0 });
     entries.push({
       name: names.decode(
         bytes.subarray(at + CENTRAL_HEADER_BYTES, at + CENTRAL_HEADER_BYTES + nameLength),
       ),
-      flags: view.getUint16(at + 8, true),
+      flags,
       method: view.getUint16(at + 10, true),
       crc: view.getUint32(at + 16, true),
       compressedSize: view.getUint32(at + 20, true),
@@ -269,6 +272,26 @@ async function entryBytes(
   return data;
 }
 
+function wholeMebibytes(bytes: number): number {
+  return Math.ceil(bytes / MEBIBYTE);
+}
+
+function unpackedBytes(archiveBytes: number, entry: CentralEntry): number {
+  return entry.method === METHOD_DEFLATED
+    ? entry.size
+    : Math.min(entry.compressedSize, archiveBytes);
+}
+
+function unpacksTooLarge(archiveBytes: number, entries: ReadonlyArray<CentralEntry>): Issue | null {
+  const unpacked = entries.reduce((sum, entry) => sum + unpackedBytes(archiveBytes, entry), 0);
+  const most = Math.max(MAX_UNPACKED_BYTES, archiveBytes);
+  if (unpacked <= most) return null;
+  return {
+    path: "archive",
+    message: `unpacks to ${wholeMebibytes(unpacked)} MB, more than the ${wholeMebibytes(most)} MB this app unpacks from one file`,
+  };
+}
+
 export async function readZip(
   bytes: Uint8Array,
 ): Promise<Decoded<ReadonlyMap<string, Uint8Array>>> {
@@ -282,6 +305,8 @@ export async function readZip(
       issues: [{ path: "archive", message: `has unreadable entry names (${String(error)})` }],
     };
   }
+  const tooLarge = unpacksTooLarge(bytes.byteLength, entries);
+  if (tooLarge !== null) return { ok: false, issues: [tooLarge] };
   const files = new Map<string, Uint8Array>();
   for (const entry of entries) {
     if (entry.name.endsWith("/")) continue;

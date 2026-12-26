@@ -99,6 +99,8 @@ pub fn runs_from(guideway: &dyn Guideway, start: usize, reach: f64, out: &mut Ve
     if all[start].elements.is_empty() {
         return;
     }
+    let length =
+        |edge: u32| -> f64 { all[edge as usize].elements.iter().map(element_length).sum() };
     let mut path = vec![start as u32];
     let mut lengths = vec![0.0];
     let mut choice = vec![0usize];
@@ -107,7 +109,7 @@ pub fn runs_from(guideway: &dyn Guideway, start: usize, reach: f64, out: &mut Ve
         let last = path[depth] as usize;
         let beyond = lengths[depth];
         let next = guideway.successors(last);
-        if beyond >= reach || next.is_empty() {
+        if beyond >= reach || next.iter().all(|&edge| length(edge) <= 0.0) {
             if choice[depth] == 0 {
                 out.push(run_of(guideway, &path, beyond >= reach));
             }
@@ -116,12 +118,12 @@ pub fn runs_from(guideway: &dyn Guideway, start: usize, reach: f64, out: &mut Ve
         if choice[depth] < next.len() {
             let edge = next[choice[depth]];
             choice[depth] += 1;
-            let length: f64 = all[edge as usize].elements.iter().map(element_length).sum();
-            if length <= 0.0 {
+            let ahead = length(edge);
+            if ahead <= 0.0 {
                 continue;
             }
             path.push(edge);
-            lengths.push(beyond + length);
+            lengths.push(beyond + ahead);
             choice.push(0);
             continue;
         }

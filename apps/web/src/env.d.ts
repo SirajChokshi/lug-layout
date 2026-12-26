@@ -8,4 +8,5 @@ interface ImportMetaEnv {
   readonly VITE_CATALOG_API_BASE_URL?: string;
   readonly VITE_MOVED_TO?: string;
   readonly VITE_MOVED_FROM?: string;
+  readonly BRR_DEFERRED_PANELS_FILE?: string;
 }
