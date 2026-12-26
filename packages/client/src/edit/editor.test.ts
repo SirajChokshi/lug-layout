@@ -34344,6 +34344,173 @@ function placedPoses(editor: IEditor, refId: number) {
     .toSorted((a, b) => a[1] - b[1] || a[0] - b[0]);
 }
 
+it("dragging to fill a row of a builder's own imported road plates across a filled table replaces the baseplate under each one, as one undo step", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  for (const x of [-640, 0, 640]) {
+    for (const z of [-640, 0, 640]) await place(BASEPLATE, x, z);
+  }
+  const table = posesOf(editor);
+  const road = await importUserFile(
+    editor,
+    "my-road-row.ldr",
+    userRoadFile("my-road-row.ldr", [
+      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+      "1 4 -300 -8 -300 1 0 0 0 1 0 0 0 1 3024.dat",
+    ]),
+  );
+  await chosen(editor, road);
+  const depth = editor.snapshot().history.undoDepth;
+  backend.aim(-640, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(640, 0);
+  editor.pointerMove(0, 0);
+  editor.dragMove(0, 0);
+  const draft = editor.snapshot().fillDraft;
+  editor.dragEnd(0, 0, 0);
+  const filled = posesOf(editor);
+  const undoDepth = editor.snapshot().history.undoDepth;
+  editor.undo(0);
+
+  expect({ draft: draft?.replaces, filled, undoDepth, undone: posesOf(editor) }).toEqual({
+    draft: 3,
+    filled: [
+      ...table.filter((pose) => !pose.includes(",0 y0")),
+      `${road} -640,0 y0`,
+      `${road} 0,0 y0`,
+      `${road} 640,0 y0`,
+    ].toSorted(),
+    undoDepth: depth + 1,
+    undone: table,
+  });
+}, 240_000);
+
+it.each([
+  {
+    rider: "a builder's own brick",
+    stand: async ({ place, editor }: FillRiderTable) => {
+      const brick = await importUserFile(
+        editor,
+        "my-seam-brick.ldr",
+        userRoadFile("my-seam-brick.ldr", ["1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3020.dat"]),
+      );
+      await place(brick, 320, 160);
+      return brick;
+    },
+    reason: "my-seam-brick would be left without support",
+  },
+  {
+    rider: "a builder's own track-set file",
+    stand: async ({ place, editor }: FillRiderTable) => {
+      const set = await importUserFile(
+        editor,
+        "my-track-set.ldr",
+        userRoadFile("my-track-set.ldr", [
+          "1 0 0 0 0 0 0 1 0 1 0 -1 0 0 74746.dat",
+          "1 15 0 -8 0 0 0 1 0 1 0 -1 0 0 3034.dat",
+        ]),
+      );
+      await place(set, 320, 0);
+      return set;
+    },
+    reason: "my-track-set would be left without support",
+  },
+  {
+    rider: "laid 9V track",
+    stand: async ({ editor, backend }: FillRiderTable) => {
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [320, -160], [320, 480]);
+      return "track";
+    },
+    reason: "Train Track 9V Straight would be left without support",
+  },
+])(
+  "a drag fill of a builder's own road plates with $rider straddling the seam between its first two tiles places three tiles and refuses the one whose lift strands it",
+  async ({ stand, reason }) => {
+    const { editor, backend } = await startImportingEditor();
+    const place = placer(editor, backend);
+    for (const x of [0, 640, 1280, 1920]) await place(BASEPLATE, x, 0);
+    await stand({ editor, backend, place });
+    const road = await importUserFile(
+      editor,
+      "my-road-row.ldr",
+      userRoadFile("my-road-row.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+    );
+    await chosen(editor, road);
+    editor.rotate(0);
+    dragFill(editor, backend, [0, 0], [1920, 0]);
+    const last = editor.snapshot().lastFill;
+
+    expect({ placed: last?.placed, refused: last?.refused, reason: last?.reason }).toEqual({
+      placed: 3,
+      refused: 1,
+      reason: expect.stringContaining(reason),
+    });
+  },
+  240_000,
+);
+
+it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier tile sits (+10240, −12160) away", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  for (const x of [0, 640]) await place(BASEPLATE, x, 640);
+  await place(BASEPLATE, 10240, -11520);
+  const brick = await importUserFile(
+    editor,
+    "my-seam-brick.ldr",
+    userRoadFile("my-seam-brick.ldr", ["1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3020.dat"]),
+  );
+  await place(brick, 320, 800);
+  const road = await importUserFile(
+    editor,
+    "my-road-row.ldr",
+    userRoadFile("my-road-row.ldr", ["1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat"]),
+  );
+  await chosen(editor, road);
+  editor.rotate(0);
+  for (let z = -11520; z <= 640; z += 640) {
+    for (let x = 640; x <= 10880; x += 640) {
+      if ((x === 640 && z === 640) || (x === 10240 && z === -11520)) continue;
+      await place(road, x, z);
+    }
+  }
+  await chosen(editor, road);
+  const preview = (from: readonly [number, number], to: readonly [number, number]) => {
+    backend.aim(from[0], from[1]);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(to[0], to[1]);
+    editor.pointerMove(0, 0);
+    editor.dragMove(0, 0);
+    return editor.snapshot().fillDraft;
+  };
+  const far = preview([10880, -11520], [640, 640]);
+  const near = preview([0, 640], [640, 640]);
+  editor.dragEnd(0, 0, 0);
+  const last = editor.snapshot().lastFill;
+
+  expect({
+    far: far?.refused,
+    near: near?.refused,
+    placed: last?.placed,
+    refused: last?.refused,
+    reason: last?.reason,
+  }).toEqual({
+    far: 0,
+    near: 1,
+    placed: 1,
+    refused: 1,
+    reason: expect.stringContaining("my-seam-brick would be left without support"),
+  });
+}, 240_000);
+
+type FillRiderTable = {
+  readonly editor: IEditor;
+  readonly backend: AimedBackend;
+  readonly place: ReturnType<typeof placer>;
+};
+
 it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, each tile resting where a click there would put it", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [

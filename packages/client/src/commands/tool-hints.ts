@@ -852,6 +852,9 @@ function fillingView(fill: FillView, name: string): Omit<HintView, "hints"> {
   const placing = fill.wanted - fill.refused - fill.alreadyThere;
   const skipped = [
     ...(fill.alreadyThere > 0 ? [`${fill.alreadyThere} already there`] : []),
+    ...(fill.replaces > 0
+      ? [`replaces ${fill.replaces} ${fill.replaces === 1 ? "plate" : "plates"}`]
+      : []),
     ...(fill.refused > 0 ? [`${fill.refused} skipped`] : []),
   ];
   return {
