@@ -1197,6 +1197,30 @@ button.world-flag {
   margin-top: var(--space-2);
 }
 
+.group-owners {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.group-member-owners p {
+  margin: 0;
+}
+
+.group-member-owners ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+  color: var(--text-secondary);
+}
+
+.group-member-owners summary {
+  min-height: var(--target-min);
+  cursor: pointer;
+}
+
 .layers-note {
   color: var(--text-secondary);
 }

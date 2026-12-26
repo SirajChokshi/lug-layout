@@ -7,6 +7,7 @@ import {
   type IContributorRoster,
   type IEditor,
   type InventoryView,
+  type SelectionLabels,
 } from "@brr/client";
 import { downloadBlob } from "./download.ts";
 import type { ContributorRecordV2 } from "@brr/schema/world";
@@ -43,8 +44,107 @@ interface OwnerFieldProps {
   readonly owner: number | null;
   readonly mixed: boolean;
   readonly fromGroup?: boolean;
+  readonly groupMembers?: SelectionLabels["groupMembers"];
   readonly disabled: boolean;
   readonly onChange: (owner: number | null, timeStamp: number) => void;
+}
+
+type GroupMembers = NonNullable<SelectionLabels["groupMembers"]>;
+
+function ownerName(builders: ReadonlyArray<ContributorRecordV2>, owner: number | null): string {
+  return owner === null
+    ? "No owner"
+    : (builders.find((builder) => builder.id === owner)?.name ?? "No owner");
+}
+
+const VISIBLE_MEMBER_ROWS = 6;
+
+function memberRows(
+  members: GroupMembers["members"],
+  builders: ReadonlyArray<ContributorRecordV2>,
+): ReadonlyArray<string> {
+  return members.flatMap((entry) => {
+    const owner = ownerName(builders, entry.owner);
+    const source = entry.nestedGroup === null ? "" : ` (from nested group "${entry.nestedGroup}")`;
+    return [
+      ...entry.models.map(
+        ({ name, count }) => `${name}${count > 1 ? ` × ${count}` : ""} — ${owner}${source}`,
+      ),
+      ...(entry.track > 0
+        ? [`${entry.track} track ${entry.track === 1 ? "piece" : "pieces"} — ${owner}${source}`]
+        : []),
+    ];
+  });
+}
+
+function MemberOwnerList({
+  title,
+  rows,
+  kind,
+}: {
+  readonly title: string;
+  readonly rows: ReadonlyArray<string>;
+  readonly kind: "kept" | "inherited";
+}) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="group-member-owners" data-ownership={kind}>
+      <p className="selection-field-label">{title}</p>
+      <MemberRows rows={rows.slice(0, VISIBLE_MEMBER_ROWS)} />
+      {rows.length > VISIBLE_MEMBER_ROWS && (
+        <details>
+          <summary>{`${rows.length - VISIBLE_MEMBER_ROWS} more`}</summary>
+          <MemberRows rows={rows.slice(VISIBLE_MEMBER_ROWS)} />
+        </details>
+      )}
+    </div>
+  );
+}
+
+function MemberRows({ rows }: { readonly rows: ReadonlyArray<string> }) {
+  return (
+    <ul>
+      {rows.map((row, index) => (
+        <li key={index}>{row}</li>
+      ))}
+    </ul>
+  );
+}
+
+function GroupMembersOwners({
+  members,
+  builders,
+}: {
+  readonly members: GroupMembers;
+  readonly builders: ReadonlyArray<ContributorRecordV2>;
+}) {
+  if (members.members.length === 0) return null;
+  return (
+    <div className="group-owners" role="group" aria-label="Members' owners">
+      <div className="selection-field">
+        <span className="selection-field-label">Members' owners</span>
+        <span className="group-owners-summary">
+          {members.mixed ? "Several owners" : ownerName(builders, members.owner)}
+        </span>
+      </div>
+      <MemberOwnerList
+        title="Keeps its existing owner"
+        kind="kept"
+        rows={memberRows(
+          members.members.filter((entry) => !entry.inherits),
+          builders,
+        )}
+      />
+      <MemberOwnerList
+        title="Follows the group owner"
+        kind="inherited"
+        rows={memberRows(
+          members.members.filter((entry) => entry.inherits),
+          builders,
+        )}
+      />
+    </div>
+  );
 }
 
 export function OwnerField({
@@ -52,6 +152,7 @@ export function OwnerField({
   owner,
   mixed,
   fromGroup = false,
+  groupMembers,
   disabled,
   onChange,
 }: OwnerFieldProps) {
@@ -78,10 +179,18 @@ export function OwnerField({
       : owner === null || fromGroup
         ? NO_OWNER
         : String(owner);
+  let empty = "No owner";
+  if (fromGroup && owner !== null) {
+    empty = `From its group: ${builders.find((builder) => builder.id === owner)?.name ?? ""}`;
+  } else if (groupMembers && owner === null) {
+    if (groupMembers.mixed) empty = "Not set · members have several owners";
+    else if (groupMembers.owner !== null)
+      empty = `Not set · members share ${ownerName(builders, groupMembers.owner)}`;
+  }
   return (
     <div className="owner-field">
       <label className="selection-field">
-        <span className="selection-field-label">Owner</span>
+        <span className="selection-field-label">{groupMembers ? "Group owner" : "Owner"}</span>
         <select
           value={shown}
           disabled={disabled}
@@ -100,11 +209,7 @@ export function OwnerField({
               Several owners
             </option>
           )}
-          <option value={NO_OWNER}>
-            {fromGroup && owner !== null
-              ? `From its group: ${builders.find((builder) => builder.id === owner)?.name ?? ""}`
-              : "No owner"}
-          </option>
+          <option value={NO_OWNER}>{empty}</option>
           {builders.map((builder) => (
             <option key={builder.id} value={String(builder.id)}>
               {builder.name}
@@ -139,6 +244,7 @@ export function OwnerField({
         </form>
       )}
       {issue !== null && <p role="alert">{issue}</p>}
+      {groupMembers && <GroupMembersOwners members={groupMembers} builders={builders} />}
     </div>
   );
 }
