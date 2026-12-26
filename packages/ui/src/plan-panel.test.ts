@@ -13,15 +13,15 @@ import {
   UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
-  type PlanIssue,
   type IPlanService,
+  type PlanIssue,
 } from "@brr/client";
 import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
-import { createElement, useState, type ReactNode } from "react";
+import { createElement, createRef, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PlanPanel } from "./plan-panel.tsx";
+import { IssueRows, PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
 
 const CHECKS_NOT_MADE = `${UNCHECKED_PLAN_RULES.length} ${UNCHECKED_PLAN_RULES.length === 1 ? "check" : "checks"} not made yet`;
@@ -1018,4 +1018,77 @@ it("announces the active plan's verdict as soon as the plan changes, without the
     },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);
+});
+
+function offTheTables(slot: number, entirely: boolean): PlanIssue {
+  return {
+    rule: "fit",
+    severity: "error",
+    placements: [{ chunkKey: 0, slot }],
+    message: `Baseplate ${slot} overhangs the tables.`,
+    overhangMm: 256,
+    overhangShownMm: 256,
+    nearestTableMm: entirely ? 64 : 0,
+    entirelyOffTables: entirely,
+    offTableMm2: 65536,
+  };
+}
+
+function shownIssueRows(issues: ReadonlyArray<PlanIssue>) {
+  const shown: Array<ReadonlyArray<number>> = [];
+  const { container, unmount } = render(
+    createElement(IssueRows, {
+      issues,
+      selection: [],
+      currentRow: createRef<HTMLButtonElement>(),
+      onShow: (placements) => shown.push(placements.map((key) => key.slot)),
+    }),
+  );
+  const rows = () =>
+    [...container.querySelectorAll(".plan-issues > li")].map(
+      (row) => row.querySelector("summary, .plan-issue")?.textContent,
+    );
+  const folded = rows();
+  const fold = container.querySelector("details");
+  if (fold) {
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+    fireEvent.click(within(fold).getByRole("button", { name: /^Select and frame all/u }));
+  }
+  const unfolded = rows();
+  unmount();
+  return { folded, unfolded, shown };
+}
+
+it("folds the placements standing entirely off the tables into one row that selects them all, leaving one that only overhangs, and a lone one off the tables, as rows of their own", () => {
+  const member = shownIssueRows([
+    offTheTables(1, true),
+    offTheTables(2, false),
+    offTheTables(3, true),
+    offTheTables(4, true),
+  ]);
+  const lone = shownIssueRows([offTheTables(1, true), offTheTables(2, false)]);
+
+  expect(member).toEqual({
+    folded: [
+      "Error Baseplate 2 overhangs the tables.",
+      "Error Entirely off the tables · 3 placements",
+    ],
+    unfolded: [
+      "Error Baseplate 2 overhangs the tables.",
+      "Error Entirely off the tables · 3 placements",
+      "Error Baseplate 1 overhangs the tables.",
+      "Error Baseplate 3 overhangs the tables.",
+      "Error Baseplate 4 overhangs the tables.",
+    ],
+    shown: [[1, 3, 4]],
+  });
+  expect(lone).toEqual({
+    folded: ["Error Baseplate 1 overhangs the tables.", "Error Baseplate 2 overhangs the tables."],
+    unfolded: [
+      "Error Baseplate 1 overhangs the tables.",
+      "Error Baseplate 2 overhangs the tables.",
+    ],
+    shown: [],
+  });
 });

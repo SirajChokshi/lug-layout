@@ -55,11 +55,22 @@ function controlRole(element: Element): ControlRole | null {
   return null;
 }
 
+const EDITED_FIELDS = new WeakSet<EventTarget>();
+
+function fieldFocused(event: FocusEvent): void {
+  if (event.target !== null) EDITED_FIELDS.delete(event.target);
+}
+
+function fieldEdited(event: Event): void {
+  if (event.target !== null) EDITED_FIELDS.add(event.target);
+}
+
 function keyFocus(target: EventTarget | null, origin: FocusOrigin): KeyFocus {
   if (!(target instanceof Element) || target.id === LAYOUT_ID) return LAYOUT_FOCUS;
   const inDialog = target.closest(DIALOG) !== null;
   if (isTyping(target)) {
-    return { kind: "text", singleLine: target instanceof HTMLInputElement, inDialog };
+    const singleLine = target instanceof HTMLInputElement;
+    return { kind: "text", singleLine, inDialog, edited: EDITED_FIELDS.has(target) };
   }
   const role = controlRole(target);
   return role === null ? LAYOUT_FOCUS : { kind: "control", role, origin, inDialog };
@@ -570,6 +581,8 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
     document.addEventListener("pointerup", origins.pressEnd, true);
     document.addEventListener("pointercancel", origins.pressEnd, true);
     document.addEventListener("focusin", origins.focused, true);
+    document.addEventListener("focusin", fieldFocused, true);
+    document.addEventListener("input", fieldEdited, true);
     window.addEventListener("keydown", origins.keyed, true);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -585,6 +598,8 @@ export function useEditorInput(input: IInputController, shell: InputShell): void
       document.removeEventListener("pointerup", origins.pressEnd, true);
       document.removeEventListener("pointercancel", origins.pressEnd, true);
       document.removeEventListener("focusin", origins.focused, true);
+      document.removeEventListener("focusin", fieldFocused, true);
+      document.removeEventListener("input", fieldEdited, true);
       window.removeEventListener("keydown", origins.keyed, true);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
