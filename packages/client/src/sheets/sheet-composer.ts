@@ -410,6 +410,43 @@ function placedDrawing(
   );
 }
 
+function tileContent(
+  bounds: DrawBounds,
+  drawing: SheetDrawing,
+  labels: TileLabeller,
+  grid: TileGrid,
+): (window: Box) => ReadonlyArray<DrawItem> {
+  const covered = grid.covered;
+  const reach = grid.overlapMm * REGISTRATION_REACH;
+  const overlays: DrawItem[] = [
+    ...grid.seamsX().map((x): DrawItem => ({
+      kind: "line",
+      role: "seam",
+      paint: PAINTS.seam,
+      from: [x, covered.y],
+      to: [x, covered.y + covered.height],
+    })),
+    ...grid.seamsY().map((y): DrawItem => ({
+      kind: "line",
+      role: "seam",
+      paint: PAINTS.seam,
+      from: [covered.x, y],
+      to: [covered.x + covered.width, y],
+    })),
+    ...grid.marks().flatMap((mark) => registrationMark(mark, reach)),
+  ];
+  const drawn = bounds.index(
+    drawing.layers.filter((layer) => layer.id !== "dimensions").flatMap((layer) => layer.items),
+    grid,
+  );
+  const laidOver = bounds.index(overlays, grid);
+  return (window) => [
+    ...drawn.culled(window),
+    ...bounds.culled(labels(window), IDENTITY, window),
+    ...laidOver.culled(window),
+  ];
+}
+
 function layoutType(layout: ResolvedSheetLayout): SheetType {
   switch (layout.kind) {
     case "whole":
@@ -743,9 +780,10 @@ export class SheetComposer implements ISheetComposer {
     const cover = this.bodyPage(job, "cover", page, legend, titleFor, index, view, arrangement);
     const { pages } = this.withKey(job, page, cover, notes);
     const labels = this.drawings.labeller(job.sheet, drawing.denominator, job.layers, job.drawing);
+    const content = tileContent(this.bounds, drawing, labels, grid);
     for (let row = 0; row < grid.rows; row++) {
       for (let column = 0; column < grid.columns; column++) {
-        pages.push(this.tilePage(job, page, drawing, labels, grid, plan, column, row));
+        pages.push(this.tilePage(job, page, drawing, content, grid, plan, column, row));
       }
     }
     return pages;
@@ -1241,51 +1279,20 @@ export class SheetComposer implements ISheetComposer {
     job: SheetJob,
     page: PaperPage,
     drawing: SheetDrawing,
-    labels: TileLabeller,
+    content: (window: Box) => ReadonlyArray<DrawItem>,
     grid: TileGrid,
     plan: TileFooterPlan,
     column: number,
     row: number,
   ): PageDraft {
     const window = grid.window(column, row);
-    const covered = grid.covered;
     const at: Point = [page.content.x, page.content.y];
-    const reach = grid.overlapMm * REGISTRATION_REACH;
-    const overlays: DrawItem[] = [
-      ...grid.seamsX().map((x): DrawItem => ({
-        kind: "line",
-        role: "seam",
-        paint: PAINTS.seam,
-        from: [x, covered.y],
-        to: [x, covered.y + covered.height],
-      })),
-      ...grid.seamsY().map((y): DrawItem => ({
-        kind: "line",
-        role: "seam",
-        paint: PAINTS.seam,
-        from: [covered.x, y],
-        to: [covered.x + covered.width, y],
-      })),
-      ...grid.marks().flatMap((mark) => registrationMark(mark, reach)),
-    ];
-    const content = [
-      ...drawing.layers
-        .filter((layer) => layer.id !== "dimensions")
-        .flatMap((layer) => layer.items),
-      ...labels(window),
-      ...overlays,
-    ];
     return {
       job,
       name: grid.name(column, row),
       size: page.size,
       items: [
-        group(
-          "tile",
-          this.bounds.culled(content, IDENTITY, window),
-          translation(at[0] - window.x, at[1] - window.y),
-          window,
-        ),
+        group("tile", content(window), translation(at[0] - window.x, at[1] - window.y), window),
         {
           kind: "rect",
           role: "frame",
