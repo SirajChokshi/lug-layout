@@ -1762,6 +1762,63 @@ it("leaves a Studio archive unpatched even when the model read from it matches a
   expect(Array.from(studio.partTransforms)).not.toEqual(Array.from(asText.partTransforms));
 });
 
+const FILE_ORANGE = 500;
+const ORANGE = 0xe8761b;
+const GREEN = 0x22aa22;
+
+function colouredSign(value: number): string {
+  return modelOf(
+    ["sign.dat", "3001.dat"],
+    [
+      customFile("sign.dat", CC_BY_4, [
+        `3 ${FILE_ORANGE} 0 0 0 20 0 0 0 0 20`,
+        `3 ${COLOR_NOT_IN_LDCONFIG} 0 -8 0 20 -8 0 0 -8 20`,
+      ]),
+    ],
+  ).replace(
+    "0 !LDRAW_ORG Model",
+    `0 !COLOUR My_Colour CODE ${FILE_ORANGE} VALUE #${value.toString(16)} EDGE #333333`,
+  );
+}
+
+function faceColors({ compiled }: ImportResult): ReadonlyArray<number> {
+  return compiled.flatMap(({ glb, partId }) =>
+    parseGlb(glb.slice().buffer, partId).document.meshes.flatMap(({ primitives }) =>
+      primitives.map(({ extras }) => extras.ldrawColor),
+    ),
+  );
+}
+
+it("draws the faces of a file's own part in the colour the file defines, draws a face in a colour nobody defines in the part's own colour and names it, and gives the part another id where a file defines the colour differently", async () => {
+  const orange = await importWith(pinnedMirror, "custom-parts.mpd", colouredSign(ORANGE));
+  const green = await importWith(pinnedMirror, "custom-parts.mpd", colouredSign(GREEN));
+
+  expect([orange, green].map((result) => result.instanceCount)).toEqual([2, 2]);
+  expect(faceColors(orange)).toEqual([MAIN_COLOUR, 0x2000000 + ORANGE]);
+  expect(faceColors(green)).toEqual([MAIN_COLOUR, 0x2000000 + GREEN]);
+  expect(drawnCustomParts(orange)).toMatchObject([{ unknownColors: [COLOR_NOT_IN_LDCONFIG] }]);
+  expect(orange.report.fileColors).toMatchObject([
+    { code: FILE_ORANGE, drawnAs: 0x2000000 + ORANGE, instances: 1 },
+  ]);
+  expect(drawnCustomParts(green)[0]?.partId).not.toBe(drawnCustomParts(orange)[0]?.partId);
+});
+
+it("draws a file's own part in the colour the file defines beside a part that refers to itself, which it leaves out and reports as it does in a file that defines no colour", async () => {
+  const loop = customFile("3068b.dat", null, ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 3068b.dat"]).join("\n");
+  const coloured = colouredSign(ORANGE).replace(
+    "sign.dat\n",
+    "sign.dat\n1 4 0 0 200 1 0 0 0 1 0 0 0 1 3068b.dat\n",
+  );
+  const result = await importWith(pinnedMirror, "custom-parts.mpd", `${coloured}\n${loop}`);
+
+  expect(result.report.parts).toMatchObject([
+    { reference: "sign.dat", kind: "custom" },
+    { reference: "3068b.dat", kind: "failed" },
+    { reference: "3001.dat", kind: "bundle" },
+  ]);
+  expect(faceColors(result)).toEqual([MAIN_COLOUR, 0x2000000 + ORANGE]);
+});
+
 const PRINTED_PART = [
   ...customHeader("printed.dat", CC_BY_4),
   "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\printed-s01.dat",

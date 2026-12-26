@@ -186,7 +186,7 @@ const loader = container.get(PART_BUNDLE_LOADER);
 const backend: ISceneBackend = container.get(SCENE_BACKEND);
 const index = await loader.loadIndex(LOD);
 const shapes = await loader.loadPartShapes(LOD, index.catalogParts);
-const palette = new MergedParts(shapes.map(undrawnPart));
+const palette = new MergedParts(shapes.map(undrawnPart), (added) => backend.addParts(added));
 const streamed: { progress: PartMeshProgress } = {
   progress: {
     detailedPartMeshes: NO_MESHES,
