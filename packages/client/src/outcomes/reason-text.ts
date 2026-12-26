@@ -454,6 +454,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.ldrawText]: "it's an LDraw text file, not a Studio file",
   [STUDIO_REASON.notStudio]: "it isn't a Studio .io file",
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
+  [STUDIO_REASON.unsupportedZip]: "it's packed as a kind of ZIP this app can't read",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
   [STUDIO_REASON.tooLarge]: "the Studio file is too big to read once it's unpacked",
