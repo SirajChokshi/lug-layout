@@ -486,8 +486,15 @@ export interface MemberLabels {
   readonly groups: number;
 }
 
+export interface MissingItems {
+  readonly layoutPieces: number;
+  readonly placements: number;
+  readonly trackPieces: number;
+}
+
 export interface PlanContents extends KitContents {
   readonly region: PlanRegion;
+  readonly missing: MissingItems;
   readonly labelsLeft: MemberLabels;
   readonly trainImports: ReadonlyArray<ModelImportCredit>;
 }
@@ -1174,6 +1181,7 @@ const PLAN_LEAVES = "a plan file carries no trains";
 interface PackedPlan {
   readonly exported: ExportedWorld;
   readonly trainsLeft: ReadonlyArray<string>;
+  readonly missing: MissingItems;
   readonly labelsLeft: MemberLabels;
 }
 
@@ -1188,6 +1196,18 @@ function trainsLeftNote(trains: ReadonlyArray<string>, why: string): string | nu
 
 function trainsNamed(trains: ReadonlyArray<string>): string {
   return `${trains.length === 1 ? "the train" : "the trains"} ${namesOf(trains)}`;
+}
+
+function missingLeft(count: number, item: string, unmet: string): string[] {
+  return count === 0 ? [] : [`${countedText(count, item, `${item}s`)} that couldn't be ${unmet}`];
+}
+
+function missingNamed({ layoutPieces, placements, trackPieces }: MissingItems): string[] {
+  return [
+    ...missingLeft(layoutPieces, "layout piece", "placed"),
+    ...missingLeft(placements, "placement", "loaded"),
+    ...missingLeft(trackPieces, "track piece", "loaded"),
+  ];
 }
 
 function labelLeft(what: string, count: number, one: string, many: string): string[] {
@@ -4255,10 +4275,11 @@ export class WorldSession implements IWorldSession {
   }
 
   private reportPlanSaved(planId: string, packed: PackedPlan): void {
-    const { trainsLeft, labelsLeft, exported } = packed;
+    const { trainsLeft, missing, labelsLeft, exported } = packed;
     const plan = this.plans.regions.find((region) => region.id === planId);
     const tableTypes = this.plans.tableTypes.length;
     const leftOut = [
+      ...missingNamed(missing),
       ...(trainsLeft.length > 0 ? [trainsNamed(trainsLeft)] : []),
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
       ...venueBuildersNamed(plan),
@@ -4315,7 +4336,7 @@ export class WorldSession implements IWorldSession {
       this.planOutputs(planId),
     ]);
     const { region, placements, track, placed, imported, trainImports } = read.value;
-    const { trainsLeft, labelsLeft } = read.value;
+    const { trainsLeft, missing, labelsLeft } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = await this.importedModelCredits([...imported, ...trainImports], loadedCredits);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
@@ -4340,6 +4361,7 @@ export class WorldSession implements IWorldSession {
     );
     return {
       trainsLeft,
+      missing,
       labelsLeft,
       exported: {
         fileName,
