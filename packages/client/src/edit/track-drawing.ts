@@ -3334,11 +3334,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return laidPieceKey(this.placements.at(placement));
   }
 
-  laidStudTableAt(placement: number, pose: Pose16): ConnectorTable | null {
+  studTableAt(
+    { piece, yPlates, rise }: Pick<TrackPlacement, "piece" | "yPlates" | "rise">,
+    pose: Pose16,
+  ): ConnectorTable | null {
     const support = this.support;
-    const entry = this.placements.at(placement);
-    if (!support || entry.rise !== 0 || entry.frame.id !== WORLD_TRACK_FRAME.id) return null;
-    return this.latticeStudTable(placement, entry, pose, support);
+    const surface = rise === 0 ? this.surfaces.get(piece) : undefined;
+    if (!support || !surface) return null;
+    const surfaceLdu = surface.surfaceLdu + yPlates * PLATE_LDU;
+    return this.latticeStudTable({ piece, pose, frame: WORLD_TRACK_FRAME }, surfaceLdu, support);
   }
 
   laidConnectorSets(): ReadonlyArray<LatticeStudSet> {
@@ -5513,7 +5517,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     support: TrackSupport,
   ): LatticeStudSet | null {
     const outline = this.framed[p];
-    const table = outline ? this.latticeStudTable(p, entry, entry.pose, support) : null;
+    const surfaceLdu = this.spanSurface[p] ?? Number.NaN;
+    const table = outline ? this.latticeStudTable(entry, surfaceLdu, support) : null;
     if (!outline || !table) return null;
     const box = new Float64Array(OUTLINE_BOX_FLOATS);
     outlineBox(outline, box, 0);
@@ -5533,19 +5538,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private latticeStudTable(
-    p: number,
-    entry: TrackPlacement,
-    pose: Pose16,
+    entry: Pick<TrackPlacement, "piece" | "pose" | "frame">,
+    surfaceLdu: number,
     support: TrackSupport,
   ): ConnectorTable | null {
-    const surfaceLdu = this.spanSurface[p] ?? Number.NaN;
     const studs = support.surfaceStuds(entry.piece);
     const piece = this.pieces[entry.piece];
     const y16 = surfaceLdu * SIXTEENTHS_PER_LDU;
     if (!studs || !piece || !Number.isInteger(y16)) return null;
     const count = studs.shape.length;
     const points = new Float64Array(count * PLACED_STUD_FLOATS);
-    placedStudsInto(piece.partFrame, pose, entry.frame, studs.origins, points);
+    placedStudsInto(piece.partFrame, entry.pose, entry.frame, studs.origins, points);
     const kept: number[] = [];
     for (let s = 0; s < count; s++) {
       if (points[s * PLACED_STUD_FLOATS + 2] === 1) kept.push(s);
