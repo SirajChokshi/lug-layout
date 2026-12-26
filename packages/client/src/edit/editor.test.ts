@@ -15486,6 +15486,45 @@ it("box-selects a builder's own train by the layer of the track it stands on: ta
   expect(railsLocked.refusal).toContain("on locked layers left out.");
 }, 120_000);
 
+it("clicks a builder's own train under a layer filter only while the filter takes its track's layer, and clicks the filtered layer's track under another layer's raised track, as a box does", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([], null);
+  const layers = container.get(LAYER_SERVICE);
+  const created = layers.create("Rails", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  const rails = created.value;
+  drawOval(editor, backend);
+  await placer(editor, backend)(wagons, 0, 0);
+  const past: Ground = [0, 4000];
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-24 * STUD, past[1]], [24 * STUD, past[1]]);
+  layers.setActiveLayer(BASE_LAYER_ID);
+  editor.raiseTrack(PIER_PLATES);
+  dragTrack(editor, backend, [0, past[1] - 24 * STUD], [0, past[1] + 24 * STUD]);
+  await vi.waitFor(() =>
+    expect(editor.dump().laidTrack.some((piece) => piece.yPlates === PIER_PLATES)).toBe(true),
+  );
+  editor.chooseItem(null);
+  const clicked = (layer: number, at: Ground) => {
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer });
+    selectAt(editor, backend, ...at);
+    const { selection } = editor.snapshot();
+    const [member] = selection?.members ?? [];
+    return member?.kind === "track" ? member.yPlates : (member?.item ?? null);
+  };
+
+  expect({
+    trainOnRails: clicked(rails, [0, 0]),
+    trainOnBase: clicked(BASE_LAYER_ID, [0, 0]),
+    crossingOnRails: clicked(rails, past),
+    crossingOnBase: clicked(BASE_LAYER_ID, past),
+  }).toEqual({
+    trainOnRails: wagons,
+    trainOnBase: null,
+    crossingOnRails: 0,
+    crossingOnBase: PIER_PLATES,
+  });
+}, 120_000);
+
 it("refuses to nudge a track piece a builder's own train stands on, naming the train and offering to take it along, and refuses the train with only part of its track selected", async () => {
   const { editor, backend, wagons } = await startTrainEditor([]);
   await placer(editor, backend)(wagons, 0, 0);
