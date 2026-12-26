@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 74;
+pub const PROTOCOL: u32 = 75;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -474,6 +474,13 @@ impl State {
             .propose_held(plugins, held, near, &mut self.proposals, &mut self.probes)
         {
             Ok(()) => self.write_proposals(),
+            Err(error) => Self::world_refusal(error),
+        }
+    }
+
+    pub fn built_studs_up(&self, part: PartKey) -> i32 {
+        match self.world.built_studs_up(part) {
+            Ok(studs_up) => i32::from(studs_up),
             Err(error) => Self::world_refusal(error),
         }
     }

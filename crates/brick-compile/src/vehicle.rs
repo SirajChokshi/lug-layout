@@ -358,7 +358,7 @@ impl std::fmt::Display for VehicleError {
             ),
             VehicleError::BogieUnderManyBodies { bodies } => write!(
                 f,
-                "a bogie in it carries {bodies} bodies, but a bogie turns under at most two"
+                "a bogie in it carries {bodies} bodies, but a bogie turns under one or two"
             ),
             VehicleError::BodyOnBody => write!(
                 f,
@@ -3024,7 +3024,7 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
                 return Err(VehicleError::BodyOnBody);
             };
             merged[body].extend(truck.members);
-        } else if on.len() > 2 {
+        } else if !(1..=2).contains(&on.len()) {
             return Err(VehicleError::BogieUnderManyBodies { bodies: on.len() });
         } else {
             kept.push((truck, joints));

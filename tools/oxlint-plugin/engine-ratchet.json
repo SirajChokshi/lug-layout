@@ -759,7 +759,6 @@
     ],
     "packages/sim/src/blocks/block-keeper.ts": [
       "packages/domain/src/track/track-graph.ts#NO_EDGE",
-      "packages/domain/src/track/track-graph.ts#NO_SWITCH",
       "packages/math/src/cyclotomic.ts#UNROUNDED_TOLERANCE_LDU"
     ],
     "packages/sim/src/blocks/block-map.ts": [

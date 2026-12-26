@@ -1244,6 +1244,33 @@ it("identifies a turned sub-model's own stud mate 20,000 LDU from the origin fro
   expect(identified(Float64Array.from(result.matrices))).toEqual([0, 0, 4]);
 });
 
+it("keeps the printed place of a user's own track piece that a turned leg leaves off the whole grid, as it does for official track, and still tidies a brick beside it", async () => {
+  const official = await readFile(new URL("parts/74746.dat", pinnedLibrary), "utf8");
+  const result = await importWith(
+    pinnedMirror,
+    "my-yard.mpd",
+    [
+      "0 FILE my-yard.ldr",
+      "0 My yard",
+      "0 !LDRAW_ORG Model",
+      "1 16 706.146652 0 -0.02 1 0 0 0 1 0 0 0 1 my-straight.dat",
+      "1 16 706.146652 0 799.98 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 40.02 0 1600 1 0 0 0 1 0 0 0 1 3001.dat",
+      "",
+      "0 FILE my-straight.dat",
+      "0 My straight",
+      "0 Name: my-straight.dat",
+      "0 Author: me",
+      "0 !LDRAW_ORG Unofficial_Part",
+      ...official.split(/\r?\n/u).filter((line) => /^[1-5] /u.test(line)),
+    ].join("\r\n"),
+    { track: true },
+  );
+  const placesX = Array.from(result.partTransforms).filter((_, at) => at % MATRIX_FLOATS === 3);
+  expect(result.track.pieces).toHaveLength(1);
+  expect(placesX).toEqual([706.146652, 706.146652, 40]);
+});
+
 it("has a bundle record for every palette model", async () => {
   const manifest = await bundleManifest();
   expect(manifest.models.map((model) => model.name).toSorted()).toEqual(

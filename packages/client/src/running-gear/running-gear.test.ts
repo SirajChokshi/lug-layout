@@ -420,6 +420,31 @@ describe("Running gear editor", () => {
     moved.forEach((value, axis) => expect(face?.[axis]).toBeCloseTo(value, 9));
   });
 
+  it("moves an end body's outer coupling face on articulated stock without breaking the bogie it shares", async () => {
+    const source = await gearSource("my-articulated-turntable-train", fixtureBundleLoader());
+    const ends = source.vehicles.flatMap((vehicle, index) => {
+      const coupler = vehicle.frontCoupler ?? vehicle.rearCoupler;
+      return coupler ? [{ index, vehicle, coupler }] : [];
+    });
+    expect(ends).toHaveLength(2);
+
+    for (const { index, vehicle, coupler } of ends) {
+      const editor = new RunningGearEditor(new MemoryOverrideStore());
+      await editor.setModels([source]);
+      editor.select(source.name, index);
+      const [x, , z] = coupler.face;
+      editor.setCouplerFace(coupler.instance, x - Math.sign(x), z);
+      await editor.save();
+
+      expect(editor.snapshot().error).toBeNull();
+      const edited = editor.effectiveVehicles(source.name)[index];
+      expect(edited?.guides.map((guide) => guide.articulated)).toEqual(
+        vehicle.guides.map((guide) => guide.articulated),
+      );
+      expect((edited?.frontCoupler ?? edited?.rearCoupler)?.face[0]).toBe(x - Math.sign(x));
+    }
+  });
+
   it("resets only the selected vehicle of a model that bakes two", async () => {
     const source = await gearSource("10205-1");
     expect(source.vehicles).toHaveLength(2);

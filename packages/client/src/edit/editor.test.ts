@@ -2186,7 +2186,7 @@ it("marks a switch's legs along their own routes, from the points to each leg's 
   const thrownInBuild = marked();
   await play.start();
   play.throwSwitch(0);
-  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(false));
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.leg).toBe(0));
   const thrownInPlay = marked();
   play.stop();
   const afterPlay = marked();
@@ -2235,7 +2235,7 @@ it("throws a switch in Play once for each throw when two throws come before the 
     return command(asked);
   });
   await play.start();
-  const asLaid = play.snapshot().switches[0]?.diverging;
+  const laid = play.snapshot().switches[0]?.leg ?? 0;
 
   play.throwSwitch(0);
   play.throwSwitch(0);
@@ -2244,12 +2244,11 @@ it("throws a switch in Play once for each throw when two throws come before the 
   play.throwSwitch(0);
   play.throwSwitch(0);
   const afterTriple = [...sent];
-  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(!asLaid));
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.leg).toBe(1 - laid));
   play.throwSwitch(0);
-  await vi.waitFor(() => expect(play.snapshot().switches[0]?.diverging).toBe(asLaid));
+  await vi.waitFor(() => expect(play.snapshot().switches[0]?.leg).toBe(laid));
   play.stop();
 
-  const laid = asLaid ? 1 : 0;
   const turned = 1 - laid;
   expect({ afterDouble, afterTriple, settled: sent }).toEqual({
     afterDouble: [turned, laid],
@@ -2278,8 +2277,7 @@ it("marks a switch set by a train when a train trailing through it reverses a se
   editor.chooseItem(null);
   const play = container.get(TRAIN_PLAY);
   await play.start();
-  const asLaid = play.snapshot().switches[0]?.diverging === true;
-  const laid = asLaid ? 1 : 0;
+  const laid = play.snapshot().switches[0]?.leg ?? 0;
   const turned = 1 - laid;
   const shown = sim.latestFrame();
   if (!shown) throw new Error("no sim frame");
@@ -2312,10 +2310,10 @@ it("marks a switch set by a train when a train trailing through it reverses a se
 
   expect({
     trailed,
-    diverging: reversed?.diverging,
+    leg: reversed?.leg,
     setByTrain: reversed?.setByTrain,
     next: sent[1],
-  }).toEqual({ trailed: laid, diverging: asLaid, setByTrain: true, next: turned });
+  }).toEqual({ trailed: laid, leg: laid, setByTrain: true, next: turned });
 }, 120_000);
 
 it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {
@@ -16390,6 +16388,33 @@ const CABOOSE_HALF_LDU = 195;
 const ONE_LDU_INTO = 1;
 const MY_RUN_WEST_END_X = -640;
 
+async function myTallRun(centresX: ReadonlyArray<number>): Promise<Uint8Array> {
+  const official = await readFile(new URL("74746.dat", PINNED_LIBRARY_PARTS), "utf8");
+  return new TextEncoder().encode(
+    [
+      "0 FILE my-tall-run.ldr",
+      "0 My tall run",
+      "0 Name: my-tall-run.ldr",
+      "0 Author: me",
+      ...centresX.map((x) => `1 16 ${x} -16 0 1 0 0 0 1 0 0 0 1 my-tall-straight.dat`),
+      "",
+      "0 FILE my-tall-straight.dat",
+      "0 My tall straight",
+      "0 Name: my-tall-straight.dat",
+      "0 Author: me",
+      "0 !LDRAW_ORG Unofficial_Part",
+      "1 16 0 0 0 1 0 0 0 2 0 0 0 1 my-tall-body.dat",
+      "",
+      "0 FILE my-tall-body.dat",
+      "0 ~My tall body",
+      "0 Name: my-tall-body.dat",
+      "0 Author: me",
+      "0 !LDRAW_ORG Unofficial_Subpart",
+      ...official.split(/\r?\n/u).filter((line) => /^[1-5] /u.test(line)),
+    ].join("\r\n"),
+  );
+}
+
 async function startOnMyNineVoltRun() {
   const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
     bound
@@ -16417,6 +16442,25 @@ async function startOnMyNineVoltRun() {
   const caboose = editor.snapshot().modelImport?.item ?? "";
   return { ...started, caboose, place: placer(editor, backend) };
 }
+
+it("stands a caboose on a user's own taller track at the height that track's own rails are drawn, beside one on 9V", async () => {
+  const { editor, container, caboose, place } = await startOnMyNineVoltRun();
+  const plastic = await importUserFile(
+    editor,
+    "my-tall-run.mpd",
+    await myTallRun([-480, -160, 160, 480]),
+  );
+  await place(plastic, 0, 20 * STUD);
+  await place(caboose, 0, 0);
+  await place(caboose, 0, 20 * STUD);
+  const yard = container.get(RAIL_YARD);
+  const [low, tall] = yard
+    .trains()
+    .map(({ handle }) => yard.box(handle))
+    .toSorted((a, b) => (a?.minZ ?? 0) - (b?.minZ ?? 0));
+
+  expect((tall?.minY ?? 0) - (low?.minY ?? 0)).toBeCloseTo(24, 3);
+}, 120_000);
 
 it("uncouples a user's two cabooses where they stand against the end of a user's own 9V track file, leaving the rear one exactly its length of rails behind its head and nothing more", async () => {
   const { editor, backend, container, caboose, place } = await startOnMyNineVoltRun();
@@ -28238,6 +28282,71 @@ it("a sliced assist search with hole snapping on settles where the whole search 
     votesWhileWithdrawn: [0],
   });
   expect(whole.votes).toBeGreaterThan(0);
+}, 120_000);
+
+const DEEP_HOLE_MODULE = "deep-hole-module.ldr";
+const DEEP_HOLE_MODULE_TEXT = [
+  "0 Module with holes two studs deep at two edges",
+  `0 Name: ${DEEP_HOLE_MODULE}`,
+  "0 Author: Brick Railroad tests",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 4 300 -14 -240 1 0 0 0 1 0 0 0 1 62462.dat",
+  "1 4 300 -14 240 1 0 0 0 1 0 0 0 1 62462.dat",
+  "1 4 -300 -14 -240 1 0 0 0 1 0 0 0 1 62462.dat",
+  "1 4 -300 -14 240 1 0 0 0 1 0 0 0 1 62462.dat",
+  "",
+].join("\n");
+
+it("my own module whose holes are two studs deep joins my module of one-stud holes with a pin long enough to reach through both, though the bundle's palette and sets have no such pin", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  declareOutsideParts("6558 Technic Pin Long with Friction and Slot turned 4 at 10 6 0.ldr", [
+    "ldraw:6558",
+  ]);
+  const shallow = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const deep = await importUserFile(
+    editor,
+    DEEP_HOLE_MODULE,
+    new TextEncoder().encode(DEEP_HOLE_MODULE_TEXT),
+  );
+  await placer(editor, backend)(shallow, 0, 0);
+  await chosen(editor, deep);
+  backend.aim(660, 0);
+  editor.pointerMove(0, 0);
+  const hint = await pinHint(editor, frame);
+  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  if (!pose) throw new Error("the held module has no pose");
+  const top = await topRankedPins(container, deep, pose);
+  const { parts } = await container.get(PART_BUNDLE_LOADER).loadManifest("standard");
+  editor.click(0, 0, 0);
+  await queueSettled(editor);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect({
+    pose: [pose.x, pose.z, pose.yPlates],
+    pin: top.pin.title,
+    bundled: parts.some((part) => part.id === top.pin.part),
+    hint: hint.includes(`Adds ${top.holes} × ${top.pin.title} to join ${PIN_HOLE_MODULE}`),
+    shopping: shoppingLines(bom.shopping?.asParts),
+  }).toEqual({
+    pose: [640, 0, 0],
+    pin: "Technic Pin Long with Friction and Slot",
+    bundled: false,
+    hint: true,
+    shopping: [
+      [
+        "models",
+        [
+          [DEEP_HOLE_MODULE, 1, 5],
+          [PIN_HOLE_MODULE, 1, 5],
+        ],
+      ],
+      ["parts", [[expect.stringMatching(partLine(top.pin.part, top.pin.title)), 2, 1]]],
+    ],
+  });
 }, 120_000);
 
 it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
@@ -47326,8 +47435,8 @@ it("frees the guideway and says the trains weren't checked when the layout modul
   const refused = -82;
   const kernel = new LayoutKernel({
     ...real,
-    brr_layout_guideway_new: (...args: number[]) => {
-      const handle = real.brr_layout_guideway_new(...args);
+    brr_layout_guideway_new: (routes: number, successors: number) => {
+      const handle = real.brr_layout_guideway_new(routes, successors);
       if (handle >= 0) live.add(handle);
       return handle;
     },
@@ -53829,6 +53938,38 @@ describe("support from a flat top, through the brick-layout rest faces", () => {
     expect(posesOf(editor)).toContain(`${platform} ${PLATFORM_X},${PLATFORM_Z} y0`);
   }, 180_000);
 
+  it("takes a user's own axle through the axle hole of a user's own liftarm that also has pin holes, and refuses it through solid liftarm", async () => {
+    const { editor, backend } = await restFacesEditor();
+    await layoutSettled(editor);
+    const liftarm = await importUserFile(
+      editor,
+      "my-pinned-liftarm.ldr",
+      userRoadFile("my-pinned-liftarm.ldr", LIFTARM_PINNED_TO_A_BRICK),
+    );
+    const axle = await importUserFile(
+      editor,
+      "my-axle-stand.ldr",
+      userRoadFile("my-axle-stand.ldr", AXLE_IN_A_BRICK),
+    );
+    const axleBetweenHoles = await importUserFile(
+      editor,
+      "my-one-stud-axle-stand.ldr",
+      userRoadFile("my-one-stud-axle-stand.ldr", AXLE_IN_A_ONE_STUD_BRICK),
+    );
+    const place = settledPlacer(editor, backend);
+    expect((await place(liftarm, PLATFORM_X, PLATFORM_Z)).reason).toBeNull();
+
+    editor.setPlacementMode("precise");
+    const refused = await place(axleBetweenHoles, PLATFORM_X + 2 * STUD, PLATFORM_Z - 2 * STUD);
+    expect(refused.reason).toBe("Overlaps my-pinned-liftarm");
+    expect(posesOf(editor)).toEqual([`${liftarm} ${PLATFORM_X},${PLATFORM_Z} y0`]);
+
+    await place(axle, PLATFORM_X + 2 * STUD, PLATFORM_Z - 2 * STUD);
+    expect(posesOf(editor)).toContain(
+      `${axle} ${PLATFORM_X + 2 * STUD},${PLATFORM_Z - 2 * STUD} y0`,
+    );
+  }, 180_000);
+
   it("deletes one of two user's own platforms a user's own liftarm stands on, when its weight stays over the other", async () => {
     const { editor, backend, frame } = await restFacesEditor();
     await layoutSettled(editor);
@@ -53868,6 +54009,19 @@ describe("support from a flat top, through the brick-layout rest faces", () => {
 });
 
 const LIFTARM_ON_ITS_EDGE = ["1 0 0 -9 0 0 -1 0 1 0 0 0 0 1 32449.dat"];
+const LIFTARM_PINNED_TO_A_BRICK = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 0 -14 10 0 0 1 0 1 0 -1 0 0 2780.dat",
+  "1 7 10 -14 15 0 0 1 1 0 0 0 1 0 32449.dat",
+];
+const AXLE_IN_A_BRICK = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3700.dat",
+  "1 0 0 -14 -10 0 0 1 0 1 0 -1 0 0 32062.dat",
+];
+const AXLE_IN_A_ONE_STUD_BRICK = [
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 6541.dat",
+  "1 0 0 -14 -10 0 0 1 0 1 0 -1 0 0 32062.dat",
+];
 const SECOND_PLATFORM_Z = PLATFORM_Z + 2 * STUD;
 
 it("names the selection by the keys the plan's issues use, and follows a placement moved into another chunk", async () => {

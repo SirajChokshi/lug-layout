@@ -1,3 +1,4 @@
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   decodePlanGlyph,
   type BundleColor,
@@ -10199,7 +10200,8 @@ export class Editor implements IEditor, IEditedWorld {
     let refusal: FrameRefusal | null = null;
     if (!turned) {
       const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
-      const seatsByConnector = mode === "assist" && !framed && placeable.parts.count === 1;
+      const seatsByConnector =
+        mode === "assist" && !framed && !this.keepsUpright(placeable, connected.model);
       refusal = trackSeated
         ? null
         : framed
@@ -10235,17 +10237,24 @@ export class Editor implements IEditor, IEditedWorld {
     return this.restOffset;
   }
 
+  private keepsUpright(placeable: Placeable, model: ModelConnectors): boolean {
+    const untipped = this.tippedFrom.get(this.frameVariants.sourceOf(placeable.id))?.model ?? model;
+    return placeable.parts.count > 1 && this.holePins.builtStudsUp(untipped);
+  }
+
   private followTip(placeable: Placeable, model: ModelConnectors, mode: PlacementMode): boolean {
-    if (mode !== "assist" || placeable.parts.count !== 1) return false;
+    if (mode !== "assist") return false;
     const held = this.frameVariants.sourceOf(placeable.id);
     const family = this.tippedFrom.get(held);
     const source = family?.source ?? held;
-    const wanted = this.wantedTip(family?.model ?? model);
+    const tipping = family?.model ?? model;
+    if (this.keepsUpright(placeable, model)) return false;
+    const wanted = this.wantedTip(tipping);
     if (wanted === (family?.orientation ?? UPRIGHT)) {
       this.retryUnansweredTip();
       return false;
     }
-    const item = wanted === UPRIGHT ? source : this.tipItem(source, family?.model ?? model, wanted);
+    const item = wanted === UPRIGHT ? source : this.tipItem(source, tipping, wanted);
     if (item === null) return false;
     this.holdItem(item);
     return true;
@@ -10313,11 +10322,10 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private carriesStud(model: ModelConnectors): boolean {
+  private carriesUprightStud(model: ModelConnectors): boolean {
     for (let c = 0; c < model.count; c++) {
-      if (model.gender[c] === GENDER_MALE && this.isStudShape(model.shape[c] ?? NO_SHAPE)) {
-        return true;
-      }
+      if (model.gender[c] !== GENDER_MALE || model.axis[c] !== COMPILER_WIRE.axis.posY) continue;
+      if (this.isStudShape(model.shape[c] ?? NO_SHAPE)) return true;
     }
     return false;
   }
@@ -10587,7 +10595,7 @@ export class Editor implements IEditor, IEditedWorld {
       frameSeat.set(this.boxSeatAnswer.subarray(3, 6));
     }
     const seated =
-      boxSeated || (seeksConnectors && this.seatOnConnector(held, this.carriesStud(held)));
+      boxSeated || (seeksConnectors && this.seatOnConnector(held, this.carriesUprightStud(held)));
     this.normalSeatFound = seated;
     if (seated && isZeroOffset(frameOffset)) {
       this.pick.x = frameSeat[0] ?? this.pick.x;
@@ -17253,7 +17261,7 @@ export class Editor implements IEditor, IEditedWorld {
   private downRayAt(x: number, z: number): Float64Array {
     const ray = this.tileRay;
     ray[0] = x;
-    ray[1] = 0;
+    ray[1] = DOWN_RAY_FROM_LDU;
     ray[2] = z;
     ray[3] = 0;
     ray[4] = -1;
