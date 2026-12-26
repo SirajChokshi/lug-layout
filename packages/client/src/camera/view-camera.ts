@@ -727,6 +727,14 @@ export class ViewCamera {
     this.framing = boxes;
   }
 
+  glideAfter(x: number, z: number): void {
+    requireFiniteTarget(x, z);
+    if (this.tweening) {
+      this.follow(x, z);
+      this.framing = null;
+    } else this.centreOn(x, z);
+  }
+
   centreOn(x: number, z: number): void {
     requireFiniteTarget(x, z);
     if (!this.tweening) this.to.copy(this.pose);
@@ -833,11 +841,9 @@ export class ViewCamera {
     if (!this.tweening) return;
     this.tweening = false;
     this.landingYaw = Number.NaN;
-    if (this.mode === "plan") {
-      this.pose.yaw = this.to.yaw;
-      this.pose.pitch = this.to.pitch;
-      this.orthographic = true;
-    }
+    this.pose.yaw = this.to.yaw;
+    this.pose.pitch = this.to.pitch;
+    if (this.mode === "plan") this.orthographic = true;
   }
 
   step(nowMs: number): void {

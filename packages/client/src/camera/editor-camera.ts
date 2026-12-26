@@ -553,7 +553,7 @@ export class EditorCamera implements IEditorCamera {
   }
 
   follow(x: number, z: number): void {
-    this.view.follow(x, z);
+    this.view.glideAfter(x, z);
   }
 
   viewPlan(planId: string): void {
