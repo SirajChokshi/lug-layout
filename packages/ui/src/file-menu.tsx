@@ -1,5 +1,6 @@
 import {
   newWorldName,
+  unusedVersionName,
   type FileCommandId,
   type IConfirmations,
   type IEditor,
@@ -758,7 +759,7 @@ function VersionsDialog({
             type="text"
             value={name}
             maxLength={editor.worldNameMaxLength}
-            placeholder={`Version ${versions.length + 1}`}
+            placeholder={unusedVersionName(versions)}
             aria-invalid={issue !== null}
             disabled={!writable}
             onChange={(event) => setName(event.currentTarget.value)}
