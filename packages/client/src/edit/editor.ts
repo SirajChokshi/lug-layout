@@ -817,6 +817,7 @@ import type {
   IWorldFiles,
   IWorldSession,
   KitContents,
+  MemberLabels,
   MemberRecords,
   ModelImportCredit,
   WorldImportCredit,
@@ -21479,7 +21480,27 @@ export class Editor implements IEditor, IEditedWorld {
         imported: imported.value,
         trainImports: trainImports.value,
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
+        labelsLeft: this.labelsAmong(models, pieces),
       },
+    };
+  }
+
+  private labelsAmong(
+    models: ReadonlyArray<PlacedModel>,
+    pieces: ReadonlyArray<number>,
+  ): MemberLabels {
+    const members: ReadonlyArray<SelectionMember> = [
+      ...models.map((model) => ({ kind: "model", model }) as const),
+      ...pieces.map((placement) => ({ kind: "track", placement }) as const),
+    ];
+    const groups = new Set(members.flatMap((member) => this.grouping.outermostOf(member) ?? []));
+    const handles = models.map(({ handle }) => handle);
+    return {
+      names: handles.filter(({ name }) => name !== null).length,
+      builders: handles.filter(
+        ({ owner, group }) => builderOf(owner, group, this.groupTable) !== null,
+      ).length,
+      groups: groups.size,
     };
   }
 
