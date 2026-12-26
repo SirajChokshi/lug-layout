@@ -193,30 +193,6 @@ export const Coefficient = v.config(
   { abortPipeEarly: true },
 );
 
-export function coefficientArray(): v.ArraySchema<typeof Coefficient, undefined> {
-  const array = v.array(Coefficient);
-  const general = array["~run"];
-  const run: typeof general = function (dataset, config) {
-    const input = dataset.value;
-    if (Array.isArray(input) && input.length === ZETA16_COEFFICIENT_COUNT) {
-      const output: string[] = [];
-      for (let i = 0; i < input.length; i++) {
-        const coefficient: unknown = input[i];
-        if (
-          typeof coefficient !== "string" ||
-          (coefficient !== "0" && (!COEFFICIENT_TEXT.test(coefficient) || !fitsInt64(coefficient)))
-        ) {
-          return general.call(array, dataset, config);
-        }
-        output.push(coefficient);
-      }
-      return { typed: true, value: output };
-    }
-    return general.call(array, dataset, config);
-  };
-  return { ...array, "~run": run };
-}
-
 export const TrackPosition = v.config(
   v.pipe(
     v.array(Coefficient),
