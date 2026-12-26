@@ -10,6 +10,7 @@ import {
   PlanDelta,
   TRACK_SEGMENT,
   crossingOf,
+  type StrokePath,
   turnoutOf,
   type PlanRegionContext,
   type ResumableClearClosure,
@@ -2009,6 +2010,25 @@ it(
   },
   TIMEOUT_MS,
 );
+
+it("a stroke moved onto a crossing follows small pointer movements to its end, in the world and in a run frame", () => {
+  const layout = drawing(true);
+  layout.beginDrag(800, 800, 800, 800);
+  const drag = layout["drag"];
+  if (!drag) throw new Error("no drag");
+  drag["strokeIn"]({ id: 1, xLdu: 100, zLdu: 200 });
+  const out = new Float64Array(2);
+  const endOf = (path: StrokePath) => {
+    path.pointAt(path.length, out);
+    return [...out];
+  };
+  for (const z of [700, 696, 692, 600, 597, 603]) {
+    layout.moveDrag(800, z);
+    expect(endOf(drag["strokeMovedBy"](40, 0))).toEqual([840, z]);
+    expect(endOf(drag["framedStrokeMovedBy"](40, 0))).toEqual([740, z - 200]);
+  }
+  layout.endDrag();
+});
 
 it(
   "a stroke that leaves a main and comes back to it closes a passing loop with a switch at each end, every end joined exactly, on a generated double main and on a user's own main",

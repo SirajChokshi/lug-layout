@@ -646,6 +646,10 @@ export class TrackDrag {
     }
     const replaceable = !placed && !this.logsEveryHit;
     if (!replaceable || !this.replaceableHitLast) this.hitCount++;
+    else {
+      if (this.moved?.points === this.hitCount * 2) this.moved.points -= 2;
+      if (this.framedMoved?.points === this.hitCount * 2) this.framedMoved.points -= 2;
+    }
     this.replaceableHitLast = replaceable;
     const at = (this.hitCount - 1) * 2;
     if (at + 1 >= this.hits.length) {
