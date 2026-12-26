@@ -20,7 +20,7 @@ import * as v from "valibot";
 import { decodeZeta16, encodeZeta16 } from "../bundle/index.ts";
 import { decode, forwardedTo, type Decoded } from "../decode/index.ts";
 import {
-  Coefficient,
+  coefficientArray,
   FiniteNumber,
   SHARD_FORMAT,
   SafeInteger,
@@ -85,7 +85,7 @@ const PoseHeading = v.config(
 
 const PosePosition = v.config(
   v.pipe(
-    v.array(Coefficient),
+    coefficientArray(),
     v.length(ZETA16_COEFFICIENT_COUNT, `must have ${ZETA16_COEFFICIENT_COUNT} coefficients`),
     v.check((position: string[]) => {
       const floor = floorOfPosition(position);
