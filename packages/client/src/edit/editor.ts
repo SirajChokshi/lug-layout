@@ -763,7 +763,7 @@ import {
   type NoteToolKind,
 } from "../notes/note-tool.ts";
 import type { IPlanService, PlanLayers } from "../plan/plan-service.ts";
-import { placementsBox } from "../plan/placements-box.ts";
+import { guideGridAround, placementsBox } from "../plan/placements-box.ts";
 import {
   appendTrackChange,
   appendViewUpdate,
@@ -808,13 +808,7 @@ import {
 } from "./module-update.ts";
 import { firstNumberedName, numberedText, type NumberedName } from "./numbered-name.ts";
 import { studsAt } from "./stud-text.ts";
-import {
-  guideGridAround,
-  TableTool,
-  type ArmedTable,
-  type TableMove,
-  type TablePress,
-} from "./table-tool.ts";
+import { TableTool, type ArmedTable, type TableMove, type TablePress } from "./table-tool.ts";
 import {
   FillTool,
   type FillTileState,
