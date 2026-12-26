@@ -1,4 +1,4 @@
-import { runJudge } from "./edit/run-frame-judge.ts";
+import { runJudge, type PlanWorkerPort } from "./edit/run-frame-judge.ts";
 import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
@@ -374,7 +374,7 @@ export interface MainThreadConfig {
   readonly shadowLibraryBaseUrl?: string;
   readonly catalogApiBaseUrl?: string;
   readonly startSimWorker?: () => RpcPort;
-  readonly startPlanWorker?: () => RpcPort;
+  readonly startPlanWorker?: () => PlanWorkerPort;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
