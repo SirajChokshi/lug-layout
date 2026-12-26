@@ -526,7 +526,8 @@ pub fn open_connectors(all: Vec<SlantedConnector>, shapes: &[SnapShape]) -> Vec<
         .iter()
         .filter_map(|c| shapes.get(c.shape as usize))
         .map(|shape| shape.length() * 2.0)
-        .fold(INSIDE_CELL_LDU, f64::max);
+        .fold(INSIDE_CELL_LDU, f64::max)
+        .min(JOINT_REACH_LDU);
     let mut cells: std::collections::HashMap<[i64; AXES], Vec<usize>> =
         std::collections::HashMap::new();
     for (i, connector) in all.iter().enumerate() {
