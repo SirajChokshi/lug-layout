@@ -85,6 +85,19 @@ export class VerifiedFiles {
     return bytes;
   }
 
+  async kept(file: string): Promise<Uint8Array> {
+    const digest = contentDigestOf(file);
+    if (digest === null) return this.download(file);
+    const hit = await this.cache.get(file);
+    if (hit !== undefined && (await sha256Hex(hit)).startsWith(digest)) {
+      this.cached++;
+      return hit;
+    }
+    const bytes = await this.download(file);
+    if ((await sha256Hex(bytes)).startsWith(digest)) await this.cache.put(file, bytes);
+    return bytes;
+  }
+
   async referenced(file: string, sha256: string): Promise<Uint8Array> {
     const digest = contentDigestOf(file);
     if (digest === null || !sha256.startsWith(digest)) {

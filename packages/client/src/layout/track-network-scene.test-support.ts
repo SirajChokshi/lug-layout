@@ -26,6 +26,9 @@ import { mainThreadModules } from "../client.module.ts";
 import { openTrackEnds } from "../connect/model-track-ends.ts";
 import { chainedPoses } from "../connect/track-instances.test-support.ts";
 import { SNAP_MATING } from "../tokens.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
+
+const tableKernel = await layoutKernelForTests();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const RUN_PARTS = ["ldraw:74746", "ldraw:74747", "ldraw:75541-f1", "ldraw:75542-f2", "ldraw:53401"];
@@ -106,7 +109,12 @@ export function laidMembers(random: Seeded, firstPiece: number): NetworkMember[]
 }
 
 export function modelOf(random: Seeded): ModelConnectors {
-  return ModelConnectors.fromParts([], NO_INSTANCES, mating, openEndsOf(random));
+  return ModelConnectors.fromParts(
+    [],
+    NO_INSTANCES,
+    { kernel: tableKernel, shapes: mating.shapes },
+    openEndsOf(random),
+  );
 }
 
 export function modelWithSomeDoubledEnds(random: Seeded, kernel: LayoutKernel): ModelConnectors {
@@ -124,7 +132,7 @@ export function modelWithSomeDoubledEnds(random: Seeded, kernel: LayoutKernel): 
   return ModelConnectors.fromParts(
     [],
     NO_INSTANCES,
-    mating,
+    { kernel: tableKernel, shapes: mating.shapes },
     openTrackEnds(repeated, kernel),
     repeated,
   );

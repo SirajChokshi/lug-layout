@@ -142,7 +142,12 @@ export {
   type LibraryConnectorOptions,
 } from "./library-connector-store.ts";
 export { RecordPrefetch, type PrefetchJob } from "./record-prefetch.ts";
-export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-files.ts";
+export {
+  NO_BYTE_CACHE,
+  VerifiedFiles,
+  type IByteCache,
+  type RecordStats,
+} from "./verified-files.ts";
 export {
   NO_IMPORTED_TRACK,
   type ImportedTrack,
@@ -151,7 +156,9 @@ export {
   type TrackPartOutcome,
   type TrackPartReport,
 } from "./import-track.ts";
+export type { EmbeddedFile, ImportedPierCourse, ImportedPierCourses } from "./import-piers.ts";
 export { PlanGlyphCache } from "./plan-glyph-cache.ts";
+export { LayoutModuleTables } from "./layout-module-tables.ts";
 export {
   bakeTransferables,
   transferablesOf,
@@ -167,11 +174,14 @@ export {
   type BlueBrickPartsRequest,
   type LayoutPartsRequest,
   type WriteLayoutRequest,
+  type ModelTableRequest,
+  type ModelTableResponse,
   type StudioSourceRequest,
   type PostedCompiler,
   type PrefetchRecordsRequest,
   type ThumbnailRequest,
   type UseCompilerRequest,
+  type UseLayoutModuleRequest,
   type LdrawTextInput,
   type LibraryBakeSource,
   type LibraryConnectorsSource,
