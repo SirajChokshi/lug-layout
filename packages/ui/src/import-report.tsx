@@ -1,5 +1,4 @@
 import {
-  isDirectColor,
   ldrawColorText,
   MAIN_COLOR,
   type ImportReport,
@@ -318,7 +317,7 @@ function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
 const OPAQUE_ALPHA = 255;
 
 function edgeText(color: FileColor): string {
-  return color.edge === null && !isDirectColor(color.drawnAs)
+  return color.edge === null
     ? "; its EDGE isn't given as an #RRGGBB value, so its edges are drawn uncoloured"
     : "";
 }
