@@ -745,7 +745,7 @@ export class PlanEvaluation {
 
   issueVersion(region: number): number {
     const state = this.state(region);
-    return state.issueVersion + state.seamVersion;
+    return state.issueVersion + state.seamVersion + this.parallelVersion;
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
@@ -775,8 +775,18 @@ export class PlanEvaluation {
     return issues;
   }
 
-  private parallelIssues(region: number): PlanIssue[] {
-    if (this.parallelTracks.kind !== "checked") return [];
+  private readonly parallelRegionCache = new WeakMap<
+    RegionState,
+    { readonly version: number; readonly issues: ReadonlyArray<PlanIssue> }
+  >();
+
+  private parallelIssues(region: number): ReadonlyArray<PlanIssue> {
+    if (this.parallelTracks.kind !== "checked" || this.parallelTracks.groups.length === 0) {
+      return NO_ISSUES;
+    }
+    const state = this.state(region);
+    const cached = this.parallelRegionCache.get(state);
+    if (cached && cached.version === this.version) return cached.issues;
     const found: PlanIssue[] = [];
     for (const group of this.parallelTracks.groups) {
       const rows = parallelTrackRows(this.rows, group);
@@ -784,6 +794,7 @@ export class PlanEvaluation {
       const issue = parallelTrackIssue(this.rows, group);
       if (issue) found.push(issue);
     }
+    this.parallelRegionCache.set(state, { version: this.version, issues: found });
     return found;
   }
 
@@ -797,7 +808,6 @@ export class PlanEvaluation {
 
   private invalidateParallelTracks(): void {
     this.parallelVersion++;
-    for (const state of this.regions) state.issueVersion++;
   }
 
   unloadedCount(region: number): number {

@@ -7,13 +7,13 @@ const OVERHANGING_WAGON = new URL(
   import.meta.url,
 );
 
-function yardLine(name: string, color: number): string {
+function yardLine(name: string): string {
   return [
     `0 ${name}`,
     `0 Name: ${name}.ldr`,
     "0 Author: lug-layout e2e (a user's model written at test time from official parts)",
     "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-    ...[160, 480, 800].map((x) => `1 ${color} ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+    ...[160, 480, 800].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
     "",
   ].join("\n");
 }
@@ -28,10 +28,10 @@ test("a builder's own wide wagon warns when imported parallel tracks are too clo
   const lines: string[] = [];
   for (const [index, name] of ["my-north-yard-line", "my-south-yard-line"].entries()) {
     const file = info.outputPath(`${name}.ldr`);
-    await writeFile(file, yardLine(name, index === 0 ? 72 : 71));
+    await writeFile(file, yardLine(name));
     const imported = await editor.importModel(file);
     expect(imported.status, imported.text).toBe("placeable");
-    await editor.placeAt(imported.item, { x: 0, z: index * 8 * STUD });
+    await editor.placeAt(imported.item, { x: 0, z: (index * 8 - 12) * STUD });
     await editor.escape();
     lines.push(imported.item);
   }
@@ -90,13 +90,18 @@ test("a builder's own wide wagon warns when imported parallel tracks are too clo
   if (!lower) throw new Error("the south line has no middle track");
   expect(await editor.select({ x: lower.from.xLdu + 2 * STUD, z: south })).toBe(lines[1]);
   const zField = page.getByRole("group", { name: "Selection", exact: true }).getByLabel("Z studs");
-  await zField.fill(String(Number(await zField.inputValue()) + 8));
+  await zField.fill(String(Number(await zField.inputValue()) + 16));
   await zField.press("Enter");
   await editor.escape();
   await expect
     .poll(async () => [...new Set((await editor.trackRoutes()).map((route) => route.from.zLdu))])
-    .toEqual([north, south + 8 * STUD]);
-  await expect(page.locator('[data-rule="parallelTrack"]')).toHaveCount(0, { timeout: 60_000 });
+    .toEqual([north, south + 16 * STUD]);
+  await expect(page.locator('[data-check="parallelTrack"][data-coverage]')).toHaveAttribute(
+    "data-coverage",
+    "ok",
+    { timeout: 60_000 },
+  );
+  await expect(page.locator('[data-rule="parallelTrack"]')).toHaveCount(0);
   await expect
     .poll(async () => (await editor.planRows()).filter((row) => row.rule === "parallelTrack"))
     .toEqual([]);

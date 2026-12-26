@@ -173,3 +173,26 @@ fn concentric_curves_warn_when_vehicles_overlap() {
     let clear = network(vec![(curve(800.0), 0.0), (curve(1120.0), 0.0)]);
     assert!(groups(&clear, 60.0).is_empty());
 }
+
+#[test]
+fn warnings_name_every_original_vehicle_when_vehicles_repeat() {
+    let net = network(vec![
+        (straight(0.0, false), 0.0),
+        (straight(100.0, false), 0.0),
+    ]);
+    let envelope = Envelope::new(
+        &net,
+        [40.0, 60.0, 40.0, 60.0]
+            .into_iter()
+            .map(|half_width| Train {
+                section: vehicle(half_width),
+                starts: vec![0],
+            })
+            .collect(),
+    );
+    let mut job = envelope.begin_passing(&net, 20_000);
+    while !envelope.advance_passing(&net, &mut job, 64) {}
+    let found = job.groups(&net);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(envelope.origins(&found[0].sections), vec![1, 3]);
+}
