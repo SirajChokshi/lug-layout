@@ -16,6 +16,8 @@ export const TRACK_DRAG_RAMP_BAND = 7;
 export const TRACK_DRAG_RAMP_DRAG = 8;
 export const TRACK_DRAG_RAMP_REST = 9;
 export const TRACK_DRAG_RAMP_END = 10;
+export const TRACK_DRAG_SHORT_CROSSING_APPROACH = 11;
+const SHORT_CROSSING_APPROACH_FLOATS = 9;
 export const TRACK_DRAG_GOAL = 1;
 export const TRACK_DRAG_CLEARS = 2;
 export const TRACK_DRAG_BOX = 4;
@@ -202,6 +204,18 @@ export class TrackDrag {
     stroke.copyInto(floats, 5);
     this.query(TRACK_DRAG_PROJECT, 0, 0, query[0] ?? 0, query[1] ?? 0, length);
     for (let k = 0; k < 3; k++) out[k] = this.outFloat(2 * k);
+  }
+
+  shortCrossingApproach(
+    stroke: { readonly points: number; copyInto(out: Float64Array, at: number): void },
+    crossing: readonly [number, number, number, number, number, number, number, number, number],
+  ): { readonly x: number; readonly z: number } | null {
+    const length = SHORT_CROSSING_APPROACH_FLOATS + 3 * stroke.points;
+    const floats = this.floatSpace(length);
+    floats.set(crossing, 0);
+    stroke.copyInto(floats, SHORT_CROSSING_APPROACH_FLOATS);
+    this.query(TRACK_DRAG_SHORT_CROSSING_APPROACH, 0, 0, crossing[0], crossing[1], length);
+    return this.outFloat(0) === 1 ? { x: this.outFloat(2), z: this.outFloat(4) } : null;
   }
 
   outWord(at: number): number {
