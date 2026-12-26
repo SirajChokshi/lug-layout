@@ -284,7 +284,7 @@ it.each(TIERINGS)(
     applied(target, ORIENTATIONS[0] ?? []);
     const scene: Scene = target["scene"];
     scene.updateMatrixWorld();
-    const pipeline = new ChunkCullingPipeline();
+    const pipeline = new ChunkCullingPipeline(target["drawnParts"]);
     pipeline.renderer = { sortObjects: true } as unknown as WebGPURenderer;
     const context = { frustumArray: null };
     let pushed = 0;
