@@ -4607,3 +4607,16 @@ describe("a vehicle whose rows have rested", () => {
     expect(mergedMeshes(backend)).toHaveLength(1);
   });
 });
+
+it("keeps a parked vehicle pitched and rolled on its grade when its part meshes arrive later", () => {
+  const { backend } = tieredBackend();
+  backend.setVehicle(0, MIXED);
+  backend.setVehiclePose(0, 10, 20, 30, 0.5, 0.1, 0.05);
+  const stands = () => backend["vehicles"].get(0)?.group.rotation.toArray();
+  const parked = stands();
+
+  backend.setPartMeshes([{ index: 1, level: "detailed", part: part("b", 40) }]);
+
+  expect(parked).toEqual([0.05, -0.5, 0.1, "YZX"]);
+  expect(stands()).toEqual(parked);
+});

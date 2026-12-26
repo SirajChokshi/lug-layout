@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 pub const NO_END: i64 = -1;
 const RUN_REACH: usize = 16;
 const RUN_PIECE_ENDS: usize = 2;
+const RAMP_HIGH_END: usize = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InsertionPlacement {
@@ -182,9 +183,13 @@ impl Insertions {
                     {
                         continue;
                     }
-                    let Some(others) =
-                        self.other_runs_replaced(liftable, &placement, arrangement, [held, other])
-                    else {
+                    let Some(others) = self.other_runs_replaced(
+                        liftable,
+                        y_plates,
+                        &placement,
+                        arrangement,
+                        [held, other],
+                    ) else {
                         continue;
                     };
                     if others.replaces.iter().any(|p| along.contains(p)) {
@@ -410,6 +415,7 @@ impl Insertions {
     fn other_runs_replaced(
         &self,
         liftable: usize,
+        y_plates: i32,
         placement: &Pose16,
         arrangement: &Arrangement,
         matched: [usize; 2],
@@ -419,7 +425,9 @@ impl Insertions {
             if matched.contains(&c) {
                 continue;
             }
-            if let Some(end) = self.laid_end_at(liftable, &compose_pose16(placement, local)) {
+            if let Some(end) =
+                self.laid_end_at(liftable, y_plates, &compose_pose16(placement, local))
+            {
                 if !self.model_fits_line(arrangement, c, end) {
                     return None;
                 }
@@ -453,12 +461,22 @@ impl Insertions {
         })
     }
 
-    fn laid_end_at(&self, liftable: usize, pose: &Pose16) -> Option<usize> {
+    fn laid_end_at(&self, liftable: usize, y_plates: i32, pose: &Pose16) -> Option<usize> {
         self.ends_at
             .get(&pose_key(pose))?
             .iter()
             .copied()
-            .find(|&end| self.end_placement(end) < liftable)
+            .find(|&end| self.end_placement(end) < liftable && self.end_y_plates(end) == y_plates)
+    }
+
+    fn end_y_plates(&self, end: usize) -> i32 {
+        let placement = self.end_placement(end);
+        let laid = &self.placements[placement];
+        if end - self.start_of(placement) == RAMP_HIGH_END {
+            laid.y_plates + laid.rise
+        } else {
+            laid.y_plates
+        }
     }
 
     fn stretch_from(&self, liftable: usize, start: usize, candidates: &[usize]) -> Option<Stretch> {
@@ -1161,6 +1179,52 @@ mod tests {
 
         let overlapping = loop_siding(3, vec![pose(LENGTH, 0, WEST), pose(2 * LENGTH, 0, EAST)]);
         assert_eq!(insertions.insertions(count, 2, &overlapping), Vec::new());
+    }
+
+    #[test]
+    fn a_line_beside_at_another_height_is_left_alone_by_a_crossover() {
+        let mut laid = loop_pieces();
+        let beside = LENGTH;
+        let first_beside = laid.len();
+        for k in 0..SIDE {
+            let mut raised = laid_piece(
+                LOOP_STRAIGHT,
+                &[
+                    pose(k * LENGTH, beside, WEST),
+                    pose((k + 1) * LENGTH, beside, EAST),
+                ],
+            );
+            raised.y_plates = 3;
+            laid.push(raised);
+        }
+        let mut laid = joined_up(laid);
+        for (index, placement) in laid.iter_mut().enumerate() {
+            for end in &mut placement.ends {
+                if end.partner >= 0 {
+                    let partner = end.partner as usize;
+                    if (index >= first_beside) != (partner >= first_beside) {
+                        end.partner = NO_END;
+                    }
+                }
+            }
+        }
+        let count = laid.len();
+        let crossover = loop_siding(
+            3,
+            vec![pose(0, beside, WEST), pose(3 * LENGTH, beside, EAST)],
+        );
+        let cuts: Vec<(Vec<u32>, u32)> = Insertions::new(laid)
+            .insertions(count, 2, &crossover)
+            .iter()
+            .map(|cut| (cut.replaces.clone(), cut.other_runs))
+            .collect();
+        assert!(!cuts.is_empty());
+        assert!(cuts.iter().all(|(replaces, other_runs)| {
+            *other_runs == 0
+                && replaces
+                    .iter()
+                    .all(|&piece| (piece as usize) < first_beside)
+        }));
     }
 
     #[test]

@@ -496,6 +496,12 @@ export const LibrarySeats = v.strictObject({
 });
 export type LibrarySeats = v.InferOutput<typeof LibrarySeats>;
 
+export const LibraryPins = v.strictObject({
+  rule: v.string(),
+  joining: v.array(v.string()),
+});
+export type LibraryPins = v.InferOutput<typeof LibraryPins>;
+
 const modelSectionEntries = {
   name: v.string(),
   title: v.string(),
@@ -1763,6 +1769,7 @@ export const BundleIndex = v.object({
   connectivity: FileRef,
   crosswalk: FileRef,
   connectorPacks: v.optional(ConnectorPacks),
+  joiningParts: v.optional(v.array(v.string())),
   catalogPack: v.optional(FileRef),
   meshPacks: v.optional(v.array(MeshPackRef)),
   partTable: FileRef,

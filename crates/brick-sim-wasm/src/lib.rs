@@ -5,13 +5,14 @@ use brick_layout::solid_contact::{
     TRIANGLE_FLOATS,
 };
 use lug_engine::rolling::gear::GEOMETRY_FIELDS;
-use lug_engine::rolling::motion::{HeldEdge, MotionError, Railway, Track, AXLES_PER_VEHICLE};
+use lug_engine::rolling::motion::{
+    HeldEdge, Railway, SwitchSetting, Track, TrackShort, AXLES_PER_VEHICLE,
+};
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 const LIFT_FLOATS: usize = 5;
 const REFUSED: i32 = -1;
-const PATH_SHORT: i32 = -2;
 
 const VIEW_SWITCHES: u32 = 0;
 const VIEW_EDGE: u32 = 1;
@@ -224,8 +225,7 @@ impl Host {
             .add_train(edge, offset, speeds, &axles, &geometry, length)
         {
             Ok(train) => train as i32,
-            Err(MotionError::TrackShort) => REFUSED,
-            Err(MotionError::PathShort) => PATH_SHORT,
+            Err(TrackShort) => REFUSED,
         }
     }
 
@@ -239,8 +239,10 @@ impl Host {
         for _ in 0..count {
             held.push(HeldEdge {
                 edge: c.int(),
-                switch: c.int(),
-                setting: c.int(),
+                settings: std::array::from_fn(|_| SwitchSetting {
+                    switch: c.int(),
+                    leg: c.int(),
+                }),
             });
         }
         let clear = c.float();
@@ -349,12 +351,6 @@ pub extern "C" fn brr_sim_add_train(edge: i32, offset: f64, vehicles: usize) -> 
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_sim_max_train_length() -> f64 {
-    with(|h| h.railway().max_train_length())
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
 pub extern "C" fn brr_sim_view(which: u32) -> usize {
     with(|h| h.view(which))
 }
@@ -415,21 +411,14 @@ pub extern "C" fn brr_sim_rerail(train: usize) {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_sim_reverse(train: usize) -> i32 {
-    with(|h| match h.railway().reverse(train) {
-        Ok(()) => 1,
-        Err(_) => PATH_SHORT,
-    })
+pub extern "C" fn brr_sim_reverse(train: usize) {
+    with(|h| h.railway().reverse(train));
 }
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_sim_complete_turn(train: usize) -> i32 {
-    with(|h| match h.railway().complete_turn(train) {
-        Ok(true) => 1,
-        Ok(false) => 0,
-        Err(_) => PATH_SHORT,
-    })
+pub extern "C" fn brr_sim_complete_turn(train: usize) -> u32 {
+    with(|h| u32::from(h.railway().complete_turn(train)))
 }
 
 #[allow(unsafe_code)]
