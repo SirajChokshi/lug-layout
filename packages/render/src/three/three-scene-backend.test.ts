@@ -4138,6 +4138,14 @@ function handedAndSeeThroughChunk(owner = 0): ChunkInstances {
   };
 }
 
+function partlyVoxelizedChunk(): ChunkInstances {
+  const chunk = handedAndSeeThroughChunk();
+  return {
+    ...chunk,
+    voxelized: Uint8Array.from(chunk.partIndex, (shape) => (shape === 0 ? 1 : 0)),
+  };
+}
+
 function rest(backend: ThreeSceneBackend): void {
   backend.renderFrame(frameStats());
   vi.advanceTimersByTime(WELL_PAST_REST_MS);
@@ -4185,7 +4193,8 @@ function cornersText(
   const positions = geometry.getAttribute("position");
   const normals = geometry.getAttribute("normal");
   const normalMatrix = new Matrix3().getNormalMatrix(matrix);
-  const corners = Array.from({ length: index.count }, (_, c) => {
+  const drawn = Math.min(index.count, geometry.drawRange.count);
+  const corners = Array.from({ length: drawn }, (_, c) => {
     const vertex = index.getX(c);
     const at = new Vector3().fromBufferAttribute(positions, vertex).applyMatrix4(matrix);
     const normal = new Vector3()
@@ -4264,7 +4273,7 @@ function geometryBytes(geometry: BufferGeometry): number {
   );
 }
 
-describe("a mid chunk whose rows have rested", () => {
+describe("a mid or far chunk whose rows have rested", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -4307,7 +4316,6 @@ describe("a mid chunk whose rows have rested", () => {
       change: (backend) => backend.setChunk(1, handedChunk(HANDED_REBUILD_SHIFT_LDU)),
     },
     { how: "is drawn near", change: (backend) => backend.forceTier("near") },
-    { how: "is drawn far", change: (backend) => backend.forceTier("far") },
     {
       how: "holds an item with a part still loading",
       change: (backend) => backend.expectMesh(1, "far"),
@@ -4331,6 +4339,62 @@ describe("a mid chunk whose rows have rested", () => {
     expect(chunkMeshes(rested).map(chunkRowText)).toEqual(
       chunkMeshes(neverRested).map(chunkRowText),
     );
+  });
+
+  it.each<{ readonly when: string; readonly merge: (backend: ThreeSceneBackend) => void }>([
+    {
+      when: "at mid, as soon as it is drawn far",
+      merge: (backend) => {
+        rest(backend);
+        backend.forceTier("far");
+      },
+    },
+    {
+      when: "at far, once it has rested there",
+      merge: (backend) => {
+        backend.forceTier("far");
+        rest(backend);
+      },
+    },
+  ])("draws only its far rows' triangles as one mesh when it merged $when", ({ merge }) => {
+    const backend = restingBackend();
+    backend.setChunk(1, partlyVoxelizedChunk());
+    merge(backend);
+    const neverRested = restingBackend();
+    neverRested.setChunk(1, partlyVoxelizedChunk());
+    neverRested.renderFrame(frameStats());
+    const atMid = drawnPartTriangles(chunkMeshes(neverRested));
+    neverRested.forceTier("far");
+    const rows = chunkMeshes(neverRested);
+
+    const drawn = chunkMeshes(backend);
+    expect(drawnPartTriangles(rows).length).toBeLessThan(atMid.length);
+    expect(drawnPartTriangles(drawn)).toEqual(drawnPartTriangles(rows));
+    expect(drawnKinds(drawn)).toEqual({ ...drawnKinds(rows), merged: 1, plainRows: 0 });
+  });
+
+  it("draws row by row on coming from far to mid when only its far rows are merged, then merges all its rows and disposes the far ones' mesh once", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, partlyVoxelizedChunk());
+    backend.renderFrame(frameStats());
+    const rows = chunkMeshes(backend);
+    const atMid = { kinds: drawnKinds(rows), triangles: drawnPartTriangles(rows) };
+    backend.forceTier("far");
+    rest(backend);
+    const [farMesh] = mergedMeshes(backend);
+    if (!farMesh) throw new Error("the far rows weren't merged");
+    const disposed = vi.fn<() => void>();
+    farMesh.geometry.addEventListener("dispose", disposed);
+
+    backend.forceTier("mid");
+    const returned = drawnKinds(chunkMeshes(backend));
+    rest(backend);
+
+    const drawn = chunkMeshes(backend);
+    expect(returned).toEqual(atMid.kinds);
+    expect(drawnKinds(drawn)).toEqual({ ...atMid.kinds, merged: 1, plainRows: 0 });
+    expect(drawnPartTriangles(drawn)).toEqual(atMid.triangles);
+    expect(disposed).toHaveBeenCalledOnce();
   });
 
   it("draws its merged mesh again on returning to mid, and disposes it once when the chunk is removed", () => {
