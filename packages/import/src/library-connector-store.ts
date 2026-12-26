@@ -108,6 +108,14 @@ export class LibraryConnectorStore {
     partId: string,
   ): Promise<ConnectorLoad | null> {
     const holding = (index.packs ?? []).filter(({ parts }) => parts.includes(partId));
+    if (holding.length > 1 && !holding.some(({ file }) => this.packs.has(file))) {
+      for (const { file } of holding) {
+        if (await this.files.restore(file)) {
+          this.pack(file);
+          break;
+        }
+      }
+    }
     const ref =
       holding.find(({ file }) => this.packs.has(file)) ??
       holding.toSorted((a, b) => a.parts.length - b.parts.length)[0];
