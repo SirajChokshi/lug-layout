@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::authored::{identified_quarter_turn, identify_authored, Authored, Rational};
 use crate::buffer_exchange::without_step_previews;
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
-use crate::flatten::INHERIT_COLOR;
+use crate::flatten::{INHERIT_COLOR, MAX_TRIANGLES};
 use crate::ldcad_path::{
     FlexibleDonors, LdcadPath, PathContent, PathPiece, PathRebuild, PathReference,
 };
@@ -426,6 +426,7 @@ pub enum ModelError {
         file: String,
     },
     TooManyPlacements,
+    TooManyLooseTriangles,
     StaleIdentification {
         model: String,
         kind: AuthoredLineKind,
@@ -490,6 +491,10 @@ impl std::fmt::Display for ModelError {
             ModelError::TooManyPlacements => write!(
                 f,
                 "the file places more than {MAX_PLACEMENTS} parts and submodels once its submodels are expanded"
+            ),
+            ModelError::TooManyLooseTriangles => write!(
+                f,
+                "the file draws more than {MAX_TRIANGLES} loose triangles once its submodels are expanded"
             ),
             ModelError::CarriedInstanceMissing {
                 instance,
@@ -1170,8 +1175,11 @@ fn bake_identified(
         names: &names,
     }
     .placements(main, 0, &mut vec![None; sections.len()]);
-    if placed > MAX_PLACEMENTS {
+    if placed.0 > MAX_PLACEMENTS {
         return Err(ModelError::TooManyPlacements);
+    }
+    if placed.1 > MAX_TRIANGLES {
+        return Err(ModelError::TooManyLooseTriangles);
     }
     let mut out = WalkOutput {
         authored: options
@@ -1601,29 +1609,41 @@ impl Walk<'_> {
         Ok(())
     }
 
-    fn placements(&self, section: usize, depth: usize, known: &mut [Option<usize>]) -> usize {
+    fn placements(
+        &self,
+        section: usize,
+        depth: usize,
+        known: &mut [Option<(usize, usize)>],
+    ) -> (usize, usize) {
         let Some(current) = self.sections.get(section) else {
-            return 0;
+            return (0, 0);
         };
         if let Some(count) = known[section] {
             return count;
         }
         if depth > MAX_SUBMODEL_DEPTH {
-            return 0;
+            return (0, 0);
         }
-        known[section] = Some(0);
-        let mut count = 0usize;
+        known[section] = Some((0, 0));
+        let mut count = (0usize, 0usize);
         for line in &current.lines {
-            let Line::Subfile { reference, .. } = line else {
-                continue;
-            };
-            let below = match self.index.get(reference.as_str()) {
-                Some(&child) if !self.sections[child].is_part() => {
-                    self.placements(child, depth + 1, known)
+            match line {
+                Line::Triangle { .. } if current.path.is_none() => {
+                    count.1 = count.1.saturating_add(1)
                 }
-                _ => 0,
-            };
-            count = count.saturating_add(1).saturating_add(below);
+                Line::Quad { .. } if current.path.is_none() => count.1 = count.1.saturating_add(2),
+                Line::Subfile { reference, .. } => {
+                    let below = match self.index.get(reference.as_str()) {
+                        Some(&child) if !self.sections[child].is_part() => {
+                            self.placements(child, depth + 1, known)
+                        }
+                        _ => (0, 0),
+                    };
+                    count.0 = count.0.saturating_add(1).saturating_add(below.0);
+                    count.1 = count.1.saturating_add(below.1);
+                }
+                _ => {}
+            }
         }
         known[section] = Some(count);
         count
@@ -2842,6 +2862,31 @@ mod tests {
             refused,
             Err(format!(
                 "the file places more than {MAX_PLACEMENTS} parts and submodels once its submodels are expanded"
+            ))
+        );
+    }
+
+    #[test]
+    fn submodels_that_multiply_loose_faces_past_the_triangle_limit_are_refused() {
+        let source = |copies: usize| {
+            let mut source = String::from("0 FILE main.ldr\n");
+            for _ in 0..copies {
+                source.push_str(&format!("1 16 0 0 0 {PLACED} scenery.ldr\n"));
+            }
+            source.push_str("0 FILE scenery.ldr\n0 !LDRAW_ORG Model\n");
+            source.push_str(&"4 4 0 0 0 20 0 0 20 0 20 0 0 20\n".repeat(100));
+            source
+        };
+        assert_eq!(
+            bake_model(&source(3)).map(|baked| baked.loose_faces.len()),
+            Ok(300)
+        );
+        assert_eq!(
+            bake_model(&source(MAX_TRIANGLES / 200 + 1))
+                .map(|baked| baked.loose_faces.len())
+                .map_err(|e| e.to_string()),
+            Err(format!(
+                "the file draws more than {MAX_TRIANGLES} loose triangles once its submodels are expanded"
             ))
         );
     }

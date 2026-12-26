@@ -25,6 +25,7 @@ pub fn model_reason(error: &ModelError) -> Option<Reason> {
                 .counted(MAX_SUBMODEL_DEPTH as u32)
         }
         ModelError::TooManyPlacements
+        | ModelError::TooManyLooseTriangles
         | ModelError::StaleIdentification { .. }
         | ModelError::UnreachedIdentification { .. }
         | ModelError::CarriedInstanceMissing { .. }
