@@ -354,6 +354,10 @@ impl Profile {
         self.radius
     }
 
+    pub fn outline(&self) -> &[Point] {
+        &self.outline
+    }
+
     pub fn sides(&self, quarter: f64, within: f64) -> Vec<[f64; 2]> {
         let mut out: Vec<[f64; 2]> = Vec::new();
         for (a, b) in edges(&self.outline) {
