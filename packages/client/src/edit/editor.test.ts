@@ -294,6 +294,7 @@ import {
   INPUT_CONTROLLER,
   MODEL_IMPORTER,
   NOTICES,
+  PALETTE_MEMORY,
   OMR_SET_PLACER,
   OUTCOMES,
   PALETTE_SEARCH,
@@ -12707,7 +12708,7 @@ describe("replacing an updated module", () => {
     await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
     const failed = editor.snapshot().modelImport;
 
-    const replacedLine = `Replaced 2 placed copies of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example.`;
+    const replacedLine = `Replaced 2 placed copies of ${MODULE_FILE} with the updated file.`;
     expect({ status: checking?.status, offered: offeredWhileChecking }).toEqual({
       status: "checking",
       offered: 2,
@@ -12830,6 +12831,161 @@ describe("replacing an updated module", () => {
   }, 240_000);
 });
 
+const FRAME_CORNERS = [-300, 300].flatMap((x) => [-300, 300].map((z) => [x, z] as const));
+
+function framedModule(name: string, author: string, base: number, built: ReadonlyArray<string>) {
+  return new TextEncoder().encode(
+    [
+      `0 ${name.replace(".ldr", "")} scene`,
+      `0 Name: ${name}`,
+      ...(author === "" ? [] : [`0 Author: ${author}`]),
+      `0 !LICENSE ${CC_BY_4}`,
+      `1 ${base} 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat`,
+      ...FRAME_CORNERS.map(([x, z]) => `1 71 ${x} -24 ${z} 1 0 0 0 1 0 0 0 1 3003.dat`),
+      ...built,
+      "",
+    ].join("\n"),
+  );
+}
+
+const RED_TOWER = [1, 2].map((k) => `1 4 100 ${-24 * k} 100 1 0 0 0 1 0 0 0 1 3001.dat`);
+const BLUE_SHED = [1, 2].map((k) => `1 1 -100 ${-24 * k} 0 1 0 0 0 1 0 0 0 1 3001.dat`);
+
+describe("a member's own module in the library", () => {
+  it("offers a file with its own name and title as an update only when every part of the placed module is still in it and no two authors are named, not for another module on the same frame", async () => {
+    const { editor, backend } = await startModuleEditor();
+    const creek = await importUserFile(
+      editor,
+      "creek.ldr",
+      framedModule("creek.ldr", "Dana", 2, RED_TOWER),
+    );
+    await placer(editor, backend)(creek, 0, 0);
+    editor.chooseItem(null);
+    const matchOf = async (name: string, author: string, built: ReadonlyArray<string>) => {
+      await importUserFile(editor, name, framedModule(name, author, 2, built));
+      return standingUpdate(editor)?.earlierName;
+    };
+
+    expect({
+      sameFrame: await matchOf("harbour.ldr", "Dana", BLUE_SHED),
+      sameFrameNoAuthor: await matchOf("mill.ldr", "", BLUE_SHED.slice(1)),
+      copiedByAnother: await matchOf("quarry.ldr", "Eli", [...RED_TOWER, ...BLUE_SHED]),
+      grown: await matchOf("river.ldr", "Dana", [...RED_TOWER, ...BLUE_SHED]),
+    }).toEqual({
+      sameFrame: undefined,
+      sameFrameNoAuthor: undefined,
+      copiedByAnother: undefined,
+      grown: "creek.ldr",
+    });
+  }, 240_000);
+
+  it("gives the updated module the plain name and the old one's place on the hotbar and in the favourites, gives them back on undo, and removes the old one from the library until undo places it again or its file is imported again", async () => {
+    const { editor, backend, container } = await startModuleEditor();
+    const hotbar = container.get(HOTBAR);
+    const memory = container.get(PALETTE_MEMORY);
+    const notices = container.get(NOTICES);
+    const v1 = membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]);
+    const old = await importUserFile(editor, MODULE_FILE, v1);
+    await placer(editor, backend)(old, 0, 0);
+    editor.chooseItem(null);
+    memory.toggleFavorite(old);
+    const updated = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH, BRICK_ON_SOUTH]),
+    );
+    const known = new Map([
+      [old, "old"],
+      [updated, "new"],
+    ]);
+    const named = (ids: ReadonlyArray<string>) => ids.map((id) => known.get(id) ?? id);
+    const shown = () => ({
+      library: editor
+        .snapshot()
+        .catalog.filter((item) => known.has(item.id))
+        .map((item) => `${known.get(item.id)}: ${item.label}`),
+      hotbar: named(hotbar.snapshot().slots.map((slot) => slot.pick)),
+      favourites: named(memory.snapshot().favorites),
+      plan: [...new Set(editor.dump().placements.refId.map((ref) => editor.dump().refs[ref]))].map(
+        (ref) => known.get(ref ?? ""),
+      ),
+    });
+    const before = shown();
+    const whilePlaced = editor.removableModels().has(old);
+    const saysNumbered = () => notices.notices().some(({ text }) => text.includes("listed as"));
+    await vi.waitFor(() => expect(saysNumbered()).toBe(true));
+    editor.replacePlacedCopies(updated, 0);
+    const after = shown();
+    const stillSaysNumbered = saysNumbered();
+    const world = editor.snapshot().world?.id ?? "";
+    expect(await editor.saveWorld()).toBe(true);
+    expect(await editor.newWorld("Second")).toBe(true);
+    expect(await editor.openWorld(world)).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull());
+    editor.undo(0);
+    const undone = shown();
+    editor.redo(0);
+    const removable = editor.removableModels().has(old);
+    editor.removeFromLibrary(old);
+    const removed = shown();
+    editor.undo(0);
+    const restored = shown();
+    editor.redo(0);
+    editor.removeFromLibrary(old);
+    await importUserFile(editor, MODULE_FILE, v1);
+
+    const plain = MODULE_FILE;
+    const second = `${MODULE_FILE} (2) · Alice Example`;
+    const oldEverywhere = {
+      library: [`old: ${plain}`, `new: ${second}`],
+      hotbar: ["old"],
+      favourites: ["old"],
+      plan: ["old"],
+    };
+    const newEverywhere = {
+      library: [`old: ${second}`, `new: ${plain}`],
+      hotbar: ["new"],
+      favourites: ["new"],
+      plan: ["new"],
+    };
+    expect({ before, after, undone }).toEqual({
+      before: oldEverywhere,
+      after: newEverywhere,
+      undone: oldEverywhere,
+    });
+    expect({ stillSaysNumbered, whilePlaced, removable }).toEqual({
+      stillSaysNumbered: false,
+      whilePlaced: false,
+      removable: true,
+    });
+    expect(removed).toEqual({ ...newEverywhere, library: [`new: ${plain}`] });
+    expect(restored).toEqual({ ...oldEverywhere, library: [`new: ${second}`, `old: ${plain}`] });
+    expect(shown()).toEqual({ ...newEverywhere, library: [`new: ${plain}`, `old: ${second}`] });
+  }, 240_000);
+
+  it("keeps a model removed from one world in the other worlds that keep it, on this device and in the open session", async () => {
+    const { editor } = await startModuleEditor();
+    const item = await importUserFile(
+      editor,
+      MODULE_FILE,
+      membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
+    );
+    const listed = () => editor.snapshot().catalog.some(({ id }) => id === item);
+    await vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({ unsavedEdits: false, world: { save: "saved" } }),
+    );
+    const first = editor.snapshot().world?.id ?? "";
+    expect(await editor.newWorld("Second")).toBe(true);
+    editor.chooseItem(null);
+    editor.removeFromLibrary(item);
+    const inSecond = listed();
+    expect(await editor.openWorld(first)).toBe(true);
+    await vi.waitFor(() => expect(editor.snapshot().opening).toBeNull());
+
+    expect({ inSecond, inFirst: listed() }).toEqual({ inSecond: false, inFirst: true });
+  }, 240_000);
+});
+
 describe("replacing a module after the first attempt", () => {
   it("keeps the replace offer in the toast for the copies a replace left as they were, says where each stands in studs and which copy it would overlap, and replaces the rest once they're moved clear", async () => {
     const { editor, backend, container } = await startModuleEditor();
@@ -12890,7 +13046,7 @@ describe("replacing a module after the first attempt", () => {
     }).toEqual({
       offered: undefined,
       text: expect.stringContaining(
-        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file, listed as ${MODULE_FILE} (2) · Alice Example.`,
+        `Replaced 1 placed copy of ${MODULE_FILE} with the updated file.`,
       ),
       poses: [wider, wider],
     });
