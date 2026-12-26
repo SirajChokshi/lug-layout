@@ -7619,10 +7619,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.flushQueuedFacts();
     const view = this.placed.replacePlaceable(pending, checked);
     const gesture = this.gesture;
-    if (
-      (gesture?.kind === "move" || gesture?.kind === "paste") &&
-      (gesture.pieces.length > 0 || view.removed.some((model) => gesture.exempt.has(model)))
-    ) {
+    if (gesture?.kind === "move" && view.removed.some((model) => gesture.exempt.has(model))) {
       this.cancelGesture();
     }
     let swapped = false;
@@ -7668,6 +7665,7 @@ export class Editor implements IEditor, IEditedWorld {
     const trackMode = this.trackWorld.drawing() !== null && this.state.mode === "track";
     if (trackMode) this.trackWorld.ensureObstacles();
     this.layoutChanged();
+    this.recheckHeldGroup(pending, checked, view.removed.length > 0);
     if (!trackMode) {
       this.update(this.tracks.view());
       return;
@@ -20849,6 +20847,36 @@ export class Editor implements IEditor, IEditedWorld {
     this.backend.setGhost(ghost, null, this.heldGhostGlyphs(held, ghost));
     this.update({ gesture: this.heldGroupView(held, null, NO_OFFSET, 0), ...NO_SELECTION_NOTES });
     if (this.hovering) this.aimHeld(held);
+  }
+
+  private recheckHeldGroup(pending: Placeable, checked: Placeable, placedChanged: boolean): void {
+    const held = this.gesture;
+    if (held?.kind !== "move" && held?.kind !== "paste") return;
+    if (!placedChanged && !held.models.some(({ placeable }) => placeable === pending)) return;
+    let edit: GroupEdit;
+    if (held.kind === "move") {
+      edit = {
+        ...this.groupEdit(this.selection.acting, "move"),
+        models: held.models,
+        pieces: held.pieces,
+        trains: held.trains,
+        riding: held.riding,
+      };
+    } else {
+      const models = held.models.map((member) =>
+        member.placeable === pending ? { ...member, placeable: checked } : member,
+      );
+      edit = {
+        ...this.pasteEdit(models, held.pieces),
+        landing: held.landing,
+        copiedTrains: held.copiedTrains,
+        copiedGroups: held.copiedGroups,
+      };
+    }
+    const again: HeldGroup = { ...held, ...edit, placement: null };
+    this.leaveGroupQuery();
+    this.holdGroup(again);
+    if (!this.hovering && held.placement !== null) this.aimHeld(again);
   }
 
   private heldGhost(held: HeldGroup): ChunkInstances {
