@@ -11,6 +11,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useConfirmations } from "./confirm-dialog.tsx";
 import { downloadBlob } from "./download.ts";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
 import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
@@ -96,6 +97,7 @@ export function useFileCommands(
   starters: IStarterWorlds,
   picker: ModelFilePicker,
 ): FileCommands {
+  const confirmations = useConfirmations();
   const worldInput = useRef<HTMLInputElement>(null);
   const addInput = useRef<HTMLInputElement>(null);
   const planInput = useRef<HTMLInputElement>(null);
@@ -208,19 +210,27 @@ export function useFileCommands(
       return;
     }
     const { storageError, placements, world } = editor.snapshot();
-    if (
-      storageError !== null &&
-      placements > 0 &&
-      !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)
-    ) {
-      input.value = "";
+    const replace = (): Promise<unknown> =>
+      file
+        .arrayBuffer()
+        .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
+        .finally(() => {
+          input.value = "";
+        });
+    if (storageError === null || placements === 0) {
+      void replace();
       return;
     }
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
-      .finally(() => {
+    void confirmations
+      .ask({
+        title: `Replace unsaved "${world?.name ?? ""}"?`,
+        detail: `Its unsaved edits will be lost when ${file.name} opens.`,
+        action: "Replace",
+      })
+      .then((confirmed) => {
+        if (confirmed) return replace();
         input.value = "";
+        return undefined;
       });
   };
 
@@ -410,8 +420,17 @@ function WorldRow({
   readonly onOpened: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const confirmations = useConfirmations();
   const onDelete = (): void => {
-    if (window.confirm(`Delete "${item.name}"?`)) void editor.deleteWorld(item.id);
+    void confirmations
+      .ask({
+        title: `Delete "${item.name}"?`,
+        detail: "This can't be undone.",
+        action: "Delete",
+      })
+      .then((confirmed) => {
+        if (confirmed) void editor.deleteWorld(item.id);
+      });
   };
   return (
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
@@ -571,9 +590,17 @@ function VersionRow({
   readonly writable: boolean;
   readonly onCompare: () => void;
 }) {
+  const confirmations = useConfirmations();
   const onDelete = (): void => {
-    if (window.confirm(`Delete version "${version.name}"?`))
-      void editor.removeVersion(version.version);
+    void confirmations
+      .ask({
+        title: `Delete version "${version.name}"?`,
+        detail: "This can't be undone.",
+        action: "Delete",
+      })
+      .then((confirmed) => {
+        if (confirmed) void editor.removeVersion(version.version);
+      });
   };
   return (
     <li className="world-row" data-version={version.version} data-current={comparing || undefined}>
