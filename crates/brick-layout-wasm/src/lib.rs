@@ -38,8 +38,7 @@ mod walk;
 
 use std::cell::RefCell;
 
-use brick_layout::LayoutPlugins;
-use brick_layout::Region;
+use brick_layout::{LayoutPlugins, Region};
 use lattice::At;
 use state::{lattice_pose, part_key, Aim, State};
 
@@ -239,6 +238,12 @@ pub extern "C" fn brr_layout_count_held(
             },
         )
     })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_built_studs_up(part_low: u32, part_high: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.built_studs_up(part_key(part_low, part_high)))
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]

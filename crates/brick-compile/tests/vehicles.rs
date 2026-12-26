@@ -1168,3 +1168,36 @@ fn a_figure_whose_head_sits_just_past_the_dust_bound_keeps_head_torso_hips_and_l
         keeps_the_joint(MY_FIGURE, a, b);
     }
 }
+
+const PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES: &str =
+    "0 A locomotive on two fixed axles with a pony truck
+1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
+1 0 -200 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 0 -40 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -40 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 -40 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+1 7 200 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
+1 0 200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
+1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
+";
+
+#[test]
+fn a_truck_no_body_receives_is_refused_naming_its_offset_instead_of_left_behind() {
+    let whole = refusal(PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES);
+    assert!(matches!(whole, VehicleError::OffTheRails(_)), "{whole:?}");
+    let seated = "1 7 200 -71 0 1";
+    let shifted = PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES.replace(seated, "1 7 200 -71 4 1");
+    assert_ne!(shifted, PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES);
+    match refusal(&shifted) {
+        VehicleError::Misjoined { reason, miss } => {
+            assert_eq!(*reason, VehicleError::BogieUnderManyBodies { bodies: 0 });
+            assert_eq!(
+                (miss.part.as_str(), miss.other.as_str(), miss.across),
+                ("3680c01.dat", "4093b.dat", 4.0)
+            );
+        }
+        other => panic!("the truck should be refused, but reads as {other:?}"),
+    }
+}
