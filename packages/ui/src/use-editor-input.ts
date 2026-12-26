@@ -515,16 +515,19 @@ function payLayoutFocus(): void {
   focused();
 }
 
+let cancelFieldRestore: (() => void) | null = null;
+
 function commitFocusedField(): void {
+  cancelFieldRestore?.();
   const field = document.activeElement;
   if (
     (!(field instanceof HTMLInputElement) && !(field instanceof HTMLTextAreaElement)) ||
     !isTyping(field)
   )
     return;
-  const start = field.selectionStart;
-  const end = field.selectionEnd;
-  const direction = field.selectionDirection;
+  let start = field.selectionStart;
+  let end = field.selectionEnd;
+  let direction = field.selectionDirection;
   const path: Array<{ readonly parent: Element; readonly index: number }> = [];
   for (let node: Element = field; node.parentElement !== null; node = node.parentElement) {
     path.push({
@@ -540,8 +543,30 @@ function commitFocusedField(): void {
   };
   field.blur();
   if (field.isConnected && document.activeElement === document.body) restore(field);
-  setTimeout(() => {
-    if (field.isConnected || document.activeElement !== document.body) return;
+  const stop = (): void => {
+    observer.disconnect();
+    document.removeEventListener("focusin", moved, true);
+    document.removeEventListener("pointerdown", stop, true);
+    document.removeEventListener("select", rememberSelection, true);
+    field.removeEventListener("keyup", rememberSelection);
+    if (cancelFieldRestore === stop) cancelFieldRestore = null;
+  };
+  const rememberSelection = (): void => {
+    if (field.isConnected && document.activeElement === field) {
+      start = field.selectionStart;
+      end = field.selectionEnd;
+      direction = field.selectionDirection;
+    }
+  };
+  const moved = (event: FocusEvent): void => {
+    if (event.target !== field) stop();
+  };
+  const restoreReplacement = (): void => {
+    if (field.isConnected) return;
+    if (document.activeElement !== document.body) {
+      stop();
+      return;
+    }
     const surviving = path.findIndex(({ parent }) => parent.isConnected);
     if (surviving < 0) return;
     let replacement: Element | undefined = path[surviving]?.parent;
@@ -555,11 +580,21 @@ function commitFocusedField(): void {
       replacement.className === field.className &&
       isTyping(replacement)
     ) {
+      stop();
       restore(replacement);
     } else if (replacement instanceof HTMLButtonElement) {
+      stop();
       replacement.focus({ preventScroll: true });
     }
-  }, 0);
+  };
+  const observer = new MutationObserver(restoreReplacement);
+  observer.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("focusin", moved, true);
+  document.addEventListener("pointerdown", stop, true);
+  document.addEventListener("select", rememberSelection, true);
+  field.addEventListener("keyup", rememberSelection);
+  cancelFieldRestore = stop;
+  restoreReplacement();
 }
 
 export function useEditorInput(input: IInputController, shell: InputShell): void {
