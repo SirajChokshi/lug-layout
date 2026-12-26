@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { EditorSnapshot } from "../edit/editor.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import { EDITOR } from "../tokens.ts";
 import {
   COMMANDS,
+  commandBlocker,
   commandEnabled,
   commandForKey,
   commandsForKey,
@@ -328,6 +330,14 @@ describe("file commands", () => {
       FILE_COMMANDS.filter(
         (id) => id !== "import-model" && id !== "import-layout" && id !== "add-to-world",
       ),
+    ]);
+  });
+
+  it("refuses to add a second member's file while one is still being read, saying an import is still running", () => {
+    const reading = { ...ready, openingFile: { file: "adas-shed.brr.zip", model: null } };
+    expect([live(reading), commandBlocker("add-to-world", reading)?.reason.code]).toEqual([
+      FILE_COMMANDS.filter((id) => id !== "add-to-world"),
+      REASON.importRunning,
     ]);
   });
 });

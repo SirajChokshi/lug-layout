@@ -94,6 +94,7 @@ import {
 } from "../tokens.ts";
 import type { UnderlayPatch } from "../underlay/underlay-service.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
+import type { ChosenFile } from "./chosen-files.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput, PlacedParts } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -115,6 +116,7 @@ import type {
   StoredContents,
   WorldContents,
   WorldLoadReport,
+  WorldSessionView,
 } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
@@ -741,6 +743,10 @@ async function sessionWithFullStorage(
   await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
   await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
   return { session, repository, assets, edited, outcomes: container.get(OUTCOMES), bakes };
+}
+
+function oneKitFile(bytes: Uint8Array): ReadonlyArray<ChosenFile> {
+  return [{ name: "kit.brr.zip", read: () => Promise.resolve(bytes) }];
 }
 
 function latestSaid(outcomes: IOutcomes) {
@@ -5084,9 +5090,9 @@ describe("kits", () => {
       credits: "credits",
       imports: [],
     });
-    const withNotes = await session.addKitFile(showArchive(repository, [PLATE]));
+    const withNotes = await session.addKitFiles(oneKitFile(showArchive(repository, [PLATE])));
     const notesError = session.view().fileError;
-    expect(await session.addKitFile(plain)).toBe(true);
+    expect(await session.addKitFiles(oneKitFile(plain))).toBe(true);
     const added = session.view().kits;
     expect(await session.removeKit(rowKit.id)).toBe(true);
 
@@ -5144,9 +5150,9 @@ describe("kits", () => {
         .kits.map(({ name, library }) => [library, name])
         .toSorted();
 
-    await session.addKitFile(adas);
+    await session.addKitFiles(oneKitFile(adas));
     const first = latestSaid(outcomes);
-    await session.addKitFile(bobs);
+    await session.addKitFiles(oneKitFile(bobs));
     const second = latestSaid(outcomes);
     const club = listed();
     const bobsKit = session.view().kits.find((kit) => kit.placements === 2);
@@ -5155,7 +5161,7 @@ describe("kits", () => {
     await session.placeKit(bobsKit.id);
     const downloaded = await session.exportKit(bobsKit.id);
     await session.removeKit(adasKit.id);
-    await session.addKitFile(bobs);
+    await session.addKitFiles(oneKitFile(bobs));
     const again = { said: latestSaid(outcomes), listed: listed() };
     edited.place(0);
     const own = await session.saveKit("World 1 (2)", "personal");
@@ -5195,6 +5201,65 @@ describe("kits", () => {
     });
   });
 
+  it("adds the kit files members sent in one go, naming each file it can't add with its reason and each kit it had to number, and says which file is wrong when none can be added", async () => {
+    const { session, repository, container } = await sessionOnIndexedDb();
+    const outcomes = container.get(OUTCOMES);
+    const worldOf = (plates: number) => {
+      const shards = worldShards(
+        Array.from({ length: plates }, (_, at) => ({ ...PLATE, x: at * BASEPLATE_LDU })),
+        [],
+      );
+      return repository.packArchive({
+        manifest: worldManifest({ ...SHOW, name: "World 1" }, shards.map(shardEntry)),
+        shards,
+        notes: [],
+        credits: "credits",
+        imports: [],
+      });
+    };
+    const adas: ChosenFile = { name: "ada.brr.zip", read: async () => worldOf(1) };
+    const bobs: ChosenFile = { name: "bob.brr.zip", read: async () => worldOf(2) };
+    const withNotes: ChosenFile = {
+      name: "cleo.brr.zip",
+      read: async () => showArchive(repository, [PLATE]),
+    };
+    const moved: ChosenFile = {
+      name: "dev.brr.zip",
+      read: () => Promise.reject(new Error("the file was moved")),
+    };
+
+    const added = await session.addKitFiles([adas, withNotes, bobs, moved]);
+    const said = latestSaid(outcomes);
+    const shelved = session.view().kits.map(({ name, placements }) => [name, placements]);
+    const noneAdded = await session.addKitFiles([withNotes, moved]);
+
+    expect({ added, said, shelved }).toEqual({
+      added: true,
+      said: {
+        status: "partly-applied",
+        headline: "Added 2 kits to Club kits, skipped 2 files",
+        detail: [
+          "cleo.brr.zip: a kit holds parts and track only, and the file also holds notes",
+          'bob.brr.zip: listed as "World 1 (2)", because Club kits already has a different kit named "World 1"',
+          "dev.brr.zip: the file was moved",
+        ].join("; "),
+      },
+      shelved: [
+        ["World 1", 1],
+        ["World 1 (2)", 2],
+      ],
+    });
+    expect({ noneAdded, said: latestSaid(outcomes) }).toEqual({
+      noneAdded: false,
+      said: {
+        status: "refused",
+        headline: "Add the kit files",
+        detail:
+          "cleo.brr.zip: a kit holds parts and track only, and the file also holds notes; dev.brr.zip: the file was moved",
+      },
+    });
+  });
+
   it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {
     const { session, repository, edited } = await sessionOnIndexedDb({ edited: new YardWorld() });
     edited.place(0);
@@ -5219,7 +5284,7 @@ describe("kits", () => {
 
     await afterSavingTheYard("placing a kit", () => session.placeKit(kit.id));
     await afterSavingTheYard("downloading a kit", () => session.exportKit(kit.id));
-    await afterSavingTheYard("adding a kit file", () => session.addKitFile(plainKit));
+    await afterSavingTheYard("adding a kit file", () => session.addKitFiles(oneKitFile(plainKit)));
     await afterSavingTheYard("importing a model", () =>
       session.addModelFile(MY_SIGNAL_HUT, "announce"),
     );
@@ -5272,7 +5337,7 @@ describe("kits", () => {
       imports: [station, wall],
     });
 
-    const added = await session.addKitFile(membersWorld);
+    const added = await session.addKitFiles(oneKitFile(membersWorld));
     const [kit] = session.view().kits;
     const placed = kit ? await session.placeKit(kit.id) : false;
 
@@ -5823,7 +5888,7 @@ describe("floor-plan underlay", () => {
       credits: "credits",
       imports: [{ ...HALL, sha256: HALL_SHA256 }],
     });
-    expect(await session.addKitFile(kit)).toBe(true);
+    expect(await session.addKitFiles(oneKitFile(kit))).toBe(true);
     const [added] = session.view().kits;
     if (!added) throw new Error("the kit wasn't added");
     expect(await session.placeKit(added.id)).toBe(true);
@@ -5940,7 +6005,7 @@ describe("an underlay image the browser can't decode", () => {
 class ModelYard extends BaseplateWorld {
   readonly inUse: string[] = [];
   outcome: ModelFileOutcome = { kind: "added", item: "import:my-model" };
-  importing: Promise<void> = Promise.resolve();
+  reached: (step: "import" | "hold") => Promise<void> = () => Promise.resolve();
 
   override placedImports(): ReadonlyArray<string> {
     return this.inUse;
@@ -5951,8 +6016,16 @@ class ModelYard extends BaseplateWorld {
   }
 
   override async addImportedModel(): Promise<ModelFileOutcome> {
-    await this.importing;
+    await this.reached("import");
     return this.outcome;
+  }
+
+  override async holdKit(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+  ): Promise<ReadonlyArray<Issue>> {
+    await this.reached("hold");
+    return super.holdKit(name, shards);
   }
 
   override async load(
@@ -6025,7 +6098,7 @@ describe("worlds and models left unreachable", () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });
     const { shed, bytes } = await shedArchive(repository);
-    expect(await session.addKitFile(bytes)).toBe(true);
+    expect(await session.addKitFiles(oneKitFile(bytes))).toBe(true);
     const beforePlacing = await repository.importedFile(shed.sha256);
 
     edited.inUse.push(shed.sha256);
@@ -6091,12 +6164,42 @@ describe("worlds and models left unreachable", () => {
     expect(stored.ok && stored.value.manifest.models).toEqual([kept.sha256]);
   });
 
-  it("saves edits made while a model is still importing, without waiting for it", async () => {
+  it.each<
+    [string, "import" | "hold", (files: IWorldSession, bytes: Uint8Array) => Promise<unknown>]
+  >([
+    [
+      "a model is still importing",
+      "import",
+      async (files) => (await files.addModelFile(MY_SIGNAL_HUT, "quiet")).kind === "added",
+    ],
+    [
+      "a member's file is still being read",
+      "import",
+      (files, bytes) => files.addToWorld({ name: "adas-shed.brr.zip", bytes }),
+    ],
+    [
+      "a member's layout is still being held",
+      "hold",
+      (files, bytes) => files.addToWorld({ name: "adas-shed.brr.zip", bytes }),
+    ],
+    [
+      "a club kit file is still being read",
+      "import",
+      (files, bytes) => files.addKitFiles(oneKitFile(bytes)),
+    ],
+  ])("saves edits made while %s, without waiting for it", async (_wait, slow, start) => {
     const edited = new ModelYard();
     const landing = Promise.withResolvers<void>();
-    edited.importing = landing.promise;
+    const waiting = Promise.withResolvers<void>();
+    edited.reached = async (step) => {
+      if (step !== slow) return;
+      waiting.resolve();
+      await landing.promise;
+    };
     const { session, repository } = await sessionOnIndexedDb({ edited });
-    const importing = session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    const { bytes } = await shedArchive(repository);
+    const running = start(session, bytes);
+    await waiting.promise;
     const id = session.view().world?.id ?? "";
     const storedPlacements = async () => {
       const stored = await repository.read(id);
@@ -6104,13 +6207,47 @@ describe("worlds and models left unreachable", () => {
     };
 
     session.placementsEdited(edited.place(0));
-    const whileImporting = await vi
+    const whileWaiting = await vi
       .waitFor(async () => expect(await storedPlacements()).toBe(1))
       .then(storedPlacements, storedPlacements);
     landing.resolve();
 
-    expect(await importing).toMatchObject({ kind: "added" });
-    expect(whileImporting).toBe(1);
+    expect(await running).toBe(true);
+    expect(whileWaiting).toBe(1);
+  });
+
+  it("names a member's file, each club kit file and a plan file only while that one is read, with the model being read, and no file once it's held, added or refused", async () => {
+    const { session, repository } = await sessionOnIndexedDb({ edited: new ModelYard() });
+    const { shed, bytes } = await shedArchive(repository);
+    const named: Array<WorldSessionView["openingFile"]> = [];
+    session.subscribe(() => {
+      const { openingFile } = session.view();
+      if (openingFile !== (named.at(-1) ?? null)) named.push(openingFile);
+    });
+
+    const done = await Promise.all([
+      session.addToWorld({ name: "adas-shed.brr.zip", bytes }),
+      session.addKitFiles(
+        ["bobs-kit.brr.zip", "cleos-kit.brr.zip"].map((name) => ({
+          name,
+          read: () => Promise.resolve(bytes),
+        })),
+      ),
+      session.openPlan({
+        name: "show-floor.brrplan.zip",
+        bytes: repository.packPlanArchive(planCarrying([shed])),
+      }),
+    ]);
+
+    expect(done).toEqual([true, true, false]);
+    expect(named).toEqual(
+      [
+        "adas-shed.brr.zip",
+        "bobs-kit.brr.zip",
+        "cleos-kit.brr.zip",
+        "show-floor.brrplan.zip",
+      ].flatMap((file) => [{ file, model: null }, { file, model: "my-shed.ldr" }, null]),
+    );
   });
 
   it("saves an edit made while a world file is still being read, and keeps it when the new world takes over", async () => {

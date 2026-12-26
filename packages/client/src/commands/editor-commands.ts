@@ -1099,7 +1099,8 @@ function worldBlocker(
     case "world-versions":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
-      return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      return snapshot.openingFile === null ? null : refused(REASON.importRunning);
     case "import-bluebrick":
       return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
     case "show-starters":
