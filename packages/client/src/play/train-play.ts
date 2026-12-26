@@ -484,6 +484,7 @@ export class TrainPlay implements ITrainPlay {
     });
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
     this.editor.subscribe(() => this.followStations());
+    this.editor.onWorldClosed(() => this.stop());
   }
 
   subscribe(listener: () => void): () => void {
