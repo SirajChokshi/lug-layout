@@ -67,7 +67,8 @@ function motionText(snapshot: PlaySnapshot): string {
   if (snapshot.derailSpeedLduPerS > 0) return "derailed";
   const driven = snapshot.trains[snapshot.driven];
   if (snapshot.speedLduPerS === 0) {
-    if (atTheEnd(driven)) return AT_THE_END;
+    if (snapshot.autopilot === "dwelling") return "stopped at the station";
+    if (snapshot.autopilot === "turning" || atTheEnd(driven)) return AT_THE_END;
     if (snapshot.targetLduPerS === 0) return "stopped";
     if (snapshot.heldBy === null) return "starting";
     return heldText(driven?.heldByTrain ?? null, snapshot.heldBy, snapshot.trains);
@@ -279,6 +280,34 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
           ))}
         </ul>
       )}
+      <div className="play-console-row play-operations">
+        <button
+          type="button"
+          data-action="autopilot"
+          aria-pressed={snapshot.autopilot !== "off"}
+          disabled={derailed}
+          onClick={() => play.setAutopilot(snapshot.autopilot === "off")}
+        >
+          {snapshot.autopilot === "dwelling"
+            ? "At station"
+            : snapshot.autopilot === "turning"
+              ? "At the end"
+              : "Autopilot"}
+        </button>
+        <button
+          type="button"
+          data-action="mark-stations"
+          aria-pressed={snapshot.markingStations}
+          onClick={() => play.setMarkingStations(!snapshot.markingStations)}
+        >
+          {snapshot.markingStations ? "Click track to add a station" : "Stations"}
+        </button>
+      </div>
+      {snapshot.stationsNotice && (
+        <p className="play-error" data-stations-notice="">
+          {snapshot.stationsNotice}
+        </p>
+      )}
     </div>
   );
 }
@@ -352,6 +381,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       className="inspector play-panel"
       aria-label="Play"
       data-play-status={snapshot.status}
+      data-autopilot={snapshot.autopilot}
       data-play-missing={snapshot.missing ?? ""}
       data-speed={snapshot.speedLduPerS.toFixed(1)}
       data-direction={snapshot.direction}

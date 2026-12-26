@@ -39,6 +39,8 @@ import {
   type ImportedFile,
   type LayerRecordV2,
   type NoteShardV2,
+  isNewerStations,
+  type StoredStations,
   type PlacementRecordV2,
   type SavedViewV1,
   type WorldArchive,
@@ -258,6 +260,9 @@ class BaseplateWorld implements IEditedWorld {
       groups: this.groups,
       unresolved: [],
       leftOut: [],
+      stations: [],
+      stationRoutes: [],
+      stationNextId: 0,
     };
   }
 
@@ -424,6 +429,7 @@ interface MemoryWorld {
   header: WorldHeader;
   readonly shards: Map<string, WorldShardV2>;
   readonly notes: Map<string, NoteShardV2>;
+  stations?: StoredStations | null;
 }
 
 const UNWATCHED = (): void => undefined;
@@ -488,10 +494,18 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async restore(
@@ -499,10 +513,18 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     this.deleted.delete(id);
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async read(id: string): Promise<Decoded<StoredWorld>> {
@@ -511,7 +533,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     const shards = [...world.shards.values()];
     const notes = [...world.notes.values()];
     const manifest = worldManifest(world.header, shards.map(shardEntry), notes.map(noteShardEntry));
-    return { ok: true, value: { id, manifest, shards, notes } };
+    return {
+      ok: true,
+      value: {
+        id,
+        manifest,
+        shards,
+        notes,
+        ...(world.stations ? { stations: world.stations } : {}),
+      },
+    };
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
@@ -520,7 +551,7 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
       this.storageFullSaves--;
       throw new DOMException("", "QuotaExceededError");
     }
-    const world = this.worlds.get(id) ?? {
+    const world: MemoryWorld = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
       notes: new Map(),
@@ -530,6 +561,8 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     for (const shard of change.put) world.shards.set(shardName(shard.superChunk), shard);
     for (const superChunk of change.dropNotes) world.notes.delete(shardName(superChunk));
     for (const shard of change.putNotes) world.notes.set(shardName(shard.superChunk), shard);
+    if (change.stations !== undefined && !isNewerStations(world.stations))
+      world.stations = change.stations;
     this.worlds.set(id, world);
     return this.entry(id, world);
   }
@@ -5540,6 +5573,58 @@ describe("two tabs taking turns editing one world", () => {
       newer: true,
       stale: false,
       stored: [0, 1, 3],
+    });
+  }, 30_000);
+
+  it("keeps a world whose stations file is newer read-only in the following tab, which doesn't ask the other tab for editing and stays read-only once that tab lets the world go", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const archive = await first.repository.readArchive((await first.session.exportWorld()).bytes);
+    if (!archive.ok) throw new Error("the world didn't export");
+    const keptStations = JSON.stringify(
+      { format: "brr.stations", schemaVersion: 2, stations: [] },
+      null,
+      2,
+    );
+    const imported = await first.session.importWorld(
+      first.repository.packArchive({
+        ...archive.value,
+        stations: { keptStations, schemaVersion: 2 },
+      }),
+    );
+    const newerWorld = first.session.view().world?.id;
+    const second = await sessionOnIndexedDb({ origin });
+
+    const taken = await second.session.takeEditing();
+    const askedTheOtherTab = refusedReasons(second.container).includes(REASON.otherTabKeptEditing);
+    let editable = false;
+    second.session.subscribe(() => {
+      if (!second.session.view().readOnly) editable = true;
+    });
+    await first.session.newWorld("Other");
+    await vi.waitFor(() =>
+      expect(refusedReasons(second.container)).toContain(REASON.otherTabLetGo),
+    );
+
+    expect({
+      imported,
+      opened: second.session.view().world?.id === newerWorld,
+      taken,
+      askedTheOtherTab,
+      editable,
+      readOnly: second.session.view().readOnly,
+      newerStations: second.session.view().world?.newerStations,
+    }).toEqual({
+      imported: true,
+      opened: true,
+      taken: false,
+      askedTheOtherTab: false,
+      editable: false,
+      readOnly: true,
+      newerStations: true,
     });
   }, 30_000);
 
