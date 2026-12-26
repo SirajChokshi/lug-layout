@@ -608,6 +608,7 @@ export class TrainPlay implements ITrainPlay {
         })
       : null;
     const layout = await this.engine.module("layout");
+    if (session !== this.session) return false;
     const loaded = await this.sim.load({
       ...(layout ? { layout } : {}),
       graph: simTopology(rails.graph),
