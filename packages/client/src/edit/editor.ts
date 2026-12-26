@@ -6099,7 +6099,16 @@ export class Editor implements IEditor, IEditedWorld {
 
   private update(unjoined: Partial<EditorSnapshot>, moduleUpdate?: ModuleUpdateView | null): void {
     const before = this.state;
-    const joins = this.selectionJoinsOf(before.selectionJoins);
+    let joins: SelectionJoinsView | null;
+    try {
+      joins = this.selectionJoinsOf(before.selectionJoins);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      this.selectionJoinsKey = null;
+      joins = null;
+      this.deferredWork.set("selection joins", this.refreshSelectionJoins);
+      this.noteLayoutWaiting();
+    }
     const patch =
       joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
     if (
@@ -6126,6 +6135,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.showGhostVerdict();
     for (const listener of this.listeners) listener();
   }
+
+  private readonly refreshSelectionJoins = (): void => {
+    this.update({});
+  };
 
   private static runsJudged(editor: Editor): void {
     if (editor.active && editor.hovering) editor.update({ hover: editor.hoverView() });
