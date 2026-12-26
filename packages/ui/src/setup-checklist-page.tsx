@@ -252,15 +252,27 @@ export function SetupChecklistPage() {
   const mark = (ids: ReadonlyArray<string>, checked: boolean): void => {
     const id = currentId.current;
     if (id === null || ids.length === 0) return;
-    queue.current = queue.current.then(async () => {
+    setLoad((current) => {
+      if (current.kind !== "ready" || current.saved.checklist.id !== id) return current;
+      const nextDone = new Set(current.saved.done);
+      for (const item of ids) {
+        if (checked) nextDone.add(item);
+        else nextDone.delete(item);
+      }
+      return { kind: "ready", saved: { checklist: current.saved.checklist, done: nextDone } };
+    });
+    const write = queue.current.then(async () => {
       try {
         const saved = await markSetupItems(id, ids, checked);
-        if (currentId.current === id) setLoad({ kind: "ready", saved });
+        if (currentId.current === id && queue.current === write) setLoad({ kind: "ready", saved });
         setError(null);
       } catch (failure) {
         setError(`Your change wasn't saved. ${messageOf(failure)}`);
+        const saved = await readSetupChecklist(id).catch(() => null);
+        if (currentId.current === id && saved !== null) setLoad({ kind: "ready", saved });
       }
     });
+    queue.current = write;
   };
 
   const remove = async (): Promise<void> => {
