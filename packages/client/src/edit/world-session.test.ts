@@ -7232,7 +7232,7 @@ class DownloadingYard extends ModelYard {
         region,
         laysThirdParty: false,
         trainImports: [],
-        missing: { layoutPieces: 0, placements: 0, trackPieces: 0 },
+        missing: null,
         labelsLeft: { names: 0, builders: 0, groups: 0 },
       },
     };
