@@ -506,9 +506,56 @@ function payLayoutFocus(): void {
   focused();
 }
 
+function commitFocusedField(): void {
+  const field = document.activeElement;
+  if (
+    (!(field instanceof HTMLInputElement) && !(field instanceof HTMLTextAreaElement)) ||
+    !isTyping(field)
+  )
+    return;
+  const start = field.selectionStart;
+  const end = field.selectionEnd;
+  const direction = field.selectionDirection;
+  const path: Array<{ readonly parent: Element; readonly index: number }> = [];
+  for (let node: Element = field; node.parentElement !== null; node = node.parentElement) {
+    path.push({
+      parent: node.parentElement,
+      index: Array.from(node.parentElement.children).indexOf(node),
+    });
+  }
+  const restore = (target: HTMLInputElement | HTMLTextAreaElement): void => {
+    target.focus({ preventScroll: true });
+    if (start !== null && end !== null) {
+      target.setSelectionRange(start, end, direction ?? "none");
+    }
+  };
+  field.blur();
+  if (field.isConnected && document.activeElement === document.body) restore(field);
+  setTimeout(() => {
+    if (field.isConnected || document.activeElement !== document.body) return;
+    const surviving = path.findIndex(({ parent }) => parent.isConnected);
+    if (surviving < 0) return;
+    let replacement: Element | undefined = path[surviving]?.parent;
+    for (let i = surviving; i >= 0; i--) {
+      const index = path[i]?.index;
+      replacement = index === undefined ? undefined : replacement?.children[index];
+    }
+    if (
+      (replacement instanceof HTMLInputElement || replacement instanceof HTMLTextAreaElement) &&
+      replacement.tagName === field.tagName &&
+      replacement.className === field.className &&
+      isTyping(replacement)
+    ) {
+      restore(replacement);
+    } else if (replacement instanceof HTMLButtonElement) {
+      replacement.focus({ preventScroll: true });
+    }
+  }, 0);
+}
+
 export function useEditorInput(input: IInputController, shell: InputShell): void {
   useEffect(() => {
-    input.setShell(shell);
+    input.setShell({ ...shell, commitFocusedField });
     return () => input.setShell(null);
   }, [input, shell]);
   useEffect(() => {
