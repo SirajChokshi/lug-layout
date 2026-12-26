@@ -11,7 +11,9 @@
   },
   "dependencies": {
     "@brr/domain": "workspace:*",
-    "@brr/rpc": "workspace:*"
+    "@brr/rpc": "workspace:*",
+    "@brr/storage": "workspace:*",
+    "inversify": "8.3.0"
   },
   "devDependencies": {
     "@brr/config": "workspace:*",

@@ -699,9 +699,13 @@ export class LayoutLink {
         return this.current;
       }
       this.module = module;
+      const digest = await this.modules.digest("layout");
+      this.moduleDigest = digest;
       const reply = await new Promise<LayoutReply>((resolve) => {
         this.settleStart = resolve;
-        this.open().post({ kind: "start", module });
+        this.open().post(
+          digest === null ? { kind: "start", module } : { kind: "start", module, digest },
+        );
       });
       if (reply.kind === "ready") {
         this.useWorkerSeams();
@@ -729,6 +733,7 @@ export class LayoutLink {
 
   private port: RpcPort | null = null;
   private module: WebAssembly.Module | null = null;
+  private moduleDigest: string | null = null;
   private workerEpoch = 0;
   private recovering = false;
   private readonly journal: LayoutRequest[] = [];
@@ -904,7 +909,10 @@ export class LayoutLink {
       this.coverage.settle();
       this.arriveNow();
     };
-    this.open().post({ kind: "start", module });
+    const digest = this.moduleDigest;
+    this.open().post(
+      digest === null ? { kind: "start", module } : { kind: "start", module, digest },
+    );
   }
 
   private forgetAnswers(): void {

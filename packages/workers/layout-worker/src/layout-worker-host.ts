@@ -7,6 +7,9 @@ import {
   type LayoutRequest,
 } from "@brr/domain";
 import { LAYOUT_RPC_PROTOCOL, RpcEndpoint, type LayoutWorkerStart, type RpcPort } from "@brr/rpc";
+import { BAKE_CACHE, assetCacheModule } from "@brr/storage";
+import { Container } from "inversify";
+import { KeptModelResults } from "./kept-model-results.ts";
 
 export interface ILayoutClock {
   now(): number;
@@ -35,7 +38,7 @@ export class LayoutWorkerHost {
   serve(): void {
     this.endpoint.listen((request) => {
       try {
-        if (request.kind === "start") void this.start(request.module);
+        if (request.kind === "start") void this.start(request.module, request.digest);
         else this.handle(request);
       } catch (error) {
         this.endpoint.post({ kind: "failed", reason: reasonOf(error) });
@@ -43,10 +46,17 @@ export class LayoutWorkerHost {
     });
   }
 
-  private async start(module: WebAssembly.Module): Promise<void> {
+  private async start(module: WebAssembly.Module, digest?: string): Promise<void> {
     try {
       const instance = await WebAssembly.instantiate(module, LAYOUT_IMPORTS);
       const kernel = new LayoutKernel(layoutExportsFrom(instance.exports));
+      if (digest !== undefined && typeof indexedDB !== "undefined") {
+        const container = new Container();
+        container.load(assetCacheModule);
+        const kept = new KeptModelResults(container.get(BAKE_CACHE), Promise.resolve(digest));
+        kernel.keepModelResults(kept);
+        await kept.ready;
+      }
       const session = new LayoutSession(kernel, this.reply, () => this.clock.now());
       session.deferBackground();
       session.transferBuffers();

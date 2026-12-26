@@ -536,6 +536,10 @@ Reopening a world imports every model file it places again, and nearly all of th
 - **Plan glyph.** With a bake cache the primary cover bake always asks for the glyph, so its identity stays the same whether or not `PlanGlyphCache` already holds the glyph.
 - **A new compiler starts afresh**, as its key is in every entry's key, and changing a model's file, colour or custom part changes its identity.
 
+## Kept model results
+
+The editor's layout module computes which connectors of each model remain open. `KeptModelResults` (`@brr/layout-worker`) keeps up to 64 MiB of these results in `brr-bakes`, under `model-results/` and the SHA-256 of the layout module, so reopening a world reuses them. The layout worker reads them before it reports ready, and writes new results together one second after they are computed. Connector shape numbers are replaced by the order in which each model first uses them, and the definitions of those shapes are stored with the input, because the same model can receive different shape numbers on different visits. A result is reused only when the stored input and shape definitions are exactly equal, and its shape numbers are mapped back to the current ones. Missing or unreadable data is computed again. These are derived results; saved worlds do not contain them.
+
 ## Library connector records at import
 **Where the import finds them.** `bundle` copies the pinned index in `tools/asset-pipeline/library-connectors.json` into each manifest's `compiler.libraryConnectors`, in the same shape as `compiler.libraryBake`. The pin is a bundle input: the records have to match the compiler, primitive table and section vocabulary that ship beside them.
 

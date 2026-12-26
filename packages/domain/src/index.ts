@@ -820,6 +820,7 @@ export {
   type StagedModelTable,
   type FaceColumns,
   type KernelShapes,
+  type IKeptModelResults,
   type StagedShapeCounts,
   type KernelHeld,
   type PartLoad,

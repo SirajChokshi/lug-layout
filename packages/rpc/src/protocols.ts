@@ -14,4 +14,5 @@ export type BakeHelperHandoff =
 export interface LayoutWorkerStart {
   readonly kind: "start";
   readonly module: WebAssembly.Module;
+  readonly digest?: string;
 }
