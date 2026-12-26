@@ -2563,6 +2563,7 @@ export class LayoutLink {
 
 const DRAG_FOLLOW = 0;
 const DRAG_STUDLESS = 1;
+const PARKED_DRAGS = 8;
 const KIT_HEADINGS = 16;
 
 type Kernel = LayoutKernel;
@@ -2734,17 +2735,24 @@ export class LayoutTrackEngine {
     this.jobs.clear();
   }
 
+  private sentOp = 0;
+
   private send(op: number): LayoutWords {
+    this.sentOp = op;
     const words = this.link.editWords();
     words.push(op);
     return words;
   }
 
   private sent(): void {
+    const op = this.sentOp;
     this.link.edit(LAYOUT_EDIT.trackEngine);
     this.link.flush();
     this.revision++;
+    if (op !== TRACK_ENGINE.dragDrop && op !== TRACK_ENGINE.dragAnswer) this.scene++;
   }
+
+  private scene = 0;
 
   private mutate(op: number): LayoutWords {
     this.sync();
@@ -3125,6 +3133,7 @@ export class LayoutTrackEngine {
     this.link.edit(LAYOUT_EDIT.trackEngine);
     this.link.flush();
     this.revision++;
+    this.scene++;
   }
 
   trackDrag(
@@ -3178,13 +3187,13 @@ export class LayoutTrackEngine {
     if (op === DRAG_FOLLOW || op === DRAG_STUDLESS) {
       const parked = this.reuseParked(call);
       if (parked !== 0) return parked;
-      this.releaseParked();
+      if (this.parkedJobs.length >= PARKED_DRAGS) this.releaseParked();
       const id = this.nextId++;
       const job: ClientDrag = {
         step: 0,
         answers: 0,
         parked: false,
-        revision: this.revision + 1,
+        revision: this.scene,
         call: copyRamp(call),
       };
       this.jobs.set(id, job);
@@ -3251,8 +3260,7 @@ export class LayoutTrackEngine {
     for (let k = 0; k < parked.length; k++) {
       const id = parked[k] ?? 0;
       const job = this.jobs.get(id);
-      if (!job || !job.parked || job.revision !== this.revision || !sameRamp(job.call, call))
-        continue;
+      if (!job || !job.parked || job.revision !== this.scene || !sameRamp(job.call, call)) continue;
       job.parked = false;
       job.step = 0;
       job.answers = 0;
