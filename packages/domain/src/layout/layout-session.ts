@@ -34,6 +34,7 @@ import {
   type KernelModelAt,
   type KernelBranchAim,
   type KernelBranchSide,
+  type KernelStrokeLines,
   type KernelLaidRuns,
   type KernelBeside,
   type KernelSwap,
@@ -600,6 +601,9 @@ class TrackEngineHost {
         words.push(kernel.trackBranchEnd(branched, aim, cursor.next() === 1) ? 1 : 0);
         return;
       }
+      case TRACK_ENGINE.strokeLines:
+        writeValue(words, kernel.trackStrokeLines(readValue(cursor) as KernelStrokeLines));
+        return;
       case TRACK_ENGINE.branchSide:
         writeValue(words, kernel.trackBranchSide(this.readCached(14, cursor) as KernelBranchSide));
         return;
