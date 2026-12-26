@@ -526,9 +526,15 @@ function catalogViews(
     rebrickable,
     bricklink,
     files: {
-      rebrickableCsv: rebrickableCsv(rebrickable.lines),
-      brickLinkXml: brickLinkWantedListXml(bricklink.lines, disclaimer),
-      plainCsv: plainBomCsv(lines.rebrickable, crosswalk, uncounted, disclaimer),
+      get rebrickableCsv() {
+        return rebrickableCsv(rebrickable.lines);
+      },
+      get brickLinkXml() {
+        return brickLinkWantedListXml(bricklink.lines, disclaimer);
+      },
+      get plainCsv() {
+        return plainBomCsv(lines.rebrickable, crosswalk, uncounted, disclaimer);
+      },
     },
   };
 }

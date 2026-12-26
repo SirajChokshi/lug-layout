@@ -2999,6 +2999,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return count;
   }
 
+  pieceCounts(): ReadonlyMap<string, number> {
+    const counts = new Map<string, number>();
+    for (let p = 0; p < this.layout.count; p++) {
+      const key = `${this.layout.piece(p)}:${this.layout.color(p) ?? ""}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }
+
   piecesIn(region: PlacementRegion | null): number[] {
     const pieces: number[] = [];
     for (let p = 0; p < this.layout.count; p++) {
