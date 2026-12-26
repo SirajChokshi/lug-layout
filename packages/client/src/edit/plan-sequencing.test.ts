@@ -112,7 +112,12 @@ function withRegions(plans: PlanService): PlanService {
 class Sequence {
   readonly next: () => number;
   readonly history = new EditHistory(new World());
-  readonly placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
+  readonly placed = new PlacedChunks(
+    new RecordingBackend(),
+    new RecordingPlanScene(),
+    undefined,
+    kernel,
+  );
   readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   readonly plansBackend = new RecordingBackend();
   readonly plans = withRegions(new PlanService(this.plansBackend, { kernel }));

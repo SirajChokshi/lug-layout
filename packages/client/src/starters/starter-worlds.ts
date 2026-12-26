@@ -88,7 +88,6 @@ export class StarterWorlds implements IStarterWorlds {
   private ready = false;
   private seenWorld = false;
   private worldId: string | null = null;
-  private shownWhole = false;
 
   constructor(
     @inject(EDITOR)
@@ -97,7 +96,7 @@ export class StarterWorlds implements IStarterWorlds {
     private readonly session: Pick<IWorldSession, "importWorldFiles" | "discardUnsavedEdits">,
     @inject(STARTER_FILES) private readonly files: IStarterFiles,
     @inject(PLAN_SERVICE) private readonly plans: Pick<IPlanService, "plans">,
-    @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAll" | "showAll">,
+    @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "fitAllAtOnce">,
   ) {
     editor.subscribe(() => this.editorChanged());
     this.editorChanged();
@@ -142,9 +141,8 @@ export class StarterWorlds implements IStarterWorlds {
     }
     if (outcome === "done") {
       this.offer = "none";
-      if (!this.shownWhole) this.camera.fitAll();
+      this.camera.fitAllAtOnce();
     }
-    this.shownWhole = false;
     const world = this.editor.snapshot().world?.name ?? "";
     const blockedByUnsaved = outcome === "refusedUnsaved" ? { starter: id, world } : null;
     this.publish({ opening: null, error, blockedByUnsaved });
@@ -164,20 +162,22 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   private editorChanged(): void {
-    const { status, world, readOnly, placements, track } = this.editor.snapshot();
+    const { status, world, readOnly, placements, track, unloaded } = this.editor.snapshot();
     this.ready = status === "ready" && world !== null;
     if (this.ready && world !== null) {
       const empty =
-        placements === 0 && (track?.pieces ?? 0) === 0 && this.plans.plans().length === 0;
+        placements === 0 &&
+        unloaded.length === 0 &&
+        (track?.pieces ?? 0) === 0 &&
+        this.plans.plans().length === 0;
+      if (this.state.opening !== null && !empty && (!this.seenWorld || world.id !== this.worldId)) {
+        this.camera.fitAllAtOnce();
+      }
       const opening = this.state.opening !== null;
       if (!this.seenWorld || world.id !== this.worldId) {
         this.seenWorld = true;
         this.worldId = world.id;
         if (!opening) this.offer = empty && !readOnly ? "emptyWorld" : "none";
-        else if (!empty) {
-          this.camera.showAll();
-          this.shownWhole = true;
-        }
       } else if (!opening && this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }

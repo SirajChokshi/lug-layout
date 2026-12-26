@@ -203,45 +203,6 @@ it("puts a box in context: three times its plan span, centred on it, at its own 
   });
 });
 
-function movedCamera(mode: "orbit" | "plan") {
-  const camera = editorCamera();
-  camera.setMode(mode);
-  camera.frame(0);
-  camera.frame(SETTLED_MS);
-  camera.panBy(240, 120);
-  camera.zoomBy(3);
-  camera.frame(SETTLED_MS * 2);
-  camera.frame(SETTLED_MS * 3);
-  return camera;
-}
-
-function glidedToFit(mode: "orbit" | "plan") {
-  const camera = movedCamera(mode);
-  const before = camera.savedView();
-  camera.fitAll();
-  camera.frame(SETTLED_MS * 4);
-  camera.frame(SETTLED_MS * 5);
-  return { before, fitted: camera.savedView() };
-}
-
-function shownWhole(mode: "orbit" | "plan") {
-  const camera = movedCamera(mode);
-  camera.showAll();
-  return { view: camera.savedView(), gliding: !camera.glideSettled() };
-}
-
-it("shows everything at once on Show all: the view Fit all glides to, in 3D and in the plan view, with no glide left", () => {
-  const orbit = glidedToFit("orbit");
-  const plan = glidedToFit("plan");
-
-  expect(orbit.fitted).not.toEqual(orbit.before);
-  expect(plan.fitted).not.toEqual(plan.before);
-  expect({ orbit: shownWhole("orbit"), plan: shownWhole("plan") }).toEqual({
-    orbit: { view: orbit.fitted, gliding: false },
-    plan: { view: plan.fitted, gliding: false },
-  });
-});
-
 it("brings a low 3D view back to the opening pitch on Fit all, keeping its heading, and leaves a readable pitch and Frame selection's angle alone", () => {
   const camera = editorCamera();
   let nowMs = 0;

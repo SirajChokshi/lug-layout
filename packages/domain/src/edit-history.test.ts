@@ -3,7 +3,10 @@ import type { NoteRecordV2 } from "@brr/schema/world";
 import { describe, expect, it } from "vitest";
 import {
   EditHistory,
+  KEPT_HISTORY_STEPS,
   type AppliedEdit,
+  type HistoryBinding,
+  type HistoryNames,
   type ConsistRef,
   type PlacementRef,
   type TrackPieceAt,
@@ -18,6 +21,7 @@ import {
 import { LayerTable } from "./layers/layer-table.ts";
 import { ConsistLayout, namedConsist, type ConsistPose } from "./rail/consist-layout.ts";
 import { SLOT_LIVE, World, groupAt, ownerAt } from "./world.ts";
+import type { PlacementHandle } from "./world.ts";
 import { lcg } from "./random.test-support.ts";
 
 function livePlacements(world: World): string[] {
@@ -703,5 +707,71 @@ describe("placement names and owners", () => {
     expect(() => history.relabel([{ placement, labels: { name: "  " } }])).toThrow(RangeError);
     expect(() => history.relabel([{ placement, labels: { name: " Maria " } }])).toThrow(RangeError);
     expect(labelled(world)).toEqual(["680,-60 5 -"]);
+  });
+});
+
+function bindingOf(
+  handles: ReadonlyArray<PlacementHandle>,
+  trains: ConsistLayout,
+  history: EditHistory,
+): HistoryBinding {
+  return {
+    placementRef: (handle) => history.adopt(handle),
+    consists: () => trains.consists(),
+    consistRef: (handle) => history.adoptConsist(handle),
+  };
+}
+
+describe("kept history", () => {
+  const names: HistoryNames = {
+    refName: (refId) => `ref-${refId}`,
+    refId: (name) => Number(name.slice(4)),
+    pieceName: (piece) => `piece-${piece}`,
+    pieceIndex: (name) => Number(name.slice(6)),
+  };
+
+  it("keeps only the newest 200 steps, dropping the oldest", () => {
+    const world = new World();
+    const trains = new ConsistLayout();
+    const history = new EditHistory(world, trains);
+    const extra = 5;
+    const handles: PlacementHandle[] = [];
+    for (let step = 0; step < KEPT_HISTORY_STEPS + extra; step++) {
+      const edit = history.commit("place", [
+        {
+          placement: null,
+          to: {
+            refId: 0,
+            colorId: 0,
+            x: step * STUD_LDU,
+            z: 0,
+            yPlates: 0,
+            rot: 0,
+            layer: 0,
+            group: null,
+          },
+        },
+      ]);
+      const added = edit.changes[0]?.added;
+      if (added) handles.push(added);
+    }
+    history.undo();
+    history.undo();
+    const live = handles.slice(0, handles.length - 2);
+    const kept = history.stored(names, bindingOf(live, trains, history));
+    expect(kept).not.toBeNull();
+    if (!kept) return;
+    expect(kept.done.length + kept.undone.length).toBe(KEPT_HISTORY_STEPS);
+    expect(kept.undone).toHaveLength(2);
+    expect(kept.done[0]?.changes[0]?.after?.x).toBe(extra * STUD_LDU);
+    expect(kept.done.at(-1)?.changes[0]?.after?.x).toBe(
+      (KEPT_HISTORY_STEPS + extra - 3) * STUD_LDU,
+    );
+
+    const reopened = new EditHistory(world, trains);
+    const oversized = { ...kept, done: [...kept.done.slice(0, extra), ...kept.done] };
+    expect(reopened.restoreStored(oversized, names, bindingOf(live, trains, reopened))).toBe(true);
+    expect(reopened.undoDepth + reopened.redoDepth).toBe(KEPT_HISTORY_STEPS);
+    expect(reopened.redoDepth).toBe(2);
   });
 });
