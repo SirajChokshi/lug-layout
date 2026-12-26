@@ -414,6 +414,10 @@ export class TrackWorld implements ITrackWorld {
   private suggested: ReadonlyArray<SuggestedCrossing> = [];
   private suggestedViews: ReadonlyArray<CrossingView> | null = null;
   private crossingInputs: CrossingInputs | null = null;
+  private readonly rampClearances = new Map<
+    string,
+    { readonly track: TrackDrawing; readonly clearance: TrackClearance }
+  >();
   private countedModels: PlacedModels | null = null;
   private countedVersion = -1;
   private counts: ModelTrackCounts | null = null;
@@ -479,6 +483,7 @@ export class TrackWorld implements ITrackWorld {
   };
 
   start(bundle: TrackBundle, placed: PlacedModels): void {
+    this.rampClearances.clear();
     this.modelBands.clear();
     this.trackSeats.forget();
     this.bundle = bundle;
@@ -1495,13 +1500,59 @@ export class TrackWorld implements ITrackWorld {
     models: ReadonlyArray<PlacedModel>,
     band: readonly [number, number],
   ): TrackClearance {
+    const rects = solidRectsIn(models, band, (model) => this.carriedParts(model.placeable));
+    const frames = track.runFrameOutlines();
+    const key = `${band[0]}|${band[1]}`;
+    const known = this.rampClearances.get(key);
+    if (known && known.track === track && sameRampClearance(known.clearance, rects, frames)) {
+      return known.clearance;
+    }
     const clearance = new TrackClearance();
     track.serveClearances(clearance);
-    const rects = solidRectsIn(models, band, (model) => this.carriedParts(model.placeable));
     for (let r = 0; r < rects.length; r += OBSTACLE_RECT_FLOATS) {
       clearance.addRect(rects[r] ?? 0, rects[r + 1] ?? 0, rects[r + 2] ?? 0, rects[r + 3] ?? 0);
     }
-    for (const outline of track.runFrameOutlines()) clearance.add(outline);
+    for (const outline of frames) clearance.add(outline);
+    this.rampClearances.set(key, { track, clearance });
     return clearance;
   }
+}
+
+function sameRampClearance(
+  clearance: TrackClearance,
+  rects: Float64Array,
+  frames: ReadonlyArray<Float64Array>,
+): boolean {
+  const count = rects.length / OBSTACLE_RECT_FLOATS;
+  if (clearance.count !== count + frames.length) return false;
+  for (let i = 0; i < count; i++) {
+    const outline = clearance.outlineAt(i);
+    const r = i * OBSTACLE_RECT_FLOATS;
+    const minX = rects[r] ?? 0;
+    const minZ = rects[r + 1] ?? 0;
+    const maxX = rects[r + 2] ?? 0;
+    const maxZ = rects[r + 3] ?? 0;
+    if (
+      outline.length !== 8 ||
+      !Object.is(outline[0], minX) ||
+      !Object.is(outline[1], minZ) ||
+      !Object.is(outline[2], maxX) ||
+      !Object.is(outline[3], minZ) ||
+      !Object.is(outline[4], maxX) ||
+      !Object.is(outline[5], maxZ) ||
+      !Object.is(outline[6], minX) ||
+      !Object.is(outline[7], maxZ)
+    ) {
+      return false;
+    }
+  }
+  for (let i = 0; i < frames.length; i++) {
+    const outline = clearance.outlineAt(count + i);
+    const frame = frames[i];
+    if (!frame || outline.length !== frame.length) return false;
+    for (let k = 0; k < frame.length; k++) {
+      if (!Object.is(outline[k], frame[k])) return false;
+    }
+  }
+  return true;
 }
