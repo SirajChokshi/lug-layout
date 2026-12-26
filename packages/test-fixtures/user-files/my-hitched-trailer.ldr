@@ -1,0 +1,9 @@
+0 my-hitched-trailer.ldr, a user's own hitch with its trailer tongue's socket on the ball
+0 Name: my-hitched-trailer.ldr
+0 Author: lug-layout tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat
+1 7 30 -8 -10 0 0 -1 0 1 0 1 0 0 14417.dat
+1 2 80 0 -10 1 0 0 0 1 0 0 0 1 3004.dat
+1 1 80 -8 -10 -1 0 0 0 1 0 0 0 -1 14418.dat
+1 14 90 -16 -10 1 0 0 0 1 0 0 0 1 3005.dat
