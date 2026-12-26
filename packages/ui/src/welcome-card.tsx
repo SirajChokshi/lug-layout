@@ -1,5 +1,5 @@
 import type { IStarterWorlds, StarterWorldView, WelcomeView } from "@brr/client";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { AccessibilityControls } from "./accessibility-dialog.tsx";
 import { shortcutText } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
@@ -70,6 +70,7 @@ export function WelcomeCard({
   readonly onImport: () => void;
 }) {
   const dialog = useRef<HTMLElement>(null);
+  const [accessibilityOpen, setAccessibilityOpen] = useState(false);
   useDialogFocus(dialog);
   const reading = view.shelf === "unread" || view.shelf === "reading";
   const blocked = view.blockedByUnsaved;
@@ -145,9 +146,12 @@ export function WelcomeCard({
         >
           Start with an empty table <kbd>{shortcutText("select-tool")}</kbd>
         </button>
-        <details className="welcome-accessibility">
+        <details
+          className="welcome-accessibility"
+          onToggle={(event) => setAccessibilityOpen(event.currentTarget.open)}
+        >
           <summary data-action="welcome-accessibility">Accessibility</summary>
-          <AccessibilityControls />
+          {accessibilityOpen && <AccessibilityControls />}
         </details>
       </section>
     </div>
