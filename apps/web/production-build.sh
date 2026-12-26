@@ -19,6 +19,6 @@ if [ -z "${VITE_MOVED_TO:-}" ]; then
   export VITE_MOVED_FROM
 fi
 rustup install
-pnpm --filter "@brr/web^..." --if-present run build
-pnpm run build
+(cd ../.. && pnpm turbo run build --filter="@brr/web^...")
+(cd ../.. && pnpm turbo run build --filter=@brr/web --only)
 cp _headers dist/_headers
