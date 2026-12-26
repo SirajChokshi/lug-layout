@@ -7,11 +7,13 @@ import {
   PLAN_ASK_SEAMS,
   PLAN_PIECE_FLOATS,
   PLAN_PIECE_WORDS,
+  PLAN_TRACK_CROSSES_SEAM,
   PLAN_TRACK_MEETS_OR_OFF,
   type KernelPlanOutline,
   type KernelPlanRegion,
   type LayoutKernel,
 } from "./layout-kernel.ts";
+import { engineBoundsMeetSeam, seamsMovedBack, type TableSeams } from "./plan/plan-table-edges.ts";
 import type { TrackOutline } from "./plan/track-outline.ts";
 
 type PlanCoverage = KernelPlanRegion["coverage"];
@@ -84,6 +86,31 @@ export function outlineCrossesWalls(outline: TrackOutline, walls: PlanCoverage):
   const asked = regionOf(NO_TABLES, EMPTY, null, walls);
   const found = runOutline(trackPlanEngine(walls), outline, asked, PLAN_ASK_FINDINGS);
   return ((found[0] ?? 0) & PLAN_TRACK_CROSSES_PLAN_EDGE) !== 0;
+}
+
+const carriedBounds = new Float64Array(6);
+
+export function carriedTrackCrossesSeam(
+  trackAtOrigin: ReadonlyArray<TrackOutline>,
+  coverage: PlanCoverage,
+  { edges }: TableSeams,
+  x: number,
+  z: number,
+): boolean {
+  if (edges.length === 0) return false;
+  const seams = seamsMovedBack(edges, x, z);
+  for (let k = 0; k < trackAtOrigin.length; k++) {
+    const outline = trackAtOrigin[k];
+    if (outline === undefined) continue;
+    carriedBounds[0] = outline.minX;
+    carriedBounds[2] = outline.minZ;
+    carriedBounds[3] = outline.maxX;
+    carriedBounds[5] = outline.maxZ;
+    if (!engineBoundsMeetSeam(seams, carriedBounds, 0)) continue;
+    const found = outlinePlanFindings(outline, coverage, seams);
+    if ((found & PLAN_TRACK_CROSSES_SEAM) !== 0) return true;
+  }
+  return false;
 }
 
 export function outlineSeamFindings(

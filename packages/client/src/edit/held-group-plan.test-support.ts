@@ -9,7 +9,7 @@ import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, PLAN_SERVICE, TRACK_WORLD } 
 import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
-import type { PlanPose } from "./placed-chunks.ts";
+import type { CarriedTrackSource, PlanPose } from "./placed-chunks.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const planTestKernel = await layoutKernelForTests();
@@ -30,7 +30,7 @@ export function poseAt(x: number, z: number): PlanPose {
   return { x, z, yPlates: 0, rot: 0 };
 }
 
-export async function twoSignalBoxesOnATable() {
+export async function heldFile(name: string, text: string) {
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const container = new Container();
   container.load(
@@ -53,21 +53,26 @@ export async function twoSignalBoxesOnATable() {
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  const bytes = new TextEncoder().encode(MY_SIGNAL_BOX);
-  expect(await editor.importModelFile({ name: "my-signal-box.ldr", bytes })).toBe(true);
+  const bytes = new TextEncoder().encode(text);
+  expect(await editor.importModelFile({ name, bytes })).toBe(true);
   const item = editor.snapshot().modelImport?.item;
   const placeable = container
     .get(PLACEABLE_CATALOG)
     .placeables()
     .find((candidate) => candidate?.id === item);
-  if (!placeable) throw new Error("my-signal-box.ldr didn't import");
+  if (!placeable) throw new Error(`${name} didn't import`);
   const trackWorld = container.get(TRACK_WORLD);
+  const carriedTrack: CarriedTrackSource = (held, at) => trackWorld.carriedTrackAt(held, at);
   const check = new HeldPlanCheck(
-    (held, at) => trackWorld.carriedTrackAt(held, at),
+    carriedTrack,
     (held) => trackWorld.carriedInstances(held),
     planTestKernel,
   );
-  const plans = container.get(PLAN_SERVICE);
+  return { check, placeable, carriedTrack, plans: container.get(PLAN_SERVICE) };
+}
+
+export async function twoSignalBoxesOnATable() {
+  const { check, placeable, plans } = await heldFile("my-signal-box.ldr", MY_SIGNAL_BOX);
   const { planId } = plans.drawTable(TABLE);
   plans.updatePlan(planId, { roomWidthMm: ROOM_MM, roomDepthMm: ROOM_MM });
   return { check, models: [{ placeable }, { placeable }], regions: plans.tableRegions() };
