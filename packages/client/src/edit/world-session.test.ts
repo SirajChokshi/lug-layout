@@ -4969,6 +4969,78 @@ describe("kits", () => {
     expect((await repository.kits()).map(({ name }) => name)).toEqual(["Show", "Two plates"]);
   });
 
+  it("lists members' different kits of one name under that name with a number, says so, places and downloads each by its listed name, and keeps a kit's listed name when its file is added again", async () => {
+    const { session, repository, edited, container } = await sessionOnIndexedDb();
+    const outcomes = container.get(OUTCOMES);
+    const kitFile = (plates: ReadonlyArray<typeof PLATE>) => {
+      const shards = worldShards(plates, []);
+      return repository.packArchive({
+        manifest: worldManifest({ ...SHOW, name: "World 1" }, shards.map(shardEntry)),
+        shards,
+        notes: [],
+        credits: "credits",
+        imports: [],
+      });
+    };
+    const adas = kitFile([PLATE]);
+    const bobs = kitFile([PLATE, { ...PLATE, x: PLATE.x + BASEPLATE_LDU }]);
+    const listed = () =>
+      session
+        .view()
+        .kits.map(({ name, library }) => [library, name])
+        .toSorted();
+
+    await session.addKitFile(adas);
+    const first = latestSaid(outcomes);
+    await session.addKitFile(bobs);
+    const second = latestSaid(outcomes);
+    const club = listed();
+    const bobsKit = session.view().kits.find((kit) => kit.placements === 2);
+    const adasKit = session.view().kits.find((kit) => kit.placements === 1);
+    if (!bobsKit || !adasKit) throw new Error("the kits weren't added");
+    await session.placeKit(bobsKit.id);
+    const downloaded = await session.exportKit(bobsKit.id);
+    await session.removeKit(adasKit.id);
+    await session.addKitFile(bobs);
+    const again = { said: latestSaid(outcomes), listed: listed() };
+    edited.place(0);
+    const own = await session.saveKit("World 1 (2)", "personal");
+
+    expect({ first, second, club }).toEqual({
+      first: {
+        status: "applied",
+        headline: 'Added kit "World 1" to Club kits',
+        detail: null,
+      },
+      second: {
+        status: "applied",
+        headline: 'Added kit "World 1 (2)" to Club kits',
+        detail: 'Club kits already has a different kit named "World 1"',
+      },
+      club: [
+        ["club", "World 1"],
+        ["club", "World 1 (2)"],
+      ],
+    });
+    expect(edited.heldKits.map(({ name }) => name)).toEqual(["World 1 (2)"]);
+    expect(downloaded).toEqual({ fileName: "World-1-2.brr.zip", bytes: bobs });
+    expect(again).toEqual({
+      said: {
+        status: "applied",
+        headline: 'Added kit "World 1 (2)" to Club kits',
+        detail: null,
+      },
+      listed: [["club", "World 1 (2)"]],
+    });
+    expect({ file: own?.fileName, listed: listed() }).toEqual({
+      file: "World-1-2.brr.zip",
+      listed: [
+        ["club", "World 1 (2)"],
+        ["personal", "World 1 (2)"],
+      ],
+    });
+  });
+
   it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {
     const { session, repository, edited } = await sessionOnIndexedDb({ edited: new YardWorld() });
     edited.place(0);
