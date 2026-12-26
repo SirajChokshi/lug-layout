@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { readZip } from "@brr/storage/zip";
 import {
@@ -64,6 +64,17 @@ const USER_SHED = [
   "0 NOFILE",
   "",
 ].join("\n");
+
+async function newPlanNamed(page: Page, editor: EditorPage, planName: string): Promise<void> {
+  const panel = page.locator(".plan-panel").first();
+  await panel.locator('[data-action="new-plan"]').click();
+  const name = panel.getByRole("textbox", { name: "Plan name" });
+  await name.fill(planName);
+  await name.press("Enter");
+  await expect
+    .poll(async () => (await editor.plans()).map((plan) => plan.name))
+    .toEqual([planName]);
+}
 
 async function snapshot(editor: EditorPage) {
   return {
@@ -200,4 +211,48 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
   await fresh.waitForFarTierAndMeshesSettled();
   await freshPage.screenshot({ path: test.info().outputPath("plan-reopened.png") });
   await freshProfile.close();
+});
+
+test("a plan file opened into a world that has a plan of its name adds a plan numbered apart from it", async ({
+  page,
+  browser,
+  baseURL,
+  viewport,
+  deviceScaleFactor,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(COTTAGE_FILE);
+  await writeFile(file, USER_COTTAGE);
+  const cottage = await editor.importModel(file);
+  expect(cottage.status, cottage.text).toBe("placeable");
+  await editor.escape();
+  await editor.placeAt(cottage.item, { x: 0, z: 0 });
+  await editor.escape();
+  await editor.chooseMode("plan");
+  await newPlanNamed(page, editor, "Club hall");
+  await page.locator('.plan-panel [data-action="add-table"]').first().click();
+  const download = page.waitForEvent("download");
+  await chooseFromFileMenu(page, "save-plan");
+  const saved = await download;
+  const planFile = test.info().outputPath(saved.suggestedFilename());
+  await saved.saveAs(planFile);
+
+  const otherProfile = await browser.newContext({
+    ...(baseURL === undefined ? {} : { baseURL }),
+    viewport,
+    ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
+  });
+  const otherPage = await otherProfile.newPage();
+  const other = await EditorPage.open(otherPage);
+  await other.serveLdrawLibrary();
+  await other.chooseMode("plan");
+  await newPlanNamed(otherPage, other, "Club hall");
+
+  await other.openPlanFile(planFile);
+  await expect
+    .poll(async () => (await other.plans()).map((plan) => plan.name))
+    .toEqual(["Club hall", "Club hall (2)"]);
+  await expect.poll(async () => (await other.poses()).length).toBe(1);
+  await otherProfile.close();
 });
