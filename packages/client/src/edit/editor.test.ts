@@ -11029,6 +11029,185 @@ describe("adding a member's file to this world", () => {
       afterBaseplateClick: [`${cottage} ${4 * STUD},0 in none`],
     });
   }, 120_000);
+
+  it("keeps a member's own groups inside the group their world arrives as, each with its name, its nesting and its models and track under an id free here, leaves behind a group the member emptied, leaves the member's groups whole when the arrived world is ungrouped, and keeps them through undo, redo and the saved file", async () => {
+    const member = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    member.editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(
+      member.editor,
+      member.backend,
+      [-MEMBER_RUN_HALF_LDU, -1280],
+      [MEMBER_RUN_HALF_LDU, -1280],
+    );
+    const memberPlace = placer(member.editor, member.backend);
+    for (const x of [0, 200, 400, 800, 1200, 1600, 1800]) await memberPlace(cottage, x, 0);
+    const groupAs = (name: string) => {
+      member.editor.groupSelection(0);
+      member.editor.labelSelection({ name }, 0);
+    };
+    selectAt(member.editor, member.backend, 0, 0);
+    toggleAt(member.editor, member.backend, [200, 0]);
+    groupAs("Corner");
+    toggleAt(member.editor, member.backend, [400, 0]);
+    groupAs("Street");
+    boxSelect(
+      member.editor,
+      member.backend,
+      [-MEMBER_RUN_HALF_LDU - 200, -1500],
+      [MEMBER_RUN_HALF_LDU + 200, -1100],
+    );
+    toggleAt(member.editor, member.backend, [800, 0]);
+    groupAs("Depot");
+    selectAt(member.editor, member.backend, 1600, 0);
+    toggleAt(member.editor, member.backend, [1800, 0]);
+    groupAs("Emptied");
+    member.editor.deleteSelection(0);
+    const memberGroups = member.editor.dump().groups;
+    const memberTrack = member.editor.dump().laidTrack.length;
+    const worldFile = await member.editor.exportWorld();
+
+    const show = await startTrainImportingEditor();
+    const showPlace = placer(show.editor, show.backend);
+    await showPlace(BASEPLATE, 0, 0);
+    await showPlace(BASEPLATE, 640, 0);
+    selectAt(show.editor, show.backend, 0, 0);
+    toggleAt(show.editor, show.backend, [640, 0]);
+    show.editor.groupSelection(0);
+    show.editor.chooseItem(null);
+    const depth = show.editor.snapshot().history.undoDepth;
+    const cottages = () => {
+      const { refs, placements } = show.editor.dump();
+      return placements.refId
+        .flatMap((ref, i) =>
+          refs[ref] === cottage
+            ? [{ x: placements.x[i] ?? 0, z: placements.z[i] ?? 0, group: placements.group[i] }]
+            : [],
+        )
+        .toSorted((a, b) => a.x - b.x);
+    };
+    const tags = () => ({
+      groups: show.editor.dump().groups,
+      cottages: cottages().map(({ group }) => group ?? null),
+      track: [...new Set(laidGroups(show.editor))],
+    });
+    expect(await show.editor.addToWorld({ name: worldFile.fileName, bytes: worldFile.bytes })).toBe(
+      true,
+    );
+    clickGround(show.editor, show.backend, ...AWAY_FROM_THE_SHOW);
+    const placed = {
+      ...tags(),
+      laid: show.editor.dump().laidTrack.length,
+      steps: show.editor.snapshot().history.undoDepth - depth,
+      selected: groupedSelection(show.editor).groups,
+    };
+    const saved = await show.editor.exportWorld();
+    const archive = await show.container.get(WORLD_REPOSITORY).readArchive(saved.bytes);
+    show.editor.ungroupSelection(0);
+    const ungrouped = tags();
+    const [first] = cottages();
+    if (!first) throw new Error("no cottage arrived");
+    selectAt(show.editor, show.backend, first.x, first.z);
+    const street = groupedSelection(show.editor);
+    show.editor.undo(0);
+    show.editor.undo(0);
+    const undone = tags();
+    show.editor.redo(0);
+    const redone = tags();
+
+    const showGroup = { id: 0, name: "Group 1" };
+    const arrived = [
+      { id: 1, name: "World 1" },
+      { id: 2, name: "Corner", parent: 3 },
+      { id: 3, name: "Street", parent: 1 },
+      { id: 4, name: "Depot", parent: 1 },
+    ];
+    expect(memberGroups).toEqual([
+      { id: 0, name: "Corner", parent: 1 },
+      { id: 1, name: "Street" },
+      { id: 2, name: "Depot" },
+      { id: 3, name: "Emptied" },
+    ]);
+    expect(placed).toEqual({
+      groups: [showGroup, ...arrived],
+      cottages: [2, 2, 3, 4, 1],
+      track: [4],
+      laid: memberTrack,
+      steps: 1,
+      selected: ["World 1"],
+    });
+    expect(archive.ok && archive.value.manifest.groups).toEqual(placed.groups);
+    expect(ungrouped).toEqual({
+      groups: [
+        showGroup,
+        { id: 2, name: "Corner", parent: 3 },
+        { id: 3, name: "Street" },
+        { id: 4, name: "Depot" },
+      ],
+      cottages: [2, 2, 3, 4, null],
+      track: [4],
+    });
+    expect(street).toEqual({
+      selected: [cottage, cottage, cottage],
+      groups: ["Street"],
+      loose: 0,
+      refusal: null,
+    });
+    expect(undone).toEqual({ groups: [showGroup], cottages: [], track: [] });
+    expect(redone).toEqual({ groups: placed.groups, cottages: placed.cottages, track: [4] });
+  }, 240_000);
+
+  it("keeps a member's own group inside the group their world arrives as, and a copy of the arrived world pastes with copies of both groups around its models", async () => {
+    const member = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const memberPlace = placer(member.editor, member.backend);
+    await memberPlace(cottage, 0, 0);
+    await memberPlace(cottage, 200, 0);
+    selectAt(member.editor, member.backend, 0, 0);
+    toggleAt(member.editor, member.backend, [200, 0]);
+    member.editor.groupSelection(0);
+    member.editor.labelSelection({ name: "Corner" }, 0);
+    const worldFile = await member.editor.exportWorld();
+
+    const show = await startTrainImportingEditor();
+    await placer(show.editor, show.backend)(BASEPLATE, 0, 0);
+    const tags = () => {
+      const { refs, placements, groups } = show.editor.dump();
+      const cottages = placements.refId.flatMap((ref, i) =>
+        refs[ref] === cottage ? [placements.group[i] ?? null] : [],
+      );
+      return { groups, cottages: cottages.toSorted((a, b) => (a ?? -1) - (b ?? -1)) };
+    };
+    expect(await show.editor.addToWorld({ name: worldFile.fileName, bytes: worldFile.bytes })).toBe(
+      true,
+    );
+    clickGround(show.editor, show.backend, ...AWAY_FROM_THE_SHOW);
+    const arrived = tags();
+    show.editor.copySelection();
+    show.editor.pasteClipboard();
+    clickGround(show.editor, show.backend, AWAY_FROM_THE_SHOW[0] + 3200, AWAY_FROM_THE_SHOW[1]);
+    const pasted = tags();
+
+    expect(arrived).toEqual({
+      groups: [
+        { id: 0, name: "World 1" },
+        { id: 1, name: "Corner", parent: 0 },
+      ],
+      cottages: [1, 1],
+    });
+    expect(pasted).toEqual({
+      groups: [...arrived.groups, { id: 2, name: "Corner", parent: 3 }, { id: 3, name: "World 1" }],
+      cottages: [1, 1, 2, 2],
+    });
+  }, 240_000);
 });
 
 function standingUpdate(editor: IEditor) {
