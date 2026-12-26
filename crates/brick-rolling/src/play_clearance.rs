@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use brick_layout::solid_contact::{
     compose_affine, Bounds, Matrix, SolidTable, BOX_FLOATS, MATRIX_FLOATS,
 };
@@ -6,8 +8,11 @@ use crate::gear::{rigid_frame, VEHICLE_POSE_FLOATS};
 
 const CELL_LDU: f64 = 160.0;
 const MAX_GRID_CELLS: usize = 1 << 16;
-const FINE_STEP_LDU: f64 = 0.125;
+const FINE_STEP_LDU: f64 = 1.0;
 const STRETCH_MARGIN: f64 = 1.25;
+const GAP_REACH_LDU: f64 = 32.0;
+const GAP_SLACK_LDU: f64 = 1e-6;
+const MAX_KNOWN_GAPS: usize = 1 << 13;
 const NO_OWNER: i32 = -1;
 
 pub struct Obstacles {
@@ -136,6 +141,24 @@ fn gap(a: &Bounds, b: &Bounds) -> f64 {
     squared.sqrt()
 }
 
+fn farthest_moved(from: &Matrix, to: &Matrix, bounds: &Bounds) -> f64 {
+    let mut change = *to;
+    for (value, was) in change.iter_mut().zip(from) {
+        *value -= was;
+    }
+    let mut farthest: f64 = 0.0;
+    for corner in 0..8 {
+        let at = [0, 1, 2].map(|axis| bounds[axis + 3 * (corner >> axis & 1)]);
+        let mut squared = 0.0;
+        for row in change.as_chunks::<4>().0 {
+            let moved = row[0] * at[0] + row[1] * at[1] + row[2] * at[2] + row[3];
+            squared += moved * moved;
+        }
+        farthest = farthest.max(squared);
+    }
+    farthest.sqrt()
+}
+
 pub fn posed_bounds(m: &Matrix, b: &Bounds) -> Bounds {
     let mut out = [0.0; BOX_FLOATS];
     for row in 0..3 {
@@ -165,6 +188,12 @@ pub struct PlayClearance {
     near: Vec<u32>,
     stretch: f64,
     contact: Option<(usize, usize)>,
+    gaps: HashMap<(usize, usize), KnownGap>,
+}
+
+struct KnownGap {
+    at: Matrix,
+    wide: f64,
 }
 
 impl PlayClearance {
@@ -202,6 +231,7 @@ impl PlayClearance {
             near: Vec::with_capacity(models),
             stretch: (1.0 + swing) * STRETCH_MARGIN,
             contact: None,
+            gaps: HashMap::new(),
         }
     }
 
@@ -252,16 +282,30 @@ impl PlayClearance {
         self.near.sort_unstable();
     }
 
+    fn room_left(&self, e: usize, m: usize) -> f64 {
+        let Some(gap) = self.gaps.get(&(e, m)) else {
+            return 0.0;
+        };
+        let bounds = &self.obstacles.solid_boxes[self.obstacles.vehicle_solid[e]];
+        gap.wide - farthest_moved(&gap.at, &self.matrices[e], bounds) - GAP_SLACK_LDU
+    }
+
     fn crosses(&mut self, e: usize, m: usize) -> bool {
+        if self.room_left(e, m) > 0.0 {
+            return false;
+        }
         let o = &mut self.obstacles;
-        o.solids
-            .cross(
-                o.model_solid[m],
-                &o.model_matrices[m],
-                o.vehicle_solid[e],
-                &self.matrices[e],
-            )
-            .unwrap_or(false)
+        let (model, at) = (o.model_solid[m], &o.model_matrices[m]);
+        let (part, posed) = (o.vehicle_solid[e], &self.matrices[e]);
+        if o.solids.cross(model, at, part, posed).unwrap_or(false) {
+            return true;
+        }
+        if self.gaps.len() >= MAX_KNOWN_GAPS {
+            self.gaps.clear();
+        }
+        let wide = o.solids.gap(model, at, part, posed, GAP_REACH_LDU);
+        self.gaps.insert((e, m), KnownGap { at: *posed, wide });
+        false
     }
 
     pub fn first_owner_met(&mut self, poses: &[f64], first: usize, vehicles: usize) -> i32 {
@@ -317,8 +361,12 @@ impl PlayClearance {
             if gap(&model, &self.bounds) >= nearest {
                 continue;
             }
-            for part in &self.boxes[from..to] {
-                nearest = nearest.min(gap(&model, part));
+            for e in from..to {
+                let mut room = gap(&model, &self.boxes[e]);
+                if room <= 0.0 {
+                    room = self.room_left(e, m).max(0.0);
+                }
+                nearest = nearest.min(room);
                 if nearest <= 0.0 {
                     break;
                 }
