@@ -2912,9 +2912,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const kit = system === undefined ? undefined : this.kitOfSystem(system);
       if (kit) counts.set(kit, (counts.get(kit) ?? 0) + 1);
     }
-    let most = this.active;
-    for (const [kit, count] of counts) if (count > (counts.get(most) ?? 0)) most = kit;
-    return most;
+    const [most] = [...counts].toSorted(
+      ([a, laidA], [b, laidB]) => laidB - laidA || (a.system < b.system ? -1 : 1),
+    );
+    return most?.[0] ?? this.active;
   }
 
   playTrack(): DrawnTrack {
