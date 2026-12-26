@@ -1,6 +1,8 @@
 import { RpcEndpoint, SIM_PROTOCOL, type RpcPort } from "@brr/rpc";
 import type {
   SimCommand,
+  SimRegroupCommand,
+  SimRegrouped,
   SimFrameMessage,
   SimLoad,
   SimLoaded,
@@ -15,6 +17,7 @@ export interface ISimClient {
   load(load: SimLoad): Promise<SimLoaded>;
   run(running: boolean): void;
   command(command: SimCommand): Promise<boolean>;
+  regroup(command: SimRegroupCommand): Promise<SimRegrouped | null>;
   latestFrame(): SimFrameMessage | null;
 }
 
@@ -113,6 +116,12 @@ export class SimWorkerProxy implements ISimClient {
     const reply = await this.request({ kind: "command", command });
     if (reply.kind !== "commanded") throw unexpected(reply, "commanded");
     return reply.accepted;
+  }
+
+  async regroup(command: SimRegroupCommand): Promise<SimRegrouped | null> {
+    const reply = await this.request({ kind: "command", command });
+    if (reply.kind !== "commanded") throw unexpected(reply, "commanded");
+    return reply.accepted ? (reply.regrouped ?? null) : null;
   }
 
   latestFrame(): SimFrameMessage | null {

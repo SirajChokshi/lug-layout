@@ -199,9 +199,10 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
       <ConsoleNotice play={play} snapshot={snapshot} />
       <div className="play-console-row">
         <p className="play-speedometer">
-          {driven !== undefined && snapshot.trains.length > 1 && (
-            <span className="play-console-train">{trainName(driven)}</span>
-          )}
+          {driven !== undefined &&
+            snapshot.trains.filter((train) => train.active !== false).length > 1 && (
+              <span className="play-console-train">{trainName(driven)}</span>
+            )}
           <span className="play-speed">{studsPerSecond(snapshot.speedLduPerS)}</span>
           <span className="play-motion">
             {!derailed && snapshot.speedLduPerS !== 0 && "studs/s "}
@@ -391,6 +392,60 @@ function TrainLists({ editor, running }: { readonly editor: IEditor; readonly ru
   );
 }
 
+function PlayCoupling({
+  play,
+  snapshot,
+}: {
+  readonly play: ITrainPlay;
+  readonly snapshot: PlaySnapshot;
+}) {
+  const driven = snapshot.trains[snapshot.driven];
+  if (!driven) return null;
+  const cuts = driven.uncoupleAfter ?? [];
+  const other =
+    driven.coupleWith === undefined || driven.coupleWith === null
+      ? undefined
+      : snapshot.trains[driven.coupleWith];
+  const activeCount = snapshot.trains.filter((train) => train.active !== false).length;
+  if (cuts.length === 0 && other === undefined && activeCount < 2) return null;
+  const moving = driven.speedLduPerS !== 0 || driven.derailSpeedLduPerS > 0;
+  return (
+    <div className="play-coupling" role="group" aria-label="Coupling">
+      <h3>Coupling</h3>
+      {other !== undefined && (
+        <button
+          type="button"
+          data-action="play-couple"
+          disabled={moving}
+          onClick={() => play.couple()}
+        >
+          Couple to {trainName(other)}
+        </button>
+      )}
+      {other === undefined && activeCount > 1 && (
+        <p className="toolbar-hint">
+          Drive up to another train until your couplers touch, then couple them here.
+        </p>
+      )}
+      {cuts.map((cut) => (
+        <button
+          key={cut}
+          type="button"
+          data-action="play-uncouple"
+          data-uncouple-after={cut}
+          disabled={moving}
+          onClick={() => play.uncouple(cut)}
+        >
+          Uncouple between cars {cut} and {cut + 1}
+        </button>
+      ))}
+      {moving && cuts.length > 0 && (
+        <p className="toolbar-hint">Stop the train to uncouple its cars.</p>
+      )}
+    </div>
+  );
+}
+
 export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: PlayPanelProps) {
   const snapshot = usePlaySnapshot(play);
   const editorSnapshot = useShellSnapshot(editor);
@@ -444,61 +499,66 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
             </button>
           )}
           <ul className="play-train-list" aria-label="Trains">
-            {snapshot.trains.map((train) => (
-              <li key={train.slot} className="play-train-row" data-route={train.route}>
-                <button
-                  type="button"
-                  data-train={train.index}
-                  aria-pressed={train.index === snapshot.driven}
-                  title={
-                    train.index === snapshot.driven
-                      ? `Driving ${trainName(train)}`
-                      : `Drive ${trainName(train)}`
-                  }
-                  onClick={() => play.chooseDriven(train.index)}
-                >
-                  <span className="play-train-name">{trainName(train)}</span>
-                  <span className="play-train-state">{trainStateText(train, snapshot.trains)}</span>
-                </button>
-                {train.renamable && (
-                  <TrainRename
-                    train={train.slot}
-                    name={train.label}
-                    named={train.named}
-                    disabled={editorSnapshot.readOnly}
-                    onRename={(name, eventTimeMs) =>
-                      play.renameTrain(train.index, name, eventTimeMs)
+            {snapshot.trains
+              .filter((train) => train.active !== false)
+              .map((train) => (
+                <li key={train.index} className="play-train-row" data-route={train.route}>
+                  <button
+                    type="button"
+                    data-train={train.index}
+                    aria-pressed={train.index === snapshot.driven}
+                    title={
+                      train.index === snapshot.driven
+                        ? `Driving ${trainName(train)}`
+                        : `Drive ${trainName(train)}`
                     }
-                  />
-                )}
-                {snapshot.routable && train.routes.length > 0 && (
-                  <label className="play-train-route-row">
-                    <span
-                      className="play-train-route-swatch"
-                      data-colour={train.index % 4}
-                      data-on={train.route !== DRIVEN_BY_HAND}
-                      aria-hidden="true"
+                    onClick={() => play.chooseDriven(train.index)}
+                  >
+                    <span className="play-train-name">{trainName(train)}</span>
+                    <span className="play-train-state">
+                      {trainStateText(train, snapshot.trains)}
+                    </span>
+                  </button>
+                  {train.renamable && (
+                    <TrainRename
+                      train={train.slot}
+                      name={train.label}
+                      named={train.named}
+                      disabled={editorSnapshot.readOnly}
+                      onRename={(name, eventTimeMs) =>
+                        play.renameTrain(train.index, name, eventTimeMs)
+                      }
                     />
-                    <select
-                      className="play-train-route"
-                      data-train-route={train.index}
-                      aria-label={`Route for ${trainName(train)}`}
-                      value={train.route}
-                      disabled={train.derailSpeedLduPerS > 0}
-                      onChange={(event) => play.route(train.index, Number(event.target.value))}
-                    >
-                      <option value={DRIVEN_BY_HAND}>Driven by hand</option>
-                      {train.routes.map((route) => (
-                        <option key={route.index} value={route.index}>
-                          {routeName(route)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-              </li>
-            ))}
+                  )}
+                  {snapshot.routable && train.routes.length > 0 && (
+                    <label className="play-train-route-row">
+                      <span
+                        className="play-train-route-swatch"
+                        data-colour={train.index % 4}
+                        data-on={train.route !== DRIVEN_BY_HAND}
+                        aria-hidden="true"
+                      />
+                      <select
+                        className="play-train-route"
+                        data-train-route={train.index}
+                        aria-label={`Route for ${trainName(train)}`}
+                        value={train.route}
+                        disabled={train.derailSpeedLduPerS > 0}
+                        onChange={(event) => play.route(train.index, Number(event.target.value))}
+                      >
+                        <option value={DRIVEN_BY_HAND}>Driven by hand</option>
+                        {train.routes.map((route) => (
+                          <option key={route.index} value={route.index}>
+                            {routeName(route)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </li>
+              ))}
           </ul>
+          <PlayCoupling play={play} snapshot={snapshot} />
         </div>
       )}
       <PlayLeaveButton play={snapshot} returnTo={returnTo} onLeave={onLeave} />

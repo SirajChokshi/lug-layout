@@ -4108,6 +4108,21 @@ footer a {
   width: 100%;
 }
 
+.play-coupling {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.play-coupling h3,
+.play-coupling p {
+  margin: 0;
+}
+
+.play-coupling h3 {
+  font-size: inherit;
+}
+
 .play-train-route-row {
   display: flex;
   flex: 1 0 100%;

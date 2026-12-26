@@ -10,7 +10,7 @@ use lug_engine::rolling::motion::{
 };
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 const LIFT_FLOATS: usize = 5;
 const REFUSED: i32 = -1;
 
@@ -28,6 +28,9 @@ const VIEW_POSES: u32 = 10;
 const VIEW_BOGIES_OFF: u32 = 11;
 const VIEW_SHARED_PIECE_TICKS: u32 = 12;
 const VIEW_VEHICLE_EDGES: u32 = 13;
+const VIEW_VEHICLE_ORDER: u32 = 14;
+const VIEW_COUPLING: u32 = 15;
+const VIEW_TRAIL: u32 = 16;
 
 struct Cursor<'a> {
     ints: &'a [i32],
@@ -77,6 +80,8 @@ struct Host {
     floats: Vec<f64>,
     railway: Option<Railway>,
     held: Vec<HeldEdge>,
+    coupling: [i32; 3],
+    trail: Vec<i32>,
 }
 
 impl Host {
@@ -278,6 +283,9 @@ impl Host {
             VIEW_BOGIES_OFF => r.bogies_off.as_mut_ptr() as usize,
             VIEW_SHARED_PIECE_TICKS => std::ptr::from_mut(&mut r.shared_piece_ticks) as usize,
             VIEW_VEHICLE_EDGES => r.vehicle_edges.as_mut_ptr() as usize,
+            VIEW_VEHICLE_ORDER => r.vehicle_order.as_mut_ptr() as usize,
+            VIEW_COUPLING => self.coupling.as_mut_ptr() as usize,
+            VIEW_TRAIL => self.trail.as_mut_ptr() as usize,
             _ => 0,
         }
     }
@@ -459,4 +467,53 @@ pub extern "C" fn brr_sim_hash() -> u32 {
 #[no_mangle]
 pub extern "C" fn brr_sim_open_ends(derail: u32) {
     with(|h| h.railway().open_ends_derail = derail == 1);
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_couplers(vehicles: usize) {
+    with(|h| {
+        let ends = h.ints[..vehicles * 2].as_chunks::<2>().0.to_vec();
+        h.railway().set_couplers(ends);
+    });
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_coupling(train: usize) -> i32 {
+    with(|h| match h.railway().coupling(train) {
+        Some((other, ahead, turned)) => {
+            h.coupling = [other as i32, i32::from(ahead), i32::from(turned)];
+            other as i32
+        }
+        None => {
+            h.coupling = [REFUSED, 0, 0];
+            REFUSED
+        }
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_couple(train: usize, other: usize) -> u32 {
+    with(|h| u32::from(h.railway().couple(train, other)))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_uncouple(train: usize, cut: usize, keep_rear: u32) -> i32 {
+    with(|h| {
+        h.railway()
+            .uncouple(train, cut, keep_rear != 0)
+            .map_or(REFUSED, |added| added as i32)
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_trail(train: usize) -> usize {
+    with(|h| {
+        h.trail = h.railway().trail_edges(train);
+        h.trail.len()
+    })
 }

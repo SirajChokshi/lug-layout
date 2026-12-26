@@ -26,6 +26,13 @@ export type SimCommand =
   | { readonly kind: "throttle"; readonly train: number; readonly speedLduPerS: number }
   | { readonly kind: "drive"; readonly train: number; readonly signedSpeedLduPerS: number }
   | { readonly kind: "rerail"; readonly train: number }
+  | {
+      readonly kind: "uncouple";
+      readonly train: number;
+      readonly cut: number;
+      readonly keepRear: boolean;
+    }
+  | { readonly kind: "couple"; readonly train: number; readonly other: number }
   | { readonly kind: "switch"; readonly switchIndex: number; readonly state: number }
   | { readonly kind: "reverse"; readonly train: number }
   | { readonly kind: "goTo"; readonly train: number; readonly placement: number }
@@ -110,6 +117,7 @@ export interface SimFrameLayout {
   readonly switchHoldBehind: number;
   readonly vehicleEdgeStart: number;
   readonly routeStateStart: number;
+  readonly trainCouplingStart: number;
   readonly floats: number;
 }
 
@@ -133,6 +141,7 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
   const vehicleEdgeStart = switchHoldStart + switches;
   const routeStateStart = vehicleEdgeStart + vehicles;
   const trainThrottleStart = routeStateStart + trains;
+  const trainCouplingStart = trainThrottleStart + trains;
   return {
     vehicles,
     trains,
@@ -160,12 +169,15 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
     switchHoldBehind: SWITCH_BEHIND,
     vehicleEdgeStart,
     routeStateStart,
-    floats: trainThrottleStart + trains,
+    trainCouplingStart,
+    floats: trainCouplingStart + trains,
   };
 }
 
 export class SimSession {
-  readonly layout: SimFrameLayout;
+  layout: SimFrameLayout;
+  private couplingState = new Float64Array(0);
+  private couplingCache = new Int32Array(0);
 
   constructor(readonly simulation: Simulation) {
     this.layout = simFrameLayout(
@@ -176,7 +188,57 @@ export class SimSession {
   }
 
   apply(command: SimCommand): boolean {
-    return applyCommand(this.simulation, command);
+    const accepted = applyCommand(this.simulation, command);
+    if (
+      accepted &&
+      (command.kind === "uncouple" || command.kind === "couple") &&
+      this.simulation.trains !== this.layout.trains
+    ) {
+      this.layout = simFrameLayout(
+        this.simulation.vehicles,
+        this.simulation.trains,
+        this.simulation.track.switchCount,
+      );
+    }
+    return accepted;
+  }
+
+  private updateCouplings(count: number): void {
+    const sim = this.simulation;
+    let changed = this.couplingCache.length !== count;
+    if (changed) {
+      this.couplingCache = new Int32Array(count);
+      this.couplingState = new Float64Array(count * 4 + 1);
+    }
+    const state = this.couplingState;
+    for (let t = 0; t < count; t++) {
+      const at = t * 4;
+      const edge = sim.trainEdge[t] ?? 0;
+      const offset = sim.trainOffset[t] ?? 0;
+      const speed = sim.trainSpeed[t] ?? 0;
+      const derail = sim.trainDerailSpeed[t] ?? 0;
+      if (
+        state[at] !== edge ||
+        state[at + 1] !== offset ||
+        state[at + 2] !== speed ||
+        state[at + 3] !== derail
+      ) {
+        changed = true;
+        state[at] = edge;
+        state[at + 1] = offset;
+        state[at + 2] = speed;
+        state[at + 3] = derail;
+      }
+    }
+    if (state[count * 4] !== sim.regroupings) {
+      changed = true;
+      state[count * 4] = sim.regroupings;
+    }
+    if (!changed) return;
+    for (let t = 0; t < count; t++) {
+      const coupling = sim.trainSpeed[t] === 0 && sim.active(t) ? sim.coupling(t) : null;
+      this.couplingCache[t] = coupling ? coupling.train + 1 : NOT_HELD;
+    }
   }
 
   writeFrame(out: Float64Array): void {
@@ -201,10 +263,12 @@ export class SimSession {
       out[layout.switchHeldStart + s] = keeper ? keeper.switchHolder(s) + 1 : NOT_HELD;
       out[layout.switchHoldStart + s] = keeper ? keeper.switchHold(s, sim) : SWITCH_FREE;
     }
+    this.updateCouplings(layout.trains);
     for (let t = 0; t < layout.trains; t++) {
       out[layout.trainHeldStart + t] = keeper ? (keeper.heldBy[t] ?? NO_TRAIN) + 1 : NOT_HELD;
       out[layout.trainEndAheadStart + t] = sim.endAhead(t) ? 1 : 0;
       out[layout.trainRouteStart + t] = sim.routes?.route(t) ?? MANUAL_ROUTE;
+      out[layout.trainCouplingStart + t] = this.couplingCache[t] ?? NOT_HELD;
       const autopilot = sim.trainAutopilot[t] ?? AUTOPILOT_OFF;
       out[layout.routeStateStart + t] =
         autopilot === AUTOPILOT_RUNNING
@@ -229,6 +293,10 @@ function applyCommand(simulation: Simulation, command: SimCommand): boolean {
       return simulation.drive(command.train, command.signedSpeedLduPerS);
     case "rerail":
       return simulation.rerail(command.train);
+    case "uncouple":
+      return simulation.uncouple(command.train, command.cut, command.keepRear) >= 0;
+    case "couple":
+      return simulation.couple(command.train, command.other);
     case "switch":
       return simulation.setSwitch(command.switchIndex, command.state);
     case "goTo":

@@ -26,6 +26,8 @@ interface StandingTrain {
   readonly cars: number;
   readonly edge: number;
   readonly offsetLdu: number;
+  readonly coupled?: boolean;
+  readonly bareFront?: boolean;
 }
 
 const ORIGIN: PlanPose = { x: 0, z: 0, heading: 0 };
@@ -141,8 +143,41 @@ function session(
       trains: standing.length,
       vehicles: standing.reduce((sum, { cars }) => sum + cars, 0),
     },
-    trains: standing.map(({ cars, edge, offsetLdu }) => ({
-      spec: trainOf(cars),
+    trains: standing.map(({ cars, edge, offsetLdu, coupled, bareFront }) => ({
+      spec: coupled
+        ? {
+            ...trainOf(cars),
+            vehicles: Array.from({ length: cars }, (_, v) => ({
+              lengthLdu: 600,
+              frontBogieLdu: 150,
+              rearBogieLdu: 450,
+              geometry: {
+                front: {
+                  pivotXLdu: -150,
+                  pivotZLdu: 0,
+                  leadAxleXLdu: -150,
+                  trailAxleXLdu: -150,
+                  axleZLdu: 0,
+                  pivots: false,
+                },
+                rear: {
+                  pivotXLdu: -450,
+                  pivotZLdu: 0,
+                  leadAxleXLdu: -450,
+                  trailAxleXLdu: -450,
+                  axleZLdu: 0,
+                  pivots: false,
+                },
+                frontCoupler: { xLdu: 0, zLdu: 0, mount: "body" as const },
+                rearCoupler: { xLdu: -600, zLdu: 0, mount: "body" as const },
+              },
+              ends: [
+                bareFront && v === 0 ? ("none" as const) : ("coupler" as const),
+                "coupler" as const,
+              ] as const,
+            })),
+          }
+        : trainOf(cars),
       placement: { edge, offsetLdu },
     })),
     openEnds,
@@ -530,5 +565,146 @@ describe("train length", () => {
       expect((moved[i] ?? 0) - (start[i] ?? 0)).toBeCloseTo(shift, 6);
     }
     expect(sim.facing(0)).toBe(-1);
+  });
+});
+
+function bodyCentres(sim: Simulation): number[][] {
+  const count = sim.vehicles;
+  const poses = new Float64Array(count * 15);
+  sim.writePoses(null, 0, poses, 0);
+  const order = sim.vehicleOrder();
+  const centres: number[][] = Array.from({ length: count }, () => []);
+  for (let v = 0; v < count; v++) {
+    const original = order[v * 3] ?? v;
+    centres[original] = [poses[v * 15] ?? 0, poses[v * 15 + 1] ?? 0];
+  }
+  return centres;
+}
+
+function stop(play: SimSession, train: number): void {
+  play.apply({ kind: "drive", train, signedSpeedLduPerS: 0 });
+  advance(play.simulation, 2);
+}
+
+describe("shunting in Play", () => {
+  it.each([
+    ["straight", () => straights(ORIGIN, 40)],
+    [
+      "curved",
+      () =>
+        run(
+          ORIGIN,
+          Array.from({ length: 40 }, (_, i) => ({
+            kind: "arc" as const,
+            radiusLdu: 1600,
+            sweepRadians: (i % 2 === 0 ? 1 : -1) * EIGHTH_OF_HALF_TURN,
+          })),
+        ),
+    ],
+  ])("leaves cars standing and picks them up again on %s track", (_, track) => {
+    for (const reversed of [false, true]) {
+      const play = session(track(), [{ cars: 3, edge: 40, offsetLdu: 100, coupled: true }]);
+      const sim = play.simulation;
+      expect(!reversed || play.apply({ kind: "reverse", train: 0 })).toBe(true);
+      const before = bodyCentres(sim);
+      expect(play.apply({ kind: "uncouple", train: 0, cut: 1, keepRear: false })).toBe(true);
+      const after = bodyCentres(sim);
+      for (let v = 0; v < 3; v++) {
+        expect(after[v]?.[0]).toBeCloseTo(before[v]?.[0] ?? NaN, 3);
+        expect(after[v]?.[1]).toBeCloseTo(before[v]?.[1] ?? NaN, 3);
+      }
+      expect(sim.trains).toBe(2);
+      expect(sim.coupling(0)?.train).toBe(1);
+
+      play.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 200 });
+      advance(sim, 3);
+      stop(play, 0);
+      const apart = bodyCentres(sim);
+      expect(apart[1]).toEqual(after[1]);
+      expect(apart[2]).toEqual(after[2]);
+      expect(sim.coupling(0)).toBeNull();
+      expect(play.apply({ kind: "couple", train: 0, other: 1 })).toBe(false);
+
+      play.apply({ kind: "drive", train: 0, signedSpeedLduPerS: -200 });
+      advance(sim, 8);
+      stop(play, 0);
+      expect(sim.coupling(0)?.train).toBe(1);
+      expect(play.apply({ kind: "couple", train: 0, other: 1 })).toBe(true);
+      expect(sim.active(1)).toBe(false);
+
+      const joined = bodyCentres(sim);
+      play.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 200 });
+      advance(sim, 3);
+      const moved = bodyCentres(sim);
+      for (let v = 0; v < 3; v++) {
+        expect(
+          Math.hypot(
+            (moved[v]?.[0] ?? 0) - (joined[v]?.[0] ?? 0),
+            (moved[v]?.[1] ?? 0) - (joined[v]?.[1] ?? 0),
+          ),
+        ).toBeGreaterThan(100);
+      }
+    }
+  });
+
+  it.each([false, true])(
+    "couples to a parked train ahead when that train faces the other way: %s",
+    (facingOtherWay) => {
+      const parked = facingOtherWay
+        ? { cars: 2, edge: 2 * 20 + 1, offsetLdu: STRAIGHT_LDU - 100, coupled: true }
+        : { cars: 2, edge: 2 * 24, offsetLdu: 60, coupled: true };
+      const play = session(straights(ORIGIN, 40), [
+        { cars: 1, edge: 2 * 12, offsetLdu: 0, coupled: true },
+        parked,
+      ]);
+      const sim = play.simulation;
+      play.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 400 });
+      advance(sim, 15);
+      expect(sim.trainSpeed[0]).toBe(0);
+      const before = bodyCentres(sim);
+      expect(sim.coupling(0)).toEqual({ train: 1, ahead: true, turned: facingOtherWay });
+      expect(play.apply({ kind: "couple", train: 0, other: 1 })).toBe(true);
+      const after = bodyCentres(sim);
+      for (let v = 0; v < 3; v++) {
+        expect(after[v]?.[0]).toBeCloseTo(before[v]?.[0] ?? NaN, 3);
+        expect(after[v]?.[1]).toBeCloseTo(before[v]?.[1] ?? NaN, 3);
+      }
+      play.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 200 });
+      advance(sim, 3);
+      const moved = bodyCentres(sim);
+      for (let v = 0; v < 3; v++) {
+        expect((moved[v]?.[0] ?? 0) - (after[v]?.[0] ?? 0)).toBeGreaterThan(100);
+      }
+    },
+  );
+
+  it("refuses to couple to an end without a coupler or while moving", () => {
+    const bare = session(straights(ORIGIN, 40), [
+      { cars: 1, edge: 20, offsetLdu: 0, coupled: true },
+      { cars: 1, edge: 16, offsetLdu: 40, coupled: true, bareFront: true },
+    ]);
+    const sim = bare.simulation;
+    expect(alongStraights(sim, 0) - 600).toBe(alongStraights(sim, 1));
+    expect(sim.coupling(0)).toBeNull();
+    expect(bare.apply({ kind: "couple", train: 0, other: 1 })).toBe(false);
+
+    const moving = session(straights(ORIGIN, 40), [
+      { cars: 2, edge: 20, offsetLdu: 0, coupled: true },
+    ]);
+    moving.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 200 });
+    advance(moving.simulation, 1);
+    expect(moving.apply({ kind: "uncouple", train: 0, cut: 1, keepRear: false })).toBe(false);
+  });
+
+  it("keeps a switch locked while uncoupled cars stand on it", () => {
+    const play = session(branchingLine(), [
+      { cars: 2, edge: THROUGH_EDGE, offsetLdu: 640, coupled: true },
+    ]);
+    const sim = play.simulation;
+    expect(play.apply({ kind: "switch", switchIndex: 0, state: 1 })).toBe(false);
+    expect(play.apply({ kind: "uncouple", train: 0, cut: 1, keepRear: false })).toBe(true);
+    play.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 400 });
+    advance(sim, 8);
+    expect(play.apply({ kind: "switch", switchIndex: 0, state: 1 })).toBe(false);
   });
 });

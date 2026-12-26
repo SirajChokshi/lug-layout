@@ -35,6 +35,14 @@ export interface SimFrameMessage {
   readonly data: Float64Array;
 }
 
+export type SimRegroupCommand = Extract<SimCommand, { readonly kind: "uncouple" | "couple" }>;
+
+export interface SimRegrouped {
+  readonly layout: SimFrameLayout;
+  readonly vehicleOrder: Int32Array;
+  readonly routes: ReadonlyArray<ReadonlyArray<SimTrainRoute>>;
+}
+
 export type SimRequest =
   | { readonly kind: "load"; readonly load: SimLoad; readonly engine: SimEngineModule | null }
   | { readonly kind: "run"; readonly running: boolean }
@@ -44,5 +52,10 @@ export type SimRequest =
 export type SimReply =
   | { readonly kind: "loaded"; readonly loaded: SimLoaded }
   | { readonly kind: "frame"; readonly frame: SimFrameMessage }
-  | { readonly kind: "commanded"; readonly accepted: boolean; readonly tick: number }
+  | {
+      readonly kind: "commanded";
+      readonly accepted: boolean;
+      readonly tick: number;
+      readonly regrouped?: SimRegrouped;
+    }
   | { readonly kind: "failed"; readonly message: string };

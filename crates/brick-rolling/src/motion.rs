@@ -235,6 +235,7 @@ pub struct Train {
     vehicle_count: usize,
     solved_tick: i64,
     trail: Trail,
+    active: bool,
 }
 
 pub struct State {
@@ -278,7 +279,11 @@ pub struct Railway {
     upcoming: Vec<HeldEdge>,
     switches_before: Vec<u8>,
     switches_after: Vec<u8>,
+    coupler_ends: Vec<[i32; 2]>,
+    pub vehicle_order: Vec<i32>,
 }
+
+mod shunting;
 
 impl Railway {
     pub fn new(track: Track, trains: usize, vehicles: usize, derail: bool) -> Self {
@@ -326,6 +331,8 @@ impl Railway {
             switches_before: vec![0; track_switches],
             switches_after: vec![0; track_switches],
             upcoming: Vec::new(),
+            coupler_ends: Vec::new(),
+            vehicle_order: Vec::new(),
         }
     }
 
@@ -449,7 +456,11 @@ impl Railway {
             vehicle_count: axles.len(),
             solved_tick: NOT_SOLVED,
             trail,
+            active: true,
         });
+        for v in first..first + axles.len() {
+            self.vehicle_order.extend([v as i32, 0, t as i32]);
+        }
         self.sync_out(t);
         Ok(t)
     }
@@ -617,6 +628,9 @@ impl Railway {
     pub fn write_poses(&mut self) {
         self.sync_all_in();
         for t in 0..self.trains.len() {
+            if !self.trains[t].active {
+                continue;
+            }
             self.pose_train(t, true, true);
             self.sync_out(t);
             let train = self.trains[t];
@@ -944,6 +958,9 @@ impl Railway {
         };
         self.sync_all_in();
         for t in 0..self.trains.len() {
+            if !self.trains[t].active {
+                continue;
+            }
             self.pose_train(t, false, false);
             self.sync_out(t);
         }
@@ -951,6 +968,9 @@ impl Railway {
         let mut shared = false;
         for t in 0..self.trains.len() {
             let train = self.trains[t];
+            if !train.active {
+                continue;
+            }
             let mut covered = train.offset;
             let mut used = 1;
             let front = train.trail.back(&self.path, 0) as usize;

@@ -2,6 +2,8 @@ export { createSimSession } from "./create-sim-session.ts";
 export { loadSession, type LoadedSession } from "./load.ts";
 export type {
   SimFrameMessage,
+  SimRegroupCommand,
+  SimRegrouped,
   SimLoad,
   SimLoaded,
   SimReply,
@@ -24,6 +26,7 @@ export {
   SIM_TICK_SECONDS,
   type OpenEndRule,
   type TrainSpec,
+  type VehicleEnd,
   type VehicleSpec,
 } from "./simulation.ts";
 export type { SimObstacles, SimSolids } from "./train-clearance.ts";

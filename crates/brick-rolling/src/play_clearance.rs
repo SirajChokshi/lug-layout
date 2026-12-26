@@ -240,6 +240,46 @@ impl PlayClearance {
         }
     }
 
+    pub fn regroup(&mut self, order: &[(usize, bool)]) {
+        let o = &mut self.obstacles;
+        let mut starts = Vec::with_capacity(order.len() + 1);
+        let mut local = Vec::with_capacity(o.vehicle_local.len());
+        let mut solid = Vec::with_capacity(o.vehicle_solid.len());
+        let mut rigid = Vec::with_capacity(o.vehicle_rigid.len());
+        let mut lift = Vec::with_capacity(o.vehicle_lift.len());
+        for &(v, turned) in order {
+            starts.push(solid.len());
+            let from = o.vehicle_part_start.get(v).copied().unwrap_or(0);
+            let to = o.vehicle_part_start.get(v + 1).copied().unwrap_or(from);
+            for e in from..to {
+                let mut matrix = o.vehicle_local[e];
+                let mut body = o.vehicle_rigid[e];
+                if turned {
+                    for k in (0..4).chain(8..12) {
+                        matrix[k] = -matrix[k];
+                    }
+                    body = match body {
+                        1 => 2,
+                        2 => 1,
+                        other => other,
+                    };
+                }
+                local.push(matrix);
+                solid.push(o.vehicle_solid[e]);
+                rigid.push(body);
+                lift.push(o.vehicle_lift[e]);
+            }
+        }
+        starts.push(solid.len());
+        o.vehicle_part_start = starts;
+        o.vehicle_local = local;
+        o.vehicle_solid = solid;
+        o.vehicle_rigid = rigid;
+        o.vehicle_lift = lift;
+        self.gaps.clear();
+        self.contact = None;
+    }
+
     fn pose_parts(&mut self, poses: &[f64], first: usize, vehicles: usize) -> (usize, usize) {
         let o = &self.obstacles;
         let from = o.vehicle_part_start.get(first).copied().unwrap_or(0);
