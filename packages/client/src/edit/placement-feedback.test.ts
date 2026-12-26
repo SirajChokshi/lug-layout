@@ -853,3 +853,69 @@ it("says the street side's facing while the held model is refused too, after the
 
   expect(read(facing).lines).toEqual(["Overlaps Market Street", "Street side faces away from you"]);
 });
+
+type RoadPartner = NonNullable<PlacementView["snap"]>["partners"][number];
+
+const FLUSH_PLATE: RoadPartner = {
+  item: "ldraw:3811@2",
+  continues: 0,
+  level: 0,
+  mismatched: 0,
+  ends: 0,
+  stepped: 2,
+  stepPlates: null,
+};
+
+function besidePlate(
+  placement: Partial<PlacementHover>,
+  partner: RoadPartner = FLUSH_PLATE,
+): PlacementView {
+  return hover(placement, {
+    snap: { partners: [partner] },
+    catalog: [{ id: "ldraw:3811@2", label: "3811 32×32" }],
+  });
+}
+
+function ridingRails(
+  placement: Partial<PlacementHover>,
+  rails: { refusal?: string; waiting?: string; couples?: { end: "front" | "rear"; train: string } },
+  partner: RoadPartner = FLUSH_PLATE,
+): PlacementView {
+  const held = besidePlate(placement, partner);
+  return {
+    ...held,
+    hover: held.hover && {
+      ...held.hover,
+      onRails: true,
+      refusal: rails.refusal ?? null,
+      waiting: rails.waiting ?? null,
+      couples: rails.couples ?? null,
+    },
+  };
+}
+
+it("says the rails answer for a held thing that rides the rails, never a road or plate-edge remark about what lies under the track", () => {
+  const tooLong = "Maersk train is longer than this loop of track.";
+
+  expect(read(besidePlate({})).lines).toEqual(["Flush with 3811 32×32 along 2 studs, at a step"]);
+  expect(read(ridingRails({}, {}))).toMatchObject({ tone: "fits", lines: ["On the rails"] });
+  expect(read(ridingRails({}, {}, MISMATCHED_ROAD))).toMatchObject({
+    tone: "fits",
+    lines: ["On the rails"],
+    ghost: { tone: "fits" },
+  });
+  expect(read(ridingRails({}, { couples: { end: "rear", train: "Train 1" } })).lines).toEqual([
+    "On the rails, couples behind Train 1",
+  ]);
+  expect(read(ridingRails({ accepted: false, hit: HIT }, {}))).toMatchObject({
+    tone: "fits",
+    lines: ["On the rails"],
+    ghost: { tone: "fits", hit: null },
+  });
+  expect(read(ridingRails({}, { refusal: tooLong }))).toMatchObject({
+    tone: "refused",
+    lines: [tooLong],
+    ghost: { tone: "refused" },
+  });
+  expect(read(ridingRails({}, { waiting: "Reading the track" })).tone).toBe("waiting");
+});
