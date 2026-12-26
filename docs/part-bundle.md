@@ -602,6 +602,8 @@ The manifest lists them in `meshPacks`, each with the content-addressed GLB name
 
 `HttpPartBundleLoader` opens the start pack as the palette loads. `loadPartMesh` collects the meshes asked for in one task and reads them from the pack that holds the most of them, then from the next (`packages/catalog/src/mesh-packs.ts`). It opens a pack only when at least a quarter of its meshes are wanted, so one part doesn't download a whole model. A mesh no such pack holds, or whose pack fails to load, is read from its own GLB. A pack's contents are let go once every mesh in it has been read.
 
+The meshes the view holds go first. Packs are chosen once the task that asked has ended, because a world's meshes are asked for in the task that places it and its view is set later in that task. They are chosen for the held meshes alone, then for the rest, so a held mesh never waits behind a pack opened mostly for meshes that can wait. `FetchPool` starts nothing of low priority in the task that asks for it, so the held meshes of every LOD take the download slots first. A mesh that becomes held while its pack is still waiting for a slot moves that pack ahead.
+
 ## Local development
 
 `pnpm --filter @brr/asset-pipeline build` writes `tools/asset-pipeline/dist/bundle`, and `vite` serves it at `/bundle/`. The app loads `<lod>/manifest.<input key>.json` there, the name the bucket would serve this checkout's bundle under, so after switching branches or changing a bundle input, rebuild before `vite` starts (*Hosting*, Runtime). To use the published bundle instead:
