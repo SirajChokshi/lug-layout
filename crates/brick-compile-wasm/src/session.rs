@@ -563,7 +563,7 @@ impl Session {
 
     fn offered_references(&self) -> Vec<String> {
         let mut references: Vec<String> = self.offered().keys().cloned().collect();
-        references.sort_unstable();
+        brick_math::sort(&mut references);
         references
     }
 

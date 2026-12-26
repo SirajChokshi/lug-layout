@@ -1273,9 +1273,13 @@ fn extreme_faces(solid: &PartSolid) -> Faces {
 
 fn extremes_first(boxes: &[[Vec3; 2]]) -> Vec<usize> {
     let mut lowest_first: Vec<usize> = (0..boxes.len()).collect();
-    lowest_first.sort_by(|&a, &b| boxes[a][0][1].total_cmp(&boxes[b][0][1]));
+    brick_math::sort_by(&mut lowest_first, |&a, &b| {
+        boxes[a][0][1].total_cmp(&boxes[b][0][1])
+    });
     let mut highest_first = lowest_first.clone();
-    highest_first.sort_by(|&a, &b| boxes[b][1][1].total_cmp(&boxes[a][1][1]));
+    brick_math::sort_by(&mut highest_first, |&a, &b| {
+        boxes[b][1][1].total_cmp(&boxes[a][1][1])
+    });
     let mut taken = vec![false; boxes.len()];
     let mut order = Vec::with_capacity(boxes.len());
     for (&low, &high) in lowest_first.iter().zip(&highest_first) {
@@ -1342,7 +1346,7 @@ fn model_cells(
             seats.extend(seated.iter().map(|seat| (seat.instance, cell)));
         }
     }
-    seats.sort_unstable();
+    brick_math::sort(&mut seats);
     seats.dedup();
     let footing = InstanceFooting {
         instance: seats.iter().map(|&(instance, _)| instance).collect(),

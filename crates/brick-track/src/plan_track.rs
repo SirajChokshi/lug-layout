@@ -459,7 +459,7 @@ fn interior_point(outline: &Outline) -> Option<[i64; 2]> {
             })
         })
         .collect();
-    crossings.sort_by(|a, b| b.0.total_cmp(&a.0));
+    brick_math::sort_by(&mut crossings, |a, b| b.0.total_cmp(&a.0));
     let mut winding = 0;
     let mut widest: Option<(f64, f64)> = None;
     for pair in crossings.windows(2) {
