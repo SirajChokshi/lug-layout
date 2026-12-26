@@ -967,6 +967,23 @@
   opacity: 0.4;
 }
 
+button:has(> .palette-drag-surface) {
+  position: relative;
+  isolation: isolate;
+}
+
+.palette-drag-surface {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.palette-swatch > .palette-drag-surface,
+.palette-more-colors > .palette-drag-surface,
+.catalog-item > .palette-drag-surface {
+  inset: -1px;
+}
+
 .palette-picker {
   margin: 0 0 var(--space-4);
 }

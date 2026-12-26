@@ -45,6 +45,14 @@ function chunkRequests(page: Page): ReadonlyArray<string> {
   return urls;
 }
 
+function chunkRequestTypes(page: Page): ReadonlyArray<string> {
+  const types: string[] = [];
+  page.on("request", (request) => {
+    if (DEFERRED_CHUNK.test(request.url())) types.push(request.resourceType());
+  });
+  return types;
+}
+
 async function expectPanelsOnlyInDeferredChunk(page: Page, deferredUrl: string): Promise<void> {
   const mainSrc = await page
     .locator('script[type="module"][src*="/assets/index-"]')
@@ -92,10 +100,15 @@ for (const failure of FAILURES) {
     page,
   }) => {
     const requests = chunkRequests(page);
+    const requestTypes = chunkRequestTypes(page);
     await page.context().route(DEFERRED_CHUNK, failure.block);
     const editor = await EditorPage.openStarter(page, "train-loop");
 
     expect(requests.length).toBeGreaterThan(0);
+    expect(
+      new Set(requestTypes),
+      "the chunk that failed was downloaded, not imported, so the browser has no failed import to remember",
+    ).toEqual(new Set(["fetch"]));
     await expectBuildIntact(editor, page);
     await expectNotice(page, "Stats");
     await expectNotice(page, "Checks");
@@ -167,9 +180,14 @@ test("when the deferred panels' chunk never answers, the sections say Loading…
   page,
 }) => {
   const held: Route[] = [];
+  let holding = true;
   await page.clock.install();
   await page.context().route(DEFERRED_CHUNK, (route) => {
-    held.push(route);
+    if (holding) {
+      held.push(route);
+      return;
+    }
+    return route.continue();
   });
   const editor = await EditorPage.open(page);
   await expectBuildIntact(editor, page);
@@ -184,6 +202,7 @@ test("when the deferred panels' chunk never answers, the sections say Loading…
   await expectReloadOnly(page, 4);
   await expect(editor.root).toHaveAttribute("data-status", "ready");
 
+  holding = false;
   for (const route of held.splice(0)) await route.continue();
   await expect(page.locator(".plan-panel")).toBeVisible();
   await expect(page.locator(".event-panel")).toBeVisible();
