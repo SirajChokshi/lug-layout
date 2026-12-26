@@ -626,15 +626,15 @@ export class SheetSets implements ISheetSets {
     if (!readable || typeof plans !== "object" || !plans) return new Map();
     return new Map(
       Object.entries(plans).flatMap(([planId, stored]): Array<[string, SheetSet[]]> => {
+        if (!Array.isArray(stored)) return [];
         const tables = this.tableIds(planId);
         const storedIds = this.plans.storedTableIds().get(planId) ?? tables;
-        const sets = Array.isArray(stored)
-          ? stored.flatMap((value) => {
-              const set = storedSet(value, version, tables, storedIds);
-              return set ? [this.created(set)] : [];
-            })
-          : [];
-        return sets.length > 0 ? [[planId, sets]] : [];
+        const sets = stored.flatMap((value) => {
+          const set = storedSet(value, version, tables, storedIds);
+          return set ? [this.created(set)] : [];
+        });
+        const noneReadable = sets.length === 0 && stored.length > 0;
+        return noneReadable ? [] : [[planId, sets]];
       }),
     );
   }

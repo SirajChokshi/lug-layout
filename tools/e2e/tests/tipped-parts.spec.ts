@@ -90,6 +90,39 @@ async function holdMyMastOverTheStand(
   return held;
 }
 
+function myMastWithALamp(): string {
+  return [
+    "0 My signal mast with a lamp on its end",
+    "0 Name: my-mast-with-a-lamp.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "1 7 0 0 0 1 0 0 0 1 0 0 0 1 4168.dat",
+    "1 36 150 8 0 1 0 0 0 1 0 0 0 1 6141.dat",
+    "",
+  ].join("\n");
+}
+
+function myTower(): string {
+  return [
+    "0 My tower of bricks",
+    "0 Name: my-tower.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat",
+    "1 4 0 24 0 1 0 0 0 1 0 0 0 1 3004.dat",
+    "1 4 0 48 0 1 0 0 0 1 0 0 0 1 3004.dat",
+    "",
+  ].join("\n");
+}
+
+function myFence(): string {
+  return [
+    "0 My lattice fence",
+    "0 Name: my-fence.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3185.dat",
+    "",
+  ].join("\n");
+}
+
 function byItem(a: Pose, b: Pose): number {
   return a.item < b.item ? -1 : a.item > b.item ? 1 : byPosition(a, b);
 }
@@ -152,7 +185,7 @@ test("a train signal mast from the library, which lies along its length, tips up
     .toEqual(placed);
 });
 
-test("a tip of a builder's own mast file leaves no tipped file of its own in the library or Find after a reopen, whether the mast was only hovered, placed and undone, or placed, and redo brings the placed mast back", async ({
+test("a tip of a builder's own mast file leaves no tipped file of its own in the library or Find after a reopen, whether the mast was only hovered, placed and undone, or placed, and redo brings the placed mast back, and the hotbar lists the mast itself", async ({
   page,
 }) => {
   const { editor, atStand } = await standOnABaseplate(page);
@@ -173,6 +206,9 @@ test("a tip of a builder's own mast file leaves no tipped file of its own in the
   await holdMyMastOverTheStand(editor, page, mast.item, atStand);
   await page.mouse.click(atStand.sx, atStand.sy);
   await editor.escape();
+  const hotbarItems = await page
+    .locator(".hotbar-slot[data-catalog-item]")
+    .evaluateAll((slots) => slots.map((slot) => slot.getAttribute("data-catalog-item")));
   const placed = (await editor.poses()).toSorted(byItem);
   await editor.undo();
   const undone = (await editor.poses()).map((pose) => pose.item).toSorted();
@@ -197,8 +233,79 @@ test("a tip of a builder's own mast file leaves no tipped file of its own in the
     afterUndo: none,
     afterPlace: none,
   });
+  expect(hotbarItems.toSorted()).toEqual([...before, mast.item].toSorted());
   expect(placed).toHaveLength(before.length + 1);
   expect(undone).toEqual(before);
   expect(redone).toEqual(placed);
   expect(reopened).toEqual(placedAgain);
+});
+
+test("a builder's own mast with a lamp built onto it tips upright onto the stand's side studs, while their own brick tower, built studs up, stays upright over the same studs", async ({
+  page,
+}) => {
+  const { editor, atStand } = await standOnABaseplate(page);
+  const mastFile = test.info().outputPath("my-mast-with-a-lamp.ldr");
+  await writeFile(mastFile, myMastWithALamp());
+  const mast = await editor.importModel(mastFile);
+  expect(mast.status, mast.text).toBe("placeable");
+  await holdMyMastOverTheStand(editor, page, mast.item, atStand);
+  expect(await editor.toolHud()).toContain("of custom-signal-base.ldr holds it");
+  await page.mouse.click(atStand.sx, atStand.sy);
+  await editor.escape();
+  expect(await editor.poses()).toHaveLength(3);
+  await editor.undo();
+
+  const towerFile = test.info().outputPath("my-tower.ldr");
+  await writeFile(towerFile, myTower());
+  const tower = await editor.importModel(towerFile);
+  expect(tower.status, tower.text).toBe("placeable");
+  await editor.choose(tower.item);
+  await page.mouse.move(atStand.sx, atStand.sy);
+  await expect
+    .poll(async () => (await editor.hoverPlacement()) !== null, {
+      message: "the held tower has a placement over the stand",
+    })
+    .toBe(true);
+  await page.mouse.move(atStand.sx + 1, atStand.sy);
+  await page.waitForTimeout(1_000);
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", tower.item);
+  const inWorld = (await editor.catalog()).filter((entry) => entry.label.includes("(tipped)"));
+  expect(inWorld).toEqual([]);
+});
+
+test("a builder's own lattice fence held over a baseplate stands on its studs wherever it is held, since lying flat its base would sink into the plate", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(300);
+  await editor.placeAt(BASEPLATE, BASE_AT);
+  await editor.escape();
+  const fenceFile = test.info().outputPath("my-fence.ldr");
+  await writeFile(fenceFile, myFence());
+  const fence = await editor.importModel(fenceFile);
+  expect(fence.status, fence.text).toBe("placeable");
+  await editor.choose(fence.item);
+
+  for (const [x, z] of [
+    [0, 0],
+    [45, 30],
+    [-85, 60],
+    [110, -70],
+    [-140, -120],
+    [200, 150],
+  ] as const) {
+    const at = await editor.screenOfPoint(x, 0, z);
+    await page.mouse.move(at.sx, at.sy);
+    await expect
+      .poll(
+        async () => {
+          const placement = await editor.hoverPlacement();
+          const held = await page.locator("#edit-state").getAttribute("data-held-item");
+          return placement?.accepted === true && placement.joints > 0 && held === fence.item;
+        },
+        { message: `my fence stands on the baseplate's studs at ${x}, ${z}` },
+      )
+      .toBe(true);
+  }
 });

@@ -1190,6 +1190,7 @@ impl<L: Library> JointReader<'_, L> {
             "size": size(curve),
             "partFrame": part_frame(curve),
             "railTopY": decimal(curve.rail_top_y),
+            "form": null,
             "checks": [
                 check(curve, false, rail.as_deref(), color, &heads),
                 check(curve, true, rail.as_deref(), color, &heads),

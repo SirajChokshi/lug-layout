@@ -12,6 +12,7 @@ pub const WORLD_FRAME: u32 = 0;
 pub const NO_INSTANCE: u32 = u32::MAX;
 
 const NONE: u32 = u32::MAX;
+const MIN_VACANT_SLOTS_DROPPED: usize = 256;
 const HEADINGS: usize = ORDER as usize;
 const REAL_AXIS: usize = 0;
 const QUARTER_AXIS: usize = COEFFICIENTS / 2;
@@ -248,6 +249,7 @@ pub struct TrackNetwork {
     free: u32,
     members: FxHashMap<Member, Box<[u32]>>,
     owners: FxHashMap<u32, Vec<u32>>,
+    vacant_slots: usize,
 }
 
 impl TrackNetwork {
@@ -267,6 +269,7 @@ impl TrackNetwork {
         if self.members.contains_key(&member) {
             return Err(NetworkError::MemberTwice(member));
         }
+        self.drop_vacant_slots();
         let mut slots = Vec::with_capacity(ends.len());
         for (end, at) in ends.iter().enumerate() {
             let slot = self.slot(Key::of(at));
@@ -277,6 +280,9 @@ impl TrackNetwork {
                 next: self.slot_head[slot as usize],
             });
             self.slot_head[slot as usize] = holder;
+            if self.slot_count[slot as usize] == 0 {
+                self.vacant_slots -= 1;
+            }
             self.slot_count[slot as usize] += 1;
             slots.push(slot);
         }
@@ -296,6 +302,9 @@ impl TrackNetwork {
         for (end, &slot) in slots.iter().enumerate() {
             self.unlink(slot, member, u32::try_from(end).unwrap_or(NONE));
             self.slot_count[slot as usize] -= 1;
+            if self.slot_count[slot as usize] == 0 {
+                self.vacant_slots += 1;
+            }
         }
         if let Some(pieces) = self.owners.get_mut(&member.owner) {
             pieces.retain(|&piece| piece != member.piece);
@@ -315,6 +324,14 @@ impl TrackNetwork {
     }
 
     pub fn clear(&mut self) {
+        self.clear_slots();
+        self.holders.clear();
+        self.free = NONE;
+        self.members.clear();
+        self.owners.clear();
+    }
+
+    fn clear_slots(&mut self) {
         self.index.clear();
         self.slot_key.clear();
         self.slot_count.clear();
@@ -325,10 +342,32 @@ impl TrackNetwork {
             bucket.clear();
         }
         self.by_place.clear();
-        self.holders.clear();
-        self.free = NONE;
-        self.members.clear();
-        self.owners.clear();
+        self.vacant_slots = 0;
+    }
+
+    fn drop_vacant_slots(&mut self) {
+        let held = self.slot_key.len() - self.vacant_slots;
+        if self.vacant_slots <= held.max(MIN_VACANT_SLOTS_DROPPED) {
+            return;
+        }
+        let keys = std::mem::take(&mut self.slot_key);
+        let counts = std::mem::take(&mut self.slot_count);
+        let heads = std::mem::take(&mut self.slot_head);
+        self.clear_slots();
+        let mut moved = vec![NONE; keys.len()];
+        for (old, key) in keys.into_iter().enumerate() {
+            if counts[old] == 0 {
+                continue;
+            }
+            let slot = self.slot(key);
+            self.slot_count[slot as usize] = counts[old];
+            self.slot_head[slot as usize] = heads[old];
+            moved[old] = slot;
+        }
+        self.vacant_slots = 0;
+        for slot in self.members.values_mut().flat_map(|slots| slots.iter_mut()) {
+            *slot = moved[*slot as usize];
+        }
     }
 
     pub fn member_count(&self) -> usize {
@@ -558,7 +597,7 @@ impl TrackNetwork {
     pub fn open_ends(&self, out: &mut Vec<EndRef>) {
         out.clear();
         let mut members: Vec<(&Member, &Box<[u32]>)> = self.members.iter().collect();
-        members.sort_unstable_by_key(|(member, _)| **member);
+        brick_math::sort_by_key(&mut members, |(member, _)| **member);
         for (member, slots) in members {
             for (end, &slot) in slots.iter().enumerate() {
                 if self.is_open(slot, None) {
@@ -915,6 +954,7 @@ impl TrackNetwork {
         let slot = u32::try_from(self.slot_key.len()).unwrap_or(NONE);
         self.slot_key.push(key);
         self.slot_count.push(0);
+        self.vacant_slots += 1;
         self.slot_head.push(NONE);
         let next = self.points.insert(key.point(), slot).unwrap_or(NONE);
         self.slot_next_at_point.push(next);
@@ -1178,6 +1218,52 @@ mod tests {
                 end: 0
             })
         );
+    }
+
+    #[test]
+    fn a_piece_moved_many_times_leaves_no_trail_for_a_held_piece_to_scan() {
+        let at = |studs: i64| {
+            let mut position = ZERO;
+            position[REAL_AXIS] = studs;
+            laid(Pose16::new(position, 0), &STRAIGHT)
+        };
+        let still = Member { owner: 1, piece: 0 };
+        let moving = Member { owner: 2, piece: 0 };
+        let mut network = TrackNetwork::new();
+        network.insert(still, 0, &at(0)).unwrap();
+        for step in 1..=10_000 {
+            network.insert(moving, 0, &at(step * 100)).unwrap();
+            network.remove(moving).unwrap();
+        }
+        network.insert(moving, 0, &at(16)).unwrap();
+
+        let mut probes = NetworkProbes::default();
+        let window = Window {
+            pose: LatticePose::new(0, 0, 0, QuarterTurn::R0),
+            turns: 1,
+            cells: 100,
+        };
+        let mut proposed = Vec::new();
+        network.propose(&held_from(&at(0)), window, None, &mut proposed, &mut probes);
+        assert!(probes.slots_scanned < 1_000, "{probes:?}");
+        assert_eq!(network.joins(), 1);
+        assert_eq!(
+            network.partner(still, 1),
+            Some(EndRef {
+                member: moving,
+                end: 0
+            })
+        );
+        assert_eq!(
+            network.partner(moving, 0),
+            Some(EndRef {
+                member: still,
+                end: 1
+            })
+        );
+        network.remove(still).unwrap();
+        network.remove(moving).unwrap();
+        assert_eq!(network.joins(), 0);
     }
 
     fn scanned_miss(

@@ -28,10 +28,6 @@ import {
 import type { PlayTrack } from "../edit/track-drawing.ts";
 import { routeLifts, routeSegments } from "../sim/sim-track-input.ts";
 
-const DIVERGING = 1;
-const STRAIGHT = 0;
-const DIVERGING_PIECE = /-f2$/u;
-
 export interface SwitchChoice {
   readonly control: number;
   readonly choice: number;
@@ -70,6 +66,8 @@ export interface SwitchLegs {
 export const SWITCH_LEG_POINT_FLOATS = 3;
 const SWITCH_LEG_SAMPLES = 13;
 
+export type SwitchBranch = "left" | "right";
+
 type PieceKey = Omit<LaidPieceRef, "kind">;
 
 function keyText(key: PieceKey): string {
@@ -85,6 +83,40 @@ function outerRailEdges(play: PlayTrack): ReadonlyMap<string, number> {
   return new Map(play.railHeads.map(({ railPart, outer }) => [railPart, Number(outer)]));
 }
 
+export function railTopOfPlacement(play: PlayTrack, placement: number): number {
+  return play.pieceRailTops[play.layout.piece(placement)] ?? play.railTopY;
+}
+
+function lineDirections(track: SimTrack): Uint8Array {
+  const routes = track.edgeCount / 2;
+  const against = new Uint8Array(routes);
+  const met = new Uint8Array(routes);
+  const line = new Int32Array(routes);
+  let end = 0;
+  const follow = (from: number, turn: number): void => {
+    const last = track.successorStart[from + 1] ?? 0;
+    for (let i = track.successorStart[from] ?? 0; i < last; i++) {
+      const edge = (track.successors[i] ?? 0) ^ turn;
+      if (met[edge >> 1] === 1) continue;
+      met[edge >> 1] = 1;
+      against[edge >> 1] = edge & 1;
+      line[end++] = edge;
+    }
+  };
+  for (let root = 0; root < routes; root++) {
+    if (met[root] === 1) continue;
+    met[root] = 1;
+    end = 0;
+    line[end++] = root * 2;
+    for (let i = 0; i < end; i++) {
+      const edge = line[i] ?? 0;
+      follow(edge, 0);
+      follow(edge ^ 1, 1);
+    }
+  }
+  return against;
+}
+
 export class RailTrack {
   readonly graph: TrackGraph;
   readonly network: RailNetwork;
@@ -96,11 +128,15 @@ export class RailTrack {
   private readonly switchOfEnd: Int32Array;
   private readonly legRailReach: Float64Array;
   private readonly legSpot = new Float64Array(RAIL_SPOT_FLOATS);
-  private readonly railHeads: Float64Array;
   private readonly simTrack: SimTrack;
   private hiddenPlacements = new Uint8Array(0);
   private layersVersion = 0;
+  private readonly segments: ReturnType<typeof routeSegments>;
+  private readonly againstLine: Uint8Array;
   private legs: SwitchLegs | null = null;
+
+  readonly railLift = (placement: number): number =>
+    railTopOfPlacement(this.play, placement) - this.play.railTopY;
 
   constructor(
     readonly play: PlayTrack,
@@ -122,6 +158,7 @@ export class RailTrack {
       });
       if (!this.placements.has(text)) this.placements.set(text, p);
     }
+    this.segments = routeSegments(graph, layout, pieces);
     const sites: SwitchSite[] = [];
     const outerRail = outerRailEdges(play);
     this.switchStates = new Uint8Array(graph.switchCount);
@@ -134,38 +171,33 @@ export class RailTrack {
       const railPart = piece?.connectors[graph.endConnector[points] ?? 0]?.railPart;
       this.switchOfEnd[points] = s;
       this.legRailReach[s] = (railPart ? outerRail.get(railPart) : undefined) ?? Number.NaN;
-      let x = 0;
-      let z = 0;
-      let ends = 0;
-      for (let end = 0; end < graph.endCount; end++) {
-        if (graph.endPlacement[end] !== placement) continue;
+      let x = graph.endXLdu[points] ?? 0;
+      let z = graph.endZLdu[points] ?? 0;
+      let ends = 1;
+      for (let k = graph.outStart[points] ?? 0; k < (graph.outStart[points + 1] ?? 0); k++) {
+        const end = graph.edgeToEnd[graph.outEdges[k] ?? 0] ?? 0;
+        if (graph.switchEnd.includes(end)) continue;
         x += graph.endXLdu[end] ?? 0;
         z += graph.endZLdu[end] ?? 0;
         ends++;
       }
-      this.switchStates[s] = DIVERGING_PIECE.test(piece?.id ?? "") ? DIVERGING : STRAIGHT;
+      this.switchStates[s] = this.setLeg(s, piece?.form?.setRoute) ?? this.straightLeg(s);
       sites.push({
         label: `Switch ${s + 1} (${piece?.title ?? "switch"})`,
-        x: ends === 0 ? 0 : x / ends,
-        y: play.railTopY + layout.yPlates(placement) * PLATE_LDU,
-        z: ends === 0 ? 0 : z / ends,
+        x: x / ends,
+        y: play.railTopY + this.railLift(placement) + layout.yPlates(placement) * PLATE_LDU,
+        z: z / ends,
       });
     }
     this.sites = sites;
     this.authored = this.switchStates.slice();
-    this.railHeads = new Float64Array(graph.edgeCount).fill(Number.NaN);
-    for (let edge = 0; edge < graph.edgeCount; edge++) {
-      const placement = graph.edgePlacement[edge] ?? -1;
-      const piece = placement < 0 ? undefined : pieces[layout.piece(placement)];
-      if (piece?.railTopY === undefined || piece.undersideLdu === undefined) continue;
-      this.railHeads[edge] = piece.undersideLdu - Number(piece.railTopY);
-    }
     const { track } = simTrackFromGraph(
       graph,
-      routeSegments(graph, layout, pieces),
-      routeLifts(graph, layout),
+      this.segments,
+      routeLifts(graph, layout, this.railLift),
     );
     this.simTrack = track;
+    this.againstLine = lineDirections(track);
     this.network = new RailNetwork(track, this.switchStates);
   }
 
@@ -205,13 +237,52 @@ export class RailTrack {
   }
 
   pointAt(edge: number, offsetLdu: number, out: Float64Array): void {
-    out[0] = Math.min(Math.max(offsetLdu, 0), this.simTrack.edgeLength[edge] ?? 0);
+    out[0] = Math.max(offsetLdu, 0);
     trackPoint(this.simTrack, edge, out, 0);
+  }
+
+  onward(edge: number): number {
+    return (edge & ~1) | (this.againstLine[edge >> 1] ?? 0);
   }
 
   legCount(switchIndex: number): number {
     const points = this.graph.switchEnd[switchIndex] ?? 0;
     return (this.graph.outStart[points + 1] ?? 0) - (this.graph.outStart[points] ?? 0);
+  }
+
+  branchOf(switchIndex: number, state: number): SwitchBranch | null {
+    const points = this.graph.switchEnd[switchIndex] ?? 0;
+    const leg = Math.min(state, this.legCount(switchIndex) - 1);
+    const edge = this.graph.outEdges[(this.graph.outStart[points] ?? 0) + leg] ?? 0;
+    const segments = this.segments[edge >> 1] ?? [];
+    const backwards = edge % 2 === 1;
+    const arcs = segments.filter((segment) => segment.kind === "arc");
+    const first = backwards ? arcs.at(-1) : arcs[0];
+    if (!first) return null;
+    return first.sweepRadians > 0 === backwards ? "left" : "right";
+  }
+
+  private setLeg(switchIndex: number, route: number | undefined): number | null {
+    const first = this.graph.outStart[this.graph.switchEnd[switchIndex] ?? 0] ?? 0;
+    for (let leg = 0; leg < this.legCount(switchIndex); leg++) {
+      if (this.graph.edgeRoute[this.graph.outEdges[first + leg] ?? 0] === route) return leg;
+    }
+    return null;
+  }
+
+  private straightLeg(switchIndex: number): number {
+    for (let leg = 0; leg < this.legCount(switchIndex); leg++) {
+      if (this.branchOf(switchIndex, leg) === null) return leg;
+    }
+    return 0;
+  }
+
+  branchCount(switchIndex: number): number {
+    let branches = 0;
+    for (let leg = 0; leg < this.legCount(switchIndex); leg++) {
+      if (this.branchOf(switchIndex, leg) !== null) branches++;
+    }
+    return branches;
   }
 
   switchLegs(): SwitchLegs {
@@ -250,10 +321,6 @@ export class RailTrack {
 
   get railTopY(): number {
     return this.play.railTopY;
-  }
-
-  railHeadOf(edge: number): number {
-    return this.railHeads[edge] ?? Number.NaN;
   }
 
   legChoice(edge: number, next: number): SwitchChoice | null {

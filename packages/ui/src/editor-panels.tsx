@@ -1,4 +1,5 @@
 import { useDraftText } from "./use-draft-text.ts";
+import { useTouchPress } from "./use-touch-press.ts";
 import { TrainRename } from "./train-rename.tsx";
 import {
   STUD_LDU,
@@ -82,10 +83,12 @@ function ToolButton({
 } & Omit<ComponentProps<"button">, "children" | "title" | "type">) {
   const keys = shortcutText(command);
   const tipId = useId();
+  const touchPress = useTouchPress();
   return (
     <button
       type="button"
       className="tool-button"
+      {...touchPress}
       aria-label={label}
       aria-keyshortcuts={keys}
       aria-describedby={tipId}
@@ -94,7 +97,8 @@ function ToolButton({
       <Icon name={icon} />
       <span className={labelled ? "tool-label" : "visually-hidden"}>{label}</span>
       <span id={tipId} className="tool-tip" role="tooltip" aria-hidden="true">
-        {`${label} (${keys})${hint === undefined ? "" : `. ${hint}`}`}
+        {label}
+        <span className="key-hint">{` (${keys})${hint === undefined ? "" : `. ${hint}`}`}</span>
       </span>
     </button>
   );
@@ -698,6 +702,8 @@ function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
         roster={roster}
         owner={labels.owner}
         mixed={labels.mixedOwners}
+        fromGroup={labels.fromGroup === true}
+        {...(labels.groupMembers ? { groupMembers: labels.groupMembers } : {})}
         disabled={disabled}
         onChange={(owner, timeStamp) => editor.labelSelection({ owner }, timeStamp)}
       />
@@ -756,6 +762,13 @@ function setLeversText(levers: ReadonlyArray<Lever>): string {
   return `${levers.length - branching} set straight, ${branching} set branching`;
 }
 
+function swapHandTitle(otherHands: ReadonlyArray<string>): string {
+  const [only] = otherHands;
+  return only !== undefined && otherHands.length === 1
+    ? `Swap for ${only}`
+    : "Select one switch to swap its hand";
+}
+
 function throwText(levers: ReadonlyArray<Lever>): string {
   if (levers.length !== 1) return "Throw";
   return levers[0] === "branching" ? "Throw to straight" : "Throw to branching";
@@ -801,6 +814,9 @@ export function SelectionPanel({
     : [];
   const levers = members.flatMap((member) =>
     member.kind === "track" && member.lever !== null ? [member.lever] : [],
+  );
+  const otherHands = members.flatMap((member) =>
+    member.kind === "track" && member.otherHand !== null ? [member.otherHand] : [],
   );
   const takesOut = primary.kind === "child";
   return (
@@ -989,11 +1005,21 @@ export function SelectionPanel({
           </button>
         </div>
       )}
-      {(levers.length > 0 || takesOut) && (
+      {(levers.length > 0 || otherHands.length > 0 || takesOut) && (
         <div className="selection-actions">
           {levers.length > 0 && (
             <button type="button" data-action="throw-switch" {...action("throw-switch")}>
               {throwText(levers)}
+            </button>
+          )}
+          {otherHands.length > 0 && (
+            <button
+              type="button"
+              data-action="flip-switch"
+              title={swapHandTitle(otherHands)}
+              {...action("flip-switch")}
+            >
+              Swap hand
             </button>
           )}
           {takesOut && (

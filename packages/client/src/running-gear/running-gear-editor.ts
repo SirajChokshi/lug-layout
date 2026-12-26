@@ -23,6 +23,7 @@ import { BOX_FLOATS } from "../edit/local-box.ts";
 
 export interface GearModelSource {
   readonly name: string;
+  readonly label: string;
   readonly sha256: string;
   readonly vehicles: ReadonlyArray<PartVehicle>;
   readonly instanceBoxes: Float64Array;
@@ -72,7 +73,7 @@ export interface GearView {
 }
 
 export interface GearModelView {
-  readonly name: string;
+  readonly label: string;
   readonly sha256: string;
   readonly vehicles: number;
   readonly sources: ReadonlyArray<RunningGearSource>;
@@ -80,7 +81,7 @@ export interface GearModelView {
 
 export interface GearSnapshot {
   readonly models: ReadonlyArray<GearModelView>;
-  readonly selected: { readonly model: string; readonly vehicle: number } | null;
+  readonly selected: { readonly sha256: string; readonly vehicle: number } | null;
   readonly view: GearView | null;
   readonly dirty: boolean;
   readonly busy: boolean;
@@ -92,9 +93,8 @@ export interface IRunningGear {
   subscribe(listener: () => void): () => void;
   snapshot(): GearSnapshot;
   setModels(models: ReadonlyArray<GearModelSource>): Promise<void>;
-  effectiveVehicles(model: string): ReadonlyArray<PartVehicle>;
-  gearSource(model: string, vehicle: number): RunningGearSource;
-  select(model: string, vehicle: number): void;
+  effectiveVehicles(model: GearModelSource): ReadonlyArray<PartVehicle>;
+  select(sha256: string, vehicle: number): void;
   assignPart(instance: number, bogie: number | null): void;
   setPivot(bogie: number, xLdu: number, zLdu: number): void;
   setCouplerFace(instance: number, xLdu: number, zLdu: number): void;
@@ -138,7 +138,8 @@ export class RunningGearEditor implements IRunningGear {
   private readonly listeners = new Set<() => void>();
   private models: ReadonlyArray<GearModelSource> = [];
   private readonly stored = new Map<string, RunningGearOverride>();
-  private selected: { model: string; vehicle: number } | null = null;
+  private readonly loaded = new Set<string>();
+  private selected: { sha256: string; vehicle: number } | null = null;
   private draft: VehicleOverride | null = null;
   private dirty = false;
   private busy = false;
@@ -158,13 +159,13 @@ export class RunningGearEditor implements IRunningGear {
   }
 
   async setModels(models: ReadonlyArray<GearModelSource>): Promise<void> {
-    this.models = models;
+    this.models = [...new Map(models.map((model) => [model.sha256, model])).values()];
     this.stored.clear();
+    this.loaded.clear();
     this.storeProblem = null;
-    for (const model of models) {
+    for (const model of this.models) {
       try {
-        const override = await this.store.load(model.sha256);
-        if (override) this.stored.set(model.sha256, inVehicleFrame(override, model.vehicles));
+        await this.load(model);
       } catch (e) {
         this.storeProblem = `saved running gear could not be read, so every vehicle runs its detected gear: ${String(e)}`;
       }
@@ -172,53 +173,43 @@ export class RunningGearEditor implements IRunningGear {
     this.publish();
   }
 
-  effectiveVehicles(model: string): ReadonlyArray<PartVehicle> {
-    const source = this.source(model);
-    if (!source) throw new Error(`model ${model} has no running gear source`);
-    return source.vehicles.map(
-      (vehicle, v) => this.savedResult(source.sha256, vehicle, v)?.vehicle ?? vehicle,
+  effectiveVehicles(model: GearModelSource): ReadonlyArray<PartVehicle> {
+    return model.vehicles.map(
+      (vehicle, v) => this.savedResult(model, vehicle, v)?.vehicle ?? vehicle,
     );
   }
 
-  gearSource(model: string, vehicle: number): RunningGearSource {
-    const source = this.source(model);
-    const baked = source?.vehicles[vehicle];
-    if (!source || !baked) throw new Error(`model ${model} has no vehicle ${vehicle}`);
-    const result = this.savedResult(source.sha256, baked, vehicle);
+  private sourceOf(model: GearModelSource, baked: PartVehicle, vehicle: number): RunningGearSource {
+    const result = this.savedResult(model, baked, vehicle);
     if (!result) return "detected";
     return result.vehicle ? "override" : "override refused";
   }
 
-  select(model: string, vehicle: number): void {
-    const source = this.source(model);
-    if (!source || !source.vehicles[vehicle]) return;
-    this.selected = { model, vehicle };
-    this.draft = this.storedVehicle(source.sha256, vehicle) ?? null;
+  select(sha256: string, vehicle: number): void {
+    if (!this.source(sha256)?.vehicles[vehicle]) return;
+    this.selected = { sha256, vehicle };
+    this.draft = this.storedVehicle(sha256, vehicle) ?? null;
     this.dirty = false;
     this.error = null;
     this.publish();
   }
 
   assignPart(instance: number, bogie: number | null): void {
-    this.edit((draft) => {
-      const bogies = (draft.bogies ?? []).map((b, i) => ({
+    this.editBogies((bogies) =>
+      bogies.map((b, i) => ({
         ...b,
         instances:
           i === bogie
             ? [...b.instances.filter((x) => x !== instance), instance]
             : b.instances.filter((x) => x !== instance),
-      }));
-      return { ...draft, bogies };
-    });
+      })),
+    );
   }
 
   setPivot(bogie: number, xLdu: number, zLdu: number): void {
-    this.edit((draft) => ({
-      ...draft,
-      bogies: (draft.bogies ?? []).map((b, i) =>
-        i === bogie ? { ...b, pivot: [xLdu, b.pivot[1], zLdu] } : b,
-      ),
-    }));
+    this.editBogies((bogies) =>
+      bogies.map((b, i) => (i === bogie ? { ...b, pivot: [xLdu, b.pivot[1], zLdu] } : b)),
+    );
   }
 
   setCouplerFace(instance: number, xLdu: number, zLdu: number): void {
@@ -233,17 +224,11 @@ export class RunningGearEditor implements IRunningGear {
   }
 
   addBogie(): void {
-    this.edit((draft) => {
-      const bogie: BogieOverride = { instances: [], pivot: [0, 0, 0] };
-      return { ...draft, bogies: [...(draft.bogies ?? []), bogie] };
-    });
+    this.editBogies((bogies) => [...bogies, { instances: [], pivot: [0, 0, 0] }]);
   }
 
   removeBogie(bogie: number): void {
-    this.edit((draft) => ({
-      ...draft,
-      bogies: (draft.bogies ?? []).filter((_, i) => i !== bogie),
-    }));
+    this.editBogies((bogies) => bogies.filter((_, i) => i !== bogie));
   }
 
   async save(): Promise<void> {
@@ -258,16 +243,32 @@ export class RunningGearEditor implements IRunningGear {
       this.publish();
       return;
     }
-    const others = this.otherVehicles(source.sha256, selected.vehicle);
-    await this.persist(source, selected.vehicle, [...others, draft]);
+    await this.persist(source, selected.vehicle, draft);
   }
 
   async reset(): Promise<void> {
     const source = this.selectedSource();
     const selected = this.selected;
     if (!source || !selected) return;
-    const others = this.otherVehicles(source.sha256, selected.vehicle);
-    await this.persist(source, selected.vehicle, others);
+    await this.persist(source, selected.vehicle, null);
+  }
+
+  private async load(source: GearModelSource): Promise<void> {
+    const override = await this.store.load(source.sha256);
+    if (override) this.stored.set(source.sha256, inVehicleFrame(override, source.vehicles));
+    this.loaded.add(source.sha256);
+  }
+
+  private async loadedForWrite(source: GearModelSource, refusal: string): Promise<boolean> {
+    if (this.loaded.has(source.sha256)) return true;
+    try {
+      await this.load(source);
+    } catch (e) {
+      this.error = `${refusal}, any running gear already saved for ${source.name} could not be read and would be lost: ${String(e)}`;
+      return false;
+    }
+    if (this.models.every((model) => this.loaded.has(model.sha256))) this.storeProblem = null;
+    return true;
   }
 
   private otherVehicles(sha256: string, vehicle: number): ReadonlyArray<VehicleOverride> {
@@ -298,35 +299,37 @@ export class RunningGearEditor implements IRunningGear {
     vehicle: number,
     replaced: VehicleOverride | null,
   ): void {
-    if (this.selected?.model !== source.name || this.selected.vehicle !== vehicle) return;
+    if (this.selected?.sha256 !== source.sha256 || this.selected.vehicle !== vehicle) return;
     if (this.dirty && this.draft !== replaced) return;
     this.draft = this.storedVehicle(source.sha256, vehicle) ?? null;
     this.dirty = false;
   }
 
   private savedResult(
-    sha256: string,
+    source: GearModelSource,
     baked: PartVehicle,
     vehicle: number,
   ): EffectiveVehicle | null {
-    const saved = this.storedVehicle(sha256, vehicle);
+    const saved = this.storedVehicle(source.sha256, vehicle);
     if (!saved) return null;
-    const source = this.sourceBySha(sha256);
     return effectiveVehicle(baked, saved, source.instanceBoxes, source.instanceCorners);
   }
 
   private async persist(
     source: GearModelSource,
     vehicle: number,
-    vehicles: ReadonlyArray<VehicleOverride>,
+    draft: VehicleOverride | null,
   ): Promise<void> {
     const replaced = this.draft;
     this.busy = true;
     this.error = null;
     this.publish();
     try {
-      await this.write(source, vehicles);
-      this.showStored(source, vehicle, replaced);
+      if (await this.loadedForWrite(source, draft ? "not saved" : "not reset")) {
+        const others = this.otherVehicles(source.sha256, vehicle);
+        await this.write(source, draft ? [...others, draft] : others);
+        this.showStored(source, vehicle, replaced);
+      }
     } catch (e) {
       this.error = String(e);
     } finally {
@@ -335,22 +338,23 @@ export class RunningGearEditor implements IRunningGear {
     }
   }
 
-  private sourceBySha(sha256: string): GearModelSource {
-    const source = this.models.find((m) => m.sha256 === sha256);
-    if (!source) throw new Error(`no model with sha256 ${sha256} is loaded`);
-    return source;
-  }
-
-  private source(model: string): GearModelSource | undefined {
-    return this.models.find((m) => m.name === model);
+  private source(sha256: string): GearModelSource | undefined {
+    return this.models.find((m) => m.sha256 === sha256);
   }
 
   private selectedSource(): GearModelSource | undefined {
-    return this.selected ? this.source(this.selected.model) : undefined;
+    return this.selected ? this.source(this.selected.sha256) : undefined;
   }
 
   private storedVehicle(sha256: string, vehicle: number): VehicleOverride | undefined {
     return this.stored.get(sha256)?.vehicles.find((v) => v.vehicle === vehicle);
+  }
+
+  private editBogies(change: (bogies: ReadonlyArray<BogieOverride>) => BogieOverride[]): void {
+    this.edit((draft, vehicle) => ({
+      ...draft,
+      bogies: change(draft.bogies ?? detectedBogies(vehicle)),
+    }));
   }
 
   private edit(change: (draft: VehicleOverride, vehicle: PartVehicle) => VehicleOverride): void {
@@ -358,12 +362,7 @@ export class RunningGearEditor implements IRunningGear {
     const selected = this.selected;
     const vehicle = selected ? source?.vehicles[selected.vehicle] : undefined;
     if (!vehicle || !selected) return;
-    const draft: VehicleOverride = this.draft ?? {
-      vehicle: selected.vehicle,
-      bogies: detectedBogies(vehicle),
-      couplers: [],
-    };
-    this.draft = change({ ...draft, bogies: draft.bogies ?? detectedBogies(vehicle) }, vehicle);
+    this.draft = change(this.draft ?? { vehicle: selected.vehicle, couplers: [] }, vehicle);
     this.dirty = true;
     this.publish();
   }
@@ -371,12 +370,12 @@ export class RunningGearEditor implements IRunningGear {
   private publish(): void {
     this.current = {
       models: this.models.map((m) => ({
-        name: m.name,
+        label: m.label,
         sha256: m.sha256,
         vehicles: m.vehicles.length,
-        sources: m.vehicles.map((_, v) => this.gearSource(m.name, v)),
+        sources: m.vehicles.map((vehicle, v) => this.sourceOf(m, vehicle, v)),
       })),
-      selected: this.selected,
+      selected: this.selectedSource() ? this.selected : null,
       view: this.view(),
       dirty: this.dirty,
       busy: this.busy,
@@ -397,7 +396,7 @@ export class RunningGearEditor implements IRunningGear {
       source.instanceBoxes,
       source.instanceCorners,
     );
-    const saved = this.savedResult(source.sha256, detected, selected.vehicle);
+    const saved = this.savedResult(source, detected, selected.vehicle);
     const shown = result.vehicle;
     const local = (p: Vec3): Vec3 => (shown ? toDetected(detected, toModelFrame(shown, p)) : p);
     const draftBogies = this.draft?.bogies ?? detectedBogies(detected);

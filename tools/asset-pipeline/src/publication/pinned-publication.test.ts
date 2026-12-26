@@ -100,8 +100,14 @@ async function shelfBuild(): Promise<{ root: string; pin: ShelfPin }> {
 it("publishes every file an index tree names, the pinned index last and each with its own content type", async () => {
   const { root, pin } = await shelfBuild();
   const store = new MemoryStore();
-  expect(await uploadPublication(shelf, store, root, pin)).toEqual({ uploaded: 4, present: 0 });
-  expect(await uploadPublication(shelf, store, root, pin)).toEqual({ uploaded: 0, present: 4 });
+  expect(await uploadPublication(shelf, store, root, pin, "gzip")).toEqual({
+    uploaded: 4,
+    present: 0,
+  });
+  expect(await uploadPublication(shelf, store, root, pin, "gzip")).toEqual({
+    uploaded: 0,
+    present: 4,
+  });
   expect(store.order.at(-1)).toBe(publicationIndexKey(shelf, pin));
   const types = [...store.objects].map(([key, { type }]) => [key.split(".").at(-1), type]);
   expect(types).toContainEqual(["glb", "model/gltf-binary"]);
@@ -111,7 +117,7 @@ it("publishes every file an index tree names, the pinned index last and each wit
 it("reports unserved, tampered and miscounted files and refuses an index that isn't the pinned one", async () => {
   const { root, pin } = await shelfBuild();
   const store = new MemoryStore();
-  await uploadPublication(shelf, store, root, pin);
+  await uploadPublication(shelf, store, root, pin, "gzip");
   const leaf = [...store.objects.keys()].find((key) => key.endsWith(".glb")) ?? "";
   store.objects.set(leaf, { body: new Uint8Array([9]), type: undefined });
   expect(await verifyServedPublication(shelf, store.read, pin, "indexes")).toEqual([]);
@@ -127,7 +133,7 @@ it("reports unserved, tampered and miscounted files and refuses an index that is
   expect(miscounted).toHaveLength(1);
   expect(miscounted[0]).toMatch(/lists 2 items, the pin 3$/u);
   const other = { ...pin, index: { ...pin.index, sha256: "0".repeat(64) } };
-  await expect(uploadPublication(shelf, new MemoryStore(), root, other)).rejects.toThrow(
+  await expect(uploadPublication(shelf, new MemoryStore(), root, other, "gzip")).rejects.toThrow(
     "run shelf --check",
   );
 });
@@ -222,7 +228,7 @@ it("refuses an index tree that loops back to its pinned index, and verify-served
   const index = encoder.encode(JSON.stringify({ shelves: [inner] }));
   await writeFile(join(root, "shelf.json"), index);
   const pin = { index: { file: "shelf.json", sha256: sha256Hex(index) }, items: 1 };
-  await expect(uploadPublication(shelf, new MemoryStore(), root, pin)).rejects.toThrow(
+  await expect(uploadPublication(shelf, new MemoryStore(), root, pin, "gzip")).rejects.toThrow(
     "shelf.json is listed by more than one index",
   );
   const store = new MemoryStore();
@@ -239,7 +245,7 @@ it(
   async () => {
     const { root, pin } = await shelfBuild();
     const store = new MemoryStore();
-    await uploadPublication(shelf, store, root, pin);
+    await uploadPublication(shelf, store, root, pin, "gzip");
     const leaf = [...store.objects.keys()].find((key) => key.endsWith(".glb")) ?? "";
     store.objects.set(leaf, { body: new Uint8Array([9]), type: undefined });
     const throttled = new Set<string>();
