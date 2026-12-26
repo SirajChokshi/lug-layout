@@ -377,7 +377,10 @@ function UnmappedLines({
       </summary>
       <ul>
         {catalog.unmapped.map((line) => (
-          <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
+          <li
+            key={`${line.part}-${line.ldrawColor}-${line.expandedFrom ?? ""}`}
+            data-part={line.part}
+          >
             {line.quantity}× {partLabel(names, line.part)},{" "}
             {unmappedColourLabel(names, line.ldrawColor)}{" "}
             <span className="bom-meta">
