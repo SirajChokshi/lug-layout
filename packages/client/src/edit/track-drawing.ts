@@ -3999,17 +3999,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     };
   }
 
-  private endAhead(placement: number, x: number, z: number): Pose16 | null {
-    const studs = this.endStuds();
+  private endAhead(placement: number, localX: number, localZ: number): Pose16 | null {
+    const x = localX + this.planningFrame.xLdu;
+    const z = localZ + this.planningFrame.zLdu;
     let nearest: Pose16 | null = null;
     let nearestLdu = Number.POSITIVE_INFINITY;
-    for (let index = 0; index < this.ends.length; index++) {
-      const end = this.ends[index];
-      if (!end || this.endOwners[index] !== placement || !this.endJoinable[index]) continue;
-      if (this.endHeight(index) !== this.dragPlates) continue;
+    const world = this.ends.length;
+    for (let index = 0; index < this.openList.length; index++) {
+      const open = this.openList[index];
+      if (!open || this.openEndOwners[index] !== placement) continue;
+      if (index < world && !this.endJoinable[index]) continue;
+      if (open.yPlates !== this.dragPlates || open.frame.id !== this.planningFrame.id) continue;
+      const end = open.pose;
+      const at = framedLdu(end, open.frame);
       const steps = normalizeHeading16(end.heading);
-      const dx = x - (studs[2 * index] ?? 0) * STUD_LDU;
-      const dz = z - (studs[2 * index + 1] ?? 0) * STUD_LDU;
+      const dx = x - at.x;
+      const dz = z - at.z;
       const distance = planeHypot(dx, dz);
       if (dx * (HEADING_COS[steps] ?? 0) + dz * (HEADING_SIN[steps] ?? 0) < 0) continue;
       if (distance >= nearestLdu) continue;

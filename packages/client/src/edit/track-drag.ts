@@ -235,6 +235,8 @@ interface MovedStroke {
   readonly zLdu: number;
   readonly stroke: StrokePath;
   points: number;
+  lastX: number;
+  lastZ: number;
 }
 
 export type SupportedPiece = (
@@ -534,6 +536,7 @@ export class TrackDrag {
   private anchorX: number;
   private anchorZ: number;
   private framedStroke: StrokePath | null = null;
+  private framedMovedFrame: TrackFrame = NO_RUN_FRAME;
   private framedStrokeId = 0;
   private framedStrokeX = 0;
   private framedStrokeZ = 0;
@@ -591,44 +594,40 @@ export class TrackDrag {
 
   private readonly strokeMovedBy = (xLdu: number, zLdu: number): StrokePath => {
     if (xLdu === 0 && zLdu === 0) return this.stroke;
-    let moved = this.moved;
-    if (!moved || moved.xLdu !== xLdu || moved.zLdu !== zLdu) {
+    this.moved = this.movedStroke(this.moved, xLdu, zLdu);
+    return this.moved.stroke;
+  };
+
+  private readonly framedStrokeMovedBy = (xLdu: number, zLdu: number): StrokePath => {
+    const frame = this.framedMovedFrame;
+    if (xLdu === 0 && zLdu === 0) return this.strokeIn(frame);
+    this.framedMoved = this.movedStroke(this.framedMoved, xLdu - frame.xLdu, zLdu - frame.zLdu);
+    return this.framedMoved.stroke;
+  };
+
+  private movedStroke(known: MovedStroke | null, xLdu: number, zLdu: number): MovedStroke {
+    let moved = known;
+    const folded = moved ? moved.points - 1 : -1;
+    const replaced =
+      moved !== null &&
+      folded >= 0 &&
+      ((this.hits[folded * 2] ?? 0) !== moved.lastX ||
+        (this.hits[folded * 2 + 1] ?? 0) !== moved.lastZ);
+    if (!moved || moved.xLdu !== xLdu || moved.zLdu !== zLdu || replaced) {
       const stroke = new StrokePath(
         this.press.hitX + xLdu,
         this.press.hitZ + zLdu,
         STROKE_SPACING_LDU,
       );
-      moved = { xLdu, zLdu, stroke, points: 0 };
-      this.moved = moved;
+      moved = { xLdu, zLdu, stroke, points: 0, lastX: 0, lastZ: 0 };
     }
-    for (; moved.points < this.hitCount * 2; moved.points += 2) {
-      moved.stroke.extend(
-        (this.hits[moved.points] ?? 0) + xLdu,
-        (this.hits[moved.points + 1] ?? 0) + zLdu,
-      );
+    for (; moved.points < this.hitCount; moved.points++) {
+      moved.lastX = this.hits[moved.points * 2] ?? 0;
+      moved.lastZ = this.hits[moved.points * 2 + 1] ?? 0;
+      moved.stroke.extend(moved.lastX + xLdu, moved.lastZ + zLdu);
     }
-    return moved.stroke;
-  };
-
-  private readonly framedStrokeMovedBy = (xLdu: number, zLdu: number): StrokePath => {
-    const framed = this.framedStroke;
-    if (xLdu === 0 && zLdu === 0 && framed) return framed;
-    const dx = xLdu - this.framedStrokeX;
-    const dz = zLdu - this.framedStrokeZ;
-    let moved = this.framedMoved;
-    if (!moved || moved.xLdu !== dx || moved.zLdu !== dz) {
-      const stroke = new StrokePath(this.press.hitX + dx, this.press.hitZ + dz, STROKE_SPACING_LDU);
-      moved = { xLdu: dx, zLdu: dz, stroke, points: 0 };
-      this.framedMoved = moved;
-    }
-    for (; moved.points < this.hitCount * 2; moved.points += 2) {
-      moved.stroke.extend(
-        (this.hits[moved.points] ?? 0) + dx,
-        (this.hits[moved.points + 1] ?? 0) + dz,
-      );
-    }
-    return moved.stroke;
-  };
+    return moved;
+  }
 
   extend(hitX: number, hitZ: number): void {
     const points = this.stroke.points;
@@ -726,6 +725,7 @@ export class TrackDrag {
     if (!this.smart || this.seatsPending) return null;
     const frame = this.smart.frameAt(this.field, followed);
     if (frame.id !== 0) {
+      this.framedMovedFrame = frame;
       return this.smart.planIn(
         frame,
         {
