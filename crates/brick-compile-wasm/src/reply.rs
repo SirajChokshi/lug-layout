@@ -452,7 +452,9 @@ impl From<&CompileError> for Failure {
                 from: Some(from.clone()),
                 ..failure("unresolved")
             },
-            CompileError::Flatten(FlattenError::TooDeep { .. }) => failure("tooDeep"),
+            CompileError::Flatten(
+                FlattenError::TooDeep { .. } | FlattenError::TooManyShapes { .. },
+            ) => failure("tooDeep"),
             CompileError::NoStudRing => failure("noStudRing"),
             CompileError::TooLarge { path, cells, .. } => Failure {
                 path: Some(path.clone()),
