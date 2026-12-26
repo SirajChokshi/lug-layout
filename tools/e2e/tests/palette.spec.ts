@@ -39,6 +39,64 @@ test("a swatch dragged out of palette search lands where it is dropped, and the 
   ).toHaveCount(0);
 });
 
+test("clearing the library search hands keyboard focus back to the layout, so the next P switches the view instead of typing into the search, and keeps it in the search while the narrow library drawer is open", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const search = page.locator(".palette-search");
+  const plan = page.locator('[data-action="view-plan"]');
+  const planShown = async (): Promise<boolean> =>
+    (await plan.getAttribute("aria-pressed")) === "true";
+  const cleared = async (clear: () => Promise<void>) => {
+    await search.click();
+    await page.keyboard.type("brick");
+    await expect(search).toHaveValue("brick");
+    const before = await planShown();
+    await clear();
+    await expect(search).toHaveValue("");
+    await page.keyboard.press("p");
+    await expect.poll(planShown).toBe(!before);
+    return {
+      value: await search.inputValue(),
+      focused: await search.evaluate((input) => document.activeElement === input),
+    };
+  };
+  const afterEscape = await cleared(() => page.keyboard.press("Escape"));
+  const afterClearButton = await cleared(() =>
+    page.getByRole("button", { name: "Clear the search" }).click(),
+  );
+  expect({ afterEscape, afterClearButton }).toEqual({
+    afterEscape: { value: "", focused: false },
+    afterClearButton: { value: "", focused: false },
+  });
+
+  await page.setViewportSize({ width: 393, height: 852 });
+  await expect(page.locator(".editor")).toHaveAttribute("data-layout", "narrow");
+  await page.locator('[data-action="toggle-library"]').click();
+  await expect(page.locator(".editor")).toHaveAttribute("data-drawer", "library");
+  const keptInDrawer = async (clear: () => Promise<void>) => {
+    await search.fill("");
+    await search.click();
+    await page.keyboard.type("brick");
+    await expect(search).toHaveValue("brick");
+    const before = await planShown();
+    await clear();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("p");
+    await expect(search).toHaveValue("p");
+    return { planUnchanged: (await planShown()) === before };
+  };
+  const drawerEscape = await keptInDrawer(() => page.keyboard.press("Escape"));
+  const drawerClearButton = await keptInDrawer(() =>
+    page.getByRole("button", { name: "Clear the search" }).click(),
+  );
+  expect({ drawerEscape, drawerClearButton }).toEqual({
+    drawerEscape: { planUnchanged: true },
+    drawerClearButton: { planUnchanged: true },
+  });
+});
+
 test("picking the track tool or a track piece again puts it down, and picking a part again keeps it", async ({
   page,
 }) => {
