@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use brick_ldraw::ldraw::{self, Line};
+use brick_ldraw::ldraw::Line;
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use brick_ldraw::pieces::PieceNumbering;
@@ -98,6 +98,10 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
     pub fn patched(mut self, patches: ShadowPatches<'a, S>) -> Self {
         self.patches = Some(patches);
         self
+    }
+
+    pub fn reach(&mut self, path: &str) {
+        self.gather(path, 0);
     }
 
     pub fn is_path_part(&self, path: &str) -> bool {
@@ -266,13 +270,12 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             });
             return Rc::new(out);
         }
-        if let Some(source) = self.library.source(path) {
-            let parsed = ldraw::parse(source);
+        if let Some(parsed) = self.library.parsed(path) {
             if !parsed.unparsed.is_empty() {
                 report(&mut out, path, Malformation::Unparsed);
             }
             let mut next_ordinal: u32 = 0;
-            for line in parsed.lines {
+            for line in &parsed.lines {
                 let Line::Subfile {
                     matrix, reference, ..
                 } = line
@@ -285,7 +288,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     report(&mut out, path, Malformation::NonFinite);
                     continue;
                 }
-                let Some(child) = resolve_reference(self.library, Lod::Standard, &reference) else {
+                let Some(child) = resolve_reference(self.library, Lod::Standard, reference) else {
                     continue;
                 };
                 let inherited = self.gather(&child, depth + 1);
@@ -294,13 +297,13 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     inherited
                         .connectors
                         .iter()
-                        .map(|c| c.through(ordinal, &matrix)),
+                        .map(|c| c.through(ordinal, matrix)),
                 );
                 out.suppressed.extend(
                     inherited
                         .suppressed
                         .iter()
-                        .map(|c| c.through(ordinal, &matrix)),
+                        .map(|c| c.through(ordinal, matrix)),
                 );
                 out.children.push(child);
             }

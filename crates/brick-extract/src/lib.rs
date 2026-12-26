@@ -534,6 +534,10 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
         }
     }
 
+    pub fn reach(&mut self, path: &str) {
+        self.shadow.reach(path);
+    }
+
     pub fn extract(&mut self, path: &str) -> Extraction {
         if self.shadow.is_path_part(path) {
             return Extraction {

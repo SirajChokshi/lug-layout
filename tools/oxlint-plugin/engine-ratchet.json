@@ -110,7 +110,7 @@
     "packages/domain/src/track/track-runs.ts": 33,
     "packages/domain/src/track/track-solver.ts": 417,
     "packages/domain/src/volume-index.ts": 87,
-    "packages/import/src/custom-parts.ts": 201,
+    "packages/import/src/custom-parts.ts": 199,
     "packages/import/src/layout-parts.ts": 114,
     "packages/import/src/studio-mapping.ts": 194,
     "packages/math/src/cyclotomic.ts": 197,

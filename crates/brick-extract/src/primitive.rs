@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use brick_ldraw::ldraw::{self, Line};
+use brick_ldraw::ldraw::Line;
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use brick_ldraw::pieces::{PieceMap, PieceNumbering};
@@ -729,26 +729,26 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         }
         let mut out = Found::default();
         if depth <= MAX_DEPTH {
-            if let Some(source) = self.library.source(path) {
-                let parsed = ldraw::parse(source);
+            if let Some(parsed) = self.library.parsed(path) {
                 if !parsed.unparsed.is_empty() {
                     record(&mut out.malformed, path, Malformation::Unparsed);
                 }
                 let mut next_ordinal: u32 = 0;
-                for line in parsed.lines {
+                for line in &parsed.lines {
                     let Line::Subfile {
                         matrix, reference, ..
                     } = line
                     else {
                         continue;
                     };
+                    let matrix = *matrix;
                     let ordinal = next_ordinal;
                     next_ordinal += 1;
                     if non_finite(&matrix.m) {
                         record(&mut out.malformed, path, Malformation::NonFinite);
                         continue;
                     }
-                    let Some(child) = resolve_reference(self.library, Lod::Standard, &reference)
+                    let Some(child) = resolve_reference(self.library, Lod::Standard, reference)
                     else {
                         continue;
                     };

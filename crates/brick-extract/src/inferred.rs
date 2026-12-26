@@ -8,7 +8,7 @@ use brick_geom::circle::{
     covers_circle as covers_exactly, half_turned, ArcSpan, Bearing, Direction,
 };
 use brick_ldraw::flatten::Flattener;
-use brick_ldraw::ldraw::{self, ExactNumbers, Line};
+use brick_ldraw::ldraw::{ExactNumbers, LdrawFile, Line};
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::pieces::{PieceMap, PieceNumbering};
 use brick_ldraw::round::{
@@ -372,6 +372,14 @@ struct Borrowed<'a, L: Library + ?Sized>(&'a L);
 impl<L: Library + ?Sized> Library for Borrowed<'_, L> {
     fn source(&self, path: &str) -> Option<&str> {
         self.0.source(path)
+    }
+
+    fn parsed(&self, path: &str) -> Option<Rc<LdrawFile>> {
+        self.0.parsed(path)
+    }
+
+    fn parsed_exact(&self, path: &str) -> Option<Rc<LdrawFile>> {
+        self.0.parsed_exact(path)
     }
 }
 
@@ -925,8 +933,8 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
         let unit = self
             .library
-            .source(path)
-            .and_then(|source| unit_round(&ldraw::parse_exact(source)))
+            .parsed_exact(path)
+            .and_then(|file| unit_round(&file))
             .map(Rc::new);
         self.units.insert(path.to_string(), unit.clone());
         unit
@@ -938,15 +946,14 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
         let mut out = Vec::new();
         if depth <= MAX_DEPTH {
-            if let Some(source) = self.library.source(path) {
+            if let Some(file) = self.library.parsed_exact(path) {
                 let mut certified = false;
                 let mut invert_next = false;
                 let mut ordinal: u32 = 0;
-                let file = ldraw::parse_exact(source);
-                for (line, exact) in file.lines.into_iter().zip(file.exact) {
+                for (line, exact) in file.lines.iter().zip(&file.exact) {
                     let exact_matrix = match exact {
                         ExactNumbers::Matrix(numbers) => {
-                            Some(Rc::new(ExactAffine::from_ldraw(&numbers)))
+                            Some(Rc::new(ExactAffine::from_ldraw(numbers)))
                         }
                         _ => None,
                     };
@@ -965,13 +972,13 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                         }
                         Line::Subfile {
                             matrix, reference, ..
-                        } => (matrix, reference),
+                        } => (*matrix, reference),
                         _ => continue,
                     };
                     let inverted = std::mem::take(&mut invert_next);
                     let here = ordinal;
                     ordinal += 1;
-                    let Some(child) = resolve_reference(self.library, Lod::Standard, &reference)
+                    let Some(child) = resolve_reference(self.library, Lod::Standard, reference)
                     else {
                         continue;
                     };

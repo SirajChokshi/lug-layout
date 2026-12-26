@@ -12,6 +12,7 @@ use brick_extract::technic::{Line, Pin, TechnicPart};
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::flatten::{FlattenError, INHERIT_COLOR};
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
+use brick_ldraw::model::mpd_sections;
 use brick_ldraw::{Library, Lod};
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -566,17 +567,29 @@ fn an_inline_copy_or_its_official_part_with_malformed_geometry_is_refused() {
         ),
     ]);
 
-    assert!(compare_inline_part(&library, &well_formed, "copy.dat", "plate.dat").is_ok());
+    assert!(compare_inline_part(
+        &library,
+        &mpd_sections(&well_formed),
+        "copy.dat",
+        "plate.dat"
+    )
+    .is_ok());
     assert_eq!(
-        compare_inline_part(&library, &unparsed, "copy.dat", "plate.dat").err(),
+        compare_inline_part(&library, &mpd_sections(&unparsed), "copy.dat", "plate.dat").err(),
         Some(found("copy.dat", Malformation::Unparsed))
     );
     assert_eq!(
-        compare_inline_part(&library, &sliver, "copy.dat", "plate.dat").err(),
+        compare_inline_part(&library, &mpd_sections(&sliver), "copy.dat", "plate.dat").err(),
         Some(found("copy.dat", Malformation::Unresolvable))
     );
     assert_eq!(
-        compare_inline_part(&library, &well_formed, "copy.dat", "hostile-plate.dat").err(),
+        compare_inline_part(
+            &library,
+            &mpd_sections(&well_formed),
+            "copy.dat",
+            "hostile-plate.dat"
+        )
+        .err(),
         Some(found("parts/hostile-plate.dat", Malformation::Unparsed))
     );
 }
