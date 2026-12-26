@@ -36419,11 +36419,17 @@ it("starts Play once the part library answers again after a train's part meshes 
     (path) => !answering && path.endsWith(".glb"),
   );
   const sim = new InThreadSim();
+  let needed: NeededMeshListener | null = null;
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
     fetcher,
     [],
-    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+    (bound) => {
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+      vi.spyOn(bound.get(SCENE_BACKEND), "setNeededMeshListener").mockImplementation((listener) => {
+        needed = listener;
+      });
+    },
   );
   await farTierSettled(editor);
   const settled = () =>
@@ -36437,6 +36443,13 @@ it("starts Play once the part library answers again after a train's part meshes 
   await loadCatalogItem(catalog, LOCOMOTIVE);
   await placer(editor, backend)(LOCOMOTIVE, 0, 0);
   editor.chooseItem(null);
+  await settled();
+  const locomotive = catalog.placeables()[catalog.itemRefId(LOCOMOTIVE) ?? -1];
+  if (!locomotive || !needed) throw new Error("the locomotive or the mesh listener didn't load");
+  (needed as NeededMeshListener).hold(
+    new Uint32Array(0),
+    Uint32Array.from(new Set(locomotive.parts.partIndex)),
+  );
   await settled();
   const lost = editor.snapshot().meshes.detailedPartMeshes.failed;
   const lostFar = editor.snapshot().meshes.farPartMeshes.failed;
@@ -36472,7 +36485,7 @@ it("starts Play once the part library answers again after a train's part meshes 
 
 const PICKS = 20;
 
-it("fetches a part mesh that couldn't be fetched again when the part is next picked after another mesh has arrived, once however often it's picked, never while nothing else arrives, and draws the part once the mesh is served", async () => {
+it("fetches a part mesh that couldn't be fetched once more each time the part is picked again, never while nobody picks it, and draws the part once the mesh is served", async () => {
   const baseplatePart = BASEPLATE.split("@")[0] ?? "";
   const detailed = (await partMeshPaths("standard")).get(baseplatePart);
   const lost = new Set([detailed, (await partMeshPaths("far")).get(baseplatePart)]);
@@ -36491,8 +36504,14 @@ it("fetches a part mesh that couldn't be fetched again when the part is next pic
       await chosen(editor, BASEPLATE);
     }
     await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true));
+    const fetches = fetcher.paths.filter((path) => path === detailed).length;
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true));
+    expect(fetcher.paths.filter((path) => path === detailed).length).toBe(fetches);
     return {
-      fetches: fetcher.paths.filter((path) => path === detailed).length,
+      fetches,
       undrawnParts: editor.snapshot().meshes.undrawnParts,
       drawn: backend.trianglesOf(baseplatePart) > 0,
     };
@@ -36505,9 +36524,9 @@ it("fetches a part mesh that couldn't be fetched again when the part is next pic
 
   const undrawnParts = [{ part: baseplatePart, reason: "failed" }];
   expect({ nothingArrived, anotherArrived, servedNow }).toEqual({
-    nothingArrived: { fetches: 1, undrawnParts, drawn: false },
-    anotherArrived: { fetches: 2, undrawnParts, drawn: false },
-    servedNow: { fetches: 3, undrawnParts: [], drawn: true },
+    nothingArrived: { fetches: PICKS, undrawnParts, drawn: false },
+    anotherArrived: { fetches: 2 * PICKS, undrawnParts, drawn: false },
+    servedNow: { fetches: 2 * PICKS + 1, undrawnParts: [], drawn: true },
   });
 }, 120_000);
 

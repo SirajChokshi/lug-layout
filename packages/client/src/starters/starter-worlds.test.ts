@@ -1171,7 +1171,7 @@ function serveStarterFiles(
   });
 }
 
-it("gives up on a starter when one of its files gets no answer for 55 s, says which file and stops being busy, and opens the starter when it's picked again", async () => {
+it("gives up on a starter when one of its files gets no answer for 55 s, says the download stopped and stops being busy, and opens the starter when it's picked again", async () => {
   onTestFinished(() => void vi.useRealTimers());
   const [shard] = [...authored.files.keys()].filter((name) => name !== MANIFEST_FILE);
   const unanswered = new Set<string>();
@@ -1202,7 +1202,7 @@ it("gives up on a starter when one of its files gets no answer for 55 s, says wh
   });
   expect({ opening: givenUp.opening, error: givenUp.error }).toEqual({
     opening: null,
-    error: `GET ${STARTER_ORIGIN}${silentFile} sent nothing for 55 s`,
+    error: "the download stopped; check your connection and try again",
   });
   expect({ pickedAgain, placed: placed(editor) }).toEqual({
     pickedAgain: true,
@@ -1221,7 +1221,7 @@ it("reads a starter list that couldn't be read again when the starters are asked
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
 
   expect({ error: failed.error, starters: failed.starters }).toEqual({
-    error: "Failed to fetch",
+    error: "the connection failed; check it and try again",
     starters: [],
   });
   expect({

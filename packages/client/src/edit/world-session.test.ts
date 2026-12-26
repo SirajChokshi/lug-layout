@@ -1405,6 +1405,7 @@ describe("a save that failed", () => {
     await repository.tombstone(id);
     await session.keepStoredWorld();
     repository.failSaves = false;
+    const saves = vi.spyOn(repository, "save");
 
     await vi.advanceTimersByTimeAsync(600_000);
     await session.saveAgainIfFailed();
@@ -1412,7 +1413,8 @@ describe("a save that failed", () => {
     expect({
       stored: (await repository.list()).map((world) => world.id),
       save: session.view().world?.save,
-    }).toEqual({ stored: [], save: "failed" });
+      retried: saves.mock.calls.length,
+    }).toEqual({ stored: [], save: "deleted", retried: 0 });
   });
 });
 

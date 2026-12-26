@@ -2811,7 +2811,8 @@ export class LayoutTrackEngine {
   private readonly seamKits = new Map<number, Arg<"trackSeamKitNew", 1>>();
   private seams: Arg<"trackSeamsSet", 0> | null = null;
   private outerLoop: Arg<"trackOuterLoop", 0> | null = null;
-  private insertions: Arg<"trackInsertionsPrepare", 0> | null = null;
+  private insertions: readonly [Arg<"trackInsertionsPrepare", 0>, Uint32Array | undefined] | null =
+    null;
   private ramps: RampCall[] = [];
   private readonly jobs = new Map<number, ClientDrag>();
   private dragOutput = new Int32Array(64);
@@ -3043,6 +3044,7 @@ export class LayoutTrackEngine {
   private readonly insertionBlueprint = {
     pieces: [] as Arg<"trackInsertions", 0>["pieces"],
     ends: [] as Arg<"trackInsertions", 0>["ends"],
+    fits: undefined as Arg<"trackInsertions", 0>["fits"],
   };
 
   private decoded(op: number, answer: LayoutCursor): unknown {
@@ -3287,9 +3289,26 @@ export class LayoutTrackEngine {
     return this.decoded(TRACK_ENGINE.railMeetings, this.finish()) as Out<"trackRailMeetings">;
   }
 
-  trackInsertionsPrepare(laid: Arg<"trackInsertionsPrepare", 0>): void {
-    this.insertions = laid;
-    writeValue(this.mutate(TRACK_ENGINE.insertionsPrepare), laid);
+  trackInsertionsPrepare(
+    laid: Arg<"trackInsertionsPrepare", 0>,
+    fitOf?: Arg<"trackInsertionsPrepare", 1>,
+  ): void {
+    let fits: Uint32Array | undefined;
+    if (fitOf) {
+      let count = 0;
+      for (const placement of laid) count += placement.ends.length;
+      const words = new Uint32Array(count * 2);
+      let at = 0;
+      laid.forEach((placement, p) => {
+        for (let k = 0; k < placement.ends.length; k++) {
+          fitOf(p, placement.connectors?.[k] ?? k, words.subarray(at, at + 2));
+          at += 2;
+        }
+      });
+      fits = words;
+    }
+    this.insertions = [laid, fits];
+    writeValue(this.mutate(TRACK_ENGINE.insertionsPrepare), this.insertions);
     this.sent();
   }
 
@@ -3301,6 +3320,7 @@ export class LayoutTrackEngine {
     const blueprint = this.insertionBlueprint;
     blueprint.pieces = held.pieces;
     blueprint.ends = held.ends;
+    blueprint.fits = held.fits;
     const words = this.begin(TRACK_ENGINE.insertions);
     writeValue(words, blueprint);
     words.push(liftable);

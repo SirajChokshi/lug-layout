@@ -417,9 +417,35 @@ class TrackEngineHost {
       case TRACK_ENGINE.outerLoop:
         kernel.trackOuterLoop(this.readCached(4, cursor) as KernelOuterLoop);
         return;
-      case TRACK_ENGINE.insertionsPrepare:
-        kernel.trackInsertionsPrepare(this.readCached(5, cursor) as KernelLaidEnds[]);
+      case TRACK_ENGINE.insertionsPrepare: {
+        const [laid, fits] = this.readCached(5, cursor) as readonly [
+          KernelLaidEnds[],
+          Uint32Array | undefined,
+        ];
+        if (!fits) {
+          kernel.trackInsertionsPrepare(laid);
+          return;
+        }
+        const starts = new Uint32Array(laid.length);
+        let at = 0;
+        laid.forEach((placement, p) => {
+          starts[p] = at;
+          at += placement.ends.length * 2;
+        });
+        kernel.trackInsertionsPrepare(laid, (p, connector, out) => {
+          const placement = laid[p];
+          if (!placement) return;
+          for (let k = 0; k < placement.ends.length; k++) {
+            if ((placement.connectors?.[k] ?? k) === connector) {
+              const from = (starts[p] ?? 0) + k * 2;
+              out[0] = fits[from] ?? 0;
+              out[1] = fits[from + 1] ?? 0;
+              return;
+            }
+          }
+        });
         return;
+      }
       case TRACK_ENGINE.dragBegin: {
         const id = cursor.next();
         const known = this.jobs.get(id);
