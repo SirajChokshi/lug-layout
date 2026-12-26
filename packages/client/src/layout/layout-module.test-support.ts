@@ -26,6 +26,10 @@ export class TestLayoutKernelLoader implements ILayoutKernelLoader {
     this.loading ??= layoutKernelForTests();
     return this.loading;
   }
+
+  separate(): Promise<LayoutKernel> {
+    return layoutKernelForTests();
+  }
 }
 
 export function bindTestLayoutLoader(container: Container): void {
