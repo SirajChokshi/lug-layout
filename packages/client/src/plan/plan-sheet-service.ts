@@ -395,6 +395,7 @@ export class PlanSheetService implements IPlanSheetService {
     );
     const placementOf = new Map<string, SheetPlacement>();
     const sheetNameOf = new Map<string, SheetName>();
+    const underRows = plans.tablesUnder(planId, listed);
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
@@ -405,7 +406,7 @@ export class PlanSheetService implements IPlanSheetService {
         onSheet: `${number} · ${name}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
-      const tablesUnder = plans.tablesUnder(planId, row);
+      const tablesUnder = underRows[i] ?? [];
       const placement: SheetPlacement = {
         number,
         name,

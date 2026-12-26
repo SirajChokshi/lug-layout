@@ -40,6 +40,8 @@ import {
   type KernelSwap,
   type KernelPlanOutline,
   type KernelPlanRegion,
+  PLAN_PIECE_WORDS,
+  PLAN_PIECE_FLOATS,
   type KernelEndRail,
   type KernelHeldBlueprint,
   type KernelDescent,
@@ -569,9 +571,17 @@ class TrackEngineHost {
     const pieceWords = this.readCached(8, cursor) as Uint32Array;
     const pieceFloats = this.readCached(9, cursor) as Float64Array;
     const kernel = this.kernel;
-    kernel.trackPlanOpen(outlines, outlineCount, pieceCount, regions, ask);
-    kernel.trackPlanWords.set(pieceWords, kernel.trackPlanPieceWord);
-    kernel.trackPlanFloats.set(pieceFloats, kernel.trackPlanPieceFloat);
+    const wordCount = pieceCount * PLAN_PIECE_WORDS;
+    const floatCount = pieceCount * PLAN_PIECE_FLOATS;
+    const extraWords = pieceWords.length - wordCount;
+    const extraFloats = pieceFloats.length - floatCount;
+    kernel.trackPlanOpen(outlines, outlineCount, pieceCount, regions, ask, extraWords, extraFloats);
+    kernel.trackPlanWords.set(pieceWords.subarray(0, wordCount), kernel.trackPlanPieceWord);
+    kernel.trackPlanFloats.set(pieceFloats.subarray(0, floatCount), kernel.trackPlanPieceFloat);
+    if (extraWords > 0)
+      kernel.trackPlanWords.set(pieceWords.subarray(wordCount), kernel.trackPlanTailWord);
+    if (extraFloats > 0)
+      kernel.trackPlanFloats.set(pieceFloats.subarray(floatCount), kernel.trackPlanTailFloat);
   }
 
   private writeInts(words: LayoutWords, values: Int32Array): void {
