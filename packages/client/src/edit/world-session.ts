@@ -591,6 +591,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     forPlacement?: boolean,
     onFiles?: ImportProgressWatcher,
   ): Promise<ModelFileOutcome>;
+  connectorsUnreadIn(models: Iterable<string>): Promise<ReadonlyArray<Subject>>;
   prepareImportedModel(file: ImportedFile): void;
   prefetchImportedModels(files: ReadonlyArray<ImportedFile>): void;
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
@@ -1501,6 +1502,7 @@ export class WorldSession implements IWorldSession {
   private readonly unstoredOffers = new Set<string>();
   private readonly releasedOffers = new Map<string, LibraryImport>();
   private keptModels = new Set<string>();
+  private unreadConnectorsWarning: string | null = null;
   private comparedVersion: number | null = null;
   private readonly deletedWorlds = new Set<string>();
   private readonly deletedHere = new Set<string>();
@@ -3379,6 +3381,7 @@ export class WorldSession implements IWorldSession {
       await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
       if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
       this.keptModels = kept;
+      void this.warnOfUnreadConnectors(kept);
       this.keepOpenPicture(id, true);
       await this.restoreUndoHistory(id);
       return;
@@ -3415,6 +3418,7 @@ export class WorldSession implements IWorldSession {
     this.keptModels = kept;
     if (complete) {
       this.reportSkippedModels(manifest.name, opened.refusals, failed);
+      void this.warnOfUnreadConnectors(kept);
       await this.storeNumbers(await importing, manifest.name);
       this.keepOpenPicture(id, true);
       await this.restoreUndoHistory(id);
@@ -3462,6 +3466,7 @@ export class WorldSession implements IWorldSession {
     this.keepOpenPicture(this.current?.id ?? null, false);
     this.update({ opening: null });
     this.reportSkippedModels(manifest.name, opened.refusals, failed);
+    void this.warnOfUnreadConnectors(this.keptModels);
     const waiting = this.openedWhenIn;
     this.openedWhenIn = null;
     waiting?.report();
@@ -3477,6 +3482,23 @@ export class WorldSession implements IWorldSession {
   ): void {
     if (refusals.length > 0) this.update({ fileError: skippedModelsText(name, refusals) });
     if (failed.length > 0) this.warnWhileOpen(failedModelsText(name, failed));
+  }
+
+  private async warnOfUnreadConnectors(models: ReadonlySet<string>): Promise<void> {
+    const unread = await this.editedWorld().connectorsUnreadIn(models);
+    if (unread.length === 0 || this.keptModels !== models) return;
+    const warning = reasonText({ code: REASON.connectorsUnreadHere, subjects: [...unread] });
+    const previous = this.unreadConnectorsWarning;
+    this.unreadConnectorsWarning = warning;
+    if (previous !== null && this.state.storageWarnings.includes(previous)) {
+      this.update({
+        storageWarnings: this.state.storageWarnings.map((shown) =>
+          shown === previous ? warning : shown,
+        ),
+      });
+    } else {
+      this.warnWhileOpen(warning);
+    }
   }
 
   private async ensureImports(
@@ -3598,6 +3620,7 @@ export class WorldSession implements IWorldSession {
     }
     this.libraryModels = null;
     this.update({ loadingLibrary: null });
+    void this.warnOfUnreadConnectors(this.keptModels);
     if (loading.refusals.length > 0)
       this.warnWhileOpen(unlistedModelsText(world, loading.refusals));
   }
@@ -5119,6 +5142,7 @@ export class WorldSession implements IWorldSession {
       this.keptModels = keptHere;
       this.adoptWorldSheets(stored.sheets);
       this.reportSkippedModels(manifest.name, [...refused.values()]);
+      void this.warnOfUnreadConnectors(this.keptModels);
       this.warnOfLostGroups(archive.value);
       this.reportOpened(FILE_ACTIONS[action], quotedName(manifest.name), []);
       return;
