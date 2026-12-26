@@ -195,6 +195,8 @@ function colorRanks(items: ReadonlyArray<CatalogItemView>): ReadonlyMap<number, 
   return new Map([...keys.values()].toSorted(byColorKey).map((key, rank) => [key.code, rank]));
 }
 
+type ProducedColors = Iterable<Iterable<CatalogColorView | null>>;
+
 export function itemInColor(entry: PaletteEntry, code: number): CatalogItemView | undefined {
   return entry.items.find((item) => item.color?.code === code);
 }
@@ -514,24 +516,31 @@ export class PaletteIndex {
     return best ? best.color.code : null;
   }
 
-  colorChoices(filter: PaletteFilter): ReadonlyArray<PaletteColorChoice> {
-    const cached = this.choiceCache.get(filter);
+  colorChoices(source: PaletteFilter | ProducedColors): ReadonlyArray<PaletteColorChoice> {
+    if (typeof source !== "string") return this.choicesOf(source);
+    const cached = this.choiceCache.get(source);
     if (cached) return cached;
+    const choices = this.choicesOf(
+      this.entries(source).map((entry) => entry.items.map((item) => item.color)),
+    );
+    this.choiceCache.set(source, choices);
+    return choices;
+  }
+
+  private choicesOf(parts: ProducedColors): ReadonlyArray<PaletteColorChoice> {
     const counts = new Map<number, { color: CatalogColorView; parts: number }>();
-    for (const entry of this.entries(filter)) {
-      for (const { color } of entry.items) {
+    for (const colors of parts) {
+      for (const color of colors) {
         if (!color) continue;
         const choice = counts.get(color.code);
         if (choice) choice.parts++;
         else counts.set(color.code, { color, parts: 1 });
       }
     }
-    const rank = (code: number): number => this.ranks.get(code) ?? 0;
-    const choices = [...counts.values()].toSorted(
-      (a, b) => rank(a.color.code) - rank(b.color.code),
-    );
-    this.choiceCache.set(filter, choices);
-    return choices;
+    return [...counts.values()]
+      .map((choice) => ({ choice, key: colorKey(choice.color) }))
+      .toSorted((a, b) => byColorKey(a.key, b.key))
+      .map(({ choice }) => choice);
   }
 
   admits(itemId: string, query: LibraryQuery): boolean {
