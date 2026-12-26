@@ -6,10 +6,14 @@ import type {
   ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
+  ModelTableRequest,
+  ModelTableResponse,
   PlacedImport,
   ThumbnailRequest,
   UseCompilerRequest,
+  UseLayoutModuleRequest,
 } from "@brr/import";
+import type { StagedModelTable } from "@brr/domain";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
@@ -28,6 +32,8 @@ type Sent = RpcEnvelope<
   | UseCompilerRequest
   | FlushBakesRequest
   | BakeHelperHandoff
+  | UseLayoutModuleRequest
+  | ModelTableRequest
 >;
 
 const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
@@ -58,8 +64,11 @@ class FakeWorker extends EventTarget {
     return this.received.filter((message) => message.body.kind === "thumbnail");
   }
 
-  answer(request: Sent, body: ImportWorkerResponse | ImportWorkerProgress): void {
-    const reply: RpcEnvelope<ImportWorkerResponse | ImportWorkerProgress> = {
+  answer(
+    request: Sent,
+    body: ImportWorkerResponse | ImportWorkerProgress | ModelTableResponse,
+  ): void {
+    const reply: RpcEnvelope<ImportWorkerResponse | ImportWorkerProgress | ModelTableResponse> = {
       protocol: IMPORT_PROTOCOL.name,
       version: IMPORT_PROTOCOL.version,
       id: request.id + 1_000,
@@ -86,7 +95,10 @@ class FakeWorker extends EventTarget {
   }
 }
 
-function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
+function poolOfFakes(
+  compiler: EngineModuleSource = { bytes: EMPTY_MODULE },
+  layout: EngineModuleSource = null,
+) {
   const started: FakeWorker[] = [];
   const container = new Container();
   container.load(
@@ -94,7 +106,7 @@ function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       importBakeHelpers: HELPERS,
-      ...(compiler === null ? {} : { engine: { layout: null, compiler, sim: null } }),
+      ...(compiler === null ? {} : { engine: { layout, compiler, sim: null } }),
       createImportWorker: () => {
         const worker = new FakeWorker();
         started.push(worker);
@@ -104,8 +116,13 @@ function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
   );
   const live = () => started.filter((worker) => !worker.terminated);
   const primary = () => {
-    const [found] = live().filter((worker) => !worker.serves());
+    const [found] = live().filter((worker) => !worker.serves() && worker.thumbnails().length === 0);
     if (!found) throw new Error("the pool has no primary");
+    return found;
+  };
+  const artist = () => {
+    const found = live().find((worker) => worker.thumbnails().length > 0);
+    if (!found) throw new Error("no worker was asked for a thumbnail");
     return found;
   };
   const serving = () => live().filter((worker) => worker.serves());
@@ -113,6 +130,7 @@ function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
     pool: container.get(IMPORT_WORKER_POOL),
     started,
     primary,
+    artist,
     serving,
     compiledCompiler: () => container.get(ENGINE_MODULES).module("compiler"),
   };
@@ -193,6 +211,38 @@ it("rejects the import in flight when the primary crashes, and runs the next one
   expect(crashedPool).not.toContain(primary());
   primary().answer(primary().imports()[0] as Sent, imported(0));
   await expect(nextImport).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
+});
+
+function staged(): StagedModelTable {
+  return {
+    words: new Uint32Array(1),
+    floats: new Float64Array(1),
+  } as unknown as StagedModelTable;
+}
+
+function tableRequest(worker: FakeWorker | undefined): Sent | undefined {
+  return worker?.received.find((message) => message.body.kind === "modelTable");
+}
+
+it("rejects the model table in flight when the table worker crashes, terminates that worker, and builds the next table on a fresh one", async () => {
+  const { pool, started } = poolOfFakes({ bytes: EMPTY_MODULE }, { bytes: EMPTY_MODULE });
+
+  const crashed = pool.modelTable(staged());
+  await vi.waitFor(() => expect(tableRequest(started[0])).toBeDefined());
+  started[0]?.crash("the table worker ran out of memory");
+
+  await expect(crashed).rejects.toThrow("the table worker ran out of memory");
+  expect(started[0]?.terminated).toBe(true);
+  const next = pool.modelTable(staged());
+  await vi.waitFor(() => expect(tableRequest(started[1])).toBeDefined());
+  expect(started[1]?.received.map(({ body }) => body.kind)).toEqual([
+    "useLayoutModule",
+    "modelTable",
+  ]);
+  const out = Uint32Array.of(0, 0, 0, 0, 0);
+  started[1]?.answer(tableRequest(started[1]) as Sent, { kind: "modelTable", out });
+  await expect(next).resolves.toBe(out);
+  expect(started.map((worker) => worker.terminated)).toEqual([true, false]);
 });
 
 function described(error: unknown): string {
@@ -285,14 +335,12 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
     pool.rollingDiagnostics({ baseUrl: "unused", index: "unused" } as never, ["3001"]),
     pool.layoutParts({ fileName: "my-yard.ldr", text: "" } as never),
     pool.studioSource({ fileName: "my-yard.io", bytes: new Uint8Array() } as never),
-    pool.thumbnail({ meshes: [] } as never, []),
   ].map(settledText);
 
   pool.cancelImports();
 
   await expect(hung).rejects.toThrow("the import was cancelled");
   expect(await Promise.all(unanswered)).toEqual([
-    expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),
@@ -375,19 +423,45 @@ it("hands each import only the bundle parts its own worker request named, and no
 const thumbnailScene = { scene: {}, colors: [] } as unknown as Omit<ThumbnailRequest, "kind">;
 
 it("keeps a thumbnail waiting through an import's progress notices, and refuses progress sent as a thumbnail's reply", async () => {
-  const { pool, primary } = poolOfFakes();
+  const { pool, artist } = poolOfFakes();
   const answered = pool.thumbnail(thumbnailScene, []);
   const misanswered = pool.thumbnail(thumbnailScene, []).catch(described);
-  await vi.waitFor(() => expect(primary().thumbnails()).toHaveLength(2));
-  const [first, second] = primary().thumbnails();
+  await vi.waitFor(() => expect(artist().thumbnails()).toHaveLength(2));
+  const [first, second] = artist().thumbnails();
   if (!first || !second) throw new Error("no thumbnail requests");
-  primary().notify({ kind: "progress", ticket: 1, resolved: 3, total: 40 });
-  primary().answer(first, { kind: "thumbnail", url: "data:image/png;base64,AA==" });
-  primary().answer(second, { kind: "progress", ticket: 1, resolved: 4, total: 40 });
+  artist().notify({ kind: "progress", ticket: 1, resolved: 3, total: 40 });
+  artist().answer(first, { kind: "thumbnail", url: "data:image/png;base64,AA==" });
+  artist().answer(second, { kind: "progress", ticket: 1, resolved: 4, total: 40 });
 
   expect({ answered: await answered, misanswered: await misanswered }).toEqual({
     answered: "data:image/png;base64,AA==",
     misanswered: "other the import worker answered a thumbnail request with progress",
+  });
+});
+
+it("draws thumbnails on a worker of their own, so an import never waits behind one, cancelling an import leaves them drawing, and a thumbnail that crashes its worker leaves the import running", async () => {
+  const { pool, primary, artist } = poolOfFakes();
+  const drawn = pool.thumbnail(thumbnailScene, []);
+  const cancelled = pool.run(run, []).catch(described);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  pool.cancelImports();
+  artist().answer(artist().thumbnails()[0] as Sent, { kind: "thumbnail", url: "a picture" });
+  const crashing = pool.thumbnail(thumbnailScene, []).catch(described);
+  const running = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  artist().crash("out of memory");
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+
+  expect({
+    drawn: await drawn,
+    cancelled: await cancelled,
+    crashed: await crashing,
+    imported: (await running).report.bakeHelpersFailed,
+  }).toEqual({
+    drawn: "a picture",
+    cancelled: expect.stringContaining("the import was cancelled"),
+    crashed: expect.stringContaining("out of memory"),
+    imported: 0,
   });
 });
 
@@ -416,6 +490,41 @@ it("hands each import only the placement its own worker request announced, befor
     ["first", "a"],
     ["second", "b"],
   ]);
+});
+
+it("cancelling leaves an import that has handed over its placement to finish on its worker, stops the import queued behind it at once, and runs the next import after it on that worker", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  const sent = (): number => started.flatMap((each) => each.imports()).length;
+  const placed = pool.run(run, [], () => undefined).then(() => "finished", described);
+  const queued = pool.run(run, []).then(() => "finished", described);
+  await vi.waitFor(() => expect(sent()).toBe(1));
+  const worker = primary();
+  const [request] = worker.imports();
+  if (request?.body.kind !== "import") throw new Error("no import request");
+  worker.notify({ kind: "placed", ticket: request.body.ticket, placed: placement("a") });
+
+  pool.cancelImports();
+  const next = pool.run(run, []).then(() => "finished", described);
+  const meanwhile = {
+    queued: await Promise.race([queued, settled().then(() => "still queued")]),
+    sent: sent(),
+  };
+  worker.answer(request, imported(0));
+  await vi.waitFor(() => expect(sent()).toBe(2));
+  const nextWorker = primary();
+  nextWorker.answer(nextWorker.imports().at(-1) as Sent, imported(0));
+
+  expect({
+    placed: await placed,
+    meanwhile,
+    next: await next,
+    onSameWorker: nextWorker === worker,
+  }).toEqual({
+    placed: "finished",
+    meanwhile: { queued: "other the import was cancelled", sent: 1 },
+    next: "finished",
+    onSameWorker: true,
+  });
 });
 
 it("tells the primary to write the bakes it holds once no import is waiting, and not between imports queued behind each other", async () => {

@@ -653,7 +653,7 @@ impl RoadNetwork {
 
     fn overlap_list(&self) -> Vec<(i32, i32)> {
         let mut pairs: Vec<(i32, i32)> = self.overlap_pairs.keys().copied().collect();
-        pairs.sort_unstable();
+        brick_math::sort(&mut pairs);
         pairs
     }
 

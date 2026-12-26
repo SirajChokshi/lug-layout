@@ -1,6 +1,44 @@
 pub const REPRESENTATION_LDU: f64 = 1e-6;
 pub const MIN_POLYGON_POINTS: usize = 3;
 
+const HALF_TURNS_IN_FULL: f64 = 2.0;
+const HEADINGS: f64 = 16.0;
+pub const HEADING_RADIANS: f64 = HALF_TURNS_IN_FULL * core::f64::consts::PI / HEADINGS;
+
+pub fn contains(points: &[f64], x: f64, z: f64) -> bool {
+    let count = points.len() / 2;
+    let mut sign = 0.0;
+    for i in 0..count {
+        let j = (i + 1) % count;
+        let (ax, az) = (points[2 * i], points[2 * i + 1]);
+        let cross = (points[2 * j] - ax) * (z - az) - (points[2 * j + 1] - az) * (x - ax);
+        if cross == 0.0 {
+            continue;
+        }
+        let side = cross.signum();
+        if sign == 0.0 {
+            sign = side;
+        } else if side != sign {
+            return false;
+        }
+    }
+    count >= MIN_POLYGON_POINTS
+}
+
+pub fn rotated(points: &[f64], heading: i32, x: f64, z: f64, out: &mut Vec<f64>) {
+    let theta = f64::from(heading) * HEADING_RADIANS;
+    let (sin, cos) = if heading == 0 {
+        (0.0, 1.0)
+    } else {
+        brick_math::trig::sincos(theta)
+    };
+    out.clear();
+    for &[px, pz] in points.as_chunks::<2>().0 {
+        out.push(x + cos * px - sin * pz);
+        out.push(z + sin * px + cos * pz);
+    }
+}
+
 pub fn plane_hypot(dx: f64, dz: f64) -> f64 {
     let x = dx.abs();
     let z = dz.abs();

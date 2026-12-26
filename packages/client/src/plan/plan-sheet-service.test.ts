@@ -8,6 +8,7 @@ import {
   TrackOutline,
   type MmRect,
   type OutlineRing,
+  type TrainClearanceGap,
 } from "@brr/domain";
 import { lduFromMm, pose16, STUD_LDU, zeta16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
@@ -15,6 +16,7 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import type { BillOfMaterials } from "../bom/bom-service.ts";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, type SheetArea } from "../sheets/sheet-areas.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { BOM_SERVICE, PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
@@ -32,6 +34,8 @@ function countedNothing(planId: string): Partial<BillOfMaterials> {
   };
 }
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function hall(widthMm: number, depthMm: number) {
   const container = new Container();
   container.load(
@@ -41,6 +45,7 @@ function hall(widthMm: number, depthMm: number) {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
     name: "Hall",
@@ -53,6 +58,9 @@ function hall(widthMm: number, depthMm: number) {
     billOfMaterials: async () => countedNothing(planId) as BillOfMaterials,
     ownVsBuy: async () => {
       throw new Error("a sheet compares no parts list");
+    },
+    libraryBudget: () => {
+      throw new Error("a sheet keeps no library budget");
     },
   });
   return { plans, planId, sheets: container.get(PLAN_SHEET_SERVICE) };
@@ -67,7 +75,13 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
     },
     bomRevision: () => "0",
     bomWorld: () => 0,
+    itemParts: async () => null,
+    placedPartsRevision: () => 0,
+    placedParts: () => {
+      throw new Error("a sheet counts no placed parts");
+    },
     worldName: () => "Show",
+    exportName: () => "Show",
     planSheetNotes: () => notes,
     planSheetShapes: () => ({
       partsOf: () => 1,
@@ -318,6 +332,57 @@ it("counts the rail vehicles in a plan's parts list apart from its placements on
       "Parts list: 40 parts in 6 part and colour lines, from 3 placements",
       "Total: 3 placements",
     ],
+  });
+});
+
+function printedWithTrainCheck(gap: TrainClearanceGap | null) {
+  const { plans, planId, sheets } = hall(4000, 3000);
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 400, z: 400, width: 2400, depth: 1200 },
+    heightMm: 730,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, [standingAt(1, "my-station.ldr", 600, 600)], null);
+  plans.apply(delta);
+  plans.setTrains(1);
+  plans.setTrainClearance(new Map(), gap);
+  const texts = textsIn(
+    sheets.printable(sourceWith(), planId, countedNothing(planId) as BillOfMaterials),
+  );
+  const all = texts.join(" ").replaceAll(/\s+/gu, " ");
+  return {
+    verdict: texts.find((text) => /not made yet|Buildable/u.test(text)),
+    saysChecking: all.includes("Checking the trains"),
+    listsTheCheck: all.includes("Trains past the models (not checked for 1 model)"),
+    saysWhy: all.includes("Trains weren't checked against the models: the track has an open end."),
+  };
+}
+
+it('prints a train check that is still running as a check not made yet, not as a warning that reads "Checking…" on paper, and still prints why trains couldn\'t be checked', () => {
+  expect({
+    running: printedWithTrainCheck({ kind: "checking" }),
+    couldNot: printedWithTrainCheck({ kind: "unchecked", reason: "the track has an open end." }),
+    done: printedWithTrainCheck(null),
+  }).toEqual({
+    running: {
+      verdict: "1 check not made yet",
+      saysChecking: false,
+      listsTheCheck: true,
+      saysWhy: false,
+    },
+    couldNot: {
+      verdict: "1 warning · 1 check not made yet",
+      saysChecking: false,
+      listsTheCheck: true,
+      saysWhy: true,
+    },
+    done: {
+      verdict: "Buildable as planned",
+      saysChecking: false,
+      listsTheCheck: false,
+      saysWhy: false,
+    },
   });
 });
 

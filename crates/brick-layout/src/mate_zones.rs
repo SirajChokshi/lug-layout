@@ -23,6 +23,7 @@ pub struct Engagement {
     pub from: f64,
     pub to: f64,
     pub radius: f64,
+    pub whole_parts: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,6 +34,22 @@ pub struct MateRow {
     pub joint: u32,
     pub male: bool,
     pub engaged: Option<Engagement>,
+    pub whole: bool,
+    pub slanted: Option<SlantedJoint>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlantedJoint {
+    pub at: [f64; AXES],
+    pub axis: [f64; AXES],
+    pub held_shape: u32,
+    pub held_gender: u8,
+    pub shape: u32,
+    pub gender: u8,
+    pub radius: f64,
+    pub reach: f64,
+    pub held_local: [f64; AXES],
+    pub placed_local: [f64; AXES],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -128,6 +145,8 @@ struct Zone {
     waiver: Option<Waiver>,
     region: [f64; BOX_INTS],
     rising: Rising,
+    whole: bool,
+    slanted: bool,
 }
 
 impl Zone {
@@ -180,6 +199,9 @@ fn cut_to_engagement(engaged: &Engagement, region: &mut [f64; BOX_INTS]) -> bool
 }
 
 fn waiver_of(engaged: &Engagement) -> Option<Waiver> {
+    if engaged.whole_parts {
+        return None;
+    }
     let on_whole_line = engaged.u % SIXTEENTHS == 0.0 && engaged.v % SIXTEENTHS == 0.0;
     on_whole_line.then(|| Waiver {
         axis: engaged.along as u8,
@@ -191,7 +213,10 @@ fn waiver_of(engaged: &Engagement) -> Option<Waiver> {
 }
 
 fn rising_of(row: &MateRow) -> Rising {
-    let Some(engaged) = row.engaged.filter(|engaged| engaged.along == Y) else {
+    let Some(engaged) = row
+        .engaged
+        .filter(|engaged| engaged.along == Y && !engaged.whole_parts)
+    else {
         return Rising::No;
     };
     let r = engaged.radius;
@@ -215,6 +240,15 @@ pub struct MateZones {
     zones: Vec<Zone>,
     zone_of_joint: Vec<i32>,
     waivers: Vec<Waiver>,
+    solid_verdicts: Vec<(i32, i32, i32, bool)>,
+    solid_scene: Option<crate::slanted_solids::SolidScene>,
+}
+
+fn padded(region: &mut [f64; BOX_INTS]) {
+    for k in 0..AXES {
+        region[k] -= CELL_SIXTEENTHS;
+        region[AXES + k] += CELL_SIXTEENTHS;
+    }
 }
 
 impl MateZones {
@@ -226,6 +260,7 @@ impl MateZones {
         placed: impl Fn(i32) -> Option<PosedParts<'a>>,
     ) -> usize {
         self.zones.clear();
+        self.solid_verdicts.clear();
         self.zone_of_joint.clear();
         self.zone_of_joint.resize(joints, NO_ZONE);
         let mut region = [0.0; BOX_INTS];
@@ -256,6 +291,17 @@ impl MateZones {
         self.zones.len()
     }
 
+    pub fn settle_solids(&mut self, scene: Option<crate::slanted_solids::SolidScene>) {
+        self.solid_verdicts.clear();
+        self.solid_scene = scene;
+    }
+
+    fn solid_clear(&mut self, owner: i32, own: i32, theirs: i32) -> bool {
+        self.solid_scene
+            .as_mut()
+            .is_some_and(|scene| scene.clear(owner, own, theirs))
+    }
+
     fn zone_of(
         &mut self,
         row: &MateRow,
@@ -265,9 +311,37 @@ impl MateZones {
     ) {
         let own_box = held.posed_box(row.instance);
         if !intersect(&own_box, &other.posed_box(row.partner_instance), region) {
-            return;
+            if row.slanted.is_none() {
+                return;
+            }
+            *region = own_box;
         }
-        if let Some(engaged) = &row.engaged {
+        if row.slanted.is_some() {
+            padded(region);
+            for mine in 0..held.boxes.len() as i32 {
+                let mine_box = held.posed_box(mine);
+                for theirs in 0..other.boxes.len() as i32 {
+                    if mine == row.instance && theirs == row.partner_instance {
+                        continue;
+                    }
+                    let theirs_box = other.posed_box(theirs);
+                    let mut shared = [0.0; BOX_INTS];
+                    if !intersect(&mine_box, &theirs_box, &mut shared) {
+                        continue;
+                    }
+                    padded(&mut shared);
+                    self.add_zone(
+                        &MateRow {
+                            instance: mine,
+                            partner_instance: theirs,
+                            ..*row
+                        },
+                        shared,
+                    );
+                }
+            }
+        }
+        if let Some(engaged) = row.engaged.as_ref().filter(|engaged| !engaged.whole_parts) {
             if !cut_to_engagement(engaged, region) {
                 return;
             }
@@ -296,6 +370,8 @@ impl MateZones {
             waiver: row.engaged.as_ref().and_then(waiver_of),
             region,
             rising: rising_of(row),
+            whole: row.whole,
+            slanted: row.slanted.is_some(),
         };
         zone.cover_cells();
         self.zones.push(zone);
@@ -340,12 +416,14 @@ impl MateZones {
         let region = region.map(f64::from);
         let mut mated = false;
         let mut contained = false;
+        let mut whole = false;
         self.waivers.clear();
         for zone in &self.zones {
             if zone.partner != owner || zone.own != own || zone.theirs != theirs {
                 continue;
             }
             mated = true;
+            whole |= zone.whole;
             contained |= within(&region, &zone.region);
             if let Some(waiver) = zone.waiver {
                 self.waivers.push(waiver);
@@ -354,11 +432,19 @@ impl MateZones {
         if !mated {
             return self.beside_rising_peg(owner, own, theirs, &region);
         }
+        if self.zones.iter().any(|zone| {
+            zone.slanted && zone.partner == owner && zone.own == own && zone.theirs == theirs
+        }) {
+            return self.solid_clear(owner, own, theirs);
+        }
         let (Some(own_item), Some(their_item)) =
             (held.technic.item_of(own), other.technic.item_of(theirs))
         else {
             return contained;
         };
+        if whole {
+            return contained;
+        }
         let fit = items_fit(
             &PosedItem::new(held.technic, own_item, held.pose),
             &PosedItem::new(other.technic, their_item, other.pose),
@@ -439,7 +525,10 @@ mod tests {
                 from: f64::from(-4 * LDU),
                 to: 0.0,
                 radius: f64::from(6 * LDU),
+                whole_parts: false,
             }),
+            whole: false,
+            slanted: None,
         }
     }
 

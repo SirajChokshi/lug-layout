@@ -24,6 +24,7 @@ const QUERY_FLOATS = 4;
 export class RailNetwork {
   private diskIndex: SegmentDiskIndex | null = null;
   private readonly aimed = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly aimedLift = new Float64Array(1);
 
   constructor(
     private readonly track: SimTrack,
@@ -72,6 +73,7 @@ export class RailNetwork {
     railTopY: number,
     withinLdu: number,
     out: Float64Array,
+    holds: ((bottomLdu: number) => boolean) | null = null,
   ): boolean {
     const aimed = this.aimed;
     let bestReach = Number.POSITIVE_INFINITY;
@@ -86,6 +88,7 @@ export class RailNetwork {
       const distance = aimed[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY;
       if (distance > withinLdu) continue;
       const offset = aimed[SPOT_OFFSET] ?? 0;
+      if (holds !== null && !holds(this.liftAt(edge, offset))) continue;
       const beside = distance === 0 || (offset > 0 && offset < this.edgeLength(edge));
       const nearer = distance < (out[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY);
       const inFront = beside === bestBeside ? (beside ? reach < bestReach : nearer) : beside;
@@ -99,6 +102,13 @@ export class RailNetwork {
       out[AIM_Z] = z;
     }
     return bestReach < Number.POSITIVE_INFINITY;
+  }
+
+  private liftAt(edge: number, offset: number): number {
+    const lift = this.aimedLift;
+    lift[0] = offset;
+    this.lift(edge, lift, 0);
+    return lift[0] ?? 0;
   }
 
   nearestOnRoute(edge: number, x: number, z: number, out: Float64Array): void {

@@ -149,11 +149,6 @@ fn lowest_y(tree: &PlacementTree) -> Option<Exact> {
         })
 }
 
-pub fn rail_top_above_underside(tree: &PlacementTree, rail_top_y: &str) -> Option<f64> {
-    let above = lowest_y(tree)?.sub(&decimal(rail_top_y));
-    above.canonical().parse().ok()
-}
-
 fn profile_at(part: &str, lowest: &Exact, end: &FaceEnd, section: &Section) -> Option<RailProfile> {
     let along = axis_of(&end.outward_normal)?;
     let centre_x = decimal_of(&section.line.centre.x)?;

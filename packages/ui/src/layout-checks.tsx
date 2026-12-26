@@ -1,5 +1,7 @@
 import {
+  checksHeldWarning,
   issueTallyText,
+  planTally,
   planVerdict,
   planVerdictText,
   type IEditor,
@@ -9,8 +11,8 @@ import {
   type PlanIssue,
   type PlanVerdict,
 } from "@brr/client";
-import { useRef, useState, type RefObject } from "react";
-import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
+import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { IssueRows, MarksLocked, PlanChecks, type ShowPlacements } from "./plan-panel.tsx";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
@@ -58,15 +60,20 @@ function shortVerdict(verdict: PlanVerdict): string {
   }
 }
 
-function glanceText(plans: IPlanService, outside: number, placed: number): string {
+function glanceText(
+  plans: IPlanService,
+  outside: number,
+  placed: number,
+  heldWarning: string | null,
+): string {
   const active = plans.plans().find((plan) => plan.id === plans.activePlanId()) ?? null;
-  const parts: string[] = [];
+  const parts: string[] = heldWarning === null ? [] : ["held warning"];
   if (active) parts.push(`${active.name}: ${shortVerdict(planVerdict(plans, active.id))}`);
   if (outside > 0) {
     const where = active ? " outside plans" : "";
     parts.push(`${counted(outside, "warning", "warnings")}${where}`);
-  } else if (!active) {
-    parts.push(placed === 0 ? "nothing placed" : "no warnings");
+  } else if (!active && placed > 0) {
+    parts.push("no warnings");
   }
   return parts.join(" · ");
 }
@@ -87,27 +94,16 @@ function OutsideChecks({
   readonly onShow: ShowPlacements;
 }) {
   const title = anyPlan ? "Outside any plan" : "Layout rules";
-  if (placed === 0) return null;
-  if (issues.length === 0) {
-    return (
-      <p className="plan-note" data-sandbox-warnings={0}>
-        {title}: no warnings
-      </p>
-    );
-  }
+  if (placed === 0 || issues.length === 0) return null;
   return (
-    <details
-      className="layout-checks-outside"
-      open={issues.length <= FOLDED_PAST}
-      data-sandbox-warnings={issues.length}
-    >
+    <details className="layout-checks-outside" open={issues.length <= FOLDED_PAST}>
       <summary className="plan-warnings">
         {title}: {counted(issues.length, "warning", "warnings")}
       </summary>
       <IssueRows issues={issues} selection={selection} currentRow={currentRow} onShow={onShow} />
       <p className="plan-note">
         Outside a plan these are warnings to look at. Inside a plan they're errors to fix, except a
-        dead-end siding, which stays a warning.
+        dead-end siding and track that's a part of your own, which stay warnings.
       </p>
     </details>
   );
@@ -131,6 +127,10 @@ export function LayoutChecks({
   readonly onShowPlan: (planId: string) => void;
 }) {
   usePlanVersion(plans);
+  const heldWarning = useSyncExternalStore(
+    (listener) => editor.subscribe(listener),
+    () => checksHeldWarning(editor.snapshot()),
+  );
   const [open, setOpen] = useState(() => !compact);
   const regions = plans.plans();
   const outside = plans.sandboxIssues();
@@ -151,8 +151,18 @@ export function LayoutChecks({
     >
       <summary>
         <h2>Checks</h2>
-        <span className="checks-glance">{glanceText(plans, outside.length, placed)}</span>
+        <span
+          className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}
+          data-sandbox-warnings={outside.length}
+        >
+          {glanceText(plans, outside.length, placed, heldWarning)}
+        </span>
       </summary>
+      {heldWarning === null ? null : (
+        <p className="plan-warnings checks-held" data-checks-held={heldWarning}>
+          {heldWarning}
+        </p>
+      )}
       {regions.length === 0 ? (
         <div className="layout-checks-start">
           <button
@@ -171,14 +181,32 @@ export function LayoutChecks({
         <ul className="layout-checks-plans">
           {regions.map((plan) => {
             const verdict = planVerdict(plans, plan.id);
+            const tally = planTally(plans, plan.id);
             return (
               <li key={plan.id} data-plan-check={plan.id} data-plan-verdict={verdict.kind}>
-                <span className={verdictClass(verdict)}>
-                  {plan.name}: {planVerdictText(verdict)}
-                </span>{" "}
-                <button type="button" onClick={() => onShowPlan(plan.id)}>
-                  Show
-                </button>
+                <div className="layout-checks-plan-head">
+                  <span
+                    className={verdictClass(verdict)}
+                    data-plan-verdict={verdict.kind}
+                    data-plan-errors={tally.errors}
+                    data-plan-warnings={tally.warnings}
+                  >
+                    <span data-plan-name>{plan.name}</span>:{" "}
+                    <span data-plan-verdict-text>{planVerdictText(verdict)}</span>
+                  </span>
+                  <button type="button" onClick={() => onShowPlan(plan.id)}>
+                    Show
+                  </button>
+                </div>
+                <MarksLocked value={readOnly}>
+                  <PlanChecks
+                    camera={camera}
+                    editor={editor}
+                    plans={plans}
+                    plan={plan}
+                    onShowPlan={onShowPlan}
+                  />
+                </MarksLocked>
               </li>
             );
           })}

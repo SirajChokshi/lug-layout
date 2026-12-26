@@ -33,6 +33,8 @@ function train(index: number, label: string, named: boolean): PlayTrainView {
     heldBy: null,
     heldByTrain: null,
     endAhead: false,
+    route: -1,
+    routes: [],
     xLdu: 0,
     zLdu: 0,
   };

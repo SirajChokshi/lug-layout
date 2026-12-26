@@ -66,28 +66,8 @@
   },
   "request": {
     "library": {
-      "absent": [
-        "3-4cyli.dat",
-        "3-4edge.dat",
-        "3-8cyli.dat",
-        "3-8edge.dat",
-        "5-8cyli.dat",
-        "5-8edge.dat",
-        "parts/3-4cyli.dat",
-        "parts/3-4edge.dat",
-        "parts/3-8cyli.dat",
-        "parts/3-8edge.dat",
-        "parts/5-8cyli.dat",
-        "parts/5-8edge.dat"
-      ],
-      "files": [
-        {"bytes":[0,2031],"path":"p/3-4cyli.dat"},
-        {"bytes":[2031,831],"path":"p/3-4edge.dat"},
-        {"bytes":[2862,1303],"path":"p/3-8cyli.dat"},
-        {"bytes":[4165,615],"path":"p/3-8edge.dat"},
-        {"bytes":[4780,1742],"path":"p/5-8cyli.dat"},
-        {"bytes":[6522,881],"path":"p/5-8edge.dat"}
-      ],
+      "absent": ["parts/stud.dat","stud.dat"],
+      "files": [{"bytes":[0,698],"path":"p/stud.dat"}],
       "key": "compiler-wire-corpus"
     },
     "request": {"op":"trackGeometry","query":{"op":"ends","parts":["53401"]}},

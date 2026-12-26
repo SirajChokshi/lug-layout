@@ -8,11 +8,14 @@ use brick_compile_cli::{
     LazyLibrary,
 };
 use brick_connect::{
-    mating_faces, same_connector, Caps, Connector, Gender, SectionShape, Shape, Source, Status,
+    mating_faces, same_connector, Bounding, Caps, Connector, Gender, GenericMatch, SectionShape,
+    Shape, Source, Status,
 };
 use brick_extract::bands::{end_faces, outward_round_bands, EndFace};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
 use brick_extract::ends::{cylinder_ends, read_end, Reading};
+use brick_extract::grouped_balls::grouped_sphere;
+use brick_extract::spheres::{shell_at, shells, Shell};
 use brick_extract::technic::is_circular_primitive;
 use brick_extract::{
     faces_path, parse_metas, ConnectorExtractor, DrawnReceptor, GeometryCopy, IncludeRefusal,
@@ -35,6 +38,7 @@ const MEASURED_CAPS: &str = "measuredCaps";
 const MEASURED_GENDER: &str = "measuredGender";
 const MEASURED_POSITION: &str = "measuredPosition";
 const DRAWN_RECEPTORS: &str = "drawnReceptors";
+const MEASURED_SPHERES: &str = "measuredSpheres";
 const REFUSALS: &str = "refusals";
 const PART_FOLDER: &str = "parts";
 const PART_EXTENSION: &str = ".dat";
@@ -59,6 +63,22 @@ enum Feature {
     MeasuredGender { snap: usize },
     MeasuredPosition { snap: usize },
     DrawnReceptors,
+    MeasuredSpheres,
+}
+
+struct DeclaredSphere {
+    part: String,
+    line: String,
+    group: String,
+    radius: f64,
+    matching: Option<GenericMatch>,
+}
+
+struct SpherePatch {
+    title: String,
+    spheres: Vec<(Shell, usize, String)>,
+    reported: Vec<Shell>,
+    text: String,
 }
 
 type Extractor<'a> = ConnectorExtractor<'a, LazyLibrary, LazyLibrary>;
@@ -192,6 +212,7 @@ fn entries(manifest: &Value) -> Result<Vec<Entry>, String> {
                         .ok_or(format!("a {MEASURED_POSITION} entry needs a snap index"))?,
                 },
                 DRAWN_RECEPTORS => Feature::DrawnReceptors,
+                MEASURED_SPHERES => Feature::MeasuredSpheres,
                 other => return Err(format!("unknown feature {other}")),
             };
             Ok(Entry {
@@ -1442,6 +1463,287 @@ fn referrers(root: &Path) -> Result<HashMap<String, BTreeSet<String>>, String> {
     Ok(by_child)
 }
 
+fn shadow_files(root: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    for folder in ["parts", "parts/s", "p"] {
+        let Ok(listing) = fs::read_dir(root.join(folder)) else {
+            continue;
+        };
+        for entry in listing.flatten() {
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if name.ends_with(PART_EXTENSION) {
+                files.push(format!("{folder}/{name}"));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+fn sphere_geometry(
+    library: &LazyLibrary,
+    path: &str,
+) -> Result<brick_ldraw::flatten::Flattened, String> {
+    let every = |_: &str| true;
+    Flattener::new(library, Lod::Standard, &[])
+        .recording_spans(&every)
+        .flatten(path)
+        .map_err(|e| format!("{path}: {e:?}"))
+}
+
+fn declared_spheres(
+    library: &LazyLibrary,
+    shadow_root: &Path,
+    vocabulary: &SectionVocabulary,
+) -> Result<Vec<DeclaredSphere>, String> {
+    let mut declared = Vec::new();
+    for path in shadow_files(shadow_root) {
+        let text =
+            fs::read_to_string(shadow_root.join(&path)).map_err(|e| format!("{path}: {e}"))?;
+        if !text.contains("bounding=sph") {
+            continue;
+        }
+        let mut flat = None;
+        for line in text.lines().map(str::trim) {
+            if !line.starts_with(SNAP_PREFIX) {
+                continue;
+            }
+            let Some(Ok(parsed)) = parse_metas(line).into_iter().next() else {
+                continue;
+            };
+            let Meta::Snap(connector) = parsed.meta else {
+                continue;
+            };
+            let Some((group, Gender::Male, radius)) = grouped_sphere(&connector) else {
+                continue;
+            };
+            let Shape::Generic { matching, .. } = connector.shape else {
+                continue;
+            };
+            if vocabulary.sphere_size(Gender::Male, radius) != Some(radius) {
+                continue;
+            }
+            if flat.is_none() {
+                flat = sphere_geometry(library, &path).ok();
+            }
+            let Some(flat) = flat.as_ref() else {
+                break;
+            };
+            let centre = connector.placement.apply([0.0; 3]);
+            let ball = shell_at(flat, centre, vocabulary)
+                .is_some_and(|shell| shell.gender == Gender::Male && shell.size == Some(radius));
+            if !ball {
+                continue;
+            }
+            declared.push(DeclaredSphere {
+                part: path.clone(),
+                line: line.to_string(),
+                group: group.to_string(),
+                radius,
+                matching,
+            });
+        }
+    }
+    Ok(declared)
+}
+
+fn sphere_snap_line(shell: &Shell, family: &DeclaredSphere) -> Result<String, String> {
+    let gender = match shell.gender {
+        Gender::Male => "M",
+        Gender::Female => "F",
+    };
+    let matching = match family.matching {
+        None => "",
+        Some(GenericMatch::Size) => " [match=size]",
+        Some(GenericMatch::Group) => " [match=group]",
+    };
+    let pos: Vec<String> = shell
+        .centre
+        .iter()
+        .map(|&c| written(c).map(number))
+        .collect::<Result<_, _>>()?;
+    Ok(format!(
+        "0 !LDCAD SNAP_GEN [group={}] [gender={gender}] [bounding=sph {}]{matching} [pos={}] [ori=1 0 0 0 1 0 0 0 1]",
+        family.group,
+        number(family.radius),
+        pos.join(" "),
+    ))
+}
+
+fn measure_spheres(
+    library: &LazyLibrary,
+    shadow: &LazyLibrary,
+    declared: &[DeclaredSphere],
+    vocabulary: &SectionVocabulary,
+    entry: &Entry,
+    source: &Value,
+) -> Result<SpherePatch, String> {
+    let path = patch_path(&entry.part);
+    let flat = sphere_geometry(library, &path)?;
+    let found = shells(&flat, vocabulary);
+    if found.is_empty() {
+        return Err(format!("{path}: no spherical shell surrounds a centre"));
+    }
+    let held: Vec<Vec3> = ShadowSnaps::new(library, shadow)
+        .snaps(&path)
+        .connectors
+        .iter()
+        .filter(|c| {
+            matches!(
+                c.shape,
+                Shape::Generic {
+                    bounding: Bounding::Sphere { .. },
+                    ..
+                }
+            )
+        })
+        .map(|c| Affine::LDRAW_TO_Y_UP.apply(c.placement.apply([0.0; 3])))
+        .collect();
+    let mut spheres = Vec::new();
+    let mut reported = Vec::new();
+    for shell in found {
+        if held
+            .iter()
+            .any(|&at| (0..3).all(|k| identifies(at[k] - shell.centre[k])))
+        {
+            return Err(format!(
+                "{path}: the shadow library already holds a sphere at {:?}",
+                shell.centre
+            ));
+        }
+        let Some(size) = shell.size else {
+            reported.push(shell);
+            continue;
+        };
+        let families: Vec<usize> = declared
+            .iter()
+            .enumerate()
+            .filter(|(_, family)| family.radius == size)
+            .map(|(index, _)| index)
+            .collect();
+        let kinds: BTreeSet<&str> = families
+            .iter()
+            .map(|&index| declared[index].group.as_str())
+            .collect();
+        match families.first() {
+            Some(&family) if kinds.len() == 1 => {
+                let line = sphere_snap_line(&shell, &declared[family])?;
+                spheres.push((shell, family, line));
+            }
+            _ => reported.push(shell),
+        }
+    }
+    if spheres.is_empty() {
+        return Err(format!(
+            "{path}: no shell identifies to a declared grouped sphere of a SNAP section size"
+        ));
+    }
+    let title = title(library, &path)?;
+    let mut lines = header(&title, &entry.added, source);
+    lines.extend(spheres.iter().map(|(_, _, line)| line.clone()));
+    Ok(SpherePatch {
+        title,
+        spheres,
+        reported,
+        text: lines.join("\n") + "\n",
+    })
+}
+
+fn gender_letter(gender: Gender) -> &'static str {
+    match gender {
+        Gender::Male => "M",
+        Gender::Female => "F",
+    }
+}
+
+fn sphere_json(shell: &Shell, family: &DeclaredSphere, line: &str) -> Value {
+    json!({
+        "snap": line,
+        "centre": vector(shell.centre),
+        "size": family.radius,
+        "inner": decimal(shell.inner),
+        "outer": decimal(shell.outer),
+        "gender": gender_letter(shell.gender),
+        "outward": decimal(shell.outward),
+        "area": decimal(shell.area),
+        "declared": {
+            "part": family.part,
+            "snap": family.line,
+        },
+    })
+}
+
+fn reported_json(shell: &Shell) -> Value {
+    json!({
+        "centre": vector(shell.centre),
+        "inner": decimal(shell.inner),
+        "outer": decimal(shell.outer),
+        "gender": gender_letter(shell.gender),
+        "reason": "no single declared grouped sphere of a SNAP section size identifies this shell",
+    })
+}
+
+fn sphere_round_trip(
+    library: &LazyLibrary,
+    shadow: &LazyLibrary,
+    patches: &MemoryLibrary,
+    verified: &HashSet<String>,
+    entry: &Entry,
+    patch: &SpherePatch,
+) -> Result<(), String> {
+    let path = patch_path(&entry.part);
+    let status = if entry.status == VERIFIED {
+        Status::Verified
+    } else {
+        Status::Unverified
+    };
+    let upstream = ShadowFiles::Directory(shadow);
+    let generated = ShadowFiles::Generated(patches);
+    let mut connectors = ShadowSnaps::new(library, &upstream)
+        .patched(ShadowPatches {
+            files: &generated,
+            verified,
+            copies: &[],
+        })
+        .snaps(&path)
+        .connectors;
+    brick_extract::grouped_balls::promote(library, &path, &mut connectors);
+    for (shell, _, line) in &patch.spheres {
+        let [expected] = extracted(library, &path, std::slice::from_ref(line))
+            .try_into()
+            .map_err(|_| format!("{path}: {line} isn't one connector"))?;
+        let read = connectors.iter().filter(|kept| {
+            kept.source == Source::Patch
+                && kept.status == status
+                && kept.group == expected.group
+                && kept.placement == expected.placement
+                && matches!(
+                    (kept.shape.clone(), expected.shape.clone()),
+                    (
+                        Shape::Generic {
+                            gender: kept_gender,
+                            bounding: Bounding::Sphere { radius: kept_radius },
+                            free_placement: true,
+                            ..
+                        },
+                        Shape::Generic {
+                            gender,
+                            bounding: Bounding::Sphere { radius },
+                            ..
+                        },
+                    ) if kept_gender == gender && kept_radius == radius
+                )
+        });
+        if read.count() != 1 {
+            return Err(format!(
+                "{path}: the shell at {:?} doesn't read back as one ball joint",
+                shell.centre
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn coverage(
     ldraw: &Path,
     library: &LazyLibrary,
@@ -1576,6 +1878,8 @@ fn run() -> Result<bool, String> {
     let mut gender_checks = Vec::new();
     let mut position_checks = Vec::new();
     let mut drawn_checks = Vec::new();
+    let mut sphere_checks = Vec::new();
+    let mut declared: Option<Vec<DeclaredSphere>> = None;
     let vocabulary = values
         .get("--vocabulary")
         .map(|path| read_section_vocabulary(Path::new(path)))
@@ -1751,6 +2055,38 @@ fn run() -> Result<bool, String> {
                 ));
                 drawn_checks.push((entry, patch));
             }
+            Feature::MeasuredSpheres => {
+                let shadow_files = shadow
+                    .as_ref()
+                    .ok_or(format!("a {MEASURED_SPHERES} entry needs --shadow"))?;
+                if declared.is_none() {
+                    let root = values
+                        .get("--shadow")
+                        .ok_or(format!("a {MEASURED_SPHERES} entry needs --shadow"))?;
+                    let vocabulary = vocabulary
+                        .as_ref()
+                        .ok_or(format!("a {MEASURED_SPHERES} entry needs --vocabulary"))?;
+                    declared = Some(declared_spheres(&library, Path::new(root), vocabulary)?);
+                }
+                let vocabulary = vocabulary
+                    .as_ref()
+                    .ok_or(format!("a {MEASURED_SPHERES} entry needs --vocabulary"))?;
+                let families = declared.as_deref().unwrap_or_default();
+                let patch =
+                    measure_spheres(&library, shadow_files, families, vocabulary, entry, &source)?;
+                texts.insert(patch_path(&entry.part), patch.text.clone());
+                let spheres: Vec<Value> = patch
+                    .spheres
+                    .iter()
+                    .map(|(shell, family, line)| sphere_json(shell, &families[*family], line))
+                    .collect();
+                let reported: Vec<Value> = patch.reported.iter().map(reported_json).collect();
+                measured_rows.push((
+                    json!({ "title": patch.title, "spheres": spheres, "reported": reported }),
+                    None,
+                ));
+                sphere_checks.push((entry, patch));
+            }
         }
     }
     let refusal_rows: Vec<Value> = manifest[REFUSALS].as_array().cloned().unwrap_or_default();
@@ -1868,6 +2204,18 @@ fn run() -> Result<bool, String> {
     }
     let mut updated = manifest.clone();
     updated["ldraw"] = source;
+    if let Some(shadow_files) = shadow.as_ref() {
+        for (entry, patch) in &sphere_checks {
+            sphere_round_trip(
+                &library,
+                shadow_files,
+                &patch_library,
+                &verified,
+                entry,
+                patch,
+            )?;
+        }
+    }
     if let Some(rows) = updated["patches"].as_array_mut() {
         for (row, (measured, upstream)) in rows.iter_mut().zip(measured_rows) {
             row["measured"] = measured;

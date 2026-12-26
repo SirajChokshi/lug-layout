@@ -100,7 +100,13 @@ fn stands(
     let Ok(lattice) = seated.seating.lattice.as_ref() else {
         return Ok(false);
     };
-    let cover = baker.cover_resting_on(&seated.instances, Some(lattice), None, CoverShard::WHOLE);
+    let cover = baker.cover_resting_on(
+        &seated.instances,
+        &drawn,
+        Some(lattice),
+        None,
+        CoverShard::WHOLE,
+    );
     Ok(cover.is_ok_and(|cover| cover.cells.is_some()))
 }
 

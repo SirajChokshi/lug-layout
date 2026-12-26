@@ -1,6 +1,7 @@
 import { cpus } from "node:os";
 import { performance } from "node:perf_hooks";
 import { getHeapSpaceStatistics } from "node:v8";
+import { freshLayoutKernel } from "../src/layout-kernel.test-support.ts";
 import type { PlanRegion, PlanTable } from "../src/plan/plan-region.ts";
 import { MODEL_SEGMENT, PlanRows } from "../src/plan/plan-rows.ts";
 import {
@@ -13,6 +14,9 @@ import {
   UNDECIDED,
 } from "../src/plan/plan-rules.ts";
 import { collectGarbage, collectionsSoFar, stopCounting } from "./collections.test-support.ts";
+
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 
 const ROWS = 122_880;
 const PER_LAYER = 64 * 128;
@@ -91,7 +95,7 @@ const region: PlanRegion = {
   maxOverhangMm: 0,
   maxReachMm: COVERING_REACH_MM,
 };
-const ctx = regionContext(region);
+const ctx = regionContext(region, ON_KERNEL);
 const boxes = denseBoxes(ROWS);
 const rows = rowsOf(boxes, ROWS);
 const scratch = new CoverageScratch();
@@ -110,8 +114,13 @@ function settle(): Promise<void> {
 
 function pass(): number {
   let issues = 0;
-  for (let row = 0; row < ROWS; row++) {
-    issues += placementIssueCount(ctx, rows, row, scratch);
+  scratch.prefetch(ctx, rows);
+  try {
+    for (let row = 0; row < ROWS; row++) {
+      issues += placementIssueCount(ctx, rows, row, scratch);
+    }
+  } finally {
+    scratch.dropPrefetch();
   }
   return issues;
 }
@@ -197,7 +206,7 @@ async function decisionCost(decisions: number, decide: () => number): Promise<Fa
 }
 
 function fallbackCost(tables: number): Promise<FallbackCost> {
-  const coverage = coverageContext(uncertifiedTables(tables), 2.5);
+  const coverage = coverageContext(uncertifiedTables(tables), 2.5, ON_KERNEL);
   const box = rowsOf(Float64Array.of(TWO_53 - 2000, 0, 10, TWO_53 + 2, 0, 20), 1);
   const room = { minX: -EVERYWHERE, minZ: -EVERYWHERE, maxX: EVERYWHERE, maxZ: EVERYWHERE };
   const fitCtx = { ...ctx, room, coverage, reach: null };
@@ -210,7 +219,7 @@ function fallbackCost(tables: number): Promise<FallbackCost> {
 }
 
 function endDiskCost(): Promise<FallbackCost> {
-  const reachCtx = regionContext({ ...region, maxReachMm: DEFAULT_REACH_MM });
+  const reachCtx = regionContext({ ...region, maxReachMm: DEFAULT_REACH_MM }, ON_KERNEL);
   return decisionCost(END_DISK_DECISIONS, () => {
     let issues = 0;
     for (let k = 0; k < END_DISK_DECISIONS; k++)

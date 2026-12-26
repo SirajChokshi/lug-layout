@@ -2,6 +2,7 @@ import { lduFromMm } from "@brr/math";
 import { TABLE_NUMBER_MAX, tableFitsType } from "@brr/schema/world";
 import {
   regionAroundEach,
+  type BoundsGrower,
   type LduRect,
   type PlanRegion,
   type PlanTable,
@@ -211,18 +212,121 @@ function retypedTable(table: PlanTable, before?: TableType, after?: TableType): 
   };
 }
 
+interface Span {
+  readonly from: number;
+  readonly to: number;
+}
+
+interface GrownTable {
+  readonly along: Span;
+  readonly across: Span;
+  readonly growth: number;
+}
+
+interface TableLink {
+  readonly first: number;
+  readonly second: number;
+  readonly apart: number;
+}
+
+const spanX = ({ rect }: PlanTable): Span => ({ from: rect.x, to: rect.x + rect.width });
+const spanZ = ({ rect }: PlanTable): Span => ({ from: rect.z, to: rect.z + rect.depth });
+
+function spansOverlap(a: Span, b: Span): boolean {
+  return a.from < b.to && b.from < a.to;
+}
+
+function spansMeet(a: Span, b: Span): boolean {
+  return a.to === b.from || b.to === a.from;
+}
+
+function flushLinks(tables: ReadonlyArray<GrownTable>): ReadonlyArray<TableLink> {
+  const butted: TableLink[] = [];
+  const level: TableLink[] = [];
+  const stepped: TableLink[] = [];
+  tables.forEach((a, first) => {
+    tables.forEach((b, second) => {
+      if (a.along.to === b.along.from && spansOverlap(a.across, b.across)) {
+        butted.push({ first, second, apart: a.growth });
+      }
+      if (first >= second || !spansMeet(a.across, b.across) || !spansOverlap(a.along, b.along)) {
+        return;
+      }
+      if (a.along.from === b.along.from) level.push({ first, second, apart: 0 });
+      else if (a.along.to === b.along.to) {
+        level.push({ first, second, apart: a.growth - b.growth });
+      } else stepped.push({ first, second, apart: 0 });
+    });
+  });
+  return [...butted, ...level, ...stepped];
+}
+
+function slidesKeepingFlush(tables: ReadonlyArray<GrownTable>): ReadonlyArray<number> {
+  const group = tables.map((_table, i) => i);
+  const slide = tables.map(() => 0);
+  for (const { first, second, apart } of flushLinks(tables)) {
+    const joined = group[second];
+    if (group[first] === joined) continue;
+    const by = (slide[first] ?? 0) + apart - (slide[second] ?? 0);
+    group.forEach((of, i) => {
+      if (of !== joined) return;
+      group[i] = group[first] ?? of;
+      slide[i] = (slide[i] ?? 0) + by;
+    });
+  }
+  const held = new Map<number, number>();
+  tables.forEach(({ along }, i) => {
+    const of = group[i] ?? i;
+    const kept = tables[held.get(of) ?? i];
+    if (!held.has(of) || (kept && along.from < kept.along.from)) held.set(of, i);
+  });
+  return slide.map((by, i) => by - (slide[held.get(group[i] ?? i) ?? i] ?? 0));
+}
+
+function keptFlush(
+  before: ReadonlyArray<PlanTable>,
+  resized: ReadonlyArray<PlanTable>,
+): ReadonlyArray<PlanTable> {
+  const slides = (
+    along: (table: PlanTable) => Span,
+    across: (table: PlanTable) => Span,
+  ): ReadonlyArray<number> =>
+    slidesKeepingFlush(
+      before.map((table, i) => ({
+        along: along(table),
+        across: across(table),
+        growth: along(resized[i] ?? table).to - along(table).to,
+      })),
+    );
+  const slideX = slides(spanX, spanZ);
+  const slideZ = slides(spanZ, spanX);
+  return resized.map((table, i) => {
+    const x = slideX[i] ?? 0;
+    const z = slideZ[i] ?? 0;
+    if (x === 0 && z === 0) return table;
+    return { ...table, rect: { ...table.rect, x: table.rect.x + x, z: table.rect.z + z } };
+  });
+}
+
 export function retypedRegion(
   region: PlanRegion,
   before: ReadonlyArray<TableType>,
   after: ReadonlyArray<TableType>,
+  grow: BoundsGrower,
 ): PlanRegion {
-  const tables = region.footprint.tables.map((table) =>
+  const placed = region.footprint.tables;
+  const resized = placed.map((table) =>
     table.typeId === undefined
       ? table
       : retypedTable(table, typeOf(table, before), typeOf(table, after)),
   );
-  if (tables.every((table, i) => table === region.footprint.tables[i])) return region;
-  return regionAroundEach({ ...region, footprint: { ...region.footprint, tables } }, "tables");
+  if (resized.every((table, i) => table === placed[i])) return region;
+  const tables = keptFlush(placed, resized);
+  return regionAroundEach(
+    { ...region, footprint: { ...region.footprint, tables } },
+    "tables",
+    grow,
+  );
 }
 
 export function placedTableCounts(region: PlanRegion): ReadonlyMap<number, number> {

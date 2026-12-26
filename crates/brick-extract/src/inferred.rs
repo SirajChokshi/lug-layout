@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::f64::consts::SQRT_2;
 use std::rc::Rc;
 
 use serde_json::{json, Value};
@@ -7,7 +8,7 @@ use serde_json::{json, Value};
 use brick_geom::circle::{
     covers_circle as covers_exactly, half_turned, ArcSpan, Bearing, Direction,
 };
-use brick_ldraw::flatten::Flattener;
+use brick_ldraw::flatten::{Flattened, Flattener};
 use brick_ldraw::ldraw::{self, ExactNumbers, Line};
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::pieces::{PieceMap, PieceNumbering};
@@ -19,15 +20,19 @@ use brick_math::exact::{Decimal, Exact, ExactAffine};
 use brick_math::trig::{cos, sin};
 
 use super::axle::{AxleFound, AxleMiss, AxleProbe};
+use super::bore::{
+    measured_interior, BoreSection, BoreShape, HoleMouth, Interior, InteriorEnd, InteriorMiss,
+};
 use super::meta::{parse_metas, Meta};
-use super::primitive::{InnerEnd, SplitHole};
+use super::primitive::{HolePair, InnerEnd, SplitHole};
 use super::profile::Profile;
 use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
+use super::technic::is_circular_primitive;
 use super::{finished, Issue};
 use brick_connect::NO_PIECE;
 use brick_connect::{
-    joined_pieces, Caps, Connector, Gender, MatingFace, Scaling, Section, SectionShape, Shape,
-    Source, Status,
+    joined_pieces, Caps, Connector, FaceSection, Gender, MatingFace, Scaling, Section,
+    SectionShape, Shape, Source, Status, AXLE, ROUND, SQUARE,
 };
 use brick_math::identify::{
     decimal_sixteenths, identified, identifies, sixteenth, sixteenths, IDENTIFY_LDU,
@@ -147,9 +152,11 @@ impl SectionVocabulary {
         mut sizes: Vec<(Gender, SectionShape, f64)>,
         mut lengths: Vec<(SectionShape, f64)>,
     ) -> Self {
-        sizes.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+        brick_math::sort_by(&mut sizes, |a, b| {
+            (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2))
+        });
         sizes.dedup();
-        lengths.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        brick_math::sort_by(&mut lengths, |a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         lengths.dedup();
         SectionVocabulary { sizes, lengths }
     }
@@ -210,6 +217,25 @@ impl SectionVocabulary {
     fn unique(mut found: impl Iterator<Item = f64>) -> Option<f64> {
         let first = found.next()?;
         found.next().is_none().then_some(first)
+    }
+
+    pub fn sphere_size(&self, gender: Gender, measured: f64) -> Option<f64> {
+        self.size(gender, SectionShape::Round, measured)
+    }
+
+    pub fn sphere_sizes(&self, gender: Gender) -> Vec<f64> {
+        let mate = match gender {
+            Gender::Male => Gender::Female,
+            Gender::Female => Gender::Male,
+        };
+        let mut sizes: Vec<f64> = self
+            .sizes
+            .iter()
+            .filter(|(g, s, _)| *g == mate && *s == SectionShape::Round)
+            .map(|(_, _, v)| *v)
+            .collect();
+        sizes.dedup();
+        sizes
     }
 
     fn size(&self, gender: Gender, shape: SectionShape, measured: f64) -> Option<f64> {
@@ -317,6 +343,7 @@ struct Placed {
 
 struct Prepared {
     solid: Option<Solid>,
+    mesh: Option<Flattened>,
     runs: Vec<Run>,
     inward_walls: Vec<InwardWall>,
     issues: Vec<Issue>,
@@ -450,6 +477,23 @@ fn face_probe(face: &MatingFace) -> Option<Probe> {
     })
 }
 
+fn plug_probe(face: &MatingFace) -> Option<Probe> {
+    let entrance = face_probe(face)?;
+    Some(Probe {
+        inward: -entrance.inward,
+        ..entrance
+    })
+}
+
+fn drawn_reach(section: &FaceSection) -> Option<f64> {
+    let outermost = match section.code {
+        ROUND | AXLE => section.size,
+        SQUARE => section.size * SQRT_2,
+        _ => return None,
+    };
+    Some(outermost + IDENTIFY_LDU)
+}
+
 fn inner_end(solid: &Solid, hole: &SplitHole) -> Option<InnerEnd> {
     let axis = aligned_axis(hole.into_gap)?;
     let radius = hole.bore_radius;
@@ -474,11 +518,88 @@ fn inner_end(solid: &Solid, hole: &SplitHole) -> Option<InnerEnd> {
     (faces_back && beyond < across_the_gap.1).then_some(InnerEnd::Closed { beyond })
 }
 
+fn mouth_of(hole: &SplitHole) -> HoleMouth {
+    HoleMouth {
+        point: hole.mouth,
+        inward: hole.into_gap,
+        counterbore_radius: hole.counterbore.radius,
+        counterbore_length: hole.counterbore.length,
+        bore_radius: hole.bore_radius,
+        far: hole.far,
+    }
+}
+
+fn bore_section(section: BoreSection) -> Section {
+    match section.shape {
+        BoreShape::Round { radius } => Section {
+            shape: SectionShape::Round,
+            radius,
+            length: section.length,
+        },
+        BoreShape::Axle { tip } => Section {
+            shape: SectionShape::Axle,
+            radius: tip,
+            length: section.length,
+        },
+    }
+}
+
+fn interior_of(
+    mesh: &Flattened,
+    hole: &SplitHole,
+    axle_outline: &[[f64; 2]],
+) -> Result<Interior, InteriorMiss> {
+    if aligned_axis(hole.into_gap).is_none() {
+        return Err(InteriorMiss::Refused);
+    }
+    measured_interior(&mesh.triangles, &mesh.spans, &mouth_of(hole), axle_outline)
+}
+
+fn measured_end(
+    mesh: &Flattened,
+    hole: &SplitHole,
+    axle_outline: &[[f64; 2]],
+) -> Result<Connector, InteriorMiss> {
+    let interior = interior_of(mesh, hole, axle_outline)?;
+    let caps = match interior.end {
+        InteriorEnd::Blind => Caps::One,
+        InteriorEnd::Open | InteriorEnd::Through => Caps::None,
+    };
+    Ok(hole.measured(
+        interior.sections.into_iter().map(bore_section).collect(),
+        caps,
+    ))
+}
+
+fn measured_through(
+    mesh: &Flattened,
+    ends: &[SplitHole; 2],
+    axle_outline: &[[f64; 2]],
+) -> Option<Connector> {
+    let [a, b] = ends;
+    let front = interior_of(mesh, a, axle_outline)
+        .ok()
+        .filter(|i| i.end == InteriorEnd::Through)?;
+    interior_of(mesh, b, axle_outline)
+        .ok()
+        .filter(|i| i.end == InteriorEnd::Through)?;
+    let mut sections: Vec<Section> = front.sections.iter().copied().map(bore_section).collect();
+    if let Some(first) = sections.first_mut() {
+        first.length -= a.counterbore.length;
+    }
+    let between = sections
+        .into_iter()
+        .filter(|section| section.length > 0.0)
+        .collect();
+    Some(a.measured_through(b, between))
+}
+
 pub struct InferredFeatures<'a, L: Library + ?Sized> {
     library: &'a L,
     vocabulary: SectionVocabulary,
     probe: StudProbe,
     axle: Option<AxleSizes>,
+    axle_outline: Vec<[f64; 2]>,
     units: HashMap<String, Option<Rc<UnitRound>>>,
     rounds: HashMap<String, Rc<Vec<RoundRef>>>,
     prepared: Option<(String, Rc<Prepared>)>,
@@ -499,6 +620,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 reach: 0.0,
             },
             axle: None,
+            axle_outline: Vec::new(),
             units: HashMap::new(),
             rounds: HashMap::new(),
             prepared: None,
@@ -531,6 +653,9 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 run.to - run.from
             ))?;
         features.probe = StudProbe { radius, reach };
+        features.axle_outline = axle_section(library, AXLE_SECTION_PRIMITIVE)
+            .map(|profile| profile.outline().to_vec())
+            .unwrap_or_default();
         Ok(features)
     }
 
@@ -563,7 +688,8 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         let pieces = self.numbering.map(path);
         let mut flattener = Flattener::new(&borrowed, Lod::Standard, &[])
             .numbering_pieces(&pieces)
-            .exact_geometry();
+            .exact_geometry()
+            .recording_spans(&is_circular_primitive);
         let flattened = flattener.flatten(path);
         let mut issues: Vec<Issue> = flattener
             .malformed()
@@ -580,6 +706,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 });
                 Prepared {
                     solid: None,
+                    mesh: None,
                     runs: Vec::new(),
                     inward_walls: Vec::new(),
                     issues,
@@ -587,6 +714,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             }
             Ok(_) if malformed => Prepared {
                 solid: None,
+                mesh: None,
                 runs: Vec::new(),
                 inward_walls: Vec::new(),
                 issues,
@@ -607,6 +735,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 }));
                 Prepared {
                     solid: (!solid.is_empty()).then_some(solid),
+                    mesh: Some(flattened),
                     runs: placed.runs,
                     inward_walls: placed.inward_walls,
                     issues,
@@ -647,6 +776,10 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             })
     }
 
+    pub fn promote_grouped_balls(&self, path: &str, connectors: &mut [Connector]) {
+        super::grouped_balls::promote(self.library, path, connectors);
+    }
+
     pub fn openness(&mut self, path: &str, candidate: &Connector) -> Openness {
         let prepared = self.prepare(path);
         let Some(solid) = &prepared.solid else {
@@ -683,6 +816,39 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
     }
 
+    pub fn undrawn_plug(&mut self, path: &str, face: &MatingFace) -> bool {
+        let prepared = self.prepare(path);
+        let Some(solid) = &prepared.solid else {
+            return false;
+        };
+        let Some(root) = plug_probe(face) else {
+            return false;
+        };
+        let mut length = 0.0;
+        let mut widest = 0.0_f64;
+        for section in &face.sections {
+            let Some(reach) = drawn_reach(section) else {
+                return false;
+            };
+            let within = (
+                length + IDENTIFY_LDU,
+                length + section.length - IDENTIFY_LDU,
+            );
+            if solid.comes_within(&root, within, reach, reach) {
+                return false;
+            }
+            length += section.length;
+            widest = widest.max(reach);
+        }
+        if length <= 2.0 * IDENTIFY_LDU {
+            return false;
+        }
+        let mut middle = root;
+        middle.entrance[root.axis] += root.inward * length / 2.0;
+        let above = solid.floor(&middle, widest);
+        !above.depth.is_finite() || above.faces_probe == Some(true)
+    }
+
     pub fn open(&mut self, path: &str, candidates: Vec<Connector>) -> Inference {
         let prepared = self.prepare(path);
         let mut inference = Inference::default();
@@ -704,20 +870,75 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         inference
     }
 
-    pub fn hole_inner_ends(&mut self, path: &str, holes: Vec<SplitHole>) -> Inference {
+    pub fn hole_inner_ends(&mut self, path: &str, pairs: Vec<HolePair>) -> Inference {
         let prepared = self.prepare(path);
         let mut inference = Inference::default();
-        for hole in holes {
-            match prepared
-                .solid
-                .as_ref()
-                .and_then(|solid| inner_end(solid, &hole))
-            {
-                Some(end) => self.identified(hole.with_inner_end(end), &mut inference),
-                None => inference.issues.push(Issue::UndrawnHoleInterior {
-                    primitive: hole.primitive,
-                    origin: hole.mouth,
-                }),
+        for pair in pairs {
+            let read: [Option<InnerEnd>; 2] = [0, 1].map(|k| {
+                pair.split
+                    .then(|| {
+                        prepared
+                            .solid
+                            .as_ref()
+                            .and_then(|solid| inner_end(solid, &pair.ends[k]))
+                    })
+                    .flatten()
+            });
+            let mesh = prepared.mesh.as_ref();
+            if let (Some(mesh), [None, None]) = (mesh, read) {
+                if let Some(through) = measured_through(mesh, &pair.ends, &self.axle_outline) {
+                    self.identified(through, &mut inference);
+                    continue;
+                }
+            }
+            let measured: [Option<Result<Connector, InteriorMiss>>; 2] = [0, 1].map(|k| {
+                read[k].is_none().then(|| {
+                    mesh.map_or(Err(InteriorMiss::Refused), |mesh| {
+                        measured_end(mesh, &pair.ends[k], &self.axle_outline)
+                    })
+                })
+            });
+            let pair_refused = !pair.split
+                && measured
+                    .iter()
+                    .flatten()
+                    .any(|m| matches!(m, Err(miss) if *miss != InteriorMiss::Closed));
+            for (k, hole) in pair.ends.into_iter().enumerate() {
+                let connector = match (read[k], &measured[k]) {
+                    (Some(end), _) => Ok(hole.clone().with_inner_end(end)),
+                    (None, Some(Ok(_))) if pair_refused => Err(InteriorMiss::Refused),
+                    (None, Some(Ok(connector))) => Ok(connector.clone()),
+                    (None, Some(Err(miss))) => Err(*miss),
+                    (None, None) => Err(InteriorMiss::Refused),
+                };
+                match connector {
+                    Ok(connector) => self.identified(connector, &mut inference),
+                    Err(InteriorMiss::Unidentified { size, length }) => {
+                        inference.issues.push(Issue::Uninferred {
+                            origin: hole.mouth,
+                            reason: Uninferred::UnidentifiedSize { size, length },
+                        });
+                        if pair.split || k == 0 {
+                            inference.issues.push(Issue::UndrawnHoleInterior {
+                                primitive: hole.primitive,
+                                origin: hole.mouth,
+                            });
+                        }
+                    }
+                    Err(InteriorMiss::Closed) => {
+                        inference.issues.push(Issue::UndrawnHoleInterior {
+                            primitive: hole.primitive,
+                            origin: hole.mouth,
+                        })
+                    }
+                    Err(InteriorMiss::Refused) if pair.split || k == 0 => {
+                        inference.issues.push(Issue::UndrawnHoleInterior {
+                            primitive: hole.primitive,
+                            origin: hole.mouth,
+                        })
+                    }
+                    Err(InteriorMiss::Refused) => {}
+                }
             }
         }
         let kept = std::mem::take(&mut inference.connectors);
@@ -764,7 +985,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             .filter_map(|run| self.male(solid, run, &mut flanks))
             .collect();
         let mut flank_keys: Vec<&FlankKey> = flanks.keys().collect();
-        flank_keys.sort();
+        brick_math::sort(&mut flank_keys);
         for flank in flank_keys {
             report_unanchored(&flanks[flank], &mut inference);
         }
@@ -1604,7 +1825,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             .map(|e| (Gender::Female, e))
             .chain(by_key(bare).into_iter().map(|e| (Gender::Male, e)))
             .collect();
-        lines.sort_by(|a, b| {
+        brick_math::sort_by(&mut lines, |a, b| {
             let first = |e: &AxleEnds| e.iter().flatten().next().map(|(p, _)| p.entrance);
             first(&a.1)
                 .partial_cmp(&first(&b.1))
@@ -1702,7 +1923,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             }
         }
         let mut lines: Vec<[Option<Probe>; 2]> = by_key(lines);
-        lines.sort_by(|a, b| {
+        brick_math::sort_by(&mut lines, |a, b| {
             let first = |e: &[Option<Probe>; 2]| e.iter().flatten().next().map(|p| p.entrance);
             first(a)
                 .partial_cmp(&first(b))
@@ -1815,7 +2036,7 @@ impl WholeBore {
             })
             .filter(|&stop| stop > IDENTIFY_LDU)
             .collect();
-        stops.sort_by(f64::total_cmp);
+        brick_math::sort_by(&mut stops, f64::total_cmp);
         let mut length = 0.0;
         let mut pieces = Vec::new();
         let mut drawn = Vec::new();
@@ -1862,6 +2083,8 @@ fn plan_reach(radius: f64) -> f64 {
     radius + HALF_GRID_LDU + IDENTIFY_LDU
 }
 
+const AXLE_SECTION_PRIMITIVE: &str = "p/axleend.dat";
+
 pub(super) fn axle_section<L: Library + ?Sized>(
     library: &L,
     probe_part: &str,
@@ -1896,7 +2119,7 @@ pub(super) fn axle_section<L: Library + ?Sized>(
 
 pub(super) fn by_key<K: Ord, V>(map: HashMap<K, V>) -> Vec<V> {
     let mut entries: Vec<(K, V)> = map.into_iter().collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    brick_math::sort_by(&mut entries, |a, b| a.0.cmp(&b.0));
     entries.into_iter().map(|(_, value)| value).collect()
 }
 
@@ -1907,9 +2130,11 @@ fn runs(
     let mut runs = Vec::new();
     let mut inward_walls = Vec::new();
     let mut walls: Vec<(WallKey, Vec<Band>)> = walls.into_iter().collect();
-    walls.sort_by_key(|(key, _)| *key);
+    brick_math::sort_by_key(&mut walls, |(key, _)| *key);
     for ((axis, _, _, _, facing), mut pieces) in walls {
-        pieces.sort_by(|a, b| a.from.total_cmp(&b.from).then(a.to.total_cmp(&b.to)));
+        brick_math::sort_by(&mut pieces, |a, b| {
+            a.from.total_cmp(&b.from).then(a.to.total_cmp(&b.to))
+        });
         let mut bands: Vec<Band> = Vec::new();
         for piece in pieces {
             match bands.last_mut() {
@@ -1973,7 +2198,7 @@ fn runs(
         }
         runs.extend(current);
     }
-    runs.sort_by(|a, b| {
+    brick_math::sort_by(&mut runs, |a, b| {
         (a.axis, a.center, a.from, a.radius, a.facing)
             .partial_cmp(&(b.axis, b.center, b.from, b.radius, b.facing))
             .unwrap_or(std::cmp::Ordering::Equal)

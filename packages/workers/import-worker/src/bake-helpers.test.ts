@@ -289,6 +289,8 @@ it("rejects a pending bake when the helper's end of the port closes", async () =
 it("a helper bakes from exactly the records each request offers, resending one it dropped", async () => {
   const offered: Array<ReadonlyMap<string, Uint8Array> | null> = [];
   const recording = {
+    useFlexibleDonors: () => undefined,
+    donorTable: () => null,
     bakeWithReply: (_request: unknown, _library: unknown, records: RecordFiles | null) => {
       offered.push(records === null ? null : new Map(records.files));
       return { outcome: { status: "failed", message: "not baked" }, reply: new Uint8Array() };

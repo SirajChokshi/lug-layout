@@ -49,6 +49,7 @@ test("the plan's seam check tallies a user's own modules butted at the seam betw
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await editor.zoom(900);
   await editor.drawTable(...LEFT_TABLE);
   await editor.drawTable(...RIGHT_TABLE);
@@ -62,7 +63,7 @@ test("the plan's seam check tallies a user's own modules butted at the seam betw
   await editor.placeAt(module.item, RIGHT_MODULE);
   await editor.escape();
   await editor.chooseMode("plan");
-  const seamCheck = page.locator('.plan-checks > li[data-check="seam"]');
+  const seamCheck = page.locator('.layout-checks .plan-checks > li[data-check="seam"]');
   const tally = seamCheck.locator(".plan-seams");
   await expect(tally).toHaveText("Seams: 0 joined · 1 butted");
   await expect(seamCheck).toHaveAttribute("data-check-errors", "0");
@@ -87,6 +88,7 @@ test("a user's own modules butted at the seam between two tables, with empty Tec
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await editor.zoom(900);
   await editor.drawTable(...LEFT_TABLE);
   await editor.drawTable(...RIGHT_TABLE);
@@ -104,7 +106,7 @@ test("a user's own modules butted at the seam between two tables, with empty Tec
   await editor.escape();
   const placed = await editor.poses();
   await editor.chooseMode("plan");
-  const seamCheck = page.locator('.plan-checks > li[data-check="seam"]');
+  const seamCheck = page.locator('.layout-checks .plan-checks > li[data-check="seam"]');
   const tally = seamCheck.locator(".plan-seams");
   await expect(tally).toHaveText("Seams: 1 joined · 0 butted");
   await page.screenshot({ path: test.info().outputPath("joined-by-parts.png") });

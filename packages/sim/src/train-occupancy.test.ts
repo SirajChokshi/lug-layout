@@ -198,17 +198,32 @@ function crossingWithALobe(): Piece[] {
   ];
 }
 
+const LEAD_PIECES = 4;
+const LEG_PIECES = 8;
+const THROUGH_EDGE = 2 * LEAD_PIECES;
+const FIRST_STRAIGHT_LEG_EDGE = THROUGH_EDGE + 4;
+const FIRST_BRANCH_EDGE = FIRST_STRAIGHT_LEG_EDGE + 2 * LEG_PIECES;
+
+function branchingLine(): Piece[] {
+  const lead = straights(ORIGIN, LEAD_PIECES);
+  const points = pieceFrom(at(at(lead, LEAD_PIECES - 1).ends, 1), [straight(640), curve(800)]);
+  return [
+    ...lead,
+    points,
+    ...straights(at(points.ends, 1), LEG_PIECES),
+    ...straights(at(points.ends, 2), LEG_PIECES),
+  ];
+}
+
+function alongStraights(sim: Simulation, train: number): number {
+  return ((sim.trainEdge[train] ?? 0) / 2) * STRAIGHT_LDU + (sim.trainOffset[train] ?? 0);
+}
+
 describe("track a parked train has not reached", () => {
   it("leaves a switch just ahead of a parked train free to throw, and locks it once the train moves", () => {
-    const lead = straights(ORIGIN, 4);
-    const points = pieceFrom(at(at(lead, 3).ends, 1), [straight(640), curve(800)]);
-    const pieces = [
-      ...lead,
-      points,
-      ...straights(at(points.ends, 1), 3),
-      ...straights(at(points.ends, 2), 3),
-    ];
-    const parked = session(pieces, [{ cars: 1, edge: 6, offsetLdu: STRAIGHT_LDU - 10 }]);
+    const parked = session(branchingLine(), [
+      { cars: 1, edge: 2 * (LEAD_PIECES - 1), offsetLdu: STRAIGHT_LDU - 10 },
+    ]);
     advance(parked.simulation, 1);
     expect(parked.apply({ kind: "switch", switchIndex: 0, state: 1 })).toBe(true);
     parked.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 100 });
@@ -294,6 +309,153 @@ describe("a piece with points at every end", () => {
     over.apply({ kind: "drive", train: 0, signedSpeedLduPerS: -200 });
     advance(sim, 12);
     expect(sim.trainEdge[0]).toBeLessThan(2 * 6);
+  });
+});
+
+describe("the track under a train", () => {
+  const ON_THE_BRANCH = { cars: 2, edge: FIRST_BRANCH_EDGE + 2, offsetLdu: 300 };
+
+  it("lets a train back off a branch whose switch is set straight, past a train on the straight leg", () => {
+    const both = session(branchingLine(), [
+      ON_THE_BRANCH,
+      { cars: 1, edge: FIRST_STRAIGHT_LEG_EDGE + 2, offsetLdu: STRAIGHT_LDU },
+    ]);
+    const sim = both.simulation;
+    both.apply({ kind: "drive", train: 0, signedSpeedLduPerS: -100 });
+    advance(sim, 1);
+    expect(sim.facing(0)).toBe(-1);
+    expect(sim.trainSpeed[0]).toBe(100);
+  });
+
+  it("stays guarded on a branch whose switch is set straight once the train has turned round", () => {
+    const both = session(branchingLine(), [
+      ON_THE_BRANCH,
+      { cars: 1, edge: FIRST_BRANCH_EDGE + 2 * (LEG_PIECES - 3) + 1, offsetLdu: 100 },
+    ]);
+    const sim = both.simulation;
+    expect(both.apply({ kind: "reverse", train: 0 })).toBe(true);
+    both.apply({ kind: "drive", train: 1, signedSpeedLduPerS: TOP_SPEED });
+    advance(sim, 15);
+    expect(sim.trainSpeed[1]).toBe(0);
+    expect(sim.trainEdge[1]).toBe(ON_THE_BRANCH.edge + 1);
+    expect(sim.trainOffset[1]).toBeCloseTo(STRAIGHT_LDU - ON_THE_BRANCH.offsetLdu, 3);
+  });
+
+  it("keeps a switch locked under a train after the train in front has left the same switch", () => {
+    const both = session(branchingLine(), [
+      { cars: 1, edge: FIRST_STRAIGHT_LEG_EDGE, offsetLdu: 200 },
+      { cars: 1, edge: THROUGH_EDGE, offsetLdu: 200 },
+    ]);
+    both.apply({ kind: "drive", train: 0, signedSpeedLduPerS: TOP_SPEED });
+    advance(both.simulation, 10);
+    expect(both.simulation.trainEdge[0]).toBeGreaterThan(FIRST_STRAIGHT_LEG_EDGE + 2);
+    expect(both.apply({ kind: "switch", switchIndex: 0, state: 1 })).toBe(false);
+  });
+
+  it("is guarded again behind a train put back on the rails", () => {
+    const pieces = 12;
+    const end = session(
+      straights(ORIGIN, pieces),
+      [
+        { cars: 1, edge: 2 * (pieces - 1), offsetLdu: 0 },
+        { cars: 1, edge: 8, offsetLdu: 0 },
+      ],
+      "derail",
+    );
+    const sim = end.simulation;
+    end.apply({ kind: "drive", train: 0, signedSpeedLduPerS: TOP_SPEED });
+    advance(sim, 10);
+    expect(end.apply({ kind: "rerail", train: 0 })).toBe(true);
+    end.apply({ kind: "drive", train: 1, signedSpeedLduPerS: TOP_SPEED });
+    advance(sim, 20);
+    expect(sim.trainSpeed[1]).toBe(0);
+    expect(alongStraights(sim, 1)).toBeCloseTo(pieces * STRAIGHT_LDU - CAR.lengthLdu, 3);
+    end.apply({ kind: "drive", train: 0, signedSpeedLduPerS: -100 });
+    advance(sim, 1);
+    expect(sim.facing(0)).toBe(-1);
+  });
+
+  it("lets a train turn round while another is pressed up against it on a curve", () => {
+    const pieces = run(
+      ORIGIN,
+      Array.from({ length: 14 }, () => curve(800)),
+    );
+    for (let offsetLdu = 0; offsetLdu < 300; offsetLdu += 20) {
+      const pressed = session(pieces, [
+        { cars: 2, edge: 18, offsetLdu },
+        { cars: 1, edge: 8, offsetLdu },
+      ]);
+      const sim = pressed.simulation;
+      pressed.apply({ kind: "drive", train: 1, signedSpeedLduPerS: TOP_SPEED });
+      advance(sim, 10);
+      pressed.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 100 });
+      advance(sim, 4 / SIM_TICK_HZ);
+      pressed.apply({ kind: "drive", train: 0, signedSpeedLduPerS: -100 });
+      advance(sim, 1);
+      expect(sim.facing(0)).toBe(-1);
+    }
+  });
+});
+
+describe("two trains on one line", () => {
+  it("lets a train drive right up to one that has stopped with its rear just past a joint", () => {
+    const short: number[] = [];
+    for (let offsetLdu = 0; offsetLdu < STRAIGHT_LDU; offsetLdu += 10) {
+      const both = session(straights(ORIGIN, 24), [
+        { cars: 1, edge: 24, offsetLdu },
+        { cars: 1, edge: 4, offsetLdu: 0 },
+      ]);
+      const sim = both.simulation;
+      both.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 100 });
+      advance(sim, 3);
+      both.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 0 });
+      advance(sim, 1);
+      both.apply({ kind: "drive", train: 1, signedSpeedLduPerS: TOP_SPEED });
+      advance(sim, 20);
+      const gapLdu = alongStraights(sim, 0) - CAR.lengthLdu - alongStraights(sim, 1);
+      if (gapLdu > 1) short.push(gapLdu);
+    }
+    expect(short).toEqual([]);
+  });
+
+  it("brakes both trains in time when they meet head-on, instead of stopping one dead", () => {
+    const pieceLdu = 2 * STRAIGHT_LDU;
+    const pieces = run(
+      ORIGIN,
+      Array.from({ length: 20 }, () => straight(pieceLdu)),
+    );
+    const hardest = [0, 0];
+    for (let offsetLdu = 0; offsetLdu < pieceLdu; offsetLdu += 40) {
+      const both = session(pieces, [
+        { cars: 1, edge: 2, offsetLdu: 0 },
+        { cars: 1, edge: 2 * (pieces.length - 3) + 1, offsetLdu },
+      ]);
+      const sim = both.simulation;
+      const along = [0, 0];
+      const speed = [0, 0];
+      const step = (train: number): void => {
+        const edge = sim.trainEdge[train] ?? 0;
+        const passed = train === 0 ? edge >> 1 : pieces.length - 1 - (edge >> 1);
+        const now = passed * pieceLdu + (sim.trainOffset[train] ?? 0);
+        const moved = (now - (along[train] ?? 0)) * SIM_TICK_HZ;
+        hardest[train] = Math.max(hardest[train] ?? 0, (speed[train] ?? 0) - moved);
+        along[train] = now;
+        speed[train] = moved;
+      };
+      both.apply({ kind: "drive", train: 0, signedSpeedLduPerS: TOP_SPEED });
+      both.apply({ kind: "drive", train: 1, signedSpeedLduPerS: TOP_SPEED });
+      sim.step();
+      step(0);
+      step(1);
+      speed.fill(0);
+      for (let tick = 0; tick < 25 * SIM_TICK_HZ; tick++) {
+        sim.step();
+        step(0);
+        step(1);
+      }
+      expect([sim.trainSpeed[0], sim.trainSpeed[1]]).toEqual([0, 0]);
+    }
+    expect(Math.max(...hardest)).toBeLessThan(TOP_SPEED / 6);
   });
 });
 
