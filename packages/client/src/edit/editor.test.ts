@@ -21202,6 +21202,59 @@ it("cancels an import the part library never answers, with the rest of the files
   });
 }, 120_000);
 
+it("keeps a slow import running while Escape first calls off a fill and then puts the held part down, and stops the import once the builder's hands are empty", async () => {
+  let unanswered = 0;
+  const mirror: FetchFunction = async (url) => {
+    if (url.endsWith("/3001.dat")) {
+      unanswered += 1;
+      await new Promise<never>(() => undefined);
+    }
+    return pinnedMirror(url);
+  };
+  const { editor, backend, container } = await startImportingEditor(undefined, [], mirror);
+  const input = container.get(INPUT_CONTROLLER);
+  const importing = editor.importModelFiles([pickedFile("my-signal-box.ldr", SIGNAL_BOX)]);
+  await vi.waitFor(() => expect(unanswered).toBe(1));
+  await chosen(editor, BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  backend.aim(1900, 1900);
+  editor.pointerMove(0, 0);
+  editor.dragMove(0, 0);
+  const shown = () => {
+    const { modelImport, fillDraft, activeItem } = editor.snapshot();
+    return { import: modelImport?.status, filling: fillDraft !== null, held: activeItem };
+  };
+  const escape = () => {
+    input.keyDown({
+      key: "Escape",
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      repeat: false,
+      composing: false,
+      timeStampMs: 0,
+      focus: LAYOUT_FOCUS,
+    });
+    return shown();
+  };
+
+  const steps = [shown(), escape(), escape()];
+  escape();
+  await (
+    await importing
+  ).reported;
+
+  expect(steps).toEqual([
+    { import: "importing", filling: true, held: BASEPLATE },
+    { import: "importing", filling: false, held: BASEPLATE },
+    { import: "importing", filling: false, held: null },
+  ]);
+  expect(saidLast(container.get(OUTCOMES))?.detail).toBe("you cancelled the import");
+}, 120_000);
+
 const MY_PLATE_HUT = [
   "0 My plate hut",
   "0 Name: my-plate-hut.ldr",
