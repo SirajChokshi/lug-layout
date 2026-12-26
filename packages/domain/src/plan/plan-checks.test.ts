@@ -141,6 +141,17 @@ describe("seams between two tables pushed together", () => {
     expect(checkPlan(sideBySide, flush, null, ON_KERNEL).issues).toEqual([]);
   });
 
+  it("lets a footing reach past the seam by no more than the plan's allowed overhang, as it may past a table's free edge", () => {
+    const allowing = { ...sideBySide, maxOverhangMm: 8 };
+    const within = placed(0, 992, 500);
+    const beyond = placed(1, 996, 700);
+
+    const allowed = checkPlan(allowing, [within, beyond], null, ON_KERNEL).issues;
+    const strict = checkPlan(sideBySide, [within], null, ON_KERNEL).issues;
+    expect(rulesOf(allowed)).toEqual([["seam", [1]]]);
+    expect(rulesOf(strict)).toEqual([["seam", [0]]]);
+  });
+
   it("judges what stands on the table, so an overhang above the seam passes", () => {
     const roof = { footing: BRICK_FOOTING, occupancy: [-80, -20, 80, 20] };
     expect(checkPlan(sideBySide, [placed(0, 976, 500, roof)], null, ON_KERNEL).issues).toEqual([]);

@@ -168,7 +168,11 @@ export function EditorCanvas({
       readView(canvas, view);
       if (event.pointerType === TOUCH) leaveField();
       if (input.pointerDown(readPointer(pointer, event))) {
-        canvas.setPointerCapture(event.pointerId);
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch {
+          return;
+        }
       }
     };
     const onPointerMove = (event: PointerEvent): void => {

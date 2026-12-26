@@ -16,8 +16,17 @@ export {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
 } from "@brr/render";
+export {
+  DISPLAY_SKIRT_BLACK_SRGB,
+  DISPLAY_SKIRT_CREAM_SRGB,
+  DISPLAY_SKIRT_GREEN_SRGB,
+  DISPLAY_SKIRT_NAVY_SRGB,
+  DISPLAY_SKIRT_RED_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
+} from "@brr/render";
 export type { ILayoutMove, LayoutMoveState } from "./move/layout-move.ts";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
+export type { DisplayStyle } from "./ground/table-ground.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
 export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
 export type { ModelCredit } from "./scene/viewer-scene.ts";
@@ -96,6 +105,7 @@ export type {
   SelectionItemView,
   SelectionLabelPatch,
   SelectionLabels,
+  SelectionLayer,
   SelectionTally,
   SelectionView,
   TrackSelectionView,
@@ -218,6 +228,7 @@ export {
   type TableTypeInput,
   type VenueInput,
 } from "./plan/plan-service.ts";
+export { freeFloorSpot } from "./plan/next-table.ts";
 export type { IAnnotationService, NoteContents, NoteDocument } from "./notes/annotation-service.ts";
 export {
   DEFAULT_NOTE_STYLE,
@@ -399,6 +410,7 @@ export {
   MODEL_IMPORTER,
   PALETTE,
   PANEL_LAYOUT,
+  TOOL_TIPS,
   SIM_CLIENT,
   TRAIN_PLAY,
   SWITCH_ROUTES,
@@ -434,10 +446,14 @@ export { showcaseDrag, type ShowcaseDrag } from "./showcase/showcase-drag.ts";
 export type {
   ITrainPlay,
   PlayMissing,
+  PlayAutopilot,
   PlaySnapshot,
+  PlayStationView,
   PlayStatus,
   PlaySwitchView,
   PlayTrainView,
+  PlayRouteView,
+  PlayRouteLines,
 } from "./play/train-play.ts";
 export type {
   IStarterWorlds,
@@ -647,6 +663,8 @@ export { FOOTPRINT_FLOATS, boxInContext } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
 export type {
   IPlanTrackHeights,
+  PlanLevelRow,
+  PlanLevelView,
   TrackHeightKeyView,
   TrackHeightRow,
   TrackHeightSwatch,
@@ -742,7 +760,10 @@ export type {
   BomTotals,
   IBomService,
   IBomSource,
+  BudgetedItem,
   LeftOutLine,
+  LibraryBudget,
+  LibraryBudgetLedger,
   LsynthInput,
   LsynthLine,
   OwnVsBuyReport,
@@ -758,6 +779,8 @@ export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
+  BomLine,
+  BudgetCost,
   CatalogBom,
   StickerFold,
   OwnedParts,
@@ -791,3 +814,5 @@ export type { SetAssemblyHit, SetAssemblyView } from "./catalog/set-assemblies.t
 export type { IPaletteThumbnails, PaletteThumbnailsView } from "./catalog/palette-thumbnails.ts";
 export type { IPalette } from "./catalog/palette.ts";
 export type { IPanelLayout, PanelId } from "./panels/panel-layout.ts";
+export { TOOL_TIP_TEXTS, toolTipId } from "./commands/tool-tips.ts";
+export type { IToolTips, ToolTipId } from "./commands/tool-tips.ts";

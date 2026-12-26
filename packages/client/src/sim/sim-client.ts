@@ -45,6 +45,7 @@ function engineUnloaded(cause?: unknown): Error {
 export class SimWorkerProxy implements ISimClient {
   private connection: Connection | null;
   private latest: SimFrameMessage | null = null;
+  private unansweredLoads = 0;
 
   constructor(
     @inject(SIM_WORKER_FACTORY) private readonly startWorker: SimWorkerFactory,
@@ -69,7 +70,7 @@ export class SimWorkerProxy implements ISimClient {
       reject(engineUnloaded());
     });
     endpoint.listen((reply) => {
-      if (reply.kind !== "frame") return;
+      if (reply.kind !== "frame" || this.unansweredLoads > 0) return;
       const previous = this.latest;
       this.latest = reply.frame;
       if (previous) {
@@ -91,12 +92,17 @@ export class SimWorkerProxy implements ISimClient {
 
   async load(load: SimLoad): Promise<SimLoaded> {
     this.latest = null;
-    const engine = await this.engine.module("sim").catch((error: unknown) => {
-      throw error instanceof EngineModuleUnreachable ? engineUnloaded(error) : error;
-    });
-    const reply = await this.request({ kind: "load", load, engine });
-    if (reply.kind !== "loaded") throw unexpected(reply, "loaded");
-    return reply.loaded;
+    this.unansweredLoads++;
+    try {
+      const engine = await this.engine.module("sim").catch((error: unknown) => {
+        throw error instanceof EngineModuleUnreachable ? engineUnloaded(error) : error;
+      });
+      const reply = await this.request({ kind: "load", load, engine });
+      if (reply.kind !== "loaded") throw unexpected(reply, "loaded");
+      return reply.loaded;
+    } finally {
+      this.unansweredLoads--;
+    }
   }
 
   run(running: boolean): void {

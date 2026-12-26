@@ -384,6 +384,10 @@ export class NoticeService implements INotices {
     }
     this.smartTrack = smartTrack;
     if (openingFile !== this.openingFile) {
+      if (openingFile !== null && this.openingFile === null) {
+        this.errorBeforeImport = false;
+        this.show("outcome", null);
+      }
       const sameFile = openingFile !== null && openingFile.file === this.openingFile?.file;
       this.openingFile = openingFile;
       if (sameFile) this.retext("world-open", openingText(openingFile));

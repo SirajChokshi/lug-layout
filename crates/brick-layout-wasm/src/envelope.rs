@@ -41,6 +41,7 @@ pub struct Envelopes {
     outlines: Vec<Option<Outline>>,
     checks: Vec<Option<Check>>,
     pub(crate) out_floats: Vec<f64>,
+    out_routes: Vec<u32>,
 }
 
 fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
@@ -730,6 +731,7 @@ impl State {
             envelopes,
             outlines,
             out_floats,
+            out_routes,
             ..
         } = &mut self.envelopes;
         let Some(envelope) = envelopes.get(handle as usize).and_then(Option::as_ref) else {
@@ -752,7 +754,8 @@ impl State {
             return WORK_PENDING;
         }
         out_floats.clear();
-        envelope.outline_segments(outline, out_floats);
+        out_routes.clear();
+        envelope.outline_segments(outline, out_floats, out_routes);
         *entry = None;
         (out_floats.len() / SEGMENT_OUT_FLOATS) as i32
     }
@@ -816,6 +819,10 @@ impl State {
     pub fn out_floats(&mut self) -> usize {
         self.envelopes.out_floats.as_mut_ptr() as usize
     }
+
+    pub fn out_routes(&mut self) -> usize {
+        self.envelopes.out_routes.as_mut_ptr() as usize
+    }
 }
 
 #[allow(unsafe_code)]
@@ -875,6 +882,12 @@ pub extern "C" fn brr_layout_envelope_resume(handle: u32, units: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_envelope_outline(handle: u32, step: f64, pairs: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.envelope_outline(handle, step, pairs))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_envelope_outline_routes() -> usize {
+    STATE.with_borrow_mut(|state| state.out_routes())
 }
 
 #[allow(unsafe_code)]

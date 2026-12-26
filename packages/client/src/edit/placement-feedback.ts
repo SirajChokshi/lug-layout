@@ -28,6 +28,9 @@ import { mixedRailText } from "./mixed-rails.ts";
 import type { RailMismatch } from "./track-drag.ts";
 import { studsText } from "./size-labels.ts";
 import type { ScreenSide, StreetFacing } from "./street-facing.ts";
+import type { TrackRoom } from "./track-drawing.ts";
+import { trackRoomText, trackRoomWarns } from "./track-room-text.ts";
+import type { CoupledEnd } from "../trains/rail-yard.ts";
 
 export type PlacementTone = "fits" | "mates" | "warns" | "refused" | "pending" | "waiting";
 
@@ -75,13 +78,21 @@ export interface PlacementFeedback {
   readonly lines: ReadonlyArray<PlacementLine>;
 }
 
+export interface RailCoupling {
+  readonly end: CoupledEnd;
+  readonly train: string;
+}
+
 interface PlacementHoverInput {
   readonly refusal: string | null;
   readonly waiting?: string | null;
+  readonly onRails?: boolean;
+  readonly couples?: RailCoupling | null;
   readonly placement: PlacementHover | null;
   readonly streetFacing?: StreetFacing | null;
   readonly plan?: ReadonlyArray<HeldPlanHint>;
   readonly pastStage?: boolean;
+  readonly trackRoom?: TrackRoom | null;
 }
 
 type PlacementGestureView =
@@ -100,6 +111,11 @@ type HeldGroupGesture = Extract<
   PlacementGestureView,
   { readonly kind: "move" | "paste" | "train" }
 >;
+
+export interface PickCue {
+  readonly name: string;
+  readonly failed: boolean;
+}
 
 export interface QueuedPlacementView {
   readonly x: number;
@@ -134,6 +150,7 @@ export interface PlacementView extends PlacementModeView {
   readonly gesture: PlacementGestureView | null;
   readonly fillDraft: FillView | null;
   readonly pendingItem: string | null;
+  readonly pickCue?: PickCue | null;
   readonly queuedPlacement: QueuedPlacementView | null;
   readonly catalog: ReadonlyArray<LabelledItem>;
   readonly snap?: RoadMeetingInput | null;
@@ -150,6 +167,7 @@ export interface SettleView extends PlacementModeView {
 }
 
 const PLACE_MODE = "place";
+const ON_THE_RAILS = "On the rails";
 const SELECT_MODE = "select";
 
 export function itemLabel(catalog: ReadonlyArray<LabelledItem>, id: string | null): string {
@@ -290,6 +308,8 @@ const BALL = noun("ball");
 const BALL_SOCKET = noun("ball socket");
 const SQUARE_PEG = noun("square peg");
 const SQUARE_SOCKET = noun("square socket");
+const SEAT_PLUG = noun("seat plug");
+const SEAT = noun("seat");
 const ROUND_PEG = noun("round peg");
 const ROUND_SOCKET = noun("round socket");
 const DEGREES_PER_QUARTER_TURN = 90;
@@ -321,6 +341,7 @@ function connectorNoun(kind: ConnectorKindView): ConnectorNoun {
   const allRound = kind.sections.every((section) => section.profile === "round");
   if (!male && kind.slides && allRound && counterbored(kind.sections)) return PIN_HOLE;
   if (hasProfile(kind, "square")) return male ? SQUARE_PEG : SQUARE_SOCKET;
+  if (hasProfile(kind, "box")) return male ? SEAT_PLUG : SEAT;
   return male ? ROUND_PEG : ROUND_SOCKET;
 }
 
@@ -433,6 +454,18 @@ function trackJoinsText(joins: number, ends: number): string {
   return `track joins at ${joins} of ${ends} ${ends === 1 ? "end" : "ends"}`;
 }
 
+function trackPartners(seam: ReadonlyArray<SeamShortfall>): string {
+  const byName = new Map<string, number>();
+  for (const { partner, endsJoined } of seam) {
+    if (endsJoined === 0) continue;
+    const name = partner ? partner.label || partner.item : "the laid track";
+    byName.set(name, (byName.get(name) ?? 0) + endsJoined);
+  }
+  if (byName.size === 0) return "";
+  if (byName.size === 1) return ` · ${[...byName.keys()].join("")}`;
+  return ` · ${[...byName].map(([name, ends]) => `${name} (${ends})`).join(", ")}`;
+}
+
 function trackLines({
   trackEnds,
   trackJoins,
@@ -440,13 +473,24 @@ function trackLines({
   mixedRails,
   seam,
 }: PlacementHover): PlacementLine[] {
-  const joins = trackEnds === 0 ? [] : [line("track", trackJoinsText(trackJoins, trackEnds))];
+  const joins =
+    trackEnds === 0
+      ? []
+      : [line("track", trackJoinsText(trackJoins, trackEnds) + trackPartners(seam ?? NO_SEAM))];
   const rails = mixedRails === undefined ? [] : [line("rails", mixedRailText(mixedRails))];
-  if (trackMiss !== undefined) {
-    return [...joins, ...rails, line("track-miss", reasonText(trackMiss))];
-  }
-  const misses = (seam ?? NO_SEAM).filter((row) => row.endsMissed > 0);
-  return [...joins, ...rails, ...misses.map((row) => line("track-miss", seamMissText(row)))];
+  const misses = (seam ?? NO_SEAM).filter(
+    (row) => row.endsMissed > 0 && (trackMiss === undefined || row.missSource !== "near"),
+  );
+  const near =
+    trackMiss === undefined
+      ? []
+      : [line("track-miss", trackMiss.map((miss) => reasonText(miss)).join("; "))];
+  return [
+    ...joins,
+    ...rails,
+    ...near,
+    ...misses.map((row) => line("track-miss", seamMissText(row))),
+  ];
 }
 
 const NO_SEAM: ReadonlyArray<SeamShortfall> = [];
@@ -472,14 +516,24 @@ function seamLines({ seam }: PlacementHover): PlacementLine[] {
   for (const { partner, pinsMet, pinPlaces } of seam ?? NO_SEAM) {
     if (pinsMet >= pinPlaces) continue;
     const along = partner ? ` along ${partner.label || partner.item}` : "";
-    lines.push(line("seam", `Pins meet at ${pinsMet} of ${pinPlaces} places${along}`));
+    const places = pinPlaces === 1 ? "place" : "places";
+    lines.push(line("seam", `Pins meet at ${pinsMet} of ${pinPlaces} ${places}${along}`));
   }
   return lines;
 }
 
+function trackJoined(placement: PlacementHover): boolean {
+  return placement.trackJoins > 0 || (placement.seam ?? NO_SEAM).some((row) => row.endsJoined > 0);
+}
+
 function seamShort(placement: PlacementHover | null): boolean {
   if (placement?.accepted !== true) return false;
-  return (placement.seam ?? NO_SEAM).length > 0 || placement.trackMiss !== undefined;
+  return (
+    placement.trackMiss !== undefined ||
+    (placement.seam ?? NO_SEAM).some(
+      ({ pinsMet, pinPlaces, endsMissed }) => pinsMet < pinPlaces || endsMissed > 0,
+    )
+  );
 }
 
 function jointsText(joints: number): string {
@@ -626,7 +680,9 @@ function placementTone(hover: PlacementHoverInput): PlacementTone {
   if (searching(placement)) return "pending";
   if (!placement) return hover.refusal === null ? "fits" : "refused";
   if (!placement.accepted) return "refused";
-  return joined(placement.mates).length > 0 || fittedBridges(placement.bridges) > 0
+  return joined(placement.mates).length > 0 ||
+    fittedBridges(placement.bridges) > 0 ||
+    trackJoined(placement)
     ? "mates"
     : "fits";
 }
@@ -658,7 +714,7 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
     if (moved(move) && mates.length + pinned > 0) lines.push(line("snap", snapText(move, mates)));
     lines.push(...kindLines, ...pinLines, ...seamLines(placement));
     lines.push(...trackLines(placement));
-    if (mates.length + pinned === 0 && placement.lifts.length === 0) {
+    if (mates.length + pinned === 0 && placement.lifts.length === 0 && !trackJoined(placement)) {
       const loose = looseText(placement);
       if (loose !== null) lines.push(line("loose", loose));
     } else if (placement.lifted && placement.pose.yPlates > 0) {
@@ -841,7 +897,57 @@ function loadingFeedback(view: PlacementView, pendingItem: string): PlacementFee
   };
 }
 
+export function railDetail(couples: RailCoupling | null): string {
+  if (couples === null) return "follows the rails";
+  return couples.end === "rear"
+    ? `couples behind ${couples.train}`
+    : `couples in front of ${couples.train}`;
+}
+
+function ridesRails(hover: PlacementHoverInput): boolean {
+  return hover.onRails === true;
+}
+
+function railTone(hover: PlacementHoverInput): PlacementTone {
+  if (hover.waiting) return "waiting";
+  return hover.refusal === null ? "fits" : "refused";
+}
+
+function railLines(hover: PlacementHoverInput): PlacementLine[] {
+  if (hover.waiting) return [line("waiting", hover.waiting)];
+  if (hover.refusal !== null) return [line("refusal", hover.refusal)];
+  const couples = hover.couples ?? null;
+  return [
+    line("rails", couples === null ? ON_THE_RAILS : `${ON_THE_RAILS}, ${railDetail(couples)}`),
+  ];
+}
+
+function hoverTone(view: PlacementView, hover: PlacementHoverInput): PlacementTone {
+  return ridesRails(hover) ? railTone(hover) : heldTone(view, hover);
+}
+
+export function pickFailureText({ name }: PickCue): string {
+  return `${name} can't be loaded`;
+}
+
+function pickFeedback(view: PlacementView, cue: PickCue): PlacementFeedback {
+  if (cue.failed) {
+    return {
+      tone: "refused",
+      mode: chosenMode(view),
+      lines: [line("refusal", pickFailureText(cue))],
+    };
+  }
+  return {
+    tone: "waiting",
+    mode: chosenMode(view),
+    lines: [line("loading", `Loading ${cue.name}…`)],
+  };
+}
+
 function feedbackOf(view: PlacementView): PlacementFeedback | null {
+  const cue = view.pickCue ?? null;
+  if (cue !== null) return pickFeedback(view, cue);
   const group = heldGroup(view);
   if (group) return groupFeedback(view, group);
   if (view.mode === PLACE_MODE && view.pendingItem !== null) {
@@ -849,10 +955,11 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   }
   const hover = heldHover(view);
   if (!hover) return null;
-  const tone = heldTone(view, hover);
+  const tone = hoverTone(view, hover);
   const lands = tone === "fits" || tone === "mates" || tone === "warns";
-  const lines = heldLines(hover, tone);
-  if (lands) lines.push(...roadLines(view));
+  const riding = ridesRails(hover);
+  const lines = riding ? railLines(hover) : heldLines(hover, tone);
+  if (lands && !riding) lines.push(...roadLines(view));
   if (hover.streetFacing) lines.push(line("street", streetText(hover.streetFacing)));
   const plan = hover.plan ?? NO_HELD_PLAN_HINTS;
   if (tone !== "refused" && tone !== "pending" && plan.length > 0) {
@@ -860,7 +967,11 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   }
   const vehicleIssue = view.heldVehicleIssue ?? null;
   if (vehicleIssue !== null) lines.push(line("rails", `Won't run on the rails: ${vehicleIssue}`));
-  if (hover.pastStage === true && lands) lines.push(line("stage", PAST_STAGE));
+  const trackRoom = hover.trackRoom ?? null;
+  const roomText = trackRoom === null || !lands ? null : trackRoomText(trackRoom);
+  if (roomText !== null) lines.push(line("plan", roomText));
+  const offPlanTable = trackRoom !== null && trackRoomWarns(trackRoom);
+  if (hover.pastStage === true && lands && !offPlanTable) lines.push(line("stage", PAST_STAGE));
   const queued = view.queuedPlacement;
   if (queued) lines.push(line("queued", queuedText(queued)));
   const onTime = lines.filter((placementLine) => !showsLate(placementLine));
@@ -944,20 +1055,21 @@ export function ghostVerdict(
     const precise = (placement?.mode ?? chosenMode(view)) === "precise";
     const shownBlockers = group.refusal === null ? NO_BLOCKERS : blockers;
     const placed = placementTone({ refusal: group.refusal, placement });
-    const tone =
-      placed === "pending" || placed === "waiting"
-        ? null
-        : warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement));
+    if (placed === "pending" || placed === "waiting") {
+      return { tone: null, hit: null, blockers: NO_BLOCKERS, precise };
+    }
+    const tone = warnedTone(placed, groupPlan(group).length > 0 || seamShort(placement));
     return { tone, hit: null, blockers: shownBlockers, precise };
   }
   const { hover } = view;
   if (view.mode !== PLACE_MODE || hover === null || view.fillDraft !== null) return null;
   const precise = shownMode(view) === "precise";
-  const tone = heldTone(view, hover);
+  const tone = hoverTone(view, hover);
   if (view.ghostSettled || tone === "pending" || tone === "waiting") {
     return { tone: null, hit: null, blockers: NO_BLOCKERS, precise };
   }
-  const hit = hover.placement?.accepted === false ? hover.placement.hit : null;
+  const hit =
+    hover.placement?.accepted === false && !ridesRails(hover) ? hover.placement.hit : null;
   return {
     tone,
     hit: hit ? hitBox(hit) : null,

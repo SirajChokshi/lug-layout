@@ -1,44 +1,81 @@
 #![doc = include_str!("../README.md")]
 
+pub mod beside;
+pub mod branch_end;
 pub mod branch_side;
 pub mod clear_closure;
 pub mod clearance;
 #[cfg(feature = "facts")]
 mod closed_sides;
+pub mod descent;
+pub mod insertion;
+#[cfg(feature = "joints")]
+pub mod joint_replies;
 pub mod kit;
 pub mod ladder;
 pub mod laid;
 pub mod miss;
 #[cfg(feature = "layout")]
+pub mod model_ends;
+#[cfg(feature = "layout")]
 pub mod network;
+pub mod outer_loop;
 #[cfg(feature = "facts")]
 pub mod pier_course;
+pub mod plan_room;
 pub mod plan_track;
 pub mod polygon;
+#[cfg(feature = "joints")]
+pub mod rail_joints;
 pub mod rails;
+pub mod ramp_rest;
 pub mod run_frame;
+pub mod seams;
+#[cfg(feature = "layout")]
+pub mod seat;
 pub mod stroke;
 pub mod studded_top;
+#[cfg(feature = "joints")]
+pub mod subplacements;
 pub mod swap;
 pub mod wide;
 
 #[cfg(feature = "layout")]
 mod layout;
 
+pub use beside::{
+    beside_sites, BesideCandidate, BesideEnd, BesidePiece, BesideRole, BesideRoute, BesideSite,
+};
+pub use branch_end::{branch_end, BranchAim, BranchEnd};
 pub use clear_closure::{
     Algebraic, ClearClosure, ClearQuery, ClosureEnds, Outcome, Step, SupportQuery,
 };
 pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
+pub use descent::{
+    descent_count, plan_descent, DescentCandidate, DescentError, DescentPlan, DescentStart,
+    DESCENT_CANDIDATES, DESCENT_LEFT, DESCENT_RIGHT, DESCENT_STRAIGHT,
+};
+pub use insertion::{
+    ArrangedPiece, Arrangement, InsertionEnd, InsertionPlacement, Insertions, StraightThrough,
+    TrackInsertion,
+};
 pub use kit::{Entry, Frame, KitFrames, Placement, HEADINGS};
-pub use ladder::{yard_ladder, PieceMove, Turnout};
+pub use ladder::{yard_ladder, LaidPiece, PieceMove, Turnout};
 pub use laid::{LaidTrack, Route, RouteError, Segment, TrackPose};
-pub use miss::{end_gap, end_miss, fit_miss, EndAt, EndGap, EndMiss, FitMiss};
+pub use miss::{end_fit, end_gap, fit_miss, EndAt, EndFit, EndGap, FitMiss, ModelAt};
 #[cfg(feature = "layout")]
 pub use network::{
-    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkError, NetworkProbes, PieceEnd,
-    SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
+    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, MissSource, NetworkError, NetworkProbes,
+    PieceEnd, SeamEnd, TrackNetwork, Window, NO_INSTANCE, WORLD_FRAME,
+};
+pub use outer_loop::{
+    LaidTrackPiece, OuterChoice, OuterLoop, OuterLoopKit, OuterLoops, OuterRefusal,
 };
 pub use rails::{rail_meeting, rail_meetings, EndRail, RailMeeting, UNMEASURED};
+pub use ramp_rest::{ramp_rests_on, RampRest};
+pub use seams::{frame_clear, run_clear, SeamFrame, SeamKit, SeamLine};
+#[cfg(feature = "layout")]
+pub use seat::{ModelSeats, RecordedPiece, SeatOffset, TrackSeat};
 pub use studded_top::rests_on_studded_top;
 pub use swap::{Exchange, LaidAt};
 pub use wide::{Position, WidePose};

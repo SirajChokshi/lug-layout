@@ -334,6 +334,8 @@ function choiceLabel(choice: TrackChoiceView): string {
       return choice.piece.label;
     case "join":
       return `Join: ${choice.straights + choice.curves} pieces`;
+    case "descent":
+      return "Down to the table";
     default: {
       const unhandled: never = choice;
       throw new Error(`unhandled choice ${String(unhandled)}`);

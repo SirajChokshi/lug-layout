@@ -1,6 +1,6 @@
 import type { SimTrack } from "@brr/domain";
 
-export const SIM_ENGINE_PROTOCOL = 2;
+export const SIM_ENGINE_PROTOCOL = 4;
 
 export type SimEngineModule = object;
 
@@ -25,6 +25,8 @@ interface SimExports {
   brr_sim_drive(train: number, signed: number): void;
   brr_sim_top_speed(train: number): void;
   brr_sim_cancel_turn(train: number): void;
+  brr_sim_throttle_share(train: number, share: number): void;
+  brr_sim_unblock(train: number): void;
   brr_sim_turn_pending(train: number): number;
   brr_sim_reversed(train: number): number;
   brr_sim_rerail(train: number): void;
@@ -198,6 +200,14 @@ export class SimEngine {
     this.wasm.brr_sim_cancel_turn(train);
   }
 
+  throttleShare(train: number, share: number): void {
+    this.wasm.brr_sim_throttle_share(train, share);
+  }
+
+  unblock(train: number): void {
+    this.wasm.brr_sim_unblock(train);
+  }
+
   turnPending(train: number): boolean {
     return this.wasm.brr_sim_turn_pending(train) === 1;
   }
@@ -227,6 +237,7 @@ export class SimEngine {
     keeper: boolean,
     runsOff: boolean,
     clear: number,
+    stopAhead: number,
     held: Int32Array,
     heldCount: number,
   ): void {
@@ -238,6 +249,7 @@ export class SimEngine {
     i[2] = heldCount;
     for (let k = 0; k < heldCount * HELD_INTS; k++) i[ADVANCE_INT_HEADER + k] = held[k] ?? 0;
     this.floats[0] = clear;
+    this.floats[1] = stopAhead;
     this.wasm.brr_sim_advance(train);
     this.settle();
   }

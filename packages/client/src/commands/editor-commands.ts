@@ -19,7 +19,6 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
-import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
 type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -62,6 +61,7 @@ export type EditorActionId =
   | "lower-track"
   | "raise-track-brick"
   | "lower-track-brick"
+  | "down-to-table"
   | "delete"
   | "select-all"
   | "pick-track-only"
@@ -154,6 +154,7 @@ export interface CommandSpec {
   readonly keys: ReadonlyArray<KeyChord>;
   readonly keywords?: string;
   readonly whileTyping?: boolean;
+  readonly inUntouchedField?: boolean;
   readonly repeats?: boolean;
   readonly claimsKey?: boolean;
 }
@@ -566,6 +567,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     repeats: true,
   },
   {
+    id: "down-to-table",
+    title: "Down to the table",
+    group: "Edit",
+    keys: [{ key: "End" }],
+    keywords: "descend downhill ramp down lower ground descent viaduct bridge",
+  },
+  {
     id: "delete",
     title: "Delete the selection",
     group: "Edit",
@@ -657,6 +665,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "z", mod: true }],
     keywords: "back revert",
+    inUntouchedField: true,
     claimsKey: true,
     repeats: true,
   },
@@ -676,6 +685,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
       { key: "y", mod: true },
     ],
     keywords: "again forward",
+    inUntouchedField: true,
     claimsKey: true,
     repeats: true,
   },
@@ -989,10 +999,14 @@ export function commandSpec(id: CommandId): CommandSpec {
   return spec;
 }
 
-export function commandsForKey(input: KeyInput, typing: boolean): ReadonlyArray<CommandMatch> {
+export function commandsForKey(
+  input: KeyInput,
+  typing: boolean,
+  untouchedField = false,
+): ReadonlyArray<CommandMatch> {
   const bound: CommandMatch[] = [];
   for (const spec of COMMANDS) {
-    if (typing && !spec.whileTyping) continue;
+    if (typing && !spec.whileTyping && !(untouchedField && spec.inUntouchedField)) continue;
     const keyIndex = spec.keys.findIndex(
       (chord) => (!typing || chord.mod === true) && chordMatches(chord, input),
     );
@@ -1007,8 +1021,9 @@ export function commandForKey(
   input: KeyInput,
   typing: boolean,
   enabled: (id: CommandId) => boolean,
+  untouchedField = false,
 ): CommandMatch | null {
-  const bound = commandsForKey(input, typing);
+  const bound = commandsForKey(input, typing, untouchedField);
   return bound.find((match) => enabled(match.id)) ?? bound[0] ?? null;
 }
 
@@ -1561,7 +1576,7 @@ export function commandBlocker(
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
+      return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
     case "redo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
@@ -1589,6 +1604,8 @@ export function commandBlocker(
     case "lower-track":
     case "lower-track-brick":
       return lowerTrackBlocker(snapshot);
+    case "down-to-table":
+      return trackDrawingBlocker(snapshot, REASON.heightWhileDrawing);
     case "select-tool":
     case "fit-all":
     case "toggle-plan-view":
@@ -1789,6 +1806,9 @@ export function runEditorAction(
       return;
     case "lower-track-brick":
       editor.raiseTrack(-PLATES_PER_BRICK);
+      return;
+    case "down-to-table":
+      editor.downToTable(eventTimeMs);
       return;
     case "delete":
       editor.deleteSelection(eventTimeMs);

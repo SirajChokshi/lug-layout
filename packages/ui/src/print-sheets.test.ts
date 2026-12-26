@@ -1,3 +1,4 @@
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import {
   EDITOR,
   mainThreadModules,
@@ -14,6 +15,8 @@ import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PrintSheets } from "./print-sheets.tsx";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 afterEach(() => {
   cleanup();
@@ -64,6 +67,7 @@ function setUp(plan: PlanRegion = PLAN, refusing: () => ReadonlyArray<string> = 
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   const single: SheetRequest[] = [];
   const all: Array<{ requests: ReadonlyArray<SheetRequest>; format: SheetFormat }> = [];
   const sheets: IPlanSheetService = {

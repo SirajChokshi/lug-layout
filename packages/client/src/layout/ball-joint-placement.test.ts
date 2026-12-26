@@ -19,6 +19,7 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import {
   CONNECTOR_TABLES,
+  LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
@@ -65,10 +66,11 @@ async function scene() {
     const { tables } = await container.get(CONNECTOR_TABLES).load(placeable);
     const model = search.model(tables, placeable.partTransforms, [], []);
     const parts = catalog.parts();
-    const boxes = partBoxes(placeable.partBoxes);
+    const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
+    const boxes = partBoxes(placeable.partBoxes, kernel);
     return {
       model,
-      volumes: FrozenVolumes.ofPlaceable(placeable),
+      volumes: FrozenVolumes.ofPlaceable(placeable, kernel),
       boxes,
       technic: FrozenTechnic.ofParts(
         parts.map((part) => part.technic),
@@ -81,15 +83,18 @@ async function scene() {
         tables,
         primitiveBoxes: catalog.studPrimitiveBoxes(),
         model,
+        kernel,
       }),
     };
   };
   return { search, shapes: container.get(SNAP_SHAPES), bodyOf };
 }
 
-it("seats a user's own trailer tongue on the ball joint of the user's own hitch, and not beside it", async () => {
+it("seats a user's own trailer tongue on the ball joint of the user's own hitch, and not beside it, and inside one file pairs the socket only on the ball", async () => {
   declareOutsideParts("my-ball-hitch.ldr", ["ldraw:14417"]);
   declareOutsideParts("my-ball-trailer.ldr", ["ldraw:14418"]);
+  declareOutsideParts("my-hitched-trailer.ldr", ["ldraw:14417", "ldraw:14418"]);
+  declareOutsideParts("my-trailer-on-the-hitch-ball-line.ldr", ["ldraw:14417", "ldraw:14418"]);
   const { search, shapes, bodyOf } = await scene();
   const hitch = await bodyOf("my-ball-hitch.ldr");
   const trailer = await bodyOf("my-ball-trailer.ldr");
@@ -114,6 +119,14 @@ it("seats a user's own trailer tongue on the ball joint of the user's own hitch,
     Array.from(trailer.model.axis).filter((axis) => axis >= 6),
   ]).toEqual([[6], [7]]);
   expect(ballsAt({ x: 60, z: -20, yPlates: 0, rot: 1 })).toEqual({ balls: 1, accepted: true });
+
+  const ownMates = hitch.model.internalMates + trailer.model.internalMates;
+  const onTheBall = await bodyOf("my-hitched-trailer.ldr");
+  const alongTheBallsLine = await bodyOf("my-trailer-on-the-hitch-ball-line.ldr");
+  expect([
+    onTheBall.model.internalMates - ownMates,
+    alongTheBallsLine.model.internalMates - ownMates,
+  ]).toEqual([1, 0]);
 });
 
 it("reports axis code 7 for a user's own upright CV joint socket when a turned male seats in it", async () => {

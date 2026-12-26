@@ -47,6 +47,13 @@ import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
 import {
+  BudgetBadge,
+  RowBudgetBadge,
+  costLabel,
+  useBudgetCost,
+  useBudgetShown,
+} from "./library-budget.tsx";
+import {
   LibraryPartRow,
   PartShelves,
   defaultColor,
@@ -79,6 +86,7 @@ const PALETTE_FIELDS = [
   "allowThirdParty",
   "thirdPartyVendors",
   "thirdPartyRefusal",
+  "loadingLibrary",
 ] as const satisfies ReadonlyArray<keyof EditorSnapshot>;
 
 type PaletteSnapshot = Pick<EditorSnapshot, (typeof PALETTE_FIELDS)[number]>;
@@ -225,10 +233,13 @@ function PaintedRow({
   const { entry, chosen } = row;
   const shown = row.items.find((item) => item.id === snapshot.activeItem) ?? row.preview;
   const colors = showsColors && entry.items.length > 1 ? `${entry.items.length} colours` : null;
+  const [label, setLabel] = useState<HTMLElement | null>(null);
+  const cost = useBudgetCost(chosen?.id, useBudgetShown(label));
   const name = [
     [entry.size, entry.title].filter((part) => part !== "").join(" "),
     chosen?.color ? colorDisplayName(chosen.color.name) : null,
     colors,
+    cost === null ? null : costLabel(cost),
   ]
     .filter((part) => part !== null)
     .join(", ");
@@ -237,6 +248,7 @@ function PaintedRow({
       <Thumbnail item={shown} />
       <div className="palette-row-head">
         <button
+          ref={setLabel}
           type="button"
           className="palette-row-label"
           data-item={chosen?.id}
@@ -251,6 +263,7 @@ function PaintedRow({
           <span className="palette-size">{entry.size}</span>
           <span className="palette-title">{entry.title}</span>
           {colors !== null && <span className="palette-row-colors">{colors}</span>}
+          <RowBudgetBadge itemId={chosen?.id} cost={cost} />
         </button>
         <FavoriteStar entryKey={entry.key} title={entry.title} />
       </div>
@@ -385,6 +398,7 @@ function ItemButton({
             : placed > 0
               ? `${meta} · ${integer.format(placed)} placed`
               : meta}
+          <BudgetBadge itemId={item.id} />
         </span>
       </button>
       <FavoriteStar entryKey={item.group} title={item.label} />
@@ -534,7 +548,10 @@ function TrackSection({
                 >
                   <Thumbnail item={item} />
                   <span className="catalog-name">{item.shortLabel}</span>
-                  <span className="catalog-meta">{blueprintMeta(item)}</span>
+                  <span className="catalog-meta">
+                    {blueprintMeta(item)}
+                    <BudgetBadge itemId={item.id} />
+                  </span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>
@@ -561,7 +578,10 @@ function TrackSection({
                   <span className="catalog-name">
                     {item.label} <ThirdPartyBadge item={item} />
                   </span>
-                  <span className="catalog-meta">{sizeText(item.size, "short")}</span>
+                  <span className="catalog-meta">
+                    {sizeText(item.size, "short")}
+                    <BudgetBadge itemId={item.id} />
+                  </span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>
@@ -845,6 +865,7 @@ function ResultRow({
           ))}
           {entry.size !== "" && entry.category !== "track" && <span>{entry.size}</span>}
           <span>{hitItemsText(row)}</span>
+          <BudgetBadge itemId={chosen?.id} />
         </span>
       </button>
       <FavoriteStar entryKey={entry.key} title={entry.title} />
@@ -1202,6 +1223,7 @@ export const PalettePanel = memo(function PalettePanel({
             key={row.key}
             hit={row.hit}
             placer={libraryPlacer}
+            drag={palette.drag}
             placement={partPlacement}
             preferredColor={color}
             held={held}
@@ -1215,6 +1237,7 @@ export const PalettePanel = memo(function PalettePanel({
             key={row.key}
             assembly={row.assembly}
             placer={palette.assemblyPlacer}
+            drag={palette.drag}
             placement={assemblyPlacement}
             held={held === row.assembly.item}
             readOnly={snapshot.readOnly}
@@ -1227,6 +1250,7 @@ export const PalettePanel = memo(function PalettePanel({
             key={row.key}
             set={row.set}
             placer={palette.omrSetPlacer}
+            drag={palette.drag}
             placement={setPlacement}
             editor={editor}
             readOnly={snapshot.readOnly}
@@ -1364,6 +1388,11 @@ export const PalettePanel = memo(function PalettePanel({
             />
           </div>
           <div id={PALETTE_LIST_ID} className="palette-list" ref={listRef}>
+            {snapshot.loadingLibrary !== null && (
+              <p className="palette-hint" data-loading-library="">
+                {`Loading Your models, ${snapshot.loadingLibrary.imported} of ${snapshot.loadingLibrary.models}`}
+              </p>
+            )}
             {tab === "sets" && !ranking && (omrSets?.sets ?? 0) > 0 && (
               <p className="palette-hint" data-browse-sets>
                 Pick a theme or search to browse {integer.format(omrSets?.sets ?? 0)} more sets,{" "}
@@ -1513,6 +1542,7 @@ export const PalettePanel = memo(function PalettePanel({
               <PartShelves
                 library={library}
                 placer={libraryPlacer}
+                drag={palette.drag}
                 preferredColor={color}
                 held={held}
                 readOnly={snapshot.readOnly}

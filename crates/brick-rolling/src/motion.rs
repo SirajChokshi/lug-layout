@@ -177,6 +177,7 @@ pub struct HeldEdge {
 
 pub struct Drive {
     pub clear: f64,
+    pub stop_ahead: f64,
     pub keeper: bool,
     pub runs_off_held_end: bool,
     pub held: Vec<HeldEdge>,
@@ -186,6 +187,7 @@ impl Default for Drive {
     fn default() -> Self {
         Self {
             clear: 0.0,
+            stop_ahead: f64::INFINITY,
             keeper: false,
             runs_off_held_end: false,
             held: Vec::with_capacity(PATH_CAPACITY),
@@ -456,6 +458,17 @@ impl Railway {
         self.trains[t].turn_pending = false;
     }
 
+    pub fn set_throttle_share(&mut self, t: usize, share: f64) {
+        let speed = self.trains[t].max_speed * share;
+        self.set_throttle(t, speed);
+    }
+
+    pub fn unblock(&mut self, t: usize) {
+        self.sync_in(t);
+        self.trains[t].blocked_by = NOT_BLOCKED;
+        self.sync_out(t);
+    }
+
     pub fn turn_pending(&self, t: usize) -> bool {
         self.trains[t].turn_pending
     }
@@ -665,6 +678,7 @@ impl Railway {
         }
         let mut speed = train.speed;
         let keeper = self.drive_chain.keeper;
+        let stop_ahead = self.drive_chain.stop_ahead;
         let clear = if keeper {
             if self.drive_chain.runs_off_held_end {
                 f64::INFINITY
@@ -673,7 +687,8 @@ impl Railway {
             }
         } else {
             self.free_clear_ahead(t, speed, train.braking)
-        };
+        }
+        .min(stop_ahead);
         let stop_cap = (2.0 * train.braking * clear).sqrt();
         let target = train.throttle.min(stop_cap);
         if speed < target {
@@ -684,7 +699,7 @@ impl Railway {
         let mut edge = train.edge;
         let travel = speed * SIM_TICK_SECONDS;
         let mut offset = train.offset
-            + if keeper && travel > clear {
+            + if (keeper || stop_ahead.is_finite()) && travel > clear {
                 clear
             } else {
                 travel

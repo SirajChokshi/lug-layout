@@ -72,6 +72,8 @@ import { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 import {
   importedTrack,
   libraryReference,
+  pairedRailsOf,
+  type PairedRails,
   NO_IMPORTED_TRACK,
   placedLibraryReport,
   trackReport,
@@ -496,6 +498,7 @@ function placementBake(baked: BakedModel): PlacementBake {
     latticeIssue: baked.latticeIssue,
     latticeReason: baked.latticeReason,
     seatRefusals: baked.seatRefusals,
+    offGridInstances: baked.offGridInstances ?? [],
     cells: baked.cells,
     vehicles: baked.vehicles,
     vehicleIssue: baked.vehicleIssue,
@@ -880,6 +883,7 @@ export class CompiledWheelsets {
 }
 
 export class ModelImportEngine {
+  private modelTrackSerial = 0;
   constructor(
     private readonly compiler: BrickCompiler,
     private readonly mirror: LdrawMirror,
@@ -1013,14 +1017,24 @@ export class ModelImportEngine {
     const pierCourses = await pierPromise();
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
+    const seated = narrowed(
+      seatedShape(keptPositions(assembled.result, baked.keptAuthored), baked.bake),
+      piece,
+    );
+    const paired = await this.looseRailPairs(
+      job,
+      library,
+      custom,
+      track,
+      seated,
+      baked.bake?.lattice?.seatOffset ?? [0, 0],
+      spent,
+    );
     return {
-      ...narrowed(
-        seatedShape(keptPositions(assembled.result, baked.keptAuthored), baked.bake),
-        piece,
-      ),
+      ...seated,
       connectors,
       bake: baked.bake,
-      track,
+      track: paired.length === 0 ? track : { ...track, paired },
       pierCourses,
       lsynth,
       report: {
@@ -1180,6 +1194,7 @@ export class ModelImportEngine {
     const query = {
       op: "import-pieces" as const,
       parts: [...candidates.keys()],
+      subplacements: [...(inputs.subplacements ?? [])],
       catalogParts: inputs.catalogParts,
       contactColors: inputs.contactColors,
       rails: inputs.rails.map((rail) => ({
@@ -1195,6 +1210,62 @@ export class ModelImportEngine {
       await this.fetchNeeded(library, new Set(reply.paths), spent);
     }
     throw new Error(`track closure still growing after ${MAX_COMPILE_ROUNDS} rounds`);
+  }
+
+  private async looseRailPairs(
+    job: ImportJob,
+    library: ImportLibrary,
+    custom: CustomPass,
+    track: ImportedTrack,
+    model: Pick<ImportResult, "instanceCount" | "partTransforms" | "partIds" | "partIndex">,
+    seat: readonly [number, number],
+    spent: TimeSpent,
+  ): Promise<ReadonlyArray<PairedRails>> {
+    const inputs = job.track;
+    if (inputs === null || model.instanceCount === 0) return [];
+    if (!holdsLooseRail(inputs, custom, track, model)) return [];
+    this.modelTrackSerial += 1;
+    const name = `brr-model-track-${this.modelTrackSerial}`;
+    const modelPath = `parts/${name}${PART_EXTENSION}`;
+    library.files.set(modelPath, importedInstances(model, custom, seat));
+    const query = {
+      op: "import-pieces" as const,
+      parts: [name],
+      subplacements: [...(inputs.subplacements ?? [])],
+      catalogParts: inputs.catalogParts,
+      catalogCarriers: inputs.catalogCarriers.map((carrier) => ({
+        ...carrier,
+        railColors: [...carrier.railColors],
+      })),
+      contactColors: inputs.contactColors,
+      rails: inputs.rails.map((rail) => ({
+        part: rail.part,
+        heads: rail.heads.map(([from, to]): [string, string] => [from, to]),
+      })),
+      wheelsets: [],
+      interlock: inputs.interlock,
+    };
+    try {
+      for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
+        const reply = spent.inside("trackMs", () => this.compiler.trackGeometry(query, library));
+        if (reply.status === "geometry") return pairedRailsOf(reply.result, name, seat);
+        const needed = new Set(reply.paths);
+        for (const carrier of inputs.catalogParts) {
+          const reference = withoutExtension(libraryReference(bundlePartId(carrier)));
+          if (
+            !query.parts.includes(reference) &&
+            [...needed].some((path) => path.endsWith(`${reference}${PART_EXTENSION}`))
+          ) {
+            query.parts.push(reference);
+            needed.add(`parts/${reference}${PART_EXTENSION}`);
+          }
+        }
+        await this.fetchNeeded(library, needed, spent);
+      }
+      return [];
+    } finally {
+      library.files.delete(modelPath);
+    }
   }
 
   private async poolWheelsets(
@@ -1817,6 +1888,57 @@ export class ModelImportEngine {
 
 const PART_EXTENSION = ".dat";
 
+function holdsLooseRail(
+  inputs: ImportTrackInputs,
+  custom: Pick<CustomPass, "paths">,
+  track: ImportedTrack,
+  model: Pick<ImportResult, "instanceCount" | "partIds" | "partIndex">,
+): boolean {
+  const loose = new Set(inputs.looseRails ?? []);
+  for (const row of track.parts) {
+    if (row.looseRail === true && custom.paths.has(row.partId)) loose.add(row.partId);
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < model.instanceCount; i++) {
+    const partId = model.partIds[model.partIndex[i] ?? 0] ?? "";
+    if (seen.has(partId)) continue;
+    seen.add(partId);
+    if (loose.has(partId)) return true;
+  }
+  return false;
+}
+
+function importedInstances(
+  model: Pick<ImportResult, "instanceCount" | "partTransforms" | "partIds" | "partIndex">,
+  custom: Pick<CustomPass, "paths">,
+  [seatX, seatZ]: readonly [number, number],
+): string {
+  const lines = ["0 Imported instances"];
+  const m = model.partTransforms;
+  for (let i = 0; i < model.instanceCount; i++) {
+    const partId = model.partIds[model.partIndex[i] ?? 0] ?? "";
+    const reference = custom.paths.get(partId) ?? libraryReference(partId);
+    const o = i * MATRIX_FLOATS;
+    const at = (k: number) => m[o + k] ?? 0;
+    const ldraw = [
+      at(3) - seatX,
+      -at(7),
+      -(at(11) - seatZ),
+      at(0),
+      at(1),
+      -at(2),
+      at(4),
+      at(5),
+      -at(6),
+      -at(8),
+      -at(9),
+      at(10),
+    ];
+    const file = reference.endsWith(PART_EXTENSION) ? reference : `${reference}${PART_EXTENSION}`;
+    lines.push(`1 16 ${ldraw.join(" ")} ${file}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
 function rollingSurfaces(
   outcome: Exclude<PartOutcome, { status: "need" }> | undefined,
 ): PoolWheelset["surfaces"] | null {

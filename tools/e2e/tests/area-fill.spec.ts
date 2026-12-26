@@ -5,6 +5,8 @@ import { EditorPage, TRACK_ITEM, type LatticePoint, type Pose } from "./editor-p
 const GREEN_BASEPLATE = "ldraw:3811@2";
 const DRAG_STEPS = 8;
 const GRID_16_LDU = 16 * 20;
+const PATIO_PITCH_X_LDU = 8 * 20;
+const PATIO_PITCH_Z_LDU = 4 * 20;
 const FILLING = /Filling (\d+) ×/u;
 
 function customShed(): string {
@@ -184,6 +186,18 @@ function myTanBaseplate(): string {
   ].join("\n");
 }
 
+function myPatio(): string {
+  return [
+    "0 A user's own patio: two 4 x 4 plates",
+    "0 Name: my-patio.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+    "1 72 -40 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
+    "1 72 40 0 0 1 0 0 0 1 0 0 0 1 3031.dat",
+    "",
+  ].join("\n");
+}
+
 test("Fill tables with nothing held names a library baseplate that covers an empty table and lays it", async ({
   page,
 }) => {
@@ -260,4 +274,38 @@ test("Fill tables with nothing held reuses a user's baseplate hanging half off t
   expect(await held.getAttribute("data-held-item")).toBe(heldBefore);
   await editor.undo();
   await expect.poll(async () => (await editor.poses()).length).toBe(1);
+});
+
+test("a fill dragged beside a user's own patio, started off its lattice, butts against the patio and keeps its rows", async ({
+  page,
+}, testInfo) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.goTo({ x: 0, z: 0 });
+  await editor.zoom(200);
+  const patioFile = testInfo.outputPath("my-patio.ldr");
+  await writeFile(patioFile, myPatio());
+  const patio = await editor.importModel(patioFile);
+  expect(patio.status, patio.text).toBe("placeable");
+  await editor.placeAt(patio.item, { x: 40, z: 60 });
+  const [seed] = heldPoses(await editor.poses(), patio.item);
+  if (!seed) throw new Error("the patio wasn't placed");
+
+  await dragFill(
+    editor,
+    testInfo,
+    "beside",
+    { x: seed.x + PATIO_PITCH_X_LDU + 40, z: seed.z + 20 },
+    { x: seed.x + PATIO_PITCH_X_LDU + 400, z: seed.z + 2 * PATIO_PITCH_Z_LDU },
+  );
+  const filled = heldPoses(await editor.poses(), patio.item).filter(
+    (pose) => pose.x !== seed.x || pose.z !== seed.z,
+  );
+  const offsets = filled.map((pose) => [pose.x - seed.x, pose.z - seed.z] as const);
+
+  expect(filled.length).toBeGreaterThan(1);
+  expect(
+    offsets.filter(([dx, dz]) => dx % PATIO_PITCH_X_LDU !== 0 || dz % PATIO_PITCH_Z_LDU !== 0),
+  ).toEqual([]);
+  expect(offsets).toContainEqual([PATIO_PITCH_X_LDU, 0]);
 });

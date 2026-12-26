@@ -18,6 +18,10 @@ export class RecordingPlanScene implements IPlanSceneBackend {
     this.trackLevels = heightsLdu;
   }
 
+  setLevelGlyph(): void {}
+
+  setLevelBand(): void {}
+
   setOwnerTints(tints: PlanOwnerTints | null): void {
     this.ownerTints = tints;
   }

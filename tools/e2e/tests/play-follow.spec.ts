@@ -1,5 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { serveLdrawLibrary } from "./editor-page.ts";
+import { fileURLToPath } from "node:url";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  isCurve,
+  nearestLattice,
+  routeMiddle,
+  serveLdrawLibrary,
+} from "./editor-page.ts";
 
 const READY_TIMEOUT_MS = 150_000;
 const ZOOM_IN_PRESSES = 4;
@@ -7,6 +15,9 @@ const THROTTLE_PRESSES = 3;
 const SAMPLE_MS = 100;
 const LAP_RETURN_SHARE = 1 / 4;
 const STILL_FRAMES = 3;
+const MY_WAGONS = fileURLToPath(
+  new URL("../../../packages/import/test-data/my-container-and-tank-wagons.ldr", import.meta.url),
+);
 
 interface CameraView {
   readonly targetX: number;
@@ -100,6 +111,7 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,
   });
+  await serveLdrawLibrary(page.context());
   const welcome = page.locator(".welcome");
   await welcome.locator('[data-starter="train-loop"]').click();
   await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
@@ -141,5 +153,131 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
     following: true,
     recentredWithinALap: true,
     distancesWhileFollowing: [followed.framed],
+  });
+});
+
+const SAFE_AREA_PANELS = [
+  ".chrome",
+  ".hotbar-dock",
+  ".tool-outcome-overlay",
+  ".showcase-bar",
+  "footer",
+  ".library",
+  ".side-panel",
+].join(", ");
+const TAG_RISE_PX = 34;
+const YAW_STEADY_RADIANS = 1e-3;
+const CHASE_SETTLE_TIMEOUT_MS = 60_000;
+const FOLD_SHIFT_SHARE = 1 / 4;
+const COMPACT_VIEWPORT = { width: 1280, height: 800 };
+
+interface ChasedTrain {
+  readonly x: number;
+  readonly y: number;
+  readonly coveredBy: ReadonlyArray<string>;
+  readonly columnLeft: number;
+}
+
+async function chasedTrain(page: Page): Promise<ChasedTrain> {
+  return page.evaluate(
+    ({ panels, rise }) => {
+      const tag = document.querySelector<SVGGElement>('.train-tags .train-tag[data-driven="true"]');
+      const layer = document.querySelector<SVGSVGElement>(".train-tags")?.getBoundingClientRect();
+      const columnLeft = document.querySelector(".side-panel")?.getBoundingClientRect().left;
+      const placed = tag?.transform.baseVal;
+      const at = placed && placed.numberOfItems > 0 ? placed.getItem(0).matrix : null;
+      if (!tag || !layer || !at || tag.getAttribute("visibility") !== "visible") {
+        return {
+          x: Number.NaN,
+          y: Number.NaN,
+          coveredBy: ["no visible driven train"],
+          columnLeft: columnLeft ?? Number.NaN,
+        };
+      }
+      const x = layer.left + at.e;
+      const y = layer.top + at.f + rise;
+      const coveredBy = document
+        .elementsFromPoint(x, y)
+        .flatMap((element) => element.closest(panels) ?? [])
+        .map((panel) => panel.className || panel.tagName.toLowerCase());
+      return { x, y, coveredBy: [...new Set(coveredBy)], columnLeft: columnLeft ?? Number.NaN };
+    },
+    { panels: SAFE_AREA_PANELS, rise: TAG_RISE_PX },
+  );
+}
+
+async function yawStep(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const readout = document.querySelector("#camera-state");
+        const yaw = (): number => {
+          const view: { readonly yaw?: number } = JSON.parse(readout?.textContent ?? "{}");
+          return view.yaw ?? Number.NaN;
+        };
+        const first = yaw();
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(Math.abs(yaw() - first))));
+      }),
+  );
+}
+
+test.describe("in the compact layout", () => {
+  test.use({ viewport: COMPACT_VIEWPORT });
+
+  test("Chase keeps a builder's own train in the uncovered canvas, and re-centres it when the right column folds mid-chase", async ({
+    page,
+  }) => {
+    const editor = await EditorPage.open(page);
+    await editor.serveLdrawLibrary();
+    await editor.zoom(700);
+    await editor.choose(TRACK_ITEM);
+    await editor.dragTrack({ x: -800, z: 0 }, { x: 800, z: 0 });
+    const ends = await editor.trackEnds();
+    const east = ends.find((end) => end.heading === 0);
+    const west = ends.find((end) => end.heading === 8);
+    if (!east || !west) throw new Error("a straight run has two ends");
+    await editor.dragTrack(nearestLattice(east), nearestLattice(west));
+    await editor.escape();
+    const middle = (await editor.trackRoutes())
+      .filter((route) => isCurve(route))
+      .map(routeMiddle)[0];
+    if (!middle) throw new Error("the oval has no curve");
+    const wagons = await editor.importModel(MY_WAGONS);
+    expect(wagons.status, wagons.text).toBe("placeable");
+    await editor.placeAt(wagons.item, middle);
+    await editor.escape();
+    expect(await editor.trainsOnRails()).toBe(1);
+    await editor.startPlay();
+    const panel = page.locator("section.play-panel");
+    for (let press = 0; press < THROTTLE_PRESSES; press++) await page.keyboard.press("]");
+    await expect
+      .poll(async () => Number(await panel.getAttribute("data-speed")))
+      .toBeGreaterThan(0);
+    const chase = panel.locator('.play-camera [data-camera="chase"]');
+    await chase.click();
+    await expect(chase).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(async () => (await chasedTrain(page)).coveredBy).toEqual([]);
+
+    await page.locator(".play-console .play-stop").click();
+    await expect.poll(async () => Number(await panel.getAttribute("data-speed"))).toBe(0);
+    await expect
+      .poll(() => yawStep(page), { timeout: CHASE_SETTLE_TIMEOUT_MS })
+      .toBeLessThan(YAW_STEADY_RADIANS);
+    const open = await chasedTrain(page);
+    expect(open.coveredBy).toEqual([]);
+
+    const fold = page.locator('[data-action="toggle-side-panel"]');
+    await expect(fold).toHaveAttribute("aria-expanded", "true");
+    await fold.click();
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .poll(async () => (await chasedTrain(page)).columnLeft)
+      .toBeGreaterThan(open.columnLeft);
+    const { columnLeft } = await chasedTrain(page);
+    const towardTheNewCentre = (columnLeft - open.columnLeft) * FOLD_SHIFT_SHARE;
+    await expect
+      .poll(async () => (await chasedTrain(page)).x - open.x)
+      .toBeGreaterThan(towardTheNewCentre);
+    expect((await chasedTrain(page)).coveredBy).toEqual([]);
   });
 });

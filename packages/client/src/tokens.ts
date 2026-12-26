@@ -36,6 +36,7 @@ import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
 import type { IOutcomes } from "./outcomes/outcome-channel.ts";
 import type { IEditorFrameLoop } from "./edit/editor-frame-loop.ts";
+import type { IToolTips, IToolTipStore } from "./commands/tool-tips.ts";
 import type { ISmartTrackStore } from "./edit/smart-track-store.ts";
 import type { ITrackEditSession } from "./edit/track-edit-session.ts";
 import type { ITrackPathSelection } from "./edit/track-path-selection.ts";
@@ -53,6 +54,7 @@ import type { ILayerService } from "./layers/layer-service.ts";
 import type { EngineModuleSources, IEngineModules } from "./engine/engine-modules.ts";
 import type { ILayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import type { IModelTables } from "./layout/model-tables.ts";
 import type { ITrackNetwork } from "./layout/track-network.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
@@ -78,6 +80,7 @@ import type { ITrackPiers } from "./edit/track-piers.ts";
 import type { IHolePins } from "./edit/hole-pins.ts";
 import type { IVehicleIds } from "./trains/vehicle-ids.ts";
 import type { IStarterFiles } from "./starters/starter-files.ts";
+import type { IWorldPictures } from "./edit/world-pictures.ts";
 import type { IStarterWorlds } from "./starters/starter-worlds.ts";
 import type { IBuilderColours } from "./contributors/builder-colours.ts";
 import type { IContributorRoster } from "./contributors/contributor-roster.ts";
@@ -86,6 +89,9 @@ import type { IShowcase } from "./showcase/showcase.ts";
 export const EDITOR: ServiceIdentifier<IEditor> = Symbol.for("brr.client.Editor");
 export const WORLD_SESSION: ServiceIdentifier<IWorldSession> =
   Symbol.for("brr.client.WorldSession");
+export const WORLD_PICTURES: ServiceIdentifier<IWorldPictures> = Symbol.for(
+  "brr.client.WorldPictures",
+);
 export const PLACEABLE_CATALOG: ServiceIdentifier<IPlaceableCatalog> = Symbol.for(
   "brr.client.PlaceableCatalog",
 );
@@ -175,6 +181,7 @@ export const LAYOUT_KERNEL_LOADER: ServiceIdentifier<ILayoutKernelLoader> = Symb
 export const LAYOUT_KERNEL_INSTALLER: ServiceIdentifier<ILayoutKernelInstaller> = Symbol.for(
   "brr.client.LayoutKernelInstaller",
 );
+export const MODEL_TABLES: ServiceIdentifier<IModelTables> = Symbol.for("brr.client.ModelTables");
 export const TRACK_NETWORK: ServiceIdentifier<ITrackNetwork> =
   Symbol.for("brr.client.TrackNetwork");
 export const CONNECTOR_SNAP: ServiceIdentifier<IConnectorSnap> = Symbol.for(
@@ -286,6 +293,9 @@ export const PANEL_LAYOUT: ServiceIdentifier<IPanelLayout> = Symbol.for("brr.cli
 export const VIEW_PREFERENCES_STORE: ServiceIdentifier<IViewPreferencesStore> = Symbol.for(
   "brr.client.ViewPreferencesStore",
 );
+export const TOOL_TIP_STORE: ServiceIdentifier<IToolTipStore> =
+  Symbol.for("brr.client.ToolTipStore");
+export const TOOL_TIPS: ServiceIdentifier<IToolTips> = Symbol.for("brr.client.ToolTips");
 export const SMART_TRACK_STORE: ServiceIdentifier<ISmartTrackStore> = Symbol.for(
   "brr.client.SmartTrackStore",
 );

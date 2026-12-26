@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
+import type { StagedModelTable } from "@brr/domain";
 import {
   blueBrickLayout,
   blueBrickParts,
@@ -46,6 +48,8 @@ import {
 import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
 import { LearnedPierRequests } from "./learned-pier-requests.ts";
 import type { IImportWorkerPool, ImportRun } from "./import-worker-pool.ts";
+import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
+import { inThreadModelTables } from "../layout/model-tables.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -374,6 +378,8 @@ export const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<str
   "10218-1": ["ldraw:3852a"],
 };
 
+const PINNED_SET_FILE = /^(?<set>\d+(?:-\d+)?)\.mpd$/u;
+
 export function declarePinnedSetParts(set: string): void {
   declareOutsideParts(`${set}.mpd`, PINNED_SET_OUTSIDE_PARTS[set] ?? []);
 }
@@ -508,6 +514,12 @@ export class InThreadModelImporter implements IModelImporter {
   private queued: Promise<unknown> = Promise.resolve();
 
   async warmCompiler(): Promise<void> {}
+
+  compilerIdentity(): Promise<string | null> {
+    return engineModuleBytes("compiler").then((bytes) =>
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+  }
 
   async prefetchRecords(): Promise<void> {}
 
@@ -666,12 +678,19 @@ export class InThreadModelImporter implements IModelImporter {
       uses?.add(usage(fileName, part));
     }
     const declared = declaredOutsideParts();
+    const pinnedSet = PINNED_SET_FILE.exec(fileName)?.groups?.["set"];
+    const pinnedOutside =
+      piece.recordedIdentification === undefined || pinnedSet === undefined
+        ? []
+        : (PINNED_SET_OUTSIDE_PARTS[pinnedSet] ?? []);
     const issues = outsidePartIssues({
       fileName,
       result,
       bundleParts,
       dropped,
-      declared: (part) => declared.some(({ file, part: id }) => file === fileName && id === part),
+      declared: (part) =>
+        pinnedOutside.includes(part) ||
+        declared.some(({ file, part: id }) => file === fileName && id === part),
     });
     if (issues.length > 0) {
       declarations?.failed.add(fileName);
@@ -830,6 +849,7 @@ export class RetiringWorkerPool implements IImportWorkerPool {
   retired = 0;
   held: string | null = null;
   readonly known: Array<ReadonlyArray<string>> = [];
+  private readonly modelTables = inThreadModelTables(new TestLayoutKernelLoader());
 
   constructor(
     private readonly loader: IPartBundleLoader,
@@ -857,6 +877,12 @@ export class RetiringWorkerPool implements IImportWorkerPool {
     running(new ImportCancelled());
   }
 
+  compilerIdentity(): Promise<string | null> {
+    return engineModuleBytes("compiler").then((bytes) =>
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+  }
+
   async writeLayout({ layout }: { readonly layout: LayoutFileInput }): Promise<string> {
     this.compiler ??= new BrickCompiler(await compiledCompiler());
     return this.compiler.writeLayout(layout);
@@ -865,6 +891,10 @@ export class RetiringWorkerPool implements IImportWorkerPool {
   async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
     this.compiler ??= new BrickCompiler(await compiledCompiler());
     return this.compiler.layoutFrames(pieces);
+  }
+
+  modelTable(staged: StagedModelTable): Promise<Uint32Array> {
+    return this.modelTables.modelTable(staged);
   }
 
   private async alone(

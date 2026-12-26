@@ -10,6 +10,7 @@ pub mod path;
 pub mod play_clearance;
 pub mod real;
 pub mod riding;
+pub mod routes;
 pub mod section;
 pub mod sweep;
 
@@ -25,5 +26,6 @@ pub use riding::{
     ModelFrame, RailBandSpan, RidingReport, RidingTrain, RollingRow, Spot, Wheel, WheelBand,
     WheelProfile, WheelSource,
 };
+pub use routes::{Follow, Motion, RouteKind, Router, TrackGraph, TrainRoute};
 pub use section::{Bogie, Guide, LocalBox, Rigid, Section, SectionError};
 pub use sweep::{Outcome, RailBand, RangeCheck, Sweep, Window, WorldBox};

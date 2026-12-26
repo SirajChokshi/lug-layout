@@ -128,6 +128,29 @@ describe("a user's own track through the compiler's import-pieces reply", () => 
     expect(piece?.railTopY).toBeUndefined();
   });
 
+  it("keeps a user's own track part nested in their assembly as that part, beside catalog track", () => {
+    const identity = ["1", "0", "0", "0", "0", "1", "0", "0", "0", "0", "1", "0"];
+    const rows: ReadonlyArray<Row> = [
+      {
+        part: "brr-custom/abc/my-assembly",
+        faceEnds: 0,
+        gate: [],
+        placed: [
+          { part: "3228bc01", matrix: identity },
+          { part: "brr-custom/abc/my-own-curve", matrix: identity },
+        ],
+      },
+    ];
+    const candidates = new Map([
+      ["brr-custom/abc/my-assembly", customId("abc/my-assembly")],
+      ["brr-custom/abc/my-own-curve", customId("abc/my-own-curve")],
+    ]);
+    expect(importedTrack(rows, candidates).placed.map((sub) => sub.catalogPart)).toEqual([
+      "ldraw:3228bc01",
+      customId("abc/my-own-curve"),
+    ]);
+  });
+
   it("refuse a reply whose connectors carry no rail colour, which the protocol requires as a colour or null", () => {
     const rows = compilerRows();
     expect(() => importedTrack(withoutRailColor(rows), candidatesOf(rows))).toThrow(

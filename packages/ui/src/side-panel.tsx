@@ -12,12 +12,14 @@ export function SidePanel({
   compact,
   drawerOpen,
   onRevealCanvas,
+  tip,
   children,
 }: {
   readonly panels: IPanelLayout;
   readonly compact: boolean;
   readonly drawerOpen: boolean | null;
   readonly onRevealCanvas: () => void;
+  readonly tip?: ReactNode;
   readonly children: ReactNode;
 }) {
   const { side } = usePanelLayout(panels);
@@ -53,6 +55,7 @@ export function SidePanel({
       <div id={SIDE_PANEL_BODY_ID} className="side-panel-body">
         <CanvasRevealContext value={onRevealCanvas}>{children}</CanvasRevealContext>
       </div>
+      {tip}
     </aside>
   );
 }

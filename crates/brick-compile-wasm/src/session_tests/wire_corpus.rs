@@ -1491,6 +1491,16 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     baking["omrAuthoringIdentification"] = json!(true);
     baking["authoredPoseParts"] = json!(["74746"]);
     baking["glyph"] = json!(true);
+    baking["freeConnectors"] = json!([{
+        "part": 0,
+        "male": true,
+        "origin": [0.0, 0.0, 0.0],
+        "axis": [0.0, 0.9659258262890683, 0.25881904510252074],
+        "caps": 1,
+        "slide": false,
+        "group": "peg",
+        "sections": [{ "code": 0, "size": 2.0, "length": 6.0 }],
+    }]);
     let mut compiler = inputs.compiler();
     let needing = compiler.call(&baking, &segments, Some(&offered));
     assert_eq!(needing.status(), "need", "{}", needing.header);
@@ -2002,13 +2012,14 @@ const RECOLOURED_RAILS: [(&str, &str); 2] = [
     ("1 494 0 0 -50.5 ", "1 72 0 0 -50.5 "),
     ("1 494 0 0 50.5 ", "1 16 0 0 50.5 "),
 ];
-const USERS_TRACK: [&str; 7] = [
+const USERS_TRACK: [&str; 8] = [
     "my-straight",
     "my-9v-straight",
     "my-two-colour-straight",
     "my-siding",
     "my-tee",
     "my-missing",
+    "my-loose-legacy-rail",
     VENDOR_CURVE,
 ];
 
@@ -2070,6 +2081,14 @@ fn users_own_track(inputs: &Inputs) -> Files {
         .with(
             "parts/my-missing.dat",
             &part("my-missing.dat", "", MY_MISSING),
+        )
+        .with(
+            "parts/my-loose-legacy-rail.dat",
+            &part(
+                "my-loose-legacy-rail.dat",
+                "",
+                &shape_lines(official("parts/3229b.dat")),
+            ),
         );
     files.0.extend(
         Files::under(VENDOR_TRACK, "")
@@ -2139,6 +2158,43 @@ fn import_pieces(corpus: &mut Corpus, inputs: &Inputs) {
     let geometry = compiler.served(&request, &[], None);
     assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
     corpus.record("track-geometry-import-pieces", &compiler, &geometry);
+    let mut pairing = request.clone();
+    pairing["query"]["parts"] = json!(["brr-model-track-1"]);
+    pairing["query"]["catalogCarriers"] = json!(inputs.track_catalog["pieces"]
+        .as_array()
+        .expect("the track catalog lists its pieces")
+        .iter()
+        .filter_map(|piece| {
+            let part = piece["part"].as_str()?.strip_prefix(LDRAW_PART)?;
+            let mut carrier = json!({
+                "part": part,
+                "kind": piece["kind"],
+                "radiusStuds": piece["size"]["radiusStuds"],
+                "turnSteps": piece["size"]["turnSteps"],
+                "straightStuds": piece["size"]["straightStuds"],
+                "railColors": piece["connectors"]
+                    .as_array()?
+                    .iter()
+                    .map(|connector| connector["railColor"].clone())
+                    .collect::<Vec<_>>(),
+            });
+            if piece["railJoint"].as_bool() == Some(true) {
+                carrier["railJoint"] = json!(true);
+            }
+            Some(carrier)
+        })
+        .collect::<Vec<_>>());
+    let mut compiler = compiler.with_file(
+        "parts/brr-model-track-1.dat",
+        "0 Imported instances\n1 16 120 0 -40 0 0 1 0 1 0 -1 0 0 3230b.dat\n1 16 220 0 -40 0 0 1 0 1 0 -1 0 0 3229b.dat\n",
+    );
+    let geometry = compiler.served(&pairing, &[], None);
+    assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
+    corpus.record(
+        "track-geometry-import-pieces-loose-rails",
+        &compiler,
+        &geometry,
+    );
 }
 
 fn pier_courses(corpus: &mut Corpus, inputs: &Inputs) {

@@ -10,11 +10,73 @@ function customFileName(partId: string): string {
   return partId.slice(CUSTOM_PART_NAMESPACE.length).replace(RESERVED_FOLDERS, "");
 }
 
-export function partLabel(names: PartNames, partId: string): string {
-  if (isCustomPartId(partId)) return customFileName(partId);
-  const title = names.part(partId);
+function tidyTitle(title: string | null): string | null {
+  const tidy = title?.replaceAll(/\s+/gu, " ").trim() ?? "";
+  return tidy === "" ? null : tidy;
+}
+
+export function partName(partId: string, writtenTitle: string | null): string {
+  const title = tidyTitle(writtenTitle);
+  if (isCustomPartId(partId)) {
+    const file = customFileName(partId);
+    return title === null ? file : `${title} (${file})`;
+  }
   const id = partId.startsWith(LDRAW_NAMESPACE) ? partId.slice(LDRAW_NAMESPACE.length) : partId;
   return title === null ? id : `${id} ${title}`;
+}
+
+export function partLabel(names: PartNames, partId: string): string {
+  return partName(partId, names.part(partId));
+}
+
+interface TitledPart {
+  readonly id: string;
+  readonly title: string;
+}
+
+interface PartHolder {
+  readonly label: string;
+  readonly parts: { readonly count: number; readonly partIndex: Uint16Array };
+}
+
+function holdersOf(
+  partIndex: number,
+  holders: ReadonlyArray<PartHolder | null>,
+): ReadonlyArray<string> {
+  const labels = new Set<string>();
+  for (const holder of holders) {
+    if (holder?.parts.partIndex.subarray(0, holder.parts.count).includes(partIndex)) {
+      labels.add(holder.label);
+    }
+  }
+  return [...labels];
+}
+
+export function partTitles(
+  parts: ReadonlyArray<TitledPart>,
+  holders: ReadonlyArray<PartHolder | null>,
+): ReadonlyMap<string, string> {
+  const titles = new Map<string, string>();
+  const sameName = new Map<string, number[]>();
+  parts.forEach((part, partIndex) => {
+    const title = tidyTitle(part.title);
+    if (title !== null) titles.set(part.id, title);
+    if (!isCustomPartId(part.id)) return;
+    const name = partName(part.id, title);
+    sameName.set(name, [...(sameName.get(name) ?? []), partIndex]);
+  });
+  for (const twins of sameName.values()) {
+    if (twins.length < 2) continue;
+    for (const partIndex of twins) {
+      const id = parts[partIndex]?.id ?? "";
+      const files = holdersOf(partIndex, holders);
+      if (files.length === 0) continue;
+      const from = `from ${files.join(", ")}`;
+      const title = titles.get(id);
+      titles.set(id, title === undefined ? from : `${title} ${from}`);
+    }
+  }
+  return titles;
 }
 
 export function colourLabel(names: PartNames, ldrawColor: number): string {

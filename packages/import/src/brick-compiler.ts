@@ -32,6 +32,7 @@ import {
   type ModelSection,
   type RidesHead,
   type RollingSurface,
+  type OffGridInstance,
   type SeatRefusal,
   type TrackGeometryQuery,
 } from "@brr/schema/bundle";
@@ -183,6 +184,7 @@ export interface BakedModel {
   readonly latticeIssue: string | null;
   readonly latticeReason: Reason | null;
   readonly seatRefusals: ReadonlyArray<SeatRefusal>;
+  readonly offGridInstances?: ReadonlyArray<OffGridInstance>;
   readonly studCover: ModelStudCover;
   readonly cells: ModelCells | null;
   readonly vehicles: ReadonlyArray<PartVehicle>;
@@ -297,8 +299,26 @@ function answered(reply: Uint8Array): Response {
 }
 
 function bakeHeader(request: BakeRequest): CompilerRequest {
-  const { drawn: _drawn, source: _source, faces: _faces, piece: _piece, ...rest } = request;
-  return { op: "bake", ...rest };
+  const { drawn: _drawn, source: _source, faces, piece: _piece, ...rest } = request;
+  const freeConnectors = faces?.freeConnectors ?? [];
+  return {
+    op: "bake",
+    ...rest,
+    ...(freeConnectors.length > 0
+      ? {
+          freeConnectors: freeConnectors.map((connector) => ({
+            part: connector.part,
+            male: connector.male,
+            origin: [...connector.origin],
+            axis: [...connector.axis],
+            caps: connector.caps,
+            slide: connector.slide,
+            ...(connector.group === "" ? {} : { group: connector.group }),
+            sections: connector.sections.map((section) => ({ ...section })),
+          })),
+        }
+      : {}),
+  };
 }
 
 function bakeSegments(request: BakeRequest): Segments {
@@ -405,6 +425,7 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
     latticeIssue: header.latticeIssue ?? null,
     latticeReason: header.latticeReason ?? null,
     seatRefusals: header.seatRefusals ?? [],
+    offGridInstances: header.offGridInstances ?? [],
     keptAuthored: header.keptAuthored ?? null,
     studCover: {
       studs: cover.studs,
@@ -435,8 +456,20 @@ function bakedModel(header: CompilerBaked, body: Uint8Array): BakedModel {
               new Int32Array(bytesOf(body, blobs, BLOB.partBoxes)),
               cells.size[0] * cells.size[1],
               "the imported model",
+              {
+                vertices: new Float32Array(bytesOf(body, blobs, BLOB.partSurfaceVertices)),
+                indices: new Uint32Array(bytesOf(body, blobs, BLOB.partSurfaceIndices)),
+                meshes: new Uint32Array(bytesOf(body, blobs, BLOB.partSurfaceMeshes)),
+                instanceMesh: new Uint32Array(bytesOf(body, blobs, BLOB.partSurfaceInstanceMesh)),
+                instanceMatrix: new Float32Array(
+                  bytesOf(body, blobs, BLOB.partSurfaceInstanceMatrix),
+                ),
+                width: cells.size[0],
+              },
+              new Int32Array(bytesOf(body, blobs, BLOB.partAims)),
             ),
             fieldStuds: cells.fieldStuds,
+            ...(header.unseatable === undefined ? {} : { unseatable: header.unseatable }),
           },
     vehicles: bakedVehicles(header, body),
     vehicleIssue: header.vehicleIssue ?? null,

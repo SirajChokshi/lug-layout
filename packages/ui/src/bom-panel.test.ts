@@ -33,6 +33,40 @@ function clientContainer(): Container {
   return container;
 }
 
+it("counts the parts list only after the next frame has been shown", async () => {
+  const container = clientContainer();
+  const service = container.get(BOM_SERVICE);
+  const counted = vi.spyOn(service, "billOfMaterials");
+  const frames: FrameRequestCallback[] = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    frames.push(callback);
+    return frames.length;
+  });
+  render(
+    createElement(BomPanel, {
+      service,
+      ownedParts: container.get(OWNED_PARTS),
+      source: container.get(EDITOR),
+      selectionLabel: null,
+      plans: container.get(PLAN_SERVICE),
+      thumbnails: null,
+      roster: container.get(CONTRIBUTOR_ROSTER),
+    }),
+  );
+  const beforeFrame = counted.mock.calls.length;
+  for (const frame of frames.splice(0)) frame(performance.now());
+  const duringFrame = counted.mock.calls.length;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const afterFrame = counted.mock.calls.length;
+  vi.restoreAllMocks();
+
+  expect({ beforeFrame, duringFrame, afterFrame }).toEqual({
+    beforeFrame: 0,
+    duringFrame: 0,
+    afterFrame: 1,
+  });
+});
+
 it("groups the parts list's scope choices under one name", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
