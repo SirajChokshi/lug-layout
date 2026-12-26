@@ -895,7 +895,12 @@ function EditorShell({
       {fileInputs}
       {files.elements}
       {welcome.open && (
-        <WelcomeCard starters={starters} view={welcome} onImport={() => picker.pickModels()} />
+        <WelcomeCard
+          editor={editor}
+          starters={starters}
+          view={welcome}
+          onImport={() => picker.pickModels()}
+        />
       )}
       {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
       {overlay === "open-palette" && (
