@@ -2561,16 +2561,39 @@ describe("one search for the library and Find", () => {
     });
   }, 120_000);
 
-  it("corrects a misspelt search the same way in the library and in Find", async () => {
+  it("corrects a misspelt search, and lists what comes closest when no row has every word, the same in the library and in Find, where a command's name is searched as typed", async () => {
     const { container } = await startEditor();
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
-    library.setQuery("emerlad nigth");
-    find.search("emerlad nigth");
-    await vi.waitFor(() => {
-      expect(library.snapshot().ranked[0]?.key).toBe("set:10194-1");
-      expect(foundKeys(find, "emerlad nigth")[0]).toBe("set:10194-1");
-    }, FINISHED);
+    const searched = async (query: string) => {
+      library.setQuery(query);
+      find.search(query);
+      await vi.waitFor(() => {
+        expect(library.snapshot().library?.status).toBe("ready");
+        expect(library.snapshot().omrSets?.status).toBe("ready");
+        expect(foundKeys(find, query)).not.toEqual([]);
+      }, FINISHED);
+      const { ranked, closest, counts } = library.snapshot();
+      const found = find.snapshot().find(query, () => true);
+      return {
+        library: { matching: ranked[0]?.key, closest: closest[0]?.key, count: counts.get("all") },
+        find: { first: foundKeys(find, query)[0], closest: found[0]?.closest === true },
+      };
+    };
+
+    const misspelt = await searched("emerlad nigth");
+    const spelt = await searched("emerald night");
+    const tooMuch = await searched("emerald night steam engine by lego");
+    await searched("redo");
+
+    expect(foundKeys(find, "redo")).toEqual(["command:redo"]);
+    expect(spelt.library.matching).toBe("set:10194-1");
+    expect(misspelt.library.matching).toBe("set:10194-1");
+    expect(misspelt.find).toEqual({ first: "set:10194-1", closest: false });
+    expect(tooMuch).toEqual({
+      library: { matching: undefined, closest: "set:10194-1", count: 0 },
+      find: { first: "set:10194-1", closest: true },
+    });
   }, 120_000);
 
   it("corrects a misspelt part in Find from the parts list alone when the set list can't be read, asking for the set list no more than once a search", async () => {
@@ -2598,6 +2621,34 @@ describe("one search for the library and Find", () => {
 
     expect({ asked, published }).toEqual(settled);
     expect(asked).toBeLessThanOrEqual(2);
+  }, 120_000);
+
+  it("lists on a tab only the closest matches that tab holds, of the chosen theme on Sets, and none on Favourites", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("emerald night brick");
+    await vi.waitFor(() => {
+      expect(search.snapshot().library?.status).toBe("ready");
+      expect(search.snapshot().omrSets?.status).toBe("ready");
+    }, FINISHED);
+    const closestOn = (tab: PaletteTab) => {
+      search.setTab(tab);
+      return new Set(search.snapshot().closest.map((row) => row.kind));
+    };
+
+    expect({
+      all: closestOn("all").has("set"),
+      sets: [...closestOn("sets")],
+      parts: closestOn("parts").has("set"),
+      favorites: closestOn("favorites").size,
+    }).toEqual({ all: true, sets: ["set"], parts: false, favorites: 0 });
+
+    search.setTab("sets");
+    search.setQuery("chief knight");
+    search.setSetFilter({ modelledOnly: false, theme: ["Castle"] });
+    const { ranked, closest } = search.snapshot();
+    expect(ranked).toEqual([]);
+    expect([...new Set(closest.map((row) => themeOf(row)?.[0]))]).toEqual(["Castle"]);
   }, 120_000);
 
   it("loads the parts and the sets as Find opens, before anything is typed, and never lists a set with no model first for a word that isn't its number", async () => {
