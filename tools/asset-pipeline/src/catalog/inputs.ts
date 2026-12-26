@@ -198,7 +198,11 @@ interface ScannedPart {
   readonly ldrawOrg: string;
   readonly license: string;
   readonly references: ReadonlyArray<LdrawComponent>;
+  readonly history: ReadonlyArray<string>;
+  readonly aliasOf: string | undefined;
 }
+
+const IDENTITY_REFERENCE = "1 16 0 0 0 1 0 0 0 1 0 0 0 1";
 
 function scanPart(text: string): ScannedPart {
   let title: string | undefined;
@@ -207,12 +211,16 @@ function scanPart(text: string): ScannedPart {
   let license = "";
   const keywords: string[] = [];
   const references: LdrawComponent[] = [];
+  const history: string[] = [];
+  const geometry: string[] = [];
   for (const raw of text.split(/\r?\n/u)) {
     const line = raw.trim();
     if (line === "") continue;
     const tokens = line.split(/\s+/u);
+    if (tokens[0] !== "0") geometry.push(tokens.join(" "));
     if (tokens[0] === "0") {
       if (title === undefined) title = tokens.slice(1).join(" ");
+      else if (tokens[1] === "!HISTORY") history.push(tokens.slice(2).join(" "));
       else if (tokens[1] === "!LDRAW_ORG") ldrawOrg = tokens.slice(2).join(" ");
       else if (tokens[1] === "!LICENSE") license = tokens.slice(2).join(" ");
       else if (tokens[1] === "!CATEGORY") category = tokens.slice(2).join(" ");
@@ -232,7 +240,21 @@ function scanPart(text: string): ScannedPart {
       if (id !== undefined) references.push({ id, color: Number(tokens[1]) });
     }
   }
-  return { title: title ?? "", category, keywords, ldrawOrg, license, references };
+  const [only] = geometry;
+  const aliased =
+    geometry.length === 1 && only?.startsWith(`${IDENTITY_REFERENCE} `)
+      ? PART_REFERENCE.exec(normalizeReference(only.slice(IDENTITY_REFERENCE.length + 1)))?.[1]
+      : undefined;
+  return {
+    title: title ?? "",
+    category,
+    keywords,
+    ldrawOrg,
+    license,
+    references,
+    history,
+    aliasOf: aliased?.toLowerCase(),
+  };
 }
 
 function topLevelPartPattern(pin: LdrawPin): RegExp {
@@ -263,6 +285,8 @@ async function ldrawPartFacts(
         ldrawOrg: part.ldrawOrg,
         license: part.license,
         components: part.references.filter((reference) => scanned.has(reference.id)),
+        history: part.history,
+        ...(part.aliasOf === undefined ? {} : { aliasOf: part.aliasOf }),
       },
     ]),
   );

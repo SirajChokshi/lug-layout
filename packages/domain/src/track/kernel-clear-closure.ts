@@ -7,54 +7,59 @@ import {
   type KernelClosureBegin,
   type LayoutKernel,
 } from "../layout-kernel.ts";
+import { trackDragOf, type TrackDrag } from "../kernel-track-drag.ts";
 import type { AlgebraicClosure, ClearClosureResult, ClosureSite } from "./clear-closure.ts";
 import type { ClearClosureJob, ResumableClearClosure } from "./closure.ts";
 import type { DrawingKit } from "./drawing-kit.ts";
-import { BASIS_X, BASIS_Z, coefficientNumbers, type KitOutlines } from "./kit-outlines.ts";
+import { BASIS_X, BASIS_Z, coefficientNumbers } from "./kit-outlines.ts";
 import { ObstacleSkips, poseLdu, type TrackClearance } from "./track-clearance.ts";
 import { runMoves, runOfMoves, type TrackRun } from "./track-solver.ts";
 
 const MIRRORED_OUTLINES_PER_WORK = 8;
 
-interface MirrorTarget {
+type MirrorTarget = {
   readonly clearance: TrackClearance;
-  readonly handle: number;
-  readonly count: number;
-}
+  handle: number;
+  count: number;
+  paced: number;
+};
 
 class ClearanceMirrors {
-  private readonly handles = new WeakMap<TrackClearance, number>();
-  private readonly released = new FinalizationRegistry<number>((h) => this.kernel.clearanceDrop(h));
+  private readonly paced = new WeakMap<TrackClearance, number>();
+  private readonly targets = new WeakMap<TrackClearance, MirrorTarget>();
 
-  constructor(private readonly kernel: LayoutKernel) {}
+  constructor(private readonly engine: TrackDrag) {}
 
-  target(clearance: TrackClearance): MirrorTarget {
-    let handle = this.handles.get(clearance);
-    if (handle === undefined) {
-      handle = this.kernel.clearanceNew();
-      this.handles.set(clearance, handle);
-      this.released.register(clearance, handle);
+  target(clearance: TrackClearance, fresh = false): MirrorTarget {
+    clearance.bind(this.engine);
+    const paced = Math.min(this.paced.get(clearance) ?? 0, clearance.count);
+    let target = fresh ? undefined : this.targets.get(clearance);
+    if (target === undefined) {
+      target = { clearance, handle: 0, count: 0, paced: 0 };
+      if (!fresh) this.targets.set(clearance, target);
     }
-    return { clearance, handle, count: clearance.count };
+    target.handle = clearance.mirror.handle(paced);
+    target.count = clearance.count;
+    target.paced = paced;
+    return target;
   }
 
-  copy({ clearance, handle, count }: MirrorTarget, work: number): number {
+  copy(target: MirrorTarget, work: number): number {
+    const { clearance, count } = target;
     if (clearance.count < count) {
       throw new RangeError(`a clearance shrank below the ${count} outlines being mirrored`);
     }
-    const kept = Math.min(clearance.takeUnchangedPrefix(), count);
-    if (this.kernel.clearanceCount(handle) > kept) this.kernel.clearanceTruncate(handle, kept);
-    const from = this.kernel.clearanceCount(handle);
-    const to = Math.min(count, from + work * MIRRORED_OUTLINES_PER_WORK);
-    if (to <= from) return work;
-    const added: Float64Array[] = [];
-    for (let id = from; id < to; id++) added.push(clearance.outlineAt(id));
-    this.kernel.clearanceAdd(handle, added);
-    return work - Math.ceil((to - from) / MIRRORED_OUTLINES_PER_WORK);
+    const to = Math.min(count, target.paced + work * MIRRORED_OUTLINES_PER_WORK);
+    clearance.mirror.handle(to);
+    if (to <= target.paced) return work;
+    const spent = Math.ceil((to - target.paced) / MIRRORED_OUTLINES_PER_WORK);
+    target.paced = to;
+    this.paced.set(clearance, to);
+    return work - spent;
   }
 
-  complete({ handle, count }: MirrorTarget) {
-    return this.kernel.clearanceCount(handle) === count;
+  complete({ paced, count }: MirrorTarget): boolean {
+    return paced >= count;
   }
 }
 
@@ -143,15 +148,14 @@ class KernelClosureJob implements ClearClosureJob {
 }
 
 export class KernelClearClosure implements ResumableClearClosure {
-  private readonly kits = new WeakMap<KitOutlines, number>();
+  readonly engine: TrackDrag;
   readonly mirrors: ClearanceMirrors;
-  private readonly releasedKits: FinalizationRegistry<number>;
   readonly query = new Int32Array(CLEAR_QUERY_WORDS);
   readonly skips = new ObstacleSkips();
 
   constructor(readonly kernel: LayoutKernel) {
-    this.mirrors = new ClearanceMirrors(kernel);
-    this.releasedKits = new FinalizationRegistry<number>((h) => kernel.trackKitDrop(h));
+    this.engine = trackDragOf(kernel);
+    this.mirrors = new ClearanceMirrors(this.engine);
   }
 
   prepare(clearance: TrackClearance, studlessTops: TrackClearance, work: number): boolean {
@@ -178,10 +182,10 @@ export class KernelClearClosure implements ResumableClearClosure {
     const runFrames = (run: TrackRun) =>
       runMoves(kit, run).map((move) => outlines.frames.indexOf(outlines.frameFor(move)));
     const origin = poseLdu(start);
-    const clearance = this.mirrors.target(site.clearance);
-    const studlessTops = this.mirrors.target(site.support.studlessTops);
+    const clearance = this.mirrors.target(site.clearance, true);
+    const studlessTops = this.mirrors.target(site.support.studlessTops, true);
     const begin: KernelClosureBegin = {
-      kit: this.kitHandle(outlines),
+      kit: this.engine.kit(outlines, () => ({ ...outlines, basisX: BASIS_X, basisZ: BASIS_Z })),
       clearance: clearance.handle,
       studlessTops: studlessTops.handle,
       startHeading: start.heading,
@@ -191,20 +195,11 @@ export class KernelClearClosure implements ResumableClearClosure {
       finalHeading: normalizeHeading16(goal.heading + HALF_TURN_16),
       startOwner: site.startOwner,
       goalOwner: site.goalOwner,
+      ...algebraic,
       run: algebraic.run ? runFrames(algebraic.run) : null,
-      fewestPieces: algebraic.fewestPieces,
       withinTurns: algebraic.withinTurns.map(runFrames),
       asksClearing: Boolean(site.support.clears),
     };
     return new KernelClosureJob(this, [clearance, studlessTops], begin, kit, start, site);
-  }
-
-  kitHandle(outlines: KitOutlines): number {
-    const known = this.kits.get(outlines);
-    if (known !== undefined) return known;
-    const handle = this.kernel.trackKitNew({ ...outlines, basisX: BASIS_X, basisZ: BASIS_Z });
-    this.kits.set(outlines, handle);
-    this.releasedKits.register(outlines, handle);
-    return handle;
   }
 }

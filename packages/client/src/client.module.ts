@@ -64,10 +64,12 @@ import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
 import { Editor } from "./edit/editor.ts";
 import { EditorFrameLoop } from "./edit/editor-frame-loop.ts";
+import { LocalStorageToolTipStore, ToolTips } from "./commands/tool-tips.ts";
 import { LocalStorageSmartTrackStore } from "./edit/smart-track-store.ts";
 import { TrackEditSession } from "./edit/track-edit-session.ts";
 import { TrackPathSelection } from "./edit/track-path-selection.ts";
 import { TrackWorld } from "./edit/track-world.ts";
+import { WorldPictures } from "./edit/world-pictures.ts";
 import { WorldSession } from "./edit/world-session.ts";
 import { EventDetailsService } from "./event/event-details.ts";
 import { UnderlayService } from "./underlay/underlay-service.ts";
@@ -88,6 +90,7 @@ import {
 import { layoutEngineMissing } from "./layout/layout-engine-missing.ts";
 import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import { ModelTables, inThreadModelTables } from "./layout/model-tables.ts";
 import { TrackNetworkService } from "./layout/track-network.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
@@ -152,6 +155,7 @@ import {
   CONNECTOR_SNAP,
   LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
+  MODEL_TABLES,
   LDRAW_LIBRARY_BASE_URL,
   LIBRARY_BAKE_BASE_URL,
   LIBRARY_CONNECTORS_BASE_URL,
@@ -185,6 +189,8 @@ import {
   PANEL_LAYOUT_STORE,
   VIEW_PREFERENCES_STORE,
   SMART_TRACK_STORE,
+  TOOL_TIP_STORE,
+  TOOL_TIPS,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
@@ -221,6 +227,7 @@ import {
   STARTER_FILES,
   STARTER_WORLDS,
   SHOWCASE,
+  WORLD_PICTURES,
   WORLD_SESSION,
 } from "./tokens.ts";
 
@@ -238,6 +245,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(ASSET_FETCHER).to(RetryingAssetFetcher).inSingletonScope();
   bind(EDITOR).to(Editor).inSingletonScope();
   bind(WORLD_SESSION).to(WorldSession).inSingletonScope();
+  bind(WORLD_PICTURES).to(WorldPictures).inSingletonScope();
   bind(PLACEABLE_CATALOG).to(PlaceableCatalog).inSingletonScope();
   bind(EDITOR_FRAME_LOOP).to(EditorFrameLoop).inSingletonScope();
   bind(TRACK_WORLD).to(TrackWorld).inSingletonScope();
@@ -353,6 +361,8 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(VIEW_PREFERENCES_STORE).to(LocalStorageViewPreferencesStore).inSingletonScope();
   bind(PANEL_LAYOUT).to(PanelLayoutService).inSingletonScope();
   bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
+  bind(TOOL_TIP_STORE).to(LocalStorageToolTipStore).inSingletonScope();
+  bind(TOOL_TIPS).to(ToolTips).inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
   bind(SHOWCASE).to(Showcase).inSingletonScope();
@@ -385,6 +395,17 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
       return config.createImportWorker();
     });
     bind(IMPORT_BAKE_HELPERS).toConstantValue(config.importBakeHelpers ?? 0);
+    bind(MODEL_TABLES)
+      .toDynamicValue(
+        (context) =>
+          new ModelTables(
+            context.get(SNAP_SHAPES),
+            config.createImportWorker
+              ? context.get(IMPORT_WORKER_POOL)
+              : inThreadModelTables(context.get(LAYOUT_KERNEL_LOADER)),
+          ),
+      )
+      .inSingletonScope();
     bind(BUNDLE_MANIFEST_FILE).toConstantValue(
       config.bundleManifestFile ?? DEFAULT_BUNDLE_MANIFEST_FILE,
     );

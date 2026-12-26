@@ -151,6 +151,66 @@ export function pinnedOmrModel(file: OmrSetsFile, sha256: string): PinnedOmrMode
   return { set: setView(file, file.models.set[index] ?? 0, [model]), model };
 }
 
+function paletteModel(file: OmrSetsFile, index: number): PinnedOmrModel {
+  const palette = file.palette;
+  const modelFile = palette.file[index] ?? "";
+  const sha256 = palette.sha256[index] ?? "";
+  const model: OmrModelView = {
+    item: importRef(sha256),
+    file: modelFile,
+    variant: palette.variant[index] || null,
+    sha256,
+    bytes: 0,
+    url: `${file.baseUrl}${encodeURIComponent(modelFile)}`,
+  };
+  return {
+    set: {
+      number: palette.set[index] ?? "",
+      name: palette.name[index] ?? "",
+      year: palette.year[index] ?? 0,
+      theme: file.themes[palette.theme[index] ?? 0] ?? [],
+      parts: 0,
+      models: [model],
+    },
+    model,
+  };
+}
+
+export interface ShapeIndex {
+  readonly bySha256: (sha256: string) => PinnedOmrModel | null;
+  readonly byShape: (shape: string | null) => PinnedOmrModel | null;
+}
+
+const shapeIndexes = new WeakMap<OmrSetsFile, ShapeIndex>();
+
+export function shapeIndex(file: OmrSetsFile): ShapeIndex {
+  const cached = shapeIndexes.get(file);
+  if (cached !== undefined) return cached;
+  const palette = file.palette.file.map((_, index) => ({
+    shape: file.palette.shape[index] ?? null,
+    pinned: paletteModel(file, index),
+  }));
+  const offered = file.models.sha256.flatMap((sha256, index) => {
+    const pinned = pinnedOmrModel(file, sha256);
+    return pinned === null ? [] : [{ shape: file.models.shape[index] ?? null, pinned }];
+  });
+  const bySha = new Map<string, PinnedOmrModel>();
+  const byShape = new Map<string, PinnedOmrModel | null>();
+  for (const { shape, pinned } of [...palette, ...offered]) {
+    bySha.set(pinned.model.sha256, pinned);
+    if (shape === null) continue;
+    const seen = byShape.get(shape);
+    if (seen === undefined) byShape.set(shape, pinned);
+    else if (seen !== null && seen.set.number !== pinned.set.number) byShape.set(shape, null);
+  }
+  const index: ShapeIndex = {
+    bySha256: (sha256) => bySha.get(sha256) ?? null,
+    byShape: (shape) => (shape === null ? null : (byShape.get(shape) ?? null)),
+  };
+  shapeIndexes.set(file, index);
+  return index;
+}
+
 export function omrModelTitle(set: OmrSetView, model: OmrModelView): string {
   return `${set.number} ${set.name}${model.variant === null ? "" : `, ${model.variant}`}`;
 }

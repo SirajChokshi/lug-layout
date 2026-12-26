@@ -37,6 +37,17 @@ export function searchedCatalog({ parts = {}, sets = {} }: CatalogContent): Cata
       sha256: setNumbers.map((_, nth) => nth.toString(16).padStart(64, "0")),
       bytes: setNumbers.map(() => 100),
       set: setNumbers.map((_, nth) => nth),
+      shape: setNumbers.map(() => null),
+    },
+    palette: {
+      file: [],
+      variant: [],
+      set: [],
+      sha256: [],
+      shape: [],
+      name: [],
+      year: [],
+      theme: [],
     },
   });
   omrSets.indexForSearch(setNumbers.length);
