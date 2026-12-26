@@ -1,6 +1,7 @@
 import {
   MAIN_COLOR,
   UNCOUNTED_WHY_TEXT,
+  type IContributorRoster,
   colourLabel,
   partLabel,
   type BillOfMaterials,
@@ -8,7 +9,6 @@ import {
   type CatalogBom,
   type StickerFold,
   type IBomService,
-  type IContributorRoster,
   type IBomSource,
   type IPaletteThumbnails,
   type IPlanService,
@@ -42,8 +42,8 @@ const PARTS_LIST_FLAGS: ReadonlyArray<CheckedRule> = ["trackMixedPower"];
 interface BomPanelProps {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
-  readonly source: IBomSource;
   readonly roster: IContributorRoster;
+  readonly source: IBomSource;
   readonly region?: PlacementRegion | null;
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
@@ -405,8 +405,8 @@ function glanceText(bom: BillOfMaterials | null, error: string | null, updating:
 export function BomPanel({
   service,
   ownedParts,
-  source,
   roster,
+  source,
   region,
   selectionLabel,
   plans,
@@ -748,7 +748,13 @@ export function BomPanel({
           </>
         )}
         {!byBuilder && (
-          <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+          <OwnVsBuy
+            service={service}
+            ownedParts={ownedParts}
+            roster={roster}
+            bom={bom}
+            stem={bom?.name ?? ""}
+          />
         )}
       </details>
     </section>

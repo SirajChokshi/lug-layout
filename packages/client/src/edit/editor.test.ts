@@ -1,3 +1,4 @@
+import { eventBudget, inventoryViews } from "../contributors/contributor-roster.ts";
 import {
   ASSET_FETCHER,
   AssetStalledError,
@@ -6990,6 +6991,11 @@ describe("a reopened world whose own models are still importing", () => {
       noorsBom.layout,
     );
     const unloadedLabel = noorsBom.unloaded[0]?.label ?? "";
+    const noorsRoster = container.get(CONTRIBUTOR_ROSTER);
+    const noorsCount = noorsRoster.countInventory(noor.id, noorsBom);
+    const noorsLeftOut = inventoryViews(noorsRoster.contributors())
+      .get(noor.id)
+      ?.leftOut.map((line) => [line.kind, line.quantity]);
     imports.resolve();
     await modelsIn(editor);
     const opened = {
@@ -7013,6 +7019,7 @@ describe("a reopened world whose own models are still importing", () => {
     });
     const brought = noorsSheet.split("<h2>What you bring</h2>")[1]?.split("<h2>")[0] ?? "";
     expect(noorsBom.unloaded.map((line) => line.quantity)).toEqual([1]);
+    expect([noorsCount.leftOut, noorsLeftOut]).toEqual([1, [["unloaded", 1]]]);
     expect(noorsBom.placements).toBe(0);
     expect(brought).toContain(unloadedLabel);
     expect(brought).toContain(UNCOUNTED_WHY_TEXT.notLoaded);
@@ -55314,6 +55321,72 @@ describe("names and owners", () => {
         models: [`${BASEPLATE} none`, `${cottage} none`].toSorted(),
         track: ["none"],
       },
+    });
+  }, 240_000);
+
+  it("keeps each builder's inventory with the world and counts a builder's own imported model's parts into it", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      },
+    );
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 400, 0);
+    const ada = roster.add("Ada");
+    const grace = roster.add("Grace");
+    if (!ada.ok || !grace.ok) throw new Error("the builders weren't added");
+    selectAt(editor, backend, 0, 0);
+    editor.labelSelection({ owner: ada.value }, 0);
+    const counted = await container
+      .get(BOM_SERVICE)
+      .billOfMaterials(editor, { kind: "builder", builder: ada.value });
+    const adasCount = roster.countInventory(ada.value, counted);
+    const refusals = [
+      adasCount.issues,
+      roster.setInventory(grace.value, {
+        name: "grace.csv",
+        csv: "Part,Color,Quantity\n3001,4,3\n",
+      }),
+      roster.setInventory(grace.value, { name: "bad.csv", csv: "Brick,Colour\n3001,4\n" }),
+    ].map((issues) => issues.length);
+    const exported = (await editor.exportWorld()).bytes;
+    roster.setInventory(ada.value, null);
+    expect(await editor.importWorld(exported)).toBe(true);
+    const inventories = roster.contributors().map((builder) => builder.inventory?.name ?? "none");
+    const views = inventoryViews(roster.contributors());
+    const leftOut = views.get(ada.value)?.leftOut.map((line) => [line.kind, line.quantity]);
+    const grace3001 = [...inventoryViews(roster.contributors()).values()]
+      .find((view) => view.name === "grace.csv")
+      ?.owned.parts.find((part) => part.part === "3001" && part.color === 4)?.quantity;
+
+    expect({
+      refusals,
+      countedPlacements: counted.placements,
+      inventories,
+      leftOut: [adasCount.leftOut, leftOut],
+      stable: inventoryViews(roster.contributors()).get(ada.value) === views.get(ada.value),
+      grace3001,
+      budget: eventBudget(roster.contributors())?.total,
+    }).toEqual({
+      refusals: [0, 0, 1],
+      countedPlacements: 1,
+      inventories: ["Ada's parts", "grace.csv"],
+      leftOut: [1, [["custom", 1]]],
+      stable: true,
+      grace3001: 3,
+      budget: counted.rebrickable.lines.reduce((sum, line) => sum + line.quantity, 0) + 3,
     });
   }, 240_000);
 });
