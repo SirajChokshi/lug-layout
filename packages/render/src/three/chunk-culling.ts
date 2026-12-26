@@ -2,12 +2,24 @@ import {
   Box3,
   Frustum,
   Group,
+  Light,
   Matrix4,
   StandardDrawingPipeline,
   Vector3,
+  type BufferGeometry,
   type Camera,
+  type GeometryGroup,
+  type Material,
   type Object3D,
 } from "three/webgpu";
+import {
+  EVERYTHING,
+  LIVE,
+  LIVE_AND_CLEAR,
+  STILL,
+  STILL_OPAQUE,
+  type DrawnParts,
+} from "./drawn-parts.ts";
 
 const OUTSIDE = 0;
 const CROSSING = 1;
@@ -85,11 +97,18 @@ const offset = new Vector3();
 
 export class ChunkCullingPipeline extends StandardDrawingPipeline {
   private insideChunks = 0;
+  private insideLive = false;
+  private drawn = EVERYTHING;
   private readonly frustum = new Frustum();
   private readonly viewProjection = new Matrix4();
 
+  constructor(private readonly parts: DrawnParts) {
+    super();
+  }
+
   override begin(camera: Camera, renderContext: unknown): void {
     super.begin(camera, renderContext);
+    this.drawn = this.parts.drawnFor(camera);
     this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(
       this.viewProjection,
@@ -109,11 +128,49 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
     renderList: unknown,
     clippingContext: ClippingContext,
   ): void {
+    if (this.leavesOut(object)) return;
+    const live = object === this.parts.live;
+    if (live) this.insideLive = true;
     const where = object instanceof ChunkGroup ? this.placeOf(object, camera) : CROSSING;
     if (where === OUTSIDE) return;
     if (where === INSIDE) this.insideChunks++;
     super.project(object, camera, groupOrder, renderList, clippingContext);
     if (where === INSIDE) this.insideChunks--;
+    if (live) this.insideLive = false;
+  }
+
+  override pushRenderItem(
+    renderList: unknown,
+    object: Object3D,
+    geometry: BufferGeometry,
+    material: Material,
+    groupOrder: number,
+    z: number,
+    group: GeometryGroup | null,
+    clippingContext: ClippingContext,
+  ): void {
+    if (!this.insideLive && this.leavesOutMaterial(material)) return;
+    super.pushRenderItem(
+      renderList,
+      object,
+      geometry,
+      material,
+      groupOrder,
+      z,
+      group,
+      clippingContext,
+    );
+  }
+
+  private leavesOutMaterial(material: Material): boolean {
+    if (this.drawn === STILL_OPAQUE) return material.transparent;
+    return this.drawn === LIVE_AND_CLEAR && !material.transparent;
+  }
+
+  private leavesOut(object: Object3D): boolean {
+    if (this.drawn === STILL || this.drawn === STILL_OPAQUE) return object === this.parts.live;
+    if (this.drawn !== LIVE || this.insideLive) return false;
+    return !(object instanceof Light) && !this.parts.leadsToLive(object);
   }
 
   private placeOf(group: ChunkGroup, camera: Camera): number {

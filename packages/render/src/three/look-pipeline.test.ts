@@ -1,4 +1,5 @@
 import {
+  Group,
   PerspectiveCamera,
   RTTNode,
   Scene,
@@ -9,6 +10,7 @@ import {
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import type { LookSettings } from "../scene-backend.ts";
+import { DrawnParts } from "./drawn-parts.ts";
 import { LookPipeline } from "./look-pipeline.ts";
 
 const OUTLINES_AND_BEVEL: LookSettings = {
@@ -32,13 +34,15 @@ function nodesUnder(root: Node): ReadonlySet<Node> {
 }
 
 function postProcessTargets(look: LookSettings): ReadonlyArray<RTTNode> {
+  const camera = new PerspectiveCamera();
   const pipeline = new LookPipeline(
     {} as WebGPURenderer,
     new Scene(),
-    new PerspectiveCamera(),
+    camera,
     look,
     new Vector3(-0.8, 1, 0.4),
     2,
+    new DrawnParts(camera, new Group(), () => false),
   );
   return [...nodesUnder(pipeline["pipeline"].outputNode)].filter((node) => node instanceof RTTNode);
 }

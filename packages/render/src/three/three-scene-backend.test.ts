@@ -83,6 +83,7 @@ import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
 import { ChunkCullingPipeline } from "./chunk-culling.ts";
+import type { LookPipeline } from "./look-pipeline.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { KEPT_GENERATIONS } from "./retired-rows.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
@@ -346,6 +347,7 @@ it("swaps meshes, far studs and far model meshes while chunks, a vehicle, a ghos
 
 function frameDrawn(backend: ThreeSceneBackend): void {
   backend["changed"] = false;
+  backend["liveChanged"] = false;
 }
 
 function trackEnd(xLdu: number, zLdu = 0): TrackEndMarker {
@@ -919,6 +921,88 @@ it.each<ViewKind>(["3D view", "2D plan"])(
     });
   },
 );
+
+interface FrameAsked {
+  readonly stillChanged: boolean;
+  readonly keepsStill: boolean;
+}
+
+function framesAsked(backend: ThreeSceneBackend): () => FrameAsked[] {
+  const asked: FrameAsked[] = [];
+  backend["renderer"] = {
+    ...stubRenderer(),
+    domElement: { width: VIEW_WIDTH_PX, height: VIEW_HEIGHT_PX },
+    setSize: () => undefined,
+  } as unknown as WebGPURenderer;
+  backend["pipeline"] = {
+    resize: () => undefined,
+    render: (stillChanged: boolean, keepsStill: boolean) =>
+      asked.push({ stillChanged, keepsStill }),
+  } as unknown as LookPipeline;
+  return () => {
+    backend.renderFrame(frameStats());
+    return asked.splice(0);
+  };
+}
+
+const LIVE_CHANGES: ReadonlyArray<readonly [string, (backend: ThreeSceneBackend) => void]> = [
+  ["the hover box", (backend) => backend.setHoverBoxes([worldBox(20, 0, 20)])],
+  ["the selection", (backend) => backend.setSelectionBoxes([worldBox(20, 0, 20)])],
+  ["an issue's box", (backend) => backend.setIssueBoxes([worldBox(20, 0, 20)])],
+  ["where the ghost is", (backend) => backend.placeGhost(80, 0, 0, 1)],
+  ["which model the ghost shows", (backend) => backend.setGhost(chunkOf(0))],
+  [
+    "the ghost's verdict",
+    (backend) => backend.setGhostVerdict({ tone: "fits", hit: null, blockers: [], precise: true }),
+  ],
+  ["the track ends", (backend) => backend.setTrackEnds([trackEnd(40)])],
+  ["a guide", (backend) => backend.setGuides([ruler(20, 20)])],
+  ["a note's shapes", (backend) => backend.setNoteShapes({ y: 8, areas: [], paths: [] })],
+];
+
+const STILL_CHANGES: ReadonlyArray<readonly [string, (backend: ThreeSceneBackend) => void]> = [
+  ["a chunk", (backend) => backend.setChunk(1, chunkOf(1))],
+  ["a train car's pose", (backend) => backend.setVehiclePose(1, 40, 8, 0, 0)],
+  ["the road joins", (backend) => backend.setMarkers([edgeMarker(40)])],
+  ["the table", (backend) => backend.setGround(null)],
+  ["the camera", (backend) => viewDownOn(backend, 40)],
+  ["the canvas size", (backend) => backend.resize(VIEW_WIDTH_PX * 2, VIEW_HEIGHT_PX)],
+];
+
+it.each([
+  ...LIVE_CHANGES.map(([what, change]) => ({ what, change, stillChanged: false })),
+  ...STILL_CHANGES.map(([what, change]) => ({ what, change, stillChanged: true })),
+])(
+  "asks for a frame when $what changed, redrawing the still scene in it: $stillChanged",
+  ({ change, stillChanged }) => {
+    const backend = laidOut("3D view");
+    backend.setVehicle(1, chunkOf(0));
+    markedUp(backend);
+    const nextFrame = framesAsked(backend);
+    nextFrame();
+    nextFrame();
+
+    change(backend);
+
+    expect(backend.needsFrame()).toBe(true);
+    expect(nextFrame()).toEqual([{ stillChanged, keepsStill: false }]);
+    expect(backend.needsFrame()).toBe(false);
+  },
+);
+
+it("keeps the still scene in the first frame drawn after the view stops moving", () => {
+  const backend = laidOut("3D view");
+  const nextFrame = framesAsked(backend);
+  nextFrame();
+  nextFrame();
+  const kept: boolean[] = [];
+  for (const x of [40, 80, 80, 80]) {
+    viewDownOn(backend, x);
+    kept.push(...nextFrame().map(({ keepsStill }) => keepsStill));
+  }
+
+  expect(kept).toEqual([false, false, true, false]);
+});
 
 interface DrawnOrder {
   readonly pass: number;
@@ -1805,8 +1889,10 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
   for (const [id, record] of vehicles) labels.set(record.group, `vehicle ${id}`);
   if (ghost) labels.set(ghost, "ghost");
   const overlayRoot: Object3D = backend["overlayRoot"];
+  const liveRoot: Object3D = backend["liveRoot"];
   return scene.children
     .flatMap((child) => (child === overlayRoot ? overlayRoot.children : [child]))
+    .flatMap((child) => (child === liveRoot ? liveRoot.children : [child]))
     .map((container) =>
       container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
     );
@@ -3649,7 +3735,9 @@ it.each([
     const sweptRowCounts = new Set(standard.slice(2).map((drawn) => drawn.length));
 
     expect({
-      culled: cameras.map((camera) => projected(new ChunkCullingPipeline(), backend, camera)),
+      culled: cameras.map((camera) =>
+        projected(new ChunkCullingPipeline(backend["drawnParts"]), backend, camera),
+      ),
       lowViewLeavesChunksOut: lowViewChunks > 0 && lowViewChunks < CULLING_GRID * CULLING_GRID,
       sweepCrossesRows: sweptRowCounts.size > 1,
     }).toEqual({ culled: standard, lowViewLeavesChunksOut: true, sweepCrossesRows: true });
@@ -3725,14 +3813,14 @@ it("draws a vehicle's rows where its pose moves and turns them, not where its mo
     return projected(pipeline, backend, overheadAt(x, z)).filter((id) => rows.has(id)).length;
   };
   const bothCullings = (x: number, z: number) => ({
-    chunkCulling: rowsDrawn(new ChunkCullingPipeline(), 2, x, z),
+    chunkCulling: rowsDrawn(new ChunkCullingPipeline(backend["drawnParts"]), 2, x, z),
     threeJs: rowsDrawn(new StandardDrawingPipeline(), 2, x, z),
   });
   const turnedBodyRows = rowsOf(2).size;
 
   expect({
-    atPose: rowsDrawn(new ChunkCullingPipeline(), 1, 2 * CHUNK_LDU, CHUNK_LDU),
-    atModelOrigin: rowsDrawn(new ChunkCullingPipeline(), 1, 0, 0),
+    atPose: rowsDrawn(new ChunkCullingPipeline(backend["drawnParts"]), 1, 2 * CHUNK_LDU, CHUNK_LDU),
+    atModelOrigin: rowsDrawn(new ChunkCullingPipeline(backend["drawnParts"]), 1, 0, 0),
     overTurnedBody: bothCullings(4 * CHUNK_LDU, CHUNK_LDU + OFFSET_BODY_LDU),
     overEmptyGround: bothCullings(4 * CHUNK_LDU + OFFSET_BODY_LDU, CHUNK_LDU),
   }).toEqual({
