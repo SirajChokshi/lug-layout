@@ -11915,6 +11915,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private readonly settleTrackGraph = (): void => {
     if (this.trackWorld.settleGraph()) this.settleOr("track graph", this.trackGraphSettledNow);
+    this.finishTrackJoinSound();
   };
 
   private readonly trackGraphSettledNow = (): void => {
@@ -16908,6 +16909,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.dropQueuedGroup();
     this.handSwapAwaitingShapes = null;
     const joins = edit.step === "do" ? this.joinsBefore(edit) : null;
+    if (edit.step !== "do") this.trackJoinSoundBefore = null;
     this.tracks.edited(edit);
     this.hoverStale = true;
     if (edit.notes) this.annotations.restore(edit.notes.after);
@@ -17035,23 +17037,41 @@ export class Editor implements IEditor, IEditedWorld {
     return view;
   }
 
+  private trackJoinSoundBefore: number | null = null;
+
   private joinsBefore(edit: AppliedEdit): JoinsBefore | null {
     const groupJoins = this.groupJoins;
     this.groupJoins = false;
     if (!JOINING_EDITS.has(edit.kind)) return null;
+    const track = this.trackWorld.drawing();
     return {
       model: groupJoins || this.heldJoins(edit) || consistSeats(edit),
-      track: this.trackWorld.drawing()?.joinedPairs() ?? 0,
+      track:
+        track?.graphSettling && this.trackJoinSoundBefore !== null
+          ? this.trackJoinSoundBefore
+          : (track?.joinedPairs() ?? 0),
       road: this.liveRoads.report.joinedCells,
     };
   }
 
   private joinedSince(before: JoinsBefore): boolean {
-    return (
+    const track = this.trackWorld.drawing();
+    const joined =
       before.model ||
-      (this.trackWorld.drawing()?.joinedPairs() ?? 0) > before.track ||
-      this.liveRoads.report.joinedCells > before.road
-    );
+      (track?.joinedPairs() ?? 0) > before.track ||
+      this.liveRoads.report.joinedCells > before.road;
+    this.trackJoinSoundBefore = !joined && track?.graphSettling ? before.track : null;
+    return joined;
+  }
+
+  private finishTrackJoinSound(): void {
+    const before = this.trackJoinSoundBefore;
+    const track = this.trackWorld.drawing();
+    if (before === null || track?.graphSettling) return;
+    this.trackJoinSoundBefore = null;
+    if ((track?.joinedPairs() ?? 0) > before) {
+      this.update({ joinSerial: this.state.joinSerial + 1 });
+    }
   }
 
   private fillJoins(changes: ReadonlyArray<{ readonly to: PlacementRequest["to"] }>): boolean {
@@ -25912,6 +25932,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     this.queuedEdits.length = 0;
     this.deferredWork.clear();
+    this.trackJoinSoundBefore = null;
     this.queuedClick = null;
     this.layoutLink.resetJournal();
     for (const model of this.placed.models()) this.searchable(model);
