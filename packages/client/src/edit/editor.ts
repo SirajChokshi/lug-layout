@@ -3521,6 +3521,10 @@ function layoutAnchor(pieces: ReadonlyArray<LayoutPiece>): LayoutPiece | undefin
   return anchor;
 }
 
+function isWholeOrHeldStuds(studs: number, heldLdu: number): boolean {
+  return Number.isSafeInteger(studs) || studs === heldLdu / STUD_LDU;
+}
+
 function layoutLeftOutReason(piece: LayoutPiece, anchor: LayoutPiece): string {
   const [anchorX, anchorY, anchorZ] = fileShift(anchor.placeable);
   const [shiftX, shiftY, shiftZ] = fileShift(piece.placeable);
@@ -13431,14 +13435,15 @@ export class Editor implements IEditor, IEditedWorld {
   private childView(model: PlacedModel, node: number): ChildSelectionView {
     const { handle, placeable } = model;
     const assembly = this.catalog.assembly(placeable);
+    const of = handle.name ?? placeable.label;
     return {
       kind: "child",
       item: placeable.id,
-      label: assemblyLabel(assembly, node, placeable.label),
-      of: placeable.label,
+      label: assemblyLabel(assembly, node, of),
+      of,
       yPlates: handle.yPlates,
       box: assemblyBox(assembly, node, model.worldPartBoxes()),
-      assembly: assemblyView(assembly, node, placeable.label),
+      assembly: assemblyView(assembly, node, of),
     };
   }
 
@@ -13473,9 +13478,12 @@ export class Editor implements IEditor, IEditedWorld {
         return false;
       }
       const base = poseInFile(poseOf(model), out.offset);
-      const added = [out.rest, out.piece].flatMap((piece) =>
-        piece ? [{ placeable: piece.placeable, pose: { ...base, refId: piece.refId } }] : [],
-      );
+      const { name: _name, ...unnamed } = base;
+      const added = [out.rest, out.piece].flatMap((piece) => {
+        if (!piece) return [];
+        const from = piece === out.piece && out.rest ? unnamed : base;
+        return [{ placeable: piece.placeable, pose: { ...from, refId: piece.refId } }];
+      });
       for (const { placeable } of added) {
         this.requestMeshes(placeable);
         this.requestFarModel(placeable);
@@ -18622,7 +18630,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void {
     const pivot = this.selection.turnPivot(this.views);
-    if (!pivot || !Number.isSafeInteger(xStuds) || !Number.isSafeInteger(zStuds)) return;
+    if (!pivot) return;
+    if (!isWholeOrHeldStuds(xStuds, pivot.x) || !isWholeOrHeldStuds(zStuds, pivot.z)) return;
     const dx = nearestStud(xStuds * STUD_LDU - pivot.x);
     const dz = nearestStud(zStuds * STUD_LDU - pivot.z);
     const box = unionBox(this.selection.boxes(this.views));
@@ -19061,7 +19070,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.relabelGroup(groupId, patch, eventTimeMs);
       return;
     }
-    const requests = this.selection.models.flatMap((model) => {
+    const { models } = this.selection;
+    const requests = models.flatMap((model) => {
       const before = labelsOf(model.handle);
       const after = patchedLabels(before, patch);
       return before.name === after.name && before.owner === after.owner
@@ -19071,7 +19081,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (requests.length === 0) return;
     const pivot = this.selection.rememberedPivot;
     const { added } = this.show(this.history.relabel(requests), eventTimeMs);
-    this.select(restoredMembers(added, NO_TRACK_CHANGE), pivot);
+    const relabelled = new Map(added.map((model) => [model.placement, model]));
+    const kept = models.map((model) => relabelled.get(model.placement) ?? model);
+    this.select(restoredMembers(kept, NO_TRACK_CHANGE), pivot);
   }
 
   private relabelGroup(id: number, patch: SelectionLabelPatch, eventTimeMs: number): void {

@@ -8434,6 +8434,51 @@ it("takes a figure out of a builder's own file whose earlier sub-model holds a b
   });
 }, 240_000);
 
+async function namedStation(name: string) {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(editor, backend)(item, 0, 0);
+  const placed = placedRefs(editor)[0];
+  if (!placed) throw new Error(`${MY_STATION_PLATFORM} wasn't placed`);
+  selectAt(editor, backend, placed.x, placed.z);
+  editor.labelSelection({ name }, 0);
+  const station = editor.snapshot().selection?.primary;
+  const figure =
+    station?.kind === "model"
+      ? station.assembly?.children.find((child) => child.label === "My figure (2)")
+      : undefined;
+  if (!figure) throw new Error(`${MY_STATION_PLATFORM} lists no second figure`);
+  editor.selectInAssembly(figure.node);
+  return editor;
+}
+
+it("leaves a named model's name on the model when a piece is taken out of it, and calls the piece by its own name", async () => {
+  const editor = await namedStation("Maria's station");
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  const piece = editor.snapshot().selection;
+  editor.selectAll();
+  const names = editor.snapshot().selection?.members.map((member) => member.label);
+  expect(tookOut).toBe(true);
+  expect(piece?.labels?.name).toBeNull();
+  expect(piece?.primary.label).toContain("My figure (2)");
+  expect(names?.filter((name) => name === "Maria's station")).toHaveLength(1);
+}, 240_000);
+
+it("calls a named model by its name while one of its pieces is selected", async () => {
+  const editor = await namedStation("Maria's station");
+
+  const piece = editor.snapshot().selection?.primary;
+
+  if (piece?.kind !== "child") throw new Error("no piece is selected");
+  expect(piece.of).toBe("Maria's station");
+  expect(piece.assembly.path.map((step) => step.label)).toEqual([
+    "Maria's station",
+    "My figure (2)",
+  ]);
+}, 240_000);
+
 it("takes a piece out of a user's own set where it stands as two whole models from the file in the set's own frame, deletes a piece of what is left, undoes and redoes each as one step, and reopens with the pieces", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
@@ -13151,6 +13196,28 @@ it("says which placements sit off the stud grid when a world opens from storage 
         '"World 1" opened as a world: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 10 LDU in x and 10 LDU in z.',
     },
   });
+}, 120_000);
+
+it("moves a model kept off the stud grid along the axis whose position is typed, and leaves the other axis where it stands", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend } = await startImportingEditor(() => repository);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
+  const offGrid = await repository.copyWith(
+    editor.snapshot().world?.id ?? "",
+    "Off grid",
+    ([baseplate]) => (baseplate ? [{ ...baseplate, x: 1000, z: 30 }] : []),
+  );
+  await editor.openWorld(offGrid);
+  selectAt(editor, backend, 1000, 30);
+  const start = editor.snapshot().selection?.pivotStuds;
+  if (!start) throw new Error("the off-grid baseplate isn't selected");
+
+  editor.moveSelectionTo(60, start.z, 0);
+
+  expect(start).toEqual({ x: 50, z: 1.5 });
+  expect(posesOf(editor)).toEqual([`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 1200,30 y0`]);
 }, 120_000);
 
 function drawTable(
@@ -53284,6 +53351,22 @@ describe("names and owners", () => {
         groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
       },
     });
+  }, 240_000);
+
+  it("keeps every chosen model selected when an owner is set for all of them and one already has that owner", async () => {
+    const { editor, backend, owner } = await placedCottages();
+    selectAt(editor, backend, 0, 0);
+    editor.labelSelection({ owner }, 0);
+    const boxed = boxSelect(editor, backend, [-400, -400], [800, 400]).selected;
+    const before = editor.snapshot().selection?.labels;
+
+    editor.labelSelection({ owner }, 0);
+
+    const after = editor.snapshot().selection?.labels;
+    expect(boxed.length).toBeGreaterThan(1);
+    expect(before).toMatchObject({ target: "models", mixedOwners: true });
+    expect(after).toMatchObject({ target: "models", owner, mixedOwners: false });
+    expect(selectedItems(editor)).toEqual(boxed);
   }, 240_000);
 
   it("says it set the name and owner of a model, by the name it has after, as a label change and not a move, and calls a named model by its own name", async () => {
