@@ -9213,7 +9213,11 @@ export class Editor implements IEditor, IEditedWorld {
       const tables = this.tables;
       if (tables?.dragging) {
         if (this.groundHit(ndcX, ndcY)) tables.move(this.hitX, this.hitZ);
-        tables.end();
+        this.settleOr("table end", () => {
+          if (tables.dragging) tables.end();
+          this.showGuides();
+        });
+        return;
       }
       this.showGuides();
       return;
@@ -16413,6 +16417,24 @@ export class Editor implements IEditor, IEditedWorld {
       this.activeRefId = -1;
       this.ghostRot = heldRot;
     }
+    const deferred = this.deferredWork.get("fill tables");
+    if (deferred) {
+      this.deferredWork.set("fill tables", () => {
+        const rot = this.ghostRot;
+        this.active = placeable;
+        this.activeRefId = choice.refId;
+        this.ghostRot = choice.rot;
+        this.borrowingFillPlate = true;
+        try {
+          deferred();
+        } finally {
+          this.borrowingFillPlate = false;
+          this.active = null;
+          this.activeRefId = -1;
+          this.ghostRot = rot;
+        }
+      });
+    }
   }
 
   private loadTableFillPlate(refId: number, eventTimeMs: number): void {
@@ -16676,18 +16698,25 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     const started = fill.previewing;
-    fill.end();
-    if (fill.cancelled) return;
+    if (fill.cancelled) {
+      fill.end();
+      return;
+    }
     const placeable = this.active;
     if (!started || !placeable) {
+      fill.end();
       fill.cancel();
       this.click(ndcX, ndcY, eventTimeMs);
       return;
     }
     this.showHeldGhost(placeable);
     this.fillReplaces = true;
-    this.commitFill(fill, placeable, eventTimeMs);
-    this.fillReplaces = false;
+    try {
+      this.commitFill(fill, placeable, eventTimeMs);
+    } finally {
+      this.fillReplaces = false;
+    }
+    fill.end();
     this.showGuides();
     if (this.hovering) this.rehover();
     else this.settleOr("ghost", () => this.placeGhost());

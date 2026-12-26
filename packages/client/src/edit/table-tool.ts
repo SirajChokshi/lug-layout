@@ -1002,16 +1002,17 @@ export class TableTool {
   end(): void {
     const armed = this.armed;
     if (armed && this.stamping) {
-      this.stamping = false;
       const stamp = this.stamp;
       if (stamp) this.plans.drawTable(stamp, armed.typeId);
+      this.stamping = false;
       return;
     }
     const drag = this.drag;
-    this.drag = null;
     const rect = drag?.rect;
-    if (!drag || !rect) return;
-    this.hover = null;
+    if (!drag || !rect) {
+      this.drag = null;
+      return;
+    }
     const { handle } = drag;
     if (handle?.corner) {
       const corner = handle.corner;
@@ -1020,11 +1021,11 @@ export class TableTool {
         return was && !sameRect(seam.rect, was.rect) ? [{ id: seam.id, rect: seam.rect }] : [];
       });
       if (placements.length > 0) this.plans.placeTables(handle.planId, placements);
-      return;
-    }
-    if (handle === null && this.aisles) this.plans.drawAisle(rect);
+    } else if (handle === null && this.aisles) this.plans.drawAisle(rect);
     else if (handle === null) this.plans.drawTable(rect);
     else if (!sameRect(rect, handle.rect)) this.placed(handle, rect);
+    this.drag = null;
+    this.hover = null;
   }
 
   cancel(): void {
