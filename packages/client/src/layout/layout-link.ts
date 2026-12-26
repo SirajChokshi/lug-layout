@@ -3328,6 +3328,11 @@ export class LayoutTrackEngine {
     return this.finish().next() === 1;
   }
 
+  trackStrokeLines(asked: Arg<"trackStrokeLines", 0>): Out<"trackStrokeLines"> {
+    writeValue(this.begin(TRACK_ENGINE.strokeLines), asked);
+    return this.decoded(TRACK_ENGINE.strokeLines, this.finish()) as Out<"trackStrokeLines">;
+  }
+
   trackBranchSide(side: Arg<"trackBranchSide", 0>): Out<"trackBranchSide"> {
     writeValue(this.begin(TRACK_ENGINE.branchSide), side);
     return this.decoded(TRACK_ENGINE.branchSide, this.finish()) as Out<"trackBranchSide">;

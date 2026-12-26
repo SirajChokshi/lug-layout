@@ -154,6 +154,7 @@ export const TRACK_ENGINE = {
   reset: 32,
   dragBlockers: 33,
   joinTargets: 34,
+  strokeLines: 35,
 } as const;
 
 const VALUE = {
