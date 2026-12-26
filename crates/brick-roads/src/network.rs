@@ -2,12 +2,14 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
+use crate::contact::{contact, RoadPatch};
 use crate::fit::{FitKey, FitMemo, Known, RoadFit};
 use crate::grid::{CellGrid, Cursor};
 use crate::meeting::{RoadMeeting, Surroundings};
 use crate::placed::RoadPlacement;
 use crate::surface::{
-    across_x, PoseError, RoadSurface, Stamp, NO_STUD, SIDE_DX, SIDE_DZ, SIDE_LINE_OFFSET, STUD,
+    across_x, cos_of, sin_of, PoseError, RoadSurface, Stamp, NO_STUD, SIDE_DX, SIDE_DZ,
+    SIDE_LINE_OFFSET, STUD,
 };
 
 const NO_PARTNER: i32 = -1;
@@ -150,6 +152,31 @@ impl PlacedStamp {
         self.stamp().top[cell] + self.y_sixteenths
     }
 
+    fn placed_patch(&self, patch: &RoadPatch) -> RoadPatch {
+        let stamp = self.stamp();
+        let x = i64::from(self.offset_x) * STUD + i64::from(self.phase_x) - stamp.anchor_x;
+        let z = i64::from(self.offset_z) * STUD + i64::from(self.phase_z) - stamp.anchor_z;
+        patch.placed(
+            x as f64,
+            z as f64,
+            cos_of(self.rot) as f64,
+            sin_of(self.rot) as f64,
+            self.y_sixteenths as f64,
+        )
+    }
+
+    fn cell_patch(&self, x: i32, z: i32, top: i64) -> RoadPatch {
+        let min_x = (i64::from(x) * STUD + i64::from(self.phase_x)) as f64;
+        let min_z = (i64::from(z) * STUD + i64::from(self.phase_z)) as f64;
+        RoadPatch::rectangle(
+            min_x,
+            min_z,
+            min_x + STUD as f64,
+            min_z + STUD as f64,
+            top as f64,
+        )
+    }
+
     fn lowest_road_top(&self) -> Option<i64> {
         self.stamp()
             .lowest_road_top
@@ -160,6 +187,7 @@ impl PlacedStamp {
 #[derive(Default)]
 struct SeamLine {
     open: Vec<u32>,
+    separated: Vec<u32>,
     edge: Vec<u32>,
     along: Vec<i64>,
     partner: Vec<i32>,
@@ -191,6 +219,7 @@ impl SeamLine {
 
     fn reset(&mut self) {
         self.open.clear();
+        self.separated.clear();
         self.edge.clear();
         self.along.clear();
         self.partner.clear();
@@ -774,7 +803,9 @@ impl RoadNetwork {
             }
             for i in 0..self.seams.open.len() {
                 let edge = self.seams.open[i] as usize;
-                if self.beside_anything(&pose, edge, surroundings) {
+                if !self.seams.separated.contains(&(edge as u32))
+                    && self.beside_anything(&pose, edge, surroundings)
+                {
                     tally.flush_cells += 1;
                     tally
                         .edge_cells
@@ -1033,6 +1064,57 @@ impl RoadNetwork {
         into.mismatched_cells == 0
     }
 
+    fn surfaces_touch(
+        &self,
+        pose: &PlacedStamp,
+        partner: i32,
+        cell: [i32; 2],
+        neighbour: [i32; 2],
+        top: i64,
+    ) -> bool {
+        let Some(Some(other)) = usize::try_from(partner)
+            .ok()
+            .and_then(|i| self.poses.get(i))
+        else {
+            return true;
+        };
+        if pose.surface.patches.is_empty() && other.surface.patches.is_empty() {
+            return true;
+        }
+        let own_cell = pose.cell_patch(cell[0], cell[1], top);
+        let other_cell = pose.cell_patch(neighbour[0], neighbour[1], top);
+        let region = RoadPatch::rectangle(
+            own_cell.origin[0].min(other_cell.origin[0]),
+            own_cell.origin[1].min(other_cell.origin[1]),
+            own_cell.origin[0].max(other_cell.origin[0]) + STUD as f64,
+            own_cell.origin[1].max(other_cell.origin[1]) + STUD as f64,
+            top as f64,
+        );
+        let own_count = pose.surface.patches.len().max(1);
+        let other_count = other.surface.patches.len().max(1);
+        for i in 0..own_count {
+            let a = pose
+                .surface
+                .patches
+                .get(i)
+                .map_or(own_cell, |patch| pose.placed_patch(patch));
+            if !a.meets_region(&region) {
+                continue;
+            }
+            for j in 0..other_count {
+                let b = other
+                    .surface
+                    .patches
+                    .get(j)
+                    .map_or(other_cell, |patch| other.placed_patch(patch));
+                if contact(&a, &b, &region) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     fn collect_line(&mut self, pose: &PlacedStamp, line: usize, stop_at_mismatch: bool) {
         let stamp = pose.stamp();
         let phase = pose.phase();
@@ -1052,12 +1134,16 @@ impl RoadNetwork {
             let neighbour_x = x.wrapping_add(SIDE_DX[usize::from(side)]);
             let neighbour_z = z.wrapping_add(SIDE_DZ[usize::from(side)]);
             let mut met = false;
+            let mut separated = false;
             let mut found = self
                 .cursor
                 .seek(&self.grid, neighbour_x, neighbour_z, top, phase);
             while found {
                 let partner = self.cursor.owner(&self.grid);
-                if !(pose.overlapping && self.grid.holds(x, z, top, partner)) {
+                let touching =
+                    self.surfaces_touch(pose, partner, [x, z], [neighbour_x, neighbour_z], top);
+                separated |= !touching;
+                if touching && !(pose.overlapping && self.grid.holds(x, z, top, partner)) {
                     let stud = raised_stud(stamp.stud[cell], pose.y_sixteenths);
                     let partner_road = self.cursor.road(&self.grid);
                     let partner_stud = self.cursor.stud(&self.grid);
@@ -1077,8 +1163,11 @@ impl RoadNetwork {
                 }
                 found = self.cursor.advance(&self.grid);
             }
-            if !met && road != 0 && !stamp.seam_closed[e] {
+            if !met && road != 0 && (!stamp.seam_closed[e] || separated) {
                 self.seams.open.push(e as u32);
+                if separated {
+                    self.seams.separated.push(e as u32);
+                }
             }
         }
     }

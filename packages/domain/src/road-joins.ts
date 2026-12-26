@@ -13,6 +13,7 @@ export interface RoadSurface {
   readonly studSixteenths: Int32Array;
   readonly road: Uint8Array;
   readonly occupied: Uint8Array;
+  readonly patches?: Float64Array;
 }
 
 export interface RoadPlacement {
