@@ -432,6 +432,13 @@ describe("the whole plan sheet", () => {
         verdict: { ...SHEET.verdict, unchecked: "a box can't be read" },
       }),
     );
+    const onePart = texts(
+      planSheetSvg({
+        ...SHEET,
+        partsList: { parts: 1, lines: 1, placements: 1, vehicles: 0, uncounted: 0 },
+      }),
+    );
+    expect(onePart).toContain("Parts list: 1 part in 1 part and colour line, from 1 placement");
     expect({
       verdict: all.find((line) => line.includes("not made yet")),
       partsList: all.find((line) => line.startsWith("Parts list")),
