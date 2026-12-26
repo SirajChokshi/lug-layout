@@ -290,7 +290,8 @@ function useLiveList(
       if (!current) return;
       service.billOfMaterials(source, scope).then(
         (bom) => current && setList({ scopeKey, world, key, bom, error: null }),
-        (error: unknown) => current && setList({ scopeKey, world, key, bom: null, error: String(error) }),
+        (error: unknown) =>
+          current && setList({ scopeKey, world, key, bom: null, error: String(error) }),
       );
     };
     frame = requestAnimationFrame(() => {
