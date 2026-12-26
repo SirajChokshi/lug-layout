@@ -3051,7 +3051,7 @@ function brickWithStud(): PartAsset {
   return {
     ...part("brick", 20),
     studPrimitiveIndex: Uint8Array.of(0),
-    studColors: Uint16Array.of(INHERIT_COLOR),
+    studColors: Uint32Array.of(INHERIT_COLOR),
     studMatrices: Float32Array.from(IDENTITY),
   };
 }
@@ -3257,7 +3257,7 @@ function transRedFaceWithTransRedStud(): PartAsset {
       groups: [{ ldrawColor: TRANSLUCENT_RED, indices: Uint32Array.of(0, 1, 2) }],
     },
     studPrimitiveIndex: Uint8Array.of(0),
-    studColors: Uint16Array.of(TRANSLUCENT_RED),
+    studColors: Uint32Array.of(TRANSLUCENT_RED),
     studMatrices: Float32Array.from(IDENTITY),
   };
 }

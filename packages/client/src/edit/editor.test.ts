@@ -3421,6 +3421,34 @@ function usersBricks(name: string, bricks: ReadonlyArray<string>): Uint8Array {
   );
 }
 
+it("draws the studs of a brick inside a user's own part in the direct colour the part's line gives it, as it draws a brick the model places in that colour", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const model = await importUserFile(
+    editor,
+    "my-orange-bricks.mpd",
+    new TextEncoder().encode(
+      [
+        "0 FILE my-orange-bricks.mpd",
+        "0 my-orange-bricks.mpd, a user's own model",
+        "1 0x2FF8800 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "1 4 0 0 80 1 0 0 0 1 0 0 0 1 my-orange-brick.dat",
+        "0 FILE my-orange-brick.dat",
+        "0 My orange brick, the user's own part",
+        "1 0x2FF8800 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "",
+      ].join("\n"),
+    ),
+  );
+  await placer(editor, backend)(model, 0, 0);
+  const drawn = [...backend.chunks.values()].flatMap(({ studs }) =>
+    Array.from(studs.colorIndex.subarray(0, studs.count), (index) => backend.drawnColor(index)),
+  );
+
+  expect(drawn).toEqual(
+    Array.from({ length: 16 }, () => ({ srgb: 0xff8800, alpha: 255, edgeSrgb: 0x000000 })),
+  );
+}, 120_000);
+
 const LDCONFIG_TRANS_RED = 36;
 const LDCONFIG_LACKS = 501;
 
