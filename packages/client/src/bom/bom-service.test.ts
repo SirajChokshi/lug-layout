@@ -133,6 +133,7 @@ it("asks each shop for a sticker sheet per copy of the model that uses it, not p
       placedParts: () => {
         throw new Error("this test counts no placed parts");
       },
+      exportName: () => "",
     },
     { kind: "world" },
   );
