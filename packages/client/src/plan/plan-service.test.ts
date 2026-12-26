@@ -875,6 +875,74 @@ it("keeps tables that stand flush flush when their type's size is corrected, an 
   expect(rects()).toEqual([...placed, { x: 3658, z: 762, width: 600, depth: 800 }]);
 });
 
+it("keeps a block of flush tables against the left and back walls when its type's width and then its depth are corrected, two turned tables filling the long one's width included", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Trestle",
+    widthMm: 1220,
+    depthMm: 610,
+    heightMm: 740,
+    owned: 3,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the trestle type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 6000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const room = { x: 0, z: 0, width: 6000, depth: 4000 };
+  plans.addVenueItem(planId, "rooms", { name: "Room 1", rect: room });
+  for (const { x, z, width, depth } of [
+    { x: 0, z: 0, width: 1220, depth: 610 },
+    { x: 610, z: 610, width: 610, depth: 1220 },
+    { x: 0, z: 610, width: 610, depth: 1220 },
+  ]) {
+    plans.drawTable(
+      {
+        minX: lduFromMm(x),
+        minZ: lduFromMm(z),
+        maxX: lduFromMm(x + width),
+        maxZ: lduFromMm(z + depth),
+      },
+      trestle.value,
+    );
+  }
+  const laidOut = () => {
+    const plan = plans.plans().find(({ id }) => id === planId);
+    return {
+      roomWidthMm: plan?.footprint.roomWidthMm,
+      room: plan?.footprint.rooms[0]?.rect,
+      tables: plan?.footprint.tables.map(({ rect }) => rect),
+      issues: plans.issues(planId).map(({ message }) => message),
+    };
+  };
+
+  plans.updateTableType(trestle.value, { widthMm: 1200 });
+  const narrowed = laidOut();
+  plans.updateTableType(trestle.value, { depthMm: 600 });
+
+  const walls = { roomWidthMm: 6000, room, issues: [] };
+  expect(narrowed).toEqual({
+    ...walls,
+    tables: [
+      { x: 20, z: 0, width: 1200, depth: 610 },
+      { x: 610, z: 610, width: 610, depth: 1200 },
+      { x: 0, z: 610, width: 610, depth: 1200 },
+    ],
+  });
+  expect(laidOut()).toEqual({
+    ...walls,
+    tables: [
+      { x: 0, z: 0, width: 1200, depth: 600 },
+      { x: 600, z: 600, width: 600, depth: 1200 },
+      { x: 0, z: 600, width: 600, depth: 1200 },
+    ],
+  });
+});
+
 function tableRectAt(x: number) {
   return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
 }
