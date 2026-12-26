@@ -1807,6 +1807,62 @@ it("keeps my own plastic run where it's held beside a laid 9V run when its only 
   });
 }, 120_000);
 
+it("warns without failing a plan that a user's file holds two straights of the user's own, whose ends are read from the part's own shape, and still checks their joins, so only the run's two outer ends are open", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 2000,
+    roomDepthMm: 2000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const run = await importUserFile(
+    editor,
+    "my-printed-run.mpd",
+    new TextEncoder().encode(
+      [
+        "0 FILE my-printed-run.mpd",
+        "0 my-printed-run.mpd",
+        "0 Name: my-printed-run.mpd",
+        "0 Author: lug-layout test",
+        `0 !LICENSE ${CC_BY_4}`,
+        "1 72 -160 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+        "1 72 160 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat",
+        "0 NOFILE",
+        "0 FILE my-straight.dat",
+        "0 My printed straight",
+        "0 Name: my-straight.dat",
+        "0 Author: lug-layout test",
+        "0 !LDRAW_ORG Unofficial_Part",
+        `0 !LICENSE ${CC_BY_4}`,
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 2865a.dat",
+        "1 494 0 0 -50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
+        "1 494 0 0 50.5 1 0 0 0 1 0 0 0 1 u9611.dat",
+        "0 NOFILE",
+        "",
+      ].join("\n"),
+    ),
+  );
+  await placer(editor, backend)(run, 400, 400);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect(
+    plans
+      .issues(planId)
+      .filter((issue) => issue.rule.startsWith("track"))
+      .map((issue) => [issue.rule, issue.severity, issue.message]),
+  ).toEqual([
+    ["trackOpenEnd", "error", "Open end at stud 4, 20 on my-printed-run.mpd at stud 20, 20"],
+    ["trackOpenEnd", "error", "Open end at stud 36, 20 on my-printed-run.mpd at stud 20, 20"],
+    [
+      "trackUnverified",
+      "warning",
+      "my-printed-run.mpd at stud 20, 20 holds 2 × My printed straight, a custom part whose joins are only as exact as its file draws them",
+    ],
+  ]);
+}, 120_000);
+
 function heldSnap(editor: IEditor): { readonly snapped: boolean; readonly connector: number } {
   const held = editor.snapshot().track?.held;
   return { snapped: held?.snapped ?? false, connector: held?.connector ?? -1 };
