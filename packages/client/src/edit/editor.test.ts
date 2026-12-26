@@ -36830,7 +36830,7 @@ async function waitForHeldMeshPublishes(
 }
 
 describe("part mesh streaming", () => {
-  it("keeps mesh progress unsettled until far-level part meshes and far model meshes have arrived", async () => {
+  it("asks for far-level part meshes only once the view draws them, and keeps mesh progress unsettled until they and far model meshes have arrived", async () => {
     const farParts = new Set((await partMeshPaths("far")).values());
     const gate = new PathGate(new UnpackedMeshFetcher(), new Set());
     gate.close((path) => farParts.has(path) || isFarModelMesh(path));
@@ -36846,7 +36846,13 @@ describe("part mesh streaming", () => {
       const { detailedPartMeshes } = meshesOf(editor);
       expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
     }, STREAM_WAIT);
-    const detailedLoaded = meshesOf(editor);
+    const near = meshesOf(editor);
+    editor.cycleTier();
+    await vi.waitFor(
+      () => expect(meshesOf(editor).farPartMeshes.wanted).toBeGreaterThan(0),
+      STREAM_WAIT,
+    );
+    const zoomedOut = meshesOf(editor);
     gate.close(isFarModelMesh);
     await vi.waitFor(() => {
       const { farPartMeshes } = meshesOf(editor);
@@ -36857,13 +36863,15 @@ describe("part mesh streaming", () => {
     await vi.waitFor(() => expect(meshesSettled(meshesOf(editor))).toBe(true), STREAM_WAIT);
 
     expect({
-      detailedLoaded: meshesSettled(detailedLoaded),
-      farPartsWanted: detailedLoaded.farPartMeshes.wanted,
+      tier: editor.snapshot().tier,
+      farPartsNear: near.farPartMeshes.wanted,
+      zoomedOut: meshesSettled(zoomedOut),
       farPartsLoaded: meshesSettled(farPartsLoaded),
       farModels: meshesOf(editor).farModelMeshes,
     }).toEqual({
-      detailedLoaded: false,
-      farPartsWanted: detailedLoaded.detailedPartMeshes.wanted,
+      tier: "mid",
+      farPartsNear: 0,
+      zoomedOut: false,
       farPartsLoaded: false,
       farModels: { wanted: 1, loaded: 1, failed: 0, absent: 0 },
     });
@@ -36874,7 +36882,7 @@ describe("part mesh streaming", () => {
     const models = [PLACEABLE_SET];
     const { editor, backend, catalog } = await streamingEditor({
       models,
-      tier: "near",
+      tier: "mid",
       fetcher: new InFlightFetcher(new UnpackedMeshFetcher(), (path) => path === roadPlateFar),
       loader: (real) =>
         new FarIndexGapLoader(real, models, BASEPLATE.split("@")[0] ?? "", PLACEABLE_SET),
