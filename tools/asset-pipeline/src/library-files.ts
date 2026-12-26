@@ -1,4 +1,9 @@
-import { LIBRARY_FILES_FORMAT, type GithubMirror, type LibraryFilesFile } from "@brr/schema/bundle";
+import {
+  LIBRARY_FILES_FORMAT,
+  packSortedPaths,
+  type GithubMirror,
+  type LibraryFilesFile,
+} from "@brr/schema/bundle";
 import { readTarGz } from "./catalog/tar.ts";
 import { byCodePoints } from "./code-point-order.ts";
 
@@ -47,7 +52,7 @@ export function libraryFilesFile(
   return {
     format: LIBRARY_FILES_FORMAT,
     source,
-    files,
+    files: packSortedPaths(files),
     texts: Object.fromEntries(
       [...texts]
         .toSorted(([a], [b]) => byCodePoints(a, b))

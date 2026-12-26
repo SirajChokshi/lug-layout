@@ -111,7 +111,7 @@ async function release(leaves: ReadonlyArray<string>): Promise<Release> {
 
 async function publish(store: MemoryStore, leaves: ReadonlyArray<string>): Promise<Release> {
   const published = await release(leaves);
-  await uploadPublication(toy, store, published.root, published.pin);
+  await uploadPublication(toy, store, published.root, published.pin, "gzip");
   await movePointer(pointer, store, published.pin.index);
   return published;
 }
@@ -216,7 +216,7 @@ it("refuses and deletes nothing when the previous manifest is missing, differs f
 it("refuses and deletes nothing when no pointer is stored", async () => {
   const store = new MemoryStore();
   const { root, pin } = await release(["a"]);
-  await uploadPublication(toy, store, root, pin);
+  await uploadPublication(toy, store, root, pin, "gzip");
   const before = store.objects.size;
 
   await expect(pruneUnreferenced(pointer, store, false)).rejects.toThrow(
@@ -284,7 +284,7 @@ it("refuses and deletes nothing when the pointer moves while the bucket is liste
   await publish(store, ["a"]);
   await publish(store, ["b"]);
   await publish(store, ["c"]);
-  await uploadPublication(toy, store, next.root, next.pin);
+  await uploadPublication(toy, store, next.root, next.pin, "gzip");
   const before = store.objects.size;
 
   await expect(pruneUnreferenced(pointer, store, false)).rejects.toThrow(

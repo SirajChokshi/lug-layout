@@ -3960,14 +3960,14 @@ it("hides a held ghost's studs while any of its parts is still loading, also whe
   const backend = edgeBackend();
   const studsShown = () =>
     backend["ghostStudRows"].some((row) => row !== undefined && row.mesh.visible);
-  backend.expectMesh(0, "detailed");
+  backend.expectMesh(0);
   backend.setGhost(partsAndStudAt(0, 0));
 
   const waiting = studsShown();
   backend["showGhostBody"](false);
   backend["showGhostBody"](true);
   const shownAgain = studsShown();
-  backend.settleMissingMesh(0, "detailed");
+  backend.settleMissingMesh(0);
 
   expect({ waiting, shownAgain, settled: studsShown() }).toEqual({
     waiting: false,
@@ -4054,12 +4054,12 @@ it("draws a held ghost whose part turns from an opaque fixed colour to a translu
 it("redraws the shadow map when a model held back for a mesh appears without it because the mesh can't be loaded", () => {
   const shadowed = shadowedBackend([]);
   const { backend } = shadowed;
-  backend.expectMesh(1, "detailed");
+  backend.expectMesh(1);
   backend.setChunk(1, { ...chunkWith([{ part: 0 }, { part: 1 }]), owners: Uint32Array.of(1, 1) });
   showView(backend, ...TOWN_VIEW);
   while (backend.needsFrame()) shadowMapRedrawn(shadowed);
 
-  backend.settleMissingMesh(1, "detailed");
+  backend.settleMissingMesh(1);
 
   expect(shadowMapRedrawn(shadowed)).toBe(true);
 });
@@ -4621,7 +4621,7 @@ describe("a chunk whose rows have rested", () => {
     { how: "is drawn near", change: (backend) => backend.forceTier("near") },
     {
       how: "holds an item with a part still loading",
-      change: (backend) => backend.expectMesh(1, "far"),
+      change: (backend) => backend.expectMesh(1),
     },
     {
       how: "gets another mesh for one of its parts",

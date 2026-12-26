@@ -23,6 +23,7 @@ import {
   extractShadowArchive,
   pinnedShadowArchive,
 } from "../section-vocabulary.ts";
+import { readRecordPackGroups } from "../library-bake/record-packs.ts";
 import {
   reusablePublication,
   runPointerCommand,
@@ -143,6 +144,7 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
       ldraw: lock.source,
       shadow: shadow.source,
       sectionVocabulary: await fileSha256(join(repoRoot, BUNDLE_DATA_FILES.sectionVocabulary)),
+      packs: await readRecordPackGroups(repoRoot),
     });
   });
   const seconds = Math.round((performance.now() - started) / 1000);

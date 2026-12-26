@@ -3,6 +3,7 @@ import {
   ConnectorPackage,
   ConnectorPackFile,
   ConnectorRecordFile,
+  type PartConnectorRecords,
   type UnreadableConnector,
 } from "@brr/schema/bundle";
 import { bundleFileReads } from "./bundle-file-reads.ts";
@@ -142,6 +143,32 @@ function directoryOf(path: string): string {
   return path.slice(0, path.lastIndexOf("/") + 1);
 }
 
+function vocabularyMismatch(
+  expected: string | null,
+  found: string | undefined,
+  what: string,
+): string | null {
+  if (expected === null || found === expected) return null;
+  return `${what} was inferred with section vocabulary ${found ?? "(none)"}, not ${expected}`;
+}
+
+export function loadedConnectors(
+  partId: string,
+  { connectivity, connectors }: PartConnectorRecords,
+  sectionVocabulary: string | null,
+): ConnectorLoad {
+  if (connectors !== null) {
+    const mismatch = vocabularyMismatch(
+      sectionVocabulary,
+      connectors.sectionVocabulary,
+      `${partId}'s connector record`,
+    );
+    if (mismatch !== null) return { kind: "refused", reason: mismatch };
+  }
+  const records = [connectivity, connectors].filter((record) => record !== null);
+  return { kind: "loaded", connectors: partConnectors(records) };
+}
+
 export class ConnectorRecords {
   private indexes: Promise<readonly [ConnectorIndexFile, ConnectorIndexFile]> | null = null;
 
@@ -182,33 +209,22 @@ export class ConnectorRecords {
     return { licenses, attribution };
   }
 
-  private vocabularyMismatch(found: string | undefined, what: string): string | null {
-    if (this.sectionVocabulary === null || found === this.sectionVocabulary) return null;
-    return `${what} was inferred with section vocabulary ${found ?? "(none)"}, not ${this.sectionVocabulary}`;
-  }
-
   async read(partId: string): Promise<ConnectorLoad> {
     const [connectivity, connectors] = await this.loadIndexes();
     const tier1 = connectivity.parts[partId];
     const rest = connectors.parts[partId];
     if (tier1 === undefined || rest === undefined) return { kind: "unlisted" };
-    const indexMismatch = this.vocabularyMismatch(
+    const indexMismatch = vocabularyMismatch(
+      this.sectionVocabulary,
       connectors.sectionVocabulary,
       this.paths.connectors,
     );
     if (indexMismatch !== null) return { kind: "refused", reason: indexMismatch };
-    const records: ConnectorRecordFile[] = [];
-    if (tier1 !== null) records.push(await this.record(this.paths.connectivity, tier1.file));
-    if (rest !== null) {
-      const record = await this.record(this.paths.connectors, rest.file);
-      const mismatch = this.vocabularyMismatch(
-        record.sectionVocabulary,
-        `${partId}'s connector record`,
-      );
-      if (mismatch !== null) return { kind: "refused", reason: mismatch };
-      records.push(record);
-    }
-    return { kind: "loaded", connectors: partConnectors(records) };
+    const records: PartConnectorRecords = {
+      connectivity: tier1 && (await this.record(this.paths.connectivity, tier1.file)),
+      connectors: rest && (await this.record(this.paths.connectors, rest.file)),
+    };
+    return loadedConnectors(partId, records, this.sectionVocabulary);
   }
 
   async load(partId: string): Promise<PartConnectors | null> {

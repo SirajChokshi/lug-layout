@@ -1,7 +1,9 @@
 import {
+  decodeCatalogPack,
   LIBRARY_BAKE_BUCKETS,
   LibraryBakeBucket,
   LibraryBakeIndex,
+  LibraryBakePack,
   LibraryBakePart,
   contentDigestOf,
   libraryBakeBucket,
@@ -17,6 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { gunzipSync } from "node:zlib";
 import { afterEach, expect, it } from "vitest";
 import { liveBundleLibraryBakeIndexes } from "../pointer/live-bundles.ts";
 import { partBundlePointer } from "../pointer/part-bundle-pointer.ts";
@@ -179,7 +182,7 @@ it("files every part under its own bucket with content-addressed records, GLBs a
     ids.slice(0, 2).map((id) => ({ id })),
     ids.slice(2).map((id) => ({ id })),
   ]);
-  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
+  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS, packs: {} });
   const indexText = await readFile(join(inputs.out, LIBRARY_BAKE_INDEX), "utf8");
   expect(pin).toEqual({
     index: { file: LIBRARY_BAKE_INDEX, sha256: sha256(indexText) },
@@ -224,6 +227,42 @@ it("files every part under its own bucket with content-addressed records, GLBs a
   }
 });
 
+it("packs a world's compiled parts with their records, and the GLBs of those the bundle doesn't hold, as uploads pointers keep", async () => {
+  const inputs = await build([[{ id: "ldraw:3001" }, { id: "ldraw:3040b" }, { id: "ldraw:9" }]]);
+  const pin = await assembleLibraryBake({
+    ...inputs,
+    source: SOURCE,
+    options: OPTIONS,
+    packs: {
+      town: {
+        parts: ["ldraw:3001", "ldraw:3040b", "ldraw:gone"],
+        outsideBundle: ["ldraw:3040b", "ldraw:gone"],
+      },
+    },
+  });
+
+  const [pack] = (await readIndex(inputs.out)).packs ?? [];
+  if (!pack) throw new Error("no pack");
+  const files = decodedOrThrow(
+    decodeCatalogPack(new Uint8Array(await readFile(join(inputs.out, pack.file)))),
+    pack.file,
+  );
+  const { parts } = decodedOrThrow(
+    decode(LibraryBakePack, JSON.parse(Buffer.from(files.get("parts.json") ?? []).toString())),
+    pack.file,
+  );
+  const { "ldraw:3001": bundled, "ldraw:3040b": outside } = parts;
+  expect(pack.parts).toEqual(["ldraw:3001", "ldraw:3040b"]);
+  expect([...files.keys()]).toEqual(["parts.json", bundled?.record, outside?.record, outside?.glb]);
+  for (const [file, bytes] of [...files].slice(1)) {
+    expect(Buffer.from(bytes)).toEqual(await readFile(join(inputs.out, file)));
+  }
+  const store = new MemoryStore();
+  await uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
+  const kept = await libraryBakePointer.references(pin.index, (key) => store.get(key));
+  expect(kept.files.map(({ key }) => key)).toContain(`library-bake/${pack.file}`);
+});
+
 it("lists failures and ships no file for them, files a part whatever licences its sources name, and files a glyph issue in place of its glyph", async () => {
   const glyphIssue = "seen from above it spans 20000 × 8 glyph pixels";
   const inputs = await build([
@@ -237,7 +276,7 @@ it("lists failures and ships no file for them, files a part whatever licences it
       { id: "ldraw:2x200", glyphIssue },
     ],
   ]);
-  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
+  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS, packs: {} });
   expect(pin.records).toBe(3);
   expect(pin.failed).toBe(1);
   const index = await readIndex(inputs.out);
@@ -274,7 +313,7 @@ it("files each bucket's rolling diagnostics rows in its own content-addressed fi
   const inputs = await build([
     [{ id: "ldraw:3001" }, ...withRows.map((id) => ({ id, unread: ARC_BANDS, rows: ARC_ROWS }))],
   ]);
-  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
+  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS, packs: {} });
   const index = await readIndex(inputs.out);
   const filed = new Map<string, unknown>();
   for (const file of index.buckets) {
@@ -308,14 +347,14 @@ it.each([
 ])("refuses a part with %s", async (_case, listed) => {
   const inputs = await build([[{ id: "ldraw:3941p01", ...listed }]]);
   await expect(
-    assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS }),
+    assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS, packs: {} }),
   ).rejects.toThrow("ldraw:3941p01: its rolling diagnostics rows don't match");
 });
 
 it("refuses a part that two shards both list", async () => {
   const inputs = await build([[{ id: "ldraw:3001" }], [{ id: "ldraw:3001", record: "other" }]]);
   await expect(
-    assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS }),
+    assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS, packs: {} }),
   ).rejects.toThrow("ldraw:3001 is listed by more than one shard");
 });
 
@@ -325,11 +364,13 @@ it("assembles the same pin from the same shards", async () => {
     ...(await build(shards)),
     source: SOURCE,
     options: OPTIONS,
+    packs: {},
   });
   const second = await assembleLibraryBake({
     ...(await build(shards)),
     source: SOURCE,
     options: OPTIONS,
+    packs: {},
   });
   expect(second).toEqual(first);
 });
@@ -377,10 +418,10 @@ it("publishes every file the assembly wrote under library-bake/, records and gly
     [{ id: "ldraw:3001" }, { id: "ldraw:3040b", unread: ARC_BANDS, rows: ARC_ROWS }],
     [{ id: "ldraw:3626c" }],
   ]);
-  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
+  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS, packs: {} });
   const store = new RecordingStore();
 
-  await uploadPublication(libraryBakePublication, store, inputs.out, pin);
+  await uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
 
   const indexKey = `library-bake/library-bake.${pin.index.sha256.slice(0, 16)}.json`;
   expect(publicationIndexKey(libraryBakePublication, pin)).toBe(indexKey);
@@ -433,7 +474,7 @@ it("the library-bake pointer's manifest references its index, every bucket, and 
     [{ id: "ldraw:3001" }, { id: "ldraw:3040b", unread: ARC_BANDS, rows: ARC_ROWS }],
     [{ id: "ldraw:3626c", unread: ARC_BANDS, rows: ARC_ROWS }],
   ]);
-  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
+  const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS, packs: {} });
   const read = async (key: string) => {
     const file = key.slice("library-bake/".length);
     const name =
@@ -469,8 +510,13 @@ class MemoryStore implements PrunableStore {
     return this.objects.has(key);
   }
 
-  async put(key: string, body: Uint8Array): Promise<void> {
-    this.objects.set(key, body);
+  async put(
+    key: string,
+    body: Uint8Array,
+    headers: Readonly<Record<string, string>> = {},
+  ): Promise<void> {
+    const compressed = headers["Content-Encoding"] === "gzip";
+    this.objects.set(key, compressed ? new Uint8Array(gunzipSync(body)) : body);
   }
 
   async get(key: string): Promise<Uint8Array | undefined> {
@@ -495,8 +541,13 @@ it("the library-bake prune keeps the index the bundle the replaced app pins name
     const inputs = await build([
       [{ id: "ldraw:3001", record: `3001 ${version}` }, { id: "ldraw:3040b" }],
     ]);
-    const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
-    await uploadPublication(libraryBakePublication, store, inputs.out, pin);
+    const pin = await assembleLibraryBake({
+      ...inputs,
+      source: SOURCE,
+      options: OPTIONS,
+      packs: {},
+    });
+    await uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
     pins.push(pin);
   }
   const [replacedPin, firstPin, secondPin, thirdPin] = pins;
@@ -561,8 +612,13 @@ it("the library-bake pointer verifies the previous index an earlier release wrot
   const bakes: { readonly out: string; readonly pin: LibraryBakePin }[] = [];
   for (const version of ["earlier", "current"]) {
     const inputs = await build([[{ id: "ldraw:3001", record: `3001 ${version}` }]]);
-    const pin = await assembleLibraryBake({ ...inputs, source: SOURCE, options: OPTIONS });
-    await uploadPublication(libraryBakePublication, store, inputs.out, pin);
+    const pin = await assembleLibraryBake({
+      ...inputs,
+      source: SOURCE,
+      options: OPTIONS,
+      packs: {},
+    });
+    await uploadPublication(libraryBakePublication, store, inputs.out, pin, "gzip");
     bakes.push({ out: inputs.out, pin });
   }
   const [earlier, current] = bakes;
@@ -616,7 +672,7 @@ it("the library-bake index's fields, its buckets' and its parts' are exactly the
     bucket: Object.keys(LibraryBakeBucket.entries),
     part: Object.keys(LibraryBakePart.entries),
   }).toEqual({
-    index: ["format", "source", "options", "licenses", "buckets", "failed"],
+    index: ["format", "source", "options", "licenses", "buckets", "failed", "packs"],
     bucket: ["bucket", "parts", "rollingDiagnostics"],
     part: ["record", "glb", "glyph", "glyphIssue"],
   });

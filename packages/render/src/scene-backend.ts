@@ -388,8 +388,8 @@ export interface ISceneBackend {
   setPalette(palette: PartPalette): void;
   addParts(parts: ReadonlyArray<PartAsset>): void;
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void;
-  settleMissingMesh?(index: number, level: PaletteLevel): void;
-  expectMesh?(index: number, level: PaletteLevel): void;
+  settleMissingMesh?(index: number): void;
+  expectMesh?(index: number): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
   setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void;

@@ -219,6 +219,7 @@ import { writeOrCheckPin } from "./pin-file.ts";
 import { replaceDirectory, withRunDirectory } from "./catalog/run-directory.ts";
 import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
+import { servedEncoding, storedEncodingNote } from "./put-if-absent.ts";
 import { isPartBundlePublished, unservedManifests, uploadPartBundle } from "./remote-bundle.ts";
 import {
   derivedTrack,
@@ -1734,16 +1735,17 @@ async function bundleCommand(): Promise<void> {
     `real-set inputs: ${importSets.sets.number.length} sets, ${importSets.lines.part.length} inventory lines, ${importSets.parts.rebrickable.length} parts, ${importSets.assemblies.part.length} assemblies\n`,
   );
   const libraryArchive = ldrawArchivePath(catalog, catalogRoot, lock.source);
+  const libraryPaths = await readLibraryPaths(libraryArchive, lock.source);
   const libraryFiles = libraryFilesFile(
     lock.source,
-    await readLibraryPaths(libraryArchive, lock.source),
+    libraryPaths,
     await geometryClosure(
       studPrimitives(await readPrimitiveTable(primitiveTablePath)),
       new RestoredFiles(libraryArchive, lock.source.root, pinnedDirectory(ldrawRoot, lock.files)),
     ),
   );
   process.stdout.write(
-    `library files: ${libraryFiles.files.length} listed, ${Object.keys(libraryFiles.texts).length} shipped\n`,
+    `library files: ${libraryPaths.length} listed, ${Object.keys(libraryFiles.texts).length} shipped\n`,
   );
   const outlines = await catalogPlanOutlines();
   const shared = {
@@ -1808,6 +1810,15 @@ async function partBundleBucket(): Promise<string> {
   return bucket;
 }
 
+async function partBundlePublicUrl(): Promise<string | undefined> {
+  const fromEnv = process.env["PART_BUNDLE_BASE_URL"];
+  if (fromEnv) return fromEnv;
+  const store = JSON.parse(await readFile(partBundleStorePath, "utf8")) as {
+    readonly public_base_url?: string | null;
+  };
+  return store.public_base_url ?? undefined;
+}
+
 async function partBundleStore(): Promise<R2ObjectStore | undefined> {
   const tokenId = process.env["CLOUDFLARE_API_TOKEN_ID"];
   const token = process.env["CLOUDFLARE_API_TOKEN"];
@@ -1854,11 +1865,14 @@ async function uploadCommand(): Promise<void> {
     throw new Error("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN_ID");
   }
   const manifestFile = currentManifestFile();
+  const encoding = await servedEncoding(store, await partBundlePublicUrl());
+  process.stdout.write(storedEncodingNote(encoding));
   const { uploaded, present } = await uploadPartBundle(
     store,
     bundleRoot,
     BundleLod.options,
     manifestFile,
+    encoding,
   );
   process.stdout.write(`${manifestFile}: ${uploaded} uploaded, ${present} already present\n`);
 }
