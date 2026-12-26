@@ -1718,10 +1718,16 @@ if (mode === "all" || mode === "costs") {
   await memoryPerRow(ids, lines);
 }
 observer.disconnect();
-process.stdout.write(`${lines.join("\n")}\n`);
+await new Promise<void>((resolve, reject) => {
+  process.stdout.write(`${lines.join("\n")}\n`, (error) => (error ? reject(error) : resolve()));
+});
 if (failures.length > 0) {
-  process.stderr.write(
-    `the plan path allocated, collected, changed a stable reference, or left region rows dirty:\n${failures.map((failure) => `- ${failure}`).join("\n")}\n`,
-  );
+  await new Promise<void>((resolve, reject) => {
+    process.stderr.write(
+      `the plan path allocated, collected, changed a stable reference, or left region rows dirty:\n${failures.map((failure) => `- ${failure}`).join("\n")}\n`,
+      (error) => (error ? reject(error) : resolve()),
+    );
+  });
   process.exitCode = 1;
 }
+process.exit(failures.length > 0 ? 1 : 0);

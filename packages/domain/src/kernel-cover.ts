@@ -325,6 +325,8 @@ export function coverPieces(set: CoverSet, by: number): number {
 }
 
 export function coverOverhangs(set: CoverSet, count: number, by: number): boolean {
+  const remote = remoteOf(set);
+  if (remote !== null) return remoteCall(remote, set, OVERHANGS, count, by) === 1;
   return call(set, OVERHANGS, count, by, false) === 1;
 }
 
