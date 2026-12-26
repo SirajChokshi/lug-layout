@@ -86,7 +86,7 @@ import {
 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
-import type { LayoutLink } from "../layout/layout-link.ts";
+import { isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
 import { LAYOUT_LINK } from "../tokens.ts";
 import { reasonLine } from "../outcomes/reason-text.ts";
 import {
@@ -652,9 +652,13 @@ export class PlanService implements IPlanService {
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
     @inject(LAYOUT_LINK)
-    private readonly layout: Pick<LayoutLink, "boundsGrow" | "planCoverage" | "start">,
+    private readonly layout: Pick<
+      LayoutLink,
+      "boundsGrow" | "planCoverage" | "start" | "onAnswers" | "waiting"
+    >,
   ) {
     void layout.start();
+    layout.onAnswers(this.resumeEdits);
     const coverage: CoverageKernel = layout.planCoverage;
     this.evaluation = new PlanEvaluation(coverage);
     runJudge.subscribe(this, PlanService.runsJudged);
@@ -1129,12 +1133,34 @@ export class PlanService implements IPlanService {
     );
   }
 
+  private readonly waitingEdits: Array<() => void> = [];
+
+  private readonly resumeEdits = (): void => {
+    if (this.layout.waiting) return;
+    while (this.waitingEdits.length > 0) {
+      const next = this.waitingEdits[0];
+      if (!next) return;
+      if (!this.editNow(next)) return;
+      this.waitingEdits.shift();
+    }
+  };
+
   private edit(run: () => void): void {
+    if (this.waitingEdits.length > 0 || !this.editNow(run)) this.waitingEdits.push(run);
+  }
+
+  private editNow(run: () => void): boolean {
     const before = this.planState();
-    run();
-    if (this.sameState(before)) return;
+    try {
+      run();
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      if (this.sameState(before)) return false;
+    }
+    if (this.sameState(before)) return true;
     const change = { before, after: this.planState() };
     for (const listener of this.editListeners) listener(change);
+    return true;
   }
 
   onEdit(listener: (change: PlanChange) => void): () => void {
@@ -1515,7 +1541,16 @@ export class PlanService implements IPlanService {
         originChunkX: chunkOf(rect.minX),
         originChunkZ: chunkOf(rect.minZ),
       });
-      const drawn = numberedByName(withDrawnTable(region, rect, type, this.grow).region);
+      let drawn = region;
+      try {
+        drawn = numberedByName(withDrawnTable(region, rect, type, this.grow).region);
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        this.waitingEdits.push(() => {
+          this.insertRegion(numberedByName(withDrawnTable(region, rect, type, this.grow).region));
+        });
+        return { planId: region.id, tableId: "" };
+      }
       this.insertRegion(drawn);
       return { planId: drawn.id, tableId: drawn.footprint.tables.at(-1)?.id ?? "" };
     }

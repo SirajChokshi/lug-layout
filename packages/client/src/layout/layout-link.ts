@@ -317,7 +317,7 @@ const STATELESS_ASKS: ReadonlySet<number> = new Set([
   LAYOUT_ASK.solidsCross,
 ]);
 const CONNECTOR_ASKS: ReadonlySet<number> = new Set([LAYOUT_ASK.snap, LAYOUT_ASK.snapJoins]);
-const CACHE_SETS = 512;
+const CACHE_SETS = 2048;
 const CACHE_WAYS = 4;
 const INITIAL_KEY_WORDS = 32;
 const WALK_RING = 4;
@@ -2419,9 +2419,13 @@ export class LayoutLink {
   }
 
   private readonly pruneOverflow = (slots: AnswerSlot[], hash: number): void => {
-    const kept = slots.filter((slot) => !this.evictable(slot));
-    if (kept.length === 0) this.overflow.delete(hash);
-    else this.overflow.set(hash, kept);
+    let kept = 0;
+    for (let k = 0; k < slots.length; k++) {
+      const slot = slots[k];
+      if (slot && !this.evictable(slot)) slots[kept++] = slot;
+    }
+    if (kept === 0) this.overflow.delete(hash);
+    else slots.length = kept;
   };
 
   private evictable(slot: AnswerSlot): boolean {
