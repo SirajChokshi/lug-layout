@@ -57593,6 +57593,61 @@ describe("BlueBrick maps", () => {
       },
     ]);
   }, 240_000);
+
+  it.each(["places a baseplate", "names the event"] as const)(
+    "keep their new world when a user %s in it and the map then can't be laid, and remove it when nothing was done in it",
+    async (edit) => {
+      const { editor, backend, container } = await storingEditor(new IDBFactory());
+      const event = container.get(EVENT_DETAILS);
+      const place = placer(editor, backend);
+      await place(BASEPLATE, 6400, 6400);
+      editor.chooseItem(null);
+      const mine = editor.snapshot().world?.name;
+      const importer = container.get(MODEL_IMPORTER);
+      const original = importer.blueBrickParts.bind(importer);
+      const openedWith = async (work: () => Promise<unknown>) => {
+        const parts = Promise.withResolvers<never>();
+        let waiting = false;
+        const refused = vi.spyOn(importer, "blueBrickParts").mockImplementation((bytes, targets) => {
+          if (editor.snapshot().world?.name !== "club-square") return original(bytes, targets);
+          waiting = true;
+          return parts.promise;
+        });
+        const opening = editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+        await vi.waitFor(() => expect(waiting).toBe(true), { timeout: 60_000 });
+        await work();
+        refused.mockRestore();
+        parts.reject(new Error("the parts couldn't be laid"));
+        expect(await opening).toBe(false);
+        const { world, worlds, placements } = editor.snapshot();
+        return {
+          shown: world?.name,
+          placements,
+          worlds: worlds.map(({ name }) => name).toSorted(),
+        };
+      };
+
+      const left = await openedWith(async () => undefined);
+      const kept = await openedWith(async () => {
+        if (edit === "names the event") {
+          event.edit({ ...eventDraft(event.event()), title: "Square dance" });
+        } else {
+          await place(BASEPLATE, 0, 0);
+          editor.chooseItem(null);
+        }
+      });
+
+      expect({ left, kept }).toEqual({
+        left: { shown: mine, placements: 1, worlds: [mine] },
+        kept: {
+          shown: "club-square",
+          placements: edit === "names the event" ? 0 : 1,
+          worlds: [mine, "club-square"].toSorted(),
+        },
+      });
+    },
+    240_000,
+  );
 });
 
 const MY_SIDING_RUN = [
