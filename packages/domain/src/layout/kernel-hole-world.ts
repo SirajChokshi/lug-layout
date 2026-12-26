@@ -147,7 +147,9 @@ function meets(region: KernelRegion, other: KernelRegion): boolean {
 const released = new FinalizationRegistry<{
   readonly kernel: LayoutKernel;
   readonly part: number;
-}>(({ kernel, part }) => kernel.partUnload(part));
+}>(({ kernel, part }) => {
+  if (kernel.answers()) kernel.partUnload(part);
+});
 
 export class KernelHoleWorld implements IHoleWorld {
   private active = false;

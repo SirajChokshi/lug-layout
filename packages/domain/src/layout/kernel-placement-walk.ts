@@ -214,7 +214,9 @@ class PluginPoses implements KernelPluginPoses {
 }
 
 const released = new FinalizationRegistry<{ kernel: LayoutKernel; handle: number }>(
-  ({ kernel, handle }) => kernel.searchDrop(handle),
+  ({ kernel, handle }) => {
+    if (kernel.answers()) kernel.searchDrop(handle);
+  },
 );
 
 export class KernelPlacementWalk {
