@@ -380,16 +380,13 @@ export class LayoutRoadWorld implements RoadWorld {
     const count = answer.next();
     const sides: StreetSide[] = [];
     for (let k = 0; k < count; k++) {
-      const code = answer.next();
       sides.push({
-        side: SIDES[code] ?? "minX",
         outwardX: answer.next(),
         outwardZ: answer.next(),
         line: answer.next(),
         from: answer.next(),
         to: answer.next(),
         topLdu: answer.next(),
-        cells: answer.next(),
       });
     }
     const found = sides.length > 0 ? sides : NO_STREET_SIDES;

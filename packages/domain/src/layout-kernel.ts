@@ -8,7 +8,6 @@ import {
 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { TrackDrag, installTrackDrag, trackDragOf } from "./kernel-track-drag.ts";
-import type { ConnectorTable } from "./connect/connector-table.ts";
 import type { PartInstances } from "./connect/submodel-frames.ts";
 import { instanceRotations } from "./instance-rotations.ts";
 
@@ -1835,6 +1834,8 @@ export interface KernelTablePart {
   readonly count: number;
   readonly shape: ArrayLike<number>;
   readonly gender: ArrayLike<number>;
+  readonly source: ArrayLike<number>;
+  readonly status: ArrayLike<number>;
   readonly axis: ArrayLike<number>;
   readonly origin: ArrayLike<number>;
   readonly originFree: ArrayLike<number>;
@@ -3386,6 +3387,14 @@ export interface ModelEngine {
 }
 
 const shapesKernels = new WeakMap<object, LayoutKernel>();
+const mateBackends = new WeakMap<object, LayoutKernel>();
+
+export function bindShapeMates(
+  shapes: object,
+  backend: Pick<LayoutKernel, "mateShapes" | "modelMate" | "modelTable">,
+): void {
+  mateBackends.set(shapes, backend as LayoutKernel);
+}
 
 export type NetworkAmongKernel = Pick<LayoutKernel, "networkAmong">;
 
@@ -3479,7 +3488,7 @@ export class LayoutKernel {
   }
 
   static ofShapes(shapes: object): LayoutKernel {
-    const kernel = shapesKernels.get(shapes);
+    const kernel = shapesKernels.get(shapes) ?? mateBackends.get(shapes);
     if (kernel === undefined) {
       throw new Error("these snap shapes have no layout module to mate in");
     }
@@ -7845,7 +7854,7 @@ export function stageStudSolids(
   sources: {
     readonly instances: { readonly count: number; readonly partIndex: ArrayLike<number> };
     readonly parts: ReadonlyArray<ModelStudSource | undefined>;
-    readonly tables: ReadonlyArray<ConnectorTable | null>;
+    readonly tables: ReadonlyArray<KernelTablePart | null>;
     readonly primitiveBoxes: ReadonlyArray<ArrayLike<number>>;
   },
 ): void {
@@ -7883,7 +7892,7 @@ export interface ModelStudSource {
 
 export function stageModelParts(
   engine: ModelEngine,
-  parts: ReadonlyArray<ConnectorTable | null>,
+  parts: ReadonlyArray<KernelTablePart | null>,
   studs: ReadonlyArray<ModelStudSource | undefined>,
   used?: ReadonlySet<number>,
 ): void {

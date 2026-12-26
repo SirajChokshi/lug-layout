@@ -1,6 +1,11 @@
 import {
   LAYOUT_ASK,
   LAYOUT_EDIT,
+  readModelJobs,
+  readModelTable,
+  stageModelTable,
+  type BuiltBody,
+  type PartBoxes,
   type BodyFacts,
   type CellVolumes,
   type ConnectorTable,
@@ -13,7 +18,6 @@ import {
   type ModelTrackPiece,
   type OverlapHit,
   type PartInstances,
-  type PartBoxes,
   type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
@@ -125,6 +129,8 @@ const SETTLED = 1;
 const STRANDED: { kind: "stranded"; placement: number }[] = [];
 const NOT_STRANDED: Stranding = { kind: "none" };
 const NO_OVERRIDES: StrandingOverrides = new Map();
+const PART_BOX_INTS = 6;
+const NO_PART_BOXES: PartBoxes = { boxes: new Int32Array(0) };
 const FIXED_TAG = -2;
 const AIM_WORDS = 32;
 const EVERY_TURN = 4;
@@ -178,14 +184,42 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     });
   }
 
+  private readonly builtBodies = new WeakMap<BodyFacts, BuiltBody>();
+
+  private builtBody(facts: BodyFacts): BuiltBody {
+    const known = this.builtBodies.get(facts);
+    if (known) return known;
+    const boxCount = Math.floor(facts.partBoxes.length / PART_BOX_INTS);
+    const complete =
+      facts.table !== undefined &&
+      facts.prebuiltVolumes !== undefined &&
+      facts.prebuiltStuds !== undefined &&
+      (facts.prebuiltBoxes !== undefined || boxCount === 0);
+    const answer = complete ? null : this.link.bodyBuild(facts);
+    const built =
+      answer && (answer.volumes >= 0 || answer.studs >= 0 || answer.boxes >= 0)
+        ? readModelJobs(answer.out, facts.instances.count)
+        : [];
+    const volumeResult = facts.prebuiltVolumes ?? built[answer?.volumes ?? -1];
+    const studResult = facts.prebuiltStuds ?? built[answer?.studs ?? -1];
+    const boxResult = facts.prebuiltBoxes ?? built[answer?.boxes ?? -1];
+    if (!volumeResult || !studResult) throw new Error("a model's body needs the layout module");
+    if (boxCount > 0 && !boxResult) throw new Error("a model's part boxes need the layout module");
+    const made: BuiltBody = {
+      table:
+        facts.table ?? (answer ? readModelTable(answer.out, facts.instances.count) : undefined),
+      volumes: volumeResult,
+      studs: studResult,
+      boxes: boxResult
+        ? { boxes: Int32Array.from(boxResult.out, (word) => word | 0) }
+        : NO_PART_BOXES,
+    };
+    this.builtBodies.set(facts, made);
+    return made;
+  }
+
   body(item: string, facts: BodyFacts): PlacementBody {
-    const boxes = this.prebuiltBoxes(facts);
-    const body = this.mating.body(facts, {
-      table: facts.table,
-      volumes: facts.prebuiltVolumes,
-      studs: facts.prebuiltStuds,
-      boxes,
-    });
+    const body = this.mating.body(facts, this.builtBody(facts));
     this.link.registerBody(item, facts, body);
     return body;
   }
@@ -197,7 +231,17 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     trackPieces: ReadonlyArray<ModelTrackPiece> = [],
     table?: KernelModelTable,
   ): ModelConnectors {
-    const model = this.mating.model(parts, instances, trackEnds, trackPieces, table);
+    const model = this.mating.model(
+      parts,
+      instances,
+      trackEnds,
+      trackPieces,
+      table ??
+        readModelTable(
+          this.link.modelBuild(stageModelTable(parts, instances, this.mating.shapes)),
+          instances.count,
+        ),
+    );
     this.link.registerModel(model, {
       tables: parts,
       instances,
@@ -205,13 +249,6 @@ export class LayoutPlacementSearch implements IPlacementSearch {
       trackPieces,
     });
     return model;
-  }
-
-  private prebuiltBoxes(facts: BodyFacts): PartBoxes | undefined {
-    const boxes = facts.prebuiltBoxes;
-    if (boxes === undefined)
-      return facts.partBoxes.length < 6 ? { boxes: new Int32Array(0) } : undefined;
-    return { boxes: Int32Array.from(boxes.out, (word) => word | 0) };
   }
 
   private bodyId(body: PlacementBody): number {

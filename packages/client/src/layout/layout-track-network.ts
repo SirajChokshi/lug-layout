@@ -1,11 +1,11 @@
 import {
-  END_MISS_KINDS,
   LAID_TRACK_OWNER,
   LAYOUT_ASK,
   ABSENT,
   sameMember,
   type CandidatePoses,
-  type KernelEndMiss,
+  type KernelEndFit,
+  type KernelModelAt,
   type KernelFitMiss,
   type KernelLadder,
   type KernelLaidPiece,
@@ -49,12 +49,14 @@ export interface ILaidTrack extends NetworkAmongKernel {
   syncLaid(members: ReadonlyArray<NetworkMember>): void;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   refs(ends: ReadonlyArray<NetworkEndRef>): NetworkRefs;
-  trackEndMiss(
-    held: KernelZetaPose,
-    heldPlates: number,
+  trackEndFit(
+    model: KernelModelAt,
+    local: KernelZetaPose,
+    localPlates: number,
     open: KernelZetaPose,
     openPlates: number,
-  ): KernelEndMiss | null;
+    out: KernelEndFit,
+  ): boolean;
   trackFitMiss(
     anchor: KernelZetaPose,
     entry: KernelZetaPose,
@@ -194,21 +196,38 @@ export class LayoutLaidTrack implements ILaidTrack {
     };
   }
 
-  trackEndMiss(
-    held: KernelZetaPose,
-    heldPlates: number,
+  trackEndFit(
+    model: KernelModelAt,
+    local: KernelZetaPose,
+    localPlates: number,
     open: KernelZetaPose,
     openPlates: number,
-  ): KernelEndMiss | null {
+    out: KernelEndFit,
+  ): boolean {
     const words = this.link.request();
-    pushZeta(words, held);
-    words.push(heldPlates);
+    words.push(model.x);
+    words.push(model.z);
+    words.push(model.plates);
+    words.push(model.rot);
+    pushZeta(words, local);
+    words.push(localPlates);
     pushZeta(words, open);
     words.push(openPlates);
-    const answer = this.link.ask(LAYOUT_ASK.trackEndMiss);
-    const kind = END_MISS_KINDS[answer.next()] ?? null;
-    const count = answer.next();
-    return kind === null ? null : { kind, count };
+    const answer = this.link.ask(LAYOUT_ASK.trackEndFit);
+    const found = answer.next() === 1;
+    out.along = answer.next();
+    out.aside = answer.next();
+    out.rise = answer.next();
+    out.turn = answer.next();
+    out.quarter = answer.next();
+    const flags = answer.next();
+    out.skewed = (flags & 1) !== 0;
+    out.fitted = (flags & 2) !== 0;
+    out.fit.x = answer.next();
+    out.fit.z = answer.next();
+    out.fit.plates = answer.next();
+    out.fit.rot = answer.next();
+    return found;
   }
 
   trackFitMiss(

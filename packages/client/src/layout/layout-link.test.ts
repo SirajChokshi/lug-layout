@@ -2,6 +2,8 @@ import {
   LAID_TRACK_OWNER,
   LAYOUT_BATCH,
   LAYOUT_PROTOCOL,
+  type KernelEndFit,
+  type KernelModelAt,
   type KernelZetaPose,
   type LayoutAskOp,
   type LayoutReply,
@@ -36,6 +38,20 @@ const OPEN_PLATES = 1;
 const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const NO_DRIVE = { until: () => undefined };
+const MODEL_AT_ORIGIN: KernelModelAt = { x: 0, z: 0, plates: 0, rot: 0 };
+
+function endFit(): KernelEndFit {
+  return {
+    along: 0,
+    aside: 0,
+    rise: 0,
+    turn: 0,
+    quarter: 0,
+    skewed: false,
+    fitted: false,
+    fit: { x: 0, z: 0, plates: 0, rot: 0 },
+  };
+}
 
 function asksIn(words: Float64Array, count: number) {
   const asks: Array<{
@@ -103,7 +119,18 @@ it("asks the layout module across a real message channel: the first ask waits fo
   );
   const status = await container.get(LAYOUT_MODULE).install();
   const laid = container.get(LAID_TRACK);
-  const ask = () => laid.trackEndMiss(AT_ORIGIN, HELD_PLATES, TURNED_AWAY, OPEN_PLATES);
+  const ask = () => {
+    const out = endFit();
+    const found = laid.trackEndFit(
+      MODEL_AT_ORIGIN,
+      AT_ORIGIN,
+      HELD_PLATES,
+      TURNED_AWAY,
+      OPEN_PLATES,
+      out,
+    );
+    return { found, out };
+  };
   let waited = false;
   try {
     ask();
@@ -115,6 +142,15 @@ it("asks the layout module across a real message channel: the first ask waits fo
   const before = posted.count;
   const again = ask();
   const kernel = await layoutKernelForTests();
+  const expected = endFit();
+  const expectedFound = kernel.trackEndFit(
+    MODEL_AT_ORIGIN,
+    AT_ORIGIN,
+    HELD_PLATES,
+    TURNED_AWAY,
+    OPEN_PLATES,
+    expected,
+  );
 
   expect({
     state: status.state,
@@ -125,8 +161,8 @@ it("asks the layout module across a real message channel: the first ask waits fo
   }).toEqual({
     state: "loaded",
     waited: true,
-    answered: kernel.trackEndMiss(AT_ORIGIN, HELD_PLATES, TURNED_AWAY, OPEN_PLATES),
-    again: { kind: "turned", count: 1 },
+    answered: { found: expectedFound, out: expected },
+    again: { found: expectedFound, out: expected },
     postedAgain: 0,
   });
 });

@@ -15,6 +15,8 @@ import {
   TRACK_DRAG_RAMP_KIT,
   TRACK_DRAG_RAMP_BAND,
   TRACK_DRAG_RAMP_DRAG,
+  bindShapeMates,
+  type EditCheckOp,
   type LayoutKernel,
   type ModelJob,
   SOLID_MATRIX_WORDS,
@@ -26,6 +28,7 @@ import {
   type BodyDefinition,
   type BodyFacts,
   type ClosureCall,
+  type ClosureDrag,
   type ClosureStepped,
   type ConnectorCall,
   type EnvelopeCall,
@@ -307,7 +310,7 @@ const STATELESS = -1;
 const STATELESS_ASKS: ReadonlySet<number> = new Set([
   LAYOUT_ASK.roadsParts,
   LAYOUT_ASK.networkAmong,
-  LAYOUT_ASK.trackEndMiss,
+  LAYOUT_ASK.trackEndFit,
   LAYOUT_ASK.trackFitMiss,
   LAYOUT_ASK.solidsCross,
 ]);
@@ -538,6 +541,11 @@ export class LayoutLink {
   private readonly bodyIds = new WeakMap<PlacementBody, number>();
   private readonly volumesIds = new WeakMap<CellVolumes, number>();
   private readonly modelIds = new WeakMap<ModelConnectors, number>();
+  private readonly bodyBuildIds = new WeakMap<BodyFacts, number>();
+  private readonly bodyBuilds = new WeakMap<
+    BodyFacts,
+    Extract<EditorAnswer, { op: "bodyBuild" }>
+  >();
   private nextId = 1;
   private readonly models: ModelDefinition[] = [];
   private sending = 0;
@@ -574,7 +582,25 @@ export class LayoutLink {
     @inject(ENGINE_MODULES) private readonly modules: IEngineModules,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(LAYOUT_DRIVE) private readonly drive: ILayoutDrive,
-  ) {}
+  ) {
+    bindShapeMates(shapes, {
+      mateShapes: () => undefined,
+      modelMate: (male, female, offset) => this.shapeMate(male, female, offset),
+      modelTable: (staged) => this.modelBuild(staged),
+    });
+  }
+
+  private shapeMate(male: number, female: number, offset: number): Int32Array {
+    const answer = this.editorQuery(`shapeMate:${male}:${female}:${offset}`, (ticket) => ({
+      op: "shapeMate",
+      ticket,
+      male,
+      female,
+      offset,
+    }));
+    if (answer.op !== "shapeMate") throw LAYOUT_PENDING;
+    return answer.out;
+  }
 
   get status(): LayoutModuleStatus {
     return this.current;
@@ -914,6 +940,7 @@ export class LayoutLink {
         return;
       case "editor":
         this.owedReplies--;
+        this.learnShapes(reply.firstShape ?? 0, reply.shapes ?? null);
         if (reply.answer.op === "planCoverage") {
           this.coverage.landed(reply.ticket, reply.answer);
           this.arrive();
@@ -1228,7 +1255,7 @@ export class LayoutLink {
     let section = 0;
     for (let k = 0; k < shapes.caps.length; k++) {
       const count = shapes.sectionCounts[k] ?? 0;
-      this.mainShapeOfWorker[first + k] = this.shapes.intern(
+      const shape = this.shapes.intern(
         shapes.caps[k] ?? 0,
         shapes.slides[k] ?? false,
         shapes.codes.slice(section, section + count),
@@ -1236,11 +1263,12 @@ export class LayoutLink {
         shapes.lengths.slice(section, section + count),
         shapes.groups[k],
       );
-      const main = this.mainShapeOfWorker[first + k] ?? 0;
-      if (shapes.twinRoles) {
+      this.mainShapeOfWorker[first + k] = shape;
+      const role = shapes.twinRoles?.[k];
+      if (role !== undefined) {
         this.shapes.twin(
-          main,
-          shapes.twinRoles[k] ?? -1,
+          shape,
+          role,
           shapes.twinLeads?.[k] ?? 0,
           shapes.twinReaches?.[k] ?? 0,
           shapes.twinFamilies?.[k] ?? "",
@@ -1739,6 +1767,43 @@ export class LayoutLink {
         resolve(null);
       }
     });
+  }
+
+  editCheck(check: EditCheckOp, payload: Int32Array, length: number): Int32Array {
+    const sent = payload.slice(0, length);
+    const answer = this.editorQuery(`editCheck:${check}:${sent.join(",")}`, (ticket) => ({
+      op: "editCheck",
+      ticket,
+      check,
+      payload: sent,
+    }));
+    if (answer.op !== "editCheck") throw LAYOUT_PENDING;
+    return answer.answer;
+  }
+
+  bodyBuild(facts: BodyFacts): Extract<EditorAnswer, { op: "bodyBuild" }> {
+    const known = this.bodyBuilds.get(facts);
+    if (known) return known;
+    const id = this.bodyBuildIds.get(facts) ?? this.nextId++;
+    this.bodyBuildIds.set(facts, id);
+    const answer = this.editorQuery(`bodyBuild:${id}`, (ticket) => ({
+      op: "bodyBuild",
+      ticket,
+      facts,
+    }));
+    if (answer.op !== "bodyBuild") throw LAYOUT_PENDING;
+    this.bodyBuilds.set(facts, answer);
+    return answer;
+  }
+
+  closureDrag(key: string, drag: ClosureDrag): Extract<EditorAnswer, { op: "closureDrag" }> {
+    const answer = this.editorQuery(`closureDrag:${key}`, (ticket) => ({
+      op: "closureDrag",
+      ticket,
+      drag,
+    }));
+    if (answer.op !== "closureDrag") throw LAYOUT_PENDING;
+    return answer;
   }
 
   modelBuild(staged: StagedModelTable): Uint32Array {

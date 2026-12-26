@@ -8,10 +8,17 @@ import {
   FOOTPRINT_SEGMENT_FLOATS,
   type BoundsGrowth,
   CONNECTOR_WORDS,
-  END_MISS_KINDS,
   LAYOUT_PROTOCOL,
+  MODEL_BOXES,
+  ModelJobs,
+  stageModelTable,
+  stageModelVolumes,
+  stageStudSolids,
+  type KernelShapes,
+  SCREEN_FLOATS,
   SUPPORT_QUERY_WORDS,
   UNKNOWN_COVER_SET,
+  CLEAR_QUERY_WORDS,
   type KernelClearance,
   type KernelClosureStatus,
   KernelSeam,
@@ -25,6 +32,7 @@ import {
   type KernelOuterLoop,
   type KernelLaidEnds,
   type KernelModelAt,
+  type KernelEndFit,
   type KernelBranchAim,
   type KernelBranchSide,
   type KernelLaidRuns,
@@ -35,6 +43,7 @@ import {
   type KernelEndRail,
   type KernelHeldBlueprint,
   type KernelDescent,
+  type KernelDescentPlan,
   type ModelJob,
   type NetworkAmongEnd,
   type SnapAim,
@@ -54,7 +63,9 @@ import type { RoadPlacement, RoadSurface } from "../road-joins.ts";
 import type { CarriedModel, KernelHoleWorld } from "./kernel-hole-world.ts";
 import {
   KernelSearchWorld,
+  KernelShapesTable,
   SETTLED_AT_ONCE,
+  type BodyFacts,
   placementChoice,
   type WorldBody,
   type WorldModel,
@@ -71,6 +82,7 @@ import {
   SNAP_LATTICE_NAMES,
   SOLID_MATRIX_WORDS,
   type ClosureCall,
+  type ClosureDrag,
   type EngineCall,
   type EditorAnswer,
   type SlantedOpening,
@@ -118,6 +130,7 @@ const HOVER_HEADER = new Float64Array(3);
 const NO_TRANSFER: ArrayBuffer[] = [];
 const NO_BUDGET = -1;
 const ZETA_WORDS = 8;
+const PART_BOX_INTS = 6;
 const ROAD_FIT = 0;
 const ROAD_CLEAN_FIT = 1;
 const ROAD_ROWS = 64;
@@ -615,11 +628,25 @@ export class LayoutSession {
     riseSixteenths: 0,
     targetPlacement: 0,
     target: 0,
+    screen: null,
+  };
+  private readonly snapScreen = new Float64Array(SCREEN_FLOATS);
+  private readonly mainShapeView = new KernelShapesTable();
+  private readonly endFitModel: KernelModelAt = { x: 0, z: 0, plates: 0, rot: 0 };
+  private readonly endFit: KernelEndFit = {
+    along: 0,
+    aside: 0,
+    rise: 0,
+    turn: 0,
+    quarter: 0,
+    skewed: false,
+    fitted: false,
+    fit: { x: 0, z: 0, plates: 0, rot: 0 },
   };
   private readonly clearances = new Map<number, number>();
   private readonly kits = new Map<number, number>();
   private readonly jobs = new Map<number, number>();
-  private readonly query = new Int32Array(SUPPORT_QUERY_WORDS);
+  private readonly query = new Int32Array(Math.max(SUPPORT_QUERY_WORDS, CLEAR_QUERY_WORDS));
   private readonly stepped: {
     readonly kind: "closureStep";
     job: number;
@@ -906,10 +933,10 @@ export class LayoutSession {
     const families: string[] = [];
     for (let k = 0; k < shapes.caps.length; k++) {
       const shape = this.workerShapeOf[first + k] ?? 0;
-      roles.push(shapeTable.twinRoles[shape] ?? -1);
+      roles.push(shapeTable.twinRole(shape));
       leads.push(shapeTable.spanLead(shape));
       reaches.push(shapeTable.spanReach(shape));
-      families.push(shapeTable.twinFamilies[shape] ?? "");
+      families.push(shapeTable.twinFamily(shape));
     }
     this.reply({ kind: "twins", firstShape: first, roles, leads, reaches, families });
   }
@@ -954,13 +981,13 @@ export class LayoutSession {
     this.kernel.mirror(shapes);
     const out = emptyShapes();
     for (let shape = this.announced; shape < shapes.count; shape++) {
-      out.twinRoles.push(shapes.twinRoles[shape] ?? -1);
-      out.twinLeads.push(shapes.spanLead(shape));
-      out.twinReaches.push(shapes.spanReach(shape));
-      out.twinFamilies.push(shapes.twinFamilies[shape] ?? "");
       out.caps.push(shapes.caps(shape));
       out.slides.push(shapes.slides(shape));
       out.groups.push(shapes.groupName(shape));
+      out.twinRoles.push(shapes.twinRole(shape));
+      out.twinLeads.push(shapes.spanLead(shape));
+      out.twinReaches.push(shapes.spanReach(shape));
+      out.twinFamilies.push(shapes.twinFamily(shape));
       const first = shapes.firstSection(shape);
       const count = shapes.sectionCount(shape);
       out.sectionCounts.push(count);
@@ -1335,13 +1362,28 @@ export class LayoutSession {
       case LAYOUT_ASK.networkRefs:
         this.refs();
         return;
-      case LAYOUT_ASK.trackEndMiss: {
-        const held = this.zetaPose(cursor);
-        const heldPlates = cursor.next();
+      case LAYOUT_ASK.trackEndFit: {
+        const model = this.endFitModel;
+        model.x = cursor.next();
+        model.z = cursor.next();
+        model.plates = cursor.next();
+        model.rot = cursor.next();
+        const local = this.zetaPose(cursor);
+        const localPlates = cursor.next();
         const open = this.zetaPose(cursor);
-        const missed = this.kernel.trackEndMiss(held, heldPlates, open, cursor.next());
-        words.push(missed === null ? 0 : END_MISS_KINDS.indexOf(missed.kind));
-        words.push(missed?.count ?? 0);
+        const fit = this.endFit;
+        const found = this.kernel.trackEndFit(model, local, localPlates, open, cursor.next(), fit);
+        words.push(found ? 1 : 0);
+        words.push(fit.along);
+        words.push(fit.aside);
+        words.push(fit.rise);
+        words.push(fit.turn);
+        words.push(fit.quarter);
+        words.push((fit.skewed ? 1 : 0) | (fit.fitted ? 2 : 0));
+        words.push(fit.fit.x);
+        words.push(fit.fit.z);
+        words.push(fit.fit.plates);
+        words.push(fit.fit.rot);
         return;
       }
       case LAYOUT_ASK.solidsCross: {
@@ -1474,14 +1516,12 @@ export class LayoutSession {
         const sides = this.roads().streetSides(this.roadSurface(cursor.next()));
         words.push(sides.length);
         for (const side of sides) {
-          words.push(ROAD_SIDES.indexOf(side.side));
           words.push(side.outwardX);
           words.push(side.outwardZ);
           words.push(side.line);
           words.push(side.from);
           words.push(side.to);
           words.push(side.topLdu);
-          words.push(side.cells);
         }
         return;
       }
@@ -1512,6 +1552,11 @@ export class LayoutSession {
         aim.riseSixteenths = cursor.next();
         aim.targetPlacement = cursor.next();
         aim.target = cursor.next();
+        if (cursor.next() === 1) {
+          const screen = this.snapScreen;
+          for (let k = 0; k < SCREEN_FLOATS; k++) screen[k] = cursor.next();
+          aim.screen = screen;
+        } else aim.screen = null;
         const count = this.kernel.snap(aim);
         words.push(count);
         const candidates = this.kernel.candidates();
@@ -2647,8 +2692,153 @@ export class LayoutSession {
     return this.search.slantedOf(this.body(body));
   }
 
+  private closureDrag(ticket: number, drag: ClosureDrag): void {
+    const kernel = this.kernel;
+    const clearance = (id: number): number => (id === 0 ? 0 : handleOf(this.clearances, id));
+    const kit = (id: number): number => (id === 0 ? 0 : handleOf(this.kits, id));
+    let status = 0;
+    let descent: KernelDescentPlan | null = null;
+    switch (drag.kind) {
+      case "call": {
+        const handle = kernel.trackDrag(
+          drag.op,
+          kit(drag.kit),
+          clearance(drag.clearance),
+          clearance(drag.tops),
+          drag.startHeading,
+          drag.finalHeading,
+          drag.startOwner,
+          drag.goalOwner,
+          drag.words,
+          drag.words.length,
+          drag.floats,
+          drag.floats.length,
+        );
+        if (drag.job === null) status = handle;
+        else {
+          const known = this.jobs.get(drag.job);
+          if (known !== undefined) kernel.closureDrop(known);
+          this.jobs.set(drag.job, handle);
+          status = drag.job;
+        }
+        break;
+      }
+      case "blocker":
+        status = kernel.trackDragBlocker(
+          clearance(drag.clearance),
+          drag.joinedIn,
+          drag.heading,
+          drag.words,
+          drag.words.length,
+          drag.floats,
+          drag.floats.length,
+        );
+        break;
+      case "query":
+        status = kernel.trackDragQuery(
+          drag.op,
+          clearance(drag.clearance),
+          clearance(drag.tops),
+          drag.floatA,
+          drag.floatB,
+          drag.floats,
+          drag.floats.length,
+        );
+        break;
+      case "step":
+        status = kernel.trackDragStep(handleOf(this.jobs, drag.job));
+        break;
+      case "descent":
+        descent = kernel.trackDescent({ ...drag.descent, kit: kit(drag.descent.kit) });
+        break;
+      default: {
+        const unhandled: never = drag;
+        throw new Error(`unhandled closure drag ${String(unhandled)}`);
+      }
+    }
+    const ints = kernel.trackDragInts();
+    const start = kernel.trackDragStart();
+    const head = ints[start] ?? 0;
+    const length = Math.min(
+      ints.length - start,
+      DRAG_OUT_FLOOR + 4 * Math.max(0, status) + 4 * Math.max(0, head),
+    );
+    this.editorReply(ticket, {
+      op: "closureDrag",
+      status,
+      out: ints.slice(start, start + length),
+      descent,
+    });
+  }
+
+  private bodyBuild(ticket: number, facts: BodyFacts): void {
+    const kernel = this.kernel;
+    kernel.mirror(this.search.shapes);
+    const jobs = new ModelJobs();
+    let volumes = -1;
+    if (!facts.prebuiltVolumes) {
+      volumes = jobs.jobs.length;
+      stageModelVolumes(jobs, facts);
+    }
+    let studs = -1;
+    if (!facts.prebuiltStuds) {
+      stageStudSolids(jobs, {
+        instances: facts.instances,
+        parts: facts.studParts,
+        tables: facts.tables,
+        primitiveBoxes: facts.primitiveBoxes,
+      });
+      studs = jobs.jobs.length - 1;
+    }
+    const boxCount = Math.floor(facts.partBoxes.length / PART_BOX_INTS);
+    let boxes = -1;
+    if (!facts.prebuiltBoxes && boxCount > 0) {
+      const length = boxCount * PART_BOX_INTS;
+      const { floats } = jobs.modelStage(1, length);
+      for (let k = 0; k < length; k++) floats[k] = facts.partBoxes[k] ?? 0;
+      boxes = jobs.modelCall(MODEL_BOXES, boxCount);
+    }
+    const shapes = this.mainShapes();
+    const out = kernel.modelTable({
+      ...stageModelTable(facts.tables, facts.instances, shapes),
+      jobs: jobs.jobs,
+    });
+    this.editorReply(ticket, { op: "bodyBuild", out, volumes, studs, boxes });
+  }
+
+  private mainShapes(): KernelShapes {
+    const shapes = this.search.shapes;
+    const workerOf = this.workerShapeOf;
+    if (workerOf.every((worker, main) => worker === main)) return shapes;
+    const view = this.mainShapeView;
+    for (let main = view.count; main < workerOf.length; main++) {
+      const worker = workerOf[main] ?? main;
+      const from = shapes.firstSection(worker);
+      const sections = Array.from({ length: shapes.sectionCount(worker) }, (_, k) => from + k);
+      const copied = view.add(
+        shapes.caps(worker),
+        shapes.slides(worker),
+        sections.map((s) => shapes.internedCode(s)),
+        sections.map((s) => shapes.internedSize(s)),
+        sections.map((s) => shapes.span(s)),
+        shapes.groupName(worker),
+      );
+      view.twin(
+        copied,
+        shapes.twinRole(worker),
+        shapes.spanLead(worker),
+        shapes.spanReach(worker),
+        shapes.twinFamily(worker),
+      );
+    }
+    return view;
+  }
+
   private editorReply(ticket: number, answer: EditorAnswer): void {
-    this.reply({ kind: "editor", ticket, answer });
+    const firstShape = this.announced;
+    const shapes = this.announce();
+    this.announced = this.search.shapes.count;
+    this.reply({ kind: "editor", ticket, answer, firstShape, shapes });
   }
 
   private readonly coverSets = new Map<number, Float64Array>();
@@ -2905,6 +3095,28 @@ export class LayoutSession {
         });
         return;
       }
+      case "editCheck": {
+        const answer = this.search.editCheck(call.check, call.payload, call.payload.length);
+        this.editorReply(call.ticket, {
+          op: "editCheck",
+          answer: answer.slice(0, this.search.editChecks.answered),
+        });
+        return;
+      }
+      case "bodyBuild":
+        this.bodyBuild(call.ticket, call.facts);
+        return;
+      case "closureDrag":
+        this.closureDrag(call.ticket, call.drag);
+        return;
+      case "shapeMate": {
+        kernel.mateShapes(this.mainShapes());
+        this.editorReply(call.ticket, {
+          op: "shapeMate",
+          out: kernel.modelMate(call.male, call.female, call.offset).slice(),
+        });
+        return;
+      }
       case "planCoverage":
         this.editorReply(call.ticket, this.planCoverage(call));
         return;
@@ -3016,7 +3228,10 @@ export class LayoutSession {
         return;
       }
       case "answer":
-        kernel.closureAnswer(handleOf(this.jobs, call.job), call.supported);
+        kernel.closureAnswer(handleOf(this.jobs, call.job), call.supported, {
+          ids: call.skips,
+          length: call.skips.length,
+        });
         return;
       case "drop":
         kernel.closureDrop(handleOf(this.jobs, call.job));

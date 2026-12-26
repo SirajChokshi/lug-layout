@@ -25,8 +25,7 @@ import {
   writeNetworkCoefficient,
   writeNetworkHeading,
   writeNetworkPose,
-  ownedEndsWords,
-  writeOwnedEnds,
+  type EditCheckOp,
   type KernelModelTable,
   type ModelJobResult,
   stagedBodyWords,
@@ -37,7 +36,7 @@ import {
   type LayoutKernel,
 } from "../layout-kernel.ts";
 import type { NetworkEndRef, NetworkMember } from "../track/track-network.ts";
-import { TwinProfiles } from "../layout-twin-profiles.ts";
+import { KernelEditChecks } from "./kernel-edit-checks.ts";
 import { KernelHoleWorld } from "./kernel-hole-world.ts";
 import { KernelPlacementCheck, PlacementCheckAnswer, copyHit } from "./kernel-placement-check.ts";
 import {
@@ -49,7 +48,8 @@ import {
   type WalkSolver,
 } from "./kernel-placement-walk.ts";
 import type { StagedBody, StagedModel } from "./layout-protocol.ts";
-import { withInstanceRotations } from "../instance-rotations.ts";
+import { instanceRotations, withInstanceRotations } from "../instance-rotations.ts";
+import { TwinProfiles } from "../layout-twin-profiles.ts";
 
 export const SETTLED_AT_ONCE = 0;
 
@@ -116,8 +116,6 @@ const WORLD_TRACK_RUN = -1;
 const FIRST_RUN_FRAME = 0x20000000;
 const FIXED_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 const NO_PLACEMENTS: ReadonlySet<number> = new Set();
-const EDIT_HEADER_WORDS = 4;
-const NO_GENERATION = -1;
 const NOT_STRANDED: Stranding = { kind: "none" };
 
 export function placementChoice(): PlacementChoice {
@@ -147,26 +145,50 @@ export function placementChoice(): PlacementChoice {
 
 const NO_PART_INSTANCE = -1;
 
+const SECTION_ROUND = COMPILER_WIRE.section.round;
+const SECTION_FLARE_JOINS_PREVIOUS = COMPILER_WIRE.section.flareJoinsPrevious;
+const SECTION_FLARE_JOINS_NEXT = COMPILER_WIRE.section.flareJoinsNext;
+const NOT_A_FLARE = -2;
+const NO_FLARE_PARTNER = -1;
+const NO_TWIN_ROLE = -1;
+const INITIAL_SECTIONS = 64;
+
+function flarePartner(code: number, section: number, first: number, count: number): number {
+  const neighbour =
+    code === SECTION_FLARE_JOINS_PREVIOUS
+      ? section - 1
+      : code === SECTION_FLARE_JOINS_NEXT
+        ? section + 1
+        : NOT_A_FLARE;
+  if (neighbour === NOT_A_FLARE) return NOT_A_FLARE;
+  return neighbour >= first && neighbour < first + count ? neighbour : NO_FLARE_PARTNER;
+}
+
+function copiedBytes<T extends Uint8Array>(from: Uint8Array, to: T): T {
+  to.set(from);
+  return to;
+}
+
 export class KernelShapesTable extends TwinProfiles implements KernelShapes {
   count = 0;
   private sections = 0;
-  protected maleCodeOf = new Uint8Array(0);
-  protected femaleCodeOf = new Uint8Array(0);
-  private readonly tokens = new Map<string, number>([["", 0]]);
-  private readonly groupTokens: number[] = [];
-  readonly twinRoles: number[] = [];
-  readonly twinFamilies: string[] = [];
   private readonly capsOf: number[] = [];
   private readonly slideOf: boolean[] = [];
   private readonly firstOf: number[] = [];
   private readonly countOf: number[] = [];
   private readonly lengthOf: number[] = [];
-  private readonly groupOf: string[] = [];
+  private readonly groupOf: number[] = [];
+  private readonly groups = new Map<string, number>([["", 0]]);
+  private readonly groupNames: string[] = [""];
   private readonly codes: number[] = [];
   private readonly sizes: number[] = [];
   private readonly spans: number[] = [];
   private readonly widestMaleOf: number[] = [];
   private readonly widestFemaleOf: number[] = [];
+  private readonly twinRoleOf: number[] = [];
+  private readonly twinFamilyOf: string[] = [];
+  protected maleCodeOf = new Uint8Array(INITIAL_SECTIONS);
+  protected femaleCodeOf = new Uint8Array(INITIAL_SECTIONS);
 
   add(
     caps: number,
@@ -181,11 +203,19 @@ export class KernelShapesTable extends TwinProfiles implements KernelShapes {
     this.widestMaleOf.push(widestMale ?? -1);
     this.widestFemaleOf.push(widestFemale ?? -1);
     const shape = this.count++;
+    const first = this.sections;
     this.capsOf.push(caps);
     this.slideOf.push(slides);
-    this.firstOf.push(this.sections);
+    this.firstOf.push(first);
     this.countOf.push(codes.length);
-    this.groupOf.push(group ?? "");
+    this.groupOf.push(this.token(group ?? ""));
+    this.twinRoleOf.push(NO_TWIN_ROLE);
+    this.twinFamilyOf.push("");
+    while (first + codes.length > this.maleCodeOf.length) {
+      const capacity = this.maleCodeOf.length * 2;
+      this.maleCodeOf = copiedBytes(this.maleCodeOf, new Uint8Array(capacity));
+      this.femaleCodeOf = copiedBytes(this.femaleCodeOf, new Uint8Array(capacity));
+    }
     let length = 0;
     for (let s = 0; s < codes.length; s++) {
       this.codes.push(codes[s] ?? 0);
@@ -194,61 +224,52 @@ export class KernelShapesTable extends TwinProfiles implements KernelShapes {
       this.spans.push(span);
       length += span;
     }
+    for (let s = first; s < first + codes.length; s++) {
+      const code = this.codes[s] ?? 0;
+      const partner = flarePartner(code, s, first, codes.length);
+      const flare = partner !== NOT_A_FLARE;
+      const seated = flare && partner !== NO_FLARE_PARTNER && this.codes[partner] === SECTION_ROUND;
+      this.maleCodeOf[s] = seated ? SECTION_ROUND : code;
+      this.femaleCodeOf[s] = flare ? SECTION_ROUND : code;
+    }
     this.lengthOf.push(length);
     this.sections += codes.length;
-    this.groupTokens.push(this.token(group ?? ""));
-    if (this.maleCodeOf.length < this.sections) {
-      const capacity = Math.max(this.sections, this.maleCodeOf.length * 2, 16);
-      const male = new Uint8Array(capacity);
-      const female = new Uint8Array(capacity);
-      male.set(this.maleCodeOf);
-      female.set(this.femaleCodeOf);
-      this.maleCodeOf = male;
-      this.femaleCodeOf = female;
-    }
-    const first = this.sections - codes.length;
-    for (let s = first; s < this.sections; s++) {
-      const code = this.codes[s] ?? 0;
-      const section = COMPILER_WIRE.section;
-      const neighbour =
-        code === section.flareJoinsPrevious ? s - 1 : code === section.flareJoinsNext ? s + 1 : -2;
-      const flare = neighbour !== -2;
-      const seated =
-        flare &&
-        neighbour >= first &&
-        neighbour < this.sections &&
-        this.codes[neighbour] === section.round;
-      this.maleCodeOf[s] = seated ? section.round : code;
-      this.femaleCodeOf[s] = flare ? section.round : code;
-    }
-    this.shaped(shape, this.groupTokens[shape] ?? 0, length);
-    return shape;
-  }
-
-  group(shape: number): number {
-    return this.groupTokens[shape] ?? 0;
-  }
-
-  protected token(name: string): number {
-    let token = this.tokens.get(name);
-    if (token === undefined) {
-      token = this.tokens.size;
-      this.tokens.set(name, token);
-    }
-    return token;
+    return this.shaped(shape, this.group(shape), length);
   }
 
   override twin(shape: number, role: number, lead: number, reach: number, family: string): void {
     super.twin(shape, role, lead, reach, family);
-    this.twinRoles[shape] = role;
-    this.twinFamilies[shape] = family;
+    this.twinRoleOf[shape] = role;
+    this.twinFamilyOf[shape] = family;
+  }
+
+  twinRole(shape: number): number {
+    return this.twinRoleOf[shape] ?? NO_TWIN_ROLE;
+  }
+
+  twinFamily(shape: number): string {
+    return this.twinFamilyOf[shape] ?? "";
+  }
+
+  group(shape: number): number {
+    return this.groupOf[shape] ?? 0;
+  }
+
+  protected token(name: string): number {
+    let token = this.groups.get(name);
+    if (token === undefined) {
+      token = this.groups.size;
+      this.groups.set(name, token);
+      this.groupNames.push(name);
+    }
+    return token;
   }
 
   copyFrom(other: KernelShapes & Partial<Pick<KernelShapesTable, "widest">>): void {
     for (let shape = this.count; shape < other.count; shape++) {
       const from = other.firstSection(shape);
       const sections = Array.from({ length: other.sectionCount(shape) }, (_, k) => from + k);
-      this.add(
+      const copied = this.add(
         other.caps(shape),
         other.slides(shape),
         sections.map((s) => other.internedCode(s)),
@@ -258,6 +279,15 @@ export class KernelShapesTable extends TwinProfiles implements KernelShapes {
         other.widest?.(shape, true),
         other.widest?.(shape, false),
       );
+      if (other instanceof KernelShapesTable) {
+        this.twin(
+          copied,
+          other.twinRole(shape),
+          other.spanLead(shape),
+          other.spanReach(shape),
+          other.twinFamily(shape),
+        );
+      }
     }
   }
 
@@ -274,7 +304,7 @@ export class KernelShapesTable extends TwinProfiles implements KernelShapes {
     return this.countOf[shape] ?? 0;
   }
   groupName(shape: number): string {
-    return this.groupOf[shape] ?? "";
+    return this.groupNames[this.group(shape)] ?? "";
   }
   internedCode(section: number): number {
     return this.codes[section] ?? 0;
@@ -679,6 +709,7 @@ function stagedModelOf(given: WorldModel | ModelConnectors): WorldModel {
       endYPlates: model.trackYPlates,
       endInstance: model.trackInstance,
     },
+    matrices: instanceRotations(model),
   };
   const stagedWorld = worldModel(stagedModel);
   stagedModels.set(given, stagedWorld);
@@ -746,6 +777,8 @@ export class KernelSearchWorld {
   readonly mates = new KernelMates();
   readonly candidates = new KernelPoses();
   readonly holes: KernelHoleWorld;
+  readonly editChecks: KernelEditChecks;
+  private editPayload = new Int32Array(16);
   readonly network: KernelWorldNetwork;
   private readonly solverHandle: number;
   private readonly bodies: number;
@@ -765,8 +798,6 @@ export class KernelSearchWorld {
   private readonly checker: KernelPlacementCheck;
   private readonly engaged = new Float64Array(ENGAGEMENT_FLOATS);
   private readonly restOwners: number[] = [];
-  private strandRemoved = new Int32Array(64);
-  private strandOnTable = new Int32Array(64);
   readonly strandEvaluated: number[] = [];
   private readonly strandedResults: Array<Stranding | undefined> = [];
 
@@ -864,6 +895,7 @@ export class KernelSearchWorld {
     this.solverHandle = kernel.solverNew(SOLVER_FAMILIES);
     this.bodies = kernel.volumesNew();
     this.rests = kernel.restNew();
+    this.editChecks = new KernelEditChecks(kernel, this.solverHandle, this.rests, this.bodies);
     this.solverView = {
       engine: {
         kernel,
@@ -1309,8 +1341,7 @@ export class KernelSearchWorld {
       this.kernel.restClear(this.rests);
       this.placed.clear();
       this.fixed.clear();
-      this.ownedEnds.clear();
-      this.pendingEnds.clear();
+      this.editChecks.clear();
       this.edits++;
     }
     this.records.length = 0;
@@ -1318,6 +1349,7 @@ export class KernelSearchWorld {
   }
 
   bridgesChanged(): void {
+    this.editChecks.networkChanged();
     this.edits++;
   }
 
@@ -1556,47 +1588,22 @@ export class KernelSearchWorld {
     placements: ReadonlySet<number>,
     restsOnTable: (placement: number) => boolean,
   ): Stranding {
-    const records = this.records;
-    const fixedOwners = this.fixedOwners;
-    const room = records.length + fixedOwners.length;
-    if (this.strandRemoved.length < room) {
-      this.strandRemoved = new Int32Array(room * 2);
-      this.strandOnTable = new Int32Array(room * 2);
-    }
-    const removed = this.strandRemoved;
-    const onTable = this.strandOnTable;
-    let removedCount = 0;
-    let onTableCount = 0;
-    for (let placement = 0; placement < records.length; placement++) {
-      if (!records[placement]) continue;
-      if (placements.has(placement)) removed[removedCount++] = placement;
-      else if (restsOnTable(placement)) onTable[onTableCount++] = placement;
-    }
-    for (let k = 0; k < fixedOwners.length; k++) {
-      const owner = fixedOwners[k] ?? NO_PLACEMENT;
-      if (placements.has(owner)) removed[removedCount++] = owner;
-      else if (restsOnTable(owner)) onTable[onTableCount++] = owner;
-    }
-    if (removedCount < placements.size) {
-      placements.forEach(this.requireStrandPlaced);
-    }
+    placements.forEach(this.requireStrandPlaced);
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
-    const kernel = this.kernel;
-    const stranded = kernel.solverStranded(
-      this.solverHandle,
-      this.bodies,
-      this.rests,
-      removed,
-      removedCount,
-      onTable,
-      onTableCount,
-    );
-    const evaluated = kernel.rows(1)[0] ?? 0;
-    const owners = kernel.rows(evaluated + 1);
+    const payload = this.payload(placements.size + 1);
+    payload[0] = placements.size;
+    let at = 1;
+    for (const placement of placements) payload[at++] = placement;
+    const stranded = this.editCheck("strand", payload, at);
+    const count = this.editChecks.answered;
     const seen = this.strandEvaluated;
-    seen.length = evaluated;
-    for (let k = 0; k < evaluated; k++) seen[k] = owners[k + 1] ?? NO_PLACEMENT;
-    return stranded < 0 ? NOT_STRANDED : this.strandedResult(stranded);
+    seen.length = count;
+    for (let k = 0; k < count; k++) seen[k] = stranded[k] ?? NO_PLACEMENT;
+    for (let k = 0; k < count; k++) {
+      const other = stranded[k] ?? NO_PLACEMENT;
+      if (!restsOnTable(other)) return this.strandedResult(other);
+    }
+    return NOT_STRANDED;
   }
 
   private readonly withdrawEntries: Array<[number, Placed]> = [];
@@ -1705,77 +1712,46 @@ export class KernelSearchWorld {
   }
 
   heldBy(asked: Int32Array): Int32Array {
-    if (this.withheld.size === 0) this.kernel.solverRestore(this.solverHandle);
-    return this.editCheck("support", asked);
+    const answered = this.editCheck("support", asked, asked.length);
+    return answered.slice(0, this.editChecks.answered);
   }
 
-  private readonly ownedEnds = new Map<number, WorldModel>();
-  private readonly pendingEnds = new Set<number>();
-  private endsGeneration = NO_GENERATION;
-
   private ownEnds(owner: number, model: WorldModel): void {
-    if (model.trackEndCount === 0) {
-      this.disownEnds(owner);
-      return;
-    }
-    this.ownedEnds.set(owner, model);
-    this.pendingEnds.add(owner);
+    this.editChecks.track(owner, endsOf(model));
   }
 
   private disownEnds(owner: number): void {
-    if (this.ownedEnds.delete(owner)) this.pendingEnds.add(owner);
+    this.editChecks.untrack(owner);
   }
 
-  private editCheck(op: "support", payload: Int32Array): Int32Array {
-    let words = EDIT_HEADER_WORDS;
-    for (const owner of this.pendingEnds) {
-      const model = this.ownedEnds.get(owner);
-      words += model === undefined ? 2 : ownedEndsWords(endsOf(model));
-    }
-    const staging = this.kernel.editsStaging(words + payload.length);
-    const view = staging.words;
-    let at = staging.at;
-    view[at++] = this.solverHandle;
-    view[at++] = this.rests;
-    view[at++] = this.bodies;
-    view[at++] = this.pendingEnds.size;
-    for (const owner of this.pendingEnds) {
-      const model = this.ownedEnds.get(owner);
-      if (model === undefined) {
-        view[at++] = owner;
-        view[at++] = 0;
-      } else at = writeOwnedEnds(view, at, owner, endsOf(model));
-    }
-    for (let i = 0; i < payload.length; i++) view[at + i] = payload[i] ?? 0;
-    const answered = this.kernel.edits(op, words + payload.length);
-    const rows = this.kernel.rows(answered);
-    const generation = (rows[0] ?? 0) >>> 0;
-    this.pendingEnds.clear();
-    if (generation !== this.endsGeneration) {
-      const stale = this.endsGeneration !== NO_GENERATION;
-      this.endsGeneration = generation;
-      if (stale && this.ownedEnds.size > 0) {
-        for (const owner of this.ownedEnds.keys()) this.pendingEnds.add(owner);
-        return this.editCheck(op, payload);
-      }
-    }
-    const out = new Int32Array(answered - 1);
-    for (let i = 0; i < out.length; i++) out[i] = rows[i + 1] ?? 0;
-    return out;
+  private payload(length: number): Int32Array {
+    if (this.editPayload.length < length) this.editPayload = new Int32Array(length * 2);
+    return this.editPayload;
+  }
+
+  editCheck(op: EditCheckOp, payload: Int32Array, length: number): Int32Array {
+    if (this.withheld.size === 0) this.kernel.solverRestore(this.solverHandle);
+    return this.editChecks.run(op, payload, length);
   }
 
   holdingMates(placement: number, holders: Set<number> = new Set()): number {
-    const { model, pose } = this.placedAt(placement);
-    const count = this.kernel.solverHolding(this.solverHandle, this.modelKey(model), pose);
-    const rows = this.kernel.rows(count);
-    for (let k = 0; k < count; k++) holders.add(rows[k] ?? NO_PARTNER);
-    return count;
+    this.placedAt(placement);
+    const payload = this.payload(1);
+    payload[0] = placement;
+    const found = this.editCheck("holders", payload, 1);
+    const count = this.editChecks.answered;
+    for (let k = 1; k < count; k++) holders.add(found[k] ?? NO_PARTNER);
+    return count - 1;
   }
 
   matedPartners(placement: number, out: Set<number>): void {
-    const { model, pose } = this.placedAt(placement);
-    this.matesOf(model, pose, this.report, SOLVER_NO_FAMILY);
-    for (let k = 0; k < this.report.count; k++) out.add(this.report.partner[k] ?? NO_PARTNER);
+    this.placedAt(placement);
+    const payload = this.payload(2);
+    payload[0] = 1;
+    payload[1] = placement;
+    const partners = this.editCheck("partners", payload, 2);
+    const count = this.editChecks.answered;
+    for (let k = 0; k < count; k++) out.add(partners[k] ?? NO_PARTNER);
   }
 
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void {
@@ -1854,27 +1830,21 @@ export class KernelSearchWorld {
   }
 
   connections(placement: number): number {
-    const { model, pose } = this.placedAt(placement);
-    return this.connectionsAt(model, pose);
+    this.placedAt(placement);
+    const payload = this.payload(1);
+    payload[0] = placement;
+    return this.editCheck("holders", payload, 1)[0] ?? 0;
   }
 
   keepsConnectionsMoved(placement: number, dxLdu: number, dzLdu: number): boolean {
-    const { model, pose } = this.placedAt(placement);
-    return this.withdrawn(new Set([placement]), () => {
-      const now = this.connectionsAt(model, pose);
-      if (now === 0) return true;
-      const moved = { x: pose.x + dxLdu, z: pose.z + dzLdu, yPlates: pose.yPlates, rot: pose.rot };
-      return this.connectionsAt(model, moved) >= now;
-    });
-  }
-
-  private connectionsAt(model: WorldModel | ModelConnectors, pose: LatticePose): number {
-    this.matesOf(model, pose, this.report, SOLVER_NO_FAMILY);
-    let connections = 0;
-    for (let k = 0; k < this.report.count; k++) {
-      if (this.report.family[k] !== TRACK_FAMILY) connections++;
-    }
-    return connections;
+    this.placedAt(placement);
+    if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
+    const payload = this.payload(4);
+    payload[0] = 1;
+    payload[1] = placement;
+    payload[2] = dxLdu;
+    payload[3] = dzLdu;
+    return this.editCheck("keeps", payload, 4)[0] === 1;
   }
 
   overlapOf(placement: number): number {

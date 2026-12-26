@@ -2,6 +2,7 @@ import {
   CANDIDATE_WORDS,
   CONNECTOR_WORDS,
   LAYOUT_ASK,
+  SCREEN_FLOATS,
   type ConnectorKernel,
   type SnapAim,
 } from "@brr/domain";
@@ -77,6 +78,11 @@ export class LayoutConnectorKernel implements ConnectorKernel, ConnectorSource {
     words.push(aim.riseSixteenths);
     words.push(aim.targetPlacement);
     words.push(aim.target);
+    const screen = aim.screen;
+    words.push(screen === null ? 0 : 1);
+    if (screen !== null) {
+      for (let k = 0; k < SCREEN_FLOATS; k++) words.push(screen[k] ?? 0);
+    }
     const answer = this.link.ask(LAYOUT_ASK.snap);
     const count = answer.next();
     const length = answer.next();

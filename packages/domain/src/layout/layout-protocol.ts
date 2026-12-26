@@ -2,6 +2,9 @@ import type { ModelTrackPiece } from "../connect/model-connectors.ts";
 import type { PartInstances } from "../connect/submodel-frames.ts";
 import type {
   BoundsGrowth,
+  EditCheckOp,
+  KernelDescent,
+  KernelDescentPlan,
   KernelAuthoredVehicle,
   KernelModelFrame,
   KernelRiding,
@@ -70,7 +73,7 @@ export const LAYOUT_ASK = {
   trackEndPropose: 18,
   networkAmong: 19,
   networkRefs: 20,
-  trackEndMiss: 21,
+  trackEndFit: 21,
   trackFitMiss: 22,
   solidsCross: 23,
   roadFit: 24,
@@ -465,7 +468,12 @@ export type ClosureCall =
   | { readonly op: "kitDrop"; readonly handle: number }
   | { readonly op: "begin"; readonly job: number; readonly begin: KernelClosureBegin }
   | { readonly op: "advance"; readonly job: number; readonly budget: number }
-  | { readonly op: "answer"; readonly job: number; readonly supported: boolean }
+  | {
+      readonly op: "answer";
+      readonly job: number;
+      readonly supported: boolean;
+      readonly skips: Int32Array;
+    }
   | { readonly op: "drop"; readonly job: number };
 
 export type RoadCall =
@@ -642,6 +650,41 @@ export interface Hovered {
   readonly error: unknown;
 }
 
+export type ClosureDrag =
+  | {
+      readonly kind: "call";
+      readonly op: number;
+      readonly kit: number;
+      readonly clearance: number;
+      readonly tops: number;
+      readonly startHeading: number;
+      readonly finalHeading: number;
+      readonly startOwner: number;
+      readonly goalOwner: number;
+      readonly words: Uint32Array;
+      readonly floats: Float64Array;
+      readonly job: number | null;
+    }
+  | {
+      readonly kind: "blocker";
+      readonly clearance: number;
+      readonly joinedIn: number;
+      readonly heading: number;
+      readonly words: Uint32Array;
+      readonly floats: Float64Array;
+    }
+  | {
+      readonly kind: "query";
+      readonly op: number;
+      readonly clearance: number;
+      readonly tops: number;
+      readonly floatA: number;
+      readonly floatB: number;
+      readonly floats: Float64Array;
+    }
+  | { readonly kind: "step"; readonly job: number }
+  | { readonly kind: "descent"; readonly descent: KernelDescent };
+
 export type EngineCall =
   | {
       readonly op: "supportSet";
@@ -732,6 +775,21 @@ export type EngineCall =
       readonly trackFloatStarts: Uint32Array;
     }
   | { readonly op: "runFrameJudge"; readonly ticket: number; readonly input: Float64Array }
+  | { readonly op: "bodyBuild"; readonly ticket: number; readonly facts: BodyFacts }
+  | { readonly op: "closureDrag"; readonly ticket: number; readonly drag: ClosureDrag }
+  | {
+      readonly op: "shapeMate";
+      readonly ticket: number;
+      readonly male: number;
+      readonly female: number;
+      readonly offset: number;
+    }
+  | {
+      readonly op: "editCheck";
+      readonly ticket: number;
+      readonly check: EditCheckOp;
+      readonly payload: Int32Array;
+    }
   | { readonly op: "boundsGrow"; readonly ticket: number; readonly bounds: Float64Array }
   | {
       readonly op: "guidewayRiding";
@@ -758,7 +816,13 @@ export type EngineReply =
       readonly ticket: number;
       readonly laid: ReadonlyArray<KernelLaidPiece>;
     }
-  | { readonly kind: "editor"; readonly ticket: number; readonly answer: EditorAnswer };
+  | {
+      readonly kind: "editor";
+      readonly ticket: number;
+      readonly answer: EditorAnswer;
+      readonly firstShape?: number;
+      readonly shapes?: ShapeDefinitions | null;
+    };
 
 export interface SlantedOpening {
   readonly body: readonly [number, number] | null;
@@ -794,5 +858,20 @@ export type EditorAnswer =
       readonly trackStarts: Uint32Array;
     }
   | { readonly op: "runFrameJudge"; readonly output: Float64Array }
+  | { readonly op: "editCheck"; readonly answer: Int32Array }
+  | { readonly op: "shapeMate"; readonly out: Int32Array }
+  | {
+      readonly op: "closureDrag";
+      readonly status: number;
+      readonly out: Int32Array;
+      readonly descent: KernelDescentPlan | null;
+    }
+  | {
+      readonly op: "bodyBuild";
+      readonly out: Uint32Array;
+      readonly volumes: number;
+      readonly studs: number;
+      readonly boxes: number;
+    }
   | { readonly op: "boundsGrow"; readonly growth: BoundsGrowth }
   | { readonly op: "guidewayRiding"; readonly riding: KernelRiding };

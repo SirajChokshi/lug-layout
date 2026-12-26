@@ -1,6 +1,11 @@
 import {
+  CLEAR_QUERY_WORDS,
   SUPPORT_QUERY_WORDS,
+  type ClosureDrag,
   type ClosureKernel,
+  type EditorAnswer,
+  type KernelDescent,
+  type KernelDescentPlan,
   type ClosureStepped,
   type KernelClosureBegin,
   type KernelClosureStatus,
@@ -31,6 +36,8 @@ interface Mirror {
 }
 
 const NO_RUN: ReadonlyArray<number> = [];
+const DRAG_FOLLOW = 0;
+const DRAG_STUDLESS = 1;
 const PARKED_JOBS = 8;
 const FINISHED: ReadonlySet<KernelClosureStatus> = new Set(["exact", "blocked", "limit"]);
 
@@ -43,12 +50,21 @@ function sameOutline(a: Float64Array, b: Float64Array): boolean {
 
 function plainKit(kit: KernelKit): KernelKit {
   return {
-    frames: kit.frames.map(({ delta, turn, lengthLdu, boxes, outlines }) => ({
+    frames: kit.frames.map(({ delta, turn, lengthLdu, boxes, outlines, move }) => ({
       delta,
       turn,
       lengthLdu,
       boxes,
       outlines,
+      move: {
+        from: move.from,
+        piece: {
+          connectors: move.piece.connectors.map(({ position, heading }) => ({
+            position,
+            heading,
+          })),
+        },
+      },
     })),
     maxStepLdu: kit.maxStepLdu,
     minLengthLdu: kit.minLengthLdu,
@@ -66,7 +82,12 @@ export class LayoutClosureKernel implements ClosureKernel {
   private run: ReadonlyArray<number> = NO_RUN;
   private blocker = 0;
   private readonly advanceCall = { op: "advance" as const, job: 0, budget: 0 };
-  private readonly answerCall = { op: "answer" as const, job: 0, supported: false };
+  private readonly answerCall = {
+    op: "answer" as const,
+    job: 0,
+    supported: false,
+    skips: new Int32Array(0) as Int32Array,
+  };
 
   constructor(@inject(LAYOUT_LINK) private readonly link: LayoutLink) {
     link.onClosureStep(this.stepped);
@@ -170,7 +191,7 @@ export class LayoutClosureKernel implements ClosureKernel {
     this.jobs.set(job, {
       inFlight: false,
       status: null,
-      query: new Int32Array(SUPPORT_QUERY_WORDS),
+      query: new Int32Array(Math.max(SUPPORT_QUERY_WORDS, CLEAR_QUERY_WORDS)),
       run: NO_RUN,
       blocker: 0,
       finished: false,
@@ -196,12 +217,124 @@ export class LayoutClosureKernel implements ClosureKernel {
     }
     const status = steps.status;
     if (status === null) throw LAYOUT_PENDING;
-    if (status !== "support") steps.status = null;
+    if (status !== "support" && status !== "clearing") steps.status = null;
     steps.finished = FINISHED.has(status);
-    query.set(steps.query);
+    query.set(steps.query.subarray(0, query.length));
     this.run = steps.run;
     this.blocker = steps.blocker;
     return status;
+  }
+
+  private dragSequence = 0;
+  private dragOutput: Int32Array = new Int32Array(0);
+  private readonly dragJobs = new Set<number>();
+
+  private drag(request: ClosureDrag): Extract<EditorAnswer, { op: "closureDrag" }> {
+    for (const handle of this.mirrors.keys()) this.post(handle);
+    const answer = this.link.closureDrag(`${this.dragSequence}`, request);
+    this.dragSequence++;
+    this.dragOutput = answer.out;
+    return answer;
+  }
+
+  trackClearanceAppend(handle: number, outline: Float64Array): void {
+    this.clearanceAdd(handle, [outline]);
+  }
+
+  trackDrag(
+    op: number,
+    kit: number,
+    clearance: number,
+    studlessTops: number,
+    startHeading: number,
+    finalHeading: number,
+    startOwner: number,
+    goalOwner: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    const begins = op === DRAG_FOLLOW || op === DRAG_STUDLESS;
+    const job = begins ? (this.pendingDragJob ?? this.nextHandle) : null;
+    if (job !== null) this.pendingDragJob = job;
+    const answer = this.drag({
+      kind: "call",
+      op,
+      kit,
+      clearance,
+      tops: studlessTops,
+      startHeading,
+      finalHeading,
+      startOwner,
+      goalOwner,
+      words: words.slice(0, wordCount),
+      floats: floats.slice(0, floatCount),
+      job,
+    });
+    if (job !== null) {
+      this.pendingDragJob = null;
+      if (this.nextHandle === job) this.nextHandle++;
+      this.dragJobs.add(job);
+    }
+    return answer.status;
+  }
+
+  private pendingDragJob: number | null = null;
+
+  trackDragStep(job: number): number {
+    return this.drag({ kind: "step", job }).status;
+  }
+
+  trackDragBlocker(
+    clearance: number,
+    joinedIn: number,
+    heading: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    return this.drag({
+      kind: "blocker",
+      clearance,
+      joinedIn,
+      heading,
+      words: words.slice(0, wordCount),
+      floats: floats.slice(0, floatCount),
+    }).status;
+  }
+
+  trackDragQuery(
+    op: number,
+    clearance: number,
+    studlessTops: number,
+    floatA: number,
+    floatB: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    return this.drag({
+      kind: "query",
+      op,
+      clearance,
+      tops: studlessTops,
+      floatA,
+      floatB,
+      floats: floats.slice(0, floatCount),
+    }).status;
+  }
+
+  trackDragInts(): Int32Array {
+    return this.dragOutput;
+  }
+
+  trackDragStart(): number {
+    return 0;
+  }
+
+  trackDescent(descent: KernelDescent): KernelDescentPlan | null {
+    return this.drag({ kind: "descent", descent }).descent;
   }
 
   closureRun(): number[] {
@@ -212,16 +345,25 @@ export class LayoutClosureKernel implements ClosureKernel {
     return this.blocker;
   }
 
-  closureAnswer(job: number, supported: boolean): void {
+  closureAnswer(
+    job: number,
+    supported: boolean,
+    skips?: { readonly ids: Int32Array; readonly length: number },
+  ): void {
     const steps = this.jobs.get(job);
     if (steps) steps.status = null;
     const call = this.answerCall;
     call.job = job;
     call.supported = supported;
+    call.skips = skips && supported ? skips.ids.slice(0, skips.length) : new Int32Array(0);
     this.link.closure(call);
   }
 
   closureDrop(job: number): void {
+    if (this.dragJobs.delete(job)) {
+      this.dropJob(job);
+      return;
+    }
     const steps = this.jobs.get(job);
     if (steps && !steps.finished && (steps.inFlight || steps.status !== null)) {
       this.parked.set(steps.key, job);
