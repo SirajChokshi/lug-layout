@@ -16305,7 +16305,9 @@ export class Editor implements IEditor, IEditedWorld {
       carried = carriedTrains(this.layoutLink, rails, carrying);
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
-      this.settleOr("carried trains", () => this.refreshTrains());
+      this.deferredWork.set("carried trains", () => this.refreshTrains());
+      this.layoutWaits = true;
+      this.noteLayoutWaiting();
       return;
     }
     this.carriedKey = key;
