@@ -83,7 +83,11 @@ export function closestRows(
     if (rows.length >= ROWS) break;
     const { hits: partHits = [], offered = [] } =
       parts?.search(closest, ROWS, sources.offeredParts) ?? {};
-    const hits = paletteHits(index, closest, { entryOfPart: sources.rowOfPart, hits: offered });
+    const hits = paletteHits(index, closest, {
+      entryOfPart: sources.rowOfPart,
+      hits: offered,
+      parts,
+    });
     const found = rankedRows({
       items: sources.items(hits, [...listedParts, ...partHits]),
       unplaceable: [],
