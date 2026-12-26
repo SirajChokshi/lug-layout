@@ -30,7 +30,6 @@ import {
   normalize,
   normalView,
   output,
-  pass,
   perspectiveDepthToViewZ,
   pow,
   renderOutput,
@@ -48,6 +47,8 @@ import { oitPass } from "three/addons/tsl/display/OITPassNode.js";
 import type { LookSettings } from "../scene-backend.ts";
 import { NOT_A_PART, edgeIdOf, unpackEdgeId } from "./edge-ids.ts";
 import { EDGE_OUTPUT } from "./plastic-materials.ts";
+import type { DrawnParts } from "./drawn-parts.ts";
+import { StillScenePass } from "./still-scene-pass.ts";
 import { STUD_PITCH_LDU, studDetailAtPitch, studFacing, studPitchPxAt } from "./stud-detail.ts";
 import { StudMesh } from "./stud-mesh.ts";
 
@@ -118,6 +119,7 @@ function flag(condition: Node<"bool">): Node<"float"> {
 
 export class LookPipeline {
   private readonly pipeline: RenderPipeline;
+  private readonly stillPass: StillScenePass | null;
   private readonly texel = uniform(new Vector2(1, 1));
   private readonly near = uniform(1);
   private readonly far = uniform(2);
@@ -133,11 +135,11 @@ export class LookPipeline {
     look: LookSettings,
     sunDirection: Vector3,
     private readonly pixelRatio: number,
+    parts: DrawnParts,
   ) {
     this.sunWorld.copy(sunDirection).normalize();
-    const scenePass: PassNode = look.oit
-      ? oitPass(scene, camera, SINGLE_SAMPLE)
-      : pass(scene, camera, SINGLE_SAMPLE);
+    this.stillPass = look.oit ? null : new StillScenePass(scene, camera, SINGLE_SAMPLE, parts);
+    const scenePass: PassNode = this.stillPass ?? oitPass(scene, camera, SINGLE_SAMPLE);
     let color: Node<"vec4"> = scenePass;
     let overlay: Node<"bool"> | undefined;
     const needsGBuffer = look.gtao || look.outlines || look.bevel;
@@ -283,7 +285,8 @@ export class LookPipeline {
     this.focalPx.value = focalLengthPx;
   }
 
-  render(): void {
+  render(stillChanged: boolean, keepsStill: boolean): void {
+    this.stillPass?.drawNext(stillChanged, keepsStill);
     const camera = this.camera;
     this.near.value = camera.near;
     this.far.value = camera.far;
