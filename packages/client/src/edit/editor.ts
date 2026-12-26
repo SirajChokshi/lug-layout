@@ -17720,9 +17720,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private plansChanged(): void {
-    if (this.state.mode === "table" && this.tables?.planChanged()) this.showGuides();
     if (!this.mappingRequested && this.plans.plans().length > 0) void this.mapParts();
     this.reportPlans();
+    this.settleOr("plan guides", () => {
+      if (this.state.mode === "table" && this.tables?.planChanged()) this.showGuides();
+    });
   }
 
   private reportPlans(): void {
