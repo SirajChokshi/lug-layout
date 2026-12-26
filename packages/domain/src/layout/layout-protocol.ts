@@ -882,6 +882,7 @@ export type EngineCall =
       readonly trackFloatStarts: Uint32Array;
     }
   | { readonly op: "runFrameJudge"; readonly ticket: number; readonly input: Float64Array }
+  | { readonly op: "upperParts"; readonly ticket: number; readonly input: Float64Array }
   | { readonly op: "bodyBuild"; readonly ticket: number; readonly facts: BodyFacts }
   | {
       readonly op: "shapeMate";
@@ -963,6 +964,7 @@ export type EditorAnswer =
       readonly trackStarts: Uint32Array;
     }
   | { readonly op: "runFrameJudge"; readonly output: Float64Array }
+  | { readonly op: "upperParts"; readonly output: Float64Array | null }
   | { readonly op: "shapeMate"; readonly out: Int32Array }
   | {
       readonly op: "bodyBuild";

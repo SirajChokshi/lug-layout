@@ -859,6 +859,23 @@ export function SelectionPanel({
           )}
           {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
+          {members.some((member) => member.kind === "model" || member.kind === "child") && (
+            <div className="selection-actions">
+              <button
+                type="button"
+                data-action="look-inside"
+                disabled={snapshot.insideView === "loading"}
+                onClick={() => void editor.lookInsideSelected()}
+              >
+                {snapshot.insideView === "loading" ? "Hiding upper pieces…" : "Look inside"}
+              </button>
+            </div>
+          )}
+          {snapshot.insideViewMessage !== null && (
+            <p className="selection-group" role="status">
+              {snapshot.insideViewMessage}
+            </p>
+          )}
           {snapshot.selectionJoins !== null && <SelectionJoins joins={snapshot.selectionJoins} />}
           {levers.length > 0 && (
             <p className="selection-switch" data-lever={levers.join(" ")}>
@@ -1046,6 +1063,32 @@ export function SelectionPanel({
       {single && (primary.kind === "model" || primary.kind === "child") && primary.assembly && (
         <AssemblyChildren editor={editor} assembly={primary.assembly} />
       )}
+    </InspectorSection>
+  );
+}
+
+export function InsideViewPanel({
+  editor,
+  snapshot,
+}: {
+  readonly editor: IEditor;
+  readonly snapshot: EditorSnapshot;
+}) {
+  if (snapshot.insideView !== "on") return null;
+  return (
+    <InspectorSection title="Inside view" className="inspector inside-view-panel">
+      <p className="selection-group">
+        Upper pieces are hidden. The saved layout and parts list still include them.
+      </p>
+      <div className="selection-actions">
+        <button
+          type="button"
+          data-action="show-upper-parts"
+          onClick={() => editor.showUpperParts()}
+        >
+          Show all pieces
+        </button>
+      </div>
     </InspectorSection>
   );
 }
