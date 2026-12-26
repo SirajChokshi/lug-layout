@@ -27,6 +27,7 @@ export interface IContributorRoster {
   contributors(): ReadonlyArray<Contributor>;
   contributor(id: number): Contributor | undefined;
   add(name: string): Decoded<number>;
+  adopt(arriving: ReadonlyArray<Contributor>): ReadonlyMap<number, number>;
   update(id: number, patch: ContributorPatch): ReadonlyArray<Issue>;
   onEdit(listener: () => void): () => void;
   restore(contributors: ReadonlyArray<Contributor>): void;
@@ -49,6 +50,55 @@ function nextColor(roster: ReadonlyArray<Contributor>): string {
     CONTRIBUTOR_COLORS[roster.length % CONTRIBUTOR_COLORS.length] ??
     "#000000"
   );
+}
+
+export interface BuilderAdoption {
+  readonly ids: ReadonlyMap<number, number>;
+  readonly added: ReadonlyArray<Contributor>;
+}
+
+export function planBuilderAdoption(
+  roster: ReadonlyArray<Contributor>,
+  arriving: ReadonlyArray<Contributor>,
+): BuilderAdoption {
+  const ids = new Map<number, number>();
+  const unmatched = new Set(roster);
+  for (const sameColor of [true, false]) {
+    for (const { id, name, color } of arriving) {
+      if (ids.has(id)) continue;
+      const known = [...unmatched].find(
+        (builder) => builder.name === name && (!sameColor || builder.color === color),
+      );
+      if (!known) continue;
+      unmatched.delete(known);
+      ids.set(id, known.id);
+    }
+  }
+  const colored = [...roster];
+  const keepsColor = new Set<Contributor>();
+  for (const builder of arriving) {
+    if (ids.has(builder.id) || colored.some(({ color }) => color === builder.color)) continue;
+    colored.push(builder);
+    keepsColor.add(builder);
+  }
+  const added: Contributor[] = [];
+  const used = new Set(roster.map(({ id }) => id));
+  let nextId = 0;
+  for (const builder of arriving) {
+    if (ids.has(builder.id)) continue;
+    while (used.has(nextId)) nextId++;
+    if (nextId > CONTRIBUTOR_ID_MAX) {
+      throw new Error(`this world already has ${CONTRIBUTOR_ID_MAX + 1} builders`);
+    }
+    const id = nextId++;
+    const joined = keepsColor.has(builder)
+      ? { ...builder, id }
+      : { ...builder, id, color: nextColor(colored) };
+    if (!keepsColor.has(builder)) colored.push(joined);
+    added.push(joined);
+    ids.set(builder.id, id);
+  }
+  return { ids, added };
 }
 
 @injectable()
@@ -91,6 +141,12 @@ export class ContributorRoster implements IContributorRoster {
     if (!record.ok) return record;
     this.edit([...this.roster, record.value]);
     return { ok: true, value: id };
+  }
+
+  adopt(arriving: ReadonlyArray<Contributor>): ReadonlyMap<number, number> {
+    const { ids, added } = planBuilderAdoption(this.roster, arriving);
+    if (added.length > 0) this.edit([...this.roster, ...added]);
+    return ids;
   }
 
   update(id: number, patch: ContributorPatch): ReadonlyArray<Issue> {
