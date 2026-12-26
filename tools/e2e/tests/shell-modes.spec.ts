@@ -45,7 +45,7 @@ test("the reason Play has nothing to run goes away on leaving for Plan", async (
   await expect(outcome).toBeEmpty({ timeout: 1000 });
 });
 
-test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D; entering Plan puts the track tool down so a drag there lays no track; entering Play runs a user's own train standing still, and Leave play, Shift+P or Build leave Play, stop it and give the view back; a tool picked in Play goes to Build and the table tool to Plan; the palette switches too", async ({
+test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D; entering Plan puts the track tool down so a drag there lays no track; entering Play runs a user's own train standing still, and Leave play, Shift+P or Build leave Play, stop it and give back the view it was entered from, the 2D plan in Build and 3D in Plan included; a tool picked in Play goes to Build and the table tool to Plan; the palette switches too", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -139,6 +139,35 @@ test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D;
   await expect(editor.root).toHaveAttribute("data-shell-mode", "plan");
   await editor.chooseMode("build");
   await expect(editor.root).toHaveAttribute("data-mode", "select");
+
+  for (const [mode, other] of [
+    ["build", "view-plan"],
+    ["plan", "view-orbit"],
+  ] as const) {
+    await editor.chooseMode(mode);
+    await page.locator(`[data-action="${other}"]`).click();
+    const chosen = { mode, view: await view(page), camera: await editor.restingView() };
+    for (const leave of ["stop-play", `${mode}-mode`]) {
+      await editor.startPlay();
+      await page.locator(`[data-action="${leave}"]`).click();
+      await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "idle");
+      expect({
+        mode: await editor.root.getAttribute("data-shell-mode"),
+        view: await view(page),
+        camera: await editor.restingView(),
+      }).toEqual(chosen);
+    }
+    await editor.startPlay();
+    const destination = mode === "build" ? "plan" : "build";
+    await editor.chooseMode(destination);
+    await expect(page.locator("section.play-panel")).toHaveAttribute("data-play-status", "idle");
+    await expect(editor.root).toHaveAttribute("data-shell-mode", destination);
+    await expect(page.locator(".view-controls")).toHaveAttribute(
+      "data-view",
+      destination === "plan" ? "plan" : "orbit",
+    );
+  }
+  await editor.chooseMode("build");
 
   await editor.press("/");
   await page.locator(".cmdk-input").fill("plan mode");

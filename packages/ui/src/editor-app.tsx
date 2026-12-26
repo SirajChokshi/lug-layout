@@ -481,10 +481,10 @@ function EditorShell({
   const chooseMode = useCallback(
     (next: ShellMode) => {
       if (mode === "play" && next !== "play") outcomes.dropShown();
-      enterShellMode(next, mode, editor, camera, play);
+      enterShellMode(next, mode, editor, camera, play, chosenMode);
       if (next !== "play") setChosenMode(next);
     },
-    [mode, outcomes, editor, camera, play],
+    [mode, outcomes, editor, camera, play, chosenMode],
   );
   const [planReveals, setPlanReveals] = useState(0);
   const showPlan = useCallback(
