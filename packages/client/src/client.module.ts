@@ -107,6 +107,7 @@ import { SvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
 import { SheetTiler } from "./sheets/tile-grid.ts";
 import { BomService } from "./bom/bom-service.ts";
 import { OwnedPartsService } from "./bom/owned-parts-service.ts";
+import { ClubLibraryService } from "./catalog/club-library.ts";
 import { IndexedDbRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
 import { SimWorkerProxy } from "./sim/sim-client.ts";
@@ -124,6 +125,7 @@ import {
   ANNOTATION_SERVICE,
   NOTE_EDIT_SESSION,
   BOM_SERVICE,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   CATALOG_SEARCH,
   COMMAND_CATALOG_SEARCH,
@@ -284,6 +286,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(RUNNING_GEAR).to(RunningGearEditor).inSingletonScope();
   bind(BOM_SERVICE).to(BomService).inSingletonScope();
   bind(OWNED_PARTS).to(OwnedPartsService).inSingletonScope();
+  bind(CLUB_LIBRARY).to(ClubLibraryService).inSingletonScope();
   bind(TRAIN_PLAY).to(TrainPlay).inSingletonScope();
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
   bind(SWITCH_ROUTES).to(SwitchRoutes).inSingletonScope();

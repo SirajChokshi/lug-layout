@@ -17,6 +17,7 @@ const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   [
     "import-model",
     "import-layout",
+    "open-club-folder",
     "import-bluebrick",
     "add-to-world",
     "import-world",
