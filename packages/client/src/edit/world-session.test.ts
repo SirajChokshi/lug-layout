@@ -5531,6 +5531,52 @@ describe("kits", () => {
     });
   });
 
+  it("keeps a personal kit when the same selection is saved, or its file is added, to the club shelf as well, lists it once on each shelf however often that's done, and leaves each copy placeable after the other is removed", async () => {
+    const { session, edited } = await sessionOnIndexedDb();
+    const listed = () =>
+      session
+        .view()
+        .kits.map(({ name, library }) => `${library} ${name}`)
+        .toSorted();
+    const kitOn = (library: string) => {
+      const kit = session.view().kits.find((entry) => entry.library === library);
+      if (!kit) throw new Error(`no kit is listed on the ${library} shelf`);
+      return kit.id;
+    };
+    edited.place(0);
+
+    const personal = await session.saveKit("Yard", "personal");
+    const club = await session.saveKit("Yard", "club");
+    if (!personal || !club) throw new Error("the kit wasn't saved");
+    const saved = listed();
+    await session.saveKit("Yard", "club");
+    await session.saveKit("Yard", "personal");
+    const savedAgain = listed();
+    const downloads = [
+      await session.exportKit(kitOn("club")),
+      await session.exportKit(kitOn("personal")),
+    ];
+    await session.removeKit(kitOn("club"));
+    const withoutClub = { listed: listed(), places: await session.placeKit(kitOn("personal")) };
+    await session.addKitFiles(oneKitFile(personal.bytes));
+    await session.addKitFiles(oneKitFile(personal.bytes));
+    const added = listed();
+    await session.removeKit(kitOn("personal"));
+    const withoutPersonal = { listed: listed(), places: await session.placeKit(kitOn("club")) };
+
+    expect({ sameFile: club.bytes, saved, savedAgain, added }).toEqual({
+      sameFile: personal.bytes,
+      saved: ["club Yard", "personal Yard"],
+      savedAgain: ["club Yard", "personal Yard"],
+      added: ["club Yard", "personal Yard"],
+    });
+    expect(downloads.map((file) => file?.bytes)).toEqual([personal.bytes, personal.bytes]);
+    expect({ withoutClub, withoutPersonal }).toEqual({
+      withoutClub: { listed: ["personal Yard"], places: true },
+      withoutPersonal: { listed: ["club Yard"], places: true },
+    });
+  });
+
   it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {
     const { session, repository, edited } = await sessionOnIndexedDb({ edited: new YardWorld() });
     edited.place(0);
