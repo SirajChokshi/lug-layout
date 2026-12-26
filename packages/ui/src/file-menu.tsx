@@ -636,12 +636,14 @@ function VersionRow({
   comparing,
   writable,
   onCompare,
+  onOpened,
 }: {
   readonly editor: IEditor;
   readonly version: WorldVersionEntry;
   readonly comparing: boolean;
   readonly writable: boolean;
   readonly onCompare: () => void;
+  readonly onOpened: () => void;
 }) {
   const confirmations = useConfirmations();
   const onDelete = (): void => {
@@ -669,6 +671,17 @@ function VersionRow({
         }
       >
         {comparing ? "Stop comparing" : "Compare"}
+      </button>
+      <button
+        type="button"
+        aria-label={`Open version ${version.name} as a new world`}
+        onClick={() =>
+          void editor.openVersion(version.version).then((opened) => {
+            if (opened) onOpened();
+          })
+        }
+      >
+        Open as new world
       </button>
       <button
         type="button"
@@ -778,6 +791,7 @@ function VersionsDialog({
                 comparing={comparison?.version === version.version}
                 writable={writable}
                 onCompare={onClose}
+                onOpened={onClose}
               />
             ))}
           </ul>
