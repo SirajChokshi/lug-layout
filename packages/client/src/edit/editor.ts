@@ -286,6 +286,7 @@ import {
   type StationRecordV1,
   type StationRouteV1,
   type PlacementRecordV2,
+  type ContributorRecordV2,
   type TrackRecordV2,
   type WorldShardV2,
 } from "@brr/schema/world";
@@ -817,6 +818,7 @@ import {
 } from "./fill-tool.ts";
 import type {
   ExportedWorld,
+  CarriedShards,
   HeldMemberFile,
   LdrawExportOutcome,
   UnloadedItems,
@@ -2432,6 +2434,7 @@ interface GroupEdit extends ModelCheck {
   readonly landing: HeldLanding | null;
   readonly copiedTrains: ReadonlyArray<CopiedTrain>;
   readonly copiedGroups: GroupTable | null;
+  readonly builders?: ReadonlyArray<ContributorRecordV2>;
 }
 
 interface RulerAnchor {
@@ -2547,6 +2550,7 @@ interface Copied {
   readonly pivot: LatticePoint;
   readonly trains: ReadonlyArray<CopiedTrain>;
   readonly groups: GroupTable | null;
+  readonly builders?: ReadonlyArray<ContributorRecordV2>;
 }
 
 interface ReplacementClosure {
@@ -3790,6 +3794,13 @@ function keptSelection(
     const model = replaced.get(member.model);
     return model ? [{ ...member, model }] : [];
   });
+}
+
+function withBuilder(pose: TaggedPose, builders: ReadonlyMap<number, number> | null): TaggedPose {
+  if (!builders || pose.owner === undefined) return pose;
+  const { owner: arrived, ...unowned } = pose;
+  const owner = arrived === null ? undefined : builders.get(arrived);
+  return owner === undefined ? unowned : { ...unowned, owner };
 }
 
 function reselected(
@@ -5495,7 +5506,7 @@ export class Editor implements IEditor, IEditedWorld {
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONNECTOR_SNAP) private readonly connectorSnap: IConnectorSnap,
     @inject(CONTRIBUTOR_ROSTER)
-    private readonly roster: Pick<IContributorRoster, "contributor">,
+    private readonly roster: Pick<IContributorRoster, "contributor" | "contributors" | "adopt">,
     @inject(CONNECTION_SOLVER) private readonly boxSeatSolver: ConnectionSolver,
     @inject(BUILDER_COLOURS) builderColours: Pick<IBuilderColours, "follow">,
   ) {
@@ -18855,13 +18866,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.holdCopied(copied, null);
   }
 
-  async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+  async holdKit(name: string, { shards, builders }: CarriedShards): Promise<ReadonlyArray<Issue>> {
     await this.carriedStudsChecked(shards);
     const stored = await this.storedMembers(shards);
-    return stored.ok ? this.holdStored(name, stored.value) : stored.issues;
+    return stored.ok ? this.holdStored(name, stored.value, builders) : stored.issues;
   }
 
-  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
+  async holdMemberFile(name: string, { shards, builders }: CarriedShards): Promise<HeldMemberFile> {
     await this.carriedStudsChecked(shards);
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, (ref, color) =>
@@ -18870,7 +18881,7 @@ export class Editor implements IEditor, IEditedWorld {
     const { shards: laid, unlaid } = this.withoutUnlaidTrack(resolvable);
     const stored = await this.storedMembers(laid);
     return {
-      issues: stored.ok ? this.holdStored(name, stored.value) : stored.issues,
+      issues: stored.ok ? this.holdStored(name, stored.value, builders) : stored.issues,
       unloaded: unloadedItems(unresolved.map((record) => this.unloadedWhat(record))),
       unloadedTrack: unloadedItems(unlaid.map(({ ref }) => partNumber(this.currentPieceRef(ref)))),
     };
@@ -18906,12 +18917,13 @@ export class Editor implements IEditor, IEditedWorld {
   private holdStored(
     name: string,
     { models, pieces }: Omit<Copied, "pivot" | "trains" | "groups">,
+    builders: ReadonlyArray<ContributorRecordV2>,
   ): ReadonlyArray<Issue> {
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: "holds no parts or track" }];
     }
     if (this.clickQueued()) {
-      this.afterQueuedClick.push(() => this.holdStored(name, { models, pieces }));
+      this.afterQueuedClick.push(() => this.holdStored(name, { models, pieces }, builders));
       return [];
     }
     const targets = {
@@ -18920,7 +18932,10 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const pivot = latticeCentre(unionBox(this.placedBoxes(pieces, targets)));
     this.holdItem(null);
-    this.holdCopied({ models, pieces, pivot, trains: NO_COPIED_TRAINS, groups: null }, name);
+    this.holdCopied(
+      { models, pieces, pivot, trains: NO_COPIED_TRAINS, groups: null, builders },
+      name,
+    );
     return [];
   }
 
@@ -18933,6 +18948,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...this.pasteEdit(copied.models, copied.pieces),
       copiedTrains: copied.trains,
       copiedGroups: kitName === null ? copied.groups : null,
+      ...(copied.builders ? { builders: copied.builders } : {}),
       frameModel: copied.models.length > 0 ? 0 : null,
       frame: copied.models[0]?.pose ?? WORLD_FRAME,
       grabX: grab.x,
@@ -21066,6 +21082,33 @@ export class Editor implements IEditor, IEditedWorld {
     return { ...pose, layer: this.layers.activeLayer(), group };
   }
 
+  private buildersHere({
+    builders,
+    models,
+    pieces,
+    copiedGroups,
+  }: GroupEdit): ReadonlyMap<number, number> | null {
+    if (!builders) return null;
+    const used = new Set<number | null | undefined>(models.map(({ pose }) => pose.owner));
+    if (copiedGroups) {
+      const seen = new Set<number>();
+      for (const tag of [
+        ...models.map(({ pose }) => pose.group),
+        ...pieces.map(({ group }) => group),
+      ]) {
+        for (
+          let id = tag ?? undefined;
+          id !== undefined && !seen.has(id);
+          id = copiedGroups.group(id)?.parent
+        ) {
+          seen.add(id);
+          used.add(copiedGroups.group(id)?.owner);
+        }
+      }
+    }
+    return this.roster.adopt(builders.filter(({ id }) => used.has(id)));
+  }
+
   private newMembersRefusal(edit: GroupEdit): RefusedClick | null {
     if (edit.landing !== null) return null;
     const added = edit.models.find(isNewMember);
@@ -21509,7 +21552,9 @@ export class Editor implements IEditor, IEditedWorld {
       edit.landing === null ? null : this.landedDocument(edit, edit.landing, placement);
     const leftOutChange =
       leftOut.length === 0 ? null : { before: this.leftOut, after: [...this.leftOut, ...leftOut] };
-    const grouping = kitName === null ? this.copiedGrouping(edit) : this.kitGrouping(kitName);
+    const builders = this.buildersHere(edit);
+    const grouping =
+      kitName === null ? this.copiedGrouping(edit, builders) : this.kitGrouping(kitName);
     const lifts: PlacementRequest[] = (placement.lifts ?? []).map((model) => ({
       placement: model.placement,
       to: null,
@@ -21519,7 +21564,10 @@ export class Editor implements IEditor, IEditedWorld {
       if (!to) throw new Error(`the placement has no pose for member ${index}`);
       if (member.model) return { placement: member.model.placement, to };
       const layer = landed?.modelLayers[index];
-      const tagged = this.asNewPlacement(to, grouping.groupOf(member.pose.group));
+      const tagged = withBuilder(
+        this.asNewPlacement(to, grouping.groupOf(member.pose.group)),
+        builders,
+      );
       return { placement: null, to: layer === undefined ? tagged : { ...tagged, layer } };
     });
     const pins =
@@ -21651,7 +21699,10 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private copiedGrouping(edit: GroupEdit): CommitGrouping {
+  private copiedGrouping(
+    edit: GroupEdit,
+    builders: ReadonlyMap<number, number> | null,
+  ): CommitGrouping {
     const source = edit.copiedGroups;
     if (!source) return LOOSE_GROUPING;
     const tags = [
@@ -21663,7 +21714,22 @@ export class Editor implements IEditor, IEditedWorld {
     if (!copies.ok) {
       throw new Error(`copied groups can't be made: ${issueText(copies.issues)}`);
     }
-    const { table, groups, copyOf } = copies.value;
+    const { groups, copyOf } = copies.value;
+    let { table } = copies.value;
+    if (builders) {
+      for (const id of groups) {
+        const group = table.group(id);
+        if (group?.owner === undefined) continue;
+        const remapped = table.relabelled(id, {
+          name: group.name,
+          owner: builders.get(group.owner) ?? null,
+        });
+        if (!remapped.ok) {
+          throw new Error(`copied groups can't be made: ${issueText(remapped.issues)}`);
+        }
+        table = remapped.value;
+      }
+    }
     return {
       change: { action: "group", groups, before: this.groupTable, after: table },
       groupOf: copyOf,
@@ -22745,6 +22811,19 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private copiedElsewhere(copied: Copied): Copied {
+    const { builders, groups } = copied;
+    if (builders || !groups) return copied;
+    return {
+      ...copied,
+      models: copied.models.map((member) => {
+        const owner = builderOf(member.pose.owner, member.pose.group, groups);
+        return owner === null ? member : { ...member, pose: { ...member.pose, owner } };
+      }),
+      builders: this.roster.contributors(),
+    };
+  }
+
   private async loadContents(
     stored: StoredContents,
     opening: "opened" | "reloaded",
@@ -22757,6 +22836,7 @@ export class Editor implements IEditor, IEditedWorld {
     await leaveOpenWorld();
     const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
     if (!restored.ok) return restored.issues;
+    this.copied = this.copied && this.copiedElsewhere(this.copied);
     this.replaceWorld(restored.value, opening);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;

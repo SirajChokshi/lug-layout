@@ -102,6 +102,7 @@ import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import type { ISheetSets } from "../sheets/sheet-sets.ts";
 import type {
+  CarriedShards,
   HeldMemberFile,
   IEditedWorld,
   IWorldSession,
@@ -350,13 +351,13 @@ class BaseplateWorld implements IEditedWorld {
     return { ok: true, value: { placements, track: [], placed: [], imported: [], trainsLeft: [] } };
   }
 
-  async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+  async holdKit(name: string, { shards }: CarriedShards): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
   }
 
-  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
-    return { issues: await this.holdKit(name, shards), unloaded: null, unloadedTrack: null };
+  async holdMemberFile(name: string, carried: CarriedShards): Promise<HeldMemberFile> {
+    return { issues: await this.holdKit(name, carried), unloaded: null, unloadedTrack: null };
   }
 
   trainLabels(consists: ReadonlyArray<ConsistRecordV1>): ReadonlyArray<string> {
@@ -4755,6 +4756,18 @@ describe("schema v2 document data", () => {
     );
     expect(await repository.list()).toEqual(before);
   });
+});
+
+it("refuses to export a world whose file the app couldn't open again, and says why", async () => {
+  const { session, repository, container } = await sessionOnIndexedDb();
+  const owned = { ...PLATE, owner: 3 };
+  expect(await session.importWorld(showArchive(repository, [owned]))).toBe(true);
+  container.get(CONTRIBUTOR_ROSTER).restore([]);
+
+  await expect(session.exportWorld()).rejects.toThrow(
+    "the file couldn't be opened again, so nothing was downloaded",
+  );
+  expect(container.get(OUTCOMES).latest()?.outcome.status).toBe("refused");
 });
 
 describe("imported world names", () => {
