@@ -2195,7 +2195,13 @@ export class WorldSession implements IWorldSession {
   keepStoredWorld(): Promise<void> {
     return this.inFileQueue(async () => {
       await this.keepStoredCopy();
+      await this.refreshKits().catch(() => undefined);
     });
+  }
+
+  private async refreshKits(): Promise<void> {
+    if (this.state.storageError !== null) return;
+    this.update({ kits: await this.repository.kits() });
   }
 
   private watchStoredCopy(): void {
