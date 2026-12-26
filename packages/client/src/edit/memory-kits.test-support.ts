@@ -39,6 +39,7 @@ export abstract class MemoryKits {
 
   private readonly stored = new Map<string, { kit: KitIndexEntry; archive: Uint8Array }>();
   private readonly sets = new Map<string, unknown>();
+  private readonly pictures = new Map<string, unknown>();
 
   async relist(): Promise<null> {
     return null;
@@ -52,6 +53,24 @@ export abstract class MemoryKits {
 
   async putSheetSets(id: string, sets: unknown): Promise<void> {
     this.sets.set(id, sets);
+  }
+
+  async picture(id: string): Promise<unknown> {
+    return this.pictures.get(id);
+  }
+
+  async putPicture(id: string, picture: unknown): Promise<void> {
+    this.pictures.set(id, picture);
+  }
+
+  private readonly histories = new Map<string, unknown>();
+
+  async undoHistory(id: string): Promise<unknown> {
+    return this.histories.get(id);
+  }
+
+  async putUndoHistory(id: string, history: unknown): Promise<void> {
+    this.histories.set(id, structuredClone(history));
   }
 
   async kits(): Promise<ReadonlyArray<KitIndexEntry>> {

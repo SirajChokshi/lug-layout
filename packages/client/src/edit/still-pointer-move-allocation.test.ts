@@ -31,6 +31,7 @@ const HOUSE_NDC_Y = 0.13;
 const OVER_THE_HOUSE_TOP_NDC_X = 0.187;
 const OVER_THE_HOUSE_TOP_NDC_Y = 0.19;
 const HOUSE_TOP_Y_PLATES = 9;
+const PROBE_VIEW_DISTANCE_LDU = 2_600;
 const STILL_MOVE_WINDOWS = 5;
 const STILL_MOVE_WINDOW_MOVES = 1_000;
 const STILL_MOVE_WARM_WINDOWS = 4;
@@ -94,6 +95,8 @@ async function editorOnTheRealBackend(): Promise<IEditor> {
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  editor.setViewDistance(PROBE_VIEW_DISTANCE_LDU);
+  editor.goTo(0, 0);
   return editor;
 }
 
