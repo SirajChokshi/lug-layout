@@ -2456,7 +2456,7 @@ export class WorldSession implements IWorldSession {
         return GONE;
       }
       if (manifest) {
-        if ((await this.repository.relist(id)) !== null) return STORED;
+        if ((await this.withRoomToStore(() => this.repository.relist(id))) !== null) return STORED;
         throw new Error("its saved copy can't be read by this copy of the app");
       }
       const version = await this.restoreFromVersions(id, name);
@@ -3558,7 +3558,6 @@ export class WorldSession implements IWorldSession {
     if (current.underlay) {
       await this.storeModelFiles([await this.storedUnderlayFile(current.underlay.file)]);
     }
-    const header = this.header(current);
     const summary = await this.withRoomToStore(() =>
       this.repository.restore(id, header, whole.shards, whole.notes, whole.stations),
     );
@@ -4383,7 +4382,7 @@ export class WorldSession implements IWorldSession {
     const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
       Promise.all([this.loadCredits(), this.planOutputs(planId)]),
     );
-    const { region, placements, track, placed, imported, trainImports, trainsLeft } = read.value;
+    const { region, placements, track, placed, imported, trainImports } = read.value;
     const { trainsLeft, labelsLeft } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = this.importedModelCredits([...imported, ...trainImports]);

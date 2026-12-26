@@ -32,6 +32,7 @@ import {
   noteShards,
   shardEntry,
   shardName,
+  worldHeader,
   worldManifest,
   worldNotes,
   worldShards,
@@ -4924,6 +4925,36 @@ describe("saved versions", () => {
     expect(await session.openWorld(id)).toBe(true);
     expect(await session.openVersion(1)).toBe(true);
     expect(session.view().world?.name).toBe("World 1, Before the show (2)");
+  });
+
+  it("keep the stations they were saved with when opened as a new world or used to bring a lost world back", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, id } = await versionedWorld({ origin });
+    const stations: StoredStations = {
+      format: "brr.stations",
+      schemaVersion: 1,
+      nextId: 2,
+      stations: [],
+    };
+    const stored = await repository.read(id);
+    if (!stored.ok) throw new Error("the world can't be read");
+    await repository.restore(
+      id,
+      worldHeader(stored.value.manifest),
+      stored.value.shards,
+      stored.value.notes,
+      stations,
+    );
+    expect(await session.saveVersion("With stations")).toBe(true);
+
+    expect(await session.openVersion(2)).toBe(true);
+    const opened = await repository.read(session.view().world?.id ?? "");
+    expect(opened.ok && opened.value.stations).toEqual(stations);
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    expect(await session.openWorld(id)).toBe(true);
+    const recovered = await repository.read(id);
+    expect(recovered.ok && recovered.value.stations).toEqual(stations);
   });
 
   it("don't open, and keep the open world, when the version's copy can't be read", async () => {
