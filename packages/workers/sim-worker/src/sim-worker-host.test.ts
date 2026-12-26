@@ -9,8 +9,10 @@ import { HALF_TURN_16, pose16, POSE16_IDENTITY, STUD_LDU, zeta16 } from "@brr/ma
 import { RpcEndpoint, SIM_PROTOCOL } from "@brr/rpc";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import {
+  MANUAL_ROUTE,
   ROUTE_AUTOPILOT_DWELLING,
   ROUTE_AUTOPILOT_RUNNING,
+  type SimCommand,
   type SimLoad,
   type SimReply,
   type SimRequest,
@@ -178,4 +180,41 @@ it("runs a train on a route the layout module finds for it", async () => {
   const routeState = last.frame.data[routeStateStart];
   expect(routeState).toBe(7);
   expect([ROUTE_AUTOPILOT_RUNNING, ROUTE_AUTOPILOT_DWELLING]).not.toContain(routeState);
+});
+
+it("hands a train on its own route to the autopilot, and back to its route when the route is picked again", async () => {
+  const { client, clock, frames } = connect();
+  const layout = new WebAssembly.Module(await engineModuleBytes("layout"));
+  const loaded = await client.request({
+    kind: "load",
+    load: { ...straightLine(), layout },
+    engine: simEngine,
+  });
+  if (loaded.kind !== "loaded") throw new Error("the line did not load");
+  const { routeStateStart, trainRouteStart } = loaded.loaded.layout;
+  const after = async (command: SimCommand) => {
+    const reply = await client.request({ kind: "command", command });
+    client.post({ kind: "run", running: true });
+    await settle();
+    for (let i = 0; i < 20; i++) clock.advance(TICK_MS);
+    await settle();
+    client.post({ kind: "run", running: false });
+    const last = frames.at(-1);
+    if (last?.kind !== "frame") throw new Error("no frame arrived");
+    return {
+      accepted: reply.kind === "commanded" && reply.accepted,
+      route: last.frame.data[trainRouteStart],
+      state: last.frame.data[routeStateStart],
+    };
+  };
+
+  const dispatched = await after({ kind: "dispatch" });
+  const autopiloted = await after({ kind: "autopilot", train: 0, on: true });
+  const routedAgain = await after({ kind: "route", train: 0, route: 0 });
+
+  expect({ dispatched, autopiloted, routedAgain }).toEqual({
+    dispatched: { accepted: true, route: 0, state: 7 },
+    autopiloted: { accepted: true, route: MANUAL_ROUTE, state: ROUTE_AUTOPILOT_RUNNING },
+    routedAgain: { accepted: true, route: 0, state: 7 },
+  });
 });

@@ -23,6 +23,14 @@ const ROUTE_SPEED_SHARE = 1 / 2;
 
 export const SIM_TICK_HZ = 60;
 export const SIM_TICK_SECONDS = 1 / SIM_TICK_HZ;
+const STATION_SEARCH_EDGES = 64;
+const STATION_DWELL_TICKS = 3 * SIM_TICK_HZ;
+const STATION_CRUISE_SHARE = 0.5;
+const STATION_ARRIVED_LDU = 1;
+export const AUTOPILOT_OFF = 0;
+export const AUTOPILOT_RUNNING = 1;
+export const AUTOPILOT_DWELLING = 2;
+export const AUTOPILOT_TURNING = 3;
 export const POSE_FLOATS_PER_VEHICLE = 4;
 const AXLES_PER_VEHICLE = 4;
 const FRONT_LEAD_AXLE = 0;
@@ -83,6 +91,17 @@ export class Simulation {
   private openEndRule: OpenEndRule;
   private readonly engine: SimEngine;
   private readonly mirrors: SimTrainMirrors;
+  private stationIds = new Int32Array(0);
+  private stationEdges = new Int32Array(0);
+  private stationOffsets = new Float64Array(0);
+  private stationDwells = new Int32Array(0);
+  private stationCount = 0;
+  private readonly trainStops: (Int32Array | null)[];
+  private stationSlot = -1;
+  readonly trainAutopilot: Uint8Array;
+  private readonly trainDwell: Int32Array;
+  private readonly trainServedRoute: Int32Array;
+  private readonly trainAtEnd: Uint8Array;
 
   constructor(
     track: SimTrack,
@@ -98,6 +117,11 @@ export class Simulation {
     this.keeper = keeper;
     this.autopilot = autopilot;
     this.switchStates = new Uint8Array(track.switchCount);
+    this.trainStops = Array.from({ length: capacity.trains }, () => null);
+    this.trainAutopilot = new Uint8Array(capacity.trains);
+    this.trainDwell = new Int32Array(capacity.trains);
+    this.trainServedRoute = new Int32Array(capacity.trains).fill(NO_EDGE);
+    this.trainAtEnd = new Uint8Array(capacity.trains);
     this.trainEdge = new Int32Array(capacity.trains);
     this.trainOffset = new Float64Array(capacity.trains);
     this.trainSpeed = new Float64Array(capacity.trains);
@@ -251,6 +275,7 @@ export class Simulation {
       keeper.drive(train);
       return;
     }
+    this.trainAutopilot[train] = AUTOPILOT_OFF;
     keeper.followLine(train);
     this.engine.pushSwitches(this.switchStates);
     this.engine.unblock(train);
@@ -291,8 +316,176 @@ export class Simulation {
     this.engine.pullTrain(train, this.switchStates, this.mirrors);
   }
 
+  setStation(
+    id: number,
+    edge: number,
+    offsetLdu: number,
+    dwellTicks: number,
+    on: boolean,
+  ): boolean {
+    const slot = this.stationSlotOf(id);
+    if (!on) {
+      if (slot < 0) return false;
+      const last = this.stationCount - 1;
+      this.stationIds[slot] = this.stationIds[last] ?? 0;
+      this.stationEdges[slot] = this.stationEdges[last] ?? NO_EDGE;
+      this.stationOffsets[slot] = this.stationOffsets[last] ?? 0;
+      this.stationDwells[slot] = this.stationDwells[last] ?? 0;
+      this.stationCount = last;
+      return true;
+    }
+    if (edge < 0 || edge >= this.track.edgeCount || dwellTicks < 1) return false;
+    const at = slot < 0 ? this.addStationSlot() : slot;
+    const length = this.track.edgeLength[edge] ?? 0;
+    this.stationIds[at] = id;
+    this.stationEdges[at] = edge;
+    this.stationOffsets[at] = Math.min(Math.max(offsetLdu, 0), length);
+    this.stationDwells[at] = dwellTicks;
+    return true;
+  }
+
+  setTrainStops(train: number, stops: ReadonlyArray<number> | null): boolean {
+    this.assertTrain(train);
+    this.trainStops[train] = stops === null ? null : Int32Array.from(stops);
+    return true;
+  }
+
+  private stationSlotOf(id: number): number {
+    for (let slot = 0; slot < this.stationCount; slot++) {
+      if (this.stationIds[slot] === id) return slot;
+    }
+    return -1;
+  }
+
+  private addStationSlot(): number {
+    if (this.stationCount === this.stationIds.length) {
+      const size = Math.max(4, this.stationCount * 2);
+      const ids = new Int32Array(size);
+      const edges = new Int32Array(size);
+      const offsets = new Float64Array(size);
+      const dwells = new Int32Array(size);
+      ids.set(this.stationIds);
+      edges.set(this.stationEdges);
+      offsets.set(this.stationOffsets);
+      dwells.set(this.stationDwells);
+      this.stationIds = ids;
+      this.stationEdges = edges;
+      this.stationOffsets = offsets;
+      this.stationDwells = dwells;
+    }
+    return this.stationCount++;
+  }
+
+  private serves(train: number, slot: number): boolean {
+    const stops = this.trainStops[train] ?? null;
+    if (stops === null) return true;
+    const id = this.stationIds[slot] ?? -1;
+    for (let i = 0; i < stops.length; i++) if (stops[i] === id) return true;
+    return false;
+  }
+
+  setAutopilot(train: number, on: boolean): boolean {
+    this.assertTrain(train);
+    if (!on) {
+      this.trainAutopilot[train] = AUTOPILOT_OFF;
+      return true;
+    }
+    if (this.derailed(train)) return false;
+    this.releaseRoute(train);
+    this.keeper?.drive(train);
+    this.engine.cancelTurn(train);
+    const ahead = this.stationAhead(train);
+    this.trainServedRoute[train] =
+      ahead <= STATION_ARRIVED_LDU ? (this.stationIds[this.stationSlot] ?? NO_EDGE) : NO_EDGE;
+    this.trainAutopilot[train] = AUTOPILOT_RUNNING;
+    this.trainDwell[train] = 0;
+    this.throttleShare(train, STATION_CRUISE_SHARE);
+    return true;
+  }
+
+  private autopiloted(train: number): boolean {
+    return (this.trainAutopilot[train] ?? AUTOPILOT_OFF) !== AUTOPILOT_OFF;
+  }
+
+  private stationAhead(train: number): number {
+    let edge = this.trainEdge[train] ?? 0;
+    let offset = this.trainOffset[train] ?? 0;
+    let travelled = 0;
+    const served = this.trainServedRoute[train] ?? NO_EDGE;
+    this.stationSlot = -1;
+    for (let i = 0; i < STATION_SEARCH_EDGES; i++) {
+      let nearest = Number.POSITIVE_INFINITY;
+      for (let slot = 0; slot < this.stationCount; slot++) {
+        if (this.stationEdges[slot] !== edge || this.stationIds[slot] === served) continue;
+        const stop = this.stationOffsets[slot] ?? 0;
+        if (stop < offset || stop >= nearest || !this.serves(train, slot)) continue;
+        nearest = stop;
+        this.stationSlot = slot;
+      }
+      if (this.stationSlot >= 0) return travelled + nearest - offset;
+      travelled += (this.track.edgeLength[edge] ?? 0) - offset;
+      const next = this.successor(edge);
+      if (next === NO_EDGE) return Number.POSITIVE_INFINITY;
+      edge = next;
+      offset = 0;
+    }
+    return Number.POSITIVE_INFINITY;
+  }
+
+  private holdStill(train: number): void {
+    if ((this.trainThrottle[train] ?? 0) !== 0) this.throttleShare(train, 0);
+  }
+
+  private runAutopilot(train: number): void {
+    const state = this.trainAutopilot[train] ?? AUTOPILOT_OFF;
+    if (state === AUTOPILOT_OFF || this.derailed(train)) return;
+    const served = this.trainServedRoute[train] ?? NO_EDGE;
+    if (served !== NO_EDGE) {
+      const slot = this.stationSlotOf(served);
+      const edge = this.trainEdge[train] ?? 0;
+      const stop = this.stationOffsets[slot] ?? 0;
+      if (
+        slot < 0 ||
+        this.stationEdges[slot] !== edge ||
+        (this.trainOffset[train] ?? 0) > stop + STATION_ARRIVED_LDU
+      ) {
+        this.trainServedRoute[train] = NO_EDGE;
+      }
+    }
+    if (state === AUTOPILOT_DWELLING || state === AUTOPILOT_TURNING) {
+      this.holdStill(train);
+      const left = (this.trainDwell[train] ?? 0) - 1;
+      this.trainDwell[train] = left;
+      if (left > 0) return;
+      if (this.trainAtEnd[train] === 1) {
+        this.trainAtEnd[train] = 0;
+        this.reverse(train);
+      }
+      this.trainAutopilot[train] = AUTOPILOT_RUNNING;
+      this.throttleShare(train, STATION_CRUISE_SHARE);
+      return;
+    }
+    if ((this.trainSpeed[train] ?? 0) > 0) return;
+    const ahead = this.stationAhead(train);
+    if (ahead <= STATION_ARRIVED_LDU) {
+      const slot = this.stationSlot;
+      this.trainServedRoute[train] = this.stationIds[slot] ?? NO_EDGE;
+      this.trainAutopilot[train] = AUTOPILOT_DWELLING;
+      this.trainDwell[train] = this.stationDwells[slot] ?? STATION_DWELL_TICKS;
+      this.holdStill(train);
+      return;
+    }
+    if (this.endAhead(train)) {
+      this.trainAtEnd[train] = 1;
+      this.trainAutopilot[train] = AUTOPILOT_TURNING;
+      this.trainDwell[train] = STATION_DWELL_TICKS;
+      this.holdStill(train);
+    }
+  }
+
   setThrottle(train: number, speedLduPerS: number): void {
     this.assertTrain(train);
+    this.trainAutopilot[train] = AUTOPILOT_OFF;
     this.releaseRoute(train);
     this.keeper?.drive(train);
     this.engine.pushSwitches(this.switchStates);
@@ -310,6 +503,7 @@ export class Simulation {
   drive(train: number, signedSpeedLduPerS: number): boolean {
     this.assertTrain(train);
     if (this.derailed(train)) return false;
+    this.trainAutopilot[train] = AUTOPILOT_OFF;
     this.releaseRoute(train);
     this.keeper?.drive(train);
     this.engine.pushSwitches(this.switchStates);
@@ -410,6 +604,7 @@ export class Simulation {
     }
     for (let t = 0; t < this.trainCount; t++) {
       if (this.engine.turnPending(t)) this.completeTurn(t);
+      this.runAutopilot(t);
       this.runRoute(t);
       this.advanceTrain(t);
     }
@@ -498,12 +693,14 @@ export class Simulation {
       clear = keeper.clearAheadLdu[train] ?? 0;
       keeper.heldChain(train, this.trainEdge[train] ?? 0);
     }
+    const stopAhead = this.autopiloted(train) ? this.stationAhead(train) : Number.POSITIVE_INFINITY;
     this.engine.pushSwitches(this.switchStates);
     this.engine.advance(
       train,
       keeper !== null,
       runsOff,
       clear,
+      stopAhead,
       keeper ? keeper.chain : NO_CHAIN,
       keeper ? keeper.chainLength : 0,
     );

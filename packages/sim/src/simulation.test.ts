@@ -109,6 +109,63 @@ describe("Simulation on a closed circle of arcs", () => {
     expect(worst).toBeLessThan(1e-9);
   });
 
+  it("runs itself to a station, waits there and moves on", () => {
+    const session = createSimSession(circle());
+    const sim = session.simulation;
+    const station = forwardEdge(8);
+    const stop = (sim.track.edgeLength[station] ?? 0) / 2;
+    expect(
+      session.apply({
+        kind: "station",
+        id: 4,
+        edge: station,
+        offsetLdu: stop,
+        dwellTicks: 3 * SIM_TICK_HZ,
+        on: true,
+      }),
+    ).toBe(true);
+    expect(session.apply({ kind: "autopilot", train: 0, on: true })).toBe(true);
+    let dwelled = 0;
+    let left = false;
+    for (let tick = 0; tick < 30 * SIM_TICK_HZ && !left; tick++) {
+      sim.step();
+      const atStation =
+        sim.trainEdge[0] === station && Math.abs((sim.trainOffset[0] ?? 0) - stop) <= 1;
+      if (atStation && sim.trainSpeed[0] === 0) dwelled++;
+      if (dwelled > 0 && sim.trainEdge[0] !== station) left = true;
+    }
+    expect(dwelled).toBeGreaterThan(SIM_TICK_HZ);
+    expect(left).toBe(true);
+  });
+
+  it("stops only at the stations its route names, and only in the station's direction", () => {
+    const session = createSimSession(circle());
+    const sim = session.simulation;
+    const named = forwardEdge(8);
+    const unnamed = forwardEdge(4);
+    const against = forwardEdge(12);
+    const stopAt = (id: number, edge: number) =>
+      session.apply({
+        kind: "station",
+        id,
+        edge,
+        offsetLdu: (sim.track.edgeLength[edge] ?? 0) / 2,
+        dwellTicks: 3 * SIM_TICK_HZ,
+        on: true,
+      });
+    expect(stopAt(1, named)).toBe(true);
+    expect(stopAt(2, unnamed)).toBe(true);
+    expect(stopAt(3, against + 1)).toBe(true);
+    expect(session.apply({ kind: "trainStops", train: 0, stops: [1, 3] })).toBe(true);
+    expect(session.apply({ kind: "autopilot", train: 0, on: true })).toBe(true);
+    const stoppedOn = new Set<number>();
+    for (let tick = 0; tick < 60 * SIM_TICK_HZ; tick++) {
+      sim.step();
+      if (tick > SIM_TICK_HZ && sim.trainSpeed[0] === 0) stoppedOn.add(sim.trainEdge[0] ?? -1);
+    }
+    expect([...stoppedOn]).toEqual([named]);
+  });
+
   it("covers distance at its top speed once accelerated", () => {
     const sim = createSimSession(circle()).simulation;
     sim.setThrottle(0, 600);
