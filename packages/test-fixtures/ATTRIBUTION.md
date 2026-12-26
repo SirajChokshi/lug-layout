@@ -2678,6 +2678,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-ball-arm.dat` | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt | 2014-03-23 [MagFors] removed the incorrect groove; 2014-12-23 [PTadmin] Official Update 2014-02; 2017-12-30 [Philo] Used joint8ball primitive; 2018-01-30 [PTadmin] Official Update 2018-01; 2026-12-22 [lug-layout] Modified from LDraw 14417.dat: renamed |
 | `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-own-socket-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-socket-arm.dat` | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt | 2014-01-06 [MMR1988] Removed t-junctions; 2014-01-06 [MMR1988] Used subpart; 2017-12-30 [PTadmin] Official Update 2017-01; 2026-12-22 [lug-layout] Modified from LDraw 14418.dat: renamed |
+| `packages/test-fixtures/user-files/my-pin-housing.mpd` | `my-pin-housing.mpd` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-pin-housing.mpd` | `my-pin-housing.dat` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-road-layout.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-rock-bridge.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
