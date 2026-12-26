@@ -421,7 +421,7 @@ export interface ITrackEditSession {
   abandonLay(): void;
   refuseOnLayer(): void;
   refuseWithoutPiers(): void;
-  raise(plates: number): number | null;
+  raise(plates: number, target?: number): number | null;
   drawingPlates(): number;
   setRampPlates(plates: number): boolean;
   interruptDrag(): void;
@@ -2069,11 +2069,11 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastCommit = "refused-piers";
   }
 
-  raise(plates: number): number | null {
+  raise(plates: number, target?: number): number | null {
     const track = this.trackWorld.drawing();
     if (!track || worldReadOnly(this.worldSession.view())) return null;
-    const height = Math.max(0, track.drawingPlates + plates);
-    if (height === track.drawingPlates) return null;
+    const height = target ?? Math.max(0, track.drawingPlates + plates);
+    if (target === undefined && height === track.drawingPlates) return null;
     track.setDrawingPlates(height);
     return height;
   }

@@ -5061,6 +5061,12 @@ export class Editor implements IEditor, IEditedWorld {
   private shownEdits = 0;
   private modelTrackOwed = false;
   private editing = 0;
+  private activeEdit: (() => void) | null = null;
+  private pendingTrackRaise: {
+    owner: (() => void) | null;
+    raised: number | null;
+    heightApplied: boolean;
+  } | null = null;
   private readonly queuedEdits: Array<() => void> = [];
   private roadReportOwed = false;
   private roadFollowUpsOwed = false;
@@ -10185,8 +10191,29 @@ export class Editor implements IEditor, IEditedWorld {
   raiseTrack(plates: number): void {
     this.settleEdit(() => {
       if (this.state.mode !== "track") return;
-      const height = this.tracks.raise(plates);
-      if (height === null) return;
+      const change = (this.pendingTrackRaise ??= {
+        owner: this.activeEdit,
+        raised: null,
+        heightApplied: false,
+      });
+      if (!change.heightApplied) {
+        const before = this.tracks.drawingPlates();
+        try {
+          change.raised =
+            change.raised === null
+              ? this.tracks.raise(plates)
+              : this.tracks.raise(plates, change.raised);
+        } finally {
+          const after = this.tracks.drawingPlates();
+          if (change.raised === null && after !== before) change.raised = after;
+        }
+        change.heightApplied = true;
+      }
+      const height = change.raised;
+      if (height === null) {
+        this.pendingTrackRaise = null;
+        return;
+      }
       if (height > 0) {
         this.measureTallestTrain();
         this.preparePiers();
@@ -10195,6 +10222,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (!this.tracks.dragging()) this.refreshTrackPreview();
       else if (this.hovering) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
       this.update({ ...this.tracks.view(), hover: this.hoverView() });
+      this.pendingTrackRaise = null;
     });
   }
 
@@ -11763,11 +11791,19 @@ export class Editor implements IEditor, IEditedWorld {
 
   private editSettled(run: () => void): boolean {
     const shown = this.shownEdits;
+    const previous = this.activeEdit;
+    this.activeEdit = run;
+    if (this.pendingTrackRaise !== null && this.pendingTrackRaise.owner !== run)
+      this.pendingTrackRaise = null;
     this.editing++;
+    let retry = false;
     try {
-      return this.unlessLayoutWaits(run) || this.shownEdits !== shown;
+      retry = !(this.unlessLayoutWaits(run) || this.shownEdits !== shown);
+      return !retry;
     } finally {
       this.editing--;
+      this.activeEdit = previous;
+      if (!retry) this.pendingTrackRaise = null;
     }
   }
 
@@ -19092,6 +19128,10 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  private readonly showVersionGuidesLater = (): void => {
+    this.showGuides();
+  };
+
   private showGuides(): void {
     const tables = this.state.mode === "table" ? this.tables : null;
     if (this.versionGuidesHidden) {
@@ -19104,7 +19144,8 @@ export class Editor implements IEditor, IEditedWorld {
       } catch (error) {
         if (!isLayoutPending(error)) throw error;
         this.versionStale = true;
-        this.settleOr("version marks", () => this.showGuides());
+        this.deferredWork.set("version marks", this.showVersionGuidesLater);
+        this.noteLayoutWaiting();
       }
     }
     const guides = [

@@ -2358,6 +2358,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly studSkipped = new OwnerList();
   private readonly studJoinOwners = new OwnerList();
   private heightPlates = GROUND_PLATES;
+  private heightRefreshPending = false;
   private risePerPiece = DEFAULT_RAMP_PLATES;
   private dragPlates = GROUND_PLATES;
   private dragRunComputed = false;
@@ -2894,10 +2895,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!Number.isInteger(plates) || plates < GROUND_PLATES || plates > INT16_MAX) {
       throw new RangeError(`track can't be drawn ${plates} plates up`);
     }
-    if (plates === this.heightPlates) return;
+    if (plates === this.heightPlates && !this.heightRefreshPending) return;
     this.heightPlates = plates;
+    this.heightRefreshPending = true;
     if (this.drag && this.drag.fromEnd === null) this.reseatDrag(plates);
     this.extension.endsChanged();
+    this.heightRefreshPending = false;
   }
 
   setRampPlates(plates: number): void {
