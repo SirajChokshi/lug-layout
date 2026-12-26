@@ -10,6 +10,7 @@ import {
 import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
 import type { RealSetUnread } from "../catalog/placeable-catalog.ts";
+import type { ChosenFileKind } from "../edit/chosen-files.ts";
 
 export interface ImportSkips {
   readonly skipped: ReadonlyArray<Change>;
@@ -154,13 +155,23 @@ export type ImportedFileResult =
       readonly skips: ImportSkips;
     }
   | { readonly kind: "cancelled"; readonly file: string }
-  | { readonly kind: "not-a-model"; readonly file: string; readonly world: boolean };
+  | {
+      readonly kind: "not-a-model";
+      readonly file: string;
+      readonly holds: Exclude<ChosenFileKind, "model">;
+    };
+
+const NOT_A_MODEL_REASON: Readonly<Record<Exclude<ChosenFileKind, "model">, ReasonCode>> = {
+  plan: REASON.planFile,
+  world: REASON.worldFile,
+  other: REASON.notAModelFile,
+};
 
 function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }
 
-function namedFile(file: string): Subject {
+export function namedFile(file: string): Subject {
   return { kind: SUBJECT.file, id: file.slice(0, MAX_SUBJECT_ID_LENGTH), name: file };
 }
 
@@ -265,7 +276,7 @@ export function importOutcome(
         break;
       case "not-a-model":
         outcome.skipFile(file, {
-          code: result.world ? REASON.worldFile : REASON.notAModelFile,
+          code: NOT_A_MODEL_REASON[result.holds],
           subjects: scoped,
         });
         break;

@@ -1,4 +1,5 @@
 use crate::colors::{parse_colour_definition, Colour};
+use crate::malformed::non_finite;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::Decimal;
 
@@ -13,6 +14,10 @@ pub enum Line {
     Certify(Winding),
     NoCertify,
     SetWinding(Winding),
+    SetClipping {
+        clips: bool,
+        winding: Option<Winding>,
+    },
     InvertNext,
     Subfile {
         color: u32,
@@ -258,31 +263,52 @@ fn points<const N: usize>(numbers: &[f64]) -> [Vec3; N] {
     out
 }
 
-fn parse_winding(token: Option<&&str>) -> Winding {
-    match token.map(|t| t.to_ascii_uppercase()) {
-        Some(t) if t == "CW" => Winding::Cw,
-        _ => Winding::Ccw,
+fn winding_word(word: &str) -> Option<Winding> {
+    match word {
+        "CW" => Some(Winding::Cw),
+        "CCW" => Some(Winding::Ccw),
+        _ => None,
+    }
+}
+
+fn clipping_word(word: &str) -> Option<bool> {
+    match word {
+        "CLIP" => Some(true),
+        "NOCLIP" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_bfc(words: &[&str]) -> Option<Line> {
+    let words: Vec<String> = words.iter().map(|word| word.to_ascii_uppercase()).collect();
+    let first = words.first()?.as_str();
+    let second = words.get(1).map(String::as_str);
+    match first {
+        "CERTIFY" => Some(Line::Certify(
+            second.and_then(winding_word).unwrap_or(Winding::Ccw),
+        )),
+        "NOCERTIFY" => Some(Line::NoCertify),
+        "INVERTNEXT" => Some(Line::InvertNext),
+        _ => match (winding_word(first), clipping_word(first)) {
+            (Some(winding), _) => Some(match second.and_then(clipping_word) {
+                Some(clips) => Line::SetClipping {
+                    clips,
+                    winding: Some(winding),
+                },
+                None => Line::SetWinding(winding),
+            }),
+            (None, Some(clips)) => Some(Line::SetClipping {
+                clips,
+                winding: second.and_then(winding_word),
+            }),
+            (None, None) => None,
+        },
     }
 }
 
 fn parse_meta(tokens: &[&str], header: &mut Header) -> Option<Line> {
     match tokens.first().copied() {
-        Some("BFC") => {
-            let rest: Vec<String> = tokens[1..].iter().map(|t| t.to_ascii_uppercase()).collect();
-            match rest.first().map(String::as_str) {
-                Some("CERTIFY") => Some(Line::Certify(parse_winding(tokens.get(2)))),
-                Some("NOCERTIFY") => Some(Line::NoCertify),
-                Some("INVERTNEXT") => Some(Line::InvertNext),
-                Some("CCW") => Some(Line::SetWinding(Winding::Ccw)),
-                Some("CW") => Some(Line::SetWinding(Winding::Cw)),
-                Some("CLIP") | Some("NOCLIP") => match rest.get(1).map(String::as_str) {
-                    Some("CW") => Some(Line::SetWinding(Winding::Cw)),
-                    Some("CCW") => Some(Line::SetWinding(Winding::Ccw)),
-                    _ => None,
-                },
-                _ => None,
-            }
-        }
+        Some("BFC") => parse_bfc(&tokens[1..]),
         Some("Name:") => {
             header.name = tokens[1..].join(" ");
             None
@@ -385,15 +411,26 @@ fn synth_words(rest: &[&str]) -> Option<Vec<String>> {
         .then(|| words.iter().map(|word| word.to_string()).collect())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Part,
+    ExactPart,
+    Model,
+}
+
 pub fn parse(source: &str) -> LdrawFile {
-    parse_lines(source, false)
+    parse_lines(source, Reading::Part)
 }
 
 pub fn parse_exact(source: &str) -> LdrawFile {
-    parse_lines(source, true)
+    parse_lines(source, Reading::ExactPart)
 }
 
-fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
+pub fn parse_model(source: &str) -> LdrawFile {
+    parse_lines(source, Reading::Model)
+}
+
+fn parse_lines(source: &str, reading: Reading) -> LdrawFile {
     let mut header = Header {
         title: title_of(source),
         ..Header::default()
@@ -421,6 +458,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         }
         let parsed = match *kind {
             "0" => parse_meta(rest, &mut header),
+            "1" if reading == Reading::Model => parse_placed(rest),
             "1" => parse_subfile(rest),
             "2" => parse_numbers::<6>(rest.get(1..).unwrap_or_default()).map(|n| Line::Edge {
                 points: points::<2>(&n),
@@ -441,7 +479,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         };
         match parsed {
             Some(line) => {
-                if keeps_exact {
+                if reading == Reading::ExactPart {
                     exact.push(exact_line(kind, rest));
                 }
                 lines.push(line);
@@ -476,7 +514,7 @@ pub fn colour_definitions(source: &str) -> Vec<ColourDefinition> {
     for raw in source.lines() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         match tokens.split_first() {
-            Some((&"1", rest)) if parse_subfile(rest).is_some() => subfiles += 1,
+            Some((&"1", rest)) if parse_placed(rest).is_some() => subfiles += 1,
             Some((&"0", _)) => {
                 if let Some(colour) = parse_colour_definition(raw) {
                     definitions.push(ColourDefinition {
@@ -510,6 +548,11 @@ fn parse_subfile(rest: &[&str]) -> Option<Line> {
 
 const SUBFILE_COLOR_TOKEN: usize = 1;
 const SUBFILE_REFERENCE_TOKEN: usize = 1 + 1 + SUBFILE_NUMBER_COUNT;
+
+fn parse_placed(rest: &[&str]) -> Option<Line> {
+    parse_subfile(rest)
+        .filter(|line| matches!(line, Line::Subfile { matrix, .. } if !non_finite(&matrix.m)))
+}
 
 fn token_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
@@ -555,7 +598,9 @@ pub fn rereferenced_subfile_line(text: &str, reference: &str) -> Option<String> 
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, recolored_subfile_line, rereferenced_subfile_line, Line, PrintedDecimal};
+    use super::{
+        parse, recolored_subfile_line, rereferenced_subfile_line, Line, PrintedDecimal, Winding,
+    };
 
     fn translation_of(line: &str) -> ([Option<PrintedDecimal>; 3], [f64; 3]) {
         match parse(line).lines.as_slice() {
@@ -568,6 +613,25 @@ mod tests {
                 [matrix.m[3], matrix.m[7], matrix.m[11]],
             ),
             other => panic!("expected one subfile line, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_clipping_statement_turns_clipping_on_or_off_and_may_set_the_winding_with_it() {
+        let clipping = |clips, winding| Line::SetClipping { clips, winding };
+        let cases = [
+            ("0 BFC NOCLIP", clipping(false, None)),
+            ("0 BFC CLIP", clipping(true, None)),
+            ("0 BFC CLIP CW", clipping(true, Some(Winding::Cw))),
+            ("0 BFC CLIP CCW", clipping(true, Some(Winding::Ccw))),
+            ("0 BFC CW CLIP", clipping(true, Some(Winding::Cw))),
+            ("0 BFC CCW NOCLIP", clipping(false, Some(Winding::Ccw))),
+            ("0 BFC noclip", clipping(false, None)),
+            ("0 BFC CW", Line::SetWinding(Winding::Cw)),
+            ("0 BFC CCW", Line::SetWinding(Winding::Ccw)),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(parse(line).lines, [expected], "{line}");
         }
     }
 

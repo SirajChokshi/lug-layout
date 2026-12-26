@@ -9,9 +9,10 @@ import {
   type PlacementLine,
   type PlacementVerdict,
 } from "@brr/client";
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CueGlyph } from "./canvas-key.tsx";
 import { pendingSearch, useLateCue } from "./late-cue.ts";
+import { LAYOUT_ID } from "./skip-links.tsx";
 
 const CURSOR_OFFSET_PX = 18;
 const EDGE_MARGIN_PX = 8;
@@ -38,24 +39,59 @@ function placeBeside(chip: HTMLElement, pointer: PointerAt): void {
   chip.style.transform = `translate(${left}px, ${top}px)`;
 }
 
-function useBesidePointer(chip: RefObject<HTMLDivElement | null>, content: string): void {
-  const pointer = useRef<PointerAt>({ x: 0, y: 0 });
+function byTouch(event: Event): boolean {
+  return "pointerType" in event && event.pointerType === "touch";
+}
+
+function overLayout(target: EventTarget | null): boolean {
+  return target instanceof Element && target.id === LAYOUT_ID;
+}
+
+interface PointerSeen {
+  readonly at: RefObject<PointerAt>;
+  readonly away: boolean;
+}
+
+function usePointer(chip: RefObject<HTMLDivElement | null>): PointerSeen {
+  const at = useRef<PointerAt>({ x: 0, y: 0 });
+  const [away, setAway] = useState(false);
+  const seenAway = useRef(false);
   useEffect(() => {
-    const follow = (event: MouseEvent): void => {
-      pointer.current.x = event.clientX;
-      pointer.current.y = event.clientY;
-      if (chip.current) placeBeside(chip.current, pointer.current);
+    const see = (next: boolean): void => {
+      if (seenAway.current === next) return;
+      seenAway.current = next;
+      setAway(next);
     };
+    const follow = (event: MouseEvent): void => {
+      at.current.x = event.clientX;
+      at.current.y = event.clientY;
+      if (!byTouch(event)) see(!overLayout(event.target));
+      if (chip.current) placeBeside(chip.current, at.current);
+    };
+    const leave = (event: Event): void => {
+      if (!byTouch(event)) see(true);
+    };
+    const page = document.documentElement;
     window.addEventListener("pointermove", follow, { passive: true });
     window.addEventListener("dragover", follow, { passive: true });
+    page.addEventListener("pointerleave", leave, { passive: true });
     return () => {
       window.removeEventListener("pointermove", follow);
       window.removeEventListener("dragover", follow);
+      page.removeEventListener("pointerleave", leave);
     };
   }, [chip]);
+  return { at, away };
+}
+
+function useBesidePointer(
+  chip: RefObject<HTMLDivElement | null>,
+  at: RefObject<PointerAt>,
+  content: string,
+): void {
   useLayoutEffect(() => {
-    if (content !== "" && chip.current) placeBeside(chip.current, pointer.current);
-  }, [chip, content]);
+    if (content !== "" && chip.current) placeBeside(chip.current, at.current);
+  }, [chip, at, content]);
 }
 
 function chipContent(
@@ -99,14 +135,17 @@ export function PlacementChip({ snapshot }: { readonly snapshot: EditorSnapshot 
   const failedPick = snapshot.pickCue?.failed === true;
   const verdict = feedback && !failedPick ? placementVerdict(feedback.tone) : null;
   const joined = heldModelJoin(snapshot);
-  useBesidePointer(chip, chipContent(precise, verdict, lines, joined));
+  const { at, away } = usePointer(chip);
+  const empty = lines.length === 0 && verdict === null;
+  const hidden = empty || (away && snapshot.hover === null);
+  useBesidePointer(chip, at, hidden ? "" : chipContent(precise, verdict, lines, joined));
   return (
     <div
       ref={chip}
       className="placement-chip"
       data-tone={feedback?.tone ?? ""}
       data-mode={feedback?.mode ?? ""}
-      hidden={lines.length === 0 && verdict === null}
+      hidden={hidden}
       aria-hidden="true"
     >
       {precise && <p className="placement-chip-mode">Precise</p>}

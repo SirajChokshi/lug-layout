@@ -13,7 +13,7 @@ What a part's geometry does in space, built on `brick-math`, `brick-geom`, `bric
 use brick_ldraw::flatten::Triangle;
 use brick_solid::mesh;
 
-let triangle = |points| Triangle { color: 4, points, double_sided: false };
+let triangle = |points| Triangle { color: 4, points, double_sided: false, unclipped: false };
 let built = mesh::build(
     &[
         triangle([[0.0, 0.0, 0.0], [20.0, 0.0, 0.0], [0.0, 0.0, 20.0]]),

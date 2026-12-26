@@ -380,6 +380,37 @@ pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
     engaged.then_some(offset)
 }
 
+pub fn separate_receptors(a: &MatingFace, b: &MatingFace) -> bool {
+    let plain = |face: &MatingFace| {
+        face.gender == Gender::Female
+            && face.group.as_deref().is_none_or(str::is_empty)
+            && face
+                .sections
+                .iter()
+                .all(|section| matches!(section.code, ROUND | AXLE | SQUARE))
+    };
+    plain(a) && plain(b) && (bore_within(a, b) || bore_within(b, a))
+}
+
+fn bore_within(bore: &MatingFace, socket: &MatingFace) -> bool {
+    let two_abreast: Vec<FaceSection> = bore
+        .sections
+        .iter()
+        .map(|section| FaceSection {
+            code: section.code,
+            size: 2.0 * section.size,
+            length: section.length,
+        })
+        .collect();
+    let open = |sections: &[FaceSection]| SnapShape::new(0, false, None, sections);
+    let (Ok(plugs), Ok(socket)) = (open(&two_abreast), open(&socket.sections)) else {
+        return false;
+    };
+    Mate::new(&plugs, &socket).overlaps(0.0, |male, female, _| {
+        containment(male.male, female.female) != Fit::Misfit
+    })
+}
+
 pub struct Mate<'s> {
     male: &'s SnapShape,
     female: &'s SnapShape,

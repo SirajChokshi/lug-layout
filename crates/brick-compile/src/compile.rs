@@ -7,6 +7,7 @@ use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_extract::technic::{self, TechnicPart, TechnicPrimitives};
 use brick_ldraw::flatten::{
     ExactTriangle, FlattenError, Flattened, Flattener, RoundReference, StudReference, Triangle,
+    MAX_LINES, MAX_TRIANGLES,
 };
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
@@ -22,7 +23,8 @@ pub const MODIFIED_NOTE: &str =
     "Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up";
 
 pub fn modified_note(lod: Lod) -> String {
-    const LOW_PRIMITIVES: &str = "8-segment p/8 primitives used where LDraw provides them";
+    const LOW_PRIMITIVES: &str =
+        "8-segment p/8 primitives used where LDraw provides them and they open no gap";
     match lod {
         Lod::Standard => MODIFIED_NOTE.to_string(),
         Lod::Low => format!("{MODIFIED_NOTE}, {LOW_PRIMITIVES}"),
@@ -94,6 +96,12 @@ impl std::fmt::Display for CompileError {
             }
             CompileError::Flatten(FlattenError::TooDeep { path }) => {
                 write!(f, "sub-file nesting too deep at {path}")
+            }
+            CompileError::Flatten(FlattenError::TooManyShapes { path }) => {
+                write!(
+                    f,
+                    "{path} draws more than {MAX_TRIANGLES} triangles or {MAX_LINES} lines once its sub-files are expanded"
+                )
             }
             CompileError::Unofficial { path, ldraw_org } => {
                 write!(
@@ -300,7 +308,9 @@ pub fn compile_part<L: Library>(
         Lod::Standard => {
             Flattener::new(library, options.lod, &options.stud_primitives).exact_geometry()
         }
-        Lod::Low | Lod::Far => Flattener::new(library, options.lod, &options.stud_primitives),
+        Lod::Low | Lod::Far => {
+            Flattener::new(library, options.lod, &options.stud_primitives).keeping_closed()
+        }
     };
     let path =
         flattener

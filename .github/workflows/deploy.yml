@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       served: ${{ steps.served.outputs.served }}
+      compressed: ${{ steps.compressed.outputs.compressed }}
       pointer_current: ${{ steps.pointer.outputs.current }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -38,6 +39,11 @@ jobs:
           : "${PART_BUNDLE_BASE_URL:=$(node -p "require('./infra/cloudflare/part-bundles.json').public_base_url")}"
           export PART_BUNDLE_BASE_URL
           node tools/asset-pipeline/src/cli.ts served
+      - name: Look for the bundle's compression record at the public URL
+        id: compressed
+        env:
+          PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
+        run: node tools/asset-pipeline/src/pointer/cli.ts compressed
       - name: Check whether current/app.json already names this input key
         id: pointer
         env:
@@ -47,7 +53,7 @@ jobs:
   publish:
     name: Publish part bundle
     needs: status
-    if: needs.status.outputs.served != 'true'
+    if: ${{ needs.status.outputs.served != 'true' || needs.status.outputs.compressed != 'true' }}
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -99,6 +105,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_TOKEN_ID: ${{ secrets.CLOUDFLARE_API_TOKEN_ID }}
         run: node tools/asset-pipeline/src/cli.ts upload
+      - name: Compress part bundle files stored uncompressed
+        if: steps.status.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN_ID: ${{ secrets.CLOUDFLARE_API_TOKEN_ID }}
+        run: node tools/asset-pipeline/src/pointer/cli.ts compress
       - name: Summary
         if: steps.status.outputs.configured == 'true'
         env:
@@ -114,6 +127,7 @@ jobs:
     outputs:
       served: ${{ steps.served.outputs.served }}
       current: ${{ steps.current.outputs.current }}
+      compressed: ${{ steps.served.outputs.compressed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -124,7 +138,7 @@ jobs:
           node-version: 22
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --filter "@brr/asset-pipeline..."
-      - name: Look for the pinned index at the public URL
+      - name: Look for the pinned index and its compression record at the public URL
         id: served
         env:
           PART_BUNDLE_BASE_URL: ${{ vars.PART_BUNDLE_BASE_URL }}
@@ -138,7 +152,7 @@ jobs:
   library-bake-publish:
     name: Publish library bake records and prune old ones
     needs: library-bake-status
-    if: ${{ needs.library-bake-status.outputs.served != 'true' || needs.library-bake-status.outputs.current != 'true' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ needs.library-bake-status.outputs.served != 'true' || needs.library-bake-status.outputs.current != 'true' || needs.library-bake-status.outputs.compressed != 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: production
@@ -183,6 +197,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_API_TOKEN_ID: ${{ secrets.CLOUDFLARE_API_TOKEN_ID }}
         run: node tools/asset-pipeline/src/library-bake/cli.ts upload
+      - name: Compress library part shapes stored uncompressed
+        if: steps.status.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN_ID: ${{ secrets.CLOUDFLARE_API_TOKEN_ID }}
+        run: node tools/asset-pipeline/src/library-bake/cli.ts compress
       - name: Verify every served file of the new manifest against its content address
         if: steps.status.outputs.configured == 'true' && (steps.status.outputs.published == 'false' || needs.library-bake-status.outputs.served != 'true' || needs.library-bake-status.outputs.current != 'true')
         env:

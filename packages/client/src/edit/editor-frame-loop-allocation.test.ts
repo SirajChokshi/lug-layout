@@ -69,7 +69,7 @@ async function startedLoop(): Promise<StartedLoop> {
     publications++;
   });
   const failures: unknown[] = [];
-  loop.start(CANVAS, (error) => failures.push(error));
+  loop.start(CANVAS, { pixelRatio: 1 }, (error) => failures.push(error));
   const scheduledStep = (): FrameRequestCallback => {
     const step = scheduled;
     if (!step) throw new Error("no frame is scheduled");

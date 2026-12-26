@@ -4,8 +4,10 @@ import type { TrackFrame } from "./track/end-gaps.ts";
 import type {
   EventRecordV2,
   LeftOutPieceV2,
+  PlacementRecordV2,
   StationRecordV1,
   StationRouteV1,
+  TrackRecordV2,
 } from "@brr/schema/world";
 import {
   GroupTable,
@@ -45,6 +47,7 @@ export type EditKind =
   | "remove"
   | "lay-track"
   | "throw-switch"
+  | "swap-switch"
   | "plan"
   | "note"
   | "open-plan"
@@ -66,6 +69,7 @@ export interface TrackPieceAt {
   readonly group: number | null;
   readonly color: number | null;
   readonly frame?: TrackFrame;
+  readonly owner?: number;
 }
 
 export interface LayerLocks {
@@ -86,10 +90,16 @@ export interface PlanChange {
   readonly after: PlanState;
 }
 
+export interface UnloadedRecords {
+  readonly placements: ReadonlyArray<PlacementRecordV2>;
+  readonly track: ReadonlyArray<TrackRecordV2>;
+}
+
 export interface DocumentChange {
   readonly notes: NoteChange | null;
   readonly layers: LayerChange | null;
   readonly event: EventChange | null;
+  readonly unloaded?: UnloadedRecords;
 }
 
 export interface EventChange {
@@ -123,7 +133,10 @@ export type EditSummary =
         | "station";
     }
   | { readonly kind: "label"; readonly trainRename: boolean }
-  | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
+  | {
+      readonly kind: "throw-switch" | "swap-switch";
+      readonly switches: ReadonlyArray<number>;
+    }
   | { readonly kind: "fill"; readonly placements: number }
   | { readonly kind: "replace"; readonly placements: number; readonly pieces: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
@@ -212,6 +225,7 @@ export interface AppliedEdit {
   readonly layers: LayerChange | null;
   readonly groups: AppliedGroupChange | null;
   readonly leftOut?: LeftOutChange;
+  readonly unloaded?: UnloadedRecords;
   readonly stations?: StationsChange;
 }
 
@@ -225,6 +239,7 @@ class Ref implements PlacementRef {
 
 class TrainRef implements ConsistRef {
   handle: ConsistHandle | null = null;
+  stoodAt: number | undefined;
 
   constructor(readonly history: EditHistory) {}
 }
@@ -253,6 +268,7 @@ interface Edit {
   readonly layers: LayerChange | null;
   readonly groups: GroupChange<Ref> | null;
   readonly leftOut?: LeftOutChange;
+  readonly unloaded?: UnloadedRecords;
   readonly stations?: StationsChange;
 }
 
@@ -336,6 +352,7 @@ function summary(edit: Edit): EditSummary {
     case "label":
       return { kind: edit.kind, trainRename: edit.consists.length > 0 };
     case "throw-switch":
+    case "swap-switch":
       return { kind: edit.kind, switches: edit.track.lay.map((piece) => piece.index) };
     case "fill":
       return { kind: edit.kind, placements: edit.changes.length };
@@ -461,6 +478,7 @@ interface StoredEdit {
     readonly pieces: ReadonlyArray<GroupRetag<number>>;
   } | null;
   readonly leftOut: LeftOutChange | null;
+  readonly unloaded?: UnloadedRecords;
   readonly stations: StationsChange | null;
 }
 
@@ -679,6 +697,8 @@ export class EditHistory {
 
   relabel(
     requests: ReadonlyArray<{ readonly placement: PlacementRef; readonly labels: PlacementLabels }>,
+    track: TrackChange = NO_TRACK_CHANGE,
+    groups: GroupTableChange | null = null,
   ): AppliedEdit {
     return this.commit(
       "label",
@@ -691,6 +711,9 @@ export class EditHistory {
         } = poseOf(this.liveHandle(placement));
         return { placement, to: { ...unlabelled, ...labels } };
       }),
+      track,
+      null,
+      groups,
     );
   }
 
@@ -733,6 +756,7 @@ export class EditHistory {
       layers: document?.layers ?? null,
       groups: groups && { ...groups, placements: [], pieces: [] },
       ...(leftOut ? { leftOut } : {}),
+      ...(document?.unloaded ? { unloaded: document.unloaded } : {}),
     });
   }
 
@@ -859,6 +883,7 @@ export class EditHistory {
           pieces: edit.groups.pieces,
         },
         leftOut: edit.leftOut ?? null,
+        ...(edit.unloaded ? { unloaded: edit.unloaded } : {}),
         stations: edit.stations ?? null,
       });
       const kept = newestSteps(this.done, this.undone);
@@ -956,6 +981,7 @@ export class EditHistory {
           layers,
           groups,
           ...(kept.leftOut ? { leftOut: kept.leftOut } : {}),
+          ...(kept.unloaded ? { unloaded: kept.unloaded } : {}),
           ...(kept.stations ? { stations: kept.stations } : {}),
         };
         serials.set(edit, kept.serial);
@@ -1146,6 +1172,7 @@ export class EditHistory {
       layers,
       groups: this.applyGroups(edit, step),
       ...(leftOut ? { leftOut } : {}),
+      ...(edit.unloaded ? { unloaded: edit.unloaded } : {}),
       ...(stations ? { stations } : {}),
     };
   }
@@ -1174,7 +1201,7 @@ export class EditHistory {
   private applyConsists(edit: Edit, step: HistoryStep): AppliedConsistChange[] {
     const backwards = step === "undo";
     const applied: AppliedConsistChange[] = [];
-    for (const change of edit.consists) {
+    for (const change of backwards ? edit.consists.toReversed() : edit.consists) {
       const from = backwards ? change.after : change.before;
       const to = backwards ? change.before : change.after;
       const kept = change.ref.handle;
@@ -1193,10 +1220,10 @@ export class EditHistory {
       const removed = from === null ? null : change.ref.handle;
       if (from !== null) {
         if (removed === null) throw new Error("edit history is out of step with the layout");
-        this.trains.remove(removed);
+        change.ref.stoodAt = this.trains.remove(removed);
         change.ref.handle = null;
       }
-      const added = to === null ? null : this.trains.add(to);
+      const added = to === null ? null : this.trains.add(to, change.ref.stoodAt);
       if (added) change.ref.handle = added;
       applied.push({
         consist: change.ref,
@@ -1207,7 +1234,7 @@ export class EditHistory {
         ridesAlong: change.ridesAlong,
       });
     }
-    return applied;
+    return backwards ? applied.toReversed() : applied;
   }
 }
 

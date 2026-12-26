@@ -11,6 +11,7 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { LibraryQuery } from "./library-query.ts";
 import { OmrSetIndex, OMR_SETS_LOD, type OmrSetFilter, type OmrSetHit } from "./omr-set-index.ts";
+import { OmrSetIndexSource } from "./omr-set-index-source.ts";
 import { OmrSetSearch, type OmrSetSearchView } from "./omr-set-search.ts";
 
 const BUNDLE = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -62,7 +63,7 @@ it("browses a theme as soon as the More sets list loads, holds a query at loadin
   const file = await loader.loadOmrSets(OMR_SETS_LOD);
   if (file === null) throw new Error("the shipped bundle has no More sets list");
   const query = LibraryQuery.parse("cargo train");
-  const search = new OmrSetSearch(loader);
+  const search = new OmrSetSearch(new OmrSetIndexSource(loader));
 
   search.open();
   await viewWhen(search, (view) => view.sets > 0);

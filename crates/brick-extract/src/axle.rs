@@ -182,7 +182,7 @@ impl AxleProbe {
             }
         }
         let mut blind: Vec<(f64, AxleFound)> = by_key(holes);
-        blind.sort_by(|a, b| {
+        brick_math::sort_by(&mut blind, |a, b| {
             let at = |f: &AxleFound| match f {
                 AxleFound::Hole { probe, .. } | AxleFound::Axle { probe, .. } => probe.entrance,
             };
@@ -230,7 +230,7 @@ impl AxleProbe {
                 }
             }
         }
-        out.sort_by(f64::total_cmp);
+        brick_math::sort_by(&mut out, f64::total_cmp);
         out
     }
 
@@ -406,6 +406,7 @@ mod tests {
             color: 16,
             points,
             double_sided: true,
+            unclipped: false,
         }
     }
 
