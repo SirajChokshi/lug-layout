@@ -462,6 +462,42 @@ it("says the room's floor has no free spot when Add table can't place a table in
   });
 });
 
+it("puts each new obstacle on the first free floor from the back wall, clear of the tables, the aisles and the obstacles already there, and at the room's corner only when no floor is free", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    originChunkX: 0,
+    originChunkZ: 0,
+    roomWidthMm: 3200,
+    roomDepthMm: 1280,
+  });
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 1829, depth: 762 },
+    heightMm: 740,
+  });
+  renderPanel(container);
+  const obstacles = () =>
+    plans.plans()[0]?.footprint.obstacles.map(({ rect }) => [rect.x, rect.z, rect.width]);
+  const addObstacle = screen.getByRole("button", { name: "Add obstacle" });
+  fireEvent.click(addObstacle);
+  fireEvent.click(addObstacle);
+  const onOpenFloor = obstacles();
+  act(() => {
+    plans.updatePlan(planId, { roomWidthMm: 1829, roomDepthMm: 762 });
+  });
+  fireEvent.click(addObstacle);
+
+  expect({ onOpenFloor, crowded: obstacles()?.at(-1) }).toEqual({
+    onOpenFloor: [
+      [1856, 0, 400],
+      [2304, 0, 400],
+    ],
+    crowded: [0, 0, 400],
+  });
+});
+
 it("moves focus to the Plan section's summary, naming the new plan, after New plan here, and not again on switching back to it", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
