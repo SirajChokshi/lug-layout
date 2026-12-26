@@ -24685,7 +24685,6 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
     this.forgetPick();
-    this.markVersionStale();
     await this.loadStoredPlaceables(stored);
     await leaveOpenWorld();
     const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
@@ -24748,6 +24747,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.plans.apply(fullRebuild);
     this.trackWorld.invalidateObstacles();
     this.layoutChanged();
+    this.markVersionStale();
     this.update(this.tracks.view());
     return [];
   }
