@@ -1267,7 +1267,8 @@ interface AwaitedHandSwap {
   readonly eventTimeMs: number;
 }
 
-interface QueuedClick extends QueuedPlacement {
+interface QueuedClick extends Omit<QueuedPlacement, "item"> {
+  item: string;
   readonly waitsOnLayout: boolean;
   readonly mode: PlacementMode;
   readonly ray: Float64Array;
@@ -5672,7 +5673,6 @@ export class Editor implements IEditor, IEditedWorld {
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
       if (queued === null && !this.hovering) return;
       this.holdFrameVariant(variant);
-      if (queued !== null) this.replayFrameClick({ ...queued, item: variant });
     },
     refused: (_refusal, held) => {
       this.resumeModuleUpdate();
@@ -5720,8 +5720,7 @@ export class Editor implements IEditor, IEditedWorld {
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
       if (queued === null && !this.hovering) return;
       this.holdTurned(variant, 0);
-      if (queued !== null) this.replayFrameClick({ ...queued, item: variant });
-      else this.rehover();
+      if (queued === null) this.rehover();
     },
   });
   private readonly slantedSources = new WeakMap<object, Float64Array>();
@@ -10403,7 +10402,39 @@ export class Editor implements IEditor, IEditedWorld {
     this.handOwner = claim;
   }
 
-  private holdItem(id: string | null): void {
+  private holdItem(id: string | null, automaticVariant = false): void {
+    const queued = this.queuedClick;
+    const carried =
+      automaticVariant && queued !== null && this.active !== null && queued.item === this.active.id
+        ? queued
+        : null;
+    if (carried === null) {
+      this.holdItemNow(id);
+      return;
+    }
+    try {
+      this.holdItemNow(id);
+    } finally {
+      this.carryClick(carried);
+    }
+  }
+
+  private carryClick(carried: QueuedClick): void {
+    const next = this.active?.id ?? this.state.pendingItem;
+    if (next === null) {
+      this.settleQueuedClick();
+      return;
+    }
+    carried.item = next;
+    this.queueClick(carried);
+    if (this.active?.id === next) {
+      queueMicrotask(() => {
+        if (this.queuedClick === carried) this.replayFrameClick(carried);
+      });
+    }
+  }
+
+  private holdItemNow(id: string | null): void {
     this.retryUnreachedPins();
     if (noteToolOf(this.state.mode) !== null) this.setNoteTool(null);
     if (this.state.mode === "measure") this.setMeasuring(false);
@@ -10587,12 +10618,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdFrameVariant(variant: string): void {
     this.heldTurns.set(this.frameVariants.sourceOf(variant), this.ghostRot);
-    this.continueHold(variant);
+    this.continueHold(variant, true);
   }
 
-  private continueHold(id: string): void {
+  private continueHold(id: string, automaticVariant = false): void {
     const cursor = this.state.keyboardCursor;
-    this.holdItem(id);
+    this.holdItem(id, automaticVariant);
     if (cursor === null || this.state.keyboardCursor !== null) return;
     if (this.state.mode !== "place" || this.state.activeItem === null) return;
     this.aimKeyboard({ kind: "keyboard-step", cell: cursor, dx: 0, dz: 0 });
@@ -11080,7 +11111,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const item = wanted === UPRIGHT ? source : this.tipItem(source, tipping, wanted);
     if (item === null) return false;
-    this.holdItem(item);
+    this.holdItem(item, true);
     return true;
   }
 
@@ -11108,7 +11139,7 @@ export class Editor implements IEditor, IEditedWorld {
       orientation: family.orientation,
       onto: this.tipOnto,
     };
-    this.holdItem(family.source);
+    this.holdItem(family.source, true);
     return true;
   }
 
@@ -11225,7 +11256,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdTurned(item: string, rot: number): void {
     this.heldTurns.set(item, rot);
-    this.holdItem(item);
+    this.holdItem(item, true);
     this.ghostRot = rot;
     this.placeRot = rot;
     this.update({ ghostRot: rot });
@@ -14268,6 +14299,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.hovering = true;
     try {
       this.clickHeld(active, queued.eventTimeMs);
+    } catch (error) {
+      if (isLayoutPending(error)) {
+        queued.item = this.active?.id ?? this.state.pendingItem ?? queued.item;
+      }
+      throw error;
     } finally {
       this.replayReachLdu = null;
       this.replayMode = null;
@@ -14285,7 +14321,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.keptRoadSnap = null;
       this.placeRot = this.ghostRot;
       this.placeGhost();
-      if (this.frameCopyBuilding && this.active === active) {
+      if (this.active !== active) {
+        const next = this.active;
+        if (next !== null) this.clickHeld(next, eventTimeMs);
+        else if (this.state.pendingItem !== null)
+          this.queueClick(this.clickedPick(this.state.pendingItem, eventTimeMs));
+        return;
+      }
+      if (this.frameCopyBuilding) {
         this.queueClick(this.clickedPick(active.id, eventTimeMs));
         return;
       }
@@ -14854,7 +14897,8 @@ export class Editor implements IEditor, IEditedWorld {
     const settled = this.queuedEdits.length === 0 && this.editSettled(this.clickHeldNow);
     args.active = null;
     if (settled) return;
-    const pick = this.clickedPick(active.id, eventTimeMs);
+    const held = this.active?.id ?? this.state.pendingItem ?? active.id;
+    const pick = this.clickedPick(held, eventTimeMs);
     this.queuedEdits.push(() => this.replayClick(pick));
     this.noteLayoutWaiting();
   }
