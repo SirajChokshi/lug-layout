@@ -39,16 +39,28 @@ interface PickedImage {
   readonly file?: { readonly name: string; readonly bytes: Uint8Array };
 }
 
-function naturalPixel(offset: number, shown: number, natural: number): number {
-  return Math.min(natural, Math.max(0, Math.round((offset * natural) / shown)));
+function imagePixel(offset: number, shown: number, pixels: number): number {
+  return Math.min(pixels, Math.max(0, Math.round((offset * pixels) / shown)));
 }
 
-function pixelAt(event: MouseEvent<HTMLImageElement>): PixelPoint {
-  const image = event.currentTarget;
-  const box = image.getBoundingClientRect();
+async function decodedSize(image: HTMLImageElement): Promise<PixelSize> {
+  const natural = { width: image.naturalWidth, height: image.naturalHeight };
+  if (typeof createImageBitmap !== "function") return natural;
+  try {
+    const bitmap = await createImageBitmap(image);
+    const size = { width: bitmap.width, height: bitmap.height };
+    bitmap.close();
+    return size;
+  } catch {
+    return natural;
+  }
+}
+
+function pixelAt(event: MouseEvent<HTMLImageElement>, size: PixelSize): PixelPoint {
+  const box = event.currentTarget.getBoundingClientRect();
   return [
-    naturalPixel(event.clientX - box.left, box.width, image.naturalWidth),
-    naturalPixel(event.clientY - box.top, box.height, image.naturalHeight),
+    imagePixel(event.clientX - box.left, box.width, size.width),
+    imagePixel(event.clientY - box.top, box.height, size.height),
   ];
 }
 
@@ -135,15 +147,12 @@ function UnderlayCalibrator({
           src={imageUrl}
           alt="The floor plan"
           draggable={false}
-          onLoad={(event) =>
-            setSize({
-              width: event.currentTarget.naturalWidth,
-              height: event.currentTarget.naturalHeight,
-            })
-          }
+          style={size ? undefined : { visibility: "hidden" }}
+          onLoad={(event) => void decodedSize(event.currentTarget).then(setSize)}
           onError={onUnreadable}
           onClick={(event) => {
-            const point = pixelAt(event);
+            if (!size) return;
+            const point = pixelAt(event, size);
             setPoints((held) => {
               const [first] = held;
               return held.length === 1 && first ? [first, point] : [point];
