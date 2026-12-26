@@ -11,13 +11,20 @@ import {
   trackPoint,
   type CarrierPose,
   type ConsistAnchor,
+  type TrackPieceRef,
   type LaidPieceRef,
   type SimTrack,
   type TrackGraph,
 } from "@brr/domain";
 import { PLATE_LDU, pose16 } from "@brr/math";
 import type { TrackPiece } from "@brr/schema/bundle";
-import { decodeTrackPosition, encodeTrackPosition, type LaidPieceV1 } from "@brr/schema/world";
+import {
+  decodeTrackPosition,
+  encodeTrackPosition,
+  type ConsistPieceV1,
+  type LaidPieceV1,
+  type StationRecordV1,
+} from "@brr/schema/world";
 import type { PlayTrack } from "../edit/track-drawing.ts";
 import { routeLifts, routeSegments } from "../sim/sim-track-input.ts";
 
@@ -370,6 +377,31 @@ export class RailTrack {
     }
   }
 
+  stationAnchor(edge: number, offsetLdu: number, refs: PieceRefs): StationAnchor | null {
+    const anchor = this.anchorOf({ edge, offsetLdu });
+    if (anchor === null) return null;
+    return {
+      piece: pieceRecord(this.play.pieces, anchor.track, refs),
+      route: anchor.route,
+      direction: anchor.reversed ? "backward" : "forward",
+      offsetSixteenths: Math.min(
+        Math.round(offsetLdu * SIXTEENTHS_PER_LDU),
+        Math.floor(this.network.edgeLength(edge) * SIXTEENTHS_PER_LDU),
+      ),
+    };
+  }
+
+  stationHead(station: StationAnchor, refs: PieceRefs): RailHead | null {
+    const track = pieceRef(this.play.pieces, station.piece, refs);
+    if (track === null) return null;
+    return this.headOf({
+      track,
+      route: station.route,
+      reversed: station.direction === "backward",
+      offsetLdu: station.offsetSixteenths / SIXTEENTHS_PER_LDU,
+    });
+  }
+
   headOf(anchor: ConsistAnchor): RailHead | null {
     const placement = this.placementOfAnchor(anchor);
     if (placement === null) return null;
@@ -378,6 +410,72 @@ export class RailTrack {
     const edge = (this.firstEdge[placement] ?? 0) + 2 * anchor.route + (anchor.reversed ? 1 : 0);
     if (anchor.offsetLdu > this.network.edgeLength(edge)) return null;
     return { edge, offsetLdu: anchor.offsetLdu };
+  }
+}
+
+export const SIXTEENTHS_PER_LDU = 16;
+
+export interface PieceRefs {
+  refOf(refId: number): string;
+  refIdOf(ref: string, color: number): number | null;
+  movedRef(ref: string): string;
+}
+
+export type StationAnchor = Pick<
+  StationRecordV1,
+  "piece" | "route" | "direction" | "offsetSixteenths"
+>;
+
+export function pieceRecord(
+  pieces: ReadonlyArray<TrackPiece>,
+  track: TrackPieceRef,
+  refs: PieceRefs,
+): ConsistPieceV1 {
+  switch (track.kind) {
+    case "laid":
+      return laidPieceRecord(pieces, track);
+    case "carried": {
+      const { refId, colorId, x, z, yPlates, rot } = track.carrier;
+      return {
+        on: "model",
+        ref: refs.refOf(refId),
+        color: colorId,
+        x,
+        z,
+        yPlates,
+        rot,
+        piece: track.piece,
+      };
+    }
+    default: {
+      const unhandled: never = track;
+      throw new Error(`unhandled track piece ref ${String(unhandled)}`);
+    }
+  }
+}
+
+export function pieceRef(
+  pieces: ReadonlyArray<TrackPiece>,
+  record: ConsistPieceV1,
+  refs: PieceRefs,
+): TrackPieceRef | null {
+  switch (record.on) {
+    case "track":
+      return laidPieceRef(pieces, { ...record, ref: refs.movedRef(record.ref) });
+    case "model": {
+      const refId = refs.refIdOf(record.ref, record.color);
+      if (refId === null) return null;
+      const { x, z, yPlates, rot, piece } = record;
+      return {
+        kind: "carried",
+        carrier: { refId, colorId: record.color, x, z, yPlates, rot },
+        piece,
+      };
+    }
+    default: {
+      const unhandled: never = record;
+      throw new Error(`unhandled track piece ${String(unhandled)}`);
+    }
   }
 }
 

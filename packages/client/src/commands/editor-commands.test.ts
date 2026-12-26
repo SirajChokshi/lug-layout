@@ -174,6 +174,10 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     trainXLdu: 0,
     trainZLdu: 0,
     switches: [],
+    stations: [],
+    markingStations: false,
+    stationsNotice: null,
+    autopilot: "off",
     openEnds: 0,
     derailAtOpenEnds: false,
     camera: "follow",
@@ -303,6 +307,7 @@ describe("file commands", () => {
       save: "saved",
       pinnedBundleVersion: "",
       openMs: 0,
+      newerStations: false,
     },
   };
   const live = (snapshot: EditorSnapshot, running?: PlaySnapshot): ReadonlyArray<CommandId> =>

@@ -128,6 +128,7 @@ function documentChanges(edit: AppliedEdit, out: Change[]): void {
   if (edit.plan) out.push({ kind: "extension", code: CHANGE.planEdited, subjects: [] });
   if (edit.notes) out.push({ kind: "extension", code: CHANGE.notesEdited, subjects: [] });
   if (edit.event) out.push({ kind: "extension", code: CHANGE.eventEdited, subjects: [] });
+  if (edit.stations) out.push({ kind: "extension", code: CHANGE.stationsEdited, subjects: [] });
   if (edit.layers) {
     const name = (
       edit.layers.after.layer(edit.layers.layer) ?? edit.layers.before.layer(edit.layers.layer)
@@ -225,6 +226,8 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return { name: "Edit notes", done: "Edited notes", object: "" };
     case "event":
       return { name: "Edit event details", done: "Edited event details", object: "" };
+    case "station":
+      return { name: "Edit stations", done: "Edited stations", object: "" };
     case "label":
       return summary.trainRename
         ? { name: "Rename", done: "Renamed" }

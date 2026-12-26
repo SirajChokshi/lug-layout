@@ -1,6 +1,6 @@
 import type { SimTrack } from "@brr/domain";
 
-export const SIM_ENGINE_PROTOCOL = 3;
+export const SIM_ENGINE_PROTOCOL = 4;
 
 export type SimEngineModule = object;
 
@@ -237,6 +237,7 @@ export class SimEngine {
     keeper: boolean,
     runsOff: boolean,
     clear: number,
+    stopAhead: number,
     held: Int32Array,
     heldCount: number,
   ): void {
@@ -248,6 +249,7 @@ export class SimEngine {
     i[2] = heldCount;
     for (let k = 0; k < heldCount * HELD_INTS; k++) i[ADVANCE_INT_HEADER + k] = held[k] ?? 0;
     this.floats[0] = clear;
+    this.floats[1] = stopAhead;
     this.wasm.brr_sim_advance(train);
     this.settle();
   }

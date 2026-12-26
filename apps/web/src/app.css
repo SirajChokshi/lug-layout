@@ -3741,6 +3741,32 @@ footer a {
   color: var(--status-danger);
 }
 
+.station-mark {
+  color: var(--text-primary);
+  pointer-events: auto;
+  cursor: pointer;
+  outline: none;
+}
+
+.station-mark-board {
+  fill: var(--accent);
+  stroke: var(--surface-panel-solid);
+  stroke-width: 2;
+}
+
+.station-mark:focus-visible .station-mark-board {
+  stroke: var(--focus-visible);
+}
+
+.station-mark-label {
+  fill: var(--text-on-accent);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+  dominant-baseline: central;
+  pointer-events: none;
+}
+
 .switch-lever {
   color: var(--text-primary);
   pointer-events: auto;
