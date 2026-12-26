@@ -480,6 +480,12 @@ class IdStack {
   }
 }
 
+function sameNumbers(kept: ArrayLike<number>, now: ArrayLike<number>, count: number): boolean {
+  if (kept.length !== count) return false;
+  for (let k = 0; k < count; k++) if (!Object.is(kept[k], now[k])) return false;
+  return true;
+}
+
 function hashOf(op: number, words: Float64Array, count: number): number {
   let hash = Math.imul(HASH_SEED ^ op, HASH_PRIME);
   for (let k = 0; k < count; k++) {
@@ -1736,20 +1742,50 @@ export class LayoutLink {
     words: Uint32Array,
     floats: Float64Array,
     guideY: number,
+    wordCount = words.length,
+    floatCount = floats.length,
   ): Extract<EditorAnswer, { op: "compareFootprints" }> {
+    const kept = this.footprintsAnswer;
+    if (
+      kept !== null &&
+      this.footprintsEditor === this.editorEpoch &&
+      this.footprintsA === this.worldA &&
+      this.footprintsB === this.worldB &&
+      this.footprintsGuide === guideY &&
+      sameNumbers(this.footprintsWords, words, wordCount) &&
+      sameNumbers(this.footprintsFloats, floats, floatCount)
+    )
+      return kept;
+    const sentWords = words.slice(0, wordCount);
+    const sentFloats = floats.slice(0, floatCount);
     const answer = this.editorQuery(
-      `footprints:${words.join(",")}|${floats.join(",")}|${guideY}`,
+      `footprints:${sentWords.join(",")}|${sentFloats.join(",")}|${guideY}`,
       (ticket) => ({
         op: "compareFootprints",
         ticket,
-        words: words.slice(),
-        floats: floats.slice(),
+        words: sentWords,
+        floats: sentFloats,
         guideY,
       }),
     );
     if (answer.op !== "compareFootprints") throw LAYOUT_PENDING;
+    this.footprintsWords = sentWords;
+    this.footprintsFloats = sentFloats;
+    this.footprintsGuide = guideY;
+    this.footprintsEditor = this.editorEpoch;
+    this.footprintsA = this.worldA;
+    this.footprintsB = this.worldB;
+    this.footprintsAnswer = answer;
     return answer;
   }
+
+  private footprintsAnswer: Extract<EditorAnswer, { op: "compareFootprints" }> | null = null;
+  private footprintsWords: Uint32Array = new Uint32Array(0);
+  private footprintsFloats: Float64Array = new Float64Array(0);
+  private footprintsGuide = 0;
+  private footprintsEditor = -1;
+  private footprintsA = -1;
+  private footprintsB = -1;
 
   readonly coverage = new LayoutCoverage({
     sendCoverage: (call) => {
@@ -3082,21 +3118,60 @@ export class LayoutTrackEngine {
     this.trackPlanPieceFloat = 0;
   }
 
+  private readonly planShape = new LayoutWords();
+  private planShapeOutlines: unknown = null;
+  private planShapeRegions: unknown = null;
+  private planShapeLength = -1;
+  private planRegionAt = 0;
+  private readonly planShapeCursor = new LayoutCursor();
+  private readonly planShapeSeen: unknown[] = [];
+
+  private samePlanShape(): boolean {
+    const outlines = this.planOutlines;
+    const regions = this.planRegions;
+    const seen = this.planShapeSeen;
+    if (
+      this.planShapeOutlines !== outlines ||
+      this.planShapeRegions !== regions ||
+      this.planShapeLength !== outlines.length ||
+      seen.length !== outlines.length + regions.length
+    )
+      return false;
+    for (let k = 0; k < outlines.length; k++) if (seen[k] !== outlines[k]) return false;
+    for (let k = 0; k < regions.length; k++)
+      if (seen[outlines.length + k] !== regions[k]) return false;
+    return true;
+  }
+
   private writePlan(words: LayoutWords): void {
-    writeValue(words, this.planOutlines);
+    const shape = this.planShape;
+    if (!this.samePlanShape()) {
+      shape.reset();
+      writeValue(shape, this.planOutlines);
+      writeValue(shape, this.planRegions);
+      this.planShapeOutlines = this.planOutlines;
+      this.planShapeRegions = this.planRegions;
+      this.planShapeLength = this.planOutlines.length;
+      const seen = this.planShapeSeen;
+      seen.length = 0;
+      for (let k = 0; k < this.planOutlines.length; k++) seen.push(this.planOutlines[k]);
+      for (let k = 0; k < this.planRegions.length; k++) seen.push(this.planRegions[k]);
+      this.planRegionAt = valueLength(this.planShapeCursor.over(shape.words, 0));
+    }
+    words.copy(shape.words, 0, this.planRegionAt);
     words.push(this.planOutlineCount);
     words.push(this.planPieceCount);
-    writeValue(words, this.planRegions);
+    words.copy(shape.words, this.planRegionAt, shape.count - this.planRegionAt);
     words.push(this.planAsk);
-    writeValue(words, this.trackPlanWords);
-    writeValue(words, this.trackPlanFloats);
+    writeInts(words, this.trackPlanWords, this.trackPlanWords.length);
+    writeFloats(words, this.trackPlanFloats, this.trackPlanFloats.length);
   }
 
   private readPlan(answer: LayoutCursor): Int32Array {
     const count = answer.next();
     if (this.planFound.length < count) this.planFound = new Int32Array(count);
     const found = this.planFound;
-    for (let k = 0; k < count; k++) found[k] = answer.next();
+    answer.copyInto(found, count);
     return found;
   }
 
@@ -3127,7 +3202,7 @@ export class LayoutTrackEngine {
     const status = answer.next();
     const count = answer.next();
     if (this.dragOutput.length < count) this.dragOutput = new Int32Array(count);
-    for (let k = 0; k < count; k++) this.dragOutput[k] = answer.next();
+    answer.copyInto(this.dragOutput, count);
     return status;
   }
 

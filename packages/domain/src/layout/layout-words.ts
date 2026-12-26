@@ -201,6 +201,13 @@ export class LayoutCursor {
     return whole === value ? whole : value;
   }
 
+  copyInto(into: Int32Array | Uint32Array | Float64Array, count: number): void {
+    const words = this.words;
+    const from = this.at;
+    for (let k = 0; k < count; k++) into[k] = words[from + k] ?? 0;
+    this.at = from + count;
+  }
+
   readInto(into: Int32Array | Uint32Array | Float64Array): number {
     const words = this.words;
     const length = words[this.at + 1] ?? 0;

@@ -195,14 +195,31 @@ function pushNumbers(sink: LayoutWords, values: ArrayLike<number>): void {
 }
 
 const recordKeys = new WeakMap<object, ReadonlyArray<string>>();
+const shapeKeys = new WeakMap<object, ReadonlyArray<string>>();
 
 function keysOf(record: Record<string, unknown>): ReadonlyArray<string> {
   let keys = recordKeys.get(record);
-  if (keys === undefined) {
-    keys = Object.keys(record).filter((key) => typeof record[key] !== "function");
-    recordKeys.set(record, keys);
+  if (keys !== undefined) return keys;
+  const shape = Object.getPrototypeOf(record) as object | null;
+  const shared = shape === null || shape === Object.prototype ? undefined : shapeKeys.get(shape);
+  if (shared !== undefined && sameKeys(record, shared)) {
+    recordKeys.set(record, shared);
+    return shared;
   }
+  keys = Object.keys(record).filter((key) => typeof record[key] !== "function");
+  recordKeys.set(record, keys);
+  if (shape !== null && shape !== Object.prototype) shapeKeys.set(shape, keys);
   return keys;
+}
+
+function sameKeys(record: Record<string, unknown>, keys: ReadonlyArray<string>): boolean {
+  let count = 0;
+  for (const key in record) {
+    if (typeof record[key] === "function") continue;
+    if (keys[count] !== key) return false;
+    count++;
+  }
+  return count === keys.length;
 }
 
 const bigTexts = new Map<bigint, string>();

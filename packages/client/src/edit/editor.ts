@@ -8997,14 +8997,19 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const changes = this.versionChanges;
     const comparedNow = this.layoutLink.compareFootprints(
-      columns.words.subarray(0, columns.wordCount),
-      columns.floats.subarray(0, columns.floatCount),
+      columns.words,
+      columns.floats,
       this.guideY,
+      columns.wordCount,
+      columns.floatCount,
     );
     changes.added = comparedNow.added;
     changes.removed = comparedNow.removed;
     changes.moved = comparedNow.moved;
-    changes.segments = comparedNow.segments.slice();
+    const segments = comparedNow.segments;
+    if (changes.segments.length !== segments.length)
+      changes.segments = new Float64Array(segments.length);
+    changes.segments.set(segments);
     changes.segmentCount = comparedNow.segments.length / FOOTPRINT_SEGMENT_FLOATS;
     this.sendVersionGuides();
     const shown = this.shownComparison;
