@@ -202,6 +202,8 @@ export interface SupportVerdicts {
   readonly unmeasured: ReadonlySet<number>;
 }
 
+export type PlanEditScope = (notify: () => void) => void;
+
 export interface IPlanService {
   subscribe(listener: () => void): () => void;
   version(): number;
@@ -269,7 +271,7 @@ export interface IPlanService {
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
   drawAisle(rect: LduRect): string | null;
   placeAisle(planId: string, aisleId: string, rect: LduRect): void;
-  placeTable(planId: string, tableId: string, rect: LduRect): void;
+  placeTable(planId: string, tableId: string, rect: LduRect, scope?: PlanEditScope): void;
   placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
   turnTable(planId: string, tableId: string): void;
   fittedTable(planId: string, tableId: string): LduRect | null;
@@ -1142,6 +1144,7 @@ export class PlanService implements IPlanService {
     planId: string,
     next: (plan: PlanRegion) => PlanRegion,
     geometry: boolean,
+    scope?: PlanEditScope,
   ): void {
     this.edit(() => {
       this.evaluation.resetChanges();
@@ -1160,7 +1163,7 @@ export class PlanService implements IPlanService {
         else this.evaluation.renameRegion(index, replaced);
       }
       this.afterChange(true);
-    });
+    }, scope);
   }
 
   private newRegion(plan: NewPlan): PlanRegion {
@@ -1216,7 +1219,10 @@ export class PlanService implements IPlanService {
     }
   };
 
-  private edit(run: () => void): void {
+  private readonly editScopes = new WeakMap<() => void, PlanEditScope>();
+
+  private edit(run: () => void, scope?: PlanEditScope): void {
+    if (scope) this.editScopes.set(run, scope);
     if (this.waitingEdits.length > 0 || !this.editNow(run)) this.waitingEdits.push(run);
   }
 
@@ -1230,7 +1236,12 @@ export class PlanService implements IPlanService {
     }
     if (this.sameState(before)) return true;
     const change = { before, after: this.planState() };
-    for (const listener of this.editListeners) listener(change);
+    const notify = (): void => {
+      for (const listener of this.editListeners) listener(change);
+    };
+    const scope = this.editScopes.get(run);
+    if (scope) scope(notify);
+    else notify();
     return true;
   }
 
@@ -1646,11 +1657,15 @@ export class PlanService implements IPlanService {
     };
   }
 
-  placeTable(planId: string, tableId: string, rect: LduRect): void {
-    this.placeTables(planId, [{ id: tableId, rect }]);
+  placeTable(planId: string, tableId: string, rect: LduRect, scope?: PlanEditScope): void {
+    this.placeTables(planId, [{ id: tableId, rect }], scope);
   }
 
-  placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void {
+  placeTables(
+    planId: string,
+    placements: ReadonlyArray<TablePlacement>,
+    scope?: PlanEditScope,
+  ): void {
     this.editRegion(
       planId,
       (plan) =>
@@ -1659,6 +1674,7 @@ export class PlanService implements IPlanService {
           plan,
         ),
       true,
+      scope,
     );
   }
 

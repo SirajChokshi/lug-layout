@@ -16663,7 +16663,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const opens = this.opensJoins(edit, placement);
     const leaves = this.leftJoins(edit, placement).length;
-    this.tableLayout = {
+    const layout: TableLayoutMove = {
       edit,
       placement,
       reasons: [
@@ -16675,11 +16675,14 @@ export class Editor implements IEditor, IEditedWorld {
           : []),
       ],
     };
-    try {
-      this.plans.placeTable(planId, tableId, to);
-    } finally {
-      this.tableLayout = null;
-    }
+    this.plans.placeTable(planId, tableId, to, (notify) => {
+      this.tableLayout = layout;
+      try {
+        notify();
+      } finally {
+        this.tableLayout = null;
+      }
+    });
   };
 
   private lockedStanding(standing: ReadonlyArray<SelectionMember>): string | null {
