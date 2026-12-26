@@ -17,6 +17,7 @@ import {
   CONTRIBUTOR_ROSTER,
   LAYOUT_SIZE,
   mainThreadModules,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   PALETTE,
   PANEL_LAYOUT,
@@ -198,6 +199,7 @@ function root(): ReactNode {
       layoutSize={container.get(LAYOUT_SIZE)}
       bomService={container.get(BOM_SERVICE)}
       ownedParts={container.get(OWNED_PARTS)}
+      clubLibrary={container.get(CLUB_LIBRARY)}
       play={container.get(TRAIN_PLAY)}
       switchRoutes={container.get(SWITCH_ROUTES)}
       palette={container.get(PALETTE)}
