@@ -386,6 +386,32 @@ function termQuality(indexed: IndexedEntry, term: QueryTerm, matched: TokenMatch
     : quality;
 }
 
+function sameEntry(a: PaletteEntry, b: PaletteEntry): boolean {
+  return (
+    a.category === b.category &&
+    a.title === b.title &&
+    a.partNumber === b.partNumber &&
+    a.size === b.size &&
+    a.items.length === b.items.length &&
+    a.items.every((item, i) => item === b.items[i])
+  );
+}
+
+function sameExtraTerms(a: ReadonlyArray<PaletteTerms>, b: ReadonlyArray<PaletteTerms>): boolean {
+  return (
+    a.length === b.length &&
+    a.every((terms, i) => {
+      const other = b[i];
+      return (
+        other !== undefined &&
+        terms.entryKey === other.entryKey &&
+        terms.terms.length === other.terms.length &&
+        terms.terms.every((term, j) => term === other.terms[j])
+      );
+    })
+  );
+}
+
 export class PaletteIndex {
   private readonly indexed: ReadonlyArray<IndexedEntry>;
   private readonly entryOfItem = new Map<string, IndexedEntry>();
@@ -395,7 +421,18 @@ export class PaletteIndex {
   private readonly entryCache = new Map<PaletteFilter, ReadonlyArray<PaletteEntry>>();
   private readonly choiceCache = new Map<PaletteFilter, ReadonlyArray<PaletteColorChoice>>();
 
-  constructor(items: ReadonlyArray<CatalogItemView>, extraTerms: ReadonlyArray<PaletteTerms> = []) {
+  private readonly extraTerms: ReadonlyArray<PaletteTerms>;
+
+  constructor(
+    items: ReadonlyArray<CatalogItemView>,
+    extraTerms: ReadonlyArray<PaletteTerms> = [],
+    previous?: PaletteIndex,
+  ) {
+    this.extraTerms = extraTerms;
+    const reusable = new Map<string, IndexedEntry>();
+    if (previous !== undefined && sameExtraTerms(previous.extraTerms, extraTerms)) {
+      for (const indexed of previous.indexed) reusable.set(indexed.entry.key, indexed);
+    }
     const extra = new Map<string, string[]>();
     for (const { entryKey, terms } of extraTerms) {
       extra.set(entryKey, [...(extra.get(entryKey) ?? []), ...terms]);
@@ -408,6 +445,10 @@ export class PaletteIndex {
       items: entry.items.toSorted((a, b) => rankOf(a) - rankOf(b)),
     }));
     this.indexed = sorted.map((entry, order) => {
+      const previousEntry = reusable.get(entry.key);
+      if (previousEntry !== undefined && sameEntry(previousEntry.entry, entry)) {
+        return previousEntry.order === order ? previousEntry : { ...previousEntry, order };
+      }
       const first = entry.items[0];
       const shelf = first?.shelf ? searchWords(first.shelf.label) : [];
       const named = [

@@ -70,10 +70,16 @@ function brushTerms({ catalog, trackBrushes }: EditorSnapshot): ReadonlyArray<Pa
 function listingIndexes(
   { catalog }: EditorSnapshot,
   extraTerms: ReadonlyArray<PaletteTerms>,
+  previous: IndexedCatalog | null,
 ): Pick<PaletteCatalogSnapshot, "index" | "findIndex"> {
+  const index = new PaletteIndex(catalog.filter(listedOnItsOwn), extraTerms, previous?.index);
   return {
-    index: new PaletteIndex(catalog.filter(listedOnItsOwn), extraTerms),
-    findIndex: new PaletteIndex(catalog.filter(listedInFind), extraTerms),
+    index,
+    findIndex: new PaletteIndex(
+      catalog.filter(listedInFind),
+      extraTerms,
+      previous?.findIndex ?? index,
+    ),
   };
 }
 
@@ -117,10 +123,11 @@ function indexCatalog(snapshot: EditorSnapshot, previous: IndexedCatalog | null)
       previous && sameThirdParty ? previous.thirdParty : new PaletteIndex(thirdPartyCatalog),
     ...(sameIndex && previous
       ? { index: previous.index, findIndex: previous.findIndex }
-      : listingIndexes(snapshot, [
-          ...(tool === null ? [] : [{ entryKey: tool, terms }]),
-          ...brushTerms(snapshot),
-        ])),
+      : listingIndexes(
+          snapshot,
+          [...(tool === null ? [] : [{ entryKey: tool, terms }]), ...brushTerms(snapshot)],
+          previous,
+        )),
     skipped: catalogSkipped,
     unplaceable:
       previous && sameSkipped
