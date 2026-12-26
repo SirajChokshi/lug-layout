@@ -176,7 +176,7 @@ export type PartResolution =
   | (Counted & {
       readonly kind: "customRefused";
       readonly origin: CustomOrigin;
-      readonly gate: FailureKind;
+      readonly gate: FailureKind | "empty";
       readonly path: string;
       readonly message: string;
       readonly difference: InlineDifference | null;
@@ -1474,6 +1474,18 @@ export class ModelImportEngine {
         };
         continue;
       }
+      if (drawsNothing(outcome.glb, part.reference)) {
+        resolved[index] = {
+          kind: "customRefused",
+          ...counted,
+          origin,
+          gate: "empty",
+          path: custom.reference,
+          message: NOTHING_DRAWN,
+          difference: inlineDifference(part),
+        };
+        continue;
+      }
       const connectors =
         inference.kind === "inferred"
           ? inferredLoad(custom.partId, outcome.connectors, outcome.header.license ?? "")
@@ -1950,6 +1962,14 @@ function rollingSurfaces(
   );
 }
 
+const NOTHING_DRAWN = "it has no faces and no studs";
+
+function drawsNothing(glb: Uint8Array, reference: string): boolean {
+  const bytes = glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength);
+  const { meshes, extras } = parseGlb(bytes as ArrayBuffer, reference).document;
+  return extras.studs.length === 0 && meshes.every(({ primitives }) => primitives.length === 0);
+}
+
 function compiledFromGlb(
   reference: string,
   glb: Uint8Array,
@@ -2042,6 +2062,9 @@ function officialResolution(
   if (!outcome) throw new Error(`no compile outcome for ${counted.official}`);
   switch (outcome.status) {
     case "compiled":
+      if (drawsNothing(outcome.glb, counted.reference)) {
+        return { kind: "failed", ...counted, message: NOTHING_DRAWN };
+      }
       return {
         kind: "compiled",
         ...counted,
