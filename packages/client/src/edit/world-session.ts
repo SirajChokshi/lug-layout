@@ -571,6 +571,8 @@ type LeftUnloaded = Omit<HeldMemberFile, "issues">;
 
 const NOTHING_UNLOADED: LeftUnloaded = { unloaded: null, unloadedTrack: null };
 
+const LEAVES_REFUSED_OUT: (sha256: string, refusal: string | null) => void = () => undefined;
+
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
   undoHistoryRevision(): number;
@@ -1269,6 +1271,12 @@ function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFi
   const plans = planStateOf(manifest);
   if (!plans.ok) throw new Error(issueText(plans.issues));
   const placed = referencedImports(shards, []);
+  const carried = new Set(imports.map((file) => file.sha256));
+  for (const sha256 of referencedImports(shards, [], manifest.models ?? [])) {
+    if (!carried.has(sha256)) {
+      throw new Error(`it places an imported file (sha256 ${sha256}) that isn't stored here`);
+    }
+  }
   return {
     name: manifest.name,
     bundleVersion: manifest.bundleVersion,
@@ -4387,6 +4395,7 @@ export class WorldSession implements IWorldSession {
             stored.value,
             (sha256) => this.repository.importedFile(sha256),
             null,
+            LEAVES_REFUSED_OUT,
           );
           await this.editedWorld().compareWith({
             version: entry.version,
@@ -4844,6 +4853,7 @@ export class WorldSession implements IWorldSession {
             unloaded = left;
             return issues;
           },
+          LEAVES_REFUSED_OUT,
         );
         const trains = this.editedWorld().trainLabels(member.trains, member.vehicleFiles);
         const leftBehind = leftBehindText(member, trains, unloaded);
@@ -4928,13 +4938,14 @@ export class WorldSession implements IWorldSession {
     imports: ReadonlyArray<ImportedFile>,
     opened: string,
     place: () => Promise<ReadonlyArray<Issue>>,
+    settledEach?: (sha256: string, refusal: string | null) => void,
   ): Promise<void> {
     if (this.state.readOnly) {
       throw new Error("this world is open in another tab, so it's read-only here");
     }
     const carried = this.carriedFiles(imports);
     const issues = await this.savingMeanwhile(async () => {
-      await this.ensureImports({ shards, consists: [] }, carried, this.keptModels);
+      await this.ensureImports({ shards, consists: [] }, carried, this.keptModels, settledEach);
       this.update({ fileError: null });
       return place();
     });
@@ -4945,7 +4956,10 @@ export class WorldSession implements IWorldSession {
           : ` (saved with bundle ${bundleVersion}; this app has bundle ${this.bundleVersion})`;
       throw new Error(`${issueText(issues)}${pinned}`);
     }
-    await this.storeOpenedImports(imports, opened);
+    await this.storeOpenedImports(
+      settledEach ? imports.filter((file) => this.importedFiles.has(file.sha256)) : imports,
+      opened,
+    );
   }
 
   private async storeOpenedImports(
