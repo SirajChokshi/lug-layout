@@ -55,6 +55,7 @@ import {
   outlineOutOfReach,
   outlinePlanFindings,
   outlineSeamFindings,
+  outlineCrossesWalls,
   rectsOutOfReach,
 } from "../kernel-track-plan.ts";
 import {
@@ -896,7 +897,7 @@ function crossesWalls(
   if (fitArm(walls, box, offset) !== FIT_MEASURED) return true;
   return outline === null
     ? rectsFitIssueCount(walls, scratch.occupancy, rects) > 0
-    : outlineOffTable(walls, outline);
+    : outlineCrossesWalls(outline, walls);
 }
 
 export function trackOffTables(
@@ -1014,10 +1015,9 @@ function rowReachFails(
   count: number,
   scratch: CoverageScratch,
 ): boolean {
-  const { coverage } = ctx;
   return outline === null
-    ? rectsOutOfReach(coverage, reach, scratch.occupancy, count)
-    : outlineOutOfReach(coverage, reach, outline);
+    ? rectsOutOfReach(ctx.coverage, reach, scratch.occupancy, count)
+    : count > 0 && outlineOutOfReach(ctx.coverage, reach, outline, scratch.occupancy);
 }
 
 function obstaclesInTheWay(
@@ -1704,10 +1704,9 @@ function outlineOffTableIssue(
   outlines: ReadonlyArray<TrackOutline>,
 ): PlanIssue | null {
   const { coverage, region } = ctx;
-  if (!anyOutlineOffTable(coverage, outlines)) return null;
-  const entirelyOffTables = !outlines.some(
-    (outline) => (outlinePlanFindings(outline, coverage, NO_SEAMS.edges) & PLAN_MEETS_TABLE) !== 0,
-  );
+  const found = outlines.map((outline) => outlinePlanFindings(outline, coverage, NO_SEAMS.edges));
+  if (!found.some((flags) => (flags & OFF_TABLE_FLAGS) !== 0)) return null;
+  const entirelyOffTables = !found.some((flags) => (flags & PLAN_MEETS_TABLE) !== 0);
   const limit = `${region.maxOverhangMm} mm`;
   const reach = `${subject} overhangs the tables: part of its outline is more than ${limit} past the edge of every table.`;
   return issue(

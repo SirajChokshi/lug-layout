@@ -38,10 +38,12 @@ import {
   WORLD_TRACK_FRAME,
   countPlacements,
   SLOT_LIVE,
+  type ChunkView,
   ownerAt,
   groupAt,
   PlacedCounts,
   EditHistory,
+  isStoredHistory,
   GroupTable,
   groupingChange,
   ungroupingChange,
@@ -65,6 +67,9 @@ import {
   type AppliedEdit,
   type KernelModelAt,
   type AppliedGroupChange,
+  type HistoryBinding,
+  type HistoryNames,
+  type StoredHistory,
   type ConsistHandle,
   type ConsistAnchor,
   type ConsistPose,
@@ -298,11 +303,13 @@ import {
   type KitLibrary,
   type LayerRecordV2,
   type LeftOutPieceV2,
+  type StationRecordV1,
+  type StationRouteV1,
   type PlacementRecordV2,
   type TrackRecordV2,
   type WorldShardV2,
 } from "@brr/schema/world";
-import type { LibraryImport } from "@brr/storage";
+import { contentSha256, type LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
   lsynthInputs,
@@ -365,6 +372,7 @@ import { NOTHING_REBUILT, type ITrackWorld } from "./track-world.ts";
 import type { IModelTables } from "../layout/model-tables.ts";
 import type { SeatedRamp, SuggestedCrossing } from "./crossing-ramps.ts";
 import { libraryPartFile } from "../catalog/library-part-placer.ts";
+import { assemblyTitle } from "../catalog/set-assemblies.ts";
 import type { ITrackPathSelection, TrackPathScope } from "./track-path-selection.ts";
 import {
   trackToolId,
@@ -506,6 +514,7 @@ import {
   ghostVerdict,
   sameVerdict,
   selectionJoins,
+  type PickCue,
   type SelectionJoinsView,
 } from "./placement-feedback.ts";
 import { heldTrackVerdict } from "./track-ghost-verdict.ts";
@@ -735,7 +744,6 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
-import { emptyUndoReason, type HistoryBegan } from "../outcomes/history-reasons.ts";
 import { actionLabel, type OutcomeAction } from "../outcomes/outcome-text.ts";
 import type { IViewPreferencesStore } from "../view/view-preferences.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
@@ -993,7 +1001,6 @@ export interface HistoryView {
   readonly redoTitle: string | null;
   readonly undoDepth: number;
   readonly redoDepth: number;
-  readonly began: HistoryBegan;
 }
 
 export interface RoadIssueView {
@@ -1392,6 +1399,7 @@ export interface EditorSnapshot
   readonly farTier: FarTierStatus;
   readonly farTierError: string | null;
   readonly pendingItem: string | null;
+  readonly pickCue: PickCue | null;
   readonly meshes: MeshProgress;
   readonly credits: EditorCredits | null;
   readonly roads: RoadJoinView;
@@ -1491,6 +1499,23 @@ function cellsView(cells: ModelCells): ModelBakeView["cells"] {
   };
 }
 
+export interface KeptUndoHistory {
+  readonly stamp: string;
+  readonly history: StoredHistory;
+  readonly titles: ReadonlyArray<readonly [number, string]>;
+}
+
+function isKeptUndoHistory(value: unknown): value is KeptUndoHistory {
+  if (typeof value !== "object" || value === null) return false;
+  const kept = value as Record<string, unknown>;
+  return (
+    typeof kept["stamp"] === "string" &&
+    STAMP_DIGEST.test(kept["stamp"]) &&
+    isStoredHistory(kept["history"]) &&
+    Array.isArray(kept["titles"])
+  );
+}
+
 export interface EditorDump {
   readonly refs: ReadonlyArray<string>;
   readonly chunkCounts: ReadonlyArray<readonly [number, number, number]>;
@@ -1528,6 +1553,13 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   subscribeLayoutWaiting(listener: () => void): () => void;
   onWorldClosed(listener: () => void): void;
   snapshot(): EditorSnapshot;
+  stations(): ReadonlyArray<StationRecordV1>;
+  stationRoutes(): ReadonlyArray<StationRouteV1>;
+  nextStationId(): number;
+  setStations(
+    stations: ReadonlyArray<StationRecordV1>,
+    routes?: ReadonlyArray<StationRouteV1>,
+  ): boolean;
   frameStats(): EditorStats | null;
   renderedFrames(): number;
   frameOwed(): boolean;
@@ -1619,7 +1651,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setPlacementModeOverride(held: boolean): void;
   goTo(x: number, z: number): void;
   setViewDistance(distanceLdu: number): void;
-  importModelFile(file: ModelFileInput, fromKeyboard?: boolean): Promise<boolean>;
+  importModelFile(file: ModelFileInput, fromKeyboard?: boolean, pick?: number): Promise<boolean>;
   importModelFiles(
     files: ReadonlyArray<ChosenFile>,
     fromKeyboard?: boolean,
@@ -1627,6 +1659,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   cancelImport(): boolean;
   retryImport(): Promise<ImportedFiles>;
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
+  loadingPick(name: string): number;
+  failLoadingPick(pick: number): void;
   pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome>;
   prepareModelFile(file: ModelFileInput): void;
   warmModelImports(): void;
@@ -3243,6 +3277,8 @@ const FOLDER_DROPPED =
 interface ImportBatch {
   cancelled: boolean;
   readonly fromKeyboard: boolean;
+  pick: number | null;
+  uncancelled: boolean;
 }
 
 interface PendingCheck {
@@ -3258,6 +3294,12 @@ interface StartedImport {
 
 interface UnreadFile {
   readonly unread: string;
+}
+
+const MODEL_FILE_EXTENSION = /\.(?:io|ldr|mpd)$/iu;
+
+function pickName(file: string): string {
+  return file.replace(MODEL_FILE_EXTENSION, "").replaceAll("_", " ");
 }
 
 async function readChosen(file: ChosenFile): Promise<Uint8Array | UnreadFile> {
@@ -3507,6 +3549,8 @@ interface HeldLeftOut {
 }
 
 const NO_LEFT_OUT: ReadonlyArray<LeftOutPieceV2> = [];
+const NO_STATIONS: ReadonlyArray<StationRecordV1> = [];
+const NO_STATION_ROUTES: ReadonlyArray<StationRouteV1> = [];
 const FILE_FRAME: readonly [number, number, number] = [0, 0, 0];
 
 function unplacedMember(
@@ -3951,16 +3995,6 @@ function groupAction(kind: EditKind, kitName: string | null): OutcomeAction {
   }
 }
 
-function historyStart(stored: StoredContents, worldsLoaded: number): HistoryBegan {
-  const held =
-    stored.shards.length +
-    stored.consists.length +
-    stored.notes.length +
-    stored.plans.regions.length;
-  if (held === 0) return "new";
-  return worldsLoaded === 1 ? "load" : "open";
-}
-
 function blueBrickAction(file: string): OutcomeAction {
   return { name: `Import ${file} as a world`, done: `"${file}" opened as a world`, object: "" };
 }
@@ -4124,6 +4158,8 @@ function editLabel(edit: EditSummary | null): string | null {
       return "note edit";
     case "event":
       return "event details";
+    case "station":
+      return "stations";
     case "label":
       return edit.trainRename ? "rename train" : "name and owner";
     case "move-to-layer":
@@ -4476,6 +4512,33 @@ class ItemPartLines implements PartSink {
   }
 }
 
+const STAMP_TEXT = new TextEncoder();
+const STAMP_DIGEST = /^[0-9a-f]{64}$/;
+let stampBytes = new Uint8Array(4096);
+
+function digestText(text: string): Promise<string> {
+  const bytes = STAMP_TEXT.encodeInto(text, stampBytes);
+  if (bytes.read < text.length) {
+    stampBytes = new Uint8Array(Math.max(stampBytes.length * 2, text.length * 3));
+    return digestText(text);
+  }
+  return contentSha256(stampBytes.subarray(0, bytes.written));
+}
+
+function chunkStamp(world: World, chunk: ChunkView, refs: ReadonlyArray<string>): string {
+  const name = world.nameIn(chunk);
+  const parts: string[] = [String(chunk.key)];
+  for (let slot = 0; slot < chunk.count; slot++) {
+    if (((chunk.flags[slot] ?? 0) & SLOT_LIVE) === 0) continue;
+    const refId = chunk.refId[slot] ?? 0;
+    parts.push(
+      `${refs[refId] ?? ""},${chunk.colorId[slot]},${chunk.x[slot]},${chunk.z[slot]},${chunk.yPlates[slot]},${chunk.rot[slot]},${chunk.layer[slot]},${groupAt(chunk, slot)},${ownerAt(chunk, slot)},${name(slot)}`,
+    );
+  }
+  const [key, ...placements] = parts;
+  return [key, ...placements.toSorted()].join(";");
+}
+
 @injectable()
 export class Editor implements IEditor, IEditedWorld {
   private readonly listeners = new Set<() => void>();
@@ -4526,7 +4589,6 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: null,
       undoDepth: 0,
       redoDepth: 0,
-      began: "new",
     },
     lastLatency: null,
     joinSerial: 0,
@@ -4539,6 +4601,7 @@ export class Editor implements IEditor, IEditedWorld {
     farTier: "loading",
     farTierError: null,
     pendingItem: null,
+    pickCue: null,
     meshes: {
       detailedPartMeshes: NO_MESHES,
       farPartMeshes: NO_MESHES,
@@ -4631,6 +4694,10 @@ export class Editor implements IEditor, IEditedWorld {
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
   private leftOut: ReadonlyArray<LeftOutPieceV2> = NO_LEFT_OUT;
+  private stationList: ReadonlyArray<StationRecordV1> = NO_STATIONS;
+  private stationRouteList: ReadonlyArray<StationRouteV1> = NO_STATION_ROUTES;
+  private stationNextId = 0;
+  private reportedStranded = new Set<number>();
   private unresolvedTrack: ReadonlyArray<TrackRecordV2> = [];
   private unresolvedConsists: ReadonlyArray<ConsistRecordV1> = [];
   private olderNumbers = false;
@@ -4691,8 +4758,12 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly deferredSwaps: Array<[Placeable, Placeable]> = [];
   private readonly retriedSwaps = new WeakSet<Placeable>();
   private stepTitles = new Map<number, string>();
-  private historyBegan: HistoryBegan = "new";
-  private worldsLoaded = 0;
+  private readonly stampChunks = new Map<
+    number,
+    { readonly revision: number; readonly digest: string }
+  >();
+  private stampWorld: World | null = null;
+  private stampRefs: ReadonlyArray<string> | null = null;
   private readonly worldClosedListeners: Array<() => void> = [];
   private readonly trainIds = new WeakMap<ConsistHandle, number>();
   private trainSerial = 0;
@@ -8110,28 +8181,64 @@ export class Editor implements IEditor, IEditedWorld {
   async importModelFile(
     file: ModelFileInput,
     fromKeyboard = this.keyboardPickNow(),
+    pick?: number,
   ): Promise<boolean> {
-    const imported = await this.importModelFiles(
-      [{ name: file.name, read: () => Promise.resolve(file.bytes) }],
-      fromKeyboard,
-    );
+    const files = [{ name: file.name, read: () => Promise.resolve(file.bytes) }];
+    const imported = await this.startImport(files, pick ?? null, fromKeyboard);
     if (imported.offered === 0) await imported.reported;
     return imported.offered > 0;
   }
 
-  async importModelFiles(
+  importModelFiles(
     files: ReadonlyArray<ChosenFile>,
     fromKeyboard = this.keyboardPickNow(),
   ): Promise<ImportedFiles> {
-    const batch: ImportBatch = { cancelled: false, fromKeyboard };
+    return this.startImport(files, null, fromKeyboard);
+  }
+
+  private startImport(
+    files: ReadonlyArray<ChosenFile>,
+    begun: number | null,
+    fromKeyboard: boolean,
+  ): Promise<ImportedFiles> {
+    const batch: ImportBatch = { cancelled: false, fromKeyboard, pick: null, uncancelled: false };
     this.importBatches.add(batch);
+    const model = files.findLast((file) => chosenFileKind(file.name) === "model");
+    batch.pick = begun ?? (model === undefined ? null : this.beginPick(pickName(model.name)));
+    return this.importBatch(files, batch);
+  }
+
+  private async importBatch(
+    files: ReadonlyArray<ChosenFile>,
+    batch: ImportBatch,
+  ): Promise<ImportedFiles> {
     const turn = this.importTurn.then(() => this.startBatch(files, batch));
     this.importTurn = turn.catch(() => undefined);
     try {
-      return await turn;
+      const imported = await turn;
+      if (batch.pick !== null) {
+        this.endPick(batch.pick, imported.offered === 0 && !batch.cancelled && batch.uncancelled);
+      }
+      return imported;
+    } catch (error) {
+      if (batch.pick !== null) this.endPick(batch.pick, true);
+      throw error;
     } finally {
       this.importBatches.delete(batch);
     }
+  }
+
+  private ownsPick(batch: ImportBatch): boolean {
+    return batch.pick === null || this.pickSerial === batch.pick;
+  }
+
+  private chooseForBatch(batch: ImportBatch, item: string | null): void {
+    const cue = this.state.pickCue;
+    if (item === null) this.chooseItem(null);
+    else this.chooseItemFrom(item, batch.fromKeyboard);
+    if (batch.pick === null) return;
+    batch.pick = this.pickSerial;
+    if (item === null && cue !== null) this.update({ pickCue: cue });
   }
 
   private async startBatch(
@@ -8140,12 +8247,12 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<ImportedFiles> {
     const started: StartedImport[] = [];
     for (const file of files) {
-      started.push(
-        batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch.fromKeyboard),
-      );
+      started.push(batch.cancelled ? cancelledImport(file) : await this.importChosen(file, batch));
     }
     const offered = started.filter((start) => start.offered).length;
-    if (offered === 0 && files.length > 0 && !this.state.readOnly) this.chooseItemNow(null);
+    if (offered === 0 && files.length > 0 && !this.state.readOnly && this.ownsPick(batch)) {
+      this.chooseForBatch(batch, null);
+    }
     const chosen = started.findLast((start) => start.chosen !== null)?.chosen ?? null;
     if (chosen !== null) await this.whenLayoutAnswers(() => undefined);
     const held = chosen !== null && this.state.activeItem === chosen ? chosen : null;
@@ -8200,8 +8307,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (importRetry !== null || this.state.importRetry !== null) this.update({ importRetry });
   }
 
-  private async importChosen(file: ChosenFile, fromKeyboard: boolean): Promise<StartedImport> {
+  private async importChosen(file: ChosenFile, batch: ImportBatch): Promise<StartedImport> {
     if (file.folder === true) {
+      batch.uncancelled = true;
       const result = {
         kind: "refused",
         file: file.name,
@@ -8214,10 +8322,12 @@ export class Editor implements IEditor, IEditedWorld {
     const kind = chosenFileKind(file.name);
     if (kind !== "model") {
       const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
+      batch.uncancelled = true;
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const bytes = await readChosen(file);
     if (!(bytes instanceof Uint8Array)) {
+      batch.uncancelled = true;
       const result = {
         kind: "refused",
         file: file.name,
@@ -8229,6 +8339,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const added = await this.session.addModelFile({ name: file.name, bytes }, "announce");
     if (added.kind === "refused") {
+      if (added.retry !== "cancelled") batch.uncancelled = true;
       const skips = added.skips ?? NO_SKIPS;
       const result: ImportedFileResult =
         added.retry === "cancelled"
@@ -8244,7 +8355,7 @@ export class Editor implements IEditor, IEditedWorld {
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }
     const chosen = this.state.readOnly ? null : added.item;
-    if (chosen !== null) this.chooseItemFrom(chosen, fromKeyboard);
+    if (chosen !== null) this.chooseForBatch(batch, chosen);
     if (added.joined === true) return { chosen, offered: true, result: Promise.resolve(null) };
     if (added.already === true) {
       const result = { kind: "already", file: file.name, item: added.item } as const;
@@ -8273,16 +8384,85 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  async pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
-    const fromKeyboard = this.keyboardPickNow();
-    const added = await this.session.addModelFile(file, "quiet");
-    if (added.kind === "added" && !this.state.readOnly)
-      this.chooseItemFrom(added.item, fromKeyboard);
-    return added;
+  private pickSerial = 0;
+  private beginPick(name: string): number {
+    if (!this.state.readOnly && !this.clickQueued()) this.chooseItem(null);
+    const serial = ++this.pickSerial;
+    if (!this.state.readOnly) this.update({ pickCue: { name, failed: false } });
+    return serial;
   }
 
-  async pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+  private endPick(serial: number, failed: boolean): void {
+    const cue = this.state.pickCue;
+    if (serial !== this.pickSerial || cue === null) return;
+    this.update({ pickCue: failed ? { name: cue.name, failed: true } : null });
+  }
+
+  private dismissFailedPick(): void {
+    if (this.state.pickCue?.failed === true) this.forgetPick();
+  }
+
+  private forgetPick(): void {
+    this.pickSerial++;
+    if (this.state.pickCue !== null) this.update({ pickCue: null });
+  }
+
+  private async duringPick<T>(
+    serial: number,
+    load: () => Promise<T>,
+    failed: (result: T) => boolean,
+  ): Promise<T> {
+    let result: T;
+    try {
+      result = await load();
+    } catch (error) {
+      this.endPick(serial, true);
+      throw error;
+    }
+    this.endPick(serial, failed(result));
+    return result;
+  }
+
+  loadingPick(name: string): number {
+    return this.beginPick(name);
+  }
+
+  failLoadingPick(pick: number): void {
+    this.endPick(pick, true);
+  }
+
+  pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
     const fromKeyboard = this.keyboardPickNow();
+    const libraryPick = this.beginPick(pickName(file.name));
+    return this.duringPick(
+      libraryPick,
+      async () => {
+        const added = await this.session.addModelFile(file, "quiet");
+        if (added.kind === "added" && !this.state.readOnly) {
+          this.chooseItemFrom(added.item, fromKeyboard);
+        }
+        return added;
+      },
+      (added) => added.kind === "refused" && added.retry !== "cancelled",
+    );
+  }
+
+  pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
+    const fromKeyboard = this.keyboardPickNow();
+    const pick = this.beginPick(assemblyTitle(submodel).replaceAll("_", " "));
+    return this.duringPick(
+      pick,
+      () => this.setPiece(set, submodel, pick, fromKeyboard),
+      (outcome) => outcome.kind === "refused",
+    );
+  }
+
+  private async setPiece(
+    set: string,
+    submodel: string,
+    pick: number,
+    fromKeyboard: boolean,
+  ): Promise<ModelFileOutcome> {
     const refId = this.catalog.itemRefId(set);
     if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
     const file = await this.wholeFileOf(await this.catalog.load(refId));
@@ -8447,6 +8627,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.holdLayout(layout, members, frame, omitted));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     for (const { placeable } of members) this.requestMeshes(placeable);
     const boxes = members.map(({ placeable, pose }) =>
@@ -9121,6 +9302,7 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   dragStart(ndcX: number, ndcY: number): boolean {
+    this.dismissFailedPick();
     if (
       this.keptAim &&
       this.aimStillKept() &&
@@ -9616,6 +9798,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   chooseItem(id: string | null): void {
+    this.forgetPick();
     this.settleEdit(() => this.chooseItemNow(id));
   }
 
@@ -9653,6 +9836,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private chooseItemFrom(id: string, fromKeyboard: boolean): void {
+    this.forgetPick();
     this.heldFromKeyboard = fromKeyboard;
     try {
       this.settleEdit(() => {
@@ -9858,6 +10042,9 @@ export class Editor implements IEditor, IEditedWorld {
             activeItem: null,
             pendingItem: null,
             catalogError: `${this.labelOf(id)} can't be loaded: ${errorText(error)}`,
+            ...(this.state.pickCue === null
+              ? { pickCue: { name: this.labelOf(id), failed: true } }
+              : {}),
           });
           this.settleQueuedClick();
         },
@@ -11146,7 +11333,7 @@ export class Editor implements IEditor, IEditedWorld {
           const cursor = this.cursorShift(moving);
           const shown =
             this.failedTablesGroup(moving, cursor) ?? this.matedFallback(moving, placement, cursor);
-          this.showHeld(moving, shown, cursor);
+          this.showHeld(moving, this.heldOnLevel(moving, shown), cursor);
           return;
         }
         const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
@@ -13954,6 +14141,7 @@ export class Editor implements IEditor, IEditedWorld {
     pick: () => SelectionMember | null,
     eventTimeMs: number,
   ): void {
+    this.dismissFailedPick();
     const mode = this.state.mode;
     if (mode === "measure" || mode === "table" || noteToolOf(mode) !== null) {
       return;
@@ -14288,6 +14476,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.keptAim = false;
     }
     if (this.state.mode !== "select" || this.gesture) return;
+    this.dismissFailedPick();
     const picked = this.pickAt(ndcX, ndcY);
     if (!picked) return;
     const refusal = this.selectionRefusal(picked);
@@ -14331,6 +14520,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.selectPlacements(keys));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     const members = this.placementMembers(keys);
     this.select(members);
@@ -15348,7 +15538,6 @@ export class Editor implements IEditor, IEditedWorld {
       redoTitle: this.stepTitle(this.history.nextRedoSerial()),
       undoDepth: this.history.undoDepth,
       redoDepth: this.history.redoDepth,
-      began: this.historyBegan,
     };
   }
 
@@ -15366,6 +15555,40 @@ export class Editor implements IEditor, IEditedWorld {
     return serial === null ? null : (this.stepTitles.get(serial) ?? null);
   }
 
+  private strandedStations(edit: AppliedEdit): string | null {
+    if (this.stationList.length === 0) return null;
+    if (edit.track.lift.length === 0 && edit.changes.length === 0) return null;
+    const laid = new Set(
+      this.trackWorld
+        .records()
+        .map(({ ref, heading, position, yPlates }) =>
+          JSON.stringify([ref, heading, position, yPlates]),
+        ),
+    );
+    const strandedNow = new Set<number>();
+    const gone = this.stationList.flatMap((station, index) => {
+      const { piece } = station;
+      if (piece.on !== "track") {
+        const target = this.catalog.resolveRef(piece.ref, piece.color);
+        const present =
+          target !== null &&
+          this.world.has(target.refId, target.colorId, piece.x, piece.z, piece.yPlates, piece.rot);
+        if (!present) strandedNow.add(station.id);
+        return !present && !this.reportedStranded.has(station.id) ? [index + 1] : [];
+      }
+      const present = laid.has(
+        JSON.stringify([piece.ref, piece.heading, piece.position, piece.yPlates]),
+      );
+      if (!present) strandedNow.add(station.id);
+      return !present && !this.reportedStranded.has(station.id) ? [index + 1] : [];
+    });
+    this.reportedStranded = strandedNow;
+    if (gone.length === 0) return null;
+    return gone.length === 1
+      ? `Station ${gone[0]}'s track piece is gone, so no train stops there.`
+      : `Stations ${gone.join(", ")} lost their track pieces, so no train stops there.`;
+  }
+
   private reportEdit(edit: AppliedEdit, extra: EditExtra | null): void {
     const undone = edit.step === "undo";
     const summary = undone ? this.history.nextRedo() : this.history.nextUndo();
@@ -15378,6 +15601,11 @@ export class Editor implements IEditor, IEditedWorld {
     ];
     if (!changes.some((change) => change.kind !== "skipped")) return;
     const reasons = [...(extra?.reasons ?? []), ...(plan?.reasons ?? [])];
+    const stranded = this.strandedStations(edit);
+    if (stranded !== null) {
+      changes.push({ kind: "skipped", count: 1, reason: reasons.length });
+      reasons.push(explained(stranded));
+    }
     const outcome = settleOutcome(changes, reasons, "no-change");
     const action = plan ? plan.action : editAction(summary);
     if (edit.step === "do") {
@@ -15435,6 +15663,53 @@ export class Editor implements IEditor, IEditedWorld {
 
   private notesEdited(change: NoteChange): void {
     this.show(this.history.annotate(change), performance.now());
+  }
+
+  stations(): ReadonlyArray<StationRecordV1> {
+    return this.stationList;
+  }
+
+  stationRoutes(): ReadonlyArray<StationRouteV1> {
+    return this.stationRouteList;
+  }
+
+  nextStationId(): number {
+    return this.stationNextId;
+  }
+
+  setStations(
+    stations: ReadonlyArray<StationRecordV1>,
+    routes: ReadonlyArray<StationRouteV1> = this.stationRouteList,
+  ): boolean {
+    if (this.state.readOnly) return false;
+    const after = stations.length === 0 ? NO_STATIONS : [...stations];
+    const ids = new Set(after.map((station) => station.id));
+    const reused = after.some(
+      (station) =>
+        station.id < this.stationNextId && !this.stationList.some((kept) => kept.id === station.id),
+    );
+    if (reused) return false;
+    this.stationNextId = after.reduce(
+      (next, station) => Math.max(next, station.id + 1),
+      this.stationNextId,
+    );
+    const kept = routes.flatMap((route) => {
+      const stops = route.stops.filter((stop) => ids.has(stop));
+      return stops.length === 0
+        ? []
+        : [stops.length === route.stops.length ? route : { ...route, stops }];
+    });
+    const routesAfter = kept.length === 0 ? NO_STATION_ROUTES : kept;
+    this.show(
+      this.history.editStations({
+        before: this.stationList,
+        after,
+        routesBefore: this.stationRouteList,
+        routesAfter,
+      }),
+      performance.now(),
+    );
+    return true;
   }
 
   private eventEdited(change: EventChange): void {
@@ -15614,11 +15889,16 @@ export class Editor implements IEditor, IEditedWorld {
     if (edit.event) this.events.restore(edit.event.after);
     if (edit.groups) this.regroupShown(edit.groups);
     if (edit.leftOut) this.setLeftOut(edit.leftOut.after);
+    if (edit.stations) {
+      this.stationList = edit.stations.after;
+      this.stationRouteList = edit.stations.routesAfter;
+    }
     const trackChanged = edit.track.lift.length + edit.track.lay.length > 0;
     const documentOnly =
       (edit.plan !== null ||
         edit.notes !== null ||
         edit.event !== null ||
+        edit.stations !== undefined ||
         edit.layers !== null ||
         edit.groups !== null) &&
       edit.changes.length === 0 &&
@@ -15651,7 +15931,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (trackChanged) this.allowLaidThirdParty();
     if (trackChanged) this.session.trackEdited(edit.track.lift);
     if (edit.notes) this.session.notesEdited();
-    if (edit.event || edit.leftOut) this.session.documentEdited();
+    if (edit.event || edit.leftOut || edit.stations) this.session.documentEdited();
     if (sample) {
       this.timeEdit({
         ...sample,
@@ -16218,6 +16498,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.setMeasuring(true));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     this.select([]);
     this.update({ mode: "measure", activeItem: null, heldVehicleIssue: null });
@@ -16237,6 +16518,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.setTableTool(true));
       return;
     }
+    this.forgetPick();
     this.holdItem(null);
     this.select([]);
     this.tables?.planChanged();
@@ -16320,6 +16602,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.afterQueuedClick.push(() => this.setNoteTool(tool));
       return;
     }
+    this.forgetPick();
     if (current === null) {
       this.holdItem(null);
       this.select([]);
@@ -17869,6 +18152,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   setPlayView(on: boolean): void {
     if (on === this.playView) return;
+    this.forgetPick();
     this.playView = on;
     this.showMarkers();
   }
@@ -19578,6 +19862,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   pasteClipboard(): void {
+    if (this.copied) this.forgetPick();
     this.settleEdit(() => {
       const copied = this.copied;
       if (!copied) return;
@@ -19843,6 +20128,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "select" || this.state.pendingItem !== null || this.gesture) {
       return null;
     }
+    this.forgetPick();
     this.dropQueuedGroup();
     const grabbed = this.pickAt(ndcX, ndcY);
     if (
@@ -20162,7 +20448,10 @@ export class Editor implements IEditor, IEditedWorld {
     const settled = this.query.group;
     if (!settled) return settled;
     const cursor = this.cursorShift(held);
-    return this.failedTablesGroup(held, cursor) ?? this.matedFallback(held, settled, cursor);
+    return this.heldOnLevel(
+      held,
+      this.failedTablesGroup(held, cursor) ?? this.matedFallback(held, settled, cursor),
+    );
   }
 
   private endGesture(): void {
@@ -22506,11 +22795,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.settleEdit(() => {
       const next = this.history.nextUndo();
-      const empty = emptyUndoReason({
-        redoDepth: this.history.redoDepth,
-        began: this.historyBegan,
-      });
-      if (this.historyStepBlocked(UNDO, next, empty)) return;
+      if (this.historyStepBlocked(UNDO, next, REASON.nothingToUndo)) return;
       this.replay(this.history.undo(), eventTimeMs, "undo");
     });
   }
@@ -22980,6 +23265,135 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
+  undoHistoryRevision(): number {
+    return this.history.revision;
+  }
+
+  async undoHistory(): Promise<KeptUndoHistory | null> {
+    const names = this.historyNames();
+    const history = this.history.stored(names, this.historyBinding());
+    if (history === null) return null;
+    const stamp = this.historyStamp();
+    return {
+      stamp: await stamp,
+      history,
+      titles: [...history.done, ...history.undone].flatMap(({ serial }) => {
+        const title = this.stepTitles.get(serial);
+        return title === undefined ? [] : [[serial, title] as const];
+      }),
+    };
+  }
+
+  async restoreUndoHistory(kept: unknown): Promise<boolean> {
+    if (!isKeptUndoHistory(kept)) return false;
+    const history = this.history;
+    const revision = history.revision;
+    const stamp = await this.historyStamp();
+    if (kept.stamp !== stamp || this.history !== history || history.revision !== revision)
+      return false;
+    if (!history.restoreStored(kept.history, this.historyNames(), this.historyBinding()))
+      return false;
+    this.stepTitles = new Map(kept.titles);
+    await this.loadKeptPlaceables();
+    if (this.history !== history) return false;
+    this.update({ history: this.historyView() });
+    return true;
+  }
+
+  private async loadKeptPlaceables(): Promise<void> {
+    const loaded = await Promise.allSettled(
+      [...this.history.namedRefs()].map((refId) => this.catalog.load(refId)),
+    );
+    const placeables = loaded.flatMap((result) =>
+      result.status === "fulfilled" ? [result.value] : [],
+    );
+    for (const placeable of placeables) this.requestMeshes(placeable);
+    await Promise.allSettled(placeables.map((placeable) => this.connectorTables.load(placeable)));
+  }
+
+  private historyNames(): HistoryNames {
+    const drawing = this.trackWorld.drawing();
+    let pieces: Map<string, number> | null = null;
+    return {
+      refName: (refId) => this.catalog.refs()[refId] ?? null,
+      refId: (name, colorId) => this.catalog.resolveRef(name, colorId)?.refId ?? null,
+      pieceName: (piece) => {
+        if (!drawing) return null;
+        try {
+          return drawing.pieceByIndex(piece).piece.id;
+        } catch {
+          return null;
+        }
+      },
+      pieceIndex: (name) => {
+        if (!drawing) return null;
+        if (pieces === null) {
+          pieces = new Map();
+          for (const part of drawing.pieceParts()) {
+            if (!pieces.has(part.piece.id)) pieces.set(part.piece.id, part.catalogIndex);
+          }
+        }
+        return pieces.get(name) ?? null;
+      },
+    };
+  }
+
+  private historyBinding(): HistoryBinding {
+    return {
+      placementRef: (handle) => this.placed.placementOf(handle),
+      consists: () => this.consists.consists(),
+      consistRef: (handle) => this.consistRefs.get(handle) ?? null,
+    };
+  }
+
+  private async historyStamp(): Promise<string> {
+    const world = this.world;
+    const refs = this.catalog.refs();
+    const known = this.stampRefs;
+    if (
+      this.stampWorld !== world ||
+      known === null ||
+      known.length !== refs.length ||
+      known.some((ref, index) => ref !== refs[index])
+    ) {
+      this.stampChunks.clear();
+      this.stampWorld = world;
+      this.stampRefs = refs;
+    }
+    const chunks = world.chunks();
+    const digests: string[] = [];
+    for (const chunk of chunks) {
+      if (chunk.liveCount === 0) continue;
+      const cached = this.stampChunks.get(chunk.key);
+      if (cached && cached.revision === chunk.revision) {
+        digests.push(cached.digest);
+        continue;
+      }
+      const digest = await digestText(chunkStamp(world, chunk, refs));
+      this.stampChunks.set(chunk.key, { revision: chunk.revision, digest });
+      digests.push(digest);
+    }
+    digests.sort();
+    const rest = JSON.stringify(
+      [
+        digests,
+        this.trackRecords(),
+        this.consistRecords(),
+        this.annotations.records(),
+        this.plans.plans(),
+        this.plans.activePlanId(),
+        this.plans.tableTypes(),
+        this.layers.table().layers,
+        this.groupTable.groups,
+        this.events.event(),
+        this.stationList,
+        this.stationRouteList,
+      ],
+      (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
+    );
+    return digestText(rest);
+  }
+
   contents(): WorldContents {
     return {
       allowThirdParty: this.state.allowThirdParty,
@@ -22991,6 +23405,9 @@ export class Editor implements IEditor, IEditedWorld {
       groups: this.groupTable,
       unresolved: this.unresolved,
       leftOut: this.leftOut,
+      stations: this.stationList,
+      stationRoutes: this.stationRouteList,
+      stationNextId: this.stationNextId,
     };
   }
 
@@ -23553,19 +23970,22 @@ export class Editor implements IEditor, IEditedWorld {
     leaveOpenWorld: () => Promise<void> = NOTHING_TO_LEAVE,
   ): Promise<ReadonlyArray<Issue>> {
     this.hoverStale = true;
+    this.forgetPick();
     this.markVersionStale();
     await this.loadStoredPlaceables(stored);
     await leaveOpenWorld();
     const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
     if (!restored.ok) return restored.issues;
-    this.worldsLoaded += 1;
-    this.historyBegan = historyStart(stored, this.worldsLoaded);
     this.replaceWorld(restored.value, opening);
     this.unresolved = restored.value.unresolved;
     this.unresolvedTrack = restored.value.unresolvedTrack;
     this.unresolvedConsists = restored.value.unresolvedConsists;
     this.plans.setUnloaded(this.unloadedPoints());
     this.setLeftOut(stored.document.leftOut ?? NO_LEFT_OUT);
+    this.stationList = stored.stations.length === 0 ? NO_STATIONS : stored.stations;
+    this.stationNextId = stored.stationNextId;
+    this.stationRouteList =
+      stored.stationRoutes.length === 0 ? NO_STATION_ROUTES : stored.stationRoutes;
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
       notes: this.annotations.settled(stored.notes, this.world, this.unresolved),
@@ -24216,7 +24636,13 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   placeKit(id: string): Promise<boolean> {
-    return this.session.placeKit(id);
+    const kit = this.session.view().kits.find((entry) => entry.id === id);
+    const pick = this.beginPick(kit?.name ?? id);
+    return this.duringPick(
+      pick,
+      () => this.session.placeKit(id),
+      (placed) => !placed,
+    );
   }
 
   addKitFile(bytes: Uint8Array): Promise<boolean> {

@@ -39,6 +39,8 @@ import {
   type ImportedFile,
   type LayerRecordV2,
   type NoteShardV2,
+  isNewerStations,
+  type StoredStations,
   type PlacementRecordV2,
   type SavedViewV1,
   type WorldArchive,
@@ -196,6 +198,18 @@ class BaseplateWorld implements IEditedWorld {
     return this.world.size;
   }
 
+  undoHistoryRevision(): number {
+    return this.history.revision;
+  }
+
+  async undoHistory(): Promise<unknown> {
+    return this.history.undoDepth;
+  }
+
+  async restoreUndoHistory(): Promise<boolean> {
+    return false;
+  }
+
   place(column: number): AppliedEdit {
     const x = column * BASEPLATE_LDU;
     const edit = this.history.place({
@@ -258,6 +272,9 @@ class BaseplateWorld implements IEditedWorld {
       groups: this.groups,
       unresolved: [],
       leftOut: [],
+      stations: [],
+      stationRoutes: [],
+      stationNextId: 0,
     };
   }
 
@@ -424,6 +441,7 @@ interface MemoryWorld {
   header: WorldHeader;
   readonly shards: Map<string, WorldShardV2>;
   readonly notes: Map<string, NoteShardV2>;
+  stations?: StoredStations | null;
 }
 
 const UNWATCHED = (): void => undefined;
@@ -488,10 +506,18 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async restore(
@@ -499,10 +525,18 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     this.deleted.delete(id);
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async read(id: string): Promise<Decoded<StoredWorld>> {
@@ -511,7 +545,16 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     const shards = [...world.shards.values()];
     const notes = [...world.notes.values()];
     const manifest = worldManifest(world.header, shards.map(shardEntry), notes.map(noteShardEntry));
-    return { ok: true, value: { id, manifest, shards, notes } };
+    return {
+      ok: true,
+      value: {
+        id,
+        manifest,
+        shards,
+        notes,
+        ...(world.stations ? { stations: world.stations } : {}),
+      },
+    };
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
@@ -520,7 +563,7 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
       this.storageFullSaves--;
       throw new DOMException("", "QuotaExceededError");
     }
-    const world = this.worlds.get(id) ?? {
+    const world: MemoryWorld = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
       notes: new Map(),
@@ -530,6 +573,8 @@ class FailingSaveRepository extends MemoryKits implements IWorldRepository {
     for (const shard of change.put) world.shards.set(shardName(shard.superChunk), shard);
     for (const superChunk of change.dropNotes) world.notes.delete(shardName(superChunk));
     for (const shard of change.putNotes) world.notes.set(shardName(shard.superChunk), shard);
+    if (change.stations !== undefined && !isNewerStations(world.stations))
+      world.stations = change.stations;
     this.worlds.set(id, world);
     return this.entry(id, world);
   }
@@ -623,6 +668,15 @@ function startedSession(container: Container): IWorldSession {
 afterEach(() => {
   for (const session of startedSessions.splice(0)) session.dispose();
 });
+
+class HistoryRecordingRepository extends ViewRecordingRepository {
+  readonly keptHistories: unknown[] = [];
+
+  override async putUndoHistory(id: string, history: unknown): Promise<void> {
+    this.keptHistories.push(history);
+    return super.putUndoHistory(id, history);
+  }
+}
 
 async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plain") {
   const container = new Container();
@@ -3455,6 +3509,40 @@ describe("camera saving", () => {
     });
   });
 
+  it("keeps a world's undo history with its save after an edit, and leaves it unwritten when only the camera moved", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const container = new Container();
+    container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+    container.rebind(SCENE_BACKEND).toConstantValue(new StubSceneBackend());
+    const repository = new HistoryRecordingRepository();
+    container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
+    const session = container.get(WORLD_SESSION);
+    const camera = container.get(EDITOR_CAMERA);
+    const edited = new BaseplateWorld();
+    await session.start(edited, "test");
+    session.placementsEdited(edited.place(0));
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(repository.keptHistories.at(-1)).toBe(1));
+    const afterEdit = [...repository.keptHistories];
+    const savesAfterEdit = repository.savedViews.length;
+
+    camera.orbit(5, 0);
+    session.pollCamera();
+    await vi.advanceTimersByTimeAsync(500);
+    await vi.waitFor(() => expect(repository.savedViews.length).toBe(savesAfterEdit + 1));
+    const afterCamera = [...repository.keptHistories];
+
+    session.placementsEdited(edited.place(1));
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(repository.keptHistories.at(-1)).toBe(2));
+
+    expect({ afterCamera, afterSecondEdit: repository.keptHistories }).toEqual({
+      afterCamera: afterEdit,
+      afterSecondEdit: [...afterEdit, 2],
+    });
+  });
+
   it("saves a world opened and moved in the 2D plan with the 3D angle and height it was stored with", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const container = new Container();
@@ -4962,7 +5050,7 @@ describe("opening an archive in place of the untouched World 1", () => {
         status: "applied",
         headline: 'Imported world "Show"',
         detail:
-          "undo history starts again in each world you open; your changes there are saved; \"World 1\" couldn't be removed (UnknownError: the database couldn't be deleted), so it's still in the world list",
+          "\"World 1\" couldn't be removed (UnknownError: the database couldn't be deleted), so it's still in the world list",
       },
     });
   });
@@ -5540,6 +5628,58 @@ describe("two tabs taking turns editing one world", () => {
       newer: true,
       stale: false,
       stored: [0, 1, 3],
+    });
+  }, 30_000);
+
+  it("keeps a world whose stations file is newer read-only in the following tab, which doesn't ask the other tab for editing and stays read-only once that tab lets the world go", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await vi.waitFor(() => expect(first.session.view().unsavedEdits).toBe(false));
+    const archive = await first.repository.readArchive((await first.session.exportWorld()).bytes);
+    if (!archive.ok) throw new Error("the world didn't export");
+    const keptStations = JSON.stringify(
+      { format: "brr.stations", schemaVersion: 2, stations: [] },
+      null,
+      2,
+    );
+    const imported = await first.session.importWorld(
+      first.repository.packArchive({
+        ...archive.value,
+        stations: { keptStations, schemaVersion: 2 },
+      }),
+    );
+    const newerWorld = first.session.view().world?.id;
+    const second = await sessionOnIndexedDb({ origin });
+
+    const taken = await second.session.takeEditing();
+    const askedTheOtherTab = refusedReasons(second.container).includes(REASON.otherTabKeptEditing);
+    let editable = false;
+    second.session.subscribe(() => {
+      if (!second.session.view().readOnly) editable = true;
+    });
+    await first.session.newWorld("Other");
+    await vi.waitFor(() =>
+      expect(refusedReasons(second.container)).toContain(REASON.otherTabLetGo),
+    );
+
+    expect({
+      imported,
+      opened: second.session.view().world?.id === newerWorld,
+      taken,
+      askedTheOtherTab,
+      editable,
+      readOnly: second.session.view().readOnly,
+      newerStations: second.session.view().world?.newerStations,
+    }).toEqual({
+      imported: true,
+      opened: true,
+      taken: false,
+      askedTheOtherTab: false,
+      editable: false,
+      readOnly: true,
+      newerStations: true,
     });
   }, 30_000);
 

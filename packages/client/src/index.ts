@@ -447,7 +447,9 @@ export { showcaseDrag, type ShowcaseDrag } from "./showcase/showcase-drag.ts";
 export type {
   ITrainPlay,
   PlayMissing,
+  PlayAutopilot,
   PlaySnapshot,
+  PlayStationView,
   PlayStatus,
   PlaySwitchView,
   PlayTrainView,

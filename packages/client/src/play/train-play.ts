@@ -1,4 +1,12 @@
-import { rigidLift, type ConsistHandle } from "@brr/domain";
+import {
+  RAIL_SPOT_FLOATS,
+  rigidLift,
+  SPOT_DISTANCE,
+  SPOT_EDGE,
+  SPOT_OFFSET,
+  type ConsistHandle,
+} from "@brr/domain";
+import type { StationRecordV1 } from "@brr/schema/world";
 import { STUD_LDU } from "@brr/math";
 import {
   PROJECTED_IN_VIEW,
@@ -51,7 +59,7 @@ import {
   type TrainMember,
 } from "../trains/rail-yard.ts";
 import { BOX_FLOATS } from "../edit/local-box.ts";
-import type { RailTrack } from "../trains/rail-track.ts";
+import { pieceRecord, type PieceRefs, type RailTrack } from "../trains/rail-track.ts";
 import type { IVehicleIds } from "../trains/vehicle-ids.ts";
 
 export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | "error";
@@ -142,6 +150,17 @@ export interface PlayRouteView {
   readonly edges: Int32Array;
 }
 
+export type PlayAutopilot = "off" | "running" | "dwelling" | "turning";
+
+export interface PlayStationView {
+  readonly index: number;
+  readonly id: number;
+  readonly gone: boolean;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
 export interface PlaySnapshot {
   readonly status: PlayStatus;
   readonly missing: PlayMissing | null;
@@ -161,6 +180,10 @@ export interface PlaySnapshot {
   readonly trainXLdu: number;
   readonly trainZLdu: number;
   readonly switches: ReadonlyArray<PlaySwitchView>;
+  readonly stations: ReadonlyArray<PlayStationView>;
+  readonly markingStations: boolean;
+  readonly stationsNotice: string | null;
+  readonly autopilot: PlayAutopilot;
   readonly openEnds: number;
   readonly derailAtOpenEnds: boolean;
   readonly camera: PlayCameraMode;
@@ -180,11 +203,15 @@ export interface ITrainPlay {
   runAll(): void;
   renameTrain(train: number, name: string, eventTimeMs: number): void;
   throwSwitch(index: number): void;
+  setAutopilot(on: boolean): void;
+  setMarkingStations(on: boolean): void;
+  removeStation(index: number): void;
   rerail(): void;
   setCamera(mode: PlayCameraMode): void;
   setDerailAtOpenEnds(on: boolean): void;
   click(ndcX: number, ndcY: number): boolean;
   projectSwitches(out: Float64Array): void;
+  projectStations(out: Float64Array): void;
   projectTrains(out: Float64Array): void;
   routeLines(): PlayRouteLines;
   projectRouteLines(out: Float64Array): void;
@@ -215,6 +242,46 @@ const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
   train: REASON.noTrain,
 };
 
+const ROUTE_AUTOPILOT_RUNNING = 5;
+const ROUTE_AUTOPILOT_DWELLING = 6;
+const ROUTE_AUTOPILOT_TURNING = 8;
+const STATION_PICK_RADIUS_LDU = 40;
+const STATION_DWELL_TICKS = 180;
+const STATION_SIDE_LDU = 20;
+const STATION_WALK_EDGES = 256;
+const NO_START_EDGE = -1;
+
+function samePiece(a: StationRecordV1["piece"], b: StationRecordV1["piece"]): boolean {
+  if (a.on === "track" && b.on === "track") {
+    return (
+      a.ref === b.ref &&
+      a.heading === b.heading &&
+      a.yPlates === b.yPlates &&
+      a.position.length === b.position.length &&
+      a.position.every((value, k) => value === b.position[k])
+    );
+  }
+  if (a.on === "model" && b.on === "model") {
+    return (
+      a.ref === b.ref &&
+      a.color === b.color &&
+      a.x === b.x &&
+      a.z === b.z &&
+      a.yPlates === b.yPlates &&
+      a.rot === b.rot &&
+      a.piece === b.piece
+    );
+  }
+  return false;
+}
+
+function stationsNotice(stations: ReadonlyArray<PlayStationView>): string | null {
+  const gone = stations.filter((station) => station.gone).map((station) => station.index + 1);
+  if (gone.length === 0) return null;
+  return gone.length === 1
+    ? `Station ${gone[0]}'s track piece is gone, so no train stops there.`
+    : `Stations ${gone.join(", ")} lost their track pieces, so no train stops there.`;
+}
 const MAX_SPEED_LDU_PER_S = 400;
 const MANUAL_ROUTE = -1;
 const ROUTE_LINE_SAMPLES = 5;
@@ -347,6 +414,10 @@ const IDLE: PlaySnapshot = {
   trainXLdu: 0,
   trainZLdu: 0,
   switches: [],
+  stations: [],
+  markingStations: false,
+  stationsNotice: null,
+  autopilot: "off",
   openEnds: 0,
   derailAtOpenEnds: false,
   camera: "follow",
@@ -367,6 +438,15 @@ export class TrainPlay implements ITrainPlay {
   private readonly riding = new RidingCamera();
   private readonly framing = new TrainFraming();
   private readonly headPoint = new Float64Array(2);
+  private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
+  private followedStations: ReadonlyArray<StationRecordV1> | null = null;
+  private startHeads: number[] = [];
+  private readonly pieceRefs: PieceRefs = {
+    refOf: (refId) => this.catalog.refs()[refId] ?? "",
+    refIdOf: (ref, color) => this.catalog.resolveRef(ref, color)?.refId ?? null,
+    movedRef: (ref) =>
+      this.catalog.parts().find((part) => part.movedFrom?.includes(ref))?.id ?? ref,
+  };
   private frameWhenReady = false;
   private readonly ray = new Float64Array(RAY_FLOATS);
   private obstacleLabels: ReadonlyArray<string> = [];
@@ -401,6 +481,7 @@ export class TrainPlay implements ITrainPlay {
       if (this.state.status === "running") this.poseVehicles();
     });
     this.editorCamera.subscribeFraming(() => this.setCamera("free"));
+    this.editor.subscribe(() => this.followStations());
   }
 
   subscribe(listener: () => void): () => void {
@@ -572,6 +653,10 @@ export class TrainPlay implements ITrainPlay {
       }
     }
     if (session !== this.session) return false;
+    this.rails = rails;
+    this.startHeads = placed.map((train) => train.head.edge);
+    const stations = this.savedStations();
+    this.sendStations();
     this.obstacleLabels = obstacles?.labels ?? [];
     this.layout = loaded.layout;
     this.rails = rails;
@@ -617,6 +702,8 @@ export class TrainPlay implements ITrainPlay {
     this.refusedSwitch = NO_SWITCH;
     this.update({
       driven: 0,
+      stations,
+      stationsNotice: stationsNotice(stations),
       switches: this.switchViews(rails.switchStates, null, null),
       openEnds: rails.graph.openEnds.length,
       routable: loaded.routes.some((routes) => routes.length > 0),
@@ -638,8 +725,8 @@ export class TrainPlay implements ITrainPlay {
   }
 
   private kept(): PlaySnapshot {
-    const { camera, derailAtOpenEnds } = this.state;
-    return { ...IDLE, camera, derailAtOpenEnds };
+    const { camera, derailAtOpenEnds, stations } = this.state;
+    return { ...IDLE, camera, derailAtOpenEnds, stations };
   }
 
   setDerailAtOpenEnds(on: boolean): void {
@@ -672,6 +759,154 @@ export class TrainPlay implements ITrainPlay {
     this.frameWhenReady = this.state.camera === "follow";
   }
 
+  setAutopilot(on: boolean): void {
+    const train = this.running[this.state.driven];
+    if (this.state.status !== "running" || !train || this.state.derailSpeedLduPerS > 0) return;
+    void this.sim.command({ kind: "autopilot", train: this.state.driven, on }).then((accepted) => {
+      if (!accepted) return;
+      train.targetLduPerS = 0;
+      this.update({ autopilot: on ? "running" : "off", targetLduPerS: 0, notice: null });
+    });
+  }
+
+  setMarkingStations(on: boolean): void {
+    if (this.state.status !== "running") return;
+    this.update({ markingStations: on });
+  }
+
+  removeStation(index: number): void {
+    const saved = this.editor.stations();
+    if (!saved[index]) return;
+    this.editor.setStations(saved.filter((_, at) => at !== index));
+  }
+
+  private savedStations(): ReadonlyArray<PlayStationView> {
+    const rails = this.rails;
+    this.followedStations = this.editor.stations();
+    return this.followedStations.map((station, index) => {
+      const head = rails?.stationHead(station, this.pieceRefs) ?? null;
+      if (!rails || head === null) {
+        return { index, id: station.id, gone: true, x: 0, y: 0, z: 0 };
+      }
+      rails.pointAt(head.edge, head.offsetLdu, this.headPoint);
+      const x = this.headPoint[0] ?? 0;
+      const z = this.headPoint[1] ?? 0;
+      const side = station.stopSide === "left" ? 1 : station.stopSide === "right" ? -1 : 0;
+      if (side === 0) return { index, id: station.id, gone: false, x, y: rails.railTopY, z };
+      const length = rails.network.edgeLength(head.edge);
+      const ahead = Math.min(head.offsetLdu + 1, length);
+      const behind = Math.max(head.offsetLdu - 1, 0);
+      rails.pointAt(head.edge, ahead, this.headPoint);
+      const ax = this.headPoint[0] ?? x;
+      const az = this.headPoint[1] ?? z;
+      rails.pointAt(head.edge, behind, this.headPoint);
+      const dx = ax - (this.headPoint[0] ?? x);
+      const dz = az - (this.headPoint[1] ?? z);
+      const span = Math.hypot(dx, dz);
+      const nx = span > 0 ? -dz / span : 0;
+      const nz = span > 0 ? dx / span : 0;
+      return {
+        index,
+        id: station.id,
+        gone: false,
+        x: x + nx * side * STATION_SIDE_LDU,
+        y: rails.railTopY,
+        z: z + nz * side * STATION_SIDE_LDU,
+      };
+    });
+  }
+
+  private followStations(): void {
+    if (this.editor.stations() !== this.followedStations) this.syncStations();
+  }
+
+  private syncStations(): void {
+    const stations = this.savedStations();
+    this.sendStations();
+    this.update({ stations, stationsNotice: stationsNotice(stations) });
+  }
+
+  private sendStations(): void {
+    const rails = this.rails;
+    if (!rails) return;
+    for (const station of this.state.stations) {
+      void this.sim.command({
+        kind: "station",
+        id: station.id,
+        edge: 0,
+        offsetLdu: 0,
+        dwellTicks: STATION_DWELL_TICKS,
+        on: false,
+      });
+    }
+    const saved = this.editor.stations();
+    for (const station of saved) {
+      const head = rails.stationHead(station, this.pieceRefs);
+      if (head === null) continue;
+      void this.sim.command({
+        kind: "station",
+        id: station.id,
+        edge: head.edge,
+        offsetLdu: head.offsetLdu,
+        dwellTicks: station.dwellTicks,
+        on: true,
+      });
+    }
+    this.startHeads.forEach((edge, train) => {
+      const anchor = rails.anchorOf({ edge, offsetLdu: 0 });
+      const piece = anchor ? pieceRecord(rails.play.pieces, anchor.track, this.pieceRefs) : null;
+      const route = this.editor
+        .stationRoutes()
+        .find((candidate) => piece !== null && samePiece(candidate.train, piece));
+      void this.sim.command({ kind: "trainStops", train, stops: route ? route.stops : null });
+    });
+  }
+
+  private arrivalEdge(edge: number): number {
+    const rails = this.rails;
+    const start = this.startHeads[this.state.driven] ?? NO_START_EDGE;
+    if (!rails || start === NO_START_EDGE) return edge & ~1;
+    const route = edge & ~1;
+    let at = start;
+    for (let i = 0; i < STATION_WALK_EDGES && at !== NO_START_EDGE; i++) {
+      if ((at & ~1) === route) return at;
+      at = rails.network.successor(at);
+    }
+    return edge & ~1;
+  }
+
+  private toggleStation(x: number, z: number): boolean {
+    const rails = this.rails;
+    if (!rails || !rails.network.nearest(x, z, this.spot)) return false;
+    if ((this.spot[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY) > STATION_PICK_RADIUS_LDU) {
+      return false;
+    }
+    const picked = this.spot[SPOT_EDGE] ?? 0;
+    const route = picked & ~1;
+    const saved = this.editor.stations();
+    const existing = saved.findIndex((station) => {
+      const head = rails.stationHead(station, this.pieceRefs);
+      return head !== null && (head.edge & ~1) === route;
+    });
+    if (existing >= 0) {
+      this.removeStation(existing);
+      return true;
+    }
+    const edge = this.arrivalEdge(picked);
+    const offset = this.spot[SPOT_OFFSET] ?? 0;
+    const along = edge === picked ? offset : rails.network.edgeLength(picked) - offset;
+    const anchor = rails.stationAnchor(edge, along, this.pieceRefs);
+    if (anchor === null) return false;
+    const id = this.editor.nextStationId();
+    const station: StationRecordV1 = {
+      id,
+      ...anchor,
+      stopSide: "both",
+      dwellTicks: STATION_DWELL_TICKS,
+    };
+    return this.editor.setStations([...saved, station]);
+  }
+
   renameTrain(train: number, name: string, eventTimeMs: number): void {
     const renamed = this.running[train];
     if (this.state.status !== "running" || !renamed) return;
@@ -686,7 +921,7 @@ export class TrainPlay implements ITrainPlay {
     const target = Math.min(Math.max(signedSpeedLduPerS, -max), max);
     train.targetLduPerS = target;
     if (target !== 0) train.resumeLduPerS = target;
-    this.update({ targetLduPerS: target, notice: null });
+    this.update({ targetLduPerS: target, notice: null, autopilot: "off" });
     void this.sim.command({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target });
   }
 
@@ -917,6 +1152,15 @@ export class TrainPlay implements ITrainPlay {
     }
   }
 
+  projectStations(out: Float64Array): void {
+    const stations = this.state.stations;
+    const count = Math.min(stations.length, Math.floor(out.length / PROJECTION_FLOATS));
+    for (let s = 0; s < count; s++) {
+      const view = stations[s];
+      if (view) this.backend.projectToNdc(view.x, view.y, view.z, out, s * PROJECTION_FLOATS);
+    }
+  }
+
   projectTrains(out: Float64Array): void {
     const frame = this.sim.latestFrame();
     const layout = this.layout;
@@ -1004,6 +1248,7 @@ export class TrainPlay implements ITrainPlay {
     const t = (rails.railTopY - (this.ray[1] ?? 0)) / directionY;
     const x = (this.ray[0] ?? 0) + (this.ray[3] ?? 0) * t;
     const z = (this.ray[2] ?? 0) + (this.ray[5] ?? 0) * t;
+    if (this.state.markingStations) return this.toggleStation(x, z);
     if (this.clickSwitch(x, z)) return true;
     const train = this.trainAt(x, z);
     if (train < 0) return false;
@@ -1112,9 +1357,19 @@ export class TrainPlay implements ITrainPlay {
       ? this.switchViews(states, data, layout)
       : this.state.switches;
     const driven = trains[this.state.driven];
+    const route = data[layout.routeStateStart + this.state.driven] ?? 0;
+    const autopilot: PlayAutopilot =
+      route === ROUTE_AUTOPILOT_RUNNING
+        ? "running"
+        : route === ROUTE_AUTOPILOT_DWELLING
+          ? "dwelling"
+          : route === ROUTE_AUTOPILOT_TURNING
+            ? "turning"
+            : "off";
     const previousLock = this.lockNotice;
     this.lockNotice = switches[this.refusedSwitch]?.lock?.notice ?? null;
     this.update({
+      autopilot,
       ...(this.state.notice === previousLock && this.lockNotice !== previousLock
         ? { notice: this.lockNotice }
         : {}),

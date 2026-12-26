@@ -67,7 +67,7 @@
     "packages/domain/src/layout/kernel-track-network-service.ts": 155,
     "packages/domain/src/level-crossings.ts": 931,
     "packages/domain/src/plan/placed-outline.ts": 421,
-    "packages/domain/src/plan/plan-rules.ts": 2060,
+    "packages/domain/src/plan/plan-rules.ts": 2059,
     "packages/domain/src/plan/seam-meetings.ts": 118,
     "packages/domain/src/plan/track-outline.ts": 349,
     "packages/domain/src/road-fit.ts": 8,

@@ -470,6 +470,28 @@ it.each([
     tone: "waiting",
     lines: ["Queued at -16, 16", "Loading Baseplate 32 x 32, Green…"],
   },
+  {
+    name: "a library pick still loading, named by what was picked",
+    placement: {},
+    view: {
+      mode: "select",
+      hover: null,
+      pickCue: { name: "3470 Plant Tree Oval 4 x 4 x 6 in Green", failed: false },
+    },
+    tone: "waiting",
+    lines: ["Loading 3470 Plant Tree Oval 4 x 4 x 6 in Green…"],
+  },
+  {
+    name: "a pick that failed to load, saying so at the cursor",
+    placement: {},
+    view: {
+      mode: "select",
+      hover: null,
+      pickCue: { name: "3470 Plant Tree Oval 4 x 4 x 6 in Green", failed: true },
+    },
+    tone: "refused",
+    lines: ["3470 Plant Tree Oval 4 x 4 x 6 in Green can't be loaded"],
+  },
 ] as const)("states $name", (row) => {
   const { placement, tone, lines } = row;
   const feedback = placementFeedback(hover(placement, "view" in row ? row.view : {}));
