@@ -18,8 +18,12 @@ import {
   type RpcPort,
 } from "@brr/rpc";
 
+export interface PlanWorkerPort extends RpcPort {
+  addEventListener: RpcPort["addEventListener"] & ((type: "error", listener: () => void) => void);
+}
+
 export interface PlanWorkerLink {
-  readonly port: RpcPort;
+  readonly port: PlanWorkerPort;
   readonly layout: Promise<WebAssembly.Module | null>;
 }
 
@@ -29,14 +33,16 @@ interface Answer {
   readonly revision: number;
 }
 
+type PlanEndpoint = RpcEndpoint<PlanWorkerRequest, PlanWorkerReply>;
+
+const WORKER_STARTS_PER_QUESTION = 2;
+
 function moveKey(move: RunMove): string {
   return `${move.axis}:${move.by}`;
 }
 
 class RunFrameJudge {
-  private link: PlanWorkerLink | null = null;
-  private endpoint: RpcEndpoint<PlanWorkerRequest, PlanWorkerReply> | null = null;
-  private ready: Promise<boolean> | null = null;
+  private opened: Promise<PlanEndpoint | null> | null = null;
   private readonly listeners = new Set<() => void>();
   private outstanding = 0;
   private answers = 0;
@@ -112,20 +118,39 @@ class RunFrameJudge {
     for (const listener of this.listeners) listener();
   }
 
-  private open(): Promise<boolean> {
-    if (this.ready !== null) return this.ready;
-    if (this.link === null && this.starter !== null) this.link = this.starter();
-    const link = this.link;
-    if (link === null) return Promise.resolve(false);
-
-    const endpoint = new RpcEndpoint<PlanWorkerRequest, PlanWorkerReply>(link.port, PLAN_PROTOCOL);
-    this.endpoint = endpoint;
-    this.ready = link.layout.then((module) => {
-      if (module === null) return false;
+  private open(): Promise<PlanEndpoint | null> {
+    if (this.opened !== null) return this.opened;
+    if (this.starter === null) return Promise.resolve(null);
+    const { port, layout } = this.starter();
+    const endpoint: PlanEndpoint = new RpcEndpoint(port, PLAN_PROTOCOL);
+    const opened = layout.then((module) => {
+      if (module === null) return null;
       endpoint.post({ kind: "layout", module });
-      return true;
+      return endpoint;
     });
-    return this.ready;
+    port.addEventListener("error", () => {
+      if (this.opened === opened) this.opened = null;
+      endpoint.close(new Error("the plan worker stopped"));
+    });
+    this.opened = opened;
+    return opened;
+  }
+
+  private async judge(
+    input: RunFrameInput,
+    scene: RunScene,
+    moves: ReadonlyArray<RunMove>,
+  ): Promise<RunVerdict | null> {
+    for (let start = 0; start < WORKER_STARTS_PER_QUESTION; start++) {
+      const encoded = encodeRunInput(scene, moves, input);
+      const endpoint = await this.open();
+      if (endpoint === null) return null;
+      const reply = await endpoint
+        .request({ kind: "judge", input: encoded }, [encoded.buffer])
+        .catch(() => null);
+      if (reply !== null) return reply.kind === "judged" ? decodeRunVerdict(reply.output) : null;
+    }
+    return null;
   }
 
   private send(
@@ -135,24 +160,11 @@ class RunFrameJudge {
     done: (verdict: RunVerdict | null) => void,
   ): void {
     this.outstanding++;
-    const encoded = encodeRunInput(scene, moves, input);
-    void this.open()
-      .then(async (open) => {
-        const endpoint = this.endpoint;
-        if (!open || endpoint === null) return null;
-        const reply = await endpoint.request({ kind: "judge", input: encoded }, [encoded.buffer]);
-        return reply.kind === "judged" ? decodeRunVerdict(reply.output) : null;
-      })
-      .then(
-        (verdict) => {
-          this.outstanding--;
-          done(verdict);
-        },
-        () => {
-          this.outstanding--;
-          done(null);
-        },
-      );
+    const settle = (verdict: RunVerdict | null): void => {
+      this.outstanding--;
+      done(verdict);
+    };
+    void this.judge(input, scene, moves).then(settle, () => settle(null));
   }
 }
 
@@ -187,7 +199,7 @@ export function servePlanRequests(
   });
 }
 
-export function inProcessPlanWorker(): RpcPort {
+export function inProcessPlanWorker(): PlanWorkerPort {
   const channel = new MessageChannel();
   servePlanRequests(channel.port1, async (module) => layoutKernelOf(module));
   channel.port1.start();
