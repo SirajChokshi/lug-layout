@@ -8,7 +8,7 @@ import {
   type LayoutKernel,
   type SnapWindow,
 } from "@brr/domain";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU, type Rot90 } from "@brr/math";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
@@ -200,3 +200,56 @@ it("unloads the holes of my own module once a later build replaces it, and still
   }).toEqual({ collected: true, holes: "unknown", pins: offered });
   expect(offered).toBeGreaterThan(0);
 }, 120_000);
+
+function reachAcross({ holes, model }: BesideAPlacedCopy, window: SnapWindow) {
+  const near = holes.heldPinsAcross(model, window, null)?.near;
+  return near && { min: [...near.min], max: [...near.max] };
+}
+
+function reachPoseByPose({ holes, model }: BesideAPlacedCopy, window: SnapWindow) {
+  const reach = window.cells * STUD_LDU;
+  const reaches = Array.from({ length: window.turns }, (_, turn) =>
+    [-reach, reach].flatMap((dx) =>
+      [-reach, reach].flatMap((dz) =>
+        [-window.plates, window.plates].map((dy) => {
+          const rot = ((window.rot + turn) % 4) as Rot90;
+          const pose = {
+            x: window.x + dx,
+            z: window.z + dz,
+            yPlates: window.yPlates + dy,
+            rot,
+          };
+          const near = holes.heldPins(model, pose, null)?.near;
+          if (!near) throw new Error(`no pins held at ${JSON.stringify(pose)}`);
+          return { min: [...near.min], max: [...near.max] };
+        }),
+      ),
+    ),
+  ).flat();
+  return {
+    min: [0, 1, 2].map((axis) => Math.min(...reaches.map(({ min }) => min[axis] ?? Infinity))),
+    max: [0, 1, 2].map((axis) => Math.max(...reaches.map(({ max }) => max[axis] ?? -Infinity))),
+  };
+}
+
+it("reaches, for a walk's whole window, exactly as far as its farthest poses do one at a time, for my own module alone and carrying a second copy off to one side", () => {
+  const { holes, model } = besideItsCopy;
+  const windows: ReadonlyArray<SnapWindow> = [
+    ACROSS_THE_WALK,
+    { ...ACROSS_THE_WALK, x: -140, z: 60, yPlates: 3, rot: 1, turns: 1 },
+    { ...ACROSS_THE_WALK, x: 20, z: -380, rot: 3, cells: 0, plates: 0, turns: 2 },
+  ];
+  const across = () => windows.map((window) => reachAcross(besideItsCopy, window));
+  const poseByPose = () => windows.map((window) => reachPoseByPose(besideItsCopy, window));
+
+  const alone = { across: across(), poseByPose: poseByPose() };
+  const anchor = { model, pose: { x: 40, z: 0, yPlates: 0, rot: 1 } as const };
+  const beside = { model, pose: { x: 40, z: CHUNK_LDU, yPlates: 6, rot: 2 } as const };
+  holes.carry(anchor, [anchor, beside]);
+  const carrying = { across: across(), poseByPose: poseByPose() };
+  holes.uncarry();
+
+  expect(alone.across).toEqual(alone.poseByPose);
+  expect(carrying.across).toEqual(carrying.poseByPose);
+  expect(carrying.across).not.toEqual(alone.across);
+});
