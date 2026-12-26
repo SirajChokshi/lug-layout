@@ -142,9 +142,14 @@ function byRole(role: string, name: string): HTMLElement {
   return screen.getByRole(role, { name });
 }
 
-function refusalsFrom(outcomes: IOutcomes, target: HTMLElement, key: string): number {
+function refusalsFrom(
+  outcomes: IOutcomes,
+  target: HTMLElement,
+  key: string,
+  init: KeyboardEventInit = {},
+): number {
   const before = outcomes.recent().length;
-  press(target, key);
+  press(target, key, init);
   return outcomes.recent().length - before;
 }
 
@@ -482,6 +487,37 @@ describe("editor keys and focused controls", () => {
       typedIn: [],
       inDialog: [],
       focusedAgain: ["Undo"],
+    });
+  });
+
+  it("takes Ctrl+Z and Cmd+Z for the layout after a choice in a dropdown, but leaves them to a text field and plain letters to the dropdown", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    const owner = createElement(
+      "select",
+      { key: "owner", "aria-label": "Owner" },
+      createElement("option", null, "No owner"),
+      createElement("option", null, "Zoe"),
+    );
+    render(createElement(Layout, { made }, [...CONTROLS, owner]));
+    const dropdown = byRole("combobox", "Owner");
+    const field = byRole("textbox", "X studs");
+    await user.selectOptions(dropdown, "Zoe");
+    dropdown.focus();
+    const undone = (target: HTMLElement, init: KeyboardEventInit): number =>
+      refusalsFrom(made.outcomes, target, "z", init);
+    const fromDropdown = {
+      ctrl: undone(dropdown, { ctrlKey: true }),
+      cmd: undone(dropdown, { metaKey: true }),
+      letterLeft: !press(dropdown, "z"),
+    };
+    field.focus();
+    await user.type(field, "4");
+    expect({ ...fromDropdown, field: undone(field, { ctrlKey: true }) }).toEqual({
+      ctrl: 1,
+      cmd: 1,
+      letterLeft: true,
+      field: 0,
     });
   });
 
