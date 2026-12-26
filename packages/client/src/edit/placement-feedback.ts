@@ -101,6 +101,7 @@ type PlacementGestureView =
       readonly kind: "move" | "paste";
       readonly refusal: string | null;
       readonly placement: PlacementHover | null;
+      readonly heldByOwnTrack?: boolean;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan?: ReadonlyArray<HeldPlanHint>;
       readonly mixedRails?: RailMismatch | null;
@@ -220,6 +221,10 @@ function groupFeedback(view: PlacementView, group: HeldGroupGesture): PlacementF
       };
     }
     const lines = placementLines(hover, placement);
+    if (group.kind !== "train" && group.heldByOwnTrack) {
+      const loose = lines.findIndex((shown) => shown.kind === "loose");
+      if (loose >= 0) lines[loose] = line("lift", "Held by the track that came along");
+    }
     if (mixed !== null) lines.push(line("rails", mixedRailText(mixed)));
     const left = group.kind === "train" ? null : leftJoins(group.leaves);
     if (left !== null && placement.accepted) {
