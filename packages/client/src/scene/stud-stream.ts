@@ -123,6 +123,7 @@ function studStream(
   }
   let stud = 0;
   const primitiveIndex = new Uint8Array(totalStuds);
+  const owner = new Uint32Array(totalStuds);
   const colorIndex = new Uint16Array(totalStuds);
   const matrices = new Float32Array(totalStuds * INSTANCE_MATRIX_FLOATS);
   let count = 0;
@@ -143,6 +144,7 @@ function studStream(
       );
       const code = part.studColors[s] ?? INHERIT_COLOR;
       primitiveIndex[count] = part.studPrimitiveIndex[s] ?? 0;
+      owner[count] = i;
       colorIndex[count] =
         code === INHERIT_COLOR ? (instances.colorIndex[i] ?? 0) : colors.indexOfCode(code);
       count++;
@@ -153,5 +155,6 @@ function studStream(
     primitiveIndex: primitiveIndex.slice(0, count),
     colorIndex: colorIndex.slice(0, count),
     matrices: matrices.slice(0, count * INSTANCE_MATRIX_FLOATS),
+    part: owner.slice(0, count),
   };
 }

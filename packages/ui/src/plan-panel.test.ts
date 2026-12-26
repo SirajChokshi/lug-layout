@@ -13,15 +13,15 @@ import {
   UNCHECKED_PLAN_RULES,
   UNSTATED_OBSTACLE_KIND,
   type HeldItemView,
-  type PlanIssue,
   type IPlanService,
+  type PlanIssue,
 } from "@brr/client";
 import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
-import { createElement, useState, type ReactNode } from "react";
+import { createElement, createRef, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PlanPanel } from "./plan-panel.tsx";
+import { IssueRows, PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
 
 const CHECKS_NOT_MADE = `${UNCHECKED_PLAN_RULES.length} ${UNCHECKED_PLAN_RULES.length === 1 ? "check" : "checks"} not made yet`;
@@ -197,7 +197,7 @@ it("names the field a new table type is refused for, and keeps a library table's
 function fillTables() {
   const button = screen.getByRole("button", { name: /^Fill tables/u });
   if (!(button instanceof HTMLButtonElement)) throw new Error("Fill tables is not a button");
-  return { disabled: button.disabled, tooltip: button.title };
+  return { disabled: button.disabled, label: button.textContent, tooltip: button.title };
 }
 
 function centredWithin(minLdu: number, lengthMm: number, targetLdu: number): boolean {
@@ -375,7 +375,7 @@ it("numbers a room added after another was removed with the lowest number no roo
   expect(plans.plans()[0]?.footprint.rooms.map((room) => room.name)).toEqual(["Room 2", "Room 1"]);
 });
 
-it("says what to hold on Fill tables while it is greyed out for want of a held item, and nothing once one is held", () => {
+it("writes on the Fill tables button itself why it is greyed out, and the fill size once a baseplate is held", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
@@ -384,8 +384,8 @@ it("says what to hold on Fill tables while it is greyed out for want of a held i
   renderPanel(container, { item: "ldraw:3811@2", tables: "ready", queued: null });
 
   expect({ empty, holding: fillTables() }).toEqual({
-    empty: { disabled: true, tooltip: "Hold a baseplate" },
-    holding: { disabled: false, tooltip: "" },
+    empty: { disabled: true, label: "Fill tables: hold a baseplate", tooltip: "Hold a baseplate" },
+    holding: { disabled: false, label: expect.stringMatching(/^Fill tables \(/u), tooltip: "" },
   });
 });
 
@@ -459,6 +459,42 @@ it("says the room's floor has no free spot when Add table can't place a table in
       hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
       tables: 2,
     },
+  });
+});
+
+it("puts each new obstacle on the first free floor from the back wall, clear of the tables, the aisles and the obstacles already there, and at the room's corner only when no floor is free", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    originChunkX: 0,
+    originChunkZ: 0,
+    roomWidthMm: 3200,
+    roomDepthMm: 1280,
+  });
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 0, z: 0, width: 1829, depth: 762 },
+    heightMm: 740,
+  });
+  renderPanel(container);
+  const obstacles = () =>
+    plans.plans()[0]?.footprint.obstacles.map(({ rect }) => [rect.x, rect.z, rect.width]);
+  const addObstacle = screen.getByRole("button", { name: "Add obstacle" });
+  fireEvent.click(addObstacle);
+  fireEvent.click(addObstacle);
+  const onOpenFloor = obstacles();
+  act(() => {
+    plans.updatePlan(planId, { roomWidthMm: 1829, roomDepthMm: 762 });
+  });
+  fireEvent.click(addObstacle);
+
+  expect({ onOpenFloor, crowded: obstacles()?.at(-1) }).toEqual({
+    onOpenFloor: [
+      [1856, 0, 400],
+      [2304, 0, 400],
+    ],
+    crowded: [0, 0, 400],
   });
 });
 
@@ -982,4 +1018,77 @@ it("announces the active plan's verdict as soon as the plan changes, without the
     },
   });
   expect(onAnnex.shown).not.toBe(switched.shown);
+});
+
+function offTheTables(slot: number, entirely: boolean): PlanIssue {
+  return {
+    rule: "fit",
+    severity: "error",
+    placements: [{ chunkKey: 0, slot }],
+    message: `Baseplate ${slot} overhangs the tables.`,
+    overhangMm: 256,
+    overhangShownMm: 256,
+    nearestTableMm: entirely ? 64 : 0,
+    entirelyOffTables: entirely,
+    offTableMm2: 65536,
+  };
+}
+
+function shownIssueRows(issues: ReadonlyArray<PlanIssue>) {
+  const shown: Array<ReadonlyArray<number>> = [];
+  const { container, unmount } = render(
+    createElement(IssueRows, {
+      issues,
+      selection: [],
+      currentRow: createRef<HTMLButtonElement>(),
+      onShow: (placements) => shown.push(placements.map((key) => key.slot)),
+    }),
+  );
+  const rows = () =>
+    [...container.querySelectorAll(".plan-issues > li")].map(
+      (row) => row.querySelector("summary, .plan-issue")?.textContent,
+    );
+  const folded = rows();
+  const fold = container.querySelector("details");
+  if (fold) {
+    fold.open = true;
+    fireEvent(fold, new Event("toggle"));
+    fireEvent.click(within(fold).getByRole("button", { name: /^Select and frame all/u }));
+  }
+  const unfolded = rows();
+  unmount();
+  return { folded, unfolded, shown };
+}
+
+it("folds the placements standing entirely off the tables into one row that selects them all, leaving one that only overhangs, and a lone one off the tables, as rows of their own", () => {
+  const member = shownIssueRows([
+    offTheTables(1, true),
+    offTheTables(2, false),
+    offTheTables(3, true),
+    offTheTables(4, true),
+  ]);
+  const lone = shownIssueRows([offTheTables(1, true), offTheTables(2, false)]);
+
+  expect(member).toEqual({
+    folded: [
+      "Error Baseplate 2 overhangs the tables.",
+      "Error Entirely off the tables · 3 placements",
+    ],
+    unfolded: [
+      "Error Baseplate 2 overhangs the tables.",
+      "Error Entirely off the tables · 3 placements",
+      "Error Baseplate 1 overhangs the tables.",
+      "Error Baseplate 3 overhangs the tables.",
+      "Error Baseplate 4 overhangs the tables.",
+    ],
+    shown: [[1, 3, 4]],
+  });
+  expect(lone).toEqual({
+    folded: ["Error Baseplate 1 overhangs the tables.", "Error Baseplate 2 overhangs the tables."],
+    unfolded: [
+      "Error Baseplate 1 overhangs the tables.",
+      "Error Baseplate 2 overhangs the tables.",
+    ],
+    shown: [],
+  });
 });
