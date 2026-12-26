@@ -458,7 +458,12 @@ fn part_cells<'s, L: Library>(
         .lattice(&baked.instances, &drawn_shapes)
         .map_err(|e| format!("{reference}: {e}"))?;
     let cover = baker
-        .cover(&baked.instances, lattice.as_ref(), CoverShard::WHOLE)
+        .cover(
+            &baked.instances,
+            &drawn_shapes,
+            lattice.as_ref(),
+            CoverShard::WHOLE,
+        )
         .map_err(|e| format!("{reference}: {e}"))?;
     let per_instance = vec![sites; baked.instances.len()];
     let found = unseatable(&baked.instances, &per_instance);
@@ -1387,7 +1392,7 @@ fn run(args: &Args) -> Result<(), String> {
             Some(cached) => (cached["file"].clone(), cached["summary"].clone()),
             None => {
                 let cover = baker
-                    .cover(&drawn, lattice.as_ref(), CoverShard::WHOLE)
+                    .cover(&drawn, &drawn_shapes, lattice.as_ref(), CoverShard::WHOLE)
                     .map_err(|e| format!("{file}: {e}"))?;
                 let pair = (cover_json(&cover), cover_summary(&cover));
                 if let (Some(path), Lod::Standard) = (&cached, args.lod) {
@@ -1545,8 +1550,14 @@ fn run(args: &Args) -> Result<(), String> {
             )
             .map_err(|e| format!("{file}: {e}"))?;
             let whole = overlay.instances;
+            let whole_shapes = whole
+                .iter()
+                .map(|instance| overlay_baker.lattice_shape(&instance.part))
+                .collect::<Result<Vec<LatticeShape>, _>>()
+                .map_err(|e| format!("{file}: {e}"))?;
+            let drawn: Vec<&LatticeShape> = whole_shapes.iter().collect();
             let whole_cover = overlay_baker
-                .cover(&whole, lattice.as_ref(), CoverShard::WHOLE)
+                .cover(&whole, &drawn, lattice.as_ref(), CoverShard::WHOLE)
                 .map_err(|e| format!("{file}: {e}"))?;
             let mut whole_lattice = lattice_json.clone();
             if let Some(lattice) = &lattice {
