@@ -473,6 +473,7 @@ export interface MemberRecords {
   readonly placements: ReadonlyArray<PlacementRecordV2>;
   readonly track: ReadonlyArray<TrackRecordV2>;
   readonly placed: ReadonlyArray<ModelCredit>;
+  readonly laysThirdParty: boolean;
 }
 
 export interface KitContents extends MemberRecords {
@@ -4536,13 +4537,14 @@ export class WorldSession implements IWorldSession {
         if (!kitName.ok) throw new Error(issueText(kitName.issues));
         const read = this.editedWorld().selectionContents();
         if (!read.ok) throw new Error(issueText(read.issues));
-        const { placements, track, placed, imported, trainsLeft } = read.value;
+        const { placements, track, placed, laysThirdParty, imported, trainsLeft } = read.value;
         const shards = worldShards(placements, track);
         const builders = this.roster.contributors();
         const manifest = worldManifest(
           {
             ...this.freshHeader(kitName.value),
             ...(builders.length > 0 ? { contributors: [...builders] } : {}),
+            ...(laysThirdParty ? { allowThirdParty: true } : {}),
           },
           shards.map(shardEntry),
         );

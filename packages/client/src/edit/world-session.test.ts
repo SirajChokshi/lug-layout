@@ -353,7 +353,8 @@ class BaseplateWorld implements IEditedWorld {
 
   selectionContents(): Decoded<KitContents> {
     const placements = worldPlacements(this.world, [BASEPLATE]);
-    return { ok: true, value: { placements, track: [], placed: [], imported: [], trainsLeft: [] } };
+    const kit = { placements, track: [], placed: [], imported: [], trainsLeft: [] };
+    return { ok: true, value: { ...kit, laysThirdParty: false } };
   }
 
   async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
