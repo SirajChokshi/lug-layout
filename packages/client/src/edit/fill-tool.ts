@@ -333,6 +333,31 @@ export class FillTool {
     this.grids = grids;
   }
 
+  layTableTiles(
+    footprint: FillFootprint,
+    rot: number,
+    gridLdu: number,
+    tiles: Int32Array,
+    wanted: number,
+  ): void {
+    this.layTables(footprint, rot, gridLdu, []);
+    const frame = tileFrame(footprint, rot, gridLdu);
+    this.wantedTiles = wanted;
+    for (let t = 0; t + 2 < tiles.length && this.laidTiles < MAX_FILL_TILES; t += 3) {
+      const tile = this.laidTiles;
+      this.tileX[tile] = (tiles[t + 1] ?? 0) + frame.offsetX;
+      this.tileZ[tile] = (tiles[t + 2] ?? 0) + frame.offsetZ;
+      this.tileY[tile] = 0;
+      this.stateAt[tile] = FREE_TILE;
+      this.laidTiles++;
+    }
+  }
+
+  tablePitch(footprint: FillFootprint, rot: number, gridLdu: number): readonly [number, number] {
+    const frame = tileFrame(footprint, rot, gridLdu);
+    return [frame.pitchX / STUD_LDU, frame.pitchZ / STUD_LDU];
+  }
+
   replacing(models: number): void {
     this.replacedModels = models;
   }

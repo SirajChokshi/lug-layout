@@ -165,6 +165,8 @@ import {
   NETWORK_SEAT_WORDS,
   NO_REFILL,
   RefillTiles,
+  topOfEachTable,
+  type TilingTops,
   type KernelConnectorModel,
 } from "@brr/domain";
 import { FootprintColumns, KernelChanges } from "@brr/domain";
@@ -207,6 +209,7 @@ import {
   planeHypotInto,
   writeZeta16NumberStuds,
   writeZeta16Numbers,
+  lduFromMm,
 } from "@brr/math";
 import {
   GHOST_PART_PLAIN,
@@ -16845,14 +16848,73 @@ export class Editor implements IEditor, IEditedWorld {
     if (!fill || !placeable || this.state.readOnly) return;
     if (this.state.mode !== "place" && !this.borrowingFillPlate) return;
     if (planId === null || fill.drafting) return;
-    const tables = this.plans.regionView(planId).tables.map((top) => top.surface);
+    const planTables = this.plans.regionView(planId).tables;
+    const tables = planTables.map((top) => top.surface);
     const plates = this.tablePlates(placeable);
     if (plates === null) return;
+    const plan = this.plans.plans().find((candidate) => candidate.id === planId);
+    const groups = Array.from(
+      topOfEachTable(
+        planTables,
+        this.plans
+          .tableJoints(planId)
+          .filter((joint) => joint.oneTop)
+          .map((joint) => [joint.low, joint.high] as const),
+      ),
+    );
+    const overhang = lduFromMm(plan?.maxOverhangMm ?? 0);
+    const extended = overhang > 0 || groups.some((group, i) => group !== i);
     if (plates.length > 0) {
-      this.commitTableFill(tables, plates, placeable, eventTimeMs);
+      this.commitTableFill(
+        tables,
+        plates,
+        placeable,
+        eventTimeMs,
+        extended ? { groups, overhang, grid: null, existing: [] } : null,
+      );
       return;
     }
-    fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
+    const gridLdu = this.state.fillGridStuds * STUD_LDU;
+    if (extended) {
+      const kernel = this.layoutKernel.kernel;
+      if (!kernel) {
+        const why = explained(layoutModuleError(this.layoutKernel.status));
+        this.update({
+          fillDraft: null,
+          lastFill: {
+            item: placeable.id,
+            placed: 0,
+            refused: 0,
+            alreadyThere: 0,
+            reason: reasonLine(why),
+          },
+        });
+        reportRefused(this.outcomes, FILL, why);
+        return;
+      }
+      const grid = fill.tablePitch(placeable.cells, this.ghostRot, gridLdu);
+      kernel.tilingFill(
+        {
+          held: grid,
+          regions: tables.flatMap((t) => [t.minX, t.minZ, t.maxX, t.maxZ]),
+          blocked: [],
+          plates: [],
+          excluded: [],
+          limit: MAX_FILL_TILES,
+          tops: { groups, overhang, grid, existing: [] },
+        },
+        this.tableCover,
+      );
+      fill.layTableTiles(
+        placeable.cells,
+        this.ghostRot,
+        gridLdu,
+        this.tableCover.tiles,
+        this.tableCover.bare,
+      );
+    } else {
+      fill.layTables(placeable.cells, this.ghostRot, gridLdu, tables);
+    }
     this.fillReplaces = false;
     this.commitFill(fill, placeable, eventTimeMs);
   }
@@ -17194,6 +17256,7 @@ export class Editor implements IEditor, IEditedWorld {
     plates: ReadonlyArray<TilingPlate>,
     held: Placeable,
     eventTimeMs: number,
+    tops: TilingTops | null,
   ): void {
     const kernel = this.layoutKernel.kernel;
     const layerReason = this.layers.activeLayerReason();
@@ -17221,6 +17284,16 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const sizes = plates.flatMap((p) => [p.wide, p.deep, p.preference]);
     const excluded: number[] = [];
+    const topsInput: TilingTops | null = tops
+      ? {
+          ...tops,
+          existing: Array.from(this.placed.models()).flatMap((model) =>
+            isGroundPlate(model.placeable) && model.handle.yPlates === RESTS_ON_TABLE_Y_PLATES
+              ? [model.box.minX, model.box.minZ, model.box.maxX, model.box.maxZ]
+              : [],
+          ),
+        }
+      : null;
     const layer = this.layers.activeLayer();
     const cover = this.tableCover;
     let requests: PlacementRequest[] = [];
@@ -17240,6 +17313,7 @@ export class Editor implements IEditor, IEditedWorld {
           plates: sizes,
           excluded,
           limit: MAX_FILL_TILES,
+          ...(topsInput ? { tops: topsInput } : {}),
         },
         cover,
       );
@@ -17306,7 +17380,7 @@ export class Editor implements IEditor, IEditedWorld {
       for (const word of blocks) blocked.push(word);
       blockedBare += blockedStudsInTables(blocks, tables);
     }
-    const there = this.platesAlreadyOn(tables);
+    const there = topsInput ? (cover.existing ?? 0) : this.platesAlreadyOn(tables);
     const result: FillResult = {
       item: held.id,
       placed: requests.length,

@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 79;
+pub const PROTOCOL: u32 = 80;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -51,6 +51,7 @@ const UNMET_WORDS: usize = 4;
 pub struct State {
     pub(crate) layout: Option<Layout>,
     pub(crate) words: Vec<u32>,
+    pub(crate) staged_words: usize,
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
@@ -203,6 +204,7 @@ impl State {
         Self {
             layout,
             words: Vec::new(),
+            staged_words: 0,
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
@@ -567,6 +569,7 @@ impl State {
     }
 
     pub fn words(&mut self, length: usize) -> usize {
+        self.staged_words = length;
         if self.words.len() < length {
             self.words.resize(length, 0);
         }
