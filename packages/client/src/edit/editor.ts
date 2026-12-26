@@ -23606,8 +23606,8 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  addKitFile(bytes: Uint8Array): Promise<boolean> {
-    return this.session.addKitFile(bytes);
+  addKitFiles(files: ReadonlyArray<ChosenFile>): Promise<boolean> {
+    return this.session.addKitFiles(files);
   }
 
   exportKit(id: string): Promise<ExportedWorld | null> {

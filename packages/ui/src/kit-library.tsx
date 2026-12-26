@@ -2,6 +2,7 @@ import type { EditorSnapshot, IEditor } from "@brr/client";
 import type { KitIndexEntry, KitLibrary as KitLibraryName } from "@brr/schema/world";
 import { memo, useRef, type ChangeEvent } from "react";
 import { downloadBlob } from "./download.ts";
+import { chosenFiles } from "./model-files.ts";
 
 const KIT_FIELDS = ["kits", "readOnly", "status", "storageError"] as const satisfies ReadonlyArray<
   keyof EditorSnapshot
@@ -54,14 +55,9 @@ export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibr
   const stored = snapshot.status === "ready" && snapshot.storageError === null;
   const onAdd = (event: ChangeEvent<HTMLInputElement>): void => {
     const field = event.currentTarget;
-    const file = field.files?.[0];
-    if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.addKitFile(new Uint8Array(buffer)))
-      .finally(() => {
-        field.value = "";
-      });
+    const files = chosenFiles(field.files ?? []);
+    field.value = "";
+    if (files.length > 0) void editor.addKitFiles(files);
   };
   const onDownload = (kit: KitIndexEntry): void => {
     void editor.exportKit(kit.id).then((file) => {
@@ -124,14 +120,15 @@ export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibr
         disabled={!stored}
         onClick={() => input.current?.click()}
       >
-        Add club kit file
+        Add club kit files
       </button>
       <input
         ref={input}
         className="world-import"
         type="file"
         accept=".zip,application/zip"
-        aria-label="Add a club kit file (.brr.zip)"
+        multiple
+        aria-label="Add club kit files (.brr.zip)"
         onChange={onAdd}
       />
     </details>
