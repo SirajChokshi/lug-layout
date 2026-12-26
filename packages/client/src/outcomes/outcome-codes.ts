@@ -68,6 +68,7 @@ export const REASON = {
   storageUnavailable: "lug:storage-unavailable",
   storageFull: "lug:storage-full",
   savesItself: "lug:saves-itself",
+  versionsStay: "lug:versions-stay",
   editorLoading: "lug:editor-loading",
   editorStopped: "lug:editor-stopped",
   readOnly: "lug:read-only",

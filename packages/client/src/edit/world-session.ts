@@ -626,6 +626,7 @@ export interface IWorldFiles {
   worldNameIssue(name: string): string | null;
   newWorld(name: string): Promise<boolean>;
   openWorld(id: string): Promise<boolean>;
+  versionCount(id: string): Promise<number | null>;
   deleteWorld(id: string): Promise<boolean>;
   worldRenameIssue(id: string, name: string): string | null;
   renameWorld(id: string, name: string): Promise<boolean>;
@@ -4001,6 +4002,14 @@ export class WorldSession implements IWorldSession {
     return this.state.worlds.some((world) => world.id === id) ? this.pictures.picture(id) : null;
   }
 
+  async versionCount(id: string): Promise<number | null> {
+    try {
+      return (await this.repository.versions(id)).length;
+    } catch {
+      return null;
+    }
+  }
+
   deleteWorld(id: string): Promise<boolean> {
     return this.fileAction(
       "delete",
@@ -4206,13 +4215,28 @@ export class WorldSession implements IWorldSession {
     try {
       const packed = await this.packWorld();
       const name = this.current?.name ?? "";
+      const id = this.current?.id ?? null;
+      const count = id === null ? 0 : await this.versionCount(id);
+      const staying: Reason[] =
+        count === 0
+          ? []
+          : [
+              {
+                code: REASON.versionsStay,
+                subjects: [],
+                ...(count === null ? {} : { count }),
+              },
+            ];
       return {
         ...packed,
         delivered: () => {
           packed.delivered();
-          this.reportDone(EXPORT, `${quotedName(name)} to ${packed.fileName}`, [
-            { kind: "added", subject: { kind: SUBJECT.file, id: packed.fileName } },
-          ]);
+          this.reportDone(
+            EXPORT,
+            `${quotedName(name)} to ${packed.fileName}`,
+            [{ kind: "added", subject: { kind: SUBJECT.file, id: packed.fileName } }],
+            staying,
+          );
         },
         undelivered: (error) => {
           reportRefused(

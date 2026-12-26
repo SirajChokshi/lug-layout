@@ -252,6 +252,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and saving is tried again with the next change, and File > Export the world keeps them now",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
+  [REASON.versionsStay]: ({ count }) =>
+    count === undefined
+      ? "any named versions it has stay in this browser"
+      : `its ${count === 1 ? "named version stays" : `${count} named versions stay`} in this browser`,
   [REASON.editorLoading]: "the editor is still loading",
   [REASON.editorStopped]: "the editor isn't running; reload the page",
   [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
