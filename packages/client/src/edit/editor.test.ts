@@ -50335,6 +50335,60 @@ it("outlines, under a read-only tab's still pointer, the piece the holding tab l
   expect(afterSave).toEqual(holderSees);
 }, 120_000);
 
+it("keeps a comparison shown in a read-only tab when the holding tab saves, and recounts it from the reloaded world", async () => {
+  const locks = new SharedWorldLocks();
+  const origin = new IDBFactory();
+  const holder = await anotherTab(origin, locks);
+  const held = holder.editor.snapshot().world?.id ?? "";
+  const layStraight = (x: number) => {
+    holder.editor.chooseItem(LAID_STRAIGHT);
+    holder.backend.aim(x, 0);
+    holder.editor.pointerMove(0, 0);
+    holder.editor.click(0, 0, 0);
+    holder.editor.chooseItem(null);
+  };
+  const saved = () => vi.waitFor(() => expect(holder.session.view().unsavedEdits).toBe(false));
+  layStraight(0);
+  await saved();
+  await holder.editor.saveVersion("One straight");
+  const reader = await anotherTab(origin, locks);
+  await reader.editor.openWorld(held);
+  const compared = await reader.editor.compareWithVersion(
+    reader.editor.versions[0]?.version ?? null,
+  );
+  await nextMicrotask();
+  const before = reader.editor.comparison;
+
+  layStraight(3_200);
+  await saved();
+  await vi.waitFor(() => expect(reader.editor.dump().laidTrack).toHaveLength(2));
+  await nextMicrotask();
+
+  expect({ compared, readOnly: reader.session.view().readOnly, before }).toMatchObject({
+    compared: true,
+    readOnly: true,
+    before: { name: "One straight", added: 0, removed: 0, moved: 0 },
+  });
+  expect(reader.editor.comparison).toEqual({ ...before, added: 1 });
+
+  await holder.editor.saveVersion("Two straights");
+  await holder.editor.removeVersion(holder.editor.versions[0]?.version ?? 0);
+  layStraight(6_400);
+  await saved();
+  await vi.waitFor(() => expect(reader.editor.dump().laidTrack).toHaveLength(3));
+  await vi.waitFor(() => expect(reader.editor.comparison).toBeNull());
+  expect(reader.editor.versions.map((version) => version.name)).toEqual(["Two straights"]);
+
+  await reader.editor.compareWithVersion(reader.editor.versions[0]?.version ?? null);
+  await nextMicrotask();
+  expect(reader.editor.comparison?.name).toBe("Two straights");
+  await reader.editor.newWorld("Another world");
+  await nextMicrotask();
+  expect(reader.editor.snapshot().world?.name).toBe("Another world");
+  expect(reader.editor.comparison).toBeNull();
+  expect(reader.editor.versions).toEqual([]);
+}, 120_000);
+
 const RENAMED_DURING_A_FAILED_OPEN = "Renamed during a failed open";
 
 it("stores a print sheet set edit made while opening another stored world runs and then fails to the world still shown, whose lease it still holds, so what's shown is what's stored", async () => {
