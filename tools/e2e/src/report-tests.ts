@@ -1,5 +1,6 @@
 interface ReportResult {
   readonly duration: number;
+  readonly status?: string;
 }
 
 interface ReportSpec {
@@ -50,11 +51,18 @@ function refusePrefixes(tests: ReadonlyArray<ReportTest>): void {
   }
 }
 
-export function reportTests(report: Report): ReadonlyArray<ReportTest> {
+export function reportTests(report: Report, passedOnly = false): ReadonlyArray<ReportTest> {
   const tests: ReportTest[] = [];
   const walk = (suite: ReportSuite, path: ReadonlyArray<string>): void => {
     const here = suite.title === "" ? path : [...path, nameable(suite.title, path)];
     for (const spec of suite.specs ?? []) {
+      const attempts = spec.tests.flatMap((test) => test.results);
+      if (
+        passedOnly &&
+        (attempts.length === 0 || attempts.some((result) => result.status !== "passed"))
+      ) {
+        continue;
+      }
       tests.push({
         id: [...here, nameable(spec.title, here)].join(SEPARATOR),
         milliseconds: spec.tests
