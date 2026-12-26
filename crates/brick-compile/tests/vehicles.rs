@@ -325,6 +325,63 @@ fn my_trains_turned_to_thirty_and_forty_five_degrees_part_into_the_same_cars_whe
     }
 }
 
+const STUDDED_BOGIE_PLATE_FRAMES: [(&str, &str, [&str; 2]); 3] = [
+    (
+        "1 0 0 0 1 0 0 0 1",
+        "1 0 0 0 1 0 0 0 1",
+        ["30 0 0", "-30 0 0"],
+    ),
+    (
+        "1 0 0 0 -1 0 0 0 -1",
+        "1 0 0 0 -1 0 0 0 -1",
+        ["30 0 0", "-30 0 0"],
+    ),
+    (
+        "0 -1 0 1 0 0 0 0 1",
+        "0 1 0 -1 0 0 0 0 1",
+        ["0 30 0", "0 -30 0"],
+    ),
+];
+
+#[test]
+fn a_bogie_plate_with_studs_beside_its_pin_turns_on_that_pin_however_its_own_file_is_turned() {
+    for (inside, placed, studs) in STUDDED_BOGIE_PLATE_FRAMES {
+        let plate = format!(
+            "1 16 0 0 0 {inside} 4092a.dat\n{}",
+            studs
+                .map(|at| format!("1 16 {at} {inside} stud.dat\n"))
+                .concat()
+        );
+        let text = FIRST_WAGON.replace(
+            "1 0 0 0 1 0 0 0 1 4092a.dat",
+            &format!("{placed} my-studded-bogie-plate.dat"),
+        );
+        let vehicles = Pipeline::new()
+            .with_part(
+                "parts/my-studded-bogie-plate.dat",
+                &part("my-studded-bogie-plate.dat", &plate),
+            )
+            .vehicles(&text)
+            .expect("the wagon is read");
+
+        assert_eq!(
+            vehicles
+                .iter()
+                .map(|vehicle| (
+                    vehicle
+                        .bogies
+                        .iter()
+                        .map(|bogie| (bogie.pivot[0], bogie.axles.len()))
+                        .collect::<Vec<_>>(),
+                    vehicle.fixed_axles.len()
+                ))
+                .collect::<Vec<_>>(),
+            vec![(vec![(140.0, 2), (-140.0, 2)], 0)],
+            "a plate whose own file is turned by {inside}"
+        );
+    }
+}
+
 #[test]
 fn a_buffer_beam_pinned_on_a_bogie_turns_with_that_bogie() {
     let text = format!(
