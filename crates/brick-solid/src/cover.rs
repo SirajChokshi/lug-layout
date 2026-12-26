@@ -229,6 +229,10 @@ impl PartSolid {
             .collect()
     }
 
+    pub fn bounds(&self) -> [Vec3; 2] {
+        [self.min, self.max]
+    }
+
     pub fn points(&self, matrix: Affine) -> impl Iterator<Item = Vec3> + '_ {
         self.triangles
             .iter()
