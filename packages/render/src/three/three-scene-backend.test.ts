@@ -4165,7 +4165,7 @@ const SEE_THROUGH_INDEX = 2;
 const PLAIN_AND_SEE_THROUGH_SRGB = Uint8Array.of(200, 0, 0, 0, 0, 200, 201, 26, 9);
 const EDGE_ID_MODULUS = 2048;
 const HELD_ITEM = 7;
-const MOST_MERGED_BYTES = 48_000_000;
+const MOST_MERGED_BYTES = 64_000_000;
 const MOST_MERGED_VEHICLE_BYTES = 24_000_000;
 const HEAVY_TRIANGLES = 550;
 const HEAVY_PARTS = 40;
@@ -4174,10 +4174,10 @@ const MOST_MERGING_FRAMES = 60;
 const HEAVY_ROW_CHUNKS = 30;
 const HEAVY_ROW_CHUNKS_APART_LDU = CHUNK_LDU / 8;
 const HEAVY_ROW_LEAVES_MID_LDU = 11 * CHUNK_LDU;
-const HEAVY_SQUARE_CHUNKS = 5;
+const HEAVY_SQUARE_CHUNKS = 6;
 const HEAVY_SQUARE_VIEW_RISE = 3_000;
-const HALF_FITTING_CHUNKS = 16;
-const SMALL_ROW_CHUNKS_PAST_BIG_SHARE = 17;
+const HALF_FITTING_CHUNKS = 20;
+const SMALL_ROW_CHUNKS_PAST_BIG_SHARE = 22;
 const HEAVY_NEIGHBOUR_LDU = 4.5 * CHUNK_LDU;
 const CLOSE_TO_HEAVY_CHUNK_LDU = 300;
 const OUT_OF_SIGHT_LDU = 1_000 * CHUNK_LDU;
@@ -4205,6 +4205,12 @@ function printedPart(id: string, size: number): PartAsset {
 function restingBackend(
   parts: ReadonlyArray<PartAsset> = [part("a", 20), printedPart("b", 30)],
 ): ThreeSceneBackend {
+  const backend = restingBackendBeforeFarStuds(parts);
+  backend.setFarStuds([stud()]);
+  return backend;
+}
+
+function restingBackendBeforeFarStuds(parts: ReadonlyArray<PartAsset>): ThreeSceneBackend {
   vi.useFakeTimers({ toFake: ["performance"] });
   const backend = new ThreeSceneBackend();
   backend.setPalette({
@@ -4215,7 +4221,6 @@ function restingBackend(
       [CLEAR_RED, { srgb: 0xc91a09, alpha: TRANSLUCENT }],
     ]),
   });
-  backend.setFarStuds([stud()]);
   backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
   backend["renderer"] = {
     info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
@@ -4391,25 +4396,29 @@ function geometryBytes(geometry: BufferGeometry): number {
   );
 }
 
-describe("a mid or far chunk whose rows have rested", () => {
+describe("a chunk whose rows have rested", () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("draws its plain parts and their fixed-colour faces as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, and leaves its see-through parts and faces and its studs in their own rows", () => {
-    const backend = restingBackend();
-    backend.setChunk(1, handedAndSeeThroughChunk());
-    backend.renderFrame(frameStats());
-    const rows = chunkMeshes(backend);
-    const before = { kinds: drawnKinds(rows), triangles: drawnPartTriangles(rows) };
+  it.each<ChunkTier>(["near", "mid"])(
+    "draws its plain parts and their fixed-colour faces at %s as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, and leaves its see-through parts and faces and its studs in their own rows",
+    (tier) => {
+      const backend = restingBackend();
+      backend.forceTier(tier);
+      backend.setChunk(1, handedAndSeeThroughChunk());
+      backend.renderFrame(frameStats());
+      const rows = chunkMeshes(backend);
+      const before = { kinds: drawnKinds(rows), triangles: drawnPartTriangles(rows) };
 
-    rest(backend);
+      rest(backend);
 
-    expect(before.kinds.plainRows).toBeGreaterThan(1);
-    const drawn = chunkMeshes(backend);
-    expect(drawnKinds(drawn)).toEqual({ ...before.kinds, merged: 1, plainRows: 0 });
-    expect(drawnPartTriangles(drawn)).toEqual(before.triangles);
-  });
+      expect(before.kinds.plainRows).toBeGreaterThan(1);
+      const drawn = chunkMeshes(backend);
+      expect(drawnKinds(drawn)).toEqual({ ...before.kinds, merged: 1, plainRows: 0 });
+      expect(drawnPartTriangles(drawn)).toEqual(before.triangles);
+    },
+  );
 
   it("asks for no frame until its rows have rested, and for none once they are merged", () => {
     const backend = restingBackend();
@@ -4557,6 +4566,16 @@ describe("a mid or far chunk whose rows have rested", () => {
         backend.forceTier("mid");
       },
     },
+    {
+      how: "goes from near to mid",
+      from: "near",
+      change: (backend) => backend.forceTier("mid"),
+    },
+    {
+      how: "goes from mid to near",
+      from: "mid",
+      change: (backend) => backend.forceTier("near"),
+    },
   ])("merges the rows it then draws when it $how halfway through merging", ({ from, change }) => {
     const backend = restingBackend();
     backend.forceTier(from);
@@ -4574,27 +4593,47 @@ describe("a mid or far chunk whose rows have rested", () => {
     expect(drawnPartTriangles(drawn)).toEqual(expected.triangles);
   });
 
-  it("draws its merged mesh again on returning to mid, and disposes it once when the chunk is removed", () => {
+  it("keeps one merged mesh for near and one for mid, draws each again on returning, and disposes both once when the chunk is removed", () => {
     const backend = restingBackend();
     backend.setChunk(1, handedAndSeeThroughChunk());
-    rest(backend);
-    const [merged] = mergedMeshes(backend);
-    if (!merged) throw new Error("the chunk wasn't merged");
-    const disposed = vi.fn<() => void>();
-    merged.geometry.addEventListener("dispose", disposed);
-    backend.forceTier("near");
-    backend.forceTier("mid");
-    const returned = mergedMeshes(backend);
-    const keptWhileAway = disposed.mock.calls.length;
+    const restedAt = (tier: ChunkTier) => {
+      backend.forceTier(tier);
+      rest(backend);
+      const [merged] = mergedMeshes(backend);
+      if (!merged) throw new Error(`the chunk wasn't merged at ${tier}`);
+      return merged;
+    };
+    const returnedTo = (tier: ChunkTier) => {
+      backend.forceTier(tier);
+      return mergedMeshes(backend);
+    };
+    const kept = [restedAt("mid"), restedAt("near")];
+    const disposed = vi.fn<(which: number) => void>();
+    kept.forEach(({ geometry }, i) => geometry.addEventListener("dispose", () => disposed(i)));
+    const returned = [...returnedTo("mid"), ...returnedTo("near")];
+    const disposedWhileAway = disposed.mock.calls.length;
 
     backend.deleteChunk(1);
 
-    expect({
-      same: returned.length === 1 && returned[0] === merged,
-      keptWhileAway,
-      disposed: disposed.mock.calls.length,
-      left: mergedMeshes(backend).length,
-    }).toEqual({ same: true, keptWhileAway: 0, disposed: 1, left: 0 });
+    expect(kept[0]).not.toBe(kept[1]);
+    expect(returned.map((mesh) => kept.indexOf(mesh))).toEqual([0, 1]);
+    expect(disposedWhileAway).toBe(0);
+    expect(disposed.mock.calls).toEqual([[0], [1]]);
+    expect(mergedMeshes(backend)).toEqual([]);
+  });
+
+  it("isn't merged before the far studs have loaded, which rebuild every chunk", () => {
+    const backend = restingBackendBeforeFarStuds([part("a", 20), printedPart("b", 30)]);
+    backend.forceTier("near");
+    backend.setChunk(1, handedAndSeeThroughChunk());
+    rest(backend);
+    const before = mergedMeshes(backend).length;
+
+    backend.setFarStuds([stud()]);
+    rest(backend);
+
+    expect(before).toBe(0);
+    expect(mergedMeshes(backend)).toHaveLength(1);
   });
 
   it("keeps merged meshes within their memory budget however many chunks rest, taking room for the chunks in view from those that have left mid", () => {
@@ -4652,7 +4691,10 @@ describe("a mid or far chunk whose rows have rested", () => {
     expect(withSmall).toBeLessThanOrEqual(MOST_MERGED_BYTES);
   });
 
-  it("merges the rows a chunk had to leave out once there is room for all of them", () => {
+  it.each<{ readonly when: string; readonly tiers: ReadonlyArray<ChunkTier> }>([
+    { when: "once there is room for all of them", tiers: [] },
+    { when: "after a look from near too", tiers: ["near", "mid"] },
+  ])("merges the rows a chunk had to leave out $when", ({ tiers }) => {
     const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
     const backend = restingBackend(parts);
     const chunk = chunkWith(
@@ -4669,11 +4711,41 @@ describe("a mid or far chunk whose rows have rested", () => {
     const first = keys.slice(0, HALF_FITTING_CHUNKS / 2);
     const left = keys.slice(HALF_FITTING_CHUNKS / 2);
 
+    for (const tier of tiers) {
+      backend.forceTier(tier);
+      rest(backend);
+    }
     for (const key of first) backend.deleteChunk(key);
     rest(backend);
 
     expect(crowded.length).toBeGreaterThan(1);
     expect(left.map(drawnBy)).toEqual(left.map(() => ({ merged: 1, rows: 0 })));
+  });
+
+  it("draws its whole mid mesh at once on returning from near, where it had to leave rows out", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    backend.setPartMeshes(
+      parts.map((_, index) => ({ index, level: "far", part: part(`light ${index}`, 20) })),
+    );
+    const chunk = chunkWith(parts.flatMap((_, i) => [{ part: i }, { part: i }]));
+    const keys = Array.from({ length: HALF_FITTING_CHUNKS }, (_, key) => key);
+    const drawn = () =>
+      keys.map((key) => {
+        const kinds = drawnKinds(shownMeshes(placedRecord(backend, key).group));
+        return { merged: kinds.merged, rows: kinds.plainRows };
+      });
+    for (const key of keys) backend.setChunk(key, chunk);
+    rest(backend);
+    backend.forceTier("near");
+    rest(backend);
+    const near = drawn();
+
+    backend.forceTier("mid");
+    backend.renderFrame(frameStats());
+
+    expect(near.filter(({ merged, rows }) => merged > 0 && rows > 0)).not.toEqual([]);
+    expect(drawn()).toEqual(keys.map(() => ({ merged: 1, rows: 0 })));
   });
 
   it("keeps a hidden merged mesh when dropping it wouldn't make room for a big row", () => {
