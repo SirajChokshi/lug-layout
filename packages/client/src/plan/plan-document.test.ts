@@ -78,6 +78,28 @@ describe("plan document", () => {
     expect(withPlanState(document, state.value)).toEqual(document);
   });
 
+  it("saves plans onto a plan layer still listed when the plan layer the world opened with was removed, whether or not its id now names another layer", () => {
+    const opened = withPlanState(
+      { layers: [BASE_LAYER, NOTES_LAYER] },
+      { ...NO_PLANS, regions: [SHOW_FLOOR] },
+    );
+    const gone = opened.plans?.[0]?.layer ?? -1;
+    const kept = opened.layers.filter((layer) => layer.id !== gone);
+    const reused = [{ ...NOTES_LAYER, id: gone, name: "Scenery", kind: "parts" as const }, ...kept];
+    const later = { ...NOTES_LAYER, id: gone + 1, name: "More tables", kind: "plan" as const };
+    const state = { ...NO_PLANS, regions: [SHOW_FLOOR] };
+    const saved = [kept, reused, [...reused, later]].map((layers) => {
+      const document = withPlanState({ ...opened, layers }, state);
+      const layer = document.plans?.[0]?.layer;
+      return document.layers.find((row) => row.id === layer)?.kind;
+    });
+
+    expect(saved).toEqual(["plan", "plan", "plan"]);
+    expect(withPlanState({ ...opened, layers: [...reused, later] }, state).plans?.[0]?.layer).toBe(
+      later.id,
+    );
+  });
+
   it("puts a world's first plan on a new Tables layer under the others with the lowest free id, and keeps that layer once its plans are gone", () => {
     const document: WorldDocument = { layers: [BASE_LAYER, NOTES_LAYER] };
 
