@@ -14971,7 +14971,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): ViewUpdate {
     this.dropQueuedGroup();
     const joins = edit.step === "do" ? this.joinsBefore(edit) : null;
-    this.tracks.edited(edit.step === "redo" ? edit.track : null);
+    this.tracks.edited(edit);
     this.hoverStale = true;
     if (edit.plan) this.plans.restore(edit.plan.after);
     if (edit.notes) this.annotations.restore(edit.notes.after);

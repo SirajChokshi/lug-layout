@@ -20197,6 +20197,43 @@ it("saves the world without a track run once it is undone, and with it again onc
   await vi.waitFor(() => expect(repository.storedTrack()).toBe(laid));
 }, 120_000);
 
+async function unsupportedLay() {
+  const { editor, backend } = await startEditor([]);
+  await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
+  await supportChecked(editor);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, -48 * STUD], [0, -16 * STUD]);
+  editor.extendTrack("straight", 0);
+  const laid = toolHints(editor.snapshot());
+  expect(laid.title).toBe("Laid unsupported");
+  return { editor, laid };
+}
+
+it("drops the warning about a laid piece once Ctrl+Z takes the piece back, and gives it again when Ctrl+Y lays it", async () => {
+  const { editor, laid } = await unsupportedLay();
+  editor.undo(0);
+  const undone = toolHints(editor.snapshot());
+  editor.redo(0);
+  const redone = toolHints(editor.snapshot());
+
+  expect(undone).not.toMatchObject({ title: laid.title });
+  expect(undone).not.toMatchObject({ detail: laid.detail });
+  expect(redone).toMatchObject({ tone: laid.tone, title: laid.title, detail: laid.detail });
+}, 120_000);
+
+it("names each next piece the builder steps to right after a lay that left a warning", async () => {
+  const { editor } = await unsupportedLay();
+  const choices = editor.snapshot().track?.extend?.choices.map(({ kind }) => kind) ?? [];
+  const titles = choices.map(() => {
+    editor.cycleTrackChoice(1);
+    return toolHints(editor.snapshot()).title;
+  });
+
+  expect(choices).toEqual(expect.arrayContaining(["straight", "left", "right"]));
+  expect(titles).toEqual(titles.map(() => expect.stringMatching(/^Next/u)));
+  expect(new Set(titles).size).toBe(choices.length);
+}, 120_000);
+
 function importReport(
   fileName: string,
   instanceCount: number,
@@ -46939,6 +46976,25 @@ it("stops saying what the last lay did once another track tool is chosen, so tra
     afterLaying: "Laid, end left open",
   });
   expect(toolHints(editor.snapshot()).title).toBe("Next piece: straight");
+}, 180_000);
+
+it("restores the warning about an open end when a drawn run is undone and redone", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  await placer(editor, backend)(ROAD_STRAIGHT, 0, 64 * STUD);
+  await supportChecked(editor);
+  const draw = trackDrawer(editor, backend);
+  draw([0, 16 * STUD], [0, 32 * STUD]);
+  draw([0, 112 * STUD], [0, 96 * STUD]);
+  draw([0, 32 * STUD], [0, 96 * STUD]);
+  const laid = toolHints(editor.snapshot());
+  editor.undo(0);
+  const undone = toolHints(editor.snapshot());
+  editor.redo(0);
+  const redone = toolHints(editor.snapshot());
+
+  expect(laid.title).toBe("Laid, end left open");
+  expect(undone.title).not.toBe("Laid, end left open");
+  expect(redone).toMatchObject({ tone: laid.tone, title: laid.title, detail: laid.detail });
 }, 180_000);
 
 it("forgets how many piers the last run built when a new world opens", async () => {
