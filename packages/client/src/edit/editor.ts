@@ -24745,7 +24745,9 @@ export class Editor implements IEditor, IEditedWorld {
     this.facts.noteTrackChanged();
     this.queueFactFlush();
     this.rehover();
-    this.refreshTrackPreview();
+    const drag = this.tracks.refreshDragPreview(this.state.mode === "track");
+    if (drag) this.update(drag);
+    else this.refreshTrackPreview();
     this.replayShapesWaits();
     this.replayHandSwap();
   }
