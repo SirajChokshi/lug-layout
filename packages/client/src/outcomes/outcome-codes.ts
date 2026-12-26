@@ -118,6 +118,7 @@ export const REASON = {
   importRefused: "lug:import-refused",
   notAModelFile: "lug:not-a-model-file",
   worldFile: "lug:world-file",
+  planFile: "lug:plan-file",
   heldOfImported: "lug:held-of-imported",
   importRunning: "lug:import-running",
   importCancelled: "lug:import-cancelled",
