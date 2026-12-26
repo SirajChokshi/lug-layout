@@ -117,21 +117,23 @@ jobs:
           key: ${{ needs.bundle.outputs.key }}
       - uses: ./.github/actions/ldraw-inputs
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm lint
+        uses: ./.github/actions/web-checks-cache
+      - if: ${{ matrix.part == 'code' }}
+        run: pnpm turbo run '//#lint'
       - if: ${{ matrix.part == 'code' }}
         name: TypeScript engine files and imports only shrink
         run: pnpm lint:engine --base HEAD^1
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm lint:boundaries
+        run: pnpm turbo run '//#lint:boundaries'
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm check:strip-only
+        run: pnpm turbo run '//#check:strip-only'
       - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm lint:rust
       - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         name: The core crates and the importer's frozen app code only tighten
         run: pnpm lint:rust-ratchet --base HEAD^1
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm format:check
+        run: pnpm turbo run '//#format:check'
       - if: ${{ matrix.part == 'code' }}
         run: pnpm check:infra
       - if: ${{ matrix.part == 'wasm' && needs.bundle.outputs.verify-rust != 'false' }}
@@ -171,6 +173,10 @@ jobs:
         run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
       - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run typecheck build
+      - if: ${{ matrix.part == 'code' }}
+        uses: ./.github/actions/web-checks-cache
+        with:
+          mode: save
       - if: ${{ matrix.part == 'code' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' || needs.bundle.outputs.verify-code != 'false') }}
         run: pnpm --filter @brr/asset-pipeline part-faces-parity
       - if: ${{ matrix.part == 'tests' && needs.bundle.outputs.verify-code != 'false' }}
@@ -281,6 +287,7 @@ jobs:
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
       - uses: ./.github/actions/lavapipe
+      - uses: ./.github/actions/web-checks-cache
       - id: e2e
         name: Run this shard's tests, dealt to the shards one test at a time by their measured seconds in tools/e2e/test-seconds.json
         run: pnpm turbo run e2e

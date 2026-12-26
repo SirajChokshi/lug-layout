@@ -116,7 +116,10 @@ describe("verify's parts", () => {
   });
 
   it("runs each command once", () => {
-    const commands = work.map((step) => step.work);
+    const commands = work.map((step) => {
+      const mode = /^\s+mode:\s*(\S+)\s*$/m.exec(step.text)?.[1];
+      return mode === undefined ? step.work : `${step.work} ${mode}`;
+    });
 
     expect(commands.filter((command, at) => commands.indexOf(command) !== at)).toEqual([]);
   });

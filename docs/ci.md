@@ -40,6 +40,10 @@ Every part restores the Rust cache `v0-rust-verify-…` and none saves it, becau
 
 `e2e` runs twenty shards and `client-tests` eight. Both take their count from the matrix (`strategy.job-total`), so changing the list is the whole change. The library bake drive runs on e2e shard 2.
 
+`main` saves Turbo's TypeScript, lint, engine and web build results, together with TypeScript's incremental files, in `web-checks-v1-…` (`.github/actions/web-checks-cache`). Later runs restore that cache, and Turbo reruns every task whose inputs changed. Locally, `pnpm typecheck` reuses TypeScript's incremental files after an edit, and `pnpm turbo run '//#lint'` reuses a previous lint result.
+
+Only a full dependency install on `main` saves the pnpm store, so the saved store contains every workspace package. Deployment jobs restore that store without saving it.
+
 ## What waits for `main`
 
 A landing group runs lint, typecheck and builds, the client tests its files reach, the tests of the packages it reaches, the Rust tests when Rust changed, the pipeline checks when the pipeline changed, and the core browser tests with any spec it edits. Its `check` job's log lists what it left to `main`: the other client and browser tests, the held-out models, and the whole-library, parity and WASM sweeps.

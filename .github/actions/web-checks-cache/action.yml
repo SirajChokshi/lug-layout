@@ -1,0 +1,34 @@
+name: Web checks cache
+description: Restores or saves Turbo's TypeScript, lint and web build results. Only main saves them.
+inputs:
+  mode:
+    description: restore or save
+    required: false
+    default: restore
+runs:
+  using: composite
+  steps:
+    - if: ${{ inputs.mode == 'restore' }}
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: .cache/web-checks
+        key: web-checks-v1-${{ runner.os }}-${{ github.sha }}
+        restore-keys: web-checks-v1-${{ runner.os }}-
+    - if: ${{ inputs.mode == 'restore' }}
+      shell: bash
+      run: node .github/actions/web-checks-cache/cache.mjs restore
+    - if: ${{ inputs.mode == 'save' && github.ref == 'refs/heads/main' }}
+      id: existing
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: .cache/web-checks
+        key: web-checks-v1-${{ runner.os }}-${{ github.sha }}
+        lookup-only: true
+    - if: ${{ inputs.mode == 'save' && github.ref == 'refs/heads/main' && steps.existing.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: node .github/actions/web-checks-cache/cache.mjs save
+    - if: ${{ inputs.mode == 'save' && github.ref == 'refs/heads/main' && steps.existing.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: .cache/web-checks
+        key: web-checks-v1-${{ runner.os }}-${{ github.sha }}
