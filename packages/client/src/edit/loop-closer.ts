@@ -1,8 +1,8 @@
 import { runMoves, type DrawingKit, type TrackMove } from "@brr/domain";
 import type { Pose16 } from "@brr/math";
-import { joinCandidates, type ExtensionJoin } from "./track-extension.ts";
+import type { ExtensionJoin, ExtensionSite } from "./track-extension.ts";
 
-export interface LoopCloserSite {
+export interface LoopCloserSite extends Pick<ExtensionSite, "joinTargets"> {
   readonly kit: DrawingKit;
   endPoses(): ReadonlyArray<Pose16>;
   endHeight(end: number): number;
@@ -106,8 +106,8 @@ export class LoopCloser {
     const count = ends.length;
     const seen = new Set<number>();
     const pairs: EndPair[] = [];
-    for (let from = 0; from < count; from++) {
-      for (const { index: to, distanceLdu } of joinCandidates(ends, from, this.site.kit)) {
+    for (const [from, targets] of this.site.joinTargets(ends, null).entries()) {
+      for (const { index: to, distanceLdu } of targets) {
         const pair = Math.min(from, to) * count + Math.max(from, to);
         if (seen.has(pair)) continue;
         seen.add(pair);

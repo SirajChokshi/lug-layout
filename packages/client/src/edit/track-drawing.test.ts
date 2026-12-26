@@ -43,6 +43,7 @@ import {
   zeta16,
   zeta16Direction,
   zeta16ToStuds,
+  rotateZeta16,
   type Pose16,
 } from "@brr/math";
 import type { TrackShape } from "@brr/schema/bundle";
@@ -4024,11 +4025,11 @@ async function importedTrack(
   loader: IPartBundleLoader,
   bundle: PartBundle,
   fileName: string,
-  file: URL,
+  file: URL | string,
 ): Promise<TrackInstances> {
   const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
     fileName,
-    await readFile(file, "utf8"),
+    typeof file === "string" ? file : await readFile(file, "utf8"),
   );
   const partIndex = Array.from(imported.partIndex.subarray(0, imported.instanceCount), (part) => {
     const id = imported.partIds[part];
@@ -4257,6 +4258,54 @@ it.each([
     });
   },
 );
+
+it("closes the parallel lines of a user's imported file with a half circle, and finds the same ends at every heading", async () => {
+  const loader = container.get(PART_BUNDLE_LOADER);
+  const bundle = await loader.load("standard", (part) => part.role === "track");
+  const apart = HALF_TURN_CURVES * 10;
+  const text = [
+    "0 My parallel track lines",
+    "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    `1 16 ${STRAIGHT_STUDS * STUD_LDU} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 16 0 0 ${apart * STUD_LDU} 1 0 0 0 1 0 0 0 1 74746.dat`,
+    `1 16 ${STRAIGHT_STUDS * STUD_LDU} 0 ${apart * STUD_LDU} 1 0 0 0 1 0 0 0 1 74746.dat`,
+  ].join("\n");
+  const instances = await importedTrack(loader, bundle, "my-parallel-track-lines.ldr", text);
+  const track = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const frame = latticeFrame(0, 0, 0);
+  if (!frame) throw new Error("the origin is not on the lattice");
+  const held = heldPieces(track, frame, LAID_STRAIGHT_PLATES);
+  layout.syncHeld(held, [carrierAtOrigin(held.length)]);
+  layout.closer.advance(Number.POSITIVE_INFINITY);
+  const offers = layout.loops().closures;
+
+  expect(layout.openEnds()).toHaveLength(4);
+  expect(offers.map((offer) => offer.pieces)).toEqual([HALF_TURN_CURVES, HALF_TURN_CURVES]);
+  const [first] = offers;
+  if (!first) throw new Error("the imported lines have no closing offer");
+  expect(layOffer(layout, first.key)).toEqual({
+    joinsGoal: true,
+    endsClosed: 2,
+    joinsAdded: HALF_TURN_CURVES + 1,
+    laid: HALF_TURN_CURVES,
+  });
+
+  const across = zeta16([0n, 0n, 0n, 0n, BigInt(apart), 0n, 0n, 0n]);
+  const along = zeta16([BigInt(STRAIGHT_STUDS), 0n, 0n, 0n, 0n, 0n, 0n, 0n]);
+  for (let heading = 0; heading < 2 * HALF_TURN_16; heading++) {
+    const ends = [
+      pose16(zeta16([0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n]), heading),
+      pose16(rotateZeta16(across, heading), heading),
+      pose16(rotateZeta16(along, heading), heading),
+      pose16(rotateZeta16(addZeta16(across, along), heading), heading + HALF_TURN_16),
+    ];
+    const all = layout.joinTargets(ends, null);
+    expect(all[0]?.map((target) => target.index)).toEqual([2, 1]);
+    expect(layout.joinTargets(ends, 0)).toEqual([all[0]]);
+  }
+});
+
 const PLASTIC_CURVE = "ldraw:53400";
 const SWAP_OFF_GRID = pose16(zeta16([3n, 1n, 0n, -2n, 5n, 0n, 1n, 0n]), 3);
 const SWAP_RAISED_PLATES = 2;

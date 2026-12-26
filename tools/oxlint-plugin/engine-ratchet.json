@@ -29,7 +29,6 @@
     "packages/client/src/edit/field-closures.ts": 140,
     "packages/client/src/edit/frame-variant.ts": 65,
     "packages/client/src/edit/held-sides.ts": 85,
-    "packages/client/src/edit/join-targets.ts": 29,
     "packages/client/src/edit/lattice-seats.ts": 64,
     "packages/client/src/edit/loop-closer.ts": 140,
     "packages/client/src/edit/moved-track-ends.ts": 223,
@@ -525,7 +524,6 @@
       "packages/math/src/zeta16.ts#ZETA16_ORDER"
     ],
     "packages/client/src/edit/track-extension.ts": [
-      "packages/client/src/edit/join-targets.ts#joinTargets",
       "packages/domain/src/track/track-pose.ts#continuingMove",
       "packages/domain/src/track/track-solver.ts#runMoves",
       "packages/math/src/pose16.ts#HALF_TURN_16",
