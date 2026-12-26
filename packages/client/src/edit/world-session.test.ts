@@ -112,6 +112,7 @@ import type { PlanSheetShapes } from "../plan/plan-sheet-service.ts";
 import type { SheetNote } from "../plan/plan-sheet.ts";
 import type { ISheetSets } from "../sheets/sheet-sets.ts";
 import type {
+  CarriedShards,
   HeldMemberFile,
   IEditedWorld,
   IWorldSession,
@@ -367,13 +368,13 @@ class BaseplateWorld implements IEditedWorld {
     return { ok: true, value: { ...kit, laysThirdParty: false } };
   }
 
-  async holdKit(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<ReadonlyArray<Issue>> {
+  async holdKit(name: string, { shards }: CarriedShards): Promise<ReadonlyArray<Issue>> {
     this.heldKits.push({ name, shards });
     return [];
   }
 
-  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
-    return { issues: await this.holdKit(name, shards), unloaded: null, unloadedTrack: null };
+  async holdMemberFile(name: string, carried: CarriedShards): Promise<HeldMemberFile> {
+    return { issues: await this.holdKit(name, carried), unloaded: null, unloadedTrack: null };
   }
 
   trainLabels(consists: ReadonlyArray<ConsistRecordV1>): ReadonlyArray<string> {
@@ -5259,6 +5260,18 @@ describe("schema v2 document data", () => {
   });
 });
 
+it("refuses to export a world whose file the app couldn't open again, and says why", async () => {
+  const { session, repository, container } = await sessionOnIndexedDb();
+  const owned = { ...PLATE, owner: 3 };
+  expect(await session.importWorld(showArchive(repository, [owned]))).toBe(true);
+  container.get(CONTRIBUTOR_ROSTER).restore([]);
+
+  await expect(session.exportWorld()).rejects.toThrow(
+    "the file couldn't be opened again, so nothing was downloaded",
+  );
+  expect(container.get(OUTCOMES).latest()?.outcome.status).toBe("refused");
+});
+
 describe("imported world names", () => {
   it("names an imported world whose name a stored world already has with the next free number, cut to fit the longest name, and keeps a free name as the archive has it", async () => {
     const { session, repository } = await sessionOnIndexedDb();
@@ -7199,12 +7212,9 @@ class DownloadingYard extends ModelYard {
     return { kind: "opened" };
   }
 
-  override async holdKit(
-    name: string,
-    shards: ReadonlyArray<WorldShardV2>,
-  ): Promise<ReadonlyArray<Issue>> {
+  override async holdKit(name: string, carried: CarriedShards): Promise<ReadonlyArray<Issue>> {
     await this.downloading;
-    return super.holdKit(name, shards);
+    return super.holdKit(name, carried);
   }
 
   override async partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null> {
