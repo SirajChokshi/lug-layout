@@ -21,6 +21,7 @@ export interface HotbarSlotView {
   readonly footprint: HotbarFootprint | null;
   readonly color: string | null;
   readonly sketch: string | null;
+  readonly thumbnail: string | null;
   readonly pinned: boolean;
   readonly pinnable: boolean;
 }
@@ -34,6 +35,7 @@ interface SlotItem {
   readonly size: ItemSize;
   readonly color: string | null;
   readonly sketch: string | null;
+  readonly thumbnail: string | null;
 }
 
 export interface ItemCaption {
@@ -59,6 +61,7 @@ function catalogSlot(item: CatalogItemView): SlotItem {
     size: item.size,
     color: item.color?.rgb ?? null,
     sketch: item.planSketch ?? null,
+    thumbnail: item.thumbnail,
   };
 }
 
@@ -104,6 +107,7 @@ export function hotbarView(
           : null,
       color: item?.color ?? null,
       sketch: item?.sketch ?? null,
+      thumbnail: item?.thumbnail ?? null,
       pinned,
       pinnable: pinned || pinsLeft,
     };

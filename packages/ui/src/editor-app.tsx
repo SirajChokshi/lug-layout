@@ -659,6 +659,7 @@ function EditorShell({
       <SwitchLevers play={play} />
       <StationMarks play={play} />
       <HotbarDock
+        thumbnails={snapshot.status === "ready" ? palette.thumbnails : null}
         editor={editor}
         snapshot={snapshot}
         hotbar={hotbar}
