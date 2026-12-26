@@ -7,7 +7,7 @@ import { defaultTrackTool } from "../edit/track-edit-session.ts";
 import { readOnlyReason } from "../edit/world-session.ts";
 import { placementModeSwitchEnabled, togglePlacementMode } from "../edit/placement-mode.ts";
 import type { LatticeCell } from "../input/keyboard-aim.ts";
-import { inPlay, playing, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
+import { inPlay, type ITrainPlay, type PlaySnapshot } from "../play/train-play.ts";
 import { KEY_FOR_SLOT } from "./hotbar.ts";
 import { chordMatches, type KeyChord, type KeyInput } from "./key-chord.ts";
 import { shellModeOffered, type ShellMode } from "./shell-mode.ts";
@@ -1061,7 +1061,7 @@ function worldBlocker(
     return refused(REASON.editorLoading);
   }
   if (id === "export-world") return null;
-  if (play !== undefined && playing(play.status)) return refused(REASON.playing);
+  if (play !== undefined && inPlay(play.status)) return refused(REASON.playing);
   switch (id) {
     case "new-world":
     case "open-world":
