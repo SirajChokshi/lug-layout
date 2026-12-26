@@ -129,10 +129,10 @@ function chooseGuides(
           : { front: b, rear: a };
     }
   });
-  return (
-    farthest ??
-    `running gear needs two guides apart along the vehicle, bogie pivots or fixed axles; it has ${pivots.length} bogies and ${fixed.length} fixed axles`
-  );
+  if (farthest !== null) return farthest;
+  const bogies = `${pivots.length} ${pivots.length === 1 ? "bogie" : "bogies"}`;
+  const axles = `${fixed.length} fixed ${fixed.length === 1 ? "axle" : "axles"}`;
+  return `running gear needs two guides apart along the vehicle, bogie pivots or fixed axles; it has ${bogies} and ${axles}`;
 }
 
 export function effectiveVehicle(
