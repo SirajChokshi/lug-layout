@@ -52099,7 +52099,14 @@ async function placedCottages() {
         : [change.kind],
     ),
   });
-  return { editor, backend, owner: maria.value, said };
+  return { editor, backend, container, owner: maria.value, said };
+}
+
+function planLeavesOut(what: string) {
+  return {
+    status: "applied",
+    detail: `a plan file holds the plan's models, track, print sheets and event, so it leaves out ${what}; export the world (.brr.zip) to keep everything`,
+  };
 }
 
 describe("names and owners", () => {
@@ -52395,6 +52402,35 @@ describe("names and owners", () => {
         detail: null,
         changes: [["lug:labelled", "Group 1"]],
       },
+    });
+  }, 240_000);
+
+  it("says a saved plan file leaves out the names, builders and groups its models have in the world, and says nothing of them once they have none", async () => {
+    const { editor, backend, container, owner, said } = await placedCottages();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    const savedPlan = async () => {
+      if (!(await editor.exportPlan(planId))) {
+        throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+      }
+      const { status, detail } = said();
+      return { status, detail };
+    };
+
+    const plain = await savedPlan();
+    selectAt(editor, backend, 0, 0);
+    editor.labelSelection({ name: "Maria's cottage", owner }, 0);
+    const labelled = await savedPlan();
+    boxSelect(editor, backend, [-400, -400], [800, 400]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Maria's street", owner }, 0);
+    const grouped = await savedPlan();
+
+    expect({ plain, labelled, grouped }).toEqual({
+      plain: { status: "applied", detail: null },
+      labelled: planLeavesOut("the name of 1 model and the builder of 1 model"),
+      grouped: planLeavesOut("the name of 1 model, the builders of 2 models and 1 group"),
     });
   }, 240_000);
 });
