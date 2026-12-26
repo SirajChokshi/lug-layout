@@ -6703,10 +6703,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (this.ghostComputed && preview === this.ghostSource && tables === this.ghostTables) {
       return this.lastGhost;
     }
+    this.lastGhost = preview ? this.buildGhost(preview) : null;
     this.ghostComputed = true;
     this.ghostSource = preview;
     this.ghostTables = tables;
-    this.lastGhost = preview ? this.buildGhost(preview) : null;
     return this.lastGhost;
   }
 
@@ -6796,10 +6796,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     ) {
       return this.lastPreviewLaid;
     }
+    this.lastPreviewLaid = this.layPreview(this.previewRun());
     this.previewLaidComputed = true;
     this.previewLaidSeams = seams;
     this.previewLaidSource = source;
-    this.lastPreviewLaid = this.layPreview(this.previewRun());
     return this.lastPreviewLaid;
   }
 
@@ -9426,9 +9426,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (this.previewLabelsComputed && preview === this.previewLabelsSource) {
       return this.lastPreviewLabels;
     }
+    this.lastPreviewLabels = preview ? this.measuredPreviewLabels(preview) : [];
     this.previewLabelsComputed = true;
     this.previewLabelsSource = preview;
-    this.lastPreviewLabels = preview ? this.measuredPreviewLabels(preview) : [];
     return this.lastPreviewLabels;
   }
 
