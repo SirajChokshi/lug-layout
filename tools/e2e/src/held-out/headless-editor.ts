@@ -460,6 +460,12 @@ class MemoryWorldRepository implements IWorldRepository {
   }
 
   async putPicture(): Promise<void> {}
+
+  async undoHistory(): Promise<unknown> {
+    return undefined;
+  }
+
+  async putUndoHistory(): Promise<void> {}
 }
 
 class InProcessImportPool implements IImportWorkerPool {
