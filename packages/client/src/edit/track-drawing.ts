@@ -317,6 +317,7 @@ import {
   type NoFit,
   type Replacements,
   type SmartFit,
+  type PlanPoint as StrokePoint,
 } from "./smart-run.ts";
 import { SolveSamples, type TrackSolveStats } from "./solve-samples.ts";
 import { SeamClearRuns } from "./seam-runs.ts";
@@ -3846,7 +3847,21 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const placement = field.placementOf(blocker);
     if (placement === null) return null;
     if (placement >= this.layout.count) return this.smartOn ? this.carrierSkip(placement) : null;
-    return !this.smartOn && liftRefusal(placement) === null ? SMART_OFF : null;
+    if (this.smartOn || !this.atDragHeight(placement)) return null;
+    return liftRefusal(placement) === null ? SMART_OFF : null;
+  }
+
+  private atDragHeight(placement: number): boolean {
+    const { endStart, endYPlates } = this.graph;
+    const last = endStart[placement + 1] ?? 0;
+    for (let end = endStart[placement] ?? 0; end < last; end++) {
+      if ((endYPlates[end] ?? GROUND_PLATES) === this.dragPlates) return true;
+    }
+    return false;
+  }
+
+  private levelWithDrag(placement: number): boolean {
+    return this.layout.rise(placement) === 0 && this.layout.yPlates(placement) === this.dragPlates;
   }
 
   private carrierSkip(placement: number): SmartSkip | null {
@@ -3873,10 +3888,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         turnoutsAlong: (placement) => this.fitsNear(placement, thirdParty, "turnout", true),
         pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
+        pieceBeside: (near, x, z) => this.pieceBeside(near, x, z),
+        nearestOn: (placement, x, z) => this.nearestOn(placement, x, z),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
         dropsBranch: (branched, aim, finished) =>
           this.kernel().trackBranchEnd(branched, aim, finished),
+        pieceAt: (x, z) => this.pieceAt(x, z),
+        endAhead: (placement, x, z) => this.endAhead(placement, x, z),
         curved: (placement) => this.curved(placement),
+        atDragHeight: (placement) => this.atDragHeight(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
         fitMissed: (anchor, entry) => this.kernel().trackFitMiss(anchor, entry, straightStuds),
         branchSide: (asked) => this.kernel().trackBranchSide(asked),
@@ -3907,6 +3927,101 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (outlineContains(this.smartOutline(placement), x, z)) return placement;
     }
     return null;
+  }
+
+  private pieceBeside(near: number, localX: number, localZ: number): number {
+    const x = localX + this.planningFrame.xLdu;
+    const z = localZ + this.planningFrame.zLdu;
+    const boxes = this.pieceBoxes;
+    const neighbours =
+      near >= this.layout.count ? this.besideRun(near).pieces : this.runNeighbours(near);
+    let nearest = near;
+    let nearestLdu = Number.POSITIVE_INFINITY;
+    for (const placement of neighbours) {
+      let minX: number;
+      let minZ: number;
+      let maxX: number;
+      let maxZ: number;
+      if (placement < this.layout.count) {
+        const at = placement * PIECE_BOX_FLOATS;
+        minX = boxes[at] ?? 0;
+        minZ = boxes[at + 2] ?? 0;
+        maxX = boxes[at + 3] ?? 0;
+        maxZ = boxes[at + 5] ?? 0;
+      } else {
+        minX = Number.POSITIVE_INFINITY;
+        minZ = Number.POSITIVE_INFINITY;
+        maxX = Number.NEGATIVE_INFINITY;
+        maxZ = Number.NEGATIVE_INFINITY;
+        const outline = this.smartOutline(placement);
+        for (let i = 0; i + 1 < outline.length; i += 2) {
+          minX = Math.min(minX, outline[i] ?? 0);
+          maxX = Math.max(maxX, outline[i] ?? 0);
+          minZ = Math.min(minZ, outline[i + 1] ?? 0);
+          maxZ = Math.max(maxZ, outline[i + 1] ?? 0);
+        }
+      }
+      const dx = Math.max(minX - x, 0, x - maxX);
+      const dz = Math.max(minZ - z, 0, z - maxZ);
+      const distance = planeHypot(dx, dz);
+      if (distance >= nearestLdu) continue;
+      nearest = placement;
+      nearestLdu = distance;
+    }
+    return nearest;
+  }
+
+  private nearestOn(placement: number, localX: number, localZ: number): StrokePoint {
+    const { combined } = this;
+    const frame = combined.frame(placement);
+    const x = localX + this.planningFrame.xLdu - frame.xLdu;
+    const z = localZ + this.planningFrame.zLdu - frame.zLdu;
+    let nearest: StrokePoint = poseLdu(combined.pose(placement));
+    let nearestLdu = Number.POSITIVE_INFINITY;
+    for (const { from, to } of this.pieces[combined.piece(placement)]?.routes ?? []) {
+      const start = poseLdu(combined.connectorPose(placement, from));
+      const end = poseLdu(combined.connectorPose(placement, to));
+      const dx = end.x - start.x;
+      const dz = end.z - start.z;
+      const lengthSquared = dx * dx + dz * dz;
+      if (lengthSquared === 0) continue;
+      const along = ((x - start.x) * dx + (z - start.z) * dz) / lengthSquared;
+      const at = Math.min(1, Math.max(0, along));
+      const on = { x: start.x + at * dx, z: start.z + at * dz };
+      const distance = planeHypot(x - on.x, z - on.z);
+      if (distance >= nearestLdu) continue;
+      nearest = on;
+      nearestLdu = distance;
+    }
+    return {
+      x: nearest.x + frame.xLdu - this.planningFrame.xLdu,
+      z: nearest.z + frame.zLdu - this.planningFrame.zLdu,
+    };
+  }
+
+  private endAhead(placement: number, localX: number, localZ: number): Pose16 | null {
+    const x = localX + this.planningFrame.xLdu;
+    const z = localZ + this.planningFrame.zLdu;
+    let nearest: Pose16 | null = null;
+    let nearestLdu = Number.POSITIVE_INFINITY;
+    const world = this.ends.length;
+    for (let index = 0; index < this.openList.length; index++) {
+      const open = this.openList[index];
+      if (!open || this.openEndOwners[index] !== placement) continue;
+      if (index < world && !this.endJoinable[index]) continue;
+      if (open.yPlates !== this.dragPlates || open.frame.id !== this.planningFrame.id) continue;
+      const end = open.pose;
+      const at = framedLdu(end, open.frame);
+      const steps = normalizeHeading16(end.heading);
+      const dx = x - at.x;
+      const dz = z - at.z;
+      const distance = planeHypot(dx, dz);
+      if (dx * (HEADING_COS[steps] ?? 0) + dz * (HEADING_SIN[steps] ?? 0) < 0) continue;
+      if (distance >= nearestLdu) continue;
+      nearest = end;
+      nearestLdu = distance;
+    }
+    return nearest;
   }
 
   private curved(placement: number): boolean {
@@ -3961,13 +4076,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private onLaidTrack(localX: number, localZ: number): boolean {
-    if (this.planningFrame.id !== WORLD_TRACK_FRAME.id) {
-      return this.onLaidTrackAt(localX + this.planningFrame.xLdu, localZ + this.planningFrame.zLdu);
-    }
-    return this.onLaidTrackAt(localX, localZ);
+    return this.pieceAt(localX, localZ) !== null;
   }
 
-  private onLaidTrackAt(x: number, z: number): boolean {
+  private pieceAt(localX: number, localZ: number): number | null {
+    if (this.planningFrame.id !== WORLD_TRACK_FRAME.id) {
+      return this.pieceAtWorld(localX + this.planningFrame.xLdu, localZ + this.planningFrame.zLdu);
+    }
+    return this.pieceAtWorld(localX, localZ);
+  }
+
+  private pieceAtWorld(x: number, z: number): number | null {
     const boxes = this.pieceBoxes;
     const bottomLdu = this.bands.bandBottomLdu(this.dragPlates);
     const topLdu = this.bands.bandTopLdu(this.dragPlates);
@@ -3976,9 +4095,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const at = p * PIECE_BOX_FLOATS;
       if (x < (boxes[at] ?? 0) || x > (boxes[at + 3] ?? 0)) continue;
       if (z < (boxes[at + 2] ?? 0) || z > (boxes[at + 5] ?? 0)) continue;
-      if (outlineContains(this.smartOutline(p), x, z)) return true;
+      if (outlineContains(this.smartOutline(p), x, z)) return p;
     }
-    return false;
+    return null;
   }
 
   private smartOutline(placement: number): Float64Array {
@@ -4078,6 +4197,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     for (const through of run) {
       const along = this.straightLineOf(through);
+      if (!this.levelWithDrag(through)) continue;
       if (!wholeRun && (!along || !onLine(line, along))) continue;
       for (const fit of this.fitsThrough(through, thirdParty, role)) {
         const matched = fit.piece.connectors[fit.matched[0]];
@@ -4093,6 +4213,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private straightLineOf(placement: number): Pose16 | null {
+    if (placement >= this.layout.count) {
+      const { combined } = this;
+      const part = this.byCatalogIndex.get(combined.piece(placement));
+      if (!part) return null;
+      return this.straightRouteStart(part.catalogIndex, combined.pose(placement));
+    }
     const placed = this.placedAt(placement);
     return this.straightRouteStart(placed.part.catalogIndex, placed.placement);
   }
