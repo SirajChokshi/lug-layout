@@ -161,6 +161,7 @@ import {
   PLAN_TABLE_BODY_RENDER_ORDER,
   PLAN_TABLE_RIM_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
+  PLAN_VEHICLE_GLASS_RENDER_ORDER,
   PLAN_VEHICLE_RENDER_ORDER,
   REPLACED_OUTLINE_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
@@ -249,8 +250,10 @@ const REBASE_DISTANCE_CHUNKS = 8;
 const SETTLED_EYE_MS = 250;
 const RESTED_ROWS_MS = 300;
 const MERGING_MS_PER_FRAME = 3;
-const MOST_MERGED_ROW_BYTES = 60_000;
-const MOST_MERGED_BYTES = 48_000_000;
+const MOST_MERGED_CHUNK_ROW_BYTES = 60_000;
+const MOST_MERGED_CHUNK_BYTES = 48_000_000;
+const MOST_MERGED_VEHICLE_ROW_BYTES = 120_000;
+const MOST_MERGED_VEHICLE_BYTES = 24_000_000;
 const NO_MERGE_WANTED = Number.POSITIVE_INFINITY;
 const MERGE_WANTED = Number.NEGATIVE_INFINITY;
 const VIEW_EYE_MOVED_AT = VIEW_FLOATS;
@@ -1084,10 +1087,9 @@ function writePageExtent(extent: ExtentLdu, page: InstancePage, partBounds: Floa
   }
 }
 
-function shadeBy(mesh: Mesh, material: Material): void {
-  const opaque = material.depthWrite;
-  mesh.receiveShadow = opaque;
-  mesh.castShadow = opaque && !(mesh instanceof StudMesh);
+function shadeBy(mesh: Mesh, { depthWrite }: Material): void {
+  mesh.receiveShadow = depthWrite;
+  mesh.castShadow = depthWrite && !(mesh instanceof StudMesh);
 }
 
 function disposeDescendants(root: Object3D): void {
@@ -1340,6 +1342,22 @@ class EarlierNeeds {
 
 const EARLIER_NEEDS_KEPT = 3;
 
+class RowMerging {
+  bytes = 0;
+  nextAt = NO_MERGE_WANTED;
+  readonly outOfRoom = new Set<ChunkRecord>();
+
+  constructor(
+    readonly tier: number,
+    readonly mostRowBytes: number,
+    readonly mostBytes: number,
+  ) {}
+
+  hasRoomFor(bytes: number): boolean {
+    return this.bytes + bytes <= this.mostBytes;
+  }
+}
+
 class ChunkRecord {
   key = 0;
   needsRebuild = false;
@@ -1373,6 +1391,7 @@ class ChunkRecord {
     readonly storage: PooledInstancePage | null,
     public page: InstancePage,
     public needs: ChunkNeeds,
+    readonly merging: RowMerging,
   ) {
     this.group.matrixAutoUpdate = false;
     this.group.updateMatrix();
@@ -1392,7 +1411,7 @@ class ChunkRecord {
       swaps.show(row, mesh, mesh.boundingSphere, name, studs);
       if (mesh.visible) writeEdgeId(mesh, ordinal++, this.edgeSlot);
     }
-    this.merged?.show(tier === TIER_MID);
+    this.merged?.show(tier === this.merging.tier);
   }
 
   holdMerged(merged: MergedRows): void {
@@ -1600,6 +1619,10 @@ function orderedPartMesh(
   mesh.transparentOrder = order;
   mesh.onBeforeRender = (_renderer, _scene, camera) => order.order(camera, mesh);
   return mesh;
+}
+
+function isSeeThroughRow(mesh: ColorIndexedMesh | StudMesh): boolean {
+  return mesh instanceof ColorIndexedMesh && mesh.transparentOrder !== null;
 }
 
 function writePartInstances(
@@ -1929,8 +1952,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly missingFarModels = new Set<number>();
   private readonly retieredRecords: ChunkRecord[] = [];
   private readonly rowShapes = new RowShapes();
-  private mergedBytes = 0;
-  private nextMergeAt = NO_MERGE_WANTED;
+  private readonly chunkMerging = new RowMerging(
+    TIER_MID,
+    MOST_MERGED_CHUNK_ROW_BYTES,
+    MOST_MERGED_CHUNK_BYTES,
+  );
+  private readonly vehicleMerging = new RowMerging(
+    TIER_NEAR,
+    MOST_MERGED_VEHICLE_ROW_BYTES,
+    MOST_MERGED_VEHICLE_BYTES,
+  );
 
   private pending(part: number, level: PaletteLevel): boolean {
     return (level === "far" ? this.farPending : this.detailedPending).has(part);
@@ -2202,45 +2233,54 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private mergeOnceRested(record: ChunkRecord): void {
-    const wanted = record.tier === TIER_MID && record.merged === null;
+    const { merging } = record;
+    const wanted = record.tier === merging.tier && record.merged === null;
     record.mergeAt = wanted ? MERGE_WANTED : NO_MERGE_WANTED;
-    if (wanted) this.nextMergeAt = MERGE_WANTED;
+    if (wanted) merging.nextAt = MERGE_WANTED;
   }
 
   private mergeDue(): boolean {
-    if (this.nextMergeAt === NO_MERGE_WANTED || this.meshesWait()) return false;
-    return performance.now() >= this.nextMergeAt;
+    const vehicleAt = this.vehicleMerging.nextAt;
+    const at = this.meshesWait() ? vehicleAt : Math.min(vehicleAt, this.chunkMerging.nextAt);
+    return at !== NO_MERGE_WANTED && performance.now() >= at;
   }
 
   private mergeRestedRows(): void {
     if (!this.mergeDue()) return;
     const started = performance.now();
-    let next = NO_MERGE_WANTED;
+    this.vehicleMerging.nextAt = NO_MERGE_WANTED;
+    for (const { body } of this.vehicles.values()) this.mergeIfRested(body, started);
+    if (this.meshesWait()) return;
+    this.chunkMerging.nextAt = NO_MERGE_WANTED;
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
-      if (!record || record.mergeAt === NO_MERGE_WANTED) continue;
-      if (record.mergeAt === MERGE_WANTED) record.mergeAt = started + RESTED_ROWS_MS;
-      if (started >= record.mergeAt && performance.now() - started < MERGING_MS_PER_FRAME) {
-        record.mergeAt = NO_MERGE_WANTED;
-        this.mergeRows(record);
-      } else next = Math.min(next, record.mergeAt);
+      if (record) this.mergeIfRested(record, started);
     }
-    this.nextMergeAt = next;
+  }
+
+  private mergeIfRested(record: ChunkRecord, started: number): void {
+    const { merging } = record;
+    if (record.mergeAt === MERGE_WANTED) record.mergeAt = started + RESTED_ROWS_MS;
+    if (started >= record.mergeAt && performance.now() - started < MERGING_MS_PER_FRAME) {
+      record.mergeAt = NO_MERGE_WANTED;
+      this.mergeRows(record);
+    }
+    merging.nextAt = Math.min(merging.nextAt, record.mergeAt);
   }
 
   private mergeRows(record: ChunkRecord): void {
     if (record.maskedMatrices !== null) return;
     const rows = this.mergeableRows(record);
     if (rows.length < 2) return;
-    const material = this.shellMaterials.mergedRows(OPAQUE_PLASTIC);
-    const merged = new MergedRows(rows, this.rowShapes, material);
-    shadeBy(merged.mesh, material);
-    this.mergedBytes += merged.bytes;
+    const materials = record.storage ? this.shellMaterials : this.vehicleMaterials;
+    const merged = new MergedRows(rows, this.rowShapes, materials.mergedRows(OPAQUE_PLASTIC));
+    record.merging.bytes += merged.bytes;
     record.holdMerged(merged);
     this.drawnRowsChanged(record);
   }
 
   private mergeableRows(record: ChunkRecord): ColorIndexedMesh[] {
+    const { merging } = record;
     const { kind, lookSlot } = record.rows.meshes;
     const rows: ColorIndexedMesh[] = [];
     let bytes = 0;
@@ -2250,34 +2290,46 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (kind[row] !== MESH_KIND_BODY) continue;
       if (this.slotLookOf(lookSlot[row] ?? 0).key !== OPAQUE_PLASTIC.key) continue;
       const rowBytes = this.rowShapes.mergedBytes(mesh);
-      if (rowBytes === 0 || rowBytes > MOST_MERGED_ROW_BYTES) continue;
-      if (!this.roomToMerge(bytes + rowBytes)) break;
+      if (rowBytes === 0 || rowBytes > merging.mostRowBytes) continue;
+      if (!this.roomToMerge(merging, bytes + rowBytes)) {
+        merging.outOfRoom.add(record);
+        break;
+      }
       bytes += rowBytes;
       rows.push(mesh);
     }
     return rows;
   }
 
-  private roomToMerge(bytes: number): boolean {
+  private roomToMerge(merging: RowMerging, bytes: number): boolean {
     for (let i = 0; i < this.chunkList.length; i++) {
-      if (this.mergedBytes + bytes <= MOST_MERGED_BYTES) return true;
+      if (merging.hasRoomFor(bytes)) return true;
       const record = this.chunkList[i];
-      if (record?.merged && record.tier !== TIER_MID) this.splitRows(record);
+      if (record?.merging !== merging || record.tier === merging.tier) continue;
+      if (record.merged) this.splitRows(record);
     }
-    return this.mergedBytes + bytes <= MOST_MERGED_BYTES;
+    return merging.hasRoomFor(bytes);
   }
 
   private splitRows(record: ChunkRecord): void {
     record.mergeAt = NO_MERGE_WANTED;
+    record.merging.outOfRoom.delete(record);
     const { merged } = record;
     if (!merged) return;
-    this.mergedBytes -= merged.bytes;
+    record.merging.bytes -= merged.bytes;
     record.dropMerged(merged);
     this.drawnRowsChanged(record);
+    this.retryOutOfRoom(record.merging);
+  }
+
+  private retryOutOfRoom({ outOfRoom }: RowMerging): void {
+    if (outOfRoom.size === 0) return;
+    for (const record of outOfRoom) this.mergeOnceRested(record);
+    outOfRoom.clear();
   }
 
   private drawnRowsChanged(record: ChunkRecord): void {
-    if (record.tier === TIER_MID) this.changed = true;
+    if (record.tier === record.merging.tier) this.changed = true;
   }
 
   private studWaits(record: ChunkRecord, owner: number): boolean {
@@ -2999,6 +3051,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         new PooledInstancePage(this.pageScratch, CHUNK_STORAGE),
         EMPTY_PAGE,
         NO_NEEDS,
+        this.chunkMerging,
       );
     record.key = key;
     const edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
@@ -3085,7 +3138,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const replaced = this.vehicles.get(vehicle)?.body;
     const samePage = replaced !== undefined && replaced.page === page && !replaced.tiered;
     this.removeVehicle(vehicle);
-    const body = new ChunkRecord(null, page, samePage ? replaced.needs : pageNeeds(page, false));
+    const needs = samePage ? replaced.needs : pageNeeds(page, false);
+    const body = new ChunkRecord(null, page, needs, this.vehicleMerging);
     body.edgeSlot = vehicleEdgeSlot(vehicle);
     this.fillRecord(body, page, undefined, this.vehicleMaterials, this.vehicleShellMaterials, null);
     body.applyTier(TIER_NEAR, true);
@@ -3098,6 +3152,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.vehicleHolders.add(group, vehicle);
     this.orderVehicle(record);
     this.placeVehicle(record);
+    this.mergeOnceRested(body);
   }
 
   setVehiclePose(
@@ -3178,6 +3233,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const existing = this.vehicles.get(vehicle);
     if (!existing) return;
     this.vehicleHolders.remove(existing.group);
+    this.splitRows(existing.body);
     existing.body.dispose();
     this.vehicles.delete(vehicle);
     this.staleVehicleShadow(existing);
@@ -5019,7 +5075,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       }
       const retiered = tier !== record.tier;
       record.applyTier(tier, studs);
-      if (retiered) this.mergeOnceRested(record);
+      if (retiered) {
+        this.mergeOnceRested(record);
+        if (record.merged) this.retryOutOfRoom(record.merging);
+      }
       this.syncNeeds(record);
     }
     for (let i = 0; i < this.rebuildKeys.length; i++) {
@@ -5206,11 +5265,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private orderVehicle(record: VehicleRecord): void {
-    const order = this.vehiclesInPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
+    const { body } = record;
+    const inPlan = this.vehiclesInPlan;
+    const order = inPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
+    const glassOrder = inPlan ? PLAN_VEHICLE_GLASS_RENDER_ORDER : PART_RENDER_ORDER;
     this.showVehicleOnLevel(record);
-    record.group.traverse((object) => {
-      if (object instanceof Mesh) object.renderOrder = order;
-    });
+    for (let row = 0; row < body.meshCount; row++) {
+      const mesh = body.meshes[row];
+      if (mesh) mesh.renderOrder = isSeeThroughRow(mesh) ? glassOrder : order;
+    }
+    if (body.merged) body.merged.mesh.renderOrder = order;
   }
 
   needsFrame(): boolean {
