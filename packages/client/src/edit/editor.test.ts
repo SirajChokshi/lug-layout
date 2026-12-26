@@ -48951,6 +48951,116 @@ it("counts placements a world couldn't load as a gap: the plan lists each as an 
   ).toEqual(["ldraw:3811", "ldraw:3811m"]);
 }, 120_000);
 
+it("counts track a world couldn't load as a gap, as it does a model: a plan whose whole run is missing isn't buildable, lists each piece there as an error naming its part and stud, and the parts lists that hold laid track list the missing pieces as not loaded", async () => {
+  const { editor, backend, container } = await storingEditor(new IDBFactory());
+  const repository = container.get(WORLD_REPOSITORY);
+  await placer(editor, backend)(BASEPLATE, 320, 320);
+  const draw = trackDrawer(editor, backend);
+  draw([0, 320], [640, 320]);
+  draw([3200, 320], [3520, 320]);
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const { manifest, shards, notes } = archive.value;
+  const { id } = await repository.create(
+    { ...worldHeader(manifest), name: "Club yard" },
+    shards.map((shard) => ({
+      ...shard,
+      track: shard.track.map(({ index, ref, ...record }) =>
+        index === 0
+          ? { ...record, index, ref: "ldraw:my-missing-rail" }
+          : { ...record, index, ref, color: 9999 },
+      ),
+    })),
+    notes,
+  );
+  const opened = await editor.openWorld(id);
+  editor.chooseItem(null);
+  const noor = container.get(CONTRIBUTOR_ROSTER).add("Noor");
+  if (!noor.ok) throw new Error("Noor wasn't added");
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 640, maxZ: 640 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const boms = container.get(BOM_SERVICE);
+  const listed = async (scope: BomScope) =>
+    (await boms.billOfMaterials(editor, scope)).unloaded.map(({ label, quantity }) => [
+      label,
+      quantity,
+    ]);
+  const { parts, files } = await boms.billOfMaterials(editor, { kind: "plan", planId });
+  selectAt(editor, backend, 320, 320);
+
+  expect({
+    opened,
+    laid: editor.dump().laidTrack.length,
+    verdict: planVerdictText(coverageVerdict(plans, planId)),
+    notLoaded: plans.unloadedCount(planId),
+    issues: plans.issues(planId).map(({ rule, severity, message }) => [rule, severity, message]),
+    parts,
+    spreadsheet: files.plainCsv
+      .split("\r\n")
+      .filter((row) => row.startsWith("ldraw:my-missing-rail,") || row.startsWith("ldraw:74746,"))
+      .map((row) => row.split(",").slice(0, 3).join(",")),
+    plan: await listed({ kind: "plan", planId }),
+    world: await listed({ kind: "world" }),
+    unowned: await listed({ kind: "builder", builder: null }),
+    noors: await listed({ kind: "builder", builder: noor.value }),
+    region: await listed({
+      kind: "region",
+      region: { minX: 3000, minZ: 0, maxX: 3600, maxZ: 640 },
+    }),
+    selection: await listed({ kind: "selection" }),
+  }).toEqual({
+    opened: true,
+    laid: 0,
+    verdict: "2 errors",
+    notLoaded: 2,
+    issues: [
+      [
+        "unloaded",
+        "error",
+        "Track piece my-missing-rail at stud 0, 16 couldn't be loaded, so it isn't drawn, checked or counted.",
+      ],
+      [
+        "unloaded",
+        "error",
+        "Track piece 74746 at stud 16, 16 couldn't be loaded, so it isn't drawn, checked or counted.",
+      ],
+    ],
+    parts: 1,
+    spreadsheet: ["ldraw:74746,9999,1", "ldraw:my-missing-rail,,1"],
+    plan: [
+      ["74746 in colour 9999", 1],
+      ["my-missing-rail", 1],
+    ],
+    world: [
+      ["74746 in colour 9999", 2],
+      ["my-missing-rail", 1],
+    ],
+    unowned: [
+      ["74746 in colour 9999", 2],
+      ["my-missing-rail", 1],
+    ],
+    noors: [],
+    region: [["74746 in colour 9999", 1]],
+    selection: [],
+  });
+  const revisions = () => [editor.bomRevision("world"), editor.bomRevision("plan")];
+  const beforeRemoval = revisions();
+  const removed = editor.snapshot().unloaded[0];
+  if (removed === undefined) throw new Error("no unloaded track");
+  editor.removeUnloaded(removed.id);
+  const afterRemoval = revisions();
+  expect({
+    refreshed: afterRemoval.map((revision, i) => revision !== beforeRemoval[i]),
+    world: await listed({ kind: "world" }),
+    plan: await listed({ kind: "plan", planId }),
+  }).toEqual({
+    refreshed: [true, true],
+    world: [["74746 in colour 9999", 2]],
+    plan: [["74746 in colour 9999", 1]],
+  });
+}, 120_000);
+
 it("opens a world whose kept placement resolves once the catalog gains its colour, though a newer placement now stands on the same spot, dropping and moving nothing and reporting the overlap", async () => {
   const storage = new IDBFactory();
   const open = (fetcher: IAssetFetcher) =>

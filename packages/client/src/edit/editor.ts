@@ -16376,6 +16376,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.unresolvedTrack = [...this.unresolvedTrack, ...edit.unloaded.track];
       }
       this.annotations.unloadedArrived(this.unresolved);
+      this.partsRevision++;
       this.plans.setUnloaded(this.unloadedPoints());
       this.session.unloadedRemoved(edit.unloaded.placements, [...beforeTrack]);
     }
@@ -19303,21 +19304,25 @@ export class Editor implements IEditor, IEditedWorld {
         quantity: (known?.quantity ?? 0) + 1,
       });
     }
-    if (scope.kind === "builder") {
-      for (const record of this.unresolvedTrack) {
-        if (builderOf(record.owner, record.group, this.groupTable) !== scope.builder) continue;
-        const key = `${record.ref} ${record.color ?? ""}`;
-        const known = lines.get(key);
-        lines.set(key, {
-          ref: record.ref,
-          ...(record.color === undefined ? {} : { ldrawColor: record.color }),
-          label:
-            record.color === undefined
-              ? this.unloadedPartName(record.ref)
-              : this.unloadedWhat({ ref: record.ref, color: record.color }),
-          quantity: (known?.quantity ?? 0) + 1,
-        });
-      }
+    for (const record of this.unresolvedTrack) {
+      const { x, z } = trackRecordSpot(record);
+      if (!this.scopeHolds(scope, x, z)) continue;
+      if (
+        scope.kind === "builder" &&
+        builderOf(record.owner, record.group, this.groupTable) !== scope.builder
+      )
+        continue;
+      const key = `${record.ref} ${record.color ?? ""}`;
+      const known = lines.get(key);
+      lines.set(key, {
+        ref: record.ref,
+        ...(record.color === undefined ? {} : { ldrawColor: record.color }),
+        label:
+          record.color === undefined
+            ? this.unloadedPartName(record.ref)
+            : this.unloadedWhat({ ref: record.ref, color: record.color }),
+        quantity: (known?.quantity ?? 0) + 1,
+      });
     }
     return [...lines.values()].toSorted((a, b) =>
       a.label < b.label ? -1 : a.label > b.label ? 1 : 0,
@@ -25237,6 +25242,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.unresolved = this.unresolved.filter((record) => record !== removedPlacement);
     this.unresolvedTrack = this.unresolvedTrack.filter((record) => record !== removedTrack);
     this.unresolvedConsists = this.unresolvedConsists.filter((record) => record !== removedTrain);
+    this.partsRevision++;
     this.update({
       unloadedParts: this.unloadedReason({
         unresolved: this.unresolved,
