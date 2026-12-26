@@ -27,6 +27,7 @@ const CAUTIONS: ReadonlySet<string> = new Set([
   REASON.realSetUnread,
   REASON.nothingSnaps,
   REASON.connectorsUnreadHere,
+  REASON.vehicleWontRun,
 ]);
 const FAILURES: ReadonlySet<string> = new Set([
   REASON.failed,
@@ -78,6 +79,12 @@ function sameNameText({ numbered }: ModelImportView): string {
   return numbered === undefined ? "" : `; the library already has a different ${numbered.name}`;
 }
 
+function vehicleIssueText({ report }: ModelImportView): string {
+  const issue = report?.vehicleIssue ?? null;
+  if (issue === null) return "";
+  return report?.vehicleRuns ? `. On the rails, ${issue}` : `. It won't run on the rails: ${issue}`;
+}
+
 function realSetUnreadText({ realSetUnread }: ModelImportView): string {
   if (realSetUnread === undefined) return "";
   const { set, reason } = realSetUnread;
@@ -91,11 +98,11 @@ function statusText(view: ModelImportView): string {
         ? `Importing ${view.file}…`
         : `Importing ${view.file}… ${view.progress.resolved} of ${view.progress.total} files`;
     case "checking":
-      return `${addedText(view)}, checking studs${realSetUnreadText(view)}`;
+      return `${addedText(view)}, checking studs${realSetUnreadText(view)}${vehicleIssueText(view)}`;
     case "placeable":
-      return `${addedText(view)}${sameNameText(view)}${realSetUnreadText(view)}`;
+      return `${addedText(view)}${sameNameText(view)}${realSetUnreadText(view)}${vehicleIssueText(view)}`;
     case "check-failed":
-      return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}`;
+      return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}${vehicleIssueText(view)}`;
     case "refused":
       return BLUEBRICK_MAP_FILE.test(view.file)
         ? `Can't open ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`
@@ -228,6 +235,7 @@ function replacedText(
 export function modelImportWarns(view: ModelImportView): boolean {
   if ((view.replaced?.kept.length ?? 0) > 0) return true;
   if (view.realSetUnread !== undefined) return true;
+  if ((view.report?.vehicleIssue ?? null) !== null) return true;
   if (view.replaced === undefined && view.outcome !== undefined && settled(view)) {
     const { tone } = view.outcome.text;
     return tone === "partial" || tone === "refused";
