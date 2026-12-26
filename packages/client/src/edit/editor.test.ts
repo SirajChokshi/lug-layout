@@ -323,6 +323,7 @@ import {
   TABLE_GROUND,
   TRACK_BRUSH_STORE,
   TRAIN_PLAY,
+  VIEW_PREFERENCES_STORE,
   WORLD_SESSION,
 } from "../tokens.ts";
 import { CONTRIBUTOR_COLORS } from "../contributors/contributor-roster.ts";
@@ -6399,6 +6400,7 @@ describe("groups", () => {
       deltaMode: 0,
       ctrlKey: true,
       altKey: false,
+      shiftKey: false,
       eventTimeMs: 0,
       ndcX: 0,
       ndcY: 0,
@@ -6442,6 +6444,7 @@ describe("groups", () => {
       deltaMode: 0,
       ctrlKey: false,
       altKey: false,
+      shiftKey: false,
       eventTimeMs: 0,
       ndcX: 0,
       ndcY: 0,
@@ -61035,6 +61038,7 @@ function zoomedOutToCap(camera: IEditorCamera, from: SavedViewV1): number {
         deltaMode: 0,
         ctrlKey: true,
         altKey: false,
+        shiftKey: false,
         eventTimeMs: 0,
         ndcX: 0,
         ndcY: 0,
@@ -61072,7 +61076,12 @@ it("keeps the zoom-out cap on the layout as it is: after placing, moving and del
   const pose = camera.savedView();
   let fitsPlan = false;
   const caps = (): { readonly kept: number; readonly fresh: number } => {
-    const fresh = new EditorCamera(still, plans, container.get(TABLE_GROUND));
+    const fresh = new EditorCamera(
+      still,
+      plans,
+      container.get(TABLE_GROUND),
+      container.get(VIEW_PREFERENCES_STORE),
+    );
     fresh.resize(CAP_VIEW_WIDTH_PX, CAP_VIEW_HEIGHT_PX);
     fresh.setFitsPlan(fitsPlan);
     return { kept: zoomedOutToCap(camera, pose), fresh: zoomedOutToCap(fresh, pose) };
