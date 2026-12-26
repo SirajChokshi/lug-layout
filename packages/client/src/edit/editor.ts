@@ -9122,15 +9122,15 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode !== "track" || this.trackWorld.drawing() === null) return false;
     if (this.state.readOnly || this.tracks.holding()) return false;
     if (this.tracks.piering() || !this.groundHit(ndcX, ndcY)) return false;
-    this.preparePiers();
-    this.tracks.beginDrag(
-      this.hitX,
-      this.hitZ,
-      this.hoverX,
-      this.hoverZ,
-      this.state.allowThirdParty,
-    );
-    this.update(this.tracks.view());
+    const hitX = this.hitX;
+    const hitZ = this.hitZ;
+    const hoverX = this.hoverX;
+    const hoverZ = this.hoverZ;
+    this.settleOr("drag start", () => {
+      this.preparePiers();
+      this.tracks.beginDrag(hitX, hitZ, hoverX, hoverZ, this.state.allowThirdParty);
+    });
+    this.settleOr("track view", () => this.update(this.tracks.view()));
     return true;
   }
 
@@ -9182,9 +9182,25 @@ export class Editor implements IEditor, IEditedWorld {
       }
       return;
     }
-    if (!this.tracks.dragging() || !this.groundHit(ndcX, ndcY)) return;
+    if (!this.tracks.dragging() && !this.deferredWork.has("drag start")) return;
+    if (!this.groundHit(ndcX, ndcY)) return;
     const { hitX, hitZ } = this;
-    this.settleOr("drag move", () => this.update(this.tracks.moveDrag(hitX, hitZ)));
+    this.settleOr("drag move", () => {
+      this.resumeDragStart();
+      if (this.tracks.dragging()) this.update(this.tracks.moveDrag(hitX, hitZ));
+    });
+  }
+
+  private resumeDragStart(): void {
+    const start = this.deferredWork.get("drag start");
+    if (!start) return;
+    this.deferredWork.delete("drag start");
+    try {
+      start();
+    } catch (error) {
+      this.deferredWork.set("drag start", start);
+      throw error;
+    }
   }
 
   dragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
@@ -9233,6 +9249,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private trackDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void {
+    this.resumeDragStart();
     const hit = this.tracks.dragging() && this.groundHit(ndcX, ndcY);
     const end = this.tracks.endDrag(hit, this.hitX, this.hitZ, this.hoverX, this.hoverZ);
     switch (end.kind) {
@@ -9250,10 +9267,15 @@ export class Editor implements IEditor, IEditedWorld {
       case "lay": {
         const used = this.state.activeItem;
         this.settleEdit(() => {
-          this.commitLay(end.lay, eventTimeMs, used);
-          this.tracks.settleLay(end.lay);
-          this.update(this.tracks.view());
-          this.repaintTrackPreview();
+          try {
+            this.commitLay(end.lay, eventTimeMs, used);
+          } finally {
+            this.tracks.settleLay(end.lay);
+          }
+          this.settleOr("track view", () => {
+            this.update(this.tracks.view());
+            this.repaintTrackPreview();
+          });
         });
         return;
       }
@@ -9309,13 +9331,16 @@ export class Editor implements IEditor, IEditedWorld {
       raised.every((piece) => track.seated(piece)) &&
       rampEnds.every((rest) => track.rampEndSeated(rest));
     if ((raised.length === 0 && rampEnds.length === 0 && !rampsWaiting) || allSeated) {
-      this.show(
-        this.history.commit("lay-track", [], change),
-        eventTimeMs,
-        lay.sample ?? undefined,
-        used,
-      );
-      this.tracks.finishLay(lay, change);
+      try {
+        this.show(
+          this.history.commit("lay-track", [], change),
+          eventTimeMs,
+          lay.sample ?? undefined,
+          used,
+        );
+      } finally {
+        this.finishLay(lay, change);
+      }
       return;
     }
     const support = this.trackWorld.support();
@@ -9367,17 +9392,29 @@ export class Editor implements IEditor, IEditedWorld {
   ): void {
     const requests = piers.map((to) => ({ placement: null, to: { ...to, layer, group: null } }));
     this.tracks.notePiers(requests.length);
-    this.show(
-      this.history.commit("lay-track", requests, change),
-      eventTimeMs,
-      lay.sample ?? undefined,
-      used,
-    );
-    for (const { refId } of piers) {
-      const pier = this.catalog.placeables()[refId];
-      if (pier) this.keepOffered(pier.id);
+    try {
+      this.show(
+        this.history.commit("lay-track", requests, change),
+        eventTimeMs,
+        lay.sample ?? undefined,
+        used,
+      );
+      for (const { refId } of piers) {
+        const pier = this.catalog.placeables()[refId];
+        if (pier) this.keepOffered(pier.id);
+      }
+    } finally {
+      this.finishLay(lay, change);
     }
-    this.tracks.finishLay(lay, change);
+  }
+
+  private finishLay(lay: TrackLayRequest, change: TrackChange): void {
+    const outcome = this.tracks.layOutcome();
+    this.settleOr("lay outcome", () => {
+      if (this.tracks.layOutcome() !== outcome) return;
+      this.tracks.finishLay(lay, change);
+      this.update(this.tracks.view());
+    });
   }
 
   private commitThrow(thrown: SwitchThrowRequest, eventTimeMs: number): void {
@@ -10990,7 +11027,11 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private readonly settleTrackGraph = (): void => {
-    if (this.trackWorld.settleGraph()) this.trackGraphSettled();
+    if (this.trackWorld.settleGraph()) this.settleOr("track graph", this.trackGraphSettledNow);
+  };
+
+  private readonly trackGraphSettledNow = (): void => {
+    this.trackGraphSettled();
   };
 
   private readonly replayOrRehoverNow = (): void => {

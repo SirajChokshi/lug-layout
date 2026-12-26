@@ -46,7 +46,7 @@ import {
   type IConnectorSnap,
 } from "../connect/connector-snap.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
-import { LAYOUT_PENDING } from "../layout/layout-link.ts";
+import { isLayoutPending, LAYOUT_PENDING } from "../layout/layout-link.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
 import {
   CONNECTOR_SNAP,
@@ -400,6 +400,7 @@ export interface ITrackEditSession {
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
   replacePieces(from: string, to: string): TrackReplacement | null;
   finishLay(lay: TrackLayRequest, change: TrackChange): void;
+  layOutcome(): number;
   edited(redone: TrackChange | null): void;
   settleLay(lay: TrackLayRequest): void;
   finishThrow(thrown: SwitchThrowRequest): void;
@@ -1506,8 +1507,12 @@ export class TrackEditSession implements ITrackEditSession {
     });
     this.trackPress = { x: latticeX, z: latticeZ };
     this.clearLayOutcome();
-    this.showGhost(null);
-    this.showTrackEnds(NO_ENDS, NO_ENDS);
+    try {
+      this.showGhost(null);
+      this.showTrackEnds(NO_ENDS, NO_ENDS);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+    }
   }
 
   moveDrag(hitX: number, hitZ: number): TrackEditView {
@@ -1554,8 +1559,12 @@ export class TrackEditSession implements ITrackEditSession {
     const stayed = (track.dragView()?.pieces ?? 0) === 0;
     const unmoved = press !== null && press.x === latticeX && press.z === latticeZ;
     const outcome = track.endDrag();
-    this.showGhost(null);
-    this.showTrackEnds(NO_ENDS, NO_ENDS);
+    try {
+      this.showGhost(null);
+      this.showTrackEnds(NO_ENDS, NO_ENDS);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+    }
     const clicked = unmoved || (outcome.refusal === null && outcome.withheld === null);
     if (hit && stayed && clicked) return { kind: "click" };
     if (outcome.refusal) {
@@ -1870,12 +1879,14 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track) return;
     const { origin } = lay;
+    this.aimTables(track);
+    const overhangs = track.overhangingLaid(lay.change);
+    const commit = commitOf(track, origin);
     this.lastMismatched = origin.mismatched;
     if (this.lastMismatched.length > 0) this.layMismatches.set(change, this.lastMismatched);
-    this.aimTables(track);
-    this.lastOverhangs = track.overhangingLaid(lay.change);
+    this.lastOverhangs = overhangs;
     const laid = new Set(lay.change.lay.map((at) => at.index));
-    this.lastCommit = commitOf(track, origin);
+    this.lastCommit = commit;
     this.settlingCommit = track.graphSettling ? { origin, shown: this.lastCommit } : null;
     switch (origin.kind) {
       case "drag":
@@ -2022,7 +2033,14 @@ export class TrackEditSession implements ITrackEditSession {
     this.clearEnds();
   }
 
+  layOutcome(): number {
+    return this.outcomeGeneration;
+  }
+
+  private outcomeGeneration = 0;
+
   private clearLayOutcome(): void {
+    this.outcomeGeneration++;
     this.lastCommit = null;
     this.lastBlock = null;
     this.lastWithheld = null;
