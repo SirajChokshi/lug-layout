@@ -5913,7 +5913,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.levelOrigins;
   }
 
+  private levelRevision = 0;
+
   private levelChosen(): void {
+    this.levelRevision++;
     this.hoverStale = true;
     if (this.levelHold() !== null) {
       for (const model of this.placed.models()) this.requestMeshes(model.placeable);
@@ -5921,7 +5924,11 @@ export class Editor implements IEditor, IEditedWorld {
     const kept = this.selection.members.filter((member) => this.selectable(member));
     if (kept.length !== this.selection.members.length) this.select(kept);
     else this.showHoverPick();
+    const before = this.state;
     this.update({ labels: this.labelsOf(this.state) });
+    if (this.state === before) {
+      for (const listener of this.listeners) listener();
+    }
   }
 
   private trainOnLevel(handle: ConsistHandle): boolean {
@@ -13894,7 +13901,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private layoutObjectMembers(): ReadonlyArray<LayoutObjectMember> {
     const entries: LayoutObjectMember[] = [];
-    for (const model of this.placed.models()) {
+    for (const model of this.placed.models().toSorted((a, b) => a.order - b.order)) {
       const { handle, placeable } = model;
       entries.push({
         id: `model:${model.order}`,
@@ -13940,7 +13947,53 @@ export class Editor implements IEditor, IEditedWorld {
     return entries;
   }
 
+  private layoutCache: {
+    readonly key: ReadonlyArray<unknown>;
+    readonly entries: ReadonlyArray<LayoutObjectMember>;
+    readonly objects: ReadonlyArray<LayoutObject>;
+    readonly selection: number;
+  } | null = null;
+
   layoutObjects(): ReadonlyArray<LayoutObject> {
+    const state = this.state;
+    const track = this.trackWorld.drawing();
+    const key: ReadonlyArray<unknown> = [
+      this.placed.version,
+      track,
+      track?.version,
+      track?.pieceCount,
+      this.plans.version(),
+      this.layers.table(),
+      this.groupTable,
+      this.levelRevision,
+      state.placements,
+      state.history,
+      state.trains,
+      state.world,
+      state.status,
+      state.opening,
+      state.catalog,
+      state.roads,
+    ];
+    const cached = this.layoutCache;
+    if (
+      cached !== null &&
+      cached.key.length === key.length &&
+      cached.key.every((value, index) => value === key[index])
+    ) {
+      if (cached.selection === this.selectionRevision) return cached.objects;
+      const selected = this.selectedLayoutObjects(cached.entries);
+      let changed = false;
+      const objects = cached.objects.map((object) => {
+        const now = selected.has(object.id);
+        if (now === object.selected) return object;
+        changed = true;
+        return { ...object, selected: now };
+      });
+      const next = changed ? objects : cached.objects;
+      this.layoutCache = { ...cached, objects: next, selection: this.selectionRevision };
+      return next;
+    }
     const tables = layoutTables(this.plans);
     const tableOf = layoutTableLookup(tables);
     const layers = this.layers.table();
@@ -13966,6 +14019,30 @@ export class Editor implements IEditor, IEditedWorld {
         );
       }
     }
+    const selected = this.selectedLayoutObjects(entries);
+    const objects = entries.map(({ id, kind, name, detail, x, z, box, member }) => {
+      const table = tableOf(box);
+      const group = this.grouping.outermostOf(member);
+      return {
+        id,
+        kind,
+        name,
+        detail: detail === "" ? LAYOUT_OBJECT_TYPES[kind] : detail,
+        location: layoutLocation(x, z),
+        table: table?.id ?? null,
+        tableName: table?.name ?? (tables.length === 0 ? "" : "Not on a table"),
+        group: group === null ? null : (this.groupTable.group(group)?.name ?? null),
+        unavailable:
+          unavailable.get(member) ?? (group === null ? null : (blocked.get(group) ?? null)),
+        selected: selected.has(id),
+        box,
+      };
+    });
+    this.layoutCache = { key, entries, objects, selection: this.selectionRevision };
+    return objects;
+  }
+
+  private selectedLayoutObjects(entries: ReadonlyArray<LayoutObjectMember>): ReadonlySet<string> {
     const selected = new Set<string>();
     const selectedModels = new Set<PlacedModel>();
     const selectedTrack = new Set<number>();
@@ -13998,29 +14075,13 @@ export class Editor implements IEditor, IEditedWorld {
         selected.add(id);
       }
     }
-    return entries.map(({ id, kind, name, detail, x, z, box, member }) => {
-      const table = tableOf(box);
-      const group = this.grouping.outermostOf(member);
-      return {
-        id,
-        kind,
-        name,
-        detail: detail === "" ? LAYOUT_OBJECT_TYPES[kind] : detail,
-        location: layoutLocation(x, z),
-        table: table?.id ?? null,
-        tableName: table?.name ?? (tables.length === 0 ? "" : "Not on a table"),
-        group: group === null ? null : (this.groupTable.group(group)?.name ?? null),
-        unavailable:
-          unavailable.get(member) ?? (group === null ? null : (blocked.get(group) ?? null)),
-        selected: selected.has(id),
-        box,
-      };
-    });
+    return selected;
   }
 
   selectLayoutObject(id: string): string | null {
     if (this.clickQueued()) return "Wait for the previous edit to finish, then try again.";
-    const entry = this.layoutObjectMembers().find((candidate) => candidate.id === id);
+    this.layoutObjects();
+    const entry = this.layoutCache?.entries.find((candidate) => candidate.id === id);
     if (entry === undefined) return "This object is no longer in the layout.";
     if (this.selectableWhole([entry.member]).length === 0) {
       return (

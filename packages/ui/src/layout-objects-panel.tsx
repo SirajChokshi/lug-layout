@@ -24,6 +24,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { InspectorSection } from "./inspector-section.tsx";
+import { announceOutcomesElsewhere } from "./outcome-line.tsx";
 import { useChromeSnapshot } from "./use-editor.ts";
 
 const PAGE_SIZE = 50;
@@ -85,6 +86,7 @@ function followObject(
 type FocusTarget =
   | { readonly kind: "edit" }
   | { readonly kind: "undo" }
+  | { readonly kind: "restored"; readonly id: string | null }
   | { readonly kind: "object"; readonly id: string | null };
 
 interface FocusRequest {
@@ -97,6 +99,7 @@ interface EditRecord {
   readonly name: string;
   readonly serial: number;
   readonly before: string;
+  readonly depth: number;
 }
 
 function stateText(editor: IEditor): string {
@@ -138,13 +141,9 @@ export function LayoutObjectsPanel(props: LayoutObjectsPanelProps) {
 
 function layoutStore(editor: IEditor, plans: IPlanService, layers: ILayerService) {
   let cached: {
-    readonly editorState: ReturnType<IEditor["snapshot"]>;
+    readonly objects: ReadonlyArray<LayoutObject>;
     readonly planVersion: number;
-    readonly layers: ReturnType<ILayerService["table"]>;
-    readonly value: {
-      readonly objects: ReadonlyArray<LayoutObject>;
-      readonly tables: ReturnType<typeof layoutTables>;
-    };
+    readonly tables: ReturnType<typeof layoutTables>;
   } | null = null;
   return {
     subscribe(listener: () => void): () => void {
@@ -158,39 +157,17 @@ function layoutStore(editor: IEditor, plans: IPlanService, layers: ILayerService
       };
     },
     read() {
-      const editorState = editor.snapshot();
+      const objects = editor.layoutObjects();
       const planVersion = plans.version();
-      const layerTable = layers.table();
-      if (
-        cached !== null &&
-        cached.planVersion === planVersion &&
-        cached.layers === layerTable &&
-        sameLayout(cached.editorState, editorState)
-      ) {
-        return cached.value;
+      if (cached !== null && cached.objects === objects && cached.planVersion === planVersion) {
+        return cached;
       }
-      const value = { objects: editor.layoutObjects(), tables: layoutTables(plans) };
-      cached = { editorState, planVersion, layers: layerTable, value };
-      return value;
+      const tables =
+        cached !== null && cached.planVersion === planVersion ? cached.tables : layoutTables(plans);
+      cached = { objects, planVersion, tables };
+      return cached;
     },
   };
-}
-
-function sameLayout(
-  a: ReturnType<IEditor["snapshot"]>,
-  b: ReturnType<IEditor["snapshot"]>,
-): boolean {
-  return (
-    a.selection === b.selection &&
-    a.placements === b.placements &&
-    a.history === b.history &&
-    a.trains === b.trains &&
-    a.world === b.world &&
-    a.status === b.status &&
-    a.opening === b.opening &&
-    a.catalog === b.catalog &&
-    a.roads === b.roads
-  );
 }
 
 function navigateObjects(event: KeyboardEvent<HTMLDivElement>): void {
@@ -253,6 +230,9 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
   const pending = useRef<{ record: EditRecord; stop: () => void } | null>(null);
   const current = useRef<LayoutObject | undefined>(undefined);
+  const editedObjects = useRef<Array<{ readonly depth: number; readonly object: LayoutObject }>>(
+    [],
+  );
   const id = useId();
 
   const announce: Announce = (text) =>
@@ -272,6 +252,12 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
       return;
     }
     const rows = [...(root.current?.querySelectorAll<HTMLElement>("[data-layout-object]") ?? [])];
+    if (request.kind === "restored") {
+      const restored = rows.find((element) => element.dataset["layoutObject"] === request.id);
+      const button = restored?.querySelector<HTMLElement>("button");
+      (button ?? undoButton.current ?? filter.current)?.focus();
+      return;
+    }
     const row = rows.find((element) => element.dataset["layoutObject"] === request.id) ?? rows[0];
     const button = row?.querySelector<HTMLElement>("button");
     (button ?? filter.current)?.focus();
@@ -336,12 +322,53 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
     );
   };
 
+  const revealObject = (idToFocus: string | null, after: ReadonlyArray<LayoutObject>): void => {
+    if (idToFocus === null) return;
+    for (const group of groupLayoutObjects(after, tables, grouping, query)) {
+      const index = group.objects.findIndex((candidate) => candidate.id === idToFocus);
+      if (index < 0) continue;
+      const key = groupKey(group);
+      setCollapsed((previous) => {
+        if (!previous.has(key)) return previous;
+        const next = new Set(previous);
+        next.delete(key);
+        return next;
+      });
+      if (index >= (limits.get(key) ?? PAGE_SIZE)) {
+        setLimits((previous) => new Map(previous).set(key, index + 1));
+      }
+    }
+  };
+
+  const focusAfterUndo = (target: LayoutObject | undefined, after: ReadonlyArray<LayoutObject>) => {
+    const focused = document.activeElement;
+    if (
+      focused !== null &&
+      focused !== document.body &&
+      root.current !== null &&
+      !root.current.contains(focused)
+    ) {
+      return;
+    }
+    revealObject(target?.id ?? null, after);
+    requestFocus({ kind: "restored", id: target?.id ?? null });
+  };
+
   const finish = (record: EditRecord): void => {
+    announceOutcomesElsewhere(outcomes, record.serial);
     const latest = outcomes.latest();
     const outcome = latest !== null && latest.serial > record.serial ? latest : null;
     const now = editor.snapshot();
     const after = editor.layoutObjects();
-    const followed = record.action === "delete" ? undefined : followObject(record.object, after);
+    let followed = record.action === "delete" ? undefined : followObject(record.object, after);
+    if (record.action === "undo" && followed === undefined) {
+      const previous = record.object;
+      followed =
+        (previous === undefined
+          ? undefined
+          : after.find((object) => object.id === previous.id && object.name === previous.name)) ??
+        after.find((object) => object.selected);
+    }
     if (followed !== undefined) {
       current.current = followed;
       setEditingId(followed.id);
@@ -358,7 +385,17 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
       (refusal !== null && stateText(editor) === record.before)
     ) {
       announce(sentence(outcomeText || refusal || `${record.name} didn't change`));
+      if (record.action === "undo") focusAfterUndo(followed, after);
       return;
+    }
+    const depth = now.history.undoDepth;
+    if (record.action === "undo") {
+      editedObjects.current = editedObjects.current.filter((entry) => entry.depth <= depth);
+    } else if (depth > record.depth && record.object !== undefined) {
+      editedObjects.current = [
+        ...editedObjects.current.filter((entry) => entry.depth <= record.depth),
+        { depth, object: followed ?? record.object },
+      ];
     }
     switch (record.action) {
       case "delete": {
@@ -374,6 +411,7 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
       }
       case "undo":
         setEditing(now.selection !== null && editing);
+        focusAfterUndo(followed, after);
         announce(
           sentence(
             outcomeText ||
@@ -443,7 +481,11 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
     }
     editor.dismissSelectionNotes();
     const selection = editor.snapshot().selection;
-    const object = current.current;
+    const remembered =
+      action === "undo"
+        ? editedObjects.current.find((entry) => entry.depth === now.history.undoDepth)?.object
+        : undefined;
+    const object = remembered ?? current.current;
     const name =
       selection === null
         ? (object?.name ?? "object")
@@ -458,9 +500,19 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
       name,
       serial: outcomes.latest()?.serial ?? 0,
       before: stateText(editor),
+      depth: now.history.undoDepth,
     };
-    perform();
+    const stopClaiming = outcomes.subscribe(() =>
+      announceOutcomesElsewhere(outcomes, record.serial),
+    );
+    try {
+      perform();
+    } catch (error) {
+      stopClaiming();
+      throw error;
+    }
     if (!editor.layoutEditPending) {
+      stopClaiming();
       finish(record);
       return;
     }
@@ -478,29 +530,14 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
       stop: () => {
         stopEditor();
         stopOutcomes();
+        stopClaiming();
       },
     };
   };
 
   const backToList = (): void => {
-    const object = current.current;
-    const idToFocus = object?.id ?? null;
-    if (idToFocus !== null) {
-      for (const group of groups) {
-        const index = group.objects.findIndex((candidate) => candidate.id === idToFocus);
-        if (index < 0) continue;
-        const key = groupKey(group);
-        setCollapsed((previous) => {
-          if (!previous.has(key)) return previous;
-          const next = new Set(previous);
-          next.delete(key);
-          return next;
-        });
-        if (index >= (limits.get(key) ?? PAGE_SIZE)) {
-          setLimits((previous) => new Map(previous).set(key, index + 1));
-        }
-      }
-    }
+    const idToFocus = current.current?.id ?? null;
+    revealObject(idToFocus, editor.layoutObjects());
     setEditing(false);
     requestFocus({ kind: "object", id: idToFocus });
   };
@@ -687,8 +724,12 @@ function LayoutObjects({ editor, camera, plans, layers, outcomes }: LayoutObject
           <button
             type="button"
             ref={undoButton}
-            disabled={!commandEnabled("undo", snapshot)}
-            onClick={(event) => runEdit("undo", () => editor.undo(event.timeStamp))}
+            aria-disabled={!commandEnabled("undo", snapshot) || undefined}
+            onClick={(event) => {
+              if (commandEnabled("undo", editor.snapshot())) {
+                runEdit("undo", () => editor.undo(event.timeStamp));
+              }
+            }}
           >
             Undo
           </button>
