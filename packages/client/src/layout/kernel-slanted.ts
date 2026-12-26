@@ -1,4 +1,4 @@
-import type { ConnectorTable, LayoutKernel } from "@brr/domain";
+import type { ConnectorTable } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 
 export const SLANTED_CONNECTOR_FLOATS = 11;
@@ -103,6 +103,11 @@ export function hasSlanted(connectors: Float64Array): boolean {
   return false;
 }
 
+export interface SlantedEngine {
+  slantedSeat(staged: Float64Array): Float64Array | null;
+  slantedSettle(staged: Float64Array): Float64Array;
+}
+
 export class SlantedSeatQuery {
   private staged = new Float64Array(SEAT_HEADER_FLOATS);
   private readonly settleInput = new Float64Array(SETTLE_INPUT_FLOATS);
@@ -159,7 +164,7 @@ export class SlantedSeatQuery {
   }
 
   seat(
-    kernel: LayoutKernel,
+    kernel: SlantedEngine,
     sourceShift: ArrayLike<number>,
     seatOffset: ArrayLike<number> | null = null,
   ): Float64Array | null {
@@ -188,7 +193,7 @@ export class SlantedSeatQuery {
   }
 
   settle(
-    kernel: LayoutKernel,
+    kernel: SlantedEngine,
     pose: ArrayLike<number>,
     variantShift: ArrayLike<number>,
     folded: ArrayLike<number>,

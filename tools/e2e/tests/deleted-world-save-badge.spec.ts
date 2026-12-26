@@ -68,6 +68,10 @@ test("hides the save badge and Retry and opens the World card with what happened
   const worlds = page.locator(".worlds-dialog");
   await worlds
     .locator(`[data-world-row="${first}"]`)
+    .getByRole("button", { name: "Delete World 1", exact: true })
+    .click();
+  await page
+    .getByRole("alertdialog", { name: 'Delete "World 1"?' })
     .getByRole("button", { name: "Delete", exact: true })
     .click();
   const confirmation = page.getByRole("alertdialog", { name: 'Delete "World 1"?' });

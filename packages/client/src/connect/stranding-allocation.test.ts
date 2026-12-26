@@ -1,15 +1,18 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import type { LatticePose } from "@brr/domain";
+import { placementChoice, type LatticePose } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { Container } from "inversify";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { catalogBody } from "../layout/boxed-volumes.test-support.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
+import {
+  bindTestLayoutLoader,
+  engineSearchIn,
+  type EngineSearch,
+} from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import { PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
-import { placementChoice, type IPlacementSearch } from "./placement-search.ts";
+import { PLACEABLE_CATALOG } from "../tokens.ts";
 
 const WINDOW_CALLS = 2_000;
 const WARM_WINDOWS = 20;
@@ -41,11 +44,11 @@ function windowsOf(run: () => void): ReadonlyArray<HeapAllocation> {
 async function liftScene() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  await installTestLayoutKernel(container);
+  bindTestLayoutLoader(container);
+  const search = await engineSearchIn(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fixtureBundleFetcher());
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
-  const search = container.get(PLACEMENT_SEARCH);
   const baseplate = await catalogBody(container, OFFICIAL_BASEPLATE);
   const brick = await catalogBody(container, OFFICIAL_BRICK);
   const yPlates = new Int32Array(STACKED + 1);
@@ -77,7 +80,7 @@ async function liftScene() {
   return { search, restsOnTable: (owner: number) => (yPlates[owner] ?? 0) <= TABLE_Y_PLATES };
 }
 
-function liftChecks(search: IPlacementSearch, restsOnTable: (owner: number) => boolean) {
+function liftChecks(search: EngineSearch, restsOnTable: (owner: number) => boolean) {
   const lifts: ReadonlyArray<ReadonlySet<number>> = [
     new Set([SEATED[1] ?? 0]),
     new Set([SEATED[0] ?? 0]),

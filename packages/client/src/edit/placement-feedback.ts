@@ -677,7 +677,7 @@ function line(kind: PlacementLineKind, text: string): PlacementLine {
 }
 
 function searching(placement: PlacementHover | null): boolean {
-  return placement !== null && placement.mode === "assist" && !placement.settled;
+  return placement !== null && !placement.settled;
 }
 
 function placementTone(hover: PlacementHoverInput): PlacementTone {

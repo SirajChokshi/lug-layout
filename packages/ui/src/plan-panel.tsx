@@ -59,6 +59,7 @@ import {
   type SeamTally,
   type TableTop,
   type TableType,
+  type TablePatch,
   type TableTypeInput,
   type VenueInput,
   type VenueItems,
@@ -276,7 +277,7 @@ function TableFields({
   readonly leftWallMm: number;
   readonly backWallMm: number;
   readonly typed: boolean;
-  readonly onChange: (patch: Partial<Pick<PlanTable, "rect" | "heightMm">>) => void;
+  readonly onChange: (patch: TablePatch) => void;
 }) {
   const { rect } = table;
   return (
@@ -286,26 +287,26 @@ function TableFields({
           label="Width"
           name={`${table.id}-width`}
           mm={rect.width}
-          onCommit={(width) => positive(width) && onChange({ rect: { ...rect, width } })}
+          onCommit={(width) => positive(width) && onChange({ rect: { width } })}
         />
         <StudCmFields
           label="Depth"
           name={`${table.id}-depth`}
           mm={rect.depth}
-          onCommit={(depth) => positive(depth) && onChange({ rect: { ...rect, depth } })}
+          onCommit={(depth) => positive(depth) && onChange({ rect: { depth } })}
         />
       </fieldset>
       <StudCmFields
         label="From left wall"
         name={`${table.id}-x`}
         mm={rect.x - leftWallMm}
-        onCommit={(mm) => onChange({ rect: { ...rect, x: leftWallMm + mm } })}
+        onCommit={(mm) => onChange({ rect: { x: leftWallMm + mm } })}
       />
       <StudCmFields
         label="From back wall"
         name={`${table.id}-z`}
         mm={rect.z - backWallMm}
-        onCommit={(mm) => onChange({ rect: { ...rect, z: backWallMm + mm } })}
+        onCommit={(mm) => onChange({ rect: { z: backWallMm + mm } })}
       />
       <fieldset className="plan-edits" disabled={typed}>
         <div className="stud-cm">
@@ -356,33 +357,23 @@ function RectFields({
 }: {
   readonly prefix: string;
   readonly rect: MmRect;
-  readonly onChange: (rect: MmRect) => void;
+  readonly onChange: (rect: Readonly<Partial<MmRect>>) => void;
 }) {
   return (
     <>
-      <MmField
-        name={`${prefix}-x`}
-        label="x mm"
-        value={rect.x}
-        onCommit={(x) => onChange({ ...rect, x })}
-      />
-      <MmField
-        name={`${prefix}-z`}
-        label="z mm"
-        value={rect.z}
-        onCommit={(z) => onChange({ ...rect, z })}
-      />
+      <MmField name={`${prefix}-x`} label="x mm" value={rect.x} onCommit={(x) => onChange({ x })} />
+      <MmField name={`${prefix}-z`} label="z mm" value={rect.z} onCommit={(z) => onChange({ z })} />
       <MmField
         name={`${prefix}-width`}
         label="width mm"
         value={rect.width}
-        onCommit={(width) => onChange({ ...rect, width })}
+        onCommit={(width) => onChange({ width })}
       />
       <MmField
         name={`${prefix}-depth`}
         label="depth mm"
         value={rect.depth}
-        onCommit={(depth) => onChange({ ...rect, depth })}
+        onCommit={(depth) => onChange({ depth })}
       />
     </>
   );

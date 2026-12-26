@@ -6,7 +6,7 @@ use lug_engine::track::stroke::{
     Asked, Entry, Follow, FollowStart, Goal, RampSite, SeamScene, StrokeError, StrokePath,
     StrokeSite, StudlessScan,
 };
-use lug_engine::track::{Clearance, KitFrames, Placed, SeamKit, SeamLine, HEADINGS};
+use lug_engine::track::{KitFrames, Placed, SeamKit, SeamLine, HEADINGS};
 
 use crate::state::State;
 use crate::track::{
@@ -73,10 +73,10 @@ impl QueryScratch {
 }
 
 impl Drag {
-    pub fn release(&self, clearance: &mut Clearance) {
+    fn mark(&self) -> usize {
         match self {
-            Drag::Follow(follow) => follow.release(clearance),
-            Drag::Studless(scan) => scan.release(clearance),
+            Drag::Follow(follow) => follow.mark(),
+            Drag::Studless(scan) => scan.mark(),
         }
     }
 }
@@ -310,6 +310,7 @@ impl State {
                 clearance: begin.clearance,
                 studless_tops: begin.studless_tops,
                 work: Work::Drag(drag),
+                saved: Default::default(),
             },
         )
     }
@@ -704,6 +705,8 @@ impl State {
             clearance,
             studless_tops,
             work: Work::Drag(drag),
+            saved,
+            ..
         }) = jobs.get_mut(handle as usize).and_then(Option::as_mut)
         else {
             return UNKNOWN_CLOSURE;
@@ -744,9 +747,13 @@ impl State {
         let out = &mut self.out;
         out.clear();
         let status = 'site: {
-            let asked = match drag {
-                Drag::Follow(follow) => follow.advance(&mut site),
-                Drag::Studless(scan) => scan.advance(&mut site),
+            let resumed = site.clearance.attach_tail(drag.mark(), saved);
+            let asked = match resumed {
+                Err(error) => Err(error.into()),
+                Ok(()) => match drag {
+                    Drag::Follow(follow) => follow.advance(&mut site),
+                    Drag::Studless(scan) => scan.advance(&mut site),
+                },
             };
             match asked {
                 Err(error) => failure(error),
@@ -799,6 +806,7 @@ impl State {
                 }
             }
         };
+        clearance.detach_tail(drag.mark(), saved);
         clearances[clearance_handle as usize] = Some(clearance);
         clearances[tops_handle as usize] = Some(studless_tops);
         status
@@ -823,6 +831,8 @@ impl State {
             clearance,
             studless_tops,
             work: Work::Drag(drag),
+            saved,
+            ..
         }) = jobs.get_mut(handle as usize).and_then(Option::as_mut)
         else {
             return UNKNOWN_CLOSURE;
@@ -841,12 +851,16 @@ impl State {
             seams: seam_scene(seam_kits, seam_of_kit, seams, kit_handle).filter(|_| *siding_drag),
             ramps: None,
         };
-        let answered = match drag {
-            Drag::Follow(follow) => Ok(follow.answer(&site, yes, skips)),
-            Drag::Studless(scan) => scan
-                .top(&site)
-                .and_then(|top| scan.answer(&mut site, yes, top)),
+        let answered = match site.clearance.attach_tail(drag.mark(), saved) {
+            Err(error) => Err(error.into()),
+            Ok(()) => match drag {
+                Drag::Follow(follow) => Ok(follow.answer(&site, yes, skips)),
+                Drag::Studless(scan) => scan
+                    .top(&site)
+                    .and_then(|top| scan.answer(&mut site, yes, top)),
+            },
         };
+        site.clearance.detach_tail(drag.mark(), saved);
         match answered {
             Ok(true) => 0,
             Ok(false) => NOTHING_ASKED,
