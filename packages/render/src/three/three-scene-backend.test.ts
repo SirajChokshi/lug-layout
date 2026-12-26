@@ -1,6 +1,11 @@
 import { plasticColors } from "../palette-colors.test-support.ts";
 import { ROOM_FLOOR_RENDER_ORDER } from "./render-orders.ts";
-import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
+import {
+  INHERIT_COLOR,
+  type PartAsset,
+  type PartMesh,
+  type StudPrimitiveAsset,
+} from "@brr/catalog";
 import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import {
   Box3,
@@ -350,6 +355,27 @@ it("swaps meshes, far studs and far model meshes while chunks, a vehicle, a ghos
 
   expect(() =>
     backend.setPartMeshes([{ index: 2, level: "detailed", part: part("c", 20) }]),
+  ).toThrow("part 2 is not in the palette");
+});
+
+it("adds none of a group of parts when one of them can't be built, so the next part added takes the index the first of them would have had", () => {
+  const backend = new ThreeSceneBackend();
+  backend.setPalette(palette([part("a", 20)]));
+  const unbuildable = {
+    ...part("c", 20),
+    get mesh(): PartMesh {
+      throw new Error("c has no mesh");
+    },
+  };
+
+  expect(() => backend.addParts([part("b", 20), unbuildable])).toThrow("c has no mesh");
+  backend.addParts([part("d", 20)]);
+
+  expect(() =>
+    backend.setPartMeshes([
+      { index: 1, level: "detailed", part: part("d", 20) },
+      { index: 2, level: "detailed", part: part("e", 20) },
+    ]),
   ).toThrow("part 2 is not in the palette");
 });
 
