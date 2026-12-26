@@ -104,7 +104,7 @@ export type EditorActionId =
 
 type ShellModeCommandId = `${ShellMode}-mode`;
 
-export type ImportCommandId = "import-model" | "import-layout";
+export type ImportCommandId = "import-model" | "import-layout" | "open-club-folder";
 
 const WORLD_COMMANDS = [
   "new-world",
@@ -319,6 +319,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "File",
     keys: [],
     keywords: "open upload ldraw ldr mpd submodels layout file",
+  },
+  {
+    id: "open-club-folder",
+    title: "Open a club folder…",
+    group: "File",
+    keys: [],
+    keywords: "club library folder directory members shared lug modules kits",
   },
   {
     id: "import-bluebrick",
@@ -1056,6 +1063,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
     case "show-layers":
     case "import-model":
     case "import-layout":
+    case "open-club-folder":
       return null;
     default: {
       const unhandled: never = id;
@@ -1070,6 +1078,7 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-layers",
   "import-model",
   "import-layout",
+  "open-club-folder",
   ...WORLD_COMMANDS,
   "build-mode",
   "plan-mode",
@@ -1082,7 +1091,7 @@ export function isShellCommand(id: CommandId): id is ShellCommandId {
 }
 
 export function isImportCommand(id: CommandId): id is ImportCommandId {
-  return id === "import-model" || id === "import-layout";
+  return id === "import-model" || id === "import-layout" || id === "open-club-folder";
 }
 
 function importBlocker(snapshot: EditorSnapshot): CommandBlock | null {

@@ -294,6 +294,7 @@ describe("file commands", () => {
     "show-starters",
     "import-model",
     "import-layout",
+    "open-club-folder",
     "import-bluebrick",
     "add-to-world",
     "import-world",
@@ -321,7 +322,7 @@ describe("file commands", () => {
   it("opens no other world under a running train, but still exports the one it runs in", () => {
     expect([live(ready), live(ready, play({}))]).toEqual([
       FILE_COMMANDS,
-      ["import-model", "import-layout", "export-world"],
+      ["import-model", "import-layout", "open-club-folder", "export-world"],
     ]);
   });
 
@@ -344,6 +345,7 @@ describe("file commands", () => {
         (id) =>
           id !== "import-model" &&
           id !== "import-layout" &&
+          id !== "open-club-folder" &&
           id !== "add-to-world" &&
           id !== "open-plan",
       ),
