@@ -4,6 +4,7 @@ import type { TrackFrame } from "./track/end-gaps.ts";
 import type {
   EventRecordV2,
   LeftOutPieceV2,
+  SignalRecordV1,
   StationRecordV1,
   StationRouteV1,
 } from "@brr/schema/world";
@@ -107,6 +108,8 @@ export interface StationsChange {
   readonly after: ReadonlyArray<StationRecordV1>;
   readonly routesBefore: ReadonlyArray<StationRouteV1>;
   readonly routesAfter: ReadonlyArray<StationRouteV1>;
+  readonly signalsBefore?: ReadonlyArray<SignalRecordV1>;
+  readonly signalsAfter?: ReadonlyArray<SignalRecordV1>;
 }
 
 export type EditSummary =
@@ -1133,6 +1136,13 @@ export class EditHistory {
             after: edit.stations.before,
             routesBefore: edit.stations.routesAfter,
             routesAfter: edit.stations.routesBefore,
+            ...(edit.stations.signalsBefore !== undefined &&
+            edit.stations.signalsAfter !== undefined
+              ? {
+                  signalsBefore: edit.stations.signalsAfter,
+                  signalsAfter: edit.stations.signalsBefore,
+                }
+              : {}),
           }
         : edit.stations;
     return {

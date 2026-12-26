@@ -6,7 +6,7 @@ import {
   SPOT_OFFSET,
   type ConsistHandle,
 } from "@brr/domain";
-import type { StationRecordV1 } from "@brr/schema/world";
+import type { SignalRecordV1, StationRecordV1 } from "@brr/schema/world";
 import { STUD_LDU } from "@brr/math";
 import {
   PROJECTED_IN_VIEW,
@@ -48,6 +48,15 @@ import {
   type PlayCameraMode,
 } from "./play-camera.ts";
 import { playObstacles } from "./play-obstacles.ts";
+import {
+  packSignalModels,
+  sameSignalModel,
+  signalModel,
+  signalViews,
+  type PlaySignalState,
+  type PlaySignalView,
+  type SignalModel,
+} from "./play-signals.ts";
 import type { IEngineModules } from "../engine/engine-modules.ts";
 import { ConsistBodies } from "../trains/consist-bodies.ts";
 import {
@@ -136,6 +145,7 @@ export interface PlayTrainView {
   readonly heldBy: string | null;
   readonly heldByTrain: number | null;
   readonly endAhead: boolean;
+  readonly signal: string | null;
   readonly xLdu: number;
   readonly zLdu: number;
   readonly route: number;
@@ -181,6 +191,8 @@ export interface PlaySnapshot {
   readonly trainZLdu: number;
   readonly switches: ReadonlyArray<PlaySwitchView>;
   readonly stations: ReadonlyArray<PlayStationView>;
+  readonly signals: ReadonlyArray<PlaySignalView>;
+  readonly choosingSignals: boolean;
   readonly markingStations: boolean;
   readonly stationsNotice: string | null;
   readonly autopilot: PlayAutopilot;
@@ -206,12 +218,15 @@ export interface ITrainPlay {
   setAutopilot(on: boolean): void;
   setMarkingStations(on: boolean): void;
   removeStation(index: number): void;
+  setChoosingSignals(on: boolean): void;
+  setSignal(index: number, state: PlaySignalState): void;
   rerail(): void;
   setCamera(mode: PlayCameraMode): void;
   setDerailAtOpenEnds(on: boolean): void;
   click(ndcX: number, ndcY: number): boolean;
   projectSwitches(out: Float64Array): void;
   projectStations(out: Float64Array): void;
+  projectSignals(out: Float64Array): void;
   projectTrains(out: Float64Array): void;
   routeLines(): PlayRouteLines;
   projectRouteLines(out: Float64Array): void;
@@ -417,6 +432,8 @@ const IDLE: PlaySnapshot = {
   trainZLdu: 0,
   switches: [],
   stations: [],
+  signals: [],
+  choosingSignals: false,
   markingStations: false,
   stationsNotice: null,
   autopilot: "off",
@@ -442,6 +459,9 @@ export class TrainPlay implements ITrainPlay {
   private readonly headPoint = new Float64Array(2);
   private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
   private followedStations: ReadonlyArray<StationRecordV1> | null = null;
+  private followedSignals: ReadonlyArray<SignalRecordV1> | null = null;
+  private signalModels: ReadonlyArray<SignalModel> = [];
+  private signalLocations: Float64Array | undefined;
   private startHeads: number[] = [];
   private readonly pieceRefs: PieceRefs = {
     refOf: (refId) => this.catalog.refs()[refId] ?? "",
@@ -634,6 +654,14 @@ export class TrainPlay implements ITrainPlay {
           partTitle: (part) => this.catalog.parts()[part]?.title ?? `palette part ${part}`,
         })
       : null;
+    const riding = new Set([...this.yard.ridingInstances().keys()].map((model) => model.id));
+    const signalModels = (this.yard.obstacleModels()?.models() ?? [])
+      .filter(
+        (model) =>
+          model.placeable.kind === "model" && model.carried === null && !riding.has(model.id),
+      )
+      .map((model) => signalModel(model, this.pieceRefs.refOf(model.handle.refId)));
+    const savedSignals = this.editor.signals();
     const layout = await this.engine.module("layout");
     const loaded = await this.sim.load({
       ...(layout ? { layout } : {}),
@@ -645,6 +673,9 @@ export class TrainPlay implements ITrainPlay {
       autopilotSeed: null,
       openEnds: this.state.derailAtOpenEnds ? "derail" : "brake",
       ...(obstacles ? { obstacles: obstacles.obstacles } : {}),
+      ...(signalModels.length > 0
+        ? { trackside: packSignalModels(signalModels, savedSignals) }
+        : {}),
     });
     for (let s = 0; s < rails.switchStates.length; s++) {
       if (rails.switchStates[s] === DIVERGING) {
@@ -653,6 +684,9 @@ export class TrainPlay implements ITrainPlay {
     }
     if (session !== this.session) return false;
     this.rails = rails;
+    this.signalModels = signalModels;
+    this.signalLocations = loaded.trackside;
+    this.followedSignals = savedSignals;
     this.startHeads = placed.map((train) => train.head.edge);
     const stations = this.savedStations();
     this.sendStations();
@@ -704,6 +738,7 @@ export class TrainPlay implements ITrainPlay {
     this.update({
       driven: 0,
       stations,
+      signals: signalViews(signalModels, loaded.trackside, savedSignals),
       stationsNotice: stationsNotice(stations),
       switches: this.switchViews(rails.switchStates, null, null),
       openEnds: rails.graph.openEnds.length,
@@ -743,6 +778,9 @@ export class TrainPlay implements ITrainPlay {
     this.clearTrains();
     this.layout = null;
     this.rails = null;
+    this.signalModels = [];
+    this.signalLocations = undefined;
+    this.followedSignals = null;
   }
 
   private clearTrains(): void {
@@ -774,7 +812,35 @@ export class TrainPlay implements ITrainPlay {
 
   setMarkingStations(on: boolean): void {
     if (this.state.status !== "running") return;
-    this.update({ markingStations: on });
+    this.update({ markingStations: on, ...(on ? { choosingSignals: false } : {}) });
+  }
+
+  setChoosingSignals(on: boolean): void {
+    if (this.state.status !== "running") return;
+    this.update({ choosingSignals: on, ...(on ? { markingStations: false } : {}) });
+  }
+
+  setSignal(index: number, state: PlaySignalState): void {
+    const chosen = this.signalModels[index];
+    if (this.state.status !== "running" || !chosen || !chosen.model.handle.live) return;
+    const rest = this.editor.signals().filter((signal) => !sameSignalModel(signal, chosen.record));
+    const next = state === "off" ? rest : [...rest, { ...chosen.record, state }];
+    if (!this.editor.setSignals(next)) {
+      this.update({ notice: "This world is read-only, so its signals can't be changed." });
+      return;
+    }
+    this.followSignals();
+  }
+
+  private followSignals(): void {
+    const saved = this.editor.signals();
+    if (saved === this.followedSignals || this.signalLocations === undefined) return;
+    this.followedSignals = saved;
+    void this.sim.command({
+      kind: "trackside",
+      models: packSignalModels(this.signalModels, saved),
+    });
+    this.update({ signals: signalViews(this.signalModels, this.signalLocations, saved) });
   }
 
   removeStation(index: number): void {
@@ -821,6 +887,7 @@ export class TrainPlay implements ITrainPlay {
 
   private followStations(): void {
     if (this.editor.stations() !== this.followedStations) this.syncStations();
+    this.followSignals();
   }
 
   private syncStations(): void {
@@ -1180,6 +1247,15 @@ export class TrainPlay implements ITrainPlay {
     }
   }
 
+  projectSignals(out: Float64Array): void {
+    const signals = this.state.signals;
+    const count = Math.min(signals.length, Math.floor(out.length / PROJECTION_FLOATS));
+    for (let s = 0; s < count; s++) {
+      const view = signals[s];
+      if (view) this.backend.projectToNdc(view.x, view.y, view.z, out, s * PROJECTION_FLOATS);
+    }
+  }
+
   projectTrains(out: Float64Array): void {
     const frame = this.sim.latestFrame();
     const layout = this.layout;
@@ -1262,6 +1338,22 @@ export class TrainPlay implements ITrainPlay {
     const rails = this.rails;
     if (this.state.status !== "running" || !rails) return false;
     this.backend.rayThrough(ndcX, ndcY, this.ray);
+    if (this.state.choosingSignals) {
+      let chosen: PlaySignalView | null = null;
+      let nearest = Number.POSITIVE_INFINITY;
+      for (const view of this.state.signals) {
+        const hit =
+          this.signalModels[view.index]?.model.rayHit(this.ray) ?? Number.POSITIVE_INFINITY;
+        if (hit < nearest) {
+          nearest = hit;
+          chosen = view;
+        }
+      }
+      if (chosen !== null) {
+        this.setSignal(chosen.index, chosen.state === "stop" ? "go" : "stop");
+        return true;
+      }
+    }
     const directionY = this.ray[4] ?? 0;
     if (directionY >= 0) return false;
     const t = (rails.railTopY - (this.ray[1] ?? 0)) / directionY;
@@ -1363,6 +1455,7 @@ export class TrainPlay implements ITrainPlay {
         heldBy: this.heldByLabel(data[layout.trainHeldStart + t]),
         heldByTrain: heldTrain(data[layout.trainHeldStart + t]),
         endAhead: (data[layout.trainEndAheadStart + t] ?? 0) === 1,
+        signal: this.signalName(data[layout.trainLimitStart + t] ?? -1),
         xLdu: this.trainX(data, layout, train),
         zLdu: this.trainZ(data, layout, train),
         route: data[layout.trainRouteStart + t] ?? MANUAL_ROUTE,
@@ -1406,6 +1499,11 @@ export class TrainPlay implements ITrainPlay {
       switches,
       tick: frame.tick,
     });
+  }
+
+  private signalName(index: number): string | null {
+    const model = this.signalModels[index]?.model;
+    return model ? (model.handle.name ?? model.placeable.label) : null;
   }
 
   private newlyBlocked(data: Float64Array, layout: SimFrameLayout, tick: number): string | null {

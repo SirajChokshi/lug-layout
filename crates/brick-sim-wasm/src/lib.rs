@@ -8,7 +8,7 @@ use lug_engine::rolling::gear::GEOMETRY_FIELDS;
 use lug_engine::rolling::motion::{HeldEdge, MotionError, Railway, Track, AXLES_PER_VEHICLE};
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 7;
 const LIFT_FLOATS: usize = 5;
 const REFUSED: i32 = -1;
 const PATH_SHORT: i32 = -2;
@@ -27,6 +27,7 @@ const VIEW_POSES: u32 = 10;
 const VIEW_BOGIES_OFF: u32 = 11;
 const VIEW_SEPARATION: u32 = 12;
 const VIEW_VEHICLE_EDGES: u32 = 13;
+const VIEW_TRAIN_LIMITS: u32 = 14;
 
 struct Cursor<'a> {
     ints: &'a [i32],
@@ -120,7 +121,11 @@ impl Host {
             edge_lift: c.floats(edges * LIFT_FLOATS),
             switches,
         };
-        self.railway = Some(Railway::new(track, trains, vehicles, derail));
+        let mut railway = Railway::new(track, trains, vehicles, derail);
+        railway.set_motion_plugins(
+            lug_engine::motion_plugins().expect("the motion plugins match the engine profile"),
+        );
+        self.railway = Some(railway);
     }
 
     fn place(&mut self, placements: usize) {
@@ -276,6 +281,7 @@ impl Host {
             VIEW_BOGIES_OFF => r.bogies_off.as_mut_ptr() as usize,
             VIEW_SEPARATION => r.separation.as_mut_ptr() as usize,
             VIEW_VEHICLE_EDGES => r.vehicle_edges.as_mut_ptr() as usize,
+            VIEW_TRAIN_LIMITS => r.train_limits.as_mut_ptr() as usize,
             _ => 0,
         }
     }
@@ -470,4 +476,27 @@ pub extern "C" fn brr_sim_hash() -> u32 {
 #[no_mangle]
 pub extern "C" fn brr_sim_open_ends(derail: u32) {
     with(|h| h.railway().open_ends_derail = derail == 1);
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_trackside(count: usize) -> u32 {
+    with(|h| {
+        let models = h
+            .cursor()
+            .chunks::<{ lug_engine::rolling::motion_plugin::MODEL_FLOATS }>(count);
+        u32::from(h.railway().set_trackside_models(&models))
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_trackside_locations() -> usize {
+    with(|h| h.railway().trackside_locations().as_ptr() as usize)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_trackside_count() -> usize {
+    with(|h| h.railway().trackside_locations().len())
 }

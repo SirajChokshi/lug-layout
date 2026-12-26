@@ -707,7 +707,8 @@ Every surface that says how big something is reads it from one formatter, `sizeT
   - **A model whose running gear the import refuses says why.** When vehicle detection fails for an imported model (a body on fewer than two wheelsets or pivots, a wheelset that would leave the rails on the tightest curve, a bogie shared by more than two bodies, two couplers at one end, wheels it can't read), the import keeps the compiler's reason as the model's vehicle issue. The import report shows it as a *Train* row, holding the model adds "Won't run on the rails: …" to the placement feedback in place of seating it on the rails, and Play lists every placed model that has one, with its reason, beside the trains. The reason is always the computed one; nothing is inferred from the set or its kind.
   - **The anchor is the piece's exact pose**, never its index: the catalog piece, its ℤ[ζ₁₆] pose in the world track frame and its height. Laid track and certified track inside placed models both have one. Track in a run frame (off the stud lattice inside its model) has none, so a train can't stand on it yet.
   - Control is manual throttle plus "go to": A* over the directed graph, throwing switches automatically.
-  - The MVP prevents collisions by stopping a train on occupancy. Signals aren't planned (§13, *Not doing*).
+  - The MVP prevents collisions by stopping a train on occupancy.
+- **Signals (decided Dec 26).** In Play, Signals lists the models placed beside the track, including the builder's own imported models. The builder sets one to Stop (red) or Go (green), or clicks it in the scene. A red signal stops every approaching train, driven by hand, on autopilot or on a route, in either direction; green lets the train continue. Stations keep their own stops. Signals are saved with the world in `stations.json`. The `brick-signals` plugin, behind `lug-engine`'s `signals` feature, decides which track a model stands beside and where trains stop; `brick-rolling` applies the limit through `MotionPlugin`.
 - **Vehicle data.** A sidecar file attached to the model hash holds the kind, bogies, couplers, axles, length and suggested minimum radius. It can optionally round-trip as `0 !BRKRR VEHICLE ...` metas in the LDraw file.
   - Bogies must be separate submodels. When they aren't, the user re-exports from their CAD tool.
   - A metadata-only "designate parts as bogie" tool is unscheduled. It would group parts and edit none.
@@ -720,7 +721,7 @@ Every surface that says how big something is reads it from one formatter, `sizeT
     - The default `brake` rule still stops every train short of an open end.
   - **The skid** at the train's braking rate is a game choice, not a physical model.
   - **Decision.** Made by the project coordinator under the owner's delegation of design decisions, to serve the owner's request for a product that is fun, playful and correct (2026-11-17).
-- **Out of scope.** Physics beyond that rule, derailment anywhere else (curves, switches, collisions), grades and power draw, pedestrians, economy, signals and timetables.
+- **Out of scope.** Physics beyond that rule, derailment anywhere else (curves, switches, collisions), grades and power draw, pedestrians, economy, automatic block signals and timetables.
 
 ## 9. Storage and formats
 

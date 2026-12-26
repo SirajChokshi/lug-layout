@@ -68,6 +68,7 @@ function motionText(snapshot: PlaySnapshot): string {
   const driven = snapshot.trains[snapshot.driven];
   if (snapshot.speedLduPerS === 0) {
     if (snapshot.autopilot === "dwelling") return "stopped at the station";
+    if (driven?.signal) return "stopped at the red signal";
     if (snapshot.autopilot === "turning" || atTheEnd(driven)) return AT_THE_END;
     if (snapshot.targetLduPerS === 0) return "stopped";
     if (snapshot.heldBy === null) return "starting";
@@ -99,6 +100,7 @@ function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainVie
   if (train.derailSpeedLduPerS > 0) return "derailed";
   if (atTheEnd(train)) return AT_THE_END;
   if (train.blockedBy !== null && train.speedLduPerS === 0) return `stopped at ${train.blockedBy}`;
+  if (train.signal !== null && train.speedLduPerS === 0) return "stopped at the red signal";
   if (train.heldBy !== null && train.speedLduPerS === 0) {
     return heldText(train.heldByTrain, train.heldBy, trains);
   }
@@ -302,6 +304,14 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
         >
           {snapshot.markingStations ? "Click track to add a station" : "Stations"}
         </button>
+        <button
+          type="button"
+          data-action="choose-signals"
+          aria-pressed={snapshot.choosingSignals}
+          onClick={() => play.setChoosingSignals(!snapshot.choosingSignals)}
+        >
+          Signals
+        </button>
       </div>
       {snapshot.stationsNotice && (
         <p className="play-error" data-stations-notice="">
@@ -480,6 +490,65 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
             ))}
           </ul>
         </div>
+      )}
+      {running && snapshot.choosingSignals && (
+        <section className="play-signals" aria-label="Railway signals">
+          <h3>Railway signals</h3>
+          {snapshot.signals.length === 0 ? (
+            <p className="toolbar-hint">
+              Place a model beside the track in Build, then return to Play to use it as a signal.
+            </p>
+          ) : (
+            <>
+              <p className="toolbar-hint">
+                Choose a model beside the track, or click it in the scene. Red stops trains; green
+                lets them continue.
+              </p>
+              <ul className="play-signal-list">
+                {snapshot.signals.map((signal, order) => (
+                  <li key={signal.index} data-signal-row={signal.index} data-state={signal.state}>
+                    <span className="play-signal-name">
+                      {order + 1}. {signal.label}
+                    </span>
+                    <span className="play-signal-actions">
+                      <button
+                        type="button"
+                        data-signal-set="stop"
+                        aria-pressed={signal.state === "stop"}
+                        aria-label={`Set ${signal.label} ${order + 1} to stop`}
+                        disabled={editorSnapshot.readOnly}
+                        onClick={() => play.setSignal(signal.index, "stop")}
+                      >
+                        Stop
+                      </button>
+                      <button
+                        type="button"
+                        data-signal-set="go"
+                        aria-pressed={signal.state === "go"}
+                        aria-label={`Set ${signal.label} ${order + 1} to go`}
+                        disabled={editorSnapshot.readOnly}
+                        onClick={() => play.setSignal(signal.index, "go")}
+                      >
+                        Go
+                      </button>
+                      {signal.state !== "off" && (
+                        <button
+                          type="button"
+                          data-signal-set="off"
+                          aria-label={`Remove signal from ${signal.label} ${order + 1}`}
+                          disabled={editorSnapshot.readOnly}
+                          onClick={() => play.setSignal(signal.index, "off")}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </section>
       )}
       <PlayLeaveButton play={snapshot} returnTo={returnTo} onLeave={onLeave} />
       {running && (

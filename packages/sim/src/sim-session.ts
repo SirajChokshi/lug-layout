@@ -41,6 +41,7 @@ export type SimCommand =
       readonly dwellTicks: number;
       readonly on: boolean;
     }
+  | { readonly kind: "trackside"; readonly models: Float64Array }
   | {
       readonly kind: "trainStops";
       readonly train: number;
@@ -65,6 +66,7 @@ export interface SimScenario {
   readonly railway?: SimRailway;
   readonly openEnds?: OpenEndRule;
   readonly obstacles?: SimObstacles | null;
+  readonly trackside?: Float64Array;
 }
 
 export type SimSessionFactory = (scenario: SimScenario) => SimSession;
@@ -109,6 +111,7 @@ export interface SimFrameLayout {
   readonly switchHoldBehind: number;
   readonly vehicleEdgeStart: number;
   readonly routeStateStart: number;
+  readonly trainLimitStart: number;
   readonly floats: number;
 }
 
@@ -132,6 +135,7 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
   const vehicleEdgeStart = switchHoldStart + switches;
   const routeStateStart = vehicleEdgeStart + vehicles;
   const trainThrottleStart = routeStateStart + trains;
+  const trainLimitStart = trainThrottleStart + trains;
   return {
     vehicles,
     trains,
@@ -159,7 +163,8 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
     switchHoldBehind: SWITCH_BEHIND,
     vehicleEdgeStart,
     routeStateStart,
-    floats: trainThrottleStart + trains,
+    trainLimitStart,
+    floats: trainLimitStart + trains,
   };
 }
 
@@ -194,6 +199,7 @@ export class SimSession {
       out[layout.trainThrottleStart + t] = sim.trainThrottle[t] ?? 0;
     }
     sim.writeBogiesOffTrack(out, layout.bogiesOffTrackStart);
+    sim.writeTrainLimits(out, layout.trainLimitStart);
     const keeper = sim.keeper;
     for (let s = 0; s < layout.switches; s++) {
       out[layout.switchStart + s] = sim.switchStates[s] ?? 0;
@@ -251,6 +257,8 @@ function applyCommand(simulation: Simulation, command: SimCommand): boolean {
         command.dwellTicks,
         command.on,
       );
+    case "trackside":
+      return simulation.setTrackside(command.models) !== null;
     case "trainStops":
       return simulation.setTrainStops(command.train, command.stops);
     default: {

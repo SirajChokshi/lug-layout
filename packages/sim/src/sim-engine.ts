@@ -1,6 +1,6 @@
 import type { SimTrack } from "@brr/domain";
 
-export const SIM_ENGINE_PROTOCOL = 4;
+export const SIM_ENGINE_PROTOCOL = 7;
 
 export type SimEngineModule = object;
 
@@ -38,6 +38,9 @@ interface SimExports {
   brr_sim_poses(): void;
   brr_sim_hash(): number;
   brr_sim_open_ends(derail: number): void;
+  brr_sim_trackside(count: number): number;
+  brr_sim_trackside_locations(): number;
+  brr_sim_trackside_count(): number;
 }
 
 declare const WebAssembly: {
@@ -58,6 +61,8 @@ const VIEW_POSES = 10;
 const VIEW_BOGIES_OFF = 11;
 const VIEW_SEPARATION = 12;
 const VIEW_VEHICLE_EDGES = 13;
+const VIEW_TRAIN_LIMITS = 14;
+export const TRACKSIDE_FLOATS = 7;
 
 export const ENGINE_PATH_SHORT = -2;
 export const HELD_INTS = 3;
@@ -118,6 +123,7 @@ export class SimEngine {
   private bogiesOff = new Float64Array(0);
   private separation = new Float64Array(0);
   private vehicleEdges = new Int32Array(0);
+  private trainLimits = new Float64Array(0);
 
   constructor(
     track: SimTrack,
@@ -158,6 +164,23 @@ export class SimEngine {
     this.floats.set(words.floats);
     this.wasm.brr_sim_obstacles();
     this.relocate();
+  }
+
+  trackside(models: Float64Array): Float64Array | null {
+    this.reserve(0, models.length);
+    this.floats.set(models);
+    if (this.wasm.brr_sim_trackside(models.length / TRACKSIDE_FLOATS) === 0) return null;
+    this.settle();
+    return new Float64Array(
+      this.bound,
+      this.wasm.brr_sim_trackside_locations(),
+      this.wasm.brr_sim_trackside_count(),
+    ).slice();
+  }
+
+  copyTrainLimits(out: Float64Array, start: number): void {
+    this.settle();
+    for (let t = 0; t < this.trains; t++) out[start + t] = this.trainLimits[t] ?? -1;
   }
 
   maxTrainLength(): number {
@@ -411,5 +434,6 @@ export class SimEngine {
     this.bogiesOff = new Float64Array(b, a[VIEW_BOGIES_OFF], v);
     this.separation = new Float64Array(b, a[VIEW_SEPARATION], SEPARATION_FLOATS);
     this.vehicleEdges = new Int32Array(b, a[VIEW_VEHICLE_EDGES], v);
+    this.trainLimits = new Float64Array(b, this.wasm.brr_sim_view(VIEW_TRAIN_LIMITS), t);
   }
 }

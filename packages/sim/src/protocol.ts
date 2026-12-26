@@ -14,6 +14,7 @@ export interface SimLoad {
   readonly openEnds: OpenEndRule;
   readonly obstacles?: SimObstacles;
   readonly layout?: unknown;
+  readonly trackside?: Float64Array;
 }
 
 export interface SimTrainRoute {
@@ -26,6 +27,7 @@ export interface SimTrainRoute {
 export interface SimLoaded {
   readonly layout: SimFrameLayout;
   readonly routes: ReadonlyArray<ReadonlyArray<SimTrainRoute>>;
+  readonly trackside?: Float64Array;
 }
 
 export interface SimFrameMessage {

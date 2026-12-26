@@ -154,6 +154,14 @@ export class Simulation {
     return this.openEndRule;
   }
 
+  setTrackside(models: Float64Array): Float64Array | null {
+    return this.engine.trackside(models);
+  }
+
+  writeTrainLimits(out: Float64Array, start: number): void {
+    this.engine.copyTrainLimits(out, start);
+  }
+
   setOpenEnds(rule: OpenEndRule): void {
     this.openEndRule = rule;
     this.engine.setOpenEnds(rule === "derail");
