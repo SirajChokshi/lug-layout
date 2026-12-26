@@ -36,20 +36,6 @@ export class ChunkGroup extends Group {
     else this.matrixWorld.copy(this.matrix);
     this.matrixWorldNeedsUpdate = false;
   }
-
-  holdSphere(spheres: Float64Array, at: number): void {
-    const x = spheres[at] ?? 0;
-    const y = spheres[at + 1] ?? 0;
-    const z = spheres[at + 2] ?? 0;
-    const radius = spheres[at + 3] ?? 0;
-    const { min, max } = this.rowBox;
-    min.x = Math.min(min.x, x - radius);
-    min.y = Math.min(min.y, y - radius);
-    min.z = Math.min(min.z, z - radius);
-    max.x = Math.max(max.x, x + radius);
-    max.y = Math.max(max.y, y + radius);
-    max.z = Math.max(max.z, z + radius);
-  }
 }
 
 function translatedOnly({ elements: e }: Matrix4): boolean {

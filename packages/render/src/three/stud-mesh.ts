@@ -34,6 +34,7 @@ export function studGeometry(
   geometry.setAttribute("position", primitive.getAttribute("position"));
   geometry.setAttribute("normal", primitive.getAttribute("normal"));
   bindStudInstances(geometry, studTranslations, studBasisAndColorIndex, count);
+  geometry.boundingBox = primitive.boundingBox?.clone() ?? null;
   geometry.boundingSphere = primitive.boundingSphere?.clone() ?? null;
   return geometry;
 }

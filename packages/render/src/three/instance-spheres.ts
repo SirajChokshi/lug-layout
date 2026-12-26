@@ -1,4 +1,4 @@
-import { Sphere, type BufferGeometry, type InstancedMesh } from "three/webgpu";
+import { Box3, Sphere, type BufferGeometry, type InstancedMesh } from "three/webgpu";
 import { MATRIX4_FLOATS, TRANSLATION_FLOATS, studBasisIndexOf } from "./instance-page.ts";
 import { STUD_BASIS_FLOATS } from "./stud-basis-table.ts";
 import type { StudMesh } from "./stud-mesh.ts";
@@ -156,27 +156,37 @@ export function fitStudSphere(mesh: StudMesh, columns: Float32Array): void {
   writeSphere(mesh.boundingSphere);
 }
 
+const NO_FLOATS = new Float32Array(0);
+
 export class RowBounds {
+  readonly box = new Box3();
+  private readonly centers = new Box3();
+  private maxRadius = 0;
+  chunkBox: Box3 | null = null;
   private count = 0;
+  private from = 0;
+  private positions: Float32Array = NO_FLOATS;
+  private bases: Uint32Array | null = null;
+  private columns: Float32Array = NO_FLOATS;
+  private readonly linear = new Float64Array(9);
   private minX = 0;
   private minY = 0;
   private minZ = 0;
   private maxX = 0;
   private maxY = 0;
   private maxZ = 0;
-  private maxScaleSq = 0;
+  private readonly fittedBox = new Box3();
+  private fitted = false;
+  private fittedCount = 0;
+  private readonly fittedSphere = new Sphere();
 
   fitParts(matrices: Float32Array, from: number, count: number): void {
-    this.begin(count);
-    for (let i = 0; i < count; i++) {
-      const o = (from + i) * MATRIX4_FLOATS;
-      this.widen(matrices[o + 12] ?? 0, matrices[o + 13] ?? 0, matrices[o + 14] ?? 0);
-      this.scaleBy(
-        columnLengthSq(matrices, o),
-        columnLengthSq(matrices, o + 4),
-        columnLengthSq(matrices, o + 8),
-      );
-    }
+    this.count = count;
+    this.from = from;
+    this.positions = matrices;
+    this.bases = null;
+    this.columns = NO_FLOATS;
+    this.fitted = false;
   }
 
   fitStuds(
@@ -186,72 +196,177 @@ export class RowBounds {
     count: number,
     columns: Float32Array,
   ): void {
-    this.begin(count);
-    let lastBasis = -1;
-    for (let i = 0; i < count; i++) {
-      const t = (from + i) * TRANSLATION_FLOATS;
-      this.widen(translations[t] ?? 0, translations[t + 1] ?? 0, translations[t + 2] ?? 0);
-      const basis = studBasisIndexOf(basisAndColorIndex[from + i] ?? 0);
-      if (basis === lastBasis) continue;
-      lastBasis = basis;
-      const c = basis * STUD_BASIS_FLOATS;
-      this.scaleBy(
-        columnLengthSq(columns, c),
-        columnLengthSq(columns, c + 4),
-        columnLengthSq(columns, c + 8),
-      );
-    }
+    this.count = count;
+    this.from = from;
+    this.positions = translations;
+    this.bases = basisAndColorIndex;
+    this.columns = columns;
+    this.fitted = false;
   }
 
-  write(geometry: BufferGeometry, out: Sphere): void {
+  release(): void {
+    this.positions = NO_FLOATS;
+    this.bases = null;
+    this.columns = NO_FLOATS;
+    this.count = 0;
+  }
+
+  write(geometry: BufferGeometry, out: Sphere, count: number = this.count): void {
     const local = localSphereOf(geometry);
-    if (this.count === 0 || !local) {
+    if (count === 0 || !local) {
+      this.box.makeEmpty();
+      this.fitted = false;
       out.center.set(0, 0, 0);
       out.radius = EMPTY_RADIUS;
       return;
     }
-    const dx = this.maxX - this.minX;
-    const dy = this.maxY - this.minY;
-    const dz = this.maxZ - this.minZ;
-    const { x, y, z } = local.center;
-    const reach = Math.sqrt(x * x + y * y + z * z) + local.radius;
-    out.center.set(
-      (this.minX + this.maxX) * HALF,
-      (this.minY + this.maxY) * HALF,
-      (this.minZ + this.maxZ) * HALF,
-    );
-    out.radius = Math.sqrt(dx * dx + dy * dy + dz * dz) * HALF + Math.sqrt(this.maxScaleSq) * reach;
+    if (geometry.boundingBox === null) geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox;
+    if (bounds === null || bounds.isEmpty()) {
+      this.box.makeEmpty();
+      this.fitted = false;
+      out.center.set(0, 0, 0);
+      out.radius = EMPTY_RADIUS;
+      return;
+    }
+    if (this.fitted && this.fittedCount === count && this.fittedBox.equals(bounds)) {
+      out.copy(this.fittedSphere);
+      return;
+    }
+    this.box.makeEmpty();
+    this.centers.makeEmpty();
+    this.maxRadius = 0;
+    const bases = this.bases;
+    let lastBasis = -1;
+    for (let i = 0; i < count; i++) {
+      const index = this.from + i;
+      let m: Float32Array;
+      let c: number;
+      let t: number;
+      if (bases === null) {
+        m = this.positions;
+        c = index * MATRIX4_FLOATS;
+        t = c + 12;
+        if (i === 0 || !this.sameLinear(m, c)) {
+          if (i > 0) this.addRun(bounds, local);
+          this.startRun(m, c);
+        }
+      } else {
+        m = this.columns;
+        const basis = studBasisIndexOf(bases[index] ?? 0);
+        c = basis * STUD_BASIS_FLOATS;
+        t = index * TRANSLATION_FLOATS;
+        if (i === 0 || basis !== lastBasis) {
+          if (i > 0) this.addRun(bounds, local);
+          this.startRun(m, c);
+          lastBasis = basis;
+        }
+      }
+      const x = this.positions[t] ?? 0;
+      const y = this.positions[t + 1] ?? 0;
+      const z = this.positions[t + 2] ?? 0;
+      if (x < this.minX) this.minX = x;
+      if (x > this.maxX) this.maxX = x;
+      if (y < this.minY) this.minY = y;
+      if (y > this.maxY) this.maxY = y;
+      if (z < this.minZ) this.minZ = z;
+      if (z > this.maxZ) this.maxZ = z;
+    }
+    this.addRun(bounds, local);
+    this.box.getBoundingSphere(out);
+    const cmin = this.centers.min;
+    const cmax = this.centers.max;
+    const dx = cmax.x - cmin.x;
+    const dy = cmax.y - cmin.y;
+    const dz = cmax.z - cmin.z;
+    const radius = Math.sqrt(dx * dx + dy * dy + dz * dz) * HALF + this.maxRadius;
+    if (radius < out.radius) {
+      out.center.set((cmin.x + cmax.x) * HALF, (cmin.y + cmax.y) * HALF, (cmin.z + cmax.z) * HALF);
+      out.radius = radius;
+    }
+    this.fitted = true;
+    this.fittedCount = count;
+    this.fittedBox.copy(bounds);
+    this.fittedSphere.copy(out);
+    this.chunkBox?.union(this.box);
   }
 
-  private begin(count: number): void {
-    this.count = count;
+  private sameLinear(m: Float32Array, c: number): boolean {
+    const l = this.linear;
+    return (
+      l[0] === m[c] &&
+      l[1] === m[c + 1] &&
+      l[2] === m[c + 2] &&
+      l[3] === m[c + 4] &&
+      l[4] === m[c + 5] &&
+      l[5] === m[c + 6] &&
+      l[6] === m[c + 8] &&
+      l[7] === m[c + 9] &&
+      l[8] === m[c + 10]
+    );
+  }
+
+  private startRun(m: Float32Array, c: number): void {
+    const l = this.linear;
+    l[0] = m[c] ?? 0;
+    l[1] = m[c + 1] ?? 0;
+    l[2] = m[c + 2] ?? 0;
+    l[3] = m[c + 4] ?? 0;
+    l[4] = m[c + 5] ?? 0;
+    l[5] = m[c + 6] ?? 0;
+    l[6] = m[c + 8] ?? 0;
+    l[7] = m[c + 9] ?? 0;
+    l[8] = m[c + 10] ?? 0;
     this.minX = Number.POSITIVE_INFINITY;
     this.minY = Number.POSITIVE_INFINITY;
     this.minZ = Number.POSITIVE_INFINITY;
     this.maxX = Number.NEGATIVE_INFINITY;
     this.maxY = Number.NEGATIVE_INFINITY;
     this.maxZ = Number.NEGATIVE_INFINITY;
-    this.maxScaleSq = 0;
   }
 
-  private widen(x: number, y: number, z: number): void {
-    if (x < this.minX) this.minX = x;
-    if (x > this.maxX) this.maxX = x;
-    if (y < this.minY) this.minY = y;
-    if (y > this.maxY) this.maxY = y;
-    if (z < this.minZ) this.minZ = z;
-    if (z > this.maxZ) this.maxZ = z;
+  private addRun(bounds: Box3, local: Sphere): void {
+    const l = this.linear;
+    const { min, max } = this.box;
+    const { x, y, z } = local.center;
+    let scaleSq = 0;
+    for (let k = 0; k < 3; k++) {
+      const a = l[k * 3] ?? 0;
+      const b = l[k * 3 + 1] ?? 0;
+      const c = l[k * 3 + 2] ?? 0;
+      scaleSq = Math.max(scaleSq, a * a + b * b + c * c);
+    }
+    this.maxRadius = Math.max(this.maxRadius, local.radius * Math.sqrt(scaleSq));
+    const cx = (l[0] ?? 0) * x + (l[3] ?? 0) * y + (l[6] ?? 0) * z;
+    const cy = (l[1] ?? 0) * x + (l[4] ?? 0) * y + (l[7] ?? 0) * z;
+    const cz = (l[2] ?? 0) * x + (l[5] ?? 0) * y + (l[8] ?? 0) * z;
+    const centers = this.centers;
+    centers.min.x = Math.min(centers.min.x, cx + this.minX);
+    centers.min.y = Math.min(centers.min.y, cy + this.minY);
+    centers.min.z = Math.min(centers.min.z, cz + this.minZ);
+    centers.max.x = Math.max(centers.max.x, cx + this.maxX);
+    centers.max.y = Math.max(centers.max.y, cy + this.maxY);
+    centers.max.z = Math.max(centers.max.z, cz + this.maxZ);
+    for (let axis = 0; axis < 3; axis++) {
+      let lo = 0;
+      let hi = 0;
+      for (let k = 0; k < 3; k++) {
+        const v = l[k * 3 + axis] ?? 0;
+        const a = v * (k === 0 ? bounds.min.x : k === 1 ? bounds.min.y : bounds.min.z);
+        const b = v * (k === 0 ? bounds.max.x : k === 1 ? bounds.max.y : bounds.max.z);
+        lo += a < b ? a : b;
+        hi += a < b ? b : a;
+      }
+      if (axis === 0) {
+        if (lo + this.minX < min.x) min.x = lo + this.minX;
+        if (hi + this.maxX > max.x) max.x = hi + this.maxX;
+      } else if (axis === 1) {
+        if (lo + this.minY < min.y) min.y = lo + this.minY;
+        if (hi + this.maxY > max.y) max.y = hi + this.maxY;
+      } else {
+        if (lo + this.minZ < min.z) min.z = lo + this.minZ;
+        if (hi + this.maxZ > max.z) max.z = hi + this.maxZ;
+      }
+    }
   }
-
-  private scaleBy(xSq: number, ySq: number, zSq: number): void {
-    const largest = Math.max(xSq, ySq, zSq);
-    if (largest > this.maxScaleSq) this.maxScaleSq = largest;
-  }
-}
-
-function columnLengthSq(values: Float32Array, o: number): number {
-  const x = values[o] ?? 0;
-  const y = values[o + 1] ?? 0;
-  const z = values[o + 2] ?? 0;
-  return x * x + y * y + z * z;
 }

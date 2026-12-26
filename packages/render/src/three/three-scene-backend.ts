@@ -1220,16 +1220,6 @@ function levelCountsOf(level: LevelGeometries): LevelGeometryCounts {
 
 type DrawnState = Exclude<ShownState, "hidden">;
 
-const sphereScratch = new Float64Array(SPHERE_DOUBLES);
-
-function sphereValues(sphere: Sphere): Float64Array {
-  sphereScratch[0] = sphere.center.x;
-  sphereScratch[1] = sphere.center.y;
-  sphereScratch[2] = sphere.center.z;
-  sphereScratch[3] = sphere.radius;
-  return sphereScratch;
-}
-
 class SwapColumns {
   readonly nearGeometry: Array<BufferGeometry | null> = [];
   readonly nearMaterial: Array<Material | null> = [];
@@ -1287,12 +1277,6 @@ class SwapColumns {
 
   isShownFar(row: number): boolean {
     return this.hasShell(row) && this.shellAtFar[row] === 1;
-  }
-
-  holdSpheres(row: number, group: ChunkGroup): void {
-    const at = row * MESH_SPHERE_DOUBLES;
-    if (this.nearGeometry[row]) group.holdSphere(this.boundingSpheres, at);
-    if (this.shellGeometry[row]) group.holdSphere(this.boundingSpheres, at + SPHERE_DOUBLES);
   }
 
   show(row: number, mesh: Mesh, sphere: Sphere | null, tier: ChunkTier, studs: boolean): void {
@@ -1528,17 +1512,12 @@ class ChunkRecord {
   }
 
   boxRows(): void {
-    const group = this.group;
-    group.rowBox.makeEmpty();
     for (let row = 0; row < this.meshCount; row++) {
       const mesh = this.meshes[row];
-      const sphere = mesh?.boundingSphere;
-      if (!mesh?.frustumCulled || (!this.swaps && !sphere)) {
-        group.rowBox.makeEmpty();
+      if (!mesh?.frustumCulled || (!this.swaps && !mesh.boundingSphere)) {
+        this.group.rowBox.makeEmpty();
         return;
       }
-      if (this.swaps) this.swaps.holdSpheres(row, group);
-      else if (sphere) group.holdSphere(sphereValues(sphere), 0);
     }
   }
 
@@ -3257,7 +3236,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (this.meshesWait()) {
       record.showRows();
       writePageExtent(record, page, this.partBounds);
-      record.boxRows();
+      record.group.rowBox.makeEmpty();
     } else {
       this.fillRecord(
         record,
@@ -4749,12 +4728,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const swaps = far ? record.swapColumns : undefined;
     swaps?.reset(meshes, rowCount);
     record.swaps = swaps;
+    record.group.rowBox.makeEmpty();
+    this.rowBounds.chunkBox = record.group.rowBox;
     for (let row = 0; row < rowCount; row++) {
       record.meshes[row] =
         meshes.kind[row] === MESH_KIND_STUD
           ? this.studRow(page, meshes, row, materials, shellMaterials, swaps, reusable)
           : this.partRow(page, meshes, row, materials, shellMaterials, swaps, reusable);
     }
+    this.rowBounds.chunkBox = null;
+    this.rowBounds.release();
     record.meshCount = rowCount;
     record.showRows();
     if (!swaps) writeNearEdgeIds(record);
@@ -4885,7 +4868,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const geometry = this.partGeometry(level, meshes, row);
     mesh.geometry = geometry;
     mesh.count = count;
-    this.rowBounds.write(geometry, sphereOf(mesh));
+    this.rowBounds.write(geometry, sphereOf(mesh), count);
     swaps.capture(
       row,
       state,
