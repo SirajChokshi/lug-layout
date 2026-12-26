@@ -29,7 +29,7 @@ import {
   type MatchScores,
 } from "../catalog/search-text.ts";
 import type { AssemblyIndex, SetAssemblyView } from "../catalog/set-assemblies.ts";
-import type { PlacedCopy } from "../edit/editor.ts";
+import type { NamedGroup, PlacedCopy } from "../edit/editor.ts";
 import { COMMANDS, isHotbarCommand, type CommandId, type CommandSpec } from "./editor-commands.ts";
 
 interface PaletteCommandSpec extends CommandSpec {
@@ -74,13 +74,22 @@ export interface PlacedResult {
   readonly label: string;
 }
 
+export interface GroupResult {
+  readonly kind: "group";
+  readonly id: number;
+  readonly name: string;
+  readonly pieces: number;
+  readonly key: PlacementKey;
+}
+
 export type PaletteResult =
   | CommandResult
   | ItemResult
   | PartResult
   | AssemblyResult
   | SetResult
-  | PlacedResult;
+  | PlacedResult
+  | GroupResult;
 
 export interface PaletteSources {
   readonly catalog: ReadonlyArray<CatalogItemView>;
@@ -96,6 +105,7 @@ export interface PaletteSources {
     items: ReadonlySet<string>,
     named: (name: string) => boolean,
   ) => ReadonlyArray<PlacedCopy>;
+  readonly groups: (named: (name: string) => boolean) => ReadonlyArray<NamedGroup>;
 }
 
 const TITLE_START_SCORE = 110;
@@ -162,7 +172,13 @@ interface NamedCopy {
   readonly result: PlacedResult;
 }
 
-type FindRow = CatalogRow | NamedCopy | MatchedCommand;
+interface MatchedGroup {
+  readonly kind: "group";
+  readonly quality: MatchQuality;
+  readonly result: GroupResult;
+}
+
+type FindRow = CatalogRow | NamedCopy | MatchedGroup | MatchedCommand;
 type RankedRow = Exclude<FindRow, MatchedCommand>;
 
 interface ListedItem {
@@ -261,6 +277,18 @@ function nameQuality(query: LibraryQuery, name: string): MatchQuality | null {
     if (!term.negated && score < NAME_WORD.exact) quality = "named-prefix";
   }
   return quality;
+}
+
+function matchedGroups(
+  query: LibraryQuery,
+  { groups }: PaletteSources,
+): ReadonlyArray<MatchedGroup> {
+  return groups((name) => nameQuality(query, name) !== null).flatMap((group): MatchedGroup[] => {
+    const quality = nameQuality(query, group.name);
+    return quality === null
+      ? []
+      : [{ kind: "group", quality, result: { kind: "group", ...group } }];
+  });
 }
 
 function itemsInHitOrder(
@@ -439,6 +467,7 @@ function resultsOf(
         results.push({ kind: "set", set: row.set });
         break;
       case "copy":
+      case "group":
       case "command":
         results.push(row.result);
         break;
@@ -495,6 +524,13 @@ export function searchPalette(
       row.kind === "copy"
         ? qualityRank(row.quality) >= qualityRank(copy.quality)
         : qualityRank(row.quality) > qualityRank(copy.quality),
+    );
+  }
+  for (const group of matchedGroups(parsed, sources)) {
+    rows = insertedAfter(rows, group, (row) =>
+      row.kind === "copy" || row.kind === "group"
+        ? qualityRank(row.quality) >= qualityRank(group.quality)
+        : qualityRank(row.quality) > qualityRank(group.quality),
     );
   }
   for (const command of matchedCommands(words, sources.enabled)) rows = withCommand(rows, command);

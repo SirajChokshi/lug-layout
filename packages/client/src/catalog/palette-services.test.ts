@@ -50,6 +50,7 @@ import {
   CONNECTOR_TABLES,
   EDITOR,
   HOTBAR,
+  LAYER_SERVICE,
   LIBRARY_FILTER_STORE,
   LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_PLACER,
@@ -2506,6 +2507,8 @@ function foundKeys(search: ICommandPaletteSearch, query: string): ReadonlyArray<
           return `assembly:${result.assembly.title}`;
         case "placed":
           return `placed:${result.label}`;
+        case "group":
+          return `group:${result.name}, ${result.pieces} pieces`;
         case "command":
           return `command:${result.spec.id}`;
         default: {
@@ -2641,6 +2644,91 @@ describe("one search for the library and Find", () => {
     expect(foundKeys(container.get(COMMAND_PALETTE_SEARCH), "harbour")).toEqual([
       expect.stringMatching(/^placed:Harbour freight at stud /u),
     ]);
+  }, 120_000);
+
+  it("finds a group of a user's own model and a baseplate by the name given to the group, selects all of it, and lists it under no earlier name, nor once it is ungrouped or on a hidden layer", async () => {
+    const { container, editor, backend } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const bytes = await myWagons();
+    expect(await editor.importModelFile({ name: MY_WAGONS_FILE, bytes })).toBe(true);
+    const wagons = editor.snapshot().modelImport?.item ?? "";
+    const drag = container.get(PALETTE_DRAG);
+    const drop = async (item: string, x: number): Promise<void> => {
+      await chosen(editor, item);
+      backend.aim(x, 0);
+      drag.start(item);
+      drag.drop(0, 0, 0);
+      drag.end();
+      await vi.waitFor(() => expect(placedItems(editor)).toContain(item));
+    };
+    await drop(wagons, 0);
+    await drop(GREEN_BASEPLATE, 2560);
+    editor.chooseItem(null);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const layers = container.get(LAYER_SERVICE);
+    const groups = (query: string): ReadonlyArray<string> =>
+      foundKeys(find, query).filter((key) => key.startsWith("group:"));
+    const yard = "group:Anna's yard, 2 pieces";
+
+    editor.selectAll();
+    editor.groupSelection(0);
+    const asMade = groups("group");
+    editor.labelSelection({ name: "Anna's yard" }, 0);
+    const named = groups("anna");
+    editor.labelSelection({ name: "Station module" }, 0);
+    const renamed = { old: groups("yard"), now: groups("station mod") };
+    editor.undo(0);
+    const renameUndone = { old: groups("yard"), now: groups("station mod") };
+    editor.selectAll();
+    editor.ungroupSelection(0);
+    const ungrouped = groups("yard");
+    editor.undo(0);
+    const regrouped = groups("yard");
+    editor.selectPlacements([]);
+    const row = find
+      .snapshot()
+      .find("yard", () => true)
+      .find((result) => result.kind === "group");
+    if (row?.kind !== "group") throw new Error("the group isn't listed");
+    editor.selectPlacements([row.key]);
+    const chosenGroup = {
+      groups: editor.snapshot().selection?.groups,
+      members: editor.snapshot().selection?.members.length,
+    };
+    layers.setVisible(layers.activeLayer(), false);
+    const hidden = groups("yard");
+    layers.setVisible(layers.activeLayer(), true);
+    editor.selectAll();
+    editor.deleteSelection(0);
+    const deleted = groups("yard");
+    editor.undo(0);
+
+    expect({
+      asMade,
+      named,
+      renamed,
+      renameUndone,
+      ungrouped,
+      regrouped,
+      chosenGroup,
+      hidden,
+      deleted,
+      restored: groups("yard"),
+    }).toEqual({
+      asMade: [],
+      named: [yard],
+      renamed: { old: [], now: ["group:Station module, 2 pieces"] },
+      renameUndone: { old: [yard], now: [] },
+      ungrouped: [],
+      regrouped: [yard],
+      chosenGroup: { groups: ["Anna's yard"], members: 2 },
+      hidden: [],
+      deleted: [],
+      restored: [yard],
+    });
   }, 120_000);
 });
 

@@ -8,7 +8,7 @@ import { PaletteIndex } from "../catalog/palette-index.ts";
 import type { MatchQuality } from "../catalog/search-text.ts";
 import { AssemblyIndex } from "../catalog/set-assemblies.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import type { PlacedCopy } from "../edit/editor.ts";
+import type { NamedGroup, PlacedCopy } from "../edit/editor.ts";
 import { searchPalette, type PaletteResult, type PaletteSources } from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
@@ -161,6 +161,7 @@ function search(
   library: LibraryMatches = NO_PARTS,
   placed: ReadonlyArray<PlacedCopy> = [],
   sets: Pick<PaletteSources, "rowOfPart" | "assemblies" | "sets"> = NO_SETS,
+  groups: ReadonlyArray<NamedGroup> = [],
 ) {
   return searchPalette(query, {
     catalog,
@@ -172,6 +173,7 @@ function search(
     enabled: (id: CommandId) => id !== "delete",
     placed: (items, named) =>
       placed.filter((copy) => items.has(copy.item) || (copy.name !== null && named(copy.name))),
+    groups: (named) => groups.filter((group) => named(group.name)),
   });
 }
 
@@ -186,6 +188,8 @@ function name(result: PaletteResult | undefined): string {
       return result.spec.id;
     case "placed":
       return result.label;
+    case "group":
+      return `group:${result.name} (${result.pieces})`;
     case "assembly":
       return `assembly:${result.assembly.title}`;
     case "set":
@@ -207,6 +211,7 @@ function kindOf(result: PaletteResult): string {
     case "command":
     case "assembly":
     case "set":
+    case "group":
       return result.kind;
     default: {
       const unhandled: never = result;
@@ -408,6 +413,7 @@ describe("palette search", () => {
       remote: SERVER_OFF,
       enabled: () => true,
       placed: (items: ReadonlySet<string>) => placed.filter((copy) => items.has(copy.item)),
+      groups: () => [],
     };
     const treeRows = (library: LibraryMatches) =>
       searchPalette("tree", { ...sources, library })
@@ -474,6 +480,34 @@ describe("palette search", () => {
       typing: ["Main Street at stud 0, 0"],
       byTitle: ["Main Street at stud 0, 0"],
       excluded: [],
+    });
+  });
+
+  it("finds a group by the name its builder gave it or part of it, as a group with its piece count, after the placed models that name matches and with every other row where it was", () => {
+    const placed = [copyOf("ldraw:3811@2", 1, 0, 0, "Green lane")];
+    const groups: ReadonlyArray<NamedGroup> = [
+      { id: 4, name: "Green yard", pieces: 3, key: { chunkKey: 0, slot: 7 } },
+      { id: 6, name: "Anna's station module", pieces: 1, key: { chunkKey: 0, slot: 9 } },
+    ];
+    const found = (query: string) =>
+      search(query, [], SERVER_OFF, NO_PARTS, placed, NO_SETS, groups).map(name);
+    const groupRows = (query: string) => found(query).filter((row) => row.startsWith("group:"));
+    const withoutGroups = search("green", [], SERVER_OFF, NO_PARTS, placed).map(name);
+
+    expect({
+      first: found("green").slice(0, 2),
+      others: found("green").filter((row) => !row.startsWith("group:")),
+      typing: groupRows("station mod"),
+      excluded: groupRows("green -yard"),
+      otherWords: groupRows("baseplate"),
+      nothingTyped: groupRows(""),
+    }).toEqual({
+      first: ["Green lane at stud 0, 0", "group:Green yard (3)"],
+      others: withoutGroups,
+      typing: ["group:Anna's station module (1)"],
+      excluded: [],
+      otherWords: [],
+      nothingTyped: [],
     });
   });
 

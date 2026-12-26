@@ -45,7 +45,7 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
     @inject(PALETTE_MEMORY) private readonly memory: Pick<IPaletteMemory, "snapshot" | "subscribe">,
     @inject(COMMAND_LIBRARY_PART_SEARCH) private readonly library: ILibraryPartSearch,
     @inject(COMMAND_OMR_SET_SEARCH) private readonly omrSets: IOmrSetSearch,
-    @inject(EDITOR) private readonly editor: Pick<IEditor, "placedCopies">,
+    @inject(EDITOR) private readonly editor: Pick<IEditor, "placedCopies" | "namedGroups">,
   ) {
     this.state = this.searched();
     catalog.subscribe(() => this.update());
@@ -94,6 +94,7 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
       library: this.library.view(),
       sets: this.omrSets.view(),
       placed: this.editor.placedCopies.bind(this.editor),
+      groups: this.editor.namedGroups.bind(this.editor),
     };
     return { find: (query, enabled) => searchPalette(query, { ...sources, enabled }) };
   }
