@@ -23,6 +23,7 @@ pub mod pose;
 pub mod probes;
 pub mod rest;
 pub mod shapes;
+pub mod side_flush;
 pub mod slanted;
 pub mod slanted_exact;
 pub mod slanted_solids;
