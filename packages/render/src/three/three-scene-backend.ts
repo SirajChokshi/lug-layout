@@ -4823,7 +4823,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const halfHeightChanged = flat && halfHeight !== view[VIEW_PLAN_HALF_HEIGHT];
     const viewChanged = eyeMoved || targetMoved || cameraChanged || halfHeightChanged;
     const tiersChanged = cameraChanged || (flat ? halfHeightChanged : eyeMoved);
-    if (eyeMoved) this.eyeMoveUnstamped = true;
+    if (eyeMoved || targetMoved) this.eyeMoveUnstamped = true;
     if (viewChanged) {
       this.changed = true;
       this.shadowFitStale = true;
@@ -4874,8 +4874,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private followEye(): void {
-    const chunkX = chunkOfAt(this.view, VIEW_EYE_X);
-    const chunkZ = chunkOfAt(this.view, VIEW_EYE_Z);
+    const chunkX = chunkOfAt(this.view, VIEW_AT_X);
+    const chunkZ = chunkOfAt(this.view, VIEW_AT_Z);
     const originChunkX = this.renderOriginX / CHUNK_LDU;
     const originChunkZ = this.renderOriginZ / CHUNK_LDU;
     const far =
@@ -4935,8 +4935,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private eyeInOriginChunk(): boolean {
     return (
-      chunkOfAt(this.view, VIEW_EYE_X) === this.renderOriginX / CHUNK_LDU &&
-      chunkOfAt(this.view, VIEW_EYE_Z) === this.renderOriginZ / CHUNK_LDU
+      chunkOfAt(this.view, VIEW_AT_X) === this.renderOriginX / CHUNK_LDU &&
+      chunkOfAt(this.view, VIEW_AT_Z) === this.renderOriginZ / CHUNK_LDU
     );
   }
 

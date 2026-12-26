@@ -36,9 +36,10 @@ const SOFTWARE_RASTERIZER = false;
 const ORBIT_STEPS = 400;
 const EYE_CIRCLE_CENTRE = { x: 4.5 * CHUNK_LDU + 0.25, z: 1.5 * CHUNK_LDU - 0.75 };
 const EYE_CIRCLE_RADIUS_LDU = CHUNK_LDU / 4 + 0.5;
+const EYE_PAN_LDU = 1_700.5;
 const LOWEST_EYE_LDU = 400.25;
 const HIGHEST_EYE_LDU = 1_300.75;
-const TARGET_DRIFT_LDU = 1_700.5;
+const TARGET_DRIFT_LDU = 100.5;
 const TARGET_HEIGHT_LDU = 0.5;
 const ORBITS_A_WINDOW = 10;
 const WARM_WINDOWS = 8;
@@ -93,7 +94,8 @@ function orbitViews(): Float64Array {
     const turn = (2 * Math.PI * step) / ORBIT_STEPS;
     const zoom = (1 - Math.cos(turn)) / 2;
     const view = step * VIEW_FLOATS;
-    views[view + VIEW_EYE_X] = EYE_CIRCLE_CENTRE.x + EYE_CIRCLE_RADIUS_LDU * Math.cos(turn);
+    views[view + VIEW_EYE_X] =
+      EYE_CIRCLE_CENTRE.x + EYE_CIRCLE_RADIUS_LDU * Math.cos(turn) + EYE_PAN_LDU * Math.sin(turn);
     views[view + VIEW_EYE_Y] = LOWEST_EYE_LDU + (HIGHEST_EYE_LDU - LOWEST_EYE_LDU) * zoom;
     views[view + VIEW_EYE_Z] = EYE_CIRCLE_CENTRE.z + EYE_CIRCLE_RADIUS_LDU * Math.sin(turn);
     views[view + VIEW_AT_X] = EYE_CIRCLE_CENTRE.x + TARGET_DRIFT_LDU * Math.sin(turn);
@@ -120,7 +122,7 @@ function orbitFrames(): () => void {
 }
 
 it(
-  "orbits, zooms and pans the 3D view with shadows on, its eye at fractional LDU inside the render origin's chunk, re-aiming the sun as the view leaves its shadow fit, without allocating a byte, young or old, in any window of frames, even when V8 inlines nothing",
+  "orbits, zooms and pans the 3D view with shadows on, its target at fractional LDU inside the render origin's chunk, re-aiming the sun as the view leaves its shadow fit, without allocating a byte, young or old, in any window of frames, even when V8 inlines nothing",
   () => {
     const windows = allocationWindows(orbitFrames(), {
       windowCalls: ORBIT_STEPS * ORBITS_A_WINDOW,
