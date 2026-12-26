@@ -1,5 +1,5 @@
 import { EDITOR, mainThreadModules, OUTCOMES, type EditorSnapshot } from "@brr/client";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
@@ -122,4 +122,25 @@ it("keeps offering to try an unfinished import again after a newer file result t
 
   expect(screen.getByText(/^my-depot\.ldr didn't finish importing/u)).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+});
+
+it("keeps a file's result on the World card however much the builder edits after it", () => {
+  const { editor, outcomes } = worldMenuServices();
+  outcomes.report(
+    { name: "Import a model", done: "Imported", object: "my-depot.ldr" },
+    { status: "applied", changes: [], reasons: [] },
+    "document",
+  );
+  const snapshot: EditorSnapshot = { ...editor.snapshot(), status: "ready" };
+  render(createElement(WorldMenu, { editor, outcomes, snapshot }));
+  act(() => {
+    for (let edit = 0; edit < 100; edit++) {
+      outcomes.report(
+        { name: "Move", done: "Moved" },
+        { status: "applied", changes: [], reasons: [] },
+      );
+    }
+  });
+
+  expect(screen.queryByText("Imported my-depot.ldr")).not.toBeNull();
 });
