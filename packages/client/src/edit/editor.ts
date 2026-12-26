@@ -15426,6 +15426,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.parkConsist(change.added);
       }
     }
+    if (edit.consists.length > 0) this.railYard.arrange(this.consists.consists());
     if (renamed) {
       this.railYard.renamed();
       if (
