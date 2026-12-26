@@ -65,6 +65,7 @@ import { NumberedCaption } from "./numbered-caption.tsx";
 import { AssemblyRow, useAssemblyPlacement } from "./assembly-results.tsx";
 import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
 import { paletteDragProps } from "./palette-drag.ts";
+import { radioTabIndex, stepRadio } from "./radio-keys.ts";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { usePaletteSearchSnapshot } from "./use-palette-search.ts";
 import { usePlacedModels } from "./use-editor.ts";
@@ -397,8 +398,13 @@ function TrackCategories({
   snapshot,
 }: Pick<PaletteProps, "editor" | "snapshot"> & { readonly track: PaletteTrackCategories }) {
   return (
-    <div className="palette-track-systems" role="radiogroup" aria-label="Track system">
-      {track.brushes.map((choice) => (
+    <div
+      className="palette-track-systems"
+      role="radiogroup"
+      aria-label="Track system"
+      onKeyDown={stepRadio}
+    >
+      {track.brushes.map((choice, index) => (
         <button
           key={choice.brush}
           type="button"
@@ -406,6 +412,11 @@ function TrackCategories({
           className="palette-track-system"
           data-track-category={choice.brush}
           aria-checked={track.chosen?.brush === choice.brush}
+          tabIndex={radioTabIndex(
+            track.chosen?.brush === choice.brush,
+            track.chosen === null,
+            index,
+          )}
           title={`${choice.label}: ${categoryMeta(choice)}`}
           onClick={() => editor.chooseTrackBrush(choice.brush)}
           disabled={snapshot.status !== "ready"}
@@ -441,13 +452,13 @@ function TrackSection({
         <p className="palette-hint" data-track-category-prompt="">
           Pick a track system to see its blueprints and pieces
         </p>
-        <TrackCategories track={track} editor={editor} snapshot={snapshot} />
+        <TrackCategories key="systems" track={track} editor={editor} snapshot={snapshot} />
       </Section>
     );
   }
   return (
     <Section id="track" title="Track" count={`${pieces.length} pieces`}>
-      {track && <TrackCategories track={track} editor={editor} snapshot={snapshot} />}
+      {track && <TrackCategories key="systems" track={track} editor={editor} snapshot={snapshot} />}
       {(chosen === null || chosen.thirdPartyVendor !== null) && (
         <ThirdPartyToggle editor={editor} snapshot={snapshot} />
       )}
@@ -1454,12 +1465,17 @@ export const PalettePanel = memo(function PalettePanel({
                   </p>
                 )}
                 {library?.status === "unavailable" && (
-                  <p className="palette-hint" data-library-error title={library.error ?? undefined}>
+                  <p
+                    className="palette-hint"
+                    role="status"
+                    data-library-error
+                    title={library.error ?? undefined}
+                  >
                     Parts library unavailable
                   </p>
                 )}
                 {omrSets?.status === "unavailable" && (
-                  <p className="palette-hint" data-omr-error>
+                  <p className="palette-hint" role="status" data-omr-error>
                     The set list can't be loaded: {omrSets.error}
                   </p>
                 )}

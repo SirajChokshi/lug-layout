@@ -22,7 +22,7 @@ export type MeshReadiness = "ready" | "loading" | "missing";
 
 export type PartMeshProgress = Pick<
   MeshProgress,
-  "detailedPartMeshes" | "farPartMeshes" | "undrawnParts"
+  "detailedPartMeshes" | "farPartMeshes" | "undrawnParts" | "requestedMeshFailed"
 >;
 
 class LevelMeshes {
@@ -75,6 +75,8 @@ export class PartMeshStream implements NeededMeshListener {
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private waiting = false;
   private readonly waitingRequests = new Set<number>();
+  private readonly requested = new Set<number>();
+  private readonly requestedFailed = new Set<number>();
   private resumedListeners: Array<() => void> = [];
 
   constructor(
@@ -118,6 +120,7 @@ export class PartMeshStream implements NeededMeshListener {
       detailedPartMeshes: this.detailed.counts(),
       farPartMeshes: this.far.counts(),
       undrawnParts: this.undrawn,
+      requestedMeshFailed: this.requestedFailed.size > 0,
     };
   }
 
@@ -141,10 +144,14 @@ export class PartMeshStream implements NeededMeshListener {
   request(indices: Iterable<number>): void {
     let started = false;
     for (const index of indices) {
+      this.requested.add(index);
       if (this.waiting) {
         this.waitingRequests.add(index);
         continue;
       }
+      if (this.detailed.status[index] === FAILED) this.requestedFailed.add(index);
+      this.forgetFailure(this.detailed, index);
+      this.forgetFailure(this.far, index);
       if (this.want(this.detailed, index)) started = true;
       if (this.want(this.far, index)) started = true;
     }
@@ -202,6 +209,14 @@ export class PartMeshStream implements NeededMeshListener {
       if (this.forgetFailure(this.detailed, index)) retried = true;
     }
     if (retried) this.request(indices);
+  }
+
+  retryRequested(): void {
+    this.request([...this.requested].filter((index) => this.failedAt(index)));
+  }
+
+  private failedAt(index: number): boolean {
+    return this.detailed.status[index] === FAILED || this.far.status[index] === FAILED;
   }
 
   private retryEveryFailure(): void {
@@ -343,6 +358,7 @@ export class PartMeshStream implements NeededMeshListener {
     meshes.status[index] = FAILED;
     meshes.deliveredAtFailure[index] = this.delivered;
     meshes.failed++;
+    if (meshes === this.detailed && this.requested.has(index)) this.requestedFailed.add(index);
     this.backend.settleMissingMesh?.(index, meshes.level);
     this.leaveUndrawn(meshes, index, "failed");
     this.onProgress(this.progress());
@@ -384,6 +400,7 @@ export class PartMeshStream implements NeededMeshListener {
       const meshes = update.level === "far" ? this.far : this.detailed;
       meshes.status[update.index] = LOADED;
       meshes.loaded++;
+      if (meshes === this.detailed) this.requestedFailed.delete(update.index);
     }
     this.backend.setPartMeshes(updates);
     this.onProgress(this.progress());

@@ -362,6 +362,7 @@ export interface ReportedWorldExport extends WorldExport {
 export interface WorldFileOpeningView {
   readonly file: string;
   readonly model: string | null;
+  readonly starter?: true;
 }
 
 export interface WorldRetryView {
@@ -656,7 +657,10 @@ export interface IWorldSession extends IWorldFiles {
     turned: FrameTurn,
     copyOf: string | null,
   ): Promise<ModelFileOutcome>;
-  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
+  importWorldFiles(
+    files: ReadonlyMap<string, Uint8Array>,
+    name: string,
+  ): Promise<FileActionOutcome>;
 }
 
 export type FileActionOutcome = "done" | "refusedUnsaved" | "failed";
@@ -3352,7 +3356,9 @@ export class WorldSession implements IWorldSession {
 
   private addWorldModel(file: LibraryImport, forPlacement: boolean): Promise<ModelFileOutcome> {
     const openingFile = this.state.openingFile;
-    if (openingFile !== null) this.update({ openingFile: { ...openingFile, model: file.name } });
+    if (openingFile !== null && !openingFile.starter) {
+      this.update({ openingFile: { ...openingFile, model: file.name } });
+    }
     return this.editedWorld()
       .addImportedModel(file, "quiet", forPlacement)
       .catch((error: unknown) => {
@@ -4129,10 +4135,13 @@ export class WorldSession implements IWorldSession {
     return outcome === "done";
   }
 
-  importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome> {
+  importWorldFiles(
+    files: ReadonlyMap<string, Uint8Array>,
+    name: string,
+  ): Promise<FileActionOutcome> {
     return this.importArchive(
       () => this.repository.readWorldFiles(files),
-      WORLD_FILE,
+      quotedName(name),
       REPLACES_UNTOUCHED_FIRST_WORLD,
       STARTER_ACTION,
     );
@@ -4685,9 +4694,10 @@ export class WorldSession implements IWorldSession {
   ): Promise<FileActionOutcome> {
     this.retryOpening = null;
     const opened = async (): Promise<void> => {
-      this.update({ openingFile: { file, model: null }, worldRetry: null });
+      const starter = action === STARTER_ACTION ? { starter: true as const } : {};
+      this.update({ openingFile: { file, model: null, ...starter }, worldRetry: null });
       try {
-        await this.importArchiveNow(read, replacesUntouchedFirstWorld);
+        await this.importArchiveNow(read, replacesUntouchedFirstWorld, action);
       } catch (error) {
         if (libraryFailureOf(error) !== null) {
           this.retryOpening = () =>
@@ -4720,6 +4730,7 @@ export class WorldSession implements IWorldSession {
   private async importArchiveNow(
     read: () => Promise<Decoded<WorldFiles>>,
     replacesUntouchedFirstWorld: boolean,
+    action: FileActionName,
   ): Promise<void> {
     const started = performance.now();
     const kept = await this.keepOpenWorld();
@@ -4763,7 +4774,7 @@ export class WorldSession implements IWorldSession {
       this.adoptWorldSheets(stored.sheets);
       this.reportSkippedModels(manifest.name, [...refused.values()]);
       this.warnOfLostGroups(archive.value);
-      this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), []);
+      this.reportOpened(FILE_ACTIONS[action], quotedName(manifest.name), []);
       return;
     }
     const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
@@ -4788,7 +4799,7 @@ export class WorldSession implements IWorldSession {
     this.warnOfLostGroups(archive.value);
     await this.refreshWorlds();
     this.noteKept(kept);
-    this.reportOpened(FILE_ACTIONS.import, quotedName(this.current?.name ?? summary.name), [
+    this.reportOpened(FILE_ACTIONS[action], quotedName(this.current?.name ?? summary.name), [
       ...this.keptReasons(kept),
       ...(firstWorldNote === null
         ? []
