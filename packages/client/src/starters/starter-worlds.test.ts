@@ -798,7 +798,7 @@ it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
   120_000,
 );
 
-it("offers the starters for each world that opens empty, not again after Start empty or for a world with models, and whenever asked", async () => {
+it("offers the starters on the fresh profile's empty world, not again after Start empty, on a new empty world or for a world with models, and whenever asked", async () => {
   const { editor, starters } = await startEditor(starterFiles);
   const states: Array<readonly [string, boolean]> = [["fresh profile", starters.view().open]];
   starters.dismiss();
@@ -819,7 +819,7 @@ it("offers the starters for each world that opens empty, not again after Start e
     ["fresh profile", true],
     ["start empty", false],
     ["starter opened", false],
-    ["new world", true],
+    ["new world", false],
     ["world with models", false],
     ["asked", true],
   ]);
