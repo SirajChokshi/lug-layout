@@ -145,7 +145,7 @@ export interface PlacementHost<Group> {
 }
 
 export type QueryPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
-export type QuerySlice = "pointer" | "frame" | "between" | "commit";
+export type QuerySlice = "pointer" | "frame" | "between" | "commit" | "click";
 export type QueryFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
 type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints" | "turnRot">;
@@ -247,6 +247,7 @@ function sliceDeadlineMs(slice: QuerySlice, startedMs: number): number {
     case "frame":
       return frameSliceDeadlineMs(startedMs);
     case "commit":
+    case "click":
       return Number.POSITIVE_INFINITY;
     default: {
       const unhandled: never = slice;
@@ -380,6 +381,10 @@ export class PlacementQuery<Group> {
 
   commit(): void {
     this.continue(performance.now(), "commit");
+  }
+
+  commitWithTurns(): void {
+    this.continue(performance.now(), "click");
   }
 
   cancel(): void {
