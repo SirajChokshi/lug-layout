@@ -1165,7 +1165,7 @@ fn bake_drawn(
     let Some(faces) = &inputs.faces else {
         let covering = Stopwatch::start();
         let cover = baker
-            .cover(geometry, None, inputs.shard)
+            .cover(geometry, &[], None, inputs.shard)
             .map_err(|e| e.to_string())?;
         phases.cover_ms = covering.elapsed_ms();
         put_cover(body, &cover)?;
@@ -1236,7 +1236,16 @@ fn bake_drawn(
     };
     let covering = Stopwatch::start();
     let cover = baker
-        .cover_resting_on(geometry, lattice.as_ref(), underside, inputs.shard)
+        .cover_resting_on(
+            geometry,
+            &geometry
+                .iter()
+                .map(|instance| &shapes[instance.part.as_str()].1)
+                .collect::<Vec<&LatticeShape>>(),
+            lattice.as_ref(),
+            underside,
+            inputs.shard,
+        )
         .map_err(|e| e.to_string())?;
     phases.cover_ms = covering.elapsed_ms();
     put_cover(body, &cover)?;
