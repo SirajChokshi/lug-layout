@@ -450,8 +450,15 @@ export interface KitContents extends MemberRecords {
   readonly trainsLeft: ReadonlyArray<string>;
 }
 
+export interface MemberLabels {
+  readonly names: number;
+  readonly builders: number;
+  readonly groups: number;
+}
+
 export interface PlanContents extends KitContents {
   readonly region: PlanRegion;
+  readonly labelsLeft: MemberLabels;
   readonly trainImports: ReadonlyArray<ModelImportCredit>;
 }
 
@@ -1117,6 +1124,7 @@ const PLAN_LEAVES = "a plan file carries no trains";
 interface PackedPlan {
   readonly exported: ExportedWorld;
   readonly trainsLeft: ReadonlyArray<string>;
+  readonly labelsLeft: MemberLabels;
 }
 
 function namesOf(trains: ReadonlyArray<string>): string {
@@ -1130,6 +1138,18 @@ function trainsLeftNote(trains: ReadonlyArray<string>, why: string): string | nu
 
 function trainsNamed(trains: ReadonlyArray<string>): string {
   return `${trains.length === 1 ? "the train" : "the trains"} ${namesOf(trains)}`;
+}
+
+function labelsNamed({ names, builders, groups }: MemberLabels): string[] {
+  const ofModels = (what: string, count: number): string[] =>
+    count === 0
+      ? []
+      : [`the ${count === 1 ? what : `${what}s`} of ${countedText(count, "model", "models")}`];
+  return [
+    ...ofModels("name", names),
+    ...ofModels("builder", builders),
+    ...(groups === 0 ? [] : [countedText(groups, "group", "groups")]),
+  ];
 }
 
 function extrasText(trains: ReadonlyArray<string>, notes: boolean): string {
@@ -3960,7 +3980,7 @@ export class WorldSession implements IWorldSession {
             fileError: null,
             fileNote: trainsLeftNote(packed.trainsLeft, PLAN_LEAVES),
           });
-          this.reportPlanSaved(followed, packed.exported.fileName, packed.trainsLeft);
+          this.reportPlanSaved(followed, packed);
         },
         true,
       );
@@ -3970,16 +3990,14 @@ export class WorldSession implements IWorldSession {
     return exported;
   }
 
-  private reportPlanSaved(
-    planId: string,
-    fileName: string,
-    trainsLeft: ReadonlyArray<string>,
-  ): void {
+  private reportPlanSaved(planId: string, packed: PackedPlan): void {
+    const { trainsLeft, labelsLeft, exported } = packed;
     const plan = this.plans.regions.find((region) => region.id === planId);
     const tableTypes = this.plans.tableTypes.length;
     const leftOut = [
       ...(trainsLeft.length > 0 ? [trainsNamed(trainsLeft)] : []),
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
+      ...labelsNamed(labelsLeft),
     ];
     const skipped: Change[] = [
       ...trainsSkipped(trainsLeft),
@@ -4006,8 +4024,8 @@ export class WorldSession implements IWorldSession {
           ];
     this.reportDone(
       FILE_ACTIONS["saving the plan"],
-      `${quotedName(plan?.name ?? "")} to ${fileName}`,
-      [{ kind: "added", subject: { kind: SUBJECT.file, id: fileName } }, ...skipped],
+      `${quotedName(plan?.name ?? "")} to ${exported.fileName}`,
+      [{ kind: "added", subject: { kind: SUBJECT.file, id: exported.fileName } }, ...skipped],
       reasons,
     );
   }
@@ -4031,7 +4049,8 @@ export class WorldSession implements IWorldSession {
       this.loadCredits(),
       this.planOutputs(planId),
     ]);
-    const { region, placements, track, placed, imported, trainImports, trainsLeft } = read.value;
+    const { region, placements, track, placed, imported, trainImports } = read.value;
+    const { trainsLeft, labelsLeft } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = this.importedModelCredits([...imported, ...trainImports]);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
@@ -4056,6 +4075,7 @@ export class WorldSession implements IWorldSession {
     );
     return {
       trainsLeft,
+      labelsLeft,
       exported: {
         fileName,
         bytes: this.repository.packPlanArchive({
