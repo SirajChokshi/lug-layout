@@ -601,6 +601,7 @@ mod tests {
     fn region(tables: Vec<Rect>) -> PlanRegion {
         PlanRegion {
             room: rect(-1e6, -1e6, 1e6, 1e6),
+            walls: Vec::new(),
             tables,
             obstacles: Vec::new(),
             seams: Vec::new(),
