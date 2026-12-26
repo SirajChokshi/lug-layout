@@ -198,6 +198,9 @@ export class InputController implements IInputController {
   private readonly ignoredTouches = new Set<number>();
   private readonly twoFingers: TwoFingerTouch;
   private readonly fingersAnchor = new Float64Array(3);
+  private fingersOnSurface = false;
+  private readonly panAnchor = new Float64Array(3);
+  private panOnSurface = false;
 
   constructor(
     @inject(EDITOR) private readonly editor: IEditor,
@@ -530,6 +533,7 @@ export class InputController implements IInputController {
     if (pointer.touch && this.drag?.touch === true) return this.secondFinger(this.drag, pointer);
     const kind = this.dragKindFor(pointer);
     const { ndcX, ndcY } = pointer;
+    if (kind === "pan") this.grabView(ndcX, ndcY);
     const pending = pointer.touch;
     const toolDrag =
       kind === "click" &&
@@ -568,12 +572,12 @@ export class InputController implements IInputController {
       this.ignoredTouches.add(pointer.pointerId);
       return false;
     }
-    const onSurface = this.editor.surfaceAt(
+    this.fingersOnSurface = this.editor.surfaceAt(
       (first.lastNdcX + pointer.ndcX) / 2,
       (first.lastNdcY + pointer.ndcY) / 2,
       this.fingersAnchor,
     );
-    if (!onSurface) this.anchorOnTarget(this.fingersAnchor);
+    if (!this.fingersOnSurface) this.anchorOnTarget(this.fingersAnchor);
     this.twoFingers.begin(
       pointer.view,
       first.pointerId,
@@ -609,7 +613,11 @@ export class InputController implements IInputController {
   }
 
   private panView(fromNdcX: number, fromNdcY: number, toNdcX: number, toNdcY: number): void {
-    this.camera.pan(fromNdcX, fromNdcY, toNdcX, toNdcY);
+    this.camera.pan(fromNdcX, fromNdcY, toNdcX, toNdcY, this.panOnSurface ? this.panAnchor : null);
+  }
+
+  private grabView(ndcX: number, ndcY: number): void {
+    this.panOnSurface = this.editor.surfaceAt(ndcX, ndcY, this.panAnchor);
   }
 
   private pinchView(scaleRatio: number, ndcX: number, ndcY: number): void {
@@ -618,7 +626,11 @@ export class InputController implements IInputController {
   }
 
   private moveFingers(move: Float64Array): void {
-    this.camera.twoFingerMoveAbout(move, this.fingersAnchor);
+    this.camera.twoFingerMoveAbout(
+      move,
+      this.fingersAnchor,
+      this.fingersOnSurface ? this.fingersAnchor : null,
+    );
   }
 
   private anchorOnTarget(out: Float64Array): void {
@@ -635,10 +647,12 @@ export class InputController implements IInputController {
   private startDragging(active: Drag, pointer: PointerInput): void {
     if (this.viewing()) {
       active.kind = showcaseDrag(active.kind === "extend", this.camera.snapshot().mode === "plan");
+      if (active.kind === "pan") this.grabView(active.startNdcX, active.startNdcY);
       return;
     }
     if (active.kind === "extend") {
       active.kind = "pan";
+      this.grabView(active.startNdcX, active.startNdcY);
       this.panView(active.startNdcX, active.startNdcY, pointer.ndcX, pointer.ndcY);
       return;
     }
