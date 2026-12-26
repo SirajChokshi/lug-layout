@@ -22023,6 +22023,10 @@ class WorkerLikeImporter extends InThreadModelImporter {
     if (this.cancelsLate === null) reject();
     else void this.cancelsLate.promise.then(reject);
   }
+
+  stop(failure: Error): void {
+    for (const fail of this.unfinished) fail(failure);
+  }
 }
 
 async function startPlateHutEditor(fetcher: PlateMeshFetcher) {
@@ -23831,6 +23835,38 @@ it("records a failed import's off-lattice list from its own report, not a later 
   const failed = editor.snapshot().importReports.get(failingItem);
   expect(failed?.offLattice).not.toEqual(laterOffLattice);
   expect(failed?.offLattice.length ?? -1).toBe(0);
+}, 120_000);
+
+it("checks a model's studs again when its file is imported again after its stud check failed, instead of saying it is already in Your models and leaving the check failed", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.refusing = false;
+  const { editor, container, importer } = await startPlateHutEditor(fetcher);
+  importer.finishing = Promise.withResolvers<void>();
+  const outcomes = container.get(OUTCOMES);
+  const shown = () => {
+    const { modelImport, studChecks } = editor.snapshot();
+    return { status: modelImport?.status, reason: modelImport?.reason, studChecks };
+  };
+
+  const first = await editor.importModelFiles(plateHut());
+  importer.stop(new Error(WORKER_CRASH));
+  await first.reported;
+  const failed = shown();
+  importer.finishing = null;
+  const again = await editor.importModelFiles(plateHut());
+  const checkedAgain = shown();
+  await again.reported;
+
+  expect({ failed, checkedAgain, landed: shown(), said: saidLast(outcomes) }).toEqual({
+    failed: {
+      status: "check-failed",
+      reason: `stud check failed: ${WORKER_CRASH}`,
+      studChecks: 0,
+    },
+    checkedAgain: { status: "checking", reason: null, studChecks: 1 },
+    landed: { status: "placeable", reason: null, studChecks: 0 },
+    said: { status: "applied", headline: "my-plate-hut.ldr added", detail: null },
+  });
 }, 120_000);
 
 const OUT_OF_ASSIST_REACH_LDU = 400;

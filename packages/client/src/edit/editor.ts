@@ -3261,6 +3261,10 @@ interface PendingCheck {
   readonly skips: Promise<ImportSkips>;
 }
 
+interface LandingCheck extends PendingCheck {
+  readonly landed: Promise<void>;
+}
+
 interface StartedImport {
   readonly chosen: string | null;
   readonly offered: boolean;
@@ -6312,7 +6316,9 @@ export class Editor implements IEditor, IEditedWorld {
     const announced = notice === "announce";
     if (this.catalog.itemRefId(id) !== null) {
       if (notice !== "offer") this.keepOffered(id);
-      const pending = this.pendingChecks.get(id);
+      const pending =
+        this.pendingChecks.get(id) ??
+        (announced ? this.recheckFailedStuds(id, forPlacement) : undefined);
       if (announced && pending !== undefined) {
         this.rejoinCheckingImport(file, id, pending.announced);
         return pending.announced
@@ -6369,6 +6375,38 @@ export class Editor implements IEditor, IEditedWorld {
     } finally {
       this.importsInFlight.delete(id);
     }
+  }
+
+  private recheckFailedStuds(item: string, forPlacement: boolean): PendingCheck | undefined {
+    const recheck = this.catalog.recheckStuds(item);
+    if (recheck === null) return undefined;
+    if (forPlacement) this.studChecks.add(recheck.pending);
+    const recorded = this.state.importReports.get(item);
+    if (recorded) this.recordReport({ ...recorded, status: "checking", reason: null });
+    this.update({ studChecks: this.studChecks.size });
+    return this.landStudCheck(recheck.pending, recheck.checked, false);
+  }
+
+  private landStudCheck(
+    pending: Placeable,
+    checked: Promise<CheckedStuds>,
+    announced: boolean,
+  ): LandingCheck {
+    const landed = checked.then(async (studs) => {
+      try {
+        if (studs.kind === "checked") await this.trackWorld.loadModelTrack(studs.placeable);
+      } finally {
+        this.studsChecked(pending, studs);
+      }
+    });
+    const check = { announced, skips: checked.then(checkedSkips), landed };
+    this.studsLanding.set(pending.id, landed);
+    this.pendingChecks.set(pending.id, check);
+    void landed.finally(() => {
+      this.studsLanding.delete(pending.id);
+      this.pendingChecks.delete(pending.id);
+    });
+    return check;
   }
 
   private rejoinCheckingImport(file: LibraryImport, item: string, reportedByOwner: boolean): void {
@@ -6486,20 +6524,7 @@ export class Editor implements IEditor, IEditedWorld {
           announced ? checking : null,
         );
         if (announced) void this.reportRealElements(outcome.pending);
-        const landed = outcome.checked.then(async (checked) => {
-          try {
-            if (checked.kind === "checked") await this.trackWorld.loadModelTrack(checked.placeable);
-          } finally {
-            this.studsChecked(outcome.pending, checked);
-          }
-        });
-        const skips = outcome.checked.then(checkedSkips);
-        this.studsLanding.set(outcome.item.id, landed);
-        this.pendingChecks.set(outcome.item.id, { announced, skips });
-        void landed.finally(() => {
-          this.studsLanding.delete(outcome.item.id);
-          this.pendingChecks.delete(outcome.item.id);
-        });
+        const { landed, skips } = this.landStudCheck(outcome.pending, outcome.checked, announced);
         if (notice === "offer" && forPlacement) await landed;
         return { kind: "added", item: outcome.item.id, skips };
       }
