@@ -435,6 +435,7 @@ interface ImportedParts {
   readonly bundleParts: ReadonlySet<string>;
   readonly dropped: ReadonlySet<string>;
   readonly declared: (part: string) => boolean;
+  readonly allowUnread: boolean;
 }
 
 function outsidePartIssues({
@@ -443,15 +444,18 @@ function outsidePartIssues({
   bundleParts,
   dropped,
   declared,
+  allowUnread,
 }: ImportedParts): ReadonlyArray<string> {
   const outside = [...new Set(result.partIds)]
     .filter((id) => id.startsWith(LDRAW_NAMESPACE) && !bundleParts.has(id) && !declared(id))
     .map((id) => `${fileName} uses ${id}, which the part bundle doesn't list`);
-  const refused = result.report.refusedConnectorRecords.map(({ partId, reason }) =>
-    declared(partId)
-      ? `${fileName} uses ${partId}, declared, whose pinned connector record was refused: ${reason} (${PINNED_RECORDS_HELP})`
-      : `${fileName} uses ${partId}, whose connector record was refused: ${reason}`,
-  );
+  const refused = result.report.refusedConnectorRecords
+    .filter(({ unread }) => !(allowUnread && unread === true))
+    .map(({ partId, reason }) =>
+      declared(partId)
+        ? `${fileName} uses ${partId}, declared, whose pinned connector record was refused: ${reason} (${PINNED_RECORDS_HELP})`
+        : `${fileName} uses ${partId}, whose connector record was refused: ${reason}`,
+    );
   const leftOut = result.report.parts
     .flatMap((part) => (part.kind === "notInLibrary" && !part.definedInline ? [part.official] : []))
     .filter((name) =>
@@ -550,6 +554,13 @@ export class InThreadModelImporter implements IModelImporter {
 
   declaringOutsideParts(parts: ReadonlyArray<OutsidePart>): InThreadModelImporter {
     declare(parts);
+    return this;
+  }
+
+  private allowUnread = false;
+
+  allowingUnreadConnectors(): this {
+    this.allowUnread = true;
     return this;
   }
 
@@ -688,6 +699,7 @@ export class InThreadModelImporter implements IModelImporter {
       result,
       bundleParts,
       dropped,
+      allowUnread: this.allowUnread,
       declared: (part) =>
         pinnedOutside.includes(part) ||
         declared.some(({ file, part: id }) => file === fileName && id === part),
