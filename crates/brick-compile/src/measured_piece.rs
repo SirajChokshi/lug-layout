@@ -8,7 +8,7 @@ use crate::rail_scan::{rail_heads_at_end, rail_section, Interval, RailSection};
 use crate::track_ends::{normalize_angle, EndPose, LDU_PER_STUD};
 use crate::track_paths::{fit_route_path, FittedPath, FloatPoint, RoutePose};
 use crate::track_piece::{
-    entry_frame, no_path_message, part_frame_in_bundle, pose_in_entry_frame, scan_line_for,
+    end_scan_line, entry_frame, no_path_message, part_frame_in_bundle, pose_in_entry_frame,
     signed_turn, to_part_frame, EntryFrame, PartFrame,
 };
 use brick_ldraw::exact_tree::{FlatPolygon, PlanPoint};
@@ -231,18 +231,7 @@ pub fn build_measured_curve(
         .abs()
         .max((exit_studs.z * LDU_PER_STUD - measured_exit.z).abs());
     let scan = |position: &Zeta16, heading: i64, measured: &MeasuredEnd| {
-        let pose = pose_in_entry_frame(position, heading);
-        scan_line_for(
-            to_part_frame(
-                &frame,
-                FloatPoint {
-                    x: pose.x,
-                    z: pose.z,
-                },
-            ),
-            pose.heading + PI + frame.inward,
-            &face_extremes(curve, measured),
-        )
+        end_scan_line(&frame, position, heading, &face_extremes(curve, measured))
     };
     let scans = [
         scan(&ZERO, HALF_TURN, entry_end),

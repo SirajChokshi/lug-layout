@@ -295,6 +295,14 @@ export const TrackPiece = v.pipe(
         ),
       ),
     ),
+    form: v.optional(
+      v.pipe(
+        v.object({ others: v.pipe(v.array(v.string()), v.minLength(1)), setRoute: Count }),
+        v.description(
+          "this piece is one position of a part with a moving member, such as a switch's tongue: the ids of the pieces that are its other positions, and the index of the one route this position sets. Read from the part files, which place the same sub-files in another pose, and from which route's rails each position's rail heads cover better; a piece without it has no positions",
+        ),
+      ),
+    ),
     riseLdu: v.optional(
       v.pipe(Finite, v.description("the piece's own height from its underside to its top")),
     ),
@@ -311,6 +319,10 @@ export const TrackPiece = v.pipe(
           route.to < piece.connectors.length,
       ),
     "every route must join two different connectors of its piece",
+  ),
+  v.check(
+    (piece) => piece.form === undefined || piece.form.setRoute < piece.routes.length,
+    "a position must set one of its piece's routes",
   ),
 );
 export type TrackPiece = v.InferOutput<typeof TrackPiece>;
@@ -389,6 +401,20 @@ export const TrackCatalog = v.pipe(
           ),
       ),
     "every LDraw track system must be named after one of its own pieces",
+  ),
+  v.check(
+    (catalog) =>
+      catalog.pieces.every((piece) =>
+        (piece.form?.others ?? []).every((id) =>
+          catalog.pieces.some(
+            (other) =>
+              other.id === id &&
+              other.form?.others.includes(piece.id) === true &&
+              other.form.setRoute !== piece.form?.setRoute,
+          ),
+        ),
+      ),
+    "every position's other positions must be pieces of the catalog that name it back and set another route",
   ),
 );
 export type TrackCatalog = v.InferOutput<typeof TrackCatalog>;
