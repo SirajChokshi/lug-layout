@@ -835,6 +835,7 @@ const IMPORTED_SOURCE = "imported file";
 const NOT_IN_BUNDLE_RECORDS = "the bundle's connector packages don't list it";
 const NOT_IN_IMPORT_RECORDS = "the import found no connector record for it";
 const PREPARED_IMPORTS_KEPT = 8;
+const NONE_KNOWN: ReadonlyArray<never> = [];
 
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
@@ -2570,11 +2571,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection> {
-    return this.notDrawnSections.get(placeable) ?? [];
+    return this.notDrawnSections.get(placeable) ?? NONE_KNOWN;
   }
 
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine> {
-    return this.lsynthById.get(placeable.id) ?? [];
+    return this.lsynthById.get(placeable.id) ?? NONE_KNOWN;
   }
 
   unresolved(placeable: Placeable): number {
@@ -2582,7 +2583,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   importGaps(placeable: Placeable): ReadonlyArray<ImportGap> {
-    return this.importGapsById.get(placeable.id) ?? [];
+    return this.importGapsById.get(placeable.id) ?? NONE_KNOWN;
   }
 
   shortName(placeable: Placeable): string {
