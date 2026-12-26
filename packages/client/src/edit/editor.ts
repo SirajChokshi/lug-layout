@@ -15668,8 +15668,8 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  private fillJoins(edit: AppliedEdit): boolean {
-    return edit.changes.some((change) => {
+  private fillJoins(changes: ReadonlyArray<{ readonly to: PlacementRequest["to"] }>): boolean {
+    return changes.some((change) => {
       const to = change.to;
       if (!to) return false;
       const placeable = this.placeableAt(to.refId);
@@ -16946,12 +16946,12 @@ export class Editor implements IEditor, IEditedWorld {
       alreadyThere: fill.alreadyThere,
       reason: fill.laid === 0 ? `No whole ${placeable.label} fits there.` : refusal,
     };
-    fill.cancel();
     const extra = fillSkips(result, cause);
     if (requests.length > 0) {
       this.dropFill(requests, eventTimeMs, extra);
       this.keepPlacedChain(placeable.id);
     } else this.outcomes.report(FILL, emptyFillOutcome(result, extra));
+    fill.cancel();
     this.update({ fillDraft: null, lastFill: result });
   }
 
@@ -16960,11 +16960,12 @@ export class Editor implements IEditor, IEditedWorld {
     eventTimeMs: number,
     extra: EditExtra,
   ): void {
+    const joins = this.fillJoins(requests);
     this.dropping = true;
     try {
       const edit = this.history.commit("fill", requests);
       const used = this.borrowingFillPlate ? (this.active?.id ?? null) : this.state.activeItem;
-      this.groupJoins = this.fillJoins(edit);
+      this.groupJoins = joins;
       this.show(edit, eventTimeMs, undefined, used, extra);
     } finally {
       this.dropping = false;
