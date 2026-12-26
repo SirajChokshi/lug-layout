@@ -57,7 +57,7 @@ export class MirrorPartExists implements LdrawPartExists {
 
   async isLdrawPart(reference: string): Promise<boolean> {
     if (this.bundlePartIds.has(bundlePartId(reference))) return true;
-    return this.mirror.exists(`${LIBRARY_PART_DIRECTORY}${reference}`);
+    return (await this.mirror.file(`${LIBRARY_PART_DIRECTORY}${reference}`)) !== undefined;
   }
 }
 
