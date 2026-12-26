@@ -125,6 +125,10 @@ function outsideBox(instance: number): RegExp {
   );
 }
 
+function lengths(vehicles: ReadonlyArray<PartVehicle>): ReadonlyArray<number> {
+  return vehicles.map((vehicle) => vehicleSpec(vehicle, false).lengthLdu);
+}
+
 function typed(value: number): number {
   return Number(exactLduText(value));
 }
@@ -505,6 +509,31 @@ describe("Running gear editor", () => {
 
     expect({ selected: gone.selected, view: gone.view }).toEqual({ selected: null, view: null });
     expect(editor.snapshot()).toEqual(edited);
+  });
+
+  it("moves the couplings and trucks of cars that share trucks, and keeps the shared trucks and their joints", async () => {
+    const source = await gearSource("my-articulated-turntable-train", fixtureBundleLoader());
+    const editor = new RunningGearEditor(new MemoryOverrideStore());
+    await editor.setModels([source]);
+    const issues: string[] = [];
+    for (const [v, vehicle] of source.vehicles.entries()) {
+      editor.select(source.sha256, v);
+      vehicle.bogies.forEach(({ instances, pivot }, b) => {
+        if (instances.length > 0) editor.setPivot(b, pivot[0] + 0.5, pivot[2]);
+      });
+      const end = vehicle.frontCoupler ?? vehicle.rearCoupler;
+      if (end) {
+        const inboard = end.face[0] - Math.sign(end.face[0]) / 2;
+        editor.setCouplerFace(end.instance, inboard, end.face[2]);
+      }
+      issues.push(...(editor.snapshot().view?.issues ?? []));
+      await editor.save();
+    }
+
+    expect(issues).toEqual([]);
+    expect(editor.snapshot().models[0]?.sources).toEqual(["override", "override", "override"]);
+    expect(lengths(source.vehicles)).toEqual([615, 600, 615]);
+    expect(lengths(editor.effectiveVehicles(source))).toEqual([614.5, 600, 614.5]);
   });
 
   it("runs the detected gear and says so when IndexedDB is missing", async () => {
