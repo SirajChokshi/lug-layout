@@ -2499,7 +2499,9 @@ it.each<WithoutTables>([
   expect(result.connectors).toEqual([null, null, null, null]);
   expect(result.report.withoutConnectorRecords).toEqual(setup.refused ? [] : CUSTOM_BRICK_IDS);
   expect(result.report.refusedConnectorRecords).toEqual(
-    setup.refused ? CUSTOM_BRICK_IDS.map((partId) => ({ partId, reason: UNREADABLE_REASON })) : [],
+    setup.refused
+      ? CUSTOM_BRICK_IDS.map((partId) => ({ partId, reason: UNREADABLE_REASON, unread: true }))
+      : [],
   );
 });
 
