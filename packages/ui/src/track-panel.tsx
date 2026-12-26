@@ -2,6 +2,7 @@ import {
   SMART_TRACK_DOES,
   TOO_STEEP,
   noExactJoinText,
+  refusedLayerText,
   colorDisplayName,
   commandSpec,
   heightText,
@@ -211,7 +212,7 @@ function commitText(track: TrackView): string {
     case "refused-changed":
       return "refused: the layout changed while the run's piers were being built";
     case "refused-layer":
-      return "refused: the active layer is locked or hidden";
+      return `refused: ${refusedLayerText(track.lastBlock)}`;
     case "refused-piers":
       return "refused: the run's piers can't be built";
     case "switch-straight":

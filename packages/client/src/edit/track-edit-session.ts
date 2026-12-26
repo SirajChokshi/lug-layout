@@ -77,6 +77,7 @@ import type { DragTargetView, PieceCount, RailMismatch, SmartSkip } from "./trac
 import { TRACK_REASON, TRACK_REMEDY, type TrackBlock as TrackReason } from "./track-reasons.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
+import type { LayerReason } from "../layers/layer-service.ts";
 import { layerSubject, trainSubject } from "../outcomes/reason-subjects.ts";
 import type { ITrackBrushStore } from "./track-brush-store.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
@@ -407,7 +408,7 @@ export interface ITrackEditSession {
   buildsPiers(): boolean;
   setBuildPiers(on: boolean): void;
   abandonLay(): void;
-  refuseOnLayer(): void;
+  refuseOnLayer(reason: LayerReason): void;
   refuseWithoutPiers(): void;
   raise(plates: number): number | null;
   drawingPlates(): number;
@@ -2133,8 +2134,9 @@ export class TrackEditSession implements ITrackEditSession {
     this.lastCommit = "refused-changed";
   }
 
-  refuseOnLayer(): void {
+  refuseOnLayer(reason: LayerReason): void {
     this.lastCommit = "refused-layer";
+    this.lastBlock = reason;
   }
 
   refuseWithoutPiers(): void {
