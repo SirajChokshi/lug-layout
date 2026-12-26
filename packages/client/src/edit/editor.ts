@@ -365,6 +365,7 @@ import { groupOwnership } from "./group-owners.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
+import { CrossingChecker } from "./crossing-check.ts";
 import { runJudge } from "./run-frame-judge.ts";
 import { upperPartsInput, type UpperPartsModel } from "./upper-parts-input.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
@@ -6800,6 +6801,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   dispose(): void {
+    this.crossingChecker?.dispose();
     this.session.dispose();
     this.link.close?.();
   }
@@ -8483,10 +8485,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.showMarkers();
   };
 
-  private refreshCrossings(): void {
+  private crossingChecker: CrossingChecker | null = null;
+
+  private refreshCrossings(force = false): void {
     this.trackWorld.refreshCrossings();
     const { laid, carriers } = this.trackWorld.trackOverRoad();
     this.plans.setTrackOverRoad(laid, carriers);
+    this.crossingChecker ??= new CrossingChecker(this.trackWorld, this.plans);
+    this.crossingChecker.refresh(laid.size + carriers.size > 0, force);
   }
 
   private forgetLayout(): void {
@@ -8499,6 +8505,9 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.setLowClearance(NO_LOW_CLEARANCE, NO_LOW_CLEARANCE, "");
       this.plans.setRaisedTrack(NO_RAISED_TRACK, NO_RAISED_TRACK);
     }
+    this.crossingChecker?.dispose();
+    this.crossingChecker = null;
+    this.plans.setCrossings(null);
     this.settleOr("crossings", this.showCrossingsNow);
   }
 

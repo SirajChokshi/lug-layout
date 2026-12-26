@@ -886,7 +886,9 @@ export class LayoutLink {
       for (const request of held) {
         if (
           request.kind === "engine" &&
-          (request.call.op === "runFrameJudge" || request.call.op === "upperParts")
+          (request.call.op === "runFrameJudge" ||
+            request.call.op === "upperParts" ||
+            request.call.op === "crossingCheck")
         ) {
           unsent.add(request.call.ticket);
           continue;
@@ -1038,7 +1040,11 @@ export class LayoutLink {
           this.arrive();
           return;
         }
-        if (reply.answer.op === "runFrameJudge" || reply.answer.op === "upperParts") {
+        if (
+          reply.answer.op === "runFrameJudge" ||
+          reply.answer.op === "upperParts" ||
+          reply.answer.op === "crossingCheck"
+        ) {
           const waiting = this.runFrameWaits.get(reply.ticket);
           this.runFrameWaits.delete(reply.ticket);
           waiting?.settle(reply.answer.output);
@@ -1959,7 +1965,7 @@ export class LayoutLink {
     {
       readonly settle: (output: Float64Array | null) => void;
       readonly input: Float64Array;
-      readonly op: "runFrameJudge" | "upperParts";
+      readonly op: "runFrameJudge" | "upperParts" | "crossingCheck";
       retried: boolean;
     }
   >();
@@ -1972,8 +1978,12 @@ export class LayoutLink {
     return this.floatQuery("upperParts", input);
   }
 
+  crossingCheck(input: Float64Array): Promise<Float64Array | null> {
+    return this.floatQuery("crossingCheck", input);
+  }
+
   private async floatQuery(
-    op: "runFrameJudge" | "upperParts",
+    op: "runFrameJudge" | "upperParts" | "crossingCheck",
     input: Float64Array,
   ): Promise<Float64Array | null> {
     const status = await this.start();

@@ -52,6 +52,7 @@ import {
   type PlanChange,
   type PlanCheck,
   type PlanContents,
+  type PlanCrossing,
   type PlanDelta,
   type PlanIssue,
   type MmRect,
@@ -280,6 +281,7 @@ export interface IPlanService {
   ): void;
   setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
   setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void;
+  setCrossings(crossings: ReadonlyArray<PlanCrossing> | null): void;
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
   setParallelTracks(state: ParallelTrackState): void;
   setTrains(count: number): void;
@@ -1186,6 +1188,12 @@ export class PlanService implements IPlanService {
     const trackChanged = evaluation.setTrackOverRoad(TRACK_SEGMENT, track);
     const modelsChanged = evaluation.setTrackOverRoad(MODEL_SEGMENT, models);
     if (trackChanged || modelsChanged) this.afterChange(false);
+  }
+
+  setCrossings(crossings: ReadonlyArray<PlanCrossing> | null): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    if (evaluation.setCrossings(crossings)) this.afterChange(false);
   }
 
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void {

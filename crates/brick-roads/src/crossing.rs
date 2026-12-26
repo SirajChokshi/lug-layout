@@ -540,3 +540,44 @@ pub(crate) fn crossing_snaps(
     });
     out
 }
+
+mod outline;
+mod ramps;
+
+pub use ramps::check;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Height {
+    Lattice(i64),
+    Unidentified(u64),
+}
+
+impl Height {
+    fn of(y: f64) -> Self {
+        match brick_math::identify::sixteenths(y) {
+            Some(steps) => Self::Lattice(steps),
+            None => Self::Unidentified((y + 0.0).to_bits()),
+        }
+    }
+
+    fn ldu(self) -> f64 {
+        match self {
+            Self::Lattice(steps) => steps as f64 / SIXTEENTHS as f64,
+            Self::Unidentified(bits) => f64::from_bits(bits),
+        }
+    }
+
+    fn add(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Lattice(a), Self::Lattice(b)) => Self::Lattice(a.saturating_add(b)),
+            _ => Self::of(self.ldu() + other.ldu()),
+        }
+    }
+
+    fn sub(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Lattice(a), Self::Lattice(b)) => Self::Lattice(a.saturating_sub(b)),
+            _ => Self::of(self.ldu() - other.ldu()),
+        }
+    }
+}
