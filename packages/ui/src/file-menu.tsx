@@ -134,6 +134,9 @@ export function useFileCommands(
         case "import-layout":
           picker.pickLayout();
           return;
+        case "open-club-folder":
+          picker.pickClubFolder();
+          return;
         case "import-bluebrick":
           picker.pickBlueBrick();
           return;
