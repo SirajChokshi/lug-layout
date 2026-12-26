@@ -243,6 +243,11 @@ export type CheckedStuds =
       readonly instanceReference: Uint32Array | null;
     };
 
+export interface StudRecheck {
+  readonly pending: Placeable;
+  readonly checked: Promise<CheckedStuds>;
+}
+
 export interface RealSetUnread {
   readonly set: string;
   readonly reason: string;
@@ -406,6 +411,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   unresolved(placeable: Placeable): number;
   shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
+  recheckStuds(itemId: string): StudRecheck | null;
   baked(
     placeable: Placeable,
   ): Pick<PartModel, "lattice" | "cells" | "glyph" | "offGridInstances"> | null;
@@ -866,6 +872,12 @@ interface AddedPlaceable {
   readonly realSetUnread: RealSetUnread | null;
 }
 
+interface UncheckedImport {
+  readonly file: LibraryImport;
+  readonly placeable: Placeable;
+  readonly model: PlacementModel;
+}
+
 type RealSetLoad =
   | { readonly kind: "loaded"; readonly inputs: RealSetInputs | null }
   | { readonly kind: "unread"; readonly reason: string };
@@ -1195,6 +1207,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly adoptionCancels = new Set<AdoptionCancel>();
   private readonly finishedImports = new WeakSet<StartedImport>();
   private readonly importing = new Set<string>();
+  private readonly failedChecks = new Map<string, UncheckedImport>();
   private preparing: Promise<unknown> | null = null;
   private warmed = false;
   private nextPrepared: ImportedFile | null = null;
@@ -2099,9 +2112,23 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       credit: added.credit,
       realSetUnread: added.realSetUnread,
       pending: added.placeable,
-      checked: imported.then(
-        (result) => this.checkStuds(added.placeable, added.model, result),
-        (error: unknown) => ({
+      checked: this.studCheck({ file, placeable: added.placeable, model: added.model }, imported),
+    };
+  }
+
+  private studCheck(
+    unchecked: UncheckedImport,
+    imported: Promise<ImportResult>,
+  ): Promise<CheckedStuds> {
+    const { placeable, model } = unchecked;
+    const noted = (checked: CheckedStuds): CheckedStuds => {
+      if (checked.kind === "failed") this.failedChecks.set(placeable.id, unchecked);
+      return checked;
+    };
+    return imported.then(
+      (result) => noted(this.checkStuds(placeable, model, result)),
+      (error: unknown) =>
+        noted({
           kind: "failed",
           failure: reasonOfError(error) ?? {
             code: REASON.failed,
@@ -2112,8 +2139,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           studio: null,
           instanceReference: null,
         }),
-      ),
-    };
+    );
+  }
+
+  recheckStuds(itemId: string): StudRecheck | null {
+    const failed = this.failedChecks.get(itemId);
+    if (failed === undefined) return null;
+    this.failedChecks.delete(itemId);
+    const { imported } = this.startImport(failed.file);
+    return { pending: failed.placeable, checked: this.studCheck(failed, imported) };
   }
 
   private async completeImport(
