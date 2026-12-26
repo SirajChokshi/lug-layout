@@ -2913,6 +2913,12 @@ export class LayoutKernel {
     }
   }
 
+  finalizer<T>(release: (held: T) => void): FinalizationRegistry<T> {
+    return new FinalizationRegistry<T>((held) => {
+      if (this.answers()) release(held);
+    });
+  }
+
   partLoad(part: number, faces: FaceColumns, shapes: KernelShapes): PartLoad {
     const [low, high] = partHalves(part);
     this.mirror(shapes);
@@ -5084,6 +5090,7 @@ export class LayoutKernel {
   }
 
   solverUnload(handle: number, part: number): void {
+    if (!this.answers()) return;
     this.solver(this.exports.brr_layout_solver_unload(handle, lowHalf(part), highHalf(part)));
   }
 
