@@ -15391,6 +15391,10 @@ export class Editor implements IEditor, IEditedWorld {
   private flushQueuedFacts(): void {
     if (!this.factsQueued) return;
     this.factsQueued = false;
+    this.settleOr("facts", this.flushFactsNow);
+  }
+
+  private readonly flushFactsNow = (): void => {
     const updated = this.facts.flush(this.factUpdates);
     if (updated > 0) {
       this.planDelta.reset();
@@ -15398,7 +15402,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.plans.apply(this.planDelta);
     }
     this.pushUnsupported();
-  }
+  };
 
   private planEdited(change: PlanChange): void {
     if (this.state.readOnly) {
