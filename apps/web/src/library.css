@@ -813,6 +813,12 @@
   align-items: center;
 }
 
+.palette .palette-result[data-just-imported="true"],
+.palette-item-row[data-just-imported="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .palette .palette-row:hover,
 .palette .palette-result:hover,
 .palette-item-row:hover {

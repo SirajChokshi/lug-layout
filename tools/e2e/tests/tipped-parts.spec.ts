@@ -185,7 +185,7 @@ test("a train signal mast from the library, which lies along its length, tips up
     .toEqual(placed);
 });
 
-test("a tip of a builder's own mast file leaves no tipped file of its own in the library or Find after a reopen, whether the mast was only hovered, placed and undone, or placed, and redo brings the placed mast back", async ({
+test("a tip of a builder's own mast file leaves no tipped file of its own in the library or Find after a reopen, whether the mast was only hovered, placed and undone, or placed, and redo brings the placed mast back, and the hotbar lists the mast itself", async ({
   page,
 }) => {
   const { editor, atStand } = await standOnABaseplate(page);
@@ -206,6 +206,9 @@ test("a tip of a builder's own mast file leaves no tipped file of its own in the
   await holdMyMastOverTheStand(editor, page, mast.item, atStand);
   await page.mouse.click(atStand.sx, atStand.sy);
   await editor.escape();
+  const hotbarItems = await page
+    .locator(".hotbar-slot[data-catalog-item]")
+    .evaluateAll((slots) => slots.map((slot) => slot.getAttribute("data-catalog-item")));
   const placed = (await editor.poses()).toSorted(byItem);
   await editor.undo();
   const undone = (await editor.poses()).map((pose) => pose.item).toSorted();
@@ -230,6 +233,7 @@ test("a tip of a builder's own mast file leaves no tipped file of its own in the
     afterUndo: none,
     afterPlace: none,
   });
+  expect(hotbarItems.toSorted()).toEqual([...before, mast.item].toSorted());
   expect(placed).toHaveLength(before.length + 1);
   expect(undone).toEqual(before);
   expect(redone).toEqual(placed);
