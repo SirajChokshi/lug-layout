@@ -233,6 +233,7 @@ export {
   type PlanRenames,
   type PlanRowSegment,
   type TableInput,
+  type TablePatch,
   type TableTypeInput,
   type VenueInput,
 } from "./plan/plan-service.ts";

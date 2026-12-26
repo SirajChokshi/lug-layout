@@ -172,6 +172,12 @@ export type PlanPatch = Partial<
 export type TableInput = Omit<PlanTable, "id" | "number" | "typeId" | "owner">;
 export type TableTypeInput = Omit<TableType, "id">;
 export type VenueInput<L extends VenueList> = Omit<VenueItems[L], "id">;
+export type TablePatch = Omit<Partial<TableInput>, "rect"> & {
+  readonly rect?: Readonly<Partial<MmRect>>;
+};
+export type VenuePatch<L extends VenueList> = Omit<Partial<VenueInput<L>>, "rect"> & {
+  readonly rect?: Readonly<Partial<MmRect>>;
+};
 
 export interface DrawnTable {
   readonly planId: string;
@@ -257,7 +263,7 @@ export interface IPlanService {
   removeTableType(typeId: number): void;
   addTable(planId: string, table: TableInput): string;
   addNextTable(planId: string): string | null;
-  updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
+  updateTable(planId: string, tableId: string, patch: TablePatch): void;
   setTableOwner(planId: string, tableId: string, owner: number | null): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
@@ -273,7 +279,7 @@ export interface IPlanService {
     planId: string,
     list: L,
     itemId: string,
-    patch: Partial<VenueInput<L>>,
+    patch: VenuePatch<L>,
   ): void;
   removeVenueItem(planId: string, list: VenueList, itemId: string): void;
   tableJoints(planId: string): ReadonlyArray<TableJoint>;
@@ -518,15 +524,33 @@ function withPlacedTable(
   };
 }
 
+function mergedRect(current: MmRect, patch: Readonly<Partial<MmRect>>): MmRect {
+  return {
+    x: patch.x ?? current.x,
+    z: patch.z ?? current.z,
+    width: patch.width ?? current.width,
+    depth: patch.depth ?? current.depth,
+  };
+}
+
 function withResizedTable(
   plan: PlanRegion,
   tableId: string,
-  patch: Partial<TableInput>,
+  patch: TablePatch,
   types: ReadonlyArray<TableType>,
   grow: BoundsGrower,
 ): PlanRegion {
   const tables = plan.footprint.tables.map((t) =>
-    t.id === tableId ? withTypeKept({ ...t, ...patch }, types) : t,
+    t.id === tableId
+      ? withTypeKept(
+          {
+            ...t,
+            ...patch,
+            rect: patch.rect === undefined ? t.rect : mergedRect(t.rect, patch.rect),
+          },
+          types,
+        )
+      : t,
   );
   const resized = tables.find((t) => t.id === tableId);
   const next = { ...plan, footprint: { ...plan.footprint, tables } };
@@ -1489,7 +1513,7 @@ export class PlanService implements IPlanService {
     return this.regions.find((plan) => plan.id === planId);
   }
 
-  updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
+  updateTable(planId: string, tableId: string, patch: TablePatch): void {
     this.editRegion(
       planId,
       (plan) => withResizedTable(plan, tableId, patch, this.types, this.grow),
@@ -1683,12 +1707,21 @@ export class PlanService implements IPlanService {
     planId: string,
     list: L,
     itemId: string,
-    patch: Partial<VenueInput<L>>,
+    patch: VenuePatch<L>,
   ): void {
     this.editVenue(
       planId,
       list,
-      (items) => items.map((item) => (item.id === itemId ? { ...item, ...patch } : item)),
+      (items) =>
+        items.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                ...patch,
+                rect: patch.rect === undefined ? item.rect : mergedRect(item.rect, patch.rect),
+              }
+            : item,
+        ),
       !onlyName(patch),
     );
   }
