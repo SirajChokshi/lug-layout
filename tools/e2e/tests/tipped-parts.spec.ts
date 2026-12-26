@@ -113,6 +113,16 @@ function myTower(): string {
   ].join("\n");
 }
 
+function myFence(): string {
+  return [
+    "0 My lattice fence",
+    "0 Name: my-fence.ldr",
+    "0 Author: lug-layout e2e (generated at test time)",
+    "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3185.dat",
+    "",
+  ].join("\n");
+}
+
 function byItem(a: Pose, b: Pose): number {
   return a.item < b.item ? -1 : a.item > b.item ? 1 : byPosition(a, b);
 }
@@ -257,4 +267,41 @@ test("a builder's own mast with a lamp built onto it tips upright onto the stand
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", tower.item);
   const inWorld = (await editor.catalog()).filter((entry) => entry.label.includes("(tipped)"));
   expect(inWorld).toEqual([]);
+});
+
+test("a builder's own lattice fence held over a baseplate stands on its studs wherever it is held, since lying flat its base would sink into the plate", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(300);
+  await editor.placeAt(BASEPLATE, BASE_AT);
+  await editor.escape();
+  const fenceFile = test.info().outputPath("my-fence.ldr");
+  await writeFile(fenceFile, myFence());
+  const fence = await editor.importModel(fenceFile);
+  expect(fence.status, fence.text).toBe("placeable");
+  await editor.choose(fence.item);
+
+  for (const [x, z] of [
+    [0, 0],
+    [45, 30],
+    [-85, 60],
+    [110, -70],
+    [-140, -120],
+    [200, 150],
+  ] as const) {
+    const at = await editor.screenOfPoint(x, 0, z);
+    await page.mouse.move(at.sx, at.sy);
+    await expect
+      .poll(
+        async () => {
+          const placement = await editor.hoverPlacement();
+          const held = await page.locator("#edit-state").getAttribute("data-held-item");
+          return placement?.accepted === true && placement.joints > 0 && held === fence.item;
+        },
+        { message: `my fence stands on the baseplate's studs at ${x}, ${z}` },
+      )
+      .toBe(true);
+  }
 });

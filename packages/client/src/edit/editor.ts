@@ -2141,6 +2141,12 @@ interface TippedFrom {
   readonly orientation: number;
 }
 
+interface TipTried {
+  readonly source: string;
+  readonly orientation: number;
+  readonly onto: number;
+}
+
 function keepNearerAim(hit: Float64Array, best: Float64Array): void {
   const t = hit[0] ?? Number.POSITIVE_INFINITY;
   if (t >= (best[0] ?? Number.POSITIVE_INFINITY)) return;
@@ -5583,6 +5589,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly slantedModels = new WeakSet<object>();
   private slantedPartsStaged = -1;
   private readonly slantedQuery = new SlantedSeatQuery();
+  private tipOnto = -1;
+  private tipThatMisfits: TipTried | null = null;
   private shownFrameRefusal: FrameRefusal | null = null;
   private frameCopyBuilding = false;
   private normalSeatFound = false;
@@ -10596,6 +10604,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
+    this.standsBackUpWhereItsTipMisfits();
   }
 
   private restOffsetFor(placeable: Placeable): Int32Array {
@@ -10618,7 +10627,7 @@ export class Editor implements IEditor, IEditedWorld {
     const source = family?.source ?? held;
     const tipping = family?.model ?? model;
     if (this.keepsUpright(placeable, model)) return false;
-    const wanted = this.wantedTip(tipping);
+    const wanted = this.wantedTip(source, tipping);
     if (wanted === (family?.orientation ?? UPRIGHT)) {
       this.retryUnansweredTip();
       return false;
@@ -10629,10 +10638,32 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private wantedTip(model: ModelConnectors): number {
+  private wantedTip(source: string, model: ModelConnectors): number {
     const onto = this.aimedSearchId();
+    this.tipOnto = onto;
+    const misfit = this.tipThatMisfits;
+    if (misfit !== null && (misfit.source !== source || misfit.onto !== onto)) {
+      this.tipThatMisfits = null;
+    }
     const tip = onto === -1 ? null : this.holePins.tip(model, onto, this.tipAt);
-    return tip ?? UPRIGHT;
+    if (tip === null || tip === this.tipThatMisfits?.orientation) return UPRIGHT;
+    return tip;
+  }
+
+  private standsBackUpWhereItsTipMisfits(): boolean {
+    const held = this.active;
+    const shown = this.query.placement;
+    if (!held || !shown || shown.accepted || shown.hit === null || !shown.turnSettled) return false;
+    if (this.frameCopyBuilding || this.query.searching) return false;
+    const family = this.tippedFrom.get(this.frameVariants.sourceOf(held.id));
+    if (!family) return false;
+    this.tipThatMisfits = {
+      source: family.source,
+      orientation: family.orientation,
+      onto: this.tipOnto,
+    };
+    this.holdItem(family.source);
+    return true;
   }
 
   private aimedSearchId(): number {
@@ -11168,6 +11199,10 @@ export class Editor implements IEditor, IEditedWorld {
           const shown =
             this.failedTablesGroup(moving, cursor) ?? this.matedFallback(moving, placement, cursor);
           this.showHeld(moving, this.heldOnLevel(moving, shown), cursor);
+          return;
+        }
+        if (this.standsBackUpWhereItsTipMisfits()) {
+          this.update({ hover: this.hoverView() });
           return;
         }
         const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
