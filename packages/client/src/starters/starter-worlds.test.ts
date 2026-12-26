@@ -1,7 +1,9 @@
 import {
   ASSET_FETCHER,
+  LINK_PROGRESS_SHARE,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
+  type ILinkProgressShare,
   type PartAsset,
   type PartModel,
 } from "@brr/catalog";
@@ -435,10 +437,13 @@ class MemoryStarterFiles implements IStarterFiles {
   }
 }
 
+const silentPeers: ILinkProgressShare = { share: () => undefined, listen: () => undefined };
+
 async function startEditor(
   starterFiles: ReadonlyMap<string, Uint8Array>,
   undownloadable: ReadonlySet<string> = new Set(),
   recordFailure: OutsidePartFailure | null = null,
+  starterFileUrls: ReadonlyMap<string, string> | null = null,
 ) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
@@ -448,6 +453,7 @@ async function startEditor(
       bundleBaseUrl: "unused",
       disclaimer: "disclaimer",
       engine: await layoutEngine(),
+      ...(starterFileUrls === null ? {} : { starterFileUrls }),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -463,9 +469,13 @@ async function startEditor(
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository(container.get(WORLD_REPOSITORY));
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  container
-    .rebind(STARTER_FILES)
-    .toConstantValue(new MemoryStarterFiles(starterFiles, undownloadable));
+  if (starterFileUrls === null) {
+    container
+      .rebind(STARTER_FILES)
+      .toConstantValue(new MemoryStarterFiles(starterFiles, undownloadable));
+  } else {
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  }
   const starters = container.get(STARTER_WORLDS);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -1126,6 +1136,87 @@ it("offers to discard unsaved edits and open only for a starter the unsaved edit
     unsaved: true,
     placed: [`${GREEN_BASEPLATE} 0,0 y0 r0`],
   });
+}, 120_000);
+
+const STARTER_ORIGIN = "https://app.test/starters/";
+const SILENCE_LIMIT_MS = 55_000;
+
+function serveStarterFiles(
+  files: ReadonlyMap<string, Uint8Array>,
+  unanswered: ReadonlySet<string>,
+): void {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const path = url.slice(STARTER_ORIGIN.length);
+    const bytes = files.get(path);
+    if (!url.startsWith(STARTER_ORIGIN) || bytes === undefined) {
+      return Promise.reject(new TypeError("Failed to fetch"));
+    }
+    if (!unanswered.has(path)) return Promise.resolve(new Response(bytes.slice()));
+    return new Promise<Response>((_answer, refuse) => {
+      init?.signal?.addEventListener("abort", () =>
+        refuse(new DOMException("aborted", "AbortError")),
+      );
+    });
+  });
+}
+
+it("gives up on a starter when one of its files gets no answer for 55 s, says which file and stops being busy, and opens the starter when it's picked again", async () => {
+  onTestFinished(() => void vi.useRealTimers());
+  const [shard] = [...authored.files.keys()].filter((name) => name !== MANIFEST_FILE);
+  const unanswered = new Set<string>();
+  serveStarterFiles(starterFiles, unanswered);
+  const { editor, starters } = await startEditor(
+    new Map(),
+    new Set(),
+    null,
+    new Map([...starterFiles.keys()].map((path) => [path, `${STARTER_ORIGIN}${path}`])),
+  );
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const silentFile = starterFilePath(LOOP, shard ?? "");
+  unanswered.add(silentFile);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+  void starters.open(LOOP);
+  await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1);
+  const waiting = starters.view();
+  await vi.advanceTimersByTimeAsync(1);
+  const givenUp = starters.view();
+  vi.useRealTimers();
+  unanswered.clear();
+  const pickedAgain = await starters.open(LOOP);
+
+  expect({ opening: waiting.opening, error: waiting.error }).toEqual({
+    opening: LOOP,
+    error: null,
+  });
+  expect({ opening: givenUp.opening, error: givenUp.error }).toEqual({
+    opening: null,
+    error: `GET ${STARTER_ORIGIN}${silentFile} sent nothing for 55 s`,
+  });
+  expect({ pickedAgain, placed: placed(editor) }).toEqual({
+    pickedAgain: true,
+    placed: authored.placed,
+  });
+}, 120_000);
+
+it("reads a starter list that couldn't be read again when the starters are asked for, and offers them", async () => {
+  const undownloadable = new Set([STARTER_SHELF_FILE]);
+  const { starters } = await startEditor(starterFiles, undownloadable);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("failed"));
+  const failed = starters.view();
+  undownloadable.clear();
+
+  starters.show();
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+
+  expect({ error: failed.error, starters: failed.starters }).toEqual({
+    error: "Failed to fetch",
+    starters: [],
+  });
+  expect({
+    error: starters.view().error,
+    starters: starters.view().starters.map((starter) => starter.id),
+  }).toEqual({ error: null, starters: [LOOP, MISSING_PART] });
 }, 120_000);
 
 const AXES = 3;
