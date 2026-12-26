@@ -171,6 +171,7 @@ const READ_ONLY_ENGINE: ReadonlySet<string> = new Set([
   "planCoverage",
   "runFrameJudge",
   "upperParts",
+  "crossingCheck",
   "modelBuild",
   "boundsGrow",
 ]);
@@ -3517,6 +3518,16 @@ export class LayoutSession {
           output = null;
         }
         this.editorReply(call.ticket, { op: "upperParts", output });
+        return;
+      }
+      case "crossingCheck": {
+        let output: Float64Array;
+        try {
+          output = kernel.crossingCheck(call.input);
+        } catch {
+          output = new Float64Array(0);
+        }
+        this.editorReply(call.ticket, { op: "crossingCheck", output });
         return;
       }
       case "modelBuild":

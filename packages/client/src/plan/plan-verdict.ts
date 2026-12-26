@@ -105,10 +105,12 @@ const UNCHECKED_WHERE_IT_APPLIES: ReadonlyArray<UncheckedPlanRule> = [
   {
     id: "crossingParts",
     label: "Real crossing parts where track crosses road",
-    detail:
-      "Track over road is found and ramps are suggested, but nothing checks that the crossing is built from real crossing parts.",
+    detail: "The crossing parts haven't been checked yet.",
     blocks: true,
-    scope: (contents) => scopeOf(contents.trackOverRoad, "track placement", "track placements"),
+    scope: (contents) =>
+      contents.crossingsChecked
+        ? NOTHING_IN_SCOPE
+        : scopeOf(contents.trackOverRoad, "track placement", "track placements"),
   },
   {
     id: "parallelTrack",

@@ -27960,6 +27960,7 @@ it("joins a user's own modules at a table seam through laid 9V track only where 
     runOverTiles: {
       seams: { joined: 1, butted: 1 },
       issues: [
+        ...Array<string>(6).fill("crossingParts"),
         "trackOpenEnd",
         "trackOpenEnd",
         "trackOpenEnd",
@@ -50769,11 +50770,12 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
 
   expect(
     [
-      "Real crossing parts where track crosses road (not checked for 3 track placements)",
       "Spacing between parallel tracks (not checked for 3 track pieces)",
       "Aisle width (not checked for 2 tables)",
     ].filter((line) => !notChecked.includes(`· ${line}`)),
   ).toEqual([]);
+  expect(notChecked).not.toContain("Real crossing parts where track crosses road");
+  expect(notChecked).not.toContain("Level crossings have their crossing parts");
 
   expect(texts).toEqual(
     expect.arrayContaining([
@@ -50781,7 +50783,7 @@ it("prints a plan of tables drawn on the canvas, a road plate with track laid ac
       "32 studs · 25.6 cm",
       "room 96 studs · 76.8 cm",
       "Parts list: 15 parts in 5 part and colour lines, from 5 placements",
-      expect.stringMatching(/^\d+ errors? · 1 check not made yet$/u),
+      "7 errors",
     ]),
   );
   expect(key.slice(0, 11)).toEqual([
