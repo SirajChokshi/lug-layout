@@ -4326,6 +4326,7 @@ footer a {
 
 .layout-objects {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
@@ -4382,14 +4383,15 @@ footer a {
 
 .layout-objects-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .layout-objects-list > li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding-block: var(--space-2);
@@ -4402,6 +4404,7 @@ footer a {
 
 .layout-object {
   display: grid;
+  flex: 1 1 50%;
   gap: var(--space-1);
   min-width: 0;
   text-align: start;
@@ -4420,6 +4423,10 @@ footer a {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.layout-object-actions {
+  margin-inline-start: auto;
 }
 
 .layout-objects-edit {

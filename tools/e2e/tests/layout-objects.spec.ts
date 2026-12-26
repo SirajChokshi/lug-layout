@@ -22,6 +22,9 @@ test("a keyboard user browses placed objects by type and table, selects, frames,
     /^Baseplates \(\d+\)$/,
   ]);
 
+  await expect(panel.locator('[data-action="layout-object-edit"]').first()).toBeInViewport({
+    ratio: 1,
+  });
   await page.keyboard.type("6064b");
   await page.keyboard.press("Enter");
   const plant = panel.locator("[data-layout-object]").first();
@@ -101,6 +104,14 @@ test("a keyboard user browses placed objects by type and table, selects, frames,
   await expect(panel).toBeVisible();
   await panel.getByLabel("Filter objects").fill("Station bush");
   await expect(panel.locator("[data-layout-object]")).toBeVisible();
+  await expect(panel.locator("[data-layout-object]")).toBeInViewport();
+  const panelBox = await page.locator(".side-panel").boundingBox();
+  const editBox = await panel.locator('[data-action="layout-object-edit"]').boundingBox();
+  expect(panelBox).not.toBeNull();
+  expect(editBox).not.toBeNull();
+  if (panelBox !== null && editBox !== null) {
+    expect(editBox.x + editBox.width).toBeLessThanOrEqual(panelBox.x + panelBox.width);
+  }
 });
 
 test("the placed objects list says when an empty world has nothing placed", async ({ page }) => {
