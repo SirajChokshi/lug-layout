@@ -26,7 +26,6 @@ const GROUP_FRAME = GROUP_HELD - 1;
 const GROUP_MEMBERS_TOP = GROUP_HELD - 2;
 const GROUP_MEMBERS = 1 << 16;
 const TURNS = 4;
-const CORNERS = 8;
 const BOX_ENDS = 2;
 const AXIS_FREE = COMPILER_WIRE.free.axis;
 const ORIGIN_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -134,6 +133,15 @@ function widenAround(
   }
   region.min[1] = Math.min(region.min[1], box.min[1] + dy - margin);
   region.max[1] = Math.max(region.max[1], box.max[1] + dy + margin);
+}
+
+function widenBy(region: WidenedRegion, sideways: number, upright: number): void {
+  region.min[0] -= sideways;
+  region.max[0] += sideways;
+  region.min[1] -= upright;
+  region.max[1] += upright;
+  region.min[2] -= sideways;
+  region.max[2] += sideways;
 }
 
 function meets(region: KernelRegion, other: KernelRegion): boolean {
@@ -306,25 +314,30 @@ export class KernelHoleWorld implements IHoleWorld {
     const grouped = this.carried(model);
     const near = this.near;
     clearRegion(near);
-    const reach = window.cells * STUD_LDU;
     const across = this.across;
+    across.x = window.x;
+    across.z = window.z;
+    across.yPlates = window.yPlates;
     for (let turn = 0; turn < window.turns; turn++) {
-      const rot = (window.rot + turn) % TURNS;
-      for (let corner = 0; corner < CORNERS; corner++) {
-        across.x = window.x + (corner & 1 ? reach : -reach);
-        across.z = window.z + (corner & 2 ? reach : -reach);
-        across.yPlates = window.yPlates + (corner & 4 ? window.plates : -window.plates);
-        across.rot = rot;
-        widenAround(near, box, across.x, across.z, across.yPlates, rot);
-        if (grouped) this.widenForGroup(near, across);
-      }
+      across.rot = (window.rot + turn) % TURNS;
+      widenAround(near, box, across.x, across.z, across.yPlates, across.rot);
+      if (grouped) this.widenForGroup(near, across);
     }
+    widenBy(near, window.cells * STUD_LDU * SIXTEENTHS_PER_LDU, window.plates * PLATE_SIXTEENTHS);
     this.flush(near);
     const part = this.keyOf(model);
     if (part === null) return null;
     this.pinsHeld.placement = grouped ? GROUP_HELD : (moving ?? HELD_PLACEMENT);
     this.pinsHeld.part = part;
     return this.pinsHeld;
+  }
+
+  builtStudsUp(model: FaceColumns): boolean | null {
+    if (!this.active) return null;
+    const part = this.keyOf(model);
+    if (part === null) return null;
+    const found = this.kernel.builtStudsUp(part);
+    return found === "unknown-part" ? null : found;
   }
 
   tip(model: FaceColumns, onto: number, at: Float64Array): number | null {

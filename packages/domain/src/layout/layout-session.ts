@@ -1,5 +1,7 @@
 import {
   CANDIDATE_WORDS,
+  PLAN_ASK_CURVE_SEAM,
+  PLAN_ASK_WORD,
   NETWORK_SEAT_WORDS,
   SCREEN_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
@@ -530,6 +532,13 @@ class TrackEngineHost {
       case TRACK_ENGINE.outerLoopAt: {
         const x = cursor.next();
         words.push(kernel.trackOuterLoopAt(x, cursor.next()));
+        return;
+      }
+      case TRACK_ENGINE.joinTargets: {
+        const [ends, curve, from] = this.readCached(34, cursor) as Parameters<
+          LayoutKernel["trackJoinTargets"]
+        >;
+        writeValue(words, kernel.trackJoinTargets(ends, curve, from));
         return;
       }
       case TRACK_ENGINE.swap:
@@ -1450,6 +1459,11 @@ export class LayoutSession {
           words.push(seam.missAsideLdu[k] ?? 0);
           words.push(seam.missPlates[k] ?? 0);
         }
+        return;
+      }
+      case LAYOUT_ASK.builtStudsUp: {
+        const up = this.holes.builtStudsUp(this.model(cursor.next()));
+        words.push(up === null ? -1 : up ? 1 : 0);
         return;
       }
       case LAYOUT_ASK.holeTip: {
@@ -2966,8 +2980,12 @@ export class LayoutSession {
         call.trackFloatStarts[t] ?? 0,
         call.trackFloatStarts[t + 1] ?? 0,
       );
-      const found = kernel.trackPlanStaged(words, floats);
-      for (let k = 0; k < found.length; k++) tracks.push(found[k] ?? 0);
+      if (words[PLAN_ASK_WORD] === PLAN_ASK_CURVE_SEAM) {
+        tracks.push(kernel.curveOutlineCrossesSeamStaged(words, floats) ? 1 : 0);
+      } else {
+        const found = kernel.trackPlanStaged(words, floats);
+        for (let k = 0; k < found.length; k++) tracks.push(found[k] ?? 0);
+      }
       trackStarts.push(tracks.length);
     }
     return {
@@ -3104,13 +3122,7 @@ export class LayoutSession {
         return;
       }
       case "unseatableWarm":
-        kernel.unseatableOwner(call.held, [], 0, call.token);
-        return;
-      case "unseatableRelease":
-        kernel.unseatableRelease(call.token);
-        return;
-      case "unseatableCopy":
-        kernel.unseatableCopy(call.copy, call.token);
+        kernel.unseatableOwner(call.held, [], 0);
         return;
       case "unseatableOwner":
         this.editorReply(call.ticket, {

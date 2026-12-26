@@ -2,6 +2,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::axis::Axis;
 use crate::ids::PartKey;
+use crate::live_keys::entry_reusing_dead;
 use crate::model_cache::{Counted, ModelCache};
 use crate::stud_lattice::MateClassTable;
 use crate::units::{CHUNK_LDU, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
@@ -460,7 +461,7 @@ impl Turned {
         for rot in 0..QUARTER_TURNS {
             groups_of_turn[rot] = group_key.len() as u32;
             let turn = &mut order[rot * n..(rot + 1) * n];
-            turn.sort_by_key(|&m| connector_group_key[m as usize]);
+            brick_math::sort_by_key(turn, |&m| connector_group_key[m as usize]);
             for (k, &m) in turn.iter().enumerate() {
                 let key = connector_group_key[m as usize];
                 let end = (rot * n + k + 1) as u32;
@@ -542,7 +543,7 @@ impl Turned {
             line_beyond[line] = key[3];
         }
         let mut order: Vec<u32> = (0..lines as u32).collect();
-        order.sort_by(|&a, &b| {
+        brick_math::sort_by(&mut order, |&a, &b| {
             let (a, b) = (a as usize, b as usize);
             line_turned_dimension[a]
                 .cmp(&line_turned_dimension[b])
@@ -947,7 +948,7 @@ impl SparseFinder {
             cell_of(at[1], CHUNK),
             cell_of(at[2], CHUNK),
         ];
-        let count = self.chunks.entry(key).or_insert(0);
+        let count = entry_reusing_dead(&mut self.chunks, key, 0);
         *count = (*count).max(0) + delta;
     }
 
@@ -1040,13 +1041,13 @@ impl SparseFinder {
                 cell_of(at[1], REGION),
                 cell_of(at[2], REGION),
             ];
-            let next = self.cells.get(&cell).copied().unwrap_or(NO_SLOT);
-            self.cells.insert(cell, slot as i32);
-            let head = self.regions.get(&region).copied().unwrap_or(NO_SLOT);
+            let cell_head = entry_reusing_dead(&mut self.cells, cell, NO_SLOT);
+            let next = std::mem::replace(cell_head, slot as i32);
+            let region_head = entry_reusing_dead(&mut self.regions, region, NO_SLOT);
+            let head = std::mem::replace(region_head, slot as i32);
             if head != NO_SLOT {
                 self.slots[head as usize].region_prev = slot as i32;
             }
-            self.regions.insert(region, slot as i32);
             self.slots[slot] = Slot {
                 at,
                 axis,
@@ -1103,8 +1104,9 @@ impl SparseFinder {
             cell_of(at[1], CELL),
             cell_of(at[2], CELL),
         ];
+        let head = self.cells.get_mut(&key)?;
         let mut previous = NO_SLOT;
-        let mut slot = self.cells.get(&key).copied().unwrap_or(NO_SLOT);
+        let mut slot = *head;
         while slot != NO_SLOT {
             let here = self.slots[slot as usize];
             if here.owner != owner || here.connector != connector {
@@ -1113,7 +1115,7 @@ impl SparseFinder {
                 continue;
             }
             if previous == NO_SLOT {
-                self.cells.insert(key, here.next);
+                *head = here.next;
             } else {
                 self.slots[previous as usize].next = here.next;
             }
@@ -1135,7 +1137,9 @@ impl SparseFinder {
                 cell_of(at[1], REGION),
                 cell_of(at[2], REGION),
             ];
-            self.regions.insert(key, region_next);
+            if let Some(head) = self.regions.get_mut(&key) {
+                *head = region_next;
+            }
         } else {
             self.slots[region_prev as usize].region_next = region_next;
         }
@@ -1145,9 +1149,10 @@ impl SparseFinder {
     }
 
     pub fn clear(&mut self) {
-        self.cells.clear();
-        self.regions.clear();
-        self.chunks.clear();
+        self.cells = FxHashMap::default();
+        self.regions = FxHashMap::default();
+        self.chunks = FxHashMap::default();
+        self.slots = Vec::new();
         self.used = 0;
         self.free = NO_SLOT;
         self.revision = self.revision.wrapping_add(1);
@@ -2523,5 +2528,18 @@ mod tests {
         assert!(!whole.is_empty());
         assert!(pauses > 4);
         assert_eq!(sliced, whole);
+    }
+
+    #[test]
+    fn a_part_carried_far_and_wide_keeps_the_keys_of_only_a_few_places() {
+        let mut finder = finder();
+        for step in 0..1_000 {
+            let at = pose(step * 320, 0);
+            finder.insert(HOLES, at, 1).unwrap();
+            finder.remove(HOLES, at, 1).unwrap();
+        }
+        for keys in [&finder.cells, &finder.regions, &finder.chunks] {
+            assert!(keys.capacity() < 32, "{} keys", keys.capacity());
+        }
     }
 }

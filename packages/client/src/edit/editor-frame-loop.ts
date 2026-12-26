@@ -52,6 +52,10 @@ export interface FrameLoopView {
   readonly coldStartMs: number | null;
 }
 
+export interface FrameScreen {
+  readonly pixelRatio: number;
+}
+
 export interface IEditorFrameLoop {
   view(): FrameLoopView;
   subscribe(listener: () => void): () => void;
@@ -61,7 +65,11 @@ export interface IEditorFrameLoop {
   frameOwed(): boolean;
   forceTier(tier: ChunkTier | null): void;
   cycleTier(): void;
-  start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void;
+  start(
+    canvas: HTMLCanvasElement,
+    screen: FrameScreen,
+    reportFailure: (error: unknown) => void,
+  ): void;
   measureFrames(): void;
   timeNextFrame(onPresented: (frame: FrameTimes) => void): void;
   setFrameWork(work: FrameWork | null): void;
@@ -111,6 +119,8 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   private canvas: HTMLCanvasElement | null = null;
   private cssWidth = UNSET_CSS_PX;
   private cssHeight = UNSET_CSS_PX;
+  private screen: FrameScreen | null = null;
+  private pixelRatio = 0;
   private reportFailure: ((error: unknown) => void) | null = null;
   private stopped = false;
   private firstFrame = false;
@@ -183,8 +193,13 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     this.forceTier(next);
   }
 
-  start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void {
+  start(
+    canvas: HTMLCanvasElement,
+    screen: FrameScreen,
+    reportFailure: (error: unknown) => void,
+  ): void {
     this.canvas = canvas;
+    this.screen = screen;
     this.reportFailure = reportFailure;
     this.firstFrame = true;
     this.statsSinceMs = Math.trunc(performance.now());
@@ -300,14 +315,18 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   }
 
   private resizeToCanvas(): void {
-    const canvas = this.canvas;
-    if (!canvas) return;
+    const { canvas, screen } = this;
+    if (!canvas || !screen) return;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    if (width === this.cssWidth && height === this.cssHeight) return;
+    const { pixelRatio } = screen;
+    if (width === this.cssWidth && height === this.cssHeight && pixelRatio === this.pixelRatio) {
+      return;
+    }
     this.cssWidth = width;
     this.cssHeight = height;
-    this.backend.resize(width, height);
+    this.pixelRatio = pixelRatio;
+    this.backend.resize(width, height, pixelRatio);
     this.camera.resize(width, height);
   }
 

@@ -5,6 +5,7 @@ import { errorText } from "../edit/error-text.ts";
 import { EDITOR } from "../tokens.ts";
 import { importRefusal, importTransient } from "./library-part-placer.ts";
 import { omrModelTitle, type OmrModelView, type OmrSetView } from "./omr-set-index.ts";
+import { transientStatus } from "./pinned-source.ts";
 
 export interface OmrPlacementRefusal {
   readonly file: string;
@@ -20,13 +21,6 @@ export interface OmrPlacementView {
 interface Undownloaded {
   readonly reason: string;
   readonly transient: boolean;
-}
-
-const HTTP_SERVER_ERROR = 500;
-const HTTP_TOO_MANY_REQUESTS = 429;
-
-function transientStatus(status: number): boolean {
-  return status === HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR;
 }
 
 export interface IOmrSetPlacer {
@@ -91,7 +85,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
   }
 
   warm(): void {
-    this.editor.warmModelImports();
+    this.editor.warmModelImports("library");
   }
 
   async place(set: OmrSetView, model: OmrModelView): Promise<boolean> {

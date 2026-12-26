@@ -1304,6 +1304,44 @@ export async function roadSnapCheck(
   };
 }
 
+function studsToward(step: Step, seam: Seam): number | null {
+  const { hover, cursor } = step;
+  if (!hover || !cursor) return null;
+  const alongX = seam.toward[0] !== 0;
+  const moved = alongX ? hover.pose.x - cursor.x : hover.pose.z - cursor.z;
+  const studs = moved / (alongX ? seam.toward[0] : seam.toward[2]);
+  const along = studsAlong(step, seam);
+  return Number.isInteger(studs) &&
+    studs > 0 &&
+    Number.isInteger(along) &&
+    samePose(hover.pose, offset(offset(cursor, seam.toward, studs), seam.along, along))
+    ? studs
+    : null;
+}
+
+function studsAlong(step: Step, seam: Seam): number {
+  const { hover, cursor } = step;
+  if (!hover || !cursor) return 0;
+  const alongX = seam.along[0] !== 0;
+  const moved = alongX ? hover.pose.x - cursor.x : hover.pose.z - cursor.z;
+  return moved / (alongX ? seam.along[0] : seam.along[2]);
+}
+
+function unmatedOnTheLattice(step: Step): boolean {
+  const { hover, cursor } = step;
+  return (
+    hover !== null &&
+    cursor !== null &&
+    samePose(cursor, step.aim) &&
+    settledIn(hover, "assist") &&
+    hover.accepted &&
+    hover.hit === null &&
+    hover.joints === 0 &&
+    !hover.lifted &&
+    magnetIsExact(hover, cursor)
+  );
+}
+
 export async function turnedAwayCheck(
   path: EditorPath,
   poses: PairPoses,
@@ -1312,18 +1350,36 @@ export async function turnedAwayCheck(
 ): Promise<EditorCheck> {
   const log = new StepLog(path, heldItem, poses);
   const step = await log.at("assist", ONE_STUD_SHORT, false, QUARTER_TURNS_AWAY);
+  const studs = unmatedOnTheLattice(step) ? studsToward(step, poses) : null;
+  const along = studs === null ? 0 : studsAlong(step, poses);
+  const past =
+    studs === null
+      ? null
+      : await log.at(
+          "precise",
+          { along: ONE_STUD_SHORT.along + along, across: ONE_STUD_SHORT.across + studs + 1 },
+          false,
+          QUARTER_TURNS_AWAY,
+        );
   await path.hold(heldItem, 0);
+  const flushBeside =
+    studs === -ONE_STUD_SHORT.across &&
+    past?.hover !== undefined &&
+    past.hover !== null &&
+    !past.hover.accepted &&
+    past.hover.hit !== null &&
+    samePose(past.hover.hit.placed.pose, poses.placed);
   return {
     label:
-      "Turned 180° so the holes face away, assist doesn't snap: no pin/hole mates and the cursor pose is kept, settled on the first frame, while turnBlocksSnap and turnMates say a turn would engage every pin",
+      "Turned 180° so the holes face away, assist doesn't snap: no pin/hole mates, and the cursor pose is kept unless the held module settles exactly flush beside the placed one (touching, one more stud overlaps it, no mates), settled on the first frame, while turnBlocksSnap and turnMates say a turn would engage every pin",
     passed:
       step.hover !== null &&
-      atCursor(step, "assist") &&
+      (atCursor(step, "assist") || flushBeside) &&
       pinHoleJoints(step.hover.mates) === 0 &&
       step.hover.turnBlocksSnap &&
       pinHoleJoints(step.hover.turnMates) === pins &&
       settledOnFirstFrame(step),
-    detail: `held turned ${QUARTER_TURNS_AWAY} quarter turns, aimed one stud short; ${outcome(step)}${step.hover?.turnBlocksSnap ? `; a turn would snap: ${describeMates(step.hover.turnMates)}` : ""}; ${firstFrameNote(step)}`,
+    detail: `held turned ${QUARTER_TURNS_AWAY} quarter turns, aimed one stud short; ${outcome(step)}${studs === null ? "" : `; settled ${studs} studs toward the seam, and one stud further ${past ? outcome(past) : "was not probed"}`}${step.hover?.turnBlocksSnap ? `; a turn would snap: ${describeMates(step.hover.turnMates)}` : ""}; ${firstFrameNote(step)}`,
   };
 }
 

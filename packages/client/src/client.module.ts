@@ -30,6 +30,7 @@ import { LibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import { LibraryPartSearch } from "./catalog/library-part-search.ts";
 import { OmrSetPlacer } from "./catalog/omr-set-placer.ts";
 import { AssemblyPlacer } from "./catalog/assembly-placer.ts";
+import { OmrSetIndexSource } from "./catalog/omr-set-index-source.ts";
 import { OmrSetSearch } from "./catalog/omr-set-search.ts";
 import { Palette } from "./catalog/palette.ts";
 import { PaletteCatalog } from "./catalog/palette-catalog.ts";
@@ -48,6 +49,7 @@ import { HotbarService, LocalStorageHotbarStore } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { WindowLayoutMove } from "./move/layout-move.ts";
 import { NoticeService } from "./edit/notices.ts";
+import { Confirmations } from "./outcomes/confirmations.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { ConnectorSnap } from "./connect/connector-snap.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
@@ -100,9 +102,10 @@ import { SvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
 import { SheetTiler } from "./sheets/tile-grid.ts";
 import { BomService } from "./bom/bom-service.ts";
 import { OwnedPartsService } from "./bom/owned-parts-service.ts";
+import { ClubLibraryService } from "./catalog/club-library.ts";
 import { IndexedDbRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
-import { SimWorkerProxy } from "./sim/sim-client.ts";
+import { SimWorkerProxy, type SimWorkerFactory } from "./sim/sim-client.ts";
 import { TrainPlay } from "./play/train-play.ts";
 import { SwitchRoutes } from "./trains/switch-routes.ts";
 import { RailYard } from "./trains/rail-yard.ts";
@@ -117,10 +120,12 @@ import {
   ANNOTATION_SERVICE,
   NOTE_EDIT_SESSION,
   BOM_SERVICE,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   CATALOG_SEARCH,
   COMMAND_CATALOG_SEARCH,
   COMMAND_LIBRARY_PART_SEARCH,
+  COMMAND_OMR_SET_SEARCH,
   COMMAND_PALETTE_SEARCH,
   HOLE_PINS,
   PLACEMENT_SEARCH,
@@ -159,6 +164,7 @@ import {
   LIBRARY_PART_PLACER,
   LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
+  OMR_SET_INDEX_SOURCE,
   OMR_SET_PLACER,
   ASSEMBLY_PLACER,
   OMR_SET_SEARCH,
@@ -172,6 +178,7 @@ import {
   INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
   LIBRARY_FILTER_STORE,
@@ -189,7 +196,7 @@ import {
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
-  SIM_WORKER_PORT,
+  SIM_WORKER_FACTORY,
   TRAIN_PLAY,
   RAIL_YARD,
   SWITCH_ROUTES,
@@ -218,6 +225,7 @@ import {
   TRACK_EDIT_SESSION,
   TRACK_PATH_SELECTION,
   TRACK_WORLD,
+  STARTER_FILE_FETCH,
   STARTER_FILE_URLS,
   STARTER_FILES,
   STARTER_WORLDS,
@@ -277,6 +285,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(RUNNING_GEAR).to(RunningGearEditor).inSingletonScope();
   bind(BOM_SERVICE).to(BomService).inSingletonScope();
   bind(OWNED_PARTS).to(OwnedPartsService).inSingletonScope();
+  bind(CLUB_LIBRARY).to(ClubLibraryService).inSingletonScope();
   bind(TRAIN_PLAY).to(TrainPlay).inSingletonScope();
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
   bind(SWITCH_ROUTES).to(SwitchRoutes).inSingletonScope();
@@ -320,13 +329,16 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
+  bind(CONFIRMATIONS).to(Confirmations).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
   bind(LIBRARY_PART_INDEX_SOURCE).to(LibraryPartIndexSource).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(COMMAND_LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
+  bind(OMR_SET_INDEX_SOURCE).to(OmrSetIndexSource).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
+  bind(COMMAND_OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
   bind(OMR_SET_PLACER).to(OmrSetPlacer).inSingletonScope();
   bind(ASSEMBLY_PLACER).to(AssemblyPlacer).inSingletonScope();
   bind(PALETTE_CATALOG).to(PaletteCatalog).inSingletonScope();
@@ -341,6 +353,13 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
   bind(TOOL_TIP_STORE).to(LocalStorageToolTipStore).inSingletonScope();
   bind(TOOL_TIPS).to(ToolTips).inSingletonScope();
+  bind(STARTER_FILE_FETCH)
+    .toDynamicValue((context) =>
+      retryingFetch(
+        watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+      ),
+    )
+    .inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
   bind(SHOWCASE).to(Showcase).inSingletonScope();
@@ -356,7 +375,7 @@ export interface MainThreadConfig {
   readonly libraryConnectorsBaseUrl?: string;
   readonly shadowLibraryBaseUrl?: string;
   readonly catalogApiBaseUrl?: string;
-  readonly startSimWorker?: () => RpcPort;
+  readonly startSimWorker?: SimWorkerFactory;
   readonly startLayoutWorker?: () => RpcPort;
   readonly layoutDrive?: ILayoutDrive;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
@@ -406,12 +425,10 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
         return new PlanService(context.get(SCENE_BACKEND), layout);
       })
       .inSingletonScope();
-    bind(SIM_WORKER_PORT)
-      .toDynamicValue(() => {
-        if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");
-        return config.startSimWorker();
-      })
-      .inSingletonScope();
+    bind(SIM_WORKER_FACTORY).toConstantValue(() => {
+      if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");
+      return config.startSimWorker();
+    });
     bind(LINK_PROGRESS_SHARE).toDynamicValue(openLinkProgressBroadcast).inSingletonScope();
     bind(TRADEMARK_DISCLAIMER).toConstantValue(config.disclaimer);
     bind(STARTER_FILE_URLS).toConstantValue(config.starterFileUrls ?? new Map());

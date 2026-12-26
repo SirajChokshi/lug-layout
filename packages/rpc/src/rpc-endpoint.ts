@@ -26,6 +26,7 @@ const NO_REPLY = 0;
 
 interface Pending<Receive> {
   readonly resolve: (body: Receive) => void;
+  readonly reject: (reason: Error) => void;
 }
 
 export function isEnvelope(value: unknown): value is RpcEnvelope<unknown> {
@@ -55,6 +56,7 @@ export class RpcEndpoint<Send, Receive> {
   private readonly pending = new Map<number, Pending<Receive>>();
   private handler: ((body: Receive, id: number) => void) | undefined;
   private readonly outgoing: Outgoing<Send>;
+  private closed: Error | undefined;
 
   constructor(
     private readonly port: RpcPort,
@@ -79,8 +81,15 @@ export class RpcEndpoint<Send, Receive> {
   }
 
   request(body: Send, transfer: Transferable[] = NO_TRANSFER): Promise<Receive> {
+    if (this.closed) return Promise.reject(this.closed);
     const id = this.send(NO_REPLY, body, transfer);
-    return new Promise((resolve) => this.pending.set(id, { resolve }));
+    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+  }
+
+  close(reason: Error): void {
+    this.closed = reason;
+    for (const { reject } of this.pending.values()) reject(reason);
+    this.pending.clear();
   }
 
   reply(to: number, body: Send, transfer: Transferable[] = NO_TRANSFER): void {

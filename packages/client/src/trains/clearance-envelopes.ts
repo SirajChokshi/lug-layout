@@ -18,7 +18,7 @@ import type { IPartSolids } from "../catalog/part-solids.ts";
 import type { PlayModel } from "../play/play-models.ts";
 import type { ConsistVehicle, RigidBodyInstances } from "../sim/consist.ts";
 import type { EnvelopeKernel, EnvelopeResult } from "../layout/layout-envelope-kernel.ts";
-import type { RailTrack } from "./rail-track.ts";
+import { railTopOfPlacement, type RailTrack } from "./rail-track.ts";
 import { withoutYear } from "../catalog/model-label.ts";
 import { trainLabel, type RailTrain } from "./rail-yard.ts";
 
@@ -79,7 +79,7 @@ function coefficientsOf(pose: Pose16): number[] {
 
 export function guidewayOf(rails: RailTrack): KernelGuideway {
   const { graph, play } = rails;
-  const { layout, pieces, railTopY } = play;
+  const { layout, pieces } = play;
   const routes: KernelRoute[] = [];
   for (let edge = 0; edge < graph.edgeCount; edge += 2) {
     const placement = graph.edgePlacement[edge] ?? 0;
@@ -89,8 +89,9 @@ export function guidewayOf(rails: RailTrack): KernelGuideway {
     const start = layout.connectorPose(placement, route.from);
     const end = layout.connectorPose(placement, route.to);
     const frame = layout.frame(placement);
-    const fromTop = railTopY + layout.endYPlates(placement, route.from) * PLATE_LDU;
-    const toTop = railTopY + layout.endYPlates(placement, route.to) * PLATE_LDU;
+    const railTop = railTopOfPlacement(play, placement);
+    const fromTop = railTop + layout.endYPlates(placement, route.from) * PLATE_LDU;
+    const toTop = railTop + layout.endYPlates(placement, route.to) * PLATE_LDU;
     routes.push({
       start: {
         coefficients: coefficientsOf(start),

@@ -94,6 +94,7 @@ export const LAYOUT_ASK = {
   modelTrack: 40,
   trackSeat: 41,
   boxSeat: 42,
+  builtStudsUp: 43,
 } as const;
 
 export const EDIT_CHECK_CODES: Readonly<Record<EditCheckOp, number>> = {
@@ -146,6 +147,7 @@ export const TRACK_ENGINE = {
   descent: 31,
   reset: 32,
   dragBlockers: 33,
+  joinTargets: 34,
 } as const;
 
 const VALUE = {
@@ -826,9 +828,7 @@ export type EngineCall =
       readonly ray: Float64Array;
       readonly reach: number;
     }
-  | { readonly op: "unseatableWarm"; readonly token: number; readonly held: KernelConnectorModel }
-  | { readonly op: "unseatableRelease"; readonly token: number }
-  | { readonly op: "unseatableCopy"; readonly copy: number; readonly token: number | null }
+  | { readonly op: "unseatableWarm"; readonly held: KernelConnectorModel }
   | {
       readonly op: "unseatableOwner";
       readonly ticket: number;

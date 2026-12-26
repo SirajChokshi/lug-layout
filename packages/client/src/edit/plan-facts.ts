@@ -122,6 +122,11 @@ export function boxesTouch(a: WorldBox, b: WorldBox): boolean {
   );
 }
 
+function modelPartner(facts: Int32Array): number {
+  if (facts[FACT_OVERLAP_SEGMENT] !== MODEL_SEGMENT) return NOT_PLACED;
+  return facts[FACT_OVERLAP_SOURCE] ?? NOT_PLACED;
+}
+
 function sortedMeetings(met: ReadonlyArray<number>): number[] {
   const starts = Array.from({ length: met.length / MEETING_FLOATS }, (_, k) => k * MEETING_FLOATS);
   return starts
@@ -157,6 +162,7 @@ function carry(ids: Set<number>, from: number, to: number): void {
 export class PlanFacts {
   private readonly dirty = new Set<PlacedModel>();
   private readonly nearby = new Set<PlacedModel>();
+  private readonly metByTrack = new Set<PlacedModel>();
   private readonly meetingsStale = new Set<PlacedModel>();
   private readonly removedIds = new Set<number>();
   private readonly walked = new Set<number>();
@@ -242,6 +248,7 @@ export class PlanFacts {
     this.overTrack.clear();
     this.dirty.clear();
     this.nearby.clear();
+    this.metByTrack.clear();
     this.meetingsStale.clear();
     this.removedIds.clear();
     this.walked.clear();
@@ -283,6 +290,14 @@ export class PlanFacts {
       this.removedIds.add(model.id);
       this.forgetPairs(model);
       this.nearbyOf(model);
+    }
+  }
+
+  noteTrackLaid(box: WorldBox): void {
+    this.placed.touching(box, this.near);
+    for (const other of this.near) {
+      this.nearby.add(other);
+      this.metByTrack.add(other);
     }
   }
 
@@ -368,6 +383,7 @@ export class PlanFacts {
     this.settleSupport();
     this.dirty.clear();
     this.nearby.clear();
+    this.metByTrack.clear();
     this.meetingsStale.clear();
     this.removedIds.clear();
     this.fresh.clear();
@@ -435,7 +451,9 @@ export class PlanFacts {
     const id = this.measurableIdOf(model);
     if (id === NOT_PLACED) return this.measure(model);
     const changed =
-      rewalk || this.partnerRemoved(model.facts) ? this.writePartner(model, id) : false;
+      rewalk || this.partnerRemoved(model.facts)
+        ? this.writePartner(model, id)
+        : this.metByTrack.has(model) && this.writeOverlap(model, id, modelPartner(model.facts));
     this.writeHeld(model, id);
     const reconnected = this.writeConnections(model, id);
     const met = this.refreshMeetings(model, id);
@@ -589,8 +607,11 @@ export class PlanFacts {
   }
 
   private writePartner(model: PlacedModel, id: number): boolean {
+    return this.writeOverlap(model, id, this.partnerOf(id));
+  }
+
+  private writeOverlap(model: PlacedModel, id: number, partner: number): boolean {
     const facts = model.facts;
-    const partner = this.partnerOf(id);
     const onTrack = partner === NOT_PLACED ? this.trackOverlapOf(model, id) : null;
     if (onTrack === null) this.onTrack.delete(model);
     else this.onTrack.add(model);

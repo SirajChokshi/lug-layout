@@ -4,6 +4,7 @@ import { NO_COVERAGE_KERNEL, type CoverageKernel } from "../kernel-cover.ts";
 import { rectsOverlap, type LduRect, type PlanRegion } from "./plan-region.ts";
 import { RECT_FLOATS } from "./plan-shape.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
+import { RUN_ALONE } from "./run-scopes.ts";
 import {
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
@@ -88,6 +89,7 @@ import {
 import type { TrackOutline } from "./track-outline.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
+type ScopeOf = (row: number) => number;
 
 export interface PlanContents {
   readonly placements: number;
@@ -106,6 +108,7 @@ export interface PlanContents {
   readonly clearanceMeasured: boolean;
   readonly trains: number;
   readonly trainsChecked: boolean;
+  readonly trainsBeingChecked: boolean;
 }
 
 const BOM_SUMS = 2;
@@ -258,7 +261,7 @@ class RegionState {
 
   contents(): Omit<
     PlanContents,
-    "clearanceMeasured" | "trackOverRoad" | "trains" | "trainsChecked"
+    "clearanceMeasured" | "trackOverRoad" | "trains" | "trainsChecked" | "trainsBeingChecked"
   > {
     return {
       placements: this.insideCount,
@@ -284,6 +287,7 @@ class RegionState {
     rows: PlanRows,
     track: TrackIssueRows,
     runOf: RunOf,
+    scopeOf: ScopeOf,
     rowWrites: Uint32Array,
     connections: ConnectionCheck | null,
     describe: ElementsDescriber | null,
@@ -294,7 +298,10 @@ class RegionState {
     if (this.cachedAt === this.issueVersion && this.seamsAt === this.seamVersion) {
       return this.cached;
     }
-    if (this.cachedAt === this.issueVersion && this.refreshSeams(rows, runOf, connections)) {
+    if (
+      this.cachedAt === this.issueVersion &&
+      this.refreshSeams(rows, runOf, scopeOf, connections)
+    ) {
       return this.cached;
     }
     if (this.rowIssuesCtx !== this.ctx || this.rowIssuesDescribe !== describe) {
@@ -319,7 +326,7 @@ class RegionState {
         continue;
       }
       const before = issues.length;
-      const placement = placementOf(rows, row, runOf(row), connections, describe);
+      const placement = placementOf(rows, row, runOf(row), scopeOf(row), connections, describe);
       runScene(this.ctx);
       placementIssues(this.ctx, placement, issues);
       addRunIssues(this.ctx, placement, issues);
@@ -341,7 +348,12 @@ class RegionState {
     return issues;
   }
 
-  private refreshSeams(rows: PlanRows, runOf: RunOf, connections: ConnectionCheck | null): boolean {
+  private refreshSeams(
+    rows: PlanRows,
+    runOf: RunOf,
+    scopeOf: ScopeOf,
+    connections: ConnectionCheck | null,
+  ): boolean {
     const issues = [...this.cached];
     for (let k = 0; k < this.seamIssues.length; k++) {
       const row = this.seamRows[k] ?? NO_ROW;
@@ -349,7 +361,7 @@ class RegionState {
       const outline = rows.outline[row] ?? null;
       const at = this.seamIssues[k] ?? 0;
       if (outline === null) return false;
-      const placement = placementOf(rows, row, runOf(row), connections, null);
+      const placement = placementOf(rows, row, runOf(row), scopeOf(row), connections, null);
       const crossing = laidTrackSeamIssue(this.ctx, placement, outline);
       if (crossing === null) return false;
       issues[at] = crossing;
@@ -375,7 +387,7 @@ class RegionState {
     const known = this.rowIssues.get(row);
     if (known?.written === written) return known;
     const issues: PlanIssue[] = [];
-    const placement = placementOf(rows, row, null, connections, describe);
+    const placement = placementOf(rows, row, null, RUN_ALONE, connections, describe);
     runScene(this.ctx);
     placementIssues(this.ctx, placement, issues);
     addRunIssues(this.ctx, placement, issues);
@@ -439,6 +451,7 @@ function placementOf(
   rows: PlanRows,
   row: number,
   run: ReadonlyArray<TrackOutline> | null,
+  runScope: number,
   connections: ConnectionCheck | null,
   describe: ElementsDescriber | null,
 ): PlanPlacement {
@@ -458,6 +471,7 @@ function placementOf(
     shape: rows.shapeOf(row),
     outline: rows.outline[row] ?? null,
     run,
+    runScope,
     carried,
     keepsConnections:
       connections === null || carried === null
@@ -563,6 +577,7 @@ export class PlanEvaluation {
   private readonly scratch = new CoverageScratch();
   private flaggedBefore = 0;
   private trackRuns = new Int32Array(0);
+  private trackRunScopes = new Uint8Array(0);
   private trackRunCount = 0;
   private changedRuns = new Uint8Array(0);
   private runOutlines: Map<number, ReadonlyArray<TrackOutline>> | null = null;
@@ -699,6 +714,7 @@ export class PlanEvaluation {
         this.countTrackOverRoad(region, MODEL_SEGMENT),
       trains: this.trains,
       trainsChecked: this.trainGap === null,
+      trainsBeingChecked: this.trainGap?.kind === "checking",
     };
   }
 
@@ -726,6 +742,7 @@ export class PlanEvaluation {
       this.rows,
       this.trackIssues,
       this.runOf,
+      this.scopeOf,
       this.rowWrites,
       this.connections,
       this.describe,
@@ -771,7 +788,7 @@ export class PlanEvaluation {
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
       if (rows.boxState[row] === BOX_PLAN_UNREADABLE || (this.regionsIn[row] ?? 0) > 0) continue;
       if (!sandboxFlagged(rows, row)) continue;
-      placementIssues(SANDBOX, placementOf(rows, row, null, null, null), found);
+      placementIssues(SANDBOX, placementOf(rows, row, null, RUN_ALONE, null, null), found);
     }
     const track = this.trackIssues;
     for (let i = 0; i < track.count; i++) {
@@ -800,6 +817,11 @@ export class PlanEvaluation {
     const known = (this.runOutlines ??= new Map());
     if (!known.has(run)) this.fillRunOutlines(known);
     return known.get(run) ?? this.soleRun(outline);
+  };
+
+  private readonly scopeOf: ScopeOf = (row) => {
+    const source = this.rows.source[row] ?? 0;
+    return source < this.trackRunCount ? (this.trackRunScopes[source] ?? RUN_ALONE) : RUN_ALONE;
   };
 
   private soleRun(outline: TrackOutline): ReadonlyArray<TrackOutline> {
@@ -936,9 +958,20 @@ export class PlanEvaluation {
         changed[next[source] ?? source] = 1;
       }
     }
-    if (this.trackRuns.length < nextCount) this.trackRuns = new Int32Array(nextCount * 2);
+    if (this.trackRuns.length < nextCount) {
+      this.trackRuns = new Int32Array(nextCount * 2);
+      this.trackRunScopes = new Uint8Array(nextCount * 2);
+    }
     const runs = this.trackRuns;
-    for (let piece = 0; piece < nextCount; piece++) runs[piece] = next[piece] ?? NO_RUN;
+    const scopes = this.trackRunScopes;
+    for (let piece = 0; piece < nextCount; piece++) {
+      runs[piece] = next[piece] ?? NO_RUN;
+      const scope = delta.trackRunScopes[piece] ?? RUN_ALONE;
+      if (scopes[piece] !== scope) {
+        scopes[piece] = scope;
+        changed[runs[piece] ?? piece] = 1;
+      }
+    }
     this.trackRunCount = nextCount;
     const known = this.runOutlines;
     if (known) for (let run = 0; run < size; run++) if (changed[run] === 1) known.delete(run);
@@ -1590,7 +1623,7 @@ export class PlanEvaluation {
   private issueCountOf(state: RegionState, row: number): number {
     const count = placementIssueCount(state.ctx, this.rows, row, this.scratch);
     if ((this.rows.carried[row] ?? null)?.runs == null) return count;
-    const placement = placementOf(this.rows, row, null, null, null);
+    const placement = placementOf(this.rows, row, null, RUN_ALONE, null, null);
     const issues: PlanIssue[] = [];
     placementIssues(state.ctx, placement, issues);
     const exact = issues.length;

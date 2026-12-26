@@ -104,8 +104,6 @@ function journaled(request: LayoutRequest): boolean {
         case "slantedRelease":
         case "slantedParts":
         case "unseatableWarm":
-        case "unseatableRelease":
-        case "unseatableCopy":
         case "holdFootprints":
         case "releaseFootprints":
           return true;
@@ -1672,16 +1670,8 @@ export class LayoutLink {
     return seated;
   }
 
-  unseatableWarm(token: number, held: KernelConnectorModel): void {
-    this.editorEdit({ op: "unseatableWarm", token, held: connectorModelCopy(held) });
-  }
-
-  unseatableRelease(token: number): void {
-    this.editorEdit({ op: "unseatableRelease", token });
-  }
-
-  unseatableCopy(copy: number, token: number | null): void {
-    this.editorEdit({ op: "unseatableCopy", copy, token });
+  unseatableWarm(held: KernelConnectorModel): void {
+    this.editorEdit({ op: "unseatableWarm", held: connectorModelCopy(held) });
   }
 
   unseatableOwner(
@@ -3212,6 +3202,15 @@ export class LayoutTrackEngine {
     words.push(x);
     words.push(z);
     return this.finish().next();
+  }
+
+  trackJoinTargets(
+    ends: Arg<"trackJoinTargets", 0>,
+    curve: Arg<"trackJoinTargets", 1>,
+    from: Arg<"trackJoinTargets", 2>,
+  ): Out<"trackJoinTargets"> {
+    writeValue(this.begin(TRACK_ENGINE.joinTargets), [ends, curve, from]);
+    return this.decoded(TRACK_ENGINE.joinTargets, this.finish()) as Out<"trackJoinTargets">;
   }
 
   trackSwap(swap: Arg<"trackSwap", 0>): Out<"trackSwap"> {

@@ -239,6 +239,12 @@
         "xLdu": 320,
         "zLdu": 0,
         "headingHalfSteps": 0
+      },
+      "form": {
+        "others": [
+          "ldraw:75541-f2"
+        ],
+        "setRoute": 0
       }
     },
     {
@@ -341,6 +347,12 @@
         "xLdu": 320,
         "zLdu": 0,
         "headingHalfSteps": 0
+      },
+      "form": {
+        "others": [
+          "ldraw:75541-f1"
+        ],
+        "setRoute": 1
       }
     },
     {
@@ -443,6 +455,12 @@
         "xLdu": 320,
         "zLdu": 0,
         "headingHalfSteps": 0
+      },
+      "form": {
+        "others": [
+          "ldraw:75542-f2"
+        ],
+        "setRoute": 0
       }
     },
     {
@@ -545,6 +563,12 @@
         "xLdu": 320,
         "zLdu": 0,
         "headingHalfSteps": 0
+      },
+      "form": {
+        "others": [
+          "ldraw:75542-f1"
+        ],
+        "setRoute": 1
       }
     },
     {

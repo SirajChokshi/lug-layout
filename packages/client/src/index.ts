@@ -58,6 +58,12 @@ export type {
 } from "./catalog/placeable-catalog.ts";
 export { YOUR_MODELS, type LibraryShelf } from "./catalog/library-shelves.ts";
 export type {
+  ClubFolderFile,
+  ClubItem,
+  ClubLibraryView,
+  IClubLibrary,
+} from "./catalog/club-library.ts";
+export type {
   EditorStats,
   FrameLoopView,
   FrameMeasurement,
@@ -68,6 +74,7 @@ export type {
   EditAction,
   EditorCredits,
   EditorDump,
+  BuilderHoldings,
   EditorMode,
   EditorOptions,
   EditorSnapshot,
@@ -194,6 +201,7 @@ export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm, mmFromLdu } from "@brr/math";
 export type { IUnderlayService, UnderlayPatch, UnderlayView } from "./underlay/underlay-service.ts";
+export { errorText } from "./edit/error-text.ts";
 export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
@@ -271,8 +279,13 @@ export type {
 } from "./contributors/builder-colours.ts";
 export {
   CONTRIBUTOR_COLORS,
+  EVENT_BUDGET,
+  eventBudget,
+  inventoryViews,
   type ContributorPatch,
   type IContributorRoster,
+  type InventoryFile,
+  type InventoryView,
 } from "./contributors/contributor-roster.ts";
 export {
   LAYER_KIND_LABELS,
@@ -398,6 +411,7 @@ export {
   NOTE_EDIT_SESSION,
   RUNNING_GEAR,
   BOM_SERVICE,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   CATALOG_SEARCH,
   CREDITS,
@@ -426,6 +440,7 @@ export {
   INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   SCALE_BAR,
   BUILDER_COLOURS,
   PLAN_TRACK_HEIGHTS,
@@ -597,6 +612,7 @@ export {
   type OutcomeSurface,
   type ReportedOutcome,
 } from "./outcomes/outcome-channel.ts";
+export type { ConfirmRequest, IConfirmations } from "./outcomes/confirmations.ts";
 export {
   actionLabel,
   outcomeText,
@@ -629,6 +645,7 @@ export { noFitText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
+  noExactJoinText,
   libraryPieceEndText,
   lowClearanceText,
   selectionFilterText,
@@ -736,6 +753,7 @@ export type {
   IPaletteSearch,
   PaletteColors,
   PaletteRow,
+  PalettePartShelf,
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,
@@ -773,11 +791,18 @@ export type {
   ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
+export { leftOutKey } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
 export { broughtTableCount } from "./bom/brought-tables.ts";
 export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
-export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
-export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
+export { SHOPPING_SECTION_LABEL, TRACK_KIND_LABEL } from "./bom/shopping-list.ts";
+export type {
+  ShoppingGroup,
+  ShoppingList,
+  ShoppingSection,
+  TrackKindCount,
+  TrackNeeded,
+} from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   BomLine,

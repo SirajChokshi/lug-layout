@@ -72,7 +72,6 @@ export interface TrackRun {
 }
 
 type UncertifiedReason = "notFlat" | "noAnchor" | "overLimit" | "contradiction";
-
 interface UncertifiedPiece {
   readonly partId: string;
   readonly reason: UncertifiedReason;
@@ -96,7 +95,6 @@ export interface ModelTrackEnds {
 
 const UNVERIFIED: ReadonlySet<PoseStatus> = new Set(["unverified"]);
 const ANY_STATUS: ReadonlySet<PoseStatus> = new Set(["certified", "unverified"]);
-
 function firstPieceOfPart(
   catalog: TrackCatalog,
   statuses: ReadonlySet<PoseStatus>,
@@ -226,17 +224,18 @@ export function openTrackEnds(
   const held: ModelTrackPiece[] = [];
   for (const piece of pieces) {
     const frame = piece.run === WORLD_TRACK_RUN ? WORLD_NETWORK_FRAME : piece.run + 1;
-    for (const pose of piece.ends) {
-      among.push({ pose, yPlates: piece.yPlates, frame });
+    piece.ends.forEach((pose, connector) => {
+      among.push({ pose, yPlates: piece.yPlates, frame, connector });
       held.push(piece);
-    }
+    });
   }
   const { partner } = kernel.networkAmong(among);
   const open: TrackEnd[] = [];
-  among.forEach(({ pose }, k) => {
+  among.forEach(({ pose, connector = 0 }, k) => {
     const piece = held[k];
     if (!piece || partner[k] !== NOT_JOINED || piece.run !== WORLD_TRACK_RUN) return;
-    open.push({ pose, yPlates: piece.yPlates, instance: piece.instance, frame: WORLD_TRACK_FRAME });
+    const { yPlates, instance } = piece;
+    open.push({ pose, yPlates, instance, connector, frame: WORLD_TRACK_FRAME });
   });
   return open;
 }
@@ -354,8 +353,8 @@ export function modelTrackEnds(
   }
   const openEnds: TrackEnd[] = [];
   for (let k = 0; k < openCount; k++) {
-    const [yPlates, instance] = [read.next(), read.next()];
-    openEnds.push({ pose: read.pose(), yPlates, instance, frame: WORLD_TRACK_FRAME });
+    const [yPlates, instance, connector] = [read.next(), read.next(), read.next()];
+    openEnds.push({ pose: read.pose(), yPlates, instance, connector, frame: WORLD_TRACK_FRAME });
   }
   const uncertified: UncertifiedPiece[] = [];
   for (let k = 0; k < uncertifiedCount; k++) {
@@ -408,6 +407,7 @@ export function heldOpenEnds(
   return track.openEnds.map((end) => ({
     pose: composePose16(frame, end.pose),
     yPlates: yPlates + end.yPlates,
+    ...(end.connector === undefined ? {} : { connector: end.connector }),
     frame: WORLD_TRACK_FRAME,
   }));
 }

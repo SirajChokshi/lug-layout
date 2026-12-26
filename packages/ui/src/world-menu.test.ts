@@ -1,9 +1,19 @@
-import { EDITOR, mainThreadModules, OUTCOMES, type EditorSnapshot } from "@brr/client";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  CONFIRMATIONS,
+  EDITOR,
+  mainThreadModules,
+  OUTCOMES,
+  SHOWCASE,
+  type EditorSnapshot,
+  type SaveState,
+} from "@brr/client";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
+import { ConfirmationsContext } from "./confirm-dialog.tsx";
 import { WorldMenu } from "./world-menu.tsx";
+import { WorldTitle } from "./world-title.tsx";
 
 afterEach(cleanup);
 
@@ -22,7 +32,17 @@ function worldMenuServices() {
   return {
     editor: container.get(EDITOR),
     outcomes: container.get(OUTCOMES),
+    confirmations: container.get(CONFIRMATIONS),
   };
+}
+
+function worldMenu(services: ReturnType<typeof worldMenuServices>, snapshot: EditorSnapshot) {
+  const { confirmations, ...props } = services;
+  return createElement(
+    ConfirmationsContext.Provider,
+    { value: confirmations },
+    createElement(WorldMenu, { ...props, snapshot }),
+  );
 }
 
 it("keeps a world's standing storage warning on the World card beside a newer result, which never replaces it", () => {
@@ -39,10 +59,7 @@ it("keeps a world's standing storage warning on the World card beside a newer re
   );
 
   render(
-    createElement(WorldMenu, {
-      ...services,
-      snapshot: { ...editor.snapshot(), status: "ready", storageWarnings: [UNSTORED] },
-    }),
+    worldMenu(services, { ...editor.snapshot(), status: "ready", storageWarnings: [UNSTORED] }),
   );
 
   expect(screen.getByText('Exported "World 1" to World-1.brr.zip')).toBeTruthy();
@@ -62,7 +79,7 @@ it("opens the World card while a world opens and folds it again over the open's 
     ...ready,
     openingFile: { file: "club-loop.brr.zip", model: null },
   };
-  const menu = (snapshot: EditorSnapshot) => createElement(WorldMenu, { ...services, snapshot });
+  const menu = (snapshot: EditorSnapshot) => worldMenu(services, snapshot);
 
   const { rerender } = render(menu(opening));
   const card = screen.getByRole("group", { name: "World" });
@@ -82,4 +99,154 @@ it("opens the World card while a world opens and folds it again over the open's 
     afterOpening: false,
     openedByBuilder: true,
   });
+});
+
+it("keeps offering to try an unfinished import again after a newer file result takes its place on the World card", () => {
+  const services = worldMenuServices();
+  const { editor, outcomes } = services;
+  const imported = outcomes.report(
+    { name: "Import a model", done: "Imported", object: "my-depot.ldr" },
+    { status: "refused", changes: [], reasons: [] },
+    "document",
+  );
+  outcomes.report(
+    { name: "Export the world", done: "Exported", object: '"World 1" to World-1.brr.zip' },
+    { status: "applied", changes: [], reasons: [] },
+    "document",
+  );
+
+  render(
+    worldMenu(services, {
+      ...editor.snapshot(),
+      status: "ready",
+      importRetry: ["my-depot.ldr"],
+      modelImport: {
+        file: "my-depot.ldr",
+        status: "refused",
+        item: null,
+        reason: "the part library didn't answer",
+        report: null,
+        studio: null,
+        offLattice: [],
+        restTie: null,
+        outcome: imported,
+      },
+    }),
+  );
+
+  expect(screen.getByText(/^my-depot\.ldr didn't finish importing/u)).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+});
+
+it("keeps a file's result on the World card however much the builder edits after it", () => {
+  const services = worldMenuServices();
+  const { editor, outcomes } = services;
+  outcomes.report(
+    { name: "Import a model", done: "Imported", object: "my-depot.ldr" },
+    { status: "applied", changes: [], reasons: [] },
+    "document",
+  );
+  const snapshot: EditorSnapshot = { ...editor.snapshot(), status: "ready" };
+  render(worldMenu(services, snapshot));
+  act(() => {
+    for (let edit = 0; edit < 100; edit++) {
+      outcomes.report(
+        { name: "Move", done: "Moved" },
+        { status: "applied", changes: [], reasons: [] },
+      );
+    }
+  });
+
+  expect(screen.queryByText("Imported my-depot.ldr")).not.toBeNull();
+});
+
+it("shows no save badge and no Retry beside a world that was deleted, and both beside one whose save failed", () => {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const editor = container.get(EDITOR);
+  const showcase = container.get(SHOWCASE);
+  const shown = (save: SaveState) => {
+    const snapshot: EditorSnapshot = {
+      ...editor.snapshot(),
+      status: "ready",
+      opening: null,
+      world: {
+        id: "world-1",
+        name: "World 1",
+        placements: 3,
+        track: 0,
+        shards: 1,
+        save,
+        pinnedBundleVersion: "test",
+        newerStations: false,
+        openMs: 0,
+      },
+    };
+    const { container: root, unmount } = render(
+      createElement(
+        ConfirmationsContext.Provider,
+        { value: container.get(CONFIRMATIONS) },
+        createElement(WorldTitle, { editor, snapshot, showcase, narrow: false }),
+      ),
+    );
+    const seen = {
+      badge: root.querySelector(".world-save")?.textContent ?? null,
+      retry: root.querySelector(".world-retry") !== null,
+    };
+    unmount();
+    return seen;
+  };
+
+  expect({ failed: shown("failed"), deleted: shown("deleted") }).toEqual({
+    failed: { badge: "Not saved", retry: true },
+    deleted: { badge: null, retry: false },
+  });
+});
+
+it("opens the World card by itself for a deleted world and shows that it was deleted, without Not saved or Discard", () => {
+  const services = worldMenuServices();
+  const { editor, outcomes } = services;
+  const deleted =
+    "World 1 was deleted in another tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.";
+  outcomes.report(
+    { name: "Save", done: "Saved" },
+    {
+      status: "refused",
+      changes: [],
+      reasons: [{ code: "lug:failed", subjects: [], detail: deleted }],
+    },
+    "document",
+  );
+  const snapshot: EditorSnapshot = {
+    ...editor.snapshot(),
+    status: "ready",
+    opening: null,
+    world: {
+      id: "world-1",
+      name: "World 1",
+      placements: 3,
+      track: 0,
+      shards: 1,
+      save: "deleted",
+      pinnedBundleVersion: "test",
+      newerStations: false,
+      openMs: 0,
+    },
+  };
+
+  render(worldMenu(services, snapshot));
+  const card = screen.getByRole("group", { name: "World" });
+
+  expect({
+    open: card.hasAttribute("open"),
+    message: card.querySelector(".world-outcome")?.textContent?.includes(deleted),
+    notSaved: screen.queryByText("Not saved") !== null,
+    discard: screen.queryByRole("button", { name: "Discard unsaved edits" }) !== null,
+  }).toEqual({ open: true, message: true, notSaved: false, discard: false });
 });

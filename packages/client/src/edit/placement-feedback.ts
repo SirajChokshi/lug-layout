@@ -702,6 +702,15 @@ function placementLines(hover: PlacementHoverInput, placement: PlacementHover): 
       const around = refills > 0 ? ` and lays ${plates(refills)} around it` : "";
       lines.push(line("lifts", `Click replaces ${plates(placement.lifts.length)}${around}`));
     }
+    if (placement.replacesTrack !== undefined && placement.replacesTrack > 0) {
+      const count = placement.replacesTrack;
+      lines.push(
+        line(
+          "lifts",
+          `Click replaces ${count} track ${count === 1 ? "piece" : "pieces"} laid there`,
+        ),
+      );
+    }
     const mates = joined(placement.mates);
     const kindLines = mateLines(mates);
     const pinLines = bridgeLines(placement.bridges);
@@ -781,7 +790,19 @@ function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolea
     planWarns ||
     hover.placement?.mixedRails?.mixedSystems === true ||
     seamShort(hover.placement) ||
-    roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS)
+    (!joinsBeyondStuds(hover.placement) && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS))
+  );
+}
+
+function heldByStuds({ kind, partnerKinds }: HoverMateCount): boolean {
+  return kind.stud || partnerKinds.some((partner) => partner.stud);
+}
+
+function joinsBeyondStuds(placement: PlacementHover | null): boolean {
+  if (placement === null) return false;
+  return (
+    fittedBridges(placement.bridges) > 0 ||
+    joined(placement.mates).some((mate) => !heldByStuds(mate))
   );
 }
 
