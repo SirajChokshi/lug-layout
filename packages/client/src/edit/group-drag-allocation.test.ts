@@ -74,7 +74,7 @@ async function holdingMyNineBases() {
   }
   const grab = centreOf(BRICK_ON[1] ?? 0);
   backend.aim(grab.x, grab.z);
-  editor.selectDragStart(0, 0, false);
+  editor.selectDragStart(0, 0, true);
   backend.aim(grab.x + STUD_LDU, grab.z);
   editor.selectDragMove(0, 0);
   const held = editor["gesture"];

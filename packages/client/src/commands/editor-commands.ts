@@ -1062,7 +1062,10 @@ export const POINTER_GESTURES: ReadonlyArray<PointerGesture> = [
     action:
       "Box select: rightward takes what's fully inside, leftward what it touches (Ctrl or Cmd adds)",
   },
-  { gesture: "Drag a selected model or track piece", action: "Move the selection" },
+  {
+    gesture: "Drag a selected model or track piece",
+    action: "Move the selection and what stands on it (Ctrl or Cmd leaves what's on it)",
+  },
   { gesture: "Right-drag, or drag the Orbit button", action: "Orbit (pan in 2D)" },
   { gesture: "Shift-, Space- or middle-drag", action: "Pan" },
   { gesture: "Wheel, two-finger scroll or pinch", action: "Zoom toward what's under the pointer" },

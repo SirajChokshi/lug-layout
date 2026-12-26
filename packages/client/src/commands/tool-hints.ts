@@ -243,6 +243,10 @@ function selectionJoinsNote(snapshot: EditorSnapshot): string | null {
   return notes.filter((note) => note !== null).join(" · ") || null;
 }
 
+function ridersText(riders: number | undefined): string {
+  return riders === undefined ? "" : `, +${riders} on it`;
+}
+
 function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintView {
   switch (drag.kind) {
     case "box":
@@ -255,13 +259,16 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
     case "move":
       return {
         tone: hintTone(tone, drag.mixedRails?.mixedSystems ? "caution" : "select"),
-        title: `Moving ${tallyText(drag)}`,
+        title: `Moving ${tallyText(drag)}${ridersText(drag.riders)}`,
         detail:
           drag.refusal ??
           `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${drag.mixedRails ? ` · ${mixedRailText(drag.mixedRails)}` : ""}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}${planText(drag.plan)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
+          ...(drag.riders !== undefined
+            ? [gesture("Ctrl- or Cmd-drag", "leave what's on it")]
+            : []),
           key("cancel", "cancel"),
         ],
       };

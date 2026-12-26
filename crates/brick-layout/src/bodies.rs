@@ -10,7 +10,7 @@ use crate::slanted::{slanted_mates, SeatPose, SlantedConnector};
 use crate::stud_clearance::{clear_or_mated, BodyConnectors, PosedStuds, StudError, StudSolids};
 use crate::stud_lattice::MateClassTable;
 use crate::technic_fit::{TechnicError, TechnicSet, BOX_INTS};
-use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
+use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 use crate::volume::{
     posed_cell, unposed_cell, Exemptions, Ignore, LocalVolumes, OverlapHit, PartPair, PosedCells,
     VolumeError, VolumePose, VolumeWorld, NO_OVERLAP,
@@ -564,6 +564,24 @@ impl BodyWorld {
             (Some(_), None) => true,
             _ => false,
         }
+    }
+
+    pub fn ends_under(&self, owner: i32, [min_x, min_z, max_x, max_z, bottom]: [f64; 5]) -> bool {
+        let (Some(placed), Some(local)) = (self.placed.get(&owner), self.local_volumes(owner))
+        else {
+            return false;
+        };
+        let stud = f64::from(STUD_LDU);
+        (0..local.count()).any(|c| {
+            let (x, z) = posed_cell(local.cell_x[c], local.cell_z[c], placed.pose);
+            let (x, z) = (f64::from(x), f64::from(z));
+            let top = placed.pose.y_plates * PLATE_LDU + local.top_ldu[c];
+            x >= (min_x / stud).floor()
+                && x * stud < max_x
+                && z >= (min_z / stud).floor()
+                && z * stud < max_z
+                && (f64::from(top) - bottom).abs() < f64::from(PLATE_LDU) / 2.0
+        })
     }
 
     pub fn local_volumes(&self, owner: i32) -> Option<&LocalVolumes> {

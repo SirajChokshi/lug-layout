@@ -81,6 +81,7 @@ const NOTHING_LOCKED: LayerLocks = { isLocked: () => false };
 export interface TrackChange {
   readonly lift: ReadonlyArray<TrackPieceAt>;
   readonly lay: ReadonlyArray<TrackPieceAt>;
+  readonly ridesAlong?: ReadonlySet<number>;
 }
 
 export const NO_TRACK_CHANGE: TrackChange = { lift: [], lay: [] };
@@ -184,6 +185,7 @@ const NOTHING_FOLLOWS: PlacementFollower = { follow: () => null };
 export interface PlacementRequest {
   readonly placement: PlacementRef | null;
   readonly to: TaggedPose | null;
+  readonly ridesAlong?: true;
 }
 
 interface AppliedChange {
@@ -192,6 +194,7 @@ interface AppliedChange {
   readonly to: TaggedPose | null;
   readonly removed: PlacementHandle | null;
   readonly added: PlacementHandle | null;
+  readonly ridesAlong?: true;
 }
 
 export interface ConsistRef {
@@ -248,6 +251,7 @@ interface Change {
   readonly ref: Ref;
   readonly before: TaggedPose | null;
   readonly after: TaggedPose | null;
+  readonly ridesAlong?: true;
 }
 
 interface ConsistChange {
@@ -741,7 +745,9 @@ export class EditHistory {
       const ref = this.own(request.placement);
       if (seen.has(ref)) throw new Error("an edit names the same placement twice");
       seen.add(ref);
-      changes.push({ ref, before: poseOf(this.liveHandle(ref)), after: request.to });
+      const { to, ridesAlong } = request;
+      const before = poseOf(this.liveHandle(ref));
+      changes.push({ ref, before, after: to, ...(ridesAlong && { ridesAlong }) });
     }
     const locked = lockedLayerOf(this.locks, changes, track);
     if (locked !== null) throw new Error(`layer ${locked} is locked, so an edit can't touch it`);
@@ -1134,9 +1140,19 @@ export class EditHistory {
           )
         : null;
       if (added) change.ref.handle = added;
-      changes.push({ placement: change.ref, from, to, removed: removed[index] ?? null, added });
+      const { ref: placement, ridesAlong } = change;
+      changes.push({
+        placement,
+        from,
+        to,
+        removed: removed[index] ?? null,
+        added,
+        ...(ridesAlong && { ridesAlong }),
+      });
     }
-    const track = backwards ? { lift: edit.track.lay, lay: edit.track.lift } : edit.track;
+    const track = backwards
+      ? { ...edit.track, lift: edit.track.lay, lay: edit.track.lift }
+      : edit.track;
     const plan =
       backwards && edit.plan ? { before: edit.plan.after, after: edit.plan.before } : edit.plan;
     const notes =

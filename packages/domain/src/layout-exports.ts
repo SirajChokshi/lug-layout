@@ -150,6 +150,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_support_clear: take("brr_layout_support_clear", 0),
     brr_layout_support_holdees: take("brr_layout_support_holdees", 1),
     brr_layout_support_settle: take("brr_layout_support_settle", 0),
+    brr_layout_support_riders: take("brr_layout_support_riders", 4),
     brr_layout_edits: take("brr_layout_edits", 2),
     brr_layout_cover: take("brr_layout_cover", 4),
     brr_layout_volumes_new: take("brr_layout_volumes_new", 0),
