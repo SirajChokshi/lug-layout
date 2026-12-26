@@ -845,6 +845,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "pan-right",
     title: "Pan right",
+    rowTitle: "Pan",
     group: "View",
     keys: [{ key: "ArrowRight" }],
     repeats: true,
@@ -868,6 +869,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "orbit-left",
     title: "Orbit left",
+    rowTitle: "Orbit",
     group: "View",
     keys: [{ key: "ArrowLeft", shift: true }],
     repeats: true,

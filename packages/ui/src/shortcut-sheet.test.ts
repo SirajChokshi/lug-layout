@@ -24,10 +24,15 @@ it("lists the four directions of a move as one row, and the developer commands o
   expect({
     nudge: [...shown].filter(([title]) => title.startsWith("Nudge")),
     farCursor: shown.get("Move the cursor 8 studs"),
+    camera: [...shown].filter(([title]) => /^(Pan|Orbit|Tilt)/.test(title)),
     developerOnly: [...forDevelopers.keys()].filter((title) => !shown.has(title)),
   }).toEqual({
     nudge: [["Nudge", "← → ↑ ↓"]],
     farCursor: "Shift ← → ↑ ↓",
+    camera: [
+      ["Pan", "← → ↑ ↓"],
+      ["Orbit", "Shift ← → ↑ ↓"],
+    ],
     developerOnly: ["Cycle detail tier", "Measure frame time"],
   });
 });
