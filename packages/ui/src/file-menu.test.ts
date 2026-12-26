@@ -55,6 +55,7 @@ it("asks before an import replaces a world this browser can't store that holds l
       save: "saved",
       pinnedBundleVersion: "1",
       openMs: 0,
+      newerStations: false,
     },
   });
 

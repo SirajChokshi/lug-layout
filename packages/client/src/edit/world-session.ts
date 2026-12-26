@@ -4078,7 +4078,7 @@ export class WorldSession implements IWorldSession {
       this.reportOpened(
         FILE_ACTIONS["opening the version"],
         `${quotedName(entry.name)} as ${quotedName(name)}`,
-        [reasonFor(REASON.historyPerWorld), ...this.keptReasons(kept)],
+        this.keptReasons(kept),
       );
     });
     await this.modelsIn;

@@ -1199,7 +1199,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         transaction.objectStore(WORLD_INDEX_STORE).delete(id);
         await transactionDone(transaction);
       });
-      await deleteDatabase(this.factory, `${VERSIONS_DATABASE_PREFIX}${id}`);
+      await deleteDatabase(this.factory, versionsDatabaseName(id)).catch(() => undefined);
     } catch (error) {
       await this.writeRemoving(id, false).catch(() => undefined);
       this.deleting.delete(id);

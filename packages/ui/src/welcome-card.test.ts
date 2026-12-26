@@ -42,6 +42,7 @@ const UNSTORED_WORLD: Partial<EditorSnapshot> = {
     save: "saved",
     pinnedBundleVersion: "1",
     openMs: 0,
+    newerStations: false,
   },
 };
 
