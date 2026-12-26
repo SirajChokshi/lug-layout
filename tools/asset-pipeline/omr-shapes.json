@@ -1299,7 +1299,7 @@
     },
     "30542-1_Cute-Pug.mpd": {
       "sha256": "b573ca38f9501058d0b936ec35164d545d8a06e0c7f8016827227e63c755e0e0",
-      "shape": "f336ed541ead1abcd6e0dabb2f87f40f"
+      "shape": "cb3a3f6963e72b212c269db9c96a733a"
     },
     "30542-1_Koala.mpd": {
       "sha256": "cb657c58483771b23352c688b38e463dac0502f7b4fb8187898ec7b23df2fd86",
@@ -1467,7 +1467,7 @@
     },
     "31049-1.mpd": {
       "sha256": "a992732609d5e67e0b41fe1f825846b8eccbf8d1492220d2c59985b920640418",
-      "shape": "734019c21a642cf6698132ba78e323bb"
+      "shape": "c54f3cf8555cac4e443a2506256f173b"
     },
     "31049-1_Single-Engine-Airplane.mpd": {
       "sha256": "65dfee929090519fee7f94bba14ff1f7df1f88812d703b0159f27eaebfd3c2bb",
@@ -1607,7 +1607,7 @@
     },
     "31313-1_Track3r.mpd": {
       "sha256": "2f459ca6b33ae17dd8fe01ebb729532ca96706f4c53e6748047957bbb1dffb30",
-      "shape": "40a3bca2ed1595d22e711d85289df057"
+      "shape": "59bc9417857a45807f515b173418696d"
     },
     "314-1.mpd": {
       "sha256": "7897a2179ca7a30dfc722f4c2f01d0f6acc0e57968f1808f1df6aef6d233a7f2",
@@ -2747,7 +2747,7 @@
     },
     "42036-1.mpd": {
       "sha256": "e15d26dff10ac75a82d62abcb6ad850059f3f2b9d56e6c9901bd11f02017679d",
-      "shape": "052bf96070e2371138fb50f518432fe2"
+      "shape": "2d2ccce469ca36dc682acf6b01838a03"
     },
     "42037-1.mpd": {
       "sha256": "4665760af50b02e1ad08a6430b519b167b8443f111a087e0f10498e6912121d1",
@@ -2783,7 +2783,7 @@
     },
     "42043-1_Flatbed-Trailer.mpd": {
       "sha256": "bc250f1c2fbc207026288088c62b9389c61967dcd40c93394f3aea9610153355",
-      "shape": "6611966af7f1ca0b536144ddebbe9c8a"
+      "shape": "e433fc5e41f536ff67ed30f903214066"
     },
     "42044-1.mpd": {
       "sha256": "e2b351c081987b770dec0652bcc2f0ecb3e35abcc801a6ca390d04c2ddff8452",
@@ -2815,7 +2815,7 @@
     },
     "42050-1.mpd": {
       "sha256": "71348c112df37e2cdd36c0a5249d547cd76e3f82853ecf66da3374418d5380fe",
-      "shape": "676670da728875ddf0a7be606403263e"
+      "shape": "9815f96a97023a4d69f92f7fbb80701e"
     },
     "42052-1.mpd": {
       "sha256": "f5a8c91e052798788ddaaa04bdef1dbe80d277453b7267da7ecf538b0abf0334",
@@ -2831,7 +2831,7 @@
     },
     "42055-1.mpd": {
       "sha256": "333adde37a32e19a3861c41ec731bd738c0e7257249bb8ac46b25befed3738a1",
-      "shape": "bc930e401d927104c1c51930de26a3df"
+      "shape": "b9bcb48055d4afd43facb20ec712040f"
     },
     "42056-1.mpd": {
       "sha256": "f1f6ad1e4b21c9ce3ac8c75563dd87919816b44c12c01a53c66997bf7b757004",
@@ -2887,7 +2887,7 @@
     },
     "42069-1.mpd": {
       "sha256": "ba19c3bcff2058313f2144f329c8f24ad771c5e38fc765bed7bb345721ae0719",
-      "shape": "beb82c9077a328798713d46d832e5566"
+      "shape": "53c401702de5a9a914bae587dc57349e"
     },
     "42070-1.mpd": {
       "sha256": "b441ffb28552b35ca2558b20b4ccdfad5a4a33c683e69ec11e5deac11115e951",
@@ -2987,7 +2987,7 @@
     },
     "42096-1.mpd": {
       "sha256": "6cf2873bdd73f7bb1db6b73da220bd48c9d7ba5db6891cd2811b567420e95793",
-      "shape": "32f5ab303e6c42d883c3d8d6b451d911"
+      "shape": "e435b1689fcb376ce09831411ab0ac6d"
     },
     "42099-1.mpd": {
       "sha256": "84871da603c808e5c474c994a1c70a396f88def3ab38e2bd6ed3cf13ff2e9e0f",
@@ -3079,7 +3079,7 @@
     },
     "42121-1_Tracked-Tractor.mpd": {
       "sha256": "d11611ca18fc8e4286e6f369f17ee3ca0fb124596559914c45b333d901056259",
-      "shape": "9dc5d88f7dff69f8c85dc7e5b6ffac15"
+      "shape": "5130fb1d287db816e676f13e7c4d45ab"
     },
     "42122-1.mpd": {
       "sha256": "9cf83e55a2376683cc101202696aaa298d4fb18f345140b19e355cafb9b94a03",
@@ -3095,7 +3095,7 @@
     },
     "42125-1.mpd": {
       "sha256": "86f242ea2d1a2d77bb111e757751f9a53728bf43065ba2893fe513e0569e6424",
-      "shape": "2d9c7629a40cf5be95ddefaa2b4aad45"
+      "shape": "82286fd584ccb11348534f5b843a8f1c"
     },
     "42129-1.mpd": {
       "sha256": "6fcea005069c08faddc6e2c94b19d734e744453ebe71065393ca43b30a24ab8c",
@@ -3147,7 +3147,7 @@
     },
     "4349-1_Dragon-Fly.mpd": {
       "sha256": "7fecefaa7b8b672de86afbaf5ea3b821271fa2f2d3d9547b577cd2c8ad85ceaf",
-      "shape": "e29d53ef341ff7547c1718cefa785c29"
+      "shape": "12ef8eac014b0a843dc8322b363b3499"
     },
     "435-1.mpd": {
       "sha256": "065112f4c88ca0b4b9790d1b4d9cd02aa6c3ee8758351c83d3a68e6265a9a663",
@@ -5947,7 +5947,7 @@
     },
     "7730-1.mpd": {
       "sha256": "b1311f6c8aae3f66b5326bdc5c67c8fba92437d0733befa9dd67d4aa0fddbda9",
-      "shape": "86c516561921a0fad8b43f0a47aaba3d"
+      "shape": "1f3f72898f917e50ce8d9c1bac7d550f"
     },
     "7731-1.mpd": {
       "sha256": "8f08c44b0da04b17168be9871d107f5f2b2bf278f48a058c445b93f1eb6a5d7f",
@@ -6171,7 +6171,7 @@
     },
     "8012-1.mpd": {
       "sha256": "a9ef0032596a5e3906feb7617e7599b52ea47f9de0f8bc106f31874fe60b772f",
-      "shape": "be9d7d5c761ee27266f313da02989483"
+      "shape": "a1f843950b9319a3a7e8c81b9f7d07d2"
     },
     "8020-1_Chopper.mpd": {
       "sha256": "f9deb6e824c6ff2ede744bd7a2810b3eae852123eded99acdbc5a1513c7f17f9",
@@ -6667,7 +6667,7 @@
     },
     "8274-1_Dragstar.mpd": {
       "sha256": "8b25b52614aea70efa344c615a0b5749eb1e44a1bf1be69a74f4d9f2bb935a0b",
-      "shape": "ae6e9a19a41e92967fc5608f301451dd"
+      "shape": "155225ca30e8e26c4234d3161f6ca2b3"
     },
     "8275-1.mpd": {
       "sha256": "c0dcbe3fe6899b92ff3272f904f3eebda26cc95a67fe29a4444f38574dee5c52",
@@ -7043,7 +7043,7 @@
     },
     "8836-1.mpd": {
       "sha256": "cd9cfc523dc6ce617b370070625a3d944de8e9444752d861b7577c7a90462565",
-      "shape": "15436dea5af8208e4e96f9710c8948c9"
+      "shape": "4c3e0ad905a65306f8a344a6a0f83849"
     },
     "8836-1_Autogyro.mpd": {
       "sha256": "e0adabc672b74d78d0c17300dddb9244a837dd28709c52d74991b18d4357a265",
@@ -7055,7 +7055,7 @@
     },
     "8838-1_Trike.mpd": {
       "sha256": "963142733047e372999dc58c1a4480cc2a91221e5fee99fd387d273fb5cae357",
-      "shape": "9ec523c770006b92249bd0e87f3a6b01"
+      "shape": "0e5df62c3bc8e5b844b07309982cef93"
     },
     "8840-1.mpd": {
       "sha256": "bd0deb5fb8d8ee0dcae8572cc9fc2cc3472c03796d53b338e31c0ad79e738b1b",
