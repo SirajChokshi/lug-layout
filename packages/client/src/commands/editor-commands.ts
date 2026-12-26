@@ -153,6 +153,7 @@ export type CommandGroup = "File" | "Tools" | "Edit" | "View" | "Play" | "Help";
 export interface CommandSpec {
   readonly id: CommandId;
   readonly title: string;
+  readonly dev?: boolean;
   readonly group: CommandGroup;
   readonly keys: ReadonlyArray<KeyChord>;
   readonly keywords?: string;
@@ -943,6 +944,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "cycle-tier",
     title: "Cycle detail tier",
+    dev: true,
     group: "View",
     keys: [{ key: "l" }],
     keywords: "lod level of detail near mid far voxel",
@@ -950,6 +952,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "measure-frames",
     title: "Measure frame time",
+    dev: true,
     group: "View",
     keys: [{ key: "m" }],
     keywords: "frame time performance benchmark gpu",
