@@ -86,3 +86,44 @@ it("switches between the 3D view and the 2D plan without building anything on th
     switchTo(PERSPECTIVE_VIEW),
   ]).toEqual([NOTHING_BUILT, NOTHING_BUILT, NOTHING_BUILT]);
 });
+
+interface ShadowSwitchTown {
+  readonly settled: GpuFrame;
+  switchShadows(on: boolean): GpuFrame;
+}
+
+async function townOpenedWithShadows(on: boolean): Promise<ShadowSwitchTown> {
+  const { backend, taken } = await countedBackend(LOOK);
+  backend.setShadows(on);
+  buildTown(backend);
+  showTown(backend, PERSPECTIVE_VIEW);
+  const drawn = () => {
+    taken();
+    backend.renderFrame(frameStats());
+    return taken();
+  };
+  drawn();
+  return {
+    settled: drawn(),
+    switchShadows: (shown) => {
+      backend.setShadows(shown);
+      return drawn();
+    },
+  };
+}
+
+it("turns shadows off and on again without building anything on the graphics device or drawing the shadow map again", async () => {
+  const { settled, switchShadows } = await townOpenedWithShadows(true);
+
+  expect([switchShadows(false), switchShadows(true)]).toEqual([settled, settled]);
+});
+
+it("builds only the shadow map's own draws the first time shadows are turned on in a session that opened with them off", async () => {
+  const { settled, switchShadows } = await townOpenedWithShadows(false);
+
+  const first = switchShadows(true);
+  const shadowMapDraws = first.draws - settled.draws;
+
+  expect(shadowMapDraws).toBeGreaterThan(0);
+  expect(first.bindGroups).toBeLessThanOrEqual(shadowMapDraws);
+});

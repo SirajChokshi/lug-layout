@@ -237,6 +237,7 @@ import {
   FIT_SCENE_MIN_Z,
   ShadowFit,
 } from "./shadow-fit.ts";
+import { sampleShadowsOnlyWhileShown } from "./shown-shadows.ts";
 import { StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX, STUD_PITCH_LDU } from "./stud-detail.ts";
 import { StudMesh, studGeometry } from "./stud-mesh.ts";
@@ -1711,6 +1712,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private nodeFrame: NodeFrame | undefined;
   private readonly sun = new DirectionalLight(0xffffff, SUN_INTENSITY);
   private readonly shadowFit = new ShadowFit();
+  private shadowsOn = false;
   private shadowStale = true;
   private tierShadowsStale = false;
   private shadowFitStale = true;
@@ -2366,7 +2368,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       activeApi: this.isWebGpu(renderer) ? "webgpu" : "webgl2",
       adapter,
       look: config.look,
-      shadows: this.sun.castShadow,
+      shadows: this.shadowsOn,
       ...(webGpuFailure === null ? {} : { webGpuFailure }),
     };
   }
@@ -2396,15 +2398,18 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.shadowMap.enabled = true;
     sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     sun.shadow.autoUpdate = false;
-    sun.castShadow = look.shadows && !software;
+    sampleShadowsOnlyWhileShown(sun.shadow);
+    this.shadowsOn = look.shadows && !software;
+    sun.castShadow = this.shadowsOn;
   }
 
   setShadows(on: boolean): void {
-    if (this.sun.castShadow === on) return;
-    this.sun.castShadow = on;
-    this.shadowFit.clear();
-    this.shadowFitStale = true;
-    this.shadowStale = true;
+    if (this.shadowsOn === on) return;
+    this.shadowsOn = on;
+    const sun = this.sun;
+    if (on) sun.castShadow = true;
+    sun.shadow.intensity = on ? 1 : 0;
+    if (on && this.shadowFitStale) this.shadowFit.clear();
     this.changed = true;
   }
 
@@ -2421,14 +2426,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.fitShadows();
     this.placeSun();
     if (this.tierShadowsStale && !this.viewMoved) this.staleShadows();
-    if (!this.shadowStale || !this.sun.castShadow) return;
+    if (!this.shadowStale || !this.shadowsOn) return;
     this.sun.shadow.needsUpdate = true;
     this.shadowStale = false;
     this.tierShadowsStale = false;
   }
 
   private fitShadows(): void {
-    if (!this.sun.castShadow || this.chunkList.length === 0) return;
+    if (!this.shadowsOn || this.chunkList.length === 0) return;
     const settling = !this.viewMoved && !this.shadowFitSettled;
     if (!this.shadowFitStale && !settling) return;
     this.shadowFitStale = false;
@@ -2460,7 +2465,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private shadowsAtRest(): boolean {
     return (
       (this.shadowFitSettled && !this.tierShadowsStale) ||
-      !this.sun.castShadow ||
+      !this.shadowsOn ||
       this.chunkList.length === 0 ||
       this.camera === this.orthographic
     );
