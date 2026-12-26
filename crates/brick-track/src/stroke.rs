@@ -361,6 +361,10 @@ impl Follow {
         Ok(follow)
     }
 
+    pub fn mark(&self) -> usize {
+        self.mark
+    }
+
     pub fn release(&self, clearance: &mut Clearance) {
         clearance.truncate(self.mark);
     }
@@ -968,6 +972,10 @@ impl StudlessScan {
         Ok(site
             .studless_tops
             .blocker_beside_joins(placed, site.clearance, except)?)
+    }
+
+    pub fn mark(&self) -> usize {
+        self.mark
     }
 
     pub fn release(&self, clearance: &mut Clearance) {

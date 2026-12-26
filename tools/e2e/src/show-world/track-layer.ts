@@ -42,7 +42,7 @@ export class TrackLayer {
     const { editor } = this.path;
     await this.path.hold(this.trackItem);
     const depth = editor.snapshot().history.undoDepth;
-    this.path.drag(from.x, from.z, from.x + PROBE_RUN_LDU, from.z);
+    await this.path.drag(from.x, from.z, from.x + PROBE_RUN_LDU, from.z);
     const run = this.ends();
     const west = run.find((end) => end.heading === HALF_TURN);
     const east = run.find((end) => end.heading === 0);
@@ -66,6 +66,7 @@ export class TrackLayer {
       halfTurnReachLdu: Math.ceil(reach),
     };
     while (editor.snapshot().history.undoDepth > depth) editor.undo(performance.now());
+    await this.path.settled();
     if ((editor.snapshot().track?.pieces ?? 0) !== 0) {
       throw new Error("the probe left track behind");
     }
@@ -76,7 +77,7 @@ export class TrackLayer {
     await this.path.hold(this.trackItem);
     const openBefore = this.ends();
     const first = Math.max(plan.sidingStarts[0] ?? plan.eastX, plan.westX + kit.straightLdu);
-    this.path.drag(plan.westX, plan.laneZ, first, plan.laneZ);
+    await this.path.drag(plan.westX, plan.laneZ, first, plan.laneZ);
     const laid = this.newEnds(openBefore);
     const west = laid.find((end) => end.heading === HALF_TURN);
     let end = laid.find((open) => open.heading === 0);
@@ -115,6 +116,7 @@ export class TrackLayer {
     await this.path.hoverAt(from.xLdu, from.zLdu);
     this.path.editor.extendTrack(turn, performance.now());
     this.path.editor.pointerLeave();
+    await this.path.settled();
     const [next, ...more] = this.newEnds(before);
     if (!next || more.length > 0 || this.ends().some((end) => sameEnd(end, from))) {
       const block = this.path.editor.snapshot().track?.lastBlock ?? null;
@@ -141,6 +143,7 @@ export class TrackLayer {
       editor.extendTrack(null, performance.now());
     }
     editor.pointerLeave();
+    await this.path.settled();
     return this.ends().length === before - 2;
   }
 
@@ -171,6 +174,7 @@ export class TrackLayer {
       await this.path.hold(this.trackItem);
       if (await this.joinSuggested(facing.branch)) return trailing.through;
       while (editor.snapshot().history.undoDepth > depth + 1) editor.undo(performance.now());
+      await this.path.settled();
     }
     throw new Error(
       `no passing siding of up to ${MAX_SIDING_STRAIGHTS} straights closes exactly at (${from.xLdu}, ${from.zLdu})`,
@@ -203,6 +207,7 @@ export class TrackLayer {
       for (let press = 0; press < fit.connectors; press++) editor.cycleConnector();
       const depth = editor.snapshot().history.undoDepth;
       await this.path.step(onto.xLdu, onto.zLdu, true);
+      await this.path.settled();
       const laid = editor.snapshot().history.undoDepth > depth;
       const [a, b, ...more] = this.newEnds(before);
       const switched =
@@ -223,6 +228,7 @@ export class TrackLayer {
         return placed;
       }
       if (laid) editor.undo(performance.now());
+      await this.path.settled();
     }
     throw new Error(
       `no switch in the track kit fits at (${onto.xLdu}, ${onto.zLdu}) heading ${onto.heading} with its branch on the inner side`,

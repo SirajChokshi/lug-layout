@@ -1,5 +1,6 @@
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import type { SnapShapes } from "./snap-shapes.ts";
+import { assembleBody, assembleModel } from "./body-index.ts";
 import { LayoutKernel } from "../layout-kernel.ts";
 import { AXIS_FREE, GENDER_MALE } from "./connector-table.ts";
 
@@ -9,20 +10,10 @@ const NO_OFFSETS = new Int32Array(0);
 const SPAN_VALUES = 7;
 const SPAN_WORDS = 2 * SPAN_VALUES;
 
-function axisLine(axis: number): number {
-  return axis === AXIS_FREE ? AXIS_FREE : axis & ~AXIS_SIGN;
-}
-
 export const SPAN_FROM = 0;
 export const SPAN_TO = 1;
 export const SPAN_WIDEST = 2;
 export const SPAN_FLOATS = 3;
-
-export interface MateFreedom {
-  readonly spins: boolean;
-  readonly axis: number;
-  readonly freeAboutVertical: boolean;
-}
 
 const bits = new Float64Array(1);
 const words = new Uint32Array(bits.buffer);
@@ -51,6 +42,14 @@ export class SnapMating {
     const at = 1 + 2 * (out[0] ?? 0);
     for (let k = 0; k < SPAN_VALUES; k++) this.answer[k] = floatAt(out, at + 2 * k);
     return at + SPAN_WORDS;
+  }
+
+  model(...args: Parameters<typeof assembleModel> extends [unknown, ...infer R] ? R : never) {
+    return assembleModel(this.shapes, ...args);
+  }
+
+  body(...args: Parameters<typeof assembleBody> extends [unknown, ...infer R] ? R : never) {
+    return assembleBody(this.shapes, ...args);
   }
 
   ranges(maleShape: number, femaleShape: number): Int32Array {
@@ -97,7 +96,7 @@ export class SnapMating {
     femaleShape: number,
     offsetSixteenths: number,
     maleAxis: number,
-  ): MateFreedom {
+  ): { spins: boolean; axis: number; freeAboutVertical: boolean } {
     if (!this.engages(maleShape, femaleShape, offsetSixteenths)) {
       throw new RangeError(
         `shapes ${maleShape} and ${femaleShape} don't mate at offset ${offsetSixteenths}/${SIXTEENTHS_PER_LDU} LDU, so they have no freedom to report`,
@@ -107,7 +106,7 @@ export class SnapMating {
     const at = this.readSpan(out);
     return {
       spins: out[at] === 1,
-      axis: axisLine(maleAxis),
+      axis: maleAxis === AXIS_FREE ? AXIS_FREE : maleAxis & ~AXIS_SIGN,
       freeAboutVertical: out[at + 1] === 1,
     };
   }

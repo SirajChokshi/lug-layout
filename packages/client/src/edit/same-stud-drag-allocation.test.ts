@@ -11,7 +11,7 @@ import { placeAt } from "./aimed-editor.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import type { PlacementHover } from "./placement-hover.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const SETTLE_FRAMES = 10_000;
 const BASEPLATE = "ldraw:3811@2";
@@ -59,7 +59,7 @@ async function startEditor() {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

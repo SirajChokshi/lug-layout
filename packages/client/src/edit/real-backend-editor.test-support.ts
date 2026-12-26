@@ -6,7 +6,7 @@ import { Container } from "inversify";
 import { vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { NO_LOOK } from "./aimed-backend.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -43,7 +43,7 @@ export async function startOnTheRealBackend() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
