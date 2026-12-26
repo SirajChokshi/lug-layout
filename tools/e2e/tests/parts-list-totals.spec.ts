@@ -360,6 +360,11 @@ test("the parts list splits a user's own models by builder, and each builder get
   await expect(sheet.locator(".member-sheet h1")).toHaveText("Grace");
   await expect(sheet.locator(".member-sheet")).toContainText("my-sign.ldr");
   await expect(sheet.locator(".member-sheet")).not.toContainText("my-booth-with-extras.mpd");
+  await sheet.evaluate(() => {
+    window.print = () => document.body.setAttribute("data-printed", "");
+  });
+  await sheet.getByRole("button", { name: "Print" }).click();
+  await expect(sheet.locator("body[data-printed]")).toHaveCount(1);
   await sheet.close();
 
   await editor.chooseMode("build");

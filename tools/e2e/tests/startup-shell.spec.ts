@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 const APP_SCRIPT = "**/assets/index-*.js";
 const BUNDLE_REQUESTS = "**/bundle/**";
 const COULD_NOT_LOAD = "The editor couldn't load.";
+const PAST_THE_PAGES_POLICY_AS_AN_EXTENSIONS_SCRIPT_IS = { bypassCSP: true };
 
 type Box = readonly [number, number, number, number];
 type Region = "menubar" | "brand" | "toolstrip" | "library" | "side" | "toolStatus" | "statusBar";
@@ -90,8 +91,9 @@ test("when the app throws before it renders, as a link with ?tier=bogus does, th
 });
 
 test("an error from a script that isn't the app's, thrown before the app renders, leaves the startup shell saying Loading until the editor mounts", async ({
-  page,
+  browser,
 }) => {
+  const page = await browser.newPage(PAST_THE_PAGES_POLICY_AS_AN_EXTENSIONS_SCRIPT_IS);
   const appScript = Promise.withResolvers<void>();
   const pageErrors: string[] = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
