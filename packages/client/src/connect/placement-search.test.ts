@@ -2733,6 +2733,38 @@ describe("PlacementSearch withdrawals during carries", () => {
 
 type OfficialParts = Awaited<ReturnType<typeof officialParts>>;
 
+describe("PlacementSearch with custom models built from official parts", () => {
+  it.each([-4, 4])(
+    "snaps a lifted brick back onto a stack on a user's display base, searching from %i studs away, and refuses that place once the brick is put back",
+    async (dx) => {
+      const parts = await officialParts();
+      const { live, officialBrick } = parts;
+      live.place(80, parts.displayBase(), ORIGIN);
+      const lower = seatedNear(live, officialBrick, window(2 * STUD_LDU, 2 * STUD_LDU, 1));
+      live.place(81, officialBrick, lower);
+      const upper = { ...lower, yPlates: lower.yPlates + 3 };
+      live.place(82, officialBrick, upper);
+      const at = window(upper.x + dx * STUD_LDU, upper.z, 4, upper.yPlates, 0);
+      const ask = () => {
+        const choice = placementChoice();
+        live.search.search(bodyOf(officialBrick), at, TABLE_Y_PLATES, null, choice);
+        return [choice.accepted, choice.x, choice.z, choice.yPlates, choice.votes];
+      };
+      const blocked = [false, at.x, at.z, at.yPlates, 0];
+      expect(ask()).toEqual(blocked);
+      expect(live.search.withdrawn(new Set([82]), ask)).toEqual([
+        true,
+        upper.x + Math.sign(dx) * 3 * STUD_LDU,
+        upper.z,
+        upper.yPlates,
+        2,
+      ]);
+      expect(ask()).toEqual(blocked);
+    },
+    60_000,
+  );
+});
+
 const OFFICIAL_ROWS = 10;
 const OFFICIAL_COLUMNS = 12;
 const OFFICIAL_SPACING_STUDS = 3;
