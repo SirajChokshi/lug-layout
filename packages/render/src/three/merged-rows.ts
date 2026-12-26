@@ -24,6 +24,7 @@ const MOST_SHORT_INDEXED_VERTICES = 65_535;
 const VERTEX_BYTES =
   2 * VECTOR_FLOATS * Float32Array.BYTES_PER_ELEMENT +
   COLOR_AND_EDGE_UINTS * Uint32Array.BYTES_PER_ELEMENT;
+const CORNER_BYTES = Uint32Array.BYTES_PER_ELEMENT;
 const UNUSED = -1;
 
 interface RowShape {
@@ -81,8 +82,7 @@ export class RowShapes {
 
   mergedBytes(row: ColorIndexedMesh): number {
     const { vertices, corners } = this.of(row.geometry);
-    const cornerBytes = corners.length * Uint32Array.BYTES_PER_ELEMENT;
-    return row.count * (vertices.length * VERTEX_BYTES + cornerBytes);
+    return row.count * (vertices.length * VERTEX_BYTES + corners.length * CORNER_BYTES);
   }
 }
 
@@ -91,6 +91,7 @@ class MergedVertices {
   readonly normals: Float32Array<ArrayBuffer>;
   readonly colorAndEdge: Uint32Array<ArrayBuffer>;
   readonly indices: Uint16Array<ArrayBuffer> | Uint32Array<ArrayBuffer>;
+  readonly box = new Box3();
   private vertex = 0;
   private corner = 0;
 
@@ -137,15 +138,25 @@ class MergedVertices {
     const fromNormals = shape.normals;
     const { vertices, corners, fixedColors } = shape;
     const first = this.vertex;
+    const { min, max } = this.box;
     for (let v = 0; v < vertices.length; v++) {
       const s = (vertices[v] ?? 0) * VECTOR_FLOATS;
       const x = from[s] ?? 0;
       const y = from[s + 1] ?? 0;
       const z = from[s + 2] ?? 0;
       const p = (first + v) * VECTOR_FLOATS;
-      positions[p] = xx * x + yx * y + zx * z + tx;
-      positions[p + 1] = xy * x + yy * y + zy * z + ty;
-      positions[p + 2] = xz * x + yz * y + zz * z + tz;
+      const px = xx * x + yx * y + zx * z + tx;
+      const py = xy * x + yy * y + zy * z + ty;
+      const pz = xz * x + yz * y + zz * z + tz;
+      positions[p] = px;
+      positions[p + 1] = py;
+      positions[p + 2] = pz;
+      min.x = Math.min(min.x, px);
+      min.y = Math.min(min.y, py);
+      min.z = Math.min(min.z, pz);
+      max.x = Math.max(max.x, px);
+      max.y = Math.max(max.y, py);
+      max.z = Math.max(max.z, pz);
       const a = fromNormals[s] ?? 0;
       const b = fromNormals[s + 1] ?? 0;
       const c = fromNormals[s + 2] ?? 0;
@@ -168,6 +179,11 @@ class MergedVertices {
     this.corner = firstCorner + corners.length;
   }
 
+  get bytes(): number {
+    const { positions, normals, colorAndEdge, indices } = this;
+    return positions.byteLength + normals.byteLength + colorAndEdge.byteLength + indices.byteLength;
+  }
+
   geometry(): BufferGeometry {
     const result = new BufferGeometry();
     result.setAttribute("position", new BufferAttribute(this.positions, VECTOR_FLOATS));
@@ -179,12 +195,6 @@ class MergedVertices {
     result.setIndex(new BufferAttribute(this.indices, 1));
     return result;
   }
-}
-
-function bytesIn(geometry: BufferGeometry): number {
-  let bytes = geometry.index?.array.byteLength ?? 0;
-  for (const attribute of Object.values(geometry.attributes)) bytes += attribute.array.byteLength;
-  return bytes;
 }
 
 function dropUploadedArrays(geometry: BufferGeometry): void {
@@ -227,63 +237,115 @@ function spanOf(rows: ReadonlyArray<ColorIndexedMesh>, shapes: RowShapes): Merge
   return { rows, corners, sortsBy: sphereRowsSortBy(rows) };
 }
 
+class RowToMerge {
+  readonly count: number;
+  readonly matrices: ArrayLike<number>;
+  private readonly colors: ArrayLike<number>;
+  private readonly edgeId: number;
+
+  constructor(
+    row: ColorIndexedMesh,
+    readonly shape: RowShape,
+  ) {
+    this.count = row.count;
+    this.matrices = row.instanceMatrix.array;
+    this.colors = row.instanceColorIndex.array;
+    this.edgeId = edgeIdOf(row);
+  }
+
+  addTo(merged: MergedVertices, instance: number): void {
+    const edgeId = edgeIdOfInstance(this.edgeId, instance);
+    merged.add(this.shape, this.matrices, instance, this.colors[instance] ?? 0, edgeId);
+  }
+}
+
+export class RowMerge {
+  readonly bytes: number;
+  private readonly far: MergedSpan;
+  private readonly whole: MergedSpan;
+  private readonly rows: ReadonlyArray<RowToMerge>;
+  private readonly merged: MergedVertices;
+  private row = 0;
+  private instance = 0;
+
+  constructor(
+    readonly tier: number,
+    farRows: ReadonlyArray<ColorIndexedMesh>,
+    nearerRows: ReadonlyArray<ColorIndexedMesh>,
+    shapes: RowShapes,
+  ) {
+    const rows = [...farRows, ...nearerRows];
+    this.far = spanOf(farRows, shapes);
+    this.whole = spanOf(rows, shapes);
+    this.rows = rows.map((row) => new RowToMerge(row, shapes.of(row.geometry)));
+    let vertices = 0;
+    for (const { count, shape } of this.rows) vertices += count * shape.vertices.length;
+    this.merged = new MergedVertices(vertices, this.whole.corners);
+    this.bytes = this.merged.bytes;
+  }
+
+  advance(until: number): boolean {
+    for (let row = this.rows[this.row]; row; row = this.rows[this.row]) {
+      while (this.instance < row.count) {
+        row.addTo(this.merged, this.instance++);
+        if (performance.now() >= until) return false;
+      }
+      this.instance = 0;
+      this.row++;
+    }
+    return true;
+  }
+
+  finish(material: Material, spare: MergedRows[]): MergedRows {
+    for (let i = spare.length - 1; i >= 0; i--) {
+      const kept = spare[i];
+      if (kept?.fits(this.merged, material)) {
+        spare.splice(i, 1);
+        kept.reuse(this.tier, this.far, this.whole, this.merged);
+        return kept;
+      }
+    }
+    return new MergedRows(this.tier, this.far, this.whole, this.merged, material);
+  }
+}
+
 function refill(
-  target: BufferAttribute | InterleavedBufferAttribute | null | undefined,
-  source: BufferAttribute | InterleavedBufferAttribute | null | undefined,
+  attribute: BufferAttribute | InterleavedBufferAttribute | null | undefined,
+  array: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer> | Uint16Array<ArrayBuffer>,
 ): void {
-  if (!(target instanceof BufferAttribute) || !(source instanceof BufferAttribute))
+  if (!(attribute instanceof BufferAttribute))
     throw new Error("merged geometry has no such attribute");
-  target.array = source.array;
-  target.needsUpdate = true;
+  attribute.array = array;
+  attribute.needsUpdate = true;
 }
 
 function sameLayout(
-  a: BufferAttribute | InterleavedBufferAttribute | null | undefined,
-  b: BufferAttribute | InterleavedBufferAttribute | null | undefined,
+  attribute: BufferAttribute | InterleavedBufferAttribute | null | undefined,
+  array: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer> | Uint16Array<ArrayBuffer>,
 ): boolean {
   return (
-    a instanceof BufferAttribute &&
-    b instanceof BufferAttribute &&
-    a.count === b.count &&
-    a.itemSize === b.itemSize &&
-    a.array.constructor === b.array.constructor
+    attribute instanceof BufferAttribute &&
+    attribute.count * attribute.itemSize === array.length &&
+    attribute.array.constructor === array.constructor
   );
 }
 
 export class MergedRows {
   readonly mesh: MergedMesh;
   readonly bytes: number;
-  private far: MergedSpan;
-  private whole: MergedSpan;
   private shown: MergedSpan | null = null;
 
   constructor(
     public tier: number,
-    farRows: ReadonlyArray<ColorIndexedMesh>,
-    nearerRows: ReadonlyArray<ColorIndexedMesh>,
-    shapes: RowShapes,
+    private far: MergedSpan,
+    private whole: MergedSpan,
+    merged: MergedVertices,
     material: Material,
   ) {
-    const rows = [...farRows, ...nearerRows];
-    this.far = spanOf(farRows, shapes);
-    this.whole = spanOf(rows, shapes);
-    let vertices = 0;
-    for (const row of rows) vertices += row.count * shapes.of(row.geometry).vertices.length;
-    const merged = new MergedVertices(vertices, this.whole.corners);
-    for (const row of rows) {
-      const shape = shapes.of(row.geometry);
-      const matrices = row.instanceMatrix.array;
-      const colors = row.instanceColorIndex.array;
-      const edgeId = edgeIdOf(row);
-      for (let i = 0; i < row.count; i++) {
-        merged.add(shape, matrices, i, colors[i] ?? 0, edgeIdOfInstance(edgeId, i));
-      }
-    }
     const geometry = merged.geometry();
-    this.bytes = bytesIn(geometry);
-    const around = new Box3().setFromArray(merged.positions).getBoundingSphere(new Sphere());
-    this.mesh = new MergedMesh(geometry, material, around);
-    this.mesh.renderOrder = rows[0]?.renderOrder ?? PART_RENDER_ORDER;
+    this.bytes = merged.bytes;
+    this.mesh = new MergedMesh(geometry, material, merged.box.getBoundingSphere(new Sphere()));
+    this.mesh.renderOrder = whole.rows[0]?.renderOrder ?? PART_RENDER_ORDER;
     this.dropArraysAfterDrawing();
   }
 
@@ -296,38 +358,30 @@ export class MergedRows {
     };
   }
 
-  reuseFrom(spare: MergedRows[]): MergedRows {
-    const source = this.mesh.geometry;
-    for (let i = spare.length - 1; i >= 0; i--) {
-      const kept = spare[i];
-      if (!kept) continue;
-      const target = kept.mesh.geometry;
-      if (
-        kept.mesh.material !== this.mesh.material ||
-        kept.bytes !== this.bytes ||
-        !sameLayout(target.getAttribute("position"), source.getAttribute("position")) ||
-        !sameLayout(target.getAttribute("normal"), source.getAttribute("normal")) ||
-        !sameLayout(
-          target.getAttribute(MERGED_COLOR_AND_EDGE),
-          source.getAttribute(MERGED_COLOR_AND_EDGE),
-        ) ||
-        !sameLayout(target.index, source.index)
-      )
-        continue;
-      spare.splice(i, 1);
-      kept.tier = this.tier;
-      kept.far = this.far;
-      kept.whole = this.whole;
-      for (const name of ["position", "normal", MERGED_COLOR_AND_EDGE]) {
-        refill(target.getAttribute(name), source.getAttribute(name));
-      }
-      refill(target.index, source.index);
-      kept.mesh.boundingSphere.copy(this.mesh.boundingSphere);
-      kept.mesh.renderOrder = this.mesh.renderOrder;
-      kept.dropArraysAfterDrawing();
-      return kept;
-    }
-    return this;
+  fits(merged: MergedVertices, material: Material): boolean {
+    const { geometry } = this.mesh;
+    return (
+      this.mesh.material === material &&
+      this.bytes === merged.bytes &&
+      sameLayout(geometry.getAttribute("position"), merged.positions) &&
+      sameLayout(geometry.getAttribute("normal"), merged.normals) &&
+      sameLayout(geometry.getAttribute(MERGED_COLOR_AND_EDGE), merged.colorAndEdge) &&
+      sameLayout(geometry.index, merged.indices)
+    );
+  }
+
+  reuse(tier: number, far: MergedSpan, whole: MergedSpan, merged: MergedVertices): void {
+    this.tier = tier;
+    this.far = far;
+    this.whole = whole;
+    const { geometry } = this.mesh;
+    refill(geometry.getAttribute("position"), merged.positions);
+    refill(geometry.getAttribute("normal"), merged.normals);
+    refill(geometry.getAttribute(MERGED_COLOR_AND_EDGE), merged.colorAndEdge);
+    refill(geometry.index, merged.indices);
+    merged.box.getBoundingSphere(this.mesh.boundingSphere);
+    this.mesh.renderOrder = whole.rows[0]?.renderOrder ?? PART_RENDER_ORDER;
+    this.dropArraysAfterDrawing();
   }
 
   show(onlyFarRows: boolean): void {
