@@ -16199,10 +16199,14 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const regions = tables.flatMap((t) => [t.minX, t.minZ, t.maxX, t.maxZ]);
     const blocked: number[] = [];
+    const heldTop = held.box.max[1];
     for (const model of this.placed.models()) {
-      if (model.handle.yPlates > RESTS_ON_TABLE_Y_PLATES + 1) continue;
-      const { minX, minZ, maxX, maxZ } = model.box;
-      blocked.push(minX, minZ, maxX, maxZ);
+      if (model.box.minY > heldTop) continue;
+      const parts = model.worldPartBoxes();
+      for (let b = 0; b < parts.length; b += BOX_FLOATS) {
+        const [minX = 0, minY = 0, minZ = 0, maxX = 0, , maxZ = 0] = parts.subarray(b);
+        if (minY <= heldTop) blocked.push(minX, minZ, maxX, maxZ);
+      }
     }
     const sizes = plates.flatMap((p) => [p.wide, p.deep, p.preference]);
     const excluded: number[] = [];
