@@ -4078,13 +4078,38 @@ const HEAVY_SQUARE_CHUNKS = 5;
 const HEAVY_SQUARE_VIEW_RISE = 3_000;
 const OUT_OF_SIGHT_LDU = 1_000 * CHUNK_LDU;
 
-function restingBackend(parts: ReadonlyArray<PartAsset> = [part("a", 20), part("b", 30)]) {
+const CLEAR_RED = 36;
+const FIXED_COLOR_FLAG = 0x8000_0000;
+
+function printedPart(id: string, size: number): PartAsset {
+  const { positions, normals } = triangle(size);
+  return {
+    ...part(id, size),
+    mesh: {
+      positions: Float32Array.from([...positions, ...positions, ...positions], (value, i) =>
+        i % 3 === 2 ? value + Math.floor(i / positions.length) : value,
+      ),
+      normals: Float32Array.of(...normals, ...normals, ...normals),
+      groups: [INHERIT_COLOR, RED, CLEAR_RED].map((ldrawColor, group) => ({
+        ldrawColor,
+        indices: Uint32Array.of(0, 1, 2).map((vertex) => vertex + group * 3),
+      })),
+    },
+  };
+}
+
+function restingBackend(
+  parts: ReadonlyArray<PartAsset> = [part("a", 20), printedPart("b", 30)],
+): ThreeSceneBackend {
   vi.useFakeTimers({ toFake: ["performance"] });
   const backend = new ThreeSceneBackend();
   backend.setPalette({
     detailed: { parts, studPrimitives: [stud()] },
     colors: plasticColors(PLAIN_AND_SEE_THROUGH_SRGB, Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT)),
-    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+    ldrawColors: new Map([
+      [RED, { srgb: 0xc91a09, alpha: OPAQUE }],
+      [CLEAR_RED, { srgb: 0xc91a09, alpha: TRANSLUCENT }],
+    ]),
   });
   backend.setFarStuds([stud()]);
   backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
@@ -4173,6 +4198,16 @@ function cornersText(
   );
 }
 
+function fixedColorText(geometry: BufferGeometry, vertex: number): string {
+  const color = new Color().fromBufferAttribute(geometry.getAttribute("color"), vertex);
+  return `of its own #${color.getHexString(SRGBColorSpace)}`;
+}
+
+function mergedColorText(color: number): string {
+  if (color < FIXED_COLOR_FLAG) return `colour ${color}`;
+  return `of its own #${(color - FIXED_COLOR_FLAG).toString(16).padStart(6, "0")}`;
+}
+
 function drawnPartTriangles(meshes: ReadonlyArray<Mesh>): string[] {
   return meshes
     .flatMap((mesh) => {
@@ -4180,15 +4215,20 @@ function drawnPartTriangles(meshes: ReadonlyArray<Mesh>): string[] {
       if (mesh instanceof ColorIndexedMesh) {
         return Array.from({ length: mesh.count }, (_, i) => {
           const matrix = new Matrix4().fromArray(mesh.instanceMatrix.array, i * 16);
-          const look = `colour ${mesh.instanceColorIndex.getX(i)} id ${outlineIdText(edgeIdOf(mesh), i)}`;
-          return cornersText(mesh.geometry, matrix, () => look);
+          const id = `id ${outlineIdText(edgeIdOf(mesh), i)}`;
+          return cornersText(mesh.geometry, matrix, (vertex) =>
+            mesh.geometry.hasAttribute("color")
+              ? `${fixedColorText(mesh.geometry, vertex)} ${id}`
+              : `colour ${mesh.instanceColorIndex.getX(i)} ${id}`,
+          );
         }).flat();
       }
       const looks = mesh.geometry.getAttribute("mergedColorAndEdge");
       return cornersText(
         mesh.geometry,
         new Matrix4(),
-        (vertex) => `colour ${looks.getX(vertex)} id ${outlineIdText(looks.getY(vertex), 0)}`,
+        (vertex) =>
+          `${mergedColorText(looks.getX(vertex))} id ${outlineIdText(looks.getY(vertex), 0)}`,
       );
     })
     .toSorted();
@@ -4229,7 +4269,7 @@ describe("a mid chunk whose rows have rested", () => {
     vi.useRealTimers();
   });
 
-  it("draws its plain parts as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, and leaves its see-through parts and studs in their own rows", () => {
+  it("draws its plain parts and their fixed-colour faces as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, and leaves its see-through parts and faces and its studs in their own rows", () => {
     const backend = restingBackend();
     backend.setChunk(1, handedAndSeeThroughChunk());
     backend.renderFrame(frameStats());
@@ -4419,7 +4459,7 @@ describe("a vehicle whose rows have rested", () => {
     vi.useRealTimers();
   });
 
-  it("draws its plain parts as one mesh with the same triangles, facing, colours and outline ids, and leaves its see-through parts and studs in their own rows", () => {
+  it("draws its plain parts and their fixed-colour faces as one mesh with the same triangles, facing, colours and outline ids, and leaves its see-through parts and faces and its studs in their own rows", () => {
     const backend = restingBackend();
     backend.setVehicle(VEHICLE, handedAndSeeThroughChunk());
     backend.renderFrame(frameStats());

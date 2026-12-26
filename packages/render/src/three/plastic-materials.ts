@@ -3,6 +3,7 @@ import {
   InstancedMesh,
   MeshPhysicalNodeMaterial,
   MeshStandardNodeMaterial,
+  SRGBColorSpace,
   type BufferGeometry,
   type InstancedBufferAttribute,
   type Material,
@@ -18,6 +19,7 @@ import {
 } from "three/webgpu";
 import {
   attribute,
+  colorSpaceToWorking,
   float,
   instanceColor,
   int,
@@ -34,6 +36,7 @@ import {
   normalLocal,
   positionLocal,
   referenceAttribute,
+  select,
   uint,
   varying,
   vec3,
@@ -88,6 +91,7 @@ export const OPAQUE_PLASTIC = materialLookOf(OPAQUE_ALPHA, finishIndexOf(undefin
 export const EDGE_OUTPUT = "edge";
 const ID_OUTPUT = "id";
 export const MERGED_COLOR_AND_EDGE = "mergedColorAndEdge";
+const FIXED_COLOR_FLAG = 0x8000_0000;
 const INSTANCE_COLOR_INDEX = "instanceColorIndex";
 
 export class ColorIndexedMesh extends InstancedMesh {
@@ -160,8 +164,29 @@ function studColorIndex(): Node<"uint"> {
   return attribute("studBasisAndColorIndex", "uint").shiftRight(uint(STUD_COLOR_INDEX_SHIFT));
 }
 
-function mergedColorIndex(): Node<"uint"> {
+function mergedColor(): Node<"uint"> {
   return attribute(MERGED_COLOR_AND_EDGE, "uvec2").x;
+}
+
+export function packedFixedColor(color: Color): number {
+  return (FIXED_COLOR_FLAG | color.getHex(SRGBColorSpace)) >>> 0;
+}
+
+function isFixedColor(color: Node<"uint">): Node<"bool"> {
+  return color.greaterThanEqual(uint(FIXED_COLOR_FLAG));
+}
+
+function linearFixedColor(color: Node<"uint">): Node<"vec3"> {
+  const srgb = vec3(
+    color.shiftRight(uint(16)).bitAnd(uint(0xff)).toFloat(),
+    color.shiftRight(uint(8)).bitAnd(uint(0xff)).toFloat(),
+    color.bitAnd(uint(0xff)).toFloat(),
+  ).div(float(0xff));
+  return colorSpaceToWorking(vec4(srgb, 1), SRGBColorSpace).rgb;
+}
+
+function paletteColorOf(color: Node<"uint">, lookup: TextureNode): Node<"vec3"> {
+  return lookup.load(lookupTexel(select(isFixedColor(color), uint(0), color))).rgb;
 }
 
 function mergedIdOutput(): MRTNode {
@@ -169,8 +194,25 @@ function mergedIdOutput(): MRTNode {
   return mrt({ [ID_OUTPUT]: unpackEdgeId(edgeId.toFloat(), float(0)) });
 }
 
+function mergedEdgeOutput(lookups: StudLookups): MRTNode {
+  const color = mergedColor();
+  const inked = select(
+    isFixedColor(color),
+    vec3(0, 0, 0),
+    paletteColorOf(color, lookups.linearEdgeTexture),
+  );
+  return mrt({ [EDGE_OUTPUT]: vec4(varying(inked), 1) });
+}
+
 function applyMergedColor(lookups: StudLookups): void {
-  instanceColor.assign(lookups.linearColorTexture.load(lookupTexel(mergedColorIndex())).rgb);
+  const color = mergedColor();
+  instanceColor.assign(
+    select(
+      isFixedColor(color),
+      linearFixedColor(color),
+      paletteColorOf(color, lookups.linearColorTexture),
+    ),
+  );
 }
 
 function applyStudBasis(lookups: StudLookups): void {
@@ -522,8 +564,8 @@ export class PlasticMaterials {
       this.lookups,
       applyMergedColor,
     );
-    withLookOutputs(material, look, this.lookups, mergedColorIndex(), this.emissiveOver);
-    material.lookOutputs = material.lookOutputs?.merge(mergedIdOutput()) ?? null;
+    withLookOutputs(material, look, this.lookups, mergedColor(), this.emissiveOver);
+    material.lookOutputs = mergedEdgeOutput(this.lookups).merge(mergedIdOutput());
     material.mrtNode = material.lookOutputs;
     return this.adopt(this.merged, look.key, this.scaledByFinish(material, look));
   }

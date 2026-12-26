@@ -187,6 +187,7 @@ import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./
 import { fitInstancedSphere, RowBounds } from "./instance-spheres.ts";
 import {
   MESH_KIND_BODY,
+  MESH_KIND_FIXED,
   MESH_KIND_STUD,
   PooledMeshRows,
   shownStateOf,
@@ -2281,14 +2282,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private mergeableRows(record: ChunkRecord): ColorIndexedMesh[] {
     const { merging } = record;
-    const { kind, lookSlot } = record.rows.meshes;
     const rows: ColorIndexedMesh[] = [];
     let bytes = 0;
     for (let row = 0; row < record.meshCount; row++) {
       const mesh = record.meshes[row];
       if (!(mesh instanceof ColorIndexedMesh) || !mesh.visible) continue;
-      if (kind[row] !== MESH_KIND_BODY) continue;
-      if (this.slotLookOf(lookSlot[row] ?? 0).key !== OPAQUE_PLASTIC.key) continue;
+      if (!this.isPlainRow(record.rows.meshes, row) || isSeeThroughRow(mesh)) continue;
       const rowBytes = this.rowShapes.mergedBytes(mesh);
       if (rowBytes === 0 || rowBytes > merging.mostRowBytes) continue;
       if (!this.roomToMerge(merging, bytes + rowBytes)) {
@@ -2299,6 +2298,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       rows.push(mesh);
     }
     return rows;
+  }
+
+  private isPlainRow({ kind, lookSlot }: MeshPage, row: number): boolean {
+    if (kind[row] === MESH_KIND_FIXED) return true;
+    return (
+      kind[row] === MESH_KIND_BODY && this.slotLookOf(lookSlot[row] ?? 0).key === OPAQUE_PLASTIC.key
+    );
   }
 
   private roomToMerge(merging: RowMerging, bytes: number): boolean {
