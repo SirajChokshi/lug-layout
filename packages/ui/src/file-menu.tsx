@@ -14,7 +14,12 @@ import {
 import { useConfirmations } from "./confirm-dialog.tsx";
 import { downloadBlob } from "./download.ts";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
-import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
+import {
+  BLUEBRICK_FILE_ACCEPT,
+  blueBrickFile,
+  openBlueBrickFile,
+  openChosenFile,
+} from "./model-files.ts";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 import type { ShellSnapshot } from "./use-editor.ts";
 
@@ -181,24 +186,18 @@ export function useFileCommands(
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        input.value = "";
-      });
+    void openChosenFile(editor, file, (added) => editor.addToWorld(added)).finally(() => {
+      input.value = "";
+    });
   };
 
   const onOpenPlan = (event: ChangeEvent<HTMLInputElement>): void => {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        input.value = "";
-      });
+    void openChosenFile(editor, file, (chosen) => editor.openPlan(chosen)).finally(() => {
+      input.value = "";
+    });
   };
 
   const onImportWorld = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -214,12 +213,11 @@ export function useFileCommands(
     }
     const { storageError, placements, world } = editor.snapshot();
     const replace = (): Promise<unknown> =>
-      file
-        .arrayBuffer()
-        .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
-        .finally(() => {
+      openChosenFile(editor, file, ({ name, bytes }) => editor.importWorld(bytes, name)).finally(
+        () => {
           input.value = "";
-        });
+        },
+      );
     if (storageError === null || placements === 0) {
       void replace();
       return;
