@@ -65,6 +65,7 @@ async function gearSource(name: string, loader = bundleLoader()): Promise<GearMo
   const studBoxes = studPrimitiveBoxes(await loader.loadStudPrimitives("standard"));
   return {
     name,
+    label: name,
     sha256: loaded.entry.sha256,
     vehicles: loaded.model.vehicles,
     instanceBoxes: instanceBoxes(loaded.model, loaded.bundle),
@@ -122,6 +123,10 @@ function outsideBox(instance: number): RegExp {
   return new RegExp(
     `^the coupling face of part ${instance} lies [\\d.]+ LDU outside that part's box$`,
   );
+}
+
+function lengths(vehicles: ReadonlyArray<PartVehicle>): ReadonlyArray<number> {
+  return vehicles.map((vehicle) => vehicleSpec(vehicle, false).lengthLdu);
 }
 
 function typed(value: number): number {
@@ -307,8 +312,9 @@ describe("Running gear editor", () => {
   it("names the obsolete magnets a vehicle places itself, not the files they're drawn from, and tells its front coupling from its rear", async () => {
     const loaded = await bundleLoader().loadModel("standard", "10133-1");
     const editor = new RunningGearEditor(new MemoryOverrideStore());
-    await editor.setModels([await gearSource("10133-1")]);
-    editor.select("10133-1", 0);
+    const source = await gearSource("10133-1");
+    await editor.setModels([source]);
+    editor.select(source.sha256, 0);
     const view = editor.snapshot().view;
     const withoutObsoleteParts = {
       parts: loaded.bundle.parts.map((part) =>
@@ -332,7 +338,7 @@ describe("Running gear editor", () => {
     const store = new MemoryOverrideStore();
     const editor = new RunningGearEditor(store);
     await editor.setModels([source]);
-    editor.select("10133-1", 0);
+    editor.select(source.sha256, 0);
     editor.setCouplerFace(front.instance, 10, front.z);
     await editor.save();
     expect(store.records.size).toBe(0);
@@ -347,10 +353,9 @@ describe("Running gear editor", () => {
     });
     const reloaded = new RunningGearEditor(store);
     await reloaded.setModels([source]);
-    expect(reloaded.effectiveVehicles("10133-1")).toEqual([vehicle]);
-    expect(reloaded.gearSource("10133-1", 0)).toBe("override refused");
+    expect(reloaded.effectiveVehicles(source)).toEqual([vehicle]);
     expect(reloaded.snapshot().models[0]?.sources).toEqual(["override refused"]);
-    reloaded.select("10133-1", 0);
+    reloaded.select(source.sha256, 0);
     expect(reloaded.snapshot().view?.savedOverrideRefused?.[0]).toMatch(
       /^the coupling face of part \d+ lies [\d.]+ LDU outside that part's box$/,
     );
@@ -368,7 +373,7 @@ describe("Running gear editor", () => {
         const editor = new RunningGearEditor(store);
         await editor.setModels([source]);
         for (let v = 0; v < source.vehicles.length; v++) {
-          editor.select(name, v);
+          editor.select(source.sha256, v);
           const shown = editor.snapshot().view;
           if (!shown) throw new Error(`${name} vehicle ${v} has no view`);
           shown.pivots.forEach((pivot, b) => editor.setPivot(b, typed(pivot[0]), typed(pivot[2])));
@@ -409,8 +414,8 @@ describe("Running gear editor", () => {
     });
     const editor = new RunningGearEditor(store);
     await editor.setModels([source]);
-    expect(editor.gearSource("10133-1", 0)).toBe("override");
-    editor.select("10133-1", 0);
+    expect(editor.snapshot().models[0]?.sources).toEqual(["override"]);
+    editor.select(source.sha256, 0);
     const face = editor.snapshot().view?.couplers.find((c) => c.instance === front.instance)?.face;
     moved.forEach((value, axis) => expect(face?.[axis]).toBeCloseTo(value, 9));
   });
@@ -423,16 +428,16 @@ describe("Running gear editor", () => {
     await editor.setModels([source]);
     for (const [v, vehicle] of source.vehicles.entries()) {
       const front = frontFace(vehicle);
-      editor.select("10205-1", v);
+      editor.select(source.sha256, v);
       editor.setCouplerFace(front.instance, front.x - 0.5, front.z);
       await editor.save();
     }
     expect(editor.snapshot().models[0]?.sources).toEqual(["override", "override"]);
-    editor.select("10205-1", 1);
+    editor.select(source.sha256, 1);
     await editor.reset();
     expect(store.records.get(source.sha256)?.vehicles.map((v) => v.vehicle)).toEqual([0]);
     expect(editor.snapshot().models[0]?.sources).toEqual(["override", "detected"]);
-    editor.select("10205-1", 0);
+    editor.select(source.sha256, 0);
     await editor.reset();
     expect(store.records.has(source.sha256)).toBe(false);
   });
@@ -445,7 +450,7 @@ describe("Running gear editor", () => {
     const store = new MemoryOverrideStore();
     const editor = new RunningGearEditor(store);
     await editor.setModels([source]);
-    editor.select("10133-1", 0);
+    editor.select(source.sha256, 0);
     const storedFaceX = () => store.records.get(source.sha256)?.vehicles[0]?.couplers?.[0]?.face[0];
 
     editor.setCouplerFace(front.instance, front.x - 0.5, front.z);
@@ -456,7 +461,7 @@ describe("Running gear editor", () => {
     expect(editor.snapshot().dirty).toBe(true);
 
     const savingAgain = editor.save();
-    editor.select("10133-1", 0);
+    editor.select(source.sha256, 0);
     await savingAgain;
     expect(storedFaceX()).toBe(front.x - 1);
     expect(shownFaceX(editor, front.instance)).toBe(front.x - 1);
@@ -469,7 +474,7 @@ describe("Running gear editor", () => {
     await editor.setModels([source]);
     const fronts = source.vehicles.map(frontFace);
     for (const [v, front] of fronts.entries()) {
-      editor.select("10205-1", v);
+      editor.select(source.sha256, v);
       editor.setCouplerFace(front.instance, front.x - 0.5, front.z);
       await editor.save();
     }
@@ -477,17 +482,58 @@ describe("Running gear editor", () => {
     if (!first || !second) throw new Error("10205-1 bakes two vehicles");
 
     const resettingSecond = editor.reset();
-    editor.select("10205-1", 0);
+    editor.select(source.sha256, 0);
     await resettingSecond;
     expect(editor.snapshot().models[0]?.sources).toEqual(["override", "detected"]);
     expect(shownFaceX(editor, first.instance)).toBe(first.x - 0.5);
 
     const resettingFirst = editor.reset();
-    editor.select("10205-1", 1);
+    editor.select(source.sha256, 1);
     editor.setCouplerFace(second.instance, second.x - 1, second.z);
     await resettingFirst;
     expect(shownFaceX(editor, second.instance)).toBe(second.x - 1);
     expect(editor.snapshot().dirty).toBe(true);
+  });
+
+  it("has no vehicle chosen once the chosen one has left the rails, and has it and its unsaved edit again when it returns", async () => {
+    const locomotive = await gearSource("10133-1");
+    const flatbed = await gearSource("my-flatbed-wagon", fixtureBundleLoader());
+    const editor = new RunningGearEditor(new MemoryOverrideStore());
+    await editor.setModels([locomotive]);
+    editor.select(locomotive.sha256, 0);
+    editor.removeBogie(0);
+    const edited = editor.snapshot();
+    await editor.setModels([flatbed]);
+    const gone = editor.snapshot();
+    await editor.setModels([locomotive]);
+
+    expect({ selected: gone.selected, view: gone.view }).toEqual({ selected: null, view: null });
+    expect(editor.snapshot()).toEqual(edited);
+  });
+
+  it("moves the couplings and trucks of cars that share trucks, and keeps the shared trucks and their joints", async () => {
+    const source = await gearSource("my-articulated-turntable-train", fixtureBundleLoader());
+    const editor = new RunningGearEditor(new MemoryOverrideStore());
+    await editor.setModels([source]);
+    const issues: string[] = [];
+    for (const [v, vehicle] of source.vehicles.entries()) {
+      editor.select(source.sha256, v);
+      vehicle.bogies.forEach(({ instances, pivot }, b) => {
+        if (instances.length > 0) editor.setPivot(b, pivot[0] + 0.5, pivot[2]);
+      });
+      const end = vehicle.frontCoupler ?? vehicle.rearCoupler;
+      if (end) {
+        const inboard = end.face[0] - Math.sign(end.face[0]) / 2;
+        editor.setCouplerFace(end.instance, inboard, end.face[2]);
+      }
+      issues.push(...(editor.snapshot().view?.issues ?? []));
+      await editor.save();
+    }
+
+    expect(issues).toEqual([]);
+    expect(editor.snapshot().models[0]?.sources).toEqual(["override", "override", "override"]);
+    expect(lengths(source.vehicles)).toEqual([615, 600, 615]);
+    expect(lengths(editor.effectiveVehicles(source))).toEqual([614.5, 600, 614.5]);
   });
 
   it("runs the detected gear and says so when IndexedDB is missing", async () => {
@@ -495,7 +541,7 @@ describe("Running gear editor", () => {
     const source = await gearSource("10133-1");
     const editor = new RunningGearEditor(new IndexedDbRunningGearOverrideStore());
     await editor.setModels([source]);
-    expect(editor.effectiveVehicles("10133-1")).toEqual(source.vehicles);
+    expect(editor.effectiveVehicles(source)).toEqual(source.vehicles);
     expect(editor.snapshot().storeProblem).toMatch(/this browser has no IndexedDB/);
   });
 });

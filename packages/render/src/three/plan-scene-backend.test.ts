@@ -1,6 +1,6 @@
 import { plasticColors } from "../palette-colors.test-support.ts";
 import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, chunkKey } from "@brr/math";
 import type { PlanGlyph } from "@brr/schema/bundle";
 import {
   AlwaysDepth,
@@ -1113,7 +1113,7 @@ describe("the plan scene", () => {
     backend.expectMesh(0, "detailed");
     backend.plan.setPartLines(0, laidTrackLines());
     backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
-    backend.setChunk(7, chunkWithStuds(0, []));
+    backend.setChunk(chunkKey(2, -3), chunkWithStuds(0, []));
     const shown = () =>
       backend.plan.standIns.children.flatMap((batch) =>
         batch.children.filter((child): child is Mesh => child instanceof Mesh && child.visible),
@@ -1135,6 +1135,27 @@ describe("the plan scene", () => {
     ]);
     const after = backend.plan.prepareStandIns() || shown() > 0;
     expect({ waiting, after }).toEqual({ waiting: true, after: false });
+  });
+
+  it("keeps a waiting laid part's stand-in when an import brings a new colour", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.expectMesh(0, "detailed");
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
+    backend.setChunk(chunkKey(0, 0), chunkWithStuds(0, []));
+    const before = backend.plan.prepareStandIns();
+    const { ldrawColors } = palette();
+    backend.setColors(
+      plasticColors(
+        Uint8Array.of(0xc9, 0x1a, 0x09, 0x00, 0x55, 0xbf, 0x12, 0x34, 0x56),
+        Uint8Array.of(255, 255, 255),
+      ),
+      ldrawColors,
+    );
+    backend.setChunk(chunkKey(1, 0), trainModel());
+    const after = backend.plan.prepareStandIns();
+    expect({ before, after }).toEqual({ before: true, after: true });
   });
 
   it("keeps a waiting model's arrived parts hidden behind its glyph until its last part settles, masking the same glyph buffers in place", () => {

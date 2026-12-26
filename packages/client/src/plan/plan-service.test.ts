@@ -463,6 +463,25 @@ it("never calls my balloon loop's isolated mark stale while the plan can't be ch
   });
 });
 
+it("gives my balloon loop the same reason outside any plan as inside one, without the isolated mark only a plan can hold", () => {
+  const { plans } = planService();
+  plans.apply(rebuiltWithTrackRow([], myBalloonLoop(MY_BALLOON)));
+  const outside = plans.sandboxIssues().map((issue) => issue.message);
+  const planId = plans.createPlan({
+    name: "Spare room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: -4,
+    originChunkZ: 0,
+  });
+  const inside = plans.issues(planId).map((issue) => issue.message);
+  const [reason = "", mark] = inside[0]?.split(" · ") ?? [];
+
+  expect(inside).toHaveLength(1);
+  expect(mark).toBeDefined();
+  expect(outside).toEqual([reason]);
+});
+
 it("measures a new plan's reach at 750 mm, keeps an opened plan file's own limit, shades the back of a 768 mm table beyond reach of a crew aisle, and adds the reach band once it's shown", () => {
   const { plans, backend } = planService();
   const planId = plans.createPlan({
@@ -614,7 +633,7 @@ it("adds each new table the size of the last, beside it in the room and clear of
   });
 });
 
-it("keeps a plan as large as its rooms when a smaller width is typed, and adds a table clear of an aisle", () => {
+it("keeps a plan as large as its rooms when a smaller width is typed, as no edit to undo, and adds a table clear of an aisle", () => {
   const { plans } = planService();
   const planId = plans.createPlan({
     name: "Two rooms",
@@ -639,15 +658,20 @@ it("keeps a plan as large as its rooms when a smaller width is typed, and adds a
     rect: { x: 1600, z: 0, width: 800, depth: 1600 },
     side: "crew",
   });
+  let edits = 0;
+  plans.onEdit(() => edits++);
   plans.updatePlan(planId, { roomWidthMm: 3200, roomDepthMm: 800 });
+  const editsTypingSmaller = edits;
   plans.addNextTable(planId);
   const footprint = plans.plans().find((plan) => plan.id === planId)?.footprint;
 
   expect({
     size: [footprint?.roomWidthMm, footprint?.roomDepthMm],
+    editsTypingSmaller,
     added: footprint?.tables.at(-1)?.rect,
   }).toEqual({
     size: [6400, 1600],
+    editsTypingSmaller: 0,
     added: { x: 0, z: 800, width: 1600, depth: 800 },
   });
 });

@@ -162,6 +162,7 @@ export class Simulation {
   endAhead(train: number): boolean {
     const keeper = this.keeper;
     if (!keeper || this.derailed(train)) return false;
+    if (this.trainSpeed[train] === 0 && keeper.hasRoomAhead(train)) return false;
     return keeper.heldBy[train] === NO_TRAIN && keeper.heldEndIsOpen(train, this.switchStates);
   }
 

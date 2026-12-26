@@ -36,6 +36,7 @@ import { LibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import { LibraryPartSearch } from "./catalog/library-part-search.ts";
 import { OmrSetPlacer } from "./catalog/omr-set-placer.ts";
 import { AssemblyPlacer } from "./catalog/assembly-placer.ts";
+import { OmrSetIndexSource } from "./catalog/omr-set-index-source.ts";
 import { OmrSetSearch } from "./catalog/omr-set-search.ts";
 import { Palette } from "./catalog/palette.ts";
 import { PaletteCatalog } from "./catalog/palette-catalog.ts";
@@ -126,6 +127,7 @@ import {
   CATALOG_SEARCH,
   COMMAND_CATALOG_SEARCH,
   COMMAND_LIBRARY_PART_SEARCH,
+  COMMAND_OMR_SET_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
   HOLE_PINS,
@@ -161,6 +163,7 @@ import {
   LIBRARY_PART_PLACER,
   LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
+  OMR_SET_INDEX_SOURCE,
   OMR_SET_PLACER,
   ASSEMBLY_PLACER,
   OMR_SET_SEARCH,
@@ -343,7 +346,9 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(COMMAND_LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
+  bind(OMR_SET_INDEX_SOURCE).to(OmrSetIndexSource).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
+  bind(COMMAND_OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
   bind(OMR_SET_PLACER).to(OmrSetPlacer).inSingletonScope();
   bind(ASSEMBLY_PLACER).to(AssemblyPlacer).inSingletonScope();
   bind(PALETTE_CATALOG).to(PaletteCatalog).inSingletonScope();

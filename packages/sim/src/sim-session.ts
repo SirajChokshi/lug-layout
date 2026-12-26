@@ -103,6 +103,7 @@ export interface SimFrameLayout {
   readonly trainEndAheadStart: number;
   readonly trainRouteStart: number;
   readonly switchHoldStart: number;
+  readonly trainThrottleStart: number;
   readonly switchHoldOn: number;
   readonly switchHoldAhead: number;
   readonly switchHoldBehind: number;
@@ -130,6 +131,7 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
   const switchHoldStart = trainRouteStart + trains;
   const vehicleEdgeStart = switchHoldStart + switches;
   const routeStateStart = vehicleEdgeStart + vehicles;
+  const trainThrottleStart = routeStateStart + trains;
   return {
     vehicles,
     trains,
@@ -151,12 +153,13 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
     trainEndAheadStart,
     trainRouteStart,
     switchHoldStart,
+    trainThrottleStart,
     switchHoldOn: SWITCH_ON,
     switchHoldAhead: SWITCH_AHEAD,
     switchHoldBehind: SWITCH_BEHIND,
     vehicleEdgeStart,
     routeStateStart,
-    floats: routeStateStart + trains,
+    floats: trainThrottleStart + trains,
   };
 }
 
@@ -188,6 +191,7 @@ export class SimSession {
       out[layout.trainFacingStart + t] = sim.facing(t);
       out[layout.trainDerailSpeedStart + t] = sim.trainDerailSpeed[t] ?? 0;
       out[layout.trainBlockedStart + t] = sim.trainBlockedBy[t] ?? 0;
+      out[layout.trainThrottleStart + t] = sim.trainThrottle[t] ?? 0;
     }
     sim.writeBogiesOffTrack(out, layout.bogiesOffTrackStart);
     const keeper = sim.keeper;

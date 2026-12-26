@@ -1208,6 +1208,23 @@
   border-top: 1px solid var(--border-subtle);
 }
 
+@media (max-height: 320px) {
+  .palette {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y pinch-zoom;
+  }
+
+  .palette-list {
+    flex: none;
+    overflow-y: visible;
+  }
+
+  .palette-section > summary {
+    position: static;
+  }
+}
+
 .kit-library ul {
   margin: 0;
   padding: 0;

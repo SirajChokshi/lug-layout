@@ -215,6 +215,7 @@ export interface IPlanService {
   realSets(planId: string): ReadonlyArray<PlanRealSet>;
   contains(planId: string, row: number): boolean;
   tablesUnder(planId: string, row: number): ReadonlyArray<string>;
+  standingOnlyOn(planId: string, tableId: string): ReadonlyArray<PlacementKey> | null;
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
   issues(planId: string): ReadonlyArray<PlanIssue>;
@@ -278,6 +279,8 @@ export interface IPlanService {
   markLoopIsolated(planId: string, pieces: ReadonlyArray<PieceBox>, isolated: boolean): void;
   reachShown(): boolean;
   showReach(shown: boolean): void;
+  tablesTakeLayout(): boolean;
+  takeLayoutWithTables(taken: boolean): void;
   setTableTopY(y: number): void;
   showLayers(layers: PlanLayers): void;
   tablesShown(): boolean;
@@ -408,6 +411,18 @@ function segmentName(segment: number): PlanRowSegment {
   if (segment === MODEL_SEGMENT) return "model";
   if (segment === TRACK_SEGMENT) return "track";
   throw new Error(`unknown plan row segment ${segment}`);
+}
+
+function sameSettings(a: PlanRegion, b: PlanRegion): boolean {
+  return (
+    a.name === b.name &&
+    a.originChunkX === b.originChunkX &&
+    a.originChunkZ === b.originChunkZ &&
+    Object.is(a.maxOverhangMm, b.maxOverhangMm) &&
+    Object.is(a.maxReachMm, b.maxReachMm) &&
+    a.footprint.roomWidthMm === b.footprint.roomWidthMm &&
+    a.footprint.roomDepthMm === b.footprint.roomDepthMm
+  );
 }
 
 function onlyName(patch: object): boolean {
@@ -634,6 +649,7 @@ export class PlanService implements IPlanService {
   private types: ReadonlyArray<TableType> = [];
   private topY = 0;
   private reach = false;
+  private layoutTaken = true;
   private changes = 0;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
@@ -823,6 +839,19 @@ export class PlanService implements IPlanService {
     return this.evaluation.tablesUnder(this.indexOf(planId), row);
   }
 
+  standingOnlyOn(planId: string, tableId: string): ReadonlyArray<PlacementKey> | null {
+    const evaluation = this.evaluation;
+    const rows = evaluation.rows;
+    const index = this.indexOf(planId);
+    if (evaluation.unchecked() || evaluation.unmeasuredCount(index) > 0) return null;
+    const standing: PlacementKey[] = [];
+    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+      const [under, other] = evaluation.tablesUnder(index, row);
+      if (under === tableId && other === undefined) standing.push(rows.keyOf(row));
+    }
+    return standing;
+  }
+
   containsBox(planId: string, box: WorldBox): boolean {
     const index = this.indexOf(planId);
     if (this.evaluation.unchecked()) return false;
@@ -858,7 +887,9 @@ export class PlanService implements IPlanService {
   }
 
   sandboxIssues(): ReadonlyArray<PlanIssue> {
-    return this.evaluation.unchecked() ? NO_SANDBOX_ISSUES : this.evaluation.sandboxIssues();
+    return this.evaluation.unchecked()
+      ? NO_SANDBOX_ISSUES
+      : wordedIssues(this.evaluation.sandboxIssues());
   }
 
   placementCount(): number {
@@ -1257,8 +1288,8 @@ export class PlanService implements IPlanService {
   updatePlan(planId: string, patch: PlanPatch): void {
     this.editRegion(
       planId,
-      (plan) =>
-        regionAroundEach(
+      (plan) => {
+        const edited = regionAroundEach(
           {
             ...plan,
             name: patch.name ?? plan.name,
@@ -1274,7 +1305,9 @@ export class PlanService implements IPlanService {
           },
           "rooms",
           this.grow,
-        ),
+        );
+        return sameSettings(plan, edited) ? plan : edited;
+      },
       !onlyName(patch),
     );
   }
@@ -1490,6 +1523,17 @@ export class PlanService implements IPlanService {
     this.evaluation.resetChanges();
     this.reach = shown;
     this.afterChange(true);
+  }
+
+  tablesTakeLayout(): boolean {
+    return this.layoutTaken;
+  }
+
+  takeLayoutWithTables(taken: boolean): void {
+    if (taken === this.layoutTaken) return;
+    this.evaluation.resetChanges();
+    this.layoutTaken = taken;
+    this.afterChange(false);
   }
 
   drawTable(rect: LduRect, typeId?: number): DrawnTable {

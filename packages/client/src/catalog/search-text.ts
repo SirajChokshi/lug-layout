@@ -1,11 +1,46 @@
-const SIZE_PATTERN = /(\d+)\s*[x×]\s*(\d+)/gu;
+const SIZE_PATTERN = /(\d+)\s*[x×]\s*(\d+)(?:\s*[x×]\s*(\d+))?/gu;
 const SPACE = " ";
 
 const BEYOND_ASCII = /\P{ASCII}/u;
 
 export function normalizedSearchText(text: string): string {
   const unmarked = BEYOND_ASCII.test(text) ? text.normalize("NFKD").replace(/\p{M}/gu, "") : text;
-  return unmarked.toLowerCase().replace(SIZE_PATTERN, "$1x$2");
+  return unmarked
+    .toLowerCase()
+    .replace(SIZE_PATTERN, (_size, wide: string, deep: string, tall?: string) =>
+      tall === undefined ? `${wide}x${deep}` : `${wide}x${deep}x${tall}`,
+    );
+}
+
+const TYPED_SIZE = /^(\d+)x(\d+)(?:x(\d+))?$/u;
+
+const HYPHENATED = /\p{L}+(?:-\p{L}+)+/gu;
+const HYPHEN = /-/gu;
+
+export function joinedWords(text: string): ReadonlyArray<string> {
+  return [...normalizedSearchText(text).matchAll(HYPHENATED)].map(([word]) =>
+    word.replace(HYPHEN, ""),
+  );
+}
+
+const INITIALLED_FROM = 3;
+
+export function initials(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  return words.length < INITIALLED_FROM ? [] : [words.map((word) => word[0] ?? "").join("")];
+}
+
+export function withSizeForms(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  const forms: string[] = [];
+  for (const word of words) {
+    forms.push(word);
+    const [, wide, deep, tall] = TYPED_SIZE.exec(word) ?? [];
+    if (wide === undefined || deep === undefined) continue;
+    if (tall !== undefined) forms.push(`${wide}x${deep}`, tall);
+    if (wide === deep) continue;
+    forms.push(`${deep}x${wide}`);
+    if (tall !== undefined) forms.push(`${deep}x${wide}x${tall}`);
+  }
+  return forms;
 }
 
 export function searchWords(text: string): ReadonlyArray<string> {
@@ -50,9 +85,11 @@ export function continuesNumber(typed: string, word: string, at = 0): boolean {
 
 export function textScore(text: string, word: string, scores: MatchScores): number {
   const start = `${SPACE}${word}`;
-  if (text.includes(`${start}${SPACE}`)) return scores.exact;
+  const first = text.indexOf(start);
+  if (first < 0) return 0;
+  if (text.includes(`${start}${SPACE}`, first)) return scores.exact;
   let best = 0;
-  for (let at = text.indexOf(start); at >= 0; at = text.indexOf(start, at + 1)) {
+  for (let at = first; at >= 0; at = text.indexOf(start, at + 1)) {
     if (!continuesNumber(word, text, at + SPACE.length)) return scores.prefix;
     best = scores.longerNumber;
   }
@@ -67,11 +104,13 @@ export function phraseScore(
   return textScore(text, words.join(SPACE), scores) * words.length;
 }
 
-export type MatchQuality = "filed" | "exact" | "prefix" | "fuzzy";
+export type MatchQuality = "filed" | "named" | "exact" | "named-prefix" | "prefix" | "fuzzy";
 
 const QUALITY_RANK: Readonly<Record<MatchQuality, number>> = {
-  filed: 3,
-  exact: 2,
+  filed: 5,
+  named: 4,
+  exact: 3,
+  "named-prefix": 2,
   prefix: 1,
   fuzzy: 0,
 };
@@ -91,6 +130,32 @@ export function scoredQuality(
 ): MatchQuality {
   if (perWord >= exactFrom) return "exact";
   return perWord >= prefixFrom ? "prefix" : "fuzzy";
+}
+
+export function asNamed(quality: MatchQuality): MatchQuality {
+  if (quality === "exact") return "named";
+  return quality === "prefix" ? "named-prefix" : quality;
+}
+
+export function stronger(a: MatchQuality, b: MatchQuality): MatchQuality {
+  return QUALITY_RANK[a] >= QUALITY_RANK[b] ? a : b;
+}
+
+export interface OwnAndFiledScore {
+  readonly own: number;
+  readonly filed: number;
+}
+
+export function ownOrFiledQuality(
+  { own, filed }: OwnAndFiledScore,
+  words: number,
+  ownScores: MatchScores,
+  filedScores: MatchScores,
+): MatchQuality {
+  return stronger(
+    asNamed(scoredQuality(own / words, ownScores.exact, ownScores.prefix)),
+    scoredQuality(filed / words, filedScores.exact, filedScores.prefix),
+  );
 }
 
 const MIN_STEMMED_LENGTH = 4;

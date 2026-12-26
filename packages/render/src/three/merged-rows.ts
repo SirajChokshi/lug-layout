@@ -10,6 +10,7 @@ import {
 import { edgeIdOf, edgeIdOfInstance } from "./edge-ids.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import { MERGED_COLOR_AND_EDGE, type ColorIndexedMesh } from "./plastic-materials.ts";
+import { PART_RENDER_ORDER } from "./render-orders.ts";
 
 const VECTOR_FLOATS = 3;
 const COLOR_AND_EDGE_UINTS = 2;
@@ -186,6 +187,9 @@ function sphereRowsSortBy(rows: ReadonlyArray<ColorIndexedMesh>): Sphere {
 }
 
 class MergedMesh extends Mesh {
+  override castShadow = true;
+  override receiveShadow = true;
+
   constructor(
     geometry: BufferGeometry,
     material: Material,
@@ -226,6 +230,7 @@ export class MergedRows {
     geometry.boundingSphere = sphereRowsSortBy(rows);
     const around = new Box3().setFromArray(merged.positions).getBoundingSphere(new Sphere());
     this.mesh = new MergedMesh(geometry, material, around);
+    this.mesh.renderOrder = rows[0]?.renderOrder ?? PART_RENDER_ORDER;
     this.mesh.onAfterRender = (_renderer, scene: Scene): void => {
       if (scene.overrideMaterial !== null) return;
       dropUploadedArrays(geometry);
