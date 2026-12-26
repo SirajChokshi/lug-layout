@@ -67,6 +67,7 @@ export class BlockKeeper {
   private readonly ringCapacity: number;
   private readonly ringEdge: Int32Array;
   private readonly ringStartS: Float64Array;
+  private readonly ringFloor: Int32Array;
   private readonly ringHead: Int32Array;
   private readonly ringNext: Int32Array;
   private readonly frontSeq: Int32Array;
@@ -97,6 +98,7 @@ export class BlockKeeper {
     this.ringCapacity = 2 * graph.edgeCount + 8;
     this.ringEdge = new Int32Array(trainCapacity * this.ringCapacity);
     this.ringStartS = new Float64Array(trainCapacity * this.ringCapacity);
+    this.ringFloor = new Int32Array(trainCapacity);
     this.ringHead = new Int32Array(trainCapacity);
     this.ringNext = new Int32Array(trainCapacity);
     this.frontSeq = new Int32Array(trainCapacity);
@@ -114,14 +116,12 @@ export class BlockKeeper {
   place(train: number, trains: KeeperTrainBodies, switchStates: Uint8Array): void {
     if (this.placed[train] === 1) throw new Error(`train ${train} is already placed`);
     trains.solveBody(train);
-    const frontEdge = trains.trainEdge[train] ?? 0;
-    const frontOffsetLdu = trains.trainOffset[train] ?? 0;
     const lengthLdu = trains.trainBodyLength[train] ?? 0;
     const { graph, edgeLengthLdu } = this.blocks;
     const body = this.route;
     let count = 0;
-    let edge = frontEdge;
-    let covered = frontOffsetLdu;
+    let edge = trains.trainEdge[train] ?? 0;
+    let covered = trains.trainOffset[train] ?? 0;
     body[count++] = edge;
     while (covered < lengthLdu) {
       const behind = nextEdge(graph, reverseEdge(edge), switchStates);
@@ -136,16 +136,22 @@ export class BlockKeeper {
         throw new Error(`train ${train} overlaps track held by train ${owner}`);
       }
     }
-    this.ringHead[train] = 0;
-    this.ringNext[train] = 0;
-    this.placed[train] = 1;
     this.mode[train] = MODE_MANUAL;
-    let startS = lengthLdu - frontOffsetLdu;
-    for (let i = 1; i < count; i++) startS -= edgeLengthLdu[body[i] ?? 0] ?? 0;
+    this.holdBody(train, count, trains);
+    for (let i = 0; i < count; i++) this.checkBodiesApart(train, body[i] ?? 0, trains);
+  }
+
+  private holdBody(train: number, count: number, trains: KeeperTrainBodies): void {
+    const body = this.route;
+    this.ringFloor[train] = this.ringCapacity;
+    this.ringHead[train] = this.ringCapacity;
+    this.ringNext[train] = this.ringCapacity;
+    this.placed[train] = 1;
+    let startS = (trains.trainBodyLength[train] ?? 0) - (trains.trainOffset[train] ?? 0);
+    for (let i = 1; i < count; i++) startS -= this.blocks.edgeLengthLdu[body[i] ?? 0] ?? 0;
     this.heldEndS[train] = startS;
     for (let i = count - 1; i >= 0; i--) this.append(train, body[i] ?? 0);
     this.frontSeq[train] = (this.ringNext[train] ?? 1) - 1;
-    for (let i = 0; i < count; i++) this.checkBodiesApart(train, body[i] ?? 0, trains);
   }
 
   private checkBodiesApart(train: number, edge: number, trains: KeeperTrainBodies): void {
@@ -164,14 +170,33 @@ export class BlockKeeper {
     }
   }
 
-  reseat(train: number, trains: KeeperTrainBodies, switchStates: Uint8Array): void {
-    const mode = this.mode[train] ?? MODE_MANUAL;
-    const target = this.targetBlock[train] ?? NO_BLOCK;
+  turnRound(train: number, trains: KeeperTrainBodies): void {
+    trains.solveBody(train);
+    const count = this.turnedBody(train, trains);
     while ((this.ringNext[train] ?? 0) > (this.ringHead[train] ?? 0)) this.dropOldest(train);
-    this.placed[train] = 0;
-    this.place(train, trains, switchStates);
-    this.targetBlock[train] = target;
-    this.mode[train] = mode === MODE_REVERSING || mode === MODE_ROUTED ? MODE_WAITING : mode;
+    this.holdBody(train, count, trains);
+    const mode = this.mode[train];
+    if (mode === MODE_REVERSING || mode === MODE_ROUTED) this.mode[train] = MODE_WAITING;
+  }
+
+  private turnedBody(train: number, trains: KeeperTrainBodies): number {
+    const nose = trains.trainEdge[train] ?? 0;
+    const lengthLdu = trains.trainBodyLength[train] ?? 0;
+    const next = this.ringNext[train] ?? 0;
+    let seq = this.ringHead[train] ?? 0;
+    while (seq < next && this.ringEdge[this.slot(train, seq)] !== reverseEdge(nose)) seq++;
+    if (seq === next) {
+      throw new Error(`train ${train} turned onto edge ${nose}, which it does not hold`);
+    }
+    let count = 0;
+    let covered = trains.trainOffset[train] ?? 0;
+    this.route[count++] = nose;
+    while (covered < lengthLdu && ++seq < next) {
+      const edge = reverseEdge(this.ringEdge[this.slot(train, seq)] ?? 0);
+      this.route[count++] = edge;
+      covered += this.blocks.edgeLengthLdu[edge] ?? 0;
+    }
+    return count;
   }
 
   followLines(lines: LineFollower): void {
@@ -329,6 +354,10 @@ export class BlockKeeper {
     const owner = this.placementOwner[placement] ?? NO_TRAIN;
     if (owner !== train) return owner;
     if ((this.placementHolders[placement] ?? 0) < 2) return NO_TRAIN;
+    return this.firstHolderBut(train, placement);
+  }
+
+  private firstHolderBut(train: number, placement: number): number {
     for (let other = 0; other < this.trainCapacity; other++) {
       if (other !== train && this.holds(other, placement)) return other;
     }
@@ -448,12 +477,16 @@ export class BlockKeeper {
       const block = this.blocks.placementBlock[placement] ?? 0;
       this.blockHeldPieces[block] = (this.blockHeldPieces[block] ?? 0) - 1;
     } else if (this.placementOwner[placement] === train) {
-      this.placementOwner[placement] = this.otherHolder(placement, train);
+      this.placementOwner[placement] = this.firstHolderBut(train, placement);
     }
   }
 
   private slot(train: number, seq: number): number {
     return train * this.ringCapacity + (seq % this.ringCapacity);
+  }
+
+  private endS(at: number): number {
+    return (this.ringStartS[at] ?? 0) + (this.blocks.edgeLengthLdu[this.ringEdge[at] ?? 0] ?? 0);
   }
 
   private frontSlot(train: number): number {
@@ -481,6 +514,7 @@ export class BlockKeeper {
     this.ringStartS[at] = startS;
     this.heldEndS[train] = startS + (this.blocks.edgeLengthLdu[edge] ?? 0);
     this.ringNext[train] = next + 1;
+    this.ringFloor[train] = Math.max(this.ringFloor[train] ?? 0, next + 1 - this.ringCapacity);
     this.hold(train, edge);
   }
 
@@ -499,17 +533,30 @@ export class BlockKeeper {
   }
 
   private releaseBehind(train: number, trains: KeeperTrainBodies): void {
-    const { edgeLengthLdu } = this.blocks;
-    const sTail =
-      (this.ringStartS[this.frontSlot(train)] ?? 0) +
-      (trains.trainOffset[train] ?? 0) -
-      (trains.trainBodyLength[train] ?? 0);
+    const sTail = this.tailS(train, trains);
     while ((this.ringHead[train] ?? 0) < (this.frontSeq[train] ?? 0)) {
-      const head = this.slot(train, this.ringHead[train] ?? 0);
-      const endS = (this.ringStartS[head] ?? 0) + (edgeLengthLdu[this.ringEdge[head] ?? 0] ?? 0);
-      if (endS + BLOCK_CLEARANCE_LDU > sTail) break;
+      if (this.endS(this.slot(train, this.ringHead[train] ?? 0)) + BLOCK_CLEARANCE_LDU > sTail) {
+        break;
+      }
       this.dropOldest(train);
     }
+  }
+
+  private holdBehind(train: number, switchStates: Uint8Array): boolean {
+    const head = this.ringHead[train] ?? 0;
+    const before = this.slot(train, head - 1);
+    if (head === this.ringFloor[train]) {
+      const at = this.slot(train, head);
+      const behind = nextEdge(this.blocks.graph, reverseEdge(this.ringEdge[at] ?? 0), switchStates);
+      if (behind === NO_EDGE) return false;
+      const edge = reverseEdge(behind);
+      this.ringEdge[before] = edge;
+      this.ringStartS[before] = (this.ringStartS[at] ?? 0) - (this.blocks.edgeLengthLdu[edge] ?? 0);
+      this.ringFloor[train] = head - 1;
+    }
+    this.ringHead[train] = head - 1;
+    this.hold(train, this.ringEdge[before] ?? 0);
+    return true;
   }
 
   private extendAhead(train: number, trains: KeeperTrains, switchStates: Uint8Array): void {
@@ -564,17 +611,11 @@ export class BlockKeeper {
   private tailSlot(train: number, sTail: number): number {
     let seq = this.ringHead[train] ?? 0;
     const front = this.frontSeq[train] ?? 0;
-    while (seq < front) {
-      const at = this.slot(train, seq);
-      const end =
-        (this.ringStartS[at] ?? 0) + (this.blocks.edgeLengthLdu[this.ringEdge[at] ?? 0] ?? 0);
-      if (end > sTail) break;
-      seq++;
-    }
+    while (seq < front && this.endS(this.slot(train, seq)) <= sTail) seq++;
     return this.slot(train, seq);
   }
 
-  roomBehind(
+  takeBack(
     train: number,
     distanceLdu: number,
     trains: KeeperTrainBodies,
@@ -582,20 +623,31 @@ export class BlockKeeper {
   ): boolean {
     trains.solveBody(train);
     this.locateFront(train, trains.trainEdge[train] ?? 0);
+    const held = this.ringHead[train] ?? 0;
     const sTail = this.tailS(train, trains);
-    const at = this.tailSlot(train, sTail);
-    let edge = this.ringEdge[at] ?? 0;
-    let hi = sTail - (this.ringStartS[at] ?? 0);
-    let lo = hi - distanceLdu;
-    for (;;) {
-      if (this.bodyBetween(train, edge, lo, hi, trains)) return false;
-      if (lo >= 0) return true;
-      const behind = nextEdge(this.blocks.graph, reverseEdge(edge), switchStates);
-      if (behind === NO_EDGE) return true;
-      edge = reverseEdge(behind);
-      hi = this.blocks.edgeLengthLdu[edge] ?? 0;
-      lo += hi;
+    const sBack = sTail - distanceLdu;
+    while ((this.ringStartS[this.slot(train, this.ringHead[train] ?? 0)] ?? 0) > sBack) {
+      if (!this.holdBehind(train, switchStates)) break;
     }
+    if (this.isClear(train, sBack, sTail, trains)) return true;
+    while ((this.ringHead[train] ?? 0) < held) this.dropOldest(train);
+    return false;
+  }
+
+  private isClear(train: number, fromS: number, toS: number, trains: KeeperTrainBodies): boolean {
+    const front = this.frontSeq[train] ?? 0;
+    for (let seq = this.ringHead[train] ?? 0; seq <= front; seq++) {
+      const at = this.slot(train, seq);
+      const start = this.ringStartS[at] ?? 0;
+      if (start >= toS) break;
+      const end = this.endS(at);
+      if (end <= fromS) continue;
+      const edge = this.ringEdge[at] ?? 0;
+      if (this.bodyBetween(train, edge, fromS - start, Math.min(toS, end) - start, trains)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private bodyBetween(
