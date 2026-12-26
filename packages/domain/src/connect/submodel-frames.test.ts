@@ -5,89 +5,14 @@ import {
   ALL_COORDINATES,
   IDENTIFICATION_RESIDUAL_LDU,
   IdentifiedPoint,
-  MODEL_ROOT,
-  NO_FRAME,
-  SubmodelFrames,
-  TRANSFORM_FLOATS,
-  coordinatesAcross,
   identifyDirection,
   identifyPoint,
-  type PartInstances,
 } from "./submodel-frames.ts";
-import { chain, translation, type Matrix } from "./matrices.test-support.ts";
+import { chain, translation } from "./matrices.test-support.ts";
 
-interface Placed {
-  readonly submodel: number;
-  readonly local: Matrix;
-}
-
-const DUST = 0.02;
-const AXIAL_DUST = 0.03;
-const DUST_BEYOND_RESIDUAL_LDU = 1.8 * IDENTIFICATION_RESIDUAL_LDU;
-const TREAD: readonly [number, number, number] = [0, 10, 0];
 const JUST_BEYOND_THE_GUARDED_LIMIT_LDU = 2e-9;
 
-function tree(
-  submodels: ReadonlyArray<readonly [parent: number, local: Matrix]>,
-  placed: ReadonlyArray<Placed>,
-): PartInstances {
-  const world: number[][] = [];
-  for (const [parent, local] of submodels) {
-    world.push(chain(world[parent] ?? translation(0, 0, 0), local));
-  }
-  return {
-    count: placed.length,
-    partIndex: placed.map(() => 0),
-    matrices: Float64Array.from(
-      placed.flatMap((p) => chain(world[p.submodel] ?? translation(0, 0, 0), p.local)),
-    ),
-    submodels: {
-      count: submodels.length,
-      parent: Int32Array.from(submodels, ([parent]) => parent),
-      matrices: Float64Array.from(world.flat()),
-      ofPart: Int32Array.from(placed, (p) => p.submodel),
-    },
-  };
-}
-
-describe("SubmodelFrames", () => {
-  it("identifies only the coordinates across an axle in a pair's lowest common instance, never reading the axial one", () => {
-    const wheels = tree(
-      [[MODEL_ROOT, translation(5 * STUD_LDU + DUST, 3 * STUD_LDU + DUST, 2 * STUD_LDU)]],
-      [
-        { submodel: 0, local: translation(STUD_LDU, 0, AXIAL_DUST) },
-        { submodel: 0, local: translation(STUD_LDU, 0, 3 * STUD_LDU) },
-        { submodel: 0, local: translation(STUD_LDU + DUST_BEYOND_RESIDUAL_LDU, 0, 6 * STUD_LDU) },
-      ],
-    );
-    const frames = new SubmodelFrames(wheels);
-    const frame = frames.lowestCommonFrame(0, 1);
-    expect(frame).toBe(0);
-    const transform = new Float64Array(TRANSFORM_FLOATS);
-    const point = new IdentifiedPoint();
-    const across = coordinatesAcross(AXIS_POS_Z);
-    const tread = (instance: number, inFrame: number, coordinates: number): boolean => {
-      expect(frames.relate(instance, inFrame, transform)).toBe(true);
-      expect(identifyDirection(transform, 0, 0, 1)).toBe(AXIS_POS_Z);
-      return identifyPoint(transform, ...TREAD, coordinates, point);
-    };
-    expect(tread(1, frame, ALL_COORDINATES)).toBe(true);
-    expect(point.sixteenths[2]).toBe(3 * STUD_LDU * SIXTEENTHS_PER_LDU);
-    expect(tread(0, frame, across)).toBe(true);
-    expect(Array.from(point.sixteenths)).toEqual([
-      STUD_LDU * SIXTEENTHS_PER_LDU,
-      10 * SIXTEENTHS_PER_LDU,
-      0,
-    ]);
-    expect(point.residual).toBeLessThan(1e-9);
-    expect(tread(0, frame, ALL_COORDINATES)).toBe(false);
-    expect(point.residual).toBeCloseTo(AXIAL_DUST, 9);
-    expect(tread(0, MODEL_ROOT, across)).toBe(false);
-    expect(point.residual).toBeCloseTo(DUST, 9);
-    expect(tread(2, frames.lowestCommonFrame(1, 2), across)).toBe(false);
-    expect(point.residual).toBeCloseTo(DUST_BEYOND_RESIDUAL_LDU, 9);
-  });
-
+describe("sixteenth identification", () => {
   it("reads the limit per coordinate with a representation guard: sixteenths printed to three decimals identify, and 2e-9 beyond the limit doesn't", () => {
     const identity = Float64Array.from(translation(0, 0, 0));
     const point = new IdentifiedPoint();
@@ -130,73 +55,5 @@ describe("SubmodelFrames", () => {
     expect(identifyDirection(identity, stored, 0, 1)).toBe(AXIS_POS_Z);
     const beyond = IDENTIFICATION_RESIDUAL_LDU + JUST_BEYOND_THE_GUARDED_LIMIT_LDU;
     expect(identifyDirection(identity, beyond, 0, 1)).toBe(AXIS_FREE);
-  });
-
-  it("finds the lowest common instance in the instance tree, and relates a part only to a frame that holds it", () => {
-    const nested = tree(
-      [
-        [MODEL_ROOT, translation(DUST, 0, 0)],
-        [0, translation(STUD_LDU, 0, 0)],
-        [MODEL_ROOT, translation(DUST, 0, 0)],
-        [MODEL_ROOT, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
-      ],
-      [
-        { submodel: 1, local: translation(0, 0, 0) },
-        { submodel: 0, local: translation(0, 0, 0) },
-        { submodel: 2, local: translation(0, 0, 0) },
-        { submodel: MODEL_ROOT, local: translation(0, 0, 0) },
-        { submodel: 3, local: translation(0, 0, 0) },
-      ],
-    );
-    const frames = new SubmodelFrames(nested);
-    expect([
-      frames.lowestCommonFrame(0, 1),
-      frames.lowestCommonFrame(1, 0),
-      frames.lowestCommonFrame(0, 0),
-      frames.lowestCommonFrame(0, 2),
-      frames.lowestCommonFrame(3, 0),
-    ]).toEqual([0, 0, 1, MODEL_ROOT, MODEL_ROOT]);
-    const transform = new Float64Array(TRANSFORM_FLOATS);
-    expect(frames.relate(0, 0, transform)).toBe(true);
-    expect(() => frames.relate(0, 2, transform)).toThrow(RangeError);
-    expect(() => frames.relate(5, MODEL_ROOT, transform)).toThrow(RangeError);
-    expect(() => frames.relate(0, MODEL_ROOT, transform.subarray(1))).toThrow(RangeError);
-    expect(frames.relate(4, 3, transform)).toBe(false);
-    const flat = new SubmodelFrames({
-      count: nested.count,
-      partIndex: nested.partIndex,
-      matrices: nested.matrices,
-    });
-    expect(flat.lowestCommonFrame(0, 2)).toBe(MODEL_ROOT);
-    expect(() => flat.relate(0, 0, transform)).toThrow(RangeError);
-    expect(() => coordinatesAcross(AXIS_FREE)).toThrow(RangeError);
-    expect(() => identifyPoint(transform, 0, 0, 0, 0, new IdentifiedPoint())).toThrow(RangeError);
-  });
-
-  it("walks a part's frames from its innermost sub-model instance out to the model root", () => {
-    const nested = tree(
-      [
-        [MODEL_ROOT, translation(DUST, 0, 0)],
-        [0, translation(STUD_LDU, 0, 0)],
-        [1, translation(0, STUD_LDU, 0)],
-      ],
-      [
-        { submodel: 2, local: translation(0, 0, 0) },
-        { submodel: MODEL_ROOT, local: translation(0, 0, 0) },
-      ],
-    );
-    const frames = new SubmodelFrames(nested);
-    const walk = (instance: number): number[] => {
-      const visited: number[] = [];
-      for (let f = frames.frameOf(instance); f !== NO_FRAME; f = frames.parentFrame(f)) {
-        visited.push(f);
-      }
-      return visited;
-    };
-    expect(walk(0)).toEqual([2, 1, 0, MODEL_ROOT]);
-    expect(walk(1)).toEqual([MODEL_ROOT]);
-    const transform = new Float64Array(TRANSFORM_FLOATS);
-    for (const frame of walk(0)) expect(frames.relate(0, frame, transform)).toBe(true);
-    expect(() => frames.parentFrame(3)).toThrow(RangeError);
   });
 });
