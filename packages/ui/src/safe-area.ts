@@ -4,6 +4,7 @@ import { useEffect } from "react";
 const FRAME_PANELS = [
   ".chrome",
   ".hotbar-dock",
+  ".touch-selection",
   ".tool-outcome-overlay",
   ".showcase-bar",
   "footer",
@@ -35,10 +36,22 @@ export function useSafeArea(camera: IEditorCamera, root: HTMLElement | null): vo
     };
     const observer = new ResizeObserver(measure);
     for (const element of root.querySelectorAll(OVERLAY_PANELS)) observer.observe(element);
+    const changes = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of [...record.addedNodes, ...record.removedNodes]) {
+          if (!(node instanceof Element) || !node.matches(".touch-selection")) continue;
+          if (node.isConnected) observer.observe(node);
+          else observer.unobserve(node);
+          measure();
+        }
+      }
+    });
+    changes.observe(root, { childList: true });
     window.addEventListener("resize", measure);
     measure();
     return () => {
       observer.disconnect();
+      changes.disconnect();
       window.removeEventListener("resize", measure);
     };
   }, [camera, root]);

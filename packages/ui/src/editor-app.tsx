@@ -90,6 +90,7 @@ import { SidePanel } from "./side-panel.tsx";
 import { Toasts } from "./toasts.tsx";
 import { StationMarks, SwitchLevers } from "./switch-levers.tsx";
 import { SwitchRoutes } from "./switch-routes.tsx";
+import { TouchSelection } from "./touch-selection.tsx";
 import { TrainTags } from "./train-tags.tsx";
 import { TrackToolSection } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
@@ -645,6 +646,27 @@ function EditorShell({
           </>
         )}
       </LiveSnapshot>
+      <TouchSelection
+        editor={editor}
+        input={input}
+        play={playSnapshot}
+        narrow={narrow}
+        editing={mode !== "play" && !showcaseOn}
+        onEditorAction={runAction}
+        onShowSelection={() => {
+          panels.setOpen("side", true);
+          if (narrow) setDrawer("side");
+          requestAnimationFrame(() => {
+            const section = document.querySelector<HTMLDetailsElement>(
+              ".side-panel .selection-panel",
+            );
+            if (!section) return;
+            section.open = true;
+            section.scrollIntoView({ block: "start" });
+            section.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+          });
+        }}
+      />
       <Toasts notices={notices} />
       <header className="chrome">
         <div className="menubar">

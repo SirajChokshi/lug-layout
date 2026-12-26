@@ -13742,6 +13742,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ selectionRefusal: refusal });
       return;
     }
+    if (this.selection.child) {
+      this.select([...this.selection.acting, picked]);
+      return;
+    }
     this.selection.toggle(picked, this.grouping.withGroups([picked]));
     this.showSelection();
   }
