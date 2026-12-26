@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 77;
+export const LAYOUT_PROTOCOL = 78;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -379,6 +379,11 @@ const INT32_MIN = -(2 ** 31);
 const INT32_MAX = 2 ** 31 - 1;
 const UINT32_MAX = 2 ** 32 - 1;
 export const NOT_JOINED = 0xffffffff;
+
+export interface KernelJoinTarget {
+  readonly index: number;
+  readonly distanceLdu: number;
+}
 
 export interface NetworkAmongEnd {
   readonly pose: Pose16;
@@ -3275,6 +3280,42 @@ export class LayoutKernel {
     const ints = this.memoryInts();
     for (let k = 0; k < count; k++) this.planFound[k] = ints[out + k] ?? 0;
     return this.planFound;
+  }
+
+  trackJoinTargets(
+    ends: ReadonlyArray<Pose16>,
+    curve: Zeta16,
+    from: number | null,
+  ): ReadonlyArray<ReadonlyArray<KernelJoinTarget>> {
+    const words = new Uint32Array(NETWORK_POSITION_WORDS + ends.length * NETWORK_POSE_WORDS);
+    writeNetworkCoefficients(words, 0, curve);
+    ends.forEach((end, index) => {
+      writeNetworkPose(words, NETWORK_POSITION_WORDS + index * NETWORK_POSE_WORDS, end);
+    });
+    this.stageWords(words);
+    const count = this.exports.brr_layout_track_join_targets(
+      from === null ? UINT32_MAX : from,
+      words.length,
+    );
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const memory = this.memoryWords();
+    const view = new DataView(memory.buffer);
+    const result: KernelJoinTarget[][] = [];
+    let at = out;
+    while (at < out + count) {
+      const length = memory[at++] ?? 0;
+      const targets: KernelJoinTarget[] = [];
+      for (let k = 0; k < length; k++) {
+        targets.push({
+          index: memory[at] ?? 0,
+          distanceLdu: view.getFloat64((at + 1) * 4, true),
+        });
+        at += 3;
+      }
+      result.push(targets);
+    }
+    return result;
   }
 
   curveOutlineCrossesSeam(): boolean {
