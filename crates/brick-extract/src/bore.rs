@@ -1843,6 +1843,7 @@ mod tests {
             color: 16,
             points,
             double_sided: true,
+            unclipped: false,
         }
     }
 

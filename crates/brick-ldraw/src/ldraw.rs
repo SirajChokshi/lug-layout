@@ -14,6 +14,10 @@ pub enum Line {
     Certify(Winding),
     NoCertify,
     SetWinding(Winding),
+    SetClipping {
+        clips: bool,
+        winding: Option<Winding>,
+    },
     InvertNext,
     Subfile {
         color: u32,
@@ -259,31 +263,52 @@ fn points<const N: usize>(numbers: &[f64]) -> [Vec3; N] {
     out
 }
 
-fn parse_winding(token: Option<&&str>) -> Winding {
-    match token.map(|t| t.to_ascii_uppercase()) {
-        Some(t) if t == "CW" => Winding::Cw,
-        _ => Winding::Ccw,
+fn winding_word(word: &str) -> Option<Winding> {
+    match word {
+        "CW" => Some(Winding::Cw),
+        "CCW" => Some(Winding::Ccw),
+        _ => None,
+    }
+}
+
+fn clipping_word(word: &str) -> Option<bool> {
+    match word {
+        "CLIP" => Some(true),
+        "NOCLIP" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_bfc(words: &[&str]) -> Option<Line> {
+    let words: Vec<String> = words.iter().map(|word| word.to_ascii_uppercase()).collect();
+    let first = words.first()?.as_str();
+    let second = words.get(1).map(String::as_str);
+    match first {
+        "CERTIFY" => Some(Line::Certify(
+            second.and_then(winding_word).unwrap_or(Winding::Ccw),
+        )),
+        "NOCERTIFY" => Some(Line::NoCertify),
+        "INVERTNEXT" => Some(Line::InvertNext),
+        _ => match (winding_word(first), clipping_word(first)) {
+            (Some(winding), _) => Some(match second.and_then(clipping_word) {
+                Some(clips) => Line::SetClipping {
+                    clips,
+                    winding: Some(winding),
+                },
+                None => Line::SetWinding(winding),
+            }),
+            (None, Some(clips)) => Some(Line::SetClipping {
+                clips,
+                winding: second.and_then(winding_word),
+            }),
+            (None, None) => None,
+        },
     }
 }
 
 fn parse_meta(tokens: &[&str], header: &mut Header) -> Option<Line> {
     match tokens.first().copied() {
-        Some("BFC") => {
-            let rest: Vec<String> = tokens[1..].iter().map(|t| t.to_ascii_uppercase()).collect();
-            match rest.first().map(String::as_str) {
-                Some("CERTIFY") => Some(Line::Certify(parse_winding(tokens.get(2)))),
-                Some("NOCERTIFY") => Some(Line::NoCertify),
-                Some("INVERTNEXT") => Some(Line::InvertNext),
-                Some("CCW") => Some(Line::SetWinding(Winding::Ccw)),
-                Some("CW") => Some(Line::SetWinding(Winding::Cw)),
-                Some("CLIP") | Some("NOCLIP") => match rest.get(1).map(String::as_str) {
-                    Some("CW") => Some(Line::SetWinding(Winding::Cw)),
-                    Some("CCW") => Some(Line::SetWinding(Winding::Ccw)),
-                    _ => None,
-                },
-                _ => None,
-            }
-        }
+        Some("BFC") => parse_bfc(&tokens[1..]),
         Some("Name:") => {
             header.name = tokens[1..].join(" ");
             None
@@ -573,7 +598,9 @@ pub fn rereferenced_subfile_line(text: &str, reference: &str) -> Option<String> 
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, recolored_subfile_line, rereferenced_subfile_line, Line, PrintedDecimal};
+    use super::{
+        parse, recolored_subfile_line, rereferenced_subfile_line, Line, PrintedDecimal, Winding,
+    };
 
     fn translation_of(line: &str) -> ([Option<PrintedDecimal>; 3], [f64; 3]) {
         match parse(line).lines.as_slice() {
@@ -586,6 +613,25 @@ mod tests {
                 [matrix.m[3], matrix.m[7], matrix.m[11]],
             ),
             other => panic!("expected one subfile line, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_clipping_statement_turns_clipping_on_or_off_and_may_set_the_winding_with_it() {
+        let clipping = |clips, winding| Line::SetClipping { clips, winding };
+        let cases = [
+            ("0 BFC NOCLIP", clipping(false, None)),
+            ("0 BFC CLIP", clipping(true, None)),
+            ("0 BFC CLIP CW", clipping(true, Some(Winding::Cw))),
+            ("0 BFC CLIP CCW", clipping(true, Some(Winding::Ccw))),
+            ("0 BFC CW CLIP", clipping(true, Some(Winding::Cw))),
+            ("0 BFC CCW NOCLIP", clipping(false, Some(Winding::Ccw))),
+            ("0 BFC noclip", clipping(false, None)),
+            ("0 BFC CW", Line::SetWinding(Winding::Cw)),
+            ("0 BFC CCW", Line::SetWinding(Winding::Ccw)),
+        ];
+        for (line, expected) in cases {
+            assert_eq!(parse(line).lines, [expected], "{line}");
         }
     }
 

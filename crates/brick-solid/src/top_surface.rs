@@ -1282,6 +1282,7 @@ mod tests {
             color: 16,
             points,
             double_sided: false,
+            unclipped: false,
         }
     }
 

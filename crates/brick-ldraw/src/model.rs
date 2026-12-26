@@ -846,6 +846,14 @@ fn line_text(line: &Line) -> String {
         Line::NoCertify => "0 BFC NOCERTIFY".to_string(),
         Line::SetWinding(crate::ldraw::Winding::Ccw) => "0 BFC CCW".to_string(),
         Line::SetWinding(crate::ldraw::Winding::Cw) => "0 BFC CW".to_string(),
+        Line::SetClipping { clips, winding } => {
+            let clip = if *clips { "0 BFC CLIP" } else { "0 BFC NOCLIP" };
+            match winding {
+                Some(crate::ldraw::Winding::Ccw) => format!("{clip} CCW"),
+                Some(crate::ldraw::Winding::Cw) => format!("{clip} CW"),
+                None => clip.to_string(),
+            }
+        }
         Line::InvertNext => "0 BFC INVERTNEXT".to_string(),
         Line::Subfile {
             color,
@@ -1000,6 +1008,7 @@ fn path_part_text(section: &Section, lines: &[Line]) -> String {
             Line::Certify(_)
             | Line::NoCertify
             | Line::SetWinding(_)
+            | Line::SetClipping { .. }
             | Line::InvertNext
             | Line::Edge { .. } => {}
         }

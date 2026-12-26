@@ -1476,6 +1476,7 @@ mod tests {
                 color: INHERIT_COLOR,
                 points,
                 double_sided: true,
+                unclipped: false,
             });
         }
     }

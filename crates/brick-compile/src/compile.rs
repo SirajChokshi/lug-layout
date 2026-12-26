@@ -23,7 +23,8 @@ pub const MODIFIED_NOTE: &str =
     "Modified from LDraw: sub-files flattened, BFC winding resolved, studs extracted, converted to +Y up";
 
 pub fn modified_note(lod: Lod) -> String {
-    const LOW_PRIMITIVES: &str = "8-segment p/8 primitives used where LDraw provides them";
+    const LOW_PRIMITIVES: &str =
+        "8-segment p/8 primitives used where LDraw provides them and they open no gap";
     match lod {
         Lod::Standard => MODIFIED_NOTE.to_string(),
         Lod::Low => format!("{MODIFIED_NOTE}, {LOW_PRIMITIVES}"),
@@ -307,7 +308,9 @@ pub fn compile_part<L: Library>(
         Lod::Standard => {
             Flattener::new(library, options.lod, &options.stud_primitives).exact_geometry()
         }
-        Lod::Low | Lod::Far => Flattener::new(library, options.lod, &options.stud_primitives),
+        Lod::Low | Lod::Far => {
+            Flattener::new(library, options.lod, &options.stud_primitives).keeping_closed()
+        }
     };
     let path =
         flattener
