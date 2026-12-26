@@ -38078,6 +38078,20 @@ it("a fill of a user's own 3811 held at 0° and pressed on the same plate laid a
   });
 }, 120_000);
 
+it("picking a model up again after a fill, with the pointer still over the library, says it is being placed rather than what the last fill laid", async () => {
+  const { editor, backend } = await startEditor([]);
+  await chosen(editor, ROAD_STRAIGHT);
+  const first = toolHints(editor.snapshot()).title;
+  dragFill(editor, backend, [0, 0], [1300, 10]);
+  const filled = toolHints(editor.snapshot()).title;
+  editor.pointerLeave();
+  editor.chooseItem(null);
+  await chosen(editor, ROAD_STRAIGHT);
+
+  expect(filled).toMatch(/^Filled /u);
+  expect(toolHints(editor.snapshot()).title).toBe(first);
+}, 120_000);
+
 it("a fill of a user's brick pressed where a 45° camera's ray reaches the table under the same brick raised on a stack starts on the table where a click at the press would, not on the raised brick's lattice", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, frame } = await startEditor([], new BundleDirectoryFetcher(), [
