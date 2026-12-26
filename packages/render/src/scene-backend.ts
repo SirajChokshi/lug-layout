@@ -435,7 +435,7 @@ export interface ISceneBackend {
   ): void;
   deleteVehicle(vehicle: number): void;
   setView(view: Float64Array): void;
-  resize(width: number, height: number): void;
+  resize(width: number, height: number, pixelRatio?: number): void;
   renderFrame(out: FrameStats): void;
   needsFrame(): boolean;
   waitForGpu(): Promise<void>;

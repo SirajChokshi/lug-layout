@@ -6062,7 +6062,7 @@ export class Editor implements IEditor, IEditedWorld {
         ...this.tracks.view(),
         credits: { partFiles: 0, partFilesLod: EDITOR_LOD, models: catalog.credits },
       });
-      this.frames.start(canvas, (error) =>
+      this.frames.start(canvas, options, (error) =>
         this.update({ status: "stopped", error: String(error) }),
       );
       void this.startFarTier();
