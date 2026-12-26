@@ -456,16 +456,27 @@
 
 .tool-title {
   position: relative;
-  display: block;
+  display: flex;
   flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
   font-weight: var(--weight-strong);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.tool-title:has(~ .tool-hints) {
+  max-inline-size: 50%;
+}
+
+.tool-name,
 .tool-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-detail {
+  flex: none;
+  max-inline-size: 70%;
   margin-inline-start: var(--space-4);
   color: var(--tone);
   font-weight: var(--weight-medium);
@@ -647,6 +658,10 @@
   button kbd {
     display: none;
   }
+
+  .tool-title:has(~ .tool-hints) {
+    max-inline-size: 100%;
+  }
 }
 
 .tool-gesture {
@@ -681,12 +696,15 @@
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--border-chrome);
   font-size: var(--text-small);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .tool-outcome {
+  --outcome-lines: 2;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--outcome-lines);
+  line-clamp: var(--outcome-lines);
   --outcome-tone: var(--status-ok);
   border-radius: var(--radius-sm);
   background: var(--surface-panel-solid);
@@ -695,6 +713,9 @@
 }
 
 .editor[data-layout="narrow"] .tool-outcome {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
   white-space: normal;
   text-wrap: balance;
 }
@@ -715,7 +736,6 @@
 }
 
 .tool-outcome-detail {
-  margin-inline-start: var(--space-3);
   color: var(--text-secondary);
 }
 

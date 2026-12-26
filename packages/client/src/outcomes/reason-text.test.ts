@@ -53,6 +53,16 @@ it.each<[Reason, string]>([
   [reason(CORE_REASON.collides, [{ kind: "core:placement", id: "9" }]), "Overlaps something"],
   [reason(CORE_REASON.noSupport), "Nothing here to rest on"],
   [
+    reason(CORE_REASON.noSupport, [], { detail: "2 of 112 have nothing to rest on" }),
+    "2 of 112 have nothing to rest on",
+  ],
+  [
+    reason(CORE_REASON.collides, [garage], {
+      remedies: [{ code: CORE_REMEDY.clear, subjects: [] }],
+    }),
+    "Overlaps 10264-1 Corner Garage · move or delete it first",
+  ],
+  [
     reason(REASON.replaceStrands, [curve]),
     "Can't replace the plates under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
   ],
