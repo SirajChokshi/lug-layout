@@ -27175,6 +27175,216 @@ it("decides assist over an import whose studs are being checked from its connect
   });
 }, 120_000);
 
+const MY_WALLED_MODULE_FILE = "my-walled-module.ldr";
+const OWN_BASEPLATE_Z = 1_600;
+const OWN_RUN_Z = 2_400;
+const PUT_DOWN_AT: readonly [number, number] = [2_560, OWN_BASEPLATE_Z];
+
+function myWalledModule(): Uint8Array {
+  const wall = Array.from(
+    { length: 8 },
+    (_, brick) => `1 4 0 -24 ${80 * brick - 280} 0 0 1 0 1 0 -1 0 0 3001.dat`,
+  );
+  return usersBricks(MY_WALLED_MODULE_FILE, ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat", ...wall]);
+}
+
+async function importWalledModule(editor: IEditor): Promise<string> {
+  await editor.importModelFile({ name: MY_WALLED_MODULE_FILE, bytes: myWalledModule() });
+  return editor.snapshot().modelImport?.item ?? "";
+}
+
+async function studsChecked(editor: IEditor, studs: StudsLandLaterImporter): Promise<void> {
+  studs.release();
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+}
+
+function heldGroupOf(editor: IEditor) {
+  const { gesture } = editor.snapshot();
+  if (gesture?.kind !== "move" && gesture?.kind !== "paste") return null;
+  const { kind, models, pieces, dx, dz, refusal, placement } = gesture;
+  return { kind, models, pieces, dx, dz, refusal, lifts: placement?.lifts.length };
+}
+
+async function groupJudgedAt(
+  { editor, backend, frame }: Awaited<ReturnType<typeof pierEditorHoldingStuds>>,
+  [x, z]: readonly [number, number],
+) {
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  editor.selectDragMove(0, 0);
+  await settledGesture(editor, frame);
+  return heldGroupOf(editor);
+}
+
+const ON_THE_TABLE = "standing on the table";
+const NOT_PLACED = "not placed anywhere";
+const MEMBERS_FILE = "a member's file";
+const DRAGGED = "a dragged selection";
+
+it.each([
+  [MEMBERS_FILE, NOT_PLACED],
+  [MEMBERS_FILE, ON_THE_TABLE],
+  [DRAGGED, NOT_PLACED],
+  [DRAGGED, ON_THE_TABLE],
+])(
+  "keeps %s with laid track in hand while my own walled module, %s, finishes its stud check, then judges it over that module and beside it, and puts it down, as if it had been picked up after the check",
+  async (inHand, module) => {
+    const started = await pierEditorHoldingStuds(new IDBFactory());
+    const { editor, backend, studs } = started;
+    await placer(editor, backend)(BASEPLATE, 0, OWN_BASEPLATE_Z);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-320, OWN_RUN_Z], [320, OWN_RUN_Z]);
+    const { fileName: name, bytes } = await editor.exportWorld();
+    const item = await importWalledModule(editor);
+    if (module === ON_THE_TABLE) await placer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const pickUp = async () => {
+      if (inHand === MEMBERS_FILE) return editor.addToWorld({ name, bytes });
+      selectAt(editor, backend, 0, OWN_BASEPLATE_Z);
+      backend.aim(0, OWN_RUN_Z);
+      editor.toggleSelected(0, 0);
+      backend.aim(0, OWN_BASEPLATE_Z);
+      return editor.selectDragStart(0, 0, false) === "move";
+    };
+    const putDown = async () => {
+      const over = await groupJudgedAt(started, [0, -800]);
+      const beside = await groupJudgedAt(started, PUT_DOWN_AT);
+      if (inHand === MEMBERS_FILE) editor.click(0, 0, 0);
+      else editor.selectDragEnd(0, 0, 0);
+      return { over, beside, layout: layoutState(editor) };
+    };
+
+    const pickedUp = [await pickUp()];
+    const whileChecking = await groupJudgedAt(started, PUT_DOWN_AT);
+    if (inHand === DRAGGED) editor.pointerLeave();
+    await studsChecked(editor, studs);
+    const landed = heldGroupOf(editor);
+    const heldThrough = await putDown();
+    editor.undo(0);
+    pickedUp.push(await pickUp());
+    const pickedUpAfter = await putDown();
+
+    expect(pickedUp).toEqual([true, true]);
+    expect({
+      waited:
+        whileChecking?.refusal?.includes("a model under the track is still checking") ?? false,
+      landed,
+      overTheModule: heldThrough.over?.refusal?.includes("runs into my-walled-module") ?? false,
+      beside: heldThrough.beside,
+    }).toEqual({
+      waited: module === ON_THE_TABLE,
+      landed: { ...whileChecking, refusal: null },
+      overTheModule: module === ON_THE_TABLE,
+      beside: landed,
+    });
+    expect(heldThrough).toEqual(pickedUpAfter);
+  },
+  120_000,
+);
+
+it("holds the checked module in a pasted copy of my own walled module and a piece of track once its stud check lands, so over a loose baseplate the copy keeps the brick on that plate as a fresh copy does", async () => {
+  const started = await pierEditorHoldingStuds(new IDBFactory());
+  const { editor, backend, studs } = started;
+  studs.release();
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    usersBricks("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  studs.holdAgain();
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-320, OWN_RUN_Z], [320, OWN_RUN_Z]);
+  const place = placer(editor, backend);
+  await place(await importWalledModule(editor), 0, 0);
+  await place(BASEPLATE, 5_120, 120);
+  await place(brick, 5_320, 220);
+  const pasteCopy = () => {
+    selectAt(editor, backend, 200, 0);
+    backend.aim(0, OWN_RUN_Z);
+    editor.toggleSelected(0, 0);
+    editor.copySelection();
+    editor.pasteClipboard();
+  };
+  const overThePlate = [5_120, OWN_RUN_Z / 2] as const;
+
+  pasteCopy();
+  await groupJudgedAt(started, overThePlate);
+  await studsChecked(editor, studs);
+  const heldThrough = await groupJudgedAt(started, overThePlate);
+  editor.cancelGesture();
+  pasteCopy();
+  const pickedUpAfter = await groupJudgedAt(started, overThePlate);
+
+  expect(heldThrough).toEqual(pickedUpAfter);
+  expect(heldThrough).toMatchObject({
+    kind: "paste",
+    models: 1,
+    pieces: 1,
+    refusal: null,
+    lifts: 1,
+  });
+}, 120_000);
+
+it.each(["paste", "move"] as const)(
+  "keeps the grouping and the turn of a grouped baseplate and track during a %s when another model's stud check finishes",
+  async (action) => {
+    const started = await pierEditorHoldingStuds(new IDBFactory());
+    const { editor, backend, studs } = started;
+    await placer(editor, backend)(BASEPLATE, 0, OWN_BASEPLATE_Z);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-320, OWN_RUN_Z], [320, OWN_RUN_Z]);
+    const selectGroup = () => {
+      selectAt(editor, backend, 0, OWN_BASEPLATE_Z);
+      backend.aim(0, OWN_RUN_Z);
+      editor.toggleSelected(0, 0);
+    };
+    selectGroup();
+    editor.groupSelection(0);
+    await placer(editor, backend)(await importWalledModule(editor), 0, 0);
+
+    const pickUpAndTurn = async () => {
+      selectAt(editor, backend, 0, OWN_BASEPLATE_Z);
+      if (action === "paste") {
+        editor.copySelection();
+        editor.pasteClipboard();
+      } else {
+        if (editor.selectDragStart(0, 0, false) !== "move")
+          throw new Error("the drag did not start");
+      }
+      await groupJudgedAt(started, PUT_DOWN_AT);
+      editor.rotate(0, 1);
+      await groupJudgedAt(started, PUT_DOWN_AT);
+    };
+    const putDown = async () => {
+      const held = await groupJudgedAt(started, PUT_DOWN_AT);
+      if (action === "paste") editor.click(0, 0, 0);
+      else editor.selectDragEnd(0, 0, 0);
+      const { groups, laidTrack } = editor.dump();
+      return {
+        held,
+        layout: layoutState(editor),
+        groups: groups.length,
+        trackGroups: laidTrack.map((piece) => piece.group ?? null),
+      };
+    };
+
+    await pickUpAndTurn();
+    const turned = layoutState(editor);
+    await studsChecked(editor, studs);
+    const heldThrough = await putDown();
+    editor.undo(0);
+    await pickUpAndTurn();
+    const pickedUpAfter = await putDown();
+
+    expect(heldThrough.held).toMatchObject({ kind: action, refusal: null });
+    expect(heldThrough.layout).not.toEqual(turned);
+    expect(heldThrough).toEqual(pickedUpAfter);
+    expect(heldThrough.groups).toBe(action === "paste" ? 2 : 1);
+    expect(heldThrough.trackGroups).toEqual(action === "paste" ? [0, null, 1] : [0, null]);
+  },
+  120_000,
+);
+
 it("keeps a click queued while the held item's tables load through another import's studs landing, then places it", async () => {
   const gate = heldPartConnectivity(UNBUYABLE_PART_OF_SET);
   const { editor, backend, importer } = await checkingImport(gate, PLACEABLE_SET, [PLACEABLE_SET]);
