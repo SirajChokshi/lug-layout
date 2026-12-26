@@ -553,6 +553,7 @@ it("grades a held model whose pins meet only some of a neighbour's pin places, o
     mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 1, [PINNED])],
     seam: [shortfall({ pinsMet: 1, pinPlaces: 2 })],
   });
+  const onlyPlace = hover({ seam: [shortfall({ pinPlaces: 1 })] });
   const aside = hover({
     trackEnds: 2,
     trackJoins: 0,
@@ -560,7 +561,17 @@ it("grades a held model whose pins meet only some of a neighbour's pin places, o
   });
   const short = hover({ trackEnds: 2, trackJoins: 0, trackMiss: [END_SHORT] });
 
-  expect({ partly: graded(partly), aside: graded(aside), short: graded(short) }).toEqual({
+  expect({
+    partly: graded(partly),
+    onlyPlace: graded(onlyPlace),
+    aside: graded(aside),
+    short: graded(short),
+  }).toEqual({
+    onlyPlace: {
+      tone: "warns",
+      lines: ["Pins meet at 0 of 1 place along custom-modular-pinned"],
+      ghost: "warns",
+    },
     partly: {
       tone: "warns",
       lines: [
