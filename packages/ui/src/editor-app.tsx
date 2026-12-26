@@ -533,10 +533,11 @@ function EditorShell({
       runShellCommand,
       savePicture: (scale) => savePictureFile(showcase, scale),
       overlayOpen: () => overlayOpen,
+      devCommands: () => devReadouts,
       closeOverlay: closeTopOverlay,
       focusLayout: focusLayoutSoon,
     }),
-    [runShellCommand, showcase, overlayOpen, closeTopOverlay],
+    [runShellCommand, showcase, overlayOpen, devReadouts, closeTopOverlay],
   );
   useEditorInput(input, shell);
   const runShowcase = useCallback(
@@ -902,7 +903,7 @@ function EditorShell({
       {welcome.open && (
         <WelcomeCard starters={starters} view={welcome} onImport={() => picker.pickModels()} />
       )}
-      {overlay === "show-shortcuts" && <ShortcutSheet onClose={closeOverlay} />}
+      {overlay === "show-shortcuts" && <ShortcutSheet dev={devReadouts} onClose={closeOverlay} />}
       {overlay === "open-palette" && (
         <LiveSnapshot editor={editor}>
           {(live) => (
@@ -916,6 +917,7 @@ function EditorShell({
               assemblyPlacer={palette.assemblyPlacer}
               snapshot={live}
               showcaseOn={showcaseOn}
+              dev={devReadouts}
               onClose={closeOverlay}
               onShellCommand={runShellCommand}
             />

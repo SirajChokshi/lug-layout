@@ -29,6 +29,7 @@ const SHELL: InputShell = {
   runShellCommand: () => {},
   savePicture: () => {},
   overlayOpen: () => false,
+  devCommands: () => false,
   closeOverlay: () => {},
   focusLayout: () => {},
 };

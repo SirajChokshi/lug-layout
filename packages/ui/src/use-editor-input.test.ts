@@ -59,11 +59,12 @@ function services() {
   };
 }
 
-function shellFor(onShellCommand: (id: ShellCommandId) => void): InputShell {
+function shellFor(onShellCommand: (id: ShellCommandId) => void, dev = false): InputShell {
   return {
     runShellCommand: onShellCommand,
     savePicture: () => {},
     overlayOpen: () => false,
+    devCommands: () => dev,
     closeOverlay: () => {},
     focusLayout: () => {},
   };
@@ -187,6 +188,18 @@ describe("editor keys and focused controls", () => {
     hold("?", { shiftKey: true }, 5);
     hold("k", { ctrlKey: true }, 4);
     expect(opened).toEqual(["show-shortcuts", "open-palette"]);
+  });
+
+  it.each([
+    { who: "a developer", dev: true, answers: 1 },
+    { who: "a builder", dev: false, answers: 0 },
+  ])("answers the detail and frame time keys only for a developer: $who", ({ dev, answers }) => {
+    const made = services();
+    render(createElement(Layout, { made }));
+    made.input.setShell(shellFor(() => {}, dev));
+
+    expect(refusalsFrom(made.outcomes, document.body, "l")).toBe(answers);
+    expect(refusalsFrom(made.outcomes, document.body, "m")).toBe(answers);
   });
 
   it("lets a control reached from the keyboard keep the keys it acts on, and gives the layout every other key", () => {
