@@ -389,7 +389,10 @@ const MISSING_TEXT: Readonly<Record<UnmappedLine["missing"], string>> = {
 function glanceText(bom: BillOfMaterials | null, error: string | null, updating: boolean): string {
   if (error !== null) return "can't count";
   if (bom === null) return updating ? "counting…" : "";
-  return `${counted(bom.parts, "part", "parts")} · ${counted(bom.placements, "piece", "pieces")}`;
+  const parts = counted(bom.parts, "part", "parts");
+  return bom.parts === bom.placements
+    ? parts
+    : `${parts} · ${counted(bom.placements, "piece", "pieces")}`;
 }
 
 export function BomPanel({

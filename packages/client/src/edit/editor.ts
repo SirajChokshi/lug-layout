@@ -7696,6 +7696,7 @@ export class Editor implements IEditor, IEditedWorld {
       });
       return;
     }
+    if (id !== null && id !== this.state.activeItem) this.dropRefusal();
     this.holdItem(id);
     if (id !== null) {
       this.update({
@@ -7732,7 +7733,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private holdItem(id: string | null): void {
-    if (id !== null && id !== this.state.activeItem) this.dropRefusal();
     this.retryUnreachedPins();
     if (noteToolOf(this.state.mode) !== null) this.setNoteTool(null);
     if (this.state.mode === "measure") this.setMeasuring(false);
@@ -10470,7 +10470,11 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.activeTrain !== null) {
-      this.refuse(this.refusedFor(active.id, at, OFF_RAILS), null, placeAction(active));
+      const cause =
+        this.layers.activeLayerReason() ??
+        (this.queried !== null ? null : this.query.reason) ??
+        OFF_RAILS;
+      this.refuse(this.refusedFor(active.id, at, cause), null, placeAction(active));
       this.update({ hover: this.hoverView() });
       return;
     }
