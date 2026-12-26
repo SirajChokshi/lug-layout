@@ -9980,6 +9980,55 @@ describe("kits", () => {
       clicked: groupedSelection(reopened.editor).groups,
     }).toEqual({ poses: placed.poses, groups: placed.groups, clicked: ["Brick siding"] });
   }, 240_000);
+
+  it("keeps the name a builder gave a model when the model is saved as a kit, in the kit file and on the copy the kit places, and leaves its builder out of the file, which carries no builders", async () => {
+    const { editor, backend, container } = await storingEditor(new IDBFactory());
+    const repository = container.get(WORLD_REPOSITORY);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(cottage, 0, 0);
+    await place(cottage, 400, 0);
+    const maria = container.get(CONTRIBUTOR_ROSTER).add("Maria");
+    if (!maria.ok) throw new Error("Maria wasn't added");
+    selectAt(editor, backend, 0, 0);
+    editor.labelSelection({ name: "Maria's cottage", owner: maria.value }, 0);
+    boxSelect(editor, backend, [-400, -400], [800, 400]);
+    const pivot = editor.snapshot().selection?.pivotStuds;
+    if (!pivot) throw new Error("the selection has no pivot");
+    const cottages = async (bytes: Uint8Array) =>
+      decodedOrThrow(await repository.readArchive(bytes), "the file can't be read")
+        .shards.flatMap((shard) => shard.placements)
+        .filter((placement) => placement.ref === cottage)
+        .map(({ x, name, owner }) => ({ x, name, owner }))
+        .toSorted((a, b) => a.x - b.x);
+
+    const kitFile = await editor.saveKit("Cottage row", "club");
+    if (!kitFile) throw new Error(`the kit wasn't saved: ${editor.snapshot().fileError}`);
+    const [kit] = editor.snapshot().kits;
+    if (!kit) throw new Error("the kit wasn't listed");
+    expect(await editor.placeKit(kit.id)).toBe(true);
+    clickGround(editor, backend, pivot.x * STUD + 2000, pivot.z * STUD);
+
+    expect({
+      kit: await cottages(kitFile.bytes),
+      world: await cottages((await editor.exportWorld()).bytes),
+    }).toEqual({
+      kit: [
+        { x: 0, name: "Maria's cottage", owner: undefined },
+        { x: 400, name: undefined, owner: undefined },
+      ],
+      world: [
+        { x: 0, name: "Maria's cottage", owner: maria.value },
+        { x: 400, name: undefined, owner: undefined },
+        { x: 2000, name: "Maria's cottage", owner: undefined },
+        { x: 2400, name: undefined, owner: undefined },
+      ],
+    });
+  }, 240_000);
 });
 
 const BASEPLATE_INTO_BASEPLATE =
