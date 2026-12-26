@@ -1,5 +1,6 @@
 import type { IStarterWorlds, StarterWorldView, WelcomeView } from "@brr/client";
 import { useRef } from "react";
+import { AccessibilityControls } from "./accessibility-dialog.tsx";
 import { shortcutText } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 
@@ -144,6 +145,10 @@ export function WelcomeCard({
         >
           Start with an empty table <kbd>{shortcutText("select-tool")}</kbd>
         </button>
+        <details className="welcome-accessibility">
+          <summary data-action="welcome-accessibility">Accessibility</summary>
+          <AccessibilityControls />
+        </details>
       </section>
     </div>
   );

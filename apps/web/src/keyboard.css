@@ -1016,10 +1016,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .placement-chip-line[data-line="pending"] > span:first-child,
-  .placement-chip-line[data-line="loading"]::before {
+  :root:not([data-motion="standard"]) .placement-chip-line[data-line="pending"] > span:first-child,
+  :root:not([data-motion="standard"]) .placement-chip-line[data-line="loading"]::before {
     animation: none;
   }
+}
+
+:root[data-motion="reduced"] .placement-chip-line[data-line="pending"] > span:first-child,
+:root[data-motion="reduced"] .placement-chip-line[data-line="loading"]::before {
+  animation: none;
 }
 
 .versions-dialog {

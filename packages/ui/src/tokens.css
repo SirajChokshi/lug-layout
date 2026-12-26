@@ -206,8 +206,92 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root {
+  :root:not([data-motion="standard"]) {
     --motion-fast: 0ms;
     --motion-base: 0ms;
   }
+}
+
+:root[data-text-size="large"] {
+  --text-caption: calc(10px * var(--text-scale));
+  --text-small: calc(11px * var(--text-scale));
+  --text-body: calc(12px * var(--text-scale));
+  --text-heading: calc(13px * var(--text-scale));
+  --text-display: calc(15px * var(--text-scale));
+  --text-readout: calc(28px * var(--text-scale));
+  --control-height: calc(22px * var(--text-scale));
+  --control-height-sm: calc(20px * var(--text-scale));
+  --control-height-lg: calc(26px * var(--text-scale));
+  --control-min-size: calc(var(--target-min) * var(--text-scale));
+  --menubar-height: calc(28px * var(--text-scale));
+  --toolstrip-height: calc(32px * var(--text-scale));
+  --statusbar-height: calc(28px * var(--text-scale));
+  --inspector-head-height: calc(28px * var(--text-scale));
+}
+
+@media (pointer: coarse) {
+  :root[data-text-size="large"] {
+    --control-height: max(28px, calc(22px * var(--text-scale)));
+    --control-height-sm: max(24px, calc(20px * var(--text-scale)));
+    --control-height-lg: max(32px, calc(26px * var(--text-scale)));
+  }
+}
+
+:root[data-contrast="high"] {
+  --surface-chrome: #ffffff;
+  --surface-panel-solid: #ffffff;
+  --surface-sunken: #ffffff;
+  --surface-hover: #ebebeb;
+  --surface-pressed: #d9d9d9;
+  --surface-scrim: rgb(0 0 0 / 0.6);
+
+  --text-primary: #000000;
+  --text-secondary: #000000;
+  --text-muted: #222222;
+  --text-disabled: #4d4d4d;
+  --text-on-accent: #ffffff;
+
+  --border-subtle: #333333;
+  --border-chrome: #000000;
+  --border-control: #000000;
+  --border-strong: #000000;
+  --border-field: #000000;
+
+  --accent: #003a99;
+  --accent-hover: #002b73;
+  --accent-soft: #eaf1fc;
+  --accent-soft-strong: #d3e2f8;
+  --accent-ink: #002b73;
+  --cue-hover: #003a99;
+  --focus-visible: #000000;
+  --focus-visible-outline: 3px solid var(--focus-visible);
+
+  --status-ok: #0b5d1e;
+  --status-warn: #6b3e00;
+  --status-danger: #9b0000;
+
+  --tool-idle: #222222;
+  --tool-select: #003a99;
+  --tool-place: #0b5d1e;
+  --tool-track: #4b238f;
+  --tool-play: #6b3e00;
+  --tool-warn: #9b0000;
+
+  --icon-ink: #000000;
+  --icon-tone: #333333;
+  --icon-accent: #003a99;
+  --icon-wood: #6b3e00;
+  --icon-steel: #222222;
+  --icon-go: #0b5d1e;
+  --icon-stop: #9b0000;
+  --icon-warn: #6b3e00;
+  --icon-gold: #6b3e00;
+
+  --elevation-2: 0 0 0 2px var(--border-strong);
+  --elevation-3: 0 0 0 2px var(--border-strong);
+}
+
+:root[data-motion="reduced"] {
+  --motion-fast: 0ms;
+  --motion-base: 0ms;
 }

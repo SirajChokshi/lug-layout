@@ -25,7 +25,7 @@ const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
 ];
 
 const HELP_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
-  ["open-palette", "show-shortcuts"],
+  ["open-palette", "show-shortcuts", "show-accessibility"],
 ];
 
 function historyStep(step: string, done: string | null): string {
@@ -77,14 +77,19 @@ function CommandMenu({
   );
 }
 
+const NARROW_FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
+  ...FILE_MENU,
+  ["show-accessibility"],
+];
+
 interface MenuProps {
   readonly editor: Pick<IEditor, "snapshot">;
   readonly play: PlaySnapshot;
   readonly input: IInputController;
 }
 
-export function FileMenu(props: MenuProps) {
-  return <CommandMenu label="File" groups={FILE_MENU} {...props} />;
+export function FileMenu({ narrow = false, ...props }: MenuProps & { readonly narrow?: boolean }) {
+  return <CommandMenu label="File" groups={narrow ? NARROW_FILE_MENU : FILE_MENU} {...props} />;
 }
 
 export function EditMenu(props: MenuProps) {

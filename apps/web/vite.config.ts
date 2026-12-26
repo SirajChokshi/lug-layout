@@ -71,6 +71,23 @@ const shellBeforeTheApp: HtmlTagDescriptor = {
   children: `(() => {
   const shell = document.querySelector(".startup-shell");
   try {
+    let display = {};
+    try {
+      display = JSON.parse(localStorage.getItem("brr.accessibility")) || {};
+    } catch {}
+    const root = document.documentElement;
+    const systemScale = Math.min(2, Math.max(1, (parseFloat(getComputedStyle(root).fontSize) || 16) / 16));
+    const scale = display.text === "standard" ? 1 : display.text === "large" ? 1.25 : display.text === "extra-large" ? 1.5 : systemScale;
+    if (scale > 1) {
+      root.dataset.textSize = "large";
+      root.style.setProperty("--text-scale", String(scale));
+    }
+    const contrast = display.contrast === "on" || (display.contrast !== "off" && (matchMedia("(prefers-contrast: more)").matches || matchMedia("(forced-colors: active)").matches));
+    const motion = display.motion === "on" || (display.motion !== "off" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+    root.dataset.contrast = contrast ? "high" : "standard";
+    root.dataset.motion = motion ? "reduced" : "standard";
+  } catch {}
+  try {
     const panels = JSON.parse(localStorage.getItem(${JSON.stringify(PANEL_LAYOUT_STORAGE_KEY)}));
     if (panels?.version === ${PANEL_LAYOUT_VERSION}) {
       if (panels.library === false) shell.dataset.library = "folded";
