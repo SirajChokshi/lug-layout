@@ -221,11 +221,7 @@ impl StudPlane {
             let mut current = self.word(slot_row, column + first_word, r);
             for w in first_word..=last_word {
                 let next = self.word(slot_row, column + w + 1, r);
-                let window = if shift == 0 {
-                    current
-                } else {
-                    (current >> shift) | (next << (WORD_BITS - shift))
-                };
+                let window = shifted_window(current, next, shift);
                 n += (window & raster_row[w as usize]).count_ones();
                 current = next;
             }
@@ -493,6 +489,14 @@ impl StudPlane {
     }
 }
 
+fn shifted_window(current: u64, next: u64, shift: i32) -> u64 {
+    if shift == 0 {
+        current
+    } else {
+        (current >> shift) | (next << (WORD_BITS - shift))
+    }
+}
+
 fn local_cell(cell_x: i32, cell_z: i32) -> usize {
     ((cell_z & TILE_MASK) * TILE + (cell_x & TILE_MASK)) as usize
 }
@@ -694,3 +698,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(kani)]
+mod proofs;
