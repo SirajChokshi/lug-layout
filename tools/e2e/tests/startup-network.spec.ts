@@ -42,7 +42,7 @@ test("a cold start that can't reach the part library says so plainly, offers Try
   expect(loads).toBe(1);
 });
 
-test("a start that loses the catalog pack after reaching the part library says to check the connection and reload, and its Reload button starts the editor", async ({
+test("a start that loses the catalog pack after reaching the part library offers Try again and starts without a reload", async ({
   page,
 }) => {
   test.setTimeout(100_000);
@@ -53,8 +53,32 @@ test("a start that loses the catalog pack after reaching the part library says t
   const hud = page.locator(".tool-hud");
 
   await expect(editor).toHaveAttribute("data-status", "error", { timeout: START_TIMEOUT_MS });
+  await expect(hud.locator(".tool-title")).toHaveText(UNREACHABLE);
+  await page.unroute(catalogPack);
+  await hud.getByRole("button", { name: "Try again" }).click();
+  await expect(editor).toHaveAttribute("data-status", "ready", { timeout: START_TIMEOUT_MS });
+});
+
+test("a start with an unreadable catalog pack keeps the detail behind a disclosure, and its Reload button starts the editor", async ({
+  page,
+}) => {
+  test.setTimeout(100_000);
+  const catalogPack = "**/catalog-pack*";
+  await page.route(catalogPack, (route) =>
+    route.fulfill({ status: 200, contentType: "application/octet-stream", body: "corrupt" }),
+  );
+  await page.goto("/?api=webgl2&state=1&dev=1");
+  const editor = page.locator(".editor");
+  const hud = page.locator(".tool-hud");
+
+  await expect(editor).toHaveAttribute("data-status", "error", { timeout: START_TIMEOUT_MS });
   await expect(hud.locator(".tool-title")).toHaveText(
     "The editor couldn't start. Check your connection, then reload the page.",
+  );
+  await expect(hud.locator(".tool-start-detail")).not.toHaveAttribute("open");
+  await hud.locator(".tool-start-detail summary").click();
+  await expect(hud.locator(".tool-start-detail p")).toContainText(
+    "isn't a whole gzip-compressed catalog pack",
   );
   await page.unroute(catalogPack);
   await hud.getByRole("button", { name: "Reload" }).click();
