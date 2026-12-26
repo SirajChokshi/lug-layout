@@ -21,6 +21,7 @@ import {
 } from "./pointed-switch.ts";
 import { switchWay } from "./switch-way.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
+import { focusedByPointer } from "./use-editor-input.ts";
 import { usePlaySnapshot } from "./use-play.ts";
 
 const LEVER_RISE_PX = 24;
@@ -192,6 +193,7 @@ function Lever({
   const throwIt = (): void => play.throwSwitch(view.index);
   const onKeyDown = (event: KeyboardEvent<SVGGElement>): void => {
     if (event.key !== "Enter" && event.key !== " ") return;
+    if (event.key === " " && focusedByPointer(event.currentTarget)) return;
     event.preventDefault();
     throwIt();
   };
