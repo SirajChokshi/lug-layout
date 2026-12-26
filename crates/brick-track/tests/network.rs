@@ -3,8 +3,8 @@ mod random;
 
 use brick_layout::{LatticePose, QuarterTurn};
 use brick_track::{
-    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, SeamEnd, TrackNetwork, WidePose, Window,
-    WORLD_FRAME,
+    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkProbes, SeamEnd, TrackNetwork,
+    WidePose, Window, WORLD_FRAME,
 };
 use random::Random;
 
@@ -257,7 +257,7 @@ fn a_network_edited_at_random_joins_what_a_count_of_every_end_joins() {
                 let mut found = Vec::new();
                 network.mates(&track, pose, except, &mut found);
                 assert_eq!(found, mates, "scene {seed}");
-                assert_eq!(network.count(&track, pose, except), mates.len());
+                assert_eq!(network.count(&track, pose, except) as usize, mates.len());
                 for (instance, across, owner) in
                     (0..2).flat_map(|i| (0..2).flat_map(move |j| (0..4).map(move |o| (i, j, o))))
                 {
@@ -327,7 +327,13 @@ fn a_network_edited_at_random_joins_what_a_count_of_every_end_joins() {
                 cells: random.among(&[0, 1]),
             };
             let mut proposals = Vec::new();
-            network.propose(&track, window, except, &mut proposals);
+            network.propose(
+                &track,
+                window,
+                except,
+                &mut proposals,
+                &mut NetworkProbes::default(),
+            );
             for &pose in &proposals {
                 let joins = (0..held.len()).any(|end| join(&world, &held, end, pose).is_some());
                 assert!(joins, "scene {seed}");
