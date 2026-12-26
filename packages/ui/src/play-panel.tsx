@@ -379,7 +379,10 @@ function TrainLists({ editor, running }: { readonly editor: IEditor; readonly ru
             <li key={model.item} data-not-running={model.item}>
               {model.label}
               {model.placed > 1 ? ` ×${model.placed}` : ""}
-              <span className="play-error"> — won&apos;t run on the rails: {model.reason}</span>
+              <span className="play-error">
+                {model.runs ? " — runs on the rails, but " : " — won't run on the rails: "}
+                {model.reason}
+              </span>
             </li>
           ))}
         </ul>
