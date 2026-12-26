@@ -12946,8 +12946,11 @@ export class Editor implements IEditor, IEditedWorld {
       return false;
     }
     const shapesWait = this.heldShapesWait;
+    this.heldShapesWait = false;
     const refused = this.heldPoseRefusal(placeable, pose) !== null;
-    this.heldShapesWait = shapesWait;
+    const waits = this.heldShapesWait;
+    this.heldShapesWait = shapesWait || waits;
+    if (waits) throw LAYOUT_PENDING;
     if (refused) return false;
     this.search.evaluate(connected.model, pose, this.snapMates);
     return this.snapMates.jointCount - trackJoins >= kept.connectorJoints;
