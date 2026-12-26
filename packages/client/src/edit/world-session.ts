@@ -1639,7 +1639,7 @@ export class WorldSession implements IWorldSession {
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
     @inject(PLAN_SERVICE) private readonly planService: Pick<
       IPlanService,
-      "onRenamed" | "plans" | "editsWaiting" | "onEditsWaiting"
+      "onRenamed" | "plans" | "settle" | "editsWaiting" | "onEditsWaiting"
     >,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONTRIBUTOR_ROSTER)
@@ -4918,7 +4918,9 @@ export class WorldSession implements IWorldSession {
     const partsList = await this.boms.billOfMaterials(edited, { kind: "plan", planId });
     const { files } = partsList;
     return {
-      [PLAN_SHEET_FILE]: this.sheets.printable(edited, planId, partsList),
+      [PLAN_SHEET_FILE]: await this.planService.settle(() =>
+        this.sheets.printable(edited, planId, partsList),
+      ),
       [PARTS_CSV_FILE]: files.plainCsv,
       [BRICKLINK_XML_FILE]: files.brickLinkXml,
       [REBRICKABLE_CSV_FILE]: files.rebrickableCsv,
