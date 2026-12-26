@@ -74,8 +74,6 @@ test("hides the save badge and Retry and opens the World card with what happened
     .getByRole("alertdialog", { name: 'Delete "World 1"?' })
     .getByRole("button", { name: "Delete", exact: true })
     .click();
-  const confirmation = page.getByRole("alertdialog", { name: 'Delete "World 1"?' });
-  await confirmation.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(worlds.locator(`[data-world-row="${first}"]`)).toHaveCount(0);
   await worlds.getByRole("button", { name: /^Close/u }).click();
   await otherWorldsUnreadable(page, null);
