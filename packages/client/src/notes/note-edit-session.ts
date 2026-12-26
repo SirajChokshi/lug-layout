@@ -530,6 +530,8 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   }
 
   private notesOrLayersChanged(): void {
+    if (this.chosenLayer !== null && this.layers.table().layer(this.chosenLayer)?.kind !== "notes")
+      this.chosenLayer = null;
     const entry = this.selectedEntry();
     if (!entry || !this.editable(entry)) this.choose(null);
     this.publish();
