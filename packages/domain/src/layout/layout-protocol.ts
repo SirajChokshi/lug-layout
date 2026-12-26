@@ -92,6 +92,7 @@ export const LAYOUT_ASK = {
   trackEngine: 39,
   modelTrack: 40,
   trackSeat: 41,
+  boxSeat: 42,
 } as const;
 
 export const EDIT_CHECK_CODES: Readonly<Record<EditCheckOp, number>> = {
@@ -194,6 +195,123 @@ function pushNumbers(sink: ValueSink, values: ArrayLike<number>): void {
   for (let k = 0; k < values.length; k++) sink.push(values[k] ?? 0);
 }
 
+const recordKeys = new WeakMap<object, ReadonlyArray<string>>();
+
+function keysOf(record: Record<string, unknown>): ReadonlyArray<string> {
+  let keys = recordKeys.get(record);
+  if (keys === undefined) {
+    keys = Object.keys(record).filter((key) => typeof record[key] !== "function");
+    recordKeys.set(record, keys);
+  }
+  return keys;
+}
+
+const bigTexts = new Map<bigint, string>();
+const BIG_TEXTS = 4096;
+
+function pushBig(sink: ValueSink, value: bigint): void {
+  let text = bigTexts.get(value);
+  if (text === undefined) {
+    if (bigTexts.size >= BIG_TEXTS) bigTexts.clear();
+    text = value.toString();
+    bigTexts.set(value, text);
+  }
+  pushText(sink, text);
+}
+
+export function writeInts(sink: ValueSink, values: Int32Array | Uint32Array, length: number): void {
+  sink.push(values instanceof Uint32Array ? VALUE.uint32 : VALUE.int32);
+  sink.push(length);
+  for (let k = 0; k < length; k++) sink.push(values[k] ?? 0);
+}
+
+export function writeFloats(sink: ValueSink, values: Float64Array, length: number): void {
+  sink.push(VALUE.float64);
+  sink.push(length);
+  for (let k = 0; k < length; k++) sink.push(values[k] ?? 0);
+}
+
+export function valueLength(source: ValueSource & { at: number }): number {
+  const start = source.at;
+  skipValue(source);
+  const length = source.at - start;
+  source.at = start;
+  return length;
+}
+
+function skipValue(source: ValueSource): void {
+  const tag = source.next();
+  switch (tag) {
+    case VALUE.undefined:
+    case VALUE.null:
+    case VALUE.false:
+    case VALUE.true:
+      return;
+    case VALUE.number:
+      source.next();
+      return;
+    case VALUE.bigint:
+    case VALUE.string: {
+      const length = source.next();
+      for (let k = 0; k < length; k++) source.next();
+      return;
+    }
+    case VALUE.array:
+    case VALUE.set: {
+      const length = source.next();
+      for (let k = 0; k < length; k++) skipValue(source);
+      return;
+    }
+    case VALUE.object: {
+      const length = source.next();
+      for (let k = 0; k < length; k++) {
+        const key = source.next();
+        for (let c = 0; c < key; c++) source.next();
+        skipValue(source);
+      }
+      return;
+    }
+    case VALUE.map: {
+      const length = source.next();
+      for (let k = 0; k < length * 2; k++) skipValue(source);
+      return;
+    }
+    case VALUE.bigint64:
+    case VALUE.biguint64: {
+      const length = source.next();
+      for (let k = 0; k < length; k++) {
+        const text = source.next();
+        for (let c = 0; c < text; c++) source.next();
+      }
+      return;
+    }
+    default: {
+      const length = source.next();
+      for (let k = 0; k < length; k++) source.next();
+    }
+  }
+}
+
+export function readIntsInto(source: ValueSource, into: Int32Array | Uint32Array): number {
+  source.next();
+  const length = source.next();
+  for (let k = 0; k < length; k++) {
+    const value = source.next();
+    if (k < into.length) into[k] = value;
+  }
+  return length;
+}
+
+export function readFloatsInto(source: ValueSource, into: Float64Array): number {
+  source.next();
+  const length = source.next();
+  for (let k = 0; k < length; k++) {
+    const value = source.next();
+    if (k < into.length) into[k] = value;
+  }
+  return length;
+}
+
 export function writeValue(sink: ValueSink, value: unknown): void {
   if (value === undefined || typeof value === "function" || typeof value === "symbol") {
     sink.push(VALUE.undefined);
@@ -213,7 +331,7 @@ export function writeValue(sink: ValueSink, value: unknown): void {
       return;
     case "bigint":
       sink.push(VALUE.bigint);
-      pushText(sink, value.toString());
+      pushBig(sink, value);
       return;
     case "string":
       sink.push(VALUE.string);
@@ -225,14 +343,14 @@ export function writeValue(sink: ValueSink, value: unknown): void {
   if (Array.isArray(value)) {
     sink.push(VALUE.array);
     sink.push(value.length);
-    for (const item of value) writeValue(sink, item);
+    for (let k = 0; k < value.length; k++) writeValue(sink, value[k]);
     return;
   }
   if (ArrayBuffer.isView(value)) {
     if (value instanceof BigInt64Array || value instanceof BigUint64Array) {
       sink.push(value instanceof BigInt64Array ? VALUE.bigint64 : VALUE.biguint64);
       sink.push(value.length);
-      for (let k = 0; k < value.length; k++) pushText(sink, (value[k] ?? 0n).toString());
+      for (let k = 0; k < value.length; k++) pushBig(sink, value[k] ?? 0n);
       return;
     }
     const typed = value as Float64Array;
@@ -272,10 +390,11 @@ export function writeValue(sink: ValueSink, value: unknown): void {
     return;
   }
   const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).filter((key) => typeof record[key] !== "function");
+  const keys = keysOf(record);
   sink.push(VALUE.object);
   sink.push(keys.length);
-  for (const key of keys) {
+  for (let k = 0; k < keys.length; k++) {
+    const key = keys[k] ?? "";
     pushText(sink, key);
     writeValue(sink, record[key]);
   }

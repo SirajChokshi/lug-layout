@@ -179,6 +179,8 @@ export async function installTestLayoutKernel(container: Container): Promise<voi
   if (status.state !== "loaded") throw new Error(layoutModuleError(status));
 }
 
+const workerTrackContainers = new WeakMap<ClosureKernel, Container>();
+
 export async function workerTrackKernel(): Promise<
   readonly [ILaidTrack, () => ResumableClearClosure, ClosureKernel]
 > {
@@ -192,6 +194,7 @@ export async function workerTrackKernel(): Promise<
   );
   await installTestLayoutKernel(container);
   const closureKernel = container.get(LAYOUT_CLOSURES);
+  workerTrackContainers.set(closureKernel, container);
   let closures: ResumableClearClosure | null = null;
   return [
     container.get(LAID_TRACK),
@@ -252,13 +255,22 @@ export function layoutVolumesOn(link: LayoutLink, shapes: SnapShapes): LayoutVol
 }
 
 const closureKernels = new WeakMap<() => ResumableClearClosure, ClosureKernel>();
+const trackContainers = new WeakMap<() => ResumableClearClosure, Container>();
 
 export async function trackKernelFor(): Promise<
   readonly [ILaidTrack, () => ResumableClearClosure]
 > {
   const [laid, closures, kernel] = await workerTrackKernel();
   closureKernels.set(closures, kernel);
+  const container = workerTrackContainers.get(kernel);
+  if (container) trackContainers.set(closures, container);
   return [laid, closures];
+}
+
+export function trackSessionKernel(closures: () => ResumableClearClosure): LayoutKernel {
+  const container = trackContainers.get(closures);
+  if (!container) throw new Error("these closures came from no test layout worker");
+  return sessionOf(container)["kernel"];
 }
 
 export function closureKernelOf(closures: () => ResumableClearClosure): ClosureKernel {

@@ -30,7 +30,7 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing } from "./track-drawing.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, trackSessionKernel } from "../layout/layout-module.test-support.ts";
 
 const useTestEngine = await preloadedLayoutEngine();
 
@@ -536,6 +536,7 @@ describe("the moved laid track's footprint", () => {
     const catalogs = laid.map(([id]) =>
       bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, id)),
     );
+    const kernel = trackSessionKernel(onKernel[1]);
     const run = kernel.trackPlanRun.bind(kernel);
     const staged: number[][] = [];
     kernel.trackPlanRun = () => {

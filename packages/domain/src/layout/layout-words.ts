@@ -138,6 +138,14 @@ export class LayoutCursor {
     return this;
   }
 
+  remaining(): number {
+    return this.words.length - this.at;
+  }
+
+  peek(offset: number): number {
+    return this.words[this.at + offset] ?? 0;
+  }
+
   next(): number {
     const value = this.words[this.at++] ?? 0;
     const whole = value | 0;

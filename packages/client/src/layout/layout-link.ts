@@ -8,6 +8,9 @@ import {
   LAYOUT_PROTOCOL,
   TRACK_ENGINE,
   readValue,
+  valueLength,
+  writeFloats,
+  writeInts,
   writeValue,
   TrackDrag,
   PLAN_PIECE_WORDS,
@@ -412,7 +415,11 @@ class AnswerSlot {
     if (this.keyCount !== count || !this.intact) return false;
     const { words } = this.arena;
     const at = this.keyAt;
-    for (let k = 0; k < count; k++) if (words[at + k] !== key[k]) return false;
+    for (let k = 0; k < count; k++) {
+      const kept = words[at + k] ?? 0;
+      const asked = key[k] ?? 0;
+      if (kept !== asked && (kept === kept || asked === asked)) return false;
+    }
     return true;
   }
 
@@ -1632,21 +1639,19 @@ export class LayoutLink {
     out: Int32Array,
   ): boolean {
     const id = this.modelId(model);
-    const sight = Float64Array.from({ length: 6 }, (_, k) => ray[k] ?? 0);
-    const answer = this.editorQuery(
-      `boxSeat:${id}:${rot}:${sight.join(",")}:${reach}`,
-      (ticket) => ({
-        op: "boxSeat",
-        ticket,
-        model: id,
-        rot,
-        ray: sight,
-        reach,
-      }),
-    );
-    if (answer.op !== "boxSeat") return false;
-    out.set(answer.answer.subarray(0, out.length));
-    return answer.seated;
+    const words = this.request();
+    words.push(id);
+    words.push(rot);
+    for (let k = 0; k < 6; k++) words.push(ray[k] ?? 0);
+    words.push(reach);
+    const answer = this.ask(LAYOUT_ASK.boxSeat);
+    const seated = answer.next() === 1;
+    const count = answer.next();
+    for (let k = 0; k < count; k++) {
+      const word = answer.next();
+      if (k < out.length) out[k] = word;
+    }
+    return seated;
   }
 
   unseatableWarm(token: number, held: KernelConnectorModel): void {
@@ -2577,11 +2582,48 @@ interface RampCall {
   readonly goalOwner: number;
   readonly words: Uint32Array;
   readonly floats: Float64Array;
+  readonly wordCount: number;
+  readonly floatCount: number;
 }
 
 interface ClientDrag {
   step: number;
   answers: number;
+  parked: boolean;
+  revision: number;
+  readonly call: RampCall;
+}
+
+function copyRamp(call: RampCall): RampCall {
+  return {
+    ...call,
+    words: call.words.slice(0, call.wordCount),
+    floats: call.floats.slice(0, call.floatCount),
+  };
+}
+
+function sameRamp(a: RampCall, b: RampCall): boolean {
+  if (
+    a.op !== b.op ||
+    a.kit !== b.kit ||
+    a.clearance !== b.clearance ||
+    a.tops !== b.tops ||
+    a.startHeading !== b.startHeading ||
+    a.finalHeading !== b.finalHeading ||
+    a.startOwner !== b.startOwner ||
+    a.goalOwner !== b.goalOwner ||
+    a.wordCount !== b.wordCount ||
+    a.floatCount !== b.floatCount
+  )
+    return false;
+  for (let k = 0; k < a.wordCount; k++) if (a.words[k] !== b.words[k]) return false;
+  for (let k = 0; k < a.floatCount; k++) if (!Object.is(a.floats[k], b.floats[k])) return false;
+  return true;
+}
+
+function writeSeamPose(words: LayoutWords, pose: Arg<"trackSeamRuns", 1>): void {
+  for (let k = 0; k < 8; k++) words.push(Number(pose.position[k] ?? 0));
+  words.push(pose.heading);
 }
 
 function slimKit(kit: Arg<"trackKitNew", 0>): Arg<"trackKitNew", 0> {
@@ -2653,43 +2695,123 @@ export class LayoutTrackEngine {
     this.epoch = this.link.restarts;
     if (fresh) return;
     this.send(TRACK_ENGINE.reset);
-    for (const [id, kit] of this.kits) this.send(TRACK_ENGINE.kitNew, id, kit);
-    for (const [id, outlines] of this.clearances) {
-      this.send(TRACK_ENGINE.clearanceNew, id);
-      for (const outline of outlines) this.send(TRACK_ENGINE.clearanceAdd, id, outline);
+    this.sent();
+    for (const [id, kit] of this.kits) {
+      const words = this.send(TRACK_ENGINE.kitNew);
+      words.push(id);
+      writeValue(words, kit);
+      this.sent();
     }
-    for (const [id, frames] of this.seamKits) this.send(TRACK_ENGINE.seamKitNew, id, frames);
-    if (this.seams) this.send(TRACK_ENGINE.seamsSet, this.seams);
-    if (this.outerLoop) this.send(TRACK_ENGINE.outerLoop, this.outerLoop);
-    if (this.insertions) this.send(TRACK_ENGINE.insertionsPrepare, this.insertions);
+    for (const [id, outlines] of this.clearances) {
+      this.send(TRACK_ENGINE.clearanceNew).push(id);
+      this.sent();
+      for (const outline of outlines) {
+        const words = this.send(TRACK_ENGINE.clearanceAdd);
+        words.push(id);
+        writeValue(words, outline);
+        this.sent();
+      }
+    }
+    for (const [id, frames] of this.seamKits) {
+      const words = this.send(TRACK_ENGINE.seamKitNew);
+      words.push(id);
+      writeValue(words, frames);
+      this.sent();
+    }
+    if (this.seams) {
+      writeValue(this.send(TRACK_ENGINE.seamsSet), this.seams);
+      this.sent();
+    }
+    if (this.outerLoop) {
+      writeValue(this.send(TRACK_ENGINE.outerLoop), this.outerLoop);
+      this.sent();
+    }
+    if (this.insertions) {
+      writeValue(this.send(TRACK_ENGINE.insertionsPrepare), this.insertions);
+      this.sent();
+    }
     for (const ramp of this.ramps) this.sendRamp(ramp);
     this.jobs.clear();
   }
 
-  private send(op: number, ...values: unknown[]): void {
+  private send(op: number): LayoutWords {
     const words = this.link.editWords();
     words.push(op);
-    for (const value of values) {
-      if (typeof value === "number") words.push(value);
-      else writeValue(words, value);
-    }
+    return words;
+  }
+
+  private sent(): void {
     this.link.edit(LAYOUT_EDIT.trackEngine);
     this.link.flush();
     this.revision++;
   }
 
-  private mutate(op: number, ...values: unknown[]): void {
+  private mutate(op: number): LayoutWords {
     this.sync();
-    this.send(op, ...values);
+    return this.send(op);
   }
 
-  private query(op: number, write: (words: LayoutWords) => void): LayoutCursor {
+  private begin(op: number): LayoutWords {
     this.sync();
     const words = this.link.request();
     words.push(op);
     words.push(this.revision);
-    write(words);
+    return words;
+  }
+
+  private finish(): LayoutCursor {
     return this.link.ask(LAYOUT_ASK.trackEngine);
+  }
+
+  private readonly decodedWords: Array<Float64Array | undefined> = [];
+  private readonly decodedCounts = new Int32Array(64);
+  private readonly decodedValues: unknown[] = [];
+  private seamMoves = new Int32Array(16);
+  private readonly noSkips = new Int32Array(0);
+  private readonly scratchRamp: { -readonly [K in keyof RampCall]: RampCall[K] } = {
+    op: 0,
+    kit: 0,
+    clearance: 0,
+    tops: 0,
+    startHeading: 0,
+    finalHeading: 0,
+    startOwner: 0,
+    goalOwner: 0,
+    words: new Uint32Array(0),
+    floats: new Float64Array(0),
+    wordCount: 0,
+    floatCount: 0,
+  };
+  private readonly insertionBlueprint = {
+    pieces: [] as Arg<"trackInsertions", 0>["pieces"],
+    ends: [] as Arg<"trackInsertions", 0>["ends"],
+  };
+
+  private decoded(op: number, answer: LayoutCursor): unknown {
+    const length = valueLength(answer);
+    let kept = this.decodedWords[op];
+    if (kept !== undefined && this.decodedCounts[op] === length) {
+      let same = true;
+      for (let k = 0; k < length; k++) {
+        if (!Object.is(kept[k], answer.peek(k))) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        answer.at += length;
+        return this.decodedValues[op];
+      }
+    }
+    if (kept === undefined || kept.length < length) {
+      kept = new Float64Array(Math.max(length, 8) * 2);
+      this.decodedWords[op] = kept;
+    }
+    for (let k = 0; k < length; k++) kept[k] = answer.peek(k);
+    this.decodedCounts[op] = length;
+    const value = readValue(answer);
+    this.decodedValues[op] = value;
+    return value;
   }
 
   networkAmong(ends: Arg<"networkAmong", 0>): Out<"networkAmong"> {
@@ -2718,50 +2840,66 @@ export class LayoutTrackEngine {
     const id = this.nextId++;
     const slim = slimKit(kit);
     this.kits.set(id, slim);
-    this.mutate(TRACK_ENGINE.kitNew, id, slim);
+    const words = this.mutate(TRACK_ENGINE.kitNew);
+    words.push(id);
+    writeValue(words, slim);
+    this.sent();
     return id;
   }
 
   trackKitDrop(id: number): void {
     if (!this.kits.delete(id)) return;
     this.seamKits.delete(id);
-    this.mutate(TRACK_ENGINE.kitDrop, id);
+    this.mutate(TRACK_ENGINE.kitDrop).push(id);
+    this.sent();
   }
 
   clearanceNew(): number {
     const id = this.nextId++;
     this.clearances.set(id, []);
-    this.mutate(TRACK_ENGINE.clearanceNew, id);
+    this.mutate(TRACK_ENGINE.clearanceNew).push(id);
+    this.sent();
     return id;
   }
 
   clearanceDrop(id: number): void {
     if (!this.clearances.delete(id)) return;
-    this.mutate(TRACK_ENGINE.clearanceDrop, id);
+    this.mutate(TRACK_ENGINE.clearanceDrop).push(id);
+    this.sent();
   }
 
   clearanceTruncate(id: number, count: number): number {
     const outlines = this.clearances.get(id);
     if (outlines && count < outlines.length) outlines.length = count;
-    this.mutate(TRACK_ENGINE.clearanceTruncate, id, count);
+    const words = this.mutate(TRACK_ENGINE.clearanceTruncate);
+    words.push(id);
+    words.push(count);
+    this.sent();
     return outlines?.length ?? 0;
   }
 
   trackClearanceAppend(id: number, outline: Float64Array): void {
     const copy = outline.slice();
     this.clearances.get(id)?.push(copy);
-    this.mutate(TRACK_ENGINE.clearanceAdd, id, copy);
+    const words = this.mutate(TRACK_ENGINE.clearanceAdd);
+    words.push(id);
+    writeValue(words, copy);
+    this.sent();
   }
 
   trackSeamKitNew(kit: number, frames: Arg<"trackSeamKitNew", 1>): number {
     this.seamKits.set(kit, frames);
-    this.mutate(TRACK_ENGINE.seamKitNew, kit, frames);
+    const words = this.mutate(TRACK_ENGINE.seamKitNew);
+    words.push(kit);
+    writeValue(words, frames);
+    this.sent();
     return kit;
   }
 
   trackSeamsSet(seams: Arg<"trackSeamsSet", 0>): void {
     this.seams = seams;
-    this.mutate(TRACK_ENGINE.seamsSet, seams);
+    writeValue(this.mutate(TRACK_ENGINE.seamsSet), seams);
+    this.sent();
   }
 
   trackSeamRuns(
@@ -2771,13 +2909,19 @@ export class LayoutTrackEngine {
     run: ArrayLike<number>,
     length: number,
   ): number {
-    const moves = Int32Array.from({ length }, (_, k) => run[k] ?? 0);
-    return this.query(TRACK_ENGINE.seamRuns, (words) => {
-      words.push(kit);
-      writeValue(words, start);
-      writeValue(words, goal);
-      writeValue(words, moves);
-    }).next();
+    if (this.seamMoves.length < length) this.seamMoves = new Int32Array(length * 2);
+    const moves = this.seamMoves;
+    for (let k = 0; k < length; k++) moves[k] = run[k] ?? 0;
+    const words = this.begin(TRACK_ENGINE.seamRuns);
+    words.push(kit);
+    writeSeamPose(words, start);
+    if (goal === null) words.push(0);
+    else {
+      words.push(1);
+      writeSeamPose(words, goal);
+    }
+    writeInts(words, moves, length);
+    return this.finish().next();
   }
 
   trackEndFit(
@@ -2788,15 +2932,15 @@ export class LayoutTrackEngine {
     openPlates: number,
     out: Arg<"trackEndFit", 5>,
   ): boolean {
-    const answer = this.query(TRACK_ENGINE.endFit, (words) => {
-      writeValue(words, model);
-      writeValue(words, local);
-      words.push(localPlates);
-      writeValue(words, open);
-      words.push(openPlates);
-    });
+    const words = this.begin(TRACK_ENGINE.endFit);
+    writeValue(words, model);
+    writeValue(words, local);
+    words.push(localPlates);
+    writeValue(words, open);
+    words.push(openPlates);
+    const answer = this.finish();
     if (answer.next() !== 1) return false;
-    const fit = readValue(answer) as Arg<"trackEndFit", 5>;
+    const fit = this.decoded(TRACK_ENGINE.endFit, answer) as Arg<"trackEndFit", 5>;
     out.along = fit.along;
     out.aside = fit.aside;
     out.rise = fit.rise;
@@ -2812,68 +2956,61 @@ export class LayoutTrackEngine {
   }
 
   trackBranchEnd(branched: boolean, aim: Arg<"trackBranchEnd", 1>, finished: boolean): boolean {
-    return (
-      this.query(TRACK_ENGINE.branchEnd, (words) => {
-        words.push(branched ? 1 : 0);
-        writeValue(words, aim);
-        words.push(finished ? 1 : 0);
-      }).next() === 1
-    );
+    const words = this.begin(TRACK_ENGINE.branchEnd);
+    words.push(branched ? 1 : 0);
+    writeValue(words, aim);
+    words.push(finished ? 1 : 0);
+    return this.finish().next() === 1;
   }
 
   trackBranchSide(side: Arg<"trackBranchSide", 0>): Out<"trackBranchSide"> {
-    return readValue(
-      this.query(TRACK_ENGINE.branchSide, (words) => writeValue(words, side)),
-    ) as Out<"trackBranchSide">;
+    writeValue(this.begin(TRACK_ENGINE.branchSide), side);
+    return this.decoded(TRACK_ENGINE.branchSide, this.finish()) as Out<"trackBranchSide">;
   }
 
   trackStraightRun(runs: Arg<"trackStraightRun", 0>, placement: number): Out<"trackStraightRun"> {
-    return readValue(
-      this.query(TRACK_ENGINE.straightRun, (words) => {
-        writeValue(words, runs);
-        words.push(placement);
-      }),
-    ) as Out<"trackStraightRun">;
+    const words = this.begin(TRACK_ENGINE.straightRun);
+    writeValue(words, runs);
+    words.push(placement);
+    return this.decoded(TRACK_ENGINE.straightRun, this.finish()) as Out<"trackStraightRun">;
   }
 
   trackBeside(beside: Arg<"trackBeside", 0>): Out<"trackBeside"> {
-    return readValue(
-      this.query(TRACK_ENGINE.beside, (words) => writeValue(words, beside)),
-    ) as Out<"trackBeside">;
+    writeValue(this.begin(TRACK_ENGINE.beside), beside);
+    return this.decoded(TRACK_ENGINE.beside, this.finish()) as Out<"trackBeside">;
   }
 
   trackOuterLoop(loop: Arg<"trackOuterLoop", 0>): Out<"trackOuterLoop"> {
     this.outerLoop = loop;
-    this.mutate(TRACK_ENGINE.outerLoop, loop);
-    return readValue(
-      this.query(TRACK_ENGINE.outerLoop, (words) => writeValue(words, loop)),
-    ) as Out<"trackOuterLoop">;
+    writeValue(this.mutate(TRACK_ENGINE.outerLoop), loop);
+    this.sent();
+    writeValue(this.begin(TRACK_ENGINE.outerLoop), loop);
+    return this.decoded(TRACK_ENGINE.outerLoop, this.finish()) as Out<"trackOuterLoop">;
   }
 
   trackOuterLoopAt(x: number, z: number): number {
     const loop = this.outerLoop;
-    return this.query(TRACK_ENGINE.outerLoopAt, (words) => {
-      writeValue(words, loop);
-      words.push(x);
-      words.push(z);
-    }).next();
+    const words = this.begin(TRACK_ENGINE.outerLoopAt);
+    writeValue(words, loop);
+    words.push(x);
+    words.push(z);
+    return this.finish().next();
   }
 
   trackSwap(swap: Arg<"trackSwap", 0>): Out<"trackSwap"> {
-    return readValue(
-      this.query(TRACK_ENGINE.swap, (words) => writeValue(words, swap)),
-    ) as Out<"trackSwap">;
+    writeValue(this.begin(TRACK_ENGINE.swap), swap);
+    return this.decoded(TRACK_ENGINE.swap, this.finish()) as Out<"trackSwap">;
   }
 
   trackRailMeetings(rails: Arg<"trackRailMeetings", 0>): Out<"trackRailMeetings"> {
-    return readValue(
-      this.query(TRACK_ENGINE.railMeetings, (words) => writeValue(words, rails)),
-    ) as Out<"trackRailMeetings">;
+    writeValue(this.begin(TRACK_ENGINE.railMeetings), rails);
+    return this.decoded(TRACK_ENGINE.railMeetings, this.finish()) as Out<"trackRailMeetings">;
   }
 
   trackInsertionsPrepare(laid: Arg<"trackInsertionsPrepare", 0>): void {
     this.insertions = laid;
-    this.mutate(TRACK_ENGINE.insertionsPrepare, laid);
+    writeValue(this.mutate(TRACK_ENGINE.insertionsPrepare), laid);
+    this.sent();
   }
 
   trackInsertions(
@@ -2881,23 +3018,21 @@ export class LayoutTrackEngine {
     liftable: number,
     through: number,
   ): Out<"trackInsertions"> {
-    const blueprint = { pieces: held.pieces, ends: held.ends };
-    return readValue(
-      this.query(TRACK_ENGINE.insertions, (words) => {
-        writeValue(words, blueprint);
-        words.push(liftable);
-        words.push(through);
-      }),
-    ) as Out<"trackInsertions">;
+    const blueprint = this.insertionBlueprint;
+    blueprint.pieces = held.pieces;
+    blueprint.ends = held.ends;
+    const words = this.begin(TRACK_ENGINE.insertions);
+    writeValue(words, blueprint);
+    words.push(liftable);
+    words.push(through);
+    return this.decoded(TRACK_ENGINE.insertions, this.finish()) as Out<"trackInsertions">;
   }
 
   trackStraightThrough(liftable: number, through: number): Out<"trackStraightThrough"> {
-    return readValue(
-      this.query(TRACK_ENGINE.straightThrough, (words) => {
-        words.push(liftable);
-        words.push(through);
-      }),
-    ) as Out<"trackStraightThrough">;
+    const words = this.begin(TRACK_ENGINE.straightThrough);
+    words.push(liftable);
+    words.push(through);
+    return this.decoded(TRACK_ENGINE.straightThrough, this.finish()) as Out<"trackStraightThrough">;
   }
 
   trackPlanOpen(
@@ -2907,13 +3042,16 @@ export class LayoutTrackEngine {
     regions: Arg<"trackPlanOpen", 3>,
     ask: number,
   ): void {
-    this.planOutlines = outlines.slice(0, outlineCount);
+    this.planOutlines = outlines;
     this.planOutlineCount = outlineCount;
     this.planPieceCount = pieceCount;
     this.planRegions = regions;
     this.planAsk = ask;
-    this.trackPlanWords = new Uint32Array(pieceCount * PLAN_PIECE_WORDS);
-    this.trackPlanFloats = new Float64Array(pieceCount * PLAN_PIECE_FLOATS);
+    const wordCount = pieceCount * PLAN_PIECE_WORDS;
+    const floatCount = pieceCount * PLAN_PIECE_FLOATS;
+    if (this.trackPlanWords.length !== wordCount) this.trackPlanWords = new Uint32Array(wordCount);
+    if (this.trackPlanFloats.length !== floatCount)
+      this.trackPlanFloats = new Float64Array(floatCount);
     this.trackPlanPieceWord = 0;
     this.trackPlanPieceFloat = 0;
   }
@@ -2937,16 +3075,15 @@ export class LayoutTrackEngine {
   }
 
   trackPlanRun(): Int32Array {
-    return this.readPlan(this.query(TRACK_ENGINE.planRun, (words) => this.writePlan(words)));
+    this.writePlan(this.begin(TRACK_ENGINE.planRun));
+    return this.readPlan(this.finish());
   }
 
   trackRoomRun(turnable: boolean): Int32Array {
-    return this.readPlan(
-      this.query(TRACK_ENGINE.roomRun, (words) => {
-        this.writePlan(words);
-        words.push(turnable ? 1 : 0);
-      }),
-    );
+    const words = this.begin(TRACK_ENGINE.roomRun);
+    this.writePlan(words);
+    words.push(turnable ? 1 : 0);
+    return this.readPlan(this.finish());
   }
 
   trackPlanRoom(pieces: number, sizes: Float64Array): void {
@@ -2977,8 +3114,8 @@ export class LayoutTrackEngine {
     words.push(ramp.finalHeading);
     words.push(ramp.startOwner);
     words.push(ramp.goalOwner);
-    writeValue(words, ramp.words);
-    writeValue(words, ramp.floats);
+    writeInts(words, ramp.words, ramp.wordCount);
+    writeFloats(words, ramp.floats, ramp.floatCount);
   }
 
   private sendRamp(ramp: RampCall): void {
@@ -3004,22 +3141,53 @@ export class LayoutTrackEngine {
     floats: Float64Array,
     floatCount: number,
   ): number {
-    const call: RampCall = {
-      op,
-      kit,
-      clearance,
-      tops: studlessTops,
-      startHeading,
-      finalHeading,
-      startOwner,
-      goalOwner,
-      words: words.slice(0, wordCount),
-      floats: floats.slice(0, floatCount),
-    };
+    const kept =
+      op === TRACK_DRAG_RAMP_KIT || op === TRACK_DRAG_RAMP_BAND || op === TRACK_DRAG_RAMP_DRAG;
+    const call: RampCall = kept
+      ? {
+          op,
+          kit,
+          clearance,
+          tops: studlessTops,
+          startHeading,
+          finalHeading,
+          startOwner,
+          goalOwner,
+          words: words.slice(0, wordCount),
+          floats: floats.slice(0, floatCount),
+          wordCount,
+          floatCount,
+        }
+      : this.scratchRamp;
+    if (!kept) {
+      const scratch = this.scratchRamp;
+      scratch.op = op;
+      scratch.kit = kit;
+      scratch.clearance = clearance;
+      scratch.tops = studlessTops;
+      scratch.startHeading = startHeading;
+      scratch.finalHeading = finalHeading;
+      scratch.startOwner = startOwner;
+      scratch.goalOwner = goalOwner;
+      scratch.words = words;
+      scratch.floats = floats;
+      scratch.wordCount = wordCount;
+      scratch.floatCount = floatCount;
+    }
     this.sync();
     if (op === DRAG_FOLLOW || op === DRAG_STUDLESS) {
+      const parked = this.reuseParked(call);
+      if (parked !== 0) return parked;
+      this.releaseParked();
       const id = this.nextId++;
-      this.jobs.set(id, { step: 0, answers: 0 });
+      const job: ClientDrag = {
+        step: 0,
+        answers: 0,
+        parked: false,
+        revision: this.revision + 1,
+        call: copyRamp(call),
+      };
+      this.jobs.set(id, job);
       const edit = this.link.editWords();
       edit.push(TRACK_ENGINE.dragBegin);
       edit.push(id);
@@ -3036,19 +3204,18 @@ export class LayoutTrackEngine {
       this.sendRamp(call);
       return 0;
     }
-    return this.readDrag(this.query(TRACK_ENGINE.dragCall, (out) => this.writeRamp(out, call)));
+    this.writeRamp(this.begin(TRACK_ENGINE.dragCall), call);
+    return this.readDrag(this.finish());
   }
 
   trackDragStep(id: number): number {
     const job = this.jobs.get(id);
     if (!job) throw new RangeError(`track drag job ${id} isn't running`);
     const index = job.step + 1;
-    const status = this.readDrag(
-      this.query(TRACK_ENGINE.dragStep, (words) => {
-        words.push(id);
-        words.push(index);
-      }),
-    );
+    const words = this.begin(TRACK_ENGINE.dragStep);
+    words.push(id);
+    words.push(index);
+    const status = this.readDrag(this.finish());
     job.step = index;
     return status;
   }
@@ -3061,13 +3228,50 @@ export class LayoutTrackEngine {
     const job = this.jobs.get(id);
     if (!job) return;
     job.answers++;
-    const ids = skips ? skips.ids.slice(0, skips.length) : new Int32Array(0);
-    this.mutate(TRACK_ENGINE.dragAnswer, id, job.answers, supported ? 1 : 0, ids);
+    const words = this.mutate(TRACK_ENGINE.dragAnswer);
+    words.push(id);
+    words.push(job.answers);
+    words.push(supported ? 1 : 0);
+    if (skips) writeInts(words, skips.ids, skips.length);
+    else writeInts(words, this.noSkips, 0);
+    this.sent();
   }
 
   closureDrop(id: number): void {
-    if (!this.jobs.delete(id)) return;
-    this.mutate(TRACK_ENGINE.dragDrop, id);
+    const job = this.jobs.get(id);
+    if (!job || job.parked) return;
+    job.parked = true;
+    this.parkedJobs.push(id);
+  }
+
+  private readonly parkedJobs: number[] = [];
+
+  private reuseParked(call: RampCall): number {
+    const parked = this.parkedJobs;
+    for (let k = 0; k < parked.length; k++) {
+      const id = parked[k] ?? 0;
+      const job = this.jobs.get(id);
+      if (!job || !job.parked || job.revision !== this.revision || !sameRamp(job.call, call))
+        continue;
+      job.parked = false;
+      job.step = 0;
+      job.answers = 0;
+      parked[k] = parked[parked.length - 1] ?? 0;
+      parked.pop();
+      return id;
+    }
+    return 0;
+  }
+
+  private releaseParked(): void {
+    const parked = this.parkedJobs;
+    for (let k = 0; k < parked.length; k++) {
+      const id = parked[k] ?? 0;
+      if (!this.jobs.delete(id)) continue;
+      this.mutate(TRACK_ENGINE.dragDrop).push(id);
+      this.sent();
+    }
+    parked.length = 0;
   }
 
   trackDragBlocker(
@@ -3079,17 +3283,13 @@ export class LayoutTrackEngine {
     floats: Float64Array,
     floatCount: number,
   ): number {
-    const dragWords = words.slice(0, wordCount);
-    const dragFloats = floats.slice(0, floatCount);
-    return this.readDrag(
-      this.query(TRACK_ENGINE.dragBlocker, (out) => {
-        out.push(clearance);
-        out.push(joinedIn);
-        out.push(heading);
-        writeValue(out, dragWords);
-        writeValue(out, dragFloats);
-      }),
-    );
+    const out = this.begin(TRACK_ENGINE.dragBlocker);
+    out.push(clearance);
+    out.push(joinedIn);
+    out.push(heading);
+    writeInts(out, words, wordCount);
+    writeFloats(out, floats, floatCount);
+    return this.readDrag(this.finish());
   }
 
   trackDragQuery(
@@ -3101,17 +3301,14 @@ export class LayoutTrackEngine {
     floats: Float64Array,
     floatCount: number,
   ): number {
-    const dragFloats = floats.slice(0, floatCount);
-    return this.readDrag(
-      this.query(TRACK_ENGINE.dragQuery, (out) => {
-        out.push(op);
-        out.push(clearance);
-        out.push(studlessTops);
-        out.push(floatA);
-        out.push(floatB);
-        writeValue(out, dragFloats);
-      }),
-    );
+    const out = this.begin(TRACK_ENGINE.dragQuery);
+    out.push(op);
+    out.push(clearance);
+    out.push(studlessTops);
+    out.push(floatA);
+    out.push(floatB);
+    writeFloats(out, floats, floatCount);
+    return this.readDrag(this.finish());
   }
 
   trackDragInts(): Int32Array {
@@ -3123,8 +3320,7 @@ export class LayoutTrackEngine {
   }
 
   trackDescent(descent: Arg<"trackDescent", 0>): Out<"trackDescent"> {
-    return readValue(
-      this.query(TRACK_ENGINE.descent, (words) => writeValue(words, descent)),
-    ) as Out<"trackDescent">;
+    writeValue(this.begin(TRACK_ENGINE.descent), descent);
+    return this.decoded(TRACK_ENGINE.descent, this.finish()) as Out<"trackDescent">;
   }
 }

@@ -76,6 +76,9 @@ import {
   EDIT_CHECK_OPS,
   TRACK_ENGINE,
   readValue,
+  readFloatsInto,
+  readIntsInto,
+  valueLength,
   writeValue,
   CONNECTOR_KIND_NAMES,
   SNAP_LATTICE_NAMES,
@@ -216,7 +219,9 @@ interface DragJob {
   step: number;
   status: number;
   out: Int32Array;
+  outLength: number;
   answers: number;
+  readonly history: Int32Array[];
 }
 
 const DRAG_OUT_FLOOR = 64;
@@ -225,6 +230,54 @@ class TrackEngineHost {
   private readonly kits = new Map<number, number>();
   private readonly clearances = new Map<number, number>();
   private readonly jobs = new Map<number, DragJob>();
+  private readonly seamStart = { position: new Float64Array(8), heading: 0 };
+  private readonly seamGoal = { position: new Float64Array(8), heading: 0 };
+
+  private readSeamPose(
+    cursor: LayoutCursor,
+    into: { position: Float64Array; heading: number },
+  ): void {
+    for (let k = 0; k < 8; k++) into.position[k] = cursor.next();
+    into.heading = cursor.next();
+  }
+
+  private readonly inputWords: Float64Array[] = [];
+  private readonly inputCounts = new Int32Array(26);
+  private readonly inputValues: unknown[] = [];
+
+  private readCached(slot: number, cursor: LayoutCursor): unknown {
+    const length = valueLength(cursor);
+    let kept = this.inputWords[slot];
+    if (kept !== undefined && this.inputCounts[slot] === length) {
+      let same = true;
+      for (let k = 0; k < length; k++) {
+        if (!Object.is(kept[k], cursor.peek(k))) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        cursor.at += length;
+        return this.inputValues[slot];
+      }
+    }
+    if (kept === undefined || kept.length < length) {
+      kept = new Float64Array(Math.max(length, 8) * 2);
+      this.inputWords[slot] = kept;
+    }
+    for (let k = 0; k < length; k++) kept[k] = cursor.peek(k);
+    this.inputCounts[slot] = length;
+    const value = readValue(cursor);
+    this.inputValues[slot] = value;
+    return value;
+  }
+
+  private scratchWords = new Uint32Array(64);
+  private scratchFloats = new Float64Array(64);
+  private scratchSkips = new Int32Array(16);
+  private readonly skipList = { ids: new Int32Array(0), length: 0 };
+  private scratchOut = new Int32Array(DRAG_OUT_FLOOR);
+  private scratchOutline = new Float64Array(64);
   private readonly fit = {
     along: 0,
     aside: 0,
@@ -254,7 +307,25 @@ class TrackEngineHost {
       ints.length - start,
       DRAG_OUT_FLOOR + 4 * Math.max(0, status) + 4 * Math.max(0, head),
     );
-    return ints.slice(start, start + length);
+    if (this.scratchOut.length < length) this.scratchOut = new Int32Array(length * 2);
+    const out = this.scratchOut;
+    for (let k = 0; k < length; k++) out[k] = ints[start + k] ?? 0;
+    this.scratchOutLength = length;
+    return out;
+  }
+
+  private scratchOutLength = 0;
+
+  private readScratchWords(cursor: LayoutCursor): number {
+    const length = cursor.peek(1);
+    if (this.scratchWords.length < length) this.scratchWords = new Uint32Array(length * 2);
+    return readIntsInto(cursor, this.scratchWords);
+  }
+
+  private readScratchFloats(cursor: LayoutCursor): number {
+    const length = cursor.peek(1);
+    if (this.scratchFloats.length < length) this.scratchFloats = new Float64Array(length * 2);
+    return readFloatsInto(cursor, this.scratchFloats);
   }
 
   edit(cursor: LayoutCursor): void {
@@ -273,7 +344,7 @@ class TrackEngineHost {
         const id = cursor.next();
         const known = this.kits.get(id);
         if (known !== undefined) kernel.trackKitDrop(known);
-        this.kits.set(id, kernel.trackKitNew(readValue(cursor) as KernelKit));
+        this.kits.set(id, kernel.trackKitNew(this.readCached(1, cursor) as KernelKit));
         return;
       }
       case TRACK_ENGINE.kitDrop: {
@@ -302,29 +373,40 @@ class TrackEngineHost {
       }
       case TRACK_ENGINE.clearanceAdd: {
         const id = cursor.next();
-        kernel.trackClearanceAppend(this.clearance(id), readValue(cursor) as Float64Array);
+        const length = cursor.peek(1);
+        if (this.scratchOutline.length < length) this.scratchOutline = new Float64Array(length * 2);
+        readFloatsInto(cursor, this.scratchOutline);
+        kernel.trackClearanceAppend(this.clearance(id), this.scratchOutline.subarray(0, length));
         return;
       }
       case TRACK_ENGINE.seamKitNew: {
         const id = cursor.next();
-        kernel.trackSeamKitNew(this.kit(id), readValue(cursor) as KernelSeamFrame[]);
+        kernel.trackSeamKitNew(this.kit(id), this.readCached(2, cursor) as KernelSeamFrame[]);
         return;
       }
       case TRACK_ENGINE.seamsSet:
-        kernel.trackSeamsSet(readValue(cursor) as KernelTableSeam[]);
+        kernel.trackSeamsSet(this.readCached(3, cursor) as KernelTableSeam[]);
         return;
       case TRACK_ENGINE.outerLoop:
-        kernel.trackOuterLoop(readValue(cursor) as KernelOuterLoop);
+        kernel.trackOuterLoop(this.readCached(4, cursor) as KernelOuterLoop);
         return;
       case TRACK_ENGINE.insertionsPrepare:
-        kernel.trackInsertionsPrepare(readValue(cursor) as KernelLaidEnds[]);
+        kernel.trackInsertionsPrepare(this.readCached(5, cursor) as KernelLaidEnds[]);
         return;
       case TRACK_ENGINE.dragBegin: {
         const id = cursor.next();
         const known = this.jobs.get(id);
         if (known) kernel.closureDrop(known.handle);
         const handle = this.drag(cursor);
-        this.jobs.set(id, { handle, step: 0, status: 0, out: new Int32Array(0), answers: 0 });
+        this.jobs.set(id, {
+          handle,
+          step: 0,
+          status: 0,
+          out: new Int32Array(0),
+          outLength: 0,
+          answers: 0,
+          history: [],
+        });
         return;
       }
       case TRACK_ENGINE.dragDrop: {
@@ -338,10 +420,15 @@ class TrackEngineHost {
         const job = this.jobs.get(cursor.next());
         const index = cursor.next();
         const supported = cursor.next() === 1;
-        const skips = readValue(cursor) as Int32Array;
+        const length = cursor.peek(1);
+        if (this.scratchSkips.length < length) this.scratchSkips = new Int32Array(length * 2);
+        readIntsInto(cursor, this.scratchSkips);
         if (!job || index <= job.answers) return;
         job.answers = index;
-        kernel.closureAnswer(job.handle, supported, { ids: skips, length: skips.length });
+        const skips = this.skipList;
+        skips.ids = this.scratchSkips;
+        skips.length = length;
+        kernel.closureAnswer(job.handle, supported, skips);
         return;
       }
       case TRACK_ENGINE.dragCall:
@@ -361,8 +448,8 @@ class TrackEngineHost {
     const finalHeading = cursor.next();
     const startOwner = cursor.next();
     const goalOwner = cursor.next();
-    const words = readValue(cursor) as Uint32Array;
-    const floats = readValue(cursor) as Float64Array;
+    const wordCount = this.readScratchWords(cursor);
+    const floatCount = this.readScratchFloats(cursor);
     return this.kernel.trackDrag(
       op,
       kit,
@@ -372,27 +459,28 @@ class TrackEngineHost {
       finalHeading,
       startOwner,
       goalOwner,
-      words,
-      words.length,
-      floats,
-      floats.length,
+      this.scratchWords,
+      wordCount,
+      this.scratchFloats,
+      floatCount,
     );
   }
 
   private writeOut(words: LayoutWords, status: number, out: Int32Array): void {
     words.push(status);
-    words.push(out.length);
-    for (let k = 0; k < out.length; k++) words.push(out[k] ?? 0);
+    const length = this.scratchOutLength;
+    words.push(length);
+    for (let k = 0; k < length; k++) words.push(out[k] ?? 0);
   }
 
   private plan(cursor: LayoutCursor): void {
-    const outlines = readValue(cursor) as (KernelPlanOutline | undefined)[];
+    const outlines = this.readCached(6, cursor) as (KernelPlanOutline | undefined)[];
     const outlineCount = cursor.next();
     const pieceCount = cursor.next();
-    const regions = readValue(cursor) as KernelPlanRegion[];
+    const regions = this.readCached(7, cursor) as KernelPlanRegion[];
     const ask = cursor.next();
-    const pieceWords = readValue(cursor) as Uint32Array;
-    const pieceFloats = readValue(cursor) as Float64Array;
+    const pieceWords = this.readCached(8, cursor) as Uint32Array;
+    const pieceFloats = this.readCached(9, cursor) as Float64Array;
     const kernel = this.kernel;
     kernel.trackPlanOpen(outlines, outlineCount, pieceCount, regions, ask);
     kernel.trackPlanWords.set(pieceWords, kernel.trackPlanPieceWord);
@@ -410,10 +498,10 @@ class TrackEngineHost {
     const kernel = this.kernel;
     switch (op) {
       case TRACK_ENGINE.endFit: {
-        const model = readValue(cursor) as KernelModelAt;
-        const local = readValue(cursor) as KernelZetaPose;
+        const model = this.readCached(10, cursor) as KernelModelAt;
+        const local = this.readCached(11, cursor) as KernelZetaPose;
         const localPlates = cursor.next();
-        const open = readValue(cursor) as KernelZetaPose;
+        const open = this.readCached(12, cursor) as KernelZetaPose;
         const openPlates = cursor.next();
         const found = kernel.trackEndFit(model, local, localPlates, open, openPlates, this.fit);
         words.push(found ? 1 : 0);
@@ -422,33 +510,33 @@ class TrackEngineHost {
       }
       case TRACK_ENGINE.branchEnd: {
         const branched = cursor.next() === 1;
-        const aim = readValue(cursor) as KernelBranchAim;
+        const aim = this.readCached(13, cursor) as KernelBranchAim;
         words.push(kernel.trackBranchEnd(branched, aim, cursor.next() === 1) ? 1 : 0);
         return;
       }
       case TRACK_ENGINE.branchSide:
-        writeValue(words, kernel.trackBranchSide(readValue(cursor) as KernelBranchSide));
+        writeValue(words, kernel.trackBranchSide(this.readCached(14, cursor) as KernelBranchSide));
         return;
       case TRACK_ENGINE.straightRun: {
-        const runs = readValue(cursor) as KernelLaidRuns;
+        const runs = this.readCached(15, cursor) as KernelLaidRuns;
         writeValue(words, kernel.trackStraightRun(runs, cursor.next()));
         return;
       }
       case TRACK_ENGINE.beside:
-        writeValue(words, kernel.trackBeside(readValue(cursor) as KernelBeside));
+        writeValue(words, kernel.trackBeside(this.readCached(16, cursor) as KernelBeside));
         return;
       case TRACK_ENGINE.outerLoop:
-        writeValue(words, kernel.trackOuterLoop(readValue(cursor) as KernelOuterLoop));
+        writeValue(words, kernel.trackOuterLoop(this.readCached(17, cursor) as KernelOuterLoop));
         return;
       case TRACK_ENGINE.outerLoopAt: {
-        const loop = readValue(cursor) as KernelOuterLoop | null;
+        const loop = this.readCached(18, cursor) as KernelOuterLoop | null;
         if (loop) kernel.trackOuterLoop(loop);
         const x = cursor.next();
         words.push(kernel.trackOuterLoopAt(x, cursor.next()));
         return;
       }
       case TRACK_ENGINE.swap:
-        writeValue(words, kernel.trackSwap(readValue(cursor) as KernelSwap));
+        writeValue(words, kernel.trackSwap(this.readCached(19, cursor) as KernelSwap));
         return;
       case TRACK_ENGINE.planRun:
         this.plan(cursor);
@@ -461,18 +549,22 @@ class TrackEngineHost {
         return;
       }
       case TRACK_ENGINE.railMeetings:
-        writeValue(words, kernel.trackRailMeetings(readValue(cursor) as KernelEndRail[]));
+        writeValue(words, kernel.trackRailMeetings(this.readCached(20, cursor) as KernelEndRail[]));
         return;
       case TRACK_ENGINE.seamRuns: {
         const kit = this.kit(cursor.next());
-        const start = readValue(cursor) as KernelSeamPose;
-        const goal = readValue(cursor) as KernelSeamPose | null;
-        const run = readValue(cursor) as Int32Array;
-        words.push(kernel.trackSeamRuns(kit, start, goal, run, run.length));
+        const start = this.seamStart;
+        this.readSeamPose(cursor, start);
+        const goal = cursor.next() === 1 ? this.seamGoal : null;
+        if (goal !== null) this.readSeamPose(cursor, goal);
+        const length = cursor.peek(1);
+        if (this.scratchSkips.length < length) this.scratchSkips = new Int32Array(length * 2);
+        readIntsInto(cursor, this.scratchSkips);
+        words.push(kernel.trackSeamRuns(kit, start, goal, this.scratchSkips, length));
         return;
       }
       case TRACK_ENGINE.insertions: {
-        const held = readValue(cursor) as KernelHeldBlueprint;
+        const held = this.readCached(24, cursor) as KernelHeldBlueprint;
         const liftable = cursor.next();
         writeValue(words, kernel.trackInsertions(held, liftable, cursor.next()));
         return;
@@ -488,9 +580,33 @@ class TrackEngineHost {
         if (!job) throw new RangeError("this track drag job isn't running");
         if (index > job.step) {
           job.status = kernel.trackDragStep(job.handle);
-          job.out = this.dragOut(job.status);
+          const out = this.dragOut(job.status);
+          const length = this.scratchOutLength;
+          if (job.out.length < length) job.out = new Int32Array(length * 2);
+          for (let k = 0; k < length; k++) job.out[k] = out[k] ?? 0;
+          job.outLength = length;
           job.step = index;
+          const kept = job.history[index - 1];
+          if (kept === undefined || kept.length < length + 2) {
+            job.history[index - 1] = new Int32Array((length + 2) * 2);
+          }
+          const entry = job.history[index - 1] ?? kept;
+          if (entry) {
+            entry[0] = job.status;
+            entry[1] = length;
+            for (let k = 0; k < length; k++) entry[k + 2] = out[k] ?? 0;
+          }
         }
+        const entry = job.history[index - 1];
+        if (entry) {
+          const length = entry[1] ?? 0;
+          if (this.scratchOut.length < length) this.scratchOut = new Int32Array(length * 2);
+          for (let k = 0; k < length; k++) this.scratchOut[k] = entry[k + 2] ?? 0;
+          this.scratchOutLength = length;
+          this.writeOut(words, entry[0] ?? 0, this.scratchOut);
+          return;
+        }
+        this.scratchOutLength = job.outLength;
         this.writeOut(words, job.status, job.out);
         return;
       }
@@ -498,16 +614,16 @@ class TrackEngineHost {
         const clearance = this.clearance(cursor.next());
         const joined = this.clearance(cursor.next());
         const heading = cursor.next();
-        const dragWords = readValue(cursor) as Uint32Array;
-        const floats = readValue(cursor) as Float64Array;
+        const wordCount = this.readScratchWords(cursor);
+        const floatCount = this.readScratchFloats(cursor);
         const status = kernel.trackDragBlocker(
           clearance,
           joined,
           heading,
-          dragWords,
-          dragWords.length,
-          floats,
-          floats.length,
+          this.scratchWords,
+          wordCount,
+          this.scratchFloats,
+          floatCount,
         );
         this.writeOut(words, status, this.dragOut(status));
         return;
@@ -518,15 +634,15 @@ class TrackEngineHost {
         const tops = this.clearance(cursor.next());
         const floatA = cursor.next();
         const floatB = cursor.next();
-        const floats = readValue(cursor) as Float64Array;
+        const floatCount = this.readScratchFloats(cursor);
         const status = kernel.trackDragQuery(
           queryOp,
           clearance,
           tops,
           floatA,
           floatB,
-          floats,
-          floats.length,
+          this.scratchFloats,
+          floatCount,
         );
         this.writeOut(words, status, this.dragOut(status));
         return;
@@ -537,7 +653,7 @@ class TrackEngineHost {
         return;
       }
       case TRACK_ENGINE.descent: {
-        const descent = readValue(cursor) as KernelDescent;
+        const descent = this.readCached(25, cursor) as KernelDescent;
         writeValue(words, kernel.trackDescent({ ...descent, kit: this.kit(descent.kit) }));
         return;
       }
@@ -630,6 +746,8 @@ export class LayoutSession {
   };
   private readonly snapScreen = new Float64Array(SCREEN_FLOATS);
   private editPayload = new Int32Array(16);
+  private readonly boxSeatRay = new Float64Array(6);
+  private readonly boxSeatAnswer = new Int32Array(BOX_SEAT_ANSWER_WORDS);
   private readonly mainShapeView = new KernelShapesTable();
   private readonly clearances = new Map<number, number>();
   private readonly kits = new Map<number, number>();
@@ -1544,6 +1662,19 @@ export class LayoutSession {
         this.kernel.modelResult();
         words.push(out.length);
         for (let k = 0; k < out.length; k++) words.push(out[k] ?? 0);
+        return;
+      }
+      case LAYOUT_ASK.boxSeat: {
+        const model = cursor.next();
+        const rot = cursor.next();
+        const ray = this.boxSeatRay;
+        for (let k = 0; k < 6; k++) ray[k] = cursor.next();
+        const reach = cursor.next();
+        const answer = this.boxSeatAnswer;
+        const seated = this.search.boxSeat(this.model(model), rot, ray, reach, answer);
+        words.push(seated ? 1 : 0);
+        words.push(answer.length);
+        for (let k = 0; k < answer.length; k++) words.push(answer[k] ?? 0);
         return;
       }
       case LAYOUT_ASK.editCheck: {
