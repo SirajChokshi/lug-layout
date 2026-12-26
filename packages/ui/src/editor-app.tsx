@@ -169,6 +169,7 @@ interface EditorAppProps {
   readonly disclaimer: string;
   readonly showState: boolean;
   readonly devReadouts: boolean;
+  readonly deferredPanelsUrl: string | undefined;
 }
 
 function setsAsArrays(_key: string, value: unknown): unknown {
@@ -412,6 +413,7 @@ function EditorShell({
   disclaimer,
   showState,
   devReadouts,
+  deferredPanelsUrl,
 }: EditorAppProps) {
   const snapshot = useShellSnapshot(editor);
   const refusedClicks = useRefusedClicks(editor);
@@ -469,7 +471,10 @@ function EditorShell({
   );
   const { request: requestPrint } = usePrintRequest();
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
-  const [deferred, retryDeferred] = useDeferredPanels(snapshot.status === "loading");
+  const [deferred, retryDeferred] = useDeferredPanels(
+    snapshot.status === "loading",
+    deferredPanelsUrl,
+  );
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);

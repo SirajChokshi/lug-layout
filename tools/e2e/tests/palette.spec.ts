@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { EditorPage, NINE_VOLT_TRACK, TRACK_ITEM } from "./editor-page.ts";
 
@@ -9,6 +9,59 @@ const CROSSROADS = "ldraw:44343p03@72";
 const PALETTE_SET = "omr:7936-1";
 const PALETTE_SET_NUMBER = "7936";
 const MORE_SETS_ONLY = "rattle";
+const DRAGGABLE_ENTRIES = [
+  "catalog-item",
+  "palette-recent",
+  "palette-result-main",
+  "palette-row-label",
+  "palette-swatch",
+];
+const INSIDE_THE_EDGE_PX = 0.5;
+
+interface DraggablePresses {
+  readonly entries: ReadonlyArray<string>;
+  readonly onTheButtonItself: ReadonlyArray<string>;
+}
+
+async function draggablePresses(page: Page): Promise<DraggablePresses> {
+  return page.evaluate((inside) => {
+    const entries = new Set<string>();
+    const onTheButtonItself = new Set<string>();
+    for (const entry of document.querySelectorAll<HTMLElement>('[draggable="true"]')) {
+      entry.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      const box = entry.getBoundingClientRect();
+      const border = getComputedStyle(entry);
+      const left = box.left + Number.parseFloat(border.borderLeftWidth);
+      const top = box.top + Number.parseFloat(border.borderTopWidth);
+      const right = box.right - Number.parseFloat(border.borderRightWidth);
+      const bottom = box.bottom - Number.parseFloat(border.borderBottomWidth);
+      const midX = (left + right) / 2;
+      const midY = (top + bottom) / 2;
+      if (!entry.contains(document.elementFromPoint(midX, midY))) continue;
+      entries.add(entry.className);
+      const presses: ReadonlyArray<readonly [string, number, number]> = [
+        ["middle", midX, midY],
+        ["left edge", left + inside, midY],
+        ["right edge", right - inside, midY],
+        ["top edge", midX, top + inside],
+        ["bottom edge", midX, bottom - inside],
+      ];
+      for (const [where, x, y] of presses) {
+        if (document.elementFromPoint(x, y) !== entry) continue;
+        const onItsOwnText = [...entry.childNodes].some((node) => {
+          if (node.nodeType !== Node.TEXT_NODE) return false;
+          const text = document.createRange();
+          text.selectNodeContents(node);
+          return [...text.getClientRects()].some(
+            (line) => x >= line.left && x <= line.right && y >= line.top && y <= line.bottom,
+          );
+        });
+        if (!onItsOwnText) onTheButtonItself.add(`${entry.className}: ${where}`);
+      }
+    }
+    return { entries: [...entries], onTheButtonItself: [...onTheButtonItself] };
+  }, INSIDE_THE_EDGE_PX);
+}
 
 test("a swatch dragged out of palette search lands where it is dropped, and the tool picked before comes back", async ({
   page,
@@ -36,6 +89,34 @@ test("a swatch dragged out of palette search lands where it is dropped, and the 
     "aria-pressed",
     "false",
   );
+});
+
+test("a press anywhere on a draggable library entry lands on something inside it, never on the button itself, where Firefox starts no drag", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.placeAt(GREEN_BASEPLATE, { x: 0, z: 0 });
+  await editor.escape();
+  const browsed = await draggablePresses(page);
+  await page.locator(".palette-search").fill("3811 green");
+  await expect(page.locator(`.palette-results [data-item="${GREEN_BASEPLATE}"]`)).toBeVisible();
+  const searched = await draggablePresses(page);
+  const library: DraggablePresses[] = [];
+  for (const [query, selector] of [
+    ["3470", '.palette-ranked [data-library-part="3470"] .palette-result-main'],
+    ["minifig", ".palette-ranked [data-assembly-item]"],
+    ["10001-1", ".palette-ranked [data-omr-model]"],
+  ] as const) {
+    await page.locator(".palette-search").fill(query);
+    await expect(page.locator(`${selector}[draggable="true"]`).first()).toBeVisible();
+    library.push(await draggablePresses(page));
+  }
+
+  const all = [browsed, searched, ...library];
+  expect(all.flatMap((presses) => presses.entries)).toEqual(
+    expect.arrayContaining(DRAGGABLE_ENTRIES),
+  );
+  expect(all.flatMap((presses) => presses.onTheButtonItself)).toEqual([]);
 });
 
 test("picking the track tool or a track piece again puts it down, and picking a part again keeps it", async ({

@@ -80,7 +80,8 @@ const shellBeforeTheApp: HtmlTagDescriptor = {
   const sameOrigin = (url) => url.startsWith(location.origin + "/");
   const thisPage = document.URL.split("#")[0];
   const appScriptFailed = (event) => event.target instanceof HTMLScriptElement && event.target.type === "module" && sameOrigin(event.target.src);
-  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && event.filename.split("#")[0] !== thisPage;
+  const scriptFile = (event) => event.filename.split(" line ")[0].split("#")[0];
+  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && scriptFile(event) !== thisPage;
   addEventListener("error", function appCouldNotStart(event) {
     if (!shell.isConnected || !(appScriptFailed(event) || appThrew(event))) return;
     removeEventListener("error", appCouldNotStart, true);
@@ -169,6 +170,31 @@ const wasmModulesBuilt: Plugin = {
   },
 };
 
+const DEFERRED_PANELS_FILE_SLOT = "%BRR_DEFERRED_PANELS_FILE%";
+const deferredPanelsModule = fileURLToPath(
+  new URL("../../packages/ui/src/deferred-panels.ts", import.meta.url),
+);
+
+const deferredPanelsFile: Plugin = {
+  name: "brr-deferred-panels-file",
+  apply: "build",
+  config: () => ({
+    define: {
+      "import.meta.env.BRR_DEFERRED_PANELS_FILE": JSON.stringify(DEFERRED_PANELS_FILE_SLOT),
+    },
+  }),
+  renderChunk(code, _chunk, _options, { chunks }) {
+    if (!code.includes(DEFERRED_PANELS_FILE_SLOT)) return null;
+    const panels = Object.values(chunks).find(
+      (chunk) => chunk.isDynamicEntry && chunk.facadeModuleId === deferredPanelsModule,
+    );
+    if (panels === undefined) {
+      this.error(`${deferredPanelsModule} is in no chunk of its own, so the app can't name it`);
+    }
+    return { code: code.replaceAll(DEFERRED_PANELS_FILE_SLOT, panels.fileName), map: null };
+  },
+};
+
 const bundleCacheHeaders: Plugin = {
   name: "brr-bundle-cache-headers",
   configurePreviewServer(server) {
@@ -233,8 +259,15 @@ export default defineConfig(({ mode, isPreview }) => {
         : {},
     plugins:
       remote === null
-        ? [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell]
-        : [react(), wasmModulesBuilt, bundleCacheHeaders, shell],
+        ? [
+            react(),
+            wasmModulesBuilt,
+            bundleCacheHeaders,
+            libraryBakeFiles,
+            shell,
+            deferredPanelsFile,
+          ]
+        : [react(), wasmModulesBuilt, bundleCacheHeaders, shell, deferredPanelsFile],
     worker: { plugins: () => [wasmModulesBuilt] },
     publicDir: remote === null ? assetBundleRoot : false,
     build: {

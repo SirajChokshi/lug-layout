@@ -114,6 +114,9 @@ container.load(
 const newAddress = import.meta.env.VITE_MOVED_TO;
 const formerAddress = import.meta.env.VITE_MOVED_FROM;
 const params = readEditorParams(location.search);
+const deferredPanelsFile = import.meta.env.BRR_DEFERRED_PANELS_FILE;
+const deferredPanelsUrl =
+  deferredPanelsFile === undefined ? undefined : new URL(deferredPanelsFile, document.baseURI).href;
 
 let openingDistanceApplied = false;
 
@@ -218,6 +221,7 @@ function root(): ReactNode {
       disclaimer={TRADEMARK_DISCLAIMER}
       showState={params.showEditState}
       devReadouts={params.devReadouts}
+      deferredPanelsUrl={deferredPanelsUrl}
     />
   );
 }
