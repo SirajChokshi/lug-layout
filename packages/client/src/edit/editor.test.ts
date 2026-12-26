@@ -49553,7 +49553,11 @@ it("checks the loose parts of a builder's own train against models and other tra
   const withLoose = await importUserFile(
     editor,
     "my-wagon-with-loose-bricks.ldr",
-    userRoadFile("my-wagon-with-loose-bricks.ldr", [...wagon, ...looseBrickStack(160), ...looseBrickStack(320)]),
+    userRoadFile("my-wagon-with-loose-bricks.ldr", [
+      ...wagon,
+      ...looseBrickStack(160),
+      ...looseBrickStack(320),
+    ]),
   );
   const crate = await importUserFile(
     editor,
