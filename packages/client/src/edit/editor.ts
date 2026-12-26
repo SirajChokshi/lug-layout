@@ -18921,8 +18921,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private async carriedStudsChecked(shards: ReadonlyArray<WorldShardV2>): Promise<void> {
     if (!shards.some((shard) => shard.track.length > 0)) return;
-    const refs = new Set(shards.flatMap((shard) => shard.placements.map(({ ref }) => ref)));
-    await Promise.all([...refs].map((ref) => this.studsLanding.get(ref)));
+    await Promise.all(this.studsLanding.values());
   }
 
   private holdStored(
