@@ -7,13 +7,13 @@ const OVERHANGING_WAGON = new URL(
   import.meta.url,
 );
 
-function yardLine(name: string, color: number): string {
+function yardLine(name: string): string {
   return [
     `0 ${name}`,
     `0 Name: ${name}.ldr`,
     "0 Author: lug-layout e2e (a user's model written at test time from official parts)",
     "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
-    ...[160, 480, 800].map((x) => `1 ${color} ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
+    ...[160, 480, 800].map((x) => `1 72 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`),
     "",
   ].join("\n");
 }
@@ -28,7 +28,7 @@ test("a builder's own wide wagon warns when imported parallel tracks are too clo
   const lines: string[] = [];
   for (const [index, name] of ["my-north-yard-line", "my-south-yard-line"].entries()) {
     const file = info.outputPath(`${name}.ldr`);
-    await writeFile(file, yardLine(name, index === 0 ? 72 : 71));
+    await writeFile(file, yardLine(name));
     const imported = await editor.importModel(file);
     expect(imported.status, imported.text).toBe("placeable");
     await editor.placeAt(imported.item, { x: 0, z: index * 8 * STUD });
