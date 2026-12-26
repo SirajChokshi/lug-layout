@@ -1075,7 +1075,7 @@ function writePageExtent(extent: ExtentLdu, page: InstancePage, partBounds: Floa
 }
 
 function shadeBy(mesh: Mesh, material: Material): void {
-  const opaque = !material.transparent;
+  const opaque = material.depthWrite;
   mesh.receiveShadow = opaque;
   mesh.castShadow = opaque && !(mesh instanceof StudMesh);
 }
