@@ -1617,6 +1617,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
+  selectPiece(ndcX: number, ndcY: number): void;
   selectPlacements(keys: ReadonlyArray<PlacementKey>): void;
   selectInAssembly(node: number): void;
   takeOutSelected(eventTimeMs: number): Promise<boolean>;
@@ -3984,6 +3985,7 @@ interface EditSample {
 }
 
 interface EditExtra {
+  readonly object?: string;
   readonly changes: ReadonlyArray<Change>;
   readonly reasons: ReadonlyArray<Reason>;
 }
@@ -13941,19 +13943,39 @@ export class Editor implements IEditor, IEditedWorld {
   private clickedInAssembly(picked: SelectionMember): SelectionMember {
     if (picked.kind !== "model" || picked.model.handle.group !== null) return picked;
     const { model } = picked;
+    const current = this.selection.child;
+    if (current?.model !== model) {
+      return this.modelChosenAlone(model) ? this.pieceUnderRay(model) : picked;
+    }
     const assembly = this.catalog.assembly(model.placeable);
     const part = model.rayHitPart(this.ray, this.levelHold());
-    if (part === NO_PART_HIT || assembly.children(ASSEMBLY_ROOT).length === 0) return picked;
-    const current = this.selection.child;
-    if (current?.model === model && assembly.holds(current.node, part)) {
-      const parent = assembly.parentOf(current.node);
+    const parent = assembly.parentOf(current.node);
+    if (part !== NO_PART_HIT && assembly.holds(current.node, part)) {
       return parent === ASSEMBLY_ROOT ? picked : { kind: "child", model, node: parent };
     }
-    const within = current?.model === model ? assembly.parentOf(current.node) : ASSEMBLY_ROOT;
-    const node = assembly.childHolding(within, part);
-    if (node !== NO_NODE) return { kind: "child", model, node };
-    const top = assembly.childHolding(ASSEMBLY_ROOT, part);
-    return top === NO_NODE ? picked : { kind: "child", model, node: top };
+    return this.pieceUnderRay(model, parent);
+  }
+
+  private modelChosenAlone(model: PlacedModel): boolean {
+    const [only, second] = this.selection.members;
+    return !second && only?.kind === "model" && only.model === model;
+  }
+
+  private pieceUnderRay(model: PlacedModel, within = ASSEMBLY_ROOT): SelectionMember {
+    const whole: SelectionMember = { kind: "model", model };
+    const part = model.rayHitPart(this.ray, this.levelHold());
+    if (part === NO_PART_HIT) return whole;
+    const assembly = this.catalog.assembly(model.placeable);
+    const near = assembly.childHolding(within, part);
+    const node = near === NO_NODE ? assembly.childHolding(ASSEMBLY_ROOT, part) : near;
+    return node === NO_NODE ? whole : { kind: "child", model, node };
+  }
+
+  selectPiece(ndcX: number, ndcY: number): void {
+    if (this.state.mode !== "select" || this.gesture) return;
+    const picked = this.pickAt(ndcX, ndcY);
+    if (picked?.kind !== "model" || this.selectionRefusal(picked) !== null) return;
+    if (picked.model.handle.group === null) this.select([this.pieceUnderRay(picked.model)]);
   }
 
   selectInAssembly(node: number): void {
@@ -14051,7 +14073,13 @@ export class Editor implements IEditor, IEditedWorld {
         ...added.map(({ pose }) => ({ placement: null, to: pose })),
       ];
       const kind = action === "delete" ? "remove" : "take-out";
-      const view = this.show(this.history.commit(kind, requests), eventTimeMs);
+      const view = this.show(
+        this.history.commit(kind, requests),
+        eventTimeMs,
+        undefined,
+        undefined,
+        { changes: [], reasons: [], object: `${label} from ${of}` },
+      );
       const taken = view.added.find((placed) => placed.handle.refId === out.piece?.refId);
       this.select(taken ? [{ kind: "model", model: taken }] : []);
       return true;
@@ -14197,6 +14225,10 @@ export class Editor implements IEditor, IEditedWorld {
     const refusal = this.selectionRefusal(picked);
     if (refusal !== null) {
       this.update({ selectionRefusal: refusal });
+      return;
+    }
+    if (this.selection.child) {
+      this.select([...this.selection.acting, picked]);
       return;
     }
     this.selection.toggle(picked, this.grouping.withGroups([picked]));
@@ -15353,7 +15385,10 @@ export class Editor implements IEditor, IEditedWorld {
       reasons.push(explained(stranded));
     }
     const outcome = settleOutcome(changes, reasons, "no-change");
-    const action = plan ? plan.action : editAction(summary);
+    const object = extra?.object;
+    const action = plan
+      ? plan.action
+      : { ...editAction(summary), ...(object !== undefined && { object }) };
     if (edit.step === "do") {
       this.stepTitles.set(serial, actionLabel(action, outcome));
       this.outcomes.report(action, outcome);
@@ -21586,7 +21621,8 @@ export class Editor implements IEditor, IEditedWorld {
     drag: BoxDrag,
     inside: ReadonlyArray<SelectionMember>,
   ): ReadonlyArray<SelectionMember> {
-    return drag.additive ? [...this.selection.members, ...inside] : inside;
+    if (!drag.additive) return inside;
+    return inside.length === 0 ? this.selection.members : [...this.selection.acting, ...inside];
   }
 
   private groupEdit(chosen: ReadonlyArray<SelectionMember>, action: GroupAction): GroupEdit {
