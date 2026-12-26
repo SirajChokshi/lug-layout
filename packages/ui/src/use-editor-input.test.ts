@@ -21,6 +21,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
 import { Menu } from "./menu.tsx";
+import { LAYOUT_ID } from "./skip-links.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 
@@ -245,7 +246,7 @@ describe("editor keys and focused controls", () => {
     });
   });
 
-  it("closes an open menu on Escape when none of its items can be picked", async () => {
+  it("closes an open menu on Escape or Tab when none of its items can be picked", async () => {
     const user = userEvent.setup();
     const item = { action: "undo", label: "Undo", disabled: true, onSelect: () => {} };
     render(
@@ -262,6 +263,18 @@ describe("editor keys and focused controls", () => {
       opened: true,
       open: false,
     });
+
+    await user.click(byRole("button", "Edit"));
+    expect(screen.queryByRole("menu")).not.toBeNull();
+    await user.tab();
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    await user.click(byRole("button", "Edit"));
+    expect(screen.queryByRole("menu")).not.toBeNull();
+    document.getElementById(LAYOUT_ID)?.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(byRole("button", "Edit"));
   });
 
   it("gives Space and Enter back to the layout after a menu item is picked with the mouse, though focus returns to the menu's button", async () => {
