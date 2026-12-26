@@ -102,7 +102,7 @@ test.describe("on a phone", () => {
     await editor.escape();
     await editor.saved();
     const flag = page.getByRole("button", {
-      name: "This browser may clear this world, download a copy",
+      name: "Browser may clear it, download a copy",
     });
     await expect(flag).toBeVisible();
     const name = page.locator(".menubar .world-title-name");

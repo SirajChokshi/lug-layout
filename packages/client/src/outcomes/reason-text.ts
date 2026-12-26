@@ -91,6 +91,15 @@ function otherName(subject: Subject | undefined, context: ReasonContext): string
   return subject?.name !== undefined && name === context.held ? `another ${name}` : name;
 }
 
+function overlapText([model, piece]: ReadonlyArray<Subject>, context: ReasonContext): string {
+  const other = otherName(model, context);
+  if (piece?.name === undefined) return `overlaps ${other}`;
+  const name = builderName(piece.name);
+  return piece.kind === SUBJECT.held
+    ? `its ${name} overlaps ${other}`
+    : `overlaps the ${name} of ${other}`;
+}
+
 function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
   const names = [...new Set(subjects.map((subject) => nameOf(subject)))];
   if (names.length <= 1) return names[0] ?? SOMETHING;
@@ -212,7 +221,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partSubfileMissing]: ({ subjects, detail }) =>
     `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
   [REASON.partUnofficial]: ({ subjects }) =>
-    `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
+    `${namesOf(subjects)} ${subjects.length === 1 ? "is an unofficial LDraw part that isn't" : "are unofficial LDraw parts that aren't"} on the allowlist`,
   [REASON.partRefused]: ({ subjects, detail }) =>
     `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
   [REASON.unknownColour]: ({ subjects }) =>
@@ -237,12 +246,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
   [REASON.kitNumbered]: ({ detail }) => detail ?? "there's already a different kit of that name",
-  [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
+  [REASON.storageUnavailable]:
+    "this browser isn't letting the app store worlds; File > Export the world keeps this one",
   [REASON.storageFull]:
-    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
+    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and saving is tried again with the next change, and File > Export the world keeps them now",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
+  [REASON.editorStopped]: "the editor isn't running; reload the page",
   [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
   [REASON.otherTabKeptEditing]:
     "the other tab couldn't save its edits, so it kept editing; try again once it has saved",
@@ -334,7 +345,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
-  [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
+  [CORE_REASON.collides]: ({ subjects }, context) => overlapText(subjects, context),
   [CORE_REASON.noSupport]: "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
     `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
@@ -454,12 +465,16 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.ldrawText]: "it's an LDraw text file, not a Studio file",
   [STUDIO_REASON.notStudio]: "it isn't a Studio .io file",
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
+  [STUDIO_REASON.unsupportedZip]: "it's packed as a kind of ZIP this app can't read",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
+  [STUDIO_REASON.tooLarge]: "the Studio file is too big to read once it's unpacked",
   [WORLD_FILE_REASON.empty]: "the file is empty",
   [WORLD_FILE_REASON.incomplete]: "the file is incomplete: it was cut short",
   [WORLD_FILE_REASON.notSaved]: "it isn't a file Brick Railroad saved",
   [WORLD_FILE_REASON.damaged]: "the file is damaged",
+  [WORLD_FILE_REASON.newer]:
+    "it was saved by a newer version of Brick Railroad; reload the page to get that version",
   [REASON.unsavedEdits]: ({ subjects, detail }) =>
     `"${subjects[0]?.name ?? SOMETHING}" has edits that weren't saved${detail === undefined ? "" : ` (${detail})`}`,
   [REASON.importsNotStored]: ({ detail }) =>
@@ -508,6 +523,7 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
   [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
+  [RAIL_REMEDY.layTrack]: () => "lay track first",
   [CORE_REMEDY.copyAgain]: () => "download or copy it again",
   [STUDIO_REMEDY.resave]: () =>
     "open it in a current Studio, save it again, and import the new file",

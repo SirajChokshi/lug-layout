@@ -14,6 +14,7 @@ import type {
   UseLayoutModuleRequest,
 } from "@brr/import";
 import type { StagedModelTable } from "@brr/domain";
+import { ImporterUnloaded } from "./importer-unloaded.ts";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
@@ -92,6 +93,10 @@ class FakeWorker extends EventTarget {
 
   crash(message: string): void {
     this.dispatchEvent(Object.assign(new Event("error"), { message }));
+  }
+
+  failToLoad(): void {
+    this.dispatchEvent(new Event("error"));
   }
 }
 
@@ -345,6 +350,55 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
     expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),
   ]);
+});
+
+it("refuses an import whose worker script didn't load as the importer not loading, and starts a new worker for the next one", async () => {
+  const { pool, primary } = poolOfFakes();
+  const unloaded = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().failToLoad();
+  await expect(unloaded).rejects.toBeInstanceOf(ImporterUnloaded);
+
+  const next = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+  await expect(next).resolves.toMatchObject({ report: {} });
+});
+
+it("cancelling stops a layout, Studio or BlueBrick file the worker never finishes reading, though no model import is running, terminates the worker that held it, and runs the next import on a fresh one", async () => {
+  const { pool, primary } = poolOfFakes();
+  const reads = {
+    layoutParts: () => pool.layoutParts({ fileName: "my-yard.ldr", text: "" }),
+    studioSource: () => pool.studioSource({ input: { kind: "studio" } } as never),
+    blueBrickLayout: () => pool.blueBrickLayout({ bytes: new Uint8Array() } as never),
+    blueBrickParts: () => pool.blueBrickParts({ bytes: new Uint8Array(), targets: [] }),
+  };
+  const stopped: Array<readonly [string, string]> = [];
+  const held: FakeWorker[] = [];
+
+  for (const [kind, read] of Object.entries(reads)) {
+    const reading = read().then(
+      () => "answered",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    await vi.waitFor(() => expect(primary().received.map(({ body }) => body.kind)).toContain(kind));
+    held.push(primary());
+    pool.cancelImports();
+    stopped.push([kind, await Promise.race([reading, settled().then(() => "still waiting")])]);
+  }
+  const next = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+
+  expect(stopped).toEqual([
+    ["layoutParts", "the import was cancelled"],
+    ["studioSource", "the import was cancelled"],
+    ["blueBrickLayout", "the import was cancelled"],
+    ["blueBrickParts", "the import was cancelled"],
+  ]);
+  expect(held.map((worker) => worker.terminated)).toEqual([true, true, true, true]);
+  expect(held).not.toContain(primary());
+  await expect(next).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
 });
 
 it("never starts an import cancelled while the app's compiler is still downloading", async () => {

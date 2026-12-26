@@ -125,7 +125,7 @@ describe("shortcut map", () => {
     expect(commandForKey(press("/"), true, anyEnabled)).toBeNull();
   });
 
-  it("gives a field nobody has typed in undo and redo, and no other key", () => {
+  it("gives a field nobody has typed in undo, redo and save, and no other key", () => {
     expect([
       fromUntouchedField("z", { ctrlKey: true }),
       fromUntouchedField("z", { ctrlKey: true, shiftKey: true }),
@@ -137,7 +137,7 @@ describe("shortcut map", () => {
       fromUntouchedField("s", { ctrlKey: true }),
       fromUntouchedField("Backspace"),
       fromUntouchedField("3"),
-    ]).toEqual([null, null, null, null, null]);
+    ]).toEqual([null, null, "save", null, null]);
   });
 
   it("still opens and closes the palette with Cmd+K or Ctrl+K from a field", () => {
@@ -150,6 +150,8 @@ describe("shortcut map", () => {
     [{ key: "Escape" }, "Esc", "Esc"],
     [{ key: "?" }, "?", "?"],
     [{ key: "ArrowUp", shift: true }, "⇧↑", "Shift+↑"],
+    [{ key: "PageUp", shift: true }, "⇧Page Up", "Shift+Page Up"],
+    [{ key: "Home" }, "Home", "Home"],
   ])("labels %o per platform", (chord, mac, other) => {
     expect(chordText(chord, "mac")).toBe(mac);
     expect(chordText(chord, "other")).toBe(other);
@@ -336,6 +338,14 @@ describe("file commands", () => {
     ]).toEqual([false, true, true, true]);
   });
 
+  it("still exports the open world once the editor has stopped, when nothing else can get its edits out, and exports nothing while it loads", () => {
+    expect([
+      live({ ...ready, status: "stopped", error: "Error: WebGL2 context lost" }),
+      live({ ...ready, status: "loading" }),
+      live({ ...ready, status: "stopped", world: null }),
+    ]).toEqual([["export-world"], [], []]);
+  });
+
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
     expect([live({ ...ready, storageError: "full" }), live({ ...ready, readOnly: true })]).toEqual([
       FILE_COMMANDS.filter(
@@ -351,6 +361,21 @@ describe("file commands", () => {
       ),
     ]);
   });
+});
+
+it.each<[EditorSnapshot["status"], string]>([
+  ["loading", "the editor is still loading"],
+  ["stopped", "the editor isn't running; reload the page"],
+  ["error", "the editor isn't running; reload the page"],
+])("a command refused while the editor is %s says %s", (status, said) => {
+  const snapshot: EditorSnapshot = { ...readyEditor(), status };
+  const blocks = (["import-model", "new-world", "save-picture", "undo"] as const).map((id) =>
+    commandBlocker(id, snapshot),
+  );
+
+  expect(blocks.map((block) => (block === null ? null : reasonText(block.reason)))).toEqual(
+    blocks.map(() => said),
+  );
 });
 
 describe("showcase view keys", () => {

@@ -1,4 +1,10 @@
-import { newWorldName, type FileCommandId, type IEditor, type IStarterWorlds } from "@brr/client";
+import {
+  newWorldName,
+  type FileCommandId,
+  type IEditor,
+  type IStarterWorlds,
+  type ReportedWorldExport,
+} from "@brr/client";
 import type { WorldIndexEntry, WorldVersionEntry } from "@brr/schema/world";
 import {
   useCallback,
@@ -14,7 +20,12 @@ import {
 import { useConfirmations } from "./confirm-dialog.tsx";
 import { downloadBlob } from "./download.ts";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
-import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
+import {
+  BLUEBRICK_FILE_ACCEPT,
+  blueBrickFile,
+  openBlueBrickFile,
+  openChosenFile,
+} from "./model-files.ts";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 import type { ShellSnapshot } from "./use-editor.ts";
 
@@ -35,19 +46,21 @@ function plural(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
+function deliverExport(exported: ReportedWorldExport): void {
+  try {
+    downloadBlob(
+      exported.fileName,
+      new Blob([exported.bytes.slice()], { type: "application/zip" }),
+    );
+  } catch (error) {
+    exported.undelivered(error);
+    return;
+  }
+  exported.delivered();
+}
+
 export function exportWorldFile(editor: IEditor): void {
-  void editor.exportWorld().then((exported) => {
-    try {
-      downloadBlob(
-        exported.fileName,
-        new Blob([exported.bytes.slice()], { type: "application/zip" }),
-      );
-    } catch (error) {
-      exported.undelivered(error);
-      return;
-    }
-    exported.delivered();
-  });
+  void editor.exportWorld().then(deliverExport, () => undefined);
 }
 
 export function exportLdrawFile(editor: IEditor): void {
@@ -81,6 +94,7 @@ function useStoredWorldCheck(editor: IEditor): void {
   useEffect(() => {
     const check = (): void => {
       void editor.keepStoredWorld();
+      void editor.saveAgainIfFailed();
     };
     document.addEventListener("visibilitychange", check);
     window.addEventListener("pagehide", check);
@@ -181,24 +195,18 @@ export function useFileCommands(
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        input.value = "";
-      });
+    void openChosenFile(editor, file, (added) => editor.addToWorld(added)).finally(() => {
+      input.value = "";
+    });
   };
 
   const onOpenPlan = (event: ChangeEvent<HTMLInputElement>): void => {
     const input = event.currentTarget;
     const file = input.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        input.value = "";
-      });
+    void openChosenFile(editor, file, (chosen) => editor.openPlan(chosen)).finally(() => {
+      input.value = "";
+    });
   };
 
   const onImportWorld = (event: ChangeEvent<HTMLInputElement>): void => {
@@ -214,12 +222,11 @@ export function useFileCommands(
     }
     const { storageError, placements, world } = editor.snapshot();
     const replace = (): Promise<unknown> =>
-      file
-        .arrayBuffer()
-        .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
-        .finally(() => {
+      openChosenFile(editor, file, ({ name, bytes }) => editor.importWorld(bytes, name)).finally(
+        () => {
           input.value = "";
-        });
+        },
+      );
     if (storageError === null || placements === 0) {
       void replace();
       return;
@@ -288,7 +295,7 @@ function savedText(savedMs: number, now: number): string {
   return `Saved ${savedDate.format(savedMs)}`;
 }
 
-function contentsText(item: WorldIndexEntry): string {
+export function contentsText(item: Pick<WorldIndexEntry, "placements" | "track">): string {
   if (item.placements === 0 && item.track === 0) return "Empty";
   const parts = [plural(item.placements, "placement", "placements")];
   if (item.track > 0) parts.push(plural(item.track, "track piece", "track pieces"));
@@ -414,6 +421,7 @@ function WorldRow({
   disabled,
   now,
   onOpened,
+  onDeleted,
 }: {
   readonly editor: IEditor;
   readonly item: WorldIndexEntry;
@@ -421,18 +429,21 @@ function WorldRow({
   readonly disabled: boolean;
   readonly now: number;
   readonly onOpened: () => void;
+  readonly onDeleted: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
   const confirmations = useConfirmations();
   const onDelete = (): void => {
+    const contents =
+      item.placements === 0 && item.track === 0 ? "It is empty" : `It has ${contentsText(item)}`;
     void confirmations
       .ask({
         title: `Delete "${item.name}"?`,
-        detail: "This can't be undone.",
+        detail: `${contents}. This can't be undone.`,
         action: "Delete",
       })
       .then((confirmed) => {
-        if (confirmed) void editor.deleteWorld(item.id);
+        if (confirmed) void editor.deleteWorld(item.id).then(onDeleted);
       });
   };
   return (
@@ -460,6 +471,7 @@ function WorldRow({
         ) : (
           <button
             type="button"
+            aria-label={`Open ${item.name}`}
             disabled={disabled}
             onClick={() =>
               void editor.openWorld(item.id).then((opened) => {
@@ -478,7 +490,12 @@ function WorldRow({
         >
           Rename
         </button>
-        <button type="button" disabled={disabled} onClick={onDelete}>
+        <button
+          type="button"
+          aria-label={`Delete ${item.name}`}
+          disabled={disabled}
+          onClick={onDelete}
+        >
           Delete
         </button>
       </span>
@@ -549,6 +566,9 @@ function WorldsDialog({
               disabled={!stored}
               now={openedAt}
               onOpened={onClose}
+              onDeleted={() => {
+                if (document.activeElement === document.body) dialog.current?.focus();
+              }}
             />
           ))}
         </ul>

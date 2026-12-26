@@ -166,6 +166,7 @@ it.each<[Reason, string]>([
     }),
     "it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
   ],
+  [reason(STUDIO_REASON.tooLarge), "the Studio file is too big to read once it's unpacked"],
   [
     reason(STUDIO_REASON.damaged, [], { remedies: copyAgain }),
     "the Studio file is damaged · download or copy it again",
@@ -192,6 +193,10 @@ it.each<[Reason, string]>([
     "the file is incomplete: it was cut short · download or copy it again",
   ],
   [reason(WORLD_FILE_REASON.notSaved), "it isn't a file Brick Railroad saved"],
+  [
+    reason(WORLD_FILE_REASON.newer),
+    "it was saved by a newer version of Brick Railroad; reload the page to get that version",
+  ],
   [
     reason(WORLD_FILE_REASON.damaged, [], {
       detail: "shards/-1_-1.json: fails its CRC-32 or size check",

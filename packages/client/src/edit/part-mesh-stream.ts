@@ -22,7 +22,7 @@ export type MeshReadiness = "ready" | "loading" | "missing";
 
 export type PartMeshProgress = Pick<
   MeshProgress,
-  "detailedPartMeshes" | "farPartMeshes" | "undrawnParts"
+  "detailedPartMeshes" | "farPartMeshes" | "undrawnParts" | "requestedMeshFailed"
 >;
 
 class LevelMeshes {
@@ -75,6 +75,8 @@ export class PartMeshStream implements NeededMeshListener {
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private waiting = false;
   private readonly waitingRequests = new Set<number>();
+  private readonly requested = new Set<number>();
+  private readonly requestedFailed = new Set<number>();
   private resumedListeners: Array<() => void> = [];
 
   constructor(
@@ -91,7 +93,7 @@ export class PartMeshStream implements NeededMeshListener {
     if (!this.files.has(index)) {
       this.files.set(index, file);
       if (this.detailed.status[index] === undefined || this.detailed.status[index] === NOT_WANTED) {
-        this.backend.expectMesh?.(index);
+        this.backend.expectMesh?.(index, "detailed");
       }
     }
     this.ensure(index + 1);
@@ -101,7 +103,7 @@ export class PartMeshStream implements NeededMeshListener {
     this.ensure(index + 1);
     if (this.detailed.status[index] === NOT_WANTED) {
       this.detailed.status[index] = PROVIDED;
-      this.backend.settleMissingMesh?.(index);
+      this.backend.settleMissingMesh?.(index, "detailed");
     }
   }
 
@@ -115,6 +117,7 @@ export class PartMeshStream implements NeededMeshListener {
       detailedPartMeshes: this.detailed.counts(),
       farPartMeshes: this.far.counts(),
       undrawnParts: this.undrawn,
+      requestedMeshFailed: this.requestedFailed.size > 0,
     };
   }
 
@@ -138,11 +141,16 @@ export class PartMeshStream implements NeededMeshListener {
   request(indices: Iterable<number>): void {
     let started = false;
     for (const index of indices) {
+      this.requested.add(index);
       if (this.waiting) {
         this.waitingRequests.add(index);
         continue;
       }
+      if (this.detailed.status[index] === FAILED) this.requestedFailed.add(index);
+      this.forgetFailure(this.detailed, index);
+      this.forgetFailure(this.far, index);
       if (this.want(this.detailed, index)) started = true;
+      if ((this.far.holdCount[index] ?? 0) > 0 && this.want(this.far, index)) started = true;
     }
     if (started) this.onProgress(this.progress());
   }
@@ -200,6 +208,14 @@ export class PartMeshStream implements NeededMeshListener {
     if (retried) this.request(indices);
   }
 
+  retryRequested(): void {
+    this.request([...this.requested].filter((index) => this.failedAt(index)));
+  }
+
+  private failedAt(index: number): boolean {
+    return this.detailed.status[index] === FAILED || this.far.status[index] === FAILED;
+  }
+
   private retryEveryFailure(): void {
     const retried = new Set<number>();
     for (const meshes of [this.detailed, this.far]) {
@@ -208,11 +224,6 @@ export class PartMeshStream implements NeededMeshListener {
       }
     }
     this.request(retried);
-    let started = false;
-    for (const index of retried) {
-      if ((this.far.holdCount[index] ?? 0) > 0 && this.want(this.far, index)) started = true;
-    }
-    if (started) this.onProgress(this.progress());
   }
 
   private forgetFailure(meshes: LevelMeshes, index: number): boolean {
@@ -220,8 +231,10 @@ export class PartMeshStream implements NeededMeshListener {
     meshes.status[index] = NOT_WANTED;
     meshes.wanted--;
     meshes.failed--;
+    if (meshes === this.detailed || (meshes.holdCount[index] ?? 0) > 0) {
+      this.backend.expectMesh?.(index, meshes.level);
+    }
     if (meshes === this.detailed) {
-      this.backend.expectMesh?.(index);
       const retried = this.partName(index);
       this.undrawn = this.undrawn.filter(({ part }) => part !== retried);
     }
@@ -232,8 +245,7 @@ export class PartMeshStream implements NeededMeshListener {
     this.farFiles = farFiles;
     let started = false;
     for (let index = 0; index < this.far.status.length; index++) {
-      const held = (this.far.holdCount[index] ?? 0) > 0;
-      if (held && this.want(this.far, index)) started = true;
+      if ((this.far.holdCount[index] ?? 0) > 0 && this.want(this.far, index)) started = true;
     }
     if (started) this.onProgress(this.progress());
   }
@@ -272,6 +284,13 @@ export class PartMeshStream implements NeededMeshListener {
       if (this.heldLoadingCount === 0) this.scheduleFlush(false);
       return false;
     }
+    if (meshes === this.far && meshes.status[index] === NOT_WANTED) {
+      if (step < 0) {
+        this.backend.settleMissingMesh?.(index, "far");
+      } else if (this.farFiles === null) {
+        this.backend.expectMesh?.(index, "far");
+      }
+    }
     return step > 0 && this.want(meshes, index);
   }
 
@@ -298,11 +317,12 @@ export class PartMeshStream implements NeededMeshListener {
     if (file === undefined) {
       meshes.status[index] = ABSENT;
       meshes.absent++;
-      if (meshes === this.detailed) this.backend.settleMissingMesh?.(index);
+      this.backend.settleMissingMesh?.(index, meshes.level);
       this.leaveUndrawn(meshes, index, "absent");
       return true;
     }
     meshes.status[index] = LOADING;
+    if (meshes === this.far) this.backend.expectMesh?.(index, "far");
     if ((meshes.holdCount[index] ?? 0) > 0) this.heldLoadingCount++;
     const fetch = this.fetch(meshes, index, file);
     if (meshes === this.detailed) this.detailedFetches.set(index, fetch);
@@ -342,7 +362,8 @@ export class PartMeshStream implements NeededMeshListener {
     meshes.status[index] = FAILED;
     meshes.deliveredAtFailure[index] = this.delivered;
     meshes.failed++;
-    if (meshes === this.detailed) this.backend.settleMissingMesh?.(index);
+    if (meshes === this.detailed && this.requested.has(index)) this.requestedFailed.add(index);
+    this.backend.settleMissingMesh?.(index, meshes.level);
     this.leaveUndrawn(meshes, index, "failed");
     this.onProgress(this.progress());
     this.scheduleFlush(heldFinished);
@@ -383,6 +404,7 @@ export class PartMeshStream implements NeededMeshListener {
       const meshes = update.level === "far" ? this.far : this.detailed;
       meshes.status[update.index] = LOADED;
       meshes.loaded++;
+      if (meshes === this.detailed) this.requestedFailed.delete(update.index);
     }
     this.backend.setPartMeshes(updates);
     this.onProgress(this.progress());

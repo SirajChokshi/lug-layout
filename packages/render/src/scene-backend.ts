@@ -198,6 +198,7 @@ export interface GhostGlyphs {
   readonly parts: Uint8Array | null;
   readonly studs: Uint8Array | null;
   readonly replaced?: EnvelopeShape;
+  readonly partColors?: Uint16Array;
 }
 
 export const SIDE_MARK_PIN = 0;
@@ -387,11 +388,10 @@ export interface ISceneBackend {
   setPalette(palette: PartPalette): void;
   addParts(parts: ReadonlyArray<PartAsset>): void;
   setPartMeshes(updates: ReadonlyArray<PartMeshUpdate>): void;
-  settleMissingMesh?(index: number): void;
-  expectMesh?(index: number): void;
+  settleMissingMesh?(index: number, level: PaletteLevel): void;
+  expectMesh?(index: number, level: PaletteLevel): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
-  settleMissingFarModel?(modelIndex: number): void;
   setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;

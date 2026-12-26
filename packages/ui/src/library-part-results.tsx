@@ -11,6 +11,7 @@ import {
 } from "@brr/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BudgetBadge } from "./library-budget.tsx";
+import { PaletteDragSurface } from "./palette-drag-surface.tsx";
 import { pickDragProps } from "./palette-drag.ts";
 import { PartColor, SectionColor } from "./color-choice.tsx";
 
@@ -130,6 +131,7 @@ export function LibraryPartRow({
         {...(readOnly ? {} : prepare(chosen))}
         {...dragged(chosen)}
       >
+        <PaletteDragSurface draggable={chosen !== undefined && !readOnly} />
         <span className="palette-result-title">
           <span className="palette-number">{part.id}</span>
           {part.title}
@@ -174,7 +176,9 @@ export function LibraryPartRow({
                   onClick={() => place(color)}
                   {...(readOnly ? {} : prepare(color))}
                   {...dragged(color)}
-                />
+                >
+                  <PaletteDragSurface draggable={!readOnly} />
+                </button>
               ))
             }
           </PartColor>
@@ -282,7 +286,12 @@ export function PartShelves({
   }, [placer, readOnly, shelved]);
   if (library.status === "unavailable") {
     return (
-      <p className="palette-hint" data-library-error title={library.error ?? undefined}>
+      <p
+        className="palette-hint"
+        role="status"
+        data-library-error
+        title={library.error ?? undefined}
+      >
         Library unavailable
       </p>
     );

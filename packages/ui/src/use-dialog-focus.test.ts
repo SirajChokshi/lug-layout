@@ -30,6 +30,7 @@ const SHELL: InputShell = {
   runShellCommand: () => {},
   savePicture: () => {},
   overlayOpen: () => false,
+  devCommands: () => false,
   closeOverlay: () => {},
   focusLayout: () => {},
 };
@@ -67,6 +68,15 @@ function Editor() {
     );
   }
   return createElement(WithSheet);
+}
+
+function sheets(...keys: ReadonlyArray<string>) {
+  return createElement(
+    "div",
+    null,
+    createElement("button", { type: "button" }, "File"),
+    ...keys.map((key) => createElement(ShortcutSheet, { key, onClose: () => {} })),
+  );
 }
 
 function layoutCanvas(): HTMLCanvasElement {
@@ -108,6 +118,16 @@ describe("dialog focus", () => {
       afterKeyboardOpen: true,
       afterClickOpen: true,
     });
+  });
+
+  it("leaves focus in a dialog that opened over it when the one below closes", () => {
+    const { rerender } = render(sheets());
+    screen.getByRole("button", { name: "File" }).focus();
+    rerender(sheets("below"));
+    rerender(sheets("below", "above"));
+    rerender(sheets("above"));
+
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
   });
 
   it("gives focus back to a control focused from script right after a click on another control, before that press has settled", async () => {

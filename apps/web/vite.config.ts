@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   build,
@@ -16,9 +16,21 @@ import {
 import {
   BUNDLE_MANIFEST_FILE_PATTERN,
   EDITOR_LOD,
+  INLINE_HANDLERS,
   PANEL_LAYOUT_STORAGE_KEY,
   PANEL_LAYOUT_VERSION,
 } from "@brr/client/startup-shell";
+import {
+  contentSecurityPolicy,
+  headerRulesOf,
+  headersFor,
+  HEADERS_FILE,
+  inlineScriptsOf,
+  originsOf,
+  PINNED_FILES_ORIGIN,
+  servedHeaders,
+  THIS_MACHINE,
+} from "./page-headers.ts";
 import { TRADEMARK_DISCLAIMER } from "./src/disclaimer.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
@@ -39,6 +51,8 @@ const PRODUCTION_BUILD = Boolean(process.env["BRR_PRODUCTION_BUILD"]);
 const BUILD_WASM_MODULES = 'pnpm --filter "@brr/web^..." --if-present run build';
 const ABSOLUTE_HTTP_URL = /^https?:\/\//u;
 const ldrawLibraryConfig = new URL("../../infra/cloudflare/ldraw-library.json", import.meta.url);
+const headersTemplate = new URL(`./${HEADERS_FILE}`, import.meta.url);
+const PAGE = "index.html";
 const MANIFEST_FILE = "manifest.json";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const REVALIDATE = "no-cache";
@@ -88,7 +102,8 @@ const shellBeforeTheApp: HtmlTagDescriptor = {
   const sameOrigin = (url) => url.startsWith(location.origin + "/");
   const thisPage = document.URL.split("#")[0];
   const appScriptFailed = (event) => event.target instanceof HTMLScriptElement && event.target.type === "module" && sameOrigin(event.target.src);
-  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && event.filename.split("#")[0] !== thisPage;
+  const scriptFile = (event) => event.filename.split(" line ")[0].split("#")[0];
+  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && scriptFile(event) !== thisPage;
   addEventListener("error", function appCouldNotStart(event) {
     if (!shell.isConnected || !(appScriptFailed(event) || appThrew(event))) return;
     removeEventListener("error", appCouldNotStart, true);
@@ -174,6 +189,31 @@ const wasmModulesBuilt: Plugin = {
       }
     }
     return null;
+  },
+};
+
+const DEFERRED_PANELS_FILE_SLOT = "%BRR_DEFERRED_PANELS_FILE%";
+const deferredPanelsModule = fileURLToPath(
+  new URL("../../packages/ui/src/deferred-panels.ts", import.meta.url),
+);
+
+const deferredPanelsFile: Plugin = {
+  name: "brr-deferred-panels-file",
+  apply: "build",
+  config: () => ({
+    define: {
+      "import.meta.env.BRR_DEFERRED_PANELS_FILE": JSON.stringify(DEFERRED_PANELS_FILE_SLOT),
+    },
+  }),
+  renderChunk(code, _chunk, _options, { chunks }) {
+    if (!code.includes(DEFERRED_PANELS_FILE_SLOT)) return null;
+    const panels = Object.values(chunks).find(
+      (chunk) => chunk.isDynamicEntry && chunk.facadeModuleId === deferredPanelsModule,
+    );
+    if (panels === undefined) {
+      this.error(`${deferredPanelsModule} is in no chunk of its own, so the app can't name it`);
+    }
+    return { code: code.replaceAll(DEFERRED_PANELS_FILE_SLOT, panels.fileName), map: null };
   },
 };
 
@@ -283,6 +323,54 @@ function offlineShell(dataRoots: readonly string[]): Plugin {
   };
 }
 
+function pageHeaders(env: Record<string, string>, bundle: RemoteBundle | null): Plugin {
+  const bucket = bundle === null ? [THIS_MACHINE] : originsOf([bundle.baseUrl]);
+  const fetched = [
+    ...bucket,
+    PINNED_FILES_ORIGIN,
+    ...originsOf([
+      env["VITE_LDRAW_LIBRARY_BASE_URL"],
+      env["VITE_LIBRARY_BAKE_BASE_URL"],
+      env["VITE_LIBRARY_CONNECTORS_BASE_URL"],
+      env["VITE_SHADOW_LIBRARY_BASE_URL"],
+      env["VITE_CATALOG_API_BASE_URL"],
+    ]),
+  ];
+  return {
+    name: "brr-page-headers",
+    enforce: "post",
+    async generateBundle(_options, files) {
+      const page = files[PAGE];
+      if (page?.type !== "asset") {
+        throw new Error(
+          `the build wrote no ${PAGE} whose inline scripts ${HEADERS_FILE} can allow`,
+        );
+      }
+      const policy = await contentSecurityPolicy({
+        inlineScripts: inlineScriptsOf(Buffer.from(page.source).toString("utf8")),
+        inlineHandlers: INLINE_HANDLERS,
+        fetched,
+        pictured: bucket,
+      });
+      this.emitFile({
+        type: "asset",
+        fileName: HEADERS_FILE,
+        source: servedHeaders(readFileSync(headersTemplate, "utf8"), policy),
+      });
+    },
+    configurePreviewServer(server) {
+      const built = resolve(server.config.root, server.config.build.outDir, HEADERS_FILE);
+      if (!existsSync(built)) return;
+      const rules = headerRulesOf(readFileSync(built, "utf8"));
+      server.middlewares.use((request, response, next) => {
+        const { pathname } = new URL(request.url ?? "/", "http://localhost");
+        for (const [name, value] of headersFor(rules, pathname)) response.setHeader(name, value);
+        next();
+      });
+    },
+  };
+}
+
 function remoteBundleOf(env: Record<string, string>): RemoteBundle | null {
   const baseUrl = env["VITE_BUNDLE_BASE_URL"] ?? "";
   const remote = ABSOLUTE_HTTP_URL.test(baseUrl);
@@ -333,6 +421,7 @@ export default defineConfig(({ mode, isPreview }) => {
   requireRemoteLdrawLibrary(env);
   const remote = remoteBundleOf(env);
   const shell = startupShell(remote);
+  const headers = pageHeaders(env, remote);
   return {
     define:
       remote === null && isPreview !== true
@@ -346,14 +435,18 @@ export default defineConfig(({ mode, isPreview }) => {
             bundleCacheHeaders,
             libraryBakeFiles,
             shell,
+            deferredPanelsFile,
             offlineShell(offlineDataRoots(env, remote)),
+            headers,
           ]
         : [
             react(),
             wasmModulesBuilt,
             bundleCacheHeaders,
             shell,
+            deferredPanelsFile,
             offlineShell(offlineDataRoots(env, remote)),
+            headers,
           ],
     worker: { plugins: () => [wasmModulesBuilt] },
     publicDir: remote === null ? assetBundleRoot : false,

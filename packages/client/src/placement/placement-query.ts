@@ -100,7 +100,7 @@ export interface PlacementHost<Group> {
   ): ReadonlyArray<HoverMateCount>;
   slantedJoints(held: Connected, pose: LatticePose): number;
   bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
-  refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
+  refusalHit(overlap: OverlapHit, held: Placeable): HoverRefusalHit | null;
   liftable(overlap: OverlapHit): boolean;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   unseatableRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
@@ -596,7 +596,7 @@ export class PlacementQuery<Group> {
         : null;
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
-    const hit = choice.accepted || lifting ? null : this.host.refusalHit(choice.overlap);
+    const hit = choice.accepted || lifting ? null : this.host.refusalHit(choice.overlap, placeable);
     const shownPose = offer && lifting ? offer.pose : chosen;
     const offered = {
       x: shownPose.x,

@@ -10,6 +10,7 @@ pub mod exact_pose;
 pub mod face;
 pub mod ids;
 pub mod layout;
+mod live_keys;
 pub mod mate_zones;
 pub mod mating;
 mod model_cache;

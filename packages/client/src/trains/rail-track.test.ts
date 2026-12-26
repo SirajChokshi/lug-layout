@@ -34,7 +34,11 @@ function route(from: number, to: number, sweeps: ReadonlyArray<number>): Route {
   };
 }
 
-function railsOf(connectors: TrackPiece["connectors"], routes: ReadonlyArray<Route>): RailTrack {
+function railsOf(
+  connectors: TrackPiece["connectors"],
+  routes: ReadonlyArray<Route>,
+  position: Partial<Pick<TrackPiece, "id" | "form">> = {},
+): RailTrack {
   const piece: TrackPiece = {
     id: "custom:my-track",
     part: "my-track",
@@ -47,6 +51,7 @@ function railsOf(connectors: TrackPiece["connectors"], routes: ReadonlyArray<Rou
     routes: [...routes],
     size: { straightStuds: null, radiusStuds: null, turnSteps: null },
     partFrame: { xLdu: 0, zLdu: 0, headingHalfSteps: 0 },
+    ...position,
   };
   const layout = new TrackLayout([
     { connectors: connectors.map(({ pose }) => pose), routes: [...routes] },
@@ -79,6 +84,31 @@ it("gives a user's own three-way switch one lever with three settings, starting 
   expect(rails.sites).toHaveLength(1);
   expect(legsOf(rails, 0)).toEqual(["left", null, "right"]);
   expect([...rails.switchStates]).toEqual([1]);
+});
+
+function startOf(position: Partial<Pick<TrackPiece, "id" | "form">>) {
+  const rails = railsOf(
+    [end(0n, 0n, HALF_TURN), end(32n, 0n, 0), end(32n, 8n, 0)],
+    [route(0, 1, []), route(0, 2, [0.5, -0.5])],
+    position,
+  );
+  return rails.branchOf(0, rails.switchStates[0] ?? -1);
+}
+
+it("starts a builder's own points on the route their position sets, and reads nothing from what they are called", () => {
+  expect(
+    startOf({
+      id: "custom:my-points-closed",
+      form: { others: ["custom:my-points-thrown"], setRoute: 0 },
+    }),
+  ).toBe(null);
+  expect(
+    startOf({
+      id: "custom:my-points-thrown",
+      form: { others: ["custom:my-points-closed"], setRoute: 1 },
+    }),
+  ).toBe("right");
+  expect(startOf({ id: "custom:my-points-f2" })).toBe(null);
 });
 
 it("gives a user's own double crossover a lever of its own at each end, apart from the others, all starting straight", () => {

@@ -1,5 +1,4 @@
 import type { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/domain";
-import type { RpcPort } from "@brr/rpc";
 import type { ServiceIdentifier } from "inversify";
 import type { IEditorCamera } from "./camera/editor-camera.ts";
 import type { IScaleBar } from "./camera/scale-bar.ts";
@@ -75,7 +74,7 @@ import type { IOwnedParts } from "./bom/owned-parts-service.ts";
 import type { IClubLibrary } from "./catalog/club-library.ts";
 import type { IRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import type { IRunningGear } from "./running-gear/running-gear-editor.ts";
-import type { ISimClient } from "./sim/sim-client.ts";
+import type { ISimClient, SimWorkerFactory } from "./sim/sim-client.ts";
 import type { ITrainPlay } from "./play/train-play.ts";
 import type { ISwitchRoutes } from "./trains/switch-routes.ts";
 import type { IRailYard } from "./trains/rail-yard.ts";
@@ -210,7 +209,9 @@ export const MODEL_IMPORTER: ServiceIdentifier<IModelImporter> = Symbol.for(
   "brr.client.ModelImporter",
 );
 export const SIM_CLIENT: ServiceIdentifier<ISimClient> = Symbol.for("brr.client.SimClient");
-export const SIM_WORKER_PORT: ServiceIdentifier<RpcPort> = Symbol.for("brr.client.SimWorkerPort");
+export const SIM_WORKER_FACTORY: ServiceIdentifier<SimWorkerFactory> = Symbol.for(
+  "brr.client.SimWorkerFactory",
+);
 export const PLAN_SERVICE: ServiceIdentifier<IPlanService> = Symbol.for("brr.client.PlanService");
 export const ANNOTATION_SERVICE: ServiceIdentifier<IAnnotationService> = Symbol.for(
   "brr.client.AnnotationService",
@@ -330,6 +331,9 @@ export const PLACEMENT_SEARCH: ServiceIdentifier<IPlacementSearch> = Symbol.for(
 );
 export const STARTER_FILE_URLS: ServiceIdentifier<ReadonlyMap<string, string>> = Symbol.for(
   "brr.client.StarterFileUrls",
+);
+export const STARTER_FILE_FETCH: ServiceIdentifier<(url: string) => Promise<Response>> = Symbol.for(
+  "brr.client.StarterFileFetch",
 );
 export const STARTER_FILES: ServiceIdentifier<IStarterFiles> =
   Symbol.for("brr.client.StarterFiles");
