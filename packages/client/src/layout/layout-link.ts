@@ -2730,6 +2730,24 @@ export interface TrackEngineAmong {
   networkAmong(ends: ReadonlyArray<Arg<"networkAmong", 0>[number]>): Out<"networkAmong">;
 }
 
+const CLEARANCE_TRANSITIONS = 1024;
+
+interface ClearanceTransition {
+  readonly id: number;
+  readonly index: number;
+  readonly outline: Float64Array;
+  readonly before: number;
+  readonly after: number;
+}
+
+function sameOutline(a: Float64Array, b: Float64Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let k = 0; k < a.length; k++) {
+    if (!Object.is(a[k], b[k])) return false;
+  }
+  return true;
+}
+
 export class LayoutTrackEngine {
   private nextId = 1;
   private revision = 0;
@@ -2818,13 +2836,119 @@ export class LayoutTrackEngine {
 
   private sent(): void {
     const op = this.sentOp;
+    this.sendEdit();
+    if (op === TRACK_ENGINE.dragDrop || op === TRACK_ENGINE.dragAnswer) {
+      this.dragChanged();
+      return;
+    }
+    this.forgetClearanceVersions();
+    this.newScene();
+  }
+
+  private sendEdit(): void {
     this.link.edit(LAYOUT_EDIT.trackEngine);
     this.link.flush();
-    this.revision++;
-    if (op !== TRACK_ENGINE.dragDrop && op !== TRACK_ENGINE.dragAnswer) this.scene++;
   }
 
   private scene = 0;
+  private lastScene = 0;
+  private lastRevision = 0;
+  private dragVersion = 0;
+  private readonly sceneRevisions = new Map<number, { drag: number; revision: number }>();
+  private readonly clearanceTrail: ClearanceTransition[] = [];
+  private readonly clearanceTransitions = new Map<number, ClearanceTransition[]>();
+  private clearanceTransitionCount = 0;
+
+  private forgetClearanceVersions(): void {
+    this.clearanceTrail.length = 0;
+    this.clearanceTransitions.clear();
+    this.clearanceTransitionCount = 0;
+    this.sceneRevisions.clear();
+  }
+
+  private newScene(): void {
+    this.setScene(++this.lastScene);
+  }
+
+  private setScene(scene: number): void {
+    this.scene = scene;
+    const known = this.sceneRevisions.get(scene);
+    if (known !== undefined && known.drag === this.dragVersion) {
+      this.revision = known.revision;
+      return;
+    }
+    this.revision = ++this.lastRevision;
+    if (known !== undefined) {
+      known.drag = this.dragVersion;
+      known.revision = this.revision;
+    } else {
+      this.sceneRevisions.set(scene, { drag: this.dragVersion, revision: this.revision });
+    }
+  }
+
+  private dragChanged(): void {
+    this.dragVersion++;
+    this.setScene(this.scene);
+  }
+
+  private sentClearanceAppend(id: number, outline: Float64Array): void {
+    this.sendEdit();
+    const outlines = this.clearances.get(id);
+    if (!outlines) {
+      this.forgetClearanceVersions();
+      this.newScene();
+      return;
+    }
+    const index = outlines.length - 1;
+    let transitions = this.clearanceTransitions.get(this.scene);
+    if (transitions) {
+      for (let k = 0; k < transitions.length; k++) {
+        const transition = transitions[k];
+        if (
+          transition &&
+          transition.id === id &&
+          transition.index === index &&
+          sameOutline(transition.outline, outline)
+        ) {
+          this.clearanceTrail.push(transition);
+          this.setScene(transition.after);
+          return;
+        }
+      }
+    }
+    if (this.clearanceTransitionCount >= CLEARANCE_TRANSITIONS) {
+      this.forgetClearanceVersions();
+      transitions = undefined;
+    }
+    const before = this.scene;
+    this.newScene();
+    const transition: ClearanceTransition = { id, index, outline, before, after: this.scene };
+    if (transitions) transitions.push(transition);
+    else this.clearanceTransitions.set(before, [transition]);
+    this.clearanceTransitionCount++;
+    this.clearanceTrail.push(transition);
+  }
+
+  private sentClearanceTruncate(id: number, count: number, removed: number): void {
+    this.sendEdit();
+    const trail = this.clearanceTrail;
+    const first = trail.length - removed;
+    let restored = removed > 0 && first >= 0;
+    for (let k = 0; restored && k < removed; k++) {
+      const transition = trail[first + k];
+      restored = transition !== undefined && transition.id === id && transition.index === count + k;
+    }
+    if (restored) {
+      const transition = trail[first];
+      if (transition) {
+        trail.length = first;
+        this.setScene(transition.before);
+        return;
+      }
+    }
+    this.forgetClearanceVersions();
+    this.newScene();
+  }
 
   private mutate(op: number): LayoutWords {
     this.sync();
@@ -2950,11 +3074,12 @@ export class LayoutTrackEngine {
 
   clearanceTruncate(id: number, count: number): number {
     const outlines = this.clearances.get(id);
+    const removed = outlines && count < outlines.length ? outlines.length - count : 0;
     if (outlines && count < outlines.length) outlines.length = count;
     const words = this.mutate(TRACK_ENGINE.clearanceTruncate);
     words.push(id);
     words.push(count);
-    this.sent();
+    this.sentClearanceTruncate(id, count, removed);
     return outlines?.length ?? 0;
   }
 
@@ -2964,7 +3089,7 @@ export class LayoutTrackEngine {
     const words = this.mutate(TRACK_ENGINE.clearanceAdd);
     words.push(id);
     writeValue(words, copy);
-    this.sent();
+    this.sentClearanceAppend(id, copy);
   }
 
   trackSeamKitNew(kit: number, frames: Arg<"trackSeamKitNew", 1>): number {
@@ -3239,10 +3364,9 @@ export class LayoutTrackEngine {
     const words = this.link.editWords();
     words.push(TRACK_ENGINE.dragCall);
     this.writeRamp(words, ramp);
-    this.link.edit(LAYOUT_EDIT.trackEngine);
-    this.link.flush();
-    this.revision++;
-    this.scene++;
+    this.forgetClearanceVersions();
+    this.sendEdit();
+    this.newScene();
   }
 
   trackDrag(
@@ -3314,7 +3438,7 @@ export class LayoutTrackEngine {
       this.link.edit(LAYOUT_EDIT.trackEngine);
       this.link.flush();
       this.link.flush();
-      this.revision++;
+      this.dragChanged();
       return id;
     }
     if (op === TRACK_DRAG_RAMP_KIT || op === TRACK_DRAG_RAMP_BAND || op === TRACK_DRAG_RAMP_DRAG) {
