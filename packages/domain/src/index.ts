@@ -593,6 +593,7 @@ export {
   ownVsBuy,
   partsLedger,
   readOwnedPartsCsv,
+  summedOwnedParts,
   type BudgetCost,
   type PartsBudget,
   type PartsLedger,
