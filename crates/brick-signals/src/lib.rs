@@ -37,6 +37,7 @@ struct Segment {
 pub struct Signals {
     locations: Vec<f64>,
     bounds: Vec<[f64; 6]>,
+    controlled: Vec<Vec<(usize, f64)>>,
     stops: Vec<Stop>,
 }
 
@@ -155,6 +156,57 @@ fn locate(
     best
 }
 
+fn same_point(track: &Track, a: usize, sa: f64, b: usize, sb: f64) -> bool {
+    let [ax, az] = track.point(a, sa);
+    let [bx, bz] = track.point(b, sb);
+    (ax - bx).abs() < 1e-3
+        && (az - bz).abs() < 1e-3
+        && (track.lift(a, sa) - track.lift(b, sb)).abs() < 1e-3
+}
+
+fn controlled_tracks(
+    track: &Track,
+    segments: &[Segment],
+    model: &[f64; MODEL_FLOATS],
+    edge: usize,
+    offset: f64,
+) -> Vec<(usize, f64)> {
+    let mut out = vec![(edge, offset)];
+    let end = track.edge_length[edge];
+    for other in (0..track.edges()).step_by(2) {
+        if other == edge {
+            continue;
+        }
+        let other_end = track.edge_length[other];
+        let shared_start = same_point(track, edge, 0.0, other, 0.0);
+        let shared_end = same_point(track, edge, end, other, other_end);
+        if !shared_start && !shared_end {
+            continue;
+        }
+        let [x, z] = track.point(edge, offset);
+        let mut best: Option<(f64, f64)> = None;
+        for segment in segments.iter().filter(|segment| segment.edge == other) {
+            let at = (segment.start + project(track, segment, x, z)).clamp(0.0, other_end);
+            let [px, pz] = track.point(other, at);
+            let distance = (px - x).powi(2) + (pz - z).powi(2);
+            if best.is_none_or(|(_, d)| distance < d) {
+                best = Some((at, distance));
+            }
+        }
+        if let Some((at, distance)) = best {
+            let [px, pz] = track.point(other, at);
+            let gx = (model[0] - px).max(px - model[3]).max(0.0);
+            let gz = (model[2] - pz).max(pz - model[5]).max(0.0);
+            if gx * gx + gz * gz <= BESIDE_LDU * BESIDE_LDU
+                || distance <= (4.0 * STUD_LDU as f64).powi(2)
+            {
+                out.push((other, at));
+            }
+        }
+    }
+    out
+}
+
 impl Signals {
     fn add_stop(&mut self, track: &Track, edge: usize, offset: f64, index: i32) {
         self.stops.push(Stop {
@@ -202,33 +254,37 @@ impl MotionPlugin for Signals {
             .collect();
         if bounds != self.bounds || self.locations.len() != models.len() * LOCATION_FLOATS {
             self.locations.clear();
+            self.controlled.clear();
             let segments = segments(track);
             for model in models {
                 match locate(track, &segments, model) {
-                    Some((edge, offset)) => self.locations.extend([edge as f64, offset]),
-                    None => self.locations.extend([f64::from(NO_EDGE), 0.0]),
+                    Some((edge, offset)) => {
+                        self.locations.extend([edge as f64, offset]);
+                        self.controlled
+                            .push(controlled_tracks(track, &segments, model, edge, offset));
+                    }
+                    None => {
+                        self.locations.extend([f64::from(NO_EDGE), 0.0]);
+                        self.controlled.push(Vec::new());
+                    }
                 }
             }
             self.bounds = bounds;
         }
         self.stops.clear();
         for (index, model) in models.iter().enumerate() {
-            let at = index * LOCATION_FLOATS;
-            let edge = self.locations[at];
-            if edge < 0.0 {
-                continue;
-            }
-            let edge = edge as usize;
-            let offset = self.locations[at + 1];
             if model[6] == STOP {
-                self.add_stop(track, edge, offset, index as i32);
-                let reverse = track.reverse_edge[edge] as usize;
-                self.add_stop(
-                    track,
-                    reverse,
-                    (track.edge_length[reverse] - offset).max(0.0),
-                    index as i32,
-                );
+                for at in 0..self.controlled[index].len() {
+                    let (edge, offset) = self.controlled[index][at];
+                    self.add_stop(track, edge, offset, index as i32);
+                    let reverse = track.reverse_edge[edge] as usize;
+                    self.add_stop(
+                        track,
+                        reverse,
+                        (track.edge_length[reverse] - offset).max(0.0),
+                        index as i32,
+                    );
+                }
             }
         }
         self.stops

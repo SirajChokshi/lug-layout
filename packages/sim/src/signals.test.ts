@@ -167,3 +167,63 @@ describe("Signals beside the track", () => {
     expect(sim.trainSpeed[0]).toBe(0);
   });
 });
+
+describe("Signals beside a switch", () => {
+  it.each([
+    [0, -100],
+    [1, -100],
+    [0, 100],
+    [1, 100],
+  ])("stops a train on switch route %i with the signal at z=%i", (branch, z) => {
+    const routes: SimRoute[] = [];
+    const add = (from: PlanPose, segments: SimPathSegment[]): number => {
+      routes.push({ from, to: segmentsEnd(from, placeSegments(from, segments)), segments });
+      return routes.length - 1;
+    };
+    const approach = add({ x: -1280, z: 0, heading: 0 }, [{ kind: "straight", lengthLdu: 1280 }]);
+    const start = routes[approach]?.to;
+    if (!start) throw new Error("missing approach");
+    const straight = add(start, [{ kind: "straight", lengthLdu: 640 }]);
+    const straightEnd = routes[straight]?.to;
+    if (!straightEnd) throw new Error("missing straight route");
+    const curved = add(start, [
+      { kind: "arc", radiusLdu: 800, sweepRadians: 0.643501108793284 },
+      { kind: "arc", radiusLdu: 800, sweepRadians: -0.25080202709455945 },
+    ]);
+    const curvedEnd = routes[curved]?.to;
+    if (!curvedEnd) throw new Error("missing curved route");
+    const straightOut = add(straightEnd, [{ kind: "straight", lengthLdu: 1280 }]);
+    const curvedOut = add(curvedEnd, [{ kind: "straight", lengthLdu: 1280 }]);
+    const successors: number[][] = routes.flatMap(() => [[], []]);
+    for (const [from, to] of [
+      [approach, straight],
+      [approach, curved],
+      [straight, straightOut],
+      [curved, curvedOut],
+    ] as const) {
+      successors[forwardEdge(from)]?.push(forwardEdge(to));
+      successors[backwardEdge(to)]?.push(backwardEdge(from));
+    }
+    const { track } = buildSimTrack({
+      routes,
+      successors,
+      switchOfEdge: successors.map((next) => (next.length > 1 ? 0 : NO_SWITCH)),
+      switchCount: 1,
+    });
+    const sim = createSimSession({
+      track,
+      capacity: { trains: 1, vehicles: 1 },
+      trains: [{ spec: TRAIN, placement: { edge: forwardEdge(approach), offsetLdu: 400 } }],
+    }).simulation;
+    sim.setSwitch(0, branch);
+    sim.setTrackside(Float64Array.from([70, 0, z - 10, 90, 100, z + 10, 2]));
+    sim.drive(0, 400);
+    run(sim, 12);
+    expect(sim.trainSpeed[0]).toBe(0);
+    expect(sim.trainEdge[0]).toBe(forwardEdge(branch === 0 ? straight : curved));
+    expect(frameLimit(sim)).toBe(0);
+    sim.setTrackside(Float64Array.from([70, 0, z - 10, 90, 100, z + 10, 1]));
+    run(sim, 3);
+    expect(sim.trainSpeed[0]).toBeGreaterThan(0);
+  });
+});

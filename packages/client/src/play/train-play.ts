@@ -658,7 +658,9 @@ export class TrainPlay implements ITrainPlay {
     const signalModels = (this.yard.obstacleModels()?.models() ?? [])
       .filter(
         (model) =>
-          model.placeable.kind === "model" && model.carried === null && !riding.has(model.id),
+          model.placeable.kind === "model" &&
+          (model.carried === null || model.carried.bodyBox !== null) &&
+          !riding.has(model.id),
       )
       .map((model) => signalModel(model, this.pieceRefs.refOf(model.handle.refId)));
     const savedSignals = this.editor.signals();

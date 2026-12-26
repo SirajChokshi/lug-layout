@@ -57,6 +57,8 @@ import {
   ConsistLayout,
   consistPoseProblem,
   type AppliedEdit,
+  type PoseChange,
+  type StationsChange,
   type KernelModelAt,
   type AppliedGroupChange,
   type HistoryBinding,
@@ -167,6 +169,7 @@ import {
   type KernelConnectorModel,
 } from "@brr/domain";
 import { FootprintColumns, KernelChanges } from "@brr/domain";
+import { followSignalEdits } from "../play/play-signals.ts";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import {
   NO_RINGS,
@@ -5580,6 +5583,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
+    this.history.followSignals((changes) => this.signalsAfter(changes));
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack, null, modelTables.prebuilt);
     this.levels.modelLevelsFrom(() => this.raisedModelLevels());
     this.levels.onChosen(() => this.levelChosen());
@@ -15078,6 +15082,20 @@ export class Editor implements IEditor, IEditedWorld {
     return this.signalList;
   }
 
+  private signalsAfter(changes: ReadonlyArray<PoseChange>): StationsChange | null {
+    if (this.signalList.length === 0) return null;
+    const next = followSignalEdits(this.signalList, changes, this.catalog.refs());
+    if (next === this.signalList) return null;
+    return {
+      before: this.stationList,
+      after: this.stationList,
+      routesBefore: this.stationRouteList,
+      routesAfter: this.stationRouteList,
+      signalsBefore: this.signalList,
+      signalsAfter: next.length === 0 ? NO_SIGNALS : next,
+    };
+  }
+
   setSignals(signals: ReadonlyArray<SignalRecordV1>): boolean {
     if (this.state.readOnly) return false;
     this.show(
@@ -23546,6 +23564,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.world = world;
     this.consists = new ConsistLayout();
     this.history = new EditHistory(world, this.consists, this.annotations, this.layerLocks);
+    this.history.followSignals((changes) => this.signalsAfter(changes));
     this.stepTitles = new Map();
     this.placed.addAll(
       handles.flatMap((handle) => {

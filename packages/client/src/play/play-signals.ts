@@ -1,4 +1,5 @@
 import type { SignalRecordV1 } from "@brr/schema/world";
+import type { PoseChange } from "@brr/domain";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
 
 export type PlaySignalState = "off" | "stop" | "go";
@@ -72,7 +73,7 @@ export function packSignalModels(
   const states = new Map(saved.map((signal) => [keyOf(signal), signal.state]));
   const out = new Float64Array(models.length * SIGNAL_MODEL_FLOATS);
   models.forEach(({ model, record }, i) => {
-    const { box } = model;
+    const box = signalBox(model);
     const state = model.handle.live ? states.get(keyOf(record)) : undefined;
     out.set(
       [
@@ -99,7 +100,7 @@ export function signalViews(
   const states = new Map(saved.map((signal) => [keyOf(signal), signal.state]));
   return models.flatMap(({ model, record }, index) => {
     if ((locations[index * SIGNAL_LOCATION_FLOATS] ?? -1) < 0 || !model.handle.live) return [];
-    const { box } = model;
+    const box = signalBox(model);
     return [
       {
         index,
@@ -111,4 +112,63 @@ export function signalViews(
       },
     ];
   });
+}
+
+export function signalBox(model: PlacedModel): PlacedModel["box"] {
+  const body = model.carried?.bodyBox;
+  if (!body) return model.box;
+  return {
+    minX: body[0] ?? model.box.minX,
+    minY: body[1] ?? model.box.minY,
+    minZ: body[2] ?? model.box.minZ,
+    maxX: body[3] ?? model.box.maxX,
+    maxY: body[4] ?? model.box.maxY,
+    maxZ: body[5] ?? model.box.maxZ,
+  };
+}
+
+export function followSignalEdits(
+  saved: ReadonlyArray<SignalRecordV1>,
+  changes: ReadonlyArray<PoseChange>,
+  refs: ReadonlyArray<string>,
+): ReadonlyArray<SignalRecordV1> {
+  const recordOf = (pose: NonNullable<PoseChange["before"]>): Omit<SignalRecordV1, "state"> => {
+    const offGrid = "offGrid" in pose ? pose.offGrid : undefined;
+    return {
+      ref: refs[pose.refId] ?? "",
+      color: pose.colorId,
+      x: pose.x,
+      z: pose.z,
+      yPlates: pose.yPlates,
+      rot: pose.rot,
+      ...(Array.isArray(offGrid) && typeof offGrid[0] === "number" && typeof offGrid[1] === "number"
+        ? { offGrid: [offGrid[0], offGrid[1]] as const }
+        : {}),
+    };
+  };
+  const moved = new Map<string, Omit<SignalRecordV1, "state"> | null>();
+  for (const change of changes) {
+    if (change.before) {
+      moved.set(keyOf(recordOf(change.before)), change.after ? recordOf(change.after) : null);
+    }
+  }
+  let changed = false;
+  const next: SignalRecordV1[] = [];
+  for (const signal of saved) {
+    const key = keyOf(signal);
+    if (!moved.has(key)) {
+      next.push(signal);
+      continue;
+    }
+    const to = moved.get(key);
+    if (to === null || to === undefined) {
+      changed = true;
+    } else if (keyOf(to) !== key) {
+      changed = true;
+      next.push({ ...to, state: signal.state });
+    } else {
+      next.push(signal);
+    }
+  }
+  return changed ? next : saved;
 }

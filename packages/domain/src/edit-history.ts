@@ -535,6 +535,12 @@ export class EditHistory {
   private readonly undone: Edit[] = [];
   private readonly serials = new WeakMap<Edit, number>();
   private recorded = 0;
+  private signalFollower: ((changes: ReadonlyArray<PoseChange>) => StationsChange | null) | null =
+    null;
+
+  followSignals(follower: (changes: ReadonlyArray<PoseChange>) => StationsChange | null): void {
+    this.signalFollower = follower;
+  }
 
   constructor(
     private readonly world: World,
@@ -788,6 +794,10 @@ export class EditHistory {
   }
 
   private record(edit: Edit): AppliedEdit {
+    if (edit.changes.length > 0 && !edit.stations && this.signalFollower) {
+      const stations = this.signalFollower(edit.changes);
+      if (stations) edit = { ...edit, stations };
+    }
     const applied = this.apply(edit, "do");
     this.changes += 1;
     this.recorded += 1;
