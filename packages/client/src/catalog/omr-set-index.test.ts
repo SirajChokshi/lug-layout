@@ -35,7 +35,9 @@ const FILE: OmrSetsFile = {
     sha256: [sha("a"), sha("b"), sha("d"), sha("e")],
     bytes: [17547, 18469, 14314, 39155],
     set: [3, 3, 0, 2],
+    shape: [null, null, null, null],
   },
+  palette: { file: [], variant: [], set: [], sha256: [], shape: [], name: [], year: [], theme: [] },
 };
 
 const NOTHING_IN_CATALOG: ReadonlySet<string> = new Set();
@@ -75,6 +77,7 @@ describe("OmrSetIndex", () => {
         sha256: [sha("a"), sha("b")],
         bytes: [100, 100],
         set: [3, 4],
+        shape: [null, null],
       },
     });
     const limit = 3;
@@ -175,7 +178,7 @@ describe("OmrSetIndex", () => {
         theme: [2, 2, 2, 0],
         parts: [1, 24, 1, 434],
       },
-      models: { file: [], variant: [], sha256: [], bytes: [], set: [] },
+      models: { file: [], variant: [], sha256: [], bytes: [], set: [], shape: [] },
     });
     expect(numbers(numbered, "2000")).toEqual(["2250-1", "20001-1"]);
     expect(numbers(numbered, "4565")).toEqual(["4565-1", "45652-1"]);

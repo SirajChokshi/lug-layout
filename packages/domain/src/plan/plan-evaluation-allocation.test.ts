@@ -1,8 +1,12 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { allocationWindows, MIN_WARM_CALLS } from "@brr/config/allocation";
 import { expect, it } from "vitest";
 import { PlanEvaluation } from "./plan-evaluation.ts";
 import type { PlanRegion } from "./plan-region.ts";
 import type { UnloadedPoint } from "./unloaded-placements.ts";
+
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 
 const WINDOW_READS = 1_000;
 const MEASURED_WINDOWS = 10;
@@ -32,7 +36,7 @@ const UNLOADED: ReadonlyArray<UnloadedPoint> = [
 ];
 
 it("reads a region's issue and unloaded counts without allocating a byte in either generation in any measured window of 1,000 reads, with placements unloaded inside and outside the room", () => {
-  const evaluation = new PlanEvaluation();
+  const evaluation = new PlanEvaluation(ON_KERNEL);
   evaluation.addRegion(ROOM);
   const loadedIssues = evaluation.issueCount(0);
   evaluation.setUnloaded(UNLOADED);

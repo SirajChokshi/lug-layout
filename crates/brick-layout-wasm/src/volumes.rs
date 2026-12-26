@@ -7,7 +7,9 @@ use brick_layout::bodies::{Body, BodyError, BodyWorld};
 use brick_layout::mate_zones::{Engagement, MateRow};
 use brick_layout::stud_clearance::{BodyConnector, BodyConnectors, StudError, StudSolids};
 use brick_layout::stud_lattice::MateClasses;
+use brick_layout::surface_contact::{SharedMeshes, Surfaces, MATRIX_FLOATS, NO_MESH};
 use brick_layout::technic_fit::{Feature, TechnicError, TechnicKind, TechnicSet};
+use brick_layout::units::STUD_LDU;
 use brick_layout::volume::{
     CellParts, Ignore, LocalVolumes, OverlapHit, PosedCells, VolumeError, VolumePose, NO_OVERLAP,
 };
@@ -54,7 +56,7 @@ const UNWRITTEN: i32 = i32::MIN;
 
 #[derive(Default)]
 pub struct VolumeWorlds {
-    worlds: Vec<Option<BodyWorld>>,
+    pub(crate) worlds: Vec<Option<BodyWorld>>,
     classes: Vec<MateClasses>,
     #[cfg(test)]
     rows: Vec<MateRow>,
@@ -193,12 +195,70 @@ pub struct LoadVolumes {
     pub sixteenths_up: i32,
 }
 
-fn volumes_of(words: &[u32], load: &LoadVolumes) -> Option<LocalVolumes> {
-    let cell_words = load.cells.checked_mul(CELL_WORDS)?;
-    let needed = cell_words
+const SURFACES_MARK: u32 = 0x5355_5246;
+const SURFACE_HEADER: usize = 5;
+
+fn surface_tail(tail: &[u32]) -> &[u32] {
+    match tail.split_first() {
+        Some((&SURFACES_MARK, rest)) => rest,
+        _ => &[],
+    }
+}
+
+fn surfaces_of(tail: &[u32]) -> Option<Rc<Surfaces>> {
+    if tail.is_empty() {
+        return Some(Rc::default());
+    }
+    let header = tail.get(..SURFACE_HEADER)?;
+    let [vertex_words, index_words, mesh_words, instance_words] =
+        [1, 2, 3, 4].map(|k| header[k] as usize);
+    let mut taken = Taken {
+        words: tail.get(SURFACE_HEADER..)?,
+    };
+    let floats = |words: &[u32]| {
+        words
+            .iter()
+            .map(|&w| f32::from_bits(w))
+            .collect::<Vec<f32>>()
+    };
+    let vertices = floats(taken.take(vertex_words)?);
+    let indices = taken.take(index_words)?.to_vec();
+    let meshes = taken.take(mesh_words)?.to_vec();
+    let instance_mesh = taken.take(instance_words)?.to_vec();
+    let matrix_words = instance_mesh
+        .iter()
+        .filter(|&&mesh| mesh != NO_MESH)
+        .count()
+        .checked_mul(MATRIX_FLOATS)?;
+    let instance_matrix = floats(taken.take(matrix_words)?);
+    Surfaces::shared(SharedMeshes {
+        vertices,
+        indices,
+        meshes,
+        instance_mesh,
+        instance_matrix,
+    })
+    .map(Rc::new)
+}
+
+fn payload_words(load: &LoadVolumes) -> Option<usize> {
+    load.cells
+        .checked_mul(CELL_WORDS)?
         .checked_add(load.groups)?
         .checked_add(1)?
-        .checked_add(load.entries.checked_mul(7)?)?;
+        .checked_add(load.entries.checked_mul(7)?)
+}
+
+fn volumes_of(words: &[u32], load: &LoadVolumes) -> Option<LocalVolumes> {
+    let cell_words = load.cells.checked_mul(CELL_WORDS)?;
+    let needed = payload_words(load)?;
+    let tail = surface_tail(words.get(needed..)?);
+    let surfaces = surfaces_of(tail)?;
+    let width = if surfaces.is_empty() {
+        0
+    } else {
+        tail.first().copied().unwrap_or(0) as i32
+    };
     let words = words.get(..needed)?;
     let (cells, rest) = words.split_at(cell_words);
     let (start, rest) = rest.split_at(load.groups + 1);
@@ -225,6 +285,8 @@ fn volumes_of(words: &[u32], load: &LoadVolumes) -> Option<LocalVolumes> {
                 .iter()
                 .map(|b| b.map(|word| word as i32))
                 .collect(),
+            surfaces,
+            owners: Rc::from([]),
         }),
         turn: load.turn,
         sixteenths_up: load.sixteenths_up,
@@ -235,6 +297,36 @@ fn volumes_of(words: &[u32], load: &LoadVolumes) -> Option<LocalVolumes> {
         local.bottom_ldu.push(bottom as i32);
         local.top_ldu.push(top as i32);
         local.parts_at.push(parts_at as i32);
+    }
+    if width > 0 && !local.parts_at.is_empty() {
+        let group = local.parts_at[0];
+        let (i, j) = (group.rem_euclid(width), group.div_euclid(width));
+        let (cos, sin) = match local.turn % 4 {
+            0 => (1, 0),
+            1 => (0, 1),
+            2 => (-1, 0),
+            _ => (0, -1),
+        };
+        let half = STUD_LDU / 2;
+        let cx = cos * (i * STUD_LDU + half) + sin * (j * STUD_LDU + half);
+        let cz = -sin * (i * STUD_LDU + half) + cos * (j * STUD_LDU + half);
+        let dx = local.cell_x[0] - cx.div_euclid(STUD_LDU);
+        let dz = local.cell_z[0] - cz.div_euclid(STUD_LDU);
+        let origin_x = (cos * dx - sin * dz) * STUD_LDU;
+        let origin_z = (sin * dx + cos * dz) * STUD_LDU;
+        local.parts = Rc::new(CellParts {
+            surfaces: Rc::new(
+                local
+                    .parts
+                    .surfaces
+                    .shifted(f64::from(origin_x), f64::from(origin_z)),
+            ),
+            owners: Rc::clone(&local.parts.owners),
+            start: local.parts.start.clone(),
+            instance: local.parts.instance.clone(),
+            cell_box: local.parts.cell_box.clone(),
+            height_box: local.parts.height_box.clone(),
+        });
     }
     Some(local)
 }
@@ -384,6 +476,7 @@ fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> 
                 from,
                 to,
                 radius,
+                whole_parts: false,
             }),
             _ => return None,
         };
@@ -394,6 +487,8 @@ fn rows_of(words: &[u32], floats: &[f64], out: &mut Vec<MateRow>) -> Option<()> 
             joint: joint as u32,
             male: gender == 0,
             engaged,
+            whole: false,
+            slanted: None,
         });
     }
     Some(())
@@ -419,7 +514,11 @@ impl State {
         let VolumeWorlds {
             worlds, classes, ..
         } = &mut self.volumes;
-        let world = Some(BodyWorld::default());
+        let mut fresh = BodyWorld::default();
+        if let Some(solids) = &self.solids {
+            fresh.share_solids(solids.clone());
+        }
+        let world = Some(fresh);
         match worlds.iter().position(Option::is_none) {
             Some(free) => {
                 worlds[free] = world;
@@ -442,7 +541,13 @@ impl State {
     }
 
     pub fn volumes_load(&mut self, handle: u32, load: LoadVolumes) -> i32 {
-        let Some(local) = volumes_of(&self.words, &load) else {
+        let local = volumes_of(&self.words, &load);
+        if let Some(mark) = payload_words(&load).and_then(|at| self.words.get_mut(at)) {
+            if *mark == SURFACES_MARK {
+                *mark = 0;
+            }
+        }
+        let Some(local) = local else {
             return BAD_STAGING;
         };
         let key = load.key;
@@ -542,6 +647,22 @@ impl State {
         };
         match world.add(owner, key, pose, item) {
             Ok(row) => row as i32,
+            Err(error) => report(&mut self.out, error),
+        }
+    }
+
+    pub fn volumes_recheck(&mut self, handle: u32, owner: i32) -> i32 {
+        let Some(world) = self.volume_world(handle) else {
+            return UNKNOWN_VOLUMES_WORLD;
+        };
+        let mut neighbours = Vec::new();
+        match world.recheck_neighbours(owner, &mut neighbours) {
+            Ok(()) => {
+                self.out.clear();
+                self.out
+                    .extend(neighbours.iter().map(|&neighbour| neighbour as u32));
+                self.out.len() as i32
+            }
             Err(error) => report(&mut self.out, error),
         }
     }

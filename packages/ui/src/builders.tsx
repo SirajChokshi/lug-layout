@@ -1,4 +1,4 @@
-import { LAYER_NAME_MAX_LENGTH, type IContributorRoster } from "@brr/client";
+import { LAYER_NAME_MAX_LENGTH, type IBuilderColours, type IContributorRoster } from "@brr/client";
 import type { ContributorRecordV2 } from "@brr/schema/world";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { useDraftText } from "./use-draft-text.ts";
@@ -142,12 +142,30 @@ function BuilderRow({ builder, roster, disabled }: BuilderRowProps) {
   );
 }
 
+function ColourPlanToggle({ colours }: { readonly colours: IBuilderColours }) {
+  const wanted = useSyncExternalStore(
+    (listener) => colours.subscribe(listener),
+    () => colours.wanted(),
+  );
+  return (
+    <label className="builders-colour-plan">
+      <input
+        type="checkbox"
+        checked={wanted}
+        onChange={(event) => colours.show(event.currentTarget.checked)}
+      />
+      Colour the 2D plan by builder
+    </label>
+  );
+}
+
 interface BuildersPanelProps {
   readonly roster: IContributorRoster;
+  readonly colours: IBuilderColours;
   readonly readOnly: boolean;
 }
 
-export function BuildersPanel({ roster, readOnly }: BuildersPanelProps) {
+export function BuildersPanel({ roster, colours, readOnly }: BuildersPanelProps) {
   const builders = useRoster(roster);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -180,6 +198,7 @@ export function BuildersPanel({ roster, readOnly }: BuildersPanelProps) {
               <BuilderRow key={builder.id} builder={builder} roster={roster} disabled={readOnly} />
             ))}
           </ul>
+          {builders.length > 0 && <ColourPlanToggle colours={colours} />}
           <form className="builder-add" aria-label="Add a builder" onSubmit={onAdd}>
             <input
               type="text"

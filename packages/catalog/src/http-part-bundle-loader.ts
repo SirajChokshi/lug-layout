@@ -20,9 +20,11 @@ import {
   OmrSetsFile,
   RealSetInputsFile,
   ModelFile,
+  type ModelFileUndrawn,
   PartShape,
   PartTableFile,
   RollingDiagnosticsFile,
+  CompilerFlexibleDonors,
   SectionVocabularyFile,
   type BundleCredit,
   type BundleLod,
@@ -40,7 +42,7 @@ import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
 import { NO_SEAT_OFFSET } from "./part-bundle.ts";
-import { modelPartCells } from "./model-part-cells.ts";
+import { modelPartCells, packedSurfaces } from "./model-part-cells.ts";
 import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
   parseFarMeshGlb,
@@ -64,6 +66,7 @@ import type {
   PartModelLattice,
   ModelFarMesh,
   ModelRecord,
+  UndrawnParts,
   PartAsset,
   PartMesh,
   PartShapeRecord,
@@ -141,9 +144,12 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
           cells.partCells.boxes,
           width * depth,
           label,
+          packedSurfaces(cells.partCells, width),
+          cells.partCells.aims ?? [],
         )
       : null,
     fieldStuds: cells.fieldStuds,
+    ...(cells.unseatable === undefined ? {} : { unseatable: cells.unseatable }),
   };
 }
 
@@ -283,6 +289,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     BundleLod,
     Promise<PinnedSectionVocabularyFile | null>
   >();
+  private readonly flexibleDonorTables = new Map<
+    BundleLod,
+    Promise<CompilerFlexibleDonors | null>
+  >();
   private readonly pool: FetchPool;
 
   constructor(
@@ -410,6 +420,8 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       model: { ...partModel(file), ...glyph },
       parts: file.shapes.map((shape) => shapeRecord(shape, names)),
       identification: file.authoredIdentification ?? null,
+      undrawnSource: file.undrawnSource ?? null,
+      undrawn: file.undrawn === undefined ? null : undrawnParts(file.undrawn, file.name),
     };
   }
 
@@ -547,6 +559,28 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     });
   }
 
+  private flexibleDonorsFile(lod: BundleLod): Promise<CompilerFlexibleDonors | null> {
+    let pinned = this.flexibleDonorTables.get(lod);
+    if (pinned === undefined) {
+      pinned = this.loadIndex(lod).then(async ({ compiler }) => {
+        if (!compiler?.flexibleDonors) return null;
+        const { file, sha256 } = compiler.flexibleDonors;
+        const path = `${lod}/${file}`;
+        const bytes = await this.bytes(path, "structural");
+        const digest = await sha256Hex(bytes);
+        if (digest !== sha256) {
+          throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
+        }
+        return decodedOrThrow(
+          decode(CompilerFlexibleDonors, JSON.parse(new TextDecoder().decode(bytes))),
+          path,
+        );
+      });
+      this.flexibleDonorTables.set(lod, pinned);
+    }
+    return pinned;
+  }
+
   async loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
     const pinned = await this.sectionVocabularyFile(lod);
     return pinned && { licenses: [pinned.file.license], attribution: pinned.file.attribution };
@@ -563,6 +597,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     const manifest = await this.loadManifest(lod);
     if (!manifest.compiler) throw new Error(`bundle ${manifest.bundleVersion} ships no compiler`);
     const sectionVocabulary = await this.pinnedSectionVocabulary(lod);
+    const flexibleDonors = await this.flexibleDonorsFile(lod);
     return {
       bundleVersion: manifest.bundleVersion,
       source: manifest.source,
@@ -572,6 +607,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       studPrimitiveNames: manifest.studPrimitives.map((primitive) => primitive.name),
       primitives: manifest.compiler.primitives ?? null,
       sectionVocabulary,
+      flexibleDonors,
       cavityProbe: manifest.compiler.cavityProbe,
       partIds: manifest.parts.map((part) => part.id),
       ldconfigCodes: manifest.colors.map((color) => color.code),
@@ -869,6 +905,31 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
   };
 }
 
+function undrawnParts(undrawn: ModelFileUndrawn, label: string): UndrawnParts {
+  return {
+    sections: undrawn.sections,
+    names: undrawn.names,
+    at: Uint32Array.from(undrawn.at),
+    part: Uint16Array.from(undrawn.part),
+    ldrawColor: Uint32Array.from(undrawn.color),
+    matrices: Float32Array.from(undrawn.matrix),
+    partTransforms: Float64Array.from(undrawn.transform),
+    submodel: Int32Array.from(undrawn.submodel),
+    rest: undrawn.rest.map((shape) => ({
+      boundsMin: shape.bounds.min,
+      boundsMax: shape.bounds.max,
+      studMatrices: Float32Array.from(shape.studs),
+    })),
+    lattice: modelLattice(undrawn.lattice),
+    studCover: {
+      studs: undrawn.cover.studs,
+      covered: undrawn.cover.coveredStuds,
+      visibleBits: Uint32Array.from(undrawn.cover.visibleBits),
+    },
+    cells: modelCells(undrawn.cover.cells, label),
+  };
+}
+
 function partModel(file: ModelFile): PartModel {
   const { cover } = file;
   return {
@@ -885,6 +946,7 @@ function partModel(file: ModelFile): PartModel {
     ldrawColor: Uint32Array.from(file.instances.color),
     matrices: Float32Array.from(file.instances.matrix),
     partTransforms: Float64Array.from(file.partTransforms),
+    offGridInstances: file.offGridInstances ?? [],
     submodels: {
       count: file.submodels.parent.length,
       parent: Int32Array.from(file.submodels.parent),
@@ -901,6 +963,7 @@ function partModel(file: ModelFile): PartModel {
       })),
     })),
     ...(file.vehicleIssue === undefined ? {} : { vehicleIssue: file.vehicleIssue }),
+    ...(file.lsynth === undefined ? {} : { lsynth: file.lsynth }),
   };
 }
 

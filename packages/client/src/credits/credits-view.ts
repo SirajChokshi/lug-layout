@@ -321,7 +321,7 @@ export function creditsText(view: CreditsView): string {
       setTitle(set),
       `  Authors: ${set.authors.join("; ")}`,
       `  License: ${set.licenses.join("; ")}`,
-      `  ${set.sections} submodel sections, ${set.instances} part instances, ${set.inlinePartsResolved} inline part copies replaced by the official part`,
+      `  ${set.sections} submodel sections, ${set.instances} part instances, ${set.inlinePartsResolved} inline part ${set.inlinePartsResolved === 1 ? "copy" : "copies"} replaced by the official part`,
       `  File: ${set.source}`,
     );
     for (const erratum of set.errata) {

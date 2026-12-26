@@ -29,13 +29,11 @@ const MONTH_OR_DAY = /^\d{1,2}$/u;
 const PARENTHESIZED_NUMBER = /\(\s*\d+\s*\)/gu;
 const LEADING_COPY = /^(copy of|copia de|copie de)\s+/u;
 const GENERIC_TITLES: ReadonlySet<string> = new Set([
-  "",
   "untitled",
   "unnamed",
   "model",
   "ldraw model",
   "untitled model",
-  "untitled.ldr",
   "main model",
   "exported from leo cad",
   "exported from leocad",
@@ -175,7 +173,7 @@ export function moduleName(name: string): string {
 }
 
 function moduleTitle(title: string): string | null {
-  const listed = words(title);
+  const listed = words(fileStem(title));
   const named = withoutVersionMarks(listed);
   if (GENERIC_TITLES.has(named) || listed.join(" ").length < 3) return null;
   return named;

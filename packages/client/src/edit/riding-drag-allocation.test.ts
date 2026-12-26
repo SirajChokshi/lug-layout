@@ -2,7 +2,7 @@ import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { declareOutsideParts } from "../import/in-thread-importer.test-support.ts";
-import type { PlanarMove } from "../trains/rail-yard.ts";
+import type { SeatMove } from "../trains/rail-yard.ts";
 import {
   importUsersBricks,
   placeAt,
@@ -131,16 +131,17 @@ function ridingWhileDragged(
     modelPoses: held.models.map((member) => translated(member.pose, dx, dz)),
     piecePoses: held.pieces.map((piece) => pieceTranslated(piece.pose, dx, dz)),
   }));
-  const planar: { -readonly [K in keyof PlanarMove]: PlanarMove[K] } = {
+  const seatMove: { -readonly [K in keyof SeatMove]: SeatMove[K] } = {
     turn: 0,
     fromX: 0,
     fromZ: 0,
     toX: 0,
     toZ: 0,
+    liftLdu: 0,
   };
   const rider = held.trains[0];
   const seatsMoved = targets.filter(
-    (target) => rider !== undefined && editor["ridingMove"](held, rider, target, planar),
+    (target) => rider !== undefined && editor["ridingMove"](held, rider, target, seatMove),
   ).length;
   let step = 0;
   let refused = 0;

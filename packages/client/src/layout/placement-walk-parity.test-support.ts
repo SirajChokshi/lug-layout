@@ -3,7 +3,6 @@ import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import {
   SETTLED_AT_ONCE,
   placementChoice,
-  type IPlacementSearch,
   type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
@@ -12,14 +11,14 @@ import {
 import {
   PARITY_SCENES,
   TABLE_Y_PLATES,
+  answer,
   bodyNamed,
+  choose,
   placedScene,
   type PlacedScene,
 } from "./placement-check-parity.test-support.ts";
 
-export type Stepper = (search: IPlacementSearch, ticket: number, budget: number) => SearchStep;
-
-export const WHOLE = -1;
+const WHOLE = -1;
 
 export interface WalkAnswers {
   readonly scene: string;
@@ -64,12 +63,6 @@ function seeded(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function choose<T>(random: () => number, from: ReadonlyArray<T>): T {
-  const chosen = from[Math.floor(random() * from.length)];
-  if (chosen === undefined) throw new Error("chose from nothing");
-  return chosen;
 }
 
 function reachWindow(
@@ -158,74 +151,47 @@ function aimsOf(
   return aims;
 }
 
-function choiceWords(choice: PlacementChoice): ReadonlyArray<unknown> {
-  const { overlap } = choice;
-  return [
-    choice.accepted,
-    choice.x,
-    choice.z,
-    choice.yPlates,
-    choice.rot,
-    choice.votes,
-    choice.walked,
-    choice.footing,
-    choice.footedBy,
-    overlap.owner,
-    overlap.instance,
-    overlap.bottomLdu,
-    overlap.topLdu,
-    overlap.cellX,
-    overlap.cellZ,
-    overlap.candidateInstance,
-    overlap.candidateBottomLdu,
-    overlap.candidateTopLdu,
-  ];
-}
-
 function walkAim(
   placed: PlacedScene,
   aim: Aim,
   editedBody: PlacementBody,
   out: PlacementChoice,
-  stepper: Stepper,
 ): unknown {
   const { search } = placed;
   const body = bodyNamed(placed, aim.held);
   const during = <T>(run: () => T): T =>
     aim.withheld.length === 0 ? run() : search.withdrawn(new Set(aim.withheld), run);
   const ticket = during(() => search.begin(body, aim.window, TABLE_Y_PLATES, aim.moving, out));
-  const begun = [ticket === SETTLED_AT_ONCE, choiceWords(out)];
+  const begun = [ticket === SETTLED_AT_ONCE, answer(out)];
   const steps: unknown[] = [];
   if (ticket !== SETTLED_AT_ONCE) {
     let step: SearchStep = "running";
     for (let k = 0; step === "running"; k++) {
       if (aim.edited && k === 1) search.add(EDITED_ID, editedBody, EDITED_AT, "edited");
       const budget = aim.budgets[Math.min(k, aim.budgets.length - 1)] ?? WHOLE;
-      step = during(() => stepper(search, ticket, budget));
-      steps.push([budget, step, choiceWords(out)]);
+      const reads = budget === WHOLE ? Number.POSITIVE_INFINITY : budget;
+      step = during(() => search.step(ticket, reads));
+      steps.push([budget, step, answer(out)]);
     }
   }
   if (search.has(EDITED_ID)) search.remove(EDITED_ID);
   return [aim.held, aim.window, aim.moving, aim.withheld, aim.budgets, aim.edited, begun, steps];
 }
 
-async function sceneWalks(
-  scene: (typeof PARITY_SCENES)[number],
-  stepper: Stepper,
-): Promise<WalkAnswers> {
+async function sceneWalks(scene: (typeof PARITY_SCENES)[number]): Promise<WalkAnswers> {
   const placed = await placedScene(scene, WITH_TRACK_WORLD);
   const random = seeded(scene.seed + 100);
   const editedBody = bodyNamed(placed, scene.held[0] ?? "");
   const out = placementChoice();
   const walks = aimsOf(scene, placed.ids, random).map((aim) =>
-    walkAim(placed, aim, editedBody, out, stepper),
+    walkAim(placed, aim, editedBody, out),
   );
   return { scene: scene.name, walks };
 }
 
-export async function walkAnswers(stepper: Stepper): Promise<WalkAnswers[]> {
+export async function walkAnswers(): Promise<WalkAnswers[]> {
   const answers: WalkAnswers[] = [];
-  for (const scene of PARITY_SCENES) answers.push(await sceneWalks(scene, stepper));
+  for (const scene of PARITY_SCENES) answers.push(await sceneWalks(scene));
   return answers;
 }
 

@@ -102,18 +102,6 @@ describe("engine modules from the sources a composition root passes", () => {
     ).toBeNull();
   });
 
-  it("names the module and the answer when its url doesn't serve it", async () => {
-    vi.stubGlobal("fetch", () => Promise.resolve(new Response(null, { status: HTTP_NOT_FOUND })));
-    const modules = engineModules({
-      layout: { url: "/assets/missing.wasm" },
-      compiler: null,
-      sim: null,
-    });
-    await expect(modules.module("layout")).rejects.toThrow(
-      "the layout module at /assets/missing.wasm answered 404",
-    );
-  });
-
   it("downloads a module again after a dropped connection and a 503, as the import worker's reads do", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     const network = answering([

@@ -67,11 +67,24 @@ export class IndexedDbRunningGearOverrideStore implements IRunningGearOverrideSt
   }
 
   async save(override: RunningGearOverride): Promise<void> {
-    await settle((await this.objects("readwrite")).put(structuredClone(override)));
+    await this.stored((overrides) => overrides.put(structuredClone(override)));
   }
 
   async remove(modelSha256: string): Promise<void> {
-    await settle((await this.objects("readwrite")).delete(modelSha256));
+    await this.stored((overrides) => overrides.delete(modelSha256));
+  }
+
+  private async stored(change: (overrides: IDBObjectStore) => void): Promise<void> {
+    const database = await this.open();
+    const transaction = database.transaction(OVERRIDES, "readwrite", { durability: "strict" });
+    const committed = new Promise<void>((resolve, reject) => {
+      transaction.addEventListener("complete", () => resolve());
+      transaction.addEventListener("abort", () =>
+        reject(transaction.error ?? new Error("the browser didn't store the running gear")),
+      );
+    });
+    change(transaction.objectStore(OVERRIDES));
+    await committed;
   }
 
   async all(): Promise<ReadonlyArray<RunningGearOverride>> {

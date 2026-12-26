@@ -1,5 +1,6 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::axis::Axis;
 use crate::ids::PartKey;
 use crate::model_cache::{Counted, ModelCache};
 use crate::stud_lattice::MateClassTable;
@@ -21,6 +22,8 @@ const DIMENSIONS: usize = 3;
 const TURNED_DIMENSIONS: usize = QUARTER_TURNS * DIMENSIONS;
 const Y: usize = 1;
 const X: usize = 0;
+pub const NO_ROLL: u8 = 0;
+pub const REFUSED_ROLL: u8 = u8::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SparseError {
@@ -36,6 +39,7 @@ pub enum SparseError {
 pub struct SparseConnector {
     pub origin: [i32; 3],
     pub axis: u8,
+    pub roll: u8,
     pub class: u32,
     pub source: u8,
     pub status: u8,
@@ -204,7 +208,19 @@ fn turn_sin(rot: usize) -> i32 {
     [0, 1, 0, -1][rot]
 }
 
+fn turned_roll(roll: u8, rot: usize) -> u8 {
+    match roll {
+        NO_ROLL | REFUSED_ROLL => roll,
+        _ => turned_axis(roll - 1, rot) + 1,
+    }
+}
+
+fn rolls_match(a: u8, b: u8) -> bool {
+    a == b && a != REFUSED_ROLL
+}
+
 fn turned_axis(axis: u8, rot: usize) -> u8 {
+    let axis = Axis::from_code(axis).map_or(axis, Axis::code);
     let along = dimension(axis);
     if along == Y {
         return axis;
@@ -233,56 +249,58 @@ fn first_at_least(values: &[i32], from: usize, to: usize, value: i32) -> usize {
     from + values[from..to].partition_point(|&at| at < value)
 }
 
-fn line_key(position: &[[i32; 3]], axis: &[u8], n: usize, size: i32, m: usize) -> [i32; 4] {
-    let along = dimension(axis[m]);
-    [
-        (m / n) as i32,
-        along as i32,
-        cell_of(position[m][(along + 1) % DIMENSIONS], size),
-        cell_of(position[m][(along + 2) % DIMENSIONS], size),
-    ]
-}
-
 #[derive(Default)]
 struct LineIndex {
     lines: FxHashMap<[i32; 4], u32>,
     start: Vec<u32>,
     order: Vec<u32>,
     along: Vec<i32>,
+    keys: Vec<[i32; 4]>,
 }
 
 impl LineIndex {
-    fn build(position: &[[i32; 3]], axis: &[u8], n: usize, size: i32) -> Self {
+    fn build(position: &[[i32; 3]], axis: &[u8], ball: &[bool], n: usize, size: i32) -> Self {
         let total = QUARTER_TURNS * n;
         let mut lines: FxHashMap<[i32; 4], u32> = FxHashMap::default();
-        let mut line_of = vec![0u32; total];
-        for (m, slot) in line_of.iter_mut().enumerate() {
-            let key = line_key(position, axis, n, size, m);
-            let count = lines.len() as u32;
-            *slot = *lines.entry(key).or_insert(count);
+        let mut entries: Vec<(u32, i32, u32)> = Vec::with_capacity(total);
+        for m in 0..total {
+            let own = dimension(axis[m]);
+            let alongs = if ball[m % n.max(1)] {
+                0..DIMENSIONS
+            } else {
+                own..own + 1
+            };
+            for along in alongs {
+                let key = [
+                    (m / n) as i32,
+                    along as i32,
+                    cell_of(position[m][(along + 1) % DIMENSIONS], size),
+                    cell_of(position[m][(along + 2) % DIMENSIONS], size),
+                ];
+                let count = lines.len() as u32;
+                let line = *lines.entry(key).or_insert(count);
+                entries.push((line, position[m][along], m as u32));
+            }
         }
         let count = lines.len();
+        entries.sort_unstable();
         let mut start = vec![0u32; count + 1];
-        for &line in &line_of {
+        for &(line, _, _) in &entries {
             start[line as usize + 1] += 1;
         }
         for line in 0..count {
             start[line + 1] += start[line];
         }
-        let along_of = |m: usize| position[m][dimension(axis[m])];
-        let mut order: Vec<u32> = (0..total as u32).collect();
-        order.sort_by(|&a, &b| {
-            line_of[a as usize]
-                .cmp(&line_of[b as usize])
-                .then(along_of(a as usize).cmp(&along_of(b as usize)))
-                .then(a.cmp(&b))
-        });
-        let along = order.iter().map(|&m| along_of(m as usize)).collect();
+        let mut keys = vec![[0i32; 4]; count];
+        for (&key, &line) in &lines {
+            keys[line as usize] = key;
+        }
         Self {
             lines,
             start,
-            order,
-            along,
+            order: entries.iter().map(|&(_, _, m)| m).collect(),
+            along: entries.iter().map(|&(_, along, _)| along).collect(),
+            keys,
         }
     }
 }
@@ -299,7 +317,9 @@ struct Turned {
     count: usize,
     position: Vec<[i32; 3]>,
     axis: Vec<u8>,
+    roll: Vec<u8>,
     connector_class: Vec<u32>,
+    ball: Vec<bool>,
     classes: Vec<u32>,
     class_count: u32,
     axis_classes: Vec<u8>,
@@ -347,6 +367,10 @@ impl Turned {
         let n = part.connectors.len();
         let class_count = classes.classes();
         let connector_class: Vec<u32> = part.connectors.iter().map(|c| c.class).collect();
+        let ball: Vec<bool> = connector_class
+            .iter()
+            .map(|&class| classes.ball(class))
+            .collect();
         let mut distinct = Vec::new();
         let mut seen = FxHashSet::default();
         for &class in &connector_class {
@@ -357,6 +381,7 @@ impl Turned {
         let cc = class_count as usize;
         let mut position = vec![[0i32; 3]; QUARTER_TURNS * n];
         let mut axis = vec![0u8; QUARTER_TURNS * n];
+        let mut roll = vec![NO_ROLL; QUARTER_TURNS * n];
         let mut axis_classes = vec![0u8; QUARTER_TURNS * AXIS_CODES * cc];
         let mut axes_of_turn = [0u8; QUARTER_TURNS];
         let mut bounds = [[0i32; 6]; QUARTER_TURNS];
@@ -368,11 +393,16 @@ impl Turned {
                 let at = [cos * mx + sin * mz, my, -sin * mx + cos * mz];
                 position[m] = at;
                 axis[m] = turned_axis(connector.axis, rot);
+                roll[m] = turned_roll(connector.roll, rot);
                 let class = connector_class[i] as usize;
-                if class < cc {
-                    axis_classes[(rot * AXIS_CODES + usize::from(axis[m])) * cc + class] = 1;
+                let faces_from = if ball[i] { 0 } else { usize::from(axis[m]) };
+                let faces_to = if ball[i] { AXIS_CODES } else { faces_from + 1 };
+                for code in faces_from..faces_to {
+                    if class < cc {
+                        axis_classes[(rot * AXIS_CODES + code) * cc + class] = 1;
+                    }
+                    axes_of_turn[rot] |= 1 << code;
                 }
-                axes_of_turn[rot] |= 1 << axis[m];
                 let b = &mut bounds[rot];
                 if i == 0 {
                     *b = [at[0], at[1], at[2], at[0], at[1], at[2]];
@@ -415,7 +445,7 @@ impl Turned {
         }
         let connector_group_key: Vec<i32> = (0..QUARTER_TURNS * n)
             .map(|m| {
-                if vertical(axis[m]) {
+                if vertical(axis[m]) && !ball[m % n] && roll[m] == NO_ROLL {
                     phase_key(position[m][0], position[m][2])
                 } else {
                     AXIAL_GROUP
@@ -442,15 +472,17 @@ impl Turned {
             }
         }
         groups_of_turn[QUARTER_TURNS] = group_key.len() as u32;
-        let exact = LineIndex::build(&position, &axis, n, 1);
-        let column = LineIndex::build(&position, &axis, n, CELL);
+        let exact = LineIndex::build(&position, &axis, &ball, n, 1);
+        let column = LineIndex::build(&position, &axis, &ball, n, CELL);
         let line_shared = part.line_shared.clone();
         let instance = part.connectors.iter().map(|c| c.instance).collect();
         Self {
             count: n,
             position,
             axis,
+            roll,
             connector_class,
+            ball,
             classes: distinct,
             class_count,
             axis_classes,
@@ -477,7 +509,16 @@ impl Turned {
         let n = self.count;
         if self.off_axis_phases.is_none() {
             let mut keys: Vec<i32> = (0..QUARTER_TURNS * n)
-                .map(|m| off_axis_phase_key(m / n.max(1), self.axis[m], self.position[m]))
+                .flat_map(|m| {
+                    let own = usize::from(self.axis[m]);
+                    let codes = if self.ball[m % n.max(1)] {
+                        0..AXIS_CODES
+                    } else {
+                        own..own + 1
+                    };
+                    let at = self.position[m];
+                    codes.map(move |code| off_axis_phase_key(m / n.max(1), code as u8, at))
+                })
                 .collect();
             keys.sort_unstable();
             keys.dedup();
@@ -489,14 +530,12 @@ impl Turned {
     }
 
     fn row_index(&self) -> Rows {
-        let n = self.count;
         let lines = self.column.start.len() - 1;
         let mut line_turned_dimension = vec![0i32; lines];
         let mut line_across = vec![0i32; lines];
         let mut line_beyond = vec![0i32; lines];
         for line in 0..lines {
-            let m = self.column.order[self.column.start[line] as usize] as usize;
-            let key = line_key(&self.position, &self.axis, n, CELL, m);
+            let key = self.column.keys[line];
             line_turned_dimension[line] = key[0] * DIMENSIONS as i32 + key[1];
             line_across[line] = key[2];
             line_beyond[line] = key[3];
@@ -645,10 +684,44 @@ struct PlacedConnector {
     line_shared: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoxSeat {
+    pub offset: [i32; 3],
+    pub pose: SparsePose,
+}
+
+fn nearest_to_zero(value: i32, step: i32) -> i32 {
+    let remainder = value.rem_euclid(step);
+    if remainder > step / 2 {
+        remainder - step
+    } else {
+        remainder
+    }
+}
+
+impl BoxSeat {
+    fn of([tx, ty, tz]: [i32; 3], rot: usize) -> Self {
+        let (cos, sin) = (turn_cos(rot), turn_sin(rot));
+        let ox = nearest_to_zero(cos * tx - sin * tz, STUD_SIXTEENTHS);
+        let oy = nearest_to_zero(ty, PLATE_SIXTEENTHS);
+        let oz = nearest_to_zero(sin * tx + cos * tz, STUD_SIXTEENTHS);
+        BoxSeat {
+            offset: [ox, oy, oz],
+            pose: SparsePose {
+                x: (tx - (cos * ox + sin * oz)) / SIXTEENTHS_PER_LDU,
+                z: (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU,
+                y_plates: (ty - oy) / PLATE_SIXTEENTHS,
+                rot: rot as u8,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Slot {
     at: [i32; 3],
     axis: u8,
+    roll: u8,
     class: u32,
     source: u8,
     status: u8,
@@ -913,7 +986,14 @@ impl SparseFinder {
                         -sin * mx + cos * mz + pose.z * SIXTEENTHS_PER_LDU,
                     ];
                     let axis = turned_axis(connector.axis, rot);
-                    (!is_lattice_stud(axis, at[0], at[2])).then_some(PlacedConnector {
+                    let connector = SparseConnector {
+                        roll: turned_roll(connector.roll, rot),
+                        ..connector
+                    };
+                    (self.classes.ball(connector.class)
+                        || connector.roll != NO_ROLL
+                        || !is_lattice_stud(axis, at[0], at[2]))
+                    .then_some(PlacedConnector {
                         index: i as u32,
                         at,
                         axis,
@@ -969,6 +1049,7 @@ impl SparseFinder {
             self.slots[slot] = Slot {
                 at,
                 axis,
+                roll: connector.roll,
                 class: connector.class,
                 source: connector.source,
                 status: connector.status,
@@ -1445,7 +1526,9 @@ impl SparseFinder {
             while slot != NO_SLOT {
                 let here = self.slots[slot as usize];
                 slot = here.next;
-                if here.axis != partner_axis {
+                if (here.axis != partner_axis && !(turned.ball[i] && self.classes.ball(here.class)))
+                    || !rolls_match(here.roll, turned.roll[m])
+                {
                     continue;
                 }
                 let shift = [here.at[0] - at[0], here.at[1] - at[1], here.at[2] - at[2]];
@@ -1578,10 +1661,12 @@ impl SparseFinder {
             let m = turned.exact.order[k] as usize;
             let offset = (turned.exact.along[k] - along).wrapping_mul(s);
             k += 1;
-            if turned.axis[m] != wanted {
+            let i = m - base;
+            if (turned.axis[m] != wanted && !turned.ball[i])
+                || !rolls_match(turned.roll[m], here.roll)
+            {
                 continue;
             }
-            let i = m - base;
             if !self.engages_at(here.class, turned.connector_class[i], offset) {
                 continue;
             }
@@ -1600,6 +1685,102 @@ impl SparseFinder {
             }
         }
         n
+    }
+
+    pub fn box_seat(
+        &mut self,
+        part: PartKey,
+        rot: u8,
+        ray: [f64; 6],
+        reach: f64,
+        skip_owner: Option<i32>,
+    ) -> Result<Option<BoxSeat>, SparseError> {
+        let turned = self.take_turned(part)?;
+        let seat = self.box_seat_of(
+            &turned,
+            usize::from(rot) % QUARTER_TURNS,
+            ray,
+            reach,
+            skip_owner,
+        );
+        self.turned = Some((part, turned));
+        Ok(seat)
+    }
+
+    fn box_seat_of(
+        &self,
+        turned: &Turned,
+        rot: usize,
+        ray: [f64; 6],
+        reach: f64,
+        skip_owner: Option<i32>,
+    ) -> Option<BoxSeat> {
+        let base = rot * turned.count;
+        let held: Vec<usize> = (base..base + turned.count)
+            .filter(|&m| {
+                let roll = turned.roll[m];
+                roll != NO_ROLL && roll != REFUSED_ROLL
+            })
+            .collect();
+        if held.is_empty() {
+            return None;
+        }
+        let length = (ray[3] * ray[3] + ray[4] * ray[4] + ray[5] * ray[5]).sqrt();
+        if length == 0.0 {
+            return None;
+        }
+        let unit = [ray[3] / length, ray[4] / length, ray[5] / length];
+        let per = f64::from(SIXTEENTHS_PER_LDU);
+        let mut best: Option<(f64, f64, BoxSeat)> = None;
+        for &head in self.regions.values() {
+            let mut slot = head;
+            while slot != NO_SLOT {
+                let here = &self.slots[slot as usize];
+                slot = here.region_next;
+                if here.roll == NO_ROLL
+                    || here.roll == REFUSED_ROLL
+                    || Some(here.owner) == skip_owner
+                {
+                    continue;
+                }
+                let p = here.at.map(|v| f64::from(v) / per);
+                let d = [p[0] - ray[0], p[1] - ray[1], p[2] - ray[2]];
+                let along = d[0] * unit[0] + d[1] * unit[1] + d[2] * unit[2];
+                let gap = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - along * along).max(0.0);
+                if along < 0.0
+                    || gap > reach * reach
+                    || best.is_some_and(|(g, a, _)| g < gap || (g == gap && a <= along))
+                {
+                    continue;
+                }
+                let wanted = opposite(here.axis);
+                for &m in &held {
+                    if turned.axis[m] != wanted || turned.roll[m] != here.roll {
+                        continue;
+                    }
+                    let own = turned.connector_class[m - base];
+                    let mates = self
+                        .classes
+                        .pairs_of(own)
+                        .any(|pair| self.classes.partner(pair) == here.class);
+                    if !mates {
+                        continue;
+                    }
+                    let local = turned.position[m];
+                    let t = [
+                        here.at[0] - local[0],
+                        here.at[1] - local[1],
+                        here.at[2] - local[2],
+                    ];
+                    if t[1] < 0 {
+                        continue;
+                    }
+                    best = Some((gap, along, BoxSeat::of(t, rot)));
+                    break;
+                }
+            }
+        }
+        best.map(|(_, _, seat)| seat)
     }
 
     pub fn propose(
@@ -1772,9 +1953,9 @@ impl SparseFinder {
             block[d + 3] = cell_of(s[d] + spans[d] + a[d], CELL);
         }
         if lattice_only {
-            self.in_block_pairing(turned, rot, wanted, &block, here.class);
+            self.in_block_pairing(turned, rot, wanted, here.roll, &block, here.class);
         } else {
-            self.in_block(turned, rot, wanted, &block);
+            self.in_block(turned, rot, wanted, here.roll, &block);
         }
         let candidates = std::mem::take(&mut self.candidates);
         for &m in &candidates {
@@ -1851,7 +2032,7 @@ impl SparseFinder {
         a > b
     }
 
-    fn in_block(&mut self, turned: &Turned, rot: usize, wanted: u8, block: &[i32; 6]) {
+    fn in_block(&mut self, turned: &Turned, rot: usize, wanted: u8, roll: u8, block: &[i32; 6]) {
         self.candidates.clear();
         let along = dimension(wanted);
         let across = (along + 1) % DIMENSIONS;
@@ -1875,7 +2056,10 @@ impl SparseFinder {
                 while k < end && turned.column.along[k] <= along_high {
                     let m = turned.column.order[k];
                     k += 1;
-                    if turned.axis[m as usize] != wanted {
+                    let at = m as usize;
+                    if (turned.axis[at] != wanted && !turned.ball[at % turned.count.max(1)])
+                        || !rolls_match(turned.roll[at], roll)
+                    {
                         continue;
                     }
                     let mut j = self.candidates.len();
@@ -1895,6 +2079,7 @@ impl SparseFinder {
         turned: &Turned,
         rot: usize,
         wanted: u8,
+        roll: u8,
         block: &[i32; 6],
         slot_class: u32,
     ) {
@@ -1936,7 +2121,10 @@ impl SparseFinder {
                 while k < end && turned.column.along[k] <= along_high {
                     let m = turned.column.order[k];
                     k += 1;
-                    if turned.axis[m as usize] != wanted {
+                    let at = m as usize;
+                    if (turned.axis[at] != wanted && !turned.ball[at % turned.count.max(1)])
+                        || !rolls_match(turned.roll[at], roll)
+                    {
                         continue;
                     }
                     let own = turned.connector_class[m as usize - rot * turned.count] as usize;
@@ -1989,6 +2177,7 @@ mod tests {
         let connector = |x: i32, z: i32, axis: u8, class: u32, instance: i32| SparseConnector {
             origin: [x, 64, z],
             axis,
+            roll: NO_ROLL,
             class,
             source: 0,
             status: 0,
@@ -2024,6 +2213,7 @@ mod tests {
         let at = |origin: [i32; 3], axis: u8, instance: i32| SparseConnector {
             origin,
             axis,
+            roll: NO_ROLL,
             class: PIN,
             source: 0,
             status: 0,
@@ -2057,6 +2247,7 @@ mod tests {
         let connector = SparseConnector {
             origin: [0, 64, 0],
             axis: POS_X,
+            roll: NO_ROLL,
             class: PIN,
             source: 0,
             status: 0,
@@ -2085,6 +2276,101 @@ mod tests {
             finder.load(PartKey(9), vec![connector; 3], vec![0, 1, 3], false),
             Ok(())
         );
+    }
+
+    #[test]
+    fn a_ball_joins_a_socket_at_its_centre_whatever_axis_either_carries() {
+        use brick_connect::{FaceSection, SnapShape, SPHERE};
+        let ball = SnapShape::new(
+            0,
+            false,
+            None,
+            &[FaceSection {
+                code: SPHERE,
+                size: 8.0,
+                length: 0.0,
+            }],
+        )
+        .expect("a ball reads");
+        let shapes = [ball];
+        let mut classes = crate::stud_lattice::MateClasses::default();
+        let male = classes.class_of(&shapes, 0, Gender::Male).unwrap();
+        let female = classes.class_of(&shapes, 0, Gender::Female).unwrap();
+        let table = classes.refresh(&shapes).expect("new classes");
+        for male_axis in 0..6u8 {
+            for female_axis in 0..6u8 {
+                let mut finder = SparseFinder::new();
+                finder.set_classes(table.clone());
+                let connector = |origin, axis, class| SparseConnector {
+                    origin,
+                    axis,
+                    class,
+                    source: 0,
+                    status: 0,
+                    instance: 0,
+                    shape: 0,
+                    roll: NO_ROLL,
+                };
+                finder
+                    .load(
+                        HOLES,
+                        vec![connector([160, 0, 0], female_axis, female)],
+                        vec![0, 1],
+                        false,
+                    )
+                    .unwrap();
+                finder
+                    .load(
+                        PINS,
+                        vec![connector([0, 0, 0], male_axis, male)],
+                        vec![0, 1],
+                        false,
+                    )
+                    .unwrap();
+                finder.insert(HOLES, pose(0, 0), 7).unwrap();
+                let seated = SparsePose {
+                    x: 10,
+                    z: 0,
+                    y_plates: 4,
+                    rot: 0,
+                };
+                let level = pose(10, 0);
+                assert_eq!(
+                    finder.count(PINS, level).unwrap(),
+                    1,
+                    "{male_axis} {female_axis}"
+                );
+                assert!(finder.joins_part(PINS, level, 0, EVERY_PARTNER).unwrap());
+                assert_eq!(finder.count(PINS, seated).unwrap(), 0);
+                let mut out = Vec::new();
+                let window = SparseWindow {
+                    pose: pose(0, 0),
+                    cells: 1,
+                    plates: 4,
+                    turns: 1,
+                };
+                finder
+                    .propose(
+                        PINS,
+                        window,
+                        false,
+                        &mut WalkProgress {
+                            turn: 0,
+                            cell: 0,
+                            slot: NO_SLOT,
+                            resumed: false,
+                            revision: 0,
+                        },
+                        None,
+                        &mut out,
+                    )
+                    .unwrap();
+                assert!(
+                    out.contains(&[10, 0, 0, 0]),
+                    "{male_axis} {female_axis}: {out:?}"
+                );
+            }
+        }
     }
 
     #[test]

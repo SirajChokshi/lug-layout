@@ -21,6 +21,10 @@ function press(key: string, held: Partial<Omit<KeyInput, "key">> = {}): KeyInput
 }
 
 const anyEnabled = (): boolean => true;
+
+function fromUntouchedField(key: string, held: Parameters<typeof press>[1] = {}): CommandId | null {
+  return commandForKey(press(key, held), true, anyEnabled, true)?.id ?? null;
+}
 const noneEnabled = (): boolean => false;
 const panOnly = (id: CommandId): boolean => id === "pan-left";
 
@@ -32,7 +36,6 @@ describe("shortcut map", () => {
         const input = press(chord.key, {
           ctrlKey: chord.mod ?? false,
           shiftKey: chord.shift ?? false,
-          altKey: chord.alt ?? false,
         });
         const bound = commandsForKey(input, false).map((match) => match.id);
         expect(bound).toContain(spec.id);
@@ -118,6 +121,21 @@ describe("shortcut map", () => {
     expect(commandForKey(press("/"), true, anyEnabled)).toBeNull();
   });
 
+  it("gives a field nobody has typed in undo and redo, and no other key", () => {
+    expect([
+      fromUntouchedField("z", { ctrlKey: true }),
+      fromUntouchedField("z", { ctrlKey: true, shiftKey: true }),
+      fromUntouchedField("y", { ctrlKey: true }),
+    ]).toEqual(["undo", "redo", "redo"]);
+    expect([
+      fromUntouchedField("a", { ctrlKey: true }),
+      fromUntouchedField("d", { ctrlKey: true }),
+      fromUntouchedField("s", { ctrlKey: true }),
+      fromUntouchedField("Backspace"),
+      fromUntouchedField("3"),
+    ]).toEqual([null, null, null, null, null]);
+  });
+
   it("still opens and closes the palette with Cmd+K or Ctrl+K from a field", () => {
     expect(commandForKey(press("k", { metaKey: true }), true, anyEnabled)?.id).toBe("open-palette");
     expect(commandForKey(press("k", { ctrlKey: true }), true, anyEnabled)?.id).toBe("open-palette");
@@ -156,10 +174,15 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     trainXLdu: 0,
     trainZLdu: 0,
     switches: [],
+    stations: [],
+    markingStations: false,
+    stationsNotice: null,
+    autopilot: "off",
     openEnds: 0,
     derailAtOpenEnds: false,
     camera: "follow",
     tick: 0,
+    routable: false,
     ...patch,
   };
 }
@@ -220,6 +243,7 @@ describe("play commands", () => {
       "lower-track",
       "raise-track-brick",
       "lower-track-brick",
+      "down-to-table",
       "delete",
       "clear-rulers",
       "select-all",
@@ -270,6 +294,7 @@ describe("file commands", () => {
     "add-to-world",
     "import-world",
     "export-world",
+    "world-versions",
   ];
   const ready: EditorSnapshot = {
     ...readyEditor(),
@@ -282,6 +307,7 @@ describe("file commands", () => {
       save: "saved",
       pinnedBundleVersion: "",
       openMs: 0,
+      newerStations: false,
     },
   };
   const live = (snapshot: EditorSnapshot, running?: PlaySnapshot): ReadonlyArray<CommandId> =>
@@ -304,7 +330,9 @@ describe("file commands", () => {
 
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
     expect([live({ ...ready, storageError: "full" }), live({ ...ready, readOnly: true })]).toEqual([
-      FILE_COMMANDS.filter((id) => id !== "new-world" && id !== "open-world"),
+      FILE_COMMANDS.filter(
+        (id) => id !== "new-world" && id !== "open-world" && id !== "world-versions",
+      ),
       FILE_COMMANDS.filter(
         (id) => id !== "import-model" && id !== "import-layout" && id !== "add-to-world",
       ),
