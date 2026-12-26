@@ -100,6 +100,7 @@ import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
+import { useReducedMotion } from "./use-reduced-motion.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
 import {
   useEditorSnapshot,
@@ -544,6 +545,7 @@ function EditorShell({
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
+  useReducedMotion(camera);
   usePointerAttributes(editor, root);
   useToastReach(root);
   useStatusbarReach(root);
