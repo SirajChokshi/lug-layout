@@ -21131,7 +21131,7 @@ function streetChecked(file: string) {
   };
 }
 
-it("checks the road joins of a user's own street with a car on it, plain or mirrored: a matching palette road plate joins it, a wider one fails the Roads join check on both, and only a road part off the studs' angles lists a road check not made yet", async () => {
+it("checks the road joins of a user's own street with a car on it, plain or mirrored: a matching palette road plate joins it, a wider one fails the Roads join check on both, and a road part off the studs' angles is checked too", async () => {
   const file = "my-street-with-a-car.ldr";
   const mirroredFile = "my-mirrored-street-with-a-car.ldr";
 
@@ -21165,9 +21165,9 @@ it("checks the road joins of a user's own street with a car on it, plain or mirr
       redone: { skippedModels: 0, notMade: 1 },
     },
     tiltedTile: {
-      placed: { skippedModels: 1, notMade: 2 },
+      placed: { skippedModels: 0, notMade: 1 },
       removed: { skippedModels: 0, notMade: 1 },
-      undone: { skippedModels: 1, notMade: 2 },
+      undone: { skippedModels: 0, notMade: 1 },
       redone: { skippedModels: 0, notMade: 1 },
     },
     tiltedStuddedPlate: {
@@ -21184,6 +21184,79 @@ it("checks the road joins of a user's own street with a car on it, plain or mirr
     },
   });
 }, 300_000);
+
+it.each([false, true])(
+  "joins two imported copies of a user's own angled road part and checks the plan (mirrored: %s)",
+  async (mirrored) => {
+    const { editor, backend, container } = await startImportingEditor();
+    const catalog = container.get(PLACEABLE_CATALOG);
+    const file = "my-angled-slab.mpd";
+    const rotation = mirrored ? "-0.8 0 0.6 0 1 0 0.6 0 0.8" : "0.8 0 0.6 0 1 0 -0.6 0 0.8";
+    const source = [
+      `0 FILE ${file}`,
+      "0 A builder's own angled street",
+      `0 Name: ${file}`,
+      `1 72 0 0 0 ${rotation} my-angled-slab.dat`,
+      "0 NOFILE",
+      `0 FILE my-angled-slab.dat
+0 My angled street slab
+0 Name: my-angled-slab.dat
+0 Author: lug-layout test
+0 !LDRAW_ORG Part
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+0 BFC CERTIFY CCW
+4 16 80 0 -60 80 0 60 -80 0 60 -80 0 -60
+4 16 -80 8 60 80 8 60 80 8 -60 -80 8 -60
+4 16 -80 8 -60 80 8 -60 80 0 -60 -80 0 -60
+4 16 80 0 60 80 8 60 -80 8 60 -80 0 60
+4 16 -80 0 60 -80 8 60 -80 8 -60 -80 0 -60
+4 16 80 8 -60 80 8 60 80 0 60 80 0 -60
+0 NOFILE`,
+      "",
+    ].join("\n");
+    const item = await importUserFile(editor, file, new TextEncoder().encode(source));
+    const refId = catalog.itemRefId(item);
+    const placeable = refId === null ? undefined : catalog.placeables()[refId];
+    expect(placeable?.skippedRoadParts).toBe(0);
+    expect(
+      Array.from(placeable?.road?.road ?? []).filter((cell) => cell === 1).length,
+    ).toBeGreaterThan(40);
+
+    const plans = container.get(PLAN_SERVICE);
+    const planId = oneTableRoom(plans);
+    const place = placer(editor, backend);
+    await place(item, 320, 320);
+    const dx = mirrored ? -160 : 160;
+    let joined = false;
+    for (const [x, z] of [
+      [320 + dx, 320],
+      [320 + dx, 320 - 80],
+      [320 + dx, 320 - 100],
+      [320 + dx, 320 + 80],
+      [320 + dx, 320 + 100],
+      [320, 320 - 160],
+      [320, 320 + 160],
+      [320 - dx, 320],
+    ] as const) {
+      await place(item, x, z);
+      if (editor.snapshot().roads.joinedCells > 0) {
+        joined = true;
+        break;
+      }
+      if (editor.snapshot().placements > 1) editor.undo(0);
+    }
+    expect(joined).toBe(true);
+    expect(editor.snapshot().roads.mismatchedCells).toBe(0);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    expect(plans.contents(planId)?.roadPartSkippedModels).toBe(0);
+    expect(
+      planCoverage(plans, planId).notMade.filter((row) =>
+        /road/iu.test(`${row.label} ${row.detail}`),
+      ),
+    ).toEqual([]);
+  },
+  120_000,
+);
 
 const READ_ONLY_REFUSED: ReadonlyArray<CommandId> = [
   "rotate",
