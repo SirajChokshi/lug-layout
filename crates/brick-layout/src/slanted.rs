@@ -252,7 +252,14 @@ thread_local! {
     > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+#[cfg(test)]
+thread_local! {
+    static SEAT_TRANSFORMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn seat_transform(held: &SlantedConnector, placed: &SlantedConnector, offset: f64) -> Rigid {
+    #[cfg(test)]
+    SEAT_TRANSFORMS.with(|count| count.set(count.get() + 1));
     exact_seat(
         &printed_vector(held.origin),
         &printed_vector(held.axis),
@@ -296,12 +303,55 @@ fn lattice_turn(turn: &Turn) -> Option<u8> {
     })
 }
 
-fn occupied(placed: &[SlantedConnector], index: usize, shapes: &[SnapShape]) -> bool {
-    let target = &placed[index];
-    placed
-        .iter()
-        .enumerate()
-        .any(|(other, c)| other != index && c.owner != target.owner && mated(c, target, shapes))
+fn occupied(target: &SlantedConnector, nearby: Option<&CellIndex>, shapes: &[SnapShape]) -> bool {
+    let Some(nearby) = nearby else {
+        return false;
+    };
+    let mut taken = false;
+    nearby.around(target.origin, |entry| {
+        let c = &entry.connector;
+        if !taken && c.owner != target.owner && mated(c, target, shapes) {
+            taken = true;
+        }
+    });
+    taken
+}
+
+fn placed_index(placed: &[SlantedConnector]) -> Option<CellIndex> {
+    let first = placed.first()?.owner;
+    if placed.iter().all(|c| c.owner == first) {
+        return None;
+    }
+    let mut cells = CellIndex::empty();
+    for connector in placed {
+        cells.push(GridCell {
+            connector: *connector,
+            round: true,
+        });
+    }
+    cells.index();
+    Some(cells)
+}
+
+fn seat_representatives(held: &[SlantedConnector], held_turn: &Turn) -> Vec<SlantedConnector> {
+    let mut representatives: Vec<SlantedConnector> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for connector in held {
+        let oriented = SlantedConnector {
+            origin: turned(held_turn, connector.origin),
+            axis: turned(held_turn, connector.axis),
+            ..*connector
+        };
+        let key = (
+            oriented.axis.map(f64::to_bits),
+            oriented.gender,
+            oriented.shape,
+        );
+        if seen.insert(key) {
+            representatives.push(oriented);
+        }
+    }
+    representatives
 }
 
 pub fn slanted_seat(
@@ -316,60 +366,30 @@ pub fn slanted_seat(
     if held.iter().any(|c| stands_on(c, shapes)) {
         return None;
     }
+    let representatives = seat_representatives(held, &held_turn);
+    let nearby = placed_index(placed);
     let mut best: Option<((f64, f64), SlantedSeat)> = None;
-    for (index, target) in placed.iter().enumerate() {
+    for target in placed {
         if !target.slanted {
             continue;
         }
         let distance = ray_distance(ray, target.origin);
-        if distance > reach {
+        if distance > reach
+            || best
+                .as_ref()
+                .is_some_and(|(nearest, _)| distance > nearest.0)
+        {
             continue;
         }
-        if occupied(placed, index, shapes) {
+        if occupied(target, nearby.as_ref(), shapes) {
             continue;
         }
-        for connector in held {
-            let oriented = SlantedConnector {
-                origin: turned(&held_turn, connector.origin),
-                axis: turned(&held_turn, connector.axis),
-                ..*connector
-            };
-            let Some(offset) = pair(&oriented, target, shapes) else {
+        for oriented in &representatives {
+            let Some((turned_away, candidate)) =
+                seat_candidate(oriented, target, &held_turn, shapes)
+            else {
                 continue;
             };
-            let seat = seat_transform(&oriented, target, offset);
-            let turn = composed(&seat.turn, &held_turn);
-            let x = seat.shift[0].floor();
-            let z = seat.shift[2].floor();
-            let plates = (seat.shift[1] / f64::from(PLATE_LDU)).floor();
-            let residual = [
-                seat.shift[0] - x,
-                seat.shift[1] - plates * f64::from(PLATE_LDU),
-                seat.shift[2] - z,
-            ];
-            let lattice = lattice_turn(&turn);
-            let direct = lattice.filter(|_| residual.iter().all(|v| v.abs() <= JOIN_EPSILON_LDU));
-            let candidate = SlantedSeat {
-                frame: Rigid {
-                    turn: if direct.is_some() { UNTURNED } else { turn },
-                    shift: if direct.is_some() {
-                        [0.0; AXES]
-                    } else {
-                        residual
-                    },
-                },
-                pose: SeatPose {
-                    x: x as i32,
-                    z: z as i32,
-                    y_plates: plates as i32,
-                    rot: direct.unwrap_or(0),
-                },
-                held_instance: connector.instance,
-                owner: target.owner,
-                placed_instance: target.instance,
-                wrapped: direct.is_none(),
-            };
-            let turned_away = -(seat.turn[0][0] + seat.turn[1][1] + seat.turn[2][2]);
             let rank = (distance, turned_away);
             if best.as_ref().is_none_or(|(nearest, _)| rank < *nearest) {
                 best = Some((rank, candidate));
@@ -377,6 +397,49 @@ pub fn slanted_seat(
         }
     }
     best.map(|(_, seat)| seat)
+}
+
+fn seat_candidate(
+    oriented: &SlantedConnector,
+    target: &SlantedConnector,
+    held_turn: &Turn,
+    shapes: &[SnapShape],
+) -> Option<(f64, SlantedSeat)> {
+    let offset = pair(oriented, target, shapes)?;
+    let seat = seat_transform(oriented, target, offset);
+    let turn = composed(&seat.turn, held_turn);
+    let x = seat.shift[0].floor();
+    let z = seat.shift[2].floor();
+    let plates = (seat.shift[1] / f64::from(PLATE_LDU)).floor();
+    let residual = [
+        seat.shift[0] - x,
+        seat.shift[1] - plates * f64::from(PLATE_LDU),
+        seat.shift[2] - z,
+    ];
+    let direct =
+        lattice_turn(&turn).filter(|_| residual.iter().all(|v| v.abs() <= JOIN_EPSILON_LDU));
+    let candidate = SlantedSeat {
+        frame: Rigid {
+            turn: if direct.is_some() { UNTURNED } else { turn },
+            shift: if direct.is_some() {
+                [0.0; AXES]
+            } else {
+                residual
+            },
+        },
+        pose: SeatPose {
+            x: x as i32,
+            z: z as i32,
+            y_plates: plates as i32,
+            rot: direct.unwrap_or(0),
+        },
+        held_instance: oriented.instance,
+        owner: target.owner,
+        placed_instance: target.instance,
+        wrapped: direct.is_none(),
+    };
+    let turned_away = -(seat.turn[0][0] + seat.turn[1][1] + seat.turn[2][2]);
+    Some((turned_away, candidate))
 }
 
 const MATRIX_FLOATS: usize = 12;
@@ -1131,6 +1194,196 @@ mod tests {
             ..pin()
         };
         assert!(slanted_seat(&[other_socket], 0, &[socket()], &ray, 10.0, &shapes()).is_none());
+    }
+
+    fn exhaustive_seat(
+        held: &[SlantedConnector],
+        held_rot: u8,
+        placed: &[SlantedConnector],
+        ray: &[f64; 6],
+        reach: f64,
+        shapes: &[SnapShape],
+    ) -> Option<SlantedSeat> {
+        let held_turn = quarter_turn(held_rot);
+        if held.iter().any(|c| stands_on(c, shapes)) {
+            return None;
+        }
+        let mut best: Option<((f64, f64), SlantedSeat)> = None;
+        for (index, target) in placed.iter().enumerate() {
+            if !target.slanted {
+                continue;
+            }
+            let distance = ray_distance(ray, target.origin);
+            if distance > reach {
+                continue;
+            }
+            let taken = placed.iter().enumerate().any(|(other, c)| {
+                other != index && c.owner != target.owner && mated(c, target, shapes)
+            });
+            if taken {
+                continue;
+            }
+            for connector in held {
+                let oriented = SlantedConnector {
+                    origin: turned(&held_turn, connector.origin),
+                    axis: turned(&held_turn, connector.axis),
+                    ..*connector
+                };
+                let Some((turned_away, candidate)) =
+                    seat_candidate(&oriented, target, &held_turn, shapes)
+                else {
+                    continue;
+                };
+                let rank = (distance, turned_away);
+                if best.as_ref().is_none_or(|(nearest, _)| rank < *nearest) {
+                    best = Some((rank, candidate));
+                }
+            }
+        }
+        best.map(|(_, seat)| seat)
+    }
+
+    struct Draws(u64);
+
+    impl Draws {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
+            self.0 >> 33
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+
+        fn pick<T: Copy>(&mut self, values: &[T]) -> T {
+            values[self.below(values.len() as u64) as usize]
+        }
+    }
+
+    const CUSTOM_AXES: [Vector; 8] = [
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0],
+        [-0.9854312211386536, 0.1700744201965189, 0.0],
+        [0.9854312211386536, 0.1700744201965189, 0.0],
+        [0.0, -0.6, 0.8],
+        [0.6, 0.0, 0.8],
+        [-0.6, 0.8, 0.0],
+    ];
+
+    fn drawn_connector(
+        draws: &mut Draws,
+        instance: u32,
+        owner: i32,
+        slanted_only: bool,
+    ) -> SlantedConnector {
+        let axis = if slanted_only {
+            draws.pick(&CUSTOM_AXES[3..])
+        } else {
+            draws.pick(&CUSTOM_AXES)
+        };
+        let slanted = axis.iter().filter(|&&v| v != 0.0).count() != 1;
+        let gender = draws.below(2) as u8;
+        SlantedConnector {
+            origin: [
+                draws.below(9) as f64 * 10.0 - 40.0,
+                draws.below(5) as f64 * 8.0,
+                draws.below(9) as f64 * 10.0 - 40.0,
+            ],
+            axis,
+            shape: u32::from(gender ^ 1),
+            gender,
+            instance,
+            owner,
+            slanted,
+        }
+    }
+
+    #[test]
+    fn bounded_slanted_seats_match_trying_every_held_connector() {
+        let shapes = shapes();
+        let mut draws = Draws(1730);
+        let mut seated = 0;
+        for case in 0..120 {
+            let held_count = 4 + draws.below(20) as u32;
+            let mut held: Vec<SlantedConnector> = (0..held_count)
+                .map(|i| drawn_connector(&mut draws, i, -1, false))
+                .collect();
+            for connector in &mut held {
+                if connector.gender == FEMALE && !connector.slanted && connector.axis[1] < 0.0 {
+                    connector.axis = [0.0, 1.0, 0.0];
+                }
+            }
+            let placed_count = 3 + draws.below(12) as u32;
+            let mut placed: Vec<SlantedConnector> = (0..placed_count)
+                .map(|i| {
+                    let owner = draws.below(3) as i32;
+                    let slanted_only = draws.below(3) != 0;
+                    drawn_connector(&mut draws, 100 + i, owner, slanted_only)
+                })
+                .collect();
+            if case % 3 == 0 {
+                let target = placed[0];
+                if target.slanted {
+                    let mate = SlantedConnector {
+                        origin: target.origin,
+                        axis: target.axis.map(|v| -v),
+                        shape: target.shape ^ 1,
+                        gender: target.gender ^ 1,
+                        instance: 900,
+                        owner: target.owner + 1,
+                        slanted: true,
+                    };
+                    placed.push(mate);
+                }
+            }
+            let anchor = placed[0].origin;
+            let ray = [anchor[0], 200.0, anchor[2], 0.0, -1.0, 0.0];
+            let rot = draws.below(4) as u8;
+            let reach = 30.0;
+            let bounded = slanted_seat(&held, rot, &placed, &ray, reach, &shapes);
+            let exhaustive = exhaustive_seat(&held, rot, &placed, &ray, reach, &shapes);
+            assert_eq!(bounded, exhaustive, "case {case}");
+            seated += usize::from(bounded.is_some());
+        }
+        assert!(seated > 20, "{seated}");
+    }
+
+    #[test]
+    fn repeated_held_connectors_seat_once_per_axis_and_shape() {
+        let shapes = shapes();
+        let mut held = Vec::new();
+        for x in 0..16 {
+            for z in 0..16 {
+                held.push(SlantedConnector {
+                    origin: [f64::from(x) * 20.0, 4.0, f64::from(z) * 20.0],
+                    axis: [0.0, 1.0, 0.0],
+                    shape: 1,
+                    gender: MALE,
+                    instance: held.len() as u32,
+                    owner: -1,
+                    slanted: false,
+                });
+            }
+        }
+        let placed = [
+            socket(),
+            SlantedConnector {
+                origin: [-5.552, 31.0, 0.0],
+                instance: 4,
+                ..socket()
+            },
+        ];
+        let ray = [-15.552, 200.0, 0.0, 0.0, -1.0, 0.0];
+        SEAT_TRANSFORMS.with(|count| count.set(0));
+        let bounded = slanted_seat(&held, 0, &placed, &ray, 20.0, &shapes);
+        let transforms = SEAT_TRANSFORMS.with(std::cell::Cell::get);
+        assert_eq!(
+            bounded,
+            exhaustive_seat(&held, 0, &placed, &ray, 20.0, &shapes)
+        );
+        assert_eq!(bounded.map(|seat| seat.held_instance), Some(0));
+        assert!(transforms <= placed.len(), "{transforms}");
     }
 
     #[test]
