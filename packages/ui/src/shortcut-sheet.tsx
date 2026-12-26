@@ -1,7 +1,35 @@
-import { COMMAND_GROUPS, COMMANDS, POINTER_GESTURES } from "@brr/client";
+import {
+  COMMAND_GROUPS,
+  COMMANDS,
+  POINTER_GESTURES,
+  type CommandGroup,
+  type CommandSpec,
+} from "@brr/client";
 import { useRef } from "react";
-import { CommandKeys } from "./keys.tsx";
+import { CommandKeys, DirectionKeys } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
+
+interface SheetRow {
+  readonly spec: CommandSpec;
+  readonly more: CommandSpec[];
+}
+
+function sheetRows(group: CommandGroup, dev: boolean): ReadonlyArray<SheetRow> {
+  const rows: SheetRow[] = [];
+  const merged = new Map<string, SheetRow>();
+  for (const spec of COMMANDS) {
+    if (spec.group !== group || spec.keys.length === 0 || (spec.dev === true && !dev)) continue;
+    const known = spec.rowTitle === undefined ? undefined : merged.get(spec.rowTitle);
+    if (known) {
+      known.more.push(spec);
+      continue;
+    }
+    const row: SheetRow = { spec, more: [] };
+    rows.push(row);
+    if (spec.rowTitle !== undefined) merged.set(spec.rowTitle, row);
+  }
+  return rows;
+}
 
 export function ShortcutSheet({
   dev = false,
@@ -36,14 +64,15 @@ export function ShortcutSheet({
             <section key={group} className="shortcut-group" data-group={group}>
               <h3>{group}</h3>
               <dl>
-                {COMMANDS.filter(
-                  (spec) =>
-                    spec.group === group && spec.keys.length > 0 && (dev || spec.dev !== true),
-                ).map((spec) => (
+                {sheetRows(group, dev).map(({ spec, more }) => (
                   <div key={spec.id} data-command={spec.id}>
-                    <dt>{spec.title}</dt>
+                    <dt>{spec.rowTitle ?? spec.title}</dt>
                     <dd>
-                      <CommandKeys id={spec.id} />
+                      {more.length > 0 ? (
+                        <DirectionKeys specs={[spec, ...more]} />
+                      ) : (
+                        <CommandKeys id={spec.id} />
+                      )}
                     </dd>
                   </div>
                 ))}
