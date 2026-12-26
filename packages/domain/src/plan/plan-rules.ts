@@ -1704,10 +1704,9 @@ function outlineOffTableIssue(
   outlines: ReadonlyArray<TrackOutline>,
 ): PlanIssue | null {
   const { coverage, region } = ctx;
-  if (!anyOutlineOffTable(coverage, outlines)) return null;
-  const entirelyOffTables = !outlines.some(
-    (outline) => (outlinePlanFindings(outline, coverage, NO_SEAMS.edges) & PLAN_MEETS_TABLE) !== 0,
-  );
+  const found = outlines.map((outline) => outlinePlanFindings(outline, coverage, NO_SEAMS.edges));
+  if (!found.some((flags) => (flags & OFF_TABLE_FLAGS) !== 0)) return null;
+  const entirelyOffTables = !found.some((flags) => (flags & PLAN_MEETS_TABLE) !== 0);
   const limit = `${region.maxOverhangMm} mm`;
   const reach = `${subject} overhangs the tables: part of its outline is more than ${limit} past the edge of every table.`;
   return issue(

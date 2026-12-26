@@ -2255,6 +2255,15 @@ pub fn laid_outline_reach(
 pub const LIES_ON_TABLE: u32 = 1;
 pub const MEETS_OBSTACLE: u32 = 2;
 
+fn clear_of(region: &PlanRegion, bounds: &Rect) -> bool {
+    bounds.finite()
+        && !region.tables.iter().any(|table| table.overlaps(bounds))
+        && !region
+            .obstacles
+            .iter()
+            .any(|obstacle| obstacle.overlaps(bounds))
+}
+
 pub fn laid_place(
     regions: &[PlanRegion],
     outlines: &[Outline],
@@ -2270,7 +2279,7 @@ pub fn laid_place(
             let outline = outlines.get(piece.outline)?;
             let readable = outline.coherent() && !outline.points.is_empty();
             Some(prepared.iter().fold(0, |all, region| {
-                if !readable {
+                if !readable || clear_of(region.region, &piece.bounds) {
                     return all;
                 }
                 let posed = Posed::new(outline, &piece.pose, &region.exact().lattice);
