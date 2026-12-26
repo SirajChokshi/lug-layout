@@ -5114,6 +5114,10 @@ function itemsOnLayers(editor: IEditor): ReadonlyArray<string> {
   return placements.refId.map((ref, i) => `${refs[ref]} on ${placements.layer[i]}`).toSorted();
 }
 
+function namesAndKinds(table: ReadonlyArray<LayerRecordV2>): string[] {
+  return table.map(({ name, kind }) => `${name} (${kind})`);
+}
+
 describe("layers", () => {
   it("offers a notes layer made after the world opened beside the Notes layer, draws on the one chosen, falls back to an open one when it's locked, refuses once every notes layer is locked, and still refuses a note on a parts layer", async () => {
     const { editor, backend, container } = await startEditor();
@@ -5244,6 +5248,46 @@ describe("layers", () => {
     noteDrag(editor, backend, [box.maxX + 3, box.minZ - 4], [box.maxX + 413, box.minZ + 7]);
 
     expect(rulerSpans(annotations).map(({ from }) => from)).toEqual(["point", "model"]);
+  }, 240_000);
+
+  it("lists the Tables layer under the others as soon as the first plan is made, takes it away and brings it back with undo and redo of that plan, and reopens with the same layers", async () => {
+    const repository = new MemoryRepository();
+    const { editor, container } = await startImportingEditor(() => repository);
+    const layers = container.get(LAYER_SERVICE);
+    const before = namesAndKinds(layers.table().layers);
+    container.get(PLAN_SERVICE).createPlan({
+      name: "Room",
+      roomWidthMm: 4000,
+      roomDepthMm: 4000,
+      originChunkX: -2,
+      originChunkZ: -2,
+    });
+    const made = namesAndKinds(layers.table().layers);
+    editor.undo(0);
+    const undone = namesAndKinds(layers.table().layers);
+    editor.redo(0);
+    const redone = namesAndKinds(layers.table().layers);
+    const stored = async () => {
+      const [entry] = await repository.list();
+      const world = entry ? await repository.read(entry.id) : null;
+      return world?.ok ? namesAndKinds(world.value.manifest.layers) : null;
+    };
+    await vi.waitFor(async () => expect(await stored()).toContain("Tables (plan)"));
+    const reopened = await startImportingEditor(() => repository);
+
+    expect({
+      before,
+      made,
+      undone,
+      redone,
+      reopened: namesAndKinds(reopened.container.get(LAYER_SERVICE).table().layers),
+    }).toEqual({
+      before: ["Parts (parts)", "Notes (notes)"],
+      made: ["Tables (plan)", "Parts (parts)", "Notes (notes)"],
+      undone: ["Parts (parts)", "Notes (notes)"],
+      redone: ["Tables (plan)", "Parts (parts)", "Notes (notes)"],
+      reopened: ["Tables (plan)", "Parts (parts)", "Notes (notes)"],
+    });
   }, 240_000);
 
   it("puts a user's imported model on the layer active when it's placed, picks through a hidden layer, refuses to select or add to a locked one, undoes each layer change as one step, and reopens with every layer kept", async () => {
