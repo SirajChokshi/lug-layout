@@ -1,8 +1,16 @@
 import { inject, injectable } from "inversify";
-import { catalogIndexes, wordSources, type CatalogIndexes } from "../catalog/catalog-words.ts";
+import type { CatalogRow } from "../catalog/catalog-results.ts";
+import {
+  catalogIndexes,
+  wordSources,
+  stillLoading,
+  type CatalogIndexes,
+} from "../catalog/catalog-words.ts";
 import type { ICatalogSearch } from "../catalog/catalog-search.ts";
+import { closestRows } from "../catalog/closest-matches.ts";
 import type { ILibraryPartSearch } from "../catalog/library-part-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
+import { ANY_OMR_SET } from "../catalog/omr-set-index.ts";
 import type { IOmrSetSearch } from "../catalog/omr-set-search.ts";
 import type { IPaletteCatalog } from "../catalog/palette-catalog.ts";
 import type { IPaletteMemory } from "../catalog/palette-memory.ts";
@@ -16,7 +24,12 @@ import {
   PALETTE_CATALOG,
   PALETTE_MEMORY,
 } from "../tokens.ts";
-import { namesCommand, searchPalette, type PaletteResult } from "./command-search.ts";
+import {
+  itemsNotListedAsParts,
+  namesCommand,
+  searchPalette,
+  type PaletteResult,
+} from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
 type PaletteFind = (
@@ -35,6 +48,11 @@ export interface ICommandPaletteSearch {
   search(query: string): void;
 }
 
+interface ClosestAnswer {
+  readonly asked: ReadonlyArray<unknown>;
+  readonly rows: ReadonlyArray<CatalogRow>;
+}
+
 @injectable()
 export class CommandPaletteSearch implements ICommandPaletteSearch {
   private readonly listeners = new Set<() => void>();
@@ -42,6 +60,7 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
   private typed = LibraryQuery.parse("");
   private query = LibraryQuery.parse("");
   private searching = false;
+  private lastClosest: ClosestAnswer = { asked: [], rows: [] };
 
   constructor(
     @inject(PALETTE_CATALOG)
@@ -100,6 +119,42 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
     return namesCommand(typed.text) ? typed : understoodQuery(typed, wordSources(this.indexes()));
   }
 
+  private closest(
+    query: LibraryQuery,
+    listed: ReadonlyArray<CatalogRow>,
+  ): ReadonlyArray<CatalogRow> {
+    if (namesCommand(query.text) || stillLoading(this.library) || stillLoading(this.omrSets)) {
+      return [];
+    }
+    const indexes = this.indexes();
+    const catalog = this.catalog.snapshot();
+    const asked = [
+      catalog,
+      indexes.parts,
+      indexes.sets,
+      query.text,
+      listed.map((row) => row.key).join(),
+    ];
+    if (asked.some((value, nth) => value !== this.lastClosest.asked[nth])) {
+      const { rowOfPart, offeredParts, itemIds } = catalog;
+      const rows = closestRows(
+        query,
+        {
+          ...indexes,
+          items: (hits, parts) => itemsNotListedAsParts(indexes.index, hits, parts),
+          accepts: () => true,
+          rowOfPart,
+          offeredParts,
+          itemIds,
+          setFilter: ANY_OMR_SET,
+        },
+        listed,
+      );
+      this.lastClosest = { asked, rows };
+    }
+    return this.lastClosest.rows;
+  }
+
   private update(): void {
     if (this.searching) return;
     if (this.understood(this.typed).text === this.query.text) this.publish();
@@ -116,6 +171,8 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
     const sources = {
       understood: (query: LibraryQuery) =>
         query.text === this.typed.text ? this.query : this.understood(query),
+      closest: (query: LibraryQuery, listed: ReadonlyArray<CatalogRow>) =>
+        this.closest(query, listed),
       catalog,
       index,
       rowOfPart,

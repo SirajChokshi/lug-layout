@@ -26,7 +26,7 @@ import {
   type ShellCommandId,
   YOUR_MODELS,
 } from "@brr/client";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { IconName } from "./icons/glyphs.ts";
 import { commandLabel } from "./command-menus.tsx";
 import { Icon } from "./icons/icon.tsx";
@@ -343,6 +343,7 @@ export function CommandPalette({
       ),
     [find, query, snapshot, playSnapshot, showcaseOn, dev],
   );
+  const firstClosest = results.findIndex((result) => result.closest);
   const active = Math.max(
     results.findIndex((result) => resultKey(result) === picked),
     0,
@@ -483,6 +484,9 @@ export function CommandPalette({
           }}
           onKeyDown={onKeyDown}
         />
+        <p className="cmdk-empty" role="status">
+          {results.every((result) => result.closest) && `Nothing matches “${query}”.`}
+        </p>
         <ul
           ref={listRef}
           id="cmdk-results"
@@ -493,33 +497,36 @@ export function CommandPalette({
           data-results={results.length}
         >
           {results.map((result, index) => (
-            <li
-              key={resultKey(result)}
-              id={`cmdk-result-${index}`}
-              data-index={index}
-              data-result={resultKey(result)}
-              role="option"
-              aria-selected={index === active}
-              aria-disabled={
-                (result.kind === "command" && !result.enabled) ||
-                (result.kind === "set" && result.set.models.length === 0)
-              }
-              className="cmdk-result"
-              onPointerMove={() => index !== active && moveTo(index)}
-              onClick={(event) => run(result, event.timeStamp)}
-            >
-              <ResultRow
-                result={result}
-                status={statusOf(result)}
-                snapshot={snapshot}
-                showcaseOn={showcaseOn}
-              />
-            </li>
+            <Fragment key={resultKey(result)}>
+              {index === firstClosest && (
+                <li role="presentation" className="cmdk-divider" data-closest-matches="">
+                  Closest matches
+                </li>
+              )}
+              <li
+                id={`cmdk-result-${index}`}
+                data-index={index}
+                data-result={resultKey(result)}
+                role="option"
+                aria-selected={index === active}
+                aria-disabled={
+                  (result.kind === "command" && !result.enabled) ||
+                  (result.kind === "set" && result.set.models.length === 0)
+                }
+                className="cmdk-result"
+                onPointerMove={() => index !== active && moveTo(index)}
+                onClick={(event) => run(result, event.timeStamp)}
+              >
+                <ResultRow
+                  result={result}
+                  status={statusOf(result)}
+                  snapshot={snapshot}
+                  showcaseOn={showcaseOn}
+                />
+              </li>
+            </Fragment>
           ))}
         </ul>
-        <p className="cmdk-empty" role="status">
-          {results.length === 0 && `Nothing matches “${query}”.`}
-        </p>
         <div className="cmdk-footer">
           <span>
             <kbd>↑</kbd> <kbd>↓</kbd> move
