@@ -628,11 +628,17 @@ interface SnapPreference {
 }
 
 interface LayOutcome {
-  readonly commit: TrackCommitResult | null;
-  readonly mismatched: ReadonlyArray<RailMismatch>;
-  readonly overhangs: number;
-  readonly unsupported: TrackUnsupportedView | null;
-  readonly lowClearance: TrackLowClearanceView | null;
+  readonly lastCommit: TrackCommitResult | null;
+  readonly lastBlock: TrackBlock | null;
+  readonly lastWithheld: JoinWithheld | null;
+  readonly lastNoFit: NoFit | null;
+  readonly lastFitMiss: ReadonlyArray<Reason>;
+  readonly lastUnsupported: TrackUnsupportedView | null;
+  readonly lastPiers: number;
+  readonly lastOverhangs: number;
+  readonly lastLow: TrackLowClearanceView | null;
+  readonly lastSmartSkip: SmartSkip | null;
+  readonly lastMismatched: ReadonlyArray<RailMismatch>;
 }
 
 interface HeldPiece {
@@ -1667,12 +1673,7 @@ export class TrackEditSession implements ITrackEditSession {
     }
     this.clearLayOutcome();
     const redone = step === "redo" ? this.layOutcomes.get(track) : undefined;
-    if (!redone) return;
-    this.lastCommit = redone.commit;
-    this.lastMismatched = redone.mismatched;
-    this.lastOverhangs = redone.overhangs;
-    this.lastUnsupported = redone.unsupported;
-    this.lastLow = redone.lowClearance;
+    if (redone) Object.assign(this, redone);
   }
 
   scanLoops(deadlineMs: number): TrackEditView | null {
@@ -1906,12 +1907,19 @@ export class TrackEditSession implements ITrackEditSession {
         throw new Error(`unhandled lay origin ${String(unhandled)}`);
       }
     }
+    const drag = origin.kind === "drag" ? origin : null;
     this.layOutcomes.set(change, {
-      commit: this.lastCommit,
-      mismatched: this.lastMismatched,
-      overhangs: this.lastOverhangs,
-      unsupported: this.lastUnsupported,
-      lowClearance: this.lastLow,
+      lastCommit: this.lastCommit,
+      lastBlock: drag ? drag.blocked : this.lastBlock,
+      lastWithheld: drag ? drag.withheld : this.lastWithheld,
+      lastNoFit: drag ? drag.noFit : this.lastNoFit,
+      lastFitMiss: drag ? drag.fitMiss : this.lastFitMiss,
+      lastUnsupported: this.lastUnsupported,
+      lastPiers: this.lastPiers,
+      lastOverhangs: this.lastOverhangs,
+      lastLow: this.lastLow,
+      lastSmartSkip: drag ? drag.smartSkip : this.lastSmartSkip,
+      lastMismatched: this.lastMismatched,
     });
   }
 
