@@ -6,8 +6,13 @@ import {
   SWITCH_ON,
 } from "./blocks/block-keeper.ts";
 import type { BlockTopology } from "./blocks/block-map.ts";
-import { VEHICLE_POSE_FLOATS, type SimTrack } from "@brr/domain";
+import { MANUAL_ROUTE } from "./routing/train-routes.ts";
+import { VEHICLE_POSE_FLOATS, type LayoutKernel, type SimTrack } from "@brr/domain";
 import {
+  AUTOPILOT_DWELLING,
+  AUTOPILOT_OFF,
+  AUTOPILOT_RUNNING,
+  AUTOPILOT_TURNING,
   POSE_FLOATS_PER_VEHICLE,
   type OpenEndRule,
   type SimCapacity,
@@ -24,7 +29,23 @@ export type SimCommand =
   | { readonly kind: "switch"; readonly switchIndex: number; readonly state: number }
   | { readonly kind: "reverse"; readonly train: number }
   | { readonly kind: "goTo"; readonly train: number; readonly placement: number }
-  | { readonly kind: "openEnds"; readonly rule: OpenEndRule };
+  | { readonly kind: "openEnds"; readonly rule: OpenEndRule }
+  | { readonly kind: "route"; readonly train: number; readonly route: number }
+  | { readonly kind: "dispatch" }
+  | { readonly kind: "autopilot"; readonly train: number; readonly on: boolean }
+  | {
+      readonly kind: "station";
+      readonly id: number;
+      readonly edge: number;
+      readonly offsetLdu: number;
+      readonly dwellTicks: number;
+      readonly on: boolean;
+    }
+  | {
+      readonly kind: "trainStops";
+      readonly train: number;
+      readonly stops: ReadonlyArray<number> | null;
+    };
 
 export interface SimTrainLoad {
   readonly spec: TrainSpec;
@@ -34,6 +55,7 @@ export interface SimTrainLoad {
 interface SimRailway {
   readonly topology: BlockTopology;
   readonly autopilotSeed: number | null;
+  readonly kernel?: LayoutKernel;
 }
 
 export interface SimScenario {
@@ -47,6 +69,17 @@ export interface SimScenario {
 
 export type SimSessionFactory = (scenario: SimScenario) => SimSession;
 
+const ROUTE_STATE_CODES = {
+  manual: 0,
+  waiting: 1,
+  routed: 2,
+  arrived: 3,
+  reversing: 4,
+  line: 7,
+} as const;
+export const ROUTE_AUTOPILOT_RUNNING = 5;
+export const ROUTE_AUTOPILOT_DWELLING = 6;
+export const ROUTE_AUTOPILOT_TURNING = 8;
 const NOT_HELD = 0;
 
 export interface SimFrameLayout {
@@ -68,10 +101,13 @@ export interface SimFrameLayout {
   readonly trainHeldStart: number;
   readonly switchHeldStart: number;
   readonly trainEndAheadStart: number;
+  readonly trainRouteStart: number;
   readonly switchHoldStart: number;
   readonly switchHoldOn: number;
   readonly switchHoldAhead: number;
   readonly switchHoldBehind: number;
+  readonly vehicleEdgeStart: number;
+  readonly routeStateStart: number;
   readonly floats: number;
 }
 
@@ -90,7 +126,10 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
   const trainHeldStart = trainBlockedStart + trains;
   const switchHeldStart = trainHeldStart + trains;
   const trainEndAheadStart = switchHeldStart + switches;
-  const switchHoldStart = trainEndAheadStart + trains;
+  const trainRouteStart = trainEndAheadStart + trains;
+  const switchHoldStart = trainRouteStart + trains;
+  const vehicleEdgeStart = switchHoldStart + switches;
+  const routeStateStart = vehicleEdgeStart + vehicles;
   return {
     vehicles,
     trains,
@@ -110,11 +149,14 @@ function simFrameLayout(vehicles: number, trains: number, switches: number): Sim
     trainHeldStart,
     switchHeldStart,
     trainEndAheadStart,
+    trainRouteStart,
     switchHoldStart,
     switchHoldOn: SWITCH_ON,
     switchHoldAhead: SWITCH_AHEAD,
     switchHoldBehind: SWITCH_BEHIND,
-    floats: switchHoldStart + switches,
+    vehicleEdgeStart,
+    routeStateStart,
+    floats: routeStateStart + trains,
   };
 }
 
@@ -137,6 +179,7 @@ export class SimSession {
     const sim = this.simulation;
     const layout = this.layout;
     sim.writePoses(out, layout.poseStart, out, layout.vehiclePoseStart);
+    sim.writeVehicleEdges(out, layout.vehicleEdgeStart);
     for (let t = 0; t < layout.trains; t++) {
       out[layout.trainEdgeStart + t] = sim.trainEdge[t] ?? 0;
       out[layout.trainOffsetStart + t] = sim.trainOffset[t] ?? 0;
@@ -156,6 +199,18 @@ export class SimSession {
     for (let t = 0; t < layout.trains; t++) {
       out[layout.trainHeldStart + t] = keeper ? (keeper.heldBy[t] ?? NO_TRAIN) + 1 : NOT_HELD;
       out[layout.trainEndAheadStart + t] = sim.endAhead(t) ? 1 : 0;
+      out[layout.trainRouteStart + t] = sim.routes?.route(t) ?? MANUAL_ROUTE;
+      const autopilot = sim.trainAutopilot[t] ?? AUTOPILOT_OFF;
+      out[layout.routeStateStart + t] =
+        autopilot === AUTOPILOT_RUNNING
+          ? ROUTE_AUTOPILOT_RUNNING
+          : autopilot === AUTOPILOT_DWELLING
+            ? ROUTE_AUTOPILOT_DWELLING
+            : autopilot === AUTOPILOT_TURNING
+              ? ROUTE_AUTOPILOT_TURNING
+              : keeper
+                ? ROUTE_STATE_CODES[keeper.routeState(t)]
+                : 0;
     }
   }
 }
@@ -178,6 +233,22 @@ function applyCommand(simulation: Simulation, command: SimCommand): boolean {
     case "openEnds":
       simulation.setOpenEnds(command.rule);
       return true;
+    case "route":
+      return simulation.route(command.train, command.route);
+    case "dispatch":
+      return simulation.dispatchRoutes();
+    case "autopilot":
+      return simulation.setAutopilot(command.train, command.on);
+    case "station":
+      return simulation.setStation(
+        command.id,
+        command.edge,
+        command.offsetLdu,
+        command.dwellTicks,
+        command.on,
+      );
+    case "trainStops":
+      return simulation.setTrainStops(command.train, command.stops);
     default: {
       const unhandled: never = command;
       throw new Error(`unhandled sim command ${String(unhandled)}`);

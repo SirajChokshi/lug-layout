@@ -3,6 +3,9 @@ import {
   type CameraSnapshot,
   type IEditor,
   type IEditorCamera,
+  type IPlanTrackHeights,
+  type ITrainPlay,
+  type PlanLevelView,
   type ScrollChoice,
   type ShowcaseCommandId,
 } from "@brr/client";
@@ -11,6 +14,7 @@ import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } f
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
 import { Menu, type MenuItem } from "./menu.tsx";
+import { SoundToggle } from "./sound-toggle.tsx";
 
 function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   return useSyncExternalStore(
@@ -98,12 +102,73 @@ function zoomItem(
   return { action, label: title, shortcut: shortcutText(action), onSelect, ...options };
 }
 
+function LevelFilterMenu({
+  heights,
+  compact,
+}: {
+  readonly heights: IPlanTrackHeights;
+  readonly compact: boolean;
+}) {
+  const view = useSyncExternalStore(
+    (listener) => heights.subscribe(listener),
+    () => heights.levels(),
+  );
+  if (view === null) return null;
+  const chosen = chosenRow(view);
+  return (
+    <Menu
+      label="Levels"
+      trigger={{
+        title: "Work on one level: the other levels dim and can't be picked",
+        active: chosen !== null,
+        content: (
+          <>
+            <Icon name="table" />
+            <span>
+              {chosen === null
+                ? compact
+                  ? "Levels"
+                  : "All levels"
+                : compact
+                  ? chosen.plates === 0
+                    ? "Table"
+                    : `${chosen.plates} ${chosen.plates === 1 ? "plate" : "plates"}`
+                  : chosen.text}
+            </span>
+            <Icon name="chevron" />
+          </>
+        ),
+      }}
+      items={() => [
+        {
+          action: "level-all",
+          label: "All levels",
+          checked: view.chosen === null,
+          onSelect: () => heights.choose(null),
+        },
+        ...view.rows.toReversed().map((row, index) => ({
+          action: `level-${row.plates}`,
+          label: row.text,
+          checked: view.chosen === row.plates,
+          separatorBefore: index === 0,
+          onSelect: () => heights.choose(row.plates),
+        })),
+      ]}
+    />
+  );
+}
+
+function chosenRow(view: PlanLevelView): PlanLevelView["rows"][number] | null {
+  return view.rows.find((row) => row.plates === view.chosen) ?? null;
+}
+
 interface ViewControlsProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
+  readonly trackHeights: IPlanTrackHeights;
+  readonly play: ITrainPlay;
   readonly snapshot: ShellSnapshot;
   readonly compact: boolean;
-  readonly riding: boolean;
   readonly showcaseOn: boolean;
   readonly onShowcaseCommand: (id: ShowcaseCommandId) => void;
 }
@@ -111,15 +176,23 @@ interface ViewControlsProps {
 export function ViewControls({
   editor,
   camera,
+  trackHeights,
+  play,
   snapshot,
   compact,
-  riding,
   showcaseOn,
   onShowcaseCommand,
 }: ViewControlsProps) {
   const view = useCameraSnapshot(camera);
   const selection = snapshot.selection;
   const plan = view.mode === "plan";
+  const riding = useSyncExternalStore(
+    (listener) => play.subscribe(listener),
+    () => {
+      const { status, camera: playCamera } = play.snapshot();
+      return status === "running" && (playCamera === "chase" || playCamera === "cab");
+    },
+  );
   const held = riding && !plan;
   return (
     <div className="view-controls" role="toolbar" aria-label="View" data-view={view.mode}>
@@ -151,6 +224,7 @@ export function ViewControls({
         title={held ? RIDING_TITLE : "Drag to orbit. On the table: right-drag, or Alt and scroll."}
         compact={compact}
       />
+      {plan && <LevelFilterMenu heights={trackHeights} compact={compact} />}
       <button
         type="button"
         data-action="fit-all"
@@ -172,6 +246,7 @@ export function ViewControls({
         <Icon name="shadows" />
         <span className={compact ? "visually-hidden" : undefined}>Shadows</span>
       </button>
+      <SoundToggle editor={editor} play={play} compact={compact} />
       <button
         type="button"
         data-action="toggle-showcase"
