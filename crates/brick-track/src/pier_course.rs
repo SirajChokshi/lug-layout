@@ -97,7 +97,7 @@ struct Grid {
 
 fn sorted_unique(values: impl Iterator<Item = i64>) -> Vec<i64> {
     let mut sorted: Vec<i64> = values.collect();
-    sorted.sort_unstable();
+    brick_math::sort(&mut sorted);
     sorted.dedup();
     sorted
 }
@@ -111,7 +111,7 @@ impl Grid {
         let xs = sorted_unique(cells.iter().map(|cell| cell[0]));
         let zs = sorted_unique(cells.iter().map(|cell| cell[1]));
         let mut distinct = cells.to_vec();
-        distinct.sort_unstable();
+        brick_math::sort(&mut distinct);
         distinct.dedup();
         if distinct.len() != cells.len() || cells.len() != xs.len() * zs.len() {
             return None;

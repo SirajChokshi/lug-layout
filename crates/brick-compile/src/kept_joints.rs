@@ -234,7 +234,9 @@ impl Drawn<'_> {
             .enumerate()
             .filter_map(|(a, reach)| reach.map(|own| (a, own)))
             .collect();
-        boxed.sort_by(|(a, x), (b, y)| x[0][0].total_cmp(&y[0][0]).then(a.cmp(b)));
+        brick_math::sort_by(&mut boxed, |(a, x), (b, y)| {
+            x[0][0].total_cmp(&y[0][0]).then(a.cmp(b))
+        });
         let mut pairs = Vec::new();
         for (at, &(a, own)) in boxed.iter().enumerate() {
             for &(b, other) in boxed[at + 1..]
@@ -246,7 +248,7 @@ impl Drawn<'_> {
                 }
             }
         }
-        pairs.sort_unstable();
+        brick_math::sort(&mut pairs);
         pairs
     }
 }
@@ -419,7 +421,9 @@ fn carried_groups(
         joints.entry(group[b]).or_default().push((b, a));
     }
     let mut roots: Vec<usize> = joints.keys().copied().collect();
-    roots.sort_by_key(|root| (std::cmp::Reverse(members[root].len()), *root));
+    brick_math::sort_by_key(&mut roots, |root| {
+        (std::cmp::Reverse(members[root].len()), *root)
+    });
     let mut shifts: BTreeMap<usize, [f64; 3]> = BTreeMap::new();
     let mut carried = Vec::new();
     for root in roots {

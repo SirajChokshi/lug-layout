@@ -746,7 +746,7 @@ fn clipped(rect: &Rect, clip: &[Option<Field>; 4]) -> Rect {
 
 fn stops(values: Vec<Field>) -> Vec<Field> {
     let mut sorted = values;
-    sorted.sort_by(|p, q| p.compare(q));
+    brick_math::sort_by(&mut sorted, |p, q| p.compare(q));
     sorted.dedup();
     sorted
 }
