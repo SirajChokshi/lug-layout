@@ -49,6 +49,13 @@ function usersFile(name: string, lines: ReadonlyArray<string>): string {
   ].join("\n");
 }
 
+async function zoomInOnFigure(page: Page, editor: EditorPage): Promise<void> {
+  const point = await editor.screenOf(FIGURE_AT);
+  await page.mouse.move(point.sx, point.sy);
+  for (let step = 0; step < ZOOM_IN_STEPS; step++) await page.mouse.wheel(0, ZOOM_IN_STEP);
+  await editor.restingView();
+}
+
 async function refusedArmHover(editor: EditorPage, point: ScreenPoint): Promise<HoverState> {
   const { page } = editor;
   await page.mouse.move(point.sx, point.sy);
@@ -78,7 +85,7 @@ async function seatArm(
   expect(torso.status, torso.text).toBe("placeable");
   await editor.placeAt(torso.item, FIGURE_AT);
   await editor.escape();
-  for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoomAt(FIGURE_AT, ZOOM_IN_STEP);
+  await zoomInOnFigure(page, editor);
   const placed = (await editor.footprints()).find((f) => f.ref === torso.item);
   if (!placed) throw new Error("the torso was not placed");
   const { box } = placed;
@@ -207,7 +214,7 @@ test("a user's own arm held half way round keeps that roll and is refused where 
   expect(torso.status, torso.text).toBe("placeable");
   await editor.placeAt(torso.item, FIGURE_AT);
   await editor.escape();
-  for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoomAt(FIGURE_AT, ZOOM_IN_STEP);
+  await zoomInOnFigure(page, editor);
   const placed = (await editor.footprints()).find((f) => f.ref === torso.item);
   if (!placed) throw new Error("the torso was not placed");
   const { box } = placed;
@@ -309,7 +316,7 @@ test("a user's own arm is refused beside a brick on the builder's own torso shou
   expect(torso.status, torso.text).toBe("placeable");
   await editor.placeAt(torso.item, FIGURE_AT);
   await editor.escape();
-  for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoomAt(FIGURE_AT, ZOOM_IN_STEP);
+  await zoomInOnFigure(page, editor);
   const placed = (await editor.footprints()).find((f) => f.ref === torso.item);
   if (!placed) throw new Error("the torso was not placed");
   const { box } = placed;
@@ -353,7 +360,7 @@ test("a user's own arm is refused where the head of the builder's own minifig to
   expect(torso.status, torso.text).toBe("placeable");
   await editor.placeAt(torso.item, FIGURE_AT);
   await editor.escape();
-  for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoomAt(FIGURE_AT, ZOOM_IN_STEP);
+  await zoomInOnFigure(page, editor);
   const placed = (await editor.footprints()).find((f) => f.ref === torso.item);
   if (!placed) throw new Error("the torso was not placed");
   const { box } = placed;
@@ -404,7 +411,7 @@ for (const inside of INSIDE_ARMS) {
     expect(torso.status, torso.text).toBe("placeable");
     await editor.placeAt(torso.item, FIGURE_AT);
     await editor.escape();
-    for (let step = 0; step < ZOOM_IN_STEPS; step++) await editor.zoomAt(FIGURE_AT, ZOOM_IN_STEP);
+    await zoomInOnFigure(page, editor);
     const placed = (await editor.footprints()).find((f) => f.ref === torso.item);
     if (!placed) throw new Error("the torso was not placed");
     const { box } = placed;

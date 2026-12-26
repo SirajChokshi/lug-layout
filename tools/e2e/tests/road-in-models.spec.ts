@@ -361,7 +361,10 @@ test("in the 2D plan the table is the only grid, and a user's own road and white
   const floor = await patchAt(page, await at(floorStart), 24);
 
   const shedCentre = { x: (shedBox.minX + shedBox.maxX) / 2, z: (shedBox.minZ + shedBox.maxZ) / 2 };
-  for (let i = 0; i < SHED_ZOOM_STEPS; i++) await editor.zoomAt(shedCentre, -ZOOM_STEP);
+  const shedPoint = await editor.screenOf(shedCentre);
+  await page.mouse.move(shedPoint.sx, shedPoint.sy);
+  for (let i = 0; i < SHED_ZOOM_STEPS; i++) await page.mouse.wheel(0, -ZOOM_STEP);
+  await editor.restingView();
   await editor.waitForFarTierAndMeshesSettled();
   await page.locator("canvas.scene").focus();
   await editor.press("#");

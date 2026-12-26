@@ -231,12 +231,6 @@ test("an oval held beside a 9V loop carried by an imported model lands as that l
   for (const z of [200, -200, 400, -400, 600, -600, 800, -800, 1000, -1000, 1200, -1200]) {
     beside = await editor.screenOf({ x: 0, z });
     await page.mouse.move(beside.sx, beside.sy);
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-        }),
-    );
     if ((await editor.toolHint()).includes("Outer oval")) break;
   }
   await expect.poll(() => editor.toolHint()).toContain("Outer oval");
@@ -274,12 +268,6 @@ test("an oval held beside an imported 9V loop off the lattice is refused, saying
   for (const z of [200, -200, 400, -400, 600, -600, 800, -800, 1000, -1000, 1200, -1200]) {
     beside = await editor.screenOf({ x: 0, z });
     await page.mouse.move(beside.sx, beside.sy);
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) => {
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-        }),
-    );
     if ((await editor.toolHint()).includes(OFF_LATTICE_HINT)) break;
   }
   await expect.poll(() => editor.toolHint()).toContain(OFF_LATTICE_HINT);
