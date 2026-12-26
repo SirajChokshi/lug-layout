@@ -96,8 +96,8 @@ it("counts a track-only world's track in the Worlds list and the delete question
     opens: screen.queryByRole("button", { name: "Open Oval" }) !== null,
     warned: screen.queryByText("Browser may clear it") !== null,
   }).toEqual({
-    contents: "0 placements · 20 track pieces",
-    asked: ['Delete "Oval"?', "It has 0 placements · 20 track pieces. This can't be undone."],
+    contents: "0 pieces · 20 track pieces",
+    asked: ['Delete "Oval"?', "It has 0 pieces · 20 track pieces. This can't be undone."],
     opens: true,
     warned: true,
   });

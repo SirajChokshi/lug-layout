@@ -118,6 +118,7 @@ export type RailAim =
 
 type SeatAim = Extract<RailAim, { readonly kind: "off" | "seat" | "refused" }>;
 
+const HELD_IN_HAND = "It";
 const OFF_THE_RAILS = { kind: "off" } as const;
 const STRETCH_EDGE = 0;
 const STRETCH_LO = 1;
@@ -707,7 +708,7 @@ export class RailYard implements IRailYard {
     const rails = this.track;
     if (!rails) return OFF_THE_RAILS;
     const held = [{ model, reversed: false }];
-    const aimed = this.seatAt(held, model.label, ray, reversed, rails, holds);
+    const aimed = this.seatAt(held, HELD_IN_HAND, ray, reversed, rails, holds);
     if (aimed.kind !== "seat") return aimed;
     const holder = this.clashing(aimed.seat, NO_PARKED, rails);
     return holder ? this.couple(held, aimed.seat, holder, null, rails) : aimed;
@@ -777,7 +778,7 @@ export class RailYard implements IRailYard {
   ): RailAim {
     const standing = holder.seat;
     const label = trainLabel(holder.members);
-    const heldLabel = trainLabel(held);
+    const heldLabel = dragged === null ? HELD_IN_HAND : trainLabel(held);
     if (holder.carriedBy) {
       return {
         kind: "refused",
@@ -839,7 +840,7 @@ export class RailYard implements IRailYard {
     const trailing = behind.vehicles[0]?.couplers.front ?? false;
     const side = end === "rear" ? "behind" : "in front of";
     if (end === "rear" ? !leading : !trailing) {
-      return `${standing} has no coupler at its ${end}, so ${heldLabel} can't couple ${side} it.`;
+      return `${standing} has no coupler at its ${end}, so nothing can couple ${side} it.`;
     }
     if (end === "rear" ? !trailing : !leading) {
       const own = end === "rear" ? "front" : "rear";

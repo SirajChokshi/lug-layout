@@ -1,6 +1,7 @@
 import { ldrawColorText } from "@brr/catalog";
 import type { UncountedWhy } from "@brr/domain";
 import { CUSTOM_PART_NAMESPACE, isCustomPartId } from "@brr/schema/bundle";
+import { builderName } from "../outcomes/builder-name.ts";
 import type { PartNames } from "./bom-service.ts";
 
 const LDRAW_NAMESPACE = "ldraw:";
@@ -49,13 +50,17 @@ function customFileName(partId: string): string {
   return partId.slice(CUSTOM_PART_NAMESPACE.length).replace(RESERVED_FOLDERS, "");
 }
 
-function tidyTitle(title: string | null): string | null {
-  const tidy = title?.replaceAll(/\s+/gu, " ").trim() ?? "";
+function tidyTitle(partId: string, title: string | null): string | null {
+  if (title === null) return null;
+  const tidy = isCustomPartId(partId) ? title.replaceAll(/\s+/gu, " ").trim() : builderName(title);
   return tidy === "" ? null : tidy;
 }
 
 export function partName(partId: string, writtenTitle: string | null): string {
-  const title = tidyTitle(writtenTitle);
+  return formatPartName(partId, tidyTitle(partId, writtenTitle));
+}
+
+function formatPartName(partId: string, title: string | null): string {
   if (isCustomPartId(partId)) {
     const file = customFileName(partId);
     return title === null ? file : `${title} (${file})`;
@@ -65,7 +70,7 @@ export function partName(partId: string, writtenTitle: string | null): string {
 }
 
 export function partLabel(names: PartNames, partId: string): string {
-  return partName(partId, names.part(partId));
+  return formatPartName(partId, names.part(partId));
 }
 
 interface TitledPart {
@@ -98,7 +103,7 @@ export function partTitles(
   const titles = new Map<string, string>();
   const sameName = new Map<string, number[]>();
   parts.forEach((part, partIndex) => {
-    const title = tidyTitle(part.title);
+    const title = tidyTitle(part.id, part.title);
     if (title !== null) titles.set(part.id, title);
     if (!isCustomPartId(part.id)) return;
     const name = partName(part.id, title);

@@ -156,7 +156,7 @@
   "omr-sets.spec.ts › the editor fetches the real-set inputs only once a More sets pick has downloaded an official set's pinned file, never while it opens or sits ready": 23,
   "omr-sets.spec.ts › the Sets tab browses a theme and a part of it with no query, says which sets have no LDraw model, and with only sets that have a model hides and counts the rest": 9,
   "outcome-card.spec.ts › a refusal too long for an upright phone wraps, so all of it can be read": 23,
-  "outcome-card.spec.ts › an outcome too long for one row stays on one row with its full text, and Frame keeps the model clear of it": 20,
+  "outcome-card.spec.ts › an outcome too long for one row wraps to a second with none of it cut off, and Frame keeps the model clear of it": 20,
   "outcome-card.spec.ts › Frame keeps a user's own model clear of the outcome card at 852 × 393": 19,
   "overhang-shelf.spec.ts › a custom brick goes on a custom shelf's plate in the gap under its overhang, and is refused where it would cut into the shelf's pillar, naming the brick it hits": 19,
   "overlay-layout.spec.ts › 1024×768, coarse pointer › a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen": 13,

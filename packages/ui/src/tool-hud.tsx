@@ -339,7 +339,7 @@ export function ToolStatus({
             aria-live={view.speech === null ? "polite" : "off"}
             title={title}
           >
-            {view.title}
+            <span className="tool-name">{view.title}</span>
             {detail !== null && <span className="tool-detail">{detail}</span>}
             {view.spot !== undefined && <span className="visually-hidden"> {view.spot}</span>}
           </span>

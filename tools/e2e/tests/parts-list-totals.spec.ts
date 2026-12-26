@@ -296,13 +296,13 @@ test("the parts list counts each flower assembly in a user's own flower bed as t
     everyLine: [
       "3742 Rebrickable 3742 / 4 · Red · 6 · 0 · 6",
       "3742 Rebrickable 3742 / 14 · Yellow · 3 · 0 · 3",
-      "3020 Plate 2 x 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
+      "3020 Plate 2 × 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
       "3741a Rebrickable 3741 / 2 · Green · 3 · 3 · 0",
     ],
     linesToBuy: [
       "3742 Rebrickable 3742 / 4 · Red · 6 · 0 · 6",
       "3742 Rebrickable 3742 / 14 · Yellow · 3 · 0 · 3",
-      "3020 Plate 2 x 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
+      "3020 Plate 2 × 4 Rebrickable 3020 / 2 · Green · 1 · 0 · 1",
     ],
     offBy: Object.fromEntries(Object.keys(offBy).map((key) => [key, 0])),
   });

@@ -15,7 +15,7 @@ function plural(count: number, one: string, many: string): string {
 }
 
 function contentsText(starter: StarterWorldView): string {
-  const placements = plural(starter.placements, "placement", "placements");
+  const placements = plural(starter.placements, "piece", "pieces");
   return starter.track > 0
     ? `${placements} · ${plural(starter.track, "track piece", "track pieces")}`
     : placements;

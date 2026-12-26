@@ -1,3 +1,4 @@
+import { isLoosePart } from "../outcomes/count-nouns.ts";
 import type { AssemblyNodeKind, ConsistHandle, TrackChange, TrackPieceAt } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
@@ -108,6 +109,7 @@ function selectionSize(
 
 export interface SelectionTally {
   readonly models: number;
+  readonly looseParts?: number;
   readonly pieces: number;
   readonly trains: number;
 }
@@ -298,8 +300,12 @@ function placementThrough(placement: number, change: TrackChange): number | null
 export function tallyOf(members: ReadonlyArray<SelectionMember>): SelectionTally {
   const count = (kind: SelectionMember["kind"]): number =>
     members.filter((member) => member.kind === kind).length;
+  const looseParts = members.filter(
+    (member) => member.kind === "model" && isLoosePart(member.model.placeable),
+  ).length;
   return {
     models: count("model") + count("child"),
+    ...(looseParts > 0 && { looseParts }),
     pieces: count("track"),
     trains: count("train") + count("vehicle"),
   };

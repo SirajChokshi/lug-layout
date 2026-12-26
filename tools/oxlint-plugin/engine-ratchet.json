@@ -37,7 +37,7 @@
     "packages/client/src/edit/pier-ground.ts": 112,
     "packages/client/src/edit/pier-kit.ts": 219,
     "packages/client/src/edit/pier-sites.ts": 383,
-    "packages/client/src/edit/placeable.ts": 881,
+    "packages/client/src/edit/placeable.ts": 878,
     "packages/client/src/edit/support-reach.ts": 26,
     "packages/client/src/edit/track-obstacles.ts": 396,
     "packages/client/src/edit/track-piers.ts": 391,
@@ -127,13 +127,11 @@
   "imports": {
     "packages/client/src/bom/bom-service.ts": ["packages/client/src/edit/placeable.ts#partItemId"],
     "packages/client/src/bom/shopping-list.ts": [
-      "packages/client/src/edit/placeable.ts#partItemId",
-      "packages/client/src/edit/placeable.ts#partTitle"
+      "packages/client/src/edit/placeable.ts#partItemId"
     ],
     "packages/client/src/catalog/catalog-listing.ts": [
       "packages/client/src/edit/frame-variant.ts#FRAME_ORIGIN_META",
-      "packages/client/src/edit/placeable.ts#partItemId",
-      "packages/client/src/edit/placeable.ts#partTitle"
+      "packages/client/src/edit/placeable.ts#partItemId"
     ],
     "packages/client/src/catalog/library-part-placer.ts": [
       "packages/client/src/edit/placeable.ts#partItemId"

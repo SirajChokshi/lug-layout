@@ -2245,7 +2245,7 @@ describe("parts library", () => {
       slots: hotbar.snapshot().slots.map(({ item, pick }) => [item, pick]),
     }).toEqual({
       again: held,
-      label: "3001 Brick 2 x 4, Red",
+      label: "3001 Brick 2 × 4, Red",
       listed: false,
       slots: [
         [`ldraw:${BRICK_2_X_4}@${RED}`, held],

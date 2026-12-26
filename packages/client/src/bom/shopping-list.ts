@@ -8,7 +8,8 @@ import {
   type PaletteCategory,
 } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import { partItemId, partTitle, type Placeable } from "../edit/placeable.ts";
+import { partItemId, type Placeable } from "../edit/placeable.ts";
+import { partTitle } from "../outcomes/builder-name.ts";
 import type { PieceElement } from "../edit/track-pieces.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 import { partDisplayTitle, partName } from "./part-labels.ts";
