@@ -895,6 +895,15 @@ class OwnerList {
     this.clear();
     for (let k = 0; k < from.count; k++) this.add(from.ids[k] ?? NO_OBSTACLE);
   }
+
+  take(owners: ArrayLike<number>): void {
+    this.clear();
+    if (owners.length > this.ids.length) {
+      this.ids = new Int32Array(Math.max(owners.length, 2 * this.ids.length)).fill(NO_OBSTACLE);
+    }
+    this.ids.set(owners);
+    this.count = owners.length;
+  }
 }
 
 function shiftInNumbers(held: Readonly<HeldTrackPose>): boolean {
@@ -5363,8 +5372,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         : field.clearance.blockerExcept(rect, box, 0, 0, joined.ids, skipped);
     }
     const cleared = this.exactSkipped;
-    cleared.clear();
-    for (let i = 0; i < skipped.length; i++) cleared.add(skipped[i] ?? NO_OBSTACLE);
+    cleared.take(skipped);
     const excused = meets ? NO_JOINS : joined.ids;
     for (;;) {
       const hit = field.clearance.blockerExcept(rect, box, 0, 0, excused, cleared.ids);
@@ -5611,10 +5619,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const { rects, floats } = rectsIn(layer.bottomLdu, layer.topLdu);
       if (floats === 0) continue;
       skipped.clear();
-      for (let id = 0; id < layer.placement.length; id++) {
-        const placement = layer.placement[id] ?? NO_OBSTACLE;
-        if (moving.has(placement) || joined.has(placement)) skipped.add(id);
-      }
       for (let r = 0; r < floats; r += OBSTACLE_RECT_FLOATS) {
         writeRectOutline(rect, rects, r);
         outlineBox(rect, box, 0);
@@ -5622,6 +5626,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         for (;;) {
           const hit = layer.clearance.blockerExcept(rect, box, 0, 0, excused.ids, skipped.ids);
           if (hit === NO_OBSTACLE) break;
+          const placement = layer.placement[hit] ?? NO_OBSTACLE;
+          if (moving.has(placement) || joined.has(placement)) {
+            skipped.add(hit);
+            continue;
+          }
           excused.add(hit);
           const x16 = layer.x16[hit] ?? 0;
           const z16 = layer.z16[hit] ?? 0;
