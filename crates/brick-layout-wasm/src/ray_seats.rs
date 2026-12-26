@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use brick_layout::ray_seats::{
     ray_seats, seated_offset, RayConnector, RayMating, RayModel, RayPose, RayQuery, RayTarget,
@@ -18,6 +18,7 @@ const MISSING: i32 = -1000;
 struct Cache {
     models: HashMap<u32, RayModel>,
     connectors: usize,
+    needed: HashSet<u32>,
 }
 
 thread_local! {
@@ -82,8 +83,9 @@ impl State {
             })
             .collect();
         if cache.connectors + count > CACHE_CONNECTORS {
-            cache.models.clear();
-            cache.connectors = 0;
+            let needed = &cache.needed;
+            cache.models.retain(|id, _| needed.contains(id));
+            cache.connectors = cache.models.values().map(|m| m.connectors.len()).sum();
         }
         if let Some(old) = cache.models.insert(id as u32, RayModel::new(connectors)) {
             cache.connectors -= old.connectors.len();
@@ -127,6 +129,9 @@ impl State {
             }
         }
         if !missing.is_empty() {
+            cache.needed = std::iter::once(held)
+                .chain(rows.iter().map(|r| r[0] as u32))
+                .collect();
             let count = missing.len() as i32;
             self.floats.clear();
             self.floats.extend(missing);
