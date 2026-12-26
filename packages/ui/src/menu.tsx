@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { LAYOUT_ID } from "./skip-links.tsx";
 
 export interface MenuItem {
   readonly action: string;
@@ -59,8 +60,26 @@ export function Menu({
       if (event.target instanceof Node && root.current?.contains(event.target)) return;
       setOpen(false);
     };
+    const closeOnEscape = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      const focused = document.activeElement;
+      if (
+        focused !== document.body &&
+        focused?.id !== LAYOUT_ID &&
+        !root.current?.contains(focused)
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+    };
     document.addEventListener("pointerdown", closeOutside, true);
-    return () => document.removeEventListener("pointerdown", closeOutside, true);
+    document.addEventListener("keydown", closeOnEscape, true);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside, true);
+      document.removeEventListener("keydown", closeOnEscape, true);
+    };
   }, [open]);
 
   const close = (): void => {
@@ -81,9 +100,6 @@ export function Menu({
         break;
       case "End":
         enabledItems(list.current).at(-1)?.focus();
-        break;
-      case "Escape":
-        close();
         break;
       case "Tab":
         setOpen(false);
@@ -119,6 +135,10 @@ export function Menu({
         aria-controls={open ? listId : undefined}
         onClick={() => setOpen(!open)}
         onKeyDown={(event) => {
+          if (event.key === "Tab") {
+            setOpen(false);
+            return;
+          }
           if (event.key !== "ArrowDown") return;
           event.preventDefault();
           setOpen(true);
