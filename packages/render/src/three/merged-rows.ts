@@ -4,6 +4,7 @@ import {
   BufferGeometry,
   Color,
   Mesh,
+  type InterleavedBufferAttribute,
   Sphere,
   type Material,
   type Scene,
@@ -214,23 +215,61 @@ class MergedMesh extends Mesh {
   }
 }
 
+interface MergedSpan {
+  readonly rows: ReadonlyArray<ColorIndexedMesh>;
+  readonly corners: number;
+  readonly sortsBy: Sphere;
+}
+
+function spanOf(rows: ReadonlyArray<ColorIndexedMesh>, shapes: RowShapes): MergedSpan {
+  let corners = 0;
+  for (const row of rows) corners += row.count * shapes.of(row.geometry).corners.length;
+  return { rows, corners, sortsBy: sphereRowsSortBy(rows) };
+}
+
+function refill(
+  target: BufferAttribute | InterleavedBufferAttribute | null | undefined,
+  source: BufferAttribute | InterleavedBufferAttribute | null | undefined,
+): void {
+  if (!(target instanceof BufferAttribute) || !(source instanceof BufferAttribute))
+    throw new Error("merged geometry has no such attribute");
+  target.array = source.array;
+  target.needsUpdate = true;
+}
+
+function sameLayout(
+  a: BufferAttribute | InterleavedBufferAttribute | null | undefined,
+  b: BufferAttribute | InterleavedBufferAttribute | null | undefined,
+): boolean {
+  return (
+    a instanceof BufferAttribute &&
+    b instanceof BufferAttribute &&
+    a.count === b.count &&
+    a.itemSize === b.itemSize &&
+    a.array.constructor === b.array.constructor
+  );
+}
+
 export class MergedRows {
   readonly mesh: MergedMesh;
   readonly bytes: number;
+  private far: MergedSpan;
+  private whole: MergedSpan;
+  private shown: MergedSpan | null = null;
 
   constructor(
-    private readonly rows: ReadonlyArray<ColorIndexedMesh>,
+    public tier: number,
+    farRows: ReadonlyArray<ColorIndexedMesh>,
+    nearerRows: ReadonlyArray<ColorIndexedMesh>,
     shapes: RowShapes,
     material: Material,
   ) {
+    const rows = [...farRows, ...nearerRows];
+    this.far = spanOf(farRows, shapes);
+    this.whole = spanOf(rows, shapes);
     let vertices = 0;
-    let corners = 0;
-    for (const row of rows) {
-      const shape = shapes.of(row.geometry);
-      vertices += row.count * shape.vertices.length;
-      corners += row.count * shape.corners.length;
-    }
-    const merged = new MergedVertices(vertices, corners);
+    for (const row of rows) vertices += row.count * shapes.of(row.geometry).vertices.length;
+    const merged = new MergedVertices(vertices, this.whole.corners);
     for (const row of rows) {
       const shape = shapes.of(row.geometry);
       const matrices = row.instanceMatrix.array;
@@ -242,10 +281,14 @@ export class MergedRows {
     }
     const geometry = merged.geometry();
     this.bytes = bytesIn(geometry);
-    geometry.boundingSphere = sphereRowsSortBy(rows);
     const around = new Box3().setFromArray(merged.positions).getBoundingSphere(new Sphere());
     this.mesh = new MergedMesh(geometry, material, around);
     this.mesh.renderOrder = rows[0]?.renderOrder ?? PART_RENDER_ORDER;
+    this.dropArraysAfterDrawing();
+  }
+
+  private dropArraysAfterDrawing(): void {
+    const geometry = this.mesh.geometry;
     this.mesh.onAfterRender = (_renderer, scene: Scene): void => {
       if (scene.overrideMaterial !== null) return;
       dropUploadedArrays(geometry);
@@ -253,15 +296,61 @@ export class MergedRows {
     };
   }
 
-  show(merged: boolean): void {
-    this.mesh.visible = merged;
-    if (!merged) return;
-    for (const row of this.rows) row.visible = false;
+  reuseFrom(spare: MergedRows[]): MergedRows {
+    const source = this.mesh.geometry;
+    for (let i = spare.length - 1; i >= 0; i--) {
+      const kept = spare[i];
+      if (!kept) continue;
+      const target = kept.mesh.geometry;
+      if (
+        kept.mesh.material !== this.mesh.material ||
+        kept.bytes !== this.bytes ||
+        !sameLayout(target.getAttribute("position"), source.getAttribute("position")) ||
+        !sameLayout(target.getAttribute("normal"), source.getAttribute("normal")) ||
+        !sameLayout(
+          target.getAttribute(MERGED_COLOR_AND_EDGE),
+          source.getAttribute(MERGED_COLOR_AND_EDGE),
+        ) ||
+        !sameLayout(target.index, source.index)
+      )
+        continue;
+      spare.splice(i, 1);
+      kept.tier = this.tier;
+      kept.far = this.far;
+      kept.whole = this.whole;
+      for (const name of ["position", "normal", MERGED_COLOR_AND_EDGE]) {
+        refill(target.getAttribute(name), source.getAttribute(name));
+      }
+      refill(target.index, source.index);
+      kept.mesh.boundingSphere.copy(this.mesh.boundingSphere);
+      kept.mesh.renderOrder = this.mesh.renderOrder;
+      kept.dropArraysAfterDrawing();
+      return kept;
+    }
+    return this;
+  }
+
+  show(onlyFarRows: boolean): void {
+    const span = onlyFarRows ? this.far : this.whole;
+    this.shown = span;
+    this.mesh.geometry.setDrawRange(0, span.corners);
+    this.mesh.geometry.boundingSphere = span.sortsBy;
+    this.mesh.visible = span.corners > 0;
+    for (const row of span.rows) row.visible = false;
+  }
+
+  hide(): void {
+    this.shown = null;
+    this.mesh.visible = false;
+  }
+
+  restoreRows(): void {
+    if (this.shown) for (const row of this.shown.rows) row.visible = true;
+    this.hide();
   }
 
   giveBack(): void {
-    if (this.mesh.visible) for (const row of this.rows) row.visible = true;
-    this.mesh.visible = false;
+    this.restoreRows();
     this.mesh.geometry.dispose();
     this.mesh.dispose();
   }
