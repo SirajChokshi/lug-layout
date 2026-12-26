@@ -25252,6 +25252,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.saveVersion(name);
   }
 
+  openVersion(version: number): Promise<boolean> {
+    return this.session.openVersion(version);
+  }
+
   compareWithVersion(version: number | null): Promise<boolean> {
     return this.session.compareWithVersion(version);
   }
