@@ -13950,8 +13950,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.update({ selectionRefusal: refusal });
       return;
     }
+    if (!this.selectionClickOwed) this.selectionClickBefore = this.selection.child;
+    this.selectionClickOwed = true;
     this.select(picked ? [this.clickedInAssembly(picked)] : []);
+    this.selectionClickOwed = false;
   }
+
+  private selectionClickOwed = false;
+  private selectionClickBefore: SelectionMember | null = null;
 
   private clickedInAssembly(picked: SelectionMember): SelectionMember {
     if (picked.kind !== "model" || picked.model.handle.group !== null) return picked;
@@ -13959,7 +13965,8 @@ export class Editor implements IEditor, IEditedWorld {
     const assembly = this.catalog.assembly(model.placeable);
     const part = model.rayHitPart(this.ray, this.levelHold());
     if (part === NO_PART_HIT || assembly.children(ASSEMBLY_ROOT).length === 0) return picked;
-    const current = this.selection.child;
+    const before = this.selectionClickBefore;
+    const current = before?.kind === "child" ? before : null;
     if (current?.model === model && assembly.holds(current.node, part)) {
       const parent = assembly.parentOf(current.node);
       return parent === ASSEMBLY_ROOT ? picked : { kind: "child", model, node: parent };

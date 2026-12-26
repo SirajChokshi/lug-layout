@@ -436,8 +436,10 @@ export class TrainPlay implements ITrainPlay {
     return new Promise((resolve) => {
       const ready = (): void => {
         if (!this.editorReady()) return;
-        this.endWaiting();
-        void this.run(session).then(resolve);
+        this.stopWaiting = null;
+        unsubscribe();
+        unsubscribeWaiting();
+        resolve(this.run(session));
       };
       const unsubscribe = this.editor.subscribe(ready);
       const unsubscribeWaiting = this.editor.subscribeLayoutWaiting(ready);

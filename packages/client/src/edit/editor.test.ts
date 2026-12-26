@@ -17077,7 +17077,9 @@ it("nudges a user's own street through a layout worker that answers over a messa
   );
   const placed = await placeAt(street, 320, 320);
   const before = posesOf(editor);
-  const selected = selectAt(editor, backend, 320, 320)?.item ?? null;
+  selectAt(editor, backend, 320, 320);
+  await answeredWithin(posted, () => editor.snapshot().selection !== null);
+  const selected = editor.snapshot().selection?.primary.item ?? null;
   editor.moveSelectionBy(STUD, 0, 0);
   const moved = await answeredWithin(posted, () => editor.snapshot().history.undo === "move");
 
@@ -17091,14 +17093,16 @@ it("nudges a user's own street through a layout worker that answers over a messa
 }, 120_000);
 
 it("takes a figure out of a builder's own file through a layout worker that answers over a message channel: the take-out waits for the worker's answers, then stands the figure and the rest where the file stood as one undo step", async () => {
-  const { editor, backend, placeAt } = await editorAnsweredByMessage();
+  const { editor, backend, posted, placeAt } = await editorAnsweredByMessage();
   const item = await importUserFile(editor, MY_SHED_AND_FIGURE, myShedAndFigure());
   const sha256 = importedSha256(item);
   const placed = await placeAt(item, 0, 0);
   const [whole] = placedRefs(editor);
   if (!whole) throw new Error(`${MY_SHED_AND_FIGURE} wasn't placed`);
   clickGround(editor, backend, whole.x, whole.z);
+  await answeredWithin(posted, () => editor.snapshot().selection !== null);
   clickGround(editor, backend, whole.x, whole.z);
+  await answeredWithin(posted, () => !editor.layoutWaiting());
   const selected = editor.snapshot().selection?.primary;
   const figure = selected?.kind === "model" ? selected.assembly?.children[1]?.node : undefined;
   editor.selectInAssembly(figure ?? -1);
