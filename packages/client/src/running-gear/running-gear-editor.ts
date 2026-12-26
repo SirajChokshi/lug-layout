@@ -363,7 +363,7 @@ export class RunningGearEditor implements IRunningGear {
         vehicles: m.vehicles.length,
         sources: m.vehicles.map((vehicle, v) => this.sourceOf(m, vehicle, v)),
       })),
-      selected: this.selected,
+      selected: this.selectedSource() ? this.selected : null,
       view: this.view(),
       dirty: this.dirty,
       busy: this.busy,
