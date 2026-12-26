@@ -10406,11 +10406,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.placeHeldGhost();
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
-      this.settleOr("held ghost", () => this.placeHeldGhost());
+      this.settleOr("held ghost", this.placeHeldGhostNow);
     } finally {
       this.layoutLink.release();
     }
   }
+
+  private readonly placeHeldGhostNow = (): void => this.placeHeldGhost();
 
   private placeHeldGhost(): void {
     const placeable = this.active;
