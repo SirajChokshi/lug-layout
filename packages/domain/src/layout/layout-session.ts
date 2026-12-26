@@ -529,8 +529,6 @@ class TrackEngineHost {
         writeValue(words, kernel.trackOuterLoop(this.readCached(17, cursor) as KernelOuterLoop));
         return;
       case TRACK_ENGINE.outerLoopAt: {
-        const loop = this.readCached(18, cursor) as KernelOuterLoop | null;
-        if (loop) kernel.trackOuterLoop(loop);
         const x = cursor.next();
         words.push(kernel.trackOuterLoopAt(x, cursor.next()));
         return;

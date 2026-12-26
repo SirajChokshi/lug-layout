@@ -47,6 +47,35 @@ export class LayoutWords {
     this.words = grown;
   }
 
+  pair(tag: number, value: number): void {
+    if (this.count + 2 > this.words.length) this.grow(this.count + 2);
+    const words = this.words;
+    const at = this.count;
+    words[at] = tag;
+    words[at + 1] = value;
+    this.count = at + 2;
+  }
+
+  numbers(values: ArrayLike<number>): void {
+    const length = values.length;
+    if (this.count + 1 + length > this.words.length) this.grow(this.count + 1 + length);
+    const words = this.words;
+    let at = this.count;
+    words[at++] = length;
+    for (let k = 0; k < length; k++) words[at + k] = values[k] ?? 0;
+    this.count = at + length;
+  }
+
+  text(text: string): void {
+    const length = text.length;
+    if (this.count + 1 + length > this.words.length) this.grow(this.count + 1 + length);
+    const words = this.words;
+    let at = this.count;
+    words[at++] = length;
+    for (let k = 0; k < length; k++) words[at + k] = text.charCodeAt(k);
+    this.count = at + length;
+  }
+
   floats(tag: number, values: Float64Array, length: number): void {
     if (this.count + 2 + length > this.words.length) this.grow(this.count + 2 + length);
     const words = this.words;

@@ -28,7 +28,7 @@ import type { PartSolid, StudSolid } from "../solid-contact.ts";
 import type { TrackEnd } from "../track/end-gaps.ts";
 import type { NetworkMember } from "../track/track-network.ts";
 import type { BodyFacts, TableColumns } from "./kernel-search-world.ts";
-import type { LayoutWords } from "./layout-words.ts";
+import type { LayoutCursor, LayoutWords } from "./layout-words.ts";
 import type { KernelVolumesShape } from "../layout-kernel.ts";
 
 export const SOLID_MATRIX_WORDS = 12;
@@ -179,9 +179,8 @@ export interface ValueSource {
   next(): number;
 }
 
-function pushText(sink: ValueSink, text: string): void {
-  sink.push(text.length);
-  for (let k = 0; k < text.length; k++) sink.push(text.charCodeAt(k));
+function pushText(sink: LayoutWords, text: string): void {
+  sink.text(text);
 }
 
 function readText(source: ValueSource): string {
@@ -191,9 +190,8 @@ function readText(source: ValueSource): string {
   return text;
 }
 
-function pushNumbers(sink: ValueSink, values: ArrayLike<number>): void {
-  sink.push(values.length);
-  for (let k = 0; k < values.length; k++) sink.push(values[k] ?? 0);
+function pushNumbers(sink: LayoutWords, values: ArrayLike<number>): void {
+  sink.numbers(values);
 }
 
 const recordKeys = new WeakMap<object, ReadonlyArray<string>>();
@@ -210,7 +208,7 @@ function keysOf(record: Record<string, unknown>): ReadonlyArray<string> {
 const bigTexts = new Map<bigint, string>();
 const BIG_TEXTS = 4096;
 
-function pushBig(sink: ValueSink, value: bigint): void {
+function pushBig(sink: LayoutWords, value: bigint): void {
   let text = bigTexts.get(value);
   if (text === undefined) {
     if (bigTexts.size >= BIG_TEXTS) bigTexts.clear();
@@ -301,7 +299,7 @@ export function readFloatsInto(source: LayoutCursor, into: Float64Array): number
   return source.readInto(into);
 }
 
-export function writeValue(sink: ValueSink, value: unknown): void {
+export function writeValue(sink: LayoutWords, value: unknown): void {
   if (value === undefined || typeof value === "function" || typeof value === "symbol") {
     sink.push(VALUE.undefined);
     return;
@@ -315,8 +313,7 @@ export function writeValue(sink: ValueSink, value: unknown): void {
       sink.push(value ? VALUE.true : VALUE.false);
       return;
     case "number":
-      sink.push(VALUE.number);
-      sink.push(value);
+      sink.pair(VALUE.number, value);
       return;
     case "bigint":
       sink.push(VALUE.bigint);

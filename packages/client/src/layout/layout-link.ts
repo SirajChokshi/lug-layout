@@ -3013,9 +3013,7 @@ export class LayoutTrackEngine {
   }
 
   trackOuterLoopAt(x: number, z: number): number {
-    const loop = this.outerLoop;
     const words = this.begin(TRACK_ENGINE.outerLoopAt);
-    writeValue(words, loop);
     words.push(x);
     words.push(z);
     return this.finish().next();
