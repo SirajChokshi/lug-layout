@@ -36,6 +36,7 @@ struct Segment {
 #[derive(Default)]
 pub struct Signals {
     locations: Vec<f64>,
+    bounds: Vec<[f64; 6]>,
     stops: Vec<Stop>,
 }
 
@@ -195,18 +196,30 @@ impl Signals {
 
 impl MotionPlugin for Signals {
     fn set_models(&mut self, track: &Track, models: &[[f64; MODEL_FLOATS]]) {
-        self.locations.clear();
-        self.locations.resize(models.len() * LOCATION_FLOATS, 0.0);
+        let bounds: Vec<[f64; 6]> = models
+            .iter()
+            .map(|m| [m[0], m[1], m[2], m[3], m[4], m[5]])
+            .collect();
+        if bounds != self.bounds || self.locations.len() != models.len() * LOCATION_FLOATS {
+            self.locations.clear();
+            let segments = segments(track);
+            for model in models {
+                match locate(track, &segments, model) {
+                    Some((edge, offset)) => self.locations.extend([edge as f64, offset]),
+                    None => self.locations.extend([f64::from(NO_EDGE), 0.0]),
+                }
+            }
+            self.bounds = bounds;
+        }
         self.stops.clear();
-        let segments = segments(track);
         for (index, model) in models.iter().enumerate() {
             let at = index * LOCATION_FLOATS;
-            let Some((edge, offset)) = locate(track, &segments, model) else {
-                self.locations[at] = f64::from(NO_EDGE);
+            let edge = self.locations[at];
+            if edge < 0.0 {
                 continue;
-            };
-            self.locations[at] = edge as f64;
-            self.locations[at + 1] = offset;
+            }
+            let edge = edge as usize;
+            let offset = self.locations[at + 1];
             if model[6] == STOP {
                 self.add_stop(track, edge, offset, index as i32);
                 let reverse = track.reverse_edge[edge] as usize;
