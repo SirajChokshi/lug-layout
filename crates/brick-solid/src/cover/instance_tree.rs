@@ -57,7 +57,9 @@ impl InstanceTree {
                 extent(a).total_cmp(&extent(b))
             })
             .unwrap_or(0);
-        boxes.sort_by(|(_, a), (_, b)| a.centre(axis).total_cmp(&b.centre(axis)));
+        brick_math::sort_by(&mut boxes, |(_, a), (_, b)| {
+            a.centre(axis).total_cmp(&b.centre(axis))
+        });
         let upper = boxes.split_off(boxes.len() / 2);
         self.nodes.push(TreeNode {
             bounds,
@@ -153,6 +155,6 @@ impl InstanceTree {
                 }
             }
         }
-        found.sort_unstable();
+        brick_math::sort(found);
     }
 }

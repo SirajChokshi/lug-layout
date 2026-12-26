@@ -129,7 +129,7 @@ fn candidates(flat: &Flattened, facets: &[Facet]) -> Vec<Vec3> {
         found.push(span.matrix.apply([0.0; 3]));
     }
     let mut largest: Vec<&Facet> = facets.iter().collect();
-    largest.sort_by(|a, b| b.area.total_cmp(&a.area));
+    brick_math::sort_by(&mut largest, |a, b| b.area.total_cmp(&a.area));
     largest.truncate(SAMPLED_TRIANGLES);
     for (i, a) in largest.iter().enumerate() {
         for b in &largest[i + 1..] {
@@ -139,7 +139,9 @@ fn candidates(flat: &Flattened, facets: &[Facet]) -> Vec<Vec3> {
         }
     }
     let mut grid: Vec<Vec3> = found.into_iter().filter_map(on_grid).collect();
-    grid.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    brick_math::sort_by(&mut grid, |a, b| {
+        a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+    });
     grid.dedup();
     grid
 }
@@ -197,7 +199,7 @@ fn ball_at(
             None => sizes.push((size, wall.area)),
         }
     }
-    sizes.sort_by(|a, b| b.1.total_cmp(&a.1));
+    brick_math::sort_by(&mut sizes, |a, b| b.1.total_cmp(&a.1));
     let &(size, area) = sizes.first()?;
     if area < BALL_SHARE * 4.0 * std::f64::consts::PI * size * size {
         return None;
@@ -362,7 +364,7 @@ pub fn shells(flat: &Flattened, vocabulary: &SectionVocabulary) -> Vec<Shell> {
         .into_iter()
         .filter_map(|centre| measure(&facets, centre, vocabulary))
         .collect();
-    found.sort_by(|a, b| b.area.total_cmp(&a.area));
+    brick_math::sort_by(&mut found, |a, b| b.area.total_cmp(&a.area));
     let mut kept: Vec<Shell> = Vec::new();
     for shell in found {
         let overlaps = kept
@@ -372,7 +374,7 @@ pub fn shells(flat: &Flattened, vocabulary: &SectionVocabulary) -> Vec<Shell> {
             kept.push(shell);
         }
     }
-    kept.sort_by(|a, b| {
+    brick_math::sort_by(&mut kept, |a, b| {
         a.centre
             .partial_cmp(&b.centre)
             .unwrap_or(std::cmp::Ordering::Equal)

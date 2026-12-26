@@ -5,7 +5,7 @@ use brick_layout::solid_contact::{
 use crate::gear::{rigid_frame, VEHICLE_POSE_FLOATS};
 
 const CELL_LDU: f64 = 160.0;
-const MAX_GRID_CELLS: usize = 1 << 16;
+const MAX_GRID_CELLS: f64 = 65_536.0;
 const FINE_STEP_LDU: f64 = 0.125;
 const STRETCH_MARGIN: f64 = 1.25;
 const NO_OWNER: i32 = -1;
@@ -27,6 +27,7 @@ pub struct Obstacles {
 struct Grid {
     low_x: f64,
     low_z: f64,
+    cell: f64,
     columns: usize,
     rows: usize,
     start: Vec<u32>,
@@ -39,6 +40,7 @@ impl Grid {
             return Self {
                 low_x: 0.0,
                 low_z: 0.0,
+                cell: CELL_LDU,
                 columns: 1,
                 rows: 1,
                 start: vec![0, 0],
@@ -53,15 +55,18 @@ impl Grid {
             high[0] = high[0].max(b[3]);
             high[1] = high[1].max(b[5]);
         }
-        let mut columns = ((high[0] - low[0]) / CELL_LDU).floor() as usize + 1;
-        let mut rows = ((high[1] - low[1]) / CELL_LDU).floor() as usize + 1;
-        if columns * rows > MAX_GRID_CELLS {
-            columns = 1;
-            rows = 1;
+        let mut cell = CELL_LDU;
+        let across =
+            |axis: usize, cell: f64| (((high[axis] - low[axis]) / cell).floor() + 1.0).max(1.0);
+        while across(0, cell) * across(1, cell) > MAX_GRID_CELLS {
+            cell *= 2.0;
         }
+        let columns = across(0, cell) as usize;
+        let rows = across(1, cell) as usize;
         let mut grid = Self {
             low_x: low[0],
             low_z: low[1],
+            cell,
             columns,
             rows,
             start: vec![0; columns * rows + 1],
@@ -93,14 +98,14 @@ impl Grid {
         if self.columns == 1 {
             return 0;
         }
-        (((x - self.low_x) / CELL_LDU).floor().max(0.0) as usize).min(self.columns - 1)
+        (((x - self.low_x) / self.cell).floor().max(0.0) as usize).min(self.columns - 1)
     }
 
     fn row(&self, z: f64) -> usize {
         if self.rows == 1 {
             return 0;
         }
-        (((z - self.low_z) / CELL_LDU).floor().max(0.0) as usize).min(self.rows - 1)
+        (((z - self.low_z) / self.cell).floor().max(0.0) as usize).min(self.rows - 1)
     }
 
     fn cells(&self, b: &Bounds) -> impl Iterator<Item = (usize, usize)> + '_ {
@@ -331,5 +336,57 @@ impl PlayClearance {
             return FINE_STEP_LDU;
         }
         (nearest / self.stretch).max(FINE_STEP_LDU)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PART: f64 = 40.0;
+    const APART: f64 = 1_000.0;
+
+    fn parts_over_a_hall(across: usize, deep: usize) -> Vec<Bounds> {
+        (0..across * deep)
+            .map(|i| {
+                let x = (i % across) as f64 * APART;
+                let z = (i / across) as f64 * APART;
+                [x, 0.0, z, x + PART, PART, z + PART]
+            })
+            .collect()
+    }
+
+    fn gathered(grid: &Grid, around: &Bounds, parts: usize) -> Vec<u32> {
+        let mut out = Vec::new();
+        grid.gather(around, &mut vec![0; parts], 1, &mut out);
+        out.sort_unstable();
+        out
+    }
+
+    #[test]
+    fn a_part_is_looked_up_among_its_neighbours_however_large_the_hall() {
+        for side in [10, 100, 300] {
+            let boxes = parts_over_a_hall(side, side);
+            let grid = Grid::new(&boxes);
+            for index in [0, side + 1, side * side / 2, side * side - 1] {
+                let near = gathered(&grid, &boxes[index], boxes.len());
+                assert!(near.contains(&(index as u32)));
+                assert!(near.len() <= 9, "{} parts for one of {side}", near.len());
+            }
+        }
+    }
+
+    #[test]
+    fn every_part_meeting_a_box_is_gathered_from_a_hall_past_the_finest_grid() {
+        let boxes = parts_over_a_hall(120, 90);
+        let grid = Grid::new(&boxes);
+        assert!(grid.cell > CELL_LDU);
+        let around = [30_500.0, 0.0, 20_010.0, 36_020.0, PART, 27_000.0];
+        let near = gathered(&grid, &around, boxes.len());
+        for (index, part) in boxes.iter().enumerate() {
+            if meets(part, &around) {
+                assert!(near.contains(&(index as u32)));
+            }
+        }
     }
 }

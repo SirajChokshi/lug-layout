@@ -84,6 +84,13 @@ export interface TrackJoinCount {
   trackJoins: number;
 }
 
+export interface ModelInsertion {
+  readonly pose: LatticePose;
+  readonly replaces: number;
+  readonly joins: number;
+  readonly refusal: Reason | null;
+}
+
 export interface PlacementHost<Group> {
   mateCounts(
     report: MateReport,
@@ -117,6 +124,12 @@ export interface PlacementHost<Group> {
     yPlates: number,
     kept: KeptJoints,
   ): LatticePose | null;
+  modelInsertion(
+    placeable: Placeable,
+    connected: Connected,
+    cursor: LatticePose,
+    yPlates: number,
+  ): ModelInsertion | null;
   lift(
     placeable: Placeable,
     connected: Connected,
@@ -327,6 +340,10 @@ export class PlacementQuery<Group> {
   }
 
   bridgesSettled(): void {
+    this.cell.forget();
+  }
+
+  trainsChanged(): void {
     this.cell.forget();
   }
 
@@ -602,21 +619,29 @@ export class PlacementQuery<Group> {
       kept.trackJoins >= offeredTrack.trackEnds
         ? null
         : this.host.trackJoinPose(placeable, connected, this.pick, offered.yPlates, kept);
-    const pose = joining ?? offered;
-    const track = joining ? this.joinedTrack : offeredTrack;
-    if (joining) {
+    const inserted =
+      joining || lifting || stage === "provisional"
+        ? null
+        : this.host.modelInsertion(placeable, connected, this.pick, offered.yPlates);
+    const pose = joining ?? inserted?.pose ?? offered;
+    const track = joining || inserted ? this.joinedTrack : offeredTrack;
+    if (joining || inserted) {
       this.search.evaluate(connected.model, pose, this.mates);
       this.host.trackJoins(placeable, pose, track);
+    }
+    if (inserted && inserted.refusal === null) {
+      track.trackJoins = Math.min(inserted.joins, track.trackEnds);
     }
     const magnet = magnetOffset(this.pick, pose);
     const mates = this.host.mateCounts(this.mates, connected.model, connected, pose);
     const joints = this.mates.jointCount + this.host.slantedJoints(connected, pose);
-    const levelled = joining
-      ? null
-      : hit === null || lifting
-        ? this.host.levelRefusal(placeable, pose)
-        : null;
-    const blocked = joining ? null : (offeredBlocked ?? levelled);
+    const levelled =
+      joining || inserted
+        ? null
+        : hit === null || lifting
+          ? this.host.levelRefusal(placeable, pose)
+          : null;
+    const blocked = joining ? null : inserted ? inserted.refusal : (offeredBlocked ?? levelled);
     const seam = this.host.seam(connected, pose, null);
     const shapesWait = (joining === null && offeredWaits) || (lifting && offer?.waits === true);
     this.shownShapesWait = shapesWait;
@@ -624,8 +649,11 @@ export class PlacementQuery<Group> {
     this.shownGroup = null;
     const shown: PlacementHover = {
       pose,
-      accepted: joining !== null || ((lifting || choice.accepted) && blocked === null),
-      hit: joining || lifting || blocked !== null ? null : hit,
+      accepted:
+        joining !== null ||
+        (inserted !== null && inserted.refusal === null) ||
+        (inserted === null && (lifting || choice.accepted) && blocked === null),
+      hit: joining || inserted || lifting || blocked !== null ? null : hit,
       mates,
       joints,
       bridges: this.host.bridgeCounts(connected, pose),
@@ -633,6 +661,7 @@ export class PlacementQuery<Group> {
       restsOn: this.host.restsOn(connected, pose),
       lifts,
       refills: lifting && offer && offer.refills > 0 ? offer.refills : undefined,
+      ...(inserted && inserted.refusal === null ? { replacesTrack: inserted.replaces } : null),
       turnBlocksSnap: false,
       ...NO_TURN_MATES,
       mode,
@@ -649,16 +678,18 @@ export class PlacementQuery<Group> {
     };
     this.shown = shown;
     const unseated =
-      joining || lifting || choice.accepted || joints > 0
+      joining || lifting || inserted || choice.accepted || joints > 0
         ? null
         : (this.host.unseatableRefusal(placeable, pose) ??
           this.host.unseatableRefusal(placeable, this.pick));
     this.shownReason =
       joining || (lifting && blocked === null)
         ? null
-        : levelled !== null && !shapesWait
-          ? levelled
-          : (unseated ?? this.reasonOf(choice, blocked, hit, offer?.withheld ?? null));
+        : inserted
+          ? inserted.refusal
+          : levelled !== null && !shapesWait
+            ? levelled
+            : (unseated ?? this.reasonOf(choice, blocked, hit, offer?.withheld ?? null));
     return shown.magnetised ? shown : null;
   }
 

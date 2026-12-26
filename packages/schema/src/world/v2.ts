@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import type { Issue } from "../decode/index.ts";
+import { forwardedTo, type Issue } from "../decode/index.ts";
 import {
   BASE_LAYER_ID,
   ContributorId,
@@ -124,21 +124,21 @@ export const WorldShardV2 = v.pipe(
     (shard) => shard.placements.length + shard.track.length > 0,
     "must hold a placement or a track piece",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["placements"]],
       (shard) => placementsInside(shard.superChunk, shard.placements),
       "must all lie inside the shard's super-chunk",
     ),
-    ["placements"],
+    "placements",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["track"]],
       (shard) => trackInside(shard.superChunk, shard.track),
       "must all lie inside the shard's super-chunk",
     ),
-    ["track"],
+    "track",
   ),
 );
 export type WorldShardV2 = v.InferOutput<typeof WorldShardV2>;
@@ -245,55 +245,58 @@ const TABLE_TYPE_MISFIT =
 
 export const WorldManifestV2 = v.pipe(
   WorldManifestFieldsV2,
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["placements"], ["shards"]],
       (manifest) => manifest.placements === shardTotals(manifest.shards).placements,
       "must equal the sum of the shards' placements",
     ),
-    ["placements"],
+    "placements",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["track"], ["shards"]],
       (manifest) => manifest.track === shardTotals(manifest.shards).track,
       "must equal the sum of the shards' track pieces",
     ),
-    ["track"],
+    "track",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["notes"], ["noteShards"]],
       (manifest) =>
         manifest.notes === manifest.noteShards.reduce((sum, entry) => sum + entry.notes, 0),
       "must equal the sum of the note shards' notes",
     ),
-    ["notes"],
+    "notes",
   ),
-  v.forward(v.partialCheck([["layers"], ["plans"]], plansOnPlanLayers, PLANS_OFF_PLAN_LAYERS), [
+  forwardedTo(
+    v.partialCheck([["layers"], ["plans"]], plansOnPlanLayers, PLANS_OFF_PLAN_LAYERS),
     "plans",
-  ]),
-  v.forward(v.partialCheck([["plans"], ["activePlan"]], activePlanListed, ACTIVE_PLAN_UNLISTED), [
+  ),
+  forwardedTo(
+    v.partialCheck([["plans"], ["activePlan"]], activePlanListed, ACTIVE_PLAN_UNLISTED),
     "activePlan",
-  ]),
-  v.forward(v.partialCheck([["plans"], ["tableTypes"]], typedTablesFit, TABLE_TYPE_MISFIT), [
+  ),
+  forwardedTo(
+    v.partialCheck([["plans"], ["tableTypes"]], typedTablesFit, TABLE_TYPE_MISFIT),
     "plans",
-  ]),
-  v.forward(
+  ),
+  forwardedTo(
     v.partialCheck(
       [["contributors"], ["groups"], ["plans"], ["consists"]],
       everyOwnerListed,
       OWNERS_UNLISTED,
     ),
-    ["contributors"],
+    "contributors",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck([["sheets"], ["plans"]], sheetsOfListedPlans, SHEETS_OF_UNLISTED_PLANS),
-    ["sheets"],
+    "sheets",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck([["sheets"], ["plans"]], sheetsNameListedTables, SHEETS_OF_UNLISTED_TABLES),
-    ["sheets"],
+    "sheets",
   ),
 );
 export type WorldManifestV2 = v.InferOutput<typeof WorldManifestV2>;
@@ -318,30 +321,33 @@ export const WorldHeader = v.pipe(
     "allowThirdParty",
     "leftOut",
   ]),
-  v.forward(v.partialCheck([["layers"], ["plans"]], plansOnPlanLayers, PLANS_OFF_PLAN_LAYERS), [
+  forwardedTo(
+    v.partialCheck([["layers"], ["plans"]], plansOnPlanLayers, PLANS_OFF_PLAN_LAYERS),
     "plans",
-  ]),
-  v.forward(v.partialCheck([["plans"], ["activePlan"]], activePlanListed, ACTIVE_PLAN_UNLISTED), [
+  ),
+  forwardedTo(
+    v.partialCheck([["plans"], ["activePlan"]], activePlanListed, ACTIVE_PLAN_UNLISTED),
     "activePlan",
-  ]),
-  v.forward(v.partialCheck([["plans"], ["tableTypes"]], typedTablesFit, TABLE_TYPE_MISFIT), [
+  ),
+  forwardedTo(
+    v.partialCheck([["plans"], ["tableTypes"]], typedTablesFit, TABLE_TYPE_MISFIT),
     "plans",
-  ]),
-  v.forward(
+  ),
+  forwardedTo(
     v.partialCheck(
       [["contributors"], ["groups"], ["plans"], ["consists"]],
       everyOwnerListed,
       OWNERS_UNLISTED,
     ),
-    ["contributors"],
+    "contributors",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck([["sheets"], ["plans"]], sheetsOfListedPlans, SHEETS_OF_UNLISTED_PLANS),
-    ["sheets"],
+    "sheets",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck([["sheets"], ["plans"]], sheetsNameListedTables, SHEETS_OF_UNLISTED_TABLES),
-    ["sheets"],
+    "sheets",
   ),
 );
 export type WorldHeader = v.InferOutput<typeof WorldHeader>;

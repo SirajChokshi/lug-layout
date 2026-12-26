@@ -199,6 +199,30 @@ impl PosedCells {
         self.frame = surface_frame(local, pose);
     }
 
+    pub fn cell_boxes(&self, cell: usize, mut visit: impl FnMut(CellBox)) {
+        let (x, z) = (
+            self.cell_x[cell] * CELL_SIXTEENTHS,
+            self.cell_z[cell] * CELL_SIXTEENTHS,
+        );
+        let parts = self.parts.range(self.parts_at[cell]);
+        if parts.is_empty() {
+            visit(CellBox {
+                plan: [x, z, x + CELL_SIXTEENTHS, z + CELL_SIXTEENTHS],
+                bottom: self.bottom_ldu[cell] * SIXTEENTHS_PER_LDU,
+                top: self.top_ldu[cell] * SIXTEENTHS_PER_LDU,
+            });
+            return;
+        }
+        for h in parts {
+            let b = turned_cell_box(self.parts.cell_box[h], self.turn);
+            visit(CellBox {
+                plan: [x + b[0], z + b[1], x + b[2], z + b[3]],
+                bottom: self.parts.height_box[h][0] + self.sixteenths_up,
+                top: self.parts.height_box[h][1] + self.sixteenths_up,
+            });
+        }
+    }
+
     pub fn slab_under(&mut self, cell_x: i32, cell_z: i32, bottom_ldu: i32) {
         self.cell_x = vec![cell_x];
         self.cell_z = vec![cell_z];
@@ -256,6 +280,7 @@ pub struct FootprintGrid {
     turn: u8,
     sixteenths_up: i32,
     frame: Frame,
+    lowest: i32,
 }
 
 impl FootprintGrid {
@@ -271,11 +296,15 @@ impl FootprintGrid {
         let mut bottom_ldu = vec![0; cells];
         let mut top_ldu = vec![0; cells];
         let mut parts_at = vec![NO_PARTS; cells];
+        let mut lowest = i32::MAX;
         for c in 0..world.count() {
             let (bottom, top) = (world.bottom_ldu[c], world.top_ldu[c]);
             if top <= bottom {
                 continue;
             }
+            world.cell_boxes(c, |b| {
+                lowest = lowest.min(b.bottom - y_ldu * SIXTEENTHS_PER_LDU)
+            });
             let i = world.cell_x[c] - cell_x0;
             let j = world.cell_z[c] - cell_z0;
             if i < 0 || j < 0 || i >= width || j >= depth {
@@ -304,8 +333,16 @@ impl FootprintGrid {
                 z: world.frame.z - f64::from(cell_z0 * STUD_LDU),
                 ..world.frame
             },
+            lowest,
         })
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellBox {
+    pub plan: [i32; 4],
+    pub bottom: i32,
+    pub top: i32,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -704,6 +741,13 @@ pub struct VolumeIndex {
     free_rows: Vec<u32>,
     near_stamps: Vec<u32>,
     near_stamp: u32,
+    owners: FxHashMap<i32, OwnerRows>,
+}
+
+#[derive(Default)]
+struct OwnerRows {
+    rows: Vec<u32>,
+    lowest: Option<i32>,
 }
 
 impl VolumeIndex {
@@ -740,7 +784,26 @@ impl VolumeIndex {
             y_ldu,
         };
         self.link_buckets(row, cell_x0, cell_z0, width, depth, true)?;
+        self.owners.entry(owner).or_default().rows.push(row);
+        self.settle_lowest(owner);
         Ok(row)
+    }
+
+    fn settle_lowest(&mut self, owner: i32) {
+        let Some(entry) = self.owners.get_mut(&owner) else {
+            return;
+        };
+        entry.lowest = entry
+            .rows
+            .iter()
+            .filter_map(|&row| {
+                let row = &self.rows[row as usize];
+                row.grid
+                    .as_ref()
+                    .filter(|grid| grid.lowest != i32::MAX)
+                    .map(|grid| grid.lowest + row.y_ldu * SIXTEENTHS_PER_LDU)
+            })
+            .min();
     }
 
     pub fn remove(&mut self, row: u32) -> Result<(), VolumeError> {
@@ -757,6 +820,15 @@ impl VolumeIndex {
         self.link_buckets(row, x0, z0, width, depth, false)?;
         self.rows[row as usize].grid = None;
         self.free_rows.push(row);
+        let owner = self.rows[row as usize].owner;
+        if let Some(entry) = self.owners.get_mut(&owner) {
+            entry.rows.retain(|&r| r != row);
+            if entry.rows.is_empty() {
+                self.owners.remove(&owner);
+            } else {
+                self.settle_lowest(owner);
+            }
+        }
         Ok(())
     }
 
@@ -767,6 +839,7 @@ impl VolumeIndex {
         self.rows.clear();
         self.used = 0;
         self.free_rows.clear();
+        self.owners.clear();
     }
 
     fn link_buckets(
@@ -1161,6 +1234,49 @@ impl VolumeIndex {
                     false
                 },
             );
+        }
+    }
+
+    pub fn lowest_of(&self, owner: i32) -> Option<i32> {
+        self.owners.get(&owner).and_then(|entry| entry.lowest)
+    }
+
+    pub fn cell_boxes_at(&self, cell_x: i32, cell_z: i32, mut visit: impl FnMut(i32, CellBox)) {
+        let (x, z) = (cell_x * CELL_SIXTEENTHS, cell_z * CELL_SIXTEENTHS);
+        for row in self.rows_at(cell_x, cell_z) {
+            let Some((grid, k)) = self.cell_of(row, cell_x, cell_z) else {
+                continue;
+            };
+            let (grid_bottom, grid_top) = (grid.bottom_ldu[k], grid.top_ldu[k]);
+            if grid_top <= grid_bottom {
+                continue;
+            }
+            let owner = self.rows[row].owner;
+            let y = self.rows[row].y_ldu;
+            let placed_up = grid.sixteenths_up + y * SIXTEENTHS_PER_LDU;
+            let parts = grid.parts.range(grid.parts_at[k]);
+            if parts.is_empty() {
+                visit(
+                    owner,
+                    CellBox {
+                        plan: [x, z, x + CELL_SIXTEENTHS, z + CELL_SIXTEENTHS],
+                        bottom: (grid_bottom + y) * SIXTEENTHS_PER_LDU,
+                        top: (grid_top + y) * SIXTEENTHS_PER_LDU,
+                    },
+                );
+                continue;
+            }
+            for p in parts {
+                let b = turned_cell_box(grid.parts.cell_box[p], grid.turn);
+                visit(
+                    owner,
+                    CellBox {
+                        plan: [x + b[0], z + b[1], x + b[2], z + b[3]],
+                        bottom: grid.parts.height_box[p][0] + placed_up,
+                        top: grid.parts.height_box[p][1] + placed_up,
+                    },
+                );
+            }
         }
     }
 

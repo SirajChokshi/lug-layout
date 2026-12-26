@@ -13,6 +13,7 @@ use brick_math::affine::Affine;
 pub mod errata;
 pub mod layout_inputs;
 pub mod ldconfig;
+pub mod library_records;
 pub mod rails;
 pub mod shipped;
 

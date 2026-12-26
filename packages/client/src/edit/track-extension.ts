@@ -236,6 +236,7 @@ export class TrackExtension {
     const ends = this.site.endPoses();
     const order = ends
       .map((pose, index) => ({ index, at: zeta16ToStuds(pose.position) }))
+      .filter(({ index }) => this.site.endMayJoin(index))
       .toSorted((a, b) => a.at.x - b.at.x || a.at.z - b.at.z || a.index - b.index);
     if (order.length === 0) return false;
     const from = order.findIndex(({ index }) => index === this.anchorEnd);
@@ -270,7 +271,7 @@ export class TrackExtension {
     this.site.endPoses().forEach((pose, index) => {
       const at = zeta16ToStuds(pose.position);
       const distance = planeHypot(at.x * STUD_LDU - xLdu, at.z * STUD_LDU - zLdu);
-      if (distance > bestDistance) return;
+      if (distance > bestDistance || !this.site.endMayJoin(index)) return;
       bestDistance = distance;
       best = index;
     });

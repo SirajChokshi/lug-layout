@@ -6,6 +6,7 @@ export { catalogModule } from "./catalog.module.ts";
 export {
   DIRECT_COLOR_ALPHA,
   UNCOLOURED_EDGE_SRGB,
+  directColorCode,
   directColorSrgb,
   isDirectColor,
   ldrawColorText,

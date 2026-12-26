@@ -11,6 +11,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useConfirmations } from "./confirm-dialog.tsx";
 import { downloadBlob } from "./download.ts";
 import type { ModelFilePicker } from "./model-file-picker.tsx";
 import { BLUEBRICK_FILE_ACCEPT, blueBrickFile, openBlueBrickFile } from "./model-files.ts";
@@ -96,8 +97,10 @@ export function useFileCommands(
   starters: IStarterWorlds,
   picker: ModelFilePicker,
 ): FileCommands {
+  const confirmations = useConfirmations();
   const worldInput = useRef<HTMLInputElement>(null);
   const addInput = useRef<HTMLInputElement>(null);
+  const planInput = useRef<HTMLInputElement>(null);
   const [worlds, setWorlds] = useState<WorldsFocus | null>(null);
   const [versions, setVersions] = useState(false);
   useUnloadGuard(snapshot.unsavedEdits);
@@ -131,6 +134,9 @@ export function useFileCommands(
         case "import-layout":
           picker.pickLayout();
           return;
+        case "open-club-folder":
+          picker.pickClubFolder();
+          return;
         case "import-bluebrick":
           picker.pickBlueBrick();
           return;
@@ -146,6 +152,22 @@ export function useFileCommands(
         case "export-ldraw":
           exportLdrawFile(editor);
           return;
+        case "open-plan":
+          planInput.current?.click();
+          return;
+        case "save-plan": {
+          const { activePlan } = editor.snapshot();
+          if (activePlan === null) return;
+          void editor.exportPlan(activePlan).then((file) => {
+            if (file) {
+              downloadBlob(
+                file.fileName,
+                new Blob([file.bytes.slice()], { type: "application/zip" }),
+              );
+            }
+          });
+          return;
+        }
         default: {
           const unhandled: never = id;
           throw new Error(`unhandled file command ${String(unhandled)}`);
@@ -167,6 +189,18 @@ export function useFileCommands(
       });
   };
 
+  const onOpenPlan = (event: ChangeEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
+  };
+
   const onImportWorld = (event: ChangeEvent<HTMLInputElement>): void => {
     const input = event.currentTarget;
     const file = input.files?.[0];
@@ -179,19 +213,27 @@ export function useFileCommands(
       return;
     }
     const { storageError, placements, world } = editor.snapshot();
-    if (
-      storageError !== null &&
-      placements > 0 &&
-      !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)
-    ) {
-      input.value = "";
+    const replace = (): Promise<unknown> =>
+      file
+        .arrayBuffer()
+        .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
+        .finally(() => {
+          input.value = "";
+        });
+    if (storageError === null || placements === 0) {
+      void replace();
       return;
     }
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.importWorld(new Uint8Array(buffer), file.name))
-      .finally(() => {
+    void confirmations
+      .ask({
+        title: `Replace unsaved "${world?.name ?? ""}"?`,
+        detail: `Its unsaved edits will be lost when ${file.name} opens.`,
+        action: "Replace",
+      })
+      .then((confirmed) => {
+        if (confirmed) return replace();
         input.value = "";
+        return undefined;
       });
   };
 
@@ -212,6 +254,14 @@ export function useFileCommands(
         accept=".zip,application/zip"
         aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"
         onChange={onAdd}
+      />
+      <input
+        ref={planInput}
+        className="world-import"
+        type="file"
+        accept=".zip,application/zip"
+        aria-label="Open a .brrplan.zip plan file"
+        onChange={onOpenPlan}
       />
       {worlds !== null && (
         <WorldsDialog editor={editor} snapshot={snapshot} focus={worlds} onClose={closeDialog} />
@@ -373,8 +423,17 @@ function WorldRow({
   readonly onOpened: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
+  const confirmations = useConfirmations();
   const onDelete = (): void => {
-    if (window.confirm(`Delete "${item.name}"?`)) void editor.deleteWorld(item.id);
+    void confirmations
+      .ask({
+        title: `Delete "${item.name}"?`,
+        detail: "This can't be undone.",
+        action: "Delete",
+      })
+      .then((confirmed) => {
+        if (confirmed) void editor.deleteWorld(item.id);
+      });
   };
   return (
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
@@ -534,9 +593,17 @@ function VersionRow({
   readonly writable: boolean;
   readonly onCompare: () => void;
 }) {
+  const confirmations = useConfirmations();
   const onDelete = (): void => {
-    if (window.confirm(`Delete version "${version.name}"?`))
-      void editor.removeVersion(version.version);
+    void confirmations
+      .ask({
+        title: `Delete version "${version.name}"?`,
+        detail: "This can't be undone.",
+        action: "Delete",
+      })
+      .then((confirmed) => {
+        if (confirmed) void editor.removeVersion(version.version);
+      });
   };
   return (
     <li className="world-row" data-version={version.version} data-current={comparing || undefined}>

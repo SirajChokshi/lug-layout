@@ -332,6 +332,32 @@ async function toolstripStopsClippedByTab(page: Page): Promise<ReadonlyArray<str
   return clipped;
 }
 
+function focusedToolTip(): { readonly inStrip: boolean; readonly offScreen: string | null } {
+  const focused = document.activeElement;
+  const inStrip = focused !== null && focused.closest(".toolstrip") !== null;
+  const tip = focused?.querySelector(".tool-tip") ?? null;
+  if (!inStrip || tip === null) return { inStrip, offScreen: null };
+  const { left, right, width } = tip.getBoundingClientRect();
+  const whole = width > 0 && left >= 0 && right <= window.innerWidth;
+  return { inStrip, offScreen: whole ? null : (tip.textContent ?? "") };
+}
+
+async function toolTipsOffScreenByTab(page: Page): Promise<ReadonlyArray<string>> {
+  await page.locator(".toolstrip button").first().focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const clipped: string[] = [];
+  for (
+    let stop = await page.evaluate(focusedToolTip);
+    stop.inStrip;
+    stop = await page.evaluate(focusedToolTip)
+  ) {
+    if (stop.offScreen !== null) clipped.push(stop.offScreen);
+    await page.keyboard.press("Tab");
+  }
+  return clipped;
+}
+
 function barsHoldingMoreThanTheyShow(selectors: ReadonlyArray<string>): string[] {
   return selectors.flatMap((selector) => {
     const bar = document.querySelector(selector);
@@ -615,6 +641,18 @@ for (const viewport of PHONE_VIEWPORTS) {
       await levels.tap();
       await expect(menu).toHaveCount(0);
       await expect(levels).toHaveAttribute("aria-expanded", "false");
+    });
+
+    test("every toolstrip button's tip is whole on screen when Tab reaches the button, in Build and Play", async ({
+      page,
+    }) => {
+      await openEditor(page);
+      const clipped: Record<string, ReadonlyArray<string>> = {};
+      for (const mode of ["build", "play"] as const) {
+        await chooseShellMode(page, mode);
+        clipped[mode] = await toolTipsOffScreenByTab(page);
+      }
+      expect(clipped).toEqual({ build: [], play: [] });
     });
 
     test("a drawer toggle opened from the keyboard keeps its tip down while its drawer is open", async ({

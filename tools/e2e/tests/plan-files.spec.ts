@@ -1,7 +1,13 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { readZip } from "@brr/storage/zip";
-import { EditorPage, TRACK_ITEM, byPosition, type LatticePoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  byPosition,
+  chooseFromFileMenu,
+  type LatticePoint,
+} from "./editor-page.ts";
 
 const GROCER = "omr:10185-1";
 const BASEPLATE = "ldraw:3811@2";
@@ -59,6 +65,17 @@ const USER_SHED = [
   "",
 ].join("\n");
 
+async function newPlanNamed(page: Page, editor: EditorPage, planName: string): Promise<void> {
+  const panel = page.locator(".plan-panel").first();
+  await panel.locator('[data-action="new-plan"]').click();
+  const name = panel.getByRole("textbox", { name: "Plan name" });
+  await name.fill(planName);
+  await name.press("Enter");
+  await expect
+    .poll(async () => (await editor.plans()).map((plan) => plan.name))
+    .toEqual([planName]);
+}
+
 async function snapshot(editor: EditorPage) {
   return {
     poses: (await editor.poses()).toSorted(byPosition),
@@ -114,9 +131,43 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
   await page.screenshot({ path: test.info().outputPath("plan-saved.png") });
 
   const download = page.waitForEvent("download");
-  await page.locator('[data-action="save-plan"]').click();
+  await chooseFromFileMenu(page, "save-plan");
   const file = await download;
   expect(file.suggestedFilename()).toBe("World-1.plan-1.brrplan.zip");
+  const partsList = page.getByRole("region", { name: "Parts list" });
+  const partsFold = partsList.locator("details.bom-fold");
+  if ((await partsFold.getAttribute("open")) === null) await partsFold.locator("summary").click();
+  await partsList.locator('input[value="world"]').check();
+  await expect(partsList).toHaveAttribute("data-parts-list", "current");
+  const wholeList = partsList.getByRole("group", { name: "Whole list" });
+  await expect(wholeList).toBeVisible();
+  const event = page.locator("details.event-panel");
+  await event.locator("summary").click();
+  await event.locator('[data-action="edit-event"]').click();
+  await event.getByLabel("Title").fill("Spring Train Show");
+  await event.getByRole("button", { name: "Apply" }).click();
+  await editor.saved();
+  await expect(partsList).toHaveAttribute("data-parts-list", "current");
+  const partsFiles: string[] = [];
+  for (const label of [
+    "BrickLink wanted list (.xml)",
+    "Rebrickable part list (.csv)",
+    "Spreadsheet (.csv)",
+  ]) {
+    const [partsFile] = await Promise.all([
+      page.waitForEvent("download"),
+      wholeList.getByRole("button", { name: label }).click(),
+    ]);
+    partsFiles.push(partsFile.suggestedFilename());
+  }
+  expect(partsFiles).toEqual([
+    "Spring-Train-Show.bricklink.xml",
+    "Spring-Train-Show.rebrickable.csv",
+    "Spring-Train-Show.parts.csv",
+  ]);
+  const titled = page.waitForEvent("download");
+  await chooseFromFileMenu(page, "save-plan");
+  expect((await titled).suggestedFilename()).toBe("Spring-Train-Show.plan-1.brrplan.zip");
   const planFile = test.info().outputPath(file.suggestedFilename());
   await file.saveAs(planFile);
   const zip = await readZip(new Uint8Array(await readFile(planFile)));
@@ -160,4 +211,48 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
   await fresh.waitForFarTierAndMeshesSettled();
   await freshPage.screenshot({ path: test.info().outputPath("plan-reopened.png") });
   await freshProfile.close();
+});
+
+test("a plan file opened into a world that has a plan of its name adds a plan numbered apart from it", async ({
+  page,
+  browser,
+  baseURL,
+  viewport,
+  deviceScaleFactor,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const file = test.info().outputPath(COTTAGE_FILE);
+  await writeFile(file, USER_COTTAGE);
+  const cottage = await editor.importModel(file);
+  expect(cottage.status, cottage.text).toBe("placeable");
+  await editor.escape();
+  await editor.placeAt(cottage.item, { x: 0, z: 0 });
+  await editor.escape();
+  await editor.chooseMode("plan");
+  await newPlanNamed(page, editor, "Club hall");
+  await page.locator('.plan-panel [data-action="add-table"]').first().click();
+  const download = page.waitForEvent("download");
+  await chooseFromFileMenu(page, "save-plan");
+  const saved = await download;
+  const planFile = test.info().outputPath(saved.suggestedFilename());
+  await saved.saveAs(planFile);
+
+  const otherProfile = await browser.newContext({
+    ...(baseURL === undefined ? {} : { baseURL }),
+    viewport,
+    ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
+  });
+  const otherPage = await otherProfile.newPage();
+  const other = await EditorPage.open(otherPage);
+  await other.serveLdrawLibrary();
+  await other.chooseMode("plan");
+  await newPlanNamed(otherPage, other, "Club hall");
+
+  await other.openPlanFile(planFile);
+  await expect
+    .poll(async () => (await other.plans()).map((plan) => plan.name))
+    .toEqual(["Club hall", "Club hall (2)"]);
+  await expect.poll(async () => (await other.poses()).length).toBe(1);
+  await otherProfile.close();
 });
