@@ -27,6 +27,7 @@ use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 use brick_solid::cover::{
     inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
+    MAX_COLUMN_PLATES,
 };
 use brick_solid::lattice::{
     origin_frame, seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError,
@@ -61,6 +62,9 @@ pub enum BakeError {
         cells: CellsTooLarge,
         x: Box<PartSpan>,
         z: Box<PartSpan>,
+    },
+    CoverPlates {
+        y: Box<PartSpan>,
     },
     Record {
         part: String,
@@ -166,6 +170,10 @@ impl std::fmt::Display for BakeError {
             BakeError::Cover { cells, x, z } => write!(
                 f,
                 "the drawn parts span {x} along x and {z} along z, and {cells}"
+            ),
+            BakeError::CoverPlates { y } => write!(
+                f,
+                "the drawn parts span {y} in height, and a stud cover is at most {MAX_COLUMN_PLATES} plates tall"
             ),
             BakeError::Record { part, error } => write!(f, "{part}: {error}"),
             BakeError::Recorded { part } => {
@@ -752,10 +760,15 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             self.table_depth,
             &mut self.probes,
         )
-        .map_err(|ModelTooLarge { cells, x, z }| BakeError::Cover {
-            cells,
-            x: PartSpan::of(drawn, x),
-            z: PartSpan::of(drawn, z),
+        .map_err(|refused| match refused {
+            ModelTooLarge::Cells { cells, x, z } => BakeError::Cover {
+                cells,
+                x: PartSpan::of(drawn, x),
+                z: PartSpan::of(drawn, z),
+            },
+            ModelTooLarge::Plates { y } => BakeError::CoverPlates {
+                y: PartSpan::of(drawn, y),
+            },
         })
     }
 

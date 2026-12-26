@@ -8,8 +8,7 @@ use super::{
 use brick_ldraw::colors::{is_translucent_file_colour, ColourTable};
 use brick_ldraw::flatten::INHERIT_COLOR;
 use brick_math::affine::Affine;
-use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::units::STUD_LDU;
+use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_solid::mesh::Mesh;
 
 const STUD_SIXTEENTHS: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
@@ -46,6 +45,7 @@ struct PlanTriangle {
 pub(super) struct PlanTriangles<'a> {
     colours: &'a ColourTable,
     triangles: Vec<PlanTriangle>,
+    reach: Option<[Point; 2]>,
 }
 
 fn sixteenths(value: f64) -> Result<i64, GlyphError> {
@@ -68,6 +68,7 @@ impl<'a> PlanTriangles<'a> {
         PlanTriangles {
             colours,
             triangles: Vec::new(),
+            reach: None,
         }
     }
 
@@ -101,6 +102,11 @@ impl<'a> PlanTriangles<'a> {
             };
             let corners = corners.map(|index| points[index as usize]);
             if faces_up(&corners) {
+                let [min, max] = self.reach.get_or_insert([corners[0]; 2]);
+                for corner in &corners {
+                    *min = std::array::from_fn(|axis| min[axis].min(corner[axis]));
+                    *max = std::array::from_fn(|axis| max[axis].max(corner[axis]));
+                }
                 self.triangles.push(PlanTriangle {
                     key: key(order),
                     corners,
@@ -108,6 +114,9 @@ impl<'a> PlanTriangles<'a> {
                     layer,
                 });
             }
+        }
+        if self.reach.is_some_and(|reach| Extent::of(&reach).is_err()) {
+            self.triangles = Vec::new();
         }
         Ok(())
     }
@@ -162,15 +171,7 @@ struct Extent {
 }
 
 impl Extent {
-    fn of(triangles: &[PlanTriangle]) -> Result<Self, GlyphError> {
-        let mut min = [i64::MAX; 3];
-        let mut max = [i64::MIN; 3];
-        for corner in triangles.iter().flat_map(|triangle| &triangle.corners) {
-            for axis in [X, Y, Z] {
-                min[axis] = min[axis].min(corner[axis]);
-                max[axis] = max[axis].max(corner[axis]);
-            }
-        }
+    fn of([min, max]: &[Point; 2]) -> Result<Self, GlyphError> {
         let first = [X, Z].map(|axis| min[axis].div_euclid(PIXEL_SIXTEENTHS));
         let width = (max[X].div_euclid(PIXEL_SIXTEENTHS) - first[0] + 1) as u64;
         let depth = (max[Z].div_euclid(PIXEL_SIXTEENTHS) - first[1] + 1) as u64;
@@ -469,12 +470,11 @@ impl Pixels {
 
 pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
     let colours = plan.colours;
+    let Some(extent) = plan.reach.as_ref().map(Extent::of).transpose()? else {
+        return Ok(Glyph::empty());
+    };
     let mut triangles = plan.triangles;
     triangles.sort_by_key(|triangle| triangle.key);
-    if triangles.is_empty() {
-        return Ok(Glyph::empty());
-    }
-    let extent = Extent::of(&triangles)?;
     let samples = extent.samples();
     let tiles_wide = ceil_div(samples.x1 + 1, TILE_SAMPLES);
     let tiles_deep = ceil_div(samples.z1 + 1, TILE_SAMPLES);
@@ -576,4 +576,47 @@ fn cropped(
             (crop.z0 * SAMPLES) as usize..((crop.z1 + 1) * SAMPLES) as usize,
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use brick_solid::mesh::ColorGroup;
+
+    #[test]
+    fn a_plan_already_past_what_a_glyph_holds_keeps_no_triangles_and_still_reports_its_whole_span()
+    {
+        let seen_from_both_sides = Mesh {
+            positions: vec![0.0, 0.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 20.0],
+            normals: Vec::new(),
+            groups: vec![ColorGroup {
+                color: 4,
+                indices: vec![0, 1, 2, 0, 2, 1],
+            }],
+            file_order: vec![0, 1],
+        };
+        let colours = ColourTable::default();
+        let mut plan = PlanTriangles::new(&colours);
+        let beyond_a_side = MAX_SIDE_PIXELS / PIXELS_PER_STUD + 1;
+        let kept: Vec<usize> = [0, 1, beyond_a_side, beyond_a_side + 1]
+            .iter()
+            .map(|&studs| {
+                let x = f64::from(studs) * f64::from(STUD_LDU);
+                let matrix = Affine {
+                    m: [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                };
+                plan.add(&seen_from_both_sides, &matrix, INHERIT_COLOR, u64::from)
+                    .expect("the corner is placeable");
+                plan.triangles.len()
+            })
+            .collect();
+        assert_eq!(kept, [1, 2, 0, 0]);
+        assert_eq!(
+            rasterize(plan).err(),
+            Some(GlyphError::TooLarge {
+                width: u64::from((beyond_a_side + 2) * PIXELS_PER_STUD + 1),
+                depth: u64::from(PIXELS_PER_STUD + 1),
+            })
+        );
+    }
 }

@@ -18,8 +18,10 @@ pub use self::part_cells::{
     PartCells, BOX_BOTTOM, BOX_TOP, BOX_X0, BOX_X1, BOX_Z0, BOX_Z1, PART_BOX_INTS,
 };
 use self::ray::{dot, sub, unit, Bounds, Ray, HIT_EPSILON};
-use self::reservation::{axis_span, cell_span, CellColumns};
-pub use self::reservation::{part_cover_fits, AxisSpan, CellsCause, CellsTooLarge, ModelTooLarge};
+use self::reservation::{axis_span, cell_span, plates_fit, CellColumns};
+pub use self::reservation::{
+    part_cover_fits, AxisSpan, CellsCause, CellsTooLarge, ModelTooLarge, MAX_COLUMN_PLATES,
+};
 use self::round_facets::RoundFacets;
 pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
@@ -1090,6 +1092,11 @@ pub fn model_cover_resting_on(
     let cells = lattice
         .map(|lattice| {
             let floor_y = column_floor_y(underside_y, lattice, table_depth);
+            if !plates_fit(floor_y.min(aabb.min[1]), aabb.max[1]) {
+                return Err(ModelTooLarge::Plates {
+                    y: axis_span(&boxes, 1),
+                });
+            }
             let mut physical = model
                 .has_clear_faces()
                 .then(|| Coverers::physically_enclosing(&model, stud));
@@ -1102,14 +1109,15 @@ pub fn model_cover_resting_on(
                 [underside_y, floor_y, stud.height],
                 lattice,
             )
+            .map_err(|cells| ModelTooLarge::Cells {
+                cells,
+                x: axis_span(&boxes, 0),
+                z: axis_span(&boxes, 2),
+            })
         })
         .transpose();
     probes.enclosed = std::mem::take(&mut coverers.enclosed);
-    let cells = cells.map_err(|cells| ModelTooLarge {
-        cells,
-        x: axis_span(&boxes, 0),
-        z: axis_span(&boxes, 2),
-    })?;
+    let cells = cells?;
     Ok(ModelCover {
         visible,
         open_below,
@@ -2366,6 +2374,59 @@ mod tests {
         assert_eq!(cells.footprint, [0, 1, 2, 3, 4, 5, 6, 7]);
         assert_eq!(cells.flat, [2, 3, 6, 7]);
         assert_eq!(cells.column_top, [1, 1, 1, 1, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn parts_taller_than_the_plate_columns_count_are_refused_naming_the_parts_at_both_ends() {
+        let solids = [solid(
+            [-20.0, -8.0, -20.0],
+            [20.0, 0.0, 20.0],
+            true,
+            true,
+            -4.0,
+        )];
+        let refused = |upper: Affine| {
+            let instances = [&Affine::IDENTITY, &upper].map(|matrix| CoverInstance {
+                matrix,
+                color: OPAQUE,
+                part: 0,
+                studs: &[],
+            });
+            model_cover(
+                &instances,
+                &solids,
+                &Opacity::new([TRANS_CLEAR]),
+                Some(CellLattice::phased(PHASE, 0.0)),
+                STUD,
+                CoverShard::WHOLE,
+                TABLE_DEPTH,
+            )
+            .map(|cover| cover.cells.map(|cells| cells.column_top))
+        };
+        let above = PLATE_LDU * (f64::from(MAX_COLUMN_PLATES) + 1.0);
+        assert_eq!(
+            refused(at(0.0, above, 0.0)),
+            Err(ModelTooLarge::Plates {
+                y: AxisSpan {
+                    from: 0,
+                    to: 1,
+                    ldu: above + 8.0,
+                },
+            })
+        );
+        let sheared = Affine {
+            m: [1.0, 0.0, 0.0, 0.0, 1e40, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        };
+        assert_eq!(
+            refused(sheared),
+            Err(ModelTooLarge::Plates {
+                y: AxisSpan {
+                    from: 1,
+                    to: 1,
+                    ldu: 4e41 + 8.0,
+                },
+            })
+        );
     }
 
     #[test]
