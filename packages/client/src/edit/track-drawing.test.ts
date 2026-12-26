@@ -4301,7 +4301,7 @@ it("closes the parallel lines of a user's imported file with a half circle, and 
       pose16(rotateZeta16(addZeta16(across, along), heading), heading + HALF_TURN_16),
     ];
     const all = layout.joinTargets(ends, null);
-    expect(all[0]?.map((target) => target.index)).toEqual([2, 1]);
+    expect(all[0]?.map((target) => target.index)).toEqual([2, 3, 1]);
     expect(layout.joinTargets(ends, 0)).toEqual([all[0]]);
   }
 });
