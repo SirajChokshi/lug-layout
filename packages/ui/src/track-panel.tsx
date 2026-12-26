@@ -73,7 +73,7 @@ function closureText(drag: TrackDragView): string {
     case "exact":
       return "joins the open end exactly";
     case "impossible":
-      return "no exact join exists with any run of 9V straights and R40 curves: release lays nothing";
+      return "no exact join exists with any run of these track pieces: release lays nothing";
     case "blocked":
       if (drag.noFit !== null) return `${noFitText(drag.noFit)}: release lays nothing`;
       if (drag.withheld) return `${joinBlockText(drag.blocked)}: ${releaseOf(drag)}`;
