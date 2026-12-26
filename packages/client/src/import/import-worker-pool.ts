@@ -96,7 +96,7 @@ type ImportWorkerMessage =
   | ImportWorkerProgress
   | ImportWorkerBundleParts;
 
-interface Primary {
+interface RequestWorker {
   readonly worker: Worker;
   readonly endpoint: RpcEndpoint<
     | ImportWorkerRequest
@@ -118,7 +118,7 @@ interface Primary {
   compilerKey: string | null;
 }
 
-type PrimaryRequest =
+type WorkerRequest =
   | ImportWorkerRequest
   | RollingDiagnosticsRequest
   | LayoutPartsRequest
@@ -147,7 +147,8 @@ const NO_LAYOUT_MODULE =
 
 @injectable()
 export class ImportWorkerPool implements IImportWorkerPool {
-  private primary: Primary | null = null;
+  private primary: RequestWorker | null = null;
+  private artist: RequestWorker | null = null;
   private helpers: ReadonlyArray<Worker> = [];
   private helperFailed = false;
   private queue: Promise<unknown> = Promise.resolve();
@@ -197,7 +198,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     this.retire(primary, new ImportCancelled());
   }
 
-  private retire(primary: Primary, reason: Error): void {
+  private retire(primary: RequestWorker, reason: Error): void {
     if (this.primary === primary) this.primary = null;
     primary.worker.terminate();
     this.releaseHelpers();
@@ -205,11 +206,11 @@ export class ImportWorkerPool implements IImportWorkerPool {
   }
 
   private ask(
-    primary: Primary,
-    request: PrimaryRequest,
+    worker: RequestWorker,
+    request: WorkerRequest,
     transfer: Transferable[],
   ): Promise<ImportWorkerMessage> {
-    return Promise.race([primary.endpoint.request(request, transfer), primary.lost]);
+    return Promise.race([worker.endpoint.request(request, transfer), worker.lost]);
   }
 
   private async runAlone(
@@ -448,8 +449,8 @@ export class ImportWorkerPool implements IImportWorkerPool {
     request: Omit<ThumbnailRequest, "kind">,
     transfer: Transferable[],
   ): Promise<string> {
-    const primary = this.primary ?? this.startPrimary();
-    const response = await this.ask(primary, { ...request, kind: "thumbnail" }, transfer);
+    const artist = this.artist ?? this.startArtist();
+    const response = await this.ask(artist, { ...request, kind: "thumbnail" }, transfer);
     switch (response.kind) {
       case "thumbnail":
         return response.url;
@@ -536,7 +537,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
     primary.endpoint.post({ ...request, kind: "prefetchRecords" }, []);
   }
 
-  private async withCompiler(): Promise<{ primary: Primary; compiler: PostedCompiler }> {
+  private async withCompiler(): Promise<{ primary: RequestWorker; compiler: PostedCompiler }> {
     const generation = this.generation;
     const compiler = await this.postedCompiler();
     if (generation !== this.generation) throw new ImportCancelled();
@@ -581,26 +582,41 @@ export class ImportWorkerPool implements IImportWorkerPool {
     }
   }
 
-  private startPrimary(): Primary {
+  private startPrimary(): RequestWorker {
+    const primary = this.start((reason) => {
+      if (this.primary === primary) this.retire(primary, reason);
+    });
+    this.primary = primary;
+    return primary;
+  }
+
+  private startArtist(): RequestWorker {
+    const artist = this.start((reason) => {
+      if (this.artist === artist) this.artist = null;
+      artist.worker.terminate();
+      artist.lose(reason);
+    });
+    this.artist = artist;
+    return artist;
+  }
+
+  private start(onCrash: (reason: Error) => void): RequestWorker {
     const worker = this.createWorker();
     const { promise: lost, reject: lose } = Promise.withResolvers<never>();
     lost.catch(() => undefined);
-    const primary: Primary = {
+    const started: RequestWorker = {
       worker,
       endpoint: new RpcEndpoint(worker, IMPORT_PROTOCOL),
       lost,
       lose,
       compilerKey: null,
     };
-    worker.addEventListener("error", (event) => {
-      if (this.primary === primary) this.retire(primary, new Error(event.message));
-    });
-    primary.endpoint.listen((message) => this.notified(message));
-    this.primary = primary;
-    return primary;
+    worker.addEventListener("error", (event) => onCrash(new Error(event.message)));
+    started.endpoint.listen((message) => this.notified(message));
+    return started;
   }
 
-  private startHelpers(primary: Primary, compiler: PostedCompiler): void {
+  private startHelpers(primary: RequestWorker, compiler: PostedCompiler): void {
     this.releaseHelpers();
     const helpers = Array.from({ length: this.helperCount }, () => this.createWorker());
     const ports = helpers.map((helper) => {
