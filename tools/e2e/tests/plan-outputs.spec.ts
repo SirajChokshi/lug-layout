@@ -121,7 +121,11 @@ test("the hall's Main plan sheet states, in one title line, the verdict the plan
   const errors = Number(await tally.getAttribute("data-plan-errors"));
   const shown = (await tally.locator("[data-plan-verdict-text]").textContent()) ?? "";
   const texts = await mainSheetTexts(page);
-  const listed = Number(await panel.locator("[data-not-made]").getAttribute("data-not-made"));
+  const listed = Number(
+    await page
+      .locator(`.layout-checks [data-plan-check="${active}"] [data-not-made]`)
+      .getAttribute("data-not-made"),
+  );
   const notMadeYet = texts
     .slice(texts.indexOf("Not checked yet"))
     .filter((text) => text.startsWith("· ")).length;
