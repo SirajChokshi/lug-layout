@@ -766,7 +766,6 @@ export {
   type KernelModelAt,
   type KernelBranchSide,
   type KernelStrokeLine,
-  type KernelStrokeLinePiece,
   type KernelStrokeLines,
   type KernelFitMiss,
   type KernelTrainSection,
