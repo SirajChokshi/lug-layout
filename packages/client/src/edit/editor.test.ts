@@ -26361,7 +26361,7 @@ it("my own module with empty Technic holes at its edge snaps to a placed copy wh
   });
 }, 120_000);
 
-it("a group of my own models dragged by one without holes, beside a placed module whose empty Technic holes line up with another of them, offers the pins that fit those holes, and dropping the group adds them in the same undo step", async () => {
+it("a group of my own models dragged by one without holes, beside a placed module whose empty Technic holes line up with another of them, offers the pins that fit those holes, and dropping the group adds them in the same undo step as a join, while moving it on to bare ground joins nothing", async () => {
   const { editor, backend, frame } = await startPinEditor();
   const module = await importUserFile(
     editor,
@@ -26395,21 +26395,45 @@ it("a group of my own models dragged by one without holes, beside a placed modul
     },
     { timeout: 30_000 },
   );
+  const joinsBefore = editor.snapshot().joinSerial;
   editor.selectDragEnd(0, 0, 0);
   await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
   const dropped = posesOf(editor);
   const moved = editor.snapshot().history.undoDepth;
+  const joins = editor.snapshot().joinSerial - joinsBefore;
   const afterDrop = selectedItems(editor);
   editor.undo(0);
   const undone = posesOf(editor);
   const afterUndo = selectedItems(editor);
   editor.redo(0);
   const afterRedo = selectedItems(editor);
+  const joinsBeforeAway = editor.snapshot().joinSerial;
+  backend.aim(640, 600);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(2640, 600);
+  editor.selectDragMove(0, 0);
+  await frame();
+  editor.selectDragEnd(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  const away = posesOf(editor).filter((line) => line.startsWith(module) || line.startsWith(grip));
+  const awayJoins = editor.snapshot().joinSerial - joinsBeforeAway;
 
   const pin = dropped
     .find((line) => !line.startsWith(module) && !line.startsWith(grip))
     ?.split(" ")[0];
-  expect({ selected, afterDrop, afterUndo, afterRedo, hint, dropped, moved, undone }).toEqual({
+  expect({
+    selected,
+    afterDrop,
+    afterUndo,
+    afterRedo,
+    hint,
+    dropped,
+    moved,
+    joins,
+    undone,
+    away,
+    awayJoins,
+  }).toEqual({
     selected: [grip, module].toSorted(),
     afterDrop: [grip, module].toSorted(),
     afterUndo: [grip, module].toSorted(),
@@ -26422,7 +26446,10 @@ it("a group of my own models dragged by one without holes, beside a placed modul
       ...PIN_COLUMNS.map((z) => `${pin} 320,${z} y0`),
     ].toSorted(),
     moved: depth + 1,
+    joins: 1,
     undone: [`${module} 0,0 y0`, `${module} 2000,0 y0`, `${grip} 2000,600 y0`].toSorted(),
+    away: [`${module} 0,0 y0`, `${module} 2640,0 y0`, `${grip} 2640,600 y0`].toSorted(),
+    awayJoins: 0,
   });
 }, 120_000);
 
