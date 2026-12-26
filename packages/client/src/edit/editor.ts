@@ -619,6 +619,7 @@ import {
   PlaceableElementCounts,
   type ElementCounts,
 } from "../plan/real-elements-text.ts";
+import { partName, partTitles } from "../bom/part-labels.ts";
 import {
   OBSTACLE_RECT_FLOATS,
   REACHES,
@@ -11588,7 +11589,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private partTitle(partIndex: number): string {
     const part = this.catalog.parts()[partIndex];
-    return part ? `${part.id.replace(/^ldraw:/u, "")} ${part.title}` : `palette part ${partIndex}`;
+    return part ? partName(part.id, part.title) : `palette part ${partIndex}`;
   }
 
   private partClashes(): PartClash {
@@ -17308,13 +17309,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   private partNames(colors: ReadonlyArray<BundleColor>): PartNames {
     const parts = this.catalog.parts();
+    const holders = this.catalog.placeables();
     let titles: ReadonlyMap<string, string> | null = null;
     let colorNames: ReadonlyMap<number, string> | null = null;
     return {
       part: (partId) => {
-        titles ??= new Map(parts.map((part) => [part.id, part.title]));
-        const title = titles.get(partId)?.replaceAll(/\s+/gu, " ").trim() ?? "";
-        return title === "" ? null : title;
+        titles ??= partTitles(parts, holders);
+        return titles.get(partId) ?? null;
       },
       color: (ldrawColor) => {
         colorNames ??= new Map(colors.map((color) => [color.code, colorDisplayName(color.name)]));
