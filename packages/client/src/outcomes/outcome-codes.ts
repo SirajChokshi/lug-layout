@@ -87,6 +87,7 @@ export const REASON = {
   selectTwo: "lug:select-two",
   noGroupSelected: "lug:no-group-selected",
   noSwitchSelected: "lug:no-switch-selected",
+  severalSwitches: "lug:several-switches",
   notMovable: "lug:not-movable",
   dragging: "lug:dragging",
   notSelecting: "lug:not-selecting",
