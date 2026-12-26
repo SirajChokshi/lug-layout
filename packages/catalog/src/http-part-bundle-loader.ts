@@ -77,6 +77,7 @@ import type {
 } from "./part-bundle.ts";
 import { FetchPool, type FetchLane, type FetchPoolPolicy } from "./fetch-pool.ts";
 import { MeshPacks } from "./mesh-packs.ts";
+import { NO_GEOMETRY } from "./undrawn-part.ts";
 import type { ILinkProgress } from "./link-progress/link-progress.ts";
 import { markedBody, silenceBounded, type SilenceWatch } from "./link-progress/silence-watch.ts";
 import {
@@ -972,7 +973,8 @@ function toPartAsset(
     producedColor: part.displayColor?.ldraw,
     producedColors: part.producedColors,
     boundsMax: part.bounds.max,
-    mesh: readPartMesh(glb, part.id),
+    mesh:
+      glb.document.meshes[0]?.primitives.length === 0 ? NO_GEOMETRY : readPartMesh(glb, part.id),
     ...studArrays(part.id, glb.document.extras.studs, studPrimitiveNames),
     technic: glb.document.extras.technic ?? null,
     rolling: glb.document.extras.rolling ?? null,
