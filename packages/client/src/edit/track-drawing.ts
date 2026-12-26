@@ -4772,10 +4772,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return [bottom, top];
   }
 
-  private bandOf(yPlates: number, rise: number): LayingBand {
-    return this.bands.laying(Math.min(yPlates, yPlates + rise), Math.max(yPlates, yPlates + rise));
-  }
-
   pieceBlock(
     catalogIndex: number,
     placement: Pose16,
@@ -4785,44 +4781,52 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     movingOwners: ReadonlySet<number> = NO_OWNERS,
     frame: TrackFrame = WORLD_TRACK_FRAME,
   ): TrackBlock | null {
-    const band = this.bandOf(yPlates, rise).field;
-    const field = frame.id === WORLD_TRACK_FRAME.id ? band : band.inFrame(frame);
     const part = this.pieceByIndex(catalogIndex);
-    const joined =
-      frame.id === WORLD_TRACK_FRAME.id
-        ? this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving)
-        : this.joinedInFrame(field, part.def.connectors, placement, yPlates, frame);
-    const { outline, box } = this.headingOutline(part, placement.heading);
-    const studs = this.placementStuds(placement);
-    const xStuds = studs[0] ?? 0;
-    const zStuds = studs[1] ?? 0;
-    const skipping = this.skippedIds(field, moving, movingOwners);
-    const blocker =
-      rise === 0
-        ? this.meetingBlocker(
-            field,
-            part,
-            xStuds,
-            zStuds,
-            placement.heading,
-            yPlates,
-            outline,
-            box,
-            joined,
-            skipping,
-          )
-        : this.rampBlocker(
-            field,
-            catalogIndex,
-            placement,
-            yPlates,
-            rise,
-            outline,
-            box,
-            joined,
-            skipping,
-          );
-    return field.describe(blocker);
+    const low = Math.min(yPlates, yPlates + rise);
+    const high = Math.max(yPlates, yPlates + rise);
+    const headLdu = part.yLdu + part.meshY[1] - this.bands.bandTopLdu(GROUND_PLATES);
+    let bands = this.bands;
+    for (;;) {
+      const band = bands.laying(low, high).field;
+      const field = frame.id === WORLD_TRACK_FRAME.id ? band : band.inFrame(frame);
+      const joined =
+        frame.id === WORLD_TRACK_FRAME.id
+          ? this.joinedAt(field, part.def.connectors, placement, yPlates, rise, moving)
+          : this.joinedInFrame(field, part.def.connectors, placement, yPlates, frame);
+      const { outline, box } = this.headingOutline(part, placement.heading);
+      const studs = this.placementStuds(placement);
+      const xStuds = studs[0] ?? 0;
+      const zStuds = studs[1] ?? 0;
+      const skipping = this.skippedIds(field, moving, movingOwners);
+      const blocker =
+        rise === 0
+          ? this.meetingBlocker(
+              field,
+              part,
+              xStuds,
+              zStuds,
+              placement.heading,
+              yPlates,
+              outline,
+              box,
+              joined,
+              skipping,
+            )
+          : this.rampBlocker(
+              field,
+              catalogIndex,
+              placement,
+              yPlates,
+              rise,
+              outline,
+              box,
+              joined,
+              skipping,
+            );
+      const block = field.describe(blocker);
+      if (block !== null || bands !== this.bands || !(headLdu > 0)) return block;
+      bands = this.bands.reachingAbove(headLdu);
+    }
   }
 
   private joinedInFrame(
