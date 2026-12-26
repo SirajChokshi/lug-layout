@@ -78,6 +78,7 @@ import {
   regionHolds,
   outlineContains,
   trackInsertions,
+  type KernelEndFitOf,
   prepareTurnSequences,
   straightThrough,
   type InsertionEnds,
@@ -239,6 +240,7 @@ import type { HeldTrackPose, HeldTrackTurn } from "../connect/held-track-turn.ts
 import type {
   FramedTrackPiece,
   HeldTrackPiece,
+  ModelTrackEnds,
   TrackPartCount,
 } from "../connect/model-track-ends.ts";
 import { FieldClosures } from "./field-closures.ts";
@@ -643,10 +645,23 @@ interface ScoredInsertion {
   readonly hangs: number;
   readonly centreX: number;
   readonly centreZ: number;
+  readonly lineX: number;
+  readonly lineZ: number;
+  readonly acrossX: number;
+  readonly acrossZ: number;
+  readonly bypass: boolean;
 }
 
 function meetsAnotherTrack({ otherRuns, offJointStuds }: TrackInsertion): boolean {
   return otherRuns > 0 || offJointStuds !== null;
+}
+
+function bypassFaces(
+  { bypass, lineX, lineZ, acrossX, acrossZ }: ScoredInsertion,
+  xLdu: number,
+  zLdu: number,
+): boolean {
+  return bypass && (xLdu - lineX) * acrossX + (zLdu - lineZ) * acrossZ > 0;
 }
 
 function joinsAnotherRun({ insertion, blocked }: ScoredInsertion): boolean {
@@ -2207,6 +2222,72 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly pieceArrangements = new Map<number, TrackArrangement>();
   private readonly replacedKindsOf = new WeakMap<ReadonlySet<number>, ReadonlyArray<PieceCount>>();
   private readonly blueprintArrangements = new Map<string, TrackArrangement | null>();
+  private readonly modelArrangements = new WeakMap<ModelTrackEnds, TrackArrangement | null>();
+  private readonly endFitIds = new Map<string, number>();
+  private heldModelFits: Uint32Array | undefined = undefined;
+  private readonly modelFits = new WeakMap<ModelTrackEnds, Uint32Array>();
+  private modelEndFits(track: ModelTrackEnds): Uint32Array {
+    const known = this.modelFits.get(track);
+    if (known !== undefined) return known;
+    const fits = new Uint32Array(track.openEnds.length * 2);
+    const carried = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
+    const table = this.catalogEndFits();
+    track.openEnds.forEach((end, e) => {
+      const held = carried.find((piece) => piece.instance === end.instance);
+      if (held === undefined || end.connector === undefined) return;
+      const at = (table.start[held.catalogIndex] ?? 0) + end.connector * 2;
+      fits[e * 2] = table.words[at] ?? 0;
+      fits[e * 2 + 1] = table.words[at + 1] ?? 0;
+    });
+    this.modelFits.set(track, fits);
+    return fits;
+  }
+
+  private readonly endFitOf: KernelEndFitOf = (placement, connector, out) => {
+    const fits = this.catalogEndFits();
+    const piece = this.combined.piece(placement);
+    const at = (fits.start[piece] ?? 0) + connector * 2;
+    out[0] = fits.words[at] ?? 0;
+    out[1] = fits.words[at + 1] ?? 0;
+  };
+
+  private catalogFits: {
+    readonly start: Uint32Array;
+    readonly words: Uint32Array;
+    readonly pieces: ReadonlyArray<TrackPiece>;
+  } | null = null;
+
+  private catalogEndFits(): { readonly start: Uint32Array; readonly words: Uint32Array } {
+    const known = this.catalogFits;
+    if (known !== null && known.pieces === this.pieces) return known;
+    const ids = new Map<string, number>();
+    const idOf = (name: string): number => {
+      const found = ids.get(name);
+      if (found !== undefined) return found;
+      const id = ids.size + 1;
+      ids.set(name, id);
+      return id;
+    };
+    const start = new Uint32Array(this.pieces.length + 1);
+    let count = 0;
+    this.pieces.forEach((piece, p) => {
+      start[p] = count;
+      count += piece.connectors.length * 2;
+    });
+    start[this.pieces.length] = count;
+    const words = new Uint32Array(count);
+    this.pieces.forEach((piece, p) => {
+      piece.connectors.forEach((connector, c) => {
+        if (!connector.railPart) return;
+        const at = (start[p] ?? 0) + c * 2;
+        words[at] = idOf(`system:${piece.system}`);
+        words[at + 1] = idOf(`rail:${connector.railPart}`);
+      });
+    });
+    this.catalogFits = { start, words, pieces: this.pieces };
+    return this.catalogFits;
+  }
+
   private readonly sketches = new WeakMap<TrackArrangement, string | null>();
   private readonly bands: TrackBands;
   private framed: Array<Float64Array | null> = [];
@@ -7204,6 +7285,39 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
   }
 
+  modelInsertion(track: ModelTrackEnds, xLdu: number, zLdu: number): PieceSnap | null {
+    const arrangement = this.modelArrangement(track);
+    if (arrangement === null) return null;
+    this.heldModelFits = this.modelEndFits(track);
+    try {
+      return this.insertionAt(arrangement, 0, xLdu, zLdu, null);
+    } finally {
+      this.heldModelFits = undefined;
+    }
+  }
+
+  private modelArrangement(track: ModelTrackEnds): TrackArrangement | null {
+    const known = this.modelArrangements.get(track);
+    if (known !== undefined) return known;
+    const carried = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
+    const whole =
+      carried.length > 0 &&
+      track.openEnds.length > 0 &&
+      track.unidentified.length === 0 &&
+      carried.every((piece) => this.byCatalogIndex.has(piece.catalogIndex));
+    const made = whole
+      ? {
+          pieces: carried.map((piece) => ({
+            piece: piece.catalogIndex,
+            placement: piece.placement,
+          })),
+          ends: track.openEnds.map((end) => end.pose),
+        }
+      : null;
+    this.modelArrangements.set(track, made);
+    return made;
+  }
+
   blueprint(
     blueprint: TrackBlueprint,
     size: number,
@@ -7690,6 +7804,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.combined,
       this.layout.count,
       under,
+      this.endFitOf,
     );
     if (straight === null) return CURVED_SHORTFALL;
     if (straight.kind === "ramp") return RAMP_SHORTFALL;
@@ -7779,6 +7894,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   cutInsOnto(
     through: number,
     arrangements: ReadonlyArray<TrackArrangement>,
+    modelFits?: Uint32Array,
   ): ReadonlyArray<ReadonlyArray<TrackInsertion>> {
     return trackInsertions(
       this.kernel(),
@@ -7787,11 +7903,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.layout.count,
       through,
       arrangements,
+      this.endFitOf,
+      modelFits,
     );
   }
 
-  private cutIns(through: number, arrangement: TrackArrangement): ReadonlyArray<TrackInsertion> {
-    return this.cutInsOnto(through, [arrangement])[0] ?? NO_CUT_INS;
+  private cutIns(
+    through: number,
+    arrangement: TrackArrangement,
+    modelFits?: Uint32Array,
+  ): ReadonlyArray<TrackInsertion> {
+    return this.cutInsOnto(through, [arrangement], modelFits)[0] ?? NO_CUT_INS;
   }
 
   private insertionsNear(
@@ -7810,8 +7932,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     );
     for (let k = 0; k < count; k++) {
       const through = this.nearPieces[k] ?? 0;
-      const between = this.insertionsThrough(arrangement, through).filter(({ insertion }) =>
-        meetsAnotherTrack(insertion),
+      const between = this.insertionsThrough(arrangement, through).filter(
+        (scored) => meetsAnotherTrack(scored.insertion) || bypassFaces(scored, xLdu, zLdu),
       );
       if (between.length > 0) return between;
     }
@@ -7872,17 +7994,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     const known = this.scoredThrough.get(through);
     if (known) return known;
-    const scored = this.cutIns(through, arrangement).map((insertion): ScoredInsertion => {
-      const { placement, yPlates, replaces } = insertion;
-      const centre = this.arrangementCentre(arrangement, placement);
-      return {
-        insertion,
-        blocked: this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null,
-        hangs: this.hangingPieces(arrangement, placement, yPlates),
-        centreX: centre.x,
-        centreZ: centre.z,
-      };
-    });
+    const scored = this.cutIns(through, arrangement, this.heldModelFits).map(
+      (insertion): ScoredInsertion => {
+        const { placement, yPlates, replaces } = insertion;
+        const centre = this.arrangementCentre(arrangement, placement);
+        const at = poseLdu(insertion.line);
+        const along = zeta16Direction(insertion.line.heading);
+        return {
+          insertion,
+          blocked: this.arrangementBlock(arrangement, placement, yPlates, replaces) !== null,
+          hangs: this.hangingPieces(arrangement, placement, yPlates),
+          centreX: centre.x,
+          centreZ: centre.z,
+          lineX: at.x,
+          lineZ: at.z,
+          acrossX: insertion.bypass * -along.z,
+          acrossZ: insertion.bypass * along.x,
+          bypass: insertion.bypass !== 0,
+        };
+      },
+    );
     this.scoredThrough.set(through, scored);
     return scored;
   }
