@@ -4152,11 +4152,16 @@ const MOST_MERGED_VEHICLE_BYTES = 24_000_000;
 const HEAVY_TRIANGLES = 550;
 const HEAVY_PARTS = 40;
 const HEAVY_VEHICLES = 13;
+const MOST_MERGING_FRAMES = 60;
 const HEAVY_ROW_CHUNKS = 30;
 const HEAVY_ROW_CHUNKS_APART_LDU = CHUNK_LDU / 8;
 const HEAVY_ROW_LEAVES_MID_LDU = 11 * CHUNK_LDU;
 const HEAVY_SQUARE_CHUNKS = 5;
 const HEAVY_SQUARE_VIEW_RISE = 3_000;
+const HALF_FITTING_CHUNKS = 16;
+const SMALL_ROW_CHUNKS_PAST_BIG_SHARE = 17;
+const HEAVY_NEIGHBOUR_LDU = 4.5 * CHUNK_LDU;
+const CLOSE_TO_HEAVY_CHUNK_LDU = 300;
 const OUT_OF_SIGHT_LDU = 1_000 * CHUNK_LDU;
 
 const CLEAR_RED = 36;
@@ -4219,8 +4224,8 @@ function handedAndSeeThroughChunk(owner = 0): ChunkInstances {
   };
 }
 
-function partlyVoxelizedChunk(): ChunkInstances {
-  const chunk = handedAndSeeThroughChunk();
+function partlyVoxelizedChunk(originX = 0): ChunkInstances {
+  const chunk = { ...handedAndSeeThroughChunk(), originX };
   return {
     ...chunk,
     voxelized: Uint8Array.from(chunk.partIndex, (shape) => (shape === 0 ? 1 : 0)),
@@ -4231,6 +4236,20 @@ function rest(backend: ThreeSceneBackend): void {
   backend.renderFrame(frameStats());
   vi.advanceTimersByTime(WELL_PAST_REST_MS);
   backend.renderFrame(frameStats());
+}
+
+function mergedFrameByFrame(backend: ThreeSceneBackend, mostFrames: number): number[] {
+  drawUntilRest(backend);
+  vi.advanceTimersByTime(WELL_PAST_REST_MS);
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => ++now);
+  const merged: number[] = [];
+  while (backend.needsFrame() && merged.length < mostFrames) {
+    backend.renderFrame(frameStats());
+    merged.push(mergedMeshes(backend).length);
+  }
+  clock.mockRestore();
+  return merged;
 }
 
 function shownMeshes(group: Object3D): Mesh[] {
@@ -4478,6 +4497,65 @@ describe("a mid or far chunk whose rows have rested", () => {
     expect(disposed).toHaveBeenCalledOnce();
   });
 
+  it("merges a few milliseconds a frame, drawing its rows until the whole mesh is ready", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, handedAndSeeThroughChunk());
+    backend.renderFrame(frameStats());
+    const atRest = drawnPartTriangles(chunkMeshes(backend));
+    const merged = mergedFrameByFrame(backend, MOST_MERGING_FRAMES);
+
+    expect(merged.length).toBeGreaterThan(3);
+    expect(merged.length).toBeLessThan(MOST_MERGING_FRAMES);
+    expect(merged.slice(0, -1)).toEqual(merged.slice(1).map(() => 0));
+    expect(merged.at(-1)).toBe(1);
+    expect(drawnPartTriangles(chunkMeshes(backend))).toEqual(atRest);
+  });
+
+  it.each<{
+    readonly how: string;
+    readonly from: ChunkTier;
+    readonly change: (backend: ThreeSceneBackend) => void;
+  }>([
+    {
+      how: "is edited",
+      from: "mid",
+      change: (backend) => backend.setChunk(1, partlyVoxelizedChunk(HANDED_REBUILD_SHIFT_LDU)),
+    },
+    {
+      how: "goes from mid to far",
+      from: "mid",
+      change: (backend) => backend.forceTier("far"),
+    },
+    {
+      how: "comes from far to mid",
+      from: "far",
+      change: (backend) => backend.forceTier("mid"),
+    },
+    {
+      how: "is drawn near and then at mid again",
+      from: "mid",
+      change: (backend) => {
+        backend.forceTier("near");
+        backend.forceTier("mid");
+      },
+    },
+  ])("merges the rows it then draws when it $how halfway through merging", ({ from, change }) => {
+    const backend = restingBackend();
+    backend.forceTier(from);
+    backend.setChunk(1, partlyVoxelizedChunk());
+    const halfway = mergedFrameByFrame(backend, 2);
+    change(backend);
+    const rows = chunkMeshes(backend);
+    const expected = { kinds: drawnKinds(rows), triangles: drawnPartTriangles(rows) };
+    rest(backend);
+
+    const drawn = chunkMeshes(backend);
+    expect(halfway).toEqual([0, 0]);
+    expect(expected.kinds.merged).toBe(0);
+    expect(drawnKinds(drawn)).toEqual({ ...expected.kinds, merged: 1, plainRows: 0 });
+    expect(drawnPartTriangles(drawn)).toEqual(expected.triangles);
+  });
+
   it("draws its merged mesh again on returning to mid, and disposes it once when the chunk is removed", () => {
     const backend = restingBackend();
     backend.setChunk(1, handedAndSeeThroughChunk());
@@ -4534,6 +4612,87 @@ describe("a mid or far chunk whose rows have rested", () => {
     expect(first.bytes).toBeLessThanOrEqual(MOST_MERGED_BYTES);
     expect(second.shown).toBe(first.shown);
     expect(second.bytes).toBeLessThanOrEqual(MOST_MERGED_BYTES);
+  });
+
+  it("leaves the last quarter of the budget to small rows", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    const chunkOfRowsOf = (instances: number) =>
+      chunkWith(parts.flatMap((_, i) => Array.from({ length: instances }, () => ({ part: i }))));
+    const mergedBytesWith = (chunks: number, chunk: ChunkInstances, firstKey: number) => {
+      for (let i = 0; i < chunks; i++) backend.setChunk(firstKey + i, chunk);
+      rest(backend);
+      return mergedMeshes(backend).reduce((sum, { geometry }) => sum + geometryBytes(geometry), 0);
+    };
+
+    const big = mergedBytesWith(6, chunkOfRowsOf(4), 0);
+    const withSmall = mergedBytesWith(12, chunkOfRowsOf(1), 6);
+
+    expect(big).toBeGreaterThan(MOST_MERGED_BYTES / 2);
+    expect(big).toBeLessThanOrEqual(MOST_MERGED_BYTES * 0.75);
+    expect(withSmall).toBeGreaterThan(MOST_MERGED_BYTES * 0.9);
+    expect(withSmall).toBeLessThanOrEqual(MOST_MERGED_BYTES);
+  });
+
+  it("merges the rows a chunk had to leave out once there is room for all of them", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    const chunk = chunkWith(
+      parts.flatMap((_, i) => (i < HEAVY_PARTS / 2 ? [{ part: i }, { part: i }] : [{ part: i }])),
+    );
+    const keys = Array.from({ length: HALF_FITTING_CHUNKS }, (_, key) => key);
+    const drawnBy = (key: number) => {
+      const kinds = drawnKinds(shownMeshes(placedRecord(backend, key).group));
+      return { merged: kinds.merged, rows: kinds.plainRows };
+    };
+    for (const key of keys) backend.setChunk(key, chunk);
+    rest(backend);
+    const crowded = keys.map(drawnBy).filter(({ merged, rows }) => merged > 0 && rows > 0);
+    const first = keys.slice(0, HALF_FITTING_CHUNKS / 2);
+    const left = keys.slice(HALF_FITTING_CHUNKS / 2);
+
+    for (const key of first) backend.deleteChunk(key);
+    rest(backend);
+
+    expect(crowded.length).toBeGreaterThan(1);
+    expect(left.map(drawnBy)).toEqual(left.map(() => ({ merged: 1, rows: 0 })));
+  });
+
+  it("keeps a hidden merged mesh when dropping it wouldn't make room for a big row", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    backend.forceTier(null);
+    const smallRows = chunkWith(parts.map((_, i) => ({ part: i })));
+    const bigRows = chunkWith([0, 0, 1, 1].map((shape) => ({ part: shape })));
+    const lookFrom = (x: number, y: number) => {
+      showView(backend, x, y, 1, x, 0, 0);
+      rest(backend);
+    };
+    const kept = () => {
+      const { group, tier } = placedRecord(backend, 0);
+      return { tier, held: group.children.filter(isMergedMesh) };
+    };
+    backend.setChunk(0, smallRows);
+    for (let key = 1; key <= SMALL_ROW_CHUNKS_PAST_BIG_SHARE; key++) {
+      backend.setChunk(key, { ...smallRows, originX: HEAVY_NEIGHBOUR_LDU });
+    }
+    lookFrom(HEAVY_NEIGHBOUR_LDU / 2, HEAVY_NEIGHBOUR_LDU / 2);
+    const atMid = kept();
+    lookFrom(0, CLOSE_TO_HEAVY_CHUNK_LDU);
+    const near = kept();
+
+    backend.setChunk(SMALL_ROW_CHUNKS_PAST_BIG_SHARE + 1, {
+      ...bigRows,
+      originX: HEAVY_NEIGHBOUR_LDU,
+    });
+    rest(backend);
+
+    expect(near.tier).not.toBe(atMid.tier);
+    expect(atMid.held).toHaveLength(1);
+    expect(kept()).toEqual(near);
+    expect(near.held).toEqual(expect.arrayContaining(atMid.held));
+    const added = placedRecord(backend, SMALL_ROW_CHUNKS_PAST_BIG_SHARE + 1).group;
+    expect(added.children.filter(isMergedMesh)).toEqual([]);
   });
 
   it("merges a chunk that found no room once chunks that had it leave mid", () => {
