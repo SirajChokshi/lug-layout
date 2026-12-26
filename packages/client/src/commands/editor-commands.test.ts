@@ -2,10 +2,14 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { EditorSnapshot } from "../edit/editor.ts";
+import type { TrackDragView } from "../edit/track-drag.ts";
+import type { TrackPieceView, TrackView } from "../edit/track-edit-session.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { EDITOR } from "../tokens.ts";
 import {
   COMMANDS,
+  commandBlocker,
   commandEnabled,
   commandForKey,
   commandsForKey,
@@ -361,4 +365,53 @@ describe("showcase view keys", () => {
       expect([acting(input, false), acting(input, true)]).toEqual([editing, showcase]);
     },
   );
+});
+
+const LAYING_ON: ReadonlyArray<CommandId> = [
+  "extend-straight",
+  "extend-right",
+  "extend-preview",
+  "extend-left",
+];
+
+function drawing(track: Partial<TrackView>): EditorSnapshot {
+  return {
+    ...readyEditor(),
+    mode: "track",
+    track: { openEnds: 0, held: null, drag: null, extend: null, ...track } as TrackView,
+  };
+}
+
+function answers(snapshot: EditorSnapshot): ReadonlyArray<string> {
+  return [
+    ...new Set(
+      LAYING_ON.map((id) => {
+        const block = commandBlocker(id, snapshot);
+        return block ? reasonText(block.reason) : "acts";
+      }),
+    ),
+  ];
+}
+
+describe("the keys that lay on from a track end", () => {
+  it("say what to do instead when there is no end to lay on from: start a line on a table with no open end, put a held piece down, finish a drag, and outside the track tool press T", () => {
+    expect({
+      noOpenEnd: answers(drawing({})),
+      holding: answers(drawing({ openEnds: 2, held: {} as TrackPieceView })),
+      dragging: answers(drawing({ openEnds: 2, drag: {} as TrackDragView })),
+      endsToPick: answers(drawing({ openEnds: 2 })),
+      selecting: answers({ ...drawing({ openEnds: 2 }), mode: "select" }),
+    }).toEqual({
+      noOpenEnd: [
+        "there's no open track end: drag across the table to lay track, or pick a track piece from the library",
+      ],
+      holding: ["put the held piece down first: press Esc"],
+      dragging: ["finish the drag first"],
+      endsToPick: [
+        "acts",
+        "drag across the table to lay track, or click an open end's arrow to extend it",
+      ],
+      selecting: ["no open track end is picked: press T and point at an end"],
+    });
+  });
 });
