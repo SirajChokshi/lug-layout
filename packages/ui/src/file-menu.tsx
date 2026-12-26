@@ -34,6 +34,15 @@ function plural(count: number, one: string, many: string): string {
   return `${integer.format(count)} ${count === 1 ? one : many}`;
 }
 
+export function keepsUnsavedWorld(editor: Pick<IEditor, "snapshot">): boolean {
+  const { storageError, unsavedEdits, world } = editor.snapshot();
+  return (
+    storageError !== null &&
+    unsavedEdits &&
+    !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)
+  );
+}
+
 export function exportWorldFile(editor: IEditor): void {
   void editor.exportWorld().then((exported) => {
     try {
@@ -178,12 +187,7 @@ export function useFileCommands(
       });
       return;
     }
-    const { storageError, placements, world } = editor.snapshot();
-    if (
-      storageError !== null &&
-      placements > 0 &&
-      !window.confirm(`Replace unsaved "${world?.name ?? ""}"?`)
-    ) {
+    if (keepsUnsavedWorld(editor)) {
       input.value = "";
       return;
     }

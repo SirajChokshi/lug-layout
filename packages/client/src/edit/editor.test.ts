@@ -6574,6 +6574,14 @@ async function worldKeepingShed(factory: IDBFactory) {
   return { ...held, shed, imports, listed, libraryIn, authored: layeredPoses(authoring.editor) };
 }
 
+async function forgetModelFiles(factory: IDBFactory): Promise<void> {
+  const files = await openedDatabase(factory, "brr-imports");
+  const clearing = files.transaction("files", "readwrite");
+  clearing.objectStore("files").clear();
+  await new Promise((resolve) => clearing.addEventListener("complete", resolve));
+  files.close();
+}
+
 describe("a reopened world whose own models are still importing", () => {
   const OPENING_TABLE = { minX: -1600, minZ: 320, maxX: 1600, maxZ: 2240 };
 
@@ -7145,11 +7153,7 @@ describe("a reopened world whose own models are still importing", () => {
   it("doesn't say it saved a world again when the file of one of its models was never stored here", async () => {
     const factory = new IDBFactory();
     await authoredWorld(factory);
-    const files = await openedDatabase(factory, "brr-imports");
-    const clearing = files.transaction("files", "readwrite");
-    clearing.objectStore("files").clear();
-    await new Promise((resolve) => clearing.addEventListener("complete", resolve));
-    files.close();
+    await forgetModelFiles(factory);
     const { editor } = await heldEditor(factory, Promise.resolve());
     await modelsIn(editor);
     const told = editor.snapshot().fileError;
@@ -7159,6 +7163,44 @@ describe("a reopened world whose own models are still importing", () => {
     expect(editor.snapshot().fileError).toBe(told);
     expect(await editor.newWorld("Next")).toBe(true);
     expect(editor.snapshot().fileError).toBeNull();
+  }, 240_000);
+
+  it("exports a world with a model whose file this browser no longer has, says so, and opens that export with the model not loaded, or drawn in a browser that has its file", async () => {
+    const factory = new IDBFactory();
+    const { cottage, authored } = await authoredWorld(factory);
+    await forgetModelFiles(factory);
+    const { editor, container } = await heldEditor(factory, Promise.resolve());
+    await modelsIn(editor);
+
+    const exported = await editor.exportWorld();
+    exported.delivered();
+    const said = saidLast(container.get(OUTCOMES));
+    const { editor: without } = await heldEditor(new IDBFactory(), Promise.resolve());
+    const openedWithout = await without.importWorld(exported.bytes);
+    const { editor: having } = await storingEditor(new IDBFactory());
+    await importUserFile(having, "my-cottage.mpd", userFileWithOwnPart("my-cottage.mpd", CC_BY_4));
+    const openedHaving = await having.importWorld(exported.bytes);
+    await modelsIn(having);
+
+    const model = cottage.slice("import:".length, "import:".length + 8);
+    expect(said).toEqual({
+      status: "partly-applied",
+      headline: `Exported "World 1" to ${exported.fileName}, skipped 1 file`,
+      detail: `this browser doesn't have the file of imported model ${model}, so the export keeps where it stands and lists it as not loaded`,
+    });
+    expect({
+      openedWithout,
+      drawnWithout: layeredPoses(without).length,
+      notLoaded: without.snapshot().unloaded.map(({ what }) => what),
+      openedHaving,
+      drawnHaving: layeredPoses(having),
+    }).toEqual({
+      openedWithout: true,
+      drawnWithout: authored.length - 1,
+      notLoaded: [expect.stringContaining(`imported model ${model}`)],
+      openedHaving: true,
+      drawnHaving: authored,
+    });
   }, 240_000);
 
   it("opens a world without the one model that can't be placed any more, naming it and keeping it in the file, and carries none of that world's models into the next world opened", async () => {
@@ -7274,17 +7316,66 @@ describe("a reopened world whose own models are still importing", () => {
     });
   }, 240_000);
 
-  it("reports a world that can't finish opening, because a model's stored file can't be read while it opens, as the reopen's outcome", async () => {
+  it("opens a world for editing while the browser can't read one of its model files, naming that model as not loaded, and draws it again once the file can be read", async () => {
     const factory = new IDBFactory();
-    await authoredWorld(factory);
-    const read = Promise.withResolvers<undefined>();
+    const { cottage, authored } = await authoredWorld(factory);
+    const { editor, backend, container } = await heldEditor(
+      factory,
+      Promise.resolve(),
+      undefined,
+      undefined,
+      (bound) => {
+        vi.spyOn(bound.get(WORLD_REPOSITORY), "importedFile").mockRejectedValue(
+          new Error("Failed to read large IndexedDB value"),
+        );
+      },
+    );
+    await modelsIn(editor);
+    const { readOnly, unloaded, fileError } = editor.snapshot();
+    await placer(editor, backend)(BASEPLATE, 1280, 1280);
+    await vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { save: "saved", placements: 3 },
+      }),
+    );
+    const [world] = await container.get(WORLD_REPOSITORY).list();
+    const stored = await container.get(WORLD_REPOSITORY).read(world?.id ?? "");
+    const later = await heldEditor(factory, Promise.resolve());
+    await modelsIn(later.editor);
+    const model = `imported model ${cottage.slice("import:".length, "import:".length + 8)}`;
+
+    expect({
+      readOnly,
+      unloaded: unloaded.map(({ what }) => what),
+      fileError,
+      models: stored.ok && stored.value.manifest.models,
+      drawnLater: layeredPoses(later.editor),
+    }).toEqual({
+      readOnly: false,
+      unloaded: [expect.stringContaining(model)],
+      fileError: `"World 1" opened without some of its models: the file of ${model} can't be read here: Failed to read large IndexedDB value (tried again the next time it opens). They stay in the world, and what they place is listed as not loaded in the World section.`,
+      models: [cottage.slice("import:".length)],
+      drawnLater: expect.arrayContaining([...authored]),
+    });
+  }, 240_000);
+
+  it("reports a world that can't finish opening, because its models' numbers can't be read while it opens, as the reopen's outcome", async () => {
+    const factory = new IDBFactory();
+    const { cottage, container: authoring } = await authoredWorld(factory);
+    const files = authoring.get(WORLD_REPOSITORY);
+    const stored = await files.importedFile(cottage.slice("import:".length));
+    if (!stored) throw new Error("the cottage's file wasn't stored");
+    const { number: _unnumbered, ...asOlderVersionsStored } = stored;
+    await files.putImportedFiles([asOlderVersionsStored]);
+    const read = Promise.withResolvers<never>();
     const { editor, container } = await heldEditor(
       factory,
       Promise.resolve(),
       undefined,
       undefined,
       (bound) => {
-        vi.spyOn(bound.get(WORLD_REPOSITORY), "importedFile").mockReturnValue(read.promise);
+        vi.spyOn(bound.get(WORLD_REPOSITORY), "importNames").mockReturnValue(read.promise);
       },
     );
     const outcomes = container.get(OUTCOMES);
@@ -12360,6 +12451,68 @@ it("keeps layout pieces authored between whole LDU at their exact offsets from t
   );
 
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(FRACTION_YARD_AS_AUTHORED);
+}, 240_000);
+
+const MY_MIXED_YARD = [
+  "0 FILE my-mixed-yard.mpd",
+  "0 My mixed yard: a tower turned 45 degrees, a hut half an LDU off it and a crate in line with it",
+  "0 Name: my-mixed-yard.mpd",
+  "0 Author: lug-layout test",
+  "1 16 0 0 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 tower.ldr",
+  "1 16 200.5 0 0 1 0 0 0 1 0 0 0 1 hut.ldr",
+  "1 16 400 0 0 1 0 0 0 1 0 0 0 1 crate.ldr",
+  "0",
+  "0 FILE tower.ldr",
+  "0 Tower",
+  "0 Name: tower.ldr",
+  "0 Author: lug-layout test",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0",
+  "0 FILE hut.ldr",
+  "0 Hut",
+  "0 Name: hut.ldr",
+  "0 Author: lug-layout test",
+  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0",
+  "0 FILE crate.ldr",
+  "0 Crate",
+  "0 Name: crate.ldr",
+  "0 Author: lug-layout test",
+  "1 6 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("stores, exports and reopens every piece of a user's layout file, also one that a framed copy stood in for before it was kept as drawn", async () => {
+  const factory = new IDBFactory();
+  const saving = await storingEditor(factory);
+  const held = await saving.editor.importLayoutFile({
+    name: "my-mixed-yard.mpd",
+    bytes: new TextEncoder().encode(MY_MIXED_YARD),
+  });
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(saving.editor.snapshot().placements).toBe(3), { timeout: 60_000 });
+  await vi.waitFor(() => expect(saving.editor.snapshot().unsavedEdits).toBe(false));
+  const exported = await saving.editor.exportWorld().then(({ bytes }) => bytes.length > 0, String);
+  const reopened = await storingEditor(factory);
+  await vi.waitFor(() => expect(reopened.editor.snapshot().opening).toBeNull(), {
+    timeout: 60_000,
+  });
+  const { placements, unloaded } = reopened.editor.snapshot();
+
+  expect({ held, exported, placements, unloaded }).toEqual({
+    held: true,
+    exported: true,
+    placements: 3,
+    unloaded: [],
+  });
 }, 240_000);
 
 const SHED_OFF_GRID = [0.5, 0];

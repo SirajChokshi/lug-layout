@@ -26,6 +26,7 @@ import type { PersistentStorage } from "./persistent-storage.ts";
 import { storageModule } from "./storage.module.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE, WORLD_REPOSITORY } from "./tokens.ts";
 import {
+  DELETED_WORLDS_DATABASE,
   IMPORT_DATABASE,
   WORLD_INDEX_DATABASE,
   contentSha256,
@@ -90,7 +91,7 @@ function archivePlacing(
   };
 }
 
-it("carries each placed model file under its content hash, and one the world keeps unplaced, and refuses one that is altered, missing, or neither placed nor kept", async () => {
+it("carries each placed model file under its content hash, and one the world keeps unplaced, refuses one that is altered or neither placed nor kept, and reads the world without one that is missing", async () => {
   const repository = new IndexedDbWorldRepository(NO_DATABASE, null);
   const road = await modelFile("custom road.ldr", "0 Road\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n");
   const modular = await modelFile(
@@ -114,10 +115,18 @@ it("carries each placed model file under its content hash, and one the world kee
     "does not hash to the SHA-256 in its path",
   );
 
-  const missing = await repository.readArchive(repository.packArchive(archivePlacing([road], [])));
-  expect(missing.ok ? [] : missing.issues.map((issue) => issue.message)).toEqual([
-    "is used by a placement but missing",
-  ]);
+  const missing = await repository.readArchive(
+    repository.packArchive(archivePlacing([road, modular], [modular])),
+  );
+  expect(
+    missing.ok && {
+      placed: missing.value.shards.flatMap((shard) => shard.placements.map(({ ref }) => ref)),
+      carried: missing.value.imports,
+    },
+  ).toEqual({
+    placed: [importRef(road.sha256), importRef(modular.sha256)],
+    carried: [modular],
+  });
 
   const unplaced = await repository.readArchive(
     repository.packArchive(archivePlacing([road], [road, modular])),
@@ -1006,6 +1015,44 @@ it("refuses a version past the most a world keeps until one is deleted", async (
   expect(await worlds.versions(id)).toHaveLength(20);
   await worlds.removeVersion(id, 7);
   expect((await worlds.saveVersion(id, "One more")).name).toBe("One more");
+});
+
+it.each([
+  ["one stored world", (broken: string) => worldDatabaseName(broken), ["Fine"]],
+  ["the record of deleted worlds", () => DELETED_WORLDS_DATABASE, ["Fine", "Broken"]],
+])(
+  "lists every world it can read again when the world list is gone and %s can't be opened",
+  async (_, unreadable, names) => {
+    const factory = new IDBFactory();
+    const worlds = repositoryOn(factory);
+    const { id: broken } = await worlds.create({ ...HEADER, name: "Broken" }, [], []);
+    await worlds.create({ ...HEADER, name: "Fine" }, [], []);
+    await deleteDatabase(factory, WORLD_INDEX_DATABASE);
+    const refused = unreadable(broken);
+    const open = factory.open.bind(factory);
+    vi.spyOn(factory, "open").mockImplementation((name, version) => {
+      if (name === refused) throw new DOMException("The disk can't be read.", "UnknownError");
+      return open(name, version);
+    });
+
+    const relisted = await worlds.relistStored().then(() => "done", String);
+
+    expect({ relisted, listed: (await worlds.list()).map(({ name }) => name).toSorted() }).toEqual({
+      relisted: "done",
+      listed: names.toSorted(),
+    });
+  },
+);
+
+it("leaves the worlds already on the list as they were when it lists the others again", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  await worlds.create({ ...HEADER, name: "First" }, [], []);
+  await worlds.create({ ...HEADER, name: "Second" }, [], []);
+  const before = await worlds.list();
+
+  await worlds.relistStored();
+
+  expect(await worlds.list()).toEqual(before);
 });
 
 it("keeps a world's named versions when deleting its database fails and the delete is rolled back", async () => {
