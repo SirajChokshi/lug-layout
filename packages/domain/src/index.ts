@@ -137,6 +137,9 @@ export {
   type TrackPieceRef,
 } from "./rail/consist-layout.ts";
 export {
+  AIM_X,
+  AIM_Z,
+  RAIL_AIM_FLOATS,
   RAIL_SPOT_FLOATS,
   RailNetwork,
   RailRun,
@@ -684,10 +687,10 @@ export {
   type RestModel,
   type RestVerdict,
 } from "./connect/kernel-rest-faces.ts";
+export { layoutExportsFrom, type LayoutExports } from "./layout-exports.ts";
 export {
   ENVELOPE_BOX_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
-  LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   TILING_TILE_WORDS,
   type TilingCover,
@@ -704,7 +707,6 @@ export {
   MODEL_TRACK,
   MODEL_TRACK_CATALOG,
   MODEL_VOLUMES,
-  layoutExportsFrom,
   type KernelBogie,
   KernelChanges,
   FOOTPRINT_SEGMENT_FLOATS,
@@ -786,8 +788,6 @@ export {
   type FaceColumns,
   type KernelShapes,
   type StagedShapeCounts,
-  type LayoutExportName,
-  type LayoutExports,
   type KernelHeld,
   type PartLoad,
   type LayoutPluginInfo,
