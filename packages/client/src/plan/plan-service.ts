@@ -3,6 +3,7 @@ import type { RealSetMatch } from "@brr/schema/bundle";
 import {
   lowestFreeName,
   PLAN_NOUN,
+  type CoverageKernel,
   BOX_MAX_X,
   BOX_MAX_Y,
   BOX_MAX_Z,
@@ -86,8 +87,8 @@ import {
 } from "@brr/schema/world";
 import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } from "@brr/render";
 import { inject, injectable } from "inversify";
-import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
-import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
+import { isLayoutPending, type LayoutLink } from "../layout/layout-link.ts";
+import { LAYOUT_LINK } from "../tokens.ts";
 import { unusedName } from "../edit/numbered-name.ts";
 import { reasonLine } from "../outcomes/reason-text.ts";
 import {
@@ -171,6 +172,12 @@ export type PlanPatch = Partial<
 export type TableInput = Omit<PlanTable, "id" | "number" | "typeId" | "owner">;
 export type TableTypeInput = Omit<TableType, "id">;
 export type VenueInput<L extends VenueList> = Omit<VenueItems[L], "id">;
+export type TablePatch = Omit<Partial<TableInput>, "rect"> & {
+  readonly rect?: Readonly<Partial<MmRect>>;
+};
+export type VenuePatch<L extends VenueList> = Omit<Partial<VenueInput<L>>, "rect"> & {
+  readonly rect?: Readonly<Partial<MmRect>>;
+};
 
 export interface DrawnTable {
   readonly planId: string;
@@ -194,6 +201,8 @@ export interface SupportVerdicts {
   readonly notHeld: ReadonlySet<number>;
   readonly unmeasured: ReadonlySet<number>;
 }
+
+export type PlanEditScope = (notify: () => void) => void;
 
 export interface IPlanService {
   subscribe(listener: () => void): () => void;
@@ -256,13 +265,13 @@ export interface IPlanService {
   removeTableType(typeId: number): void;
   addTable(planId: string, table: TableInput): string;
   addNextTable(planId: string): string | null;
-  updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void;
+  updateTable(planId: string, tableId: string, patch: TablePatch): void;
   setTableOwner(planId: string, tableId: string, owner: number | null): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
   drawAisle(rect: LduRect): string | null;
   placeAisle(planId: string, aisleId: string, rect: LduRect): void;
-  placeTable(planId: string, tableId: string, rect: LduRect): void;
+  placeTable(planId: string, tableId: string, rect: LduRect, scope?: PlanEditScope): void;
   placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
   turnTable(planId: string, tableId: string): void;
   fittedTable(planId: string, tableId: string): LduRect | null;
@@ -272,7 +281,7 @@ export interface IPlanService {
     planId: string,
     list: L,
     itemId: string,
-    patch: Partial<VenueInput<L>>,
+    patch: VenuePatch<L>,
   ): void;
   removeVenueItem(planId: string, list: VenueList, itemId: string): void;
   tableJoints(planId: string): ReadonlyArray<TableJoint>;
@@ -517,15 +526,33 @@ function withPlacedTable(
   };
 }
 
+function mergedRect(current: MmRect, patch: Readonly<Partial<MmRect>>): MmRect {
+  return {
+    x: patch.x ?? current.x,
+    z: patch.z ?? current.z,
+    width: patch.width ?? current.width,
+    depth: patch.depth ?? current.depth,
+  };
+}
+
 function withResizedTable(
   plan: PlanRegion,
   tableId: string,
-  patch: Partial<TableInput>,
+  patch: TablePatch,
   types: ReadonlyArray<TableType>,
   grow: BoundsGrower,
 ): PlanRegion {
   const tables = plan.footprint.tables.map((t) =>
-    t.id === tableId ? withTypeKept({ ...t, ...patch }, types) : t,
+    t.id === tableId
+      ? withTypeKept(
+          {
+            ...t,
+            ...patch,
+            rect: patch.rect === undefined ? t.rect : mergedRect(t.rect, patch.rect),
+          },
+          types,
+        )
+      : t,
   );
   const resized = tables.find((t) => t.id === tableId);
   const next = { ...plan, footprint: { ...plan.footprint, tables } };
@@ -626,18 +653,19 @@ function sizedByRooms(before: PlanRegion, edited: PlanRegion): PlanRegion {
 @injectable()
 export class PlanService implements IPlanService {
   private readonly grow: BoundsGrower = (room, wanted, step) => {
-    const kernel = this.layout.kernel;
-    if (!kernel) throw new Error("the layout module isn't loaded");
-    return kernel.boundsGrow(
-      room.minX,
-      room.maxX,
-      wanted.minX,
-      wanted.maxX,
-      room.minZ,
-      room.maxZ,
-      wanted.minZ,
-      wanted.maxZ,
-      step,
+    const layout = this.layout;
+    return layout.boundsGrow(
+      Float64Array.of(
+        room.minX,
+        room.maxX,
+        wanted.minX,
+        wanted.maxX,
+        room.minZ,
+        room.maxZ,
+        wanted.minZ,
+        wanted.maxZ,
+        step,
+      ),
     );
   };
   private readonly listeners = new Set<() => void>();
@@ -681,13 +709,22 @@ export class PlanService implements IPlanService {
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
-    @inject(LAYOUT_KERNEL_INSTALLER) private readonly layout: Pick<
-      ILayoutKernelInstaller,
-      "kernel"
+    @inject(LAYOUT_LINK)
+    private readonly layout: Pick<
+      LayoutLink,
+      "boundsGrow" | "planCoverage" | "start" | "onAnswers" | "waiting"
     >,
   ) {
-    this.evaluation = new PlanEvaluation(layout);
+    void layout.start();
+    layout.onAnswers(this.resumeEdits);
+    const coverage: CoverageKernel = layout.planCoverage;
+    this.evaluation = new PlanEvaluation(coverage);
     runJudge.subscribe(this, PlanService.runsJudged);
+    coverage.remote?.onSettled(() => {
+      this.evaluation.resetChanges();
+      this.evaluation.recheckCoverage();
+      this.afterChange(true);
+    });
     const rows = this.evaluation.rows;
     this.view = {
       first: () => rows.first(),
@@ -776,7 +813,8 @@ export class PlanService implements IPlanService {
       ? 0
       : this.evaluation.unmeasuredCount(index) +
           this.evaluation.pendingRuns(index) +
-          (runJudge.busy() ? 1 : 0);
+          (runJudge.busy() ? 1 : 0) +
+          (this.evaluation.coverageUnsettled() ? 1 : 0);
   }
 
   customParts(planId: string): number {
@@ -1106,6 +1144,7 @@ export class PlanService implements IPlanService {
     planId: string,
     next: (plan: PlanRegion) => PlanRegion,
     geometry: boolean,
+    scope?: PlanEditScope,
   ): void {
     this.edit(() => {
       this.evaluation.resetChanges();
@@ -1124,7 +1163,7 @@ export class PlanService implements IPlanService {
         else this.evaluation.renameRegion(index, replaced);
       }
       this.afterChange(true);
-    });
+    }, scope);
   }
 
   private newRegion(plan: NewPlan): PlanRegion {
@@ -1168,12 +1207,42 @@ export class PlanService implements IPlanService {
     );
   }
 
-  private edit(run: () => void): void {
+  private readonly waitingEdits: Array<() => void> = [];
+
+  private readonly resumeEdits = (): void => {
+    if (this.layout.waiting) return;
+    while (this.waitingEdits.length > 0) {
+      const next = this.waitingEdits[0];
+      if (!next) return;
+      if (!this.editNow(next)) return;
+      this.waitingEdits.shift();
+    }
+  };
+
+  private readonly editScopes = new WeakMap<() => void, PlanEditScope>();
+
+  private edit(run: () => void, scope?: PlanEditScope): void {
+    if (scope) this.editScopes.set(run, scope);
+    if (this.waitingEdits.length > 0 || !this.editNow(run)) this.waitingEdits.push(run);
+  }
+
+  private editNow(run: () => void): boolean {
     const before = this.planState();
-    run();
-    if (this.sameState(before)) return;
+    try {
+      run();
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      if (this.sameState(before)) return false;
+    }
+    if (this.sameState(before)) return true;
     const change = { before, after: this.planState() };
-    for (const listener of this.editListeners) listener(change);
+    const notify = (): void => {
+      for (const listener of this.editListeners) listener(change);
+    };
+    const scope = this.editScopes.get(run);
+    if (scope) scope(notify);
+    else notify();
+    return true;
   }
 
   onEdit(listener: (change: PlanChange) => void): () => void {
@@ -1455,7 +1524,7 @@ export class PlanService implements IPlanService {
     return this.regions.find((plan) => plan.id === planId);
   }
 
-  updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
+  updateTable(planId: string, tableId: string, patch: TablePatch): void {
     this.editRegion(
       planId,
       (plan) => withResizedTable(plan, tableId, patch, this.types, this.grow),
@@ -1568,7 +1637,16 @@ export class PlanService implements IPlanService {
         originChunkX: chunkOf(rect.minX),
         originChunkZ: chunkOf(rect.minZ),
       });
-      const drawn = numberedByName(withDrawnTable(region, rect, type, this.grow).region);
+      let drawn = region;
+      try {
+        drawn = numberedByName(withDrawnTable(region, rect, type, this.grow).region);
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        this.waitingEdits.push(() => {
+          this.insertRegion(numberedByName(withDrawnTable(region, rect, type, this.grow).region));
+        });
+        return { planId: region.id, tableId: "" };
+      }
       this.insertRegion(drawn);
       return { planId: drawn.id, tableId: drawn.footprint.tables.at(-1)?.id ?? "" };
     }
@@ -1579,11 +1657,15 @@ export class PlanService implements IPlanService {
     };
   }
 
-  placeTable(planId: string, tableId: string, rect: LduRect): void {
-    this.placeTables(planId, [{ id: tableId, rect }]);
+  placeTable(planId: string, tableId: string, rect: LduRect, scope?: PlanEditScope): void {
+    this.placeTables(planId, [{ id: tableId, rect }], scope);
   }
 
-  placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void {
+  placeTables(
+    planId: string,
+    placements: ReadonlyArray<TablePlacement>,
+    scope?: PlanEditScope,
+  ): void {
     this.editRegion(
       planId,
       (plan) =>
@@ -1592,6 +1674,7 @@ export class PlanService implements IPlanService {
           plan,
         ),
       true,
+      scope,
     );
   }
 
@@ -1640,12 +1723,21 @@ export class PlanService implements IPlanService {
     planId: string,
     list: L,
     itemId: string,
-    patch: Partial<VenueInput<L>>,
+    patch: VenuePatch<L>,
   ): void {
     this.editVenue(
       planId,
       list,
-      (items) => items.map((item) => (item.id === itemId ? { ...item, ...patch } : item)),
+      (items) =>
+        items.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                ...patch,
+                rect: patch.rect === undefined ? item.rect : mergedRect(item.rect, patch.rect),
+              }
+            : item,
+        ),
       !onlyName(patch),
     );
   }

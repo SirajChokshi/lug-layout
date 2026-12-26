@@ -1,7 +1,6 @@
 import { allocationWindows } from "@brr/config/allocation";
-import type { LatticePose } from "@brr/domain";
+import { placementChoice, type LatticePose } from "@brr/domain";
 import { expect, it } from "vitest";
-import { placementChoice } from "../connect/placement-search.ts";
 import {
   TABLE_Y_PLATES,
   TECHNIC_AND_ROAD_SCENE,

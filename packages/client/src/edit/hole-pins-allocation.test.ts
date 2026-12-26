@@ -2,8 +2,8 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/cata
 import { measureSteady } from "@brr/config/allocation";
 import {
   ConnectorTable,
-  ModelConnectors,
-  SnapMating,
+  type KernelHoleWorld,
+  type ModelConnectors,
   type LatticePose,
   type LayoutKernel,
   type SnapWindow,
@@ -19,13 +19,13 @@ import {
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
 import {
-  TestLayoutKernelLoader,
-  layoutKernelForTests,
+  installTestLayoutKernel,
+  layoutConfig,
+  sessionKernel,
+  sessionOf,
 } from "../layout/layout-module.test-support.ts";
-import { HOLE_PINS, LAYOUT_KERNEL_LOADER, SNAP_SHAPES } from "../tokens.ts";
+import { HOLE_PINS, PLACEMENT_SEARCH, SNAP_SHAPES } from "../tokens.ts";
 import type { IHolePins } from "./hole-pins.ts";
-
-const tableKernel = await layoutKernelForTests();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
@@ -64,7 +64,8 @@ const ACROSS_THE_WALK: SnapWindow = {
 const ROUNDS_TO_COLLECT = 100;
 
 interface BesideAPlacedCopy {
-  readonly holes: IHolePins;
+  readonly holes: KernelHoleWorld;
+  readonly pins: IHolePins;
   readonly model: ModelConnectors;
   readonly kernel: LayoutKernel;
   readonly builtAgain: () => ModelConnectors;
@@ -88,18 +89,21 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleFiles());
-  container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue(new TestLayoutKernelLoader());
+  await installTestLayoutKernel(container);
   const loader = container.get(PART_BUNDLE_LOADER);
   const imported = await new InThreadModelImporter(loader, servedConnectors(loader)).importText(
     PIN_HOLE_MODULE,
     PIN_HOLE_MODULE_TEXT,
   );
+  const session = sessionOf(container);
   const shapes = container.get(SNAP_SHAPES);
+  const search = container.get(PLACEMENT_SEARCH);
   const builtAgain = (): ModelConnectors =>
-    ModelConnectors.fromParts(
+    search.model(
       imported.partIds.map((part, index) => {
         const connectors = imported.connectors[index];
         return connectors ? ConnectorTable.fromColumns(connectors, shapes, part) : null;
@@ -109,15 +113,15 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
         partIndex: imported.partIndex,
         matrices: imported.partTransforms,
       },
-      { kernel: tableKernel, shapes: new SnapMating(shapes).shapes },
+      [],
     );
   const model = builtAgain();
-  const holes = container.get(HOLE_PINS);
-  expect(await holes.start()).toBe(true);
+  const pins = container.get(HOLE_PINS);
+  expect(await pins.start()).toBe(true);
+  const holes = session.holes;
   holes.insert(PLACED_COPY, model, AT_ORIGIN);
-  const kernel = await container.get(LAYOUT_KERNEL_LOADER).load();
-  if (kernel === null) throw new Error("the layout module didn't load");
-  return { holes, model, kernel, builtAgain };
+  const kernel = sessionKernel(session);
+  return { holes, pins, model, kernel, builtAgain };
 }
 
 function hoveredThenDropped({ holes, builtAgain }: BesideAPlacedCopy): {
@@ -131,8 +135,8 @@ function hoveredThenDropped({ holes, builtAgain }: BesideAPlacedCopy): {
   return { part: pins.part, collected: () => model.deref() === undefined };
 }
 
-function pinsOffered({ holes, model }: BesideAPlacedCopy): number {
-  return holes.pairs(model, BESIDE_ITS_COPY).reduce((sum, pair) => sum + pair.choices.length, 0);
+function pinsOffered({ pins, model }: BesideAPlacedCopy): number {
+  return pins.pairs(model, BESIDE_ITS_COPY).reduce((sum, pair) => sum + pair.choices.length, 0);
 }
 
 function nextTask(): Promise<void> {

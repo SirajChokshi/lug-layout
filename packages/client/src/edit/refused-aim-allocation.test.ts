@@ -1,6 +1,6 @@
+import { placementChoice, SETTLED_AT_ONCE } from "@brr/domain";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { expect, it } from "vitest";
-import { SETTLED_AT_ONCE, placementChoice } from "../connect/placement-search.ts";
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";

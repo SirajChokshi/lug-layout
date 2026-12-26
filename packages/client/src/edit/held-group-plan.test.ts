@@ -1,12 +1,12 @@
 import { placementIssues, type PlanIssue, type PlanRegionContext } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { afterEach, expect, it, vi } from "vitest";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 import { heldFile, poseAt, twoSignalBoxesOnATable } from "./held-group-plan.test-support.ts";
 import { planFootprint, posedBox } from "./placed-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
 
-const planTestKernel = await layoutKernelForTests();
+const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 const ON_THE_TABLE = poseAt(0, 0);
 const BESIDE_IT_ON_THE_TABLE = poseAt(0, 120);
 const OVER_THE_EDGE = poseAt(640, 120);
