@@ -1244,6 +1244,7 @@ export class TrainPlay implements ITrainPlay {
   }
 
   click(ndcX: number, ndcY: number): boolean {
+  click(ndcX: number, ndcY: number): boolean {
     const rails = this.rails;
     if (this.state.status !== "running" || !rails) return false;
     this.backend.rayThrough(ndcX, ndcY, this.ray);
@@ -1255,19 +1256,23 @@ export class TrainPlay implements ITrainPlay {
       const z = (this.ray[2] ?? 0) + (this.ray[5] ?? 0) * t;
       return this.toggleStation(x, z);
     }
-    if (this.clickSwitch()) return true;
-    const train = this.trainUnderRay(rails.railTopY);
-    if (train < 0) return false;
-    this.chooseDriven(train);
+    const hit = this.trainUnderRay(rails.railTopY);
+    const site = this.switchUnderRay(rails, hit.distance);
+    if (site !== NO_SWITCH) {
+      this.throwSwitch(site);
+      return true;
+    }
+    if (hit.train < 0) return false;
+    this.chooseDriven(hit.train);
     return true;
   }
 
-  private trainUnderRay(railTopY: number): number {
+  private trainUnderRay(railTopY: number): { readonly train: number; readonly distance: number } {
     const frame = this.sim.latestFrame();
     const layout = this.layout;
-    if (!frame || !layout) return -1;
     let best = -1;
     let nearest = Number.POSITIVE_INFINITY;
+    if (!frame || !layout) return { train: best, distance: nearest };
     for (let t = 0; t < this.running.length; t++) {
       const train = this.running[t];
       if (!train) continue;
@@ -1286,19 +1291,19 @@ export class TrainPlay implements ITrainPlay {
         }
       }
     }
-    return best;
+    return { train: best, distance: nearest };
   }
 
-  private clickSwitch(): boolean {
-    const rails = this.rails;
+  private switchUnderRay(rails: RailTrack, trainDistance: number): number {
     const directionY = this.ray[4] ?? 0;
-    if (!rails || directionY >= 0) return false;
-    let best = -1;
+    if (directionY >= 0) return NO_SWITCH;
+    let best = NO_SWITCH;
     let bestDistance = SWITCH_PICK_RADIUS_LDU;
     for (let s = 0; s < rails.sites.length; s++) {
       const site = rails.sites[s];
       if (!site || rails.switchHidden(s)) continue;
       const t = (site.y - (this.ray[1] ?? 0)) / directionY;
+      if (t > trainDistance) continue;
       const distance = Math.hypot(
         (this.ray[0] ?? 0) + (this.ray[3] ?? 0) * t - site.x,
         (this.ray[2] ?? 0) + (this.ray[5] ?? 0) * t - site.z,
@@ -1308,9 +1313,7 @@ export class TrainPlay implements ITrainPlay {
         best = s;
       }
     }
-    if (best < 0) return false;
-    this.throwSwitch(best);
-    return true;
+    return best;
   }
 
   private readonly step = (): void => {
