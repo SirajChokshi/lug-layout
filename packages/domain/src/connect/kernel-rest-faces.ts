@@ -41,7 +41,7 @@ export class KernelRestFaces {
 
   constructor(private readonly kernel: LayoutKernel) {
     this.index = kernel.restNew();
-    this.released = new FinalizationRegistry((key) => kernel.restUnload(this.index, key));
+    this.released = kernel.finalizer<number>((key) => kernel.restUnload(this.index, key));
   }
 
   insert(model: RestModel, pose: KernelPose, owner: number): void {
