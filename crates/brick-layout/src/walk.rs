@@ -319,6 +319,7 @@ impl Region {
         self.cells != NO_REGION
             && self.pose.turn == turn
             && self.turns >= turns
+            && on_one_stud_grid(self.pose, window.pose)
             && (window.pose.x - self.pose.x).abs() + reach(window.cells) <= reach(self.cells)
             && (window.pose.z - self.pose.z).abs() + reach(window.cells) <= reach(self.cells)
             && (window.pose.y_plates - self.pose.y_plates).abs() + window.plates <= self.plates
@@ -603,6 +604,10 @@ fn turned(turn: QuarterTurn, by: i32) -> QuarterTurn {
     QuarterTurn::ALL[(i32::from(turn.index()) + by).rem_euclid(TURNS) as usize]
 }
 
+fn on_one_stud_grid(a: LatticePose, b: LatticePose) -> bool {
+    (a.x - b.x) % STUD_LDU == 0 && (a.z - b.z) % STUD_LDU == 0
+}
+
 fn quarter_turns_apart(turn: i32) -> i32 {
     let turns = turn.rem_euclid(TURNS);
     turns.min(TURNS - turns)
@@ -640,6 +645,7 @@ pub struct Walker {
     pub plugin: PluginStage,
     memo: PoseMemo,
     memo_key: Option<MemoKey>,
+    memo_withheld: FxHashSet<i32>,
     held_region: Region,
     turned_region: Region,
     proposing: Region,
@@ -664,6 +670,7 @@ impl Default for Walker {
             plugin: PluginStage::default(),
             memo: PoseMemo::default(),
             memo_key: None,
+            memo_withheld: FxHashSet::default(),
             held_region: Region::NONE,
             turned_region: Region::NONE,
             proposing: Region::NONE,
@@ -733,6 +740,7 @@ impl Walker {
                 revision: aim.revision,
                 moving: aim.moving,
             },
+            worlds.bodies.withheld(),
             key_count,
         );
         self.flight = Some(Flight {
@@ -868,12 +876,14 @@ impl Walker {
         self.rest_levels[usize::from(pose.turn.index()) * window.levels() as usize + level]
     }
 
-    fn prepare_memo(&mut self, key: MemoKey, count: usize) {
-        if self.memo_key == Some(key) && self.memo.room_for(count) {
+    fn prepare_memo(&mut self, key: MemoKey, withheld: &FxHashSet<i32>, count: usize) {
+        let known = self.memo_key == Some(key) && self.memo_withheld == *withheld;
+        if known && self.memo.room_for(count) {
             return;
         }
         self.memo.reset();
         self.memo_key = Some(key);
+        self.memo_withheld.clone_from(withheld);
         self.held_region = Region::NONE;
         self.turned_region = Region::NONE;
     }
@@ -981,8 +991,7 @@ impl Walker {
             self.turned_region = self.proposing;
         }
         for (pose, _) in self.proposals.iter() {
-            if (pose.x - window.pose.x) % STUD_LDU != 0 || (pose.z - window.pose.z) % STUD_LDU != 0
-            {
+            if !on_one_stud_grid(pose, window.pose) {
                 continue;
             }
             let slot = self.memo.slot(pose)?;
