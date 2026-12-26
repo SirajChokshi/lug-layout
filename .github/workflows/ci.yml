@@ -493,6 +493,22 @@ jobs:
           key: library-bake-inputs-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: library-bake-inputs-
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: part-cache
+        name: Restore main's record of each baked part's inputs and verified outputs
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-bake-parts
+          key: library-bake-parts-v1-${{ github.sha }}
+          restore-keys: library-bake-parts-v1-
+      - if: ${{ steps.inputs.outputs.changed == 'true' && steps.part-cache.outputs.cache-matched-key != '' }}
+        name: Restore the previous library bake whose unchanged parts can be reused
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-bake
+          key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
+          restore-keys: library-bake-pinned-
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: bake
         name: Recompute every pinned part's bake record, standard GLB and plan glyph and check them against the pin
         run: pnpm --filter @brr/asset-pipeline library-bake --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' }}
@@ -508,6 +524,12 @@ jobs:
         with:
           path: .cache/library-bake
           key: ${{ steps.bake-cache.outputs.cache-primary-key }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.bake.outputs.part-cache-key != '' && steps.bake.outputs.part-cache-key != steps.part-cache.outputs.cache-matched-key }}
+        name: Save the checked parts' inputs and output hashes for later incremental bakes
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/library-bake-parts
+          key: ${{ steps.bake.outputs.part-cache-key }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.catalog-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
