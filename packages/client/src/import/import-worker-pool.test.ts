@@ -369,10 +369,20 @@ it("refuses an import whose worker script didn't load as the importer not loadin
   await expect(next).resolves.toMatchObject({ report: {} });
 });
 
-it("cancelling stops a layout, Studio or BlueBrick file the worker never finishes reading, though no model import is running, terminates the worker that held it, and runs the next import on a fresh one", async () => {
+it("cancelling stops a layout, loose part, Studio or BlueBrick file the worker never finishes reading, though no model import is running, terminates the worker that held it, and runs the next import on a fresh one", async () => {
   const { pool, primary } = poolOfFakes();
   const reads = {
     layoutParts: () => pool.layoutParts({ fileName: "my-yard.ldr", text: "" }),
+    assemblePartFiles: () =>
+      pool.assemblePartFiles({
+        files: [
+          {
+            name: "my-printed-brick.dat",
+            text: "0 My printed brick\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+            part: true,
+          },
+        ],
+      }),
     studioSource: () => pool.studioSource({ input: { kind: "studio" } } as never),
     blueBrickLayout: () => pool.blueBrickLayout({ bytes: new Uint8Array() } as never),
     blueBrickParts: () => pool.blueBrickParts({ bytes: new Uint8Array(), targets: [] }),
@@ -396,11 +406,12 @@ it("cancelling stops a layout, Studio or BlueBrick file the worker never finishe
 
   expect(stopped).toEqual([
     ["layoutParts", "the import was cancelled"],
+    ["assemblePartFiles", "the import was cancelled"],
     ["studioSource", "the import was cancelled"],
     ["blueBrickLayout", "the import was cancelled"],
     ["blueBrickParts", "the import was cancelled"],
   ]);
-  expect(held.map((worker) => worker.terminated)).toEqual([true, true, true, true]);
+  expect(held.map((worker) => worker.terminated)).toEqual([true, true, true, true, true]);
   expect(held).not.toContain(primary());
   await expect(next).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
 });
