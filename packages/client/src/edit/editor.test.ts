@@ -149,6 +149,8 @@ import type { PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER_ID,
   CREDITS_FILE,
+  LABEL_MAX_LENGTH,
+  TEXT_HEIGHT_STUDS_MAX,
   decodeWorldShard,
   importPath,
   noteShardEntry,
@@ -4631,6 +4633,113 @@ describe("note tools", () => {
     });
   }, 240_000);
 
+  it("say in plain words why a zone, label, ruler or legend is refused, never with the note's field names", async () => {
+    const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const notes = container.get(NOTE_EDIT_SESSION);
+    const refusal = () => editor.snapshot().noteTool?.refusal;
+    const selected = () => editor.snapshot().noteTool?.selected?.note;
+
+    editor.setNoteTool("zone");
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+    const zone = selected();
+    if (zone?.kind !== "zone") throw new Error("no zone was drawn");
+    const { index: _zone, ...zoneBody } = zone;
+    notes.updateSelected({ ...zoneBody, name: " " });
+    const unnamed = refusal();
+    notes.updateSelected({ ...zoneBody, name: "x".repeat(LABEL_MAX_LENGTH + 1) });
+    const longName = refusal();
+    noteDrag(editor, backend, [200, 0], [0, 0]);
+    const cornerOnTheNext = refusal();
+    noteDrag(editor, backend, [200, 0], [-200, 0]);
+    const evenBowTie = refusal();
+    editor.cancelGesture();
+    for (const corner of [
+      [400, 400],
+      [600, 400],
+      [800, 400],
+    ] as const) {
+      noteClick(editor, backend, corner);
+    }
+    editor.finishNote();
+    const cornersInLine = refusal();
+
+    editor.setNoteTool("text");
+    noteClick(editor, backend, [400, 0]);
+    const label = selected();
+    if (label?.kind !== "text") throw new Error("no label was placed");
+    const { index: _label, ...labelBody } = label;
+    notes.updateSelected({ ...labelBody, text: "" });
+    const blankLabel = refusal();
+    notes.updateSelected({ ...labelBody, heightStuds: 0 });
+    const flatLabel = refusal();
+
+    editor.setNoteTool("ruler");
+    noteDrag(editor, backend, [0, 400], [200, 400]);
+    noteDrag(editor, backend, [200, 400], [0, 400]);
+    const endOnTheOther = refusal();
+
+    editor.setNoteTool("legend");
+    noteClick(editor, backend, [400, 200]);
+    const legend = selected();
+    if (legend?.kind !== "legend") throw new Error("no legend was placed");
+    const { index: _legend, ...legendBody } = legend;
+    notes.updateSelected({ ...legendBody, entries: [{ color: zone.color, label: "" }] });
+    const blankRow = refusal();
+
+    expect({
+      unnamed,
+      longName,
+      cornerOnTheNext,
+      evenBowTie,
+      cornersInLine,
+      blankLabel,
+      flatLabel,
+      endOnTheOther,
+      blankRow,
+    }).toEqual({
+      unnamed: "A zone needs a name",
+      longName: `A zone's name can be at most ${LABEL_MAX_LENGTH} characters`,
+      cornerOnTheNext: "Two corners are on the same spot",
+      evenBowTie: "The outline crosses or runs back over itself",
+      cornersInLine: "The corners are all in one line",
+      blankLabel: "A label needs some text",
+      flatLabel: `A label's height can be 1 to ${TEXT_HEIGHT_STUDS_MAX} studs`,
+      endOnTheOther: "Both ends of the ruler are on the same spot",
+      blankRow: "A legend row needs some text",
+    });
+  }, 240_000);
+
+  it("drop a refusal once its cause is gone: the locked-layers one when a notes layer is unlocked, and a refused edit's when its note is deleted", async () => {
+    const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const layers = container.get(LAYER_SERVICE);
+    const notes = container.get(NOTE_EDIT_SESSION);
+    const refusal = () => editor.snapshot().noteTool?.refusal;
+    editor.setNoteTool("zone");
+
+    layers.setLocked(NOTES_LAYER.id, true);
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+    const locked = refusal();
+    layers.setLocked(NOTES_LAYER.id, false);
+    const unlocked = refusal();
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+    const drawn = editor.snapshot().noteTool?.selected;
+    if (drawn?.note.kind !== "zone") throw new Error("no zone was drawn");
+    const { index: _index, ...body } = drawn.note;
+    notes.updateSelected({ ...body, name: "" });
+    const unnamed = refusal();
+    editor.deleteSelection(0);
+    const deleted = refusal();
+
+    expect({ locked, unlocked, unnamed, deleted }).toEqual({
+      locked: "Notes layers hidden or locked",
+      unlocked: null,
+      unnamed: "A zone needs a name",
+      deleted: null,
+    });
+  }, 240_000);
+
   it("reserves only the part of a label or legend in front of a low 3D camera when the note runs on behind the camera", async () => {
     const { backend, annotations, notes } = await noteToolEditor();
     backend.projectToNdc = (x, y, z, out, offset) => {
@@ -4824,6 +4933,64 @@ describe("layers", () => {
       onParts: false,
     });
   }, 120_000);
+
+  it("shows the selected note's own layer in the Notes panel's layer list and moves the note to the layer picked there, one undo step that leaves the layer for new notes as it was", async () => {
+    const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const signs = container.get(LAYER_SERVICE).create("Signs", "notes");
+    if (!signs.ok) throw new Error("the layer wasn't created");
+    const shown = () => ({
+      listed: editor.snapshot().noteTool?.layer,
+      zones: zones(annotations).map((zone) => zone.layer),
+    });
+    editor.setNoteTool("zone");
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+    const drawn = shown();
+    container.get(NOTE_EDIT_SESSION).setLayer(signs.value);
+    const moved = shown();
+    editor.undo(0);
+    const undone = shown();
+    editor.cancelGesture();
+    const deselected = shown();
+
+    expect({ drawn, moved, undone, deselected }).toEqual({
+      drawn: { listed: NOTES_LAYER.id, zones: [NOTES_LAYER.id] },
+      moved: { listed: signs.value, zones: [signs.value] },
+      undone: { listed: NOTES_LAYER.id, zones: [NOTES_LAYER.id] },
+      deselected: { listed: NOTES_LAYER.id, zones: [NOTES_LAYER.id] },
+    });
+  }, 240_000);
+
+  it("forgets the layer picked for new notes when another world opens, even one with a notes layer of the same id", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const layers = container.get(LAYER_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const signs = layers.create("Signs", "notes");
+    if (!signs.ok) throw new Error("the layer wasn't created");
+    editor.setNoteTool("zone");
+    container.get(NOTE_EDIT_SESSION).setLayer(signs.value);
+    const picked = editor.snapshot().noteTool?.layer;
+    expect(await editor.newWorld("Second")).toBe(true);
+    const wiring = layers.create("Wiring", "notes");
+    if (!wiring.ok) throw new Error("the second world's layer wasn't created");
+    editor.setNoteTool("zone");
+    const offered = editor.snapshot().noteTool?.layer;
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+
+    expect({
+      picked,
+      sameId: wiring.value === signs.value,
+      offered,
+      drawn: zones(annotations).map((zone) => zone.layer),
+    }).toEqual({
+      picked: signs.value,
+      sameId: true,
+      offered: NOTES_LAYER.id,
+      drawn: [NOTES_LAYER.id],
+    });
+  }, 240_000);
 
   it("snaps a saved ruler only to models on shown layers: on a user's own model whose layer is hidden its end is free, and once shown it attaches", async () => {
     const { editor, backend, annotations, placed, container } = await noteToolEditor();
