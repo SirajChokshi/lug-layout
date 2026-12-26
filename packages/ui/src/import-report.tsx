@@ -559,7 +559,10 @@ export function ImportReportDetails({
         {report.vehicleIssue !== null && (
           <div data-kind="vehicleIssue">
             <dt>Train</dt>
-            <dd>Won&apos;t run on the rails: {report.vehicleIssue}.</dd>
+            <dd>
+              {report.vehicleRuns ? "Runs on the rails, but " : "Won't run on the rails: "}
+              {report.vehicleIssue}.
+            </dd>
           </div>
         )}
         {report.refusedConnectorRecords.length > 0 && (
