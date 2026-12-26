@@ -10,6 +10,7 @@ use brick_ldraw::pieces::{PieceMap, PieceNumbering};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenth;
 
+use super::inferred::FacetedCopy;
 use super::meta::{parse_metas, Meta};
 use super::{
     finished, grid_cell, length, linear_part, malformed_shape, placeable_cells, translation, Issue,
@@ -775,6 +776,37 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             found: HashMap::new(),
             numbering: PieceNumbering::new(library),
         }
+    }
+
+    pub fn open_primitives(&self) -> Vec<String> {
+        let mut primitives: Vec<String> = self.table.where_open.keys().cloned().collect();
+        primitives.sort();
+        primitives
+    }
+
+    pub fn where_open_at(&self, copies: &[FacetedCopy]) -> Vec<Connector> {
+        let mut cells = Vec::new();
+        for copy in copies {
+            let templates = self.table.where_open.get(&copy.primitive);
+            let found = Found {
+                where_open: templates
+                    .into_iter()
+                    .flatten()
+                    .map(|c| Traced::declared(c.clone()).through(0, &copy.placement))
+                    .collect(),
+                ..Found::default()
+            };
+            cells.extend(
+                open_cells(&found, &PieceMap::default())
+                    .into_iter()
+                    .filter(|(finding, _)| finding.is_none())
+                    .map(|(_, cell)| Connector {
+                        pieces: vec![copy.piece],
+                        ..cell
+                    }),
+            );
+        }
+        cells
     }
 
     pub fn connectors(&mut self, path: &str) -> (Vec<Connector>, Vec<Issue>) {
