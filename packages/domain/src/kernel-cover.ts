@@ -1,4 +1,9 @@
-import { UNKNOWN_COVER_SET, type LayoutKernel } from "./layout-kernel.ts";
+import {
+  UNKNOWN_COVER_SET,
+  type KernelPlanOutline,
+  type KernelPlanRegion,
+  type LayoutKernel,
+} from "./layout-kernel.ts";
 
 const LOAD = 0;
 const PIECES = 1;
@@ -23,7 +28,27 @@ export interface CoverAnswer {
   pending?: boolean;
 }
 
+export interface RequiredTrackPlan {
+  readonly trackPlanWords: Uint32Array;
+  readonly trackPlanFloats: Float64Array;
+  readonly trackPlanPieceWord: number;
+  readonly trackPlanPieceFloat: number;
+  readonly trackPlanTailWord: number;
+  readonly trackPlanTailFloat: number;
+  trackPlanOpen(
+    outlines: ReadonlyArray<KernelPlanOutline | undefined>,
+    outlineCount: number,
+    pieceCount: number,
+    regions: ReadonlyArray<KernelPlanRegion>,
+    ask: number,
+    extraWords?: number,
+    extraFloats?: number,
+  ): void;
+  trackPlanRun(): Int32Array;
+}
+
 export interface CoverageRemote {
+  readonly trackEngine?: RequiredTrackPlan;
   readonly installed: boolean;
   cover(
     set: number,

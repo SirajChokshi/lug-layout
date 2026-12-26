@@ -41,6 +41,7 @@ pub mod studded_top;
 #[cfg(feature = "joints")]
 pub mod subplacements;
 pub mod swap;
+pub mod table_drag;
 pub mod wide;
 
 #[cfg(feature = "layout")]
