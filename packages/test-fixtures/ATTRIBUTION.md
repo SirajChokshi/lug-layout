@@ -2599,6 +2599,9 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-sunken-yard.mpd` | `my-sunken-yard.mpd` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-sunken-yard.mpd` | `base.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-sunken-yard.mpd` | `hut.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-tee-yard.mpd` | `my-tee-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-tee-yard.mpd` | `my-tee.dat` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-tee-yard.mpd` | `my-straight.dat` | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt | 2002-11-29 [ludo] Co-author; 2002-11-30 [PTadmin] Official Update 2002-05; 2002-12-23 [ludo] Moved studs from subparts to have stud-logos aligned correctly; 2004-11-06 [PTadmin] Official Update 2004-04; 2007-05-20 [PTadmin] Header formatted for Contributor Agreement; 2007-05-20 [PTadmin] Replaced box38p references with box3u8p#; 2008-07-01 [PTadmin] Official Update 2008-01; 2012-09-09 [technog] changed rail colour from chrome (383) to contact alloy (494); 2012-09-11 [PTadmin] Renamed from 2865; 2017-11-21 [MagFors] bfc'd; 2024-05-28 [MMR1988] Complete re-write, original by Manfred MoolhuysenCW; 2025-02-27 [OrionP] Official Update 2025-02 |
 | `packages/import/test-data/my-trans-stack.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-turned-r40-run.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `my-turned-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |

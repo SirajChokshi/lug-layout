@@ -3511,10 +3511,48 @@ footer a {
   color: var(--text-muted);
 }
 
-.bom .shopping-group ul {
+.bom .shopping-group ul,
+.bom .shopping-track-kinds {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.shopping-track-needed h3 {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  column-gap: var(--space-2);
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-small);
+  font-weight: var(--weight-strong);
+}
+
+.shopping-track-unknown {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+}
+
+.bom .shopping-track-kinds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-3);
+  margin: 0 0 var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  font-size: var(--text-small);
+}
+
+.bom .shopping-track-kinds > li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.bom .shopping-track-kind {
+  color: var(--text-secondary);
 }
 
 .shopping-line {
