@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { catalogSourceDirectory, restoreFiles, type InputLock } from "../fetch-ldraw.ts";
 import { bundleBaseUrl } from "../pointer/live-bundles.ts";
 import { runPointerCommand, type StoreVariables } from "../publication/pinned-publication.ts";
+import { servedEncoding, storedEncodingNote } from "../put-if-absent.ts";
 import { R2ObjectStore, sha256Hex } from "../r2.ts";
 import {
   CONNECTOR_SOURCE_USE,
@@ -127,7 +128,9 @@ async function uploadCommand(): Promise<void> {
   const lock = await readLock();
   const { index, problems } = await extractLibrary(await archivePath(lock), lock, extractRoot);
   if (problems.length > 0) throw new Error(`refusing to publish:\n${problems.join("\n")}`);
-  const { uploaded, present } = await uploadLibrary(store, index, extractRoot);
+  const encoding = await servedEncoding(store, await publicBaseUrl());
+  process.stdout.write(storedEncodingNote(encoding));
+  const { uploaded, present } = await uploadLibrary(store, index, extractRoot, encoding);
   process.stdout.write(
     `${libraryIndexKey(index.source)}: ${Object.keys(index.files).length} files, ${uploaded} uploaded, ${present} already present\n`,
   );
