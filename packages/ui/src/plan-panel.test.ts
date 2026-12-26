@@ -1091,6 +1091,59 @@ it("drops a Print sheets request from an empty layout, so a table drawn later le
   }).toEqual({ scrolled: [], focused: find });
 });
 
+function underlayProblemShown(): boolean {
+  return document.querySelector("[data-underlay-problem]") !== null;
+}
+
+it("leaves a refused floor plan's problem behind when another world opens", async () => {
+  const container = clientContainer();
+  const editor = container.get(EDITOR);
+  const atRest = editor.snapshot();
+  const inWorld = (id: string) => () => ({
+    ...atRest,
+    world: {
+      id,
+      name: id,
+      placements: 0,
+      track: 0,
+      shards: 0,
+      save: "saved" as const,
+      pinnedBundleVersion: "test",
+      openMs: 0,
+      newerStations: false,
+    },
+  });
+  const snapshot = vi.spyOn(editor, "snapshot").mockImplementation(inWorld("spring"));
+  const panel = () =>
+    createElement(PlanPanel, {
+      camera: container.get(EDITOR_CAMERA),
+      editor,
+      drawing: false,
+      drawingAisles: false,
+      held: null,
+      fillGridStuds: 8,
+      plans: container.get(PLAN_SERVICE),
+      roster: container.get(CONTRIBUTOR_ROSTER),
+      sheets: container.get(PLAN_SHEET_SERVICE),
+      sheetSets: container.get(SHEET_SETS),
+      underlay: container.get(UNDERLAY_SERVICE),
+      ready: true,
+      readOnly: false,
+      armedType: null,
+    });
+  const { rerender } = render(panel());
+  const notes = new File([], "notes.txt");
+  Object.defineProperty(notes, "arrayBuffer", { value: async () => new ArrayBuffer(0) });
+  fireEvent.change(screen.getByLabelText("Choose a PNG or JPEG floor plan"), {
+    target: { files: [notes] },
+  });
+  await waitFor(() => expect(underlayProblemShown()).toBe(true));
+
+  snapshot.mockImplementation(inWorld("autumn"));
+  rerender(panel());
+  expect(underlayProblemShown()).toBe(false);
+});
+
 function tablesOwnedRow(): Element | null {
   return document.querySelector('[data-check="tablesOwned"]');
 }
