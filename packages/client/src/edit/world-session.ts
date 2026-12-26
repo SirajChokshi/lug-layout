@@ -4600,10 +4600,13 @@ export class WorldSession implements IWorldSession {
     parts: number | null,
   ): Promise<string> {
     const { placements, track } = manifest;
-    const id = await contentSha256(bytes);
-    const shelved = (await this.repository.kits()).filter((kit) => kit.library === library);
-    const name =
-      shelved.find((kit) => kit.id === id)?.name ?? unusedWorldName(manifest.name, shelved);
+    const sha256 = await contentSha256(bytes);
+    const stored = await this.repository.kits();
+    const shelved = stored.filter((kit) => kit.library === library);
+    const shelfId = `${sha256}-${library}`;
+    const held = shelved.find((kit) => kit.id === sha256 || kit.id === shelfId);
+    const id = held?.id ?? (stored.some((kit) => kit.id === sha256) ? shelfId : sha256);
+    const name = held?.name ?? unusedWorldName(manifest.name, shelved);
     const counted = parts === null ? {} : { parts };
     await this.withRoomToStore(() =>
       this.repository.putKit({ id, name, library, placements, track, ...counted }, bytes),
