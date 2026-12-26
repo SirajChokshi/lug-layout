@@ -165,11 +165,11 @@ const BRANCH_PAST_A_RAMP: ReadonlyArray<StudPoint> = [
   [200, 40],
 ];
 const BRANCH_BESIDE_A_MODEL: ReadonlyArray<StudPoint> = [
-  [20, -0.4],
-  [74, -14],
-  [114, -40],
+  [20, 0.4],
+  [74, 14],
+  [114, 40],
 ];
-const BESIDE_THE_LINE: StudRect = [-20, -7.5, 200, -5.5];
+const BESIDE_THE_LINE: StudRect = [-20, 5.5, 200, 7.5];
 const STOPPED_SHORT_STROKES: ReadonlyArray<readonly [StudPoint, StudPoint]> = [
   [
     [15, 28],
