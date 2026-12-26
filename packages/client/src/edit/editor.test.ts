@@ -49498,6 +49498,158 @@ it("refuses a train set where its body meets a model over the track and a model 
   });
 }, 180_000);
 
+const looseBrickStack = (z: number) =>
+  [1, 2, 3, 4, 5, 6].map((k) => `1 4 0 ${-BRICK_LDU * k} ${z} 1 0 0 0 1 0 0 0 1 3001.dat`);
+
+it("checks the loose parts of a builder's own train against models and other trains", async () => {
+  const { editor, backend, container, frame } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+    },
+  );
+  const parallel = -16 * STUD;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  dragTrack(editor, backend, [-64 * STUD, parallel], [64 * STUD, parallel]);
+  editor.chooseItem(null);
+  const wagon = [
+    "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
+    "1 0 140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat",
+    "1 0 80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+    "1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+    "1 0 270 -63 0 0 0 -1 0 1 0 1 0 0 2920.dat",
+    "1 0 307 -59 0 0 0 -1 0 1 0 1 0 0 73092.dat",
+    "1 0 -140 -63 0 1 0 0 0 1 0 0 0 1 4092a.dat",
+    "1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+    "1 0 -80 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat",
+    "1 0 -270 -63 0 0 0 1 0 1 0 -1 0 0 2920.dat",
+    "1 0 -307 -59 0 0 0 1 0 1 0 -1 0 0 73092.dat",
+    "1 72 -120 -87 -40 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 -120 -87 0 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 -120 -87 40 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 120 -87 -40 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 120 -87 0 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 72 120 -87 40 1 0 0 0 1 0 0 0 1 3034.dat",
+    "1 70 -120 -111 -10 1 0 0 0 1 0 0 0 1 3009.dat",
+    "1 70 -120 -111 10 1 0 0 0 1 0 0 0 1 3009.dat",
+    "1 4 120 -111 -40 1 0 0 0 1 0 0 0 1 3003.dat",
+    "1 4 120 -111 40 1 0 0 0 1 0 0 0 1 3003.dat",
+  ];
+  const plain = await importUserFile(
+    editor,
+    "my-plain-wagon.ldr",
+    userRoadFile("my-plain-wagon.ldr", wagon),
+  );
+  const withLoose = await importUserFile(
+    editor,
+    "my-wagon-with-loose-bricks.ldr",
+    userRoadFile("my-wagon-with-loose-bricks.ldr", [...wagon, ...looseBrickStack(160), ...looseBrickStack(320)]),
+  );
+  const crate = await importUserFile(
+    editor,
+    "my-crate.ldr",
+    userRoadFile("my-crate.ldr", [
+      "1 2 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 -72 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 -96 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 2 0 -120 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  const yard = container.get(RAIL_YARD);
+  const place = settledPlacer(editor, backend);
+  const beside = -160;
+  const hover = async (item: string, x: number, z: number) => {
+    await chosen(editor, item);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await frame();
+    return (await settledHover(editor, frame))?.refusal ?? null;
+  };
+  const drag = (from: { x: number; z: number }, to: { x: number; z: number }) => {
+    editor.chooseItem(null);
+    const result = dragTrain(editor, backend, from, to, "drop");
+    editor.chooseItem(null);
+    return result.refusal;
+  };
+  const positions = () =>
+    yard.trains().map(({ handle }) => {
+      const seat = yard.seatOf(handle);
+      return seat
+        ? [Math.round(seat.solids.bounds[0] ?? 0), Math.round(seat.solids.bounds[2] ?? 0)]
+        : [];
+    });
+
+  await place(crate, 0, beside);
+  const looseIntoModel = await hover(withLoose, 0, 0);
+  await place(withLoose, 0, 0);
+  const trainsAfterRefusedPlacement = editor.snapshot().trains.length;
+  const plainBesideModel = await hover(plain, 0, 0);
+  await place(withLoose, -800, 0);
+  const moveIntoModel = drag({ x: -800, z: 0 }, { x: 0, z: 0 });
+  const afterRefusedModelMove = positions();
+
+  await place(plain, 800, parallel);
+  const looseIntoTrain = await hover(withLoose, 800, 0);
+  const moveLooseIntoTrain = drag({ x: -800, z: 0 }, { x: 800, z: 0 });
+  const trainIntoLoose = await hover(plain, -800, parallel);
+  const moveTrainIntoLoose = drag({ x: 800, z: parallel }, { x: -800, z: parallel });
+  const modelIntoLoose = await hover(crate, -800, beside);
+  const afterRefusedTrainMoves = positions();
+
+  const clearMove = drag({ x: -800, z: 0 }, { x: -600, z: 0 });
+  const afterClearMove = positions();
+
+  expect({
+    looseIntoModel,
+    trainsAfterRefusedPlacement,
+    plainBesideModel,
+    moveIntoModel,
+    afterRefusedModelMove,
+    looseIntoTrain,
+    moveLooseIntoTrain,
+    trainIntoLoose,
+    moveTrainIntoLoose,
+    modelIntoLoose,
+    afterRefusedTrainMoves,
+    clearMove,
+    afterClearMove,
+  }).toEqual({
+    looseIntoModel: "my-wagon-with-loose-bricks.ldr would run into my-crate.ldr",
+    trainsAfterRefusedPlacement: 0,
+    plainBesideModel: null,
+    moveIntoModel:
+      "Can't move it there. my-wagon-with-loose-bricks.ldr would run into my-crate.ldr",
+    afterRefusedModelMove: [[-1115, -60]],
+    looseIntoTrain: "my-wagon-with-loose-bricks.ldr would run into my-plain-wagon.ldr",
+    moveLooseIntoTrain:
+      "Can't move it there. my-wagon-with-loose-bricks.ldr would run into my-plain-wagon.ldr",
+    trainIntoLoose: "my-plain-wagon.ldr would run into my-wagon-with-loose-bricks.ldr",
+    moveTrainIntoLoose:
+      "Can't move it there. my-plain-wagon.ldr would run into my-wagon-with-loose-bricks.ldr",
+    modelIntoLoose: "Cuts through my-wagon-with-loose-bricks standing there",
+    afterRefusedTrainMoves: [
+      [-1115, -60],
+      [485, -380],
+    ],
+    clearMove: null,
+    afterClearMove: [
+      [-915, -60],
+      [485, -380],
+    ],
+  });
+}, 180_000);
+
 const MIDDLE_PLATES = 6;
 const GANTRY_WALL_BRICKS = 12;
 const GANTRY_DECK_PLATES = GANTRY_WALL_BRICKS * 3 + 1;
