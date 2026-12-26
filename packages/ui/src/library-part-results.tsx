@@ -11,6 +11,7 @@ import {
 } from "@brr/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BudgetBadge } from "./library-budget.tsx";
+import { PaletteDragSurface } from "./palette-drag-surface.tsx";
 import { pickDragProps } from "./palette-drag.ts";
 
 const SWATCHES_SHOWN = 16;
@@ -127,6 +128,7 @@ export function LibraryPartRow({
         {...(readOnly ? {} : prepare(chosen))}
         {...dragged(chosen)}
       >
+        <PaletteDragSurface draggable={chosen !== undefined && !readOnly} />
         <span className="palette-result-title">
           <span className="palette-number">{part.id}</span>
           {part.title}
@@ -161,7 +163,9 @@ export function LibraryPartRow({
             onClick={() => place(color)}
             {...(readOnly ? {} : prepare(color))}
             {...dragged(color)}
-          />
+          >
+            <PaletteDragSurface draggable={!readOnly} />
+          </button>
         ))}
         {hit.colors.length > shown.length && (
           <button type="button" className="palette-more-colors" onClick={() => setAllColors(true)}>

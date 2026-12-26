@@ -101,11 +101,22 @@ test("a press anywhere on a draggable library entry lands on something inside it
   await page.locator(".palette-search").fill("3811 green");
   await expect(page.locator(`.palette-results [data-item="${GREEN_BASEPLATE}"]`)).toBeVisible();
   const searched = await draggablePresses(page);
+  const library: DraggablePresses[] = [];
+  for (const [query, selector] of [
+    ["3470", '.palette-ranked [data-library-part="3470"] .palette-result-main'],
+    ["minifig", ".palette-ranked [data-assembly-item]"],
+    ["10001-1", ".palette-ranked [data-omr-model]"],
+  ] as const) {
+    await page.locator(".palette-search").fill(query);
+    await expect(page.locator(`${selector}[draggable="true"]`).first()).toBeVisible();
+    library.push(await draggablePresses(page));
+  }
 
-  expect([...browsed.entries, ...searched.entries]).toEqual(
+  const all = [browsed, searched, ...library];
+  expect(all.flatMap((presses) => presses.entries)).toEqual(
     expect.arrayContaining(DRAGGABLE_ENTRIES),
   );
-  expect([...browsed.onTheButtonItself, ...searched.onTheButtonItself]).toEqual([]);
+  expect(all.flatMap((presses) => presses.onTheButtonItself)).toEqual([]);
 });
 
 test("picking the track tool or a track piece again puts it down, and picking a part again keeps it", async ({

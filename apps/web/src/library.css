@@ -958,6 +958,7 @@ button:has(> .palette-drag-surface) {
 }
 
 .palette-swatch > .palette-drag-surface,
+.palette-more-colors > .palette-drag-surface,
 .catalog-item > .palette-drag-surface {
   inset: -1px;
 }

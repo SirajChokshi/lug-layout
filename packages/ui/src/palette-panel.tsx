@@ -213,7 +213,7 @@ function Swatches({
           onClick={() => choosePaletteItem(editor, snapshot, item)}
           {...paletteDragProps(drag, item)}
         >
-          <PaletteDragSurface item={item} />
+          <PaletteDragSurface draggable={item?.draggable} />
         </button>
       ))}
     </div>
@@ -262,7 +262,7 @@ function PaintedRow({
           onClick={() => chosen && choosePaletteItem(editor, snapshot, chosen)}
           {...(chosen ? paletteDragProps(drag, chosen) : {})}
         >
-          <PaletteDragSurface item={chosen} />
+          <PaletteDragSurface draggable={chosen?.draggable} />
           <span className="palette-size">{entry.size}</span>
           <span className="palette-title">{entry.title}</span>
           {colors !== null && <span className="palette-row-colors">{colors}</span>}
@@ -385,7 +385,7 @@ function ItemButton({
         {...prefetchProps(prefetch, item.id)}
         {...paletteDragProps(drag, item)}
       >
-        <PaletteDragSurface item={item} />
+        <PaletteDragSurface draggable={item?.draggable} />
         <span className="catalog-name">
           {item.label} <CustomBadge item={item} />
         </span>
@@ -833,7 +833,7 @@ function ResultRow({
         onClick={() => chosen && choosePaletteItem(editor, snapshot, chosen)}
         {...(chosen ? paletteDragProps(drag, chosen) : {})}
       >
-        <PaletteDragSurface item={chosen} />
+        <PaletteDragSurface draggable={chosen?.draggable} />
         <span className="palette-result-title">
           {entry.partNumber && <span className="palette-number">{entry.partNumber}</span>}
           {entry.partNumber ? entry.title.replace(`${entry.partNumber} `, "") : entry.title}
@@ -1055,7 +1055,7 @@ function RecentStrip({
           onClick={() => choosePaletteItem(editor, snapshot, item)}
           {...paletteDragProps(drag, item)}
         >
-          <PaletteDragSurface item={item} />
+          <PaletteDragSurface draggable={item?.draggable} />
           {item.color && <span className="palette-dot" style={{ background: item.color.rgb }} />}
           <NumberedCaption {...itemCaption(item)} />
         </button>
