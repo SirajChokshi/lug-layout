@@ -48,10 +48,6 @@ fn rational(numerator: i128, denominator: i128) -> ExactRational {
         .expect("every denominator here is a positive cross product or difference")
 }
 
-fn whole(value: i64) -> ExactRational {
-    ExactRational::integer(value)
-}
-
 fn in_plane(triangles: &[Triangle], normal: usize, at: i64, along: usize) -> Option<Vec<Flat>> {
     let mut found = Vec::new();
     for triangle in triangles {
@@ -123,8 +119,8 @@ fn meets_level(edge: Edge, level: i64) -> Option<ExactRational> {
 }
 
 fn breaks_across(triangles: &[Flat], rectangle: Rectangle) -> Vec<ExactRational> {
-    let low = whole(rectangle.u0);
-    let high = whole(rectangle.u1);
+    let low = ExactRational::integer(rectangle.u0);
+    let high = ExactRational::integer(rectangle.u1);
     let mut breaks = vec![low.clone(), high.clone()];
     let mut keep = |u: Option<ExactRational>| {
         if let Some(u) = u {
@@ -135,7 +131,7 @@ fn breaks_across(triangles: &[Flat], rectangle: Rectangle) -> Vec<ExactRational>
     };
     for triangle in triangles {
         for corner in triangle {
-            keep(Some(whole(corner[0])));
+            keep(Some(ExactRational::integer(corner[0])));
         }
     }
     let edges = edges_of(triangles);
@@ -152,15 +148,15 @@ fn breaks_across(triangles: &[Flat], rectangle: Rectangle) -> Vec<ExactRational>
 }
 
 fn height_at([p, q]: Edge, u: &ExactRational) -> Option<ExactRational> {
-    let pu = whole(p[0]);
-    let qu = whole(q[0]);
+    let pu = ExactRational::integer(p[0]);
+    let qu = ExactRational::integer(q[0]);
     let between = (pu.compare(u) == Ordering::Less && u.compare(&qu) == Ordering::Less)
         || (qu.compare(u) == Ordering::Less && u.compare(&pu) == Ordering::Less);
     if !between {
         return None;
     }
     let rise = rational(i128::from(q[1] - p[1]), i128::from(q[0] - p[0]));
-    Some(whole(p[1]).add(&u.sub(&pu).mul(&rise)))
+    Some(ExactRational::integer(p[1]).add(&u.sub(&pu).mul(&rise)))
 }
 
 fn covered_at(triangles: &[Flat], u: &ExactRational, rectangle: Rectangle) -> bool {
@@ -179,8 +175,8 @@ fn covered_at(triangles: &[Flat], u: &ExactRational, rectangle: Rectangle) -> bo
         });
     }
     brick_math::sort_by(&mut spans, |[a, _], [b, _]| a.compare(b));
-    let mut reached = whole(rectangle.v0);
-    let top = whole(rectangle.v1);
+    let mut reached = ExactRational::integer(rectangle.v0);
+    let top = ExactRational::integer(rectangle.v1);
     for [from, to] in spans {
         if reached.compare(&top) != Ordering::Less {
             return true;
