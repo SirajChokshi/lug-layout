@@ -60,7 +60,6 @@ import {
   type WorldVersionEntry,
   type KitLibrary,
   type NoteShardV2,
-  type PlacementRecordV1,
   type PlacementRecordV2,
   type PlanSheetsV2,
   type SheetSetRecordV2,
@@ -440,7 +439,7 @@ export interface WorldImportCredit {
 }
 
 export interface MemberRecords {
-  readonly placements: ReadonlyArray<PlacementRecordV1>;
+  readonly placements: ReadonlyArray<PlacementRecordV2>;
   readonly track: ReadonlyArray<TrackRecordV2>;
   readonly placed: ReadonlyArray<ModelCredit>;
 }
