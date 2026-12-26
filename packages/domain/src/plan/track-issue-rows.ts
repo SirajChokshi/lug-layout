@@ -1,4 +1,5 @@
 import { mmFromLdu, STUD_LDU, ZETA16_ORDER } from "@brr/math";
+import { isCustomPartId } from "@brr/schema/bundle";
 import { PART_SUBJECT, type Reason, type Subject } from "@brr/schema/outcome";
 import { comparePieceBoxes } from "@brr/schema/world";
 import type { TrackEndPoint } from "./marked-ends.ts";
@@ -11,6 +12,7 @@ import {
 } from "./plan-region.ts";
 import { placementLabel } from "./plan-rows.ts";
 import { BOX_STRIDE, type PlacementKey, type PlanIssue } from "./plan-rules.ts";
+import { WORLD_ORIGIN_REGION } from "./sandbox-region.ts";
 import { roomFloat64, roomInt32, roomUint8 } from "./typed-array-room.ts";
 
 export const TRACK_OPEN_END = 0;
@@ -274,7 +276,9 @@ function reversingReason(
     code: PLAN_TRACK_REASON.reversingLoop,
     subjects,
     count: rows.quantity[issue] ?? owners.length,
-    ...(isolated ? {} : { remedies: [{ code: PLAN_TRACK_REMEDY.markIsolated, subjects: [] }] }),
+    ...(isolated || region === WORLD_ORIGIN_REGION
+      ? {}
+      : { remedies: [{ code: PLAN_TRACK_REMEDY.markIsolated, subjects: [] }] }),
   };
 }
 
@@ -387,7 +391,7 @@ export function trackIssue(
     case TRACK_UNVERIFIED:
       return {
         rule: "trackUnverified",
-        severity: "error",
+        severity: isCustomPartId(rows.part[issue] ?? "") ? "warning" : "error",
         placements,
         message: `${heldParts(names, rows, issue)}, ${UNVERIFIED_POSES}`,
         reason: unverifiedReason(owners, rows, issue, true),

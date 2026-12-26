@@ -1,4 +1,5 @@
 import { useDraftText } from "./use-draft-text.ts";
+import { useTouchPress } from "./use-touch-press.ts";
 import { TrainRename } from "./train-rename.tsx";
 import {
   STUD_LDU,
@@ -82,10 +83,12 @@ function ToolButton({
 } & Omit<ComponentProps<"button">, "children" | "title" | "type">) {
   const keys = shortcutText(command);
   const tipId = useId();
+  const touchPress = useTouchPress();
   return (
     <button
       type="button"
       className="tool-button"
+      {...touchPress}
       aria-label={label}
       aria-keyshortcuts={keys}
       aria-describedby={tipId}
@@ -94,7 +97,8 @@ function ToolButton({
       <Icon name={icon} />
       <span className={labelled ? "tool-label" : "visually-hidden"}>{label}</span>
       <span id={tipId} className="tool-tip" role="tooltip" aria-hidden="true">
-        {`${label} (${keys})${hint === undefined ? "" : `. ${hint}`}`}
+        {label}
+        <span className="key-hint">{` (${keys})${hint === undefined ? "" : `. ${hint}`}`}</span>
       </span>
     </button>
   );
@@ -698,6 +702,7 @@ function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
         roster={roster}
         owner={labels.owner}
         mixed={labels.mixedOwners}
+        fromGroup={labels.fromGroup === true}
         disabled={disabled}
         onChange={(owner, timeStamp) => editor.labelSelection({ owner }, timeStamp)}
       />

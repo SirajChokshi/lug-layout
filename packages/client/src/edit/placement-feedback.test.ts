@@ -177,6 +177,7 @@ const HIT: HoverRefusalHit = {
   part: "ldraw:3700",
   partLabel: "Technic Brick 1 x 2 with Hole",
   wholeModel: false,
+  inTheWay: null,
   hasCopies: false,
   cellX: 16,
   cellZ: -7,
@@ -185,6 +186,43 @@ const HIT: HoverRefusalHit = {
   heldBottomLdu: 8,
   heldTopLdu: 32,
 };
+
+it("names the piece that is in the way, of the placed model or of the held one, and still says another for a copy of the held model", () => {
+  const said = (inTheWay: HoverRefusalHit["inTheWay"], held?: string): string =>
+    reasonLine(hitReason({ ...HIT, inTheWay }), held === undefined ? {} : { held });
+  const truck = { label: "Tow Truck", instance: 4 };
+  const file = { ...HIT.placed, label: "post.ldr" };
+  expect([
+    said(null),
+    said({ of: "placed", ...truck }),
+    said({ of: "held", ...truck }),
+    said({ of: "placed", label: "Brick 2 x 4", instance: 1 }, "Market Street"),
+    said({ of: "held", ...truck }, "Market Street"),
+    reasonLine(
+      hitReason({ ...HIT, placed: file, inTheWay: { of: "held", label: "Awning", instance: 1 } }),
+    ),
+  ]).toEqual([
+    "Overlaps Market Street",
+    "Overlaps the Tow Truck of Market Street",
+    "Its Tow Truck overlaps Market Street",
+    "Overlaps the Brick 2 × 4 of another Market Street",
+    "Its Tow Truck overlaps another Market Street",
+    "Its Awning overlaps post",
+  ]);
+  expect([
+    hitReason({ ...HIT, inTheWay: { of: "placed", ...truck } }).subjects,
+    hitReason({ ...HIT, inTheWay: { of: "held", ...truck } }).subjects,
+  ]).toEqual([
+    [
+      { kind: "core:placement", id: HIT.placed.id, name: "Market Street" },
+      { kind: "core:part", id: "4", name: "Tow Truck" },
+    ],
+    [
+      { kind: "core:placement", id: HIT.placed.id, name: "Market Street" },
+      { kind: "lug:held", id: "4", name: "Tow Truck" },
+    ],
+  ]);
+});
 
 it.each([
   {
@@ -508,6 +546,32 @@ const MISMATCHED_ROAD = {
   stepped: 0,
   stepPlates: null,
 };
+
+const STUD_KIND = { ...FRICTION_PIN, stud: true };
+
+it("keeps a pinned join's verdict over a road that ends against or doesn't line up with its neighbour, says so on its own line, and still warns where only studs hold", () => {
+  const snap = { partners: [{ ...MISMATCHED_ROAD, mismatched: 0, ends: 3 }, MISMATCHED_ROAD] };
+  const bridges = [{ pin: "Technic Pin", holes: 2, partners: [HOLED], waiting: false }];
+  const shown = (placement: Parameters<typeof hover>[0]) => {
+    const feedback = placementFeedback(hover(placement, { snap }));
+    return {
+      tone: feedback?.tone,
+      remarks: feedback?.lines.filter((line) => line.kind === "road-issue").length,
+    };
+  };
+
+  expect({
+    pinned: shown({ mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])] }),
+    bridged: shown({ bridges }),
+    studded: shown({ mates: [mate(TECHNIC_HOLE, [STUD_KIND], 2, [PINNED])] }),
+    beside: shown({}),
+  }).toEqual({
+    pinned: { tone: "mates", remarks: 2 },
+    bridged: { tone: "mates", remarks: 2 },
+    studded: { tone: "warns", remarks: 2 },
+    beside: { tone: "warns", remarks: 2 },
+  });
+});
 
 function pastStage(view: PlacementView): PlacementView {
   return { ...view, hover: view.hover && { ...view.hover, pastStage: true } };

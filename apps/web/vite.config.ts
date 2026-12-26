@@ -1,16 +1,36 @@
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, loadEnv, type Connect, type HtmlTagDescriptor, type Plugin } from "vite";
+import {
+  build,
+  defineConfig,
+  loadEnv,
+  type Connect,
+  type HtmlTagDescriptor,
+  type Plugin,
+} from "vite";
 import {
   BUNDLE_MANIFEST_FILE_PATTERN,
   EDITOR_LOD,
+  INLINE_HANDLERS,
   PANEL_LAYOUT_STORAGE_KEY,
   PANEL_LAYOUT_VERSION,
 } from "@brr/client/startup-shell";
+import {
+  contentSecurityPolicy,
+  headerRulesOf,
+  headersFor,
+  HEADERS_FILE,
+  inlineScriptsOf,
+  originsOf,
+  PINNED_FILES_ORIGIN,
+  servedHeaders,
+  THIS_MACHINE,
+} from "./page-headers.ts";
 import { TRADEMARK_DISCLAIMER } from "./src/disclaimer.ts";
 
 const appRoot = fileURLToPath(new URL(".", import.meta.url));
@@ -31,6 +51,8 @@ const PRODUCTION_BUILD = Boolean(process.env["BRR_PRODUCTION_BUILD"]);
 const BUILD_WASM_MODULES = 'pnpm --filter "@brr/web^..." --if-present run build';
 const ABSOLUTE_HTTP_URL = /^https?:\/\//u;
 const ldrawLibraryConfig = new URL("../../infra/cloudflare/ldraw-library.json", import.meta.url);
+const headersTemplate = new URL(`./${HEADERS_FILE}`, import.meta.url);
+const PAGE = "index.html";
 const MANIFEST_FILE = "manifest.json";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const REVALIDATE = "no-cache";
@@ -80,7 +102,8 @@ const shellBeforeTheApp: HtmlTagDescriptor = {
   const sameOrigin = (url) => url.startsWith(location.origin + "/");
   const thisPage = document.URL.split("#")[0];
   const appScriptFailed = (event) => event.target instanceof HTMLScriptElement && event.target.type === "module" && sameOrigin(event.target.src);
-  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && event.filename.split("#")[0] !== thisPage;
+  const scriptFile = (event) => event.filename.split(" line ")[0].split("#")[0];
+  const appThrew = (event) => event instanceof ErrorEvent && sameOrigin(event.filename) && scriptFile(event) !== thisPage;
   addEventListener("error", function appCouldNotStart(event) {
     if (!shell.isConnected || !(appScriptFailed(event) || appThrew(event))) return;
     removeEventListener("error", appCouldNotStart, true);
@@ -169,12 +192,184 @@ const wasmModulesBuilt: Plugin = {
   },
 };
 
+const DEFERRED_PANELS_FILE_SLOT = "%BRR_DEFERRED_PANELS_FILE%";
+const deferredPanelsModule = fileURLToPath(
+  new URL("../../packages/ui/src/deferred-panels.ts", import.meta.url),
+);
+
+const deferredPanelsFile: Plugin = {
+  name: "brr-deferred-panels-file",
+  apply: "build",
+  config: () => ({
+    define: {
+      "import.meta.env.BRR_DEFERRED_PANELS_FILE": JSON.stringify(DEFERRED_PANELS_FILE_SLOT),
+    },
+  }),
+  renderChunk(code, _chunk, _options, { chunks }) {
+    if (!code.includes(DEFERRED_PANELS_FILE_SLOT)) return null;
+    const panels = Object.values(chunks).find(
+      (chunk) => chunk.isDynamicEntry && chunk.facadeModuleId === deferredPanelsModule,
+    );
+    if (panels === undefined) {
+      this.error(`${deferredPanelsModule} is in no chunk of its own, so the app can't name it`);
+    }
+    return { code: code.replaceAll(DEFERRED_PANELS_FILE_SLOT, panels.fileName), map: null };
+  },
+};
+
 const bundleCacheHeaders: Plugin = {
   name: "brr-bundle-cache-headers",
   configurePreviewServer(server) {
     server.middlewares.use(applyBundleCacheControl);
   },
 };
+
+const OFFLINE_WORKER_SOURCE = fileURLToPath(new URL("./src/offline-worker.ts", import.meta.url));
+const OFFLINE_WORKER_PATH = "/offline-worker.js";
+const OFFLINE_SHELL_SLOT = /\bOFFLINE_SHELL\b/gu;
+const GITHUB_RAW_ROOT = "https://raw.githubusercontent.com/";
+
+function directoryUrl(url: string): string {
+  return url.replace(/\/?$/u, "/");
+}
+
+function offlineDataRoots(env: Record<string, string>, remote: RemoteBundle | null): string[] {
+  const bucket = remote === null ? "/" : directoryUrl(remote.baseUrl);
+  const ldraw = env["VITE_LDRAW_LIBRARY_BASE_URL"] ?? "";
+  const roots = [
+    ...(remote === null
+      ? ["/bundle/", "/library-bake/", "/library-connectors/", "/shadow-library/"]
+      : [bucket]),
+    ...[
+      "VITE_LIBRARY_BAKE_BASE_URL",
+      "VITE_LIBRARY_CONNECTORS_BASE_URL",
+      "VITE_SHADOW_LIBRARY_BASE_URL",
+    ].flatMap((name) => {
+      const value = env[name];
+      return value === undefined || value === "" ? [] : [directoryUrl(value)];
+    }),
+    GITHUB_RAW_ROOT,
+    ...(ldraw === "" ? [] : [directoryUrl(ldraw)]),
+  ];
+  return [...new Set(roots)];
+}
+
+async function bundledOfflineWorker(): Promise<string> {
+  const output = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      write: false,
+      target: "es2022",
+      rolldownOptions: {
+        input: OFFLINE_WORKER_SOURCE,
+        output: { format: "es", codeSplitting: false },
+      },
+    },
+  });
+  const results = Array.isArray(output) ? output : [output];
+  for (const result of results) {
+    if (!("output" in result)) continue;
+    for (const chunk of result.output) {
+      if (chunk.type === "chunk" && chunk.isEntry) return chunk.code;
+    }
+  }
+  throw new Error("the offline worker did not bundle");
+}
+
+function offlineShell(dataRoots: readonly string[]): Plugin {
+  let bundled = "";
+  return {
+    name: "brr-offline-shell",
+    apply: "build",
+    async buildStart() {
+      bundled = await bundledOfflineWorker();
+    },
+    transform: {
+      order: "pre",
+      handler(code) {
+        return code.includes('"./offline-worker.ts"')
+          ? code.replace(
+              'new URL("./offline-worker.ts", import.meta.url)',
+              `new URL(${JSON.stringify(OFFLINE_WORKER_PATH)}, location.href)`,
+            )
+          : null;
+      },
+    },
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        const files = Object.keys(bundle);
+        const shell = [
+          "/index.html",
+          ...files
+            .filter((file) => file.startsWith("assets/"))
+            .map((file) => `/${encodeURI(file)}`)
+            .toSorted(),
+        ];
+        const slots = bundled.match(OFFLINE_SHELL_SLOT) ?? [];
+        if (slots.length === 0) throw new Error("the offline worker has no OFFLINE_SHELL slot");
+        const version = createHash("sha256")
+          .update(JSON.stringify({ shell, dataRoots }))
+          .digest("hex")
+          .slice(0, 16);
+        const patched = bundled.replace(
+          OFFLINE_SHELL_SLOT,
+          JSON.stringify({ version, shell, dataRoots }),
+        );
+        this.emitFile({ type: "asset", fileName: OFFLINE_WORKER_PATH.slice(1), source: patched });
+      },
+    },
+  };
+}
+
+function pageHeaders(env: Record<string, string>, bundle: RemoteBundle | null): Plugin {
+  const bucket = bundle === null ? [THIS_MACHINE] : originsOf([bundle.baseUrl]);
+  const fetched = [
+    ...bucket,
+    PINNED_FILES_ORIGIN,
+    ...originsOf([
+      env["VITE_LDRAW_LIBRARY_BASE_URL"],
+      env["VITE_LIBRARY_BAKE_BASE_URL"],
+      env["VITE_LIBRARY_CONNECTORS_BASE_URL"],
+      env["VITE_SHADOW_LIBRARY_BASE_URL"],
+      env["VITE_CATALOG_API_BASE_URL"],
+    ]),
+  ];
+  return {
+    name: "brr-page-headers",
+    enforce: "post",
+    async generateBundle(_options, files) {
+      const page = files[PAGE];
+      if (page?.type !== "asset") {
+        throw new Error(
+          `the build wrote no ${PAGE} whose inline scripts ${HEADERS_FILE} can allow`,
+        );
+      }
+      const policy = await contentSecurityPolicy({
+        inlineScripts: inlineScriptsOf(Buffer.from(page.source).toString("utf8")),
+        inlineHandlers: INLINE_HANDLERS,
+        fetched,
+        pictured: bucket,
+      });
+      this.emitFile({
+        type: "asset",
+        fileName: HEADERS_FILE,
+        source: servedHeaders(readFileSync(headersTemplate, "utf8"), policy),
+      });
+    },
+    configurePreviewServer(server) {
+      const built = resolve(server.config.root, server.config.build.outDir, HEADERS_FILE);
+      if (!existsSync(built)) return;
+      const rules = headerRulesOf(readFileSync(built, "utf8"));
+      server.middlewares.use((request, response, next) => {
+        const { pathname } = new URL(request.url ?? "/", "http://localhost");
+        for (const [name, value] of headersFor(rules, pathname)) response.setHeader(name, value);
+        next();
+      });
+    },
+  };
+}
 
 function remoteBundleOf(env: Record<string, string>): RemoteBundle | null {
   const baseUrl = env["VITE_BUNDLE_BASE_URL"] ?? "";
@@ -226,6 +421,7 @@ export default defineConfig(({ mode, isPreview }) => {
   requireRemoteLdrawLibrary(env);
   const remote = remoteBundleOf(env);
   const shell = startupShell(remote);
+  const headers = pageHeaders(env, remote);
   return {
     define:
       remote === null && isPreview !== true
@@ -233,8 +429,25 @@ export default defineConfig(({ mode, isPreview }) => {
         : {},
     plugins:
       remote === null
-        ? [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell]
-        : [react(), wasmModulesBuilt, bundleCacheHeaders, shell],
+        ? [
+            react(),
+            wasmModulesBuilt,
+            bundleCacheHeaders,
+            libraryBakeFiles,
+            shell,
+            deferredPanelsFile,
+            offlineShell(offlineDataRoots(env, remote)),
+            headers,
+          ]
+        : [
+            react(),
+            wasmModulesBuilt,
+            bundleCacheHeaders,
+            shell,
+            deferredPanelsFile,
+            offlineShell(offlineDataRoots(env, remote)),
+            headers,
+          ],
     worker: { plugins: () => [wasmModulesBuilt] },
     publicDir: remote === null ? assetBundleRoot : false,
     build: {

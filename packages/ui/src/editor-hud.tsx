@@ -177,11 +177,8 @@ function RoadJoins({ editor, snapshot }: Pick<PanelProps, "editor" | "snapshot">
       </dl>
       {roads.issues.length > 0 && (
         <ul className="road-issues">
-          {roads.issues.map((issue) => (
-            <li
-              key={`${issue.item}-${issue.side}-${issue.line}-${issue.from}`}
-              className={issue.status}
-            >
+          {roads.issues.map((issue, index) => (
+            <li key={index} className={issue.status}>
               {issue.status === "open" ? "Open: " : "Mismatch: "}
               {issueText(issue)}
             </li>
@@ -506,7 +503,7 @@ export function EditorHud({
           </span>
         )}
       </summary>
-      {snapshot.status === "loading" && <p>Loading the bundle and the 10 sets…</p>}
+      {snapshot.status === "loading" && <p>Loading the bundle…</p>}
       {snapshot.error !== null && <p className="error">{snapshot.error}</p>}
       <dl>
         {rows.map(([label, value]) => (

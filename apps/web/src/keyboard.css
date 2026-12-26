@@ -23,14 +23,15 @@
   z-index: var(--layer-overlay);
   display: grid;
   place-items: center;
-  padding: var(--space-8);
+  padding: var(--dialog-inset);
   background: var(--surface-scrim);
 }
 
 .shortcut-sheet,
 .cmdk,
 .welcome,
-.worlds-dialog {
+.worlds-dialog,
+.confirm-dialog {
   border-radius: var(--radius-lg);
   background: var(--surface-panel-solid);
   color: var(--text-primary);
@@ -64,11 +65,52 @@
 
 .worlds-dialog {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: var(--space-6);
   width: min(620px, 100%);
   max-height: calc(100vh - 48px);
   box-sizing: border-box;
   padding: var(--space-6) var(--space-7) var(--space-7);
+}
+
+.confirm-dialog {
+  display: grid;
+  gap: var(--space-4);
+  width: min(var(--dialog-width-narrow), 100%);
+  max-height: calc(100vh - 2 * var(--dialog-inset));
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: var(--space-6) var(--space-7) var(--space-7);
+}
+
+.confirm-dialog h2 {
+  margin: 0;
+  font-size: var(--text-display);
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog p {
+  margin: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.confirm-actions .button-danger {
+  border-color: var(--status-danger);
+  color: var(--status-danger);
+  font-weight: var(--weight-medium);
+}
+
+.confirm-actions .button-danger:hover {
+  background: var(--status-danger-soft);
 }
 
 .dialog-head {
@@ -407,6 +449,7 @@
 }
 
 .tool-title {
+  position: relative;
   display: block;
   flex: 0 1 auto;
   min-width: 0;
@@ -591,7 +634,11 @@
 
 @media (hover: none) {
   .tool-hints,
-  .cmdk-footer {
+  .cmdk-footer,
+  .cmdk-result .command-keys,
+  .hotbar-key,
+  .key-hint,
+  button kbd {
     display: none;
   }
 }
@@ -684,6 +731,10 @@
   align-items: center;
   gap: var(--space-6);
   min-width: 0;
+}
+
+.tool-title:has(+ .tool-start-failure) {
+  white-space: normal;
 }
 
 .tool-start-failure {
@@ -836,6 +887,33 @@
 
 .hotbar li[data-pinned="true"] .hotbar-pin {
   color: var(--tone);
+}
+
+@media (hover: none) {
+  .hotbar {
+    padding-top: calc(var(--target-min) + var(--space-2));
+  }
+
+  .hotbar-slot {
+    grid-template-rows: 24px 14px 14px;
+    width: 56px;
+    height: 58px;
+  }
+
+  .hotbar-size {
+    font-size: var(--text-small);
+    line-height: 14px;
+  }
+
+  .hotbar-caption {
+    font-size: var(--text-small);
+    line-height: 14px;
+  }
+
+  .hotbar-pin {
+    top: calc(-1 * var(--target-min));
+    right: calc((100% - var(--target-min)) / 2);
+  }
 }
 
 .placement-chip {
@@ -1104,4 +1182,19 @@
 .editor[data-layout="narrow"][data-drawer] .version-legend,
 .editor[data-showcase="on"] > section > .version-legend {
   display: none;
+}
+
+@media (pointer: coarse) {
+  .editor.editor
+    :is(
+      select,
+      textarea,
+      input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])
+    ) {
+    font-size: var(--text-touch-field);
+  }
+
+  .editor .print-sheets .plan-grid {
+    grid-template-columns: minmax(max-content, 1fr);
+  }
 }

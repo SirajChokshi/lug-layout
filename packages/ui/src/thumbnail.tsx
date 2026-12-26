@@ -6,7 +6,7 @@ const THUMBNAIL_LOOKAHEAD = "200px";
 const NO_THUMBNAILS: PaletteThumbnailsView = { urls: new Map(), failed: new Set() };
 const NOT_DRAWN = "Couldn't draw a preview";
 
-type Thumbnailed = Pick<CatalogItemView, "id" | "thumbnail">;
+type Thumbnailed = Pick<CatalogItemView, "id" | "thumbnail" | "planSketch">;
 
 export const ThumbnailsContext = createContext<IPaletteThumbnails | null>(null);
 
@@ -48,6 +48,11 @@ function RenderedThumbnail({ item }: { readonly item: Thumbnailed | undefined })
         title={NOT_DRAWN}
         data-thumb-failed={id}
       />
+    );
+  }
+  if (item?.planSketch !== undefined) {
+    return (
+      <img ref={setNode} className="palette-thumb" src={item.planSketch} alt="" data-sketch={id} />
     );
   }
   return <span ref={setNode} className="palette-thumb palette-thumb-empty" aria-hidden="true" />;

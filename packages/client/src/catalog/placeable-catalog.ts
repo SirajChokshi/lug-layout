@@ -4,6 +4,7 @@ import {
   PART_BUNDLE_LOADER,
   PART_CELL_HEIGHT_INTS,
   PART_CELL_PLAN_INTS,
+  directColorCode,
   undrawnPart,
   type IPartBundleLoader,
   type ModelPartCells,
@@ -65,6 +66,7 @@ import {
   type BundleIndex,
   type BundleLod,
   type BundleModelEntry,
+  type ModelErratum,
   type RealSetMatch,
   type NotDrawnSection,
   type OmrSetsFile,
@@ -156,6 +158,7 @@ import { RequestOrder } from "./request-order.ts";
 import {
   correctedCopyText,
   framedCopyText,
+  pinnedOmrText,
   type FramedPinnedFile,
   type RecordedCorrections,
 } from "./recorded-corrections.ts";
@@ -171,6 +174,7 @@ import {
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { ImportProgressRelay, type ImportProgressWatcher } from "./import-progress-relay.ts";
+import type { BuilderSwatch } from "../contributors/builder-paint.ts";
 
 export interface CatalogColorView {
   readonly code: number;
@@ -204,6 +208,7 @@ export interface CatalogItemView {
   readonly numbered?: NumberedName;
   readonly officialSet?: true;
   readonly trackBrushes?: ReadonlyArray<string>;
+  readonly laysParts?: ReadonlyArray<string>;
   readonly listing?: CatalogListing;
   readonly theme?: ReadonlyArray<string>;
   readonly assemblies?: SetAssemblies;
@@ -237,6 +242,11 @@ export type CheckedStuds =
       readonly studio: StudioReport | null;
       readonly instanceReference: Uint32Array | null;
     };
+
+export interface StudRecheck {
+  readonly pending: Placeable;
+  readonly checked: Promise<CheckedStuds>;
+}
 
 export interface RealSetUnread {
   readonly set: string;
@@ -340,8 +350,14 @@ export interface ICatalogAssets {
   meshProgress(): MeshProgress;
   subscribe(listener: () => void): () => void;
   requestMeshes(partIndices: Iterable<number>): void;
+  retryMeshes(): void;
   startFarTier(): Promise<void>;
-  claimFarModel(placeable: Placeable): Promise<number | null>;
+  claimFarModel(placeable: Placeable, claimed: (claim: FarModelClaim) => void): void;
+}
+
+export interface FarModelClaim {
+  readonly farModel: number;
+  readonly loaded: Promise<boolean>;
 }
 
 export interface CatalogStartFiles {
@@ -355,6 +371,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   parts(): ReadonlyArray<PartAsset>;
   studPrimitiveBoxes(): ReadonlyArray<Float64Array>;
   colors(): ColorTable;
+  drawColors(srgbs: ReadonlyArray<number>): ReadonlyArray<BuilderSwatch>;
   placeables(): ReadonlyArray<Placeable | null>;
   itemRefId(itemId: string): number | null;
   realSetOf(ref: string): RealSetMatch | null;
@@ -373,10 +390,12 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   warmImports(): void;
   prepareImport(file: ImportedFile): void;
   prefetchImports(files: ReadonlyArray<ImportedFile>): void;
+  detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null>;
   cancelImports(): void;
   addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   pierCourses(): LearnedPierCourses;
+  pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
@@ -398,6 +417,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   unresolved(placeable: Placeable): number;
   shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
+  recheckStuds(itemId: string): StudRecheck | null;
   baked(
     placeable: Placeable,
   ): Pick<PartModel, "lattice" | "cells" | "glyph" | "offGridInstances"> | null;
@@ -534,7 +554,7 @@ function restStandIns(template: PartShapeAsset, undrawn: UndrawnParts): PartShap
     boundsMin: shape.boundsMin,
     boundsMax: shape.boundsMax,
     studPrimitiveIndex: new Uint8Array(shape.studMatrices.length / MATRIX_WIDTH),
-    studColors: new Uint16Array(shape.studMatrices.length / MATRIX_WIDTH),
+    studColors: new Uint32Array(shape.studMatrices.length / MATRIX_WIDTH),
     studMatrices: shape.studMatrices,
     technic: null,
     rolling: null,
@@ -816,6 +836,7 @@ const IMPORTED_SOURCE = "imported file";
 const NOT_IN_BUNDLE_RECORDS = "the bundle's connector packages don't list it";
 const NOT_IN_IMPORT_RECORDS = "the import found no connector record for it";
 const PREPARED_IMPORTS_KEPT = 8;
+const NONE_KNOWN: ReadonlyArray<never> = [];
 
 interface StartedImport {
   readonly placement: Promise<PlacedImport>;
@@ -856,6 +877,12 @@ interface AddedPlaceable {
   readonly credit: ModelCredit;
   readonly slot: CatalogSlot;
   readonly realSetUnread: RealSetUnread | null;
+}
+
+interface UncheckedImport {
+  readonly file: LibraryImport;
+  readonly placeable: Placeable;
+  readonly model: PlacementModel;
 }
 
 type RealSetLoad =
@@ -1136,6 +1163,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     farPartMeshes: NO_MESHES,
     farModelMeshes: NO_MESHES,
     undrawnParts: [],
+    requestedMeshFailed: false,
   };
   private slots: CatalogSlot[] = [];
   private refsOf: CatalogSlot[] | null = null;
@@ -1179,7 +1207,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
   private readonly farModelIndex = new Map<string, number>();
-  private readonly farModelClaims = new Map<string, Promise<number | null>>();
+  private readonly farModelClaims = new Map<string, FarModelClaim>();
   private readonly farModelOwners = new Map<string, Placeable>();
   private readonly importRecords = new Map<string, ReadonlyMap<string, PartConnectorRecord>>();
   private readonly broughtRecords = new Map<string, PartConnectors>();
@@ -1187,10 +1215,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly adoptionCancels = new Set<AdoptionCancel>();
   private readonly finishedImports = new WeakSet<StartedImport>();
   private readonly importing = new Set<string>();
+  private readonly failedChecks = new Map<string, UncheckedImport>();
   private preparing: Promise<unknown> | null = null;
   private warmed = false;
   private nextPrepared: ImportedFile | null = null;
   private farReady = false;
+  private farModelNames: ReadonlySet<string> = new Set();
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -1353,6 +1383,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   colors(): ColorTable {
     if (!this.colorTable) throw new Error("the catalog has no colour table before it starts");
     return this.colorTable;
+  }
+
+  drawColors(srgbs: ReadonlyArray<number>): ReadonlyArray<BuilderSwatch> {
+    const colors = this.colors();
+    const swatches = srgbs.map((srgb) => {
+      const code = directColorCode(srgb);
+      return { index: colors.indexOfCode(code), code };
+    });
+    if (this.installedColors !== 0 && colors.size !== this.installedColors) {
+      this.installedColors = colors.size;
+      this.backend.setColors(colors.toPaletteColors(), colors.ldrawColors());
+    }
+    return swatches;
   }
 
   private requirePalette(): MergedParts {
@@ -1703,7 +1746,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       );
     }
     const text = ldrawFileText(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress, onBundleParts);
+    return this.importer.importText(
+      file.name,
+      text,
+      this.lod,
+      onPlaced,
+      onProgress,
+      onBundleParts,
+      file.sha256,
+    );
   }
 
   private recordedCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
@@ -1776,12 +1827,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return sameBytes(wrapped, copy.bytes) ? framed : null;
   }
 
+  async pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>> {
+    return (await this.loader.importContext(this.lod)).omrErrata?.files ?? {};
+  }
+
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
     if (STUDIO_FILE.test(name)) {
       await this.importer.studioSource(name, bytes.slice(), this.lod);
       throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
     }
-    return this.importer.layoutParts(name, ldrawFileText(bytes));
+    return this.importer.layoutParts(name, ldrawFileText(bytes), await contentSha256(bytes));
   }
 
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
@@ -1815,7 +1870,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return { text, customFiles: [] };
     }
     if (!STUDIO_FILE.test(file.name)) {
-      return { text: ldrawFileText(file.bytes), customFiles: [] };
+      const text = ldrawFileText(file.bytes);
+      return {
+        text: pinnedOmrText(file, text, (await this.loader.importContext(this.lod)).omrErrata),
+        customFiles: [],
+      };
     }
     const studio = await this.importer.studioSource(file.name, file.bytes.slice(), this.lod);
     return { text: studio.ldraw, customFiles: studio.customFiles };
@@ -1908,6 +1967,50 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       this.nextPrepared = null;
       if (next !== null) this.prepareImport(next);
     });
+  }
+
+  async detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null> {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.slice()));
+    const sha256 = [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    const known = this.itemRefId(importRef(sha256));
+    if (known !== null) return this.load(known);
+    const file = { sha256, name, bytes };
+    const result = await this.importedResult(
+      file,
+      () => undefined,
+      () => undefined,
+      () => undefined,
+    ).catch(() => null);
+    const bake = result?.bake;
+    if (!result || !bake || bake.lattice === null || bake.cells === null) return null;
+    const set = await this.loader.loadPartSet(this.lod, result.partIds, result.compiled);
+    const palette = this.requirePalette();
+    const before = palette.parts.length;
+    const model = inFileColors(
+      {
+        ...placedModel({ ...result, sections: result.report.sections, bake }),
+        studCover: bake.studCover,
+      },
+      fileColorCodes(result.fileColors, this.colors()),
+    );
+    const remapped = palette.remap(model, set.parts);
+    for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
+    this.keepOriginFrame(sha256, bake.originFrame ?? null);
+    return withFileColorCodes(
+      drawnModel(
+        this.roads,
+        importRef(sha256),
+        name,
+        name,
+        remapped,
+        { name, source: `${IMPORTED_SOURCE} ${name}`, sections: model.sections },
+        palette.parts,
+        this.colors(),
+        null,
+        this.variantOffsets.get(importRef(sha256)) ?? NO_VARIANT_OFFSET,
+      ),
+      remapped,
+    );
   }
 
   private startImport(file: ImportedFile): StartedImport {
@@ -2018,9 +2121,23 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       credit: added.credit,
       realSetUnread: added.realSetUnread,
       pending: added.placeable,
-      checked: imported.then(
-        (result) => this.checkStuds(added.placeable, added.model, result),
-        (error: unknown) => ({
+      checked: this.studCheck({ file, placeable: added.placeable, model: added.model }, imported),
+    };
+  }
+
+  private studCheck(
+    unchecked: UncheckedImport,
+    imported: Promise<ImportResult>,
+  ): Promise<CheckedStuds> {
+    const { placeable, model } = unchecked;
+    const noted = (checked: CheckedStuds): CheckedStuds => {
+      if (checked.kind === "failed") this.failedChecks.set(placeable.id, unchecked);
+      return checked;
+    };
+    return imported.then(
+      (result) => noted(this.checkStuds(placeable, model, result)),
+      (error: unknown) =>
+        noted({
           kind: "failed",
           failure: reasonOfError(error) ?? {
             code: REASON.failed,
@@ -2031,8 +2148,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
           studio: null,
           instanceReference: null,
         }),
-      ),
-    };
+    );
+  }
+
+  recheckStuds(itemId: string): StudRecheck | null {
+    const failed = this.failedChecks.get(itemId);
+    if (failed === undefined) return null;
+    this.failedChecks.delete(itemId);
+    const { imported } = this.startImport(failed.file);
+    return { pending: failed.placeable, checked: this.studCheck(failed, imported) };
   }
 
   private async completeImport(
@@ -2449,11 +2573,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection> {
-    return this.notDrawnSections.get(placeable) ?? [];
+    return this.notDrawnSections.get(placeable) ?? NONE_KNOWN;
   }
 
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine> {
-    return this.lsynthById.get(placeable.id) ?? [];
+    return this.lsynthById.get(placeable.id) ?? NONE_KNOWN;
   }
 
   unresolved(placeable: Placeable): number {
@@ -2461,7 +2585,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   importGaps(placeable: Placeable): ReadonlyArray<ImportGap> {
-    return this.importGapsById.get(placeable.id) ?? [];
+    return this.importGapsById.get(placeable.id) ?? NONE_KNOWN;
   }
 
   shortName(placeable: Placeable): string {
@@ -2873,53 +2997,62 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.meshes?.request(partIndices);
   }
 
+  retryMeshes(): void {
+    this.meshes?.retryRequested();
+  }
+
   async startFarTier(): Promise<void> {
-    const [studPrimitives, farFiles] = await Promise.all([
+    const [studPrimitives, farFiles, { models }] = await Promise.all([
       this.loader.loadStudPrimitives(FAR_LOD),
       this.loader.loadPartFiles(FAR_LOD),
+      this.loader.loadIndex(FAR_LOD),
     ]);
     this.backend.setFarStuds(studPrimitives);
     this.meshes?.useFarFiles(farFiles);
+    this.farModelNames = new Set(models.flatMap((model) => (model.farMesh ? [model.name] : [])));
     this.farReady = true;
   }
 
-  async claimFarModel(placeable: Placeable): Promise<number | null> {
-    await new Promise<void>((resume) => {
-      if (!this.meshes?.whenResumed(resume)) resume();
-    });
-    if (!this.farReady) return null;
+  claimFarModel(placeable: Placeable, claimed: (claim: FarModelClaim) => void): void {
+    if (this.meshes?.whenResumed(() => this.claimFarModel(placeable, claimed))) return;
+    if (!this.farReady) return;
     const name = this.modelNames.get(placeable);
-    if (name === undefined) return null;
-    const claimed = this.farModelClaims.get(name);
-    if (claimed !== undefined) {
+    if (name === undefined) return;
+    if (this.farModelIndex.has(name)) {
+      const claim = this.farModelClaims.get(name);
       const owner = this.farModelOwners.get(name);
-      if (owner === undefined || owner === placeable) return null;
+      if (claim === undefined || owner === undefined || owner === placeable) return;
       this.farModelOwners.set(name, placeable);
-      return claimed;
+      claimed(claim);
+      return;
     }
     this.farModelOwners.set(name, placeable);
     const farModel = this.farModelIndex.size;
     this.farModelIndex.set(name, farModel);
     this.countFarModelMesh("wanted");
-    const claim = this.loadFarModel(name, farModel);
+    if (!this.farModelNames.has(name)) {
+      this.countFarModelMesh("absent");
+      return;
+    }
+    const claim = { farModel, loaded: this.farModelLoaded(name, farModel) };
     this.farModelClaims.set(name, claim);
-    return claim;
+    claimed(claim);
   }
 
-  private async loadFarModel(name: string, farModel: number): Promise<number | null> {
+  private async farModelLoaded(name: string, farModel: number): Promise<boolean> {
     try {
-      const mesh = await this.loader.loadFarModelMesh(name, "low");
+      const mesh = await this.loader.loadFarModelMesh(name, "high");
       if (!mesh) {
         this.countFarModelMesh("absent");
-        this.backend.settleMissingFarModel?.(farModel);
-        return null;
+        this.farModelClaims.delete(name);
+        return false;
       }
       this.backend.setFarModelMesh(farModel, mesh);
       this.countFarModelMesh("loaded");
-      return farModel;
+      return true;
     } catch (error) {
       this.countFarModelMesh("failed");
-      this.backend.settleMissingFarModel?.(farModel);
+      this.farModelClaims.delete(name);
       throw error;
     }
   }

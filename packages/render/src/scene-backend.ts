@@ -198,6 +198,7 @@ export interface GhostGlyphs {
   readonly parts: Uint8Array | null;
   readonly studs: Uint8Array | null;
   readonly replaced?: EnvelopeShape;
+  readonly partColors?: Uint16Array;
 }
 
 export const SIDE_MARK_PIN = 0;
@@ -391,7 +392,6 @@ export interface ISceneBackend {
   expectMesh?(index: number, level: PaletteLevel): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
-  settleMissingFarModel?(modelIndex: number): void;
   setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
@@ -435,7 +435,7 @@ export interface ISceneBackend {
   ): void;
   deleteVehicle(vehicle: number): void;
   setView(view: Float64Array): void;
-  resize(width: number, height: number): void;
+  resize(width: number, height: number, pixelRatio?: number): void;
   renderFrame(out: FrameStats): void;
   needsFrame(): boolean;
   waitForGpu(): Promise<void>;

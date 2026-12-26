@@ -44,6 +44,8 @@ import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { OmrModelView, OmrSetView } from "./omr-set-index.ts";
 import {
   COMMAND_CATALOG_SEARCH,
+  COMMAND_LIBRARY_PART_SEARCH,
+  COMMAND_OMR_SET_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTOR_TABLES,
   EDITOR,
@@ -88,7 +90,6 @@ import type {
 import type { BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
-  declarePinnedSetParts,
   InThreadModelImporter,
   pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
@@ -537,9 +538,19 @@ class CountingImporter implements IModelImporter {
 
   constructor(private readonly importer: IModelImporter) {}
 
-  importText(name: string, text: string, lod?: BundleLod): Promise<ImportResult> {
+  importText(
+    name: string,
+    text: string,
+    ...rest: [
+      lod?: BundleLod,
+      onPlaced?: Parameters<IModelImporter["importText"]>[3],
+      onProgress?: Parameters<IModelImporter["importText"]>[4],
+      onBundleParts?: Parameters<IModelImporter["importText"]>[5],
+      sourceSha256?: string,
+    ]
+  ): Promise<ImportResult> {
     this.files.push({ name, text });
-    return this.importer.importText(name, text, lod);
+    return this.importer.importText(name, text, ...rest);
   }
 
   importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
@@ -559,8 +570,12 @@ class CountingImporter implements IModelImporter {
     return this.importer.rollingDiagnostics([]);
   }
 
-  layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.importer.layoutParts(name, text);
+  layoutParts(
+    name: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.importer.layoutParts(name, text, sourceSha256);
   }
 
   layoutFrames(pieces: Parameters<IModelImporter["layoutFrames"]>[0]) {
@@ -1184,6 +1199,7 @@ describe("find palette", () => {
     const library = container.get(PALETTE_SEARCH);
     const find = container.get(COMMAND_PALETTE_SEARCH);
     const findWorker = container.get(COMMAND_CATALOG_SEARCH);
+    expect(await container.get(LIBRARY_PART_INDEX_SOURCE).index()).not.toBeNull();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     library.setQuery(BASEPLATE_32);
@@ -2291,7 +2307,6 @@ async function pinnedSetFile(
   );
   const model = palette.models.find((entry) => `omr:${entry.name}` === set);
   if (!model) throw new Error(`the palette pins no ${set}`);
-  declarePinnedSetParts(model.name);
   return { source: model.source, bytes: await readFile(new URL(model.file, PINNED_OMR)) };
 }
 
@@ -2362,7 +2377,7 @@ describe("assemblies from a set", () => {
     });
   }, 120_000);
 
-  it("refuses a set's assembly whose file breaks off mid-download, says why and frees the list, and picks it once the file arrives whole", async () => {
+  it("says a set's assembly couldn't load, as a failure that passes, when its file breaks off mid-download, frees the list, and picks it once the file arrives whole", async () => {
     const { container } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -2396,7 +2411,14 @@ describe("assemblies from a set", () => {
 
     expect({ brokenOff, refused, placed, after: placer.view() }).toEqual({
       brokenOff: false,
-      refused: { pending: null, refused: { item: minifig.item, reason: "connection reset" } },
+      refused: {
+        pending: null,
+        refused: {
+          item: minifig.item,
+          reason: "its LDraw file couldn't be downloaded: connection reset",
+          transient: true,
+        },
+      },
       placed: true,
       after: { pending: null, refused: null },
     });
@@ -2463,6 +2485,162 @@ describe("assemblies from a set", () => {
       label: `my-cart, from ${cart.setLabel}`,
       parts: 2,
     });
+  }, 120_000);
+});
+
+const FINISHED = { timeout: 30_000 };
+
+function foundKeys(search: ICommandPaletteSearch, query: string): ReadonlyArray<string> {
+  return search
+    .snapshot()
+    .find(query, () => true)
+    .map((result) => {
+      switch (result.kind) {
+        case "item":
+          return `item:${result.item.id}`;
+        case "part":
+          return `part:${result.hit.part.id}`;
+        case "set":
+          return `set:${result.set.number}`;
+        case "assembly":
+          return `assembly:${result.assembly.title}`;
+        case "placed":
+          return `placed:${result.label}`;
+        case "command":
+          return `command:${result.spec.id}`;
+        default: {
+          const unhandled: never = result;
+          throw new Error(`unhandled palette result ${String(unhandled)}`);
+        }
+      }
+    });
+}
+
+describe("one search for the library and Find", () => {
+  it("lists a set first by its number or name, in the library and in Find, above parts whose keywords mention it, and a set with no model too when its number is typed", async () => {
+    const { container } = await startEditor();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const firsts = async (query: string) => {
+      library.setQuery(query);
+      find.search(query);
+      await vi.waitFor(() => {
+        expect(library.snapshot().library?.status).toBe("ready");
+        expect(library.snapshot().omrSets?.status).toBe("ready");
+        expect(foundKeys(find, query)).toContainEqual(expect.stringMatching(/^(?:set|assembly):/u));
+      }, FINISHED);
+      return { library: library.snapshot().ranked[0]?.key, find: foundKeys(find, query)[0] };
+    };
+
+    expect({
+      number: await firsts("10194"),
+      name: await firsts("emerald night"),
+      noModel: await firsts("10219"),
+      assembly: (await firsts("station platform")).find,
+    }).toEqual({
+      number: { library: "set:10194-1", find: "set:10194-1" },
+      name: { library: "set:10194-1", find: "set:10194-1" },
+      noModel: { library: "set:10219-1", find: "set:10219-1" },
+      assembly: "assembly:2150 - station with platform",
+    });
+  }, 120_000);
+
+  it("loads the parts and the sets as Find opens, before anything is typed, and never lists a set with no model first for a word that isn't its number", async () => {
+    const { container } = await startEditor();
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const sets = container.get(COMMAND_OMR_SET_SEARCH);
+    find.open();
+    await vi.waitFor(() => {
+      expect(sets.view().sets).toBeGreaterThan(0);
+      expect(container.get(COMMAND_LIBRARY_PART_SEARCH).view().parts).toBeGreaterThan(0);
+    }, FINISHED);
+
+    find.search("creator");
+    await vi.waitFor(() => expect(sets.view().status).toBe("ready"), FINISHED);
+    expect(foundKeys(find, "creator")[0]).toMatch(/^part:/u);
+  }, 120_000);
+
+  it("lists each track piece once, as track, by its own number, its BrickLink number or the word points", async () => {
+    const { container } = await startEditor();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const listed = async (query: string) => {
+      library.setQuery(query);
+      find.search(query);
+      await vi.waitFor(() => expect(library.snapshot().library?.status).toBe("ready"), FINISHED);
+      return {
+        library: library.snapshot().ranked.map((row) => row.key),
+        find: foundKeys(find, query),
+      };
+    };
+    const straight = `item:${TRACK_PIECE_PREFIX}ldraw:74746`;
+    const switches = ["75541-f1", "75542-f1"].map(
+      (part) => `item:${TRACK_PIECE_PREFIX}ldraw:${part}`,
+    );
+    const byNumber = await listed("74746");
+    const byBrickLink = await listed("2865c01");
+    const thrown = await listed("9v switch right branching");
+    const points = await listed("points");
+
+    expect({
+      byNumber: [byNumber.library[0], byNumber.find[0]],
+      byBrickLink,
+      thrown,
+      points: [points.library.slice(0, 2), points.find.slice(0, 2)],
+    }).toEqual({
+      byNumber: [straight, straight],
+      byBrickLink: { library: [straight], find: [straight] },
+      thrown: { library: [switches[0]], find: [switches[0]] },
+      points: [switches, switches],
+    });
+    expect([...byNumber.library, ...byNumber.find]).not.toContain("part:74746");
+  }, 120_000);
+
+  it("finds a baseplate the palette offers by a keyword only the parts library holds, once, as the palette's own row", async () => {
+    const { container } = await startEditor();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const query = "zebra crossing";
+    library.setQuery(query);
+    find.search(query);
+    await vi.waitFor(() => expect(library.snapshot().library?.status).toBe("ready"), FINISHED);
+    const listed = {
+      library: library.snapshot().ranked.map((row) => row.key),
+      find: foundKeys(find, query),
+    };
+
+    expect([listed.library[0], listed.find[0]]).toEqual([
+      "item:ldraw:71772p01",
+      "item:ldraw:71772p01@72",
+    ]);
+    expect([...listed.library, ...listed.find]).not.toContain("part:71772p01");
+  }, 120_000);
+
+  it("finds a user's own placed model by the name given to that copy", async () => {
+    const { container, editor, backend } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const bytes = await myWagons();
+    expect(await editor.importModelFile({ name: MY_WAGONS_FILE, bytes })).toBe(true);
+    const wagons = editor.snapshot().modelImport?.item ?? "";
+    await chosen(editor, wagons);
+    const drag = container.get(PALETTE_DRAG);
+    backend.aim(0, 0);
+    drag.start(wagons);
+    drag.drop(0, 0, 0);
+    drag.end();
+    await vi.waitFor(() => expect(placedItems(editor)).toEqual([wagons]));
+    editor.chooseItem(null);
+    const [copy] = editor.placedCopies(new Set([wagons]));
+    if (copy === undefined) throw new Error("the wagons weren't placed");
+    editor.selectPlacements([copy.key]);
+    editor.labelSelection({ name: "Harbour freight" }, 0);
+
+    expect(foundKeys(container.get(COMMAND_PALETTE_SEARCH), "harbour")).toEqual([
+      expect.stringMatching(/^placed:Harbour freight at stud /u),
+    ]);
   }, 120_000);
 });
 

@@ -38,6 +38,7 @@ import {
   attachPose16,
   lduFromMm,
   PLATE_LDU,
+  POSE16_IDENTITY,
   pose16,
   STUD_LDU,
   zeta16,
@@ -446,6 +447,22 @@ it("indexes every colour a brush offers, so a piece offered only in its second c
     color: second.ldraw,
     system: "ldraw:74746",
   });
+});
+
+it("runs trains on the same rails whichever kit is picked up when two kits are laid equally", async () => {
+  const bundle = await trackBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const kits = [NINE_VOLT_STRAIGHT, PLASTIC_STRAIGHT];
+  for (const [index, kit] of kits.entries()) {
+    layPiece(layout, placeableIndex(layout, kit), studPose(0, 32 * index, 0));
+  }
+  const rails = [...kits, ...kits].map((kit) => {
+    expect(layout.useSystem(kit)).toBe(true);
+    const { railPart, railTopY, halfWidthLdu } = layout.playTrack();
+    return { railPart, railTopY, halfWidthLdu };
+  });
+
+  expect(new Set(rails.map((rail) => JSON.stringify(rail))).size).toBe(1);
 });
 
 it("ties each stud of laid track to the track part that carries it", () => {
@@ -2056,6 +2073,28 @@ const CROSSING_CASES: ReadonlyArray<CrossingCase> = [
   },
 ];
 
+it("fills a held piece's plan glyph in the picked system's own colour, and again when another colour of that system is picked", async () => {
+  const bundle = await trackAndRoadBundle();
+  const colors = new ColorTable(bundle);
+  const layout = new TrackDrawing(bundle, bundle.parts, colors, onKernel);
+  const recoloured = layout
+    .brushes()
+    .find((brush) => brush.key !== brush.id && brush.color !== null);
+  const piece = recoloured?.pieces[0];
+  if (recoloured === undefined || piece === undefined) {
+    throw new Error("no track system in the bundle comes in a second colour");
+  }
+  const picked = layout.brushes().filter((brush) => brush.id === recoloured.id);
+  const held = layout.arrangementOfPiece(piece);
+  const filled = picked.map((brush) => {
+    layout.useBrush(brush.key);
+    const { glyphs } = layout.arrangementGhost(held, POSE16_IDENTITY, 0, false);
+    return colors.codeAt(glyphs.partColors?.[0] ?? -1);
+  });
+
+  expect(filled).toEqual(picked.map((brush) => brush.color));
+});
+
 it("stops a stroke before the first piece that would cross track, a custom building or itself, names it, and shows that piece red", async () => {
   const bundle = await trackAndRoadBundle();
   const observed = [];
@@ -2789,6 +2828,64 @@ it("refuses track across laid track only where their heights meet, and reports e
   expect(layout.heightLabels().map((label) => label.text)).toContain(
     `${heightText((clearPlates - 1) * PLATE_LDU - railTop)} clear: too low for ${MY_TRAIN.model}`,
   );
+});
+
+const ABOVE_A_SWITCH_LEVER_PLATES = 5;
+
+it("refuses a switch under raised track that clears a straight's rails but not the switch's lever, and passes it under track above the lever", async () => {
+  const probe = await bareDrawing();
+  const halfLength = Number(probe.kit.straightStuds) / 2;
+  const [, railTop] = probe.verticalRange();
+  const under = studPose(-halfLength, 0, 0);
+  const bridged = async (plates: number) => {
+    const layout = await bareDrawing();
+    layAt(layout, studPose(0, -halfLength, ACROSS), plates);
+    return {
+      straight: layout.pieceBlock(placeableIndex(layout, NINE_VOLT_STRAIGHT), under),
+      turnout: layout.pieceBlock(placeableIndex(layout, RIGHT_SWITCH), under),
+    };
+  };
+  const overTheRails = await bridged(Math.ceil(railTop / PLATE_LDU));
+  const overTheLever = await bridged(ABOVE_A_SWITCH_LEVER_PLATES);
+
+  expect(overTheRails.straight).toBeNull();
+  expect(blockSeen(overTheRails.turnout)).toEqual({
+    code: TRACK_REASON.crossesPiece,
+    on: ["Train Track 9V Straight"],
+  });
+  expect(overTheLever).toEqual({ straight: null, turnout: null });
+});
+
+it("names the track a switch crosses at its own level, not the raised track its lever would also reach", async () => {
+  const layout = await bareDrawing();
+  const halfLength = Number(layout.kit.straightStuds) / 2;
+  const [, railTop] = layout.verticalRange();
+  layAt(layout, studPose(0, -halfLength, ACROSS), Math.ceil(railTop / PLATE_LDU));
+  layout.applyTrack({
+    lift: [],
+    lay: [
+      {
+        index: layout.pieceCount,
+        piece: placeableIndex(layout, NINE_VOLT_CURVE),
+        pose: studPose(0, -halfLength, ACROSS),
+        yPlates: 0,
+        rise: 0,
+        layer: 0,
+        group: null,
+        color: null,
+      },
+    ],
+  });
+
+  const block = layout.pieceBlock(
+    placeableIndex(layout, RIGHT_SWITCH),
+    studPose(-halfLength, 0, 0),
+  );
+
+  expect(blockSeen(block)).toEqual({
+    code: TRACK_REASON.crossesPiece,
+    on: ["Train Track 9V Curved"],
+  });
 });
 
 it("refuses a model that reaches into raised track's own band and passes one that stops at its underside", async () => {
@@ -4292,4 +4389,50 @@ it("never swaps a piece into an overlap, judging the swapped pieces against each
     "swap",
   ]);
   expect([0, 1, 2].map((p) => layout.laidPiece(p))).toEqual(before);
+});
+
+it("gives replaced track the owner and group all the lifted pieces share, and neither when they don't share one", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const straight = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === NINE_VOLT_STRAIGHT);
+  layPiece(yard, straight, studPose(0, 0, 0));
+  layPiece(yard, straight, studPose(16, 0, 0));
+  const own = (
+    owners: ReadonlyArray<number | undefined>,
+    groups: ReadonlyArray<number | null> = [null, null],
+  ) => {
+    const lift = owners.map((_, at) => yard.laidPiece(at));
+    yard.applyTrack({
+      lift,
+      lay: lift.map((at, i) => {
+        const { owner: _owner, ...rest } = at;
+        const owner = owners[i];
+        const tagged = { ...rest, group: groups[i] ?? null };
+        return owner === undefined ? tagged : { ...tagged, owner };
+      }),
+    });
+  };
+  const replace = () => {
+    const order = [1, 0].map((at) => yard.laidPiece(at));
+    const replacement = {
+      pieces: order.map((at) => ({ piece: at.piece, placement: at.pose })),
+      ends: [],
+    };
+    yard.applyTrack(yard.arrangementChange(replacement, studPose(0, 0, 0), 0, new Set([0, 1])));
+    return Array.from({ length: yard.pieceCount }, (_, at) => {
+      const laid = yard.laidPiece(at);
+      return `${laid.owner ?? "none"} in ${laid.group ?? "no group"}`;
+    });
+  };
+  own([7, 7], [2, 2]);
+  const shared = replace();
+  own([7, 3], [2, 5]);
+  const split = replace();
+
+  expect({ shared, split }).toEqual({
+    shared: ["7 in 2", "7 in 2"],
+    split: ["none in no group", "none in no group"],
+  });
 });

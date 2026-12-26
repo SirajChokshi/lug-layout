@@ -45,6 +45,7 @@ export const CatalogRef = v.pipe(
 );
 const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
+const INT64_MIN_TEXT = String(INT64_MIN);
 
 function newerVersionMessage(input: unknown, expected: string): string {
   return typeof input === "number" && input > WORLD_SCHEMA_VERSION
@@ -68,12 +69,28 @@ const SchemaVersionOnly = v.looseObject(
   "must be an object",
 );
 
+const NewerSchemaVersion = v.looseObject({
+  schemaVersion: v.pipe(v.number(), v.gtValue(WORLD_SCHEMA_VERSION)),
+});
+
 export function decodeWorldSchemaVersion(
   value: unknown,
   path: string,
 ): Decoded<WorldSchemaVersion> {
   const read = decode(SchemaVersionOnly, value, path);
-  return read.ok ? { ok: true, value: read.value.schemaVersion } : read;
+  if (read.ok) return { ok: true, value: read.value.schemaVersion };
+  if (!v.is(NewerSchemaVersion, value)) return read;
+  return {
+    ok: false,
+    issues: read.issues.map((issue) => ({ ...issue, code: WORLD_FILE_REASON.newer })),
+  };
+}
+
+const StatedFormat = v.looseObject({ format: v.string() });
+
+export function otherFormatStated(manifest: unknown): string | null {
+  const stated = decode(StatedFormat, manifest, MANIFEST_FILE);
+  return stated.ok && stated.value.format !== WORLD_FORMAT ? stated.value.format : null;
 }
 
 export const Ldu = v.config(
@@ -158,6 +175,7 @@ export function decodeTrackPosition(position: ReadonlyArray<string>): Zeta16 {
 const COEFFICIENT_TEXT = /^(?:0|-?[1-9]\d*)$/u;
 
 function fitsInt64(text: string): boolean {
+  if (text.length > INT64_MIN_TEXT.length) return false;
   const value = BigInt(text);
   return value >= INT64_MIN && value <= INT64_MAX;
 }

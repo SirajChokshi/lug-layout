@@ -18,7 +18,7 @@ import {
 } from "@brr/math";
 import * as v from "valibot";
 import { decodeZeta16, encodeZeta16 } from "../bundle/index.ts";
-import { decode, type Decoded } from "../decode/index.ts";
+import { decode, forwardedTo, type Decoded } from "../decode/index.ts";
 import {
   Coefficient,
   FiniteNumber,
@@ -228,21 +228,21 @@ export const WorldShardV3 = v.pipe(
     (shard) => shard.placements.length + shard.track.length > 0,
     "must hold a placement or a track piece",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["placements"]],
       (shard) => posesInside(shard.superChunk, shard.placements),
       "must all lie inside the shard's super-chunk",
     ),
-    ["placements"],
+    "placements",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["track"]],
       (shard) => posesInside(shard.superChunk, shard.track),
       "must all lie inside the shard's super-chunk",
     ),
-    ["track"],
+    "track",
   ),
 );
 export type WorldShardV3 = v.InferOutput<typeof WorldShardV3>;
