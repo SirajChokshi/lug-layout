@@ -4,8 +4,10 @@ import type { TrackFrame } from "./track/end-gaps.ts";
 import type {
   EventRecordV2,
   LeftOutPieceV2,
+  PlacementRecordV2,
   StationRecordV1,
   StationRouteV1,
+  TrackRecordV2,
 } from "@brr/schema/world";
 import {
   GroupTable,
@@ -88,10 +90,16 @@ export interface PlanChange {
   readonly after: PlanState;
 }
 
+export interface UnloadedRecords {
+  readonly placements: ReadonlyArray<PlacementRecordV2>;
+  readonly track: ReadonlyArray<TrackRecordV2>;
+}
+
 export interface DocumentChange {
   readonly notes: NoteChange | null;
   readonly layers: LayerChange | null;
   readonly event: EventChange | null;
+  readonly unloaded?: UnloadedRecords;
 }
 
 export interface EventChange {
@@ -217,6 +225,7 @@ export interface AppliedEdit {
   readonly layers: LayerChange | null;
   readonly groups: AppliedGroupChange | null;
   readonly leftOut?: LeftOutChange;
+  readonly unloaded?: UnloadedRecords;
   readonly stations?: StationsChange;
 }
 
@@ -259,6 +268,7 @@ interface Edit {
   readonly layers: LayerChange | null;
   readonly groups: GroupChange<Ref> | null;
   readonly leftOut?: LeftOutChange;
+  readonly unloaded?: UnloadedRecords;
   readonly stations?: StationsChange;
 }
 
@@ -468,6 +478,7 @@ interface StoredEdit {
     readonly pieces: ReadonlyArray<GroupRetag<number>>;
   } | null;
   readonly leftOut: LeftOutChange | null;
+  readonly unloaded?: UnloadedRecords;
   readonly stations: StationsChange | null;
 }
 
@@ -745,6 +756,7 @@ export class EditHistory {
       layers: document?.layers ?? null,
       groups: groups && { ...groups, placements: [], pieces: [] },
       ...(leftOut ? { leftOut } : {}),
+      ...(document?.unloaded ? { unloaded: document.unloaded } : {}),
     });
   }
 
@@ -871,6 +883,7 @@ export class EditHistory {
           pieces: edit.groups.pieces,
         },
         leftOut: edit.leftOut ?? null,
+        ...(edit.unloaded ? { unloaded: edit.unloaded } : {}),
         stations: edit.stations ?? null,
       });
       const kept = newestSteps(this.done, this.undone);
@@ -968,6 +981,7 @@ export class EditHistory {
           layers,
           groups,
           ...(kept.leftOut ? { leftOut: kept.leftOut } : {}),
+          ...(kept.unloaded ? { unloaded: kept.unloaded } : {}),
           ...(kept.stations ? { stations: kept.stations } : {}),
         };
         serials.set(edit, kept.serial);
@@ -1158,6 +1172,7 @@ export class EditHistory {
       layers,
       groups: this.applyGroups(edit, step),
       ...(leftOut ? { leftOut } : {}),
+      ...(edit.unloaded ? { unloaded: edit.unloaded } : {}),
       ...(stations ? { stations } : {}),
     };
   }
