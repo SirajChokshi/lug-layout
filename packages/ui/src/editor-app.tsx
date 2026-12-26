@@ -744,6 +744,7 @@ function EditorShell({
             roster={roster}
             colours={builderColours}
             editor={editor}
+            bom={bomService}
             readOnly={snapshot.readOnly}
           />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
