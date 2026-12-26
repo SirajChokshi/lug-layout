@@ -2608,6 +2608,19 @@ const FreeConnectorInput = v.strictObject({
   sections: v.array(v.strictObject({ code: Count, size: Finite, length: Finite })),
 });
 
+export const ChosenFileText = v.strictObject({
+  name: v.string(),
+  text: v.string(),
+  part: v.boolean(),
+});
+export type ChosenFileText = v.InferOutput<typeof ChosenFileText>;
+
+export const PartFilesAssembled = v.strictObject({
+  status: v.literal("assembled"),
+  files: v.array(v.strictObject({ from: Count, text: v.nullable(v.string()) })),
+});
+export type AssembledFileText = v.InferOutput<typeof PartFilesAssembled>["files"][number];
+
 export const CompilerRequest = v.variant("op", [
   v.strictObject({
     op: v.literal("readModel"),
@@ -2617,6 +2630,7 @@ export const CompilerRequest = v.variant("op", [
     recordedIdentification: v.exactOptional(RecordedIdentification),
   }),
   v.strictObject({ op: v.literal("readStudio") }),
+  v.strictObject({ op: v.literal("assemblePartFiles"), files: v.array(ChosenFileText) }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
   v.strictObject({ op: v.literal("writeLayout") }),
   v.strictObject({ op: v.literal("liftLayoutFrames") }),

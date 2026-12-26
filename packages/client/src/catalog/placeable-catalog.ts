@@ -63,11 +63,13 @@ import {
   CUSTOM_PART_NAMESPACE,
   isCustomPartId,
   recordedIdentification,
+  type AssembledFileText,
   type BundleColor,
   type BundleIndex,
   type BundleLod,
   type BundleModelEntry,
   type ModelErratum,
+  type ChosenFileText,
   type RealSetMatch,
   type NotDrawnSection,
   type OmrSetsFile,
@@ -172,8 +174,10 @@ import {
   reasonFor,
   reasonOfError,
   type Reason,
+  type Subject,
 } from "@brr/schema/outcome";
 import { REASON, REMEDY } from "../outcomes/outcome-codes.ts";
+import { unreadConnectorParts } from "../outcomes/import-outcome.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import { ImportProgressRelay, type ImportProgressWatcher } from "./import-progress-relay.ts";
 import type { BuilderSwatch } from "../contributors/builder-paint.ts";
@@ -254,6 +258,8 @@ export interface RealSetUnread {
   readonly set: string;
   readonly reason: string;
 }
+
+export type ConnectorNeed = "required" | "optional";
 
 export type ImportOutcome =
   | (ImportReports & {
@@ -394,12 +400,19 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   prefetchImports(files: ReadonlyArray<ImportedFile>): void;
   detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null>;
   cancelImports(): void;
-  addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
+  addImported(
+    file: LibraryImport,
+    onProgress?: ImportProgressWatcher,
+    connectors?: ConnectorNeed,
+  ): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   pierCourses(): LearnedPierCourses;
   pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
   blueBrickParts(
     bytes: Uint8Array,
@@ -871,6 +884,18 @@ class AdoptionCancel {
   check(): void {
     if (this.cancelled) throw new AdoptionCancelled();
   }
+}
+
+export class ConnectorsUnread extends ReasonError {
+  constructor(parts: ReadonlyArray<Subject>) {
+    const reason = { code: REASON.connectorsUnread, subjects: [...parts] };
+    super(reason, reasonText(reason));
+  }
+}
+
+function requireConnectors(imported: Pick<ImportReport, "refusedConnectorRecords">): void {
+  const unread = unreadConnectorParts(imported);
+  if (unread.length > 0) throw new ConnectorsUnread(unread);
 }
 
 interface AddedPlaceable {
@@ -1849,6 +1874,12 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.importer.layoutFrames(pieces);
   }
 
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.importer.assemblePartFiles(files);
+  }
+
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
     return this.importer.blueBrickLayout(bytes.slice());
   }
@@ -2044,6 +2075,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   async addImported(
     file: LibraryImport,
     onProgress?: ImportProgressWatcher,
+    connectors: ConnectorNeed = "optional",
   ): Promise<ImportOutcome> {
     this.importSources.set(file.sha256, file);
     if (this.nextPrepared?.sha256 === file.sha256) this.nextPrepared = null;
@@ -2054,7 +2086,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       () => undefined,
     );
     try {
-      return await this.adoptImport(file, started);
+      return await this.adoptImport(file, started, connectors);
     } catch (error) {
       if (this.resumable(started, error)) this.keepToResume(file, started);
       throw error;
@@ -2073,11 +2105,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     });
   }
 
-  private async adoptImport(file: LibraryImport, started: StartedImport): Promise<ImportOutcome> {
+  private async adoptImport(
+    file: LibraryImport,
+    started: StartedImport,
+    connectors: ConnectorNeed,
+  ): Promise<ImportOutcome> {
     const adoption = new AdoptionCancel();
     this.adoptionCancels.add(adoption);
     try {
-      return await this.adoptCancellably(file, started, adoption);
+      return await this.adoptCancellably(file, started, adoption, connectors);
     } finally {
       this.adoptionCancels.delete(adoption);
     }
@@ -2087,6 +2123,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     file: LibraryImport,
     started: StartedImport,
     adoption: AdoptionCancel,
+    connectors: ConnectorNeed,
   ): Promise<ImportOutcome> {
     const { placement, imported } = started;
     const sets = this.loader.loadOmrSets(OMR_SETS_LOD).catch(() => null);
@@ -2103,8 +2140,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (first === null || first.bake.lattice === null || first.bake.cells === null) {
       const result = await adoption.until(imported).catch((error: unknown) => refusedFile(error));
       if (isRefusedImport(result)) return result;
+      if (connectors === "required") requireConnectors(result.report);
       return this.completeImport(file, result, await adoption.until(sets), adoption);
     }
+    if (connectors === "required") requireConnectors(first);
     this.keepImportedRecords(file, first, first.refusedConnectorRecords);
     this.keepOriginFrame(file.sha256, first.bake.originFrame ?? null);
     const added = await this.addPlaceable(
