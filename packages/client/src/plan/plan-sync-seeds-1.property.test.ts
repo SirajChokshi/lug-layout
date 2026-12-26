@@ -49,8 +49,8 @@ it("flags both rows of a user's pinned pair held only by each other's pin when t
       .filter((issue) => issue.rule === "unsupported")
       .map((issue) => issue.message),
   ).toEqual([
-    "my-pinned-brick.ldr (on Table 1, 32 studs from the left and 16 studs from the back) isn't held: what holds it doesn't reach the table.",
-    "my-technic-brick.ldr (on Table 1, 33 studs from the left and 16 studs from the back) isn't held: what holds it doesn't reach the table.",
+    "my-pinned-brick.ldr (on Table 2, 32 studs from the left and 16 studs from the back) isn't held: what holds it doesn't reach the table.",
+    "my-technic-brick.ldr (on Table 2, 33 studs from the left and 16 studs from the back) isn't held: what holds it doesn't reach the table.",
   ]);
 });
 

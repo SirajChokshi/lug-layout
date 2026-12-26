@@ -336,8 +336,14 @@ function todaysLocated(
 ): PlacedForPlan[] {
   const boxes = models.map((model): WorldBox | null => {
     try {
-      const { minX, minY, minZ, maxX, maxY, maxZ } = model.todays.box;
-      return { minX, minY, minZ, maxX, maxY, maxZ };
+      const { minX, minZ, maxX, maxZ } = model.todays.box;
+      let minY = Number.NaN;
+      try {
+        minY = model.todays.box.minY;
+      } catch {
+        minY = Number.NaN;
+      }
+      return { minX, minY, minZ, maxX, maxY: Number.NaN, maxZ };
     } catch {
       return null;
     }
@@ -787,7 +793,7 @@ class TodaysPlanService {
     const models = this.models;
     const partner =
       segment === MODEL_SEGMENT
-        ? models.find((model) => model.id === source)?.todays
+        ? placements[models.findIndex((model) => model.id === source)]
         : source >= 0
           ? placements[models.length + source]
           : undefined;

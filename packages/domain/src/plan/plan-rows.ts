@@ -285,6 +285,15 @@ export class PlanRows {
   }
 
   areaOf(row: number): LocationArea {
+    if (this.boxState[row] === BOX_PLAN_UNREADABLE) {
+      return {
+        name: this.nameOf(row),
+        minX: Number.NaN,
+        minZ: Number.NaN,
+        maxX: Number.NaN,
+        maxZ: Number.NaN,
+      };
+    }
     const at = row * BOX_STRIDE;
     return {
       name: this.nameOf(row),
@@ -307,6 +316,7 @@ export class PlanRows {
       if (first === NO_ROW) first = row;
       order.set(row, order.size);
       keys.set(`${this.chunkKey[row] ?? 0}:${this.slot[row] ?? 0}`, row);
+      if (this.boxState[row] === BOX_PLAN_UNREADABLE) continue;
       const at = row * BOX_STRIDE;
       const minX = Math.floor((this.box[at] ?? Number.NaN) / MODULE_CELL_LDU);
       const minZ = Math.floor((this.box[at + 2] ?? Number.NaN) / MODULE_CELL_LDU);
@@ -348,7 +358,8 @@ export class PlanRows {
         if (row === self) continue;
         const at = row * BOX_STRIDE;
         const minX = this.box[at] ?? Number.NaN;
-        const minY = this.box[at + 1] ?? Number.NaN;
+        const minY =
+          this.boxState[row] === BOX_READ ? (this.box[at + 1] ?? Number.NaN) : Number.NaN;
         const minZ = this.box[at + 2] ?? Number.NaN;
         const maxX = this.box[at + 3] ?? Number.NaN;
         const maxZ = this.box[at + 5] ?? Number.NaN;
@@ -376,7 +387,8 @@ export class PlanRows {
     const visible = Number.isFinite(area.minX) && Number.isFinite(area.minZ);
     const x = visible ? area.minX : (this.labelA[row] ?? Number.NaN);
     const z = visible ? area.minZ : (this.labelB[row] ?? Number.NaN);
-    const bottom = this.box[row * BOX_STRIDE + 1] ?? Number.NaN;
+    const bottom =
+      this.boxState[row] === BOX_READ ? (this.box[row * BOX_STRIDE + 1] ?? Number.NaN) : Number.NaN;
     return locatedLabel(
       this.nameOf(row),
       locationText(x, z, regions, (px, pz) =>

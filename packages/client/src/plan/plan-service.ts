@@ -944,7 +944,10 @@ export class PlanService implements IPlanService {
     const rows = this.evaluation.rows;
     const self = rows.find(MODEL_SEGMENT, modelId);
     if (self === NO_ROW) return this.location(x, z);
-    const bottom = rows.box[self * BOX_STRIDE + BOX_MIN_Y] ?? Number.NaN;
+    const bottom =
+      rows.boxState[self] === BOX_READ
+        ? (rows.box[self * BOX_STRIDE + BOX_MIN_Y] ?? Number.NaN)
+        : Number.NaN;
     return locationText(x, z, this.locationRegions(), (px, pz) =>
       rows.moduleAt(px, pz, self, Number.isFinite(bottom) ? bottom : Number.NEGATIVE_INFINITY),
     );

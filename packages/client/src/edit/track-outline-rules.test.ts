@@ -528,9 +528,9 @@ function carriedIn(
   return { ...plan, outlines };
 }
 
-function carriedAcross(move: string, left = 75.5): string {
+function carriedAcross(move: string, left = 75.5, back = 46): string {
   return across(
-    `Track carried by my-run.ldr (on A, ${left} studs from the left and 46 studs from the back)`,
+    `Track carried by my-run.ldr (on A, ${left} studs from the left and ${back} studs from the back)`,
     move,
   );
 }
@@ -746,6 +746,6 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
     });
     const [straight] = plan.outlines;
     expect([(straight?.maxX ?? 0) > 1000, (straight?.maxZ ?? 0) > 1000]).toEqual([true, true]);
-    expect(outlineRows(plan)).toEqual([carriedAcross(NO_END_FACES_ACROSS)]);
+    expect(outlineRows(plan)).toEqual([carriedAcross(NO_END_FACES_ACROSS, 36.1, 36.8)]);
   });
 });
