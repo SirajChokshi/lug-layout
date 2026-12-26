@@ -334,3 +334,110 @@ test("a user's own halt held where its track joins rails that carry other wheels
     crossed: [true, false],
   });
 });
+
+const NINE_VOLT_STRAIGHT = "track:ldraw:74746";
+const MODULE_RUN_WEST = -960;
+const MODULE_RUN_EAST = -320;
+
+const STATION_MODULE = userFile("my-station-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 16 -160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  ...[-240, -80, 80, 240].flatMap((x) => [
+    `1 71 ${x} -16 -140 1 0 0 0 1 0 0 0 1 3020.dat`,
+    `1 71 ${x} -16 140 1 0 0 0 1 0 0 0 1 3020.dat`,
+  ]),
+  "1 4 -160 -40 -220 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 160 -40 -220 1 0 0 0 1 0 0 0 1 3001.dat",
+]);
+
+const RAISED_STATION_MODULE = userFile("my-raised-station-module.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ...[-280, -200, -120, -40, 40, 120, 200, 280].map(
+    (x) => `1 71 ${x} -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+  ),
+  "1 16 -160 -32 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 160 -32 0 1 0 0 0 1 0 0 0 1 74746.dat",
+]);
+
+async function heldHint(editor: EditorPage, item: string, at: LatticePoint): Promise<string> {
+  await editor.aim(item, at, 0).catch(async () => {
+    const point = await editor.screenOfPoint(at.x, 0, at.z);
+    await editor.page.mouse.move(point.sx, point.sy);
+  });
+  await expect.poll(async () => (await editor.hoverState())?.placement?.settled).toBe(true);
+  return editor.toolHint();
+}
+
+test("a user's station module imported from their .ldr says how far its track misses a laid end, short, past, aside or plates off, and still joins only exactly", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.choose(NINE_VOLT_STRAIGHT);
+  await editor.dragTrack({ x: MODULE_RUN_WEST, z: 0 }, { x: MODULE_RUN_EAST, z: 0 });
+  await editor.escape();
+  const station = await imported(editor, "my-station-module.ldr", STATION_MODULE);
+  const raised = await imported(editor, "my-raised-station-module.ldr", RAISED_STATION_MODULE);
+  const precise = editor.placementSwitch();
+  if ((await precise.getAttribute("aria-checked")) !== "true") await precise.click();
+  const [sx, , sz] = await editor.frameShift(station);
+  const join = { x: MODULE_RUN_EAST + STRAIGHT_LDU - sx, z: -sz };
+
+  const short = await heldHint(editor, station, { x: join.x + STUD, z: join.z });
+  const aside = await heldHint(editor, station, { x: join.x + TWO_STUDS, z: join.z + TWO_STUDS });
+  const past = await heldHint(editor, station, { x: join.x - STUD, z: join.z });
+  const higher = await heldHint(editor, raised, join);
+  const exact = await heldHint(editor, station, join);
+
+  expect(short).toContain("its track stops 1 stud short of the end of the Train Track 9V Straight");
+  expect(aside).toContain("its track stops 2 studs short");
+  expect(aside).toMatch(/2 studs to its (left|right)/u);
+  expect(past).toContain("its track runs 1 stud past the end of the Train Track 9V Straight");
+  expect(higher).toContain("3 plates lower");
+  expect(exact).toContain("track joins at 1 of 2 ends");
+  expect(exact).not.toContain("short of");
+});
+
+const HALF_STUD = STUD / 2;
+const OFF_GRID_HALT = userFile("my-halt-off-the-stud-grid.ldr", [
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  `1 72 ${-160 + HALF_STUD} -8 0 1 0 0 0 1 0 0 0 1 53401.dat`,
+  `1 72 ${160 + HALF_STUD} -8 0 1 0 0 0 1 0 0 0 1 53401.dat`,
+  "1 4 -200 -24 -200 1 0 0 0 1 0 0 0 1 3001.dat",
+]);
+async function holdNear(
+  editor: EditorPage,
+  item: string,
+  at: LatticePoint,
+): Promise<{ readonly joins: string | null; readonly point: { sx: number; sy: number } }> {
+  const point = await editor.hoverPlacementAt(item, at);
+  await expect
+    .poll(async () => (await editor.hoverState())?.placement?.trackJoins ?? 0)
+    .toBeGreaterThan(0);
+  const joins = /track joins at (\d+ of \d+) ends/u.exec(await editor.toolHud())?.[1] ?? null;
+  return { joins, point };
+}
+
+test("a user's own halt whose track sits half a stud off its baseplate's stud grid joins the layout's track exactly where it's held by its open end", async ({
+  page,
+}) => {
+  const editor = await openEditor(page);
+  await editor.choose(WIDE_TRACK);
+  await editor.dragTrack({ x: RUN_WEST, z: RUN_Z }, { x: RUN_EAST, z: RUN_Z });
+  await editor.escape();
+  await editor.escape();
+  const halt = await imported(editor, "my-halt-off-the-stud-grid.ldr", OFF_GRID_HALT);
+  const [shiftX, , shiftZ] = await editor.frameShift(halt);
+  const haltNear = { x: RUN_EAST + STRAIGHT_LDU - shiftX, z: RUN_Z - shiftZ };
+  const heldHalt = await holdNear(editor, halt, haltNear);
+  await page.mouse.click(heldHalt.point.sx, heldHalt.point.sy);
+  await editor.escape();
+  await editor.escape();
+  const afterHalt = (await editor.trackEnds()).map((end) => [end.xLdu, end.zLdu]);
+
+  expect(heldHalt.joins).toBe("1 of 2");
+  expect(afterHalt).toEqual([
+    [RUN_WEST, RUN_Z],
+    [RUN_EAST + 2 * STRAIGHT_LDU, RUN_Z],
+  ]);
+});
