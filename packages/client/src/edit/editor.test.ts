@@ -2316,6 +2316,96 @@ it("marks a switch set by a train when a train trailing through it reverses a se
   }).toEqual({ trailed: laid, leg: laid, setByTrain: true, next: turned });
 }, 120_000);
 
+it("sets no switch from a start that was stopped: with Play stopped while it loads, its switch thrown back to straight in Build and Play started again before the simulation has answered the stopped start, Play shows the switch straight and not set by a train", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [0, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, -30 * STUD, 0);
+  editor.chooseItem(null);
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the laid switch has no lever");
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const load = sim.load.bind(sim);
+  const answers: Array<() => void> = [];
+  vi.spyOn(sim, "load").mockImplementation(async (asked) => {
+    const loaded = await load(asked);
+    await new Promise<void>((answer) => answers.push(answer));
+    return loaded;
+  });
+
+  const stopped = play.start();
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  play.stop();
+  throwSwitchAt(editor, backend, lever.xLdu, lever.zLdu);
+  editor.chooseItem(null);
+  const restarted = play.start();
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  for (const answer of answers) answer();
+  await Promise.all([stopped, restarted]);
+  const { status, switches } = play.snapshot();
+  play.stop();
+
+  expect({
+    status,
+    leg: switches[0]?.leg,
+    setByTrain: switches[0]?.setByTrain,
+  }).toEqual({ status: "running", leg: 0, setByTrain: false });
+}, 120_000);
+
+it("keeps the trains running when a start that was stopped while it waited for part shapes gets them after Play has started again", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  drawOval(editor, backend);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const loadSolids = catalog.loadPartSolids.bind(catalog);
+  const arrivals: Array<() => void> = [];
+  vi.spyOn(catalog, "loadPartSolids").mockImplementationOnce(async (parts) => {
+    await new Promise<void>((arrive) => arrivals.push(arrive));
+    return loadSolids(parts);
+  });
+
+  const stopped = play.start();
+  await vi.waitFor(() => expect(arrivals).toHaveLength(1));
+  play.stop();
+  await play.start();
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(RUN_TICKS);
+  for (const arrive of arrivals) arrive();
+  await stopped;
+  sim.advance(RUN_TICKS);
+  play.chooseDriven(0);
+  const { status, speedLduPerS } = play.snapshot();
+  play.stop();
+
+  expect({ status, speedLduPerS }).toEqual({
+    status: "running",
+    speedLduPerS: TRAIN_SPEED_LDU_PER_S,
+  });
+}, 120_000);
+
 it("sets a train held where both legs of a switch still reach under the cursor, as just past its points, on the leg its lever is set to, and elsewhere on the leg nearer the cursor", async () => {
   const { editor, backend, container, catalog } = await startEditor([LOCOMOTIVE.slice(4)]);
   editor.chooseItem(TRACK_ITEM_ID);
