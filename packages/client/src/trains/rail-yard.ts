@@ -760,19 +760,8 @@ export class RailYard implements IRailYard {
       return { kind: "refused", reason: this.tooLong(label, prepared.straightLdu), seat: null };
     }
     const head = { edge: this.spot[SPOT_EDGE] ?? edge, offsetLdu: this.spot[SPOT_OFFSET] ?? 0 };
-    let stood = this.stand(label, prepared, rails, head);
+    const stood = this.stand(label, prepared, rails, head, { edge, offsetLdu: offset });
     if (typeof stood === "string") return { kind: "refused", reason: stood, seat: null };
-    if (stood.lengthLdu > prepared.straightLdu) {
-      if (!network.seat(edge, offset, stood.lengthLdu, this.spot)) {
-        return { kind: "refused", reason: this.tooLong(label, stood.lengthLdu), seat: null };
-      }
-      const reseated = {
-        edge: this.spot[SPOT_EDGE] ?? edge,
-        offsetLdu: this.spot[SPOT_OFFSET] ?? 0,
-      };
-      stood = this.stand(label, prepared, rails, reseated);
-      if (typeof stood === "string") return { kind: "refused", reason: stood, seat: null };
-    }
     return { kind: "seat", seat: stood };
   }
 
@@ -1725,6 +1714,8 @@ export class RailYard implements IRailYard {
     prepared: Prepared,
     rails: RailTrack,
     head: RailHead,
+    aimed: RailHead | null = null,
+    recentred = false,
   ): RailSeat | string {
     const run = this.run;
     if (!run) return `${label} has no track to stand on.`;
@@ -1754,12 +1745,19 @@ export class RailYard implements IRailYard {
       0,
     );
     const lengthLdu = this.lengths[0] ?? prepared.straightLdu;
-    if (shortOfItsLength && (run.sampledLdu > reach || !(lengthLdu <= reach))) {
-      return this.pastTheTrackEnd(label);
+    const endsBehind = network.reachBehind(head.edge, head.offsetLdu, lengthLdu) < lengthLdu;
+    if (aimed && (endsBehind || (!recentred && lengthLdu > prepared.straightLdu))) {
+      if (!network.seat(aimed.edge, aimed.offsetLdu, lengthLdu, this.spot)) {
+        return this.tooLong(label, lengthLdu);
+      }
+      const reseated = {
+        edge: this.spot[SPOT_EDGE] ?? aimed.edge,
+        offsetLdu: this.spot[SPOT_OFFSET] ?? 0,
+      };
+      return this.stand(label, prepared, rails, reseated, aimed, true);
     }
-    if (network.reachBehind(head.edge, head.offsetLdu, lengthLdu) < lengthLdu) {
-      return this.pastTheTrackEnd(label);
-    }
+    const cutShort = shortOfItsLength && (run.sampledLdu > reach || !(lengthLdu <= reach));
+    if (cutShort || endsBehind) return this.pastTheTrackEnd(label);
     if (!run.standAt(head.edge, head.offsetLdu, lengthLdu)) return this.longerThanTheLoop(label);
     const pieces = new Set<number>();
     for (let i = 0; i < run.edgeCount; i++) {

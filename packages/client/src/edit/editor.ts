@@ -804,7 +804,7 @@ import {
   type ModuleMatch,
   type ModuleUpdate,
 } from "./module-update.ts";
-import { numberedText, type NumberedName } from "./numbered-name.ts";
+import { firstNumberedName, numberedText, type NumberedName } from "./numbered-name.ts";
 import { studsAt } from "./stud-text.ts";
 import { guideGridAround, TableTool, type ArmedTable, type TablePress } from "./table-tool.ts";
 import {
@@ -4122,8 +4122,8 @@ function layerEditLabel(action: LayerAction, name: string): string {
   }
 }
 
-function groupName(id: number): string {
-  return `Group ${id + 1}`;
+function groupName(table: GroupTable): string {
+  return firstNumberedName("Group", new Set(table.groups.map((group) => group.name)));
 }
 
 function patchedLabels(labels: PlacementLabels, patch: SelectionLabelPatch): PlacementLabels {
@@ -19111,7 +19111,7 @@ export class Editor implements IEditor, IEditedWorld {
     const members = this.grouping.tagged(this.grouping.withGroups(this.selection.members));
     const change =
       action === "group"
-        ? groupingChange(this.groupTable, members, groupName)
+        ? groupingChange(this.groupTable, members, () => groupName(this.groupTable))
         : ungroupingChange(this.groupTable, members);
     if (!change.ok) {
       this.update({ selectionRefusal: GROUPING_REFUSED[action] });
