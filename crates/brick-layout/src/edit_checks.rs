@@ -7,7 +7,7 @@ use crate::pose::LatticePose;
 use crate::rest::{Rest, RestError, RestFaces};
 use crate::solver::{ConnectionSolver, Placed, SolverConnector, SolverError};
 use crate::stud_rest::StudRest;
-use crate::support::SupportChains;
+use crate::support::{Anchor, SupportChains};
 use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU};
 
 const BUCKET: i64 = CHUNK_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
@@ -523,17 +523,15 @@ impl EditChecks {
                     }
                     if !worlds.bodies.holds(holder as i32) {
                         rooted = true;
-                    } else {
-                        self.nodes.push(holder);
                     }
+                    self.nodes.push(holder);
                 }
                 self.stud_top_holders(worlds, owner);
                 for &holder in &self.stud_holders {
                     if !worlds.bodies.holds(holder) {
                         rooted = true;
-                    } else {
-                        self.nodes.push(holder as u32);
                     }
+                    self.nodes.push(holder as u32);
                 }
                 worlds
                     .bodies
@@ -541,12 +539,20 @@ impl EditChecks {
                 for &holder in &self.slanted_holders {
                     if !worlds.bodies.holds(holder) {
                         rooted = true;
-                    } else if !self.nodes.contains(&(holder as u32)) {
+                    }
+                    if !self.nodes.contains(&(holder as u32)) {
                         self.nodes.push(holder as u32);
                     }
                 }
             }
-            support.set(owner as u32, rooted, &self.nodes);
+            let anchor = if anchored {
+                Anchor::Standing
+            } else if rooted {
+                Anchor::Assumed
+            } else {
+                Anchor::None
+            };
+            support.set(owner as u32, anchor, &self.nodes);
         }
         self.holders = holders;
         Ok(())
