@@ -3003,6 +3003,12 @@ function isWholeOrHeldStuds(studs: number, heldLdu: number): boolean {
   return Number.isSafeInteger(studs) || studs === heldLdu / STUD_LDU;
 }
 
+function typedMove(studs: number, heldLdu: number, wholeStudsOnly: boolean): number {
+  if (studs === heldLdu / STUD_LDU) return 0;
+  const delta = studs * STUD_LDU - heldLdu;
+  return wholeStudsOnly ? nearestStud(delta) : delta;
+}
+
 function layoutLeftOutReason(piece: LayoutPiece, anchor: LayoutPiece): string {
   const [anchorX, anchorY, anchorZ] = fileShift(anchor.placeable);
   const [shiftX, shiftY, shiftZ] = fileShift(piece.placeable);
@@ -15118,12 +15124,12 @@ export class Editor implements IEditor, IEditedWorld {
     const pivot = this.selection.turnPivot(this.views);
     if (!pivot) return;
     if (!isWholeOrHeldStuds(xStuds, pivot.x) || !isWholeOrHeldStuds(zStuds, pivot.z)) return;
-    const dx = nearestStud(xStuds * STUD_LDU - pivot.x);
-    const dz = nearestStud(zStuds * STUD_LDU - pivot.z);
+    const dx = typedMove(xStuds, pivot.x, this.selection.pieces.length > 0);
+    const dz = typedMove(zStuds, pivot.z, this.selection.pieces.length > 0);
     const box = unionBox(this.selection.boxes(this.views));
     const inWorld =
-      isLatticePose(Math.floor(box.minX) + dx, Math.floor(box.minZ) + dz, 0) &&
-      isLatticePose(Math.ceil(box.maxX) + dx, Math.ceil(box.maxZ) + dz, 0);
+      isLatticePose(Math.floor(box.minX + dx), Math.floor(box.minZ + dz), 0) &&
+      isLatticePose(Math.ceil(box.maxX + dx), Math.ceil(box.maxZ + dz), 0);
     if (!inWorld) {
       reportRefused(this.outcomes, MOVE_TO, reasonFor(REASON.outsideWorld));
       return;

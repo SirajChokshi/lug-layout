@@ -10847,6 +10847,17 @@ it("moves a model kept off the stud grid along the axis whose position is typed,
 
   expect(start).toEqual({ x: 50, z: 1.5 });
   expect(posesOf(editor)).toEqual([`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 1200,30 y0`]);
+  editor.moveSelectionTo(60, 1, 0);
+  expect(editor.snapshot().selection?.pivotStuds).toEqual({ x: 60, z: 1 });
+
+  editor.undo(0);
+  expect(posesOf(editor)).toEqual([`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 1200,30 y0`]);
+
+  editor.moveSelectionTo(60.5, 1.5, 0);
+  expect(posesOf(editor)).toEqual([`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 1200,30 y0`]);
+
+  editor.moveSelectionTo(-100, 1.5, 0);
+  expect(editor.snapshot().selection?.pivotStuds).toEqual({ x: -100, z: 1.5 });
 }, 120_000);
 
 function drawTable(
