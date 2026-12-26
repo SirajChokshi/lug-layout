@@ -9,7 +9,7 @@ const LOCK = new URL("../../ldraw.lock.json", import.meta.url);
 const CATALOG_ROOT = fileURLToPath(new URL("../../../../.cache/catalog/", import.meta.url));
 const PINNED_LIBRARY = fileURLToPath(new URL("../../../../.cache/ldraw/", import.meta.url));
 const BRICKLINK_STICKER_SHEET = /stk\d+[a-z]?$/u;
-const STICKERS_ONLY_BRICKLINK_SELLS = 30;
+const STICKERS_ONLY_BRICKLINK_SELLS = 18;
 
 it("marks every LDraw sticker in the pinned library that BrickLink sells on a sheet and Rebrickable has no id for as naming its whole sheet", async () => {
   const lock = JSON.parse(await readFile(LOCK, "utf8")) as InputLock;

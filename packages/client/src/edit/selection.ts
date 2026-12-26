@@ -140,8 +140,13 @@ export interface SelectionView extends SelectionGrouping {
   readonly movable: boolean;
   readonly pivotStuds: { readonly x: number; readonly z: number } | null;
   readonly labels: SelectionLabels | null;
+  readonly layer: SelectionLayer | null;
   readonly size: ItemSize;
 }
+
+export type SelectionLayer =
+  | { readonly kind: "one"; readonly layer: number }
+  | { readonly kind: "mixed" };
 
 export type SelectionMember =
   | { readonly kind: "model"; readonly model: PlacedModel }
@@ -162,6 +167,7 @@ export interface SelectionViews {
     members: ReadonlyArray<SelectionMember>,
     grouping: SelectionGrouping,
   ): SelectionLabels | null;
+  layer(members: ReadonlyArray<SelectionMember>): SelectionLayer | null;
 }
 
 export function sameMember(a: SelectionMember, b: SelectionMember): boolean {
@@ -336,14 +342,18 @@ export class Selection {
     );
   }
 
-  swap(previous: PlacedModel, next: PlacedModel): boolean {
+  swap(
+    previous: PlacedModel,
+    next: PlacedModel,
+    nodeOf: (node: number) => number = (node) => node,
+  ): boolean {
     const held = (member: SelectionMember): boolean =>
       (member.kind === "model" || member.kind === "child") && member.model === previous;
     if (!this.picked.some(held)) return false;
     this.picked = this.picked.map((member) => {
       if (!held(member)) return member;
       return member.kind === "child"
-        ? { kind: "child", model: next, node: member.node }
+        ? { kind: "child", model: next, node: nodeOf(member.node) }
         : { kind: "model", model: next };
     });
     return true;
@@ -398,6 +408,7 @@ export class Selection {
       movable: isMovable(this.picked),
       pivotStuds: pivot && { x: pivot.x / STUD_LDU + 0, z: pivot.z / STUD_LDU + 0 },
       labels: views.labels(this.picked, grouping),
+      layer: views.layer(this.picked),
       size: selectionSize(this.picked, members, box, views),
     };
   }
