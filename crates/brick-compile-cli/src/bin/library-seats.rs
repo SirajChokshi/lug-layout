@@ -231,6 +231,17 @@ fn run(args: &Args) -> Result<usize, String> {
     for (i, id) in ids.iter().enumerate() {
         per.entry(i % threads).or_default().push(id);
     }
+    if ids.is_empty() && !all.is_empty() {
+        let library = DirectoryLibrary::new(&args.ldraw)?;
+        ModelBaker::new(
+            &library,
+            inputs.stud_primitives.clone(),
+            inputs.unofficial_allowlist.clone(),
+            inputs.colours.clone(),
+            inputs.table_depth,
+        )
+        .map_err(|e| e.to_string())?;
+    }
     let (args, inputs, records) = (args, &inputs, &records);
     let mut refused: Vec<String> = thread::scope(|scope| {
         let workers: Vec<_> = per

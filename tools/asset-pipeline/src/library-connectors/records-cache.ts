@@ -41,7 +41,7 @@ export async function restoreUnchangedRecords(
   cached: PackedFiles,
   changed: ReadonlySet<string>,
   present: ReadonlySet<string>,
-): Promise<void> {
+): Promise<ReadonlyArray<v.InferOutput<typeof Listing>>> {
   const listings = v.parse(
     v.array(Listing),
     JSON.parse(content(cached, "listings.json").toString("utf8")),
@@ -61,12 +61,12 @@ export async function restoreUnchangedRecords(
     ),
   };
   for (const pkg of PACKAGES) await mkdir(join(build, pkg), { recursive: true });
-  const kept: string[] = [];
+  const kept: v.InferOutput<typeof Listing>[] = [];
   const writes: Array<() => Promise<void>> = [];
   for (const listing of listings) {
     const name = listing.path.slice(listing.path.lastIndexOf("/") + 1).toLowerCase();
     if (!present.has(listing.path) || changed.has(name)) continue;
-    kept.push(JSON.stringify(listing));
+    kept.push(listing);
     for (const pkg of PACKAGES) {
       const file = listing[pkg];
       if (file === null) continue;
@@ -86,5 +86,5 @@ export async function restoreUnchangedRecords(
   for (let at = 0; at < writes.length; at += 64) {
     await Promise.all(writes.slice(at, at + 64).map((write) => write()));
   }
-  await writeFile(join(build, "parts-0-of-1.jsonl"), kept.map((line) => `${line}\n`).join(""));
+  return kept;
 }

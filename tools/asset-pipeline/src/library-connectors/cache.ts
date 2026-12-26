@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { arch, platform } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -122,7 +131,7 @@ function references(text: string): ReadonlySet<string> {
   for (const match of text.matchAll(REFERENCE)) found.add(modelName(match[0]));
   for (const match of text.matchAll(SUBFILE)) {
     const reference = match[1]?.trim();
-    if (reference !== undefined && !MODEL_FILE.test(reference)) found.add(modelName(reference));
+    if (reference !== undefined && reference !== "") found.add(modelName(reference));
   }
   return found;
 }
@@ -336,7 +345,8 @@ export async function openCache(inputs: CacheInputs): Promise<CacheState> {
     );
     if (metadata.global === global) {
       const data = await readFile(join(CACHE_ROOT, `${inputs.phase}.gz`));
-      if (sha256(data) === metadata.checksum) {
+      const { checksum, ...stored } = metadata;
+      if (cacheChecksum(stored, data) === checksum) {
         cached = unpack(data);
         previous = metadata;
       }
@@ -375,6 +385,10 @@ export async function changedParts(state: CacheState): Promise<ReadonlySet<strin
   return closure(dependencies.reverse, start);
 }
 
+function cacheChecksum(metadata: Omit<Metadata, "checksum">, data: Buffer): string {
+  return createHash("sha256").update(JSON.stringify(metadata)).update(data).digest("hex");
+}
+
 export async function saveCache(state: CacheState, files: PackedFiles): Promise<void> {
   if (state.hit) return;
   await mkdir(CACHE_ROOT, { recursive: true });
@@ -382,16 +396,20 @@ export async function saveCache(state: CacheState, files: PackedFiles): Promise<
   const metadataPath = join(CACHE_ROOT, `${phase}.json`);
   const dataPath = join(CACHE_ROOT, `${phase}.gz`);
   const data = pack(files);
-  const metadata: Metadata = {
+  const stored = {
     version: VERSION,
     global: state.global,
     key: state.key,
     files: Object.fromEntries(sortedEntries(state.files)),
-    checksum: sha256(data),
-  };
+  } as const;
+  const metadata: Metadata = { ...stored, checksum: cacheChecksum(stored, data) };
   await rm(metadataPath, { force: true });
   const temporary = `${dataPath}.${process.pid}.tmp`;
   await writeFile(temporary, data);
   await rename(temporary, dataPath);
   await writeFile(metadataPath, JSON.stringify(metadata));
+  const output = process.env["GITHUB_OUTPUT"];
+  if (output !== undefined && output !== "") {
+    await appendFile(output, "connector-cache-updated=true\n");
+  }
 }

@@ -198,8 +198,11 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
         ? [...present].filter((path) => changed.has(path.slice("parts/".length)))
         : [];
       const computed = incremental ? join(build, "computed") : build;
-      if (incremental && cache.cached !== null) {
-        await restoreUnchangedRecords(build, cache.cached, changed, present);
+      const restored =
+        incremental && cache.cached !== null
+          ? await restoreUnchangedRecords(build, cache.cached, changed, present)
+          : [];
+      if (incremental) {
         await mkdir(computed, { recursive: true });
         await writeFile(join(computed, "selected.json"), JSON.stringify(selected));
         process.stdout.write(
@@ -230,7 +233,6 @@ async function precomputeRecords(lock: InputLock, check: boolean): Promise<void>
         ),
       );
       if (incremental) {
-        const restored = await readListings(build);
         const fresh = await readListings(computed);
         for (const pkg of ["connectivity", "connectors"]) {
           for (const file of await readdir(join(computed, pkg))) {
@@ -353,6 +355,15 @@ async function surveyOrCheckSeats(lock: InputLock, check: boolean): Promise<void
     ],
     extra: { archive: archive.sha256 },
     virtualFiles: await connectorRecordInputs(),
+    globalParts: v
+      .parse(
+        v.object({
+          primitives: v.array(v.looseObject({ file: v.string(), stud: v.optional(v.boolean()) })),
+        }),
+        JSON.parse(await readFile(join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors), "utf8")),
+      )
+      .primitives.filter((primitive) => primitive.stud === true)
+      .map((primitive) => primitive.file),
   });
   const survey = await surveySeats({
     lock,
