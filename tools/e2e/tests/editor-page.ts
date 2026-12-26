@@ -869,6 +869,7 @@ export class EditorPage {
   private async chooseShelfColor(item: string): Promise<void> {
     const [group, color] = item.split("@");
     const shelf = this.page.locator(`.palette-section:has(.palette-row[data-group="${group}"])`);
+    await shelf.locator(".section-color .color-choice-button").click();
     await shelf.locator(`.palette-color[data-color="${color}"]`).click();
   }
 
@@ -1350,17 +1351,32 @@ export class EditorPage {
   }
 
   async pickLibraryPart({ number }: LibraryPart, color: number): Promise<ModelImport> {
-    const swatch = this.page.locator(`.palette-ranked [data-library-item="${number}@${color}"]`);
-    const partInColor = await swatch.getAttribute("aria-label");
-    if (partInColor === null) throw new Error(`the library offers no ${number} in colour ${color}`);
+    const row = this.page.locator(`.palette-ranked [data-library-part="${number}"]`);
+    const main = row.locator(".palette-result-main");
+    const well = row.locator(".part-color .color-choice-button");
     const refused = this.page.locator(
       `.palette-ranked [data-library-refused="${number}@${color}"]`,
     );
-    await swatch.click();
+    let partInColor: string | null;
+    if ((await well.count()) === 0) {
+      partInColor = await main.getAttribute("title");
+      if (partInColor === null)
+        throw new Error(`the library offers no ${number} in colour ${color}`);
+      await main.click();
+    } else {
+      await well.click();
+      const swatch = row.locator(`[data-library-item="${number}@${color}"]`);
+      partInColor = await swatch.getAttribute("aria-label");
+      if (partInColor === null) {
+        throw new Error(`the library offers no ${number} in colour ${color}`);
+      }
+      await swatch.click();
+    }
     await expect
       .poll(
         async () =>
-          (await refused.count()) > 0 || (await swatch.getAttribute("aria-pressed")) === "true",
+          (await refused.count()) > 0 ||
+          (await row.getAttribute("data-library-held")) === `${number}@${color}`,
         { timeout: MODEL_IMPORT_TIMEOUT_MS },
       )
       .toBe(true);

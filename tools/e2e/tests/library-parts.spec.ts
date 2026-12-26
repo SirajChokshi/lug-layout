@@ -90,6 +90,50 @@ test("a 2 x 4 brick from the pinned library is found by its title, stacked on a 
   );
 });
 
+test("a parts shelf's one colour choice sets the colour its rows place, and a row's own colour menu picks another colour the part is made in", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const palette = page.locator(".palette");
+  await palette.locator('[role="tab"][data-filter="parts"]').click();
+  await expect(palette.locator('[data-part-shelves="ready"]')).toBeVisible();
+  const shelf = palette.locator(".palette-part-shelf").filter({
+    has: page.locator(`[data-library-part="${BRICK_2_X_4.number}"]`),
+  });
+  const shelves = palette.locator(".palette-part-shelf > summary");
+  for (let i = 0; i < (await shelves.count()) && (await shelf.count()) === 0; i++) {
+    await shelves.nth(i).click();
+  }
+  const row = shelf.locator(`[data-library-part="${BRICK_2_X_4.number}"]`);
+  await expect(row).toBeVisible();
+  await expect(shelf.locator(".palette-swatch")).toHaveCount(0);
+  await expect(shelf.locator(".section-color")).toHaveCount(1);
+
+  await shelf.locator(".section-color .color-choice-button").click();
+  await shelf.locator(`.palette-color[data-color="${RED}"]`).click();
+  await row.locator(".palette-result-main").click();
+  await expect(row).toHaveAttribute("data-library-held", `${BRICK_2_X_4.number}@${RED}`);
+
+  await row.locator(".part-color .color-choice-button").click();
+  await expect(row.locator("[data-library-item]").first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(row.locator("[data-library-item]")).toHaveCount(0);
+  await expect(row).toHaveAttribute("data-library-held", `${BRICK_2_X_4.number}@${RED}`);
+
+  await row.locator(".part-color .color-choice-button").click();
+  await row.locator(`[data-library-item="${BRICK_2_X_4.number}@${BLUE}"]`).click();
+  await expect(row).toHaveAttribute("data-library-held", `${BRICK_2_X_4.number}@${BLUE}`);
+  await expect(row.locator(".part-color .color-choice-button")).toHaveAttribute(
+    "aria-label",
+    /colours, Red$/,
+  );
+  await expect(shelf.locator(".section-color [data-color-name]")).toHaveAttribute(
+    "data-color-name",
+    String(RED),
+  );
+});
+
 async function hoverAt(editor: EditorPage, page: Page, target: LatticePoint): Promise<HoverState> {
   const point = await editor.screenOf(target);
   await page.mouse.move(point.sx, point.sy);
