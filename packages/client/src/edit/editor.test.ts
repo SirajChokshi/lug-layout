@@ -7289,7 +7289,7 @@ describe("a reopened world whose own models are still importing", () => {
       },
     );
     await modelsIn(editor);
-    const { readOnly, unloaded, fileError } = editor.snapshot();
+    const { readOnly, unloaded, fileError, storageWarnings } = editor.snapshot();
     await placer(editor, backend)(BASEPLATE, 1280, 1280);
     await vi.waitFor(() =>
       expect(editor.snapshot()).toMatchObject({
@@ -7307,12 +7307,16 @@ describe("a reopened world whose own models are still importing", () => {
       readOnly,
       unloaded: unloaded.map(({ what }) => what),
       fileError,
+      storageWarnings,
       models: stored.ok && stored.value.manifest.models,
       drawnLater: layeredPoses(later.editor),
     }).toEqual({
       readOnly: false,
       unloaded: [expect.stringContaining(model)],
       fileError: `"World 1" opened without some of its models: the file of ${model} can't be read here: Failed to read large IndexedDB value (tried again the next time it opens). They stay in the world, and what they place is listed as not loaded in the World section.`,
+      storageWarnings: [
+        `"World 1" opened without 1 model that couldn't be loaded this time (the file of ${model} can't be read here: Failed to read large IndexedDB value). It stays in the world, listed as not loaded. Reload the page to try again.`,
+      ],
       models: [cottage.slice("import:".length)],
       drawnLater: expect.arrayContaining([...authored]),
     });

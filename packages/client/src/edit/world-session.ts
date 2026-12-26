@@ -3113,10 +3113,9 @@ export class WorldSession implements IWorldSession {
     const failed: string[] = [];
     const readable = (sha256: string): Promise<StoredImport | undefined> =>
       fileOf(sha256).catch((error: unknown) => {
-        unread.set(
-          sha256,
-          `${unreadModelText(sha256, error)} (tried again the next time it opens)`,
-        );
+        const message = unreadModelText(sha256, error);
+        unread.set(sha256, `${message} (tried again the next time it opens)`);
+        if (placedImports.has(sha256)) failed.push(message);
         return undefined;
       });
     const importing = this.ensureImports(placed, readable, kept, settle, contents.models, failed);
