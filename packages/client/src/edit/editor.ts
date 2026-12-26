@@ -853,7 +853,12 @@ import { colorDisplayName } from "../catalog/palette-index.ts";
 import { connectionFailed, errorText } from "./error-text.ts";
 import { idleTime } from "./idle-time.ts";
 import { exportFileStem, exportOwnerName } from "./export-file-name.ts";
-import { layoutLdrawInput, snapshotLayoutLdrawSource } from "./layout-ldraw.ts";
+import {
+  layoutLdrawInput,
+  seatedModelInput,
+  seatedModelText,
+  snapshotLayoutLdrawSource,
+} from "./layout-ldraw.ts";
 import { sizedBoxLabel, turnedSize, type LabelView } from "./size-labels.ts";
 import { MeasureTool, rulerText } from "./measure-tool.ts";
 import { catalogItemOf } from "../catalog/catalog-listing.ts";
@@ -1526,6 +1531,7 @@ export interface EditorSnapshot
   readonly importReports: ReadonlyMap<string, ModelImportView>;
   readonly studChecks: number;
   readonly connectorGaps: ReadonlyArray<PartWithoutConnectorRecord>;
+  readonly heldPose: "standing" | "seated" | null;
   readonly queuedPlacement: QueuedPlacement | null;
   readonly trains: ReadonlyArray<RailTrainView>;
   readonly notRunning: ReadonlyArray<NotRunningModelView>;
@@ -1795,6 +1801,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   setNoteTool(tool: NoteToolKind | null): void;
   finishNote(): void;
   cycleFillGrid(): void;
+  toggleSeated(): Promise<void>;
   fillTables(eventTimeMs: number): void;
   tableFillPlate(): TableFillPlate | null;
   clearRulers(): void;
@@ -5125,6 +5132,7 @@ export class Editor implements IEditor, IEditedWorld {
     engine: { layout: { state: "loading" } },
     trainClearance: { state: "noTrains", trains: [], blocked: [], gap: null, checking: false },
     connectorGaps: [],
+    heldPose: null,
     queuedPlacement: null,
     trains: [],
     notRunning: [],
@@ -5966,6 +5974,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly trackSeatPending = new Map<string, Placeable>();
   private readonly trackSeat = new Int32Array(NETWORK_SEAT_WORDS);
   private readonly trackSeatOffset = new Int32Array(FRAME_OFFSET_INTS);
+  private readonly seatedItems = new Map<string, string>();
+  private readonly standingItems = new Map<string, string>();
+  private seating = false;
   private readonly tippedFrom = new Map<string, TippedFrom>();
   private readonly tipItems = new Map<string, string | null>();
   private unansweredTip: string | null = null;
@@ -6414,8 +6425,10 @@ export class Editor implements IEditor, IEditedWorld {
       this.deferredWork.set("selection joins", this.refreshSelectionJoins);
       this.noteLayoutWaiting();
     }
-    const patch =
+    const heldPose = (unjoined.mode ?? before.mode) === "place" ? this.heldPose() : null;
+    const joined =
       joins === before.selectionJoins ? unjoined : { ...unjoined, selectionJoins: joins };
+    const patch = heldPose === before.heldPose ? joined : { ...joined, heldPose };
     if (
       !changesAny(before, patch) &&
       (moduleUpdate === undefined || moduleUpdate === this.shownModuleUpdate) &&
@@ -7970,7 +7983,10 @@ export class Editor implements IEditor, IEditedWorld {
     for (let kept = item; ;) {
       this.keepOffered(kept);
       const framedFrom = this.frameVariants.sourceOf(kept);
-      const source = framedFrom === kept ? this.tippedFrom.get(kept)?.source : framedFrom;
+      const source =
+        framedFrom === kept
+          ? (this.tippedFrom.get(kept)?.source ?? this.standingItems.get(kept))
+          : framedFrom;
       if (source === undefined || source === kept) return;
       kept = source;
     }
@@ -11753,6 +11769,74 @@ export class Editor implements IEditor, IEditedWorld {
   private keepsUpright(placeable: Placeable, model: ModelConnectors): boolean {
     const untipped = this.tippedFrom.get(this.frameVariants.sourceOf(placeable.id))?.model ?? model;
     return placeable.parts.count > 1 && this.holePins.builtStudsUp(untipped);
+  }
+
+  private heldPoseSource(): Placeable | null {
+    if (!this.active) return null;
+    const turned = this.turnedFrames.familyOf(this.active.id);
+    const id = this.frameVariants.sourceOf(turned?.source ?? this.active.id);
+    if (id === this.active.id) return this.active;
+    const ref = this.catalog.itemRefId(id);
+    return ref === null ? null : (this.catalog.placeables()[ref] ?? null);
+  }
+
+  private heldPose(): "standing" | "seated" | null {
+    const held = this.heldPoseSource();
+    if (held === null) return null;
+    if (this.standingItems.has(held.id)) return "seated";
+    return this.connectorTables.loaded(held)?.table.articulation ? "standing" : null;
+  }
+
+  async toggleSeated(): Promise<void> {
+    const held = this.heldPoseSource();
+    if (held === null || this.seating || this.state.readOnly || this.state.mode !== "place") return;
+    const standing = this.standingItems.get(held.id);
+    if (standing !== undefined) {
+      this.holdFrameVariant(standing);
+      return;
+    }
+    const articulation = this.connectorTables.loaded(held)?.table.articulation;
+    const refId = this.catalog.itemRefId(held.id);
+    if (!articulation || refId === null) return;
+    const known = this.seatedItems.get(held.id);
+    if (known !== undefined) {
+      this.holdFrameVariant(known);
+      return;
+    }
+    this.seating = true;
+    this.countBuilderClaim();
+    const claim = this.handOwner;
+    try {
+      const input = await seatedModelInput(
+        held,
+        refId,
+        articulation,
+        await this.catalog.ldrawCatalog(),
+        this.catalog.parts(),
+        this.catalog.colors(),
+      );
+      const text = seatedModelText(await this.catalog.writeLayout(input));
+      const outcome = await this.session.addModelFile(
+        { name: input.name, bytes: new TextEncoder().encode(text) },
+        "offer",
+      );
+      if (outcome.kind !== "added") throw new Error(outcome.reason);
+      const ref = this.catalog.itemRefId(outcome.item);
+      if (ref === null) throw new Error("the seated model is not available");
+      const seated = await this.catalog.load(ref);
+      await this.connectorTables.load(seated);
+      this.seatedItems.set(held.id, outcome.item);
+      this.standingItems.set(outcome.item, held.id);
+      this.keepOffered(outcome.item);
+      this.countBuilderClaim();
+      if (this.handOwner === claim && this.heldPoseSource()?.id === held.id) {
+        this.holdFrameVariant(outcome.item);
+      }
+    } catch (error) {
+      this.update({ catalogError: `${held.label} couldn't sit down: ${errorText(error)}` });
+    } finally {
+      this.seating = false;
+    }
   }
 
   private followTip(placeable: Placeable, model: ModelConnectors, mode: PlacementMode): boolean {

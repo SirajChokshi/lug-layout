@@ -1,3 +1,4 @@
+pub mod articulation;
 pub mod axis;
 pub mod bodies;
 pub mod bounds;

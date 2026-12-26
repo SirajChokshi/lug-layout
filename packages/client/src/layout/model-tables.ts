@@ -1,6 +1,8 @@
 import {
   MODEL_BOXES,
+  MODEL_ARTICULATION,
   ModelJobs,
+  readArticulation,
   stageModelVolumes,
   stageStudSolids,
   readModelJobs,
@@ -61,6 +63,11 @@ export class ModelTables implements IModelTables {
     catalog: ConnectorRecordSource,
   ): Promise<KernelModelTable> {
     const jobs = new ModelJobs();
+    const articulation = placeable.partTransforms.count > 1 ? jobs.jobs.length : -1;
+    if (articulation >= 0) {
+      jobs.modelStage(0, 0);
+      jobs.modelCall(MODEL_ARTICULATION);
+    }
     const volumes = placeable.cells && placeable.slabBoxes ? jobs.jobs.length : -1;
     if (placeable.cells && placeable.slabBoxes) {
       stageModelVolumes(jobs, {
@@ -97,6 +104,8 @@ export class ModelTables implements IModelTables {
       boxes = jobs.modelCall(MODEL_BOXES, boxCount);
     }
     const { table, built } = await this.tables(tables, placeable.partTransforms, jobs.jobs);
+    const found = built[articulation];
+    const pose = found && found.status === 0 ? readArticulation(found.out) : undefined;
     const prebuilt: PrebuiltTables = {
       ...(built[volumes] ? { volumes: built[volumes] } : {}),
       ...(built[studs] ? { studs: built[studs] } : {}),
@@ -104,7 +113,7 @@ export class ModelTables implements IModelTables {
       ...(built[boxes] ? { boxes: built[boxes] } : {}),
     };
     this.prebuilt.keep(placeable.id, prebuilt);
-    return table;
+    return pose ? { ...table, articulation: pose } : table;
   }
 
   async table(

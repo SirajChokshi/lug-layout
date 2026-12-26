@@ -957,6 +957,7 @@ function EditorShell({
               welcomeOpen={welcome.open}
               camera={camera}
               onTryAgain={() => editor.retryStart()}
+              onToggleSeated={() => void editor.toggleSeated()}
             />
           )}
         </LiveSnapshot>

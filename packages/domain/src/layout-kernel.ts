@@ -1301,6 +1301,23 @@ export interface KernelModelTable {
   readonly mateOffset: Int32Array;
   readonly offLattice: number;
   readonly instancesWithoutConnectors: number;
+  readonly articulation?: KernelArticulation;
+}
+
+export type KernelArticulation = ReadonlyMap<number, ReadonlyArray<number>>;
+
+export function readArticulation(words: Uint32Array): KernelArticulation | undefined {
+  const record = 25;
+  if (words.length === 0 || words.length % record !== 0) return undefined;
+  const view = new DataView(words.buffer, words.byteOffset, words.byteLength);
+  const moved = new Map<number, ReadonlyArray<number>>();
+  for (let at = 0; at < words.length; at += record) {
+    moved.set(
+      words[at] ?? 0,
+      Array.from({ length: 12 }, (_, k) => view.getFloat64((at + 1 + k * 2) * 4, true)),
+    );
+  }
+  return moved;
 }
 
 export const MODEL_TABLE_CLIP_TO_END = 0x7fffffff;
@@ -2641,6 +2658,7 @@ const LAST_SECTION_CODE = COMPILER_WIRE.section.sphere;
 const ROUND_SECTION = 0;
 const MODEL_OUT_LEN = 15;
 const MODEL_CLEAR = 17;
+export const MODEL_ARTICULATION = 18;
 export const MODEL_TRACK_CATALOG = 9;
 export const MODEL_TRACK = 10;
 export const MODEL_MATE = 12;
@@ -2654,6 +2672,7 @@ export type ModelOp =
   | typeof MODEL_STUDS
   | typeof MODEL_BOXES
   | typeof MODEL_CLEAR
+  | typeof MODEL_ARTICULATION
   | typeof MODEL_TRACK_CATALOG
   | typeof MODEL_TRACK;
 

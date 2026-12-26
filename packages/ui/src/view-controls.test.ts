@@ -70,6 +70,7 @@ it("says what a right-drag does in the view that is showing: orbit in 3D, pan in
       welcomeOpen: false,
       camera,
       onTryAgain: () => undefined,
+      onToggleSeated: () => undefined,
     }),
   );
   const inOrbit = rightDrag();
