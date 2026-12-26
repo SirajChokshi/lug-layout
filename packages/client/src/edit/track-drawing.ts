@@ -102,6 +102,10 @@ import {
   type KernelBesidePiece,
   type KernelBesideSite,
   poseLdu,
+  type KernelStrokeLine,
+  type KernelStrokeLinePiece,
+  type KernelStrokeLines,
+  type StrokePath,
   type RouteEnds,
   CLOSURE_BUDGET,
   type PlacedPiece,
@@ -4094,10 +4098,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         crossingsNear: (placement) => this.fitsNear(placement, thirdParty, "crossing"),
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         turnoutsAlong: (placement) => this.fitsNear(placement, thirdParty, "turnout", true),
-        pieceUnder: (near, x, z) => this.pieceUnder(near, x, z),
+        strokeLines: (start, asked, stroke, reachable) =>
+          this.strokeLines(start, asked, stroke, reachable),
         onLaidTrack: (x, z) => this.onLaidTrack(x, z),
         dropsBranch: (branched, aim, finished) =>
           this.engine().trackBranchEnd(branched, aim, finished),
+        pieceAt: (x, z) => this.pieceAt(x, z),
         endAhead: (placement, x, z) => this.endAhead(placement, x, z),
         curved: (placement) => this.curved(placement),
         atDragHeight: (placement) => this.atDragHeight(placement),
@@ -4117,20 +4123,74 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     );
   }
 
-  private pieceUnder(near: number, localX: number, localZ: number): number | null {
+  private strokeLines(
+    start: number,
+    asked: Omit<KernelStrokeLines, "frame" | "stroke" | "pieces">,
+    stroke: StrokePath,
+    reachable: (placement: number) => boolean,
+  ): KernelStrokeLine | null {
     this.freshSmartFits();
-    const x = localX + this.planningFrame.xLdu;
-    const z = localZ + this.planningFrame.zLdu;
-    if (near >= this.layout.count) {
-      for (const placement of this.besideRun(near).pieces) {
-        if (outlineContains(this.smartOutline(placement), x, z)) return placement;
+    const placements = [start];
+    const indices = new Map<number, number>([[start, 0]]);
+    const neighbours: Array<ReadonlyArray<number>> = [];
+    for (let at = 0; at < placements.length; at++) {
+      const placement = placements[at] ?? start;
+      const near =
+        placement >= this.layout.count
+          ? this.besideRun(placement).pieces
+          : this.runNeighbours(placement);
+      neighbours.push(near);
+      for (const next of near) {
+        if (indices.has(next)) continue;
+        indices.set(next, placements.length);
+        placements.push(next);
       }
-      return null;
     }
-    for (const placement of this.runNeighbours(near)) {
-      if (outlineContains(this.smartOutline(placement), x, z)) return placement;
-    }
-    return null;
+    const { combined } = this;
+    const boxes = this.pieceBoxes;
+    const pieces = placements.map((placement, i): KernelStrokeLinePiece => {
+      const at = placement * PIECE_BOX_FLOATS;
+      const frame = combined.frame(placement);
+      return {
+        curved: this.curved(placement),
+        reachable: asked.kind === "leave" ? reachable(placement) : true,
+        box:
+          placement < this.layout.count
+            ? {
+                minX: boxes[at] ?? 0,
+                minZ: boxes[at + 2] ?? 0,
+                maxX: boxes[at + 3] ?? 0,
+                maxZ: boxes[at + 5] ?? 0,
+              }
+            : null,
+        frame: { x: frame.xLdu, z: frame.zLdu },
+        pose: poseLdu(combined.pose(placement)),
+        outline: this.smartOutline(placement),
+        routes: (this.pieces[combined.piece(placement)]?.routes ?? []).map(
+          ({ from, to }) =>
+            [
+              poseLdu(combined.connectorPose(placement, from)),
+              poseLdu(combined.connectorPose(placement, to)),
+            ] as const,
+        ),
+        neighbours: (neighbours[i] ?? []).map((next) => indices.get(next) ?? 0),
+      };
+    });
+    const points = new Float64Array(stroke.points * 3);
+    stroke.copyInto(points, 0);
+    const found = this.kernel().trackStrokeLines({
+      ...asked,
+      frame: { x: this.planningFrame.xLdu, z: this.planningFrame.zLdu },
+      stroke: points,
+      pieces,
+    });
+    return found === null
+      ? null
+      : {
+          ...found,
+          piece: placements[found.piece] ?? start,
+          last: placements[found.last] ?? start,
+        };
   }
 
   private endAhead(placement: number, localX: number, localZ: number): Pose16 | null {
@@ -4210,13 +4270,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private onLaidTrack(localX: number, localZ: number): boolean {
-    if (this.planningFrame.id !== WORLD_TRACK_FRAME.id) {
-      return this.onLaidTrackAt(localX + this.planningFrame.xLdu, localZ + this.planningFrame.zLdu);
-    }
-    return this.onLaidTrackAt(localX, localZ);
+    return this.pieceAt(localX, localZ) !== null;
   }
 
-  private onLaidTrackAt(x: number, z: number): boolean {
+  private pieceAt(localX: number, localZ: number): number | null {
+    if (this.planningFrame.id !== WORLD_TRACK_FRAME.id) {
+      return this.pieceAtWorld(localX + this.planningFrame.xLdu, localZ + this.planningFrame.zLdu);
+    }
+    return this.pieceAtWorld(localX, localZ);
+  }
+
+  private pieceAtWorld(x: number, z: number): number | null {
     const boxes = this.pieceBoxes;
     const bottomLdu = this.bands.bandBottomLdu(this.dragPlates);
     const topLdu = this.bands.bandTopLdu(this.dragPlates);
@@ -4225,9 +4289,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const at = p * PIECE_BOX_FLOATS;
       if (x < (boxes[at] ?? 0) || x > (boxes[at + 3] ?? 0)) continue;
       if (z < (boxes[at + 2] ?? 0) || z > (boxes[at + 5] ?? 0)) continue;
-      if (outlineContains(this.smartOutline(p), x, z)) return true;
+      if (outlineContains(this.smartOutline(p), x, z)) return p;
     }
-    return false;
+    return null;
   }
 
   private smartOutline(placement: number): Float64Array {
@@ -4343,6 +4407,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private straightLineOf(placement: number): Pose16 | null {
+    if (placement >= this.layout.count) {
+      const { combined } = this;
+      const part = this.byCatalogIndex.get(combined.piece(placement));
+      if (!part) return null;
+      return this.straightRouteStart(part.catalogIndex, combined.pose(placement));
+    }
     const placed = this.placedAt(placement);
     return this.straightRouteStart(placed.part.catalogIndex, placed.placement);
   }
