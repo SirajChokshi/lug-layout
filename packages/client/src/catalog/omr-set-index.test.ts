@@ -195,24 +195,15 @@ describe("OmrSetIndex", () => {
     expect(numbers(numbered, "4565")).toEqual(["4565-1", "45652-1"]);
   });
 
-  it("respells a misspelt word only when the search as typed finds no set, lists what the respelling finds as fuzzy matches, and still counts the sets without a model that a filter leaves out", () => {
-    expect(found(index, "crocodlie")).toEqual({ sets: [["4551-1", "fuzzy"]], withoutModel: 0 });
-    expect(found(index, "pasenger trian")).toEqual({
-      sets: [
-        ["7740-1", "fuzzy"],
-        ["60197-1", "fuzzy"],
-      ],
-      withoutModel: 0,
-    });
-    expect(found(index, "pasenger", { theme: [], modelledOnly: true })).toEqual({
-      sets: [["7740-1", "fuzzy"]],
-      withoutModel: 1,
-    });
+  it("finds a word by its start and never by a guess at its spelling, and counts the sets without a model that a filter leaves out", () => {
     expect(found(index, "crocodile").sets).toEqual([["4551-1", "named"]]);
     expect(found(index, "cars").sets).toEqual([["10022-1", "named"]]);
-    expect(found(index, "carz").sets).toEqual([["10022-1", "fuzzy"]]);
-    expect(found(index, "caz").sets).toEqual([]);
+    expect(found(index, "crocodlie").sets).toEqual([]);
     expect(found(index, "60198").sets).toEqual([]);
+    expect(found(index, "passenger", { theme: [], modelledOnly: true })).toEqual({
+      sets: [["7740-1", "named"]],
+      withoutModel: 1,
+    });
   });
 
   it("finds a set of parts by the size with a height in its name, whole, turned or by the footprint alone", () => {
