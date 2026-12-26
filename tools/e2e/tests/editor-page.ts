@@ -346,7 +346,17 @@ interface PlanState {
   readonly plans: ReadonlyArray<PlanRegion>;
   readonly placements: ReadonlyArray<PlanFootprint>;
   readonly tableTopY: number;
-  readonly checks: ReadonlyArray<{ readonly issues: ReadonlyArray<PlanRow> }>;
+  readonly checks: ReadonlyArray<{
+    readonly issues: ReadonlyArray<PlanRow>;
+    readonly tables: ReadonlyArray<{
+      readonly surface: {
+        readonly minX: number;
+        readonly minZ: number;
+        readonly maxX: number;
+        readonly maxZ: number;
+      };
+    }>;
+  }>;
 }
 
 function column(values: ReadonlyArray<number>, index: number): number {
@@ -367,6 +377,29 @@ export function isStudAligned(ldu: number): boolean {
 
 export function byPosition(a: Pose, b: Pose): number {
   return a.x - b.x || a.z - b.z || a.yPlates - b.yPlates;
+}
+
+export async function planTableCentre(page: Page, plan: number): Promise<LatticePoint> {
+  let surface:
+    | { readonly minX: number; readonly minZ: number; readonly maxX: number; readonly maxZ: number }
+    | undefined;
+  await expect
+    .poll(
+      async () => {
+        const text = await page.locator("#plan-state").textContent();
+        if (!text) return false;
+        const state: PlanState = JSON.parse(text);
+        surface = state.checks[plan]?.tables[0]?.surface;
+        return surface !== undefined;
+      },
+      { message: `plan ${plan} has no table`, timeout: LAYOUT_IDLE_MS },
+    )
+    .toBe(true);
+  if (!surface) throw new Error(`plan ${plan} has no table`);
+  return {
+    x: Math.round((surface.minX + surface.maxX) / 2 / STUD) * STUD,
+    z: Math.round((surface.minZ + surface.maxZ) / 2 / STUD) * STUD,
+  };
 }
 
 export async function startEmpty(page: Page): Promise<void> {
