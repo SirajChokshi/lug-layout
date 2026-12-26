@@ -1300,7 +1300,14 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
         ...(closable ? [key("close-track-loop", "close gap")] : []),
         ...(track ? [smartHint(track.smart)] : []),
         key("undo", "undo"),
-        key("draw-track", "done"),
+        commandEnabled("cancel", snapshot)
+          ? key(
+              "cancel",
+              snapshot.keyboardCursor !== null && snapshot.selection === null
+                ? "hide the cursor"
+                : "cancel",
+            )
+          : key("select-tool", "done"),
       ];
       if (released) return { ...released, hints };
       return {
