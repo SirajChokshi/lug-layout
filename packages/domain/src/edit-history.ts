@@ -1,7 +1,12 @@
 import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
 import type { NoteChange } from "./notes/note-state.ts";
 import type { TrackFrame } from "./track/end-gaps.ts";
-import type { EventRecordV2, LeftOutPieceV2 } from "@brr/schema/world";
+import type {
+  EventRecordV2,
+  LeftOutPieceV2,
+  StationRecordV1,
+  StationRouteV1,
+} from "@brr/schema/world";
 import type {
   GroupAction,
   GroupChange,
@@ -43,6 +48,7 @@ export type EditKind =
   | "note"
   | "open-plan"
   | "event"
+  | "station"
   | "layer"
   | "group"
   | "label"
@@ -95,6 +101,13 @@ export interface LeftOutChange {
   readonly after: ReadonlyArray<LeftOutPieceV2>;
 }
 
+export interface StationsChange {
+  readonly before: ReadonlyArray<StationRecordV1>;
+  readonly after: ReadonlyArray<StationRecordV1>;
+  readonly routesBefore: ReadonlyArray<StationRouteV1>;
+  readonly routesAfter: ReadonlyArray<StationRouteV1>;
+}
+
 export type EditSummary =
   | {
       readonly kind:
@@ -105,7 +118,8 @@ export type EditSummary =
         | "remove"
         | "plan"
         | "note"
-        | "event";
+        | "event"
+        | "station";
     }
   | { readonly kind: "label"; readonly trainRename: boolean }
   | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
@@ -197,6 +211,7 @@ export interface AppliedEdit {
   readonly layers: LayerChange | null;
   readonly groups: AppliedGroupChange | null;
   readonly leftOut?: LeftOutChange;
+  readonly stations?: StationsChange;
 }
 
 export type AppliedGroupChange = GroupChange<PlacementRef>;
@@ -237,6 +252,7 @@ interface Edit {
   readonly layers: LayerChange | null;
   readonly groups: GroupChange<Ref> | null;
   readonly leftOut?: LeftOutChange;
+  readonly stations?: StationsChange;
 }
 
 export function labelsOf(
@@ -314,6 +330,7 @@ function summary(edit: Edit): EditSummary {
     case "plan":
     case "note":
     case "event":
+    case "station":
       return { kind: edit.kind };
     case "label":
       return { kind: edit.kind, trainRename: edit.consists.length > 0 };
@@ -626,6 +643,21 @@ export class EditHistory {
     });
   }
 
+  editStations(change: StationsChange): AppliedEdit {
+    return this.record({
+      kind: "station",
+      changes: [],
+      consists: [],
+      track: NO_TRACK_CHANGE,
+      plan: null,
+      notes: null,
+      event: null,
+      layers: null,
+      groups: null,
+      stations: change,
+    });
+  }
+
   private record(edit: Edit): AppliedEdit {
     const applied = this.apply(edit, "do");
     this.recorded += 1;
@@ -738,6 +770,15 @@ export class EditHistory {
       backwards && edit.leftOut
         ? { before: edit.leftOut.after, after: edit.leftOut.before }
         : edit.leftOut;
+    const stations =
+      backwards && edit.stations
+        ? {
+            before: edit.stations.after,
+            after: edit.stations.before,
+            routesBefore: edit.stations.routesAfter,
+            routesAfter: edit.stations.routesBefore,
+          }
+        : edit.stations;
     return {
       kind: edit.kind,
       step,
@@ -750,6 +791,7 @@ export class EditHistory {
       layers,
       groups: this.applyGroups(edit, step),
       ...(leftOut ? { leftOut } : {}),
+      ...(stations ? { stations } : {}),
     };
   }
 

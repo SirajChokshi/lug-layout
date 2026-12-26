@@ -12,6 +12,7 @@ import {
   type ImportedFile,
   type KitIndexEntry,
   type PlacementRecordV1,
+  type StationsFileV1,
   type WorldArchive,
   type WorldHeader,
 } from "@brr/schema/world";
@@ -877,6 +878,74 @@ it("lists the world saved last first when saves share a millisecond, as New worl
     afterTwoTabs: ["Elsewhere", "Fresh", "World 1"],
     afterClockSetBack: ["World 1", "Elsewhere", "Fresh"],
   });
+});
+
+it("keeps a newer stations file's stored text byte for byte when the world is saved", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const newerText = '{\n  "format": "brr.stations",\n  "schemaVersion": 2,\n  "stations": []\n}';
+  const newer = { keptStations: newerText, schemaVersion: 2 };
+  const { id } = await worlds.create(HEADER, [], [], newer);
+  const read = await worlds.read(id);
+  await worlds.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES, stations: null });
+  const afterSave = await storedShardTexts(factory, id);
+  const reread = await worlds.read(id);
+
+  expect(read.ok && read.value.stations).toEqual(newer);
+  expect(afterSave.filter((text) => text.includes("brr.stations"))).toEqual([newerText]);
+  expect(reread.ok && reread.value.stations).toEqual(newer);
+});
+
+it("refuses to save a tab's stations over stations another tab saved since it read the world, and keeps them through that tab's other saves", async () => {
+  const factory = new IDBFactory();
+  const tab = repositoryOn(factory);
+  const otherTab = repositoryOn(factory);
+  const { id } = await tab.create(HEADER, [], []);
+  await tab.read(id);
+  await otherTab.read(id);
+  const saved: StationsFileV1 = {
+    format: "brr.stations",
+    schemaVersion: 1,
+    nextId: 2,
+    stations: [],
+  };
+  await otherTab.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES, stations: saved });
+
+  const overwrite = tab.save(id, {
+    header: HEADER,
+    put: [],
+    drop: [],
+    ...NO_NOTES,
+    stations: { ...saved, nextId: 5 },
+  });
+  await expect(overwrite).rejects.toBeInstanceOf(WorldSavedElsewhere);
+  await tab.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES });
+  const kept = await tab.read(id);
+
+  expect(kept.ok && kept.value.stations).toEqual(saved);
+});
+
+it("restores a world over its stored copy only when that copy holds the same stations, refusing rather than dropping them", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  const stations: StationsFileV1 = {
+    format: "brr.stations",
+    schemaVersion: 1,
+    nextId: 2,
+    stations: [],
+  };
+  const withoutStations = await worlds.create(HEADER, [], []);
+  const withStations = await worlds.create(HEADER, [], [], stations);
+
+  const overStationless = worlds.restore(withoutStations.id, HEADER, [], [], stations);
+  await expect(overStationless).rejects.toBeInstanceOf(WorldSavedElsewhere);
+  await worlds.restore(withStations.id, HEADER, [], [], stations);
+  const stationless = await worlds.read(withoutStations.id);
+  const kept = await worlds.read(withStations.id);
+
+  expect({
+    stationless: stationless.ok && stationless.value.stations,
+    kept: kept.ok && kept.value.stations,
+  }).toEqual({ stationless: undefined, kept: stations });
 });
 
 it("keeps each named version of a world as it was saved through later edits, deletes one on request, and drops them with their world", async () => {
