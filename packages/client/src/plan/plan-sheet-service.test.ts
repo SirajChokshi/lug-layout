@@ -2,10 +2,13 @@ import {
   emptyFacts,
   FACT_NEVER_PRODUCED,
   FACT_UNVERIFIABLE_ELEMENTS,
+  LABEL_AT,
   NO_MEETINGS,
   OutlineEdges,
   PlanDelta,
+  TRACK_OPEN_END,
   TrackOutline,
+  type LduRect,
   type MmRect,
   type OutlineRing,
   type TrainClearanceGap,
@@ -18,6 +21,7 @@ import type { BillOfMaterials } from "../bom/bom-service.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, type SheetArea } from "../sheets/sheet-areas.ts";
+import type { SheetContent } from "../sheets/sheet-document.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { BOM_SERVICE, PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
@@ -99,9 +103,10 @@ async function printed(
   { sheets, planId }: Hall,
   area: SheetArea,
   notes: ReadonlyArray<SheetNote> = [],
+  content: SheetContent = "placements",
 ): Promise<string> {
   const outcome = await sheets.download(sourceWith(notes), planId, {
-    selection: { name: "Main plan", content: "placements", area, layers: MAIN_PLAN_LAYERS },
+    selection: { name: "Main plan", content, area, layers: MAIN_PLAN_LAYERS },
     layout: { kind: "fit", paper: "a3", orientation: "auto" },
     format: "svg",
   });
@@ -287,6 +292,76 @@ function standingAt(
     meetings: NO_MEETINGS,
   };
 }
+
+function printedMatches(svg: string, pattern: RegExp): RegExpMatchArray | null {
+  return textsIn(svg).join(" ").replaceAll(/\s+/gu, " ").match(pattern);
+}
+
+function movedOnBothAxes(rect: LduRect, byLdu: number): LduRect {
+  return {
+    minX: rect.minX + byLdu,
+    minZ: rect.minZ + byLdu,
+    maxX: rect.maxX + byLdu,
+    maxZ: rect.maxZ + byLdu,
+  };
+}
+
+it("prints a table's and a track end's distances from the left and back walls, and the room's size, by the walls it draws: an L of two rooms away from the plan's corner prints them unchanged once a table dropped past its walls is put back", async () => {
+  const venue = hall(10_000, 8000);
+  const { plans, planId } = venue;
+  const rooms: ReadonlyArray<readonly [string, MmRect]> = [
+    ["Annex", { x: 5000, z: 3500, width: 3000, depth: 3000 }],
+    ["Main hall", { x: 1000, z: 500, width: 7000, depth: 3000 }],
+  ];
+  for (const [name, rect] of rooms) plans.addVenueItem(planId, "rooms", { name, rect });
+  const tableId = plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 1400, z: 1300, width: 2400, depth: 1200 },
+    heightMm: 730,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, [], null);
+  const track = delta.writeTrackIssues();
+  const openEnd = track.add(TRACK_OPEN_END, "", "");
+  track.x[openEnd] = lduFromMm(2000);
+  track.z[openEnd] = lduFromMm(1700);
+  const owner = track.addOwner(openEnd, LABEL_AT, "my-siding.ldr", 0);
+  track.setOwnerBox(owner, Float64Array.of(4000, 0, 4090, 5000, 56, 4410), 0);
+  plans.apply(delta);
+  const byTheWalls = async () => {
+    const mainPlan = await printed(venue, ROOM_AREA);
+    const tablePlan = await printed(venue, ROOM_AREA, [], "tables");
+    const tableSheet = await printed(venue, EACH_TABLE_AREA);
+    return {
+      room: printedMatches(mainPlan, /Room [^·]+ · [\d.]+ × [\d.]+ cm/gu),
+      trackEnd: printedMatches(
+        mainPlan,
+        /[\d.]+ cm from the left wall, [\d.]+ cm from the back wall/gu,
+      ),
+      schedule: printedMatches(tablePlan, /[\d.]+, [\d.]+ cm/gu),
+      titleAndLabel: printedMatches(
+        tableSheet,
+        /from the left wall [^,]+, from the back wall [^c]+ cm/gu,
+      ),
+    };
+  };
+
+  const before = await byTheWalls();
+  const [table] = plans.regionView(planId).tables;
+  if (!table) throw new Error("the plan has no table");
+  plans.placeTable(planId, tableId, movedOnBothAxes(table.surface, -lduFromMm(2560)));
+  plans.placeTable(planId, tableId, table.surface);
+  const putBack = await byTheWalls();
+
+  const fromWalls = "from the left wall 50 studs · 40 cm, from the back wall 100 studs · 80 cm";
+  const byTheDrawnWalls = {
+    room: ["Room 875 × 750 studs · 700 × 600 cm"],
+    trackEnd: ["100 cm from the left wall, 120 cm from the back wall"],
+    schedule: ["40, 80 cm"],
+    titleAndLabel: [fromWalls, fromWalls],
+  };
+  expect({ before, putBack }).toEqual({ before: byTheDrawnWalls, putBack: byTheDrawnWalls });
+});
 
 function printedWithRailVehicles(railVehicles: number): string[] {
   const { plans, planId, sheets } = hall(4000, 3000);
