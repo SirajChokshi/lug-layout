@@ -47,7 +47,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 71;
+export const LAYOUT_PROTOCOL = 72;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -2427,10 +2427,6 @@ const CHECK_OPS: Readonly<Record<CheckOp, number>> = {
   overlap: 2,
 };
 const UNSEATABLE_OP = 3;
-const WARM_UNSEATABLE_OP = 4;
-const UNWARM_UNSEATABLE_OP = 5;
-const COPY_UNSEATABLE_OP = 6;
-const UNCOPY_UNSEATABLE_OP = 7;
 const UNSEATABLE_HEADER = 7;
 const UNSEATABLE_PLACED = 7;
 export const UNSEATABLE_CONNECTOR_FLOATS = 11;
@@ -6822,7 +6818,6 @@ export class LayoutKernel {
     held: KernelConnectorModel,
     placed: ReadonlyArray<KernelConnectorModel>,
     placedCount: number,
-    warm: number | null = null,
   ): number {
     const wordsAt = this.reserveWords(UNSEATABLE_HEADER + placedCount * UNSEATABLE_PLACED);
     let floatCount = 3 + held.connectors.floats.length + held.sites.floats.length;
@@ -6854,27 +6849,9 @@ export class LayoutKernel {
       floats.set(model.sites.floats, f);
       f += model.sites.floats.length;
     }
-    const status =
-      warm === null
-        ? this.exports.brr_layout_check(UNSEATABLE_OP, 0)
-        : this.exports.brr_layout_check(WARM_UNSEATABLE_OP, warm);
+    const status = this.exports.brr_layout_check(UNSEATABLE_OP, 0);
     if (status !== 1) throw this.failure(status);
     return this.rows(1)[0] ?? -1;
-  }
-
-  unseatableRelease(token: number): void {
-    const status = this.exports.brr_layout_check(UNWARM_UNSEATABLE_OP, token);
-    if (status !== 1) throw this.failure(status);
-  }
-
-  unseatableCopy(copy: number, token: number | null): void {
-    const wordsAt = this.reserveWords(1);
-    this.wordView[wordsAt] = token ?? 0;
-    const status = this.exports.brr_layout_check(
-      token === null ? UNCOPY_UNSEATABLE_OP : COPY_UNSEATABLE_OP,
-      copy,
-    );
-    if (status !== 1) throw this.failure(status);
   }
 
   searchNew(): number {
