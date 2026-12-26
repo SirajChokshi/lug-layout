@@ -123,6 +123,40 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
   await chooseFromFileMenu(page, "save-plan");
   const file = await download;
   expect(file.suggestedFilename()).toBe("World-1.plan-1.brrplan.zip");
+  const partsList = page.getByRole("region", { name: "Parts list" });
+  const partsFold = partsList.locator("details.bom-fold");
+  if ((await partsFold.getAttribute("open")) === null) await partsFold.locator("summary").click();
+  await partsList.locator('input[value="world"]').check();
+  await expect(partsList).toHaveAttribute("data-parts-list", "current");
+  const wholeList = partsList.getByRole("group", { name: "Whole list" });
+  await expect(wholeList).toBeVisible();
+  const event = page.locator("details.event-panel");
+  await event.locator("summary").click();
+  await event.locator('[data-action="edit-event"]').click();
+  await event.getByLabel("Title").fill("Spring Train Show");
+  await event.getByRole("button", { name: "Apply" }).click();
+  await editor.saved();
+  await expect(partsList).toHaveAttribute("data-parts-list", "current");
+  const partsFiles: string[] = [];
+  for (const label of [
+    "BrickLink wanted list (.xml)",
+    "Rebrickable part list (.csv)",
+    "Spreadsheet (.csv)",
+  ]) {
+    const [partsFile] = await Promise.all([
+      page.waitForEvent("download"),
+      wholeList.getByRole("button", { name: label }).click(),
+    ]);
+    partsFiles.push(partsFile.suggestedFilename());
+  }
+  expect(partsFiles).toEqual([
+    "Spring-Train-Show.bricklink.xml",
+    "Spring-Train-Show.rebrickable.csv",
+    "Spring-Train-Show.parts.csv",
+  ]);
+  const titled = page.waitForEvent("download");
+  await chooseFromFileMenu(page, "save-plan");
+  expect((await titled).suggestedFilename()).toBe("Spring-Train-Show.plan-1.brrplan.zip");
   const planFile = test.info().outputPath(file.suggestedFilename());
   await file.saveAs(planFile);
   const zip = await readZip(new Uint8Array(await readFile(planFile)));
