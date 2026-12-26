@@ -1,4 +1,4 @@
-import { planManifest, type PlanArchive } from "@brr/schema/plan";
+import { planManifest, planShards, type PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
   DEFAULT_WORLD_DOCUMENT,
@@ -9,7 +9,6 @@ import {
   shardEntry,
   worldManifest,
   worldShards,
-  worldShardsV1,
   type ImportedFile,
   type KitIndexEntry,
   type PlacementRecordV1,
@@ -190,7 +189,7 @@ function planPlacing(
   placed: ReadonlyArray<ImportedFile>,
   carried: ReadonlyArray<ImportedFile>,
 ): PlanArchive {
-  const shards = worldShardsV1(placing(placed), []);
+  const shards = planShards(placing(placed), []);
   const plan = {
     name: "Table",
     originChunkX: 0,
