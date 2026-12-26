@@ -414,6 +414,10 @@ class BaseplateWorld implements IEditedWorld {
   worldName(): string {
     throw new Error("this test names no plan sheet");
   }
+
+  exportName(): string {
+    throw new Error("this test names no plan sheet");
+  }
 }
 
 const MY_WAGONS_TRAIN = "my-container-and-tank-wagons.ldr";
