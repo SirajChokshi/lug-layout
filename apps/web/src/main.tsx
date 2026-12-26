@@ -211,7 +211,9 @@ function root(): ReactNode {
       showcase={container.get(SHOWCASE)}
       options={{
         api: params.api,
-        pixelRatio: scenePixelRatio(),
+        get pixelRatio() {
+          return scenePixelRatio();
+        },
         look: params.look,
         tier: params.tier,
       }}

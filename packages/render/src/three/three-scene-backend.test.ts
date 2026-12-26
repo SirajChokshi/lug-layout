@@ -1006,6 +1006,36 @@ it("keeps the still scene in the first frame drawn after the view stops moving",
   expect(kept).toEqual([false, false, true, false]);
 });
 
+it("draws at a new screen's pixel ratio, with its selection strokes as wide in CSS pixels as before", () => {
+  const backend = new ThreeSceneBackend();
+  const buffer = { ratio: 1, width: 0, height: 0 };
+  const renderer = {
+    getPixelRatio: () => buffer.ratio,
+    setPixelRatio: (ratio: number) => {
+      buffer.ratio = ratio;
+    },
+    setSize: (width: number, height: number) => {
+      buffer.width = width * buffer.ratio;
+      buffer.height = height * buffer.ratio;
+    },
+    domElement: buffer,
+  } as unknown as WebGPURenderer;
+  backend["renderer"] = renderer;
+  const strokes = backend["selectionStrokes"];
+  const widthsPx = () => [strokes["halo"].linewidth, strokes["core"].linewidth];
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX, 1);
+  const onePixel = widthsPx();
+
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX, 2);
+
+  expect({ ...buffer, strokes: widthsPx() }).toEqual({
+    ratio: 2,
+    width: 2 * VIEW_WIDTH_PX,
+    height: 2 * VIEW_HEIGHT_PX,
+    strokes: onePixel.map((width) => 2 * width),
+  });
+});
+
 interface DrawnOrder {
   readonly pass: number;
   readonly order: number;
