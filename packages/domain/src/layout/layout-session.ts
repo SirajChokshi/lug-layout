@@ -53,6 +53,14 @@ import {
   type SnapAim,
 } from "../layout-kernel.ts";
 import { PLATE_LDU, STUD_LDU, type Zeta16 } from "@brr/math";
+import {
+  TRACK_DRAG_CLEAR,
+  TRACK_DRAG_COVERING,
+  TRACK_DRAG_DONE,
+  TRACK_DRAG_PROJECT,
+  TRACK_DRAG_STUDLESS,
+  TRACK_DRAG_SUPPORT,
+} from "../kernel-track-drag.ts";
 import type { PartSolid, StudSolid } from "../solid-contact.ts";
 import type { NetworkEndRef, NetworkMember } from "../track/track-network.ts";
 import {
@@ -222,6 +230,7 @@ function carriedWordCount(args: Float64Array, at: number): number {
 
 interface DragJob {
   readonly handle: number;
+  readonly op: number;
   step: number;
   status: number;
   out: Int32Array;
@@ -231,6 +240,7 @@ interface DragJob {
 }
 
 const DRAG_OUT_FLOOR = 64;
+const TRACK_DRAG_PROJECT_WORDS = 6;
 
 class TrackEngineHost {
   private readonly kits = new Map<number, number>();
@@ -305,14 +315,9 @@ class TrackEngineHost {
     return id === 0 ? 0 : (this.clearances.get(id) ?? id);
   }
 
-  private dragOut(status: number): Int32Array {
+  private dragOut(length: number): Int32Array {
     const ints = this.kernel.trackDragInts();
     const start = this.kernel.trackDragStart();
-    const head = ints[start] ?? 0;
-    const length = Math.min(
-      ints.length - start,
-      DRAG_OUT_FLOOR + 4 * Math.max(0, status) + 4 * Math.max(0, head),
-    );
     if (this.scratchOut.length < length) this.scratchOut = new Int32Array(length * 2);
     const out = this.scratchOut;
     for (let k = 0; k < length; k++) out[k] = ints[start + k] ?? 0;
@@ -321,6 +326,22 @@ class TrackEngineHost {
   }
 
   private scratchOutLength = 0;
+
+  private dragStepLength(op: number, status: number): number {
+    switch (status) {
+      case TRACK_DRAG_CLEAR:
+        return 7;
+      case TRACK_DRAG_SUPPORT:
+        return 18;
+      case TRACK_DRAG_DONE: {
+        if (op === TRACK_DRAG_STUDLESS) return 2;
+        const frames = this.kernel.trackDragInts()[this.kernel.trackDragStart()] ?? 0;
+        return 4 + frames + 2 * (frames + 1);
+      }
+      default:
+        return 0;
+    }
+  }
 
   private readScratchWords(cursor: LayoutCursor): number {
     const length = cursor.peek(1);
@@ -403,9 +424,11 @@ class TrackEngineHost {
         const id = cursor.next();
         const known = this.jobs.get(id);
         if (known) kernel.closureDrop(known.handle);
+        const dragOp = cursor.peek(0);
         const handle = this.drag(cursor);
         this.jobs.set(id, {
           handle,
+          op: dragOp,
           step: 0,
           status: 0,
           out: new Int32Array(0),
@@ -591,7 +614,7 @@ class TrackEngineHost {
         if (!job) throw new RangeError("this track drag job isn't running");
         if (index > job.step) {
           job.status = kernel.trackDragStep(job.handle);
-          const out = this.dragOut(job.status);
+          const out = this.dragOut(this.dragStepLength(job.op, job.status));
           const length = this.scratchOutLength;
           if (job.out.length < length) job.out = new Int32Array(length * 2);
           for (let k = 0; k < length; k++) job.out[k] = out[k] ?? 0;
@@ -636,7 +659,7 @@ class TrackEngineHost {
           this.scratchFloats,
           floatCount,
         );
-        this.writeOut(words, status, this.dragOut(status));
+        this.writeOut(words, status, this.dragOut(status < 0 ? 0 : 1));
         return;
       }
       case TRACK_ENGINE.dragBlockers: {
@@ -678,12 +701,20 @@ class TrackEngineHost {
           this.scratchFloats,
           floatCount,
         );
-        this.writeOut(words, status, this.dragOut(status));
+        const length =
+          status < 0
+            ? 0
+            : queryOp === TRACK_DRAG_PROJECT
+              ? TRACK_DRAG_PROJECT_WORDS
+              : queryOp === TRACK_DRAG_COVERING
+                ? status
+                : 1;
+        this.writeOut(words, status, this.dragOut(length));
         return;
       }
       case TRACK_ENGINE.dragCall: {
         const status = this.drag(cursor);
-        this.writeOut(words, status, this.dragOut(status));
+        this.writeOut(words, status, this.dragOut(0));
         return;
       }
       case TRACK_ENGINE.descent: {
