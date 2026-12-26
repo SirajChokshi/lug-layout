@@ -293,24 +293,12 @@ function skipValue(source: ValueSource): void {
   }
 }
 
-export function readIntsInto(source: ValueSource, into: Int32Array | Uint32Array): number {
-  source.next();
-  const length = source.next();
-  for (let k = 0; k < length; k++) {
-    const value = source.next();
-    if (k < into.length) into[k] = value;
-  }
-  return length;
+export function readIntsInto(source: LayoutCursor, into: Int32Array | Uint32Array): number {
+  return source.readInto(into);
 }
 
-export function readFloatsInto(source: ValueSource, into: Float64Array): number {
-  source.next();
-  const length = source.next();
-  for (let k = 0; k < length; k++) {
-    const value = source.next();
-    if (k < into.length) into[k] = value;
-  }
-  return length;
+export function readFloatsInto(source: LayoutCursor, into: Float64Array): number {
+  return source.readInto(into);
 }
 
 export function writeValue(sink: ValueSink, value: unknown): void {

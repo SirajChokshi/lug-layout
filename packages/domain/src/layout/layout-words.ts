@@ -172,6 +172,16 @@ export class LayoutCursor {
     return whole === value ? whole : value;
   }
 
+  readInto(into: Int32Array | Uint32Array | Float64Array): number {
+    const words = this.words;
+    const length = words[this.at + 1] ?? 0;
+    const from = this.at + 2;
+    const count = Math.min(length, into.length);
+    for (let k = 0; k < count; k++) into[k] = words[from + k] ?? 0;
+    this.at = from + length;
+    return length;
+  }
+
   pose<T extends { x: number; z: number; yPlates: number; rot: number }>(out: T): T {
     out.x = this.next();
     out.z = this.next();
