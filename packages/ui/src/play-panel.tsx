@@ -466,7 +466,9 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       data-train-z={snapshot.trainZLdu.toFixed(1)}
       data-switches={snapshot.switches.map((s) => (s.branch ? "d" : "s")).join("")}
       data-tick={snapshot.tick}
-      data-trains={running ? snapshot.trains.length : onRails}
+      data-trains={
+        running ? snapshot.trains.filter((train) => train.active !== false).length : onRails
+      }
       data-driven={snapshot.driven}
     >
       <h2>Play</h2>
@@ -495,7 +497,9 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
               data-action="run-all-trains"
               onClick={() => play.runAll()}
             >
-              {snapshot.trains.length === 1 ? "Run on its route" : "Run all trains"}
+              {snapshot.trains.filter((train) => train.active !== false).length === 1
+                ? "Run on its route"
+                : "Run all trains"}
             </button>
           )}
           <ul className="play-train-list" aria-label="Trains">
