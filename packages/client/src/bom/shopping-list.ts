@@ -8,10 +8,10 @@ import {
   type PaletteCategory,
 } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import { partItemId, type Placeable } from "../edit/placeable.ts";
-import { partTitle } from "../outcomes/builder-name.ts";
+import { partItemId, partTitle, type Placeable } from "../edit/placeable.ts";
 import type { PieceElement } from "../edit/track-pieces.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
+import { partName } from "./part-labels.ts";
 
 export type ShoppingSection = PaletteCategory | "models" | "rollingStock" | "parts";
 
@@ -186,6 +186,7 @@ export class ShoppingListBuilder {
   }
 
   private lineTitle(element: string, title: string): string {
+    if (isCustomPartId(element)) return partName(element, title);
     if (title.startsWith(MOVED_TO_TITLE)) {
       const moved = title.slice(MOVED_TO_TITLE.length).trim();
       const current = this.titleOf(`${LDRAW_NAMESPACE}${moved}`);

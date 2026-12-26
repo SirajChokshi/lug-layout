@@ -1,13 +1,13 @@
+import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
 import { inject, injectable } from "inversify";
 import { errorText } from "../edit/error-text.ts";
 import { nextTask } from "../sheets/next-task.ts";
-import { OMR_SET_INDEX_SOURCE } from "../tokens.ts";
 import type { LibrarySearchStatus } from "./library-part-search.ts";
 import { LibraryQuery } from "./library-query.ts";
-import type { IOmrSetIndexSource } from "./omr-set-index-source.ts";
 import {
   ANY_OMR_SET,
-  type OmrSetIndex,
+  OMR_SETS_LOD,
+  OmrSetIndex,
   type OmrSetFilter,
   type OmrSetHit,
   type OmrThemeChoice,
@@ -66,7 +66,9 @@ export class OmrSetSearch implements IOmrSetSearch {
     error: null,
   };
 
-  constructor(@inject(OMR_SET_INDEX_SOURCE) private readonly source: IOmrSetIndexSource) {}
+  constructor(
+    @inject(PART_BUNDLE_LOADER) private readonly loader: Pick<IPartBundleLoader, "loadOmrSets">,
+  ) {}
 
   view(): OmrSetSearchView {
     return this.state;
@@ -104,17 +106,17 @@ export class OmrSetSearch implements IOmrSetSearch {
   }
 
   private load(): Promise<void> {
-    this.loading ??= this.source.index().then(
-      (index) => {
+    this.loading ??= this.loader.loadOmrSets(OMR_SETS_LOD).then(
+      (file) => {
         this.loading = null;
-        if (index === null) {
+        if (file === null) {
           this.absent = true;
           this.set({ ...this.state, status: "off", hits: [], total: 0 });
           return;
         }
-        this.index = index;
+        this.index = new OmrSetIndex(file);
         this.set(this.searched());
-        void this.indexForSearch(index);
+        void this.indexForSearch(this.index);
       },
       (error: unknown) => {
         this.loading = null;

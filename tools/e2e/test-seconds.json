@@ -114,7 +114,7 @@
   "note-tools.spec.ts › zone, label and ruler tools draw notes through the UI in 3D and the 2D plan of a fresh world, and a ruler drawn onto a user's own model follows it": 48,
   "omr-sets.spec.ts › a set the palette doesn't carry is found by its number and refused unless its download is the pinned file, and a set with no model takes the builder's own file": 11,
   "omr-sets.spec.ts › the Sets tab browses a theme and a part of it with no query, says which sets have no LDraw model, and with only sets that have a model hides and counts the rest": 8,
-  "outcome-card.spec.ts › an outcome too long for one row wraps to a second with none of it cut off, and Frame keeps the model clear of it": 18,
+  "outcome-card.spec.ts › an outcome too long for one row stays on one row with its full text, and Frame keeps the model clear of it": 18,
   "outcome-card.spec.ts › Frame keeps a user's own model clear of the outcome card at 852 × 393": 20,
   "overhang-shelf.spec.ts › a custom brick goes on a custom shelf's plate in the gap under its overhang, and is refused where it would cut into the shelf's pillar, naming the brick it hits": 21,
   "overlay-layout.spec.ts › 1024×768, coarse pointer › a refused hover's long tool hint, the placement chip and the mode switch held by Alt stay inside their boxes and on screen": 15,

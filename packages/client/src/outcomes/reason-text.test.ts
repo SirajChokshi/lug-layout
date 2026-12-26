@@ -53,16 +53,6 @@ it.each<[Reason, string]>([
   [reason(CORE_REASON.collides, [{ kind: "core:placement", id: "9" }]), "Overlaps something"],
   [reason(CORE_REASON.noSupport), "Nothing here to rest on"],
   [
-    reason(CORE_REASON.noSupport, [], { detail: "2 of 112 have nothing to rest on" }),
-    "2 of 112 have nothing to rest on",
-  ],
-  [
-    reason(CORE_REASON.collides, [garage], {
-      remedies: [{ code: CORE_REMEDY.clear, subjects: [] }],
-    }),
-    "Overlaps 10264-1 Corner Garage · move or delete it first",
-  ],
-  [
     reason(REASON.replaceStrands, [curve]),
     "Can't replace the plates under it: Train Track 9V Curved would be left without support",
   ],
@@ -272,7 +262,7 @@ it.each<[Reason, string]>([
   ],
   [
     reason(REASON.notAModelFile, [file("shopping-list.txt")]),
-    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   ],
 ])(
   "names the file a reason is about once, when one outcome reports several files, for %j",

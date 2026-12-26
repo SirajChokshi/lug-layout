@@ -1,8 +1,8 @@
 import type { DirectAssembly } from "@brr/domain";
 import type { LibraryQuery, QueryTerm } from "./library-query.ts";
 import {
-  ownOrFiledQuality,
   phraseScore,
+  scoredQuality,
   searchWords,
   spaced,
   textScore,
@@ -10,7 +10,6 @@ import {
   withStems,
   type MatchQuality,
   type MatchScores,
-  type OwnAndFiledScore,
 } from "./search-text.ts";
 
 export interface SetAssemblies {
@@ -87,15 +86,14 @@ export class AssemblyIndex {
     const hits: Array<SetAssemblyHit & { readonly score: number }> = [];
     this.assemblies.forEach((assembly, index) => {
       let score = 0;
-      let quality: MatchQuality = "named";
+      let quality: MatchQuality = "exact";
       for (const term of query.terms) {
-        const scores = this.termScore(index, term);
-        const best = Math.max(scores.own, scores.filed);
-        if (term.negated ? best > 0 : best === 0) return;
+        const own = this.termScore(index, term);
+        if (term.negated ? own > 0 : own === 0) return;
         if (term.negated) continue;
-        score += best;
+        score += own;
         const words = term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
-        quality = weaker(quality, ownOrFiledQuality(scores, words, TITLE_WORD, SET_WORD));
+        quality = weaker(quality, scoredQuality(own / words, SET_WORD.exact, SET_WORD.prefix));
       }
       if (score > 0) hits.push({ assembly, quality, score });
     });
@@ -104,23 +102,23 @@ export class AssemblyIndex {
       .map(({ assembly, quality }) => ({ assembly, quality }));
   }
 
-  private termScore(index: number, term: QueryTerm): OwnAndFiledScore {
+  private termScore(index: number, term: QueryTerm): number {
     switch (term.kind) {
       case "word":
-        return {
-          own: textScore(this.titleStems[index] ?? "", term.word, TITLE_WORD),
-          filed: textScore(this.setStems[index] ?? "", term.word, SET_WORD),
-        };
+        return Math.max(
+          textScore(this.titleStems[index] ?? "", term.word, TITLE_WORD),
+          textScore(this.setStems[index] ?? "", term.word, SET_WORD),
+        );
       case "number":
-        return {
-          own: textScore(this.titleText[index] ?? "", term.number, TITLE_WORD),
-          filed: textScore(this.setText[index] ?? "", term.number, SET_WORD),
-        };
+        return Math.max(
+          textScore(this.titleText[index] ?? "", term.number, TITLE_WORD),
+          textScore(this.setText[index] ?? "", term.number, SET_WORD),
+        );
       case "phrase":
-        return {
-          own: phraseScore(this.titleText[index] ?? "", term.words, TITLE_WORD),
-          filed: phraseScore(this.setText[index] ?? "", term.words, SET_WORD),
-        };
+        return Math.max(
+          phraseScore(this.titleText[index] ?? "", term.words, TITLE_WORD),
+          phraseScore(this.setText[index] ?? "", term.words, SET_WORD),
+        );
       default: {
         const unhandled: never = term;
         throw new Error(`unhandled query term ${String(unhandled)}`);

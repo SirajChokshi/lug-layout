@@ -66,7 +66,7 @@ export function useModelFilePicker(editor: IEditor): {
         type="file"
         accept={MODEL_FILE_ACCEPT}
         multiple
-        aria-label="Import a model file (.io, .ldr, .mpd, .dat)"
+        aria-label="Import a model file (.io, .ldr, .mpd)"
         onChange={onImportModel}
       />
       <input

@@ -1,5 +1,5 @@
 const FILE_EXTENSION = /\.(?:ldr|mpd|io|dat|l3b)$/iu;
-const DIMENSION = /(?<=\d)\s+x\s+(?=\d)/gu;
+const DIMENSION = /(\d)\s+x\s+(\d)/gu;
 const UNDERSCORES = /_+/gu;
 const SPACES = /\s+/gu;
 const KEPT_NAMES = 1024;
@@ -13,14 +13,10 @@ export function builderName(label: string): string {
     .trim()
     .replace(FILE_EXTENSION, "")
     .replace(UNDERSCORES, " ")
-    .replace(DIMENSION, " × ")
+    .replace(DIMENSION, "$1 × $2")
     .replace(SPACES, " ")
     .trim();
   if (named.size >= KEPT_NAMES) named.clear();
   named.set(label, name);
   return name;
-}
-
-export function partTitle(partId: string, title: string): string {
-  return builderName(`${partId.replace("ldraw:", "")} ${title}`);
 }

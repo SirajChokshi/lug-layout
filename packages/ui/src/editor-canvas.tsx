@@ -9,7 +9,6 @@ import type {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { blueBrickFile, carriesFiles, droppedFiles, openBlueBrickFile } from "./model-files.ts";
-import { coveredByPanel } from "./safe-area.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
 
 const LAYOUT_LABEL =
@@ -54,16 +53,6 @@ function ndcX(view: ScreenRect, clientX: number): number {
 
 function ndcY(view: ScreenRect, clientY: number): number {
   return 1 - ((clientY - view.top) / (view.bottom - view.top)) * 2;
-}
-
-function offCanvas(view: ScreenRect, { clientX, clientY }: PointerEvent): boolean {
-  return (
-    clientX < view.left ||
-    clientX >= view.right ||
-    clientY < view.top ||
-    clientY >= view.bottom ||
-    coveredByPanel(clientX, clientY)
-  );
 }
 
 function readPointer(pointer: CanvasPointer, event: MouseEvent): CanvasPointer {
@@ -172,7 +161,11 @@ export function EditorCanvas({
     const onPointerDown = (event: PointerEvent): void => {
       readView(canvas, view);
       if (input.pointerDown(readPointer(pointer, event))) {
-        canvas.setPointerCapture(event.pointerId);
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch {
+          return;
+        }
       }
     };
     const onPointerMove = (event: PointerEvent): void => {
@@ -180,11 +173,7 @@ export function EditorCanvas({
     };
     const onPointerUp = (event: PointerEvent): void => {
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-      input.pointerUp(
-        readPointer(pointer, event),
-        event.type === "pointercancel",
-        offCanvas(view, event),
-      );
+      input.pointerUp(readPointer(pointer, event), event.type === "pointercancel");
     };
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
@@ -318,7 +307,7 @@ export function EditorCanvas({
       <div ref={marqueeRef} className="marquee" hidden />
       {fileDrag && (
         <p className="file-drop-hint" role="status">
-          Drop to import LDraw (.ldr, .mpd, .dat), Studio (.io) or BlueBrick (.bbm) files
+          Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files
         </p>
       )}
       {children}

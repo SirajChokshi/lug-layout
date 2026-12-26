@@ -1,7 +1,6 @@
 import {
   SMART_TRACK_DOES,
   TOO_STEEP,
-  refusedLayerText,
   colorDisplayName,
   commandSpec,
   heightText,
@@ -206,7 +205,7 @@ function commitText(track: TrackView): string {
     case "refused-changed":
       return "refused: the layout changed while the run's piers were being built";
     case "refused-layer":
-      return `refused: ${refusedLayerText(track.lastBlock)}`;
+      return "refused: the active layer is locked or hidden";
     case "refused-piers":
       return "refused: the run's piers can't be built";
     case "switch-straight":
@@ -334,6 +333,8 @@ function choiceLabel(choice: TrackChoiceView): string {
       return choice.piece.label;
     case "join":
       return `Join: ${choice.straights + choice.curves} pieces`;
+    case "descent":
+      return "Down to the table";
     default: {
       const unhandled: never = choice;
       throw new Error(`unhandled choice ${String(unhandled)}`);
@@ -637,9 +638,15 @@ function TrackLoops({ editor, track }: { readonly editor: IEditor; readonly trac
                 onFocus={() => editor.previewTrackLoop(closure.key)}
                 onBlur={() => editor.previewTrackLoop(null)}
                 onClick={(event) => editor.closeTrackLoop(closure.key, event.timeStamp)}
-                title={`${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`}
+                title={
+                  closure.mixedRails === null
+                    ? `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`
+                    : `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart · ${closure.mixedRails}`
+                }
               >
-                {`Close with ${piecesText(closure.pieces)}`}
+                {closure.mixedRails === null
+                  ? `Close with ${piecesText(closure.pieces)}`
+                  : `Close with ${piecesText(closure.pieces)} · ${closure.mixedRails}`}
               </button>
             </li>
           ))}

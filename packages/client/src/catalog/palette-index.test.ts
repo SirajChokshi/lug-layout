@@ -288,7 +288,7 @@ it("finds a model by the shelf it is filed on and by its set's theme, and puts s
 it("finds a baseplate typed as two words as exactly as the one word", () => {
   const [first] = index.search(LibraryQuery.parse("base plate"), "all");
 
-  expect(first).toMatchObject({ entry: { key: "ldraw:4186" }, quality: "named" });
+  expect(first).toMatchObject({ entry: { key: "ldraw:4186" }, quality: "exact" });
 });
 
 it("finds a switch by the names railway builders use for it, and lists track before a road that names the same word", () => {
@@ -299,14 +299,14 @@ it("finds a switch by the names railway builders use for it, and lists track bef
   ]);
   const found = (query: string) =>
     railway.search(LibraryQuery.parse(query), "all").map((hit) => [hit.entry.key, hit.quality]);
-  const switches = [["track-piece:ldraw:75541", "named"]];
+  const switches = [["track-piece:ldraw:75541", "exact"]];
 
   expect(found("turnout")).toEqual(switches);
   expect(found("points")).toEqual(switches);
   expect(found('"switch right"')).toEqual(switches);
   expect(found("curve")).toEqual([
-    ["track-piece:ldraw:74747", "named"],
-    ["ldraw:44342p02", "named"],
+    ["track-piece:ldraw:74747", "exact"],
+    ["ldraw:44342p02", "exact"],
   ]);
 });
 

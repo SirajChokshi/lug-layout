@@ -32,9 +32,3 @@ it("names labels that differ only in case, surrounding space or file extension e
     again: expected,
   });
 });
-
-it("writes every size with × and colours without underscores", () => {
-  expect(builderName("3470 Plant Tree Oval 4 x 4 x 6, Dark_Bluish_Grey")).toBe(
-    "3470 Plant Tree Oval 4 × 4 × 6, Dark Bluish Grey",
-  );
-});

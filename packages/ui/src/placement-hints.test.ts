@@ -123,6 +123,7 @@ function placing(
       cause: null,
       waiting,
       pastStage: false,
+      trackRoom: null,
       placement: hovered,
       plan: [],
       streetFacing: null,
@@ -149,6 +150,13 @@ function hintScene(
         snapshot,
         play,
         shellMode: "build",
+        toolTips: {
+          subscribe: () => () => undefined,
+          shown: () => null,
+          enter: () => undefined,
+          dismiss: () => undefined,
+        },
+        welcomeOpen: false,
         onTryAgain: () => editor.retryStart(),
       }),
       createElement(PlacementChip, { snapshot }),
@@ -582,6 +590,7 @@ it("offers no pin a full hotbar would refuse, says one of the five pins isn't in
   });
   render(
     createElement(HotbarDock, {
+      editor,
       snapshot: editor.snapshot(),
       hotbar,
       outcomes,

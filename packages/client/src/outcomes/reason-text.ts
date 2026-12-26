@@ -102,16 +102,6 @@ function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? SOMETHING}`;
 }
 
-function standingText(subjects: ReadonlyArray<Subject>): string {
-  if (subjects.length === 1) return nameOf(subjects[0], "a track piece");
-  const pieces = subjects.filter(({ kind }) => kind === SUBJECT.trackPiece).length;
-  const models = subjects.length - pieces;
-  return [
-    ...(models > 0 ? [counted(models, "model", "models")] : []),
-    ...(pieces > 0 ? [counted(pieces, "track piece", "track pieces")] : []),
-  ].join(" and ");
-}
-
 const LISTED_NAMES = 3;
 
 function namesOf(subjects: ReadonlyArray<Subject>): string {
@@ -228,16 +218,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partsUnloaded]: unloadedText,
   [REASON.looseGeometry]: ({ subjects }) =>
     `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
-  [REASON.nothingSnaps]: ({ subjects }) =>
-    `nothing can snap to ${namesOf(subjects)}, because no studs, holes or clips were found in ${subjects.length === 1 ? "its shape" : "their shapes"}`,
-  [REASON.connectorsUnread]: ({ subjects }) =>
-    `the part library didn't send what ${namesOf(subjects)} ${subjects.length === 1 ? "needs" : "need"} to snap to other parts`,
-  [REASON.connectorsUnreadHere]: ({ subjects }) =>
-    `nothing can snap to ${namesOf(subjects)} yet, because the part library didn't answer when this world opened: reload the page to try again`,
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
-  [REASON.leftStanding]: ({ subjects }) =>
-    `${standingText(subjects)} ${subjects.length === 1 ? "was" : "were"} left standing there`,
   [REASON.leftOffTables]: ({ subjects }) =>
     `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
   [REASON.dragToLay]:
@@ -246,22 +228,24 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.outsideWorld]: "that's outside the world's range",
   [REASON.numberedName]: (reason) =>
     `${fileName(reason)} is listed as ${reason.detail ?? fileName(reason)}, because Your models already has a different ${fileName(reason)}`,
-  [REASON.historyPerWorld]:
-    "undo history starts again in each world you open; your changes there are saved",
-  [REASON.historyAfterLoad]:
-    "undo history starts again when the page loads; your earlier changes are saved",
   [REASON.planFileLeavesOut]: ({ detail }) =>
     `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
+  [REASON.kitNumbered]: ({ detail }) => detail ?? "there's already a different kit of that name",
   [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
   [REASON.storageFull]:
     "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
-  [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
-  [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
+  [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
+  [REASON.otherTabKeptEditing]:
+    "the other tab couldn't save its edits, so it kept editing; try again once it has saved",
+  [REASON.savedElsewhere]:
+    "another tab saved a newer copy of this world, so this tab no longer saves it",
+  [REASON.stillOpening]:
+    "this world is still opening, so editing starts once every placed model is in",
   [REASON.playing]: "leave Play first (Shift+P)",
   [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
@@ -284,8 +268,6 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noHeldSwitch]: "no switch is held",
   [REASON.noHeldTrack]: "no track piece is held",
   [REASON.noOpenEnd]: "no open track end is picked: press T and point at an end",
-  [REASON.noOpenEndsLaid]:
-    "there's no open track end yet: in Draw track (T), drag on the table to lay track",
   [REASON.noTrackChoice]:
     "there's nothing to choose between: pick an open end or hold a piece that comes in sizes",
   [REASON.notDrawingTrack]: "it works while drawing track: press T first",
@@ -310,7 +292,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partMeshUnloaded]: ({ subjects }) =>
     `the part bundle didn't send the mesh of ${namesOf(subjects)}. Try again`,
   [REASON.notAModelFile]: ({ subjects }) =>
-    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files`,
+    `${itOrNames(subjects)} isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files`,
   [REASON.worldFile]: ({ subjects }) =>
     `${subjects.length === 0 ? "it's" : `${namesOf(subjects)} is`} a world file: open it with File > Import a world (.brr.zip)…`,
   [REASON.importRunning]: "an import is still running",
@@ -337,10 +319,12 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.replaceStrands]: ({ subjects }) =>
     `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
   [REASON.belowTable]: "would go below the table",
+  [REASON.cannotSeatExactly]: ({ subjects }, context) =>
+    `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
   [CORE_REASON.collides]: ({ subjects }, context) => overlapText(subjects, context),
-  [CORE_REASON.noSupport]: ({ detail }) => detail ?? "nothing here to rest on",
+  [CORE_REASON.noSupport]: "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
     `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
   [CORE_REASON.shapeMissing]: ({ subjects }) =>
@@ -350,6 +334,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [TRACK_REASON.crossesPiece]: ({ subjects }) =>
     `crosses the ${nameOf(subjects[0], "track")} laid there`,
   [TRACK_REASON.crossesRun]: "crosses the run you're drawing",
+  [TRACK_REASON.outerLoopWontClose]:
+    "no outer loop can close around the loop beside it with this system's own track",
+  [TRACK_REASON.outerLoopUnevenSide]:
+    "a side of the loop beside it isn't made of whole straights of this system's track",
+  [TRACK_REASON.outerLoopOffLattice]:
+    "the loop beside it sits off the stud lattice, so no outer loop can sit beside it",
+  [TRACK_REASON.outerLoopNoSpacing]:
+    "this system's crossovers don't agree on a spacing for an outer loop beside the loop here",
   [TRACK_REASON.noSecondLine]:
     "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
   [TRACK_REASON.runsInto]: ({ subjects }, context) =>
@@ -380,6 +372,16 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the end of the ${nameOf(subjects[0], "track")} there is turned ${turnDegrees(count ?? 0)}° to it, and a model turns only a quarter turn at a time`,
   [TRACK_REASON.endShort]: ({ subjects, count }) =>
     `its track stops ${counted(count ?? 0, "stud", "studs")} short of the end of the ${nameOf(subjects[0], "track")} it faces`,
+  [TRACK_REASON.endPast]: ({ subjects, count }) =>
+    `its track runs ${counted(count ?? 0, "stud", "studs")} past the end of the ${nameOf(subjects[0], "track")} it faces`,
+  [TRACK_REASON.endLeft]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its left`,
+  [TRACK_REASON.endRight]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its right`,
+  [TRACK_REASON.endSkewed]: ({ subjects }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is off this track's line`,
+  [TRACK_REASON.endQuarter]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there meets it ${count === 2 ? "a half turn" : "a quarter turn"} round`,
   [RAIL_REASON.offRails]: "not on the rails",
   [RAIL_REASON.seatByClick]: "stands on the rails here: a click sets it on them",
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,
@@ -466,8 +468,7 @@ function turnText(turn: number | undefined): string {
 
 const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
-  [CORE_REMEDY.clear]: ({ subjects }) =>
-    `move or delete ${subjects.length === 0 ? "it" : builderNamesOf(subjects)} first`,
+  [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
   [CORE_REMEDY.copyAgain]: () => "download or copy it again",
   [STUDIO_REMEDY.resave]: () =>
@@ -485,7 +486,6 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
-  [REMEDY.showLayer]: () => "click its eye in Layers to show it",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
 

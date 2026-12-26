@@ -89,7 +89,7 @@ test("the properties panel moves an imported model by its position in studs and 
   await editor.escape();
   await editor.dragFrom({ x: -560, z: -480 }, { x: clearX + 520, z: 480 });
   expect(await editor.selectionCount()).toBe(2);
-  await expect(panel).toContainText("2 pieces");
+  await expect(panel).toContainText("2 models");
   await expect(zField).toHaveValue("0");
   await typeStuds(zField, GROUP_Z_STUDS);
   expect((await editor.poses()).map((pose) => pose.z)).toEqual([

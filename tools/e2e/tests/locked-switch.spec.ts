@@ -107,42 +107,38 @@ test("a locked switch says why it is locked and how to unlock it: a user's own t
 
   const throttle = driving.locator('input[type="range"]');
   const creep = Number(await throttle.getAttribute("step"));
+  const button = driving.locator(".play-switch");
   const aheadTitle = `Switch 1 (Train Track 9V Switch Right Straight), set straight. Locked: ${WAGONS} is about to reach it. Use Back to move ${WAGONS} away and unlock it.`;
-  const refusal = () =>
-    page.evaluate(() => ({
-      callout: Array.from(
-        document.querySelectorAll(".switch-lever-callout tspan"),
-        (line) => line.textContent,
-      ),
-      error: document.querySelector(".play-console .play-error")?.textContent ?? null,
-      title: document.querySelector(".play-console .play-switch")?.getAttribute("title") ?? null,
-    }));
-  const refusedAhead = {
-    callout: [
-      `Locked: ${WAGONS} is about to reach it`,
-      `Use Back to move ${WAGONS} away and unlock it`,
-    ],
-    error: `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is about to reach it. Use Back to move ${WAGONS} away and unlock it.`,
-    title: aheadTitle,
-  };
-  const sameRefusal = (seen: Awaited<ReturnType<typeof refusal>>) =>
-    JSON.stringify(seen) === JSON.stringify(refusedAhead);
-  let seen = await refusal();
-  for (let attempt = 0; attempt < 6 && !sameRefusal(seen); attempt++) {
-    await throttle.fill(String(creep));
+  const holdAhead = async (direction: 1 | -1) => {
+    await throttle.fill(String(direction * creep));
     await expect
-      .poll(() => lever.getAttribute("data-locked"), { timeout: 120_000, intervals: [20] })
-      .toBe("true");
-    await lever.locator(".switch-lever-base").click();
-    await expect(callout).not.toHaveCount(0);
-    seen = await refusal();
-    if (sameRefusal(seen)) break;
-    await driving.locator('[data-action="drive-back"]').click();
-    await expect(lever).toHaveAttribute("data-locked", "false");
+      .poll(
+        async () =>
+          (await lever.getAttribute("data-locked")) === (direction === 1 ? "true" : "false") ||
+          (await button.getAttribute("title")) === aheadTitle,
+        { timeout: 120_000 },
+      )
+      .toBe(true);
     await stop.click();
     await expect(panel).toHaveAttribute("data-speed", "0.0");
+  };
+  await holdAhead(1);
+  for (
+    let attempt = 0;
+    attempt < 6 && (await button.getAttribute("title")) !== aheadTitle;
+    attempt++
+  ) {
+    await holdAhead((await lever.getAttribute("data-locked")) === "true" ? -1 : 1);
   }
-  expect(seen).toEqual(refusedAhead);
+  await lever.locator(".switch-lever-base").click();
+  await expect(callout).toHaveText([
+    `Locked: ${WAGONS} is about to reach it`,
+    `Use Back to move ${WAGONS} away and unlock it`,
+  ]);
+  await expect(driving.locator(".play-error")).toHaveText(
+    `Switch 1 (Train Track 9V Switch Right Straight) is locked: ${WAGONS} is about to reach it. Use Back to move ${WAGONS} away and unlock it.`,
+  );
+  await expect(button).toHaveAttribute("title", aheadTitle);
   await expect(panel).toHaveAttribute("data-switches", "s");
 
   await driving.locator('[data-action="drive-back"]').click();

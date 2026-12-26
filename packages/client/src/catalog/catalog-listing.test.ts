@@ -55,8 +55,8 @@ describe("catalog listing of an imported file", () => {
     expect(importListing(facts(tree, [["ldraw:3470", 2]]))).toEqual({
       kind: "part",
       item: "ldraw:3470@2",
-      label: "3470 Plant Tree Oval 4 × 4 × 6, Green",
-      shortLabel: "Plant Tree Oval 4 × 4 × 6",
+      label: "3470 Plant Tree Oval 4 x 4 x 6, Green",
+      shortLabel: "Plant Tree Oval 4 x 4 x 6",
       color: GREEN,
     });
   });
@@ -80,8 +80,8 @@ describe("catalog listing of an imported file", () => {
       {
         kind: "part",
         item: "ldraw:3001@72",
-        label: "3001 Brick 2 × 4, Dark Bluish Gray",
-        shortLabel: "Brick 2 × 4",
+        label: "3001 Brick 2 x 4, Dark Bluish Gray",
+        shortLabel: "Brick 2 x 4",
         color: DARK_GREY,
       },
       { kind: "file" },

@@ -13,7 +13,7 @@ function plural(count: number, one: string, many: string): string {
 }
 
 function contentsText(starter: StarterWorldView): string {
-  const placements = plural(starter.placements, "piece", "pieces");
+  const placements = plural(starter.placements, "placement", "placements");
   return starter.track > 0
     ? `${placements} · ${plural(starter.track, "track piece", "track pieces")}`
     : placements;
@@ -106,8 +106,8 @@ export function WelcomeCard({
           ))}
         </ul>
         <p className="welcome-import">
-          Built something yourself? Bring in an LDraw (.ldr, .mpd, .dat) or Studio (.io) file, or
-          drop it on the table.{" "}
+          Built something yourself? Bring in an LDraw (.ldr, .mpd) or Studio (.io) file, or drop it
+          on the table.{" "}
           <button
             type="button"
             data-action="import-model"

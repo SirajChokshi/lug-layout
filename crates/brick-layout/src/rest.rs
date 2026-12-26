@@ -1,4 +1,4 @@
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
@@ -53,8 +53,6 @@ struct Shape {
     tops: Box<[FlatTop]>,
     footings: Box<[Footing]>,
     bottoms: Box<[i32]>,
-    top_span: Option<[i32; 4]>,
-    footing_span: Option<[i32; 4]>,
     weight: i128,
     moment: [i128; 2],
     placed: u32,
@@ -67,14 +65,35 @@ struct Top {
     owner: PlacementId,
 }
 
+const FOOTING_BUCKET_CELLS: i32 = 16;
+
+#[derive(Debug)]
+struct FootingBounds {
+    stood: Box<[(i32, i32, i32)]>,
+    min: (i32, i32),
+    max: (i32, i32),
+}
+
+fn footing_bucket(cell: i32) -> i32 {
+    cell.div_euclid(FOOTING_BUCKET_CELLS)
+}
+
+fn buckets_of(min: (i32, i32), max: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+    (footing_bucket(min.0)..=footing_bucket(max.0))
+        .flat_map(move |x| (footing_bucket(min.1)..=footing_bucket(max.1)).map(move |z| (x, z)))
+}
+
 #[derive(Debug, Default)]
 pub struct RestFaces {
     shapes: FxHashMap<PartKey, Shape>,
     placed: FxHashMap<PlacementId, (PartKey, LatticePose)>,
     cells: FxHashMap<(i32, i32), Vec<Top>>,
+    footings: FxHashMap<PlacementId, FootingBounds>,
+    footing_buckets: FxHashMap<(i32, i32), Vec<PlacementId>>,
+    footings_dirty: Vec<PlacementId>,
+    marked: FxHashSet<PlacementId>,
     corners: Vec<[i64; 2]>,
     hull: Vec<[i64; 2]>,
-    under: Vec<PlacementId>,
 }
 
 fn world_cell(pose: LatticePose, cell_x: i32, cell_z: i32) -> Option<(i32, i32)> {
@@ -95,20 +114,6 @@ fn posed_area(pose: LatticePose, area: [i32; 4]) -> Option<[i32; 4]> {
     let (ax, _, az) = pose.place((area[0], 0, area[1]))?;
     let (bx, _, bz) = pose.place((area[2], 0, area[3]))?;
     Some([ax.min(bx), az.min(bz), ax.max(bx), az.max(bz)])
-}
-
-fn span_of(cells: impl Iterator<Item = (i32, i32)>) -> Option<[i32; 4]> {
-    cells.fold(None, |span, (x, z)| {
-        let [x0, z0, x1, z1] = span.unwrap_or([x, z, x, z]);
-        Some([x0.min(x), z0.min(z), x1.max(x), z1.max(z)])
-    })
-}
-
-fn world_span(pose: LatticePose, span: Option<[i32; 4]>) -> Option<[i32; 4]> {
-    let [x0, z0, x1, z1] = span?;
-    let near = world_cell(pose, x0, z0)?;
-    let far = world_cell(pose, x1, z1)?;
-    span_of([near, far].into_iter())
 }
 
 fn turned(turn: QuarterTurn, x: i128, z: i128) -> (i128, i128) {
@@ -207,8 +212,6 @@ impl Shape {
         bottoms.sort_unstable();
         bottoms.dedup();
         Ok(Shape {
-            top_span: span_of(tops.iter().map(|face| (face.cell_x, face.cell_z))),
-            footing_span: span_of(footings.iter().map(|f| (f.cell_x, f.cell_z))),
             tops: tops.into(),
             footings: footings.into(),
             bottoms: bottoms.into(),
@@ -283,8 +286,145 @@ impl RestFaces {
                 owner: placement,
             });
         }
+        self.mark(placement);
         self.placed.insert(placement, (part, pose));
         Ok(())
+    }
+
+    pub fn placement(&self, placement: PlacementId) -> Option<(PartKey, LatticePose)> {
+        self.placed.get(&placement).copied()
+    }
+
+    fn mark(&mut self, placement: PlacementId) {
+        if self.marked.insert(placement) {
+            self.footings_dirty.push(placement);
+        }
+    }
+
+    fn drop_footings(&mut self, placement: PlacementId) {
+        let Some(bounds) = self.footings.remove(&placement) else {
+            return;
+        };
+        for bucket in buckets_of(bounds.min, bounds.max) {
+            if let Some(near) = self.footing_buckets.get_mut(&bucket) {
+                if let Some(at) = near.iter().position(|&other| other == placement) {
+                    near.swap_remove(at);
+                }
+                if near.is_empty() {
+                    self.footing_buckets.remove(&bucket);
+                }
+            }
+        }
+    }
+
+    fn refresh_footings(&mut self) {
+        let mut dirty = std::mem::take(&mut self.footings_dirty);
+        for &placement in &dirty {
+            self.drop_footings(placement);
+            let Some(&(part, pose)) = self.placed.get(&placement) else {
+                continue;
+            };
+            let Some(shape) = self.shapes.get(&part) else {
+                continue;
+            };
+            let Ok((_, base, _)) = reach(pose) else {
+                continue;
+            };
+            let mut stood: Vec<(i32, i32, i32)> = shape
+                .footings
+                .iter()
+                .filter_map(|footing| {
+                    let (x, z) = world_cell(pose, footing.cell_x, footing.cell_z)?;
+                    Some((x, z, base.checked_add(footing.bottom)?))
+                })
+                .collect();
+            let Some(&(x0, z0, _)) = stood.first() else {
+                continue;
+            };
+            stood.sort_unstable();
+            let mut min = (x0, z0);
+            let mut max = min;
+            for &(x, z, _) in &stood {
+                min = (min.0.min(x), min.1.min(z));
+                max = (max.0.max(x), max.1.max(z));
+            }
+            for bucket in buckets_of(min, max) {
+                self.footing_buckets
+                    .entry(bucket)
+                    .or_default()
+                    .push(placement);
+            }
+            self.footings.insert(
+                placement,
+                FootingBounds {
+                    stood: stood.into(),
+                    min,
+                    max,
+                },
+            );
+        }
+        dirty.clear();
+        self.marked.clear();
+        self.footings_dirty = dirty;
+    }
+
+    pub fn standing_on(&mut self, placement: PlacementId, out: &mut Vec<PlacementId>) {
+        self.refresh_footings();
+        let Some(&(part, pose)) = self.placed.get(&placement) else {
+            return;
+        };
+        let Some(shape) = self.shapes.get(&part) else {
+            return;
+        };
+        let Ok((_, base, _)) = reach(pose) else {
+            return;
+        };
+        let mut tops: Vec<(i32, i32, i32)> = shape
+            .tops
+            .iter()
+            .filter_map(|face| {
+                let cell = world_cell(pose, face.cell_x, face.cell_z)?;
+                Some((cell.0, cell.1, base.checked_add(face.top)?))
+            })
+            .collect();
+        let Some(first) = tops.first().copied() else {
+            return;
+        };
+        tops.sort_unstable();
+        let mut min = (first.0, first.1);
+        let mut max = min;
+        for &(x, z, _) in &tops {
+            min = (min.0.min(x), min.1.min(z));
+            max = (max.0.max(x), max.1.max(z));
+        }
+        let start = out.len();
+        for bucket in buckets_of(min, max) {
+            let Some(near) = self.footing_buckets.get(&bucket) else {
+                continue;
+            };
+            for &other in near {
+                if other == placement || out[start..].contains(&other) {
+                    continue;
+                }
+                let Some(bounds) = self.footings.get(&other) else {
+                    continue;
+                };
+                if bounds.max.0 < min.0
+                    || bounds.min.0 > max.0
+                    || bounds.max.1 < min.1
+                    || bounds.min.1 > max.1
+                {
+                    continue;
+                }
+                let rests = bounds
+                    .stood
+                    .iter()
+                    .any(|footing| tops.binary_search(footing).is_ok());
+                if rests {
+                    out.push(other);
+                }
+            }
+        }
     }
 
     pub fn remove(&mut self, placement: PlacementId) -> Result<(), RestError> {
@@ -307,6 +447,9 @@ impl RestFaces {
                 }
             }
         }
+        if self.marked.insert(placement) {
+            self.footings_dirty.push(placement);
+        }
         if shape.released && shape.placed == 0 {
             self.shapes.remove(&part);
         }
@@ -316,6 +459,10 @@ impl RestFaces {
     pub fn clear(&mut self) {
         self.placed.clear();
         self.cells.clear();
+        self.footings.clear();
+        self.footing_buckets.clear();
+        self.footings_dirty.clear();
+        self.marked.clear();
         self.shapes.retain(|_, shape| !shape.released);
         for shape in self.shapes.values_mut() {
             shape.placed = 0;
@@ -327,53 +474,6 @@ impl RestFaces {
         part: PartKey,
         pose: LatticePose,
         except: Option<PlacementId>,
-        owners: &mut Vec<PlacementId>,
-    ) -> Result<Rest, RestError> {
-        self.rests_on(part, pose, |owner| Some(owner) != except, owners)
-    }
-
-    pub fn rests_among(
-        &mut self,
-        placement: PlacementId,
-        among: impl Fn(PlacementId) -> bool,
-    ) -> bool {
-        let Some(&(part, pose)) = self.placed.get(&placement) else {
-            return false;
-        };
-        let mut owners = std::mem::take(&mut self.under);
-        let rest = self.rests_on(
-            part,
-            pose,
-            |owner| owner != placement && among(owner),
-            &mut owners,
-        );
-        self.under = owners;
-        rest == Ok(Rest::Rests)
-    }
-
-    pub fn resting_on(&mut self, owner: PlacementId, out: &mut Vec<PlacementId>) {
-        out.clear();
-        let Some([x0, z0, x1, z1]) = self.placed.get(&owner).and_then(|&(part, pose)| {
-            let shape = self.shapes.get(&part)?;
-            world_span(pose, shape.top_span)
-        }) else {
-            return;
-        };
-        out.extend(self.placed.iter().filter_map(|(&above, &(part, pose))| {
-            let shape = self.shapes.get(&part)?;
-            let [ax0, az0, ax1, az1] = world_span(pose, shape.footing_span)?;
-            (above != owner && ax0 <= x1 && x0 <= ax1 && az0 <= z1 && z0 <= az1).then_some(above)
-        }));
-        out.retain(|&above| {
-            self.rests_among(above, |_| true) && self.under.binary_search(&owner).is_ok()
-        });
-    }
-
-    fn rests_on(
-        &mut self,
-        part: PartKey,
-        pose: LatticePose,
-        carries: impl Fn(PlacementId) -> bool,
         owners: &mut Vec<PlacementId>,
     ) -> Result<Rest, RestError> {
         owners.clear();
@@ -390,7 +490,7 @@ impl RestFaces {
             let before = owners.len();
             owners.extend(
                 tops.iter()
-                    .filter(|top| top.top == bottom && carries(top.owner))
+                    .filter(|top| top.top == bottom && Some(top.owner) != except)
                     .map(|top| top.owner),
             );
             if owners.len() == before {
@@ -529,6 +629,34 @@ mod tests {
 
     fn pose(x: i32, z: i32, y_plates: i32, turn: QuarterTurn) -> LatticePose {
         LatticePose::new(x, z, y_plates, turn)
+    }
+
+    #[test]
+    fn moving_a_group_many_times_marks_each_placement_once_until_the_next_check() {
+        let mut faces = platform();
+        let group: Vec<PlacementId> = (0..4).map(PlacementId).collect();
+        for (&id, x) in group.iter().zip((0..).step_by(40)) {
+            faces
+                .insert(id, TILE, pose(x, 0, 0, QuarterTurn::R0))
+                .unwrap();
+        }
+        for step in 0..100 {
+            let dx = if step % 2 == 0 { 20 } else { -20 };
+            for &id in &group {
+                let (part, at) = faces.placement(id).unwrap();
+                faces.remove(id).unwrap();
+                faces
+                    .insert(id, part, pose(at.x + dx, at.z, at.y_plates, at.turn))
+                    .unwrap();
+            }
+        }
+        let marked_before_the_check = faces.footings_dirty.len();
+        let mut standing = Vec::new();
+        faces.standing_on(group[0], &mut standing);
+        assert_eq!(
+            (marked_before_the_check, faces.footings_dirty.len()),
+            (group.len(), 0)
+        );
     }
 
     #[test]

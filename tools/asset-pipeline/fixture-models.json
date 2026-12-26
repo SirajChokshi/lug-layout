@@ -111,6 +111,21 @@
       "sha256": "7ff04bfd6a33130b0d60e11f38de66b35e7ca42ff982fd695e8d4b9ac5381319",
       "source": "a user's own train file written for tests (packages/import/test-data): three 4093b train bases on 3680c01 turntables over 3032 plates hung with 2878c01 wheel holders, the two inner trucks each shared by two bases, with a 2920 coupling and a 73092 magnet at each end, built from official parts and placed by hand",
       "retrieved": "2026-12-07"
+    },
+    {
+      "name": "my-kiosk-with-chimney",
+      "origin": "generated",
+      "file": "../import/test-data/my-kiosk-with-chimney.mpd",
+      "sha256": "e6cdac45431243575927637b2c903729d278c732895c1e55c359c3828b15647e",
+      "source": "a user's own kiosk file written for tests (packages/import/test-data): a 3001 base, a 3001 side wall in its own submodel and a custom chimney of a 3005 and a 3024 among its loose parts, printed a little off its stud",
+      "retrieved": "2026-12-22",
+      "identifyAuthored": true,
+      "notDrawn": [
+        {
+          "section": "90001 - 3005.dat",
+          "reason": "a custom part defined in the file, left out of the bundle as the Pet Shop's rigid hose is"
+        }
+      ]
     }
   ]
 }

@@ -50,10 +50,7 @@ export function OutcomeLine({ outcomes }: { readonly outcomes: IOutcomes }) {
       >
         {shown !== null && (
           <span key={shown.serial}>
-            <strong>
-              {shown.text.headline}
-              {shown.text.detail !== null && ": "}
-            </strong>
+            <strong>{shown.text.headline}</strong>
             {shown.text.detail !== null && (
               <span className="tool-outcome-detail">{shown.text.detail}</span>
             )}

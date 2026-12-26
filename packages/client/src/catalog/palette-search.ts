@@ -393,11 +393,7 @@ export class PaletteSearch implements IPaletteSearch {
     const favorites = new Set(this.memory.snapshot().favorites);
     const isFavorite: FavoriteTest = (hit) => favorites.has(hit.entry.key);
     const filter = paletteFilter(tab);
-    const libraryView = this.library.view();
-    const results = paletteResults(index, parsed, filter, this.catalogSearch.view(), {
-      entryOfPart: catalog.laidParts,
-      hits: libraryView.query === parsed.text ? libraryView.offered : [],
-    });
+    const results = paletteResults(index, parsed, filter, this.catalogSearch.view());
     const searching = !parsed.isEmpty;
     const listed = <T extends PaletteHit>(found: ReadonlyArray<T>): ReadonlyArray<T> => {
       if (tab === "favorites") return found.filter(isFavorite);
@@ -410,6 +406,7 @@ export class PaletteSearch implements IPaletteSearch {
     );
     const unplaceableHere = unplaceableHits.map(({ model }) => model);
     const onDemandSets = this.omrSets.view();
+    const libraryView = this.library.view();
     const assemblyHits = searching ? assemblies.search(parsed) : [];
     const counts = new Map<PaletteTab, number>([
       ...[...results.counts].map(

@@ -281,12 +281,22 @@ function useLiveList(
   useEffect(() => {
     if (typeof scope === "string") return;
     let current = true;
-    service.billOfMaterials(source, scope).then(
-      (bom) => current && setList({ scopeKey, key, bom, error: null }),
-      (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
-    );
+    let frame = 0;
+    let timer = 0;
+    const refresh = (): void => {
+      if (!current) return;
+      service.billOfMaterials(source, scope).then(
+        (bom) => current && setList({ scopeKey, key, bom, error: null }),
+        (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
+      );
+    };
+    frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(refresh, 0);
+    });
     return () => {
       current = false;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
     };
   }, [service, source, scope, scopeKey, key]);
   if (typeof scope === "string") return { bom: null, error: scope, updating: false };
@@ -389,7 +399,7 @@ const MISSING_TEXT: Readonly<Record<UnmappedLine["missing"], string>> = {
 function glanceText(bom: BillOfMaterials | null, error: string | null, updating: boolean): string {
   if (error !== null) return "can't count";
   if (bom === null) return updating ? "counting…" : "";
-  return `${counted(bom.parts, "part", "parts")} · ${counted(bom.placements, "piece", "pieces")}`;
+  return `${counted(bom.parts, "part", "parts")} · ${counted(bom.placements, "placement", "placements")}`;
 }
 
 export function BomPanel({
@@ -684,6 +694,7 @@ export function BomPanel({
                     >
                       {line.quantity}× {line.label} · {line.colorName} · {line.shortSource} ·{" "}
                       {integer.format(line.segmentsNotCounted)} segments not counted
+                      {line.unverified ? " · unverified shape" : ""}
                     </li>
                   ))}
                 </ul>

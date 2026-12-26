@@ -2,6 +2,7 @@ import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/cata
 import { allocationWindows } from "@brr/config/allocation";
 import type {
   BlueBrickLayout,
+  LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
   ImportResult,
@@ -11,7 +12,7 @@ import type {
   StudioSource,
 } from "@brr/import";
 import { SCENE_BACKEND } from "@brr/render";
-import type { AssembledFileText, BundleLod, ChosenFileText } from "@brr/schema/bundle";
+import type { BundleLod } from "@brr/schema/bundle";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
@@ -118,14 +119,16 @@ class RestCopyImporter implements IModelImporter {
     return this.inner.rollingDiagnostics(partIds, lod);
   }
 
-  assemblePartFiles(
-    files: ReadonlyArray<ChosenFileText>,
-  ): Promise<ReadonlyArray<AssembledFileText>> {
-    return this.inner.assemblePartFiles(files);
-  }
-
   layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.inner.layoutParts(fileName, text);
+  }
+
+  layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
+    return this.inner.layoutFrames(...args);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.inner.writeLayout(layout);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {

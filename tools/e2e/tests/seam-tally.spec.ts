@@ -49,6 +49,7 @@ test("the plan's seam check tallies a user's own modules butted at the seam betw
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await editor.zoom(900);
   await editor.drawTable(...LEFT_TABLE);
   await editor.drawTable(...RIGHT_TABLE);
@@ -87,6 +88,7 @@ test("a user's own modules butted at the seam between two tables, with empty Tec
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await editor.zoom(900);
   await editor.drawTable(...LEFT_TABLE);
   await editor.drawTable(...RIGHT_TABLE);

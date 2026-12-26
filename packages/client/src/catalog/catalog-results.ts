@@ -86,12 +86,8 @@ function standing(row: CatalogRow): number {
   }
 }
 
-function identifiedSet(row: CatalogRow): boolean {
-  return row.kind === "set" && row.set.identified === true;
-}
-
-function listedLast(row: CatalogRow): number {
-  return standing(row) === NO_MODEL && !identifiedSet(row) ? 1 : 0;
+function notPlaceable(row: CatalogRow): number {
+  return standing(row) === NO_MODEL ? 1 : 0;
 }
 
 export function rankedRows(sources: RankedSources): ReadonlyArray<CatalogRow> {
@@ -130,7 +126,7 @@ export function rankedRows(sources: RankedSources): ReadonlyArray<CatalogRow> {
   const position = new Map(rows.map((row, at) => [row, at]));
   return rows.toSorted(
     (a, b) =>
-      listedLast(a) - listedLast(b) ||
+      notPlaceable(a) - notPlaceable(b) ||
       qualityRank(b.quality) - qualityRank(a.quality) ||
       standing(a) - standing(b) ||
       SOURCE_ORDER[a.kind] - SOURCE_ORDER[b.kind] ||

@@ -139,7 +139,7 @@ it(
     editor.click(0, 0, 0);
     const wanted = {
       tone: "refused",
-      headline: "Can't place",
+      headline: "Place my-post.ldr",
       detail: "overlaps the Brick 2 × 4 of my-garage",
     };
     expect(await shown(() => editor["outcomes"].latest()?.text, wanted)).toEqual(wanted);
@@ -162,7 +162,7 @@ it(
 );
 
 it(
-  "names the whole wall, not one brick of it, for a post held over the end of a row of bricks that stands on no baseplate, outlines the wall and says to move it",
+  "names the whole wall, not one brick of it, for a post held over the end of a row of bricks that stands on no baseplate, and outlines the whole wall",
   async () => {
     const { editor, backend } = await startFramedEditor();
     const scene: ISceneBackend = backend;
@@ -189,7 +189,7 @@ it(
     editor.pointerMove(0, 0);
     const wanted = {
       hover: { refusal: "Overlaps my-wall", outlined: [placed.box] },
-      said: "overlaps my-wall · move or delete it first",
+      said: "overlaps my-wall",
     };
     const hover = await shown(
       () => ({

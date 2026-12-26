@@ -8,7 +8,6 @@ import {
   type GroupAction,
   type LayerAction,
   type PlacementHandle,
-  type PlacementRef,
   type TaggedPose,
   type TrackPieceAt,
 } from "@brr/domain";
@@ -18,12 +17,9 @@ import type { OutcomeAction } from "./outcome-text.ts";
 
 export interface EditSubjectNames {
   placement(refId: number): string;
-  isLoosePart(refId: number): boolean;
   train(pose: ConsistPose): string;
   trainId(handle: ConsistHandle): string;
 }
-
-export type JoiningPins = Pick<WeakSet<PlacementRef>, "has">;
 
 export function placementSubjectId(handle: PlacementHandle): string {
   return `${handle.chunkKey}:${handle.slot}:${handle.generation}`;
@@ -31,15 +27,6 @@ export function placementSubjectId(handle: PlacementHandle): string {
 
 export function placementSubject(handle: PlacementHandle, name: string): Subject {
   return { kind: SUBJECT.placement, id: placementSubjectId(handle), name };
-}
-
-function placedSubject(
-  handle: PlacementHandle,
-  pose: TaggedPose,
-  names: EditSubjectNames,
-): Subject {
-  const subject = placementSubject(handle, placementName(pose, names));
-  return names.isLoosePart(pose.refId) ? { ...subject, kind: SUBJECT.loosePart } : subject;
 }
 
 function pieceSubject({ index }: TrackPieceAt): Subject {
@@ -56,35 +43,10 @@ function keptPlacementChange(kind: EditKind, subject: Subject): Change {
     : { kind: "moved", subject };
 }
 
-function pinsAdded(
-  edit: AppliedEdit,
-  names: EditSubjectNames,
-  joiningPins: JoiningPins,
-): ReadonlyArray<Subject> {
-  if (edit.step === "undo") return [];
-  return edit.changes.flatMap(({ placement, from, to, added }) =>
-    joiningPins.has(placement) && !from && to && added
-      ? [placementSubject(added, placementName(to, names))]
-      : [],
-  );
-}
-
-function groupsOneModelWithItsPins(edit: AppliedEdit, pins: number): boolean {
-  const [group = null] = edit.groups?.groups ?? [];
-  if (pins === 0 || group === null) return false;
-  return edit.changes.filter(({ to }) => to?.group === group).length === pins + 1;
-}
-
-function placementChanges(
-  edit: AppliedEdit,
-  names: EditSubjectNames,
-  pins: ReadonlySet<string>,
-  out: Change[],
-): void {
+function placementChanges(edit: AppliedEdit, names: EditSubjectNames, out: Change[]): void {
   for (const { from, to, added, removed } of edit.changes) {
-    if (!from && added && pins.has(placementSubjectId(added))) continue;
-    const before = from && removed ? placedSubject(removed, from, names) : null;
-    const after = to && added ? placedSubject(added, to, names) : null;
+    const before = from && removed ? placementSubject(removed, placementName(from, names)) : null;
+    const after = to && added ? placementSubject(added, placementName(to, names)) : null;
     if (before && after) {
       out.push(
         from?.refId === to?.refId
@@ -162,12 +124,15 @@ const GROUP_CHANGES: Readonly<
   label: { code: CHANGE.labelled, named: "after" },
 };
 
-function documentChanges(edit: AppliedEdit, pins: number, out: Change[]): void {
+function documentChanges(edit: AppliedEdit, out: Change[]): void {
   if (edit.plan) out.push({ kind: "extension", code: CHANGE.planEdited, subjects: [] });
   if (edit.notes) out.push({ kind: "extension", code: CHANGE.notesEdited, subjects: [] });
   if (edit.event) out.push({ kind: "extension", code: CHANGE.eventEdited, subjects: [] });
+  if (edit.stations) out.push({ kind: "extension", code: CHANGE.stationsEdited, subjects: [] });
   if (edit.layers) {
-    const name = edit.layers.after.layer(edit.layers.layer)?.name;
+    const name = (
+      edit.layers.after.layer(edit.layers.layer) ?? edit.layers.before.layer(edit.layers.layer)
+    )?.name;
     const layer: Subject = {
       kind: SUBJECT.layer,
       id: String(edit.layers.layer),
@@ -175,7 +140,7 @@ function documentChanges(edit: AppliedEdit, pins: number, out: Change[]): void {
     };
     out.push({ kind: "extension", code: CHANGE.layerEdited, subjects: [layer] });
   }
-  if (edit.groups && !groupsOneModelWithItsPins(edit, pins)) {
+  if (edit.groups) {
     const { code, named } = GROUP_CHANGES[edit.groups.action];
     const groups = edit.groups[named];
     out.push({
@@ -189,20 +154,12 @@ function documentChanges(edit: AppliedEdit, pins: number, out: Change[]): void {
   }
 }
 
-export function editChanges(
-  edit: AppliedEdit,
-  names: EditSubjectNames,
-  joiningPins: JoiningPins,
-): Change[] {
+export function editChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
   const changes: Change[] = [];
-  const pins = pinsAdded(edit, names, joiningPins);
-  placementChanges(edit, names, new Set(pins.map(({ id }) => id)), changes);
+  placementChanges(edit, names, changes);
   trainChanges(edit, names, changes);
   trackChanges(edit, changes);
-  documentChanges(edit, pins.length, changes);
-  if (pins.length > 0) {
-    changes.push({ kind: "extension", code: CHANGE.pinned, subjects: [...pins] });
-  }
+  documentChanges(edit, changes);
   return changes;
 }
 
@@ -219,6 +176,7 @@ const LAYER_ACTIONS: Readonly<Record<LayerAction, readonly [string, string]>> = 
   lock: ["Lock layer", "Locked layer"],
   unlock: ["Unlock layer", "Unlocked layer"],
   opacity: ["Set the opacity of layer", "Set the opacity of layer"],
+  remove: ["Remove layer", "Removed layer"],
 };
 
 const GROUP_ACTIONS: Readonly<Record<GroupAction, readonly [string, string]>> = {
@@ -241,7 +199,10 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return {
         name: "Replace",
         done: "Replaced",
-        object: counted(summary.placements, "placed copy", "placed copies"),
+        object:
+          summary.pieces > 0
+            ? counted(summary.pieces, "track piece", "track pieces")
+            : counted(summary.placements, "placed copy", "placed copies"),
       };
     case "rotate":
       return { name: "Rotate", done: "Rotated" };
@@ -265,6 +226,8 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return { name: "Edit notes", done: "Edited notes", object: "" };
     case "event":
       return { name: "Edit event details", done: "Edited event details", object: "" };
+    case "station":
+      return { name: "Edit stations", done: "Edited stations", object: "" };
     case "label":
       return summary.trainRename
         ? { name: "Rename", done: "Renamed" }
@@ -279,6 +242,8 @@ export function editAction(summary: EditSummary): OutcomeAction {
       const [name, done] = LAYER_ACTIONS[summary.action];
       return { name, done, object: quoted([summary.name]) };
     }
+    case "move-to-layer":
+      return { name: "Move to another layer", done: "Moved to another layer" };
     case "group": {
       const [name, done] = GROUP_ACTIONS[summary.action];
       return { name, done, object: quoted(summary.names) };
