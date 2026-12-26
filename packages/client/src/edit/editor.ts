@@ -1018,6 +1018,7 @@ export interface RoadIssueView {
 }
 
 export interface RoadJoinView {
+  readonly toLookAtCount: number;
   readonly checkMs: number;
   readonly placements: number;
   readonly joinedCells: number;
@@ -2132,6 +2133,7 @@ const EMPTY_ROADS: RoadJoinView = {
   overlaps: 0,
   issues: [],
   toLookAt: [],
+  toLookAtCount: 0,
 };
 
 const NO_ROAD_SEGMENTS: ReadonlyArray<RoadEdgeSegment> = [];
@@ -15532,6 +15534,8 @@ export class Editor implements IEditor, IEditedWorld {
     const checkMs = performance.now() - started;
     this.showMarkers();
     const report = this.liveRoads.report;
+    const mismatches = this.roadEdgesToLookAt(report, "mismatch");
+    const openEnds = this.roadEdgesToLookAt(report, "open");
     this.update({
       roads: {
         checkMs,
@@ -15542,10 +15546,8 @@ export class Editor implements IEditor, IEditedWorld {
         mismatchedCells: report.mismatchedCells,
         overlaps: report.overlaps.length,
         issues: this.roadIssues(report),
-        toLookAt: [
-          ...this.roadEdgesToLookAt(report, "mismatch"),
-          ...this.roadEdgesToLookAt(report, "open"),
-        ].slice(0, LISTED_ROAD_ISSUES),
+        toLookAt: [...mismatches.listed, ...openEnds.listed].slice(0, LISTED_ROAD_ISSUES),
+        toLookAtCount: mismatches.count + openEnds.count,
       },
     });
   }
@@ -15566,9 +15568,11 @@ export class Editor implements IEditor, IEditedWorld {
   private roadEdgesToLookAt(
     report: RoadJoinReport,
     status: RoadIssueView["status"],
-  ): ReadonlyArray<RoadIssueView> {
+  ): { readonly listed: ReadonlyArray<RoadIssueView>; readonly count: number } {
     const issues: RoadIssueView[] = [];
     const placements: number[] = [];
+    const unlisted = new Set<string>();
+    let count = 0;
     for (let s = 0; s < report.segments.length; s++) {
       const segment = report.segments[s];
       if (!segment || segment.status !== status) continue;
@@ -15593,9 +15597,16 @@ export class Editor implements IEditor, IEditedWorld {
       } else if (issues.length < LISTED_ROAD_ISSUES) {
         issues.push(roadIssueOf(segment, status, model));
         placements.push(segment.placement);
+        count++;
+      } else {
+        const edge = `${segment.placement}:${segment.side}:${segment.line}:${segment.topLdu}`;
+        if (!unlisted.has(edge)) {
+          unlisted.add(edge);
+          count++;
+        }
       }
     }
-    return issues;
+    return { listed: issues, count };
   }
 
   private carriedKey: string | null = null;

@@ -146,7 +146,7 @@ export function LayoutChecks({
     () => checksHeldWarning(editor.snapshot()),
   );
   const snapshot = useShellSnapshot(editor);
-  const roadIssues = snapshot.roads.placements === 0 ? 0 : snapshot.roads.toLookAt.length;
+  const roadIssues = snapshot.roads.placements === 0 ? 0 : snapshot.roads.toLookAtCount;
   const [open, setOpen] = useState(() => !compact);
   const regions = plans.plans();
   const outside = plans.sandboxIssues();
