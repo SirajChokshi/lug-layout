@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::authored::{identified_quarter_turn, identify_authored, Authored, Rational};
@@ -26,6 +27,7 @@ pub const MODEL_ROOT: i64 = -1;
 const MODEL_ORG: &str = "model";
 const UNOFFICIAL_PREFIX: &str = "unofficial_";
 const PART_FILE_EXTENSION: &str = ".dat";
+const MODEL_LINE: &str = "0 !LDRAW_ORG Model\n";
 const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
 const EXACT_PRINT_DECIMALS: u32 = 2;
@@ -648,6 +650,58 @@ fn names_its_model_as_a_part(sections: &[Section]) -> bool {
     })
 }
 
+fn declares_kind(line: &str) -> bool {
+    let mut tokens = line.split_whitespace();
+    tokens.next() == Some("0") && tokens.next() == Some("!LDRAW_ORG")
+}
+
+pub fn declared_as_model<'a>(source: &'a str, unnamed: &str) -> Cow<'a, str> {
+    let (_, mut sections) = parsed_sections(source);
+    let main = main_section(&sections);
+    let inferred = inferred_in(&sections);
+    let Some(section) = sections.get_mut(main) else {
+        return Cow::Borrowed(source);
+    };
+    if section.name.is_empty() {
+        section.name = ldraw::normalize_file_name(unnamed);
+    }
+    section.named_as_part = section.name.ends_with(PART_FILE_EXTENSION);
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let mut out = String::with_capacity(source.len());
+    let mut changed = false;
+    let mut cursor = 0;
+    for (index, section) in sections.iter().enumerate() {
+        let declare = if index == main {
+            section.is_part()
+        } else {
+            inferred.contains(&section.name)
+        };
+        if !declare {
+            continue;
+        }
+        let start = section.first_line;
+        let end = sections
+            .get(index + 1)
+            .map_or(lines.len(), |next| next.first_line - 1);
+        for line in &lines[cursor..start] {
+            out.push_str(line);
+        }
+        out.push_str(MODEL_LINE);
+        for line in lines[start..end].iter().filter(|line| !declares_kind(line)) {
+            out.push_str(line);
+        }
+        cursor = end;
+        changed = true;
+    }
+    if !changed {
+        return Cow::Borrowed(source);
+    }
+    for line in &lines[cursor..] {
+        out.push_str(line);
+    }
+    Cow::Owned(out)
+}
+
 fn is_omr_set_number(prefix: &str) -> bool {
     let mut halves = prefix.splitn(2, '-');
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
@@ -797,11 +851,15 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
 
 pub(crate) fn inferred_models(source: &str) -> BTreeSet<String> {
     let (_, sections) = parsed_sections(source);
-    if !names_its_model_as_a_part(&sections) {
+    inferred_in(&sections)
+}
+
+fn inferred_in(sections: &[Section]) -> BTreeSet<String> {
+    if !names_its_model_as_a_part(sections) {
         return BTreeSet::new();
     }
     let mut inferred = BTreeSet::new();
-    for section in &sections {
+    for section in sections {
         if section.name.ends_with(PART_FILE_EXTENSION)
             && section.declared_model().is_none()
             && !section.has_geometry()
