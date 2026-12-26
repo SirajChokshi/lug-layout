@@ -221,6 +221,7 @@ export interface IRailYard {
   ): RailAim;
   seatOf(handle: ConsistHandle): RailSeat | null;
   runsSameWay(held: RailSeat, standing: RailSeat): boolean | null;
+  runsAgainstLine(seat: RailSeat): boolean;
   ghost(seat: RailSeat): RailGhost;
   add(handle: ConsistHandle, members: ReadonlyArray<TrainMember>): void;
   carry(trains: ReadonlyArray<CarriedTrain>, rails: RailTrack | null): void;
@@ -751,10 +752,11 @@ export class RailYard implements IRailYard {
       return OFF_THE_RAILS;
     }
     rails.preferSetLeg(this.spot[AIM_X] ?? 0, this.spot[AIM_Z] ?? 0, this.spot);
-    const forward = this.spot[SPOT_EDGE] ?? 0;
-    const edge = reversed ? forward ^ 1 : forward;
+    const aimed = this.spot[SPOT_EDGE] ?? 0;
+    const onward = rails.onward(aimed);
+    const edge = reversed ? onward ^ 1 : onward;
     const along = this.spot[SPOT_OFFSET] ?? 0;
-    const offset = reversed ? network.edgeLength(forward) - along : along;
+    const offset = edge === aimed ? along : network.edgeLength(aimed) - along;
     const prepared = this.prepare(members, rails);
     if (typeof prepared === "string") return { kind: "refused", reason: prepared, seat: null };
     if (!network.seat(edge, offset, prepared.straightLdu, this.spot)) {
@@ -861,6 +863,11 @@ export class RailYard implements IRailYard {
       }
     }
     return null;
+  }
+
+  runsAgainstLine(seat: RailSeat): boolean {
+    const { edge } = seat.head;
+    return this.track !== null && this.track.onward(edge) !== edge;
   }
 
   private nearerEnd(held: RailSeat, standing: RailSeat): CoupledEnd {
