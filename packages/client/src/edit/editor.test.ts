@@ -4767,6 +4767,59 @@ function itemsOnLayers(editor: IEditor): ReadonlyArray<string> {
 }
 
 describe("layers", () => {
+  it("draws overlapping zones in the order of their layers and picks the one on top, following a layer moved down and undone, on the canvas and on the plan sheet", async () => {
+    const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const shapes = vi.spyOn(container.get(SCENE_BACKEND), "setNoteShapes");
+    const layers = container.get(LAYER_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const upper = layers.create("Club areas", "notes");
+    if (!upper.ok) throw new Error("the layer wasn't created");
+    const zone = (layer: number, name: string, color: string) =>
+      annotations.add({
+        kind: "zone",
+        layer,
+        name,
+        color,
+        outline: [
+          [-200, -200],
+          [200, -200],
+          [200, 200],
+          [-200, 200],
+        ],
+      }).ok;
+    const added = [
+      zone(upper.value, "Members", "#2e7d32"),
+      zone(NOTES_LAYER.id, "Yard", "#c62828"),
+    ];
+    editor.setNoteTool("zone");
+    const seen = () => {
+      noteClick(editor, backend, [0, 0]);
+      const picked = editor.snapshot().noteTool?.selected?.note;
+      return {
+        drawn: shapes.mock.lastCall?.[0].areas.map(({ rgb }) => rgb),
+        printed: editor.planSheetNotes().map((note) => (note.kind === "zone" ? note.name : null)),
+        picked: picked?.kind === "zone" ? picked.name : null,
+      };
+    };
+    const before = seen();
+    layers.move(upper.value, 0);
+    const lowered = seen();
+    editor.undo(0);
+
+    const membersOnTop = {
+      drawn: [0xc62828, 0x2e7d32],
+      printed: ["Yard", "Members"],
+      picked: "Members",
+    };
+    expect({ added, before, lowered, undone: seen() }).toEqual({
+      added: [true, true],
+      before: membersOnTop,
+      lowered: { drawn: [0x2e7d32, 0xc62828], printed: ["Members", "Yard"], picked: "Yard" },
+      undone: membersOnTop,
+    });
+  }, 120_000);
+
   it("offers a notes layer made after the world opened beside the Notes layer, draws on the one chosen, falls back to an open one when it's locked, refuses once every notes layer is locked, and still refuses a note on a parts layer", async () => {
     const { editor, backend, container } = await startEditor();
     backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
@@ -4839,59 +4892,6 @@ describe("layers", () => {
 
     expect(rulerSpans(annotations).map(({ from }) => from)).toEqual(["point", "model"]);
   }, 240_000);
-
-  it("draws overlapping zones in the order of their layers and picks the one on top, following a layer moved down and undone, on the canvas and on the plan sheet", async () => {
-    const { editor, backend, container } = await startEditor();
-    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
-    const shapes = vi.spyOn(container.get(SCENE_BACKEND), "setNoteShapes");
-    const layers = container.get(LAYER_SERVICE);
-    const annotations = container.get(ANNOTATION_SERVICE);
-    const upper = layers.create("Club areas", "notes");
-    if (!upper.ok) throw new Error("the layer wasn't created");
-    const zone = (layer: number, name: string, color: string) =>
-      annotations.add({
-        kind: "zone",
-        layer,
-        name,
-        color,
-        outline: [
-          [-200, -200],
-          [200, -200],
-          [200, 200],
-          [-200, 200],
-        ],
-      }).ok;
-    const added = [
-      zone(upper.value, "Members", "#2e7d32"),
-      zone(NOTES_LAYER.id, "Yard", "#c62828"),
-    ];
-    editor.setNoteTool("zone");
-    const seen = () => {
-      noteClick(editor, backend, [0, 0]);
-      const picked = editor.snapshot().noteTool?.selected?.note;
-      return {
-        drawn: shapes.mock.lastCall?.[0].areas.map(({ rgb }) => rgb),
-        printed: editor.planSheetNotes().map((note) => (note.kind === "zone" ? note.name : null)),
-        picked: picked?.kind === "zone" ? picked.name : null,
-      };
-    };
-    const before = seen();
-    layers.move(upper.value, 0);
-    const lowered = seen();
-    editor.undo(0);
-
-    const membersOnTop = {
-      drawn: [0xc62828, 0x2e7d32],
-      printed: ["Yard", "Members"],
-      picked: "Members",
-    };
-    expect({ added, before, lowered, undone: seen() }).toEqual({
-      added: [true, true],
-      before: membersOnTop,
-      lowered: { drawn: [0x2e7d32, 0xc62828], printed: ["Members", "Yard"], picked: "Yard" },
-      undone: membersOnTop,
-    });
-  }, 120_000);
 
   it("puts a user's imported model on the layer active when it's placed, picks through a hidden layer, refuses to select or add to a locked one, undoes each layer change as one step, and reopens with every layer kept", async () => {
     const repository = new MemoryRepository();
