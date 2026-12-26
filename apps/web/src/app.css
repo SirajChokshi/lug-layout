@@ -4408,14 +4408,20 @@ footer a {
   flex: 1 1 auto;
 }
 
-.editor:has(.touch-placement) .hotbar-dock,
+.editor:has(.hotbar-dock:not([hidden])) .touch-placement {
+  bottom: calc(var(--footer-clearance) + var(--hotbar-block) + var(--space-3));
+}
+
 .editor:has(.touch-placement) .placement-chip,
 .editor[data-layout="narrow"][data-drawer] .touch-placement {
   display: none;
 }
 
 .editor:has(.touch-placement) .tool-outcome-overlay {
-  bottom: calc(var(--footer-clearance) + var(--touch-placement-block, 0px) + var(--space-2));
+  bottom: calc(
+    var(--footer-clearance) + var(--hotbar-block) + var(--touch-placement-block, 0px) +
+      var(--space-3) + var(--space-2)
+  );
 }
 
 @media (max-height: 500px) and (min-width: 701px) {

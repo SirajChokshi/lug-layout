@@ -123,5 +123,68 @@ for (const view of [
       await page.mouse.click(first.sx, first.sy);
       await expect.poll(async () => (await editor.poses()).length).toBe(2);
     });
+
+    test("a builder switches between hotbar parts before, during and after a touch preview", async ({
+      page,
+    }) => {
+      const green = "ldraw:3811@2";
+      const tan = "ldraw:3811@19";
+      await page.addInitScript(
+        (stored) => localStorage.setItem("brr.hotbar", stored),
+        JSON.stringify({
+          version: 1,
+          clock: 2,
+          slots: [
+            { item: green, pick: green, lastUsed: 1, pinned: false },
+            { item: tan, pick: tan, lastUsed: 2, pinned: false },
+          ],
+        }),
+      );
+      const editor = await EditorPage.open(page);
+      await closeDrawers(page);
+      const slot = (item: string) => page.locator(`.hotbar .hotbar-slot[data-item="${item}"]`);
+      const panel = page.getByRole("region", { name: "Placement preview" });
+      const place = panel.getByRole("button", { name: "Place", exact: true });
+      const pick = async (item: string): Promise<void> => {
+        await expect(slot(item)).toBeVisible();
+        const dock = await page.locator(".hotbar-dock").boundingBox();
+        const controls = await panel.boundingBox();
+        expect(dock).not.toBeNull();
+        expect(controls).not.toBeNull();
+        if (dock && controls) {
+          expect(controls.y).toBeGreaterThanOrEqual(0);
+          expect(controls.y + controls.height).toBeLessThanOrEqual(dock.y);
+          expect(dock.y + dock.height).toBeLessThanOrEqual(view.height);
+        }
+        await slot(item).tap();
+        await expect(slot(item)).toHaveAttribute("aria-pressed", "true");
+        await expect(place).toBeDisabled();
+      };
+
+      await slot(green).tap();
+      await expect(panel).toBeVisible();
+      await pick(tan);
+      await pick(green);
+
+      const first = await editor.screenOf({ x: -16 * STUD, z: 0 });
+      const second = await editor.screenOf({ x: 16 * STUD, z: 0 });
+      await page.touchscreen.tap(first.sx, first.sy);
+      await expect(place).toBeEnabled();
+      await pick(tan);
+      expect(await editor.poses()).toEqual([]);
+
+      await page.touchscreen.tap(second.sx, second.sy);
+      await expect.poll(async () => (await editor.hoverPlacement())?.accepted).toBe(true);
+      const shown = (await editor.hoverPlacement())?.pose;
+      await place.tap();
+      await expect.poll(async () => (await editor.poses()).length).toBe(1);
+      const placed = (await editor.poses())[0];
+      expect(placed && { x: placed.x, z: placed.z }).toEqual(shown && { x: shown.x, z: shown.z });
+
+      await pick(green);
+      await panel.getByRole("button", { name: "Cancel" }).tap();
+      await expect(panel).toBeHidden();
+      await expect(slot(green)).toBeVisible();
+    });
   });
 }

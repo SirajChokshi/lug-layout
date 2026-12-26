@@ -5027,6 +5027,7 @@ export class Editor implements IEditor, IEditedWorld {
   private keptAimMode: EditorMode = "select";
   private keptAimGesture: NonNullable<Editor["gesture"]>["kind"] | null = null;
   private touchAim: TouchPlacementAim | null = null;
+  private replayingTouchClick = false;
   private assistLdu = 0;
   private readonly query: PlacementQuery<GroupPlacement>;
   private readonly betweenFrames = new BetweenFrames(() => this.assistBetweenFrames());
@@ -9839,8 +9840,8 @@ export class Editor implements IEditor, IEditedWorld {
         () => {
           if (this.state.pendingItem !== id) return;
           const queued = this.queuedClick;
-          this.continueHold(id);
-          if (queued?.item === id) this.replayQueued(queued);
+          if (queued?.item === id) this.replayQueued(queued, () => this.continueHold(id));
+          else this.continueHold(id);
         },
         (error: unknown) => {
           if (this.state.pendingItem !== id) return;
@@ -12888,8 +12889,17 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private replayQueued(queued: QueuedClick): void {
-    this.replayClick(queued);
+  private replayQueued(queued: QueuedClick, before?: () => void): void {
+    this.replayingTouchClick = this.touchAim !== null;
+    try {
+      before?.();
+      this.replayClick(queued);
+    } finally {
+      if (this.replayingTouchClick) {
+        this.replayingTouchClick = false;
+        for (const listener of this.listeners) listener();
+      }
+    }
     this.settleQueuedClick();
   }
 
@@ -12935,7 +12945,11 @@ export class Editor implements IEditor, IEditedWorld {
       this.replayMode = null;
       this.ghostRot = ghostRot;
     }
-    if (pointer.hovering) this.pointerMove(pointer.ndcX, pointer.ndcY);
+    if (this.touchAim !== null) {
+      this.restoreTouchPlacement();
+      this.aimed();
+      this.keptAim = false;
+    } else if (pointer.hovering) this.pointerMove(pointer.ndcX, pointer.ndcY);
     else this.pointerLeave();
   }
 
@@ -13511,7 +13525,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   touchPlacementPending(): boolean {
-    return this.clickQueued() || this.pinDrop !== null;
+    return this.replayingTouchClick || this.clickQueued() || this.pinDrop !== null;
   }
 
   clearTouchPlacement(): void {

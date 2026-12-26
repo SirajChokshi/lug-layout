@@ -35882,6 +35882,55 @@ it("keeps a click made while an item loads through the pointer leaving that stud
   });
 }, 120_000);
 
+it("keeps a touch preview at its saved position when a delayed placement is refused after the camera moved", async () => {
+  const gate = heldConnectivity();
+  const { editor, backend, container } = await startEditor([], gate);
+  const layers = container.get(LAYER_SERVICE);
+
+  editor.chooseItem(BASEPLATE);
+  backend.aim(640, 640);
+  expect(editor.previewTouchPlacement(0, 0)).toBe(true);
+  expect(editor.confirmTouchPlacement(0)).toBe("waiting");
+
+  layers.setLocked(layers.activeLayer(), true);
+  backend.aim(2560, 1920);
+  gate.open();
+  await settledChoice(editor);
+  await vi.waitFor(() => expect(editor.touchPlacementPending()).toBe(false));
+
+  expect(editor.refusedClicks).toBe(1);
+  expect(posesOf(editor)).toEqual([]);
+  expect(editor.snapshot().hover).toMatchObject({ x: 640, z: 640 });
+
+  layers.setLocked(layers.activeLayer(), false);
+  expect(editor.confirmTouchPlacement(0)).toBe("placed");
+  expect(posesOf(editor)).toEqual([`${BASEPLATE} 640,640 y0`]);
+}, 120_000);
+
+it("ends the touch preview when a delayed placement succeeds", async () => {
+  const gate = heldConnectivity();
+  const { editor, backend, container } = await startEditor([], gate);
+  const input = container.get(INPUT_CONTROLLER);
+  const touch = { ...tablePointer(0), touch: true };
+
+  editor.chooseItem(BASEPLATE);
+  backend.aim(640, 640);
+  input.pointerDown(touch);
+  input.pointerUp(touch, false);
+  expect(input.snapshot().touchPlacement).toBe("preview");
+  input.confirmTouchPlacement(0);
+  expect(editor.touchPlacementPending()).toBe(true);
+
+  backend.aim(2560, 1920);
+  gate.open();
+  await settledChoice(editor);
+  await vi.waitFor(() => expect(editor.touchPlacementPending()).toBe(false));
+
+  expect(posesOf(editor)).toEqual([`${BASEPLATE} 640,640 y0`]);
+  expect(input.snapshot().touchPlacement).toBeNull();
+  expect(editor.snapshot().hover).toBeNull();
+}, 120_000);
+
 it("opens another world with nothing held when a placement click waits with a follow-up click queued behind it", async () => {
   const gate = heldConnectivity();
   const { editor, backend } = await startEditor([], gate, [], (bound) =>
