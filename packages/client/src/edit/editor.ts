@@ -25447,7 +25447,8 @@ export class Editor implements IEditor, IEditedWorld {
     return { poses, unresolved: unresolvedConsists };
   }
 
-  private restoreConsists(consists: ReadonlyArray<ConsistPose>): void {
+  private restoreConsists(consists: ReadonlyArray<ConsistPose>): ReadonlySet<PlacementHandle> {
+    const restored = new Set<PlacementHandle>();
     for (const consist of consists) {
       const split = this.splitRefused(consist);
       for (const pose of split.poses) {
@@ -25474,12 +25475,14 @@ export class Editor implements IEditor, IEditedWorld {
         }),
       );
       for (const handle of handles) {
+        restored.add(handle);
         const placeable = this.catalog.placeables()[handle.refId];
         if (!placeable) continue;
         this.requestMeshes(placeable);
         this.requestFarModel(placeable);
       }
     }
+    return restored;
   }
 
   private splitRefused(pose: ConsistPose): {
@@ -25504,6 +25507,7 @@ export class Editor implements IEditor, IEditedWorld {
       trainMembers.length === members.length
         ? this.railYard.savedMembers(pose, trainMembers)
         : null;
+    if (saved === null || saved.length < members.length) return { poses: [pose], refused: [] };
     const poses: ConsistPose[] = [];
     const refused: RefusedPlacement[] = [];
     let from = 0;
@@ -25579,7 +25583,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.refreshRoads();
     const carriedTrackChanged = this.syncModelTrack();
     this.railsChanged();
-    this.restoreConsists(trains.poses);
+    const restored = this.restoreConsists(trains.poses);
+    for (const model of this.placed.models()) {
+      if (!restored.has(model.handle)) continue;
+      added.push(model);
+      this.searchable(model);
+      this.prepareRefill(model.placeable);
+    }
     this.refreshTrains();
     if (carriedTrackChanged) this.facts.noteTrackChanged();
     const delta = this.planDelta;
