@@ -14914,6 +14914,14 @@ export class Editor implements IEditor, IEditedWorld {
     writeModelUpdates(delta, this.factUpdates, updated);
   }
 
+  private noteTrackLaid(laid: ReadonlyArray<TrackPieceAt>): void {
+    const drawing = this.trackWorld.drawing();
+    if (drawing === null) return;
+    for (const { piece, pose, yPlates, rise } of laid) {
+      this.facts.noteTrackLaid(drawing.pieceBox(piece, pose, yPlates, rise));
+    }
+  }
+
   private queueFactFlush(): void {
     if (this.factsQueued) return;
     this.factsQueued = true;
@@ -15311,6 +15319,7 @@ export class Editor implements IEditor, IEditedWorld {
     const hasTrack = this.trackWorld.drawing() !== null;
     const trackRows = trackChanged && hasTrack;
     if (trackChanged || carriedTrackChanged) this.facts.noteTrackChanged();
+    if (trackRows) this.noteTrackLaid(edit.track.lay);
     if (worldChanged || trackRows) {
       const delta = this.planDelta;
       delta.reset();

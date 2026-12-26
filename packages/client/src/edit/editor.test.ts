@@ -43986,7 +43986,11 @@ const SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING = { x: 20, z: 420, yPlates: 1 };
 const NOT_HELD =
   "isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.";
 
-async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
+async function usersModelsReopened(
+  trackFrom: readonly [number, number],
+  trackTo: readonly [number, number],
+  shedAt: (editor: IEditor) => { readonly x: number; readonly z: number; readonly yPlates: number },
+) {
   const { editor, backend, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -44002,7 +44006,7 @@ async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
   const shed = await importUserFile(editor, MY_SHED, new TextEncoder().encode(MY_SHED_TEXT));
   const siding = await importUserFile(editor, MY_SIDING, MY_SIDING_FILE);
   const signal = await importUserFile(editor, MY_SIGNAL, MY_SIGNAL_FILE);
-  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  trackDrawer(editor, backend)(trackFrom, trackTo);
   editor.chooseItem(null);
   const place = placer(editor, backend);
   await place(shed, 0, SHED_BESIDE_TRACK_Z);
@@ -44010,7 +44014,7 @@ async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
   await place(signal, SIGNAL_ON_THE_TABLE.x, SIGNAL_ON_THE_TABLE.z);
   editor.chooseItem(null);
   const reopenedAt = new Map([
-    [shed, { x: 0, z, yPlates }],
+    [shed, shedAt(editor)],
     [siding, SIDING_AT],
     [signal, SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING],
   ]);
@@ -44019,21 +44023,20 @@ async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
     ...reopenedAt.get(placement.ref),
   }));
   const plans = container.get(PLAN_SERVICE);
-  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
-  await supportChecked(editor);
-  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
-  return {
-    reopened,
-    placed: editor.dump().placements.refId.length,
-    rows: plans
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 1280, maxZ: 640 });
+  const rows = async () => {
+    await supportChecked(editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans
       .issues(planId)
       .filter(
         (issue) =>
           PLAN_ROWS_UNDER_TEST.has(issue.rule) &&
           USERS_MODELS.some((name) => issue.message.startsWith(name)),
       )
-      .map((issue) => [issue.rule, issue.severity, issue.message]),
+      .map((issue) => [issue.rule, issue.severity, issue.message]);
   };
+  return { editor, backend, reopened, rows };
 }
 
 it.each([
@@ -44062,14 +44065,39 @@ it.each([
 ])(
   "checks a reopened world file in which a user's own shed stands $where against laid track, beside a user's signal seated on a sleeper stud of the user's own 9V siding, which mates with it and isn't listed",
   async ({ z, yPlates, rows }) => {
-    expect(await usersModelRowsReopenedWithShedAt(z, yPlates)).toEqual({
-      reopened: true,
-      placed: USERS_MODELS.length,
-      rows,
-    });
+    const world = await usersModelsReopened([-480, 0], [480, 0], () => ({ x: 0, z, yPlates }));
+    expect({
+      reopened: world.reopened,
+      placed: world.editor.dump().placements.refId.length,
+      rows: await world.rows(),
+    }).toEqual({ reopened: true, placed: USERS_MODELS.length, rows });
   },
   120_000,
 );
+
+it("lists a user's shed standing on a laid curve as crossing it and held by nothing again once the track's delete is undone", async () => {
+  const { editor, backend, reopened, rows } = await usersModelsReopened(
+    [480, 0],
+    [1120, 640],
+    (laid) => {
+      const curve = laid.trackRoutes().filter(isCurve)[1];
+      if (!curve) throw new Error("the stroke laid no second curve");
+      const { x, z } = halfway(curve);
+      return { x: Math.round(x / STUD) * STUD, z: Math.round(z / STUD) * STUD, yPlates: 0 };
+    },
+  );
+  const onTrack = await rows();
+  pathSelected(editor, backend, [560, 0], "network");
+  editor.deleteSelection(0);
+  const trackDeleted = { laid: editor.dump().laidTrack.length, rows: await rows() };
+  editor.undo(0);
+  const undone = await rows();
+
+  expect(reopened).toBe(true);
+  expect(onTrack.map(([rule]) => rule)).toEqual(["unsupported", "overlap"]);
+  expect(trackDeleted).toEqual({ laid: 0, rows: [] });
+  expect(undone).toEqual(onTrack);
+}, 120_000);
 
 const MY_GANTRY_SIDING = "my-gantry-siding.ldr";
 const MY_GANTRY_SIDING_FILE = moduleFile(MY_GANTRY_SIDING, [
