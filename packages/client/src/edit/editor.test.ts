@@ -10555,6 +10555,7 @@ describe("adding a member's file to this world", () => {
       bytes: worldFile.bytes,
     });
     const note = show.editor.snapshot().fileNote;
+    const held = show.editor.snapshot().gesture?.kind ?? null;
     clickGround(show.editor, show.backend, 0, 0);
     const listed = show.editor.snapshot().catalog.map((item) => item.id);
     const stored = await Promise.all(
@@ -10570,6 +10571,7 @@ describe("adding a member's file to this world", () => {
       memberTrains,
       added,
       note,
+      held,
       listed: [listed.includes(wagons), listed.includes(refused)],
       stored,
       carried: exported.value.imports.map((file) => file.name),
@@ -10578,6 +10580,7 @@ describe("adding a member's file to this world", () => {
       memberTrains: [MY_WAGONS_FILE, tankers],
       added: true,
       note: `World 1 is held without its 2 trains ${MY_WAGONS_FILE} and ${tankers}. Set ${MY_WAGONS_FILE} on the rails again once it's placed.`,
+      held: "paste",
       listed: [true, false],
       stored: [MY_WAGONS_FILE, undefined],
       carried: [MY_WAGONS_FILE],
