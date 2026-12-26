@@ -63,6 +63,7 @@ export class BlockKeeper {
   private readonly placementHolders: Int32Array;
   private readonly trainHolds: Int32Array;
   private readonly span = new Float64Array(3);
+  private gap = Number.POSITIVE_INFINITY;
   private gapBy = NO_TRAIN;
   private readonly ringCapacity: number;
   private readonly ringEdge: Int32Array;
@@ -335,7 +336,7 @@ export class BlockKeeper {
       this.mode[train] = MODE_ARRIVED;
       this.arrivals[train] = (this.arrivals[train] ?? 0) + 1;
     }
-    const body = this.bodyGap(train, sFront, trains);
+    const body = this.bodyGap(train, sFront, trains, switchStates);
     const limit = this.endsAtBody(train) ? toEnd : held;
     if (body <= limit) this.heldBy[train] = this.gapBy;
     const clear = Math.min(limit, body);
@@ -397,32 +398,72 @@ export class BlockKeeper {
     return false;
   }
 
-  private bodyGap(train: number, sFront: number, trains: KeeperTrains): number {
+  private bodyGap(
+    train: number,
+    sFront: number,
+    trains: KeeperTrains,
+    switchStates: Uint8Array,
+  ): number {
     this.gapBy = NO_TRAIN;
-    let gap = Number.POSITIVE_INFINITY;
+    this.gap = Number.POSITIVE_INFINITY;
     const next = this.ringNext[train] ?? 0;
+    let edge = NO_EDGE;
     for (let seq = this.frontSeq[train] ?? 0; seq < next; seq++) {
       const at = this.slot(train, seq);
-      const edge = this.ringEdge[at] ?? 0;
-      const placement = this.placementOf(edge);
-      if ((this.placementHolders[placement] ?? 0) < 2) continue;
-      const start = this.ringStartS[at] ?? 0;
-      for (let other = 0; other < this.trainCapacity; other++) {
-        if (other === train || !this.holds(other, placement)) continue;
-        if (!this.bodyOn(other, edge, trains)) continue;
-        if (start + (this.span[SPAN_HI] ?? 0) <= sFront + UNROUNDED_TOLERANCE_LDU) continue;
-        let apart = start + (this.span[SPAN_LO] ?? 0) - sFront;
-        const speed = trains.trainSpeed[other] ?? 0;
-        if (this.span[SPAN_EDGE] !== edge && speed > 0) {
-          apart -= (speed * speed) / (2 * (trains.trainBraking[other] ?? 1));
-        }
-        if (apart < gap) {
-          gap = apart;
-          this.gapBy = other;
-        }
+      edge = this.ringEdge[at] ?? 0;
+      this.meetBodies(train, edge, this.ringStartS[at] ?? 0, sFront, trains, false);
+    }
+    const untilS = sFront + this.stoppingLdu(train, trains) + this.longestStopLdu(train, trains);
+    let startS = this.heldEndS[train] ?? 0;
+    while (startS < untilS) {
+      edge = nextEdge(this.blocks.graph, edge, switchStates);
+      if (edge === NO_EDGE) break;
+      this.meetBodies(train, edge, startS, sFront, trains, true);
+      startS += this.blocks.edgeLengthLdu[edge] ?? 0;
+    }
+    return this.gap;
+  }
+
+  private meetBodies(
+    train: number,
+    edge: number,
+    startS: number,
+    sFront: number,
+    trains: KeeperTrains,
+    onlyOncoming: boolean,
+  ): void {
+    const placement = this.placementOf(edge);
+    if ((this.placementHolders[placement] ?? 0) === 0) return;
+    for (let other = 0; other < this.trainCapacity; other++) {
+      if (other === train || !this.holds(other, placement)) continue;
+      if (!this.bodyOn(other, edge, trains)) continue;
+      if (startS + (this.span[SPAN_HI] ?? 0) <= sFront + UNROUNDED_TOLERANCE_LDU) continue;
+      const oncoming = this.span[SPAN_EDGE] !== edge && (trains.trainSpeed[other] ?? 0) > 0;
+      if (onlyOncoming && !oncoming) continue;
+      const apart =
+        startS +
+        (this.span[SPAN_LO] ?? 0) -
+        sFront -
+        (oncoming ? this.stoppingLdu(other, trains) : 0);
+      if (apart < this.gap) {
+        this.gap = apart;
+        this.gapBy = other;
       }
     }
-    return gap;
+  }
+
+  private stoppingLdu(train: number, trains: KeeperTrains): number {
+    const speedLduPerS = trains.trainSpeed[train] ?? 0;
+    if (speedLduPerS === 0) return 0;
+    return (speedLduPerS * speedLduPerS) / (2 * (trains.trainBraking[train] ?? 0));
+  }
+
+  private longestStopLdu(train: number, trains: KeeperTrains): number {
+    let longest = 0;
+    for (let other = 0; other < this.trainCapacity; other++) {
+      if (other !== train) longest = Math.max(longest, this.stoppingLdu(other, trains));
+    }
+    return longest;
   }
 
   private endsAtBody(train: number): boolean {
@@ -444,9 +485,18 @@ export class BlockKeeper {
         this.releaseAhead(other);
         if (!this.holds(other, placement)) continue;
       }
-      if (this.holdsOtherRoute(other, edge) || !this.bodyOn(other, edge, trains)) return other;
+      if (this.holdsOtherRoute(other, edge)) return other;
+      if (!this.bodyOn(other, edge, trains) && this.reaches(other, edge)) return other;
     }
     return NO_TRAIN;
+  }
+
+  private reaches(train: number, edge: number): boolean {
+    const next = this.ringNext[train] ?? 0;
+    for (let seq = this.frontSeq[train] ?? 0; seq < next; seq++) {
+      if ((this.ringEdge[this.slot(train, seq)] ?? 0) >> 1 === edge >> 1) return true;
+    }
+    return false;
   }
 
   private hold(train: number, edge: number): void {
@@ -561,12 +611,10 @@ export class BlockKeeper {
 
   private extendAhead(train: number, trains: KeeperTrains, switchStates: Uint8Array): void {
     const { graph } = this.blocks;
-    const speedLduPerS = trains.trainSpeed[train] ?? 0;
-    const stopping = (speedLduPerS * speedLduPerS) / (2 * (trains.trainBraking[train] ?? 0));
     const untilS =
       (this.ringStartS[this.frontSlot(train)] ?? 0) +
       (trains.trainOffset[train] ?? 0) +
-      stopping +
+      this.stoppingLdu(train, trains) +
       2 * BLOCK_CLEARANCE_LDU;
     while ((this.heldEndS[train] ?? 0) < untilS) {
       const last = this.ringEdge[this.slot(train, (this.ringNext[train] ?? 1) - 1)] ?? 0;
