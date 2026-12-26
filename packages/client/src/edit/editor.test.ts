@@ -48951,7 +48951,7 @@ it("counts placements a world couldn't load as a gap: the plan lists each as an 
   ).toEqual(["ldraw:3811", "ldraw:3811m"]);
 }, 120_000);
 
-it("counts track a world couldn't load as a gap, as it does a model: a plan whose whole run is missing isn't buildable, lists each piece there as an error naming its part and stud, and the parts lists that hold laid track list the missing pieces as not loaded", async () => {
+it("counts track a world couldn't load as a gap, as it does a model: a plan whose whole run is missing isn't buildable, lists each piece there as an error naming its part, colour and stud, and the parts lists that hold laid track list the missing pieces as not loaded", async () => {
   const { editor, backend, container } = await storingEditor(new IDBFactory());
   const repository = container.get(WORLD_REPOSITORY);
   await placer(editor, backend)(BASEPLATE, 320, 320);
@@ -49009,6 +49009,7 @@ it("counts track a world couldn't load as a gap, as it does a model: a plan whos
       region: { minX: 3000, minZ: 0, maxX: 3600, maxZ: 640 },
     }),
     selection: await listed({ kind: "selection" }),
+    worldList: editor.snapshot().unloaded.map(({ label }) => label),
   }).toEqual({
     opened: true,
     laid: 0,
@@ -49023,7 +49024,7 @@ it("counts track a world couldn't load as a gap, as it does a model: a plan whos
       [
         "unloaded",
         "error",
-        "Track piece 74746 at stud 16, 16 couldn't be loaded, so it isn't drawn, checked or counted.",
+        "Track piece 74746 in colour 9999 at stud 16, 16 couldn't be loaded, so it isn't drawn, checked or counted.",
       ],
     ],
     parts: 1,
@@ -49043,7 +49044,13 @@ it("counts track a world couldn't load as a gap, as it does a model: a plan whos
     noors: [],
     region: [["74746 in colour 9999", 1]],
     selection: [],
+    worldList: [
+      "track piece my-missing-rail at stud 0, 16",
+      "track piece 74746 in colour 9999 at stud 16, 16",
+      "track piece 74746 in colour 9999 at stud 160, 16",
+    ],
   });
+
   const revisions = () => [editor.bomRevision("world"), editor.bomRevision("plan")];
   const beforeRemoval = revisions();
   const removed = editor.snapshot().unloaded[0];
