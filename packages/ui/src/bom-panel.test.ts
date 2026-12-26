@@ -8,6 +8,7 @@ import {
   type BillOfMaterials,
   type CatalogBom,
   type IBomService,
+  type OwnVsBuyReport,
 } from "@brr/client";
 import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -144,6 +145,7 @@ function panelIn(container: Container) {
   let edits = 0;
   return {
     service,
+    source,
     ownedParts: props.ownedParts,
     listed,
     show: (bom: BillOfMaterials, selectionLabel: string | null = null) => {
@@ -255,3 +257,92 @@ it("lists every left-out piece of an imported layout, counting two of one name a
 
   expect({ rows: rows.length, duplicateKeys }).toEqual({ rows: 1, duplicateKeys: [] });
 });
+
+function toBuyReport(buy: number): OwnVsBuyReport {
+  return {
+    lines: [
+      {
+        part: "ldraw:3001",
+        ldrawColor: 4,
+        quantity: buy,
+        expandedFrom: null,
+        own: 0,
+        buy,
+        rebrickable: null,
+        inOtherMoulds: [],
+      },
+    ],
+    own: 0,
+    buy,
+    inFiles: { rebrickable: buy, bricklink: buy },
+    leftOut: {
+      rebrickable: { noId: 0, thirdParty: 0 },
+      bricklink: { noId: 0, thirdParty: 0 },
+    },
+    folded: { rebrickable: NO_FOLD, bricklink: NO_FOLD },
+    plainParts: buy,
+    unmatched: 0,
+    custom: 0,
+    unknown: [],
+    shortfall: {},
+  } as unknown as OwnVsBuyReport;
+}
+
+it("keeps the own vs buy list open, filtered and sorted as chosen while an edit is counted", async () => {
+  const panel = panelIn(clientContainer());
+  const owned = { name: "mine.csv", parts: [], total: 0, rejected: [] };
+  const view = { loaded: true, owned, problem: null };
+  vi.spyOn(panel.ownedParts, "load").mockResolvedValue();
+  vi.spyOn(panel.ownedParts, "view").mockReturnValue(view);
+  const compared = vi.spyOn(panel.service, "ownVsBuy").mockResolvedValue(toBuyReport(1));
+  panel.show(partsList());
+  const summary = await screen.findByText(/^Per line/u);
+  fireEvent.click(summary);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Only parts to buy" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "Sort" }), { target: { value: "part" } });
+
+  compared.mockResolvedValue(toBuyReport(2));
+  panel.show(partsList());
+  await screen.findByText(/buy 2/u);
+
+  expect(screen.getByText(/^Per line/u).closest("details")?.open).toBe(true);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", { name: "Only parts to buy" }).checked,
+  ).toBe(true);
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Sort" }).value).toBe("part");
+});
+
+it.each(["selection", "world"] as const)(
+  "hides the previous own vs buy comparison while another %s is counted",
+  async (change) => {
+    const panel = panelIn(clientContainer());
+    const owned = { name: "mine.csv", parts: [], total: 0, rejected: [] };
+    const view = { loaded: true, owned, problem: null };
+    vi.spyOn(panel.ownedParts, "load").mockResolvedValue();
+    vi.spyOn(panel.ownedParts, "view").mockReturnValue(view);
+    const compared = vi.spyOn(panel.service, "ownVsBuy").mockResolvedValue(toBuyReport(1));
+    panel.show(partsList(), "Straight");
+    if (change === "selection") {
+      fireEvent.click(screen.getByRole("radio", { name: "Selection (Straight)" }));
+    }
+    await vi.waitFor(() => {
+      expect(compared.mock.lastCall?.[0].scope.kind).toBe(change);
+    });
+    await screen.findByText(/buy 1/u);
+
+    const pending = Promise.withResolvers<OwnVsBuyReport>();
+    compared.mockReturnValue(pending.promise);
+    if (change === "world") vi.spyOn(panel.source, "bomWorld").mockReturnValue(1);
+    panel.show(
+      partsList({ name: "Next", parts: 3 }),
+      change === "selection" ? "Curve" : "Straight",
+    );
+    await vi.waitFor(() => {
+      expect(compared.mock.lastCall?.[0].name).toBe("Next");
+    });
+
+    expect(screen.queryByText(/buy 1/u)).toBeNull();
+    pending.resolve(toBuyReport(3));
+    await screen.findByText(/buy 3/u);
+  },
+);
