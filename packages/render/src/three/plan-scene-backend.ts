@@ -1383,7 +1383,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     box: Float32Array,
     count: number,
   ): StandInLayer {
-    const keys = new Uint32Array(count);
+    const keys = new Float64Array(count);
     const pages: InstancePage[] = [];
     const index = new Uint32Array(count);
     let slot = 0;
