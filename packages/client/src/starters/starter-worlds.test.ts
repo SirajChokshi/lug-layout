@@ -681,18 +681,29 @@ it("keeps the welcome card up, showing the starter opening, until the starter's 
 }, 120_000);
 
 it("opens a starter already framed as Fit all, so the view the card uncovers is the one Fit all settles on", async () => {
-  const { container, starters } = await startEditor(starterFiles);
+  const { container, editor, starters } = await startEditor(starterFiles);
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
   const camera = container.get(EDITOR_CAMERA);
+  const home = camera.savedView();
+  const seen: Array<{ view: ReturnType<typeof camera.savedView>; still: boolean }> = [];
+  const stop = editor.subscribe(() => {
+    if (editor.snapshot().world?.name !== "Loop and brick") return;
+    seen.push({ view: camera.savedView(), still: camera.glideSettled() });
+  });
 
   const opened = await starters.open(LOOP);
+  stop();
   const uncovered = { view: camera.savedView(), still: camera.glideSettled() };
   camera.fitAll();
   for (let nowMs = 0; !camera.glideSettled() && nowMs < FIT_ALL_SETTLE_MS; nowMs += FRAME_MS) {
     camera.frame(nowMs);
   }
 
-  expect({ opened, ...uncovered }).toEqual({ opened: true, view: camera.savedView(), still: true });
+  const fitted = camera.savedView();
+  expect({ opened, ...uncovered }).toEqual({ opened: true, view: fitted, still: true });
+  expect(fitted).not.toEqual(home);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen).toEqual(seen.map(() => ({ view: fitted, still: true })));
 }, 120_000);
 
 it("asks for the model compiler when a starter is picked, before the starter's files arrive, and not while the card only shows", async () => {

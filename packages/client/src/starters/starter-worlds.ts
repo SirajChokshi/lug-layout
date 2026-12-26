@@ -170,6 +170,9 @@ export class StarterWorlds implements IStarterWorlds {
         unloaded.length === 0 &&
         (track?.pieces ?? 0) === 0 &&
         this.plans.plans().length === 0;
+      if (this.state.opening !== null && !empty && (!this.seenWorld || world.id !== this.worldId)) {
+        this.camera.fitAllAtOnce();
+      }
       const opening = this.state.opening !== null;
       if (!this.seenWorld || world.id !== this.worldId) {
         this.seenWorld = true;
