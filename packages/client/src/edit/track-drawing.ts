@@ -2587,7 +2587,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     shared: Map<ReadonlyArray<number>, number>;
     bounds: Float64Array;
     initial: Int32Array;
-    data: Float64Array;
+    data: Float64Array<ArrayBuffer>;
     length: number;
   } = {
     generation: 0,
@@ -4453,7 +4453,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return count;
   }
 
-  private packedStrokeData(count: number): Float64Array {
+  private packedStrokeData(count: number): Float64Array<ArrayBuffer> {
     const cache = this.strokeCache;
     return count === 0 ? NO_STROKE_DATA : cache.data.slice(0, cache.length);
   }
