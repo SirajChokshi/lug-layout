@@ -6,7 +6,6 @@ import {
   type Camera,
   type InstancedMesh,
 } from "three/webgpu";
-import { COLOR_CHANNELS } from "../scene-backend.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import { ProjectedTransparentOrder } from "./projected-transparent-order.ts";
 
@@ -19,7 +18,6 @@ const NO_INDICES = new Uint32Array(0);
 
 export class TransparentInstanceOrder {
   readonly matrices: InstancedBufferAttribute;
-  readonly colors: InstancedBufferAttribute | undefined;
   readonly colorIndices: InstancedBufferAttribute;
   private readonly projection = new ProjectedTransparentOrder();
   private readonly instanceMatrix = new Matrix4();
@@ -30,24 +28,17 @@ export class TransparentInstanceOrder {
   private readonly slotItems: Int32Array;
   private readonly viewKey = new Float64Array(VIEW_KEY_FLOATS);
   private sourceMatrices: Float32Array = NO_FLOATS;
-  private sourceColors: Float32Array | undefined;
   private sourceColorIndices: Uint32Array = NO_INDICES;
   private sourceFrom = 0;
   private orderedGeometry: BufferGeometry | null = null;
   private orderedCount = -1;
   private changed = false;
 
-  constructor(
-    readonly capacity: number,
-    colored: boolean,
-  ) {
+  constructor(readonly capacity: number) {
     this.matrices = new InstancedBufferAttribute(
       new Float32Array(capacity * MATRIX4_FLOATS),
       MATRIX4_FLOATS,
     );
-    this.colors = colored
-      ? new InstancedBufferAttribute(new Float32Array(capacity * COLOR_CHANNELS), COLOR_CHANNELS)
-      : undefined;
     this.colorIndices = new InstancedBufferAttribute(new Uint32Array(capacity), 1);
     this.drawn = new Uint8Array(capacity);
     this.slotItems = new Int32Array(capacity).fill(NO_ITEM);
@@ -57,7 +48,6 @@ export class TransparentInstanceOrder {
 
   bind(
     sourceMatrices: Float32Array,
-    sourceColors: Float32Array | undefined,
     sourceColorIndices: Uint32Array,
     from: number,
     count: number,
@@ -66,7 +56,6 @@ export class TransparentInstanceOrder {
       throw new Error(`${count} transparent instances can't fit an order of ${this.capacity}`);
     }
     this.sourceMatrices = sourceMatrices;
-    this.sourceColors = sourceColors;
     this.sourceColorIndices = sourceColorIndices;
     this.sourceFrom = from;
     this.orderedGeometry = null;
@@ -75,7 +64,6 @@ export class TransparentInstanceOrder {
     for (let item = 0; item < count; item++) this.copyInstance(item, item);
     this.slotItems.fill(NO_ITEM);
     this.matrices.needsUpdate = true;
-    if (this.colors) this.colors.needsUpdate = true;
     this.colorIndices.needsUpdate = true;
   }
 
@@ -109,7 +97,6 @@ export class TransparentInstanceOrder {
     }
     if (!this.changed) return;
     this.matrices.needsUpdate = true;
-    if (this.colors) this.colors.needsUpdate = true;
     this.colorIndices.needsUpdate = true;
   }
 
@@ -162,11 +149,5 @@ export class TransparentInstanceOrder {
     const n = to * MATRIX4_FLOATS;
     for (let f = 0; f < MATRIX4_FLOATS; f++) matrices[n + f] = this.sourceMatrices[m + f] ?? 0;
     this.colorIndices.array[to] = this.sourceColorIndices[from] ?? 0;
-    const sourceColors = this.sourceColors;
-    if (!sourceColors || !this.colors) return;
-    const colors = this.colors.array;
-    const c = from * COLOR_CHANNELS;
-    const d = to * COLOR_CHANNELS;
-    for (let k = 0; k < COLOR_CHANNELS; k++) colors[d + k] = sourceColors[c + k] ?? 0;
   }
 }

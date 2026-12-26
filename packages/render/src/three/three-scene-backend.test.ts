@@ -1500,14 +1500,24 @@ function linearOf(srgb: ReadonlyArray<number>): ReadonlyArray<number> {
 }
 
 it("draws each finish apart from plastic of the same alpha, in its look, glows a colour with luminance and mixes a speckle's grain into its colour", () => {
-  const bodies = drawnMeshes(finishedBackend()).filter(
-    (mesh): mesh is InstancedMesh => mesh instanceof InstancedMesh && mesh.instanceColor !== null,
-  );
+  const backend = finishedBackend();
+  const colorTexture = backend["studLookups"].linearColorTexture.value;
+  const colors = (colorTexture.image as { data: Float32Array }).data;
+  const bodies = drawnMeshes(backend).filter((mesh): mesh is ColorIndexedMesh => {
+    if (!(mesh instanceof ColorIndexedMesh)) return false;
+    let readsColors = false;
+    (mesh.material as MeshStandardNodeMaterial).colorNode?.traverse((node) => {
+      if ("value" in node && node.value === colorTexture) readsColors = true;
+    });
+    return readsColors;
+  });
   const drawn = bodies.flatMap((mesh) => {
     const material = mesh.material as MeshStandardNodeMaterial;
-    const colors = mesh.instanceColor?.array ?? [];
     return Array.from({ length: mesh.count }, (_, i) => ({
-      color: Array.from(colors.slice(i * 3, i * 3 + 3), (c) => +c.toFixed(6)),
+      color: Array.from(
+        colors.slice(mesh.instanceColorIndex.getX(i) * 4, mesh.instanceColorIndex.getX(i) * 4 + 3),
+        (c) => +c.toFixed(6),
+      ),
       metalness: material.metalness,
       roughness: material.roughness,
       glows: material.emissiveNode !== null,
@@ -2509,7 +2519,7 @@ function chunkRowText(row: Object3D): string {
     return `${shown} ${count} studs of ${verticesText(row.geometry)} at ${instancesText(row.geometry.getAttribute("studTranslations"), count)} bases ${instancesText(row.geometry.getAttribute("studBasisAndColorIndex"), count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
   }
   if (row instanceof ColorIndexedMesh) {
-    return `${shown} ${row.count} parts of ${verticesText(row.geometry)} at ${instancesText(row.instanceMatrix, row.count)} coloured ${instancesText(row.instanceColor, row.count)} indices ${instancesText(row.instanceColorIndex, row.count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
+    return `${shown} ${row.count} parts of ${verticesText(row.geometry)} at ${instancesText(row.instanceMatrix, row.count)} colour indices ${instancesText(row.instanceColorIndex, row.count)}, ${materialText(row.material)}, ${sphereText(row.boundingSphere)}, ${looks}`;
   }
   return `${shown} ${row.type}`;
 }
@@ -3510,11 +3520,7 @@ it("projects the 2D plan, matrix and inverse, exactly as three's OrthographicCam
 function writtenAttributes(row: Object3D): ReadonlyArray<BufferAttribute> {
   if (row instanceof StudMesh) return [row.studTranslations, row.studBasisAndColorIndex];
   if (row instanceof ColorIndexedMesh) {
-    return [
-      row.instanceMatrix,
-      row.instanceColorIndex,
-      ...(row.instanceColor ? [row.instanceColor] : []),
-    ];
+    return [row.instanceMatrix, row.instanceColorIndex];
   }
   return [];
 }

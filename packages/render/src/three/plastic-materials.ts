@@ -489,22 +489,20 @@ export class PlasticMaterials {
   }
 
   private createInstanceColored(look: MaterialLook): MeshStandardNodeMaterial {
+    const material = plasticMaterial(
+      this.plastic,
+      false,
+      this.opacityOf(look.alpha),
+      finishLookAt(look.finish),
+    );
+    material.colorNode = materialColor.mul(
+      varying(this.lookups.linearColorTexture.load(lookupTexel(instanceColorIndex())).rgb),
+    );
     return this.adopt(
       this.instanced,
       look.key,
       this.scaledByFinish(
-        withLookOutputs(
-          plasticMaterial(
-            this.plastic,
-            false,
-            this.opacityOf(look.alpha),
-            finishLookAt(look.finish),
-          ),
-          look,
-          this.lookups,
-          instanceColorIndex(),
-          this.emissiveOver,
-        ),
+        withLookOutputs(material, look, this.lookups, instanceColorIndex(), this.emissiveOver),
         look,
       ),
     );

@@ -7,7 +7,6 @@ import {
   PerspectiveCamera,
 } from "three/webgpu";
 import { expect, it } from "vitest";
-import { COLOR_CHANNELS } from "../scene-backend.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
 import { TransparentInstanceOrder } from "./transparent-instance-order.ts";
 
@@ -35,14 +34,8 @@ it("orders a transparent batch back to front with no more young or old allocatio
     const z = (item - INSTANCES / 2) * SPACING_LDU;
     sourceMatrices.set(matrix.makeTranslation(0, 0, z).elements, item * MATRIX4_FLOATS);
   }
-  const order = new TransparentInstanceOrder(INSTANCES, true);
-  order.bind(
-    sourceMatrices,
-    new Float32Array(INSTANCES * COLOR_CHANNELS).fill(0.5),
-    new Uint32Array(INSTANCES),
-    0,
-    INSTANCES,
-  );
+  const order = new TransparentInstanceOrder(INSTANCES);
+  order.bind(sourceMatrices, new Uint32Array(INSTANCES), 0, INSTANCES);
   const geometry = new BoxGeometry(20, 24, 20);
   geometry.computeBoundingSphere();
   const mesh = new InstancedMesh(
