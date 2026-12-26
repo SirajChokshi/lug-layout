@@ -13914,7 +13914,7 @@ export class Editor implements IEditor, IEditedWorld {
         key: { chunkKey, slot },
         x,
         z,
-        location: this.location(model.box.minX, model.box.minZ),
+        location: this.plans.placedModelLocation(model.id, model.box.minX, model.box.minZ),
       });
     }
     return copies;

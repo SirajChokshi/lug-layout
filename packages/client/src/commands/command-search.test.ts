@@ -1,4 +1,3 @@
-import { locationText } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import type { ItemSize } from "../edit/size-labels.ts";
 import { describe, expect, it } from "vitest";
@@ -249,32 +248,7 @@ function copyOf(
     key: { chunkKey: 0, slot },
     x,
     z,
-    location: locationText(x, z, [
-      {
-        id: "plan",
-        name: "Main",
-        originChunkX: 0,
-        originChunkZ: -1,
-        footprint: {
-          roomWidthMm: 2000,
-          roomDepthMm: 2000,
-          rooms: [],
-          obstacles: [],
-          aisles: [],
-          tables: [
-            {
-              id: "table",
-              number: 1,
-              name: "Table 1",
-              rect: { x: 0, z: 0, width: 2000, depth: 2000 },
-              heightMm: 750,
-            },
-          ],
-        },
-        maxOverhangMm: 0,
-        maxReachMm: 750,
-      },
-    ]),
+    location: `on Table 1, ${x / STUD_LDU} studs from the left and ${z / STUD_LDU + 32} studs from the back`,
   };
 }
 

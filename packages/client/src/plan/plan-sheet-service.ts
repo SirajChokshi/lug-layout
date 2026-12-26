@@ -130,12 +130,39 @@ function escapedForPattern(text: string): string {
 
 interface SheetName {
   readonly label: string;
+  readonly plain: string;
   readonly onSheet: string;
 }
 
 const NOT_FOLLOWED_BY_A_LETTER_OR_DIGIT = "(?![\\p{L}\\p{N}])";
+const TRACK_POINT_LEAD =
+  /^(Open end of |Dead-end siding of |Two ends of |\d+ ends of |Reversing loop through |Powered and unpowered rails in one loop through |)/u;
+
+function listNames(names: ReadonlyArray<string>): string {
+  return names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+}
 
 function onSheetNames(issue: PlanIssue, sheetNameOf: ReadonlyMap<string, SheetName>): string {
+  if (
+    issue.rule === "trackOpenEnd" ||
+    issue.rule === "trackJoin" ||
+    issue.rule === "trackReversing" ||
+    issue.rule === "trackMixedPower"
+  ) {
+    const lead = TRACK_POINT_LEAD.exec(issue.message)?.[0] ?? "";
+    const keys = issue.message.startsWith("Two ends of ")
+      ? issue.placements.slice(0, 1)
+      : issue.placements;
+    const entries = keys.map((key) => sheetNameOf.get(placementKeyText(key)));
+    if (entries.length > 0 && entries.every((entry) => entry !== undefined)) {
+      const plain = listNames(entries.map((entry) => entry.plain));
+      if (issue.message.startsWith(plain, lead.length)) {
+        return `${lead}${listNames(entries.map((entry) => entry.onSheet))}${issue.message.slice(lead.length + plain.length)}`;
+      }
+    }
+  }
   const onSheet = new Map(
     issue.placements.flatMap((key) => {
       const name = sheetNameOf.get(placementKeyText(key));
@@ -387,6 +414,7 @@ export class PlanSheetService implements IPlanSheetService {
       numberOf.set(placementKeyText(rows.keyOf(row)), number);
       sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
         label: plans.locatedLabel(row, planId),
+        plain: rows.plainLabelOf(row),
         onSheet: `${number} · ${name}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];

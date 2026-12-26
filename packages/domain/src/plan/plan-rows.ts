@@ -24,6 +24,17 @@ export const LABEL_NUMBERED = 1;
 export const LABEL_NAMED = 2;
 
 const SEGMENTS = 2;
+const MODULE_CELL_LDU = 640;
+const MAX_MODULE_CELLS = 16;
+
+const NO_MODULES: ReadonlyArray<number> = [];
+
+interface ModuleIndex {
+  readonly cells: Map<string, number[]>;
+  readonly large: number[];
+  readonly order: Map<number, number>;
+  readonly first: number;
+}
 const INITIAL_ROWS = 64;
 const INITIAL_SLOTS = 128;
 
@@ -176,10 +187,12 @@ export class PlanRows {
   private freeCount = 0;
   private allocated = 0;
   private readonly models = new IdTable(INITIAL_SLOTS);
+  private moduleIndex: ModuleIndex | null = null;
   private trackRows = new Int32Array(INITIAL_ROWS).fill(NO_ROW);
   private readonly strings = new StringTable();
 
   add(segment: number, source: number, rank: number): number {
+    this.moduleIndex = null;
     const row = this.allocate();
     this.segment[row] = segment;
     this.source[row] = source;
@@ -202,6 +215,7 @@ export class PlanRows {
   }
 
   remove(row: number): void {
+    this.moduleIndex = null;
     this.order.unlink(this, row);
     const source = this.source[row] ?? 0;
     if (this.segment[row] === TRACK_SEGMENT) this.trackRows[source] = NO_ROW;
@@ -215,6 +229,7 @@ export class PlanRows {
   }
 
   clear(): void {
+    this.moduleIndex = null;
     this.order.clear();
     this.models.clear();
     this.trackRows.fill(NO_ROW);
@@ -241,6 +256,7 @@ export class PlanRows {
   }
 
   write(row: number, slot: number, ref: string, labelKind: number, labelBase: string): void {
+    this.moduleIndex = null;
     this.slot[row] = slot;
     this.ref[row] = this.strings.intern(ref);
     this.labelKind[row] = labelKind;
@@ -278,36 +294,77 @@ export class PlanRows {
     };
   }
 
+  private modules(): ModuleIndex {
+    if (this.moduleIndex !== null) return this.moduleIndex;
+    const cells = new Map<string, number[]>();
+    const large: number[] = [];
+    const order = new Map<number, number>();
+    let first = NO_ROW;
+    for (let row = this.first(); row !== NO_ROW; row = this.after(row)) {
+      if (this.segment[row] !== MODEL_SEGMENT) break;
+      if (first === NO_ROW) first = row;
+      order.set(row, order.size);
+      const at = row * BOX_STRIDE;
+      const minX = Math.floor((this.box[at] ?? Number.NaN) / MODULE_CELL_LDU);
+      const minZ = Math.floor((this.box[at + 2] ?? Number.NaN) / MODULE_CELL_LDU);
+      const maxX = Math.floor((this.box[at + 3] ?? Number.NaN) / MODULE_CELL_LDU);
+      const maxZ = Math.floor((this.box[at + 5] ?? Number.NaN) / MODULE_CELL_LDU);
+      const count = (maxX - minX + 1) * (maxZ - minZ + 1);
+      if (!(count <= MAX_MODULE_CELLS)) {
+        if (Number.isFinite(count)) large.push(row);
+        continue;
+      }
+      for (let cx = minX; cx <= maxX; cx++) {
+        for (let cz = minZ; cz <= maxZ; cz++) {
+          const key = `${cx}:${cz}`;
+          const cell = cells.get(key);
+          if (cell === undefined) cells.set(key, [row]);
+          else cell.push(row);
+        }
+      }
+    }
+    this.moduleIndex = { cells, large, order, first };
+    return this.moduleIndex;
+  }
+
   moduleAt(
     x: number,
     z: number,
     self = NO_ROW,
     bottom = Number.POSITIVE_INFINITY,
   ): LocationArea | null {
+    const index = this.modules();
     let found = NO_ROW;
     let foundArea = -1;
     let foundBottom = Number.POSITIVE_INFINITY;
-    let first = NO_ROW;
-    for (let row = this.first(); row !== NO_ROW; row = this.after(row)) {
-      if (this.segment[row] !== MODEL_SEGMENT) continue;
-      if (first === NO_ROW || (this.rank[row] ?? 0) < (this.rank[first] ?? 0)) first = row;
-      if (row === self) continue;
-      const at = row * BOX_STRIDE;
-      const minX = this.box[at] ?? Number.NaN;
-      const minY = this.box[at + 1] ?? Number.NaN;
-      const minZ = this.box[at + 2] ?? Number.NaN;
-      const maxX = this.box[at + 3] ?? Number.NaN;
-      const maxZ = this.box[at + 5] ?? Number.NaN;
-      if (!(x >= minX && x <= maxX && z >= minZ && z <= maxZ && minY < bottom)) continue;
-      const area = (maxX - minX) * (maxZ - minZ);
-      if (minY < foundBottom || (minY === foundBottom && area > foundArea)) {
-        found = row;
-        foundArea = area;
-        foundBottom = minY;
+    const cell =
+      index.cells.get(`${Math.floor(x / MODULE_CELL_LDU)}:${Math.floor(z / MODULE_CELL_LDU)}`) ??
+      NO_MODULES;
+    for (const candidates of [cell, index.large]) {
+      for (const row of candidates) {
+        if (row === self) continue;
+        const at = row * BOX_STRIDE;
+        const minX = this.box[at] ?? Number.NaN;
+        const minY = this.box[at + 1] ?? Number.NaN;
+        const minZ = this.box[at + 2] ?? Number.NaN;
+        const maxX = this.box[at + 3] ?? Number.NaN;
+        const maxZ = this.box[at + 5] ?? Number.NaN;
+        if (!(x >= minX && x <= maxX && z >= minZ && z <= maxZ && minY < bottom)) continue;
+        const area = (maxX - minX) * (maxZ - minZ);
+        const earlier =
+          found !== NO_ROW && (index.order.get(row) ?? 0) < (index.order.get(found) ?? 0);
+        if (
+          minY < foundBottom ||
+          (minY === foundBottom && (area > foundArea || (area === foundArea && earlier)))
+        ) {
+          found = row;
+          foundArea = area;
+          foundBottom = minY;
+        }
       }
     }
     if (found !== NO_ROW) return this.areaOf(found);
-    return first === NO_ROW ? null : this.areaOf(first);
+    return index.first === NO_ROW || index.first === self ? null : this.areaOf(index.first);
   }
 
   locatedLabelOf(row: number, regions: ReadonlyArray<PlanRegion>): string {

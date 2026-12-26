@@ -144,6 +144,7 @@ export interface PlanPlacementsView {
   refOf(row: number): string;
   nameOf(row: number): string;
   labelOf(row: number): string;
+  plainLabelOf(row: number): string;
   keyOf(row: number): PlacementKey;
   minX(row: number): number;
   minY(row: number): number;
@@ -225,6 +226,7 @@ export interface IPlanService {
   placementCount(): number;
   placements(): PlanPlacementsView;
   location(x: number, z: number, planId?: string): string;
+  placedModelLocation(modelId: number, x: number, z: number): string;
   locatedLabel(row: number, planId?: string): string;
   materialize(): PlanStateDump;
   apply(delta: PlanDelta): void;
@@ -684,6 +686,7 @@ export class PlanService implements IPlanService {
       refOf: (row) => rows.refOf(row),
       nameOf: (row) => rows.nameOf(row),
       labelOf: (row) => this.locatedLabel(row),
+      plainLabelOf: (row) => rows.labelOf(row),
       keyOf: (row) => rows.keyOf(row),
       minX: (row) => this.edge(row, BOX_MIN_X, "minX"),
       minY: (row) => this.edge(row, BOX_MIN_Y, "minY"),
@@ -916,6 +919,16 @@ export class PlanService implements IPlanService {
   location(x: number, z: number, planId?: string): string {
     const rows = this.evaluation.rows;
     return locationText(x, z, this.locationRegions(planId), (px, pz) => rows.moduleAt(px, pz));
+  }
+
+  placedModelLocation(modelId: number, x: number, z: number): string {
+    const rows = this.evaluation.rows;
+    const self = rows.find(MODEL_SEGMENT, modelId);
+    if (self === NO_ROW) return this.location(x, z);
+    const bottom = rows.box[self * BOX_STRIDE + BOX_MIN_Y] ?? Number.NaN;
+    return locationText(x, z, this.locationRegions(), (px, pz) =>
+      rows.moduleAt(px, pz, self, Number.isFinite(bottom) ? bottom : Number.NEGATIVE_INFINITY),
+    );
   }
 
   locatedLabel(row: number, planId?: string): string {
