@@ -9083,568 +9083,33 @@ function withStaleIdentification(loader: IPartBundleLoader, set: string): IPartB
   });
 }
 
-describe("a piece taken out of a palette set carries the set's recorded errata and identification", () => {
-  it.each(["2150-1", "10264-1"])(
-    "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
-    async (set) => {
-      declarePinnedSetParts(set);
-      const pinned = servingPinnedOmrFiles();
-      try {
-        const repository = new MemoryRepository();
-        const { editor, backend, catalog } = await startSeatingEditor(repository, [set]);
-        const item = `omr:${set}`;
-        await loadCatalogItem(catalog, item);
-        await settledPlacer(editor, backend)(item, 0, 0);
-        editor.chooseItem(null);
-        const [placed] = placedRefs(editor);
-        if (!placed) throw new Error(`${set} wasn't placed`);
-        const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
-        const onSet = [0, 100, -100, 200, -200]
-          .flatMap((dx) =>
-            [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
-          )
-          .find((point) => {
-            editor.chooseItem(null);
-            clickGround(editor, backend, point.x, point.z);
-            return editor.snapshot().selection !== null;
-          });
-        if (!onSet) throw new Error(`no point selects ${set}`);
-        if (editor.snapshot().selection?.primary.kind !== "model") {
-          clickGround(editor, backend, onSet.x, onSet.z);
-        }
-        const whole = editor.snapshot().selection?.primary;
-        const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
-        editor.selectInAssembly(first ?? -1);
-
-        const tookOut = await editor.takeOutSelected(0);
-
-        const after = placedRefs(editor);
-        const rows = await placedRows(catalog, after);
-        await vi.waitFor(() =>
-          expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
-        );
-        const reopened = await startSeatingEditor(repository, [set]);
-        await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
-          timeout: 240_000,
-        });
-        await loadCatalogItem(reopened.catalog, item);
-        const reopenedCopy = await reopened.catalog.load(reopened.catalog.itemRefId(item) ?? -1);
-        const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
-        expect({
-          tookOut,
-          refusal: editor.snapshot().selectionRefusal,
-          refs: after.map(({ ref }) => ref),
-          poses: after.map(poseOfPlacement),
-          rows,
-          reopened: {
-            placed: placedRefs(reopened.editor).toSorted(byRef),
-            rows: await placedRows(reopened.catalog, placedRefs(reopened.editor)),
-          },
-        }).toEqual({
-          tookOut: true,
-          refusal: null,
-          refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
-          poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
-          rows: instanceRows(bundleCopy),
-          reopened: {
-            placed: after.toSorted(byRef),
-            rows: instanceRows(reopenedCopy),
-          },
-        });
-      } finally {
-        pinned.mockRestore();
-      }
-    },
-    480_000,
-  );
-
-  it("draws the custom parts 10218-1's bundle leaves out in the set's own loose parts, as its imported file does, and keeps them in the loose parts taken out of it", async () => {
-    const set = "10218-1";
+it.each(["2150-1", "10264-1"])(
+  "takes a piece out of a placed %s from its pinned file so that the rest and the piece stand where the set stood and hold exactly the bundle copy's parts, colours and poses, and reopens the world with the same pieces still corrected",
+  async (set) => {
     declarePinnedSetParts(set);
     const pinned = servingPinnedOmrFiles();
     try {
-      const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
-      const item = `omr:${set}`;
-      const bytes = new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES)));
-      const imported = await importUserFile(editor, `${set}.mpd`, bytes);
-      const palette = await catalog.merged(await loadCatalogItem(catalog, item));
-      const file = await loadCatalogItem(catalog, imported);
-      const custom = (placeable: Placeable): number =>
-        Array.from(placeable.parts.partIndex.subarray(0, placeable.parts.count)).filter((part) =>
-          isCustomPartId(catalog.parts()[part]?.id ?? ""),
-        ).length;
-      await settledPlacer(editor, backend)(item, 0, 0);
-      editor.chooseItem(null);
-      const placed = placedRefs(editor).find(({ ref }) => ref === item);
-      if (!placed) throw new Error(`${set} wasn't placed`);
-      clickGround(editor, backend, placed.x, placed.z);
-      if (editor.snapshot().selection?.primary.kind !== "model") {
-        clickGround(editor, backend, placed.x, placed.z);
-      }
-      const loose = looseNodeHoldingCustom(catalog, palette);
-      editor.selectInAssembly(loose);
-
-      const tookOut = await editor.takeOutSelected(0);
-
-      const after = placedRefs(editor).filter(({ ref }) => ref.startsWith(PIECE_REF_PREFIX));
-      const taken = after.find(({ ref }) => !ref.startsWith(`${PIECE_REF_PREFIX}w-`));
-      const takenModel =
-        taken === undefined ? null : await catalog.load(catalog.itemRefId(taken.ref) ?? -1);
-      expect({
-        paletteCustom: custom(palette),
-        fileCustom: custom(file),
-        listedParts: catalog.itemView(item)?.parts,
-        paletteParts: palette.parts.count,
-        fileParts: file.parts.count,
-        tookOut,
-        takenCustom: takenModel === null ? 0 : custom(takenModel),
-      }).toEqual({
-        paletteCustom: 2,
-        fileCustom: 2,
-        listedParts: 2044,
-        paletteParts: 2044,
-        fileParts: 2044,
-        tookOut: true,
-        takenCustom: 1,
-      });
-    } finally {
-      pinned.mockRestore();
-    }
-  }, 480_000);
-
-  it("draws the custom chimney a synthetic palette kiosk's bundle leaves out, and keeps it in the loose parts taken out of that kiosk", async () => {
-    const { editor, backend, catalog } = await startEditor(
-      [PLACEABLE_SET],
-      undefined,
-      [],
-      (bound) => {
-        const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
-        bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-        bound
-          .rebind(MODEL_IMPORTER)
-          .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
-      },
-    );
-    const item = `generated:${SYNTHETIC_KIOSK}`;
-    const kiosk = await catalog.merged(await loadCatalogItem(catalog, item));
-    const custom = (placeable: Placeable | null): ReadonlyArray<string> =>
-      placeable === null
-        ? []
-        : Array.from(placeable.parts.partIndex.subarray(0, placeable.parts.count))
-            .map((part, i) => ({ id: catalog.parts()[part]?.id ?? "", i }))
-            .filter(({ id }) => isCustomPartId(id))
-            .map(({ id, i }) => {
-              const matrix = [
-                ...placeable.partTransforms.matrices.subarray(i * 12, i * 12 + 12),
-              ].map((v) => v + 0);
-              return `${id} ${matrix.join(" ")}`;
-            });
-    await settledPlacer(editor, backend)(item, 0, 0);
-    editor.chooseItem(null);
-    const placed = placedRefs(editor).find(({ ref }) => ref === item);
-    if (!placed) throw new Error(`${SYNTHETIC_KIOSK} wasn't placed`);
-    clickGround(editor, backend, placed.x, placed.z);
-    if (editor.snapshot().selection?.primary.kind !== "model") {
-      clickGround(editor, backend, placed.x, placed.z);
-    }
-    editor.selectInAssembly(looseNodeHoldingCustom(catalog, kiosk));
-
-    const tookOut = await editor.takeOutSelected(0);
-
-    const after = placedRefs(editor).filter(({ ref }) => ref.startsWith(PIECE_REF_PREFIX));
-    const taken = after.find(({ ref }) => !ref.startsWith(`${PIECE_REF_PREFIX}w-`));
-    const takenModel =
-      taken === undefined ? null : await catalog.load(catalog.itemRefId(taken.ref) ?? -1);
-    const kioskCustom = custom(kiosk);
-    expect({
-      listedParts: catalog.itemView(item)?.parts,
-      kioskParts: kiosk.parts.count,
-      kioskCustom: kioskCustom.length,
-      kioskChimneyOnStud: kioskCustom.map((row) => row.split(" ")[4]),
-      tookOut,
-      takenCustom: custom(takenModel),
-    }).toEqual({
-      listedParts: 3,
-      kioskParts: 3,
-      kioskCustom: 1,
-      kioskChimneyOnStud: ["0"],
-      tookOut: true,
-      takenCustom: kioskCustom,
-    });
-  }, 240_000);
-
-  it("keeps the kiosk's selected back loose parts selected through the swap that adds its custom chimney inside the front", async () => {
-    const k = await gatedKiosk({ record: chimneyInWall });
-    selectAt(k.editor, k.backend, k.placed.x, k.placed.z);
-    const assembly = k.catalog.assembly(k.kiosk());
-    const back = nodeNamed(k.catalog, k.kiosk(), "back.ldr");
-    const loose = assembly.children(back).find((node) => assembly.kindOf(node) === "loose");
-    if (loose === undefined) throw new Error("the kiosk's back has no loose parts");
-    k.editor.selectInAssembly(loose);
-    const waiting = selectedPiece(k.editor);
-
-    await k.merged();
-    const swapped = selectedPiece(k.editor);
-
-    expect({ waiting, swapped }).toEqual({
-      waiting: {
-        label: "Loose parts",
-        of: expect.any(String),
-        path: [expect.any(String), expect.stringMatching(/back/i), "Loose parts"],
-      },
-      swapped: waiting,
-    });
-  }, 240_000);
-
-  it.each([
-    ["move", "finish"],
-    ["move", "cancel"],
-    ["paste", "finish"],
-    ["paste", "cancel"],
-    ["box", "finish"],
-    ["box", "cancel"],
-  ] as const)(
-    "holds back a kiosk's custom chimney while a %s gesture runs and adds it once after the gesture's %s",
-    async (gesture, ending) => {
-      const k = await gatedKiosk();
-      const { editor, backend } = k;
-      let swaps = 0;
-      k.catalog.onSwap(() => {
-        swaps++;
-      });
-      selectAt(editor, backend, k.placed.x, k.placed.z);
-      if (gesture === "paste") {
-        editor.copySelection();
-        editor.pasteClipboard();
-        backend.aim(k.placed.x + 400, k.placed.z);
-        editor.pointerMove(0, 0);
-      } else if (gesture === "box") {
-        clickGround(editor, backend, -900, -900);
-        backend.aim(0, 0);
-        editor.selectDragStart(...ndcOf([-600, -600]), false);
-        editor.selectDragMove(...ndcOf([600, 600]));
-      } else {
-        backend.aim(k.placed.x, k.placed.z);
-        editor.selectDragStart(0, 0, false);
-        backend.aim(k.placed.x + 200, k.placed.z);
-        editor.selectDragMove(0, 0);
-      }
-      const running = editor.snapshot().gesture?.kind;
-      k.gate.resolve();
-      await vi.waitFor(() => expect(swaps).toBe(1), { timeout: 60_000 });
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const during = { custom: k.custom(), gesture: editor.snapshot().gesture?.kind };
-
-      if (ending === "cancel") editor.cancelGesture();
-      else if (gesture === "paste") editor.click(0, 0, 0);
-      else if (gesture === "box") editor.selectDragEnd(...ndcOf([600, 600]), 0);
-      else editor.selectDragEnd(0, 0, 0);
-      await vi.waitFor(() => expect(k.custom()).toBeGreaterThan(0), { timeout: 60_000 });
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      const copies = placedRefs(editor).length;
-      const after = k.custom();
-      const selected = editor.snapshot().selection?.primary.kind ?? null;
-      const before = placedRefs(editor).map((ref) => ref.z);
-      if (selected !== null) editor.moveSelectionBy(0, 200, 0);
-      const moved = placedRefs(editor).some((ref, i) => ref.z !== before[i]);
-      if (selected === null) editor.selectAll();
-      editor.deleteSelection(0);
-      const left = placedRefs(editor).length;
-
-      expect({ running, during, after, copies, selected, moved, left }).toEqual({
-        running: gesture,
-        during: { custom: 0, gesture },
-        after: copies,
-        copies: gesture === "paste" && ending === "finish" ? 2 : 1,
-        selected: gesture === "box" && ending === "cancel" ? null : "model",
-        moved: !(gesture === "box" && ending === "cancel"),
-        left: gesture === "paste" && ending === "finish" ? 1 : 0,
-      });
-    },
-    240_000,
-  );
-
-  it("retries a kiosk's failed custom-part merge at idle, and after a swap fails twice keeps the placed kiosk and the catalog on the bundle's parts and tells the builder until a take-out retries it", async () => {
-    let importFailures = 1;
-    const retried = await gatedKiosk({ importFails: () => importFailures-- > 0 });
-    await retried.merged();
-    const afterIdle = { custom: retried.custom(), imports: retried.imports.count };
-
-    const k = await gatedKiosk();
-    const load = k.tables.load.bind(k.tables);
-    let failing = true;
-    k.tables.load = (placeable, fresh) =>
-      failing && fresh
-        ? Promise.reject(new Error("its connectors can't be read"))
-        : load(placeable, fresh);
-    k.gate.resolve();
-    await vi.waitFor(() => expect(k.editor.snapshot().catalogError).not.toBeNull(), {
-      timeout: 60_000,
-    });
-    const failed = {
-      placed: k.custom(),
-      catalog: k.kiosk().parts.count,
-      message: k.editor.snapshot().catalogError,
-    };
-
-    failing = false;
-    selectAt(k.editor, k.backend, k.placed.x, k.placed.z);
-    k.editor.selectInAssembly(nodeNamed(k.catalog, k.kiosk(), "kiosk-wall.ldr"));
-    const tookOut = await k.editor.takeOutSelected(0);
-    await vi.waitFor(() => expect(k.kiosk().parts.count).toBe(3), { timeout: 60_000 });
-
-    expect({ afterIdle, failed, tookOut, restCustom: k.custom() }).toEqual({
-      afterIdle: { custom: 1, imports: 2 },
-      failed: {
-        placed: 0,
-        catalog: 2,
-        message: expect.stringContaining("custom parts can't be added"),
-      },
-      tookOut: true,
-      restCustom: 1,
-    });
-  }, 240_000);
-
-  it("keeps a kiosk's compiled custom parts under the compiler and the bundle that made them", async () => {
-    const stored = new Map<string, Uint8Array<ArrayBuffer>>();
-    const assets: IAssetCache = {
-      get: (key) => Promise.resolve(stored.get(key)),
-      put: (key, bytes) => {
-        stored.set(key, Uint8Array.from(bytes));
-        return Promise.resolve();
-      },
-      clear: () => {
-        stored.clear();
-        return Promise.resolve();
-      },
-    };
-    const session = async (compiler: string, bundleVersion: string): Promise<number> => {
-      const k = await gatedKiosk({ assets, compiler, bundleVersion });
-      await k.merged();
-      return k.imports.count;
-    };
-    const first = await session("compiler-a", "00000000000000aa");
-    const same = await session("compiler-a", "00000000000000aa");
-    const otherCompiler = await session("compiler-b", "00000000000000aa");
-    const otherBundle = await session("compiler-a", "00000000000000bb");
-    const keys = [...stored.keys()].filter((key) => key.startsWith("undrawn-parts/"));
-
-    expect({ first, same, otherCompiler, otherBundle, keys: keys.length }).toEqual({
-      first: 1,
-      same: 0,
-      otherCompiler: 1,
-      otherBundle: 1,
-      keys: 3,
-    });
-  }, 240_000);
-
-  it("rests a kiosk on its custom chimney before the chimney merges, and the kiosk doesn't jump when it does", async () => {
-    const k = await gatedKiosk({ record: restingOnChimney });
-    const base = (): ReadonlyArray<number> =>
-      [...k.kiosk().parts.matrices.subarray(0, 12)].map((v) => v + 0);
-    const waiting = { base: base(), frame: [...k.kiosk().frameShift] };
-
-    await k.merged();
-
-    expect({
-      waitingFrame: waiting.frame[1],
-      swapped: { base: base(), frame: [...k.kiosk().frameShift] },
-    }).toEqual({
-      waitingFrame: 28.03125,
-      swapped: waiting,
-    });
-  }, 240_000);
-
-  it("draws the swapped kiosk in the plan at its chimney's depth, as a kiosk merged before it was placed", async () => {
-    const swapped = await stackedKiosk(false);
-    const mergedFirst = await stackedKiosk(true);
-
-    expect(swapped).toEqual(mergedFirst);
-    expect(swapped.heights).toHaveLength(2);
-  }, 240_000);
-
-  it("finds the overlap with a neighbour standing where a kiosk's custom chimney lands once the chimney merges, and tells the builder", async () => {
-    const k = await gatedKiosk();
-    const { planId } = k.plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
-    await settledPlacer(k.editor, k.backend)(k.item, k.placed.x, k.placed.z);
-    k.editor.chooseItem(null);
-    const overlaps = (): ReadonlyArray<string> =>
-      k.plans
-        .issues(planId)
-        .filter((issue) => issue.rule === "overlap")
-        .map((issue) => issue.message);
-    await vi.waitFor(() => expect(k.plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
-    const waiting = { copies: placedRefs(k.editor).length, overlaps: overlaps() };
-
-    k.gate.resolve();
-    await vi.waitFor(() => expect(k.custom()).toBe(2), { timeout: 60_000 });
-    await vi.waitFor(() => expect(overlaps().length).toBeGreaterThan(0), { timeout: 60_000 });
-    await vi.waitFor(() => expect(k.plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
-
-    expect({ waiting, merged: overlaps().length > 0 }).toEqual({
-      waiting: { copies: 2, overlaps: [] },
-      merged: true,
-    });
-  }, 240_000);
-
-  it("returns a kiosk's bundle-drawn set to a pick made while its merged connectors are still loading", async () => {
-    const k = await gatedKiosk();
-    const load = k.tables.load.bind(k.tables);
-    const rebuild = Promise.withResolvers<void>();
-    let rebuilding = false;
-    k.tables.load = (placeable, fresh) => {
-      if (!fresh) return load(placeable, fresh);
-      rebuilding = true;
-      return rebuild.promise.then(() => load(placeable, fresh));
-    };
-    k.gate.resolve();
-    await vi.waitFor(() => expect(rebuilding).toBe(true), { timeout: 60_000 });
-    const refId = k.catalog.itemRefId(k.item) ?? -1;
-    const picked = await k.catalog.load(refId);
-    const during = { parts: picked.parts.count, placed: k.custom() };
-    rebuild.resolve();
-    await vi.waitFor(() => expect(k.custom()).toBe(1), { timeout: 60_000 });
-    const after = await k.catalog.load(refId);
-
-    expect({ during, after: after.parts.count }).toEqual({
-      during: { parts: 2, placed: 0 },
-      after: 3,
-    });
-  }, 240_000);
-
-  it("holds and places a synthetic palette kiosk from its bundle parts while its custom chimney compiles, then swaps the chimney into the same placement, the held ghost and its connector tables", async () => {
-    const gate = Promise.withResolvers<void>();
-    let held = 0;
-    const { editor, backend, catalog, container } = await startEditor(
-      [PLACEABLE_SET],
-      undefined,
-      [],
-      (bound) => {
-        const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
-        bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-        const importer = new InThreadModelImporter(loader, servedConnectors(loader));
-        const importText = importer.importText.bind(importer);
-        importer.importText = async (...args: Parameters<InThreadModelImporter["importText"]>) => {
-          if (args[0] === "undrawn-parts.ldr") {
-            held++;
-            await gate.promise;
-          }
-          return importText(...args);
-        };
-        bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
-      },
-    );
-    const tables = container.get(CONNECTOR_TABLES);
-    const item = `generated:${SYNTHETIC_KIOSK}`;
-    const placedParts = (): ReadonlyArray<string> =>
-      [...backend.chunks.values()].flatMap((chunk) =>
-        Array.from(chunk.partIndex.subarray(0, chunk.count), (part) => backend.partIds[part] ?? ""),
-      );
-    const placedBase = (): ReadonlyArray<number> =>
-      [...kiosk().parts.matrices.subarray(0, 12)].map((v) => v + 0);
-    const kiosk = (): Placeable => {
-      const placeable = catalog.placeables()[catalog.itemRefId(item) ?? -1];
-      if (!placeable) throw new Error(`${SYNTHETIC_KIOSK} isn't loaded`);
-      return placeable;
-    };
-    const tableParts = (): ReadonlyArray<string> => {
-      const loaded = tables.loaded(kiosk());
-      if (loaded === null) return [];
-      return loaded.tables.flatMap((table, part) =>
-        table === null ? [] : [catalog.parts()[part]?.id ?? ""],
-      );
-    };
-    const chimneyIndex = (): number => {
-      const { partIndex, count } = kiosk().partTransforms;
-      for (let i = 0; i < count; i++) {
-        const part = partIndex[i] ?? -1;
-        if (isCustomPartId(catalog.parts()[part]?.id ?? "")) return part;
-      }
-      return -1;
-    };
-    const tablesCoverChimney = (): boolean =>
-      (tables.loaded(kiosk())?.tables.length ?? 0) > chimneyIndex() && chimneyIndex() >= 0;
-
-    const placing = settledPlacer(editor, backend)(item, 0, 0).then(() => "placed");
-    const stalled = new Promise<string>((resolve) => setTimeout(() => resolve("stalled"), 20_000));
-    const outcome = await Promise.race([placing, stalled]);
-    if (outcome !== "placed") {
-      gate.resolve();
-      await placing;
-    }
-    expect(outcome).toBe("placed");
-    const [before] = placedRefs(editor);
-    if (!before) throw new Error(`${SYNTHETIC_KIOSK} wasn't placed`);
-    await vi.waitFor(() => expect(held).toBe(1));
-    const waiting = {
-      base: placedBase(),
-      placed: placedParts().length,
-      placedCustom: customCount(placedParts()),
-      held: editor.snapshot().activeItem,
-      ghost: backend.ghostParts.length,
-      ghostCustom: customCount(backend.ghostParts),
-    };
-
-    gate.resolve();
-    await vi.waitFor(() => expect(customCount(placedParts())).toBe(1), { timeout: 60_000 });
-    await vi.waitFor(() => expect(customCount(backend.ghostParts)).toBe(1));
-    await vi.waitFor(() => expect(tablesCoverChimney()).toBe(true));
-    const chimney = await catalog.partConnectorRecord(item, chimneyIndex());
-
-    expect({
-      waiting,
-      swapped: {
-        base: placedBase(),
-        placement: placedRefs(editor),
-        placed: placedParts().length,
-        placedCustom: customCount(placedParts()),
-        held: editor.snapshot().activeItem,
-        ghost: backend.ghostParts.length,
-        ghostCustom: customCount(backend.ghostParts),
-        model: kiosk().parts.count,
-        tablesCoverChimney: tablesCoverChimney(),
-        chimneyHasTable: tableParts().some(isCustomPartId) === (chimney.kind === "record"),
-      },
-    }).toEqual({
-      waiting: {
-        base: waiting.base,
-        placed: 2,
-        placedCustom: 0,
-        held: item,
-        ghost: 2,
-        ghostCustom: 0,
-      },
-      swapped: {
-        base: waiting.base,
-        placement: [before],
-        placed: 3,
-        placedCustom: 1,
-        held: item,
-        ghost: 3,
-        ghostCustom: 1,
-        model: 3,
-        tablesCoverChimney: true,
-        chimneyHasTable: true,
-      },
-    });
-  }, 240_000);
-
-  it("takes a piece out of a placed 10218-1, whose recorded identification counts its custom hoses too, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
-    const set = "10218-1";
-    declarePinnedSetParts(set);
-    const pinned = servingPinnedOmrFiles();
-    try {
-      const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+      const repository = new MemoryRepository();
+      const { editor, backend, catalog } = await startSeatingEditor(repository, [set]);
       const item = `omr:${set}`;
       await loadCatalogItem(catalog, item);
       await settledPlacer(editor, backend)(item, 0, 0);
       editor.chooseItem(null);
       const [placed] = placedRefs(editor);
       if (!placed) throw new Error(`${set} wasn't placed`);
-      const bundleCopy = await catalog.merged(await catalog.load(catalog.itemRefId(item) ?? -1));
-      clickGround(editor, backend, placed.x, placed.z);
+      const bundleCopy = await catalog.load(catalog.itemRefId(item) ?? -1);
+      const onSet = [0, 100, -100, 200, -200]
+        .flatMap((dx) =>
+          [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
+        )
+        .find((point) => {
+          editor.chooseItem(null);
+          clickGround(editor, backend, point.x, point.z);
+          return editor.snapshot().selection !== null;
+        });
+      if (!onSet) throw new Error(`no point selects ${set}`);
       if (editor.snapshot().selection?.primary.kind !== "model") {
-        clickGround(editor, backend, placed.x, placed.z);
+        clickGround(editor, backend, onSet.x, onSet.z);
       }
       const whole = editor.snapshot().selection?.primary;
       const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
@@ -9653,86 +9118,617 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
       const tookOut = await editor.takeOutSelected(0);
 
       const after = placedRefs(editor);
-      const [pieceRows = [], restRows = []] = await Promise.all(
-        after.map(async ({ ref }) =>
-          instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1)),
-        ),
+      const rows = await placedRows(catalog, after);
+      await vi.waitFor(() =>
+        expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
       );
+      const reopened = await startSeatingEditor(repository, [set]);
+      await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
+        timeout: 240_000,
+      });
+      await loadCatalogItem(reopened.catalog, item);
+      const reopenedCopy = await reopened.catalog.load(reopened.catalog.itemRefId(item) ?? -1);
       const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
       expect({
         tookOut,
         refusal: editor.snapshot().selectionRefusal,
         refs: after.map(({ ref }) => ref),
         poses: after.map(poseOfPlacement),
-        pieceHoldsSome: pieceRows.length > 0,
-        inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
-        missing: rowsWithout(instanceRows(bundleCopy), [...pieceRows, ...restRows]),
+        rows,
+        reopened: {
+          placed: placedRefs(reopened.editor).toSorted(byRef),
+          rows: await placedRows(reopened.catalog, placedRefs(reopened.editor)),
+        },
       }).toEqual({
         tookOut: true,
         refusal: null,
         refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
         poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
-        pieceHoldsSome: true,
-        inBoth: [],
-        missing: [],
-      });
-    } finally {
-      pinned.mockRestore();
-    }
-  }, 480_000);
-
-  it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
-    const set = "10264-1";
-    declarePinnedSetParts(set);
-    const pinned = servingPinnedOmrFiles();
-    try {
-      const { editor, backend, catalog } = await startEditor(
-        [set],
-        new BundleDirectoryFetcher(),
-        [],
-        (bound) => {
-          const loader = withStaleIdentification(bound.get(PART_BUNDLE_LOADER), set);
-          bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
-          const records = {
-            read: (partId: string) => loader.readPartConnectors("standard", partId),
-          };
-          bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
-          bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+        rows: instanceRows(bundleCopy),
+        reopened: {
+          placed: after.toSorted(byRef),
+          rows: instanceRows(reopenedCopy),
         },
-      );
-      const item = `omr:${set}`;
-      await loadCatalogItem(catalog, item);
-      await settledPlacer(editor, backend)(item, 0, 0);
-      editor.chooseItem(null);
-      const before = placedRefs(editor);
-      const [placed] = before;
-      if (!placed) throw new Error(`${set} wasn't placed`);
-      clickGround(editor, backend, placed.x, placed.z);
-      if (editor.snapshot().selection?.primary.kind !== "model") {
-        clickGround(editor, backend, placed.x, placed.z);
-      }
-      const whole = editor.snapshot().selection?.primary;
-      const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
-      editor.selectInAssembly(first ?? -1);
-
-      const tookOut = await editor.takeOutSelected(0);
-
-      expect({
-        tookOut,
-        refusal: editor.snapshot().selectionRefusal,
-        placed: placedRefs(editor),
-      }).toEqual({
-        tookOut: false,
-        refusal: expect.stringMatching(
-          /^.+ stays in 10264-1 Corner Garage \(2019\): brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
-        ),
-        placed: before,
       });
     } finally {
       pinned.mockRestore();
     }
-  }, 480_000);
-});
+  },
+  480_000,
+);
+
+it("draws the custom parts 10218-1's bundle leaves out in the set's own loose parts, as its imported file does, and keeps them in the loose parts taken out of it", async () => {
+  const set = "10218-1";
+  declarePinnedSetParts(set);
+  const pinned = servingPinnedOmrFiles();
+  try {
+    const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+    const item = `omr:${set}`;
+    const bytes = new Uint8Array(await readFile(new URL(`${set}.mpd`, PINNED_OMR_FILES)));
+    const imported = await importUserFile(editor, `${set}.mpd`, bytes);
+    const palette = await catalog.merged(await loadCatalogItem(catalog, item));
+    const file = await loadCatalogItem(catalog, imported);
+    const custom = (placeable: Placeable): number =>
+      Array.from(placeable.parts.partIndex.subarray(0, placeable.parts.count)).filter((part) =>
+        isCustomPartId(catalog.parts()[part]?.id ?? ""),
+      ).length;
+    await settledPlacer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const placed = placedRefs(editor).find(({ ref }) => ref === item);
+    if (!placed) throw new Error(`${set} wasn't placed`);
+    clickGround(editor, backend, placed.x, placed.z);
+    if (editor.snapshot().selection?.primary.kind !== "model") {
+      clickGround(editor, backend, placed.x, placed.z);
+    }
+    const loose = looseNodeHoldingCustom(catalog, palette);
+    editor.selectInAssembly(loose);
+
+    const tookOut = await editor.takeOutSelected(0);
+
+    const after = placedRefs(editor).filter(({ ref }) => ref.startsWith(PIECE_REF_PREFIX));
+    const taken = after.find(({ ref }) => !ref.startsWith(`${PIECE_REF_PREFIX}w-`));
+    const takenModel =
+      taken === undefined ? null : await catalog.load(catalog.itemRefId(taken.ref) ?? -1);
+    expect({
+      paletteCustom: custom(palette),
+      fileCustom: custom(file),
+      listedParts: catalog.itemView(item)?.parts,
+      paletteParts: palette.parts.count,
+      fileParts: file.parts.count,
+      tookOut,
+      takenCustom: takenModel === null ? 0 : custom(takenModel),
+    }).toEqual({
+      paletteCustom: 2,
+      fileCustom: 2,
+      listedParts: 2044,
+      paletteParts: 2044,
+      fileParts: 2044,
+      tookOut: true,
+      takenCustom: 1,
+    });
+  } finally {
+    pinned.mockRestore();
+  }
+}, 480_000);
+
+it("draws the custom chimney a synthetic palette kiosk's bundle leaves out, and keeps it in the loose parts taken out of that kiosk", async () => {
+  const { editor, backend, catalog } = await startEditor(
+    [PLACEABLE_SET],
+    undefined,
+    [],
+    (bound) => {
+      const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
+      bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+    },
+  );
+  const item = `generated:${SYNTHETIC_KIOSK}`;
+  const kiosk = await catalog.merged(await loadCatalogItem(catalog, item));
+  const custom = (placeable: Placeable | null): ReadonlyArray<string> =>
+    placeable === null
+      ? []
+      : Array.from(placeable.parts.partIndex.subarray(0, placeable.parts.count))
+          .map((part, i) => ({ id: catalog.parts()[part]?.id ?? "", i }))
+          .filter(({ id }) => isCustomPartId(id))
+          .map(({ id, i }) => {
+            const matrix = [...placeable.partTransforms.matrices.subarray(i * 12, i * 12 + 12)].map(
+              (v) => v + 0,
+            );
+            return `${id} ${matrix.join(" ")}`;
+          });
+  await settledPlacer(editor, backend)(item, 0, 0);
+  editor.chooseItem(null);
+  const placed = placedRefs(editor).find(({ ref }) => ref === item);
+  if (!placed) throw new Error(`${SYNTHETIC_KIOSK} wasn't placed`);
+  clickGround(editor, backend, placed.x, placed.z);
+  if (editor.snapshot().selection?.primary.kind !== "model") {
+    clickGround(editor, backend, placed.x, placed.z);
+  }
+  editor.selectInAssembly(looseNodeHoldingCustom(catalog, kiosk));
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  const after = placedRefs(editor).filter(({ ref }) => ref.startsWith(PIECE_REF_PREFIX));
+  const taken = after.find(({ ref }) => !ref.startsWith(`${PIECE_REF_PREFIX}w-`));
+  const takenModel =
+    taken === undefined ? null : await catalog.load(catalog.itemRefId(taken.ref) ?? -1);
+  const kioskCustom = custom(kiosk);
+  expect({
+    listedParts: catalog.itemView(item)?.parts,
+    kioskParts: kiosk.parts.count,
+    kioskCustom: kioskCustom.length,
+    kioskChimneyOnStud: kioskCustom.map((row) => row.split(" ")[4]),
+    tookOut,
+    takenCustom: custom(takenModel),
+  }).toEqual({
+    listedParts: 3,
+    kioskParts: 3,
+    kioskCustom: 1,
+    kioskChimneyOnStud: ["0"],
+    tookOut: true,
+    takenCustom: kioskCustom,
+  });
+}, 240_000);
+
+it("keeps the kiosk's selected back loose parts selected through the swap that adds its custom chimney inside the front", async () => {
+  const k = await gatedKiosk({ record: chimneyInWall });
+  selectAt(k.editor, k.backend, k.placed.x, k.placed.z);
+  const assembly = k.catalog.assembly(k.kiosk());
+  const back = nodeNamed(k.catalog, k.kiosk(), "back.ldr");
+  const loose = assembly.children(back).find((node) => assembly.kindOf(node) === "loose");
+  if (loose === undefined) throw new Error("the kiosk's back has no loose parts");
+  k.editor.selectInAssembly(loose);
+  const waiting = selectedPiece(k.editor);
+
+  await k.merged();
+  const swapped = selectedPiece(k.editor);
+
+  expect({ waiting, swapped }).toEqual({
+    waiting: {
+      label: "Loose parts",
+      of: expect.any(String),
+      path: [expect.any(String), expect.stringMatching(/back/i), "Loose parts"],
+    },
+    swapped: waiting,
+  });
+}, 240_000);
+
+it.each([
+  ["move", "finish"],
+  ["move", "cancel"],
+  ["paste", "finish"],
+  ["paste", "cancel"],
+  ["box", "finish"],
+  ["box", "cancel"],
+] as const)(
+  "holds back a kiosk's custom chimney while a %s gesture runs and adds it once after the gesture's %s",
+  async (gesture, ending) => {
+    const k = await gatedKiosk();
+    const { editor, backend } = k;
+    let swaps = 0;
+    k.catalog.onSwap(() => {
+      swaps++;
+    });
+    selectAt(editor, backend, k.placed.x, k.placed.z);
+    if (gesture === "paste") {
+      editor.copySelection();
+      editor.pasteClipboard();
+      backend.aim(k.placed.x + 400, k.placed.z);
+      editor.pointerMove(0, 0);
+    } else if (gesture === "box") {
+      clickGround(editor, backend, -900, -900);
+      backend.aim(0, 0);
+      editor.selectDragStart(...ndcOf([-600, -600]), false);
+      editor.selectDragMove(...ndcOf([600, 600]));
+    } else {
+      backend.aim(k.placed.x, k.placed.z);
+      editor.selectDragStart(0, 0, false);
+      backend.aim(k.placed.x + 200, k.placed.z);
+      editor.selectDragMove(0, 0);
+    }
+    const running = editor.snapshot().gesture?.kind;
+    k.gate.resolve();
+    await vi.waitFor(() => expect(swaps).toBe(1), { timeout: 60_000 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const during = { custom: k.custom(), gesture: editor.snapshot().gesture?.kind };
+
+    if (ending === "cancel") editor.cancelGesture();
+    else if (gesture === "paste") editor.click(0, 0, 0);
+    else if (gesture === "box") editor.selectDragEnd(...ndcOf([600, 600]), 0);
+    else editor.selectDragEnd(0, 0, 0);
+    await vi.waitFor(() => expect(k.custom()).toBeGreaterThan(0), { timeout: 60_000 });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const copies = placedRefs(editor).length;
+    const after = k.custom();
+    const selected = editor.snapshot().selection?.primary.kind ?? null;
+    const before = placedRefs(editor).map((ref) => ref.z);
+    if (selected !== null) editor.moveSelectionBy(0, 200, 0);
+    const moved = placedRefs(editor).some((ref, i) => ref.z !== before[i]);
+    if (selected === null) editor.selectAll();
+    editor.deleteSelection(0);
+    const left = placedRefs(editor).length;
+
+    expect({ running, during, after, copies, selected, moved, left }).toEqual({
+      running: gesture,
+      during: { custom: 0, gesture },
+      after: copies,
+      copies: gesture === "paste" && ending === "finish" ? 2 : 1,
+      selected: gesture === "box" && ending === "cancel" ? null : "model",
+      moved: !(gesture === "box" && ending === "cancel"),
+      left: gesture === "paste" && ending === "finish" ? 1 : 0,
+    });
+  },
+  240_000,
+);
+
+it("retries a kiosk's failed custom-part merge at idle, and after a swap fails twice keeps the placed kiosk and the catalog on the bundle's parts and tells the builder until a take-out retries it", async () => {
+  let importFailures = 1;
+  const retried = await gatedKiosk({ importFails: () => importFailures-- > 0 });
+  await retried.merged();
+  const afterIdle = { custom: retried.custom(), imports: retried.imports.count };
+
+  const k = await gatedKiosk();
+  const load = k.tables.load.bind(k.tables);
+  let failing = true;
+  k.tables.load = (placeable, fresh) =>
+    failing && fresh
+      ? Promise.reject(new Error("its connectors can't be read"))
+      : load(placeable, fresh);
+  k.gate.resolve();
+  await vi.waitFor(() => expect(k.editor.snapshot().catalogError).not.toBeNull(), {
+    timeout: 60_000,
+  });
+  const failed = {
+    placed: k.custom(),
+    catalog: k.kiosk().parts.count,
+    message: k.editor.snapshot().catalogError,
+  };
+
+  failing = false;
+  selectAt(k.editor, k.backend, k.placed.x, k.placed.z);
+  k.editor.selectInAssembly(nodeNamed(k.catalog, k.kiosk(), "kiosk-wall.ldr"));
+  const tookOut = await k.editor.takeOutSelected(0);
+  await vi.waitFor(() => expect(k.kiosk().parts.count).toBe(3), { timeout: 60_000 });
+
+  expect({ afterIdle, failed, tookOut, restCustom: k.custom() }).toEqual({
+    afterIdle: { custom: 1, imports: 2 },
+    failed: {
+      placed: 0,
+      catalog: 2,
+      message: expect.stringContaining("custom parts can't be added"),
+    },
+    tookOut: true,
+    restCustom: 1,
+  });
+}, 240_000);
+
+it("keeps a kiosk's compiled custom parts under the compiler and the bundle that made them", async () => {
+  const stored = new Map<string, Uint8Array<ArrayBuffer>>();
+  const assets: IAssetCache = {
+    get: (key) => Promise.resolve(stored.get(key)),
+    put: (key, bytes) => {
+      stored.set(key, Uint8Array.from(bytes));
+      return Promise.resolve();
+    },
+    clear: () => {
+      stored.clear();
+      return Promise.resolve();
+    },
+  };
+  const session = async (compiler: string, bundleVersion: string): Promise<number> => {
+    const k = await gatedKiosk({ assets, compiler, bundleVersion });
+    await k.merged();
+    return k.imports.count;
+  };
+  const first = await session("compiler-a", "00000000000000aa");
+  const same = await session("compiler-a", "00000000000000aa");
+  const otherCompiler = await session("compiler-b", "00000000000000aa");
+  const otherBundle = await session("compiler-a", "00000000000000bb");
+  const keys = [...stored.keys()].filter((key) => key.startsWith("undrawn-parts/"));
+
+  expect({ first, same, otherCompiler, otherBundle, keys: keys.length }).toEqual({
+    first: 1,
+    same: 0,
+    otherCompiler: 1,
+    otherBundle: 1,
+    keys: 3,
+  });
+}, 240_000);
+
+it("rests a kiosk on its custom chimney before the chimney merges, and the kiosk doesn't jump when it does", async () => {
+  const k = await gatedKiosk({ record: restingOnChimney });
+  const base = (): ReadonlyArray<number> =>
+    [...k.kiosk().parts.matrices.subarray(0, 12)].map((v) => v + 0);
+  const waiting = { base: base(), frame: [...k.kiosk().frameShift] };
+
+  await k.merged();
+
+  expect({
+    waitingFrame: waiting.frame[1],
+    swapped: { base: base(), frame: [...k.kiosk().frameShift] },
+  }).toEqual({
+    waitingFrame: 28.03125,
+    swapped: waiting,
+  });
+}, 240_000);
+
+it("draws the swapped kiosk in the plan at its chimney's depth, as a kiosk merged before it was placed", async () => {
+  const swapped = await stackedKiosk(false);
+  const mergedFirst = await stackedKiosk(true);
+
+  expect(swapped).toEqual(mergedFirst);
+  expect(swapped.heights).toHaveLength(2);
+}, 240_000);
+
+it("finds the overlap with a neighbour standing where a kiosk's custom chimney lands once the chimney merges, and tells the builder", async () => {
+  const k = await gatedKiosk();
+  const { planId } = k.plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  await settledPlacer(k.editor, k.backend)(k.item, k.placed.x, k.placed.z);
+  k.editor.chooseItem(null);
+  const overlaps = (): ReadonlyArray<string> =>
+    k.plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "overlap")
+      .map((issue) => issue.message);
+  await vi.waitFor(() => expect(k.plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const waiting = { copies: placedRefs(k.editor).length, overlaps: overlaps() };
+
+  k.gate.resolve();
+  await vi.waitFor(() => expect(k.custom()).toBe(2), { timeout: 60_000 });
+  await vi.waitFor(() => expect(overlaps().length).toBeGreaterThan(0), { timeout: 60_000 });
+  await vi.waitFor(() => expect(k.plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+
+  expect({ waiting, merged: overlaps().length > 0 }).toEqual({
+    waiting: { copies: 2, overlaps: [] },
+    merged: true,
+  });
+}, 240_000);
+
+it("returns a kiosk's bundle-drawn set to a pick made while its merged connectors are still loading", async () => {
+  const k = await gatedKiosk();
+  const load = k.tables.load.bind(k.tables);
+  const rebuild = Promise.withResolvers<void>();
+  let rebuilding = false;
+  k.tables.load = (placeable, fresh) => {
+    if (!fresh) return load(placeable, fresh);
+    rebuilding = true;
+    return rebuild.promise.then(() => load(placeable, fresh));
+  };
+  k.gate.resolve();
+  await vi.waitFor(() => expect(rebuilding).toBe(true), { timeout: 60_000 });
+  const refId = k.catalog.itemRefId(k.item) ?? -1;
+  const picked = await k.catalog.load(refId);
+  const during = { parts: picked.parts.count, placed: k.custom() };
+  rebuild.resolve();
+  await vi.waitFor(() => expect(k.custom()).toBe(1), { timeout: 60_000 });
+  const after = await k.catalog.load(refId);
+
+  expect({ during, after: after.parts.count }).toEqual({
+    during: { parts: 2, placed: 0 },
+    after: 3,
+  });
+}, 240_000);
+
+it("holds and places a synthetic palette kiosk from its bundle parts while its custom chimney compiles, then swaps the chimney into the same placement, the held ghost and its connector tables", async () => {
+  const gate = Promise.withResolvers<void>();
+  let held = 0;
+  const { editor, backend, catalog, container } = await startEditor(
+    [PLACEABLE_SET],
+    undefined,
+    [],
+    (bound) => {
+      const loader = new WithFixtureModels(bound.get(PART_BUNDLE_LOADER), [SYNTHETIC_KIOSK]);
+      bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+      const importer = new InThreadModelImporter(loader, servedConnectors(loader));
+      const importText = importer.importText.bind(importer);
+      importer.importText = async (...args: Parameters<InThreadModelImporter["importText"]>) => {
+        if (args[0] === "undrawn-parts.ldr") {
+          held++;
+          await gate.promise;
+        }
+        return importText(...args);
+      };
+      bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    },
+  );
+  const tables = container.get(CONNECTOR_TABLES);
+  const item = `generated:${SYNTHETIC_KIOSK}`;
+  const placedParts = (): ReadonlyArray<string> =>
+    [...backend.chunks.values()].flatMap((chunk) =>
+      Array.from(chunk.partIndex.subarray(0, chunk.count), (part) => backend.partIds[part] ?? ""),
+    );
+  const placedBase = (): ReadonlyArray<number> =>
+    [...kiosk().parts.matrices.subarray(0, 12)].map((v) => v + 0);
+  const kiosk = (): Placeable => {
+    const placeable = catalog.placeables()[catalog.itemRefId(item) ?? -1];
+    if (!placeable) throw new Error(`${SYNTHETIC_KIOSK} isn't loaded`);
+    return placeable;
+  };
+  const tableParts = (): ReadonlyArray<string> => {
+    const loaded = tables.loaded(kiosk());
+    if (loaded === null) return [];
+    return loaded.tables.flatMap((table, part) =>
+      table === null ? [] : [catalog.parts()[part]?.id ?? ""],
+    );
+  };
+  const chimneyIndex = (): number => {
+    const { partIndex, count } = kiosk().partTransforms;
+    for (let i = 0; i < count; i++) {
+      const part = partIndex[i] ?? -1;
+      if (isCustomPartId(catalog.parts()[part]?.id ?? "")) return part;
+    }
+    return -1;
+  };
+  const tablesCoverChimney = (): boolean =>
+    (tables.loaded(kiosk())?.tables.length ?? 0) > chimneyIndex() && chimneyIndex() >= 0;
+
+  const placing = settledPlacer(editor, backend)(item, 0, 0).then(() => "placed");
+  const stalled = new Promise<string>((resolve) => setTimeout(() => resolve("stalled"), 20_000));
+  const outcome = await Promise.race([placing, stalled]);
+  if (outcome !== "placed") {
+    gate.resolve();
+    await placing;
+  }
+  expect(outcome).toBe("placed");
+  const [before] = placedRefs(editor);
+  if (!before) throw new Error(`${SYNTHETIC_KIOSK} wasn't placed`);
+  await vi.waitFor(() => expect(held).toBe(1));
+  const waiting = {
+    base: placedBase(),
+    placed: placedParts().length,
+    placedCustom: customCount(placedParts()),
+    held: editor.snapshot().activeItem,
+    ghost: backend.ghostParts.length,
+    ghostCustom: customCount(backend.ghostParts),
+  };
+
+  gate.resolve();
+  await vi.waitFor(() => expect(customCount(placedParts())).toBe(1), { timeout: 60_000 });
+  await vi.waitFor(() => expect(customCount(backend.ghostParts)).toBe(1));
+  await vi.waitFor(() => expect(tablesCoverChimney()).toBe(true));
+  const chimney = await catalog.partConnectorRecord(item, chimneyIndex());
+
+  expect({
+    waiting,
+    swapped: {
+      base: placedBase(),
+      placement: placedRefs(editor),
+      placed: placedParts().length,
+      placedCustom: customCount(placedParts()),
+      held: editor.snapshot().activeItem,
+      ghost: backend.ghostParts.length,
+      ghostCustom: customCount(backend.ghostParts),
+      model: kiosk().parts.count,
+      tablesCoverChimney: tablesCoverChimney(),
+      chimneyHasTable: tableParts().some(isCustomPartId) === (chimney.kind === "record"),
+    },
+  }).toEqual({
+    waiting: {
+      base: waiting.base,
+      placed: 2,
+      placedCustom: 0,
+      held: item,
+      ghost: 2,
+      ghostCustom: 0,
+    },
+    swapped: {
+      base: waiting.base,
+      placement: [before],
+      placed: 3,
+      placedCustom: 1,
+      held: item,
+      ghost: 3,
+      ghostCustom: 1,
+      model: 3,
+      tablesCoverChimney: true,
+      chimneyHasTable: true,
+    },
+  });
+}, 240_000);
+
+it("takes a piece out of a placed 10218-1, whose recorded identification counts its custom hoses too, so that the piece and the rest stand where the set stood and between them hold every instance of the placed set at its pose, none twice", async () => {
+  const set = "10218-1";
+  declarePinnedSetParts(set);
+  const pinned = servingPinnedOmrFiles();
+  try {
+    const { editor, backend, catalog } = await startSeatingEditor(new MemoryRepository(), [set]);
+    const item = `omr:${set}`;
+    await loadCatalogItem(catalog, item);
+    await settledPlacer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const [placed] = placedRefs(editor);
+    if (!placed) throw new Error(`${set} wasn't placed`);
+    const bundleCopy = await catalog.merged(await catalog.load(catalog.itemRefId(item) ?? -1));
+    clickGround(editor, backend, placed.x, placed.z);
+    if (editor.snapshot().selection?.primary.kind !== "model") {
+      clickGround(editor, backend, placed.x, placed.z);
+    }
+    const whole = editor.snapshot().selection?.primary;
+    const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+    editor.selectInAssembly(first ?? -1);
+
+    const tookOut = await editor.takeOutSelected(0);
+
+    const after = placedRefs(editor);
+    const [pieceRows = [], restRows = []] = await Promise.all(
+      after.map(async ({ ref }) => instanceRows(await catalog.load(catalog.itemRefId(ref) ?? -1))),
+    );
+    const copyRef = new RegExp(`^piece:[a-z0-9-]+\\.of\\.${set}\\.[0-9a-f]{64}$`, "u");
+    expect({
+      tookOut,
+      refusal: editor.snapshot().selectionRefusal,
+      refs: after.map(({ ref }) => ref),
+      poses: after.map(poseOfPlacement),
+      pieceHoldsSome: pieceRows.length > 0,
+      inBoth: rowsWithout(pieceRows, rowsWithout(pieceRows, restRows)),
+      missing: rowsWithout(instanceRows(bundleCopy), [...pieceRows, ...restRows]),
+    }).toEqual({
+      tookOut: true,
+      refusal: null,
+      refs: [expect.stringMatching(copyRef), expect.stringMatching(copyRef)],
+      poses: [poseOfPlacement(placed), poseOfPlacement(placed)],
+      pieceHoldsSome: true,
+      inBoth: [],
+      missing: [],
+    });
+  } finally {
+    pinned.mockRestore();
+  }
+}, 480_000);
+
+it("refuses to take a piece out of a placed 10264-1 when a recorded identification row no longer fits its pinned file, naming the set, the line and the axis, and leaves the set whole", async () => {
+  const set = "10264-1";
+  declarePinnedSetParts(set);
+  const pinned = servingPinnedOmrFiles();
+  try {
+    const { editor, backend, catalog } = await startEditor(
+      [set],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = withStaleIdentification(bound.get(PART_BUNDLE_LOADER), set);
+        bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+        const records = {
+          read: (partId: string) => loader.readPartConnectors("standard", partId),
+        };
+        bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader, records));
+        bound.rebind(WORLD_REPOSITORY).toConstantValue(new MemoryRepository());
+      },
+    );
+    const item = `omr:${set}`;
+    await loadCatalogItem(catalog, item);
+    await settledPlacer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const before = placedRefs(editor);
+    const [placed] = before;
+    if (!placed) throw new Error(`${set} wasn't placed`);
+    clickGround(editor, backend, placed.x, placed.z);
+    if (editor.snapshot().selection?.primary.kind !== "model") {
+      clickGround(editor, backend, placed.x, placed.z);
+    }
+    const whole = editor.snapshot().selection?.primary;
+    const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+    editor.selectInAssembly(first ?? -1);
+
+    const tookOut = await editor.takeOutSelected(0);
+
+    expect({
+      tookOut,
+      refusal: editor.snapshot().selectionRefusal,
+      placed: placedRefs(editor),
+    }).toEqual({
+      tookOut: false,
+      refusal: expect.stringMatching(
+        /^.+ stays in 10264-1 Corner Garage \(2019\): brick-compile: 10264-1's recorded identification of instance 541's x was made from -26\.0151, but the file has -26\.015 there\.$/u,
+      ),
+      placed: before,
+    });
+  } finally {
+    pinned.mockRestore();
+  }
+}, 480_000);
 
 const MY_BRICK_PLATFORM = "my-brick-platform.mpd";
 
