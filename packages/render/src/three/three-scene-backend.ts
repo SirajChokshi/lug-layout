@@ -3003,12 +3003,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   addParts(parts: ReadonlyArray<PartAsset>): void {
+    const { parts: held, studMeshes } = this.detailedLevel;
+    const added = parts.map((part) => this.partGeometries(part, studMeshes));
     this.changed = true;
-    for (const part of parts) {
-      const index = this.detailedLevel.parts.length;
-      this.detailedLevel.parts.push(this.partGeometries(part, this.detailedLevel.studMeshes));
-      this.setPartBounds(index, part);
-    }
+    parts.forEach((part, p) => this.setPartBounds(held.length + p, part));
+    held.push(...added);
     this.paletteCounts = undefined;
   }
 
