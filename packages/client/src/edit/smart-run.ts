@@ -545,6 +545,7 @@ export class SmartRun {
     if (field !== this.solvedIn) {
       this.leads.clear();
       this.wholes.clear();
+      this.fitsNear.clear();
       this.crossedAt.clear();
       this.solvedIn = field;
     }
