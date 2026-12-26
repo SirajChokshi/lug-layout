@@ -170,15 +170,22 @@ describe("road joins (layout rule 7)", () => {
   const plate = recessedPlate("69958");
   const plateTop = geometry.recessedRoadPlates.find((p) => p.part === "69958")?.thicknessLdu ?? 0;
 
-  it("joins two abutted 69958 plates on every cell of the shared edge, in any order and turned a quarter", () => {
+  it("joins two abutted 69958 plates on every cell of the shared edge, in any order and turned a quarter, and counts the cells for the plate at the lower position whatever its id", () => {
     const side = new RoadNetwork([at(0, plate, 0, 0), at(1, plate, 320, 0)]).report();
     const swapped = new RoadNetwork([at(0, plate, 320, 0), at(1, plate, 0, 0)]).report();
     const turned = new RoadNetwork([at(0, plate, 0, 0, 1), at(1, plate, 0, -320, 1)]).report();
-    for (const report of [side, swapped, turned]) {
+    const heldByFirst = [16, 0, 0, 0];
+    const heldBySecond = [0, 0, 16, 0];
+    const cases = [
+      [side, heldByFirst],
+      [swapped, heldBySecond],
+      [turned, heldBySecond],
+    ] as const;
+    for (const [report, placementCells] of cases) {
       expect(report.joinedCells).toBe(16);
       expect(report.mismatchedCells).toBe(0);
       expect(report.openCells).toBe(2 * 3 * 16);
-      expect(Array.from(report.placementCells)).toEqual([16, 0, 0, 0]);
+      expect(Array.from(report.placementCells)).toEqual(placementCells);
     }
   });
 
