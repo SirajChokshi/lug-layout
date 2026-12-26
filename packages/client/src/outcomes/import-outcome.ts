@@ -10,7 +10,7 @@ import {
 import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
 import type { RealSetUnread } from "../catalog/placeable-catalog.ts";
-import type { NotModelFileKind } from "../edit/chosen-files.ts";
+import type { ChosenFileKind } from "../edit/chosen-files.ts";
 
 export interface ImportSkips {
   readonly skipped: ReadonlyArray<Change>;
@@ -155,9 +155,9 @@ export type ImportedFileResult =
       readonly skips: ImportSkips;
     }
   | { readonly kind: "cancelled"; readonly file: string }
-  | { readonly kind: "not-a-model"; readonly file: string; readonly holds: NotModelFileKind };
+  | { readonly kind: "not-a-model"; readonly file: string; readonly holds: Exclude<ChosenFileKind, "model"> };
 
-const NOT_A_MODEL_REASON: Readonly<Record<NotModelFileKind, ReasonCode>> = {
+const NOT_A_MODEL_REASON: Readonly<Record<Exclude<ChosenFileKind, "model">, ReasonCode>> = {
   plan: REASON.planFile,
   world: REASON.worldFile,
   other: REASON.notAModelFile,

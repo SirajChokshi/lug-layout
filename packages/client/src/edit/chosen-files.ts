@@ -4,8 +4,7 @@ export interface ChosenFile {
   read(): Promise<Uint8Array>;
 }
 
-export type NotModelFileKind = "plan" | "world" | "other";
-export type ChosenFileKind = "model" | NotModelFileKind;
+export type ChosenFileKind = "model" | "plan" | "world" | "other";
 
 export interface ImportedFiles {
   readonly held: string | null;
