@@ -111,6 +111,10 @@ function importWorker(
   return container.get(IMPORT_WORKER_SERVICE);
 }
 
+const noNetwork: FetchFunction = async () => {
+  throw new TypeError("Failed to fetch");
+};
+
 let server: Server;
 let base = "";
 
@@ -244,7 +248,7 @@ it("hands the import path the committed section vocabulary, pinned by its SHA-25
   });
 });
 
-it("gives a bundle part the same connector table from the catalog loader as when an import fetches it as a pinned part, and shares the import's download progress", async () => {
+it("gives a bundle part the same connector table from the catalog loader as when an import fetches it as a pinned part, keeps that table for a later worker with no network, and shares the import's download progress", async () => {
   const loader = await bundleLoader();
   const context = await loader.importContext(LOD);
   const { repo, commit, root } = context.source;
@@ -252,7 +256,8 @@ it("gives a bundle part the same connector table from the catalog loader as when
 
   const fromCatalog = await loader.loadPartConnectors(LOD, TECHNIC_PART);
   const progress = new SharedProgress();
-  const imported = await importWorker(undefined, undefined, progress).run({
+  const indexedDb = new IDBFactory();
+  const request: ImportWorkerRequest = {
     kind: "import",
     ticket: 1,
     bundleBaseUrl: base,
@@ -282,7 +287,8 @@ it("gives a bundle part the same connector table from the catalog loader as when
         track: null,
       },
     },
-  });
+  };
+  const imported = await importWorker(indexedDb, undefined, progress).run(request);
 
   const records = await publishedRecords(TECHNIC_PART);
   const [tier1, rest] = records;
@@ -302,6 +308,14 @@ it("gives a bundle part the same connector table from the catalog loader as when
   expect(imported.connectors[unbundled]).toBeNull();
   expect(imported.report.withoutConnectorRecords).toEqual([UNBUNDLED_PART]);
   expect(progress.shared).toBeGreaterThan(0);
+
+  await expect
+    .poll(async () => {
+      const later = await importWorker(indexedDb, noNetwork).run(request);
+      const at = later.partIds.indexOf(TECHNIC_PART);
+      return later.connectors[at];
+    })
+    .toEqual(fromCatalog);
 });
 
 it("reads the bundle's connector files from this device in a later worker that can't reach the bundle, and gives the part the same connector table", async () => {
