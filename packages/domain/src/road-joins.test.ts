@@ -1234,6 +1234,29 @@ function meetingOf(
 
 const NOTHING_MET = { continues: 0, level: 0, mismatched: 0, ends: 0, stepped: 0, stepLdu: null };
 
+const PAVEMENT = [PLATE, NO_STUD, 1] as const;
+const FURNITURE = [4 * PLATE, 4 * PLATE, 0] as const;
+
+function pavementEdge(furnished: ReadonlyArray<number>): RoadSurface {
+  return surfaceOf(1, 10, (_, row) =>
+    row === 6 ? [0, 0, 0] : furnished.includes(row) ? FURNITURE : PAVEMENT,
+  );
+}
+
+function metAt(placed: RoadSurface, held: RoadSurface) {
+  const [met] = meetingOf([at(3, placed, 0, 0)], at(9, held, STUD, 0));
+  return { continues: met?.continues, ends: met?.ends, stepped: met?.stepped };
+}
+
+function metEitherWay(furnished: ReadonlyArray<number>) {
+  const [plain, other] = [pavementEdge([]), pavementEdge(furnished)];
+  return [metAt(plain, other), metAt(other, plain)];
+}
+
+function bothSay(met: ReturnType<typeof metAt>) {
+  return [met, met];
+}
+
 describe("what a held road piece meets", () => {
   const sixStud = roadBaseplate("44336");
 
@@ -1276,9 +1299,23 @@ describe("what a held road piece meets", () => {
     expect(meetingOf([at(5, raised, 0, 0)], at(9, flat, 2 * STUD, 0))).toEqual([]);
   });
 
-  it("asks its surroundings about cells no road surface holds: a level or taller block ends the road, and lines up with or steps up from the sidewalk studs", () => {
+  it("lets a pavement run on past street furniture on some of its studs, and ends it only where a wall takes the whole run, whichever model was placed first", () => {
+    expect(metEitherWay([])).toEqual(bothSay({ continues: 9, ends: 0, stepped: 0 }));
+    expect(metEitherWay([0, 2, 3, 9])).toEqual(bothSay({ continues: 5, ends: 0, stepped: 4 }));
+    expect(metEitherWay([7, 8, 9])).toEqual(bothSay({ continues: 6, ends: 3, stepped: 0 }));
+    expect(metEitherWay([0, 1, 2, 3, 4, 5, 7, 8, 9])).toEqual(
+      bothSay({ continues: 0, ends: 9, stepped: 0 }),
+    );
+  });
+
+  it("asks its surroundings about cells no road surface holds: level open ground leaves the road flush, and a level block with something standing on it or a taller one ends the road, and lines up with or steps up from the sidewalk studs", () => {
     const north = { minX: -16, minZ: -17, maxX: 15, maxZ: -17 };
+    const deep = { ...north, minZ: -24 };
+    const shed = { cells: { ...north, minZ: -24, maxZ: -20 }, topLdu: PLATE };
     expect(meetingOf([], at(9, sixStud, 0, 0), new BlockBeside(42, north, 0))).toEqual([
+      { ...NOTHING_MET, partner: 42, level: 32 },
+    ]);
+    expect(meetingOf([], at(9, sixStud, 0, 0), new BlockBeside(42, deep, 0, shed))).toEqual([
       { ...NOTHING_MET, partner: 42, ends: 20, level: 12 },
     ]);
     expect(meetingOf([], at(9, sixStud, 0, 0), new BlockBeside(42, north, PLATE))).toEqual([
@@ -1295,7 +1332,7 @@ describe("what a held road piece meets", () => {
     expect(meetingOf(placed, held, new BlockBeside(42, under, 0))).toEqual([continued]);
     expect(meetingOf(placed, held, new BlockBeside(42, south, 0))).toEqual([
       continued,
-      { ...NOTHING_MET, partner: 42, ends: 20, level: 12 },
+      { ...NOTHING_MET, partner: 42, level: 32 },
     ]);
   });
 
@@ -1309,36 +1346,70 @@ function planCell(square: string): string {
   return square.split(" ").slice(0, 2).join(" ");
 }
 
+function lowestRoadOf(squares: ReadonlyMap<string, string>): number {
+  return Math.min(
+    ...[...squares]
+      .filter(([, facts]) => facts.startsWith("1 "))
+      .map(([square]) => Number(square.split(" ")[2])),
+  );
+}
+
+function blocks(rise: number, facts: string): boolean {
+  return rise > 0 || facts.endsWith(` ${NO_STUD}`);
+}
+
+function runsOn(
+  own: ReadonlyMap<string, string>,
+  other: ReadonlyMap<string, string>,
+  ownSquare: string,
+  [dx, dz]: readonly [number, number],
+): boolean {
+  return [1, -1].some((way) => {
+    let square = ownSquare;
+    for (;;) {
+      const ownRoad = own.get(square)?.startsWith("1 ") ?? false;
+      const otherRoad = other.get(squareBeside(square, dx, dz))?.startsWith("1 ") ?? false;
+      if (ownRoad && otherRoad) return true;
+      if (!ownRoad && !otherRoad) return false;
+      square = squareBeside(square, way * dz, way * dx);
+    }
+  });
+}
+
 function stepsBeside(network: ReadonlyArray<RoadPlacement>, candidate: RoadPlacement) {
   const own = squaresOf(candidate);
   const ownCells = new Set([...own.keys()].map(planCell));
   const placed = network.map((placement) => squaresOf(placement));
-  const lowestRoad = Math.min(
-    ...[...own]
-      .filter(([, facts]) => facts.startsWith("1 "))
-      .map(([square]) => Number(square.split(" ")[2])),
-  );
   let stepped = 0;
   let ended = 0;
   for (const [square, facts] of own) {
-    const [, , top = 0] = square.split(" ").map(Number);
-    const ownRoad = facts.startsWith("1 ") && top === lowestRoad;
-    for (const [dx, dz] of DIRECTIONS) {
+    const top = Number(square.split(" ")[2]);
+    for (const step of DIRECTIONS) {
+      const [dx, dz] = step;
       const beside = squareBeside(square, dx, dz);
       if (ownCells.has(planCell(beside)) || placed.some((other) => other.has(beside))) continue;
-      let highest: readonly [number, string] | null = null;
+      let highest: readonly [number, string, ReadonlyMap<string, string>] | null = null;
       for (const other of placed) {
         if ([...other.keys()].some((held) => planCell(held) === planCell(square))) continue;
         for (const [held, heldFacts] of other) {
           if (planCell(held) !== planCell(beside)) continue;
           const heldTop = Number(held.split(" ")[2]);
-          if (highest === null || heldTop > highest[0]) highest = [heldTop, heldFacts];
+          if (highest === null || heldTop > highest[0]) highest = [heldTop, heldFacts, other];
         }
       }
       if (highest === null) continue;
-      const rise = highest[0] - top;
-      const studded = !highest[1].endsWith(` ${NO_STUD}`);
-      if (ownRoad && (rise > 0 || !studded)) ended++;
+      const [heldTop, heldFacts, other] = highest;
+      const ownStops =
+        facts.startsWith("1 ") && top === lowestRoadOf(own) && blocks(heldTop - top, heldFacts);
+      const otherStops =
+        heldFacts.startsWith("1 ") &&
+        heldTop === lowestRoadOf(other) &&
+        blocks(top - heldTop, facts);
+      const atHeldTop = `${planCell(square)} ${heldTop}`;
+      const ends =
+        (ownStops && !runsOn(own, other, square, step)) ||
+        (otherStops && !runsOn(own, other, atHeldTop, step));
+      if (ends) ended++;
       else stepped++;
     }
   }
@@ -1401,5 +1472,24 @@ describe("what a held road piece meets, on seeded layouts", () => {
         stepped: steps.stepped,
       });
     }
+  });
+
+  it("counts the same road studs going on and dead-ending between two pieces whichever of them is held", () => {
+    const random = seeded(47);
+    let ended = 0;
+    for (let layout = 0; layout < LAYOUTS_FOR_IDS; layout++) {
+      const [first, second] = randomLayout(random, false);
+      if (!first || !second) throw new Error("a layout has two pieces");
+      if (fitOf(new RoadNetwork([first]), second).overlappingCells > 0) continue;
+      const roads = (partners: ReadonlyArray<PartnerFacts>) => ({
+        continues: total(partners, "continues"),
+        mismatched: total(partners, "mismatched"),
+        ends: total(partners, "ends"),
+      });
+      const held = roads(meetingOf([first], second));
+      expect(roads(meetingOf([second], first))).toEqual(held);
+      if (held.ends > 0) ended++;
+    }
+    expect(ended).toBeGreaterThan(0);
   });
 });

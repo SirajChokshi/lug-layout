@@ -10,6 +10,7 @@ use crate::placed::RoadPlacement;
 use crate::surface::{
     across_x, PoseError, RoadSurface, Stamp, NO_STUD, SIDE_DX, SIDE_DZ, SIDE_LINE_OFFSET, STUD,
 };
+use crate::walkway::{Stretch, Walkways};
 
 const NO_PARTNER: i32 = -1;
 const OWN_ROAD: u8 = 1;
@@ -149,6 +150,32 @@ impl PlacedStamp {
 
     fn top(&self, cell: usize) -> i64 {
         self.stamp().top[cell] + self.y_sixteenths
+    }
+
+    fn carries_road(&self, x: i32, z: i32, top: i64) -> bool {
+        let stamp = self.stamp();
+        let column = i64::from(x) - i64::from(self.offset_x);
+        let row = i64::from(z) - i64::from(self.offset_z);
+        if column < 0 || column >= stamp.width || row < 0 || row >= stamp.depth {
+            return false;
+        }
+        let cell = (row * stamp.width + column) as usize;
+        stamp.road[cell] != 0 && self.top(cell) == top
+    }
+
+    fn stretch_at(&self, edge: usize, partner: i32, top: i64) -> (Stretch, i32) {
+        let stamp = self.stamp();
+        let cell = stamp.seam_cell[edge] as usize;
+        let side = stamp.seam_side[edge];
+        let (x, z) = (self.cell_x(cell), self.cell_z(cell));
+        let (line, along) = if across_x(side) { (x, z) } else { (z, x) };
+        let stretch = Stretch {
+            side,
+            line,
+            partner,
+            top,
+        };
+        (stretch, along)
     }
 
     fn lowest_road_top(&self) -> Option<i64> {
@@ -464,6 +491,7 @@ pub struct RoadNetwork {
     grid: CellGrid,
     cursor: Cursor,
     seams: SeamLine,
+    walkways: Walkways,
     poses: Vec<Option<PlacedStamp>>,
     vacant: Vec<u32>,
     slots: Slots,
@@ -852,35 +880,74 @@ impl RoadNetwork {
         into.reset();
         let mut pose = PlacedStamp::at(candidate)?;
         pose.overlapping = self.occupied_cells(&pose, true) > 0;
+        let mut walkways = std::mem::take(&mut self.walkways);
+        walkways.reset();
+        self.describe_level(&pose, &mut walkways, into);
+        self.describe_beside(&pose, surroundings, &mut walkways, into);
+        let phase = pose.phase();
+        walkways.tally(
+            |stretch, along| {
+                let (x, z) = stretch.cell(along);
+                let side = usize::from(stretch.side);
+                let beside_x = x.wrapping_add(SIDE_DX[side]);
+                let beside_z = z.wrapping_add(SIDE_DZ[side]);
+                pose.carries_road(x, z, stretch.top)
+                    || self.grid.carries_road(
+                        beside_x,
+                        beside_z,
+                        stretch.top,
+                        phase,
+                        stretch.partner,
+                    )
+            },
+            into,
+        );
+        self.walkways = walkways;
+        Ok(())
+    }
+
+    fn describe_level(
+        &mut self,
+        pose: &PlacedStamp,
+        walkways: &mut Walkways,
+        into: &mut RoadMeeting,
+    ) {
         let own_lowest = pose.lowest_road_top();
         for line in 0..pose.stamp().seam_line_end.len() {
-            self.collect_line(&pose, line, false);
+            self.collect_line(pose, line, false);
             self.seams.classify();
             for i in 0..self.seams.pairs() {
-                let partner = self.seams.partner[i] as usize;
-                let row = into.row_of(self.pose_id(partner));
+                let partner = self.seams.partner[i];
+                let row = into.row_of(self.pose_id(partner as usize));
                 let status = self.seams.status[i];
-                let top = pose.top(pose.stamp().seam_cell[self.seams.edge[i] as usize] as usize);
+                let edge = self.seams.edge[i] as usize;
+                let top = pose.top(pose.stamp().seam_cell[edge] as usize);
+                let (stretch, along) = pose.stretch_at(edge, partner, top);
+                let roads = carried(self.seams.own_road[i], self.seams.partner_road[i]);
+                if roads == BOTH_ROAD {
+                    walkways.continues(stretch, along);
+                }
                 if status == JOINED {
-                    if self.seams.own_road[i] == 0 {
-                        into.level[row] += 1;
-                    } else {
+                    if roads == BOTH_ROAD {
                         into.continues[row] += 1;
+                    } else {
+                        into.level[row] += 1;
                     }
-                } else if status == MISMATCHED {
+                    continue;
+                }
+                if status == MISMATCHED {
                     into.mismatched[row] += 1;
-                } else if (status == OPEN && Some(top) == own_lowest)
-                    || (self.seams.partner_road[i] != 0
-                        && Some(top) == self.lowest_road_top_of(partner))
-                {
-                    into.ends[row] += 1;
-                } else {
-                    into.level[row] += 1;
+                    continue;
+                }
+                let contact = walkways.contact(row, 0);
+                if roads != 0 {
+                    let stops = (status == OPEN && Some(top) == own_lowest)
+                        || (roads == PARTNER_ROAD
+                            && Some(top) == self.lowest_road_top_of(partner as usize));
+                    walkways.meets(stretch, along, contact, stops);
                 }
             }
         }
-        self.describe_beside(&pose, surroundings, into);
-        Ok(())
     }
 
     fn lowest_road_top_of(&self, owner: usize) -> Option<i64> {
@@ -893,6 +960,7 @@ impl RoadNetwork {
         &mut self,
         pose: &PlacedStamp,
         surroundings: Option<&dyn Surroundings>,
+        walkways: &mut Walkways,
         into: &mut RoadMeeting,
     ) {
         let stamp = pose.stamp();
@@ -912,28 +980,42 @@ impl RoadNetwork {
             if self.cursor.seek(&self.grid, x, z, top, phase) {
                 continue;
             }
-            let lowest_road = stamp.road[cell] != 0 && Some(top) == own_lowest;
+            let own_road = stamp.road[cell] != 0;
+            let walkway = own_road && Some(top) == own_lowest;
             let (own_x, own_z) = (pose.cell_x(cell), pose.cell_z(cell));
             if let Some(beside) = self.grid.highest_beside(x, z, own_x, own_z, phase) {
-                let rise = (beside.top - top) as f64;
-                let studded = beside.stud != i64::from(NO_STUD);
                 let row = into.row_of(self.pose_id(beside.owner as usize));
-                meet_step(into, row, rise, lowest_road && (rise > 0.0 || !studded));
+                let rise = beside.top - top;
+                let contact = walkways.contact(row, rise);
+                if own_road {
+                    let stops = walkway && blocks_road(rise, beside.stud);
+                    let (stretch, along) = pose.stretch_at(e, beside.owner, top);
+                    walkways.meets(stretch, along, contact, stops);
+                }
+                if beside.road != 0 {
+                    let stops = Some(beside.top) == self.lowest_road_top_of(beside.owner as usize)
+                        && blocks_road(-rise, stamp.stud[cell]);
+                    let (stretch, along) = pose.stretch_at(e, beside.owner, beside.top);
+                    walkways.meets(stretch, along, contact, stops);
+                }
                 continue;
             }
-            let Some((outside, beside_top)) =
-                surroundings.and_then(|surroundings| surroundings.beside_at(x, z, own_x, own_z))
-            else {
+            let Some(surroundings) = surroundings else {
+                continue;
+            };
+            let Some((outside, beside_top)) = surroundings.beside_at(x, z, own_x, own_z) else {
                 continue;
             };
             let row = into.row_of(outside);
             let rise = beside_top - top as f64;
-            if rise != 0.0 {
-                meet_step(into, row, rise, lowest_road && rise > 0.0);
-            } else if lowest_road {
+            let ends_road = walkway
+                && (rise > 0.0 || (rise == 0.0 && surroundings.tallest_top(outside) > beside_top));
+            if ends_road {
                 into.ends[row] += 1;
-            } else {
+            } else if rise == 0.0 {
                 into.level[row] += 1;
+            } else {
+                into.step(row, rise);
             }
         }
     }
@@ -1118,12 +1200,8 @@ impl RoadNetwork {
     }
 }
 
-fn meet_step(into: &mut RoadMeeting, row: usize, rise: f64, ends_road: bool) {
-    if ends_road {
-        into.ends[row] += 1;
-    } else {
-        into.step(row, rise);
-    }
+fn blocks_road(rise: i64, stud: i64) -> bool {
+    rise > 0 || stud == i64::from(NO_STUD)
 }
 
 #[cfg(test)]
