@@ -16,7 +16,7 @@ function geometriesOf(selection: PlanSelection): ReadonlyArray<InstancedBufferGe
   return selection.group.children.map((child) => (child as Mesh<InstancedBufferGeometry>).geometry);
 }
 
-it("disposes the instanced buffers a growing selection outgrows, and draws every box from the new ones", () => {
+it("disposes the instanced buffers a growing selection outgrows, and draws every box's footprint and one outline from the new ones", () => {
   const selection = new PlanSelection(PLAN_SELECTION_STYLE);
   selection.show(true);
   const outgrown = new Set(geometriesOf(selection));
@@ -41,6 +41,6 @@ it("disposes the instanced buffers a growing selection outgrows, and draws every
     grownKept: true,
     haloAndCoreShareStrokes: true,
     filledBoxes: GROWN_SELECTION,
-    strokedEdges: GROWN_SELECTION * EDGES_PER_BOX,
+    strokedEdges: EDGES_PER_BOX,
   });
 });

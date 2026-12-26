@@ -2267,6 +2267,36 @@ it("in the 2D plan, fills and outlines every selected box's own footprint rather
   expect([fill.visible, halo.visible, core.visible]).toEqual([false, false, false]);
 });
 
+it("past a dozen selected items draws one outline round them all with each item's footprint at its own base, in 3D and in the 2D plan, and goes back to one outline each for a few", () => {
+  const backend = edgeBackend();
+  const many = Array.from({ length: 13 }, (_, i) => worldBox(i * 100, i, 20));
+  const selection: PlanSelection = backend["planSelection"];
+  const drawn = () => {
+    const [fill, halo] = selection.group.children;
+    if (!(fill instanceof Mesh) || !(halo instanceof Mesh)) throw new Error("no selection meshes");
+    return {
+      boxesIn3d: backend["selectionGroup"].children.length,
+      footprints: selection.group.visible && fill.visible ? instancesOf(fill) : 0,
+      planEdges: selection.group.visible && halo.visible ? instancesOf(halo) : 0,
+    };
+  };
+  backend.setSelectionBoxes(many);
+  const in3d = drawn();
+  const [outline] = backend["selectionGroup"].children;
+  const width = outline?.scale.x;
+  selection.show(true);
+  const inPlan = drawn();
+  selection.show(false);
+  backend.setSelectionBoxes(many.slice(0, 2));
+
+  expect({ in3d, width, inPlan, few: drawn() }).toEqual({
+    in3d: { boxesIn3d: 1, footprints: 13, planEdges: 0 },
+    width: (many[12]?.maxX ?? 0) - (many[0]?.minX ?? 0),
+    inPlan: { boxesIn3d: 1, footprints: 13, planEdges: 4 },
+    few: { boxesIn3d: 2, footprints: 0, planEdges: 0 },
+  });
+});
+
 it("keeps every holder under its own container, and the scene's direct children unchanged, through repeated updates", () => {
   const backend = edgeBackend();
   const model = partsAndStudAt(0, 0);
