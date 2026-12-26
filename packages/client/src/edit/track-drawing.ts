@@ -2979,6 +2979,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return [...this.byCatalogIndex.values()];
   }
 
+  laidPieceParts(): ReadonlyArray<KitPart> {
+    const laid = new Set<number>();
+    for (let p = 0; p < this.layout.count; p++) laid.add(this.layout.piece(p));
+    return this.pieceParts().filter((kit) => laid.has(kit.catalogIndex));
+  }
+
   pieceByIndex(catalogIndex: number): KitPart {
     const part = this.byCatalogIndex.get(catalogIndex);
     if (!part) throw new RangeError(`catalog piece ${catalogIndex} is not placeable`);

@@ -22373,7 +22373,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
     }
-    if (this.trackWorld.pieceCount > 0) this.trackWorld.requestPieceMeshes();
+    this.trackWorld.requestLaidMeshes();
     this.refreshRoads();
     this.syncModelTrack();
     this.railsChanged();
