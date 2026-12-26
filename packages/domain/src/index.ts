@@ -291,7 +291,13 @@ export {
   type VenueItems,
   type VenueList,
 } from "./plan/plan-region.ts";
-export { tableJoints, withTablesJoined, withoutTable, type TableJoint } from "./plan/table-tops.ts";
+export {
+  tableJoints,
+  topOfEachTable,
+  withTablesJoined,
+  withoutTable,
+  type TableJoint,
+} from "./plan/table-tops.ts";
 export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-ends.ts";
 export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
@@ -699,6 +705,7 @@ export {
   TILING_TILE_WORDS,
   type TilingCover,
   type TilingInput,
+  type TilingTops,
   SUPPORT_HELD,
   SUPPORT_HELD_BY_UNHELD,
   SUPPORT_NOT_HELD,
