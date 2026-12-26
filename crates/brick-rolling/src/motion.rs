@@ -145,6 +145,7 @@ pub struct Rails<'a> {
 pub trait TrailOwner {
     fn point_behind(&self, trail: &Trail, distance: f64) -> [f64; 2];
     fn lift_behind(&self, trail: &Trail, distance: f64) -> f64;
+    fn edge_behind(&self, trail: &Trail, distance: f64) -> i32;
 }
 
 impl TrailOwner for Rails<'_> {
@@ -156,6 +157,10 @@ impl TrailOwner for Rails<'_> {
     fn lift_behind(&self, trail: &Trail, distance: f64) -> f64 {
         let (edge, s) = trail.behind(self, distance);
         self.track.lift(edge, s)
+    }
+
+    fn edge_behind(&self, trail: &Trail, distance: f64) -> i32 {
+        trail.behind(self, distance).0 as i32
     }
 }
 
@@ -192,6 +197,7 @@ impl HeldEdge {
 
 pub struct Drive {
     pub clear: f64,
+    pub stop_ahead: f64,
     pub keeper: bool,
     pub runs_off_held_end: bool,
     pub held: Vec<HeldEdge>,
@@ -201,6 +207,7 @@ impl Default for Drive {
     fn default() -> Self {
         Self {
             clear: 0.0,
+            stop_ahead: f64::INFINITY,
             keeper: false,
             runs_off_held_end: false,
             held: Vec::new(),
@@ -267,6 +274,7 @@ pub struct Railway {
     pub pivots: Vec<f64>,
     pub poses: Vec<f64>,
     pub bogies_off: Vec<f64>,
+    pub vehicle_edges: Vec<i32>,
     upcoming: Vec<HeldEdge>,
     switches_before: Vec<u8>,
     switches_after: Vec<u8>,
@@ -314,6 +322,7 @@ impl Railway {
             pivots: vec![0.0; vehicles * PIVOT_POINT_FLOATS],
             poses: vec![0.0; vehicles * VEHICLE_POSE_FLOATS],
             bogies_off: vec![0.0; vehicles],
+            vehicle_edges: vec![0; vehicles],
             switches_before: vec![0; track_switches],
             switches_after: vec![0; track_switches],
             upcoming: Vec::new(),
@@ -479,6 +488,17 @@ impl Railway {
         self.trains[t].turn_pending = false;
     }
 
+    pub fn set_throttle_share(&mut self, t: usize, share: f64) {
+        let speed = self.trains[t].max_speed * share;
+        self.set_throttle(t, speed);
+    }
+
+    pub fn unblock(&mut self, t: usize) {
+        self.sync_in(t);
+        self.trains[t].blocked_by = NOT_BLOCKED;
+        self.sync_out(t);
+    }
+
     pub fn turn_pending(&self, t: usize) -> bool {
         self.trains[t].turn_pending
     }
@@ -584,6 +604,11 @@ impl Railway {
             } else {
                 None
             },
+            if poses {
+                Some(&mut self.vehicle_edges[..])
+            } else {
+                None
+            },
         );
         self.trains[t].body_length = length;
         self.trains[t].solved_tick = i64::from(self.tick);
@@ -681,6 +706,7 @@ impl Railway {
         }
         let mut speed = train.speed;
         let keeper = self.drive_chain.keeper;
+        let stop_ahead = self.drive_chain.stop_ahead;
         let clear = if keeper {
             if self.drive_chain.runs_off_held_end {
                 f64::INFINITY
@@ -689,7 +715,8 @@ impl Railway {
             }
         } else {
             self.free_clear_ahead(t, speed, train.braking)
-        };
+        }
+        .min(stop_ahead);
         let stop_cap = (2.0 * train.braking * clear).sqrt();
         let target = train.throttle.min(stop_cap);
         if speed < target {
@@ -700,7 +727,7 @@ impl Railway {
         let mut edge = train.edge;
         let travel = speed * SIM_TICK_SECONDS;
         let mut offset = train.offset
-            + if keeper && travel > clear {
+            + if (keeper || stop_ahead.is_finite()) && travel > clear {
                 clear
             } else {
                 travel

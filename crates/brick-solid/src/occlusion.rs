@@ -144,7 +144,9 @@ impl Node {
         let axis = (0..3)
             .max_by(|&a, &b| extent[a].total_cmp(&extent[b]))
             .unwrap_or(0);
-        triangles.sort_by(|&a, &b| centroids[a][axis].total_cmp(&centroids[b][axis]));
+        brick_math::sort_by(&mut triangles, |&a, &b| {
+            centroids[a][axis].total_cmp(&centroids[b][axis])
+        });
         let upper = triangles.split_off(triangles.len() / 2);
         Node::Branch {
             bounds: all,

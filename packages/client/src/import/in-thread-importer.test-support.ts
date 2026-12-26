@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
+import { contentSha256 } from "@brr/storage";
 import type { ImportContext, IPartBundleLoader } from "@brr/catalog";
 import { ldrawFileText } from "@brr/catalog/ldraw-file-text";
+import type { StagedModelTable } from "@brr/domain";
 import {
   blueBrickLayout,
   blueBrickParts,
@@ -10,11 +13,16 @@ import {
   LibraryListing,
   ModelImportEngine,
   NO_BYTE_CACHE,
+  correctedPinnedOmr,
+  framedLayoutParts,
+  ShadowMirror,
+  withoutByteOrderMark,
   layoutParts,
   PartFileCount,
   type BlueBrickLayout,
   type BlueBrickPartPlacements,
   type BlueBrickPartTarget,
+  type BundlePartsListener,
   type FetchFunction,
   type ImportJob,
   type ImportProgressListener,
@@ -22,18 +30,16 @@ import {
   type ILibraryListing,
   type ImportResult,
   type ListedFiles,
+  type LayoutFileInput,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPart,
   type ModelPiece,
   type PartConnectorSource,
   type RollingDiagnosticsRows,
   type StudioSource,
 } from "@brr/import";
-import type {
-  AssembledFileText,
-  BundleLod,
-  ChosenFileText,
-  RecordedIdentification,
-} from "@brr/schema/bundle";
+import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
 import { readdir, readFile } from "node:fs/promises";
 import { expect, TestRunner } from "vitest";
 import { ImportCancelled } from "./import-cancelled.ts";
@@ -44,6 +50,10 @@ import {
   type ReadLibraryArchive,
 } from "./ldraw-library-archive.test-support.ts";
 import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
+import { LearnedPierRequests } from "./learned-pier-requests.ts";
+import type { IImportWorkerPool, ImportRun } from "./import-worker-pool.ts";
+import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
+import { inThreadModelTables } from "../layout/model-tables.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -243,6 +253,23 @@ export function pinnedOmrModel(file: string): Promise<string> {
 const NO_CONNECTOR_RECORDS: PartConnectorSource = { read: async () => ({ kind: "unlisted" }) };
 
 const BUNDLE_URL = "https://bundle.test/";
+const SHADOW_URL = "https://shadow.test/";
+const shadowRoot = new URL(
+  "../../../../tools/asset-pipeline/dist/shadow-library/",
+  import.meta.url,
+);
+
+const shadowFiles: FetchFunction = async (url) =>
+  readFile(new URL(url.slice(SHADOW_URL.length), shadowRoot)).then(
+    (bytes) => new Response(bytes),
+    () => new Response(null, { status: HTTP_NOT_FOUND }),
+  );
+
+function servedShadow(context: ImportContext): ShadowMirror | null {
+  return context.shadowLibrary === null
+    ? null
+    : new ShadowMirror(SHADOW_URL, context.shadowLibrary, shadowFiles, NO_BYTE_CACHE);
+}
 
 const bundleFiles: FetchFunction = async (url) =>
   readFile(new URL(url.slice(BUNDLE_URL.length), bundleRoot)).then(
@@ -349,15 +376,11 @@ export function declareOutsideParts(file: string, parts: ReadonlyArray<string>):
   return file;
 }
 
-export const PINNED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
+export const UNCORRECTED_SET_OUTSIDE_PARTS: Readonly<Record<string, ReadonlyArray<string>>> = {
   "2150-1": ["ldraw:73435"],
-  "10264-1": ["ldraw:30041", "ldraw:64798"],
-  "10218-1": ["ldraw:3852a"],
 };
 
-export function declarePinnedSetParts(set: string): void {
-  declareOutsideParts(`${set}.mpd`, PINNED_SET_OUTSIDE_PARTS[set] ?? []);
-}
+const PINNED_SET_FILE = /^(?<set>\d+(?:-\d+)?)\.mpd$/u;
 
 function declaredOutsideParts(): ReadonlyArray<OutsidePart> {
   return testDeclarations()?.declared ?? [];
@@ -481,12 +504,20 @@ interface CompiledImport {
   readonly dropped: ReadonlySet<string>;
 }
 
-type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification">;
+type PieceJob = Pick<ImportJob, "piece" | "recordedIdentification" | "sourceSha256">;
 
 export class InThreadModelImporter implements IModelImporter {
   private readonly cancels = new Set<(reason: ImportCancelled) => void>();
+  private readonly piers = new LearnedPierRequests();
+  private queued: Promise<unknown> = Promise.resolve();
 
   async warmCompiler(): Promise<void> {}
+
+  compilerIdentity(): Promise<string | null> {
+    return engineModuleBytes("compiler").then((bytes) =>
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+  }
 
   async prefetchRecords(): Promise<void> {}
 
@@ -495,6 +526,7 @@ export class InThreadModelImporter implements IModelImporter {
   cancelImports(): void {
     for (const cancel of this.cancels) cancel(new ImportCancelled());
     this.cancels.clear();
+    this.queued = Promise.resolve();
   }
 
   private cancellable<T>(work: Promise<T>): Promise<T> {
@@ -593,7 +625,11 @@ export class InThreadModelImporter implements IModelImporter {
       ...(recorded === undefined ? {} : { recordedIdentification: recorded }),
     };
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, ldrawFileText(bytes), lod, job)),
+      this.cancellable(
+        contentSha256(bytes).then((sourceSha256) =>
+          this.imported(fileName, ldrawFileText(bytes), lod, { ...job, sourceSha256 }),
+        ),
+      ),
       fileName,
       this.recordFailure,
     );
@@ -605,9 +641,19 @@ export class InThreadModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
     _onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
+    _onBundleParts?: BundlePartsListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     return keptInItsTest(
-      this.cancellable(this.imported(fileName, text, lod, {}, onProgress)),
+      this.cancellable(
+        this.imported(
+          fileName,
+          text,
+          lod,
+          sourceSha256 === undefined ? {} : { sourceSha256 },
+          onProgress,
+        ),
+      ),
       fileName,
       this.recordFailure,
     );
@@ -644,12 +690,19 @@ export class InThreadModelImporter implements IModelImporter {
       uses?.add(usage(fileName, part));
     }
     const declared = declaredOutsideParts();
+    const pinnedSet = PINNED_SET_FILE.exec(fileName)?.groups?.["set"];
+    const pinnedOutside =
+      piece.recordedIdentification === undefined || pinnedSet === undefined
+        ? []
+        : (UNCORRECTED_SET_OUTSIDE_PARTS[pinnedSet] ?? []);
     const issues = outsidePartIssues({
       fileName,
       result,
       bundleParts,
       dropped,
-      declared: (part) => declared.some(({ file, part: id }) => file === fileName && id === part),
+      declared: (part) =>
+        pinnedOutside.includes(part) ||
+        declared.some(({ file, part: id }) => file === fileName && id === part),
     });
     if (issues.length > 0) {
       declarations?.failed.add(fileName);
@@ -659,7 +712,19 @@ export class InThreadModelImporter implements IModelImporter {
     return result;
   }
 
-  private async compiled(
+  private compiled(
+    fileName: string,
+    text: string,
+    lod: BundleLod,
+    piece: PieceJob,
+    onProgress: ImportProgressListener | undefined,
+  ): Promise<CompiledImport> {
+    const turn = this.queued.then(() => this.compileNow(fileName, text, lod, piece, onProgress));
+    this.queued = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async compileNow(
     fileName: string,
     text: string,
     lod: BundleLod,
@@ -682,7 +747,7 @@ export class InThreadModelImporter implements IModelImporter {
       null,
       () => 0,
       [],
-      null,
+      servedShadow(context),
     );
     const result = await engine.importText({
       fileName,
@@ -693,15 +758,18 @@ export class InThreadModelImporter implements IModelImporter {
       unofficialAllowlist: context.unofficialAllowlist,
       primitives: context.primitives,
       sectionVocabulary: context.sectionVocabulary.vocabulary,
+      flexibleDonors: context.flexibleDonors,
       cavityProbe: context.cavityProbe,
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,
       colors: context.compilerColors,
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
-      track: context.track,
+      track: this.piers.track(context.track),
+      omrErrata: context.omrErrata,
       ...piece,
     });
+    this.piers.learn(result.pierCourses);
     return { context, result, dropped: listing === null ? new Set() : await listing.dropped() };
   }
 
@@ -717,14 +785,26 @@ export class InThreadModelImporter implements IModelImporter {
     return {};
   }
 
-  async assemblePartFiles(
-    files: ReadonlyArray<ChosenFileText>,
-  ): Promise<ReadonlyArray<AssembledFileText>> {
-    return (await this.compiler()).assemblePartFiles(files);
+  async layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    const context = await this.loader.importContext("standard");
+    const corrected = await correctedPinnedOmr(text, context.omrErrata, sourceSha256);
+    const compiler = await this.compiler();
+    return framedLayoutParts(
+      compiler,
+      layoutParts(compiler, fileName, corrected?.text ?? withoutByteOrderMark(text)),
+    );
   }
 
-  async layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(await this.compiler(), fileName, text);
+  async writeLayout(layout: LayoutFileInput): Promise<string> {
+    return (await this.compiler()).writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return (await this.compiler()).layoutFrames(pieces);
   }
 
   async blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -749,10 +829,13 @@ export class InThreadModelImporter implements IModelImporter {
   }
 }
 
-export function wholeLibraryImporter(loader: IPartBundleLoader): InThreadModelImporter {
+export function wholeLibraryImporter(
+  loader: IPartBundleLoader,
+  connectors: PartConnectorSource = NO_CONNECTOR_RECORDS,
+): InThreadModelImporter {
   return new InThreadModelImporter(
     loader,
-    NO_CONNECTOR_RECORDS,
+    connectors,
     pinnedMirror,
     bundleFiles,
     pinnedArchive,
@@ -782,4 +865,111 @@ export function starterImporter(
     DECLARED_CLOSURE,
     starterLibraries,
   );
+}
+
+export class RetiringWorkerPool implements IImportWorkerPool {
+  private compiler: BrickCompiler | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
+  private running: ((reason: ImportCancelled) => void) | null = null;
+  retired = 0;
+  held: string | null = null;
+  readonly known: Array<ReadonlyArray<string>> = [];
+  private readonly modelTables = inThreadModelTables(new TestLayoutKernelLoader());
+
+  constructor(
+    private readonly loader: IPartBundleLoader,
+    private readonly connectors: PartConnectorSource,
+  ) {}
+
+  async prefetchRecords(): Promise<void> {}
+
+  run(
+    request: ImportRun,
+    _transfer: Transferable[],
+    onPlaced?: PlacementListener,
+  ): Promise<ImportResult> {
+    const turn = this.queue.then(() => this.alone(request, onPlaced));
+    this.queue = turn.catch(() => undefined);
+    return turn;
+  }
+
+  cancelImports(): void {
+    const running = this.running;
+    if (running === null) return;
+    this.running = null;
+    this.compiler = null;
+    this.retired += 1;
+    running(new ImportCancelled());
+  }
+
+  compilerIdentity(): Promise<string | null> {
+    return engineModuleBytes("compiler").then((bytes) =>
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+  }
+
+  async writeLayout({ layout }: { readonly layout: LayoutFileInput }): Promise<string> {
+    this.compiler ??= new BrickCompiler(await compiledCompiler());
+    return this.compiler.writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    this.compiler ??= new BrickCompiler(await compiledCompiler());
+    return this.compiler.layoutFrames(pieces);
+  }
+
+  modelTable(staged: StagedModelTable): Promise<Uint32Array> {
+    return this.modelTables.modelTable(staged);
+  }
+
+  private async alone(
+    request: ImportRun,
+    onPlaced: PlacementListener | undefined,
+  ): Promise<ImportResult> {
+    const { input } = request;
+    if (input.kind !== "ldraw") throw new Error("this pool imports LDraw files only");
+    const context = await this.loader.importContext(input.job.lod);
+    this.compiler ??= new BrickCompiler(await compiledCompiler());
+    const engine = new ModelImportEngine(
+      this.compiler,
+      new LdrawMirror(context.source, pinnedMirror),
+      this.connectors,
+      null,
+      () => 0,
+      [],
+      servedShadow(context),
+    );
+    this.known.push(input.job.track?.pierCourses?.courses.map((course) => course.part) ?? []);
+    const { promise: cancelled, reject } = Promise.withResolvers<never>();
+    this.running = reject;
+    try {
+      const work = engine.importText(input.job, onPlaced);
+      return await Promise.race([
+        input.job.fileName === this.held ? work.then(() => cancelled) : work,
+        cancelled,
+      ]);
+    } finally {
+      this.running = null;
+    }
+  }
+
+  rollingDiagnostics(): Promise<RollingDiagnosticsRows> {
+    return Promise.reject(new Error("unused"));
+  }
+  layoutParts(): Promise<ReadonlyArray<LayoutPart>> {
+    return Promise.reject(new Error("unused"));
+  }
+  studioSource(): Promise<StudioSource> {
+    return Promise.reject(new Error("unused"));
+  }
+  blueBrickLayout(): Promise<BlueBrickLayout> {
+    return Promise.reject(new Error("unused"));
+  }
+  blueBrickParts(): Promise<BlueBrickPartPlacements> {
+    return Promise.reject(new Error("unused"));
+  }
+  thumbnail(): Promise<string> {
+    return Promise.reject(new Error("unused"));
+  }
+  warmCompiler(): void {}
 }

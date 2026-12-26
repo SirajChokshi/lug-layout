@@ -19,7 +19,7 @@ brick-ldraw.workspace = true
 brick-math.workspace = true
 brick-pins.workspace = true
 brick-solid.workspace = true
-lug-engine = { workspace = true, default-features = true }
+lug-engine = { workspace = true, default-features = true, features = ["track-facts"] }
 schemars.workspace = true
 serde_json.workspace = true
 

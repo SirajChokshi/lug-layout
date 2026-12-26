@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
+import type { EditorSnapshot, IEditor } from "../edit/editor.ts";
+import { hotbarView } from "./hotbar-view.ts";
 import {
   EMPTY_HOTBAR,
+  HotbarService,
   PINNED_SLOTS,
   RECENT_SLOTS,
   canPin,
@@ -199,5 +203,101 @@ describe("hotbar store", () => {
       waiting: ["a", "b"],
       reloaded: ["a", "b (pinned)"],
     });
+  });
+});
+
+function catalogOf(ids: ReadonlyArray<string>): ReadonlyArray<CatalogItemView> {
+  return ids.map((id) => ({
+    id,
+    label: id,
+    shortLabel: id,
+    group: id,
+    groupLabel: id,
+    color: null,
+    kind: "model",
+    parts: 1,
+    studsWide: 1,
+    studsDeep: 1,
+    size: { kind: "field", studs: [1, 1], reachLdu: [20, 20] },
+    thumbnail: null,
+    aliases: [],
+    elements: [],
+    displayColor: false,
+    draggable: true,
+    toggleable: false,
+    listedUnder: null,
+    customParts: 0,
+    shelf: null,
+  }));
+}
+
+function openTab(memory: Map<string, string>) {
+  const page = new EventTarget();
+  vi.stubGlobal("addEventListener", page.addEventListener.bind(page));
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => memory.set(key, value),
+  });
+  const listeners = new Set<() => void>();
+  let shown: Pick<EditorSnapshot, "status" | "catalog" | "lastUse"> = {
+    status: "ready",
+    catalog: [],
+    lastUse: null,
+  };
+  const change = (patch: Partial<typeof shown>): void => {
+    shown = { ...shown, ...patch };
+    for (const listener of listeners) listener();
+  };
+  const editor: Pick<IEditor, "snapshot" | "subscribe" | "chooseItem"> = {
+    snapshot: () => shown as EditorSnapshot,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    chooseItem: () => undefined,
+  };
+  const hotbar = new HotbarService(editor as IEditor, new LocalStorageHotbarStore());
+  return {
+    hotbar,
+    heedOtherTabs: () =>
+      page.dispatchEvent(Object.assign(new Event("storage"), { key: [...memory.keys()][0] })),
+    openWorld: (ids: ReadonlyArray<string>) => change({ catalog: catalogOf(ids) }),
+    place: (item: string) =>
+      change({ lastUse: { item, serial: (shown.lastUse?.serial ?? 0) + 1 } }),
+    slots: () => hotbarView(hotbar.snapshot(), shown.catalog),
+  };
+}
+
+describe("hotbar service", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps a pin made in one tab when another tab, open since before it, places a part", () => {
+    vi.useFakeTimers();
+    const memory = new Map<string, string>();
+    const tab = () => {
+      const opened = openTab(memory);
+      opened.openWorld(["plate", "tree"]);
+      return opened;
+    };
+    const first = tab();
+    const second = tab();
+    first.place("plate");
+    first.hotbar.togglePin(0);
+    vi.advanceTimersByTime(HOTBAR_SAVE_DELAY_MS);
+    second.heedOtherTabs();
+    second.place("tree");
+    vi.advanceTimersByTime(HOTBAR_SAVE_DELAY_MS);
+
+    expect(
+      tab()
+        .slots()
+        .map(({ item, pinned }) => ({ item, pinned })),
+    ).toEqual([
+      { item: "plate", pinned: true },
+      { item: "tree", pinned: false },
+    ]);
   });
 });

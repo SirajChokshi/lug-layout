@@ -127,25 +127,7 @@ export function importSkips(
       count: occurrences,
     });
   }
-  const unsnappable = report.parts.filter(
-    (part) => part.kind === "custom" && part.instances > 0 && part.connectors?.total === 0,
-  );
-  const skips = list.finish();
-  return unsnappable.length === 0
-    ? skips
-    : withReason(skips, { code: REASON.nothingSnaps, subjects: unsnappable.map(partSubject) });
-}
-
-export function unreadConnectorParts(
-  report: Pick<ImportReport, "refusedConnectorRecords"> | null,
-): ReadonlyArray<Subject> {
-  return (report?.refusedConnectorRecords ?? [])
-    .filter(({ unread }) => unread === true)
-    .map(({ partId }) => ({
-      kind: SUBJECT.part,
-      id: partId,
-      name: partId.slice(partId.lastIndexOf("/") + 1),
-    }));
+  return list.finish();
 }
 
 export function withReason(skips: ImportSkips, reason: Reason): ImportSkips {
@@ -158,15 +140,11 @@ export type ImportedFileResult =
       readonly file: string;
       readonly item: string;
       readonly listedAs: string | null;
+      readonly recognisedAs?: string;
       readonly skips: ImportSkips;
       readonly realSetUnread?: RealSetUnread;
     }
-  | {
-      readonly kind: "already";
-      readonly file: string;
-      readonly item: string;
-      readonly unread: ReadonlyArray<Subject>;
-    }
+  | { readonly kind: "already"; readonly file: string; readonly item: string }
   | {
       readonly kind: "refused";
       readonly file: string;
@@ -182,7 +160,7 @@ function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }
 
-function namedFile(file: string): Subject {
+export function namedFile(file: string): Subject {
   return { kind: SUBJECT.file, id: file.slice(0, MAX_SUBJECT_ID_LENGTH), name: file };
 }
 
@@ -207,9 +185,13 @@ export function fileImportAction(file: string): OutcomeAction {
 
 export function importAction(results: ReadonlyArray<ImportedFileResult>): OutcomeAction {
   const [only] = results;
-  return results.length === 1 && only !== undefined
-    ? fileImportAction(only.file)
-    : { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
+  if (results.length !== 1 || only === undefined) {
+    return { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
+  }
+  const action = fileImportAction(only.file);
+  return only.kind === "added" && only.recognisedAs !== undefined
+    ? { ...action, done: `${action.done} as ${only.recognisedAs}` }
+    : action;
 }
 
 function realSetUnreadReason(
@@ -268,9 +250,6 @@ export function importOutcome(
         break;
       case "already":
         outcome.because({ code: REASON.alreadyImported, subjects: [file] });
-        if (result.unread.length > 0) {
-          outcome.because({ code: REASON.connectorsUnreadHere, subjects: [...result.unread] });
-        }
         break;
       case "refused":
         outcome.skipFile(

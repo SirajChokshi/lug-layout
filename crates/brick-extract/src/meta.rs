@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use brick_connect::NO_PIECE;
 use brick_connect::{
-    Bounding, Caps, Connector, Gender, GenericMatch, Grid, Scaling, Section, SectionShape, Shape,
-    Source, Status,
+    Bounding, Caps, Connector, Gender, GenericMatch, Grid, Mirror, Scaling, Section, SectionShape,
+    Shape, Source, Status,
 };
 use brick_math::affine::{Affine, Vec3};
 
@@ -255,9 +255,24 @@ fn parse_bounding(params: &mut Params) -> Result<Bounding, MetaError> {
 fn parse_matching(params: &mut Params) -> Result<Option<GenericMatch>, MetaError> {
     match params.take("match") {
         None => Ok(None),
+        Some(value) if value.eq_ignore_ascii_case("shape") => Ok(None),
         Some(value) if value.eq_ignore_ascii_case("size") => Ok(Some(GenericMatch::Size)),
         Some(value) if value.eq_ignore_ascii_case("group") => Ok(Some(GenericMatch::Group)),
         Some(value) => Err(params.malformed("match", &value)),
+    }
+}
+
+fn parse_mirror(params: &mut Params) -> Result<Mirror, MetaError> {
+    match params.take("mirror") {
+        None => Ok(Mirror::None),
+        Some(value) => match value.to_ascii_lowercase().as_str() {
+            "none" => Ok(Mirror::None),
+            "cor" => Ok(Mirror::Cor),
+            "corx" => Ok(Mirror::CorX),
+            "cory" => Ok(Mirror::CorY),
+            "corz" => Ok(Mirror::CorZ),
+            _ => Err(params.malformed("mirror", &value)),
+        },
     }
 }
 
@@ -329,6 +344,7 @@ fn meta(params: &mut Params) -> Result<Option<Meta>, MetaError> {
                 bounding: parse_bounding(params)?,
                 matching: parse_matching(params)?,
                 free_placement: parse_free_placement(params)?,
+                mirror: parse_mirror(params)?,
             };
             snap(params, shape)?
         }

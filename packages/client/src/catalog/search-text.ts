@@ -1,11 +1,46 @@
-const SIZE_PATTERN = /(\d+)\s*[x×]\s*(\d+)/gu;
+const SIZE_PATTERN = /(\d+)\s*[x×]\s*(\d+)(?:\s*[x×]\s*(\d+))?/gu;
 const SPACE = " ";
 
 const BEYOND_ASCII = /\P{ASCII}/u;
 
 export function normalizedSearchText(text: string): string {
   const unmarked = BEYOND_ASCII.test(text) ? text.normalize("NFKD").replace(/\p{M}/gu, "") : text;
-  return unmarked.toLowerCase().replace(SIZE_PATTERN, "$1x$2");
+  return unmarked
+    .toLowerCase()
+    .replace(SIZE_PATTERN, (_size, wide: string, deep: string, tall?: string) =>
+      tall === undefined ? `${wide}x${deep}` : `${wide}x${deep}x${tall}`,
+    );
+}
+
+const TYPED_SIZE = /^(\d+)x(\d+)(?:x(\d+))?$/u;
+
+const HYPHENATED = /\p{L}+(?:-\p{L}+)+/gu;
+const HYPHEN = /-/gu;
+
+export function joinedWords(text: string): ReadonlyArray<string> {
+  return [...normalizedSearchText(text).matchAll(HYPHENATED)].map(([word]) =>
+    word.replace(HYPHEN, ""),
+  );
+}
+
+const INITIALLED_FROM = 3;
+
+export function initials(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  return words.length < INITIALLED_FROM ? [] : [words.map((word) => word[0] ?? "").join("")];
+}
+
+export function withSizeForms(words: ReadonlyArray<string>): ReadonlyArray<string> {
+  const forms: string[] = [];
+  for (const word of words) {
+    forms.push(word);
+    const [, wide, deep, tall] = TYPED_SIZE.exec(word) ?? [];
+    if (wide === undefined || deep === undefined) continue;
+    if (tall !== undefined) forms.push(`${wide}x${deep}`, tall);
+    if (wide === deep) continue;
+    forms.push(`${deep}x${wide}`);
+    if (tall !== undefined) forms.push(`${deep}x${wide}x${tall}`);
+  }
+  return forms;
 }
 
 export function searchWords(text: string): ReadonlyArray<string> {

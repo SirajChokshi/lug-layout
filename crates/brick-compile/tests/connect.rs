@@ -3,10 +3,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use brick_compile::compile::stud_primitives_from_table;
+#[cfg(not(target_os = "wasi"))]
+use brick_connect::SPHERE;
 use brick_connect::{
-    mating_faces, Caps, Connector, FaceSection, Gender, Grid, MatingFace, Section, SectionShape,
-    Shape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    engaged_offset, mating_faces, Caps, Connector, FacePose, FaceSection, Gender, Grid, Mate,
+    MatingFace, PosedFace, Section, SectionShape, Shape, SnapShape, Source, Status, Unreadable,
+    BOX, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT,
+    FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
@@ -25,6 +28,7 @@ use brick_ldraw::pieces::PieceNumbering;
 use brick_ldraw::Library;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::IDENTIFY_LDU;
+#[cfg(not(target_os = "wasi"))]
 use brick_math::trig::planar_length;
 use brick_math::units;
 use serde_json::{json, Value};
@@ -78,6 +82,92 @@ fn pinned(folder: &str) -> MemoryLibrary {
         }
     }
     MemoryLibrary(files)
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn archive_hash(archive: &Path) -> String {
+    let output = std::process::Command::new("sha256sum")
+        .arg(archive)
+        .output()
+        .expect("sha256sum runs");
+    assert!(output.status.success(), "{} is hashed", archive.display());
+    String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .and_then(|digest| digest.get(..16))
+        .expect("sha256sum prints a digest")
+        .to_string()
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn archive_root(folder: &Path) -> Option<PathBuf> {
+    if folder.join("parts").is_dir() {
+        return Some(folder.to_path_buf());
+    }
+    fs::read_dir(folder)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .map(|path| {
+            if path.join("ldraw/parts").is_dir() {
+                path.join("ldraw")
+            } else {
+                path
+            }
+        })
+        .find(|path| path.join("parts").is_dir())
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn extracted_archive(archive: &str, folder: &str) -> PathBuf {
+    let cache = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.cache");
+    let pinned = cache.join("catalog").join(archive);
+    let named = format!("{folder}-{}", archive_hash(&pinned));
+    let shared = cache.join(&named);
+    if shared.join("parts").is_dir() {
+        return shared;
+    }
+    let own = cache.join("connect-tests");
+    let root = own.join(&named);
+    if let Some(found) = archive_root(&root) {
+        return found;
+    }
+    let staging = own.join(format!("{folder}-staging-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging).expect("scratch archive folder");
+    let status = std::process::Command::new("tar")
+        .arg("-xzf")
+        .arg(&pinned)
+        .arg("-C")
+        .arg(&staging)
+        .status()
+        .expect("tar runs");
+    assert!(status.success(), "{archive} extracts");
+    if fs::rename(&staging, &root).is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    archive_root(&root).expect("the pinned archive holds parts")
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn pinned_mirror() -> PathBuf {
+    static MIRROR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    MIRROR
+        .get_or_init(|| extracted_archive("ldraw-library/ldraw-parts.tar.gz", "ldraw-library"))
+        .clone()
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn pinned_shadow_library() -> PathBuf {
+    static SHADOW: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SHADOW
+        .get_or_init(|| {
+            extracted_archive(
+                "ldcad-shadow-library/ldcad-shadow-library.tar.gz",
+                "ldcad-shadow-library",
+            )
+        })
+        .clone()
 }
 
 fn pinned_file(path: &str) -> String {
@@ -161,7 +251,7 @@ fn lower_tiers_fill_only_empty_slots_and_never_slots_a_clear_wiped() {
          1 16 0 0 80 1 0 0 0 1 0 0 0 1 old.dat\n\
          1 16 0 0 -10 {TOWARD_PLUS_Z} end.dat\n\
          1 16 0 0 10 {TOWARD_MINUS_Z} end.dat\n\
-         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
+         0 BFC INVERTNEXT\n         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
     );
     let [probe, probe_wall] = stud_probe();
     let library = memory(&[
@@ -301,7 +391,7 @@ fn published_records_keep_one_face_per_exact_slot_and_receptor_from_the_highest_
          1 16 0 0 0 1 0 0 0 1 0 0 0 1 zz-body.dat\n\
          1 16 0 0 -10 {TOWARD_PLUS_Z} end.dat\n\
          1 16 0 0 10 {TOWARD_MINUS_Z} end.dat\n\
-         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
+         0 BFC INVERTNEXT\n         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
     );
     let [probe, probe_wall] = stud_probe();
     let library = memory(&[
@@ -442,12 +532,123 @@ fn a_partly_held_connector_keeps_a_free_male_face_without_deciding_its_end() {
         .any(|issue| matches!(issue, Issue::FreeFaceWithheld { .. })));
 }
 
+#[test]
+fn a_shadow_stud_the_part_does_not_draw_is_withheld_and_reported() {
+    let block = "0 Block\n0 BFC CERTIFY CCW\n1 16 0 8 0 20 0 0 0 -8 0 0 0 20 box5.dat\n";
+    let stud = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat\n";
+    let post = |radius: u8| {
+        format!(
+            "1 16 0 -4 0 {radius} 0 0 0 4 0 0 0 {radius} 4-4cyli.dat\n\
+             1 16 0 -4 0 {radius} 0 0 0 1 0 0 0 {radius} 4-4disc.dat\n"
+        )
+    };
+    let four_studs = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [grid=C 2 C 2 20 20]\n";
+    let middle_stud = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4]\n";
+    let copied = format!("0 !LDCAD SNAP_INCL [ref=zz-plain.dat]\n{middle_stud}");
+    let sunken = "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=0 12 0]\n";
+    let cases = [
+        (
+            "parts/zz-plain.dat",
+            custom_plate(2, 2, &[]),
+            four_studs,
+            vec![],
+        ),
+        (
+            "parts/zz-jumper.dat",
+            format!("{block}{stud}"),
+            copied.as_str(),
+            vec![
+                [-10.0, 0.0, 10.0],
+                [-10.0, 0.0, -10.0],
+                [10.0, 0.0, 10.0],
+                [10.0, 0.0, -10.0],
+            ],
+        ),
+        (
+            "parts/zz-bare.dat",
+            block.to_string(),
+            middle_stud,
+            vec![[0.0, 0.0, 0.0]],
+        ),
+        (
+            "parts/zz-wide-post.dat",
+            format!("{block}{}", post(7)),
+            middle_stud,
+            vec![],
+        ),
+        (
+            "parts/zz-thin-post.dat",
+            format!("{block}{}", post(4)),
+            middle_stud,
+            vec![],
+        ),
+        ("parts/zz-sunken.dat", block.to_string(), sunken, vec![]),
+        (
+            "parts/zz-no-facing.dat",
+            block.replace("0 BFC CERTIFY CCW\n", "") + &post(7),
+            middle_stud,
+            vec![],
+        ),
+    ];
+    let library = with_parts(
+        pinned("ldraw"),
+        &cases
+            .iter()
+            .map(|(part, text, _, _)| (*part, text.clone()))
+            .collect::<Vec<_>>(),
+    );
+    let shadow = memory(
+        &cases
+            .iter()
+            .map(|(part, _, snaps, _)| (*part, *snaps))
+            .collect::<Vec<_>>(),
+    );
+    let table: Value =
+        serde_json::from_str(&fs::read_to_string(table_path()).expect("table")).expect("json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
+        InferredFeatures::new(
+            &library,
+            shadow_vocabulary(&pinned("ldcad-shadow")),
+            "p/stud.dat",
+        )
+        .expect("the pinned stud measures"),
+    );
+    for (part, _, _, undrawn) in cases {
+        let extraction = extractor.extract(part);
+        let reported: Vec<Vec3> = extraction
+            .issues
+            .iter()
+            .filter_map(|issue| match issue {
+                Issue::UndrawnPlug { plug } => Some(plug.origin),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reported, undrawn, "{part}");
+        let claimed = faces_of(&extraction.connectors);
+        let published = PartRecords::of(&extraction).connectivity.faces;
+        assert!(
+            claimed
+                .iter()
+                .filter(|face| face.source == Source::Shadow && !undrawn.contains(&face.origin))
+                .all(|face| published.contains(face)),
+            "{part}"
+        );
+        assert!(
+            published.iter().all(|face| !undrawn.contains(&face.origin)),
+            "{part}"
+        );
+        assert!(!claimed.is_empty(), "{part}");
+    }
+}
+
 fn peghole_pair(at_free_end: &str) -> String {
     format!(
         "0 Peghole Pair\n0 BFC CERTIFY CCW\n\
          1 16 0 0 10 1 0 0 0 0 1 0 -1 0 peghole.dat\n\
          1 16 0 0 -10 1 0 0 0 0 1 0 1 0 peghole.dat\n\
-         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n{at_free_end}"
+         0 BFC INVERTNEXT\n         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n{at_free_end}"
     )
 }
 
@@ -621,6 +822,7 @@ fn plate_two_by_four_bakes_studs_up_and_receptors_up_into_the_body() {
     assert_eq!(receptors, grid(-8.0));
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn subfiles(library: &MemoryLibrary, path: &str) -> Vec<(String, [f64; 12])> {
     parse(library.source(path).expect("pinned primitive"))
         .lines
@@ -634,6 +836,7 @@ fn subfiles(library: &MemoryLibrary, path: &str) -> Vec<(String, [f64; 12])> {
         .collect()
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn ring_radii(library: &MemoryLibrary, reference: &str) -> (f64, f64) {
     let source = library
         .source(&format!("p/{reference}"))
@@ -712,9 +915,11 @@ fn every_pinned_primitive_the_shadow_library_makes_a_table_stud_is_a_table_stud(
     );
 }
 
+#[cfg(not(target_os = "wasi"))]
 #[test]
 fn the_primitive_table_matches_the_pinned_primitive_geometry() {
     let library = pinned("ldraw");
+    let mirror = pinned_mirror();
     let table: Value =
         serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
     PrimitiveTable::from_json(&table).expect("the shipped table parses");
@@ -722,6 +927,41 @@ fn the_primitive_table_matches_the_pinned_primitive_geometry() {
     assert!(!entries.is_empty());
     for entry in entries {
         let file = entry["file"].as_str().expect("file");
+        let spheres: Vec<String> = entry["snaps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|snap| snap.starts_with("SNAP_GEN [") && snap.contains("[bounding=sph "))
+            .map(str::to_string)
+            .collect();
+        if !spheres.is_empty() {
+            let source = fs::read_to_string(mirror.join(file)).expect("pinned joint primitive");
+            for snap in &spheres {
+                let parsed = brick_extract::parse_metas(&format!("0 !LDCAD {snap}"));
+                let Ok(brick_extract::ParsedMeta {
+                    meta: brick_extract::Meta::Snap(connector),
+                    ..
+                }) = &parsed[0]
+                else {
+                    panic!("{file}: snap descriptor");
+                };
+                let faces = mating_faces(connector).expect("a ball joint reads");
+                assert_eq!(faces.len(), 1, "{file}");
+                assert_eq!(faces[0].origin, [0.0; 3], "{file}");
+                let radius = faces[0].sections[0].size;
+                let drawn = source.lines().any(|l| {
+                    let t: Vec<&str> = l.split_whitespace().collect();
+                    t.first() == Some(&"1")
+                        && t.last() == Some(&"8-8sphe.dat")
+                        && t[5].parse::<f64>() == Ok(radius)
+                });
+                if faces[0].gender == Gender::Male {
+                    assert!(drawn, "{file}: no sphere of radius {radius} at the origin");
+                }
+            }
+            continue;
+        }
         let lines = subfiles(&library, file);
         let cylinder = |radius: f64, from: f64, to: f64| {
             lines.iter().any(|(reference, m)| {
@@ -998,7 +1238,7 @@ fn caps_read_as_attached_male_ends_and_blind_female_ends() {
         ),
         (
             "SNAP_GEN",
-            "[gender=M] [bounding=sph 8]",
+            "[gender=M] [bounding=box 8 8 8]",
             Unreadable::Generic,
         ),
     ] {
@@ -1984,6 +2224,87 @@ fn a_face_already_held_gets_no_second_receptor() {
 }
 
 #[test]
+fn a_bore_in_a_socket_twice_as_wide_is_a_receptor_of_its_own_and_a_closer_reading_is_the_same_hole()
+{
+    let library = with_parts(
+        pinned("ldraw"),
+        &[
+            ("parts/socketed.dat", custom_plate(2, 2, &[])),
+            ("parts/reread.dat", custom_plate(2, 2, &[])),
+            ("parts/snug.dat", custom_plate(2, 2, &[])),
+        ],
+    );
+    let centre = |sections: &str| {
+        format!("0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs={sections}] [pos=0 8 0]\n")
+    };
+    let shadow = with_parts(
+        pinned("ldcad-shadow"),
+        &[
+            ("parts/socketed.dat", centre("S 16 4")),
+            ("parts/reread.dat", centre("S 6 4")),
+            ("parts/snug.dat", centre("R 8 4")),
+        ],
+    );
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, tube_table()),
+        InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+            .expect("the pinned stud measures"),
+    );
+    let mut at_the_centre = |path: &str| -> Vec<MatingFace> {
+        let records = PartRecords::of(&extractor.extract(path));
+        records
+            .connectivity
+            .faces
+            .into_iter()
+            .chain(records.connectors.faces)
+            .filter(|face| face.gender == Gender::Female && face.origin == [0.0, -8.0, 0.0])
+            .collect()
+    };
+    let read = |faces: &[MatingFace]| -> Vec<(Source, u8, f64)> {
+        faces
+            .iter()
+            .map(|face| (face.source, face.sections[0].code, face.sections[0].size))
+            .collect()
+    };
+    let socketed = at_the_centre("parts/socketed.dat");
+    assert_eq!(
+        read(&socketed),
+        vec![
+            (Source::Shadow, SQUARE, 16.0),
+            (Source::Inferred, ROUND, 6.0)
+        ]
+    );
+    assert_eq!(
+        read(&at_the_centre("parts/reread.dat")),
+        vec![(Source::Shadow, SQUARE, 6.0)]
+    );
+    assert_eq!(
+        read(&at_the_centre("parts/snug.dat")),
+        vec![(Source::Shadow, ROUND, 8.0)]
+    );
+    let stud = SnapShape::new(
+        CAP_ROOT,
+        false,
+        None,
+        &[FaceSection {
+            code: ROUND,
+            size: 6.0,
+            length: 4.0,
+        }],
+    )
+    .expect("a stud");
+    let grips: Vec<bool> = socketed
+        .iter()
+        .map(|face| {
+            let receptor = SnapShape::of_face(face).expect("a readable receptor");
+            Mate::new(&stud, &receptor).offsets().contains(0)
+        })
+        .collect();
+    assert_eq!(grips, vec![false, true]);
+}
+
+#[test]
 fn a_declared_square_receptor_is_open_only_while_no_material_fills_any_of_its_positions() {
     let receptor =
         "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 4] [pos=0 24 0] [grid=C 2 1 20 0]";
@@ -2311,6 +2632,297 @@ fn an_included_clear_scoped_to_an_id_flags_only_faces_with_that_id() {
     );
 }
 
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_grouped_spheres_read_directed() {
+    let library = pinned("ldraw");
+    let custom = "0 My Hitch\n0 BFC CERTIFY CCW\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 joint8ball.dat\n1 16 0 0 -40 1 0 0 0 1 0 0 0 1 joint8socket3.dat\n";
+    let mirror = pinned_mirror();
+    let joint =
+        |name: &str| fs::read_to_string(mirror.join("p").join(name)).expect("joint primitive");
+    let library = with_parts(
+        library,
+        &[
+            ("parts/my-hitch.dat", custom.to_string()),
+            ("p/joint8ball.dat", joint("joint8ball.dat")),
+            ("p/joint8socket3.dat", joint("joint8socket3.dat")),
+        ],
+    );
+    let table: Value =
+        serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
+    let table = PrimitiveTable::from_json(&table).expect("table");
+    let (found, _) = PrimitiveConnectors::new(&library, table).connectors("parts/my-hitch.dat");
+    let mut balls: Vec<(Gender, [f64; 3], u8)> = faces_of(&found)
+        .iter()
+        .filter(|face| face.sections.iter().any(|section| section.code == SPHERE))
+        .map(|face| (face.gender, face.origin, face.sections[0].code))
+        .collect();
+    balls.sort_by(|a, b| a.1[2].partial_cmp(&b.1[2]).expect("finite"));
+    assert_eq!(
+        balls,
+        vec![
+            (Gender::Male, [0.0, 0.0, 0.0], SPHERE),
+            (Gender::Female, [0.0, 0.0, 40.0], SPHERE),
+        ]
+    );
+    let shadow = memory(&[(
+        "parts/part.dat",
+        "0 !LDCAD SNAP_GEN [group=pair] [gender=M] [bounding=sph 20] [pos=0 0 8]\n0 !LDCAD SNAP_GEN [group=pair] [gender=F] [bounding=sph 20] [pos=0 0 8] [ori=1 0 0 0 -1 0 0 0 -1]\n0 !LDCAD SNAP_GEN [gender=F] [bounding=sph 8] [pos=0 4 -22]\n0 !LDCAD SNAP_GEN [group=coupler] [gender=M] [bounding=sph 8] [pos=0 40 0]\n",
+    )]);
+    let extraction = ShadowSnaps::new(&pinned("ldraw"), &shadow).snaps("parts/part.dat");
+    let records = PartRecords::of(&extraction);
+    assert!(records.connectivity.unreadable.is_empty());
+    assert_eq!(records.connectivity.faces.len(), 4);
+    let directed: Vec<bool> = records
+        .connectivity
+        .faces
+        .iter()
+        .map(|face| face.caps & brick_connect::CAP_DIRECTED != 0)
+        .collect();
+    assert_eq!(directed.iter().filter(|&&d| d).count(), 3);
+    assert!(records
+        .connectivity
+        .faces
+        .iter()
+        .any(|face| face.origin == [0.0, -4.0, 22.0] && face.caps == 0));
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn mirror_library() -> MemoryLibrary {
+    let mirror = pinned_mirror();
+    let mut files = HashMap::new();
+    let mut stack = vec![mirror.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("mirror folder") {
+            let path = entry.expect("readable entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let key = path
+                .strip_prefix(&mirror)
+                .expect("under mirror")
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase();
+            files.insert(
+                key,
+                String::from_utf8_lossy(&fs::read(&path).expect("readable file")).into_owned(),
+            );
+        }
+    }
+    MemoryLibrary(files)
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn full_shadow(parts: &[&str]) -> MemoryLibrary {
+    let shadow_root = pinned_shadow_library();
+    let mut shadow_files = pinned("ldcad-shadow-bundle").0;
+    for part in parts {
+        let text = fs::read_to_string(shadow_root.join(part)).expect("shadow snap");
+        shadow_files.insert((*part).to_string(), text);
+    }
+    MemoryLibrary(shadow_files)
+}
+
+#[cfg(not(target_os = "wasi"))]
+const GROUPED_SPHERE_PARTS: [&str; 11] = [
+    "parts/32494.dat",
+    "parts/92906.dat",
+    "parts/2706.dat",
+    "parts/2704.dat",
+    "parts/50921.dat",
+    "p/duplopin.dat",
+    "p/duplohol.dat",
+    "parts/53551.dat",
+    "parts/u9103.dat",
+    "parts/s/u9102s01.dat",
+    "parts/77590.dat",
+];
+
+#[cfg(not(target_os = "wasi"))]
+fn sphere_faces_of(extraction: &brick_extract::Extraction) -> Vec<MatingFace> {
+    extraction
+        .connectors
+        .iter()
+        .filter_map(|connector| mating_faces(connector).ok())
+        .flatten()
+        .filter(|face| face.sections.iter().any(|section| section.code == SPHERE))
+        .collect()
+}
+
+#[cfg(not(target_os = "wasi"))]
+fn meet(a: &MatingFace, b: &MatingFace, turned: bool) -> bool {
+    use brick_connect::{engaged_offset, FacePose, PosedFace, SnapShape};
+    let (sa, sb) = (
+        SnapShape::of_face(a).expect("shape"),
+        SnapShape::of_face(b).expect("shape"),
+    );
+    let pose = |direction: u8| FacePose {
+        sixteenths: [0, 0, 0],
+        direction,
+    };
+    let da = a.direction.expect("lattice axis");
+    let db = b.direction.expect("lattice axis");
+    let db = if turned { db ^ 1 } else { db };
+    engaged_offset(
+        PosedFace {
+            gender: a.gender,
+            pose: pose(da),
+            shape: &sa,
+        },
+        PosedFace {
+            gender: b.gender,
+            pose: pose(db),
+            shape: &sb,
+        },
+    ) == Some(0)
+}
+
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn grouped_spheres_read_from_their_geometry_as_balls_or_directed_snaps_and_mate() {
+    let library = mirror_library();
+    let shadow = full_shadow(&GROUPED_SPHERE_PARTS);
+    let table: Value =
+        serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
+        InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+            .expect("the probe measures"),
+    );
+    let mut faces = |path: &str| sphere_faces_of(&extractor.extract(path));
+    let directed = |face: &MatingFace| face.caps & brick_connect::CAP_DIRECTED != 0;
+    let pick = |found: &[MatingFace], gender: Gender| {
+        found
+            .iter()
+            .find(|face| face.gender == gender && face.group.is_some())
+            .cloned()
+            .expect("a sphere face")
+    };
+
+    let cv_male = pick(&faces("parts/32494.dat"), Gender::Male);
+    let cv_female = pick(&faces("parts/92906.dat"), Gender::Female);
+    let ankle_male = pick(&faces("parts/2706.dat"), Gender::Male);
+    let ankle_female = pick(&faces("parts/2704.dat"), Gender::Female);
+    let arm = pick(&faces("parts/50921.dat"), Gender::Male);
+    for ball in [&cv_male, &cv_female, &ankle_male, &ankle_female, &arm] {
+        assert!(!directed(ball), "{:?}", ball.group);
+    }
+    assert!(meet(&cv_male, &cv_female, false));
+    assert!(meet(&cv_male, &cv_female, true));
+    assert!(meet(&ankle_male, &ankle_female, true));
+    assert!(!meet(&cv_male, &ankle_female, false));
+
+    let coupler_male = pick(&faces("p/duplopin.dat"), Gender::Male);
+    let coupler_female = pick(&faces("p/duplohol.dat"), Gender::Female);
+    let hips = pick(&faces("parts/u9103.dat"), Gender::Male);
+    let torso = pick(&faces("parts/s/u9102s01.dat"), Gender::Female);
+    let link = faces("parts/53551.dat");
+    let (link_male, link_female) = (pick(&link, Gender::Male), pick(&link, Gender::Female));
+    let nudge = pick(&faces("parts/77590.dat"), Gender::Male);
+    assert_eq!(nudge.group.as_deref(), Some("nudge2"));
+    for snap in [
+        &coupler_male,
+        &coupler_female,
+        &hips,
+        &torso,
+        &link_male,
+        &link_female,
+    ] {
+        assert!(directed(snap), "{:?}", snap.group);
+    }
+    for (male, female) in [
+        (&coupler_male, &coupler_female),
+        (&hips, &torso),
+        (&link_male, &link_female),
+    ] {
+        assert!(meet(male, female, false), "{:?}", male.group);
+        assert!(!meet(male, female, true), "{:?}", male.group);
+    }
+    assert_eq!(link_male.group.as_deref(), Some("bionicleChain"));
+    assert!(link_male.caps & brick_connect::CAP_GROUP_ONLY != 0);
+}
+
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn a_builders_own_model_of_grouped_ball_parts_mates_its_cv_joint_and_ankle() {
+    let library = mirror_library();
+    let shadow = full_shadow(&GROUPED_SPHERE_PARTS);
+    let table: Value =
+        serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
+        InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+            .expect("the probe measures"),
+    );
+    let model =
+        "0 my-grouped-joints.ldr, a user's own model joining a CV joint and a figure ankle\n\
+                 1 0 0 0 0 1 0 0 0 1 0 0 0 1 32494.dat\n\
+                 1 0 0 0 0 1 0 0 0 1 0 0 0 1 92906.dat\n\
+                 1 4 80 0 0 1 0 0 0 1 0 0 0 1 2706.dat\n\
+                 1 4 80 -40 0 1 0 0 0 1 0 0 0 1 2704.dat\n";
+    let mut placed: Vec<(Vec<MatingFace>, [f64; 3])> = Vec::new();
+    for line in model.lines().filter(|line| line.starts_with("1 ")) {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let at = [2, 3, 4].map(|k| words[k].parse::<f64>().expect("position"));
+        let faces = sphere_faces_of(&extractor.extract(&format!("parts/{}", words[14])));
+        placed.push((faces, [at[0], 0.0 - at[1], 0.0 - at[2]]));
+    }
+    let world = |index: usize| {
+        let (faces, at) = &placed[index];
+        let face = faces
+            .iter()
+            .find(|face| face.group.is_some())
+            .cloned()
+            .expect("a grouped ball");
+        let origin = [0, 1, 2].map(|k| face.origin[k] + at[k]);
+        (face, origin)
+    };
+    for (male, female) in [(0, 1), (2, 3)] {
+        let (a, from) = world(male);
+        let (b, to) = world(female);
+        assert_eq!(from, to);
+        assert!(meet(&a, &b, false));
+    }
+}
+
+#[cfg(not(target_os = "wasi"))]
+#[test]
+fn a_builders_own_grouped_sphere_in_an_unlisted_group_reads_from_its_geometry() {
+    let library = mirror_library();
+    let ball = "0 My Ball\n0 !LDCAD SNAP_GEN [group=myOwnJoint] [gender=M] [bounding=sph 6]\n0 BFC CERTIFY CCW\n1 16 0 0 0 6 0 0 0 6 0 0 0 6 8-8sphe.dat\n";
+    let socket = "0 My Socket\n0 !LDCAD SNAP_GEN [group=myOwnJoint] [gender=F] [bounding=sph 6]\n0 BFC CERTIFY CCW\n1 16 0 0 0 6 0 0 0 6 0 0 0 6 8-8sphe.dat\n";
+    let library = with_parts(
+        library,
+        &[
+            ("parts/my-ball.dat", ball.to_string()),
+            ("parts/my-socket.dat", socket.to_string()),
+        ],
+    );
+    let shadow = memory(&[]);
+    let table: Value =
+        serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
+        InferredFeatures::new(
+            &library,
+            shadow_vocabulary(&pinned("ldcad-shadow-bundle")),
+            "p/stud.dat",
+        )
+        .expect("the probe measures"),
+    );
+    let male = sphere_faces_of(&extractor.extract("parts/my-ball.dat"));
+    let female = sphere_faces_of(&extractor.extract("parts/my-socket.dat"));
+    assert_eq!(male.len(), 1);
+    assert_eq!(female.len(), 1);
+    assert_eq!(male[0].caps & brick_connect::CAP_DIRECTED, 0);
+    assert!(meet(&male[0], &female[0], true));
+}
+
 #[test]
 fn inheritance_includes_refuse_a_part_whose_inherited_snaps_belong_to_numbered_pieces() {
     let pair = "0 Custom Pair\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n1 16 20 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n";
@@ -2349,7 +2961,7 @@ fn a_group_matched_disc_generic_reads_as_one_contact_face_per_gender() {
     for unreadable in [
         FACE_PAIR_AT_PLUS_Z.replace("[group=token] ", ""),
         FACE_PAIR_AT_PLUS_Z.replace("cyl 15 0", "cyl 15 4"),
-        FACE_PAIR_AT_PLUS_Z.replace("cyl 15 0", "sph 15"),
+        FACE_PAIR_AT_PLUS_Z.replace("cyl 15 0", "cube 15"),
     ] {
         let shadow = memory(&[("parts/casing.dat", &unreadable)]);
         for connector in ShadowSnaps::new(&library, &shadow)
@@ -2363,6 +2975,230 @@ fn a_group_matched_disc_generic_reads_as_one_contact_face_per_gender() {
             );
         }
     }
+}
+
+fn box_faces_of(library: &MemoryLibrary, shadow: &MemoryLibrary, part: &str) -> Vec<MatingFace> {
+    ShadowSnaps::new(library, shadow)
+        .snaps(part)
+        .connectors
+        .iter()
+        .flat_map(|connector| mating_faces(connector).unwrap_or_default())
+        .filter(|face| face.sections.iter().any(|section| section.code == BOX))
+        .collect()
+}
+
+#[test]
+fn a_grouped_box_generic_seats_train_door_glass_and_corrects_the_mirrored_right_door() {
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow-bundle");
+    let seat = |part: &str| {
+        box_faces_of(&library, &shadow, part)
+            .into_iter()
+            .map(|face| {
+                (
+                    face.gender,
+                    face.sixteenths,
+                    face.direction,
+                    brick_connect::box_roll_code(face.sections[0].size).map(f64::from),
+                    face.group,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let group = Some("winTrain".to_string());
+    assert_eq!(
+        seat("parts/4183.dat"),
+        vec![(
+            Gender::Male,
+            Some([64, -576, -480]),
+            Some(3),
+            Some(0.0),
+            group.clone()
+        )]
+    );
+    assert_eq!(
+        seat("parts/4181.dat"),
+        vec![(
+            Gender::Female,
+            Some([64, -576, -480]),
+            Some(2),
+            Some(0.0),
+            group.clone()
+        )]
+    );
+    assert_eq!(
+        seat("parts/4182.dat"),
+        vec![(
+            Gender::Female,
+            Some([-64, -576, -480]),
+            Some(2),
+            Some(1.0),
+            group
+        )]
+    );
+
+    let glass = box_faces_of(&library, &shadow, "parts/4183.dat");
+    let left = box_faces_of(&library, &shadow, "parts/4181.dat");
+    let right = box_faces_of(&library, &shadow, "parts/4182.dat");
+    let mate = |a: &MatingFace, b: &MatingFace| {
+        let (Ok(sa), Ok(sb)) = (SnapShape::of_face(a), SnapShape::of_face(b)) else {
+            return false;
+        };
+        engaged_offset(
+            PosedFace {
+                gender: a.gender,
+                pose: FacePose {
+                    sixteenths: a.sixteenths.unwrap_or_default(),
+                    direction: a.direction.unwrap_or_default(),
+                },
+                shape: &sa,
+            },
+            PosedFace {
+                gender: b.gender,
+                pose: FacePose {
+                    sixteenths: [0; 3],
+                    direction: b.direction.unwrap_or_default(),
+                },
+                shape: &sb,
+            },
+        )
+        .is_some()
+    };
+    let aligned = MatingFace {
+        sixteenths: Some([0; 3]),
+        ..left[0].clone()
+    };
+    let glass_at_origin = MatingFace {
+        sixteenths: Some([0; 3]),
+        ..glass[0].clone()
+    };
+    assert!(mate(&glass_at_origin, &aligned));
+    let turned_seat = MatingFace {
+        sixteenths: Some([0; 3]),
+        ..right[0].clone()
+    };
+    assert!(!mate(&glass_at_origin, &turned_seat));
+
+    let sized = |gender: &str, size: &str, matching: &str| {
+        let text = format!(
+            "0 !LDCAD SNAP_GEN [group=seat] [gender={gender}] [bounding=box {size}] {matching}\n"
+        );
+        let library = memory(&[("parts/seat.dat", "0 Seat\n")]);
+        let shadow = memory(&[("parts/seat.dat", text.as_str())]);
+        let mut face = box_faces_of(&library, &shadow, "parts/seat.dat").remove(0);
+        face.sixteenths = Some([0; 3]);
+        face
+    };
+    for matching in ["", "[match=shape]"] {
+        let plug = sized("M", "12.5 5 7", matching);
+        assert_eq!(
+            plug.sections
+                .iter()
+                .map(|s| s.size)
+                .skip(1)
+                .collect::<Vec<_>>(),
+            vec![12.5, 5.0, 7.0]
+        );
+        assert!(mate(&plug, &sized("F", "12.5 5 7", matching)));
+        assert!(!mate(&plug, &sized("F", "12.5 5 7.5", matching)));
+        assert!(!mate(&plug, &sized("F", "12 5 7", matching)));
+        assert!(mate(&plug, &sized("F", "30 30 30", "[match=group]")));
+    }
+    let quarter = [0, 0, 1, 0, 1, 0, -1, 0, 0];
+    let plug = sized("M", "12.5 5 7", "[match=group]");
+    let socket = sized("F", "12.5 5 7", "[match=group]");
+    let turned_socket = MatingFace {
+        sections: brick_connect::turned_box_sections(&socket.sections, quarter),
+        ..socket.clone()
+    };
+    assert_eq!(turned_socket.sections[0].size, 5.0);
+    assert!(!mate(&plug, &turned_socket));
+    let turned_plug = MatingFace {
+        sections: brick_connect::turned_box_sections(&plug.sections, quarter),
+        ..plug.clone()
+    };
+    assert!(mate(&turned_plug, &turned_socket));
+    let mirror = [-1, 0, 0, 0, 1, 0, 0, 0, 1];
+    assert_eq!(
+        brick_connect::turned_box_sections(&socket.sections, mirror)[0].size,
+        brick_connect::REFUSED_BOX_ROLL
+    );
+    let correcting = sized("F", "12.5 5 7", "[match=group] [mirror=corZ]");
+    assert_eq!(
+        brick_connect::box_roll_code(
+            brick_connect::turned_box_sections(&correcting.sections, mirror)[0].size
+        ),
+        Some(1)
+    );
+
+    let grouped = sized("M", "12.5 5 7", "[match=group]");
+    assert_eq!(grouped.sections.len(), 1);
+    assert!(mate(&grouped, &sized("F", "30 30 30", "[match=group]")));
+
+    let mirrored_holder = "0 Mirrored\n1 16 0 0 0 -1 0 0 0 1 0 0 0 1 seat.dat\n";
+    let casing = |mirror: &str| {
+        format!("0 !LDCAD SNAP_GEN [group=seat] [gender=F] [bounding=box 4 4 4] {mirror}\n")
+    };
+    let library = memory(&[
+        ("parts/holder.dat", mirrored_holder),
+        ("parts/seat.dat", "0 Seat\n"),
+    ]);
+    let seats = |mirror: &str| {
+        let shadow = memory(&[("parts/seat.dat", &casing(mirror))]);
+        ShadowSnaps::new(&library, &shadow)
+            .snaps("parts/holder.dat")
+            .connectors
+            .iter()
+            .map(|connector| {
+                mating_faces(connector).map(|faces| {
+                    faces
+                        .iter()
+                        .map(|face| {
+                            brick_connect::box_roll_code(face.sections[0].size).map(f64::from)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(seats(""), vec![Err(Unreadable::Generic)]);
+    assert_eq!(seats("[mirror=corZ]"), vec![Ok(vec![Some(1.0)])]);
+    assert_eq!(seats("[mirror=cor]"), vec![Err(Unreadable::Generic)]);
+
+    for unreadable in [
+        "0 !LDCAD SNAP_GEN [gender=F] [bounding=box 4 4 4]\n",
+        "0 !LDCAD SNAP_GEN [group=seat] [gender=F] [bounding=box 4 4 4] [match=size]\n",
+        "0 !LDCAD SNAP_GEN [group=seat] [gender=F] [bounding=box 4 4 4] [placement=free]\n",
+    ] {
+        let library = memory(&[("parts/seat.dat", "0 Seat\n")]);
+        let shadow = memory(&[("parts/seat.dat", unreadable)]);
+        for connector in ShadowSnaps::new(&library, &shadow)
+            .snaps("parts/seat.dat")
+            .connectors
+        {
+            assert_eq!(
+                mating_faces(&connector),
+                Err(Unreadable::Generic),
+                "{unreadable}"
+            );
+        }
+    }
+
+    let own_part = format!("0 My seat\n{}\n", casing(""));
+    let library = memory(&[("parts/my-seat.dat", own_part.as_str())]);
+    let no_shadow = memory(&[]);
+    let own = ShadowSnaps::new(&library, &no_shadow)
+        .snaps("parts/my-seat.dat")
+        .connectors
+        .iter()
+        .map(|connector| {
+            (
+                connector.status,
+                mating_faces(connector).map(|faces| faces.len()),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(own, vec![(Status::Unverified, Ok(1))]);
 }
 
 fn hub_ring(y: i32, outer: i32, inner: i32) -> String {
@@ -3983,4 +4819,38 @@ fn geometry_over_the_square_budget_is_reported_once_and_probed_where_it_matters(
     assert_eq!(face_keys(&small.connectors), blind);
     assert_eq!(oversized(&huge).len(), 1);
     assert_eq!(face_keys(&huge.connectors), blind);
+}
+
+#[test]
+fn a_rebuilt_ldcad_path_part_has_no_connectors() {
+    let body = "1 16 0 0 0 1 0 0 0 1 0 0 0 1 pin.dat\n";
+    let path = format!(
+        "0 Hose\n0 !LDRAW_ORG Unofficial_Part\n{}\n{body}",
+        brick_ldraw::model::PATH_PART_META
+    );
+    let plain = format!("0 Hose\n0 !LDRAW_ORG Unofficial_Part\n{body}");
+    let [probe, probe_wall] = stud_probe();
+    let library = memory(&[
+        ("parts/path.ldr", &path),
+        ("parts/plain.ldr", &plain),
+        ("p/pin.dat", "0 Pin\n"),
+        (probe.0, &probe.1),
+        (probe_wall.0, &probe_wall.1),
+    ]);
+    let shadow = memory(&[]);
+    let table = PrimitiveTable::from_json(&json!({
+        "primitives": [
+            { "file": "p/pin.dat", "snaps": ["SNAP_CYL [gender=M] [caps=one] [secs=R 4 4]"] },
+        ]
+    }))
+    .expect("table parses");
+    let vocabulary =
+        SectionVocabulary::from_metas(["0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4]"]);
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(&library, &shadow),
+        PrimitiveConnectors::new(&library, table),
+        InferredFeatures::new(&library, vocabulary, "p/probe.dat").expect("the probe measures"),
+    );
+    assert!(!extractor.extract("parts/plain.ldr").connectors.is_empty());
+    assert!(extractor.extract("parts/path.ldr").connectors.is_empty());
 }

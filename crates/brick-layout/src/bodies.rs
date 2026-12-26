@@ -2,7 +2,11 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 
+use brick_connect::SnapShape;
+
+use crate::check::PluginMate;
 use crate::mate_zones::{MateRow, MateZones, PosedParts};
+use crate::slanted::{slanted_mates, SeatPose, SlantedConnector};
 use crate::stud_clearance::{clear_or_mated, BodyConnectors, PosedStuds, StudError, StudSolids};
 use crate::stud_lattice::MateClassTable;
 use crate::technic_fit::{TechnicError, TechnicSet, BOX_INTS};
@@ -60,10 +64,27 @@ impl Body {
 }
 
 struct Placed {
+    key: u64,
     body: Rc<Body>,
     pose: VolumePose,
     item: Rc<[u16]>,
     reaches: bool,
+    sequence: u64,
+    extent: [i32; 4],
+    slanted_world: Option<crate::slanted::SlantedGrid>,
+}
+
+fn extent_of(local: &LocalVolumes, pose: VolumePose) -> [i32; 4] {
+    if local.count() == 0 {
+        return [0, 0, -1, -1];
+    }
+    let x0 = local.cell_x.iter().copied().min().unwrap_or(0);
+    let z0 = local.cell_z.iter().copied().min().unwrap_or(0);
+    let x1 = local.cell_x.iter().copied().max().unwrap_or(-1);
+    let z1 = local.cell_z.iter().copied().max().unwrap_or(-1);
+    let a = posed_cell(x0, z0, pose);
+    let b = posed_cell(x1, z1, pose);
+    [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)]
 }
 
 fn before(a: &Placed, b: &Placed) -> bool {
@@ -171,6 +192,23 @@ pub struct BodyWorld {
     studs: PosedCells,
     studs_as: Option<(u64, VolumePose)>,
     grids: FxHashMap<u64, Option<CellGrid>>,
+    sequence: u64,
+    slanted: FxHashMap<u64, SlantedBody>,
+    slanted_parts: FxHashMap<u64, Rc<Vec<crate::slanted_solids::SlantedPart>>>,
+    solids: Option<Rc<std::cell::RefCell<crate::solid_contact::SolidTable>>>,
+}
+
+struct SlantedBody {
+    connectors: Vec<SlantedConnector>,
+    slanted_connectors: Vec<SlantedConnector>,
+    grid: crate::slanted::SlantedGrid,
+}
+
+thread_local! {
+    static POSED_HELD: std::cell::RefCell<Vec<crate::slanted::PosedSlanted>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static JOINTS: std::cell::RefCell<Vec<(PluginMate, crate::mate_zones::SlantedJoint)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl BodyWorld {
@@ -197,7 +235,18 @@ impl BodyWorld {
             )));
         }
         self.studs_as = None;
-        self.reach.load(key, body.studs.reach_cells())?;
+        let mut reach = body.studs.reach_cells();
+        if let Some(volumes) = self.volumes.volumes(body.volumes) {
+            reach.parts = Rc::new(crate::volume::CellParts {
+                start: reach.parts.start.clone(),
+                instance: reach.parts.instance.clone(),
+                cell_box: reach.parts.cell_box.clone(),
+                height_box: reach.parts.height_box.clone(),
+                surfaces: Rc::clone(&volumes.parts.surfaces),
+                owners: Rc::from(body.studs.instance.as_slice()),
+            });
+        }
+        self.reach.load(key, reach)?;
         self.bodies.insert(key, Rc::new(body));
         Ok(())
     }
@@ -205,7 +254,206 @@ impl BodyWorld {
     pub fn unload_body(&mut self, key: u64) {
         self.studs_as = None;
         self.bodies.remove(&key);
+        self.slanted.remove(&key);
+        self.slanted_parts.remove(&key);
         self.reach.unload(key);
+    }
+
+    pub fn load_slanted(
+        &mut self,
+        key: u64,
+        mut connectors: Vec<SlantedConnector>,
+        shapes: &[SnapShape],
+    ) -> Result<(), BodyError> {
+        self.body(key)?;
+        let slanted = connectors.iter().filter(|c| c.slanted).count();
+        POSED_HELD.with_borrow_mut(|held| held.reserve(slanted));
+        JOINTS.with_borrow_mut(|joints| joints.reserve(slanted));
+        connectors.retain(|c| {
+            shapes
+                .get(c.shape as usize)
+                .is_some_and(crate::slanted::round_only)
+        });
+        let grid = crate::slanted::SlantedGrid::bounds_of(&connectors);
+        for placed in self.placed.values_mut().filter(|placed| placed.key == key) {
+            placed.slanted_world = Some(crate::slanted::SlantedGrid::posed_with(
+                &connectors,
+                SeatPose {
+                    x: placed.pose.x,
+                    z: placed.pose.z,
+                    y_plates: placed.pose.y_plates,
+                    rot: placed.pose.rot,
+                },
+                Some(shapes),
+            ));
+        }
+        let slanted_connectors = connectors.iter().filter(|c| c.slanted).copied().collect();
+        self.slanted.insert(
+            key,
+            SlantedBody {
+                connectors,
+                slanted_connectors,
+                grid,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn slanted_connectors(&self, key: u64) -> Option<&[SlantedConnector]> {
+        self.slanted
+            .get(&key)
+            .map(|body| body.connectors.as_slice())
+    }
+
+    pub fn load_slanted_parts(
+        &mut self,
+        key: u64,
+        parts: Vec<crate::slanted_solids::SlantedPart>,
+    ) -> Result<(), BodyError> {
+        self.body(key)?;
+        self.slanted_parts.insert(key, Rc::new(parts));
+        Ok(())
+    }
+
+    pub fn share_solids(
+        &mut self,
+        solids: Rc<std::cell::RefCell<crate::solid_contact::SolidTable>>,
+    ) {
+        self.solids = Some(solids);
+    }
+
+    pub fn slanted_mates(
+        &self,
+        held: HeldBody,
+        moving: Option<i32>,
+        shapes: &[SnapShape],
+    ) -> Vec<PluginMate> {
+        let mut mates = Vec::new();
+        JOINTS.with_borrow_mut(|joints| {
+            self.slanted_joints_into(held, moving, shapes, joints);
+            mates.extend(joints.iter().map(|(mate, _)| *mate));
+        });
+        mates
+    }
+
+    pub fn slanted_holders(&self, owner: i32, shapes: &[SnapShape]) -> Vec<i32> {
+        let mut owners = Vec::new();
+        self.slanted_holders_into(owner, shapes, &mut owners);
+        owners
+    }
+
+    pub fn slanted_holders_into(&self, owner: i32, shapes: &[SnapShape], owners: &mut Vec<i32>) {
+        owners.clear();
+        let Some(placed) = self.placed.get(&owner) else {
+            return;
+        };
+        JOINTS.with_borrow_mut(|joints| {
+            self.slanted_joints_into(
+                HeldBody {
+                    body: placed.key,
+                    pose: placed.pose,
+                },
+                Some(owner),
+                shapes,
+                joints,
+            );
+            owners.extend(joints.iter().map(|(mate, _)| mate.owner as i32));
+        });
+    }
+
+    pub fn slanted_joints_into(
+        &self,
+        held: HeldBody,
+        moving: Option<i32>,
+        shapes: &[SnapShape],
+        mates: &mut Vec<(PluginMate, crate::mate_zones::SlantedJoint)>,
+    ) {
+        mates.clear();
+        self.slanted_joints_now(held, moving, shapes, mates);
+    }
+
+    fn slanted_joints_now(
+        &self,
+        held: HeldBody,
+        moving: Option<i32>,
+        shapes: &[SnapShape],
+        mates: &mut Vec<(PluginMate, crate::mate_zones::SlantedJoint)>,
+    ) {
+        let Some(mine) = self.slanted.get(&held.body) else {
+            return;
+        };
+        if !mine.grid.slanted() {
+            return;
+        }
+        let seat = |pose: VolumePose| SeatPose {
+            x: pose.x,
+            z: pose.z,
+            y_plates: pose.y_plates,
+            rot: pose.rot,
+        };
+        let held_pose = seat(held.pose);
+        let mut posed_held = false;
+        POSED_HELD.with_borrow_mut(|held_posed| {
+            for (owner, other) in &self.placed {
+                if moving == Some(*owner) {
+                    continue;
+                }
+                let Some(placed_grid) = other.slanted_world.as_ref() else {
+                    continue;
+                };
+                if !mine.grid.meets(held_pose, placed_grid) {
+                    continue;
+                }
+                if !posed_held {
+                    crate::slanted::pose_slanted(
+                        &mine.slanted_connectors,
+                        held_pose,
+                        shapes,
+                        held_posed,
+                    );
+                    posed_held = true;
+                }
+                slanted_mates(
+                    held_posed,
+                    &mine.grid,
+                    seat(held.pose),
+                    placed_grid,
+                    shapes,
+                    |held_connector, placed_connector, held_local, placed_local| {
+                        mates.push((
+                            PluginMate {
+                                held_instance: held_connector.instance,
+                                owner: *owner as u32,
+                                instance: placed_connector.instance,
+                            },
+                            crate::mate_zones::SlantedJoint {
+                                at: placed_connector
+                                    .origin
+                                    .map(|v| v * f64::from(SIXTEENTHS_PER_LDU)),
+                                axis: placed_connector.axis,
+                                held_shape: held_connector.shape,
+                                held_gender: held_connector.gender,
+                                shape: placed_connector.shape,
+                                gender: placed_connector.gender,
+                                radius: [held_connector.shape, placed_connector.shape]
+                                    .into_iter()
+                                    .filter_map(|s| shapes.get(s as usize))
+                                    .flat_map(|s| s.sections().map(|section| section.size / 2.0))
+                                    .fold(0.0, f64::max),
+                                held_local,
+                                placed_local,
+                                reach: shapes
+                                    .get(held_connector.shape as usize)
+                                    .map_or(0.0, |s| s.length())
+                                    + shapes
+                                        .get(placed_connector.shape as usize)
+                                        .map_or(0.0, |s| s.length()),
+                            },
+                        ));
+                    },
+                );
+            }
+        });
     }
 
     pub fn name_item(&mut self, item: u32, units: &[u16]) {
@@ -245,6 +493,11 @@ impl BodyWorld {
             .cloned()
             .ok_or(BodyError::UnknownItem(item))?;
         let row = self.volumes.add(owner, parts.volumes, pose)?;
+        let extent = self
+            .volumes
+            .volumes(parts.volumes)
+            .map_or([0, 0, -1, -1], |local| extent_of(local, pose));
+        self.sequence += 1;
         let reaches = self
             .reach
             .volumes(body)
@@ -256,13 +509,62 @@ impl BodyWorld {
         self.placed.insert(
             owner,
             Placed {
+                key: body,
                 body: parts,
                 pose,
                 item,
                 reaches,
+                sequence: self.sequence,
+                extent,
+                slanted_world: self.slanted.get(&body).map(|slanted| {
+                    crate::slanted::SlantedGrid::posed_at(
+                        &slanted.connectors,
+                        SeatPose {
+                            x: pose.x,
+                            z: pose.z,
+                            y_plates: pose.y_plates,
+                            rot: pose.rot,
+                        },
+                    )
+                }),
             },
         );
         Ok(row)
+    }
+
+    pub fn holds(&self, owner: i32) -> bool {
+        self.placed.contains_key(&owner)
+    }
+
+    pub fn footprints_meet(&self, a: i32, b: i32) -> bool {
+        let (Some(a), Some(b)) = (self.placed.get(&a), self.placed.get(&b)) else {
+            return false;
+        };
+        a.extent[0] <= b.extent[2]
+            && b.extent[0] <= a.extent[2]
+            && a.extent[1] <= b.extent[3]
+            && b.extent[1] <= a.extent[3]
+    }
+
+    pub fn precedes_in_stranding(&self, a: i32, b: i32) -> bool {
+        match (self.placed.get(&a), self.placed.get(&b)) {
+            (Some(first), Some(second)) => {
+                if before(first, second) {
+                    true
+                } else if before(second, first) {
+                    false
+                } else {
+                    first.sequence < second.sequence
+                }
+            }
+            (Some(_), None) => true,
+            _ => false,
+        }
+    }
+
+    pub fn local_volumes(&self, owner: i32) -> Option<&LocalVolumes> {
+        let placed = self.placed.get(&owner)?;
+        self.volumes.volumes(placed.body.volumes)
     }
 
     pub fn remove(&mut self, owner: i32) -> Result<(), BodyError> {
@@ -325,6 +627,35 @@ impl BodyWorld {
             .get(&body)
             .map(|body| body.volumes)
             .ok_or(BodyError::UnknownBody(body))
+    }
+
+    pub fn recheck_neighbours(&mut self, owner: i32, out: &mut Vec<i32>) -> Result<(), BodyError> {
+        out.clear();
+        let Some(placed) = self.placed.get(&owner) else {
+            return Ok(());
+        };
+        let (volumes, pose) = (placed.body.volumes, placed.pose);
+        self.pose_held(volumes, pose)?;
+        let BodyWorld {
+            volumes: world,
+            held,
+            ..
+        } = self;
+        for c in 0..held.count() {
+            if held.top_ldu[c] <= held.bottom_ldu[c] {
+                continue;
+            }
+            world
+                .index
+                .pairs_at(held.cell_x[c], held.cell_z[c], held, c, |pair| {
+                    if pair.owner != owner && !out.contains(&pair.owner) {
+                        out.push(pair.owner);
+                    }
+                    false
+                });
+        }
+        out.sort_unstable();
+        Ok(())
     }
 
     pub fn first_overlapping_cell(
@@ -469,7 +800,59 @@ impl BodyWorld {
             });
         self.zones.cover_rects(&mut self.exemptions.zones);
         self.exemptions.deferred.clear();
+        self.settle_slanted_solids(held, rows);
         Ok(zones)
+    }
+
+    fn settle_slanted_solids(&mut self, held: HeldBody, rows: &[MateRow]) {
+        let scene = self.slanted_scene(held, rows);
+        self.zones.settle_solids(scene);
+    }
+
+    fn slanted_scene(
+        &self,
+        held: HeldBody,
+        rows: &[MateRow],
+    ) -> Option<crate::slanted_solids::SolidScene> {
+        if !rows.iter().any(|row| row.slanted.is_some()) {
+            return None;
+        }
+        let mine = self.slanted_parts.get(&held.body)?;
+        let solids = self.solids.as_ref()?.clone();
+        let mut placed = Vec::new();
+        let mut engaged = Vec::new();
+        for row in rows {
+            let Some(joint) = row.slanted else {
+                continue;
+            };
+            engaged.push((row.partner, row.instance, row.partner_instance, joint));
+            if placed.iter().any(|(owner, _)| *owner == row.partner) {
+                continue;
+            }
+            let Some(other) = self.placed.get(&row.partner) else {
+                continue;
+            };
+            let Some(theirs) = self.slanted_parts.get(&other.key) else {
+                continue;
+            };
+            placed.push((
+                row.partner,
+                crate::slanted_solids::SolidSide {
+                    parts: theirs.clone(),
+                    pose: other.pose,
+                },
+            ));
+        }
+        Some(crate::slanted_solids::SolidScene {
+            solids,
+            held: crate::slanted_solids::SolidSide {
+                parts: mine.clone(),
+                pose: held.pose,
+            },
+            placed,
+            engaged,
+            known: std::collections::HashMap::new(),
+        })
     }
 
     pub fn blocking_cell(

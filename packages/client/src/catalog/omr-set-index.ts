@@ -2,17 +2,21 @@ import type { BundleLod, OmrSetsFile } from "@brr/schema/bundle";
 import { importRef } from "@brr/schema/world";
 import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts";
 import {
+  joinedWords,
   ownOrFiledQuality,
   phraseScore,
   searchWords,
   spaced,
   textScore,
   weaker,
+  withSizeForms,
   withStems,
   type MatchQuality,
   type MatchScores,
   type OwnAndFiledScore,
 } from "./search-text.ts";
+import { Vocabulary } from "./spelling.ts";
+import { WordIndex, type WordLookup } from "./word-index.ts";
 
 export interface OmrModelView {
   readonly item: string;
@@ -35,6 +39,7 @@ export interface OmrSetView {
 export interface OmrSetHit extends OmrSetView {
   readonly quality: MatchQuality;
   readonly identified?: true;
+  readonly namedInFull?: true;
 }
 
 export interface OmrSetMatches {
@@ -78,11 +83,19 @@ interface Ranked {
   readonly score: number;
   readonly quality: MatchQuality;
   readonly models: ReadonlyArray<OmrModelView>;
+  readonly identified: boolean;
+  readonly namedInFull: boolean;
+}
+
+interface RankedSets {
+  readonly ranked: ReadonlyArray<Ranked>;
+  readonly withoutModel: number;
 }
 
 interface Scored {
   readonly score: number;
   readonly quality: MatchQuality;
+  readonly byName: boolean;
 }
 
 export const OMR_SETS_LOD: BundleLod = "standard";
@@ -94,6 +107,11 @@ const NAME_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMB
 const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
 const NAMED_AND_FILED = 3;
 const DIGIT = /\d/u;
+
+function lookup(term: QueryTerm): WordLookup {
+  const [first = ""] = termWords(term);
+  return { word: first, whole: term.kind === "phrase" && term.words.length > 1 };
+}
 
 function totalScore({ own, filed }: OwnAndFiledScore, term: QueryTerm): number {
   return term.kind === "word" && own > 0 && filed >= TAG.exact
@@ -132,6 +150,66 @@ export function pinnedOmrModel(file: OmrSetsFile, sha256: string): PinnedOmrMode
   return { set: setView(file, file.models.set[index] ?? 0, [model]), model };
 }
 
+function paletteModel(file: OmrSetsFile, index: number): PinnedOmrModel {
+  const palette = file.palette;
+  const modelFile = palette.file[index] ?? "";
+  const sha256 = palette.sha256[index] ?? "";
+  const model: OmrModelView = {
+    item: importRef(sha256),
+    file: modelFile,
+    variant: palette.variant[index] || null,
+    sha256,
+    bytes: 0,
+    url: `${file.baseUrl}${encodeURIComponent(modelFile)}`,
+  };
+  return {
+    set: {
+      number: palette.set[index] ?? "",
+      name: palette.name[index] ?? "",
+      year: palette.year[index] ?? 0,
+      theme: file.themes[palette.theme[index] ?? 0] ?? [],
+      parts: 0,
+      models: [model],
+    },
+    model,
+  };
+}
+
+export interface ShapeIndex {
+  readonly bySha256: (sha256: string) => PinnedOmrModel | null;
+  readonly byShape: (shape: string | null) => PinnedOmrModel | null;
+}
+
+const shapeIndexes = new WeakMap<OmrSetsFile, ShapeIndex>();
+
+export function shapeIndex(file: OmrSetsFile): ShapeIndex {
+  const cached = shapeIndexes.get(file);
+  if (cached !== undefined) return cached;
+  const palette = file.palette.file.map((_, index) => ({
+    shape: file.palette.shape[index] ?? null,
+    pinned: paletteModel(file, index),
+  }));
+  const offered = file.models.sha256.flatMap((sha256, index) => {
+    const pinned = pinnedOmrModel(file, sha256);
+    return pinned === null ? [] : [{ shape: file.models.shape[index] ?? null, pinned }];
+  });
+  const bySha = new Map<string, PinnedOmrModel>();
+  const byShape = new Map<string, PinnedOmrModel | null>();
+  for (const { shape, pinned } of [...palette, ...offered]) {
+    bySha.set(pinned.model.sha256, pinned);
+    if (shape === null) continue;
+    const seen = byShape.get(shape);
+    if (seen === undefined) byShape.set(shape, pinned);
+    else if (seen !== null && seen.set.number !== pinned.set.number) byShape.set(shape, null);
+  }
+  const index: ShapeIndex = {
+    bySha256: (sha256) => bySha.get(sha256) ?? null,
+    byShape: (shape) => (shape === null ? null : (byShape.get(shape) ?? null)),
+  };
+  shapeIndexes.set(file, index);
+  return index;
+}
+
 export function omrModelTitle(set: OmrSetView, model: OmrModelView): string {
   return `${set.number} ${set.name}${model.variant === null ? "" : `, ${model.variant}`}`;
 }
@@ -149,6 +227,8 @@ export class OmrSetIndex {
   private readonly tagStems: string[] = [];
   private readonly themeChoices = new Map<string, ReadonlyArray<OmrThemeChoice>>();
   private readonly nameWords: Uint16Array;
+  private readonly words = new WordIndex();
+  private spelling: Vocabulary | null = null;
   readonly modelled: number;
 
   constructor(file: OmrSetsFile) {
@@ -180,9 +260,12 @@ export class OmrSetIndex {
       this.numberText.push(spaced(searchWords(set.number)));
       this.nameText.push(spaced(ownName));
       this.tagText.push(spaced(tags));
-      this.nameStems.push(spaced(withStems(ownName)));
+      this.nameStems.push(spaced(withStems(withSizeForms([...ownName, ...joinedWords(set.name)]))));
       this.tagStems.push(spaced(withStems(tags)));
       this.nameWords[i] = ownName.length;
+      this.words.add(i, this.numberText[i] ?? "");
+      this.words.add(i, this.nameStems[i] ?? "");
+      this.words.add(i, this.tagStems[i] ?? "");
     }
   }
 
@@ -249,47 +332,90 @@ export class OmrSetIndex {
   ): OmrSetMatches {
     if (!query.includesAnything) return { hits: [], total: 0, withoutModel: 0 };
     this.indexForSearch(this.sets.length);
-    const ranked: Ranked[] = [];
-    let withoutModel = 0;
-    for (let i = 0; i < this.sets.length; i++) {
-      const set = this.sets[i];
-      if (set === undefined || !inTheme(set, filter.theme)) continue;
-      const models = this.offered(set.models, inCatalog);
-      if (models === null) continue;
-      const scored = this.score(i, query.terms);
-      if (scored === null) continue;
-      if (models.length === 0 && filter.modelledOnly) {
-        withoutModel++;
-        continue;
-      }
-      ranked.push({ set: i, ...scored, models });
-    }
-    ranked.sort(
-      (a, b) =>
-        Number(b.models.length > 0) - Number(a.models.length > 0) ||
-        b.score - a.score ||
-        (this.nameWords[a.set] ?? 0) - (this.nameWords[b.set] ?? 0) ||
-        a.set - b.set,
-    );
+    const asTyped = this.ranked(query.terms, inCatalog, filter);
+    const { ranked, withoutModel } =
+      asTyped.ranked.length + asTyped.withoutModel > 0
+        ? asTyped
+        : this.respelt(query.terms, inCatalog, filter);
     return {
-      hits: ranked.slice(0, limit).flatMap(({ set, models, quality }) => {
+      hits: ranked.slice(0, limit).flatMap(({ set, models, quality, identified, namedInFull }) => {
         const view = this.sets[set];
         if (view === undefined) return [];
-        const identified = quality === "named" && this.identifies(set, query.terms);
-        return [{ ...view, models, quality, ...(identified ? { identified } : {}) }];
+        return [
+          {
+            ...view,
+            models,
+            quality,
+            ...(identified ? { identified } : {}),
+            ...(namedInFull ? { namedInFull } : {}),
+          },
+        ];
       }),
       total: ranked.length,
       withoutModel,
     };
   }
 
-  private identifies(index: number, terms: ReadonlyArray<QueryTerm>): boolean {
-    const typed = terms.filter((term) => !term.negated).flatMap(termWords);
-    const number = this.numberText[index] ?? "";
-    return (
-      typed.some((word) => DIGIT.test(word) && number.startsWith(spaced([word]))) ||
-      (typed.length > 1 && typed.length === this.nameWords[index])
+  private ranked(
+    terms: ReadonlyArray<QueryTerm>,
+    inCatalog: ReadonlySet<string>,
+    filter: OmrSetFilter,
+  ): RankedSets {
+    const ranked: Ranked[] = [];
+    const words = terms.filter((term) => !term.negated).flatMap(termWords);
+    const typed = new Set(words);
+    const repeated = typed.size < words.length;
+    let withoutModel = 0;
+    const included = terms.filter((term) => !term.negated);
+    for (const i of this.words.rowsWithEvery(included.map(lookup))) {
+      const set = this.sets[i];
+      if (set === undefined || !inTheme(set, filter.theme)) continue;
+      const models = this.offered(set.models, inCatalog);
+      if (models === null) continue;
+      const scored = this.score(i, terms);
+      if (scored === null) continue;
+      if (models.length === 0 && filter.modelledOnly) {
+        withoutModel++;
+        continue;
+      }
+      const { score, quality, byName } = scored;
+      const namedInFull = byName && !repeated && typed.size === this.nameWords[i];
+      const identified =
+        quality === "named" && ((namedInFull && typed.size > 1) || this.numbered(i, typed));
+      ranked.push({ set: i, score, quality, models, identified, namedInFull });
+    }
+    ranked.sort(
+      (a, b) =>
+        Number(b.models.length > 0) - Number(a.models.length > 0) ||
+        Number(b.namedInFull) - Number(a.namedInFull) ||
+        b.score - a.score ||
+        (this.nameWords[a.set] ?? 0) - (this.nameWords[b.set] ?? 0) ||
+        a.set - b.set,
     );
+    return { ranked, withoutModel };
+  }
+
+  private respelt(
+    terms: ReadonlyArray<QueryTerm>,
+    inCatalog: ReadonlySet<string>,
+    filter: OmrSetFilter,
+  ): RankedSets {
+    this.spelling ??= new Vocabulary(this.words.uses());
+    const ranked = new Map<number, Ranked>();
+    let withoutModel = 0;
+    for (const respelling of this.spelling.respelt(terms)) {
+      const found = this.ranked(respelling, inCatalog, filter);
+      withoutModel = Math.max(withoutModel, found.withoutModel);
+      for (const match of found.ranked) {
+        if (!ranked.has(match.set)) ranked.set(match.set, { ...match, quality: "fuzzy" });
+      }
+    }
+    return { ranked: [...ranked.values()], withoutModel };
+  }
+
+  private numbered(index: number, typed: ReadonlySet<string>): boolean {
+    const number = this.numberText[index] ?? "";
+    return [...typed].some((word) => DIGIT.test(word) && number.startsWith(spaced([word])));
   }
 
   private termScore(index: number, term: QueryTerm): OwnAndFiledScore {
@@ -322,6 +448,7 @@ export class OmrSetIndex {
   private score(index: number, terms: ReadonlyArray<QueryTerm>): Scored | null {
     let score = 0;
     let quality: MatchQuality = "named";
+    let byName = true;
     for (const term of terms) {
       const scores = this.termScore(index, term);
       const own = totalScore(scores, term);
@@ -330,7 +457,23 @@ export class OmrSetIndex {
       score += own;
       const words = term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
       quality = weaker(quality, ownOrFiledQuality(scores, words, NAME_WORD, TAG));
+      byName &&= this.inName(index, term);
     }
-    return score > 0 ? { score, quality } : null;
+    return score > 0 ? { score, quality, byName } : null;
+  }
+
+  private inName(index: number, term: QueryTerm): boolean {
+    switch (term.kind) {
+      case "word":
+        return textScore(this.nameStems[index] ?? "", term.word, NAME_WORD) === NAME_WORD.exact;
+      case "phrase":
+        return phraseScore(this.nameText[index] ?? "", term.words, NAME_WORD) > 0;
+      case "number":
+        return false;
+      default: {
+        const unhandled: never = term;
+        throw new Error(`unhandled query term ${String(unhandled)}`);
+      }
+    }
   }
 }
