@@ -5002,7 +5002,7 @@ describe("schema v2 document data", () => {
     });
   });
 
-  it("keeps each placement's owner and name and the roster through the saves of its edits, and still refuses laid track that carries an owner", async () => {
+  it("keeps each placement's owner and name and the roster through the saves of its edits, and keeps laid track that carries an owner", async () => {
     const { session, repository, edited, container } = await sessionOnIndexedDb();
     const roster = container.get(CONTRIBUTOR_ROSTER);
     const owned = { ...PLATE, owner: 3, name: "Ada's corner" };
@@ -5048,11 +5048,12 @@ describe("schema v2 document data", () => {
       contributors: [...(SHOW.contributors ?? []), { id: 0, name: "Grace", color: "#d62728" }],
       placements: [owned, { ...PLATE, x: BASEPLATE_LDU }],
     });
-    expect(await session.importWorld(ownedTrack)).toBe(false);
-    expect(session.view().fileError).toBe(
-      "import failed: shard 0_0.track.0: is laid track owned by a contributor, which this editor can't keep yet",
-    );
-    expect(await repository.list()).toEqual(before);
+    expect(await session.importWorld(ownedTrack)).toBe(true);
+    const withTrack = await repository.read(session.view().world?.id ?? "");
+    expect((await repository.list()).length).toBe(before.length + 1);
+    expect(
+      withTrack.ok && withTrack.value.shards.flatMap((shard) => shard.track.map((p) => p.owner)),
+    ).toEqual([3]);
   });
 });
 
