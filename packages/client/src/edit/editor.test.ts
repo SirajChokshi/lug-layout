@@ -60834,8 +60834,14 @@ function renamedIds(entry: unknown, renamed: ReadonlyArray<readonly [string, str
 function searchedBodies(search: IPlacementSearch) {
   const added = vi.spyOn(search, "add");
   const begun = vi.spyOn(search, "begin");
+  const built = vi.spyOn(search, "body");
   const placedBody = (item: string): PlacementBody => {
-    const call = added.mock.calls.findLast(([, , , placed]) => placed === item);
+    const bodies = new Set<unknown>();
+    built.mock.calls.forEach(([builtItem], index) => {
+      const result = built.mock.results[index];
+      if (builtItem === item && result?.type === "return") bodies.add(result.value);
+    });
+    const call = added.mock.calls.findLast(([, body]) => bodies.has(body));
     if (!call) throw new Error(`${item} was never added to the placement search`);
     return call[1];
   };
