@@ -440,6 +440,14 @@ export class LibraryPartIndex {
     }
   }
 
+  excludesOtherWords(id: string, query: LibraryQuery): boolean {
+    const index = this.byId.get(id);
+    return (
+      index !== undefined &&
+      query.terms.some((term) => term.negated && this.otherScore(index, term) > 0)
+    );
+  }
+
   private otherScore(index: number, term: QueryTerm): number {
     return term.kind === "word" ? textScore(this.otherText[index] ?? "", term.word, TAG) : 0;
   }
@@ -486,7 +494,7 @@ export class LibraryPartIndex {
       const named = start.size === 0 ? [] : colors.filter((color) => start.has(color.code));
       const namedWhole = named.some((color) => whole.has(color.code));
       if (term.negated) {
-        if (own > 0) return null;
+        if (own > 0 || this.otherScore(index, term) > 0) return null;
         colors = colors.filter((color) => !named.includes(color));
       } else if (namedWhole) {
         colors = named;
