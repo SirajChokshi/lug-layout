@@ -8422,35 +8422,27 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const mirror = this.pieceSet.mirrored(this.layout.piece(placement));
     if (mirror === null) return null;
     const lifted = this.laidPiece(placement);
-    const pose = this.otherHandPose(lifted, mirror);
+    const [at] = this.kernel().trackSwap({
+      freshEnds: this.pieces[mirror]?.connectors.map((connector) => connector.pose) ?? [],
+      laidEnds: this.pieces[lifted.piece]?.connectors.map((connector) => connector.pose) ?? [],
+      laid: [lifted],
+      mirrored: true,
+    });
+    if (!at) return null;
+    const pose = pose16(zeta16(at.pose.position), at.pose.heading);
     return {
       change: { lift: [lifted], lay: [{ ...lifted, piece: mirror, pose }] },
       label: this.pieceSet.label(mirror),
-      block: this.pieceBlock(mirror, pose, lifted.yPlates, lifted.rise, new Set([placement])),
+      block: this.pieceBlock(
+        mirror,
+        pose,
+        lifted.yPlates,
+        lifted.rise,
+        new Set([placement]),
+        NO_OWNERS,
+        lifted.frame ?? WORLD_TRACK_FRAME,
+      ),
     };
-  }
-
-  private otherHandPose(laid: TrackPieceAt, mirror: number): Pose16 {
-    const own = this.pieces[laid.piece]?.connectors ?? [];
-    const others = this.pieces[mirror]?.connectors ?? [];
-    const ends = own.map((end) => composePose16(laid.pose, end.pose));
-    let best = laid.pose;
-    let most = -1;
-    own.forEach(({ pose: local }, connector) => {
-      const end = ends[connector];
-      if (!end) return;
-      const heading = end.heading + local.heading;
-      const pose = pose16(
-        subtractZeta16(end.position, rotateZeta16(conjugateZeta16(local.position), heading)),
-        heading,
-      );
-      const placed = others.map((other) => composePose16(pose, other.pose));
-      const kept = ends.filter((at) => placed.some((other) => pose16Equals(other, at))).length;
-      if (kept <= most) return;
-      most = kept;
-      best = pose;
-    });
-    return best;
   }
 
   removal(placement: number): TrackChange {

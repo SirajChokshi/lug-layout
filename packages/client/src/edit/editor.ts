@@ -15016,6 +15016,7 @@ export class Editor implements IEditor, IEditedWorld {
     extra: EditExtra | null = null,
   ): ViewUpdate {
     this.dropQueuedGroup();
+    this.handSwapAwaitingShapes = null;
     const joins = edit.step === "do" ? this.joinsBefore(edit) : null;
     this.tracks.edited(edit.step === "redo" ? edit.track : null);
     this.hoverStale = true;
