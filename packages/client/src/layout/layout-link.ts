@@ -24,6 +24,8 @@ import {
   PLAN_ASK_RECTS_SEAM,
   PLAN_ASK_BOUNDS_SEAM,
   type WorkerEditCheck,
+  PLAN_ASK_TABLES,
+  PLAN_ASK_MARKS,
   type LayoutKernel,
   type ModelJob,
   SOLID_MATRIX_WORDS,
@@ -1878,6 +1880,7 @@ export class LayoutLink {
       return state === "loaded" && !this.recovering ? "ready" : "waiting";
     },
     coverageAnswersNow: () => !this.asynchronous && !this.holding,
+    trackEngine: () => this.trackEngine(),
   });
 
   readonly planCoverage = { kernel: null, remote: this.coverage };
@@ -2915,6 +2918,8 @@ export class LayoutTrackEngine {
   trackPlanFloats: Float64Array = new Float64Array(0);
   trackPlanPieceWord = 0;
   trackPlanPieceFloat = 0;
+  trackPlanTailWord = 0;
+  trackPlanTailFloat = 0;
   among: TrackEngineAmong | null = null;
   readonly drag: TrackDrag;
 
@@ -3433,14 +3438,19 @@ export class LayoutTrackEngine {
     pieceCount: number,
     regions: Arg<"trackPlanOpen", 3>,
     ask: number,
+    extraWords = 0,
+    extraFloats = 0,
   ): void {
     this.planOutlines = outlines;
     this.planOutlineCount = outlineCount;
     this.planPieceCount = pieceCount;
     this.planRegions = regions;
     this.planAsk = ask;
-    const wordCount = pieceCount * PLAN_PIECE_WORDS;
-    const floatCount = pieceCount * PLAN_PIECE_FLOATS;
+    const wordCount = pieceCount * PLAN_PIECE_WORDS + extraWords;
+    const floatCount = pieceCount * PLAN_PIECE_FLOATS + extraFloats;
+    this.trackPlanTailWord = pieceCount * PLAN_PIECE_WORDS;
+    this.trackPlanTailFloat = pieceCount * PLAN_PIECE_FLOATS;
+    if (ask === PLAN_ASK_TABLES || ask === PLAN_ASK_MARKS) this.planShapeLength = -1;
     if (this.trackPlanWords.length !== wordCount) this.trackPlanWords = new Uint32Array(wordCount);
     if (this.trackPlanFloats.length !== floatCount)
       this.trackPlanFloats = new Float64Array(floatCount);
