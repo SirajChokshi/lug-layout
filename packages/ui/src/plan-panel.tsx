@@ -625,6 +625,15 @@ function TablesEditor({
         fillGridStuds={fillGridStuds}
         tables={plan.footprint.tables.length}
       />
+      <label className="plan-layout-toggle">
+        <input
+          type="checkbox"
+          name="tables-take-layout"
+          checked={plans.tablesTakeLayout()}
+          onChange={(event) => plans.takeLayoutWithTables(event.target.checked)}
+        />{" "}
+        Dragging a table moves what stands on it
+      </label>
       <PlanItems
         key={plan.id}
         list="tables"

@@ -1661,7 +1661,8 @@ button.plan-issue:hover {
   margin: var(--space-2) 0 var(--space-1);
 }
 
-.plan-reach-toggle {
+.plan-reach-toggle,
+.plan-layout-toggle {
   display: block;
   margin: var(--space-2) 0;
   color: var(--text-secondary);

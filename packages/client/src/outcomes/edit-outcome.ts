@@ -154,11 +154,16 @@ function documentChanges(edit: AppliedEdit, out: Change[]): void {
   }
 }
 
-export function editChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
+export function layoutChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
   const changes: Change[] = [];
   placementChanges(edit, names, changes);
   trainChanges(edit, names, changes);
   trackChanges(edit, changes);
+  return changes;
+}
+
+export function editChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
+  const changes = layoutChanges(edit, names);
   documentChanges(edit, changes);
   return changes;
 }
