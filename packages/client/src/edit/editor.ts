@@ -607,6 +607,7 @@ import {
   type GroupVerdict,
   type KeptJoints,
   type LiftOffer,
+  type ModelInsertion,
   type MovedGroup,
   type PlacementHost,
   type QueryFrameOutcome,
@@ -4910,6 +4911,10 @@ export class Editor implements IEditor, IEditedWorld {
   private leftTargets: ReadonlyArray<PlacementPose> | null = null;
   private readonly liftWithdrawn = new Set<number>();
   private readonly checkTrackSkip: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
+  private modelInsert: {
+    readonly pose: LatticePose;
+    readonly replaces: ReadonlyArray<number>;
+  } | null = null;
   private readonly strandIds = new Set<number>();
   private readonly refusalIds = new Set<number>();
   private readonly componentSupport = new ComponentSupport();
@@ -10749,6 +10754,8 @@ export class Editor implements IEditor, IEditedWorld {
       mixedRails: (placeable, pose) => this.carriedMixedRails(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
+      modelInsertion: (placeable, connected, cursor, yPlates) =>
+        this.modelInsertion(placeable, connected, cursor, yPlates),
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       groupAt: (pose) => this.queriedGroupAt(pose),
@@ -12374,6 +12381,45 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     return null;
+  }
+
+  private modelInsertion(
+    placeable: Placeable,
+    connected: Connected,
+    cursor: LatticePose,
+    yPlates: number,
+  ): ModelInsertion | null {
+    this.modelInsert = null;
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    if (!drawing || !carried || carried.openEnds.length === 0 || drawing.endCount === 0) {
+      return null;
+    }
+    const insertion = drawing.modelInsertion(carried, cursor.x, cursor.z);
+    if (insertion === null || insertion.replaces.size === 0) return null;
+    const at = zeta16ToStuds(insertion.placement.position);
+    const heading =
+      ((insertion.placement.heading % HEADINGS_PER_TURN) + HEADINGS_PER_TURN) % HEADINGS_PER_TURN;
+    const x = at.x * STUD_LDU;
+    const z = at.z * STUD_LDU;
+    const quarter = HEADINGS_PER_TURN / 4;
+    if (heading % quarter !== 0 || !onStudLattice(x, z)) return null;
+    const pose: LatticePose = {
+      x,
+      z,
+      yPlates: insertion.yPlates - (carried.openEnds[0]?.yPlates ?? 0),
+      rot: (4 - heading / quarter) % 4,
+    };
+    const replaces = [...insertion.replaces];
+    const skip = this.trackSkip(this.pieceMembers(replaces), NO_MODELS);
+    const block = this.trackPlacementReason(placeable, pose, NO_MODELS, skip);
+    const accepted = this.trackWorld.withoutLaid(skip.moving, () =>
+      this.search.accepts(connected, pose, yPlates, this.tileChoice.overlap),
+    );
+    if (block !== null) return { pose, replaces: replaces.length, joins: 0, refusal: block };
+    if (!accepted) return null;
+    this.modelInsert = { pose, replaces };
+    return { pose, replaces: replaces.length, joins: insertion.joins, refusal: null };
   }
 
   private carriedJoinAt(spot: LatticeSpot): LatticePose {
@@ -14616,7 +14662,17 @@ export class Editor implements IEditor, IEditedWorld {
     const lifts = lifted.map((model) => ({ placement: model.placement, to: null }));
     const pinned = seated.map((pin) => ({ placement: null, to: { ...pin, layer, group } }));
     const requests = [...lifts, { placement: null, to }, ...refill, ...pinned];
-    this.show(this.history.commit("place", requests, NO_TRACK_CHANGE, null, grouping), eventTimeMs);
+    const inserted = this.modelInsert;
+    const change =
+      inserted !== null &&
+      inserted.pose.x === pose.x &&
+      inserted.pose.z === pose.z &&
+      inserted.pose.yPlates === pose.yPlates &&
+      inserted.pose.rot === pose.rot &&
+      this.query.placement?.replacesTrack !== undefined
+        ? this.trackChange(this.pieceMembers(inserted.replaces), null)
+        : NO_TRACK_CHANGE;
+    this.show(this.history.commit("place", requests, change, null, grouping), eventTimeMs);
     this.keepPlacedChain(placeable.id);
   }
 

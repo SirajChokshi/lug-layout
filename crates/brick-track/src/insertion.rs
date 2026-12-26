@@ -21,6 +21,24 @@ pub struct InsertionPlacement {
 pub struct InsertionEnd {
     pub pose: Pose16,
     pub partner: i64,
+    pub fit: RailFit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RailFit {
+    pub system: u32,
+    pub rail: u32,
+}
+
+const UNKNOWN_FIT: u32 = 0;
+
+impl RailFit {
+    fn joins(self, other: RailFit) -> bool {
+        self.system != UNKNOWN_FIT
+            && self.system == other.system
+            && self.rail != UNKNOWN_FIT
+            && self.rail == other.rail
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +51,7 @@ pub struct ArrangedPiece {
 pub struct Arrangement {
     pub ends: Vec<Pose16>,
     pub pieces: Vec<ArrangedPiece>,
+    pub model_fits: Option<Vec<RailFit>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +142,9 @@ impl Insertions {
         through: usize,
         arrangement: &Arrangement,
     ) -> Vec<TrackInsertion> {
+        if arrangement.model_fits.is_some() && arrangement.pieces.len() == 1 {
+            return Vec::new();
+        }
         let links = self.run_through(liftable, through);
         let Some(at) = links.iter().position(|link| link.placement == through) else {
             return Vec::new();
@@ -155,8 +177,13 @@ impl Insertions {
                     {
                         continue;
                     }
+                    if !self.model_fits_line(arrangement, held, entry)
+                        || !self.model_fits_line(arrangement, other, exit)
+                    {
+                        continue;
+                    }
                     let Some(others) =
-                        self.other_runs_replaced(liftable, &placement, connectors, [held, other])
+                        self.other_runs_replaced(liftable, &placement, arrangement, [held, other])
                     else {
                         continue;
                     };
@@ -275,6 +302,27 @@ impl Insertions {
         after - 1
     }
 
+    fn rail_fit(&self, end: usize) -> RailFit {
+        let placement = self.end_placement(end);
+        let start = self.start_of(placement);
+        self.placements
+            .get(placement)
+            .and_then(|laid| laid.ends.get(end.wrapping_sub(start)))
+            .map_or(RailFit::default(), |connector| connector.fit)
+    }
+
+    fn model_fits_line(&self, arrangement: &Arrangement, held: usize, laid: usize) -> bool {
+        let Some(fits) = &arrangement.model_fits else {
+            return true;
+        };
+        let Some(&fit) = fits.get(held) else {
+            return false;
+        };
+        let partner = self.partner(laid);
+        fit.joins(self.rail_fit(laid))
+            && (partner < 0 || fit.joins(self.rail_fit(partner as usize)))
+    }
+
     fn partner(&self, end: usize) -> i64 {
         let placement = self.end_placement(end);
         let start = self.start_of(placement);
@@ -363,15 +411,18 @@ impl Insertions {
         &self,
         liftable: usize,
         placement: &Pose16,
-        connectors: &[Pose16],
+        arrangement: &Arrangement,
         matched: [usize; 2],
     ) -> Option<OtherRuns> {
         let mut unmatched = Vec::new();
-        for (c, local) in connectors.iter().enumerate() {
+        for (c, local) in arrangement.ends.iter().enumerate() {
             if matched.contains(&c) {
                 continue;
             }
             if let Some(end) = self.laid_end_at(liftable, &compose_pose16(placement, local)) {
+                if !self.model_fits_line(arrangement, c, end) {
+                    return None;
+                }
                 unmatched.push(end);
             }
         }
@@ -601,6 +652,8 @@ mod tests {
         Pose16::new([x, 0, 0, 0, z, 0, 0, 0], heading)
     }
 
+    const KIT: RailFit = RailFit { system: 1, rail: 1 };
+
     fn straight(x: i64, z: i64) -> InsertionPlacement {
         InsertionPlacement {
             piece: 0,
@@ -611,10 +664,12 @@ mod tests {
                 InsertionEnd {
                     pose: pose(x, z, HALF_TURN),
                     partner: NO_END,
+                    fit: KIT,
                 },
                 InsertionEnd {
                     pose: pose(x + 16, z, 0),
                     partner: NO_END,
+                    fit: KIT,
                 },
             ],
         }
@@ -655,6 +710,7 @@ mod tests {
         Arrangement {
             ends: vec![pose(0, 0, HALF_TURN), pose(48, 0, 0)],
             pieces,
+            model_fits: None,
         }
     }
 
@@ -678,6 +734,39 @@ mod tests {
             line,
             bypass,
         }
+    }
+
+    #[test]
+    fn an_imported_model_inserts_only_where_its_ends_fit_the_laid_line() {
+        let insertions = run(6);
+        let mut model = siding(&[16]);
+        model.model_fits = Some(vec![KIT, KIT]);
+        assert_eq!(
+            insertions.insertions(6, 2, &model),
+            insertions.insertions(6, 2, &siding(&[16]))
+        );
+        for unfit in [
+            RailFit { system: 2, rail: 1 },
+            RailFit { system: 1, rail: 2 },
+            RailFit { system: 1, rail: 0 },
+            RailFit { system: 0, rail: 1 },
+        ] {
+            for end in 0..2 {
+                let mut fits = vec![KIT, KIT];
+                fits[end] = unfit;
+                model.model_fits = Some(fits);
+                assert_eq!(insertions.insertions(6, 2, &model), Vec::new());
+            }
+        }
+        let lone = Arrangement {
+            ends: vec![pose(0, 0, HALF_TURN), pose(16, 0, 0)],
+            pieces: vec![ArrangedPiece {
+                piece: 1,
+                pose: pose(0, 0, 0),
+            }],
+            model_fits: Some(vec![KIT, KIT]),
+        };
+        assert_eq!(insertions.insertions(6, 2, &lone), Vec::new());
     }
 
     #[test]
@@ -916,6 +1005,7 @@ mod tests {
                 .map(|&pose| InsertionEnd {
                     pose,
                     partner: NO_END,
+                    fit: KIT,
                 })
                 .collect(),
         }
@@ -979,6 +1069,7 @@ mod tests {
                     pose: Pose16::IDENTITY,
                 })
                 .collect(),
+            model_fits: None,
         }
     }
 

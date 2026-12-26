@@ -40283,6 +40283,220 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
 }, 120_000);
 
+const BESIDE_THE_RUN_LDU = 6 * STUD;
+const MY_PASSING_SIDING = [
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 75541-f2.dat",
+  "1 16 803.927742 0 -304.628225 -0.980785 0 -0.19509 0 1 0 0.19509 0 -0.980785 74747.dat",
+  "1 16 1120 0 -320 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1440 0 -320 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1756.072257 0 -304.628225 -0.980785 0 0.19509 0 1 0 -0.19509 0 -0.980785 74747.dat",
+  "1 16 2240 0 0 -1 0 0 0 1 0 0 0 -1 75542-f2.dat",
+  "1 16 800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1120 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1440 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1760 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+];
+
+const MY_SIDING_WITH_PLATFORM = [
+  ...MY_PASSING_SIDING,
+  "1 4 1120 -32 -640 1 0 0 0 1 0 0 0 1 3001.dat",
+];
+
+const MY_OTHER_SWITCHES_SIDING = [
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 75541-f1.dat",
+  "1 16 803.927742 0 -304.628225 -0.980785 0 -0.19509 0 1 0 0.19509 0 -0.980785 74747.dat",
+  "1 16 1120 0 -320 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1440 0 -320 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1756.072257 0 -304.628225 -0.980785 0 0.19509 0 1 0 -0.19509 0 -0.980785 74747.dat",
+  "1 16 2240 0 0 -1 0 0 0 1 0 0 0 -1 75542-f1.dat",
+  "1 16 800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1120 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1440 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1760 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+];
+
+const MY_OTHER_SYSTEM_RUN = [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+];
+
+const MY_UNFIT_RUN = [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 74747.dat",
+];
+
+it("drops a passing siding held beside a run laid off a user's own track file into that run, its bypass on the side the cursor is on, and leaves a switch held there out of it", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const ownSiding = await importUserFile(
+    editor,
+    "my-passing-siding.ldr",
+    userRoadFile("my-passing-siding.ldr", MY_PASSING_SIDING),
+  );
+  const runStart = -ONE_STRAIGHT_LDU;
+  const runEnd = runStart - BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([runStart, 0], [runEnd, 0]);
+  const beside: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, BESIDE_THE_RUN_LDU];
+  const otherSide: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, -BESIDE_THE_RUN_LDU];
+  const held = (item: string, at: PlanPoint) => {
+    const before = editor.dump().laidTrack;
+    const openBefore = editor.dump().trackEnds;
+    editor.chooseItem(item);
+    heldDetail(editor, backend, at);
+    const detail = shownHint(editor.snapshot()).detail;
+    const heldPose = backend.ghost;
+    const modelsBefore = editor.dump().placements.x.length;
+    editor.click(0, 0, 0);
+    const laid = laidBeside(before, editor);
+    const after = editor.dump().laidTrack;
+    const placed = editor.dump().placements;
+    const modelsAfter = placed.x.length;
+    const posesAfter = placed.x.map((x, i) => ({ x, z: placed.z[i], rot: placed.rot[i] }));
+    const openAfter = editor.dump().trackEnds;
+    if (JSON.stringify(after) !== JSON.stringify(before) || modelsAfter !== modelsBefore)
+      editor.undo(0);
+    const restored = editor.dump().laidTrack;
+    const modelsRestored = editor.dump().placements.x.length;
+    editor.dropTrackEnd();
+    return {
+      detail,
+      heldPose,
+      posesAfter,
+      modelsRestored,
+      before,
+      after,
+      openBefore,
+      openAfter,
+      restored,
+      modelsBefore,
+      modelsAfter,
+      ...laid,
+    };
+  };
+  const siding = blueprintId("passing-siding", TRACK_SYSTEM);
+  const onNearSide = held(siding, beside);
+  const onFarSide = held(siding, otherSide);
+  const switchBeside = held(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`, beside);
+  const importedNear = held(ownSiding, beside);
+  const importedFar = held(ownSiding, otherSide);
+  const platformSiding = await importUserFile(
+    editor,
+    "my-siding-with-platform.ldr",
+    userRoadFile("my-siding-with-platform.ldr", MY_SIDING_WITH_PLATFORM),
+  );
+  const withPlatform = held(platformSiding, beside);
+  const plasticRun = await importUserFile(
+    editor,
+    "my-plastic-run.ldr",
+    userRoadFile("my-plastic-run.ldr", MY_OTHER_SYSTEM_RUN),
+  );
+  const otherSystem = held(plasticRun, beside);
+  const otherSystemOnLine = held(plasticRun, [beside[0], 0]);
+  const bentRun = await importUserFile(
+    editor,
+    "my-bent-run.ldr",
+    userRoadFile("my-bent-run.ldr", MY_UNFIT_RUN),
+  );
+  const noFit = held(bentRun, beside);
+  const noFitOnLine = held(bentRun, [beside[0], 0]);
+  const crossover = await importUserFile(
+    editor,
+    "my-other-switches-siding.ldr",
+    userRoadFile("my-other-switches-siding.ldr", MY_OTHER_SWITCHES_SIDING),
+  );
+  const otherSwitches = held(crossover, beside);
+
+  expect(onNearSide.detail).toBe("replaces 8 straights");
+  expect(onFarSide.detail).toBe("replaces 8 straights");
+  expect(onNearSide.side).toBe(1);
+  expect(onFarSide.side).toBe(-1);
+  expect(onNearSide.undo).toBe("lay 10 pieces in place of 8");
+  expect(onNearSide.restored).toEqual(onNearSide.before);
+  expect(onFarSide.restored).toEqual(onFarSide.before);
+  expect(onNearSide.openAfter).toEqual(onNearSide.openBefore);
+  expect(onFarSide.openAfter).toEqual(onFarSide.openBefore);
+  expect(onNearSide.after.length).toBe(onNearSide.before.length + 2);
+  expect(onNearSide.after.filter((piece) => piece.ref.startsWith("ldraw:755")).length).toBe(2);
+  expect(switchBeside.detail).toBe(
+    "crosses the Train Track 9V Straight laid there; takes 35 × 21 studs",
+  );
+  expect(switchBeside.heldPose).toEqual({ x: -1760, z: BESIDE_THE_RUN_LDU, rot: 0 });
+  expect(switchBeside.after).toEqual(switchBeside.before);
+  expect(importedNear.detail).toContain("Click replaces 8 track pieces laid there");
+  expect(importedFar.detail).toContain("Click replaces 8 track pieces laid there");
+  expect(importedNear.detail).toContain("track joins at 2 of 2 ends");
+  expect(importedFar.detail).toContain("track joins at 2 of 2 ends");
+  expect({
+    nearModels: importedNear.modelsAfter - importedNear.modelsBefore,
+    farModels: importedFar.modelsAfter - importedFar.modelsBefore,
+    nearLaid: importedNear.after.length - importedNear.before.length,
+    farLaid: importedFar.after.length - importedFar.before.length,
+  }).toEqual({ nearModels: 1, farModels: 1, nearLaid: -8, farLaid: -8 });
+  expect(importedNear.posesAfter.at(-1)).toEqual({ x: -1600, z: 160, rot: 0 });
+  expect(importedFar.posesAfter.at(-1)).toEqual({ x: -1920, z: -160, rot: 2 });
+  expect(importedNear.restored).toEqual(importedNear.before);
+  expect(importedFar.restored).toEqual(importedFar.before);
+  expect([
+    importedNear.modelsRestored,
+    importedFar.modelsRestored,
+    onNearSide.modelsRestored,
+    onFarSide.modelsRestored,
+  ]).toEqual([
+    importedNear.modelsBefore,
+    importedFar.modelsBefore,
+    onNearSide.modelsBefore,
+    onFarSide.modelsBefore,
+  ]);
+  expect({
+    otherSystem: [otherSystem.detail, otherSystem.modelsAfter - otherSystem.modelsBefore],
+    noFit: [noFit.detail, noFit.modelsAfter - noFit.modelsBefore],
+    otherSwitches: [
+      otherSwitches.detail,
+      otherSwitches.modelsAfter - otherSwitches.modelsBefore,
+      otherSwitches.after.length - otherSwitches.before.length,
+    ],
+  }).toEqual({
+    otherSystem: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
+    noFit: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
+    otherSwitches: [otherSwitches.detail, 1, -8],
+  });
+  expect({
+    otherSystemOnLine: [
+      otherSystemOnLine.detail,
+      otherSystemOnLine.modelsAfter - otherSystemOnLine.modelsBefore,
+    ],
+    noFitOnLine: [noFitOnLine.detail, noFitOnLine.modelsAfter - noFitOnLine.modelsBefore],
+  }).toEqual({
+    otherSystemOnLine: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
+    noFitOnLine: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
+  });
+  expect(otherSwitches.detail).toContain("Click replaces 8 track pieces laid there");
+  expect(otherSwitches.detail).toContain("track joins at 2 of 2 ends");
+  expect(withPlatform.detail).toContain("Click replaces 8 track pieces laid there");
+  expect({
+    models: withPlatform.modelsAfter - withPlatform.modelsBefore,
+    laid: withPlatform.after.length - withPlatform.before.length,
+    restored: withPlatform.restored,
+  }).toEqual({ models: 1, laid: -8, restored: withPlatform.before });
+}, 120_000);
+
 const SKETCH_DATA_URL = "data:image/svg+xml,";
 
 function sketchOf(planSketch: string | undefined) {
@@ -48743,6 +48957,37 @@ it("refuses a pair lifted onto a deck brick when its trailing member straddles i
     models: 2,
     refusal: `Nothing on ${level} under the pointer`,
   });
+}, 180_000);
+
+it("holds my own passing siding beside a raised line on the chosen level in place of the straights it replaces, and away from the line refuses it for nothing on that level under the pointer", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const ownSiding = await importUserFile(
+    editor,
+    "my-passing-siding.ldr",
+    userRoadFile("my-passing-siding.ldr", MY_PASSING_SIDING),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [0, 0], [-BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(MIDDLE_PLATES);
+  await chosen(editor, ownSiding);
+  const heldAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    return {
+      replaces: hover?.placement?.replacesTrack ?? 0,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+  const besideLine = await heldAt(-SIDING_BESIDE_FILE_LDU, BESIDE_THE_RUN_LDU);
+  const awayFromLine = await heldAt(...OPEN_GROUND);
+  const level = heights.levels()?.rows.find((row) => row.plates === MIDDLE_PLATES)?.text;
+
+  expect(besideLine).toEqual({ replaces: 8, refusal: null });
+  expect(awayFromLine).toEqual({ replaces: 0, refusal: `Nothing on ${level} under the pointer` });
 }, 180_000);
 
 it("takes a station platform beside the track under a train body's overhang, setting the train by it and the platform by the standing train, while a platform reaching the body is refused", async () => {

@@ -105,6 +105,7 @@ export interface PlacementHover {
   readonly restsOn: ReadonlyArray<PlacedModelView>;
   readonly lifts: ReadonlyArray<PlacedModelView>;
   readonly refills?: number | undefined;
+  readonly replacesTrack?: number | undefined;
   readonly turnBlocksSnap: boolean;
   readonly turnMates: ReadonlyArray<HoverMateCount>;
   readonly turnJoints: number;
