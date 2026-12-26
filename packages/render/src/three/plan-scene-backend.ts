@@ -125,6 +125,7 @@ export interface PlanSceneSource {
   ownerWaits(owner: number, parts: Uint32Array, from: number, to: number): boolean;
   laidWaits(key: number, page: InstancePage, n: number): boolean;
   changed(): void;
+  heldChanged(): void;
 }
 
 const DIMMED_RENDER_ORDER = 1.54;
@@ -772,11 +773,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.heldStale = true;
     this.heldComplete = false;
     this.held.clear();
-    this.source.changed();
+    this.source.heldChanged();
   }
 
   placeHeld(x: number, yLdu: number, z: number, rot: number): void {
-    if (this.held.place(x, yLdu, z, rot)) this.source.changed();
+    if (this.held.place(x, yLdu, z, rot)) this.source.heldChanged();
   }
 
   placeFitHeld(fit: FitGhostPose | null, bounds: Float64Array): void {
@@ -812,7 +813,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setHeldTone(tone: GhostTone | null): void {
     this.held.setTone(tone);
-    this.source.changed();
+    this.source.heldChanged();
   }
 
   drawsHeld(): boolean {

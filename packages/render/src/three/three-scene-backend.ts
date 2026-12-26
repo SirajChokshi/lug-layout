@@ -108,6 +108,7 @@ import {
 import { CHUNK_LDU, PLATE_LDU, STUD_LDU, chunkOfAt } from "@brr/math";
 import { CUE_HOVER_SRGB, PLAN_TABLE_RIM_SRGB } from "../design-tokens.ts";
 import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
+import { DrawnParts } from "./drawn-parts.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
@@ -1643,7 +1644,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly farModelHolders = new KeyOrderedChildren(this.scene);
   private readonly vehicleHolders = new KeyOrderedChildren(this.scene);
   private readonly overlayRoot = addContainerGroup(this.scene);
-  private readonly ghostGroup = addContainerGroup(this.overlayRoot);
+  private readonly liveRoot = addContainerGroup(this.overlayRoot);
+  private readonly ghostGroup = addContainerGroup(this.liveRoot);
   private readonly ghostHolder = ghostHolder();
   private readonly ghostPages = new PooledInstancePage();
   private readonly ghostMeshRows = new PooledMeshRows();
@@ -1651,15 +1653,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly ghostStudRows: GhostStudRow[] = [];
   private readonly ghostRowOrder: Array<InstancedMesh | StudMesh | undefined> = [];
   private readonly planOverlayGroup = addContainerGroup(this.scene);
-  private readonly issueBoxGroup = addContainerGroup(this.overlayRoot);
-  private readonly blockerGroup = addContainerGroup(this.overlayRoot);
+  private readonly issueBoxGroup = addContainerGroup(this.liveRoot);
+  private readonly blockerGroup = addContainerGroup(this.liveRoot);
   private readonly ground = new DisplayGround(addContainerGroup(this.scene), CAMERA_FAR_LDU, () => {
     this.changed = true;
   });
   private groundSettings: GroundSettings | null = null;
   private overlaysShown = true;
-  private readonly selectionGroup = addContainerGroup(this.overlayRoot);
-  private readonly hoverGroup = addContainerGroup(this.overlayRoot);
+  private readonly selectionGroup = addContainerGroup(this.liveRoot);
+  private readonly hoverGroup = addContainerGroup(this.liveRoot);
   private readonly perspective = new PerspectiveCamera(
     CAMERA_FOV_DEGREES,
     1,
@@ -1714,6 +1716,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private shadowFitStale = true;
   private shadowFitSettled = false;
   private viewMoved = false;
+  private viewStopped = false;
   private readonly shadowProjection = new Float64Array(MATRIX4_FLOATS);
   private readonly sunAim = new Float64Array(SUN_AIM_FLOATS);
   private sunAimed = false;
@@ -1727,6 +1730,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     CAMERA_FAR_LDU,
   );
   private camera: PerspectiveCamera | OrthographicCamera = this.perspective;
+  private readonly drawnParts = new DrawnParts(
+    this.perspective,
+    this.liveRoot,
+    () => this.ghost?.visible === true && this.ghostBodyShown,
+  );
   private aspect = 1;
   private viewHeightPx = 1;
   private ghost: Group | undefined;
@@ -1740,6 +1748,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly hoverMaterial = new LineBasicNodeMaterial({
     color: CUE_HOVER_SRGB,
     depthTest: false,
+    transparent: true,
   });
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
   private readonly planSelection = new PlanSelection(PLAN_SELECTION_STYLE);
@@ -1845,6 +1854,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly cameraWorld = new CameraWorld([this.perspective, this.orthographic]);
   private eyeMoveUnstamped = false;
   private changed = true;
+  private liveChanged = false;
   private readonly sceneBounds = new SceneBounds();
   private frame = 0;
   private readonly rebases: RebaseEvent[] = [];
@@ -1860,11 +1870,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     levelBandChanged: () => {
       this.showTrackEnds();
       for (const record of this.vehicles.values()) this.orderVehicle(record);
+      this.changed = true;
     },
     ownerWaits: (owner, parts, from, to) => this.ownerWaits(owner, parts, from, to),
     laidWaits: (key, page, n) => this.laidWaits(key, page, n),
     changed: () => {
       this.changed = true;
+    },
+    heldChanged: () => {
+      this.liveChanged = true;
     },
   });
   private readonly planPartMeshes: Array<{
@@ -2308,7 +2322,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.blockerStrokes.setPixelRatio(config.pixelRatio);
     this.ghostStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
-    renderer.drawingPipeline = new ChunkCullingPipeline();
+    renderer.drawingPipeline = new ChunkCullingPipeline(this.drawnParts);
     this.renderer = renderer;
     this.ground.limitUnderlay(gpuTextureLimit(renderer));
     config.canvas.ownerDocument.defaultView?.addEventListener("pagehide", (event) => {
@@ -2341,6 +2355,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         config.look,
         SUN_DIRECTION,
         config.pixelRatio,
+        this.drawnParts,
       );
     }
     this.stageOverlays();
@@ -3239,7 +3254,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (model === this.ghostModel) return;
     this.fitPose = null;
     this.ghostModel = model;
-    this.changed = true;
+    this.liveChanged = true;
     this.holdStreets(model && !glyphs ? (sides?.streets ?? null) : null);
     this.showStageExtent();
     if (model && glyphs) this.plan.holdGlyphs(model, glyphs);
@@ -3307,7 +3322,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private showGhost(page: InstancePage | null): void {
-    this.changed = true;
+    this.liveChanged = true;
     const held = this.ghostNeeds;
     const holder = this.ghostHolder;
     this.ghostPosed = false;
@@ -3684,7 +3699,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     ) {
       return;
     }
-    this.changed = true;
+    this.liveChanged = true;
     if (!ghost) return;
     pose[0] = x;
     pose[1] = yLdu;
@@ -3830,7 +3845,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   setGhostVerdict(verdict: GhostVerdict | null): void {
-    this.changed = true;
+    this.liveChanged = true;
     const tone = verdict?.tone ?? null;
     const tint = tone ? GHOST_TINTS[tone] : UNTINTED;
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
@@ -3924,7 +3939,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void {
-    this.changed = true;
+    this.liveChanged = true;
     this.selectionObjects = this.fitBoxes(this.selectionGroup, this.selectionObjects, boxes, () =>
       this.selectionStrokes.box(),
     );
@@ -3932,7 +3947,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
-    this.changed = true;
+    this.liveChanged = true;
     this.hoverObjects = this.outlineBoxes(
       this.hoverGroup,
       this.hoverObjects,
@@ -3956,12 +3971,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     joins: ReadonlyArray<TrackJoinMarker> = NO_TRACK_JOINS,
   ): void {
     if (joins !== this.trackJoins) {
-      this.changed = true;
+      this.liveChanged = true;
       this.trackJoins = joins;
       this.plan.setTrackJoins(joins);
     }
     if (markers === this.trackEnds) return;
-    this.changed = true;
+    this.liveChanged = true;
     this.trackEnds = markers;
     this.showTrackEnds();
   }
@@ -3972,7 +3987,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       ? this.trackEnds.filter((marker) => band.holds(marker.yLdu))
       : this.trackEnds;
     this.trackEndArrows.set(shown, this.renderOriginX, this.renderOriginZ);
-    this.changed = true;
+    this.liveChanged = true;
   }
 
   private positionTrackEnds(): void {
@@ -4027,7 +4042,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private showStageExtent(): void {
-    this.ground.showExtent(this.overlaysShown && this.ghostModel !== null);
+    if (this.ground.showExtent(this.overlaysShown && this.ghostModel !== null)) this.changed = true;
   }
 
   capturePicture(scale: number): CapturedPicture {
@@ -4235,7 +4250,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void {
-    this.changed = true;
+    this.liveChanged = true;
     this.issueObjects = this.outlineBoxes(
       this.issueBoxGroup,
       this.issueObjects,
@@ -4300,23 +4315,23 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   setGuides(segments: ReadonlyArray<GuideSegment>): void {
-    this.changed = true;
+    this.liveChanged = true;
     this.guides.set(segments, this.renderOriginX, this.renderOriginZ);
   }
 
   setVersionGuides(segments: Float64Array, count: number): void {
-    this.changed = true;
+    this.liveChanged = true;
     this.versionGuides.setTyped(segments, count, this.renderOriginX, this.renderOriginZ);
   }
 
   setNoteShapes(shapes: NoteShapes): void {
-    this.changed = true;
+    this.liveChanged = true;
     this.noteShapes.set(shapes);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
   }
 
   setEnvelope(shape: EnvelopeShape | null): void {
-    this.changed = true;
+    this.liveChanged = true;
     this.envelope.set(shape);
     this.envelope.place(this.renderOriginX, this.renderOriginZ);
   }
@@ -4828,6 +4843,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private settleIfDue(): void {
     if (!this.settleDue()) return;
+    this.changed = true;
     this.followEye();
     this.aim(this.perspective);
     this.aim(this.orthographic);
@@ -5043,6 +5059,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (!renderer) throw new Error("ThreeSceneBackend.renderFrame called before init");
     this.throwIfFailed();
     this.settleIfDue();
+    this.viewStopped &&= !this.viewMoved;
     this.readTierStats(out);
     this.mergeRestedRows();
     this.draw(renderer);
@@ -5053,8 +5070,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     out.renderOriginChunkZ = this.renderOriginZ / CHUNK_LDU;
     out.rebaseCount = this.rebaseCount;
     this.frame++;
+    this.viewStopped = this.viewMoved;
     this.viewMoved = false;
     this.changed = !this.shadowsAtRest();
+    this.liveChanged = false;
   }
 
   private draw(renderer: WebGPURenderer): void {
@@ -5066,7 +5085,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.info.reset();
     const lookPipeline = this.camera === this.perspective ? this.pipeline : undefined;
     this.noteShapes.showFills(lookPipeline === undefined);
-    if (lookPipeline) lookPipeline.render();
+    if (lookPipeline) lookPipeline.render(this.changed, this.viewStopped);
     else renderer.render(this.scene, this.camera);
   }
 
@@ -5074,9 +5093,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.ghostHit.visible = false;
     this.ghostHit.matrixAutoUpdate = false;
     this.ghostHit.renderOrder = GHOST_HIT_RENDER_ORDER;
-    this.overlayRoot.add(
+    this.overlayRoot.add(this.edgeMarkers.group);
+    this.liveRoot.add(
       this.ghostHit,
-      this.edgeMarkers.group,
       this.planSelection.group,
       this.planBlockers.group,
       this.trackEndArrows.group,
@@ -5136,7 +5155,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   needsFrame(): boolean {
-    return this.changed || this.settleDue() || this.mergeDue();
+    return this.changed || this.liveChanged || this.settleDue() || this.mergeDue();
   }
 
   async waitForGpu(): Promise<void> {
