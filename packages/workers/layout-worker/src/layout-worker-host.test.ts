@@ -74,11 +74,20 @@ it("starts the shipped layout module on its own thread, says which protocol it s
             op: answer.op,
             generation: answer.generation,
             words: answer.answerCount,
+            sentArgs: Array.from(answer.args),
+            sentAnswerWords: answer.answer.length,
             error: answer.error,
           }
         : answer.kind,
   }).toEqual({
     started: LAYOUT_PROTOCOL,
-    answer: { op: LAYOUT_ASK.trackFitMiss, generation: 7, words: 4, error: null },
+    answer: {
+      op: LAYOUT_ASK.trackFitMiss,
+      generation: 7,
+      words: 4,
+      sentArgs: args,
+      sentAnswerWords: 4,
+      error: null,
+    },
   });
 }, 60_000);

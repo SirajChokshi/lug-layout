@@ -71,6 +71,21 @@ export class LayoutWorkerHost {
   }
 
   private readonly reply = (reply: LayoutReply, transfer?: Transferable[]): void => {
+    if (reply.kind === "answer") {
+      const { argCount, answerCount } = reply;
+      const packed = new Float64Array(argCount + answerCount);
+      for (let k = 0; k < argCount; k++) packed[k] = reply.args[k] ?? 0;
+      for (let k = 0; k < answerCount; k++) packed[argCount + k] = reply.answer[k] ?? 0;
+      this.endpoint.post(
+        {
+          ...reply,
+          args: packed.subarray(0, argCount),
+          answer: packed.subarray(argCount),
+        },
+        [packed.buffer],
+      );
+      return;
+    }
     this.endpoint.post(reply, transfer);
   };
 
