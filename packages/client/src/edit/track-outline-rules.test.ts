@@ -274,7 +274,7 @@ function checksAcrossTables(tableCount: number): {
   }));
   const run = Array.from({ length: tableCount * 7 - 1 }, () => STRAIGHT);
   const plan = laidIn(tables, studPose(3n, 50n, EAST), run);
-  const asked = vi.spyOn(plan.engine, "trackPlanOpen");
+  const asked = vi.spyOn(plan.engine, "trackPlanStaged");
   const seams = outlineRows(plan).length;
   const checks = asked.mock.calls.length;
   asked.mockRestore();
