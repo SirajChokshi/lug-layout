@@ -8,6 +8,7 @@ import {
   type CatalogItemView,
   type CommandGroup,
   type EditorSnapshot,
+  type GroupResult,
   type ICommandPaletteSearch,
   type IEditor,
   type IInputController,
@@ -98,6 +99,8 @@ function resultKey(result: PaletteResult): string {
       return `set:${result.set.number}`;
     case "placed":
       return `placed:${result.key.chunkKey}:${result.key.slot}`;
+    case "group":
+      return `group:${result.id}`;
     case "command":
       return `command:${result.spec.id}`;
     default: {
@@ -231,6 +234,22 @@ function PlacedRow({ result }: { readonly result: PlacedResult }) {
   );
 }
 
+function GroupRow({ result }: { readonly result: GroupResult }) {
+  const pieces = `${integer.format(result.pieces)} ${result.pieces === 1 ? "piece" : "pieces"}`;
+  return (
+    <>
+      <span className="cmdk-glyph" aria-hidden="true">
+        <Icon name="group" />
+      </span>
+      <span className="cmdk-result-text">
+        <span className="cmdk-result-title">{result.name}</span>
+        <span className="cmdk-result-meta">Group · {pieces}</span>
+      </span>
+      <span className="cmdk-result-side" />
+    </>
+  );
+}
+
 function ResultRow({
   result,
   status,
@@ -253,6 +272,8 @@ function ResultRow({
       return <SetRow set={result.set} status={status} />;
     case "placed":
       return <PlacedRow result={result} />;
+    case "group":
+      return <GroupRow result={result} />;
     case "command":
       return <CommandRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />;
     default: {
@@ -394,7 +415,7 @@ export function CommandPalette({
       if (main && !snapshot.readOnly) void closeOnceHeld(setPlacer.place(result.set, main));
       return;
     }
-    if (result.kind === "placed") {
+    if (result.kind === "placed" || result.kind === "group") {
       onClose();
       input.pickPlacement(result.key);
       return;
