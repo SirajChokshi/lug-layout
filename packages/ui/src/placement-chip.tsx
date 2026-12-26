@@ -96,7 +96,8 @@ export function PlacementChip({ snapshot }: { readonly snapshot: EditorSnapshot 
   const cueShown = useLateCue(late ? pendingSearch(snapshot) : null);
   const lines = late && !cueShown ? all.filter(onTime) : all;
   const precise = feedback?.mode === "precise";
-  const verdict = feedback ? placementVerdict(feedback.tone) : null;
+  const failedPick = snapshot.pickCue?.failed === true;
+  const verdict = feedback && !failedPick ? placementVerdict(feedback.tone) : null;
   const joined = heldModelJoin(snapshot);
   useBesidePointer(chip, chipContent(precise, verdict, lines, joined));
   return (
