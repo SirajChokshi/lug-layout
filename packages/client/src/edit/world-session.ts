@@ -532,6 +532,7 @@ export interface StoredPlan {
 export type PlanOpening =
   | { readonly kind: "opened" }
   | { readonly kind: "present" }
+  | { readonly kind: "overlaps" | "blocked"; readonly reason: string }
   | { readonly kind: "refused"; readonly issues: ReadonlyArray<Issue> };
 
 export interface UnloadedCounts {
@@ -870,6 +871,19 @@ function planClosed(planId: string, name: string): ReasonError {
     remedies: [
       { code: REMEDY.reopenPlan, subjects: [] },
       { code: REMEDY.exportAnotherPlan, subjects: [] },
+    ],
+  };
+  return new ReasonError(reason, reasonText(reason));
+}
+
+function planFileOverlaps(fileName: string, detail: string): ReasonError {
+  const reason: Reason = {
+    code: REASON.planFileOverlaps,
+    subjects: [{ kind: SUBJECT.file, id: fileName, name: fileName }],
+    detail,
+    remedies: [
+      { code: REMEDY.openInNewWorld, subjects: [] },
+      { code: REMEDY.addToThisWorld, subjects: [] },
     ],
   };
   return new ReasonError(reason, reasonText(reason));
@@ -4620,6 +4634,10 @@ export class WorldSession implements IWorldSession {
                 return opening.issues.map((issue) =>
                   issue.path === manifest.plan.name ? { ...issue, path: file.name } : issue,
                 );
+              case "overlaps":
+                throw planFileOverlaps(file.name, opening.reason);
+              case "blocked":
+                throw new Error(`${file.name}: ${opening.reason}`);
               case "present":
                 throw new Error(
                   `everything ${manifest.plan.name} places is already placed in this world, at the same places, so opening it would place it twice. Open it in an empty world`,
