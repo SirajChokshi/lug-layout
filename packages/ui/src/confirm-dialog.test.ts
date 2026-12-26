@@ -372,7 +372,7 @@ describe("confirmations the editor asks for", () => {
           id: "placement 0",
           what: "3811",
           label: "3811 at stud 0, 0",
-          at: { x: 0, y: 0, z: 0 },
+          at: { x: 0, y: 0, z: 0, layer: 0 },
         },
       ],
     };
