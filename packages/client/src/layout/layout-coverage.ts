@@ -1,4 +1,14 @@
-import type { CoverAnswer, CoverageRemote, EngineCall, EditorAnswer } from "@brr/domain";
+import {
+  PLAN_ASK_BOUNDS_MEET_SEAM,
+  PLAN_ASK_RECTS_CROSS_SEAM,
+  PLAN_ASK_WORD,
+  SEAM_FLOATS,
+  useSeamEngine,
+  type CoverAnswer,
+  type CoverageRemote,
+  type EngineCall,
+  type EditorAnswer,
+} from "@brr/domain";
 
 type CoverageCall = Extract<EngineCall, { op: "planCoverage" }>;
 type CoverageAnswer = Extract<EditorAnswer, { op: "planCoverage" }>;
@@ -59,7 +69,40 @@ export class LayoutCoverage implements CoverageRemote {
   private readonly listeners: Array<() => void> = [];
   private epoch = 0;
 
-  constructor(private readonly link: CoverageLink) {}
+  private readonly seamWords = new Uint32Array(4);
+  private seamFloats = new Float64Array(64);
+
+  constructor(private readonly link: CoverageLink) {
+    useSeamEngine(
+      (seam, seamAt, rects, count, slackLdu) => {
+        const length = SEAM_FLOATS + 1 + count * 4;
+        const floats = this.seamRoom(length);
+        for (let k = 0; k < SEAM_FLOATS; k++) floats[k] = seam[seamAt + k] ?? Number.NaN;
+        floats[SEAM_FLOATS] = slackLdu;
+        for (let k = 0; k < count * 4; k++) floats[SEAM_FLOATS + 1 + k] = rects[k] ?? Number.NaN;
+        return this.askSeam(PLAN_ASK_RECTS_CROSS_SEAM, count, length);
+      },
+      (seams, bounds, offset) => {
+        const length = 6 + seams.length;
+        const floats = this.seamRoom(length);
+        for (let k = 0; k < 6; k++) floats[k] = bounds[offset + k] ?? Number.NaN;
+        for (let k = 0; k < seams.length; k++) floats[6 + k] = seams[k] ?? Number.NaN;
+        return this.askSeam(PLAN_ASK_BOUNDS_MEET_SEAM, seams.length / SEAM_FLOATS, length);
+      },
+    );
+  }
+
+  private seamRoom(length: number): Float64Array {
+    if (this.seamFloats.length < length) this.seamFloats = new Float64Array(length * 2);
+    return this.seamFloats;
+  }
+
+  private askSeam(ask: number, count: number, length: number): boolean {
+    if (!this.installed) throw new Error("the layout module is not loaded");
+    this.seamWords[0] = count;
+    this.seamWords[PLAN_ASK_WORD] = ask;
+    return this.trackPlan(this.seamWords, this.seamWords.length, this.seamFloats, length)[0] === 1;
+  }
 
   get installed(): boolean {
     return this.link.coverageState() !== "missing";

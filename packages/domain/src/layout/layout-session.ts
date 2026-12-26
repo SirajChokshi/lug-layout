@@ -1,4 +1,9 @@
 import {
+  PLAN_ASK_RECTS_CROSS_SEAM,
+  PLAN_ASK_BOUNDS_MEET_SEAM,
+  SEAM_FLOATS,
+} from "../plan/plan-table-edges.ts";
+import {
   CANDIDATE_WORDS,
   PLAN_ASK_CURVE_SEAM,
   PLAN_ASK_WORD,
@@ -2980,7 +2985,22 @@ export class LayoutSession {
         call.trackFloatStarts[t] ?? 0,
         call.trackFloatStarts[t + 1] ?? 0,
       );
-      if (words[PLAN_ASK_WORD] === PLAN_ASK_CURVE_SEAM) {
+      if (words[PLAN_ASK_WORD] === PLAN_ASK_RECTS_CROSS_SEAM) {
+        const count = words[0] ?? 0;
+        tracks.push(
+          kernel.rectsCrossSeam(
+            floats,
+            0,
+            floats.subarray(SEAM_FLOATS + 1),
+            count,
+            floats[SEAM_FLOATS] ?? Number.NaN,
+          )
+            ? 1
+            : 0,
+        );
+      } else if (words[PLAN_ASK_WORD] === PLAN_ASK_BOUNDS_MEET_SEAM) {
+        tracks.push(kernel.boundsMeetSeam(floats.subarray(6), floats, 0) ? 1 : 0);
+      } else if (words[PLAN_ASK_WORD] === PLAN_ASK_CURVE_SEAM) {
         tracks.push(kernel.curveOutlineCrossesSeamStaged(words, floats) ? 1 : 0);
       } else {
         const found = kernel.trackPlanStaged(words, floats);

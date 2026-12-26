@@ -37,6 +37,9 @@ export interface TableSeams {
 
 export type BoundsMeetSeam = (seams: Float64Array, bounds: Float64Array, offset: number) => boolean;
 
+export const PLAN_ASK_RECTS_CROSS_SEAM = 6;
+export const PLAN_ASK_BOUNDS_MEET_SEAM = 7;
+
 let seamEngine: RectsCrossSeam | null = null;
 let boundsEngine: BoundsMeetSeam | null = null;
 

@@ -398,6 +398,8 @@ export {
   EDGE_LINE,
   EDGE_TO,
   SEAM_FLOATS,
+  PLAN_ASK_RECTS_CROSS_SEAM,
+  PLAN_ASK_BOUNDS_MEET_SEAM,
   freeTableEdges,
   useSeamEngine,
 } from "./plan/plan-table-edges.ts";
@@ -860,6 +862,7 @@ export {
   PLAN_ASK_SEAMS,
   PLAN_ASK_REACH,
   PLAN_ASK_ONE_TABLE,
+  PLAN_ASK_WORD,
   PLAN_ROOM_UNPLANNED,
   PLAN_ROOM_FITS,
   PLAN_ROOM_OFF_HERE,
