@@ -1583,17 +1583,29 @@ export class LayoutLink {
     });
   }
 
+  private slantedPlaced = new Int32Array(16);
+
   slantedOpen(
     held: PlacementBody,
     placed: ReadonlyArray<PlacementBody>,
   ): ReadonlyArray<SlantedOpening> {
     const heldId = this.bodyId(held);
-    const placedIds = Int32Array.from(placed, (body) => this.bodyId(body));
-    const answer = this.editorQuery(`slantedOpen:${heldId}:${placedIds.join(",")}`, (ticket) => ({
+    if (this.slantedPlaced.length < placed.length)
+      this.slantedPlaced = new Int32Array(placed.length * 2);
+    const placedIds = this.slantedPlaced;
+    let key = `slantedOpen:${heldId}:`;
+    for (let k = 0; k < placed.length; k++) {
+      const body = placed[k];
+      const id = body === undefined ? -1 : this.bodyId(body);
+      placedIds[k] = id;
+      key += k === 0 ? `${id}` : `,${id}`;
+    }
+    const count = placed.length;
+    const answer = this.editorQuery(key, (ticket) => ({
       op: "slantedOpen",
       ticket,
       held: heldId,
-      placed: placedIds,
+      placed: placedIds.slice(0, count),
     }));
     return answer.op === "slantedOpen" ? answer.openings : [];
   }

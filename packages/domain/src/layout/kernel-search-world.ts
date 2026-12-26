@@ -1965,18 +1965,23 @@ export class KernelWorldNetwork {
     this.kernel.networkRemove(owner, piece);
   }
 
+  private insertWords = new Uint32Array(2 * NETWORK_POSE_WORDS + 1);
+
   insert(member: NetworkMember): void {
-    const words = new Uint32Array(
-      2 * NETWORK_POSE_WORDS + 1 + member.ends.length * (NETWORK_POSE_WORDS + 1),
-    );
+    const ends = member.ends;
+    const length = 2 * NETWORK_POSE_WORDS + 1 + ends.length * (NETWORK_POSE_WORDS + 1);
+    if (this.insertWords.length < length) this.insertWords = new Uint32Array(length * 2);
+    const words = this.insertWords;
     writeNetworkPose(words, 0, member.ownerFrame);
     writeNetworkPose(words, NETWORK_POSE_WORDS, member.placement);
-    words[2 * NETWORK_POSE_WORDS] = member.ends.length;
-    member.ends.forEach((end, e) => {
+    words[2 * NETWORK_POSE_WORDS] = ends.length;
+    for (let e = 0; e < ends.length; e++) {
+      const end = ends[e];
+      if (!end) continue;
       const at = 2 * NETWORK_POSE_WORDS + 1 + e * (NETWORK_POSE_WORDS + 1);
       writeNetworkPose(words, at, end.pose);
       words[at + NETWORK_POSE_WORDS] = end.risePlates >>> 0;
-    });
+    }
     this.kernel.networkInsert(
       member.owner,
       member.piece,
@@ -1984,6 +1989,7 @@ export class KernelWorldNetwork {
       member.frame,
       member.yPlates,
       words,
+      length,
     );
   }
 
