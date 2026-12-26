@@ -15,11 +15,22 @@ import {
   MirrorPartResolver,
   type BlueBrickIdMapping,
 } from "./bluebrick-mapping.ts";
-import { blueBrickNotes, type BlueBrickNotes } from "./bluebrick-notes.ts";
+import {
+  blueBrickAreaBeyondReach,
+  blueBrickAreaInRange,
+  blueBrickCentre,
+  blueBrickDecimalInRange,
+  blueBrickNotes,
+  type BlueBrickNotes,
+} from "./bluebrick-notes.ts";
 import type { BrickCompiler } from "./brick-compiler.ts";
 import type { LdrawMirror, MirrorSource } from "./ldraw-mirror.ts";
 import { bundlePartId } from "./model-import.ts";
 import { BricklinkPartsCrosswalk } from "./studio-mapping.ts";
+
+function blueBrickTooFar(drawnAs: string): string {
+  return `${drawnAs} is drawn too far out to place`;
+}
 
 interface BlueBrickTrackPieces {
   readonly parts: ReadonlyArray<string>;
@@ -55,8 +66,18 @@ export interface BlueBrickPartBrick {
   readonly entry: number;
 }
 
+export interface BlueBrickSite {
+  readonly brick: BlueBrickBrickRef;
+  readonly entry: number;
+  readonly x: number;
+  readonly z: number;
+  readonly beyondReach: boolean;
+  readonly drawnAs: string;
+}
+
 export interface BlueBrickLayout {
   readonly mapping: ReadonlyArray<BlueBrickIdMapping>;
+  readonly sites: ReadonlyArray<BlueBrickSite>;
   readonly track: ReadonlyArray<BlueBrickTrackComponent>;
   readonly trackIssues: ReadonlyArray<BlueBrickRelayIssue>;
   readonly parts: ReadonlyArray<BlueBrickPartBrick>;
@@ -148,19 +169,35 @@ function sortedBricks(
   readonly targets: BlueBrickRelayTarget[];
   readonly trackEntries: Map<string, number>;
   readonly parts: BlueBrickPartBrick[];
+  readonly sites: BlueBrickSite[];
 } {
   const entries = new Map(mapping.map((entry, index) => [entry.id, index]));
   const trackPiece = new Map(track.parts.map((part, index) => [part, index]));
   const targets: BlueBrickRelayTarget[] = [];
   const trackEntries = new Map<string, number>();
   const parts: BlueBrickPartBrick[] = [];
+  const sites: BlueBrickSite[] = [];
   map.layers.forEach((layer, layerIndex) => {
     if (layer.kind !== "brick") return;
     layer.bricks.forEach((brick, brickIndex) => {
+      if (
+        !blueBrickAreaInRange(brick.area) ||
+        !blueBrickDecimalInRange(brick.orientation) ||
+        !blueBrickDecimalInRange(brick.altitude)
+      ) {
+        throw new Error(blueBrickTooFar(`brick ${brickIndex + 1} on layer "${layer.name}"`));
+      }
       const entry = entries.get(brick.part);
       const outcome = entry === undefined ? undefined : mapping[entry]?.outcome;
       if (entry === undefined || outcome === undefined) return;
       const at = { layer: layerIndex, brick: brickIndex };
+      sites.push({
+        brick: at,
+        entry,
+        ...blueBrickCentre(brick.area),
+        beyondReach: blueBrickAreaBeyondReach(brick.area),
+        drawnAs: `brick ${brickIndex + 1} on layer "${layer.name}"`,
+      });
       if (outcome.kind === "model") parts.push({ brick: at, entry });
       if (outcome.kind !== "part") return;
       const piece = trackPiece.get(bundlePartId(outcome.part));
@@ -172,7 +209,7 @@ function sortedBricks(
       trackEntries.set(brickKey(at), entry);
     });
   });
-  return { targets, trackEntries, parts };
+  return { targets, trackEntries, parts, sites };
 }
 
 function brickKey({ layer, brick }: BlueBrickBrickRef): string {
@@ -208,10 +245,11 @@ export async function blueBrickLayout(
   );
   const mapping = await mapper.map(map);
   const track = blueBrickTrackPieces(bundle.track);
-  const { targets, trackEntries, parts } = sortedBricks(map, mapping, track);
+  const { targets, trackEntries, parts, sites } = sortedBricks(map, mapping, track);
   const relay = relayed(compiler, bytes, { targets, pieces: track.pieces, parts: [] });
   return {
     mapping,
+    sites,
     track: relay.components.map((component) => ({
       pieces: component.pieces.map(({ brick, piece, placement, shiftStuds }) => ({
         brick,
