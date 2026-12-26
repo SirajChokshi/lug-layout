@@ -1968,10 +1968,25 @@ export class LayoutLink {
     for (const listener of this.laidListeners) listener();
   }
 
+  private readonly heldConnectorEpochs = new Map<string, number>();
+  private lastConnectorEpoch = 0;
+
   connectors(call: ConnectorCall): void {
     const endpoint = this.loaded();
     this.flushFacts(endpoint);
-    this.connectorEpoch++;
+    if (call.op === "hold") {
+      const key = `${call.lattice}:${call.words.join(",")}`;
+      const known = this.heldConnectorEpochs.get(key);
+      if (known !== undefined) {
+        this.connectorEpoch = known;
+      } else {
+        this.connectorEpoch = ++this.lastConnectorEpoch;
+        this.heldConnectorEpochs.set(key, this.connectorEpoch);
+      }
+    } else {
+      this.heldConnectorEpochs.clear();
+      this.connectorEpoch = ++this.lastConnectorEpoch;
+    }
     this.post(endpoint, { kind: "connectors", call });
   }
 
