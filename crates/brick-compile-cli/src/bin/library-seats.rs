@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -29,6 +29,7 @@ struct Args {
     geometry: PathBuf,
     connectors: PathBuf,
     out: PathBuf,
+    selected: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -48,6 +49,11 @@ fn parse_args() -> Result<Args, String> {
         geometry: take("--geometry")?,
         connectors: take("--connectors")?,
         out: take("--out")?,
+        selected: argv
+            .iter()
+            .any(|a| a == "--parts")
+            .then(|| take("--parts"))
+            .transpose()?,
     })
 }
 
@@ -207,7 +213,18 @@ fn run(args: &Args) -> Result<usize, String> {
         .iter()
         .map(|reference| reference.trim_end_matches(PART_EXTENSION).to_lowercase())
         .collect();
-    let ids: Vec<&str> = all.iter().map(String::as_str).collect();
+    let selected: Option<HashSet<String>> = match &args.selected {
+        Some(path) => Some(
+            serde_json::from_value(read_json(path)?)
+                .map_err(|e| format!("{}: {e}", path.display()))?,
+        ),
+        None => None,
+    };
+    let ids: Vec<&str> = all
+        .iter()
+        .map(String::as_str)
+        .filter(|id| selected.as_ref().is_none_or(|set| set.contains(*id)))
+        .collect();
     let records = Records::open(&args.connectors)?;
     let threads = thread::available_parallelism().map_or(1, usize::from);
     let mut per: HashMap<usize, Vec<&str>> = HashMap::new();
