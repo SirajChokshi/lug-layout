@@ -17666,8 +17666,9 @@ export class Editor implements IEditor, IEditedWorld {
       },
       color: (ldrawColor) => {
         colorNames ??= new Map(colors.map((color) => [color.code, colorDisplayName(color.name)]));
-        return colorNames.get(ldrawColor) ?? null;
+        return colorNames.get(ldrawColor) ?? this.catalog.colors().fileColorName(ldrawColor);
       },
+      fileColor: (ldrawColor) => this.catalog.colors().fileColor(ldrawColor),
     };
   }
 
