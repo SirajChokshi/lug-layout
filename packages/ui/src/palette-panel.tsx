@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { focusLayout } from "./use-editor-input.ts";
 import {
   CATEGORY_LABEL,
   PALETTE_TABS,
@@ -851,6 +852,14 @@ const ELSEWHERE_ROWS_SHOWN = 3;
 const SEARCH_PLACEHOLDER = "Search parts and sets";
 const SEARCH_SYNTAX = '"phrase", -exclude, #number, colour';
 
+function releaseSearch(search: HTMLInputElement): void {
+  if (search.closest(".editor")?.getAttribute("data-drawer") === "library") {
+    search.focus({ preventScroll: true });
+    return;
+  }
+  focusLayout();
+}
+
 interface ElsewhereProps {
   readonly elsewhere: ReadonlyArray<PaletteTab>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
@@ -1078,6 +1087,7 @@ export const PalettePanel = memo(function PalettePanel({
   const [shown, setShown] = useState(RANKED_ROWS_SHOWN);
   const [highlight, setHighlight] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const remembered = usePaletteMemory(memory);
   const favorites = useMemo<Favorites>(
     () => ({
@@ -1250,8 +1260,8 @@ export const PalettePanel = memo(function PalettePanel({
         break;
       }
       case "Escape":
-        if (query === "") event.currentTarget.blur();
         setQuery("");
+        releaseSearch(event.currentTarget);
         break;
       default:
         return;
@@ -1279,6 +1289,7 @@ export const PalettePanel = memo(function PalettePanel({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={onSearchKey}
+                ref={searchRef}
               />
               {query !== "" && (
                 <button
@@ -1286,7 +1297,10 @@ export const PalettePanel = memo(function PalettePanel({
                   className="palette-search-clear"
                   aria-label="Clear the search"
                   title="Clear the search (Esc)"
-                  onClick={() => setQuery("")}
+                  onClick={() => {
+                    setQuery("");
+                    if (searchRef.current) releaseSearch(searchRef.current);
+                  }}
                 >
                   ×
                 </button>
