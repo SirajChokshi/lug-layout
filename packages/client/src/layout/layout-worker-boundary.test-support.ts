@@ -47,7 +47,10 @@ export interface Wire {
   readonly hoverReplies: { sent: number; detached: number; copiedBytes: number };
   pauseBackground: boolean;
   dropWorker: boolean;
+  traffic: number;
 }
+
+const SETTLE_ROUNDS = 200;
 
 function cloned(message: unknown, transfer: Transferable[]): unknown {
   return structuredClone(message, { transfer: transfer as Transferable[] });
@@ -67,6 +70,7 @@ function wire(): Wire {
       postMessage: (message, transfer) => {
         const body = (message as { readonly body?: LayoutRequest }).body;
         if (body && !state.quiet) sent.push(structuredClone(body));
+        state.traffic++;
         transferred.push(transfer.length);
         toWorker.push(cloned(message, transfer));
       },
@@ -92,6 +96,7 @@ function wire(): Wire {
     hoverReplies: { sent: 0, detached: 0, copiedBytes: 0 },
     pauseBackground: false,
     dropWorker: false,
+    traffic: 0,
     fail: (reason) => failure?.(reason),
     deliverToWorker: () => {
       while (toWorker.length > 0) {
@@ -122,6 +127,7 @@ function wire(): Wire {
     postMessage: (message, transfer) => {
       const body = (message as { readonly body?: LayoutReply }).body;
       if (body && !state.quiet) received.push(structuredClone(body));
+      state.traffic++;
       const hovered = body?.kind === "hovered" ? body.words : null;
       const bytes = hovered ? hovered.byteLength : 0;
       toMain.push(cloned(message, transfer));
@@ -174,7 +180,13 @@ export async function settle(wires: Wire[]): Promise<void> {
     for (const one of wires) one.pump();
     await new Promise((resolve) => setImmediate(resolve));
   }
-  for (const one of wires) one.pump();
+  for (let k = 0; k < SETTLE_ROUNDS; k++) {
+    const before = wires.reduce((sum, one) => sum + one.traffic, 0);
+    for (const one of wires) one.pump();
+    await new Promise((resolve) => setImmediate(resolve));
+    const after = wires.reduce((sum, one) => sum + one.traffic, 0);
+    if (after === before) return;
+  }
 }
 
 export async function editorOn(wires: Wire[], libraryRecords = false) {
