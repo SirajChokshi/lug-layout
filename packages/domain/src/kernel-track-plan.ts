@@ -96,7 +96,6 @@ export function outlineSeamFindings(
 }
 
 const curveOutlines: KernelPlanOutline[] = [];
-const curved: boolean[] = [];
 const oneSeam = new Float64Array(5);
 
 export function curveOutlineCrossesSeam(
@@ -104,16 +103,13 @@ export function curveOutlineCrossesSeam(
   seams: Float64Array,
   seam: number,
   row: ReadonlyArray<TrackOutline>,
-  isCurve: (outline: TrackOutline) => boolean,
 ): boolean {
   for (let k = 0; k < 5; k++) oneSeam[k] = seams[seam + k] ?? Number.NaN;
   curveOutlines.length = row.length;
-  curved.length = row.length;
   for (let i = 0; i < row.length; i++) {
     const outline = row[i];
     if (outline === undefined) continue;
     curveOutlines[i] = outline.kernelOutline();
-    curved[i] = isCurve(outline);
   }
   const kernel = trackPlanEngine(coverage);
   kernel.trackPlanOpen(
@@ -135,7 +131,7 @@ export function curveOutlineCrossesSeam(
     );
     kernel.trackPlanWords[wordAt] = i;
   }
-  return kernel.curveOutlineCrossesSeam(curved);
+  return kernel.curveOutlineCrossesSeam();
 }
 
 export function outlineOutOfReach(

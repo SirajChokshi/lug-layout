@@ -54,7 +54,6 @@ import {
   SidingEndFinder,
   type MixedPowerLoops,
   type PlanDelta,
-  CURVE_OUTLINES,
   RUN_SELECTED,
   type ReversingSections,
   type TrackIssueRows,
@@ -9459,13 +9458,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!edges || !connectors) {
       throw new Error(`track catalog piece ${catalogIndex} has no plan outline`);
     }
-    const outline = new TrackOutline(
+    return new TrackOutline(
       edges,
       pose,
       connectors.map((connector) => connector.pose),
     );
-    if (this.pieces[catalogIndex]?.kind === "curve") CURVE_OUTLINES.add(outline);
-    return outline;
   }
 
   writeIssues(delta: PlanDelta): void {

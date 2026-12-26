@@ -1,6 +1,6 @@
 import { STUD_LDU, lduFromMm } from "@brr/math";
 import type { Reason } from "@brr/schema/outcome";
-import { CURVE_OUTLINES, type PlanDelta } from "./plan-delta.ts";
+import type { PlanDelta } from "./plan-delta.ts";
 import {
   HELD_OFF,
   HELD_OVER,
@@ -1577,7 +1577,6 @@ function modelMoveClause(
 
 const REDRAW_ON_SEAM = ". Redraw the curve so a joint sits on the seam";
 const REPLACE_ON_SEAM = ". Replace the model or change its file so a joint sits on the seam";
-const isCurveOutline = (outline: TrackOutline): boolean => CURVE_OUTLINES.has(outline);
 
 function seamMoveClause(
   ctx: PlanRegionContext,
@@ -1588,14 +1587,15 @@ function seamMoveClause(
 ): string {
   const edges = ctx.seams.edges;
   const moves = bodyMoves(ctx, edges[seam + EDGE_AXIS] ?? ALONG_X, body);
+  const offGrid = (edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0;
   const remedy = () =>
-    curveOutlineCrossesSeam(ctx.coverage, edges, seam, outlines, isCurveOutline)
+    !offGrid && curveOutlineCrossesSeam(ctx.coverage, edges, seam, outlines)
       ? (body.curveRemedy ?? "")
       : "";
   if (moves.square === 0) {
     return `no move puts a joint on the seam: none of its ends faces straight across it${remedy()}`;
   }
-  if ((edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0) {
+  if (offGrid) {
     return "no move of whole studs puts a joint on the seam: the seam is off the stud grid";
   }
   if (moves.onGrid === 0) {

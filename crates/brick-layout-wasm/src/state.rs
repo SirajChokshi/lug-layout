@@ -580,6 +580,11 @@ impl State {
     }
 
     #[cfg(not(feature = "track"))]
+    pub fn curve_outline_crosses_seam(&mut self, _words: usize, _floats: usize) -> i32 {
+        NO_SUCH_PLUGIN
+    }
+
+    #[cfg(not(feature = "track"))]
     pub fn run_frame(&mut self, length: usize) -> i32 {
         if self.floats.get(..length).is_none() {
             return REFUSED;

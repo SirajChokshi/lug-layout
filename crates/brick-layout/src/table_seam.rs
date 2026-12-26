@@ -1,24 +1,6 @@
-use crate::units::STUD_LDU;
-
 const EDGE_FLOATS: usize = 4;
 const SEAM_FLOATS: usize = 5;
 const RECT_FLOATS: usize = 4;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SeamOutline {
-    pub curved: bool,
-    pub crosses: bool,
-}
-
-pub fn curve_outline_crosses_seam(seam: &[f64], outlines: &[SeamOutline]) -> bool {
-    let &[_, line, ..] = seam else {
-        return false;
-    };
-    line % f64::from(STUD_LDU) == 0.0
-        && outlines
-            .iter()
-            .any(|outline| outline.curved && outline.crosses)
-}
 
 pub fn rects_cross_seam(seam: &[f64], rects: &[f64]) -> bool {
     let &[axis, line, from, to, ..] = seam else {
@@ -123,31 +105,6 @@ mod tests {
         assert!(!bounds_meet_seam(&seams, [100.0, -10.0, 120.0, 10.0]));
         let along_z = [1.0, 0.0, -100.0, 100.0, 0.0];
         assert!(bounds_meet_seam(&along_z, [-10.0, -20.0, 10.0, 20.0]));
-    }
-
-    #[test]
-    fn a_curved_outline_across_a_grid_seam_is_the_only_curve_crossing() {
-        let on_grid = [0.0, 40.0, -100.0, 100.0];
-        let off_grid = [0.0, 50.0, -100.0, 100.0];
-        let curve = SeamOutline {
-            curved: true,
-            crosses: true,
-        };
-        let straight = SeamOutline {
-            curved: false,
-            crosses: true,
-        };
-        let clear_curve = SeamOutline {
-            curved: true,
-            crosses: false,
-        };
-        assert!(curve_outline_crosses_seam(&on_grid, &[straight, curve]));
-        assert!(!curve_outline_crosses_seam(
-            &on_grid,
-            &[straight, clear_curve]
-        ));
-        assert!(!curve_outline_crosses_seam(&off_grid, &[curve]));
-        assert!(!curve_outline_crosses_seam(&on_grid, &[]));
     }
 
     #[test]

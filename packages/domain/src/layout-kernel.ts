@@ -3908,12 +3908,9 @@ export class LayoutKernel {
     return this.planFound;
   }
 
-  curveOutlineCrossesSeam(curved: ReadonlyArray<boolean>): boolean {
+  curveOutlineCrossesSeam(): boolean {
     const words = this.planCursor[2] ?? 0;
     const floats = this.planCursor[3] ?? 0;
-    const at = this.exports.brr_layout_words(words + curved.length) >>> WORD_SHIFT;
-    const staged = this.memoryWords();
-    for (let i = 0; i < curved.length; i++) staged[at + words + i] = curved[i] ? 1 : 0;
     const status = this.exports.brr_layout_curve_outline_crosses_seam(words, floats);
     if (status < 0) throw this.failure(status);
     return status === 1;
