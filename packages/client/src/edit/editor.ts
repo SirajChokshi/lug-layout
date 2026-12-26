@@ -6050,6 +6050,13 @@ export class Editor implements IEditor, IEditedWorld {
       const layoutInstall = this.layoutKernel.install();
       const firstIndexLoad = this.loader.loadIndex(EDITOR_LOD);
       firstIndexLoad.catch(() => undefined);
+      const earlyStartFiles = firstIndexLoad
+        .then((index) => {
+          const files = this.catalog.readStartFiles(index);
+          files.catch(() => undefined);
+          return { index, files };
+        })
+        .catch(() => null);
       const backend = await this.backend.init({
         canvas,
         api: options.api,
@@ -6074,7 +6081,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu, this.moveTable);
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
-      const startFiles = await this.reachLibrary(() => this.catalog.readStartFiles(index));
+      const startFiles = await this.reachLibrary(async (attempt) => {
+        const early = attempt === 0 ? await earlyStartFiles : null;
+        return early !== null && early.index === index
+          ? early.files
+          : this.catalog.readStartFiles(index);
+      });
       const catalog = await this.catalog.start(index, startFiles);
       this.catalogItems = catalog.items;
       this.bundleColors = index.colors;
