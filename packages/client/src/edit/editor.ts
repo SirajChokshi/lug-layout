@@ -6950,7 +6950,10 @@ export class Editor implements IEditor, IEditedWorld {
     batch: FileBatch,
   ): Promise<boolean> {
     const action = layoutAction(file.name);
-    const read = await this.catalog.layoutParts(file.name, file.bytes).then(
+    const read = await Promise.race([
+      this.catalog.layoutParts(file.name, file.bytes),
+      batch.stopped,
+    ]).then(
       (parts) => ({ parts, refused: null }),
       (error: unknown) => ({
         parts: [],
@@ -6969,7 +6972,7 @@ export class Editor implements IEditor, IEditedWorld {
       candidates.push({ part, plain: await this.layoutPiece(part), framed: null });
       stopIfCancelled(batch);
     }
-    const frames = await this.layoutFrames(candidates).then(
+    const frames = await this.layoutFrames(candidates, batch).then(
       (decided) => ({ decided, refused: null }),
       (error: unknown) => ({
         decided: null,
@@ -7121,6 +7124,7 @@ export class Editor implements IEditor, IEditedWorld {
     batch: FileBatch,
   ): Promise<{ readonly reason: string | null }> {
     const madeWorld = this.worldsLoaded;
+    stopIfCancelled(batch);
     const { group, reason } = await this.blueBrickGroup(file, layout, batch);
     stopIfCancelled(batch);
     if (this.worldsLoaded !== madeWorld) throw new Error(ANOTHER_WORLD_OPENED);
@@ -7147,7 +7151,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
     const targets = new Map<number, BlueBrickTarget | BlueBrickLeftOut>();
     for (const { entry } of layout.parts) {
-      if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry));
+      if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry, batch));
       stopIfCancelled(batch);
     }
     const leftOut: BlueBrickLeftOut[] = layout.mapping.flatMap(({ outcome }, entry) =>
@@ -7161,10 +7165,13 @@ export class Editor implements IEditor, IEditedWorld {
       if ("placeable" in target) placing.push({ brick, target });
       else leftOut.push(target);
     }
-    const placed = await this.catalog.blueBrickParts(
-      file.bytes,
-      placing.map(({ brick, target }) => ({ brick, plan: framedPlan(target.placeable) })),
-    );
+    const placed = await Promise.race([
+      this.catalog.blueBrickParts(
+        file.bytes,
+        placing.map(({ brick, target }) => ({ brick, plan: framedPlan(target.placeable) })),
+      ),
+      batch.stopped,
+    ]);
     const entryOf = new Map(layout.parts.map(({ brick, entry }) => [brickKey(brick), entry]));
     for (const issue of placed.issues) {
       const entry =
@@ -7274,26 +7281,27 @@ export class Editor implements IEditor, IEditedWorld {
     return { pieces, pieceLayers };
   }
 
-  private async catalogTarget(refId: number): Promise<BlueBrickTarget> {
-    const placeable = await this.catalog.load(refId);
-    await this.connectorTables.load(placeable);
+  private async catalogTarget(refId: number, batch: FileBatch): Promise<BlueBrickTarget> {
+    const placeable = await Promise.race([this.catalog.load(refId), batch.stopped]);
+    await Promise.race([this.connectorTables.load(placeable), batch.stopped]);
     return { refId, placeable };
   }
 
   private async blueBrickTarget(
     layout: BlueBrickLayout,
     entry: number,
+    batch: FileBatch,
   ): Promise<BlueBrickTarget | BlueBrickLeftOut> {
     const outcome = layout.mapping[entry]?.outcome;
     if (outcome?.kind === "model") {
       const refId = this.catalog.itemRefId(`omr:${outcome.model}`);
       if (refId === null) throw new Error(`OMR set ${outcome.model} isn't in the catalog`);
-      return this.catalogTarget(refId);
+      return this.catalogTarget(refId, batch);
     }
     if (outcome?.kind !== "part") return { kind: "unmapped", entry };
     const ref = `ldraw:${outcome.part}`;
     const palette = this.catalog.resolveRef(ref, outcome.color);
-    if (palette) return this.catalogTarget(palette.refId);
+    if (palette) return this.catalogTarget(palette.refId, batch);
     const colorName = this.catalog.colorName(outcome.color);
     if (this.catalog.offersPart(ref)) return { kind: "colorNotOffered", entry, colorName };
     const added = await this.session.addModelFile(
@@ -7305,7 +7313,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutFiles?.piece(),
     );
     if (added.kind === "refused") return { kind: "refused", entry, reason: added.reason };
-    await this.studsLanding.get(added.item);
+    await Promise.race([this.studsLanding.get(added.item), batch.stopped]);
     const refId = this.catalog.itemRefId(added.item);
     if (refId === null) throw new Error(`${added.item} isn't in the catalog`);
     return { refId, placeable: this.placeableAt(refId) };
@@ -7331,12 +7339,19 @@ export class Editor implements IEditor, IEditedWorld {
     return { item: added.item, refId, placeable: this.placeableAt(refId), placedAt: part.placedAt };
   }
 
-  private async layoutFrames(candidates: ReadonlyArray<LayoutCandidate>): Promise<LayoutFrames> {
-    let decided = await this.catalog.layoutFrames(candidates.map(layoutFrameInput));
+  private async layoutFrames(
+    candidates: ReadonlyArray<LayoutCandidate>,
+    batch: FileBatch,
+  ): Promise<LayoutFrames> {
+    let decided = await Promise.race([
+      this.catalog.layoutFrames(candidates.map(layoutFrameInput)),
+      batch.stopped,
+    ]);
     for (let round = 0; round < LAYOUT_FRAME_ROUNDS; round++) {
       const wanted = wrappersWanted(decided);
       if (wanted.length === 0) break;
       for (const index of wanted) {
+        stopIfCancelled(batch);
         const candidate = candidates[index];
         const member = decided.members[index];
         if (candidate && member?.kind === "frame") {
@@ -7358,8 +7373,13 @@ export class Editor implements IEditor, IEditedWorld {
           );
         }
       }
-      decided = await this.catalog.layoutFrames(candidates.map(layoutFrameInput));
+      stopIfCancelled(batch);
+      decided = await Promise.race([
+        this.catalog.layoutFrames(candidates.map(layoutFrameInput)),
+        batch.stopped,
+      ]);
     }
+    stopIfCancelled(batch);
     for (const [index, candidate] of candidates.entries()) {
       const member = decided.members[index];
       const chosen = member === undefined ? null : chosenPiece(candidate, member);
