@@ -314,7 +314,7 @@ import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import { runJudge } from "./run-frame-judge.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
-import type { IPlanSheetSource, PlanSheetShapes } from "../plan/plan-sheet-service.ts";
+import type { IPlanSheetSource, PlanSheetShapes, SetupTrain } from "../plan/plan-sheet-service.ts";
 import { inheritedColorOf, recoloredGlyph, type FileColored } from "../scene/file-colors.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import { EDITOR_LOD } from "../startup-shell.ts";
@@ -22144,6 +22144,21 @@ export class Editor implements IEditor, IEditedWorld {
 
   saveWorld(): Promise<boolean> {
     return this.session.saveWorld();
+  }
+
+  setupTrains(planId: string): SetupTrain[] {
+    return this.trainsInPlan(planId).flatMap((train) => {
+      const box = this.railYard.box(train);
+      return box === null
+        ? []
+        : [
+            {
+              name: this.trainLabelOf(train.pose),
+              vehicles: vehicleRefs(train.pose).length,
+              box: { minX: box.minX, minZ: box.minZ, maxX: box.maxX, maxZ: box.maxZ },
+            },
+          ];
+    });
   }
 
   private trainsInPlan(planId: string): ConsistHandle[] {

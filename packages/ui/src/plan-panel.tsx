@@ -80,6 +80,7 @@ import {
 } from "react";
 import { OwnerField } from "./builders.tsx";
 import { downloadBlob } from "./download.ts";
+import { SetupChecklistEntry } from "./setup-checklist-entry.tsx";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
 import { PLAN_RULES_ID } from "./plan-rules-id.ts";
@@ -1901,6 +1902,13 @@ function ActivePlan({
           Delete plan
         </button>
       </div>
+      <SetupChecklistEntry
+        editor={editor}
+        plans={plans}
+        sheets={sheets}
+        sheetSets={sheetSets}
+        plan={plan}
+      />
       <PlanEdits readOnly={readOnly}>
         <CommitInput
           key={plan.id}

@@ -1,10 +1,18 @@
 import react from "@vitejs/plugin-react";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { defineConfig, loadEnv, type Connect, type HtmlTagDescriptor, type Plugin } from "vite";
+import {
+  build,
+  defineConfig,
+  loadEnv,
+  type Connect,
+  type HtmlTagDescriptor,
+  type Plugin,
+} from "vite";
 import {
   BUNDLE_MANIFEST_FILE_PATTERN,
   EDITOR_LOD,
@@ -98,7 +106,8 @@ function startupShell(bundle: RemoteBundle | null): Plugin {
     name: "brr-startup-shell",
     transformIndexHtml: {
       order: "pre",
-      handler(html) {
+      handler(html, context) {
+        if (context.path === "/setup-checklist/index.html") return html;
         if (!html.includes(DISCLAIMER_SLOT)) {
           throw new Error(`index.html needs ${DISCLAIMER_SLOT} in its startup shell's status bar`);
         }
@@ -176,6 +185,80 @@ const bundleCacheHeaders: Plugin = {
   },
 };
 
+function setupChecklistOffline(): Plugin {
+  let worker = "";
+  return {
+    name: "brr-setup-checklist-offline",
+    apply: "build",
+    async buildStart() {
+      const output = await build({
+        configFile: false,
+        logLevel: "silent",
+        build: {
+          write: false,
+          target: "es2022",
+          rolldownOptions: {
+            input: join(appRoot, "../../packages/client/src/plan/setup-checklist-worker.ts"),
+            output: { format: "es", codeSplitting: false },
+          },
+        },
+      });
+      for (const result of Array.isArray(output) ? output : [output]) {
+        if (!("output" in result)) continue;
+        for (const chunk of result.output) {
+          if (chunk.type === "chunk" && chunk.isEntry) worker = chunk.code;
+        }
+      }
+      if (worker === "") throw new Error("the setup checklist worker did not bundle");
+    },
+    transform: {
+      order: "pre",
+      handler(code) {
+        return code.includes('"./setup-checklist-worker.ts"')
+          ? code.replace(
+              'new URL("./setup-checklist-worker.ts", import.meta.url)',
+              'new URL("/setup-checklist/worker.js", location.href)',
+            )
+          : null;
+      },
+    },
+    generateBundle: {
+      order: "post",
+      handler(_, bundle) {
+        const page = bundle["setup-checklist/index.html"];
+        if (page?.type !== "asset") throw new Error("the setup checklist page is missing");
+        const files = new Set<string>(["/setup-checklist/"]);
+        const visited = new Set<string>();
+        const add = (file: string): void => {
+          if (visited.has(file)) return;
+          visited.add(file);
+          files.add(`/${encodeURI(file)}`);
+          const item = bundle[file];
+          if (item?.type !== "chunk") return;
+          for (const imported of [...item.imports, ...item.dynamicImports]) add(imported);
+          for (const css of item.viteMetadata?.importedCss ?? []) add(css);
+          for (const asset of item.viteMetadata?.importedAssets ?? []) add(asset);
+        };
+        for (const match of String(page.source).matchAll(/(?:src|href)="\/(assets\/[^"]+)"/gu)) {
+          if (match[1] !== undefined) add(match[1]);
+        }
+        const listed = [...files].toSorted();
+        const version = createHash("sha256")
+          .update(String(page.source))
+          .update(JSON.stringify(listed))
+          .update(worker)
+          .digest("hex")
+          .slice(0, 16);
+        this.emitFile({
+          type: "asset",
+          fileName: "setup-checklist/worker.js",
+          source: worker.replaceAll("CHECKLIST_SHELL", JSON.stringify({ version, files: listed })),
+        });
+      },
+    },
+  };
+}
+
 function remoteBundleOf(env: Record<string, string>): RemoteBundle | null {
   const baseUrl = env["VITE_BUNDLE_BASE_URL"] ?? "";
   const remote = ABSOLUTE_HTTP_URL.test(baseUrl);
@@ -233,12 +316,25 @@ export default defineConfig(({ mode, isPreview }) => {
         : {},
     plugins:
       remote === null
-        ? [react(), wasmModulesBuilt, bundleCacheHeaders, libraryBakeFiles, shell]
-        : [react(), wasmModulesBuilt, bundleCacheHeaders, shell],
+        ? [
+            react(),
+            wasmModulesBuilt,
+            bundleCacheHeaders,
+            libraryBakeFiles,
+            shell,
+            setupChecklistOffline(),
+          ]
+        : [react(), wasmModulesBuilt, bundleCacheHeaders, shell, setupChecklistOffline()],
     worker: { plugins: () => [wasmModulesBuilt] },
     publicDir: remote === null ? assetBundleRoot : false,
     build: {
       target: "es2022",
+      rolldownOptions: {
+        input: {
+          index: join(appRoot, "index.html"),
+          setupChecklist: join(appRoot, "setup-checklist/index.html"),
+        },
+      },
       assetsInlineLimit: (file: string) =>
         file.startsWith(startersRoot) || WASM_MODULE.test(file) ? false : undefined,
     },

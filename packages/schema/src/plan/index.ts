@@ -246,3 +246,5 @@ export function readPlanFiles(files: ReadonlyMap<string, string>): Decoded<PlanF
   if (issues.length > 0 || credits === undefined || outputs === null) return { ok: false, issues };
   return { ok: true, value: { manifest, shards: read.shards, credits, outputs } };
 }
+
+export * from "./setup-checklist.ts";

@@ -71,6 +71,7 @@ function setUp(plan: PlanRegion = PLAN, refusing: () => ReadonlyArray<string> = 
   const single: SheetRequest[] = [];
   const all: Array<{ requests: ReadonlyArray<SheetRequest>; format: SheetFormat }> = [];
   const sheets: IPlanSheetService = {
+    saveSetupChecklist: async () => "",
     printable: () => "",
     download: async (_source, _planId, request) => {
       const refused = refusing();

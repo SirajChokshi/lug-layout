@@ -6,6 +6,7 @@ import type { PlacementIssue } from "./issue-labels.ts";
 import type { IssueTally } from "./plan-verdict.ts";
 
 export interface SheetPlacement {
+  readonly identity?: string;
   readonly number: number;
   readonly name: string;
   readonly label: string;
