@@ -1,7 +1,7 @@
 import type { BundleSearchHit } from "@brr/schema/catalog-api";
 import type { CatalogItemView } from "./placeable-catalog.ts";
 import type { CatalogSearchStatus, CatalogSearchView } from "./catalog-search.ts";
-import type { LibraryPartHit } from "./library-part-index.ts";
+import type { LibraryPartHit, LibraryPartIndex } from "./library-part-index.ts";
 import type { LibraryQuery } from "./library-query.ts";
 import type { MatchQuality } from "./search-text.ts";
 import {
@@ -45,6 +45,38 @@ export function workerHitsFor(
 export interface LaidMatches {
   readonly entryOfPart: ReadonlyMap<string, string>;
   readonly hits: ReadonlyArray<LibraryPartHit>;
+  readonly parts?: LibraryPartIndex | null;
+}
+
+const LDRAW = "ldraw:";
+
+export function excludesPaletteItem(
+  item: CatalogItemView,
+  query: LibraryQuery,
+  parts: LibraryPartIndex | null | undefined,
+): boolean {
+  if (!parts) return false;
+  if (
+    item.group.startsWith(LDRAW) &&
+    parts.excludesOtherWords(item.group.slice(LDRAW.length), query)
+  )
+    return true;
+  return (item.laysParts ?? []).some(
+    (part) => part.startsWith(LDRAW) && parts.excludesOtherWords(part.slice(LDRAW.length), query),
+  );
+}
+
+export function withoutExcludedParts(
+  hits: ReadonlyArray<PaletteHit>,
+  query: LibraryQuery,
+  parts: LibraryPartIndex | null | undefined,
+): ReadonlyArray<PaletteHit> {
+  if (!parts || !query.terms.some((term) => term.negated && term.kind === "word")) return hits;
+  return hits.flatMap((hit) => {
+    const items = hit.items.filter((item) => !excludesPaletteItem(item, query, parts));
+    if (items.length === hit.items.length) return [hit];
+    return items.length === 0 ? [] : [{ ...hit, items }];
+  });
 }
 
 const NOTHING_LAID: LaidMatches = { entryOfPart: new Map(), hits: [] };
@@ -54,7 +86,7 @@ export function paletteHits(
   query: LibraryQuery,
   laid: LaidMatches,
 ): ReadonlyArray<PaletteHit> {
-  const own = index.search(query, "all");
+  const own = withoutExcludedParts(index.search(query, "all"), query, laid.parts);
   const listed = new Set(own.map((hit) => hit.entry.key));
   const added = laid.hits.flatMap(({ part, quality }): PaletteHit[] => {
     const entry = index.entry(laid.entryOfPart.get(part.id) ?? "");
@@ -62,7 +94,7 @@ export function paletteHits(
     listed.add(entry.key);
     return [{ entry, items: entry.items, score: 0, quality }];
   });
-  return [...own, ...added];
+  return [...own, ...withoutExcludedParts(added, query, laid.parts)];
 }
 
 function merged(
@@ -86,6 +118,7 @@ function merged(
       continue;
     }
     if (!index.admits(hit.id, query)) continue;
+    if (excludesPaletteItem(located.item, query, laid.parts)) continue;
     const existing = hits.get(located.entry.key);
     if (existing?.items.some((item) => item.id === hit.id)) continue;
     hits.set(located.entry.key, {
