@@ -54,7 +54,11 @@ it.each<[Reason, string]>([
   [reason(CORE_REASON.noSupport), "Nothing here to rest on"],
   [
     reason(REASON.replaceStrands, [curve]),
-    "Can't replace the plates under it: Train Track 9V Curved would be left without support",
+    "Can't replace the plates under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
+  ],
+  [
+    reason(REASON.replaceStrands, [curve, garage]),
+    "Can't replace 10264-1 Corner Garage under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
   ],
   [
     reason(CORE_REASON.shapesPending, [train]),
