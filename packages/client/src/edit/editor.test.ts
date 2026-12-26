@@ -11510,7 +11510,7 @@ describe("kits", () => {
       },
       stackedOnly: [brick, brick],
       outside: null,
-      outsideError: `saving the kit failed: ${USER_BRICK}: isn't joined to the kit's other models and doesn't stand on the table, so placing the kit couldn't check what holds it up. Take in what it rests on, or save it as a kit of its own`,
+      outsideError: `saving the kit failed: ${USER_BRICK}: isn't joined to the kit's other models and stands on neither the table nor the kit's own track, so placing the kit couldn't check what holds it up. Take in what it rests on, or save it as a kit of its own`,
     });
     expect(overlap.poses).toEqual(start);
     expect(overlap.refusal).toMatch(/^Can't place the kit here\. /u);
@@ -57892,6 +57892,86 @@ it("moves laid track together with a user's platform seated on its studs, the pl
       ends: ["-320,0", "0,0", "0,640", "320,640"].toSorted(),
       unsupported: [],
     },
+  });
+}, 240_000);
+
+function startHalt() {
+  return startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(
+        new InThreadModelImporter(
+          bound.get(PART_BUNDLE_LOADER),
+          servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+        ),
+      );
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+  });
+}
+
+it("saves a user's platform and the laid straight it stands on as a kit, beside a model on the table or alone, and places the kit and a pasted copy on an empty stretch of table with the platform held by the track that came along", async () => {
+  const { editor, backend, frame } = await startHalt();
+  const platform = await importUserFile(
+    editor,
+    "my-platform.ldr",
+    new TextEncoder().encode(MY_PLATFORM),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  editor.dropTrackEnd();
+  await supportChecked(editor);
+  for (const [x, z] of [PLATFORM_ON_THE_OUTER_STUDS, [80, 32 * STUD]] as const) {
+    await chosen(editor, platform);
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    await settledHover(editor, frame);
+    editor.click(0, 0, 0);
+  }
+  const seated = posesOf(editor);
+  boxSelect(editor, backend, [-20 * STUD, -10 * STUD], [20 * STUD, 40 * STUD]);
+  const withTheTable = {
+    saved: (await editor.saveKit("Halt", "personal")) !== null,
+    error: editor.snapshot().fileError,
+  };
+  selectAt(editor, backend, 8 * STUD, 0);
+  const crossing = toggleAt(editor, backend, PLATFORM_PAST_THE_SLEEPER_ENDS);
+  const kitFile = await editor.saveKit("Crossing", "personal");
+  if (!kitFile) throw new Error(`the crossing wasn't saved: ${editor.snapshot().fileError}`);
+  editor.copySelection();
+  editor.pasteClipboard();
+  clickGround(editor, backend, 8 * STUD, -64 * STUD);
+  const pasted = {
+    refusal: editor.snapshot().selectionRefusal,
+    added: posesOf(editor).filter((pose) => !seated.includes(pose)),
+  };
+
+  const member = await startHalt();
+  if (!(await member.editor.addKitFiles(oneKitFile(kitFile.bytes)))) {
+    throw new Error(`the kit file wasn't added: ${member.editor.snapshot().fileError}`);
+  }
+  const [clubKit] = member.editor.snapshot().kits;
+  if (!clubKit) throw new Error("the kit wasn't listed");
+  await member.editor.placeKit(clubKit.id);
+  clickGround(member.editor, member.backend, 0, 0);
+  await supportChecked(member.editor);
+
+  expect({ seated, crossing, withTheTable }).toEqual({
+    seated: [`${platform} 80,640 y0`, `${platform} 80,80 y1`],
+    crossing: [platform, STRAIGHT_PIECE].toSorted(),
+    withTheTable: { saved: true, error: null },
+  });
+  expect(pasted).toEqual({
+    refusal: null,
+    added: [expect.stringMatching(/^import:\S+ -?\d+,-\d+ y1$/u)],
+  });
+  expect({
+    refusal: member.editor.snapshot().selectionRefusal,
+    placed: posesOf(member.editor),
+    track: member.editor.dump().laidTrack.length,
+  }).toEqual({
+    refusal: null,
+    placed: [expect.stringMatching(/^import:\S+ -?\d+,-?\d+ y1$/u)],
+    track: 1,
   });
 }, 240_000);
 
