@@ -9,6 +9,7 @@ import {
   type CellVolumes,
   type ConnectionSolver,
   type ConnectorTable,
+  type KernelModelTable,
   type LatticePose,
   type OverlapHit,
   type PartInstances,
@@ -120,6 +121,7 @@ export interface IPlacementSearch {
     instances: PartInstances,
     trackEnds: ReadonlyArray<TrackEnd>,
     trackPieces?: ReadonlyArray<ModelTrackPiece>,
+    table?: KernelModelTable,
   ): ModelConnectors;
   add(placement: number, body: PlacementBody, pose: LatticePose, item: string): void;
   remove(placement: number): void;
@@ -186,7 +188,6 @@ interface Placed {
   readonly item: string;
   readonly body: PlacementBody;
   readonly model: ModelConnectors;
-  readonly volumes: FrozenVolumes;
   readonly pose: LatticePose;
 }
 
@@ -286,16 +287,17 @@ export class PlacementSearch implements IPlacementSearch {
 
   private readonly restoreRest = (placement: number): void => {
     const placed = this.records[placement];
-    if (placed) this.rests.insert(placed.volumes, placed.pose, placement);
+    if (placed) this.rests.insert(placed.body.volumes, placed.pose, placement);
   };
 
   model(
     parts: ReadonlyArray<ConnectorTable | null>,
     instances: PartInstances,
-    trackEnds: ReadonlyArray<TrackEnd>,
-    trackPieces: ReadonlyArray<ModelTrackPiece> = [],
+    ends: ReadonlyArray<TrackEnd>,
+    pieces: ReadonlyArray<ModelTrackPiece> = [],
+    table = ModelConnectors.table(this.solver.engine.kernel, parts, instances, this.mating.shapes),
   ): ModelConnectors {
-    return ModelConnectors.fromParts(parts, instances, this.mating, trackEnds, trackPieces);
+    return ModelConnectors.fromTable(table, parts, instances, this.mating.shapes, ends, pieces);
   }
 
   add(placement: number, body: PlacementBody, pose: LatticePose, item: string): void {
@@ -313,7 +315,6 @@ export class PlacementSearch implements IPlacementSearch {
       item,
       body,
       model,
-      volumes,
       pose: at,
     };
     this.placed.set(placement, placed);
@@ -339,8 +340,7 @@ export class PlacementSearch implements IPlacementSearch {
   }
 
   remove(placement: number): void {
-    const placed = this.placed.get(placement);
-    if (!placed) throw new RangeError(`placement ${placement} is not placed`);
+    const placed = this.placedAt(placement);
     this.bodies.remove(placement);
     this.edits++;
     this.rests.remove(placement);
@@ -717,7 +717,7 @@ export class PlacementSearch implements IPlacementSearch {
   standsOnTable(placement: number, tableYPlates: number, covered: TableCellCovered): boolean {
     const placed = this.placedAt(placement);
     return this.bodies.standsOnTable(
-      this.held(placed.volumes, placed.pose),
+      this.held(placed.body.volumes, placed.pose),
       placement,
       tableYPlates * PLATE_LDU,
       covered,

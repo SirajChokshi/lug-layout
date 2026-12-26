@@ -1,4 +1,5 @@
 import { plasticColors } from "../palette-colors.test-support.ts";
+import { ROOM_FLOOR_RENDER_ORDER } from "./render-orders.ts";
 import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import {
@@ -35,7 +36,7 @@ import {
   type Material,
   type Sphere,
 } from "three/webgpu";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   ChunkInstances,
   ChunkTier,
@@ -73,14 +74,19 @@ import {
   CUE_FITS_SRGB,
   CUE_OPEN_SRGB,
   CUE_REFUSED_SRGB,
+  CUE_HOVER_SRGB,
   CUE_SELECTION_HALO_SRGB,
   CUE_SELECTION_SRGB,
   CUE_WARNS_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
 } from "../design-tokens.ts";
 import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
 import { ChunkCullingPipeline } from "./chunk-culling.ts";
+import type { VehicleGroup } from "./drawn-parts.ts";
+import type { StillShadowNode } from "./still-shadow-node.ts";
+import type { LookPipeline } from "./look-pipeline.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { KEPT_GENERATIONS } from "./retired-rows.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
@@ -349,6 +355,7 @@ it("swaps meshes, far studs and far model meshes while chunks, a vehicle, a ghos
 
 function frameDrawn(backend: ThreeSceneBackend): void {
   backend["changed"] = false;
+  backend["liveChanged"] = false;
 }
 
 function trackEnd(xLdu: number, zLdu = 0): TrackEndMarker {
@@ -752,6 +759,44 @@ it("draws the display stage, and its extent while something is held, from the re
   });
 });
 
+function roomLook(backend: ThreeSceneBackend) {
+  const ground = backend["ground"];
+  const group: Object3D = backend["planOverlayGroup"];
+  let floors = 0;
+  let outlines = 0;
+  group.traverse((object) => {
+    if (object.type === "LineSegments") outlines++;
+    else if (object instanceof Mesh && object.renderOrder === ROOM_FLOOR_RENDER_ORDER) floors++;
+  });
+  return {
+    outsideDarkened: ground["roomShown"].value === 1,
+    skirt: ground["skirt"].value.getHex(),
+    floors,
+    outlines,
+  };
+}
+
+it("darkens the floor outside a plan's rooms and tints the backdrop while the plan's own room floors and its one outline stay as drawn, however many rooms it has, and colours the stage's skirt as chosen", () => {
+  const { backend } = tieredBackend();
+  const ground = { topYLdu: -4, floorYLdu: -1879, grid: true, table: tableAt(-100, -60) };
+  backend.setGround(ground);
+  const plain = roomLook(backend);
+  const many = Array.from({ length: 12 }, (_v, at) => worldBox(at * 1400, 0, 1280));
+  backend.setPlanOverlays([{ ...room(0), floors: many, tables: [] }]);
+  const roomed = roomLook(backend);
+  backend.setGround({ ...ground, skirtSrgb: 0x9b2335 });
+  const dressed = roomLook(backend);
+  backend.setPlanOverlays([{ ...room(0), tables: [], active: false }]);
+  const inactive = roomLook(backend);
+
+  expect({ plain, roomed, dressed, inactive }).toEqual({
+    plain: { outsideDarkened: false, skirt: DISPLAY_SKIRT_SLATE_SRGB, floors: 0, outlines: 0 },
+    roomed: { outsideDarkened: true, skirt: DISPLAY_SKIRT_SLATE_SRGB, floors: 12, outlines: 1 },
+    dressed: { outsideDarkened: true, skirt: 0x9b2335, floors: 12, outlines: 1 },
+    inactive: { outsideDarkened: false, skirt: 0x9b2335, floors: 1, outlines: 1 },
+  });
+});
+
 type ViewKind = "3D view" | "2D plan";
 
 function laidOut(view: ViewKind): ThreeSceneBackend {
@@ -799,6 +844,55 @@ function drawnScene(backend: ThreeSceneBackend): string[] {
   return drawn.toSorted();
 }
 
+const REPLACED_SQUARE = {
+  y: 6,
+  segments: Float64Array.of(0, 0, 320, 0, 320, 0, 320, 80, 320, 80, 0, 80, 0, 80, 0, 0),
+};
+
+function holdCuttingIn(backend: ThreeSceneBackend): void {
+  backend.setGhost(chunkOf(1), null, { parts: null, studs: null, replaced: REPLACED_SQUARE });
+}
+
+function ribbonShown(backend: ThreeSceneBackend): boolean {
+  drawnScene(backend);
+  return backend["replacedOutlines"].ribbons.visible;
+}
+
+it("outlines the pieces a cutting-in blueprint replaces in the 3D view and leaves that outline to the plan's own ink in the 2D plan, whichever view the blueprint was first held in", () => {
+  const fromThreeD = laidOut("3D view");
+  holdCuttingIn(fromThreeD);
+  const inThreeD = ribbonShown(fromThreeD);
+  showView(fromThreeD, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 1, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  const afterSwitchingToPlan = ribbonShown(fromThreeD);
+  viewDownOn(fromThreeD, 0);
+  const backInThreeD = ribbonShown(fromThreeD);
+
+  const fromPlan = laidOut("2D plan");
+  drawnScene(fromPlan);
+  holdCuttingIn(fromPlan);
+  const heldInPlan = fromPlan["replacedOutlines"].ribbons.visible;
+  const drawnInPlan = ribbonShown(fromPlan);
+  fromPlan.setGhost(null);
+  viewDownOn(fromPlan, 0);
+  const clearedInThreeD = ribbonShown(fromPlan);
+
+  expect({
+    inThreeD,
+    afterSwitchingToPlan,
+    backInThreeD,
+    heldInPlan,
+    drawnInPlan,
+    clearedInThreeD,
+  }).toEqual({
+    inThreeD: true,
+    afterSwitchingToPlan: false,
+    backInThreeD: true,
+    heldInPlan: false,
+    drawnInPlan: false,
+    clearedInThreeD: false,
+  });
+});
+
 it.each<ViewKind>(["3D view", "2D plan"])(
   "with its overlays hidden the %s draws exactly what a layout on its display table without a ghost, selection, issues, road joins, track ends, guides or notes draws, and shows them all again after",
   (view) => {
@@ -832,6 +926,198 @@ it.each<ViewKind>(["3D view", "2D plan"])(
     expect({ drawsMore: hovered.length > plain.length, hidden }).toEqual({
       drawsMore: true,
       hidden: plain,
+    });
+  },
+);
+
+interface FrameAsked {
+  readonly stillChanged: boolean;
+  readonly keepsStill: boolean;
+}
+
+function framesAsked(backend: ThreeSceneBackend): () => FrameAsked[] {
+  const asked: FrameAsked[] = [];
+  backend["renderer"] = {
+    ...stubRenderer(),
+    domElement: { width: VIEW_WIDTH_PX, height: VIEW_HEIGHT_PX },
+    setSize: () => undefined,
+  } as unknown as WebGPURenderer;
+  backend["pipeline"] = {
+    resize: () => undefined,
+    render: (stillChanged: boolean, keepsStill: boolean) =>
+      asked.push({ stillChanged, keepsStill }),
+  } as unknown as LookPipeline;
+  return () => {
+    backend.renderFrame(frameStats());
+    return asked.splice(0);
+  };
+}
+
+const LIVE_CHANGES: ReadonlyArray<readonly [string, (backend: ThreeSceneBackend) => void]> = [
+  ["the hover box", (backend) => backend.setHoverBoxes([worldBox(20, 0, 20)])],
+  ["the selection", (backend) => backend.setSelectionBoxes([worldBox(20, 0, 20)])],
+  ["an issue's box", (backend) => backend.setIssueBoxes([worldBox(20, 0, 20)])],
+  ["where the ghost is", (backend) => backend.placeGhost(80, 0, 0, 1)],
+  ["which model the ghost shows", (backend) => backend.setGhost(chunkOf(0))],
+  [
+    "the ghost's verdict",
+    (backend) => backend.setGhostVerdict({ tone: "fits", hit: null, blockers: [], precise: true }),
+  ],
+  ["the track ends", (backend) => backend.setTrackEnds([trackEnd(40)])],
+  ["a guide", (backend) => backend.setGuides([ruler(20, 20)])],
+  ["a note's shapes", (backend) => backend.setNoteShapes({ y: 8, areas: [], paths: [] })],
+];
+
+const STILL_CHANGES: ReadonlyArray<readonly [string, (backend: ThreeSceneBackend) => void]> = [
+  ["a chunk", (backend) => backend.setChunk(1, chunkOf(1))],
+  ["a train car's pose", (backend) => backend.setVehiclePose(1, 40, 8, 0, 0)],
+  ["the road joins", (backend) => backend.setMarkers([edgeMarker(40)])],
+  ["the table", (backend) => backend.setGround(null)],
+  ["the camera", (backend) => viewDownOn(backend, 40)],
+  ["the canvas size", (backend) => backend.resize(VIEW_WIDTH_PX * 2, VIEW_HEIGHT_PX)],
+];
+
+it.each([
+  ...LIVE_CHANGES.map(([what, change]) => ({ what, change, stillChanged: false })),
+  ...STILL_CHANGES.map(([what, change]) => ({ what, change, stillChanged: true })),
+])(
+  "asks for a frame when $what changed, redrawing the still scene in it: $stillChanged",
+  ({ change, stillChanged }) => {
+    const backend = laidOut("3D view");
+    backend.setVehicle(1, chunkOf(0));
+    markedUp(backend);
+    const nextFrame = framesAsked(backend);
+    nextFrame();
+    nextFrame();
+
+    change(backend);
+
+    expect(backend.needsFrame()).toBe(true);
+    expect(nextFrame()).toEqual([{ stillChanged, keepsStill: false }]);
+    expect(backend.needsFrame()).toBe(false);
+  },
+);
+
+it("keeps the still scene in the first frame drawn after the view stops moving", () => {
+  const backend = laidOut("3D view");
+  const nextFrame = framesAsked(backend);
+  nextFrame();
+  nextFrame();
+  const kept: boolean[] = [];
+  for (const x of [40, 80, 80, 80]) {
+    viewDownOn(backend, x);
+    kept.push(...nextFrame().map(({ keepsStill }) => keepsStill));
+  }
+
+  expect(kept).toEqual([false, false, true, false]);
+});
+
+it("draws at a new screen's pixel ratio, with its selection strokes as wide in CSS pixels as before", () => {
+  const backend = new ThreeSceneBackend();
+  const buffer = { ratio: 1, width: 0, height: 0 };
+  const renderer = {
+    getPixelRatio: () => buffer.ratio,
+    setPixelRatio: (ratio: number) => {
+      buffer.ratio = ratio;
+    },
+    setSize: (width: number, height: number) => {
+      buffer.width = width * buffer.ratio;
+      buffer.height = height * buffer.ratio;
+    },
+    domElement: buffer,
+  } as unknown as WebGPURenderer;
+  backend["renderer"] = renderer;
+  const strokes = backend["selectionStrokes"];
+  const halo = strokes["halo"];
+  if (halo === undefined) throw new Error("Selection strokes need a halo");
+  const widthsPx = () => [halo.linewidth, strokes["core"].linewidth];
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX, 1);
+  const onePixel = widthsPx();
+
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX, 2);
+
+  expect({ ...buffer, strokes: widthsPx() }).toEqual({
+    ratio: 2,
+    width: 2 * VIEW_WIDTH_PX,
+    height: 2 * VIEW_HEIGHT_PX,
+    strokes: onePixel.map((width) => 2 * width),
+  });
+});
+
+function orderOf(object: Object3D): DrawnOrder {
+  const { material } = object as Object3D & { material: { transparent: boolean } };
+  return { pass: material.transparent ? 1 : 0, order: object.renderOrder };
+}
+
+function hoverStrokes(backend: ThreeSceneBackend): Object3D[] {
+  const strokes: Object3D[] = [];
+  const hover: Object3D = backend["hoverGroup"];
+  hover.traverseVisible((object) => {
+    if ("geometry" in object) strokes.push(object);
+  });
+  return strokes;
+}
+
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "outlines the hovered box in the %s with one hover-token stroke narrower than the selection's core, drawn over the layout and under the selection",
+  (view) => {
+    const backend = laidOut(view);
+    const hovered = worldBox(0, 0, 40);
+    backend.setMarkers([edgeMarker(0)]);
+    backend.setTrackEnds([trackEnd(0)]);
+    backend.setHoverBoxes([hovered]);
+    backend.setSelectionBoxes([hovered]);
+    drawnOrders(backend);
+
+    const strokes = hoverStrokes(backend);
+    const material = (strokes[0] as Object3D & { material: unknown }).material;
+    if (!(material instanceof Line2NodeMaterial)) throw new Error("not a wide line");
+    const selection: Object3D = backend["selectionGroup"];
+    const selectionStrokes: Object3D[] = [];
+    selection.traverse((object) => {
+      if ("geometry" in object) selectionStrokes.push(object);
+    });
+    const selectionCore = selectionStrokes.at(-1) as (Object3D & { material: unknown }) | undefined;
+    if (!selectionCore || !(selectionCore.material instanceof Line2NodeMaterial)) {
+      throw new Error("no selection core");
+    }
+    const plan: { readonly root: Object3D } = backend["plan"];
+    const planDrawings: Object3D[] = [];
+    plan.root.traverse((object) => {
+      if ("geometry" in object && "material" in object) planDrawings.push(object);
+    });
+    const planSelection: PlanSelection = backend["planSelection"];
+    const selected: Object3D[] = [];
+    (view === "3D view" ? selection : planSelection.group).traverse((object) => {
+      if ("geometry" in object) selected.push(object);
+    });
+    const extent: Object3D = backend["ground"]["extent"];
+    const hover = strokes.map(orderOf);
+
+    expect({
+      strokes: strokes.length,
+      srgb: material.color.getHex(),
+      narrowerThanSelection: material.linewidth < selectionCore.material.linewidth,
+      overLayout:
+        view === "3D view"
+          ? hover.every((stroke) => drawnLater(stroke, orderOf(extent)))
+          : planDrawings.length > 0 &&
+            hover.every((stroke) =>
+              planDrawings
+                .filter((drawing) =>
+                  selected.every((s) => drawnLater(orderOf(s), orderOf(drawing))),
+                )
+                .every((drawing) => drawnLater(stroke, orderOf(drawing))),
+            ),
+      underSelection:
+        selected.length > 0 &&
+        hover.every((stroke) => selected.every((s) => drawnLater(orderOf(s), stroke))),
+    }).toEqual({
+      strokes: 1,
+      srgb: CUE_HOVER_SRGB,
+      narrowerThanSelection: true,
+      overLayout: true,
+      underSelection: true,
     });
   },
 );
@@ -1892,8 +2178,10 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
   for (const [id, record] of vehicles) labels.set(record.group, `vehicle ${id}`);
   if (ghost) labels.set(ghost, "ghost");
   const overlayRoot: Object3D = backend["overlayRoot"];
+  const liveRoot: Object3D = backend["liveRoot"];
   return scene.children
     .flatMap((child) => (child === overlayRoot ? overlayRoot.children : [child]))
+    .flatMap((child) => (child === liveRoot ? liveRoot.children : [child]))
     .map((container) =>
       container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
     );
@@ -2661,7 +2949,15 @@ const TOWN_CHUNKS = [
 ] as const;
 const TOWN_VIEW = [1_600, 6_000, 9_000, 1_600, 0, 640] as const;
 
-it("redraws the shadow map only when what casts, a tier or the fitted area changes, and never for a view move inside its fit", () => {
+function stopClock(): void {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+it("redraws the shadow map only when what casts, a tier, the render origin or the fitted area changes, and never for a view move inside its fit", () => {
+  stopClock();
   const shadowed = shadowedBackend(TOWN_CHUNKS);
   const { backend } = shadowed;
   showView(backend, ...TOWN_VIEW);
@@ -2678,19 +2974,195 @@ it("redraws the shadow map only when what casts, a tier or the fitted area chang
   const vehicleStill = shadowMapRedrawn(shadowed);
   showView(backend, 1_600, 60_000, 90_000, 1_600, 0, 640);
   const zoomedOut = shadowMapRedrawn(shadowed);
+  const zoomedOutAtRest = shadowMapRedrawn(shadowed);
   backend.setShadows(false);
   backend.setVehiclePose(0, 660, 0, 320, 0);
   const turnedOff = shadowMapRedrawn(shadowed);
+  backend.setShadows(true);
+  const turnedOn = shadowMapRedrawn(shadowed);
+  backend.setShadows(false);
+  const turnedOffAgain = shadowMapRedrawn(shadowed);
+  backend.setShadows(true);
+  const turnedOnUnchanged = shadowMapRedrawn(shadowed);
 
-  expect({ opened, orbited, still, placed, vehicle, vehicleStill, zoomedOut, turnedOff }).toEqual({
+  expect({
+    opened,
+    orbited,
+    still,
+    placed,
+    vehicle,
+    vehicleStill,
+    zoomedOut,
+    zoomedOutAtRest,
+    turnedOff,
+    turnedOn,
+    turnedOffAgain,
+    turnedOnUnchanged,
+  }).toEqual({
     opened: true,
     orbited: false,
     still: false,
     placed: true,
     vehicle: true,
     vehicleStill: false,
-    zoomedOut: true,
+    zoomedOut: false,
+    zoomedOutAtRest: true,
     turnedOff: false,
+    turnedOn: true,
+    turnedOffAgain: false,
+    turnedOnUnchanged: false,
+  });
+});
+
+interface ShadowDraw {
+  readonly stillAgain: boolean;
+  readonly movingVehicles: ReadonlyArray<number>;
+}
+
+it("draws again only the shadows of vehicles that move, and the still casters again only when one of them changes, starts moving or has stopped by the next such change", () => {
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend } = shadowed;
+  const vehicles: Map<number, { group: VehicleGroup }> = backend["vehicles"];
+  const drawNext = vi.spyOn<StillShadowNode, "drawNext">(backend["sunShadow"], "drawNext");
+  const drawn = (): ShadowDraw | null => {
+    drawNext.mockClear();
+    if (!shadowMapRedrawn(shadowed)) return null;
+    const [stillAgain = false, vehiclesMove = false] = drawNext.mock.lastCall ?? [];
+    const movingVehicles = [...vehicles].flatMap(([id, { group }]) => (group.moves ? [id] : []));
+    if (vehiclesMove !== movingVehicles.length > 0) throw new Error("moving vehicles miscounted");
+    return { stillAgain, movingVehicles };
+  };
+  const place = (vehicle: number, x: number) => backend.setVehiclePose(vehicle, x, 0, 320, 0);
+  const addVehicle = (vehicle: number, x: number) => {
+    backend.setVehicle(vehicle, chunkOf(0));
+    place(vehicle, x);
+  };
+  showView(backend, ...TOWN_VIEW);
+  addVehicle(0, 100);
+  addVehicle(1, 900);
+  drawn();
+  backend.setChunk(9, { ...chunkOf(0), originX: 2 * CHUNK_LDU, originZ: CHUNK_LDU });
+  const placed = drawn();
+  place(0, 110);
+  const sets = drawn();
+  place(0, 120);
+  const runs = drawn();
+  const waits = drawn();
+  place(0, 130);
+  place(1, 910);
+  const bothRun = drawn();
+  place(0, 140);
+  const secondStops = drawn();
+  backend.deleteVehicle(1);
+  const secondLeaves = drawn();
+  place(0, 150);
+  backend.setChunk(9, { ...chunkOf(0), originX: 3 * CHUNK_LDU, originZ: CHUNK_LDU });
+  const placedMeanwhile = drawn();
+  backend.deleteChunk(9);
+  const placedAtRest = drawn();
+
+  expect({
+    placed,
+    sets,
+    runs,
+    waits,
+    bothRun,
+    secondStops,
+    secondLeaves,
+    placedMeanwhile,
+    placedAtRest,
+  }).toEqual({
+    placed: { stillAgain: true, movingVehicles: [] },
+    sets: { stillAgain: true, movingVehicles: [0] },
+    runs: { stillAgain: false, movingVehicles: [0] },
+    waits: null,
+    bothRun: { stillAgain: true, movingVehicles: [0, 1] },
+    secondStops: { stillAgain: false, movingVehicles: [0, 1] },
+    secondLeaves: { stillAgain: false, movingVehicles: [0] },
+    placedMeanwhile: { stillAgain: true, movingVehicles: [0] },
+    placedAtRest: { stillAgain: true, movingVehicles: [] },
+  });
+});
+
+const LEAST_VISIBLE_TEXELS = 1e-3;
+const SHADOW_CASTERS_AT = [
+  [0, 0, 0],
+  [CHUNK_LDU, 24, 0],
+  [4 * CHUNK_LDU, 100, 2 * CHUNK_LDU],
+] as const;
+
+function shadowMapPositions({ backend, sun }: ShadowedBackend): ReadonlyArray<number> {
+  const renderOriginX: number = backend["renderOriginX"];
+  const renderOriginZ: number = backend["renderOriginZ"];
+  return SHADOW_CASTERS_AT.flatMap(([x, y, z]) => [
+    ...new Vector3(x - renderOriginX, y, z - renderOriginZ).applyMatrix4(sun.shadow.matrix),
+  ]);
+}
+
+it("keeps the shadow map in place while a pan carries the render origin along, and redraws it once the view rests", () => {
+  stopClock();
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend, sun } = shadowed;
+  backend.setVehicle(0, chunkOf(0));
+  showView(backend, ...TOWN_VIEW);
+  drawUntilRest(backend);
+  sun.shadow.updateMatrices(sun);
+  sun.shadow.needsUpdate = false;
+  const drawnAt = shadowMapPositions(shadowed);
+  const [eyeX, eyeY, eyeZ, atX, atY, atZ] = TOWN_VIEW;
+  const panFrame = (alongX: number) => {
+    showView(backend, eyeX + alongX, eyeY, eyeZ, atX + alongX, atY, atZ);
+    const redrawn = shadowMapRedrawn(shadowed);
+    const driftTexels = shadowMapPositions(shadowed).map(
+      (position, axis) => Math.abs(position - (drawnAt[axis] ?? 0)) * sun.shadow.mapSize.x,
+    );
+    return { redrawn, drifted: Math.max(...driftTexels) > LEAST_VISIBLE_TEXELS };
+  };
+  const rebasesBefore = backend.rebaseLog().length;
+  const panned = [1, 4, 9, 10].map((chunks) => panFrame(chunks * CHUNK_LDU));
+
+  expect(backend.rebaseLog().length).toBe(rebasesBefore + 1);
+  expect(panned).toEqual(panned.map(() => ({ redrawn: false, drifted: false })));
+  expect(backend.needsFrame()).toBe(true);
+  expect(shadowMapRedrawn(shadowed)).toBe(true);
+  expect(shadowMapRedrawn(shadowed)).toBe(false);
+});
+
+const NEAR_EYE_HEIGHT_LDU = 800;
+const MID_EYE_HEIGHT_LDU = 3_000;
+const FAR_TIER_EYE_HEIGHT_LDU = 12_000;
+
+it("draws a chunk's new tier into the shadow map on the first frame the view rests, which it asks for, but at once when the chunk leaves the far tier", () => {
+  const shadowed = shadowedBackend([[0, 0]]);
+  const { backend } = shadowed;
+  backend.setFarStuds([]);
+  const frameFrom = (eyeHeight: number) => {
+    showView(backend, 320, eyeHeight, 321, 320, 0, 320);
+    return restingFrame();
+  };
+  const restingFrame = () => {
+    const redrawn = shadowMapRedrawn(shadowed);
+    return { redrawn, asksForAnother: backend.needsFrame() };
+  };
+  frameFrom(NEAR_EYE_HEIGHT_LDU);
+  restingFrame();
+
+  expect({
+    toMid: frameFrom(MID_EYE_HEIGHT_LDU),
+    backToNear: frameFrom(NEAR_EYE_HEIGHT_LDU),
+    toFar: frameFrom(FAR_TIER_EYE_HEIGHT_LDU),
+    rested: restingFrame(),
+    restedAgain: restingFrame(),
+    leavingFar: frameFrom(MID_EYE_HEIGHT_LDU),
+    restedAtMid: restingFrame(),
+  }).toEqual({
+    toMid: { redrawn: false, asksForAnother: true },
+    backToNear: { redrawn: false, asksForAnother: true },
+    toFar: { redrawn: false, asksForAnother: true },
+    rested: { redrawn: true, asksForAnother: false },
+    restedAgain: { redrawn: false, asksForAnother: false },
+    leavingFar: { redrawn: true, asksForAnother: true },
+    restedAtMid: { redrawn: false, asksForAnother: false },
   });
 });
 
@@ -2761,6 +3233,34 @@ function partsOutsideShadowCamera(
   return outside;
 }
 
+const STREET_VIEW = [1_500, 900, 1_400, 1_550, 0, 600] as const;
+
+function shadowArea({ sun }: ShadowedBackend): ReadonlyArray<number> {
+  const { left, right, bottom, top, near, far } = sun.shadow.camera;
+  return [left, right, bottom, top, near, far, ...sun.position, ...sun.target.position];
+}
+
+it("draws the shadow map once when shadows come back on after the view moved, over the same area as if they had stayed on", () => {
+  const [keptOn, turnedBackOn] = [shadowedBackend(TOWN_CHUNKS), shadowedBackend(TOWN_CHUNKS)];
+  for (const { backend } of [keptOn, turnedBackOn]) {
+    showView(backend, ...TOWN_VIEW);
+    drawUntilRest(backend);
+  }
+  const openedArea = shadowArea(keptOn);
+  turnedBackOn.backend.setShadows(false);
+  for (const { backend } of [keptOn, turnedBackOn]) {
+    showView(backend, ...STREET_VIEW);
+    drawUntilRest(backend);
+  }
+  turnedBackOn.sun.shadow.needsUpdate = false;
+  turnedBackOn.backend.setShadows(true);
+
+  expect(shadowMapRedrawn(turnedBackOn)).toBe(true);
+  expect(turnedBackOn.backend.needsFrame()).toBe(false);
+  expect(shadowArea(turnedBackOn)).toEqual(shadowArea(keptOn));
+  expect(shadowArea(turnedBackOn)).not.toEqual(openedArea);
+});
+
 it.each<ShadowedScene>([
   { scene: "every chunk in view", opened: TOWN_PARTS, view: TOWN_VIEW, placedAfter: [] },
   {
@@ -2798,10 +3298,20 @@ it.each([
     software: HARDWARE,
     on: false,
   },
-])("starts with $start", ({ look, software, on }) => {
-  const { sun } = shadowedBackend(TOWN_CHUNKS, look, software);
+])("starts with $start, then hides and shows them as told", ({ look, software, on }) => {
+  const { backend, sun } = shadowedBackend(TOWN_CHUNKS, look, software);
+  const shown = () => sun.castShadow && sun.shadow.intensity > 0;
+  const shownAfter = (told: boolean) => {
+    backend.setShadows(told);
+    return shown();
+  };
 
-  expect(sun.castShadow).toBe(on);
+  expect([shown(), shownAfter(false), shownAfter(true), shownAfter(false)]).toEqual([
+    on,
+    false,
+    true,
+    false,
+  ]);
 });
 
 it.each([
@@ -2829,7 +3339,7 @@ function brickWithStud(): PartAsset {
   return {
     ...part("brick", 20),
     studPrimitiveIndex: Uint8Array.of(0),
-    studColors: Uint16Array.of(INHERIT_COLOR),
+    studColors: Uint32Array.of(INHERIT_COLOR),
     studMatrices: Float32Array.from(IDENTITY),
   };
 }
@@ -3035,7 +3545,7 @@ function transRedFaceWithTransRedStud(): PartAsset {
       groups: [{ ldrawColor: TRANSLUCENT_RED, indices: Uint32Array.of(0, 1, 2) }],
     },
     studPrimitiveIndex: Uint8Array.of(0),
-    studColors: Uint16Array.of(TRANSLUCENT_RED),
+    studColors: Uint32Array.of(TRANSLUCENT_RED),
     studMatrices: Float32Array.from(IDENTITY),
   };
 }
@@ -3523,6 +4033,19 @@ it("draws a held ghost whose part turns from an opaque fixed colour to a translu
   expect(drawnGhost(backend, before)).toEqual(drawnGhost(fresh));
 });
 
+it("redraws the shadow map when a model held back for a mesh appears without it because the mesh can't be loaded", () => {
+  const shadowed = shadowedBackend([]);
+  const { backend } = shadowed;
+  backend.expectMesh(1, "detailed");
+  backend.setChunk(1, { ...chunkWith([{ part: 0 }, { part: 1 }]), owners: Uint32Array.of(1, 1) });
+  showView(backend, ...TOWN_VIEW);
+  while (backend.needsFrame()) shadowMapRedrawn(shadowed);
+
+  backend.settleMissingMesh(1, "detailed");
+
+  expect(shadowMapRedrawn(shadowed)).toBe(true);
+});
+
 it("draws a held ghost whose colour changes look in place exactly as a fresh ghost draws", () => {
   const model: ChunkInstances = {
     originX: 0,
@@ -3699,7 +4222,9 @@ it.each([
     const sweptRowCounts = new Set(standard.slice(2).map((drawn) => drawn.length));
 
     expect({
-      culled: cameras.map((camera) => projected(new ChunkCullingPipeline(), backend, camera)),
+      culled: cameras.map((camera) =>
+        projected(new ChunkCullingPipeline(backend["drawnParts"]), backend, camera),
+      ),
       lowViewLeavesChunksOut: lowViewChunks > 0 && lowViewChunks < CULLING_GRID * CULLING_GRID,
       sweepCrossesRows: sweptRowCounts.size > 1,
     }).toEqual({ culled: standard, lowViewLeavesChunksOut: true, sweepCrossesRows: true });
@@ -3713,6 +4238,43 @@ function overheadAt(x: number, z: number): Camera {
   camera.lookAt(x, 0, z);
   return camera;
 }
+
+it("has a train put on the track while the 2D plan is shown cast and receive shadows once the 3D view is back", () => {
+  const { backend } = shadowedBackend(TOWN_CHUNKS);
+  const stats = frameStats();
+  showView(backend, ...TOWN_VIEW, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  backend.renderFrame(stats);
+  backend.setVehicle(0, chunkOf(0));
+  backend.renderFrame(stats);
+  showView(backend, ...TOWN_VIEW);
+  backend.renderFrame(stats);
+
+  const shading: boolean[][] = [];
+  backend["vehicles"].get(0)?.group.traverse((object) => {
+    if (object instanceof Mesh) shading.push([object.castShadow, object.receiveShadow]);
+  });
+  expect(shading).toEqual([[true, true]]);
+});
+
+it("keeps a vehicle's place, turn and tilt when one of its parts gets another mesh", () => {
+  const backend = untieredBackend();
+  backend.setVehicle(1, chunkOf(0));
+  backend.setVehiclePose(1, 640, 8, 320, 0.7, 0.1, 0.05);
+  const placed = () => {
+    const vehicles: Map<number, { group: Object3D }> = backend["vehicles"];
+    const group = vehicles.get(1)?.group;
+    if (!group) throw new Error("the vehicle is not placed");
+    return { group, position: group.position.toArray(), rotation: group.rotation.toArray() };
+  };
+  const before = placed();
+
+  backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]);
+
+  const after = placed();
+  expect(after.group).not.toBe(before.group);
+  expect(after.position).toEqual(before.position);
+  expect(after.rotation).toEqual(before.rotation);
+});
 
 const OFFSET_BODY_LDU = 600;
 
@@ -3738,14 +4300,14 @@ it("draws a vehicle's rows where its pose moves and turns them, not where its mo
     return projected(pipeline, backend, overheadAt(x, z)).filter((id) => rows.has(id)).length;
   };
   const bothCullings = (x: number, z: number) => ({
-    chunkCulling: rowsDrawn(new ChunkCullingPipeline(), 2, x, z),
+    chunkCulling: rowsDrawn(new ChunkCullingPipeline(backend["drawnParts"]), 2, x, z),
     threeJs: rowsDrawn(new StandardDrawingPipeline(), 2, x, z),
   });
   const turnedBodyRows = rowsOf(2).size;
 
   expect({
-    atPose: rowsDrawn(new ChunkCullingPipeline(), 1, 2 * CHUNK_LDU, CHUNK_LDU),
-    atModelOrigin: rowsDrawn(new ChunkCullingPipeline(), 1, 0, 0),
+    atPose: rowsDrawn(new ChunkCullingPipeline(backend["drawnParts"]), 1, 2 * CHUNK_LDU, CHUNK_LDU),
+    atModelOrigin: rowsDrawn(new ChunkCullingPipeline(backend["drawnParts"]), 1, 0, 0),
     overTurnedBody: bothCullings(4 * CHUNK_LDU, CHUNK_LDU + OFFSET_BODY_LDU),
     overEmptyGround: bothCullings(4 * CHUNK_LDU + OFFSET_BODY_LDU, CHUNK_LDU),
   }).toEqual({
@@ -4654,4 +5216,17 @@ describe("a vehicle whose rows have rested", () => {
     expect(roomier.bytes).toBeLessThanOrEqual(MOST_MERGED_VEHICLE_BYTES);
     expect(mergedMeshes(backend)).toHaveLength(1);
   });
+});
+
+it("keeps a parked vehicle pitched and rolled on its grade when its part meshes arrive later", () => {
+  const { backend } = tieredBackend();
+  backend.setVehicle(0, MIXED);
+  backend.setVehiclePose(0, 10, 20, 30, 0.5, 0.1, 0.05);
+  const stands = () => backend["vehicles"].get(0)?.group.rotation.toArray();
+  const parked = stands();
+
+  backend.setPartMeshes([{ index: 1, level: "detailed", part: part("b", 40) }]);
+
+  expect(parked).toEqual([0.05, -0.5, 0.1, "YZX"]);
+  expect(stands()).toEqual(parked);
 });

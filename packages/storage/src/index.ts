@@ -3,6 +3,7 @@ export { storageModule } from "./storage.module.ts";
 export {
   ASSET_CACHE,
   ASSET_CACHE_BUDGET,
+  CLUB_LIBRARY_REPOSITORY,
   BAKE_CACHE,
   IMPORT_COMPACTOR,
   INDEXED_DB,
@@ -10,17 +11,20 @@ export {
   PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
   STORED_DATA,
+  WORLD_DELETIONS,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
 } from "./tokens.ts";
 export type { IAssetCache } from "./asset-cache.ts";
 export type { IImportCompactor, ImportCompaction } from "./import-compaction.ts";
+export type { IClubLibraryRepository } from "./club-library-repository.ts";
 export type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 export type { IPersistenceRequests } from "./persistence-requests.ts";
 export type { PersistentStorage } from "./persistent-storage.ts";
+export type { IWorldDeletions } from "./world-deletions.ts";
 export type { IWorldLocks, WorldLease } from "./world-locks.ts";
-export type { IWorldSaves } from "./world-saves.ts";
+export type { IWorldSaves, WorldNotice } from "./world-saves.ts";
 export type {
   BringProgress,
   BroughtLayouts,
@@ -39,6 +43,7 @@ export {
   worldDatabaseName,
   WorldNotStored,
   type ImportName,
+  WorldSavedElsewhere,
   type IWorldRepository,
   type LibraryImport,
   type StoredImport,

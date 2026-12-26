@@ -4,6 +4,7 @@ import {
   SOLID_MATRIX_FLOATS,
   LAID_TRACK_OWNER,
   LayerTable,
+  ModelJobs,
   TrackClearance,
   WORLD_TRACK_FRAME,
   type LayoutKernel,
@@ -11,6 +12,7 @@ import {
   type LevelCrossing,
   type NetworkMember,
   type PlanDelta,
+  type PlanRegionContext,
   type PlateHeights,
   type PlacedOutline,
   type RoadPlacement,
@@ -23,15 +25,19 @@ import { PLATE_LDU, composePose16, type Pose16 } from "@brr/math";
 import {
   PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
+  type ChunkInstances,
   type IPlanSceneBackend,
   type ISceneBackend,
   type WorldBox,
 } from "@brr/render";
-import type { BundleIndex, TrackCatalog, TrackPiece } from "@brr/schema/bundle";
+import type { BundleIndex, PieceKind, TrackCatalog, TrackPiece } from "@brr/schema/bundle";
+import type { ImportedTrack } from "@brr/import";
 import type { Issue } from "@brr/schema/decode";
 import type { TrackRecordV2 } from "@brr/schema/world";
 import { inject, injectable } from "inversify";
 import type { IConnectorTables } from "../connect/connector-tables.ts";
+import { MODEL_TABLES } from "../tokens.ts";
+import type { IModelTables } from "../layout/model-tables.ts";
 import { HeldTrackTurns, type HeldTrackTurn } from "../connect/held-track-turn.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import {
@@ -39,6 +45,7 @@ import {
   heldRuns,
   latticeFrame,
   modelTrackEnds,
+  type TrackInstances,
   openEndsAmong,
   placedCatalogSubParts,
   withPlacedTrackParts,
@@ -47,6 +54,11 @@ import {
   type ModelTrackEnds,
 } from "../connect/model-track-ends.ts";
 import type { PlanTrackSource } from "../plan/plan-producer.ts";
+import {
+  ModelTrackFrames,
+  modelTrackFrameInput,
+  type ModelTrackFrameInput,
+} from "./model-track-frame.ts";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
 import type { ITrackNetwork } from "../layout/track-network.ts";
@@ -76,6 +88,7 @@ import type {
   CarriedTrackParts,
   LayerVisibility,
   PlacedModels,
+  LevelHold,
   PlacedModel,
   PlanPose,
   RebuildReport,
@@ -84,6 +97,8 @@ import {
   TrackDrawing,
   writePieceSolidMatrix,
   type KitPart,
+  type PlanPieceSource,
+  type TrackRoom,
   type ModelMeets,
   type LowClearance,
   type LaidTrackPose,
@@ -96,7 +111,7 @@ import {
   type UnsupportedPiece,
 } from "./track-drawing.ts";
 import { ModelBands } from "./model-bands.ts";
-import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
+import { planLevelGlyph, planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
 import {
@@ -106,6 +121,8 @@ import {
   type TrackStuds,
   type TrackUnderside,
 } from "./track-support.ts";
+
+import { BuilderPaint } from "../contributors/builder-paint.ts";
 
 const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
 const RUN_INPUTS_PER_MODEL = 256;
@@ -177,6 +194,7 @@ export interface CrossingView {
 export interface PlayRails {
   readonly track: PlayTrack | null;
   readonly carriers: ReadonlyArray<RailCarrier>;
+  readonly layers: Uint16Array;
 }
 
 export interface UnsupportedTrack {
@@ -200,27 +218,46 @@ export interface TrackOwners {
   readonly carriers: ReadonlySet<number>;
 }
 
+interface CarriedPlanPieces extends PlanPieceSource {
+  pieces: ReadonlyArray<FramedTrackPiece>;
+}
+
 export interface ITrackWorld extends PlanTrackSource {
   start(bundle: TrackBundle, placed: PlacedModels): void;
   setRoads(roads: ReadonlyArray<RoadPlacement>): void;
   loadSupport(): Promise<void> | null;
   support(): TrackSupport | null;
   drawing(): TrackDrawing | null;
+  laidInstances(): ChunkInstances | null;
   pieceCatalog(): TrackCatalog["pieces"];
+  modelTrackKinds(placeable: Placeable): ReadonlyArray<readonly [ModelTrackKind, number]>;
   requestPieceMeshes(): void;
+  requestLaidMeshes(): void;
   apply(change: TrackChange): RebuildReport;
+  usePaint(paint: BuilderPaint): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
   setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined, settle: () => void): void;
   solidsAwaited(): boolean;
   solidsArrived(): void;
   modelTrack(placeable: Placeable): ModelTrackEnds | null;
+  loadModelTrack(placeable: Placeable): Promise<void>;
+  keepStagedTracksOf(ids: ReadonlySet<string>): void;
   groupTrackEnds(
     models: ReadonlyArray<GroupModelTrack>,
     pieces: ReadonlyArray<GroupPieceTrack>,
   ): ReadonlyArray<TrackEnd>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null;
+  trackSeat(
+    placeable: Placeable,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    cells: number,
+    out: Int32Array,
+  ): boolean;
   heldClash(
     placeable: Placeable,
     pose: LatticePose,
@@ -233,9 +270,18 @@ export interface ITrackWorld extends PlanTrackSource {
   ): void;
   carriedParts(placeable: Placeable): ReadonlySet<number>;
   carriedTrackAt(placeable: Placeable, at: PlanPose): CarriedTrackParts | null;
+  carriedRoom(
+    placeable: Placeable,
+    at: PlanPose,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): TrackRoom | null;
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null;
   carriedModels(): ReadonlyArray<PlacedModel>;
   carriedRange(model: PlacedModel): readonly [number, number] | null;
+  carriedJoins(
+    models: ReadonlyArray<PlacedModel>,
+    laidWithThem: ReadonlyArray<number>,
+  ): ModelTrackJoins;
   exactLayerParts(model: PlacedModel): ReadonlySet<number>;
   aimedLayerTop(
     model: PlacedModel,
@@ -243,11 +289,13 @@ export interface ITrackWorld extends PlanTrackSource {
     groundX: number,
     groundZ: number,
     out: Float64Array,
+    holds?: LevelHold | null,
   ): boolean;
   carrierOf(piece: number): PlacedModel | null;
   modelCounts(): ModelTrackCounts;
   playRails(): PlayRails;
   invalidateObstacles(): void;
+  modelsAdded(added: ReadonlyArray<PlacedModel>): void;
   setObstacles(): void;
   ensureObstacles(): void;
   measureSupport(): void;
@@ -271,6 +319,15 @@ export interface ITrackWorld extends PlanTrackSource {
   routes(): ReadonlyArray<TrackRouteView>;
   openEnds(): ReadonlyArray<TrackEndView>;
   closedCircuits(): number;
+}
+
+interface MeasuredSupport {
+  readonly track: TrackDrawing;
+  readonly version: number;
+  readonly support: TrackSupport | null;
+  layout: number;
+  readonly bottom: number;
+  readonly top: number;
 }
 
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
@@ -301,11 +358,59 @@ function crossingFrame(
 const NO_TRACK_PARTS: ReadonlySet<number> = new Set();
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_LAID_MEMBERS: ReadonlyArray<NetworkMember> = [];
+const NO_LAYERS = new Uint16Array(0);
+const NO_CARRIED_JOINS: ModelTrackJoins = { ends: 0, joins: 0, carriers: [], laidTrack: false };
+
+export interface ModelTrackJoins {
+  readonly ends: number;
+  readonly joins: number;
+  readonly carriers: ReadonlyArray<PlacedModel>;
+  readonly laidTrack: boolean;
+}
 const WITHDRAWN_CAPACITY = 64;
 const ALL_HELD: SupportVerdicts = { notHeld: NO_IDS, unmeasured: NO_IDS };
+export type ModelTrackKind = PieceKind | "unknown";
+
+interface TrackKindIndex {
+  readonly catalog: TrackCatalog;
+  readonly derived: number;
+  readonly partCount: number;
+  readonly kindOf: ReadonlyMap<string, PieceKind>;
+  readonly carried: ReadonlyMap<string, ReadonlyArray<ModelTrackKind>>;
+  readonly unknown: ReadonlySet<string>;
+}
+
+function carriedKinds(
+  placed: ReadonlyArray<Pick<PlacedTrackSubPart, "partId" | "catalogPart">>,
+  kindOf: ReadonlyMap<string, PieceKind>,
+): ReadonlyMap<string, ReadonlyArray<ModelTrackKind>> {
+  const carried = new Map<string, ModelTrackKind[]>();
+  for (const { partId, catalogPart } of placed) {
+    if (kindOf.has(partId)) continue;
+    const kind = kindOf.get(catalogPart) ?? "unknown";
+    const kinds = carried.get(partId);
+    if (kinds) kinds.push(kind);
+    else carried.set(partId, [kind]);
+  }
+  return carried;
+}
+
+function riddenTrack(row: ImportedTrack["parts"][number]): boolean {
+  return (row.gate ?? []).some((end) => end.riders.length > 0);
+}
+
 const ALL_HELD_TRACK: UnsupportedTrack = { laid: ALL_HELD, carriers: ALL_HELD };
 const TRACK_SUPPORT_TABLES = "track-drawing-kit";
+const UNPLACED_MATRIX_FLOATS = 12;
 const NO_PLACED_MODELS: PlacedModels = { models: () => [], version: 0 };
+
+type ImportedTrackContent = ReturnType<IPlaceableCatalog["importedTrack"]>;
+
+interface ModelTrackInputs {
+  readonly instances: TrackInstances;
+  readonly catalog: TrackCatalog;
+  readonly imported: ImportedTrackContent;
+}
 
 @injectable()
 export class TrackWorld implements ITrackWorld {
@@ -314,8 +419,22 @@ export class TrackWorld implements ITrackWorld {
   private placed: PlacedModels = NO_PLACED_MODELS;
   private roads: ReadonlyArray<RoadPlacement> = [];
   private track: TrackDrawing | null = null;
+  private readonly carriedPlan: CarriedPlanPieces = {
+    pieces: [],
+    catalogIndex(index: number) {
+      return this.pieces[index]?.catalogIndex ?? 0;
+    },
+    pose(index: number) {
+      const piece = this.pieces[index];
+      if (!piece) throw new Error(`no carried track piece ${index}`);
+      return piece.placement;
+    },
+  };
   private pendingRestored: TrackDrawing | null = null;
-  private readonly modelTracks = new WeakMap<Placeable, ModelTrackEnds>();
+  private paint = new BuilderPaint();
+  private readonly modelTracks = new Map<string, Map<ImportedTrackContent, ModelTrackEnds>>();
+  private readonly stagedTracks = new Map<string, ModelTrackInputs>();
+  private kindIndex: TrackKindIndex | null = null;
   private derived: ReadonlyArray<TrackPiece> = [];
   private libraryPlaced: ReadonlyArray<PlacedTrackSubPart> = [];
   private derivedCatalog: TrackCatalog | null = null;
@@ -332,6 +451,7 @@ export class TrackWorld implements ITrackWorld {
   private layoutVersion = 0;
   private obstaclesVersion = -1;
   private trackSupport: TrackSupport | null = null;
+  private supportMeasured: MeasuredSupport | null = null;
   private supportLoading = false;
   private unsupportedTrack: ReadonlyArray<UnsupportedPiece> | null = null;
   private supportVerdicts: UnsupportedTrack = ALL_HELD_TRACK;
@@ -369,12 +489,17 @@ export class TrackWorld implements ITrackWorld {
     @inject(PLACEABLE_CATALOG)
     private readonly catalog: Pick<
       IPlaceableCatalog,
-      "parts" | "colors" | "requestMeshes" | "importedTrack" | "partSolids"
+      "parts" | "colors" | "requestMeshes" | "importedTrack" | "partSolids" | "baked"
     >,
     @inject(CONNECTOR_TABLES) private readonly connectorTables: Pick<IConnectorTables, "load">,
+    @inject(MODEL_TABLES)
+    private readonly modelTables: Pick<IModelTables, "addJobProvider" | "prebuilt" | "tables">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
     @inject(PLAN_SCENE_BACKEND)
-    private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
+    private readonly plan: Pick<
+      IPlanSceneBackend,
+      "setPartLines" | "setPartGlyph" | "setLevelGlyph" | "setPaintColors"
+    >,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(TRACK_NETWORK)
     private readonly network: Pick<
@@ -383,13 +508,24 @@ export class TrackWorld implements ITrackWorld {
     >,
     @inject(LAYOUT_KERNEL_INSTALLER)
     private readonly layoutKernel: Pick<ILayoutKernelInstaller, "kernel">,
-  ) {}
+  ) {
+    modelTables.addJobProvider((jobs, placeable) => {
+      const known = this.trackCatalog;
+      if (!known) return false;
+      const inputs = this.trackInputs(placeable as Placeable, known);
+      modelTrackEnds(jobs, inputs.instances, this.catalog.parts(), inputs.catalog);
+      this.stagedTracks.set(placeable.id, inputs);
+      return true;
+    });
+  }
 
+  private readonly trackSeats = new ModelTrackFrames();
   private readonly installedKernel = (): LayoutKernel =>
     this.layoutKernel.kernel ?? layoutEngineMissing();
 
   start(bundle: TrackBundle, placed: PlacedModels): void {
     this.modelBands.clear();
+    this.trackSeats.forget();
     this.bundle = bundle;
     this.trackCatalog = bundle.trackCatalog;
     this.libraryPlaced = placedCatalogSubParts(bundle.trackCatalog);
@@ -399,7 +535,11 @@ export class TrackWorld implements ITrackWorld {
     this.syncLaidTrack();
     this.catalog.parts().forEach((part, index) => {
       const lines = planPartLines(part, bundle.trackCatalog.pieces);
-      if (!lines) return;
+      if (!lines) {
+        const level = planLevelGlyph(part);
+        if (level) this.plan.setLevelGlyph(index, level);
+        return;
+      }
       this.plan.setPartLines(index, lines);
       const glyph = planPartGlyph(part);
       if (glyph) this.plan.setPartGlyph(index, glyph.sprite, glyph.outline);
@@ -421,7 +561,7 @@ export class TrackWorld implements ITrackWorld {
       partTransforms: {
         count: kit.length,
         partIndex: kit.map((part) => part.partIndex),
-        matrices: new Float64Array(0),
+        matrices: new Float64Array(kit.length * UNPLACED_MATRIX_FLOATS),
       },
     };
     return this.connectorTables.load(tables).then(
@@ -464,13 +604,77 @@ export class TrackWorld implements ITrackWorld {
     return this.track;
   }
 
+  laidInstances(): ChunkInstances | null {
+    return this.track?.laidInstances(this.visibility) ?? null;
+  }
+
   pieceCatalog(): TrackCatalog["pieces"] {
     return this.trackCatalog?.pieces ?? [];
+  }
+
+  modelTrackKinds(placeable: Placeable): ReadonlyArray<readonly [ModelTrackKind, number]> {
+    const catalog = this.trackCatalog;
+    if (!catalog) return [];
+    const parts = this.catalog.parts();
+    if (
+      this.kindIndex === null ||
+      this.kindIndex.catalog !== catalog ||
+      this.kindIndex.derived !== this.derived.length ||
+      this.kindIndex.partCount !== parts.length
+    ) {
+      const kindOf = new Map<string, PieceKind>();
+      for (const piece of [...catalog.pieces, ...this.derived]) kindOf.set(piece.part, piece.kind);
+      for (const part of parts) {
+        const kind = kindOf.get(part.id);
+        if (kind === undefined) continue;
+        for (const old of part.movedFrom ?? []) if (!kindOf.has(old)) kindOf.set(old, kind);
+      }
+      this.kindIndex = {
+        catalog,
+        derived: this.derived.length,
+        partCount: parts.length,
+        kindOf,
+        carried: carriedKinds(this.libraryPlaced, kindOf),
+        unknown: new Set(parts.flatMap((part) => (part.role === "track" ? [part.id] : []))),
+      };
+    }
+    const imported = this.catalog.importedTrack(placeable);
+    const kindOf = new Map(this.kindIndex.kindOf);
+    for (const row of imported?.parts ?? []) {
+      if (row.piece !== undefined && riddenTrack(row) && !kindOf.has(row.partId)) {
+        kindOf.set(row.partId, row.piece.kind);
+      }
+    }
+    const carried = imported
+      ? carriedKinds([...this.libraryPlaced, ...imported.placed], kindOf)
+      : this.kindIndex.carried;
+    const unknown = new Set(this.kindIndex.unknown);
+    for (const row of imported?.parts ?? []) if (riddenTrack(row)) unknown.add(row.partId);
+    const counts = new Map<ModelTrackKind, number>();
+    const add = (kind: ModelTrackKind): void => {
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    };
+    const instances = placeable.partTransforms;
+    for (let i = 0; i < instances.count; i++) {
+      const id = parts[instances.partIndex[i] ?? -1]?.id;
+      if (id === undefined) continue;
+      const kind = kindOf.get(id);
+      const inner = carried.get(id);
+      if (kind !== undefined) add(kind);
+      else if (inner !== undefined) for (const each of inner) add(each);
+      else if (unknown.has(id)) add("unknown");
+    }
+    return [...counts];
   }
 
   requestPieceMeshes(): void {
     const track = this.track;
     if (track) this.catalog.requestMeshes(track.pieceParts().map((kit) => kit.partIndex));
+  }
+
+  requestLaidMeshes(): void {
+    const track = this.track;
+    if (track) this.catalog.requestMeshes(track.laidPieceParts().map((kit) => kit.partIndex));
   }
 
   apply(change: TrackChange): RebuildReport {
@@ -479,6 +683,15 @@ export class TrackWorld implements ITrackWorld {
     const chunks = track.applyTrack(change);
     this.syncLaidTrack();
     return this.redraw(track, chunks);
+  }
+
+  usePaint(paint: BuilderPaint): RebuildReport {
+    this.paint = paint;
+    this.plan.setPaintColors(paint.indices());
+    const track = this.track;
+    if (!track) return NOTHING_REBUILT;
+    track.usePaint(paint);
+    return this.redraw(track, track.chunkKeys());
   }
 
   showLayers(visibility: LayerVisibility): RebuildReport {
@@ -647,26 +860,178 @@ export class TrackWorld implements ITrackWorld {
     }
   }
 
+  private static withPairedRails(
+    instances: ReturnType<typeof withPlacedTrackParts>,
+    parts: ReadonlyArray<{ readonly id: string }>,
+    paired: ReadonlyArray<{ readonly catalogPart: string; readonly matrix: Float64Array }>,
+    shift: readonly [number, number, number],
+  ): ReturnType<typeof withPlacedTrackParts> {
+    const known = paired.flatMap((pair) => {
+      const index = parts.findIndex((part) => part.id === pair.catalogPart);
+      const matrix = Float64Array.from(pair.matrix);
+      matrix[3] = (matrix[3] ?? 0) + shift[0];
+      matrix[7] = (matrix[7] ?? 0) + shift[1];
+      matrix[11] = (matrix[11] ?? 0) + shift[2];
+      return index < 0 ? [] : [{ index, matrix }];
+    });
+    if (known.length === 0) return instances;
+    const count = instances.count + known.length;
+    const partIndex = new Int32Array(count);
+    const owner = new Int32Array(count);
+    const matrices = new Float64Array(count * 12);
+    for (let i = 0; i < instances.count; i++) {
+      partIndex[i] = instances.partIndex[i] ?? -1;
+      owner[i] = instances.owner?.[i] ?? i;
+    }
+    matrices.set(instances.matrices.subarray(0, instances.count * 12));
+    known.forEach((pair, k) => {
+      const at = instances.count + k;
+      partIndex[at] = pair.index;
+      owner[at] = at;
+      matrices.set(pair.matrix, at * 12);
+    });
+    return { count, partIndex, owner, matrices };
+  }
+
   modelTrack(placeable: Placeable): ModelTrackEnds | null {
     const catalog = this.trackCatalog;
     if (!catalog) return null;
-    let track = this.modelTracks.get(placeable);
-    if (!track) {
-      const imported = this.catalog.importedTrack(placeable);
-      if (imported) this.adoptDerived(imported.pieces);
-      const parts = this.catalog.parts();
-      const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
-      const instances = withPlacedTrackParts(placeable.partTransforms, parts, placed);
-      track = modelTrackEnds(
-        this.installedKernel(),
-        instances,
-        parts,
-        this.withDerived(catalog),
-        catalog.pieces.length,
-      );
-      this.modelTracks.set(placeable, track);
+    const imported = this.importedTrackOf(placeable);
+    const kept = this.modelTracks.get(placeable.id)?.get(imported);
+    if (kept) return kept;
+    const staged = this.stagedTracks.get(placeable.id);
+    const prebuilt = this.modelTables.prebuilt.of(placeable)?.track;
+    if (staged && prebuilt && staged.imported === imported && this.stillCurrent(staged, catalog)) {
+      this.stagedTracks.delete(placeable.id);
+      return this.keepTrack(placeable.id, staged, catalog, prebuilt.out);
     }
+    return this.keepTrack(placeable.id, this.trackInputs(placeable, catalog), catalog);
+  }
+
+  async loadModelTrack(placeable: Placeable): Promise<void> {
+    const catalog = this.trackCatalog;
+    if (!catalog) return;
+    const imported = this.importedTrackOf(placeable);
+    if (this.modelTracks.get(placeable.id)?.has(imported)) return;
+    if (this.stagedTracks.get(placeable.id)?.imported === imported) return;
+    const { tables } = await this.connectorTables.load(placeable);
+    const inputs = this.trackInputs(placeable, catalog);
+    const jobs = new ModelJobs();
+    modelTrackEnds(jobs, inputs.instances, this.catalog.parts(), inputs.catalog);
+    const { built } = await this.modelTables.tables(tables, placeable.partTransforms, jobs.jobs);
+    const track = built.at(-1);
+    if (track && this.stillCurrent(inputs, catalog)) {
+      this.keepTrack(placeable.id, inputs, catalog, track.out);
+    }
+  }
+
+  private trackInputs(placeable: Placeable, catalog: TrackCatalog): ModelTrackInputs {
+    const imported = this.importedTrackOf(placeable);
+    if (imported) this.adoptDerived(imported.pieces);
+    const parts = this.catalog.parts();
+    const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
+    return {
+      instances: TrackWorld.withPairedRails(
+        withPlacedTrackParts(placeable.partTransforms, parts, placed),
+        parts,
+        imported?.paired ?? [],
+        placeable.frameShift,
+      ),
+      catalog: this.withDerived(catalog),
+      imported,
+    };
+  }
+
+  private stillCurrent(inputs: ModelTrackInputs, catalog: TrackCatalog): boolean {
+    return inputs.catalog.pieces.length === this.withDerived(catalog).pieces.length;
+  }
+
+  private keepTrack(
+    id: string,
+    inputs: ModelTrackInputs,
+    catalog: TrackCatalog,
+    built?: Uint32Array,
+  ): ModelTrackEnds {
+    const track = modelTrackEnds(
+      this.installedKernel(),
+      inputs.instances,
+      this.catalog.parts(),
+      inputs.catalog,
+      catalog.pieces.length,
+      built,
+    );
+    let byImport = this.modelTracks.get(id);
+    if (!byImport) {
+      byImport = new Map();
+      this.modelTracks.set(id, byImport);
+    }
+    byImport.set(inputs.imported, track);
     return track;
+  }
+
+  trackSeat(
+    placeable: Placeable,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+    cells: number,
+    out: Int32Array,
+  ): boolean {
+    const catalog = this.trackCatalog;
+    if (!catalog) return false;
+    const kernel = this.installedKernel();
+    const seats = this.trackSeats;
+    if (!seats.holds(placeable)) {
+      seats.load(
+        kernel,
+        placeable,
+        seats.staged(placeable) ? null : this.trackSeatInput(placeable, catalog),
+      );
+    }
+    const found = seats.find(kernel, x, z, yPlates, rot, cells);
+    if (found) out.set(seats.seat);
+    return found;
+  }
+
+  private trackSeatInput(placeable: Placeable, catalog: TrackCatalog): ModelTrackFrameInput | null {
+    const baked = this.catalog.baked(placeable)?.offGridInstances ?? [];
+    if (baked.length === 0) return null;
+    const imported = this.catalog.importedTrack(placeable);
+    if (imported) this.adoptDerived(imported.pieces);
+    const parts = this.catalog.parts();
+    const placed = imported ? [...this.libraryPlaced, ...imported.placed] : this.libraryPlaced;
+    const instances = TrackWorld.withPairedRails(
+      withPlacedTrackParts(placeable.partTransforms, parts, placed),
+      parts,
+      imported?.paired ?? [],
+      placeable.frameShift,
+    );
+    const recorded = new Map(baked.map((entry) => [entry.instance, entry]));
+    const offGridInstances = Array.from({ length: instances.count }, (_, at) => {
+      const owner = instances.owner?.[at] ?? at;
+      const entry = recorded.get(owner);
+      return entry ? { ...entry, instance: at } : null;
+    }).filter((entry) => entry !== null);
+    return modelTrackFrameInput(
+      {
+        count: instances.count,
+        partIndex: instances.partIndex,
+        offGridInstances,
+        frameShift: placeable.frameShift,
+      },
+      parts,
+      this.withDerived(catalog),
+    );
+  }
+
+  private importedTrackOf(placeable: Placeable): ImportedTrackContent {
+    const imported = this.catalog.importedTrack(placeable);
+    return imported && (imported.pieces.length > 0 || imported.placed.length > 0) ? imported : null;
+  }
+
+  keepStagedTracksOf(ids: ReadonlySet<string>): void {
+    for (const id of this.stagedTracks.keys()) if (!ids.has(id)) this.stagedTracks.delete(id);
   }
 
   heldTrackTurn(placeable: Placeable, rot: number): HeldTrackTurn | null {
@@ -681,9 +1046,19 @@ export class TrackWorld implements ITrackWorld {
   }
 
   private adoptDerived(pieces: ReadonlyArray<TrackPiece>): void {
-    const fresh = pieces.filter(
-      (piece) => !this.derived.some((known) => known.part === piece.part),
-    );
+    const parts = this.catalog.parts();
+    const fresh = pieces
+      .filter((piece) => !this.derived.some((known) => known.part === piece.part))
+      .map((piece) => {
+        const part = parts.find((candidate) => candidate.id === piece.part);
+        return part
+          ? {
+              ...piece,
+              undersideLdu: -part.boundsMin[1],
+              riseLdu: part.boundsMax[1] - part.boundsMin[1],
+            }
+          : piece;
+      });
     if (fresh.length === 0) return;
     this.derived = [...this.derived, ...fresh];
     this.derivedCatalog = null;
@@ -763,12 +1138,50 @@ export class TrackWorld implements ITrackWorld {
     };
   }
 
+  carriedRoom(
+    placeable: Placeable,
+    at: PlanPose,
+    regions: ReadonlyArray<PlanRegionContext>,
+  ): TrackRoom | null {
+    const drawing = this.track;
+    const carried = this.modelTrack(placeable);
+    if (!drawing || !carried || carried.pieces.length === 0 || carried.runs.length > 0) return null;
+    const frame = latticeFrame(at.x, at.z, at.rot);
+    if (!frame) return null;
+    const catalogSize = this.trackCatalog?.pieces.length ?? 0;
+    const source = this.carriedPlan;
+    source.pieces = heldPieces(carried, frame, 0).filter(
+      (piece) => piece.catalogIndex < catalogSize,
+    );
+    return drawing.carriedRoom(source.pieces.length, source, regions);
+  }
+
   carriedModels(): ReadonlyArray<PlacedModel> {
     return this.heldTrackModels;
   }
 
   carriedRange(model: PlacedModel): readonly [number, number] | null {
     return this.heldRanges.get(model) ?? null;
+  }
+
+  carriedJoins(
+    models: ReadonlyArray<PlacedModel>,
+    laidWithThem: ReadonlyArray<number>,
+  ): ModelTrackJoins {
+    const ranges: Array<readonly [number, number]> = [];
+    for (const model of models) {
+      const range = this.heldRanges.get(model);
+      if (range) ranges.push(range);
+    }
+    const drawing = this.track;
+    if ((ranges.length === 0 && laidWithThem.length === 0) || !drawing) return NO_CARRIED_JOINS;
+    const { ends, joins, partners, laidTrack } = drawing.carriedJoins(ranges, laidWithThem);
+    const carriers = new Set<PlacedModel>();
+    for (const placement of partners) {
+      const carrier = this.carrierOf(placement);
+      if (carrier) carriers.add(carrier);
+    }
+    return { ends, joins, carriers: [...carriers], laidTrack };
   }
 
   exactLayerParts(model: PlacedModel): ReadonlySet<number> {
@@ -781,6 +1194,7 @@ export class TrackWorld implements ITrackWorld {
     groundX: number,
     groundZ: number,
     out: Float64Array,
+    holds: LevelHold | null = null,
   ): boolean {
     const drawing = this.track;
     const range = this.heldRanges.get(model);
@@ -788,6 +1202,7 @@ export class TrackWorld implements ITrackWorld {
     const laid = drawing.pieceCount;
     let found = false;
     for (let k = range[0]; k < range[1]; k++) {
+      if (holds !== null && !holds(drawing.pieceBottom(laid + k))) continue;
       if (drawing.aimedSurfaceHit(laid + k, ray, groundX, groundZ, out, found)) found = true;
     }
     return found;
@@ -847,11 +1262,28 @@ export class TrackWorld implements ITrackWorld {
       return [{ pose, first: laid + range[0], count: range[1] - range[0] }];
     });
     const railHeads = this.bundle?.compiler?.vehicles?.railHeads ?? [];
-    return { track: track ? { ...track.playTrack(), railHeads } : null, carriers };
+    return {
+      track: track ? { ...track.playTrack(), railHeads } : null,
+      carriers,
+      layers: track?.layersOfPlacements() ?? NO_LAYERS,
+    };
   }
 
   invalidateObstacles(): void {
     this.layoutVersion++;
+  }
+
+  modelsAdded(added: ReadonlyArray<PlacedModel>): void {
+    const measured = this.supportMeasured;
+    const track = this.track;
+    const current = measured !== null && measured.layout === this.layoutVersion;
+    this.layoutVersion++;
+    if (!current || !track) return;
+    const clear = added.every(
+      (model) =>
+        model.carried === null && !model.placeable.studsPending && !track.supportReaches(model.box),
+    );
+    if (clear) measured.layout = this.layoutVersion;
   }
 
   setObstacles(): void {
@@ -869,8 +1301,23 @@ export class TrackWorld implements ITrackWorld {
     const track = this.track;
     if (!track) return;
     if (track.pieceCount + this.heldTrackModels.length > 0) this.ensureObstacles();
+    const [bottom, top] = track.verticalRange();
+    const support = this.trackSupport;
+    const layout = this.layoutVersion;
+    const last = this.supportMeasured;
+    if (
+      last !== null &&
+      last.track === track &&
+      last.version === track.version &&
+      last.support === support &&
+      last.layout === layout &&
+      last.bottom === bottom &&
+      last.top === top
+    ) {
+      return;
+    }
     const { unsupported, unmeasured } = track.supportVerdicts();
-    const measured = this.trackSupport !== null && unmeasured.length === 0;
+    const measured = support !== null && unmeasured.length === 0;
     this.unsupportedTrack = measured ? unsupported : null;
     const notHeld = this.splitByOwner(unsupported.map(({ piece }) => piece));
     const notMeasured = this.splitByOwner(unmeasured);
@@ -878,6 +1325,7 @@ export class TrackWorld implements ITrackWorld {
       laid: { notHeld: notHeld.laid, unmeasured: notMeasured.laid },
       carriers: { notHeld: notHeld.carriers, unmeasured: notMeasured.carriers },
     };
+    this.supportMeasured = { track, version: track.version, support, layout, bottom, top };
   }
 
   private splitByOwner(pieces: ReadonlyArray<number>): TrackOwners {
@@ -1071,6 +1519,7 @@ export class TrackWorld implements ITrackWorld {
     this.exactLayers.clear();
     this.unsupportedTrack = null;
     this.supportVerdicts = ALL_HELD_TRACK;
+    this.supportMeasured = null;
     this.lowTrack = null;
   }
 
@@ -1114,6 +1563,7 @@ export class TrackWorld implements ITrackWorld {
       this.installedKernel,
     );
     drawing.adoptPieces(this.derived);
+    drawing.usePaint(this.paint);
     drawing.setModelMeets(this.meetsModel);
     if (this.track) drawing.useTool(this.track.activeTool);
     return drawing;

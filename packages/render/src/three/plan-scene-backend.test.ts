@@ -1,6 +1,6 @@
 import { plasticColors } from "../palette-colors.test-support.ts";
 import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, chunkKey } from "@brr/math";
 import type { PlanGlyph } from "@brr/schema/bundle";
 import {
   AlwaysDepth,
@@ -53,6 +53,10 @@ const ZOOMED_IN_PX = 40;
 const STUD_TOP_LDU = 4;
 const STUD_RADIUS_LDU = 6;
 const UPRIGHT = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+function raisedTo(y: number): ReadonlyArray<number> {
+  return [...UPRIGHT.slice(0, 7), y, ...UPRIGHT.slice(8)];
+}
+
 const ON_ITS_SIDE = [1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0];
 const BATCH_LDU = 8 * CHUNK_LDU;
 const REBUILDS = 5;
@@ -448,6 +452,32 @@ describe("the plan scene", () => {
     });
   });
 
+  it("draws each chunk's stud dots on their own, bounded by that chunk's studs", () => {
+    const backend = backendWithPalette();
+    const upright = [...UPRIGHT];
+    upright[3] = 30;
+    upright[11] = 50;
+    backend.setChunk(0, chunkWithStuds(0, upright));
+    backend.setChunk(3, chunkWithStuds(3 * CHUNK_LDU, upright));
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
+    const dots = meshesOf(backend).filter((mesh) => mesh.geometry.hasAttribute("dotCentre"));
+
+    expect(
+      dots.map((mesh) => {
+        const geometry = mesh.geometry as InstancedBufferGeometry;
+        const sphere = geometry.boundingSphere;
+        return {
+          count: geometry.instanceCount,
+          centreX: Math.round(mesh.parent ? mesh.parent.position.x + (sphere?.center.x ?? 0) : 0),
+          withinChunk: (sphere?.radius ?? Infinity) < CHUNK_LDU,
+        };
+      }),
+    ).toEqual([
+      { count: 1, centreX: 30, withinChunk: true },
+      { count: 1, centreX: 3 * CHUNK_LDU + 30, withinChunk: true },
+    ]);
+  });
+
   it("dots only the studs that stand upright, at their tops, once studs are big enough to see", () => {
     const backend = backendWithPalette();
     const upright = [...UPRIGHT];
@@ -474,7 +504,114 @@ describe("the plan scene", () => {
     });
   });
 
-  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour, however far the plan is zoomed out", () => {
+  it("keeps edge markers of distant chunks in their own draws and rebuilds only the chunk whose markers changed", () => {
+    const backend = backendWithPalette();
+    const near = { box: markerBox(0), kind: "joined" } as const;
+    const far = { box: markerBox(3 * CHUNK_LDU), kind: "open" } as const;
+    backend.setMarkers([near, far]);
+    const [overlays] = backend.plan.root.children;
+    const [markers] = overlays?.children ?? [];
+    const before = [...(markers?.children ?? [])];
+    backend.setMarkers([
+      { ...near, box: { ...near.box } },
+      { box: markerBox(3 * CHUNK_LDU + 20), kind: "open" },
+    ]);
+    const after = markers?.children ?? [];
+    const bounds = before.map((mesh) => {
+      const sphere = (mesh as Mesh).geometry.boundingSphere;
+      return sphere ? Math.round(mesh.position.x + sphere.center.x) : null;
+    });
+
+    expect({
+      draws: before.length,
+      bounds,
+      keptNear: after[0] === before[0],
+      keptFar: after[1] === before[1],
+    }).toEqual({
+      draws: 2,
+      bounds: [2, 3 * CHUNK_LDU + 2],
+      keptNear: true,
+      keptFar: false,
+    });
+  });
+
+  it("draws every edge marker in one world-wide draw at the far tier and in chunk tiles once zoomed in", () => {
+    const backend = backendWithPalette();
+    backend.setMarkers([
+      { box: markerBox(0), kind: "joined" },
+      { box: markerBox(3 * CHUNK_LDU), kind: "open" },
+      { box: markerBox(6 * CHUNK_LDU), kind: "ramp" },
+    ]);
+    const [overlays] = backend.plan.root.children;
+    const drawn = () =>
+      (overlays?.children ?? [])
+        .filter((group) => group.visible)
+        .flatMap((group) => group.children.filter((mesh) => mesh.visible))
+        .map((mesh) => (mesh as Mesh).geometry as InstancedBufferGeometry)
+        .filter((geometry) => geometry.hasAttribute("markerBox"))
+        .map((geometry) => geometry.instanceCount);
+    backend.plan.prepare(planScale(1, 20));
+    const farOut = drawn();
+    backend.plan.prepare(planScale(ZOOMED_IN_PX, 0.5));
+    const near = drawn();
+    backend.plan.prepare(planScale(1, 20));
+    const farAgain = drawn();
+
+    expect({ farOut, near, farAgain }).toEqual({
+      farOut: [3],
+      near: [1, 1, 1],
+      farAgain: [3],
+    });
+  });
+
+  it("updates the far tier's world-wide marker draw when markers change and keeps it when they don't", () => {
+    const backend = backendWithPalette();
+    const near = { box: markerBox(0), kind: "joined" } as const;
+    const far = { box: markerBox(3 * CHUNK_LDU), kind: "open" } as const;
+    backend.setMarkers([near, far]);
+    backend.plan.prepare(planScale(1, 20));
+    const [overlays] = backend.plan.root.children;
+    const world = () =>
+      (overlays?.children ?? [])
+        .filter((group) => group.visible)
+        .flatMap((group) => group.children)
+        .filter((mesh) => (mesh as Mesh).geometry.hasAttribute("markerBox")) as Mesh[];
+    const [first] = world();
+    backend.setMarkers([
+      { ...near, box: { ...near.box } },
+      { ...far, box: { ...far.box } },
+    ]);
+    const [unchanged] = world();
+    backend.setMarkers([
+      near,
+      { ...far, kind: "mismatch" },
+      { box: markerBox(6 * CHUNK_LDU), kind: "flush" },
+    ]);
+    const [changed] = world();
+    const geometry = changed?.geometry as InstancedBufferGeometry | undefined;
+    const colors = Array.from(geometry?.getAttribute("markerColor").array ?? []);
+    const [red = 0, green = 0, blue = 0] = new Color(0xe0202a).toArray();
+
+    expect({
+      keptWhenUnchanged: unchanged === first,
+      draws: world().length,
+      count: geometry?.instanceCount,
+      showsChangedKind: colors.some(
+        (_, i) =>
+          i % 4 === 0 &&
+          Math.abs((colors[i] ?? 0) - red) < 1e-6 &&
+          Math.abs((colors[i + 1] ?? 0) - green) < 1e-6 &&
+          Math.abs((colors[i + 2] ?? 0) - blue) < 1e-6,
+      ),
+    }).toEqual({
+      keptWhenUnchanged: true,
+      draws: 1,
+      count: 3,
+      showsChangedKind: true,
+    });
+  });
+
+  it("draws every edge marker as one instanced draw, at its box's top in its kind's colour", () => {
     const backend = backendWithPalette();
     backend.setMarkers([
       { box: markerBox(0), kind: "joined" },
@@ -484,8 +621,6 @@ describe("the plan scene", () => {
     ]);
     const [overlays] = backend.plan.root.children;
     const [markers] = overlays?.children ?? [];
-    backend.plan.prepare(planScale(1, 1));
-    const shownWhileSmall = markers?.visible;
     backend.plan.prepare(planScale(ZOOMED_IN_PX, 1));
     const meshes = markers?.children ?? [];
     const geometry = (meshes[0] as Mesh | undefined)?.geometry as InstancedBufferGeometry;
@@ -496,13 +631,11 @@ describe("the plan scene", () => {
     ]);
 
     expect({
-      shownWhileSmall,
       shown: markers?.visible,
       draws: meshes.length,
       count: geometry.instanceCount,
       colors,
     }).toEqual({
-      shownWhileSmall: true,
       shown: true,
       draws: 1,
       count: 4,
@@ -864,6 +997,34 @@ describe("the plan scene", () => {
     });
   });
 
+  it("draws the faded track of a level below the chosen one under the chosen level, and the faded track of a level above it over the chosen level", () => {
+    const backend = new ThreeSceneBackend();
+    backend.setPalette(palette());
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.setChunk(7, {
+      ...chunkWithStuds(0, []),
+      count: 3,
+      partIndex: Uint16Array.of(0, 0, 0),
+      colorIndex: Uint16Array.of(0, 0, 0),
+      matrices: Float32Array.from([...raisedTo(0), ...raisedTo(72), ...raisedTo(144)]),
+    });
+    backend.plan.setLevelBand(72, 144);
+    backend.plan.prepare(planScale(1, 1));
+    const orders = new Map<number, number>();
+    for (const draw of meshesOf(backend)) {
+      if (!(draw instanceof LineSegments)) continue;
+      const ys = draw.geometry.getAttribute("position").array.filter((_, i) => i % 3 === 1);
+      const level = Math.min(...ys);
+      orders.set(level, Math.min(orders.get(level) ?? Number.POSITIVE_INFINITY, draw.renderOrder));
+    }
+    const lower = orders.get(TRACK_TOP_LDU) ?? Number.NaN;
+    const chosen = orders.get(72 + TRACK_TOP_LDU) ?? Number.NaN;
+    const upper = orders.get(144 + TRACK_TOP_LDU) ?? Number.NaN;
+
+    expect(lower).toBeLessThan(chosen);
+    expect(chosen).toBeLessThan(upper);
+  });
+
   it("hides the studs of a laid part no model owns until that part's mesh arrives", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
@@ -952,7 +1113,7 @@ describe("the plan scene", () => {
     backend.expectMesh(0, "detailed");
     backend.plan.setPartLines(0, laidTrackLines());
     backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
-    backend.setChunk(7, chunkWithStuds(0, []));
+    backend.setChunk(chunkKey(2, -3), chunkWithStuds(0, []));
     const shown = () =>
       backend.plan.standIns.children.flatMap((batch) =>
         batch.children.filter((child): child is Mesh => child instanceof Mesh && child.visible),
@@ -974,6 +1135,27 @@ describe("the plan scene", () => {
     ]);
     const after = backend.plan.prepareStandIns() || shown() > 0;
     expect({ waiting, after }).toEqual({ waiting: true, after: false });
+  });
+
+  it("keeps a waiting laid part's stand-in when an import brings a new colour", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.expectMesh(0, "detailed");
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
+    backend.setChunk(chunkKey(0, 0), chunkWithStuds(0, []));
+    const before = backend.plan.prepareStandIns();
+    const { ldrawColors } = palette();
+    backend.setColors(
+      plasticColors(
+        Uint8Array.of(0xc9, 0x1a, 0x09, 0x00, 0x55, 0xbf, 0x12, 0x34, 0x56),
+        Uint8Array.of(255, 255, 255),
+      ),
+      ldrawColors,
+    );
+    backend.setChunk(chunkKey(1, 0), trainModel());
+    const after = backend.plan.prepareStandIns();
+    expect({ before, after }).toEqual({ before: true, after: true });
   });
 
   it("keeps a waiting model's arrived parts hidden behind its glyph until its last part settles, masking the same glyph buffers in place", () => {

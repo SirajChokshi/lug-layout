@@ -918,7 +918,7 @@ describe("a sheet fitted to one page", () => {
   });
 
   it("turns the page whichever way keeps the key on it at the largest scale, and on a page turned one way draws one scale smaller rather than split the plan from its key", () => {
-    const placements = Array.from({ length: 24 }, (_, i): SheetPlacement => ({
+    const placements = Array.from({ length: 28 }, (_, i): SheetPlacement => ({
       number: i + 1,
       name: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
       label: `3811 Baseplate 32 x 32, Green at stud ${i * 32}, 0`,
@@ -931,7 +931,7 @@ describe("a sheet fitted to one page", () => {
     }));
     const squareRoom: PlanSheet = {
       ...sheetWith(placements),
-      room: at(0, 0, 1200, 1200),
+      room: at(0, 0, 1500, 1500),
       tables: [],
     };
     const fitted = (["portrait", "landscape", "auto"] as const).map(
@@ -954,6 +954,58 @@ describe("a sheet fitted to one page", () => {
       pages: [1, 1, 1],
       auto: { widthMm: 297, heightMm: 420 },
     });
+  });
+
+  it("fits the scale to what the plan draws, not to the margin kept on every side for dimensions it doesn't write there: a 6 ft trestle's own sheet is at 1:10 on one A4 page and a 2 m table's key stays on its page, the drawing, key, legend and notes clear of each other inside the margins", () => {
+    const bounds = new DrawBounds(container.get(SHEET_TYPEFACE));
+    const sheets = (
+      [
+        [1800, 750],
+        [1000, 2000],
+      ] as const
+    ).map(([width, depth]) => {
+      const pages = composer.compose(
+        trestleSheet(width, depth),
+        { kind: "fit", paper: "a4", orientation: "auto" },
+        selection(EACH_TABLE_AREA),
+      ).pages;
+      const blocks = pages.flatMap((page) =>
+        page.items.flatMap((item) => {
+          const box = item.kind === "group" ? bounds.boxOf(item) : null;
+          return item.kind === "group" && box !== null ? [{ page, role: item.role, box }] : [];
+        }),
+      );
+      return {
+        scale: pages[0] ? scaleOf(pages[0]) : null,
+        pages: pages.length,
+        blocks: [...new Set(blocks.map(({ role }) => role))].toSorted(),
+        outside: blocks
+          .filter(
+            ({ page, box }) =>
+              !boxWithin(
+                insetBox({ x: 0, y: 0, width: page.size.widthMm, height: page.size.heightMm }, 9),
+                box,
+              ),
+          )
+          .map(({ role }) => role),
+        touching: blocks.flatMap((a, i) =>
+          blocks
+            .slice(i + 1)
+            .filter((b) => boxesOverlap(a.box, b.box))
+            .map((b) => `${a.role} and ${b.role}`),
+        ),
+      };
+    });
+
+    expect(sheets).toEqual(
+      [10, 20].map((scale) => ({
+        scale,
+        pages: 1,
+        blocks: ["drawing", "footer", "key", "legend", "notes", "title-block"],
+        outside: [],
+        touching: [],
+      })),
+    );
   });
 
   it("continues a key in its next column at a whole row, repeating the column header and the table it's listing, and never ends a column on a table's title", () => {
@@ -1052,7 +1104,7 @@ describe("a sheet fitted to one page", () => {
       rows
         .slice(1)
         .filter((row) => !row.includes("Total:"))
-        .map((row) => /^(?:\d+(?= )|Tables? .*|Not on a table.*)/u.exec(row)?.[0])
+        .map((row) => /^(?:\d+(?= \d+ )|Tables? .*|Not on a table.*)/u.exec(row)?.[0])
         .filter((row) => row !== undefined),
     ).toEqual([
       "Table 1 · Front",
@@ -1152,7 +1204,7 @@ describe("a sheet fitted to one page", () => {
 
     expect(labels).toEqual([
       "1:20 this bar measures 64 mm at 100%: 160 studs · 128 cm at 1:20; stud grid every 8 studs",
-      "1:100 this bar measures 64 mm at 100%: 800 studs · 640 cm at 1:100",
+      "1:75 this bar measures 64 mm at 100%: 600 studs · 480 cm at 1:75",
     ]);
   });
 });
@@ -2895,6 +2947,57 @@ const MY_STRAIGHT: SheetPlacement = {
 
 function straightAt(number: number, x: number, z: number): SheetPlacement {
   return { ...MY_STRAIGHT, number, rings: rectangle(x, z, 320, 160) };
+}
+
+function trestleSheet(widthMm: number, depthMm: number): PlanSheet {
+  const region: PlanRegion = {
+    ...REGION,
+    footprint: {
+      ...REGION.footprint,
+      roomWidthMm: 4000,
+      roomDepthMm: 4000,
+      tables: [
+        {
+          id: "t1",
+          name: "Yard",
+          number: 1,
+          rect: { x: 800, z: 800, width: widthMm, depth: depthMm },
+          heightMm: 750,
+        },
+      ],
+    },
+  };
+  const [table] = tableTops(region);
+  if (!table) throw new Error("the region has a table");
+  const { minX, minZ, maxX, maxZ } = table.surface;
+  const plain = sheetWith([
+    {
+      ...MY_STRAIGHT,
+      number: 1,
+      name: "27 × 3811 Baseplate 32 x 32, Green · side by side",
+      parts: 27,
+      rings: rectangle(minX, minZ, maxX - minX, maxZ - minZ),
+    },
+    {
+      ...MY_STRAIGHT,
+      number: 2,
+      name: "Track run, 46 pieces: 38 × Train Track 9V Straight, 5 × Train Track 9V Curved, 3 × Train Track 9V Switch Left",
+      parts: 46,
+      rings: rectangle(minX + 320, minZ + 320, 320, 160),
+    },
+  ]);
+  return {
+    ...plain,
+    room: mmRectInWorld(region, { x: 0, z: 0, width: 4000, depth: 4000 }),
+    tables: [table],
+    verdict: {
+      ...plain.verdict,
+      notChecked: [
+        "Aisle width (not checked for 1 table)",
+        "Spacing between parallel tracks (not checked for 46 track pieces)",
+      ],
+    },
+  };
 }
 
 const MY_COTTAGE: SheetPlacement = {

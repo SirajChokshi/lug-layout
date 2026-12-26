@@ -1,7 +1,8 @@
-import { EMPTY_COLUMN } from "@brr/catalog";
+import { AIM_X, AIM_Z, bakedAim, EMPTY_COLUMN, NO_BAKED_AIM } from "@brr/catalog";
 import {
   BOX_MAX_X,
   BOX_MAX_Z,
+  type LayoutKernel,
   BOX_MIN_X,
   BOX_MIN_Z,
   BOX_STRIDE,
@@ -50,7 +51,9 @@ import { CellWindowIndex } from "./cell-window-index.ts";
 import { BOX_FLOATS, writeLocalBox, type LocalBox } from "./local-box.ts";
 import { partBoxGridOf } from "./part-box-grid.ts";
 import { PlanChunks } from "./plan-chunks.ts";
+import { BuilderPaint, UNPAINTED_INDEX } from "../contributors/builder-paint.ts";
 import { PlanShapes } from "./plan-shapes.ts";
+import { NO_PREBUILT_TABLES, type PrebuiltSource } from "../layout/model-tables.ts";
 import { PlaceableCopies } from "./placeable-copies.ts";
 import type { TopsListener } from "../layout/kernel-roads.ts";
 import {
@@ -69,6 +72,8 @@ function identifiedEdge(ldu: number): number {
   return Math.abs(sixteenths - whole) <= IDENTIFIED_SIXTEENTHS ? whole / SIXTEENTHS_PER_LDU : ldu;
 }
 
+export type LevelHold = (bottomLdu: number) => boolean;
+
 export interface PlacedModel {
   readonly id: number;
   readonly order: number;
@@ -86,14 +91,26 @@ export interface PlacedModel {
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
   meetings: Float64Array;
-  rayHit(ray: Float64Array): number;
-  rayHitPart(ray: Float64Array): number;
-  rayHitRange(ray: Float64Array, out: Float64Array): void;
+  rayHit(ray: Float64Array, holds?: LevelHold | null): number;
+  onLevel(holds: LevelHold): boolean;
+  supports(floorLdu: number): boolean;
+  bearsOnLevel(topLdu: number, holds: LevelHold, floorLdu: number): boolean;
+  seatsOnLevel(
+    xLdu: number,
+    yLdu: number,
+    zLdu: number,
+    holds: LevelHold,
+    floorLdu: number,
+  ): boolean;
+  rayHitPart(ray: Float64Array, holds?: LevelHold | null): number;
+  rayHitRange(ray: Float64Array, out: Float64Array, holds?: LevelHold | null): void;
   aimedTop(
     ray: Float64Array,
     ground: Float64Array,
     out: Float64Array,
     without?: ReadonlySet<number>,
+    holds?: LevelHold | null,
+    floorLdu?: number,
   ): boolean;
   worldPartBoxes(): Float64Array;
   meetsInPlan(box: WorldBox): boolean;
@@ -115,6 +132,8 @@ export interface PlanFootprint {
 }
 
 export type LayerVisibility = Pick<LayerTable, "isHidden">;
+
+const UNLAYERED = 0;
 
 const NO_CARRIED_TRACK: CarriedTrackSource = () => null;
 export const NO_INSTANCES: ReadonlySet<number> = new Set();
@@ -750,6 +769,8 @@ function closedAround(
   return true;
 }
 
+const AIM_SCRATCH = new Float64Array(2);
+
 class PlacedEntry implements PlacedModel {
   readonly chunks = new TouchedChunks();
   columnsIndexedIn = -1;
@@ -759,6 +780,8 @@ class PlacedEntry implements PlacedModel {
   readonly carried: CarriedTrack | null;
   readonly facts = new Int32Array(FACT_STRIDE);
   meetings = NO_MEETINGS;
+  awayParts: Uint8Array | null = null;
+  awayStuds: Uint8Array | null = null;
   readonly box: WorldBox;
   readonly pose: LatticePose;
   readonly x: number;
@@ -1069,20 +1092,82 @@ class PlacedEntry implements PlacedModel {
     };
   }
 
-  rayHit(ray: Float64Array): number {
-    this.rayHitRange(ray, firstBoxHit);
+  rayHit(ray: Float64Array, holds: LevelHold | null = null): number {
+    this.nearestPartOnRay(ray, firstBoxHit, holds);
     return firstBoxHit[0] ?? Number.POSITIVE_INFINITY;
   }
 
-  rayHitPart(ray: Float64Array): number {
-    return this.nearestPartOnRay(ray, firstBoxHit);
+  onLevel(holds: LevelHold): boolean {
+    const boxes = this.placeable.partBoxes;
+    if (boxes.length === 0) return holds(this.yLdu);
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (holds(this.yLdu + (boxes[b + 1] ?? 0))) return true;
+    }
+    return false;
   }
 
-  rayHitRange(ray: Float64Array, out: Float64Array): void {
-    this.nearestPartOnRay(ray, out);
+  rayHitPart(ray: Float64Array, holds: LevelHold | null = null): number {
+    return this.nearestPartOnRay(ray, firstBoxHit, holds);
   }
 
-  private nearestPartOnRay(ray: Float64Array, out: Float64Array): number {
+  bearsOnLevel(topLdu: number, holds: LevelHold, floorLdu: number): boolean {
+    const boxes = this.placeable.partBoxes;
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      const bottom = this.yLdu + (boxes[b + 1] ?? 0);
+      const top = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
+      if (topLdu <= bottom || topLdu > this.yLdu + (boxes[b + 4] ?? 0)) continue;
+      if (holds(bottom) || top === floorLdu) return true;
+    }
+    return boxes.length === 0;
+  }
+
+  seatsOnLevel(
+    xLdu: number,
+    yLdu: number,
+    zLdu: number,
+    holds: LevelHold,
+    floorLdu: number,
+  ): boolean {
+    const boxes = this.placeable.partBoxes;
+    const x = this.localX(xLdu, zLdu);
+    const z = this.localZ(xLdu, zLdu);
+    const y = yLdu - this.yLdu;
+    let owner = -1;
+    let gap = Number.POSITIVE_INFINITY;
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (x < (boxes[b] ?? 0) || x > (boxes[b + 3] ?? 0)) continue;
+      if (z < (boxes[b + 2] ?? 0) || z > (boxes[b + 5] ?? 0)) continue;
+      if (y < (boxes[b + 1] ?? 0) || y > (boxes[b + 4] ?? 0)) continue;
+      const off = Math.abs(this.restTop(boxes[b + 4] ?? 0) - y);
+      if (off < gap) {
+        gap = off;
+        owner = b;
+      }
+    }
+    if (owner < 0) return holds(yLdu);
+    return (
+      holds(this.yLdu + (boxes[owner + 1] ?? 0)) ||
+      this.yLdu + this.restTop(boxes[owner + 4] ?? 0) === floorLdu
+    );
+  }
+
+  supports(floorLdu: number): boolean {
+    const boxes = this.placeable.partBoxes;
+    for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (this.yLdu + this.restTop(boxes[b + 4] ?? 0) === floorLdu) return true;
+    }
+    return false;
+  }
+
+  rayHitRange(ray: Float64Array, out: Float64Array, holds: LevelHold | null = null): void {
+    this.nearestPartOnRay(ray, out, holds);
+  }
+
+  private nearestPartOnRay(
+    ray: Float64Array,
+    out: Float64Array,
+    holds: LevelHold | null = null,
+  ): number {
     out[0] = Number.POSITIVE_INFINITY;
     out[1] = Number.POSITIVE_INFINITY;
     const box = this.box;
@@ -1097,6 +1182,7 @@ class PlacedEntry implements PlacedModel {
     const { cos, sin } = this;
     let nearest = NO_PART_HIT;
     for (let b = 0; b < boxes.length; b += BOX_FLOATS) {
+      if (holds !== null && !holds(this.yLdu + (boxes[b + 1] ?? 0))) continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
       const hiX = boxes[b + 3] ?? 0;
@@ -1131,6 +1217,8 @@ class PlacedEntry implements PlacedModel {
     ground: Float64Array,
     out: Float64Array,
     without: ReadonlySet<number> = NO_INSTANCES,
+    holds: LevelHold | null = null,
+    floorLdu = Number.NaN,
   ): boolean {
     const box = this.box;
     const bounds = rayBounds;
@@ -1148,6 +1236,12 @@ class PlacedEntry implements PlacedModel {
     let found = false;
     for (let b = 0, instance = 0; b < boxes.length; b += BOX_FLOATS, instance++) {
       if (without.has(instance)) continue;
+      if (
+        holds !== null &&
+        !holds(this.yLdu + (boxes[b + 1] ?? 0)) &&
+        this.yLdu + this.restTop(boxes[b + 4] ?? 0) !== floorLdu
+      )
+        continue;
       const loX = boxes[b] ?? 0;
       const loZ = boxes[b + 2] ?? 0;
       const hiX = boxes[b + 3] ?? 0;
@@ -1175,7 +1269,12 @@ class PlacedEntry implements PlacedModel {
       const t = rayRange[0] ?? 0;
       if (found && t >= (out[0] ?? 0)) continue;
       out[0] = t;
-      out[1] = this.yLdu + this.restTop(boxes[b + 4] ?? 0);
+      AIM_SCRATCH[AIM_X] = cos * (groundX - this.x) - sin * (groundZ - this.z);
+      AIM_SCRATCH[AIM_Z] = sin * (groundX - this.x) + cos * (groundZ - this.z);
+      const aim = bakedAim(this.placeable.cells, instance, AIM_SCRATCH);
+      out[1] =
+        this.yLdu +
+        this.restTop(aim === NO_BAKED_AIM ? (boxes[b + 4] ?? 0) : aim / SIXTEENTHS_PER_LDU);
       const entersTop = !overGround || t === (top - (ray[1] ?? 0)) / (ray[4] ?? 0);
       out[2] = entersTop ? ON_TOP_FACE : THROUGH_SIDE;
       found = true;
@@ -1259,6 +1358,7 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
+      if (this.awayParts?.[i] === 1) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1281,7 +1381,7 @@ class PlacedEntry implements PlacedModel {
     let slot = firstSlot;
     for (let n = bucket.firstAt(row); n < end; n++) {
       const i = bucket.instanceAt(n);
-      if (this.isStudCulled(i, footprints, columns)) continue;
+      if (this.awayStuds?.[i] === 1 || this.isStudCulled(i, footprints, columns)) continue;
       this.writeInstance(matrices, i, chunkX, chunkZ, target, slot);
       selected[slot++] = i;
     }
@@ -1431,6 +1531,7 @@ export type PlacedModels = Pick<PlacedChunks, "models" | "version">;
 
 export class PlacedChunks {
   private readonly entries: PlacedEntry[] = [];
+  private readonly entriesById = new Map<number, PlacedEntry>();
   private readonly copies = new PlaceableCopies();
   private changes = 0;
   private readonly live = new Set<PlacedEntry>();
@@ -1442,7 +1543,11 @@ export class PlacedChunks {
   private readonly byBoxChunk = new Map<number, Map<number, PlacedEntry[]>>();
   private readonly overEdges = new Float64Array(BOX_STRIDE);
   private readonly chunkOrigins = new Map<number, readonly [number, number]>();
-  private readonly planShapes = new PlanShapes();
+  private readonly planShapes: PlanShapes;
+
+  useLayoutKernel(kernel: LayoutKernel): void {
+    this.planShapes.useKernel(kernel);
+  }
   private readonly chunkStuds = new Map<number, ChunkStuds>();
   private nextId = 0;
   private nextOrder = 0;
@@ -1486,6 +1591,7 @@ export class PlacedChunks {
 
   private readonly planChunks: PlanChunks;
   private readonly scratch = new ChunkScratch();
+  private paint = new BuilderPaint();
   private readonly chunkEntries: Array<PlacedEntry | undefined> = [];
   private chunkEntryCount = 0;
   private readonly collectDrawn = (entry: PlacedEntry): void => {
@@ -1496,8 +1602,11 @@ export class PlacedChunks {
     private readonly backend: ISceneBackend,
     plan: IPlanSceneBackend,
     private readonly carriedTrack: CarriedTrackSource = NO_CARRIED_TRACK,
+    kernel: LayoutKernel | null = null,
+    prebuilt: PrebuiltSource = NO_PREBUILT_TABLES,
   ) {
     this.planChunks = new PlanChunks(plan);
+    this.planShapes = new PlanShapes(kernel, prebuilt);
   }
 
   private farModelOf(placeable: Placeable): number | null {
@@ -1522,12 +1631,70 @@ export class PlacedChunks {
     return this.rebuild([...keys].toSorted((a, b) => a - b));
   }
 
+  private drawnFarModel(entry: PlacedEntry): number | null {
+    const { handle } = entry;
+    if (entry.awayParts) return null;
+    return this.paint.indexOf(handle.owner, handle.group) === UNPAINTED_INDEX
+      ? this.farModelOf(entry.placeable)
+      : null;
+  }
+
+  usePaint(paint: BuilderPaint): RebuildReport {
+    this.paint = paint;
+    const keys = new Set<number>();
+    for (const entry of this.entries) {
+      if (!entry.drawn) continue;
+      this.showFarModel(entry);
+      entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+    }
+    return this.rebuild([...keys].toSorted((a, b) => a - b));
+  }
+
   private showFarModel(entry: PlacedEntry): void {
-    const farModel = this.farModelOf(entry.placeable);
+    const farModel = this.drawnFarModel(entry);
     this.backend.setFarModel(
       entry.id,
       farModel === null ? null : entry.farModelPlacement(farModel),
     );
+  }
+
+  sendAway(away: ReadonlyMap<PlacedModel, ReadonlySet<number>>): RebuildReport {
+    const keys = new Set<number>();
+    for (const entry of this.entries) {
+      const instances = away.get(entry);
+      if (!instances && !entry.awayParts) continue;
+      if (instances) {
+        const parts = new Uint8Array(entry.placeable.parts.count);
+        for (const instance of instances) if (instance < parts.length) parts[instance] = 1;
+        entry.awayParts = parts;
+        const owners = entry.placeable.studs.part;
+        const studs = new Uint8Array(entry.placeable.studs.count);
+        if (!owners) {
+          entry.awayStuds = studs;
+          if (entry.drawn) this.showFarModel(entry);
+          entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+          continue;
+        }
+        for (let s = 0; s < studs.length; s++) studs[s] = parts[owners[s] ?? parts.length] ?? 0;
+        entry.awayStuds = studs;
+      } else {
+        entry.awayParts = null;
+        entry.awayStuds = null;
+      }
+      if (entry.drawn) this.showFarModel(entry);
+      entry.addRebuildKeys(keys, this.hasAntiStudCovers);
+    }
+    return this.rebuild([...keys].toSorted((a, b) => a - b));
+  }
+
+  awayCounts(): { parts: number; studs: number } {
+    let parts = 0;
+    let studs = 0;
+    for (const entry of this.entries) {
+      parts += entry.awayParts?.reduce((sum, away) => sum + away, 0) ?? 0;
+      studs += entry.awayStuds?.reduce((sum, away) => sum + away, 0) ?? 0;
+    }
+    return { parts, studs };
   }
 
   showLayers(visibility: LayerVisibility): RebuildReport {
@@ -1557,6 +1724,14 @@ export class PlacedChunks {
     return this.entries;
   }
 
+  layerOfModel(id: number): number {
+    return this.entriesById.get(id)?.handle.layer ?? UNLAYERED;
+  }
+
+  shownModels(): ReadonlyArray<PlacedModel> {
+    return this.entries.filter((entry) => entry.drawn);
+  }
+
   copiesOf(placeable: Placeable): number {
     return this.copies.count(placeable);
   }
@@ -1582,6 +1757,10 @@ export class PlacedChunks {
       added.push(entry);
     }
     return { added, removed, report: this.rebuild(touched) };
+  }
+
+  forgetShapes(id: string): void {
+    this.planShapes.forget(id);
   }
 
   replacePlaceable(previous: Placeable, next: Placeable): ViewUpdate {
@@ -1766,6 +1945,7 @@ export class PlacedChunks {
     this.chunkStuds.clear();
     this.planChunks.clear();
     this.entries.length = 0;
+    this.entriesById.clear();
     this.copies.clear();
     this.changes++;
   }
@@ -1789,6 +1969,7 @@ export class PlacedChunks {
     );
     entry.drawn = this.drawable(entry);
     this.entries.push(entry);
+    this.entriesById.set(entry.id, entry);
     this.copies.add(placeable);
     this.changes++;
     if (entry.drawn && this.farModelOf(placeable) !== null) this.showFarModel(entry);
@@ -1845,11 +2026,24 @@ export class PlacedChunks {
     }
   }
 
+  placementOf(handle: PlacementHandle): PlacementRef | null {
+    for (const entry of this.byChunk.get(handle.chunkKey) ?? []) {
+      if (entry.handle.slot === handle.slot && entry.handle.generation === handle.generation)
+        return entry.placement;
+    }
+    for (const entry of this.byFootprintChunk.get(handle.chunkKey) ?? []) {
+      if (entry.handle.slot === handle.slot && entry.handle.generation === handle.generation)
+        return entry.placement;
+    }
+    return null;
+  }
+
   private detach(handle: PlacementHandle): PlacedEntry {
     const index = this.entries.findIndex((entry) => entry.handle === handle);
     const entry = this.entries[index];
     if (!entry) throw new Error("placement is not in this world view");
     this.entries.splice(index, 1);
+    this.entriesById.delete(entry.id);
     this.copies.remove(entry.placeable);
     this.changes++;
     this.live.delete(entry);
@@ -1924,12 +2118,13 @@ export class PlacedChunks {
       const { parts, studs: placedStuds } = entry.placeable;
       const firstPart = partSlot;
       partSlot = entry.writeParts(row, chunkX, chunkZ, matrices, partSlot, selectedParts);
-      const voxel = this.farModelOf(entry.placeable) === null ? 0 : 1;
+      const painted = this.paint.indexOf(entry.handle.owner, entry.handle.group);
+      const voxel = this.drawnFarModel(entry) === null ? 0 : 1;
       const owner = this.planChunks.ownerOf(entry.placeable, entry.id);
       for (let slot = firstPart; slot < partSlot; slot++) {
         const i = selectedParts[slot] ?? 0;
         partIndex[slot] = parts.partIndex[i] ?? 0;
-        colorIndex[slot] = parts.colorIndex[i] ?? 0;
+        colorIndex[slot] = painted === UNPAINTED_INDEX ? (parts.colorIndex[i] ?? 0) : painted;
         voxelized[slot] = voxel;
         owners[slot] = owner;
       }
@@ -1947,7 +2142,8 @@ export class PlacedChunks {
       for (let slot = firstStud; slot < studSlot; slot++) {
         const i = selectedStuds[slot] ?? 0;
         studs.primitiveIndex[slot] = placedStuds.primitiveIndex[i] ?? 0;
-        studs.colorIndex[slot] = placedStuds.colorIndex[i] ?? 0;
+        studs.colorIndex[slot] =
+          painted === UNPAINTED_INDEX ? (placedStuds.colorIndex[i] ?? 0) : painted;
         const studPart = studPartsOf(placedStuds)?.[i];
         studOwners[slot] =
           owner !== 0
@@ -1960,9 +2156,9 @@ export class PlacedChunks {
     for (let e = 0; e < entryCount; e++) entries[e] = undefined;
     chunk.originX = chunkX * CHUNK_LDU;
     chunk.originZ = chunkZ * CHUNK_LDU;
-    chunk.count = partCount;
+    chunk.count = partSlot;
     studs.count = studSlot;
-    if (partCount === 0 && studSlot === 0) {
+    if (partSlot === 0 && studSlot === 0) {
       this.backend.deleteChunk(key);
       this.chunkStuds.delete(key);
       return chunk;

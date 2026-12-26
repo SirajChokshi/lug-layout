@@ -29,3 +29,11 @@ export function zoneContains(outline: ZoneOutline, x: number, z: number): boolea
   }
   return inside;
 }
+
+export function cornersInLine(outline: ZoneOutline): boolean {
+  const [ax = 0, az = 0] = outline[0] ?? [];
+  const [bx = ax, bz = az] = outline.find(([x, z]) => x !== ax || z !== az) ?? [];
+  const alongX = BigInt(bx - ax);
+  const alongZ = BigInt(bz - az);
+  return outline.every(([x, z]) => alongX * BigInt(z - az) === alongZ * BigInt(x - ax));
+}

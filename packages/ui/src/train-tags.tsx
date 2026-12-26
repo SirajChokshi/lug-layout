@@ -5,9 +5,11 @@ import {
   PROJECTION_FLOATS,
   STUD_LDU,
   type ITrainPlay,
+  type PlayRouteLines,
   type PlayTrainView,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { passNavigationToCanvas } from "./canvas-navigation.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 
@@ -131,6 +133,67 @@ function Tag({
   );
 }
 
+const ROUTE_COLOURS = 4;
+
+function placeRouteLines(
+  play: ITrainPlay,
+  layer: SVGSVGElement,
+  routes: PlayRouteLines,
+  points: Float64Array,
+): void {
+  play.projectRouteLines(points);
+  const width = layer.clientWidth;
+  const height = layer.clientHeight;
+  const nodes = layer.children;
+  for (let l = 0; l < routes.lines.length; l++) {
+    const line = routes.lines[l];
+    const node = nodes[l];
+    if (!line || !(node instanceof SVGPolylineElement)) continue;
+    let visible = true;
+    for (let k = 0; k < line.count; k++) {
+      const o = (line.first + k) * PROJECTION_FLOATS;
+      if (points[o + PROJECTED_IN_VIEW] !== 1) visible = false;
+      const at = node.points.getItem(k);
+      at.x = (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
+      at.y = ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
+    }
+    const shown = visible ? "visible" : "hidden";
+    if (node.getAttribute("visibility") !== shown) node.setAttribute("visibility", shown);
+  }
+}
+
+function TrainRoutes({ play }: { readonly play: ITrainPlay }) {
+  const routes = play.routeLines();
+  const layerRef = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const layer = layerRef.current;
+    if (!layer || routes.lines.length === 0) return;
+    const points = new Float64Array(routes.points * PROJECTION_FLOATS);
+    let frame = 0;
+    const tick = (): void => {
+      placeRouteLines(play, layer, routes, points);
+      frame = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(frame);
+  }, [play, routes]);
+  if (routes.lines.length === 0) return null;
+  return (
+    <svg className="train-routes" ref={layerRef} aria-hidden="true">
+      {routes.lines.map((line) => (
+        <polyline
+          key={line.first}
+          className="train-route-line"
+          data-train={line.train}
+          data-colour={line.train % ROUTE_COLOURS}
+          points={Array.from({ length: line.count }, () => "0,0").join(" ")}
+          visibility="hidden"
+        />
+      ))}
+    </svg>
+  );
+}
+
 export function TrainTags({ play }: { readonly play: ITrainPlay }) {
   const { status, trains, driven } = usePlaySnapshot(play);
   const layerRef = useRef<SVGSVGElement>(null);
@@ -146,16 +209,23 @@ export function TrainTags({ play }: { readonly play: ITrainPlay }) {
       frame = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    const releaseNavigation = passNavigationToCanvas(layer);
+    return () => {
+      cancelAnimationFrame(frame);
+      releaseNavigation();
+    };
   }, [play, count]);
   if (count === 0) return null;
   return (
-    <svg className="train-tags" ref={layerRef} role="group" aria-label="Trains on the table">
-      {trains
-        .toSorted((a, b) => Number(a.index === driven) - Number(b.index === driven))
-        .map((train) => (
-          <Tag key={train.index} play={play} train={train} driven={train.index === driven} />
-        ))}
-    </svg>
+    <>
+      <TrainRoutes play={play} />
+      <svg className="train-tags" ref={layerRef} role="group" aria-label="Trains on the table">
+        {trains
+          .toSorted((a, b) => Number(a.index === driven) - Number(b.index === driven))
+          .map((train) => (
+            <Tag key={train.index} play={play} train={train} driven={train.index === driven} />
+          ))}
+      </svg>
+    </>
   );
 }
