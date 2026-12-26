@@ -331,6 +331,10 @@ function bestBy<T extends object>(candidates: ReadonlyArray<T>, cost: (candidate
 
 const MOST_SHRINK_FOR_THE_KEY = 2;
 
+function largerScales(denominator: number): number[] {
+  return SHEET_SCALE_DENOMINATORS.filter((larger) => larger < denominator).toReversed();
+}
+
 function nextScaleDown(denominator: number): number | null {
   const at = SHEET_SCALE_DENOMINATORS.indexOf(denominator);
   const next = at < 0 ? undefined : SHEET_SCALE_DENOMINATORS[at + 1];
@@ -391,9 +395,12 @@ function drawnNotes(drawing: SheetDrawing): DrawnNotes {
   };
 }
 
-interface FittedScale {
-  readonly denominator: number;
+interface SizedDrawing {
   readonly drawing: SheetDrawing;
+  readonly drawn: Box;
+}
+
+interface FittedScale extends SizedDrawing {
   readonly legend: Legend;
 }
 
@@ -642,6 +649,7 @@ export class SheetComposer implements ISheetComposer {
           [],
         );
     const extentAt = this.drawings.extents(job.sheet, job.layers, job.drawing);
+    const drawnAt = this.sizedDrawings(job);
     const candidates: FitCandidate[] = orientationsFor(choice).flatMap((orientation) => {
       const page = paperPage(paper, orientation);
       const longest = this.legend(job, [], WITH_NOTES);
@@ -659,9 +667,14 @@ export class SheetComposer implements ISheetComposer {
         const largestWith = (legend: Block): FittedScale | null => {
           const area = areaOf(legend);
           if (!(area.height > 0)) return null;
-          const denominator = largestFittingScale((n) => fits(extentAt(n), area));
-          const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.drawing);
-          return { denominator, drawing, legend: legendFor(drawing) };
+          const withMargins = largestFittingScale((n) => fits(extentAt(n), area));
+          let fitted = drawnAt(withMargins);
+          for (const denominator of largerScales(withMargins)) {
+            const larger = drawnAt(denominator);
+            if (!fits(larger.drawn, area)) break;
+            fitted = larger;
+          }
+          return { ...fitted, legend: legendFor(fitted.drawing) };
         };
         const withoutNotes = largestWith(legends.withoutNotes);
         const largest =
@@ -669,7 +682,7 @@ export class SheetComposer implements ISheetComposer {
             ? withoutNotes
             : largestWith(legends.withNotes);
         if (largest === null) return [];
-        const candidate = ({ denominator, drawing, legend }: FittedScale): FitCandidate => {
+        const showing = ({ drawing, legend }: FittedScale, shown: Box): FitCandidate => {
           const first = this.bodyPage(
             job,
             "sheet",
@@ -679,26 +692,36 @@ export class SheetComposer implements ISheetComposer {
             drawing,
             {
               overlay: [],
-              origin: [drawing.extent.x, drawing.extent.y],
-              size: { widthMm: drawing.extent.width, heightMm: drawing.extent.height },
+              origin: [shown.x, shown.y],
+              size: { widthMm: shown.width, heightMm: shown.height },
             },
             arrangement,
           );
           return {
             arrangement,
             page,
-            denominator,
+            denominator: drawing.denominator,
             keyed: this.withKey(job, page, first, drawnNotes(drawing)),
           };
         };
-        const atLargest = candidate(largest);
-        const smaller = nextScaleDown(largest.denominator);
-        if (atLargest.keyed.keyPages <= 1 || smaller === null) return [atLargest];
-        const drawing = this.drawings.draw(job.sheet, smaller, job.layers, job.drawing);
-        const legend = legendFor(drawing);
-        return fits(drawing.extent, areaOf(legend))
-          ? [atLargest, candidate({ denominator: smaller, drawing, legend })]
-          : [atLargest];
+        const laidOutAt = (scale: FittedScale): FitCandidate[] => {
+          const { drawing, drawn } = scale;
+          const area = areaOf(scale.legend);
+          const withMargins = fits(drawing.extent, area) ? [showing(scale, drawing.extent)] : [];
+          const settled = withMargins.some(({ keyed }) => keyed.pages.length === 1);
+          const trimmed =
+            drawn.width < drawing.extent.width || drawn.height < drawing.extent.height;
+          return !settled && trimmed && fits(drawn, area)
+            ? [...withMargins, showing(scale, drawn)]
+            : withMargins;
+        };
+        const fitting = laidOutAt(largest);
+        const atLargest = fitting.length > 0 ? fitting : [showing(largest, largest.drawing.extent)];
+        const smaller = nextScaleDown(largest.drawing.denominator);
+        if (atLargest.some(({ keyed }) => keyed.keyPages <= 1) || smaller === null)
+          return atLargest;
+        const sized = drawnAt(smaller);
+        return [...atLargest, ...laidOutAt({ ...sized, legend: legendFor(sized.drawing) })];
       });
     });
     const best = bestBy(candidates, (candidate) => candidate.denominator).denominator;
@@ -713,6 +736,21 @@ export class SheetComposer implements ISheetComposer {
       (candidate) =>
         candidate.keyed.pages.length + (candidate.arrangement === "legend-beside" ? 0 : 0.5),
     ).keyed.pages;
+  }
+
+  private sizedDrawings(job: SheetJob): (denominator: number) => SizedDrawing {
+    const made = new Map<number, SizedDrawing>();
+    return (denominator) => {
+      const known = made.get(denominator);
+      if (known) return known;
+      const drawing = this.drawings.draw(job.sheet, denominator, job.layers, job.drawing);
+      const items = drawing.layers.flatMap((layer) => layer.items);
+      const drawn =
+        this.bounds.boxOf(group("drawing", items, IDENTITY, drawing.extent)) ?? drawing.extent;
+      const sized = { drawing, drawn };
+      made.set(denominator, sized);
+      return sized;
+    };
   }
 
   private tiled(
