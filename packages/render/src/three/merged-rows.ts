@@ -2,6 +2,7 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
+  Color,
   Mesh,
   Sphere,
   type Material,
@@ -9,7 +10,11 @@ import {
 } from "three/webgpu";
 import { edgeIdOf, edgeIdOfInstance } from "./edge-ids.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
-import { MERGED_COLOR_AND_EDGE, type ColorIndexedMesh } from "./plastic-materials.ts";
+import {
+  MERGED_COLOR_AND_EDGE,
+  packedFixedColor,
+  type ColorIndexedMesh,
+} from "./plastic-materials.ts";
 import { PART_RENDER_ORDER } from "./render-orders.ts";
 
 const VECTOR_FLOATS = 3;
@@ -25,6 +30,14 @@ interface RowShape {
   readonly normals: ArrayLike<number>;
   readonly vertices: Uint32Array;
   readonly corners: Uint32Array;
+  readonly fixedColors: Uint32Array | null;
+}
+
+function fixedColorsOf(geometry: BufferGeometry, vertices: Uint32Array): Uint32Array | null {
+  if (!geometry.hasAttribute("color")) return null;
+  const linear = geometry.getAttribute("color");
+  const color = new Color();
+  return vertices.map((vertex) => packedFixedColor(color.fromBufferAttribute(linear, vertex)));
 }
 
 function drawnShapeOf(geometry: BufferGeometry): RowShape {
@@ -43,11 +56,13 @@ function drawnShapeOf(geometry: BufferGeometry): RowShape {
     }
     corners[c] = vertexOf[source] ?? 0;
   }
+  const drawn = vertices.slice(0, used);
   return {
     positions: position.array,
     normals: geometry.getAttribute("normal").array,
-    vertices: vertices.slice(0, used),
+    vertices: drawn,
     corners,
+    fixedColors: fixedColorsOf(geometry, drawn),
   };
 }
 
@@ -119,7 +134,7 @@ class MergedVertices {
     const { positions, normals, colorAndEdge, indices } = this;
     const from = shape.positions;
     const fromNormals = shape.normals;
-    const { vertices, corners } = shape;
+    const { vertices, corners, fixedColors } = shape;
     const first = this.vertex;
     for (let v = 0; v < vertices.length; v++) {
       const s = (vertices[v] ?? 0) * VECTOR_FLOATS;
@@ -141,7 +156,7 @@ class MergedVertices {
       normals[p + 1] = ny * scale;
       normals[p + 2] = nz * scale;
       const e = (first + v) * COLOR_AND_EDGE_UINTS;
-      colorAndEdge[e] = color;
+      colorAndEdge[e] = fixedColors ? (fixedColors[v] ?? 0) : color;
       colorAndEdge[e + 1] = edgeId;
     }
     const firstCorner = this.corner;
