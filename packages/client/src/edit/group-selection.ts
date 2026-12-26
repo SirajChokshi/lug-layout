@@ -51,6 +51,20 @@ export class GroupSelection {
     return [...mates, ...chosen];
   }
 
+  membersByGroup(
+    outermost: ReadonlySet<number>,
+  ): ReadonlyMap<number, ReadonlyArray<SelectionMember>> {
+    const held = new Map<number, SelectionMember[]>();
+    for (const member of this.membersOf(outermost)) {
+      const group = this.outermostOf(member);
+      if (group === null) continue;
+      const members = held.get(group);
+      if (members) members.push(member);
+      else held.set(group, [member]);
+    }
+    return held;
+  }
+
   tagged(members: ReadonlyArray<SelectionMember>): GroupMembers<PlacementRef> {
     const placements: GroupTagged<PlacementRef>[] = [];
     const pieces: GroupTagged<number>[] = [];
