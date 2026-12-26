@@ -90,7 +90,7 @@ export class BlockKeeper {
     this.blockHeldPieces = new Int32Array(blocks.blockCount);
     this.arrivals = new Uint32Array(trainCapacity);
     this.targetBlock = new Int32Array(trainCapacity).fill(NO_BLOCK);
-    this.clearAheadLdu = new Float64Array(trainCapacity);
+    this.clearAheadLdu = new Float64Array(trainCapacity).fill(Number.POSITIVE_INFINITY);
     this.heldBy = new Int32Array(trainCapacity).fill(NO_TRAIN);
     this.ringCapacity = 2 * graph.edgeCount + 8;
     this.ringEdge = new Int32Array(trainCapacity * this.ringCapacity);
@@ -265,6 +265,10 @@ export class BlockKeeper {
 
   canThrow(switchId: number): boolean {
     return this.switchHolder(switchId) === NO_TRAIN;
+  }
+
+  hasRoomAhead(train: number): boolean {
+    return (this.clearAheadLdu[train] ?? 0) > UNROUNDED_TOLERANCE_LDU;
   }
 
   heldEndIsOpen(train: number, switchStates: Uint8Array): boolean {
