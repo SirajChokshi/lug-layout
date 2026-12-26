@@ -11,6 +11,7 @@ import {
 import type { IPartRecords } from "./library-bake-store.ts";
 
 const LOADS_AT_ONCE = 12;
+const CHARACTERS_READ_AT_ONCE = 256 * 1024;
 const IDENTITY_AT_ORIGIN = "0 0 0 1 0 0 0 1 0 0 0 1";
 const INHERIT_COLOR = 16;
 const NO_PART = "";
@@ -81,10 +82,19 @@ export class RecordPrefetch {
   }
 
   async models(texts: ReadonlyArray<string>): Promise<void> {
+    let ids: string[] = [];
+    let read = 0;
     for (const text of texts) {
-      await this.turn();
-      await this.parts(this.unseenParts(text));
+      if (read >= CHARACTERS_READ_AT_ONCE) {
+        await this.parts(ids);
+        await this.turn();
+        ids = [];
+        read = 0;
+      }
+      ids.push(...this.unseenParts(text));
+      read += text.length;
     }
+    await this.parts(ids);
   }
 
   private unseenParts(text: string): string[] {

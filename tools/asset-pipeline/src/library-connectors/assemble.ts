@@ -9,6 +9,7 @@ import {
   type ConnectorPackage,
   type GithubArchive,
   type GithubMirror,
+  type LibraryConnectorsPack,
   type LibraryConnectorsPin,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
@@ -20,6 +21,7 @@ import { replaceDirectory } from "../catalog/run-directory.ts";
 import { byCodePoints } from "../code-point-order.ts";
 import { connectorPackageIssues } from "../connector-license.ts";
 import { contentAddressedName } from "../publish.ts";
+import { writeRecordPacks, type RecordPackGroups } from "../library-bake/record-packs.ts";
 
 export const LIBRARY_CONNECTORS_PIN = "tools/asset-pipeline/library-connectors.json";
 export const LIBRARY_CONNECTORS_OUT = "tools/asset-pipeline/dist/library-connectors";
@@ -48,6 +50,7 @@ export interface LibraryConnectorsInputs {
   readonly ldraw: GithubMirror;
   readonly shadow: GithubArchive;
   readonly sectionVocabulary: string;
+  readonly packs: RecordPackGroups;
 }
 
 function sha256(text: string): string {
@@ -78,6 +81,32 @@ async function writeAddressed(out: string, file: string, value: unknown): Promis
   return name;
 }
 
+function writePacks(
+  out: string,
+  groups: RecordPackGroups,
+  records: Readonly<Record<ConnectorPackage, ReadonlyMap<string, ConnectorRecordFile>>>,
+  listed: ReadonlySet<string>,
+): Promise<Pick<LibraryConnectorsIndex, "packs">> {
+  const packed = async (ids: ReadonlyArray<string>): Promise<Uint8Array> => {
+    const pack: LibraryConnectorsPack = {
+      parts: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            connectivity: records.connectivity.get(id) ?? null,
+            connectors: records.connectors.get(id) ?? null,
+          },
+        ]),
+      ),
+    };
+    return new TextEncoder().encode(JSON.stringify(pack));
+  };
+  const outside = Object.entries(groups).map(
+    ([name, { outsideBundle }]) => [name, outsideBundle.filter((id) => listed.has(id))] as const,
+  );
+  return writeRecordPacks(out, ".json", outside, packed);
+}
+
 export async function assembleLibraryConnectors(
   inputs: LibraryConnectorsInputs,
 ): Promise<LibraryConnectorsPin> {
@@ -88,7 +117,7 @@ async function assembleInto(
   out: string,
   inputs: LibraryConnectorsInputs,
 ): Promise<LibraryConnectorsPin> {
-  const { build, ldraw, shadow, sectionVocabulary } = inputs;
+  const { build, ldraw, shadow, sectionVocabulary, packs } = inputs;
   for (const pkg of PACKAGES) await mkdir(join(out, pkg), { recursive: true });
   const parts = await listings(build);
   const entries: Record<ConnectorPackage, Record<string, { file: string } | null>> = {
@@ -159,6 +188,7 @@ async function assembleInto(
         file: await writeAddressed(out, INDEX_FILES.connectivity, indexes.connectivity),
       },
       connectors: { file: await writeAddressed(out, INDEX_FILES.connectors, indexes.connectors) },
+      ...(await writePacks(out, packs, records, new Set(parts.map(({ part }) => part)))),
     }),
     LIBRARY_CONNECTORS_INDEX_FILE,
   );
