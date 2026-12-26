@@ -122,6 +122,8 @@ import {
   type TrackUnderside,
 } from "./track-support.ts";
 
+import { BuilderPaint } from "../contributors/builder-paint.ts";
+
 const WITHOUT_LAYOUT_MODULE: SolidKernel = { kernel: null };
 const RUN_INPUTS_PER_MODEL = 256;
 
@@ -232,6 +234,7 @@ export interface ITrackWorld extends PlanTrackSource {
   requestPieceMeshes(): void;
   requestLaidMeshes(): void;
   apply(change: TrackChange): RebuildReport;
+  usePaint(paint: BuilderPaint): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
   setTrackOwners(ownerOf: (model: PlacedModel) => number | undefined, settle: () => void): void;
@@ -428,6 +431,7 @@ export class TrackWorld implements ITrackWorld {
     },
   };
   private pendingRestored: TrackDrawing | null = null;
+  private paint = new BuilderPaint();
   private readonly modelTracks = new Map<string, Map<ImportedTrackContent, ModelTrackEnds>>();
   private readonly stagedTracks = new Map<string, ModelTrackInputs>();
   private kindIndex: TrackKindIndex | null = null;
@@ -494,7 +498,7 @@ export class TrackWorld implements ITrackWorld {
     @inject(PLAN_SCENE_BACKEND)
     private readonly plan: Pick<
       IPlanSceneBackend,
-      "setPartLines" | "setPartGlyph" | "setLevelGlyph"
+      "setPartLines" | "setPartGlyph" | "setLevelGlyph" | "setPaintColors"
     >,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(TRACK_NETWORK)
@@ -679,6 +683,15 @@ export class TrackWorld implements ITrackWorld {
     const chunks = track.applyTrack(change);
     this.syncLaidTrack();
     return this.redraw(track, chunks);
+  }
+
+  usePaint(paint: BuilderPaint): RebuildReport {
+    this.paint = paint;
+    this.plan.setPaintColors(paint.indices());
+    const track = this.track;
+    if (!track) return NOTHING_REBUILT;
+    track.usePaint(paint);
+    return this.redraw(track, track.chunkKeys());
   }
 
   showLayers(visibility: LayerVisibility): RebuildReport {
@@ -1550,6 +1563,7 @@ export class TrackWorld implements ITrackWorld {
       this.installedKernel,
     );
     drawing.adoptPieces(this.derived);
+    drawing.usePaint(this.paint);
     drawing.setModelMeets(this.meetsModel);
     if (this.track) drawing.useTool(this.track.activeTool);
     return drawing;

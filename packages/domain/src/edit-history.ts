@@ -66,6 +66,7 @@ export interface TrackPieceAt {
   readonly group: number | null;
   readonly color: number | null;
   readonly frame?: TrackFrame;
+  readonly owner?: number;
 }
 
 export interface LayerLocks {
@@ -680,6 +681,8 @@ export class EditHistory {
 
   relabel(
     requests: ReadonlyArray<{ readonly placement: PlacementRef; readonly labels: PlacementLabels }>,
+    track: TrackChange = NO_TRACK_CHANGE,
+    groups: GroupTableChange | null = null,
   ): AppliedEdit {
     return this.commit(
       "label",
@@ -692,6 +695,9 @@ export class EditHistory {
         } = poseOf(this.liveHandle(placement));
         return { placement, to: { ...unlabelled, ...labels } };
       }),
+      track,
+      null,
+      groups,
     );
   }
 

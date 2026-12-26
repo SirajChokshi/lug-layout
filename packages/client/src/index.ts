@@ -73,6 +73,7 @@ export type {
   EditAction,
   EditorCredits,
   EditorDump,
+  BuilderHoldings,
   EditorMode,
   EditorOptions,
   EditorSnapshot,
