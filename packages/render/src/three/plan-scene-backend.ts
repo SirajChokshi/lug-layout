@@ -973,7 +973,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   }
 
   meshesChanged(): void {
-    if (!this.band.active) return;
+    if (!this.band.active && this.openedOwners.size === 0) return;
     for (const batch of this.batches.values()) this.markDirty(batch);
   }
 
