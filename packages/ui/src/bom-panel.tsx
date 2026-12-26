@@ -419,7 +419,9 @@ export function BomPanel({
   const offersBuilders = builders.length > 0;
   const [chosenKind, setScopeKind] = useState<PanelScope>(region ? "region" : "world");
   const scopeKind =
-    (chosenKind === "plan" && !plan) || (chosenKind === "builders" && !offersBuilders)
+    (chosenKind === "plan" && !plan) ||
+    (chosenKind === "selection" && selectionLabel === null) ||
+    (chosenKind === "builders" && !offersBuilders)
       ? "world"
       : chosenKind;
   const world = source.bomWorld();
