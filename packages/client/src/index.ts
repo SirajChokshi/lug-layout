@@ -784,8 +784,14 @@ export type {
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
 export { broughtTableCount } from "./bom/brought-tables.ts";
 export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
-export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
-export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
+export { SHOPPING_SECTION_LABEL, TRACK_KIND_LABEL } from "./bom/shopping-list.ts";
+export type {
+  ShoppingGroup,
+  ShoppingList,
+  ShoppingSection,
+  TrackKindCount,
+  TrackNeeded,
+} from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   BomLine,
