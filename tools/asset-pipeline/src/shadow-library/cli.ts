@@ -12,15 +12,12 @@ import {
   type PinnedShadowArchive,
 } from "../section-vocabulary.ts";
 import {
-  publicationIndexKey,
   runPublicationCommand,
   writeOrCheckPin,
   type ServedScope,
 } from "../publication/pinned-publication.ts";
 import { assembleShadowLibrary, SHADOW_LIBRARY_OUT, SHADOW_LIBRARY_PIN } from "./assemble.ts";
-import type { R2ObjectStore } from "../r2.ts";
 import { shadowLibraryPublication } from "./publish.ts";
-import { listedStore, pacedReader } from "./transfer.ts";
 
 const toolRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const repoRoot = join(toolRoot, "..", "..");
@@ -79,13 +76,6 @@ const commands = {
   storeConfigPath,
   root: outRoot,
   readPin,
-  uploadStore: (store: R2ObjectStore, pin: ShadowLibraryPin) =>
-    listedStore(
-      store,
-      `${shadowLibraryPublication.prefix}/`,
-      publicationIndexKey(shadowLibraryPublication, pin),
-    ),
-  servedReader: pacedReader,
   describeVerified: (pin: ShadowLibraryPin, scope: ServedScope) =>
     scope === "all"
       ? `the index, its ${pin.files.shadow} shadow files, ${pin.files.patches} patch files, patch manifest and licence`

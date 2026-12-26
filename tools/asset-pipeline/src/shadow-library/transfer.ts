@@ -7,23 +7,25 @@ import { ThrottleGate } from "../throttle-gate.ts";
 const TOO_MANY_REQUESTS = 429;
 const SERVICE_UNAVAILABLE = 503;
 const HTTP_NOT_FOUND = 404;
-const MIN_RATE = 1;
-const RATE_REDUCTION = 0.7;
-const RATE_RECOVERY = 1.05;
-const RECOVERY_REQUESTS = 200;
+const INITIAL_READS = 16;
+const MIN_READS = 8;
+const MAX_READS = 64;
+const GROWTH_READS = 128;
 
 interface EncodedStore extends ObjectStore {
   has(key: string, contentEncoding?: string): Promise<boolean>;
 }
 
-export function listedStore(store: PrunableStore, prefix: string, indexKey: string): ObjectStore {
+export function listedStore(store: PrunableStore, prefix: string, indexKey: string): EncodedStore {
   const original: EncodedStore = store;
   let listing: Promise<Set<string>> | undefined;
   const wrapped: EncodedStore = {
     async has(key, contentEncoding) {
       if (contentEncoding !== undefined) return original.has(key, contentEncoding);
       if (key === indexKey) return original.has(key);
-      listing ??= store.list(prefix).then((objects) => new Set(objects.map((object) => object.key)));
+      listing ??= store
+        .list(prefix)
+        .then((objects) => new Set(objects.map((object) => object.key)));
       return (await listing).has(key);
     },
     async put(key, body, headers) {
@@ -34,71 +36,73 @@ export function listedStore(store: PrunableStore, prefix: string, indexKey: stri
   return wrapped;
 }
 
-export function pacedReader(baseUrl: string): ObjectReader {
+export function adaptiveReader(baseUrl: string): ObjectReader {
   const gate = new ThrottleGate(NETWORK.clock, BUCKET_RETRY);
-  let rate = Number.POSITIVE_INFINITY;
-  let nextAt = 0;
+  let limit = INITIAL_READS;
+  let active = 0;
+  let succeeded = 0;
   let pausedUntil = 0;
   let throttledAt = Number.NEGATIVE_INFINITY;
-  let activeSince = performance.now();
-  let succeeded = 0;
-  let sinceThrottle = 0;
+  const waiting: Array<() => void> = [];
+
+  const wake = (): void => {
+    while (active < limit && waiting.length > 0) {
+      active += 1;
+      waiting.shift()?.();
+    }
+  };
 
   return async (key) => {
     const url = publicObjectUrl(baseUrl, key);
-    const { status, bytes } = await fetchWithRetry(url, {
-      ...NETWORK,
-      policy: BUCKET_RETRY,
-      fetch: (target) =>
-        gate.send(async () => {
-          for (;;) {
-            await gate.pass();
-            const now = performance.now();
-            const turn = Math.max(pausedUntil, nextAt);
-            if (turn <= now) {
-              nextAt = Number.isFinite(rate) ? now + 1000 / rate : 0;
-              break;
+    if (active < limit) active += 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      const { status, bytes } = await fetchWithRetry(url, {
+        ...NETWORK,
+        policy: BUCKET_RETRY,
+        fetch: (target) =>
+          gate.send(async () => {
+            while (pausedUntil > performance.now()) {
+              await sleep(Math.ceil(pausedUntil - performance.now()));
             }
-            await sleep(Math.ceil(turn - now));
-          }
-          const sentAt = performance.now();
-          const response = await fetch(target);
-          const now = performance.now();
-          if (response.status === TOO_MANY_REQUESTS || response.status === SERVICE_UNAVAILABLE) {
-            const retryAfter = response.headers.get("retry-after");
-            let delay = BUCKET_RETRY.baseDelayMs;
-            if (retryAfter !== null && retryAfter.trim() !== "") {
-              const seconds = Number(retryAfter);
-              const requested = Number.isFinite(seconds)
-                ? seconds * 1000
-                : Date.parse(retryAfter) - Date.now();
-              if (Number.isFinite(requested)) {
-                delay = Math.max(delay, Math.min(requested, BUCKET_RETRY.maxDelayMs));
+            const sentAt = performance.now();
+            const response = await fetch(target);
+            const now = performance.now();
+            if (response.status === TOO_MANY_REQUESTS || response.status === SERVICE_UNAVAILABLE) {
+              const retryAfter = response.headers.get("retry-after");
+              let delay = BUCKET_RETRY.baseDelayMs;
+              if (retryAfter !== null && retryAfter.trim() !== "") {
+                const seconds = Number(retryAfter);
+                const requested = Number.isFinite(seconds)
+                  ? seconds * 1000
+                  : Date.parse(retryAfter) - Date.now();
+                if (Number.isFinite(requested)) {
+                  delay = Math.max(delay, Math.min(requested, BUCKET_RETRY.maxDelayMs));
+                }
+              }
+              pausedUntil = Math.max(pausedUntil, now + delay);
+              if (sentAt > throttledAt) {
+                throttledAt = now;
+                limit = Math.max(MIN_READS, Math.floor(limit / 2));
+                succeeded = 0;
+              }
+            } else if (sentAt > throttledAt) {
+              succeeded += 1;
+              if (succeeded >= GROWTH_READS) {
+                succeeded = 0;
+                limit = Math.min(MAX_READS, limit + INITIAL_READS);
+                wake();
               }
             }
-            pausedUntil = Math.max(pausedUntil, now + delay);
-            if (sentAt > throttledAt) {
-              const elapsed = Math.max(1, sentAt - activeSince);
-              const observed = Math.max(MIN_RATE, (succeeded * 1000) / elapsed);
-              rate = Math.max(MIN_RATE, Math.min(rate, observed) * RATE_REDUCTION);
-              throttledAt = now;
-              sinceThrottle = 0;
-              succeeded = 0;
-            }
-            activeSince = pausedUntil;
-          } else if (sentAt > throttledAt) {
-            succeeded += 1;
-            sinceThrottle += 1;
-            if (Number.isFinite(rate) && sinceThrottle >= RECOVERY_REQUESTS) {
-              rate *= RATE_RECOVERY;
-              sinceThrottle = 0;
-            }
-          }
-          return response;
-        }),
-    });
-    if (status === HTTP_NOT_FOUND) return undefined;
-    if (bytes === null) throw new Error(`GET ${url} failed with ${status}`);
-    return bytes;
+            return response;
+          }),
+      });
+      if (status === HTTP_NOT_FOUND) return undefined;
+      if (bytes === null) throw new Error(`GET ${url} failed with ${status}`);
+      return bytes;
+    } finally {
+      active -= 1;
+      wake();
+    }
   };
 }

@@ -43,10 +43,16 @@ export interface Publication<TPin> {
   readonly indexFile: string;
   readonly leafNoun: string;
   readonly rebuildCommand: string;
-  readonly concurrency?: number;
+  readonly transfers?: PublicationTransfers<TPin>;
   pinnedIndex(pin: TPin): PinnedIndex;
   list(file: string, bytes: Uint8Array, pin: TPin): IndexListing;
   contentType(file: string): string;
+}
+
+export interface PublicationTransfers<TPin> {
+  readonly concurrency: number;
+  uploadStore(store: R2ObjectStore, pin: TPin): ObjectStore;
+  read(baseUrl: string): ObjectReader;
 }
 
 export type ServedScope = "indexes" | "all";
@@ -228,7 +234,7 @@ export async function uploadPublication<TPin>(
         uploaded += 1;
       else present += 1;
     },
-    publication.concurrency,
+    publication.transfers?.concurrency,
   );
   const key = publicationIndexKey(publication, pin);
   if (await putIfAbsent(publication, store, key, publication.indexFile, index)) uploaded += 1;
@@ -295,7 +301,7 @@ export async function verifyServedPublication<TPin>(
         else if (!isContentAddressed(file, leaf))
           problems.push(`${objectKey(publication, file)} differs from its content address`);
       },
-      publication.concurrency,
+      publication.transfers?.concurrency,
     );
   }
   return problems.toSorted();
@@ -307,8 +313,6 @@ export interface PublicationCommands<TPin> {
   readonly root: string;
   readPin(): Promise<TPin>;
   describeVerified(pin: TPin, scope: ServedScope): string;
-  readonly uploadStore?: (store: R2ObjectStore, pin: TPin) => ObjectStore;
-  readonly servedReader?: (baseUrl: string) => ObjectReader;
 }
 
 interface StoreConfig {
@@ -407,9 +411,10 @@ async function uploadCommand<TPin>(commands: PublicationCommands<TPin>): Promise
   if (store === undefined) throw new Error("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN_ID");
   const pin = await commands.readPin();
   const started = performance.now();
+  const transfers = commands.publication.transfers;
   const { uploaded, present } = await uploadPublication(
     commands.publication,
-    commands.uploadStore?.(store, pin) ?? store,
+    transfers === undefined ? store : transfers.uploadStore(store, pin),
     commands.root,
     pin,
   );
@@ -445,13 +450,9 @@ async function verifyServedCommand<TPin>(
   const pin = await commands.readPin();
   const key = publicationIndexKey(commands.publication, pin);
   if (wait) await waitUntilServed(publicObjectUrl(baseUrl, key));
-  const publication =
-    commands.servedReader !== undefined && new URL(baseUrl).hostname.endsWith(".r2.dev")
-      ? { ...commands.publication, concurrency: CONCURRENCY }
-      : commands.publication;
   const problems = await verifyServedPublication(
-    publication,
-    (commands.servedReader ?? httpReader)(baseUrl),
+    commands.publication,
+    (commands.publication.transfers?.read ?? httpReader)(baseUrl),
     pin,
     scope,
   );
