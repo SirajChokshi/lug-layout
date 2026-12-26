@@ -99,6 +99,7 @@ import {
 } from "../tokens.ts";
 import type { UnderlayPatch } from "../underlay/underlay-service.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
+import type { ChosenFile } from "./chosen-files.ts";
 import type { ModelCredit } from "../scene/viewer-scene.ts";
 import type { BomInput, PlacedParts } from "../bom/bom-service.ts";
 import type { FrameSource } from "./frame-variant.ts";
@@ -746,6 +747,10 @@ async function sessionWithFullStorage(
   await vi.waitFor(() => expect(repository.storageFullSaves).toBe(0));
   await vi.waitFor(() => expect(session.view().world?.save).not.toBe("saving"));
   return { session, repository, assets, edited, outcomes: container.get(OUTCOMES), bakes };
+}
+
+function oneKitFile(bytes: Uint8Array): ReadonlyArray<ChosenFile> {
+  return [{ name: "kit.brr.zip", read: () => Promise.resolve(bytes) }];
 }
 
 function latestSaid(outcomes: IOutcomes) {
@@ -5356,9 +5361,9 @@ describe("kits", () => {
       credits: "credits",
       imports: [],
     });
-    const withNotes = await session.addKitFile(showArchive(repository, [PLATE]));
+    const withNotes = await session.addKitFiles(oneKitFile(showArchive(repository, [PLATE])));
     const notesError = session.view().fileError;
-    expect(await session.addKitFile(plain)).toBe(true);
+    expect(await session.addKitFiles(oneKitFile(plain))).toBe(true);
     const added = session.view().kits;
     expect(await session.removeKit(rowKit.id)).toBe(true);
 
@@ -5416,9 +5421,9 @@ describe("kits", () => {
         .kits.map(({ name, library }) => [library, name])
         .toSorted();
 
-    await session.addKitFile(adas);
+    await session.addKitFiles(oneKitFile(adas));
     const first = latestSaid(outcomes);
-    await session.addKitFile(bobs);
+    await session.addKitFiles(oneKitFile(bobs));
     const second = latestSaid(outcomes);
     const club = listed();
     const bobsKit = session.view().kits.find((kit) => kit.placements === 2);
@@ -5427,7 +5432,7 @@ describe("kits", () => {
     await session.placeKit(bobsKit.id);
     const downloaded = await session.exportKit(bobsKit.id);
     await session.removeKit(adasKit.id);
-    await session.addKitFile(bobs);
+    await session.addKitFiles(oneKitFile(bobs));
     const again = { said: latestSaid(outcomes), listed: listed() };
     edited.place(0);
     const own = await session.saveKit("World 1 (2)", "personal");
@@ -5467,6 +5472,65 @@ describe("kits", () => {
     });
   });
 
+  it("adds the kit files members sent in one go, naming each file it can't add with its reason and each kit it had to number, and says which file is wrong when none can be added", async () => {
+    const { session, repository, container } = await sessionOnIndexedDb();
+    const outcomes = container.get(OUTCOMES);
+    const worldOf = (plates: number) => {
+      const shards = worldShards(
+        Array.from({ length: plates }, (_, at) => ({ ...PLATE, x: at * BASEPLATE_LDU })),
+        [],
+      );
+      return repository.packArchive({
+        manifest: worldManifest({ ...SHOW, name: "World 1" }, shards.map(shardEntry)),
+        shards,
+        notes: [],
+        credits: "credits",
+        imports: [],
+      });
+    };
+    const adas: ChosenFile = { name: "ada.brr.zip", read: async () => worldOf(1) };
+    const bobs: ChosenFile = { name: "bob.brr.zip", read: async () => worldOf(2) };
+    const withNotes: ChosenFile = {
+      name: "cleo.brr.zip",
+      read: async () => showArchive(repository, [PLATE]),
+    };
+    const moved: ChosenFile = {
+      name: "dev.brr.zip",
+      read: () => Promise.reject(new Error("the file was moved")),
+    };
+
+    const added = await session.addKitFiles([adas, withNotes, bobs, moved]);
+    const said = latestSaid(outcomes);
+    const shelved = session.view().kits.map(({ name, placements }) => [name, placements]);
+    const noneAdded = await session.addKitFiles([withNotes, moved]);
+
+    expect({ added, said, shelved }).toEqual({
+      added: true,
+      said: {
+        status: "partly-applied",
+        headline: "Added 2 kits to Club kits, skipped 2 files",
+        detail: [
+          "cleo.brr.zip: a kit holds parts and track only, and the file also holds notes",
+          'bob.brr.zip: listed as "World 1 (2)", because Club kits already has a different kit named "World 1"',
+          "dev.brr.zip: the file was moved",
+        ].join("; "),
+      },
+      shelved: [
+        ["World 1", 1],
+        ["World 1 (2)", 2],
+      ],
+    });
+    expect({ noneAdded, said: latestSaid(outcomes) }).toEqual({
+      noneAdded: false,
+      said: {
+        status: "refused",
+        headline: "Add the kit files",
+        detail:
+          "cleo.brr.zip: a kit holds parts and track only, and the file also holds notes; dev.brr.zip: the file was moved",
+      },
+    });
+  });
+
   it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {
     const { session, repository, edited } = await sessionOnIndexedDb({ edited: new YardWorld() });
     edited.place(0);
@@ -5491,7 +5555,7 @@ describe("kits", () => {
 
     await afterSavingTheYard("placing a kit", () => session.placeKit(kit.id));
     await afterSavingTheYard("downloading a kit", () => session.exportKit(kit.id));
-    await afterSavingTheYard("adding a kit file", () => session.addKitFile(plainKit));
+    await afterSavingTheYard("adding a kit file", () => session.addKitFiles(oneKitFile(plainKit)));
     await afterSavingTheYard("importing a model", () =>
       session.addModelFile(MY_SIGNAL_HUT, "announce"),
     );
@@ -5544,7 +5608,7 @@ describe("kits", () => {
       imports: [station, wall],
     });
 
-    const added = await session.addKitFile(membersWorld);
+    const added = await session.addKitFiles(oneKitFile(membersWorld));
     const [kit] = session.view().kits;
     const placed = kit ? await session.placeKit(kit.id) : false;
 
@@ -6114,7 +6178,7 @@ describe("floor-plan underlay", () => {
       credits: "credits",
       imports: [{ ...HALL, sha256: HALL_SHA256 }],
     });
-    expect(await session.addKitFile(kit)).toBe(true);
+    expect(await session.addKitFiles(oneKitFile(kit))).toBe(true);
     const [added] = session.view().kits;
     if (!added) throw new Error("the kit wasn't added");
     expect(await session.placeKit(added.id)).toBe(true);
@@ -6316,7 +6380,7 @@ describe("worlds and models left unreachable", () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });
     const { shed, bytes } = await shedArchive(repository);
-    expect(await session.addKitFile(bytes)).toBe(true);
+    expect(await session.addKitFiles(oneKitFile(bytes))).toBe(true);
     const beforePlacing = await repository.importedFile(shed.sha256);
 
     edited.inUse.push(shed.sha256);
