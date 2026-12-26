@@ -83,3 +83,43 @@ it("opens the World card while a world opens and folds it again over the open's 
     openedByBuilder: true,
   });
 });
+
+it("keeps offering to try an unfinished import again after a newer file result takes its place on the World card", () => {
+  const services = worldMenuServices();
+  const { editor, outcomes } = services;
+  const imported = outcomes.report(
+    { name: "Import a model", done: "Imported", object: "my-depot.ldr" },
+    { status: "refused", changes: [], reasons: [] },
+    "document",
+  );
+  outcomes.report(
+    { name: "Export the world", done: "Exported", object: '"World 1" to World-1.brr.zip' },
+    { status: "applied", changes: [], reasons: [] },
+    "document",
+  );
+
+  render(
+    createElement(WorldMenu, {
+      ...services,
+      snapshot: {
+        ...editor.snapshot(),
+        status: "ready",
+        importRetry: ["my-depot.ldr"],
+        modelImport: {
+          file: "my-depot.ldr",
+          status: "refused",
+          item: null,
+          reason: "the part library didn't answer",
+          report: null,
+          studio: null,
+          offLattice: [],
+          restTie: null,
+          outcome: imported,
+        },
+      },
+    }),
+  );
+
+  expect(screen.getByText(/^my-depot\.ldr didn't finish importing/u)).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+});
