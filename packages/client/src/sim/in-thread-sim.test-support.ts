@@ -1,3 +1,4 @@
+import { LAYOUT_IMPORTS, LayoutKernel, layoutExportsFrom } from "@brr/domain";
 import {
   createSimSession,
   loadSession,
@@ -15,7 +16,14 @@ export class InThreadSim implements ISimClient {
   private frame: SimFrameMessage | null = null;
 
   async load(load: SimLoad): Promise<SimLoaded> {
-    this.current = loadSession(createSimSession, load);
+    const layout = load.layout;
+    const kernel =
+      layout instanceof WebAssembly.Module
+        ? new LayoutKernel(
+            layoutExportsFrom(new WebAssembly.Instance(layout, LAYOUT_IMPORTS).exports),
+          )
+        : undefined;
+    this.current = loadSession(createSimSession, load, kernel);
     this.publish();
     return this.current.loaded;
   }
@@ -34,12 +42,6 @@ export class InThreadSim implements ISimClient {
 
   frameLayout(): SimFrameLayout {
     return this.session().layout;
-  }
-
-  async nextFrame(): Promise<SimFrameMessage> {
-    const frame = this.frame;
-    if (!frame) throw new Error("no scenario is loaded");
-    return frame;
   }
 
   advance(ticks: number): void {

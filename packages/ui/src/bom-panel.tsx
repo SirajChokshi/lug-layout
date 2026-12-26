@@ -123,8 +123,9 @@ function toGetText(bom: BillOfMaterials): string {
     );
   }
   if (fewer > 0) {
+    const copied = bom.rebrickable.lines.some((line) => line.stickerSheet && line.quantity > 1);
     changes.push(
-      `${integer.format(fewer)} fewer for the ${onSheetsText(bom.rebrickable.folded)}, each sheet counted once`,
+      `${integer.format(fewer)} fewer for the ${onSheetsText(bom.rebrickable.folded)}, each sheet counted once${copied ? " per copy of its model" : ""}`,
     );
   }
   const total = integer.format(toGet);
@@ -136,10 +137,16 @@ function toGetText(bom: BillOfMaterials): string {
 
 function foldDifferenceText(catalog: CatalogBom, basis: StickerFold): string | null {
   const difference = foldReduction(catalog.folded) - foldReduction(basis);
-  if (difference === 0) return null;
+  if (difference === 0 || catalog.folded.stickers === 0) return null;
   const fewerOrMore = difference > 0 ? "fewer" : "more";
   const { stickers, sheets } = catalog.folded;
   return `it counts ${counted(stickers, "sticker", "stickers")} as ${counted(sheets, "sheet", "sheets")}, ${integer.format(Math.abs(difference))} ${fewerOrMore} than Parts to get`;
+}
+
+function soldWholeText(soldWhole: number): string | null {
+  if (soldWhole === 0) return null;
+  const fewerOrMore = soldWhole > 0 ? "fewer" : "more";
+  return `it counts each assembly BrickLink sells whole as one, ${integer.format(Math.abs(soldWhole))} ${fewerOrMore} than Parts to get`;
 }
 
 interface LeftOut {
@@ -167,7 +174,12 @@ function leftOutText(reasons: ReadonlyArray<LeftOut>): string | null {
   return `${listed(clauses)}, so the file leaves ${which} out`;
 }
 
-function catalogText(catalog: CatalogBom, name: string, basis: StickerFold): string {
+function catalogText(
+  catalog: CatalogBom,
+  name: string,
+  basis: StickerFold,
+  soldWhole: number,
+): string {
   const parts = quantityOf(catalog.lines);
   const keywordOnly = quantityOf(catalog.lines.filter((line) => line.fromKeywordOnly));
   const notes: string[] = [];
@@ -179,6 +191,8 @@ function catalogText(catalog: CatalogBom, name: string, basis: StickerFold): str
   if (leftOut !== null) notes.push(leftOut);
   const folding = foldDifferenceText(catalog, basis);
   if (folding !== null) notes.push(folding);
+  const whole = soldWholeText(soldWhole);
+  if (whole !== null) notes.push(whole);
   if (keywordOnly > 0) {
     notes.push(`${integer.format(keywordOnly)} with an id from an LDraw keyword only`);
   }
@@ -267,12 +281,22 @@ function useLiveList(
   useEffect(() => {
     if (typeof scope === "string") return;
     let current = true;
-    service.billOfMaterials(source, scope).then(
-      (bom) => current && setList({ scopeKey, key, bom, error: null }),
-      (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
-    );
+    let frame = 0;
+    let timer = 0;
+    const refresh = (): void => {
+      if (!current) return;
+      service.billOfMaterials(source, scope).then(
+        (bom) => current && setList({ scopeKey, key, bom, error: null }),
+        (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
+      );
+    };
+    frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(refresh, 0);
+    });
     return () => {
       current = false;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
     };
   }, [service, source, scope, scopeKey, key]);
   if (typeof scope === "string") return { bom: null, error: scope, updating: false };
@@ -412,7 +436,7 @@ export function BomPanel({
   const [draft, setDraft] = useState<RegionDraft>(() => draftOf(region ?? null));
   const planVersion = usePlanVersion(plans);
   const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel, builder);
-  const revision = `${source.bomRevision(byBuilder ? "builder" : scopeKind)} ${byBuilder ? builders.map((found) => `${found.id}:${found.name}`).join(",") : ""}`;
+  const revision = `${source.bomRevision(byBuilder ? "builder" : scopeKind)} ${byBuilder ? `${planVersion} ${builders.map((found) => `${found.id}:${found.name}`).join(",")}` : ""}`;
   const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0}`;
   const planId = plan?.id ?? null;
   const scope = useMemo(
@@ -541,8 +565,8 @@ export function BomPanel({
         )}
         {byBuilder && builder === null && (
           <p className="bom-note">
-            Laid track and trains have no owner yet, so they are listed here with every model nobody
-            owns.
+            Laid track and trains have no owner yet, so they are listed here with every model and
+            table nobody owns.
           </p>
         )}
         {member !== null && bom && bom.brought.length > 0 && (
@@ -551,6 +575,19 @@ export function BomPanel({
               <li key={`${model.name}\u0000${model.model}`}>
                 {integer.format(model.quantity)}× {model.name}{" "}
                 <span className="bom-meta">{model.model}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {member !== null && bom && bom.broughtTables.length > 0 && (
+          <ul
+            className="member-named"
+            aria-label={builder === null ? "Tables nobody brings yet" : "Tables to bring"}
+          >
+            {bom.broughtTables.map(({ what, names }) => (
+              <li key={what}>
+                {integer.format(names.length)}× table, {what}{" "}
+                <span className="bom-meta">{names.join(", ")}</span>
               </li>
             ))}
           </ul>
@@ -596,11 +633,13 @@ export function BomPanel({
               </div>
               <div>
                 <dt>Rebrickable file</dt>
-                <dd>{catalogText(bom.rebrickable, "Rebrickable", bom.rebrickable.folded)}</dd>
+                <dd>{catalogText(bom.rebrickable, "Rebrickable", bom.rebrickable.folded, 0)}</dd>
               </div>
               <div>
                 <dt>BrickLink file</dt>
-                <dd>{catalogText(bom.bricklink, "BrickLink", bom.rebrickable.folded)}</dd>
+                <dd>
+                  {catalogText(bom.bricklink, "BrickLink", bom.rebrickable.folded, bom.soldWhole)}
+                </dd>
               </div>
             </dl>
           )}
@@ -655,6 +694,7 @@ export function BomPanel({
                     >
                       {line.quantity}× {line.label} · {line.colorName} · {line.shortSource} ·{" "}
                       {integer.format(line.segmentsNotCounted)} segments not counted
+                      {line.unverified ? " · unverified shape" : ""}
                     </li>
                   ))}
                 </ul>

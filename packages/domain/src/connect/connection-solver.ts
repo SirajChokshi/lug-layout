@@ -63,14 +63,14 @@ export class ConnectionSolver {
   }
 
   useKernel(kernel: LayoutKernel): this {
-    const handle = kernel.solverNew(this.families);
+    const handle = kernel.solverNew(this.families, this.mating.shapes);
     const keys = new KernelKeys<ModelConnectors>({
       load: (model, key) => this.load(kernel, handle, model, key),
       unload: (key) => kernel.solverUnload(handle, key),
       pin: (parts) => kernel.solverPin(handle, parts),
     });
-    this.installed = { kernel, handle, keys };
-    keys.pin(this.pinned);
+    (this.installed = { kernel, handle, keys }).keys.pin(this.pinned);
+    kernel.mirror(this.mating.shapes);
     return this;
   }
 

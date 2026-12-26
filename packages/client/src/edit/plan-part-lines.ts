@@ -1,4 +1,4 @@
-import type { PartShapeAsset } from "@brr/catalog";
+import { INHERIT_COLOR, type PartShapeAsset } from "@brr/catalog";
 import { placeSegments, pointOnSegment } from "@brr/domain";
 import { STUD_LDU, ZETA16_ORDER, planeHypot, zeta16ToStuds } from "@brr/math";
 import type { PlanPartLines, PlanSprite } from "@brr/render";
@@ -14,6 +14,7 @@ const HALF_STEP_RADIANS = HEADING_STEP_RADIANS / 2;
 const CENTRELINE_STEP_RADIANS = Math.PI / 64;
 const WIDTH_SAMPLES_PER_STEP = 64;
 const WIDTH_SAMPLED_END_SHARE = 0.25;
+const EDGE_STRIDE = 4;
 const EMPTY = new Float32Array(0);
 
 interface RoutePoint {
@@ -113,28 +114,42 @@ function centreSegments(paths: ReadonlyArray<RoutePath>): Float32Array {
   return Float32Array.from(segments);
 }
 
-function rayExit(rings: PlanOutline, x: number, z: number, dx: number, dz: number): number | null {
-  let nearest: number | null = null;
+function outlineEdges(rings: PlanOutline): Float64Array {
+  const edges: number[] = [];
   for (const ring of rings) {
     for (let k = 0; k < ring.length; k++) {
       const [ax = 0, az = 0] = ring[k] ?? [];
       const [bx = 0, bz = 0] = ring[(k + 1) % ring.length] ?? [];
-      const ex = (bx - ax) / OUTLINE_UNITS_PER_LDU;
-      const ez = (bz - az) / OUTLINE_UNITS_PER_LDU;
-      const denominator = dx * ez - dz * ex;
-      if (denominator === 0) continue;
-      const fx = ax / OUTLINE_UNITS_PER_LDU - x;
-      const fz = az / OUTLINE_UNITS_PER_LDU - z;
-      const t = (fx * ez - fz * ex) / denominator;
-      const u = (fx * dz - fz * dx) / denominator;
-      if (t <= 0 || u < 0 || u > 1) continue;
-      if (nearest === null || t < nearest) nearest = t;
+      edges.push(
+        ax / OUTLINE_UNITS_PER_LDU,
+        az / OUTLINE_UNITS_PER_LDU,
+        (bx - ax) / OUTLINE_UNITS_PER_LDU,
+        (bz - az) / OUTLINE_UNITS_PER_LDU,
+      );
     }
+  }
+  return Float64Array.from(edges);
+}
+
+function rayExit(edges: Float64Array, x: number, z: number, dx: number, dz: number): number {
+  let nearest = Number.POSITIVE_INFINITY;
+  for (let at = 0; at < edges.length; at += EDGE_STRIDE) {
+    const ex = edges[at + 2] ?? 0;
+    const ez = edges[at + 3] ?? 0;
+    const denominator = dx * ez - dz * ex;
+    if (denominator === 0) continue;
+    const fx = (edges[at] ?? 0) - x;
+    const fz = (edges[at + 1] ?? 0) - z;
+    const u = (fx * dz - fz * dx) / denominator;
+    if (u < 0 || u > 1) continue;
+    const t = (fx * ez - fz * ex) / denominator;
+    if (t > 0 && t < nearest) nearest = t;
   }
   return nearest;
 }
 
 function sampledHalfWidth(rings: PlanOutline, paths: ReadonlyArray<RoutePath>): number | null {
+  const edges = outlineEdges(rings);
   let widest: number | null = null;
   for (const { points, length } of paths) {
     const endShare = length * WIDTH_SAMPLED_END_SHARE;
@@ -151,9 +166,9 @@ function sampledHalfWidth(rings: PlanOutline, paths: ReadonlyArray<RoutePath>): 
         const heading = a.heading + (b.heading - a.heading) * f;
         const nx = -Math.sin(heading);
         const nz = Math.cos(heading);
-        const left = rayExit(rings, x, z, nx, nz);
-        const right = rayExit(rings, x, z, -nx, -nz);
-        if (left === null || right === null) continue;
+        const left = rayExit(edges, x, z, nx, nz);
+        const right = rayExit(edges, x, z, -nx, -nz);
+        if (left === Number.POSITIVE_INFINITY || right === Number.POSITIVE_INFINITY) continue;
         const half = Math.min(left, right);
         if (widest === null || half > widest) widest = half;
       }
@@ -254,6 +269,21 @@ export function planPartLines(
 export interface PlanPartGlyph {
   readonly sprite: PlanSprite;
   readonly outline: Float32Array;
+}
+
+export function planLevelGlyph(part: PartShapeAsset): PlanSprite | null {
+  if (!part.glyph) return null;
+  const decoded = decodePlanGlyph(part.glyph);
+  if (!decoded.ok) {
+    const reasons = decoded.issues.map((issue) => issue.message).join("; ");
+    throw new Error(`${part.id}'s plan glyph doesn't decode: ${reasons}`);
+  }
+  return {
+    glyph: decoded.value,
+    inheritedColor: part.producedColor ?? INHERIT_COLOR,
+    shiftX: 0,
+    shiftZ: 0,
+  };
 }
 
 export function planPartGlyph(part: PartShapeAsset): PlanPartGlyph | null {

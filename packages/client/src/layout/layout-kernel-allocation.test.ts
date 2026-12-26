@@ -1,4 +1,5 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import {
   ConnectionSolver,
   ConnectorTable,
@@ -15,11 +16,19 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
-import { medianBytesPerCall } from "../connect/young-bytes.test-support.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
+
+const tableKernel = await layoutKernelForTests();
 
 const CONSTRUCTION_CALLS = 1_000;
+const MEASURED = { windowCalls: 10_000, warmWindows: 2, windows: 5 };
+const ALLOCATES_NOTHING = Array.from({ length: MEASURED.windows }, (): HeapAllocation => ({
+  young: 0,
+  old: 0,
+  collections: 0,
+}));
 const HELD_PART = 1;
 const HELD_PLACEMENT = 20;
 const STUD_LDU = 20;
@@ -73,7 +82,7 @@ async function officialModel(part: string, mating: SnapMating): Promise<ModelCon
   return ModelConnectors.fromParts(
     [ConnectorTable.fromColumns(connectors, mating.shapes, part)],
     { count: 1, partIndex: [0], matrices: Float64Array.from(IDENTITY) },
-    mating,
+    { kernel: tableKernel, shapes: mating.shapes },
   );
 }
 
@@ -102,16 +111,16 @@ async function measuredMateCounts(test: MateCountCase) {
     fewest = Math.min(fewest, solver.votes(held, pose));
   };
 
-  const bytesPerCall = medianBytesPerCall(count);
+  const windows = allocationWindows(count, MEASURED);
   const constructed = await typedArraysConstructedDuring(() => {
     for (let i = 0; i < CONSTRUCTION_CALLS; i++) count();
   });
 
-  return { bytesPerCall, constructed, first, fewest };
+  return { windows, constructed, first, fewest };
 }
 
 function withoutAllocating(first: ReadonlyArray<number>) {
-  return { bytesPerCall: 0, constructed: 0, first, fewest: Math.min(...first) };
+  return { windows: ALLOCATES_NOTHING, constructed: 0, first, fewest: Math.min(...first) };
 }
 
 function heldAt(x: number, rot: number): KernelHeld {
@@ -130,13 +139,13 @@ it("counts what a held part joins at one pose without allocating, with inlining 
     if (typeof counted === "number" && counted > largest) largest = counted;
   };
 
-  const bytesPerCall = medianBytesPerCall(count);
+  const windows = allocationWindows(count, MEASURED);
   const constructed = await typedArraysConstructedDuring(() => {
     for (let i = 0; i < CONSTRUCTION_CALLS; i++) count();
   });
 
-  expect({ bytesPerCall, constructed, largest }).toEqual({
-    bytesPerCall: 0,
+  expect({ windows, constructed, largest }).toEqual({
+    windows: ALLOCATES_NOTHING,
     constructed: 0,
     largest: 0,
   });

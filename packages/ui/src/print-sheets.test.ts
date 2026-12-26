@@ -1,3 +1,4 @@
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import {
   EDITOR,
   mainThreadModules,
@@ -14,6 +15,8 @@ import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { PrintSheets } from "./print-sheets.tsx";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 afterEach(() => {
   cleanup();
@@ -64,6 +67,7 @@ function setUp(plan: PlanRegion = PLAN, refusing: () => ReadonlyArray<string> = 
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   const single: SheetRequest[] = [];
   const all: Array<{ requests: ReadonlyArray<SheetRequest>; format: SheetFormat }> = [];
   const sheets: IPlanSheetService = {
@@ -194,6 +198,21 @@ it("downloads an image at the whole pixels per stud chosen as a PNG, and refuses
   ]);
   expect(saved.textContent).toBe("Saved 3 pages as Main plan.png");
   expect(downloads).toEqual(["Main plan.png"]);
+});
+
+it("offers a tiled sheet the scales a metric scale ruler carries, 1:25 and 1:75 among them, and downloads at the one chosen", async () => {
+  const { single } = setUp();
+
+  fireEvent.change(field("sheet-layout"), { target: { value: "tiled" } });
+  const offered = [...field("sheet-scale").querySelectorAll("option")].map((option) => option.text);
+  fireEvent.change(field("sheet-scale"), { target: { value: "25" } });
+  fireEvent.click(screen.getByRole("button", { name: "Download sheet" }));
+  await screen.findByText(/^Saved 3 pages as Main plan\.pdf/u);
+
+  expect(offered).toEqual(["1:1", "1:2", "1:5", "1:10", "1:20", "1:25", "1:50", "1:75", "1:100"]);
+  expect(single.map(({ layout }) => layout)).toEqual([
+    { kind: "tiled", paper: "a3", orientation: "auto", denominator: 25, overlapMm: 10 },
+  ]);
 });
 
 it("adds and deletes sheets, and refuses to download a tiling whose overlap the registration marks can't fit in", () => {

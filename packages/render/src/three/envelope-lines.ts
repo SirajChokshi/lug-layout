@@ -21,12 +21,18 @@ export class EnvelopeLines {
   private anchorX = 0;
   private anchorZ = 0;
   private filled = false;
+  private readonly halfWidth: number;
 
-  constructor() {
+  constructor(
+    color = ENVELOPE_COLOR,
+    halfWidth = RIBBON_HALF_WIDTH_LDU,
+    renderOrder = ENVELOPE_RENDER_ORDER,
+  ) {
+    this.halfWidth = halfWidth;
     this.ribbons = new Mesh(
       new BufferGeometry(),
       new MeshBasicNodeMaterial({
-        color: ENVELOPE_COLOR,
+        color,
         transparent: true,
         opacity: ENVELOPE_OPACITY,
         depthTest: false,
@@ -36,7 +42,7 @@ export class EnvelopeLines {
     );
     this.ribbons.matrixAutoUpdate = false;
     this.ribbons.frustumCulled = false;
-    this.ribbons.renderOrder = ENVELOPE_RENDER_ORDER;
+    this.ribbons.renderOrder = renderOrder;
     this.ribbons.visible = false;
   }
 
@@ -55,8 +61,8 @@ export class EnvelopeLines {
       const bx = (segments[at + 2] ?? 0) - this.anchorX;
       const bz = (segments[at + 3] ?? 0) - this.anchorZ;
       const length = Math.hypot(bx - ax, bz - az) || 1;
-      const nx = (-(bz - az) / length) * RIBBON_HALF_WIDTH_LDU;
-      const nz = ((bx - ax) / length) * RIBBON_HALF_WIDTH_LDU;
+      const nx = (-(bz - az) / length) * this.halfWidth;
+      const nz = ((bx - ax) / length) * this.halfWidth;
       const corners = [ax + nx, az + nz, ax - nx, az - nz, bx - nx, bz - nz, bx + nx, bz + nz];
       const base = k * VERTICES_PER_SEGMENT;
       for (let c = 0; c < VERTICES_PER_SEGMENT; c++) {

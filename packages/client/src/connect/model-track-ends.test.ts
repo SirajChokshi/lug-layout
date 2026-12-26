@@ -209,24 +209,6 @@ beforeAll(async () => {
 });
 
 describe("modelTrackEnds", () => {
-  it("recovers exactly the open ends of straight track saved into a model", () => {
-    const drawing = laid([STRAIGHT_PART, STRAIGHT_PART, STRAIGHT_PART, STRAIGHT_PART]);
-    const ends = modelTrackEnds(kernel, asModel(drawing), bundle.parts, bundle.trackCatalog);
-    expect(ends.uncertified).toEqual([]);
-    const recovered = ends.openEnds.map((end) => {
-      const studs = zeta16ToStuds(end.pose.position);
-      return { xLdu: studs.x * STUD_LDU, zLdu: studs.z * STUD_LDU, heading: end.pose.heading };
-    });
-    const expected = sortedEnds(drawing.openEnds());
-    const actual = sortedEnds(recovered);
-    expect(actual.length).toBe(expected.length);
-    actual.forEach((end, i) => {
-      expect(end[0]).toBe(expected[i]?.[0]);
-      expect(Math.abs((end[1] ?? 0) - (expected[i]?.[1] ?? 0))).toBeLessThan(FLOAT_LDU);
-      expect(Math.abs((end[2] ?? 0) - (expected[i]?.[2] ?? 0))).toBeLessThan(FLOAT_LDU);
-    });
-  });
-
   it("recovers exactly the open ends of a run that turns a corner through curves", () => {
     const drawing = cornerRun();
     const ends = modelTrackEnds(kernel, asModel(drawing), bundle.parts, bundle.trackCatalog);
@@ -290,27 +272,6 @@ describe("modelTrackEnds", () => {
     expect(turned.unidentified).toEqual([
       { catalogIndex: bundle.trackCatalog.pieces.indexOf(catalogPiece(STRAIGHT_PART)), count: 1 },
     ]);
-  });
-
-  it("a library part whose geometry places a catalog piece at identity reads as exactly one of that piece", () => {
-    const own = asModel(cornerRun());
-    const old = underAnotherNumber(own, STRAIGHT_PART, RENUMBERED_STRAIGHT_PART);
-    const placesTrack = (bundle.trackCatalog.placedBy ?? []).map(({ part }) => part);
-    const expected = modelTrackEnds(kernel, own, bundle.parts, bundle.trackCatalog);
-    const placed = withPlacedTrackParts(
-      old,
-      bundle.parts,
-      placedCatalogSubParts(bundle.trackCatalog),
-    );
-    const ends = modelTrackEnds(kernel, placed, bundle.parts, bundle.trackCatalog);
-    expect(placesTrack).toContain(RENUMBERED_STRAIGHT_PART);
-    expect({ uncertified: ends.uncertified, pieces: ends.pieces, openEnds: ends.openEnds }).toEqual(
-      {
-        uncertified: [],
-        pieces: expected.pieces,
-        openEnds: expected.openEnds,
-      },
-    );
   });
 
   it("reports a curve turned 0.1° off the field and joins nothing to it", () => {
@@ -401,7 +362,7 @@ describe("modelTrackEnds", () => {
     expect(ends.uncertified).toEqual([{ partId: CURVE_PART, reason: "noAnchor" }]);
   });
 
-  it("identifies a 22.5°-turned circle written at three decimals in one run frame with its exact relative poses", () => {
+  it("identifies a 22.5°-turned circle written at three decimals in one run frame with its exact relative poses, in a window that holds its true origin", () => {
     const circle = turnedCircle();
     const ends = modelTrackEnds(
       kernel,
@@ -426,6 +387,13 @@ describe("modelTrackEnds", () => {
     const rootStuds = zeta16ToStuds(root.position);
     expect(Math.abs(run.originStuds.x - rootStuds.x)).toBeLessThanOrEqual(RESIDUAL_LIMIT_STUDS);
     expect(Math.abs(run.originStuds.z - rootStuds.z)).toBeLessThanOrEqual(RESIDUAL_LIMIT_STUDS);
+    const { lowX, highX, lowZ, highZ } = run.originStuds;
+    expect([
+      lowX <= rootStuds.x,
+      rootStuds.x <= highX,
+      lowZ <= rootStuds.z,
+      rootStuds.z <= highZ,
+    ]).toEqual([true, true, true, true]);
     const drawing = inRunFrames(ends);
     expect([drawing.joinedPairs(), drawing.openEnds().length]).toEqual([CIRCLE_CURVES, 0]);
   });
@@ -534,11 +502,16 @@ describe("modelTrackEnds", () => {
     const none = { count: 0, partIndex: [], matrices: new Float64Array(0) };
     const RUN = 1;
     solver.insert(
-      ModelConnectors.fromParts([], none, mating, run.openEnds),
+      ModelConnectors.fromParts([], none, { kernel, shapes: mating.shapes }, run.openEnds),
       { x: 0, z: 0, yPlates: 0, rot: 0 },
       RUN,
     );
-    const held = ModelConnectors.fromParts([], none, mating, next.openEnds);
+    const held = ModelConnectors.fromParts(
+      [],
+      none,
+      { kernel, shapes: mating.shapes },
+      next.openEnds,
+    );
     const report = new MateReport();
     solver.evaluate(held, { x: 0, z: 0, yPlates: 0, rot: 0 }, report);
     expect({

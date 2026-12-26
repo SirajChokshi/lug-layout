@@ -1,12 +1,8 @@
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows, measureSteady, type HeapAllocation } from "@brr/config/allocation";
 import type { PlanRegionContext } from "@brr/domain";
-import {
-  SCENE_BACKEND,
-  type BackendInfo,
-  type ISceneBackend,
-  type LookSettings,
-} from "@brr/render";
+import { SCENE_BACKEND, type BackendInfo, type ISceneBackend } from "@brr/render";
 import { Container } from "inversify";
 import { STUD_LDU } from "@brr/math";
 import { expect, it, vi } from "vitest";
@@ -15,6 +11,7 @@ import { InThreadModelImporter } from "../import/in-thread-importer.test-support
 import type { IPlanService } from "../plan/plan-service.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, PLAN_SERVICE, TRACK_WORLD } from "../tokens.ts";
+import { NO_LOOK } from "./aimed-backend.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { HeldPlanHint } from "./held-plan-hint.ts";
@@ -22,6 +19,8 @@ import type { Placeable } from "./placeable.ts";
 import { NO_INSTANCES } from "./placed-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
+
+const planTestKernel = await layoutKernelForTests();
 
 const WINDOW_MOVES = 10_000;
 const WARM_WINDOWS = 20;
@@ -63,14 +62,6 @@ const MY_SIDING = [
   "1 16 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
   "",
 ].join("\n");
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 const STARTED: BackendInfo = {
   requestedApi: "webgl2",
   activeApi: "webgl2",
@@ -164,6 +155,7 @@ async function started(): Promise<Started> {
   const check = new HeldPlanCheck(
     (held, at) => trackWorld.carriedTrackAt(held, at),
     (held) => trackWorld.carriedInstances(held),
+    planTestKernel,
   );
   return { check, plans: container.get(PLAN_SERVICE), models };
 }
@@ -324,52 +316,67 @@ function onStud(ldu: number): number {
   return Math.round(ldu / STUD_LDU) * STUD_LDU;
 }
 
-function spotsAcrossTheFrontEdge(region: PlanRegionContext): readonly [Spot, Spot] {
-  const edges = region.coverage.surfaceEdges;
+function frontEdgeOf({ coverage }: PlanRegionContext): Spot {
+  const edges = coverage.surfaceEdges;
   const minX = edges[0] ?? 0;
   const maxX = edges[2] ?? 0;
-  const maxZ = edges[3] ?? 0;
   const x = onStud(edges.length > RECT_FLOATS ? maxX : (minX + maxX) / 2);
-  const z = onStud(maxZ);
+  return { x, z: edges[3] ?? 0 };
+}
+
+function spotsAcrossTheFrontEdge(region: PlanRegionContext): readonly [Spot, Spot] {
+  const { x, z: frontZ } = frontEdgeOf(region);
+  const z = onStud(frontZ);
   return [
     { x, z },
     { x: x + STUD_LDU, z },
   ];
 }
 
+async function heldHints(
+  { model: name, tables, maxReachMm }: Layout,
+  spotsOf: (region: PlanRegionContext, placeable: Placeable) => readonly [Spot, Spot],
+) {
+  const { check, plans, models } = await started();
+  const placeable = model(models, name);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: ROOM_WIDTH_MM,
+    roomDepthMm: ROOM_DEPTH_MM,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  tables.forEach((rect, index) =>
+    plans.addTable(planId, { name: `Table ${index + 1}`, rect, heightMm: TABLE_HEIGHT_MM }),
+  );
+  plans.updatePlan(planId, { maxReachMm });
+  const regions = plans.tableRegions();
+  const region = regions[0];
+  if (region === undefined) throw new Error("the plan has no table region");
+  const spots = spotsOf(region, placeable);
+
+  const measured = allocationPerMove(check, placeable, spots, regions);
+
+  return {
+    ...measured,
+    hints: spots.map((spot) => check.hintsFor(placeable, spot.x, spot.z, 0, 0, regions)),
+  };
+}
+
 it.each(LAYOUTS)(
   "checks $model held across the front edge of $layout, move after move, allocating nothing in any window, as the same moves allocate nothing with no plan to check, with inlining off",
-  async ({ model: name, tables, maxReachMm, hints }) => {
-    const { check, plans, models } = await started();
-    const placeable = model(models, name);
-    const planId = plans.createPlan({
-      name: "Hall",
-      roomWidthMm: ROOM_WIDTH_MM,
-      roomDepthMm: ROOM_DEPTH_MM,
-      originChunkX: 0,
-      originChunkZ: 0,
+  async (layout) => {
+    expect(await heldHints(layout, spotsAcrossTheFrontEdge)).toEqual({
+      withoutAPlan: NOTHING_PER_MOVE,
+      withThePlan: ALLOCATES_NOTHING,
+      hints: layout.hints,
     });
-    tables.forEach((rect, index) =>
-      plans.addTable(planId, { name: `Table ${index + 1}`, rect, heightMm: TABLE_HEIGHT_MM }),
-    );
-    plans.updatePlan(planId, { maxReachMm });
-    const regions = plans.tableRegions();
-    const region = regions[0];
-    if (region === undefined) throw new Error("the plan has no table region");
-    const spots = spotsAcrossTheFrontEdge(region);
-
-    const measured = allocationPerMove(check, placeable, spots, regions);
-
-    expect({
-      ...measured,
-      hints: spots.map((spot) => check.hintsFor(placeable, spot.x, spot.z, 0, 0, regions)),
-    }).toEqual({ withoutAPlan: NOTHING_PER_MOVE, withThePlan: ALLOCATES_NOTHING, hints });
   },
   240_000,
 );
 
 function footingFront(placeable: Placeable): number {
-  const shape = new PlanShapes().of(placeable, 0, NO_INSTANCES);
+  const shape = new PlanShapes(planTestKernel).of(placeable, 0, NO_INSTANCES);
   if (shape === null) throw new Error(`${placeable.id} has no plan shape`);
   const { footing } = shape;
   let front = Number.NEGATIVE_INFINITY;
@@ -381,12 +388,8 @@ function footingFront(placeable: Placeable): number {
 const FRONT_TABLE: ReadonlyArray<TableMm> = [{ x: 1000, z: 1000, width: 1000, depth: 750 }];
 const FRACTION_PAST_THE_EDGE_LDU = 6;
 
-interface FractionalLayout {
-  readonly layout: string;
-  readonly model: string;
-  readonly tables: ReadonlyArray<TableMm>;
+interface FractionalLayout extends Layout {
   readonly spots: (x: number, flushZ: number) => readonly [Spot, Spot];
-  readonly hints: ReadonlyArray<ReadonlyArray<HeldPlanHint>>;
 }
 
 const flushThenPast = (x: number, flushZ: number): readonly [Spot, Spot] => [
@@ -404,6 +407,7 @@ const FRACTIONAL_LAYOUTS: ReadonlyArray<FractionalLayout> = [
     layout: "two abutting tables, on their seam, flush with the front edge and then 6 LDU past it",
     model: "my-cottage.ldr",
     tables: ABUTTING_TABLES,
+    maxReachMm: NO_REACH_LIMIT_MM,
     spots: flushThenPast,
     hints: [[{ kind: "seam" }], [{ kind: "overhang", mm: 2.4 }, { kind: "seam" }]],
   },
@@ -411,6 +415,7 @@ const FRACTIONAL_LAYOUTS: ReadonlyArray<FractionalLayout> = [
     layout: "one table, its feet flush with the front edge and then 6 LDU past it",
     model: "my-two-feet.ldr",
     tables: FRONT_TABLE,
+    maxReachMm: NO_REACH_LIMIT_MM,
     spots: flushThenPast,
     hints: [[], [{ kind: "overhang", mm: 2.4 }]],
   },
@@ -418,6 +423,7 @@ const FRACTIONAL_LAYOUTS: ReadonlyArray<FractionalLayout> = [
     layout: "one table, its foot 6 LDU past the front edge at two spots a stud apart",
     model: "my-narrow-foot.ldr",
     tables: FRONT_TABLE,
+    maxReachMm: NO_REACH_LIMIT_MM,
     spots: pastAtTwoStuds,
     hints: [[{ kind: "overhang", mm: 2.4 }], [{ kind: "overhang", mm: 2.4 }]],
   },
@@ -425,35 +431,16 @@ const FRACTIONAL_LAYOUTS: ReadonlyArray<FractionalLayout> = [
 
 it.each(FRACTIONAL_LAYOUTS)(
   "checks $model held across $layout, a fraction of a millimetre over, move after move, allocating nothing in any window, as the same moves allocate nothing with no plan to check, with inlining off",
-  async ({ model: name, tables, spots: spotsAt, hints }) => {
-    const { check, plans, models } = await started();
-    const placeable = model(models, name);
-    const planId = plans.createPlan({
-      name: "Hall",
-      roomWidthMm: ROOM_WIDTH_MM,
-      roomDepthMm: ROOM_DEPTH_MM,
-      originChunkX: 0,
-      originChunkZ: 0,
+  async (layout) => {
+    const held = await heldHints(layout, (region, placeable) => {
+      const { x, z } = frontEdgeOf(region);
+      return layout.spots(x, z - footingFront(placeable));
     });
-    tables.forEach((rect, index) =>
-      plans.addTable(planId, { name: `Table ${index + 1}`, rect, heightMm: TABLE_HEIGHT_MM }),
-    );
-    plans.updatePlan(planId, { maxReachMm: NO_REACH_LIMIT_MM });
-    const regions = plans.tableRegions();
-    const region = regions[0];
-    if (region === undefined) throw new Error("the plan has no table region");
-    const edges = region.coverage.surfaceEdges;
-    const minX = edges[0] ?? 0;
-    const maxX = edges[2] ?? 0;
-    const x = onStud(edges.length > RECT_FLOATS ? maxX : (minX + maxX) / 2);
-    const spots = spotsAt(x, (edges[3] ?? 0) - footingFront(placeable));
-
-    const measured = allocationPerMove(check, placeable, spots, regions);
-
-    expect({
-      ...measured,
-      hints: spots.map((spot) => check.hintsFor(placeable, spot.x, spot.z, 0, 0, regions)),
-    }).toEqual({ withoutAPlan: NOTHING_PER_MOVE, withThePlan: ALLOCATES_NOTHING, hints });
+    expect(held).toEqual({
+      withoutAPlan: NOTHING_PER_MOVE,
+      withThePlan: ALLOCATES_NOTHING,
+      hints: layout.hints,
+    });
   },
   240_000,
 );

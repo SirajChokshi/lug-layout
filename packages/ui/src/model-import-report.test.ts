@@ -12,6 +12,8 @@ const TIED_MODULE: ImportReport = {
   parts: [],
   inlineParts: [],
   looseGeometry: [],
+  damagedLines: [],
+  flexiblePaths: [],
   unknownColors: [],
   directColors: [],
   fileColors: [],

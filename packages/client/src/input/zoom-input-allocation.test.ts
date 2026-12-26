@@ -5,7 +5,15 @@ import { expect, it } from "vitest";
 import { EditorCamera, type WheelInput } from "../camera/editor-camera.ts";
 import type { CameraTarget } from "../camera/view-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
-import { EDITOR, HOTBAR, OUTCOMES, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
+import {
+  EDITOR,
+  HOTBAR,
+  OUTCOMES,
+  PLAN_SERVICE,
+  SHOWCASE,
+  TABLE_GROUND,
+  TRAIN_PLAY,
+} from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
 
 const WIDTH_PX = 1280;
@@ -127,7 +135,7 @@ function zoomRig() {
       originChunkZ: 0,
     });
   }
-  const camera = new EditorCamera(new NoView(), plans);
+  const camera = new EditorCamera(new NoView(), plans, container.get(TABLE_GROUND));
   camera.resize(WIDTH_PX, HEIGHT_PX);
   camera.lookAt(LAYOUT_MIDDLE_X, 0, false);
   const input = new InputController(
@@ -173,6 +181,7 @@ it("zooms through the camera and the input controller without allocating once wa
   input.pointerDown(FIRST_LANDED);
   input.pointerDown(SECOND_LANDED);
   const landed = camera.savedView();
+  const holding = input.snapshot().drag;
   const twoFingerMove = windowsOf(FINGER_MOVES_PER_RUN, () => {
     input.pointerMove(FIRST_SPREAD);
     input.pointerMove(SECOND_SPREAD);
@@ -180,6 +189,9 @@ it("zooms through the camera and the input controller without allocating once wa
     input.pointerMove(SECOND_LANDED);
   });
   const afterFingers = camera.savedView();
+  const pinching = input.snapshot().drag;
+  input.pointerUp(SECOND_LANDED, false);
+  input.pointerUp(FIRST_LANDED, false);
   const viewMovedLdu =
     Math.hypot(afterFingers.targetX - landed.targetX, afterFingers.targetZ - landed.targetZ) +
     Math.abs(afterFingers.distance - landed.distance);
@@ -188,7 +200,9 @@ it("zooms through the camera and the input controller without allocating once wa
   expect({
     notchZooms,
     fingersOverNothing,
-    pinching: input.snapshot().drag,
+    holding,
+    pinching,
+    released: input.snapshot().drag,
     wheel,
     wheelAboutSurface,
     pinch,
@@ -196,7 +210,9 @@ it("zooms through the camera and the input controller without allocating once wa
   }).toEqual({
     notchZooms: true,
     fingersOverNothing: true,
+    holding: "two-fingers",
     pinching: "pinch",
+    released: null,
     wheel: ALLOCATES_NOTHING,
     wheelAboutSurface: ALLOCATES_NOTHING,
     pinch: ALLOCATES_NOTHING,

@@ -1,4 +1,5 @@
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
+import { TwinProfiles } from "../layout-twin-profiles.ts";
 
 export const SECTION_ROUND = COMPILER_WIRE.section.round;
 export const SECTION_AXLE = COMPILER_WIRE.section.axle;
@@ -7,6 +8,7 @@ export const SECTION_FLARE_JOINS_PREVIOUS = COMPILER_WIRE.section.flareJoinsPrev
 export const SECTION_FLARE_JOINS_NEXT = COMPILER_WIRE.section.flareJoinsNext;
 export const SECTION_MALE_FINGER = COMPILER_WIRE.section.maleFinger;
 export const SECTION_FEMALE_FINGER = COMPILER_WIRE.section.femaleFinger;
+export const SECTION_SPHERE = COMPILER_WIRE.section.sphere;
 export const FINGER_RADIUS_UNSTATED = COMPILER_WIRE.sectionSize.fingerRadiusUnstated;
 export const CAP_ROOT = COMPILER_WIRE.cap.root;
 export const CAP_FAR = COMPILER_WIRE.cap.far;
@@ -15,11 +17,9 @@ const NO_GROUP_TOKEN = 0;
 const INITIAL_SHAPES = 16;
 const INITIAL_SECTIONS = 64;
 
-export class SnapShapes {
+export class SnapShapes extends TwinProfiles {
   private shapes = 0;
   private sections = 0;
-  private longestLength = 0;
-  private foundSectionEnd = 0;
   private capsOf = new Uint8Array(INITIAL_SHAPES);
   private slideOf = new Uint8Array(INITIAL_SHAPES);
   private firstOf = new Int32Array(INITIAL_SHAPES);
@@ -29,9 +29,9 @@ export class SnapShapes {
   private codeOf = new Uint8Array(INITIAL_SECTIONS);
   private sizeOf = new Float64Array(INITIAL_SECTIONS);
   private spanOf = new Float64Array(INITIAL_SECTIONS);
-  private maleCodeOf = new Uint8Array(INITIAL_SECTIONS);
+  protected maleCodeOf = new Uint8Array(INITIAL_SECTIONS);
   private maleSizeOf = new Float64Array(INITIAL_SECTIONS);
-  private femaleCodeOf = new Uint8Array(INITIAL_SECTIONS);
+  protected femaleCodeOf = new Uint8Array(INITIAL_SECTIONS);
   private femaleSizeOf = new Float64Array(INITIAL_SECTIONS);
   private readonly ids = new Map<string, number>();
   private readonly groups = new Map<string, number>([[NO_GROUP, NO_GROUP_TOKEN]]);
@@ -39,10 +39,6 @@ export class SnapShapes {
 
   get count(): number {
     return this.shapes;
-  }
-
-  get longest(): number {
-    return this.longestLength;
   }
 
   intern(
@@ -65,7 +61,7 @@ export class SnapShapes {
     const shape = this.shapes++;
     this.capsOf[shape] = caps;
     this.slideOf[shape] = slide ? 1 : 0;
-    this.groupOf[shape] = this.groupToken(group);
+    this.groupOf[shape] = this.token(group);
     this.firstOf[shape] = this.sections;
     this.countOf[shape] = n;
     let length = 0;
@@ -82,9 +78,8 @@ export class SnapShapes {
     }
     this.readRoles(this.firstOf[shape] ?? 0, n);
     this.lengthOf[shape] = length;
-    this.longestLength = Math.max(this.longestLength, length);
     this.ids.set(key, shape);
-    return shape;
+    return this.shaped(shape, this.group(shape), length);
   }
 
   clipped(shape: number, from: number, to: number, closes: number): number {
@@ -113,23 +108,6 @@ export class SnapShapes {
     );
   }
 
-  sameSectionsOver(a: number, aFrom: number, b: number, bFrom: number, length: number): boolean {
-    if (this.group(a) !== this.group(b)) return false;
-    let at = 0;
-    while (at < length) {
-      const sa = this.sectionAt(a, aFrom + at);
-      const aEnd = this.foundSectionEnd - aFrom;
-      const sb = this.sectionAt(b, bFrom + at);
-      const bEnd = this.foundSectionEnd - bFrom;
-      if (sa === NO_SECTION || sb === NO_SECTION) return true;
-      if (this.codeOf[sa] !== this.codeOf[sb] || this.sizeOf[sa] !== this.sizeOf[sb]) return false;
-      const next = Math.min(aEnd, bEnd, length);
-      if (!(next > at)) return false;
-      at = next;
-    }
-    return true;
-  }
-
   compare(a: number, b: number): number {
     if (a === b) return 0;
     const count = this.sectionCount(a);
@@ -153,7 +131,6 @@ export class SnapShapes {
   groupName(shape: number): string {
     return this.groupNames[this.group(shape)] ?? NO_GROUP;
   }
-
   caps(shape: number): number {
     return this.capsOf[shape] ?? 0;
   }
@@ -165,7 +142,6 @@ export class SnapShapes {
   grouped(shape: number): boolean {
     return this.group(shape) !== NO_GROUP_TOKEN;
   }
-
   slides(shape: number): boolean {
     return this.slideOf[shape] === 1;
   }
@@ -194,10 +170,6 @@ export class SnapShapes {
     return this.sizeOf[section] ?? 0;
   }
 
-  maleCode(section: number): number {
-    return this.maleCodeOf[section] ?? 0;
-  }
-
   maleSize(section: number): number {
     return this.maleSizeOf[section] ?? 0;
   }
@@ -206,25 +178,8 @@ export class SnapShapes {
     return this.sizeOf[section] ?? 0;
   }
 
-  femaleCode(section: number): number {
-    return this.femaleCodeOf[section] ?? 0;
-  }
-
   femaleSize(section: number): number {
     return this.femaleSizeOf[section] ?? 0;
-  }
-
-  private sectionAt(shape: number, at: number): number {
-    let end = 0;
-    const first = this.firstSection(shape);
-    for (let s = first; s < first + this.sectionCount(shape); s++) {
-      end += this.span(s);
-      if (at < end) {
-        this.foundSectionEnd = end;
-        return s;
-      }
-    }
-    return NO_SECTION;
   }
 
   private readRoles(first: number, count: number): void {
@@ -241,7 +196,7 @@ export class SnapShapes {
     }
   }
 
-  private groupToken(group: string): number {
+  protected token(group: string) {
     let token = this.groups.get(group);
     if (token === undefined) {
       token = this.groups.size;
@@ -275,7 +230,6 @@ export class SnapShapes {
 
 const NOT_A_FLARE = -2;
 const NO_PARTNER = -1;
-const NO_SECTION = -1;
 
 function flarePartner(code: number, section: number, first: number, count: number): number {
   const neighbour =

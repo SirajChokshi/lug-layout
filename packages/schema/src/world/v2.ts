@@ -69,7 +69,17 @@ const RecordTags = {
 };
 
 export const PlacementRecordV2 = v.strictObject(
-  { ...PlacementRecordV1.entries, ...RecordTags, name: v.exactOptional(Label) },
+  {
+    ...PlacementRecordV1.entries,
+    ...RecordTags,
+    name: v.exactOptional(Label),
+    offGrid: v.exactOptional(
+      v.pipe(
+        v.tuple([v.pipe(v.number(), v.finite()), v.pipe(v.number(), v.finite())]),
+        v.readonly(),
+      ),
+    ),
+  },
   strictMessage,
 );
 export type PlacementRecordV2 = v.InferOutput<typeof PlacementRecordV2>;
@@ -78,6 +88,14 @@ export const TrackRecordV2 = v.strictObject(
   {
     ...TrackRecordV1.entries,
     ...RecordTags,
+    runFrame: v.exactOptional(
+      v.pipe(
+        v.strictObject({ xLdu: v.number(), zLdu: v.number() }),
+        v.description(
+          "the offset of the model run frame the piece was laid in, written only for track laid beside a model's off-grid run",
+        ),
+      ),
+    ),
     color: v.exactOptional(
       v.pipe(
         Count,
@@ -132,7 +150,7 @@ export const ConsistRecordV2 = v.strictObject(
   },
   strictMessage,
 );
-type ConsistRecordV2 = v.InferOutput<typeof ConsistRecordV2>;
+export type ConsistRecordV2 = v.InferOutput<typeof ConsistRecordV2>;
 
 export const ConsistListV2 = v.exactOptional(
   v.pipe(v.array(ConsistRecordV2), v.minLength(1, "is empty: leave it out instead")),
@@ -472,6 +490,7 @@ export interface WorldContentsV2 {
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly notes: ReadonlyArray<NoteShardV2>;
   readonly stations?: StoredStations;
+  readonly ungrouped?: ReadonlyArray<SuperChunk>;
 }
 
 export function migrateWorldV1(world: {
@@ -497,6 +516,30 @@ function tagIssues(
   if (owner !== null) issues.push({ path: `${path}.owner`, message: owner });
   const group = tags.group === undefined ? null : index.groupIssue(tags.group);
   if (group !== null) issues.push({ path: `${path}.group`, message: group });
+}
+
+function withoutLostGroup<T extends RecordTagsOf>(index: WorldDocumentIndex, record: T): T {
+  if (record.group === undefined || index.groupIssue(record.group) === null) return record;
+  const { group: _dissolved, ...loose } = record;
+  return loose as T;
+}
+
+export function withoutLostGroups(
+  index: WorldDocumentIndex,
+  shards: ReadonlyArray<WorldShardV2>,
+): Pick<WorldContentsV2, "shards" | "ungrouped"> {
+  const ungrouped: SuperChunk[] = [];
+  const mended = shards.map((shard) => {
+    const placements = shard.placements.map((record) => withoutLostGroup(index, record));
+    const track = shard.track.map((record) => withoutLostGroup(index, record));
+    const untouched =
+      placements.every((record, i) => record === shard.placements[i]) &&
+      track.every((record, i) => record === shard.track[i]);
+    if (untouched) return shard;
+    ungrouped.push(shard.superChunk);
+    return worldShard(shard.superChunk, placements, track);
+  });
+  return ungrouped.length === 0 ? { shards } : { shards: mended, ungrouped };
 }
 
 export function shardReferenceIssues(

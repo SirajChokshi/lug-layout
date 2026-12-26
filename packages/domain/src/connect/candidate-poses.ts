@@ -28,7 +28,6 @@ export class CandidatePoses {
   private table: Int32Array;
   private tableEpoch: Int32Array;
   private epoch = 1;
-  private tableValid = true;
 
   constructor(capacity: number = INITIAL_CAPACITY) {
     this.xs = new Int32Array(capacity);
@@ -67,14 +66,12 @@ export class CandidatePoses {
   clear(): void {
     this.size = 0;
     this.nextEpoch();
-    this.tableValid = true;
   }
 
   add(x: number, z: number, yPlates: number, rot: number): void {
     if (!Number.isInteger(x) || !Number.isInteger(z) || !Number.isInteger(yPlates)) {
       throw new RangeError(`candidate ${x}, ${z}, ${yPlates} is not an exact lattice pose`);
     }
-    if (!this.tableValid) this.rehash();
     if (this.size === this.xs.length) this.grow();
     const mask = this.table.length - 1;
     let h = hashPose(x, z, yPlates, rot) & mask;
@@ -104,15 +101,6 @@ export class CandidatePoses {
     this.voteCounts[index] = votes;
   }
 
-  swap(a: number, b: number): void {
-    swapIn(this.xs, a, b);
-    swapIn(this.zs, a, b);
-    swapIn(this.ys, a, b);
-    swapIn(this.rots, a, b);
-    swapIn(this.voteCounts, a, b);
-    this.tableValid = false;
-  }
-
   private grow(): void {
     const capacity = Math.max(1, this.xs.length * 2);
     this.xs = grown(this.xs, new Int32Array(capacity));
@@ -135,7 +123,6 @@ export class CandidatePoses {
       this.table[h] = i;
       this.tableEpoch[h] = this.epoch;
     }
-    this.tableValid = true;
   }
 
   private nextEpoch(): void {
@@ -160,12 +147,6 @@ function hashPose(x: number, z: number, yPlates: number, rot: number): number {
     Math.imul(yPlates, HASH_Y) ^
     Math.imul(rot, HASH_ROT);
   return (h ^ (h >>> 15)) & 0x3fffffff;
-}
-
-function swapIn(values: Int32Array | Uint8Array, a: number, b: number): void {
-  const held = values[a] ?? 0;
-  values[a] = values[b] ?? 0;
-  values[b] = held;
 }
 
 function grown<T extends Int32Array | Uint8Array>(from: T, to: T): T {

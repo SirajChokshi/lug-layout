@@ -1,4 +1,10 @@
-import type { IPlanSceneBackend, PlanInstances, PlanPartLines, PlanSprite } from "@brr/render";
+import type {
+  IPlanSceneBackend,
+  PlanInstances,
+  PlanOwnerTints,
+  PlanPartLines,
+  PlanSprite,
+} from "@brr/render";
 
 export class RecordingPlanScene implements IPlanSceneBackend {
   readonly sprites = new Map<number, PlanSprite>();
@@ -6,9 +12,18 @@ export class RecordingPlanScene implements IPlanSceneBackend {
   readonly partLines = new Map<number, PlanPartLines>();
   readonly partGlyphs = new Map<number, PlanSprite>();
   trackLevels: Float64Array = new Float64Array(0);
+  ownerTints: PlanOwnerTints | null = null;
 
   setTrackLevels(heightsLdu: Float64Array): void {
     this.trackLevels = heightsLdu;
+  }
+
+  setLevelGlyph(): void {}
+
+  setLevelBand(): void {}
+
+  setOwnerTints(tints: PlanOwnerTints | null): void {
+    this.ownerTints = tints;
   }
 
   setSprite(id: number, sprite: PlanSprite): void {

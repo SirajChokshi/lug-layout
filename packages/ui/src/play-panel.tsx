@@ -7,6 +7,7 @@ import {
   type ITrainPlay,
   type PlayCameraMode,
   type PlayMissing,
+  type PlayRouteView,
   type PlaySnapshot,
   type PlaySwitchView,
   type PlayTrainView,
@@ -56,6 +57,7 @@ function heldText(
 }
 
 const AT_THE_END = "at the end of the line";
+const DRIVEN_BY_HAND = -1;
 
 function atTheEnd(train: PlayTrainView | undefined): boolean {
   return train !== undefined && train.endAhead && train.speedLduPerS === 0;
@@ -104,13 +106,19 @@ function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainVie
   return `${studsPerSecond(train.speedLduPerS)} studs/s`;
 }
 
+function routeName(route: PlayRouteView): string {
+  const kind = route.kind === "loop" ? "Loop" : "Shuttle";
+  const length = Math.round(route.lengthLdu / STUD_LDU);
+  return `${kind} ${route.index + 1} · ${length} studs${route.behind ? ", back" : ""}`;
+}
+
 function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
   if (snapshot.status === "loading") return "Setting the trains on the rails…";
   return editor.studChecks > 0 ? "Checking studs before the trains run…" : "Opening the world…";
 }
 
 function switchState(view: PlaySwitchView): string {
-  if (view.lockedBy !== null) return "Locked";
+  if (view.lock !== null) return "Locked";
   return view.diverging ? "Branching" : "Straight";
 }
 
@@ -135,9 +143,9 @@ function SwitchLeverGlyph({ diverging }: { readonly diverging: boolean }) {
 
 function switchTitle(view: PlaySwitchView): string {
   const set = view.diverging ? "branching" : "straight";
-  return view.lockedBy === null
+  return view.lock === null
     ? `${view.label}, set ${set}. Click to throw it.`
-    : `${view.label}, set ${set}, locked while ${view.lockedBy} is on it.`;
+    : `${view.label}, set ${set}. ${view.lock.why}. ${view.lock.unlock}.`;
 }
 
 function ConsoleNotice({
@@ -258,7 +266,7 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
                 type="button"
                 className="play-switch"
                 data-switch={view.index}
-                data-locked={view.lockedBy !== null}
+                data-locked={view.lock !== null}
                 data-paired={pointed === view.index}
                 aria-pressed={view.diverging}
                 title={switchTitle(view)}
@@ -405,9 +413,19 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       )}
       {running && (
         <div className="play-controls">
+          {snapshot.routable && snapshot.trains.length > 0 && (
+            <button
+              type="button"
+              className="play-run-all"
+              data-action="run-all-trains"
+              onClick={() => play.runAll()}
+            >
+              {snapshot.trains.length === 1 ? "Run on its route" : "Run all trains"}
+            </button>
+          )}
           <ul className="play-train-list" aria-label="Trains">
             {snapshot.trains.map((train) => (
-              <li key={train.slot} className="play-train-row">
+              <li key={train.slot} className="play-train-row" data-route={train.route}>
                 <button
                   type="button"
                   data-train={train.index}
@@ -432,6 +450,31 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
                       play.renameTrain(train.index, name, eventTimeMs)
                     }
                   />
+                )}
+                {snapshot.routable && train.routes.length > 0 && (
+                  <label className="play-train-route-row">
+                    <span
+                      className="play-train-route-swatch"
+                      data-colour={train.index % 4}
+                      data-on={train.route !== DRIVEN_BY_HAND}
+                      aria-hidden="true"
+                    />
+                    <select
+                      className="play-train-route"
+                      data-train-route={train.index}
+                      aria-label={`Route for ${trainName(train)}`}
+                      value={train.route}
+                      disabled={train.derailSpeedLduPerS > 0}
+                      onChange={(event) => play.route(train.index, Number(event.target.value))}
+                    >
+                      <option value={DRIVEN_BY_HAND}>Driven by hand</option>
+                      {train.routes.map((route) => (
+                        <option key={route.index} value={route.index}>
+                          {routeName(route)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 )}
               </li>
             ))}

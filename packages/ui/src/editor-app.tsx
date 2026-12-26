@@ -32,11 +32,13 @@ import {
   type IOwnedParts,
   type IPalette,
   type IPanelLayout,
+  type IToolTips,
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
   type IRunningGear,
   type IScaleBar,
+  type IBuilderColours,
   type IPlanTrackHeights,
   type IShowcase,
   type IStarterWorlds,
@@ -58,7 +60,6 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
-import { BomPanel } from "./bom-panel.tsx";
 import { CommandPalette } from "./command-palette.tsx";
 import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
@@ -71,7 +72,9 @@ import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
 import { LibraryColumn } from "./library-column.tsx";
+import { DisplaySection } from "./display-section.tsx";
 import { Minimap } from "./minimap.tsx";
+import { LibraryBudgetProvider } from "./library-budget.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
@@ -92,7 +95,7 @@ import { TrackToolSection } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
-import { HotbarDock, ToolStatus } from "./tool-hud.tsx";
+import { HotbarDock, ToolStatus, ToolTip } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
@@ -116,6 +119,7 @@ import { WorldMenu } from "./world-menu.tsx";
 import { WorldTitle } from "./world-title.tsx";
 import { SkipLinks } from "./skip-links.tsx";
 
+const PARTS_LIST_HEADINGS: ReadonlyArray<string> = ["Parts list"];
 const PLAN_HEADINGS: ReadonlyArray<string> = ["Event", "Plan"];
 const STATS_HEADINGS: ReadonlyArray<string> = ["Stats"];
 const CHECKS_HEADINGS: ReadonlyArray<string> = ["Checks"];
@@ -136,6 +140,7 @@ interface EditorAppProps {
   readonly camera: IEditorCamera;
   readonly scaleBar: IScaleBar;
   readonly trackHeights: IPlanTrackHeights;
+  readonly builderColours: IBuilderColours;
   readonly plans: IPlanService;
   readonly annotations: IAnnotationService;
   readonly notes: INoteEditSession;
@@ -152,6 +157,7 @@ interface EditorAppProps {
   readonly switchRoutes: ISwitchRoutes;
   readonly palette: IPalette;
   readonly panels: IPanelLayout;
+  readonly toolTips: IToolTips;
   readonly hotbar: IHotbar;
   readonly input: IInputController;
   readonly notices: INotices;
@@ -352,6 +358,13 @@ function revealFocused(event: FocusEvent<HTMLElement>): void {
 }
 
 export function EditorApp(props: EditorAppProps) {
+  const shownEditor = useRef(props.editor);
+  useEffect(() => {
+    const previous = shownEditor.current;
+    if (previous === props.editor) return;
+    shownEditor.current = props.editor;
+    previous.dispose();
+  }, [props.editor]);
   const [printRequests, setPrintRequests] = useState(0);
   const requestPrint = useCallback(() => setPrintRequests((count) => count + 1), []);
   const printRequest = useMemo(
@@ -370,6 +383,7 @@ function EditorShell({
   camera,
   scaleBar,
   trackHeights,
+  builderColours,
   plans,
   annotations,
   notes,
@@ -386,6 +400,7 @@ function EditorShell({
   switchRoutes,
   palette,
   panels,
+  toolTips,
   hotbar,
   input,
   notices,
@@ -454,7 +469,7 @@ function EditorShell({
   );
   const { request: requestPrint } = usePrintRequest();
   const leavePlay = useCallback(() => chooseMode(chosenMode), [chooseMode, chosenMode]);
-  const [deferred, retryDeferred] = useDeferredPanels();
+  const [deferred, retryDeferred] = useDeferredPanels(snapshot.status === "loading");
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
@@ -544,6 +559,13 @@ function EditorShell({
   const libraryShown = mode !== "play";
   const shownDrawer = narrow && (drawer !== "library" || libraryShown) ? drawer : null;
   const toggleDrawer = (which: Drawer): void => setDrawer(shownDrawer === which ? null : which);
+  const toolTip = (
+    <LiveSnapshot editor={editor}>
+      {(live) => (
+        <ToolTip snapshot={live} shellMode={mode} toolTips={toolTips} welcomeOpen={welcome.open} />
+      )}
+    </LiveSnapshot>
+  );
   return (
     <div
       ref={setRoot}
@@ -596,6 +618,7 @@ function EditorShell({
       <SwitchLevers play={play} />
       <StationMarks play={play} />
       <HotbarDock
+        editor={editor}
         snapshot={snapshot}
         hotbar={hotbar}
         outcomes={outcomes}
@@ -609,7 +632,12 @@ function EditorShell({
       <LiveSnapshot editor={editor}>
         {(live) => (
           <>
-            <CanvasKey snapshot={live} shellMode={mode} trackHeights={trackHeights} />
+            <CanvasKey
+              snapshot={live}
+              shellMode={mode}
+              trackHeights={trackHeights}
+              builderColours={builderColours}
+            />
             <PlacementChip snapshot={live} />
           </>
         )}
@@ -650,6 +678,8 @@ function EditorShell({
           <ViewControls
             editor={editor}
             camera={camera}
+            trackHeights={trackHeights}
+            play={play}
             snapshot={snapshot}
             compact={layout !== "wide"}
             showcaseOn={showcaseOn}
@@ -662,14 +692,25 @@ function EditorShell({
         panels={panels}
         hidden={!libraryShown}
         drawerOpen={narrow ? shownDrawer === "library" : null}
+        tip={toolTip}
       >
-        <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+        <LibraryBudgetProvider
+          editor={editor}
+          service={bomService}
+          ownedParts={ownedParts}
+          ready={snapshot.status === "ready"}
+          catalog={snapshot.catalog}
+          trackTools={snapshot.trackTools}
+        >
+          <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+        </LibraryBudgetProvider>
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <SidePanel
         panels={panels}
         compact={layout !== "wide"}
         drawerOpen={narrow ? shownDrawer === "side" : null}
+        tip={toolTip}
       >
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
@@ -681,7 +722,7 @@ function EditorShell({
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
           />
-          <BuildersPanel roster={roster} readOnly={snapshot.readOnly} />
+          <BuildersPanel roster={roster} colours={builderColours} readOnly={snapshot.readOnly} />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
           <TrackToolSection editor={editor} snapshot={snapshot} />
           {snapshot.mode === "select" && (
@@ -718,6 +759,9 @@ function EditorShell({
               onRetry={retryDeferred}
             />
           )}
+        </ShellSection>
+        <ShellSection mode={mode} modes={EDITING}>
+          <DisplaySection editor={editor} display={snapshot.display} />
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
           <Minimap
@@ -763,6 +807,7 @@ function EditorShell({
                 held={heldItem(snapshot)}
                 fillGridStuds={snapshot.fillGridStuds}
                 plans={plans}
+                roster={roster}
                 sheets={sheets}
                 sheetSets={sheetSets}
                 underlay={underlay}
@@ -781,18 +826,25 @@ function EditorShell({
           )}
         </ShellSection>
         <ShellSection mode={mode} modes={EDITING}>
-          {snapshot.status === "ready" && (
-            <BomPanel
-              service={bomService}
-              ownedParts={ownedParts}
-              source={editor}
-              roster={roster}
-              selectionLabel={selectionLabel(snapshot.selection)}
-              plans={plans}
-              thumbnails={palette.thumbnails}
-              defaultOpen={mode === "plan"}
-            />
-          )}
+          {snapshot.status === "ready" &&
+            (deferred.status === "loaded" ? (
+              <deferred.panels.BomPanel
+                service={bomService}
+                ownedParts={ownedParts}
+                source={editor}
+                roster={roster}
+                selectionLabel={selectionLabel(snapshot.selection)}
+                plans={plans}
+                thumbnails={palette.thumbnails}
+                defaultOpen={mode === "plan"}
+              />
+            ) : (
+              <DeferredPanelsFallback
+                headings={PARTS_LIST_HEADINGS}
+                status={deferred.status}
+                onRetry={retryDeferred}
+              />
+            ))}
         </ShellSection>
         {devReadouts && (
           <ShellSection mode={mode} modes={SHELL_MODES}>
@@ -824,12 +876,15 @@ function EditorShell({
       {showState && <CameraState camera={camera} editor={editor} />}
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer}>
+        {toolTip}
         <LiveSnapshot editor={editor}>
           {(live) => (
             <ToolStatus
               snapshot={live}
               play={playSnapshot}
               shellMode={mode}
+              toolTips={toolTips}
+              welcomeOpen={welcome.open}
               onTryAgain={() => editor.retryStart()}
             />
           )}

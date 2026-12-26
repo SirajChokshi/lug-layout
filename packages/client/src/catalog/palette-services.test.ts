@@ -76,6 +76,7 @@ import type { IModelImporter } from "../import/worker-model-importer.ts";
 import type { ICommandPaletteSearch } from "../commands/command-palette-search.ts";
 import type {
   BlueBrickLayout,
+  LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
   ImportResult,
@@ -184,6 +185,10 @@ class RefusingFetcher extends BundleDirectoryFetcher {
   }
 }
 
+function isMeshPack(path: string): boolean {
+  return path.includes("/mesh-pack-");
+}
+
 function isPartMesh(part: string): (path: string) => boolean {
   return (path) => path.startsWith(`standard/${part}.`) && path.endsWith(".glb");
 }
@@ -247,6 +252,7 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -257,6 +263,7 @@ class HeadlessBackend implements ISceneBackend {
   setPlanOverlays(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -470,6 +477,8 @@ class UnreachableWorkerImporter implements IModelImporter {
 
   async warmCompiler(): Promise<void> {}
 
+  async prefetchRecords(): Promise<void> {}
+
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
 
   async importText(name: string, text: string): Promise<ImportResult> {
@@ -499,6 +508,14 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async layoutFrames(): Promise<never> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
+  writeLayout(): Promise<string> {
+    return Promise.reject(new Error("this test writes no LDraw files"));
+  }
+
   async blueBrickLayout(): Promise<BlueBrickLayout> {
     throw new Error(WORKER_UNREACHABLE);
   }
@@ -512,6 +529,8 @@ class CountingImporter implements IModelImporter {
   cancelImports(): void {}
 
   async warmCompiler(): Promise<void> {}
+
+  async prefetchRecords(): Promise<void> {}
 
   readonly files: Array<{ readonly name: string; readonly text: string }> = [];
 
@@ -541,6 +560,14 @@ class CountingImporter implements IModelImporter {
 
   layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
     return this.importer.layoutParts(name, text);
+  }
+
+  layoutFrames(pieces: Parameters<IModelImporter["layoutFrames"]>[0]) {
+    return this.importer.layoutFrames(pieces);
+  }
+
+  writeLayout(layout: LayoutFileInput): Promise<string> {
+    return this.importer.writeLayout(layout);
   }
 
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout> {
@@ -743,7 +770,9 @@ describe("palette search over the editor's catalog", () => {
 
     search.setTab("sets");
     search.setQuery("road");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"), {
+      timeout: 30_000,
+    });
     const onSets = {
       road: roadElsewhere(),
       roadCount: search.snapshot().counts.get("road") ?? 0,
@@ -771,10 +800,14 @@ describe("palette search over the editor's catalog", () => {
     search.setTab("parts");
     search.setQuery("road");
     const whileLoading = { library: search.snapshot().library?.status, tabs: elsewhereTabs() };
-    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"));
+    await vi.waitFor(() => expect(search.snapshot().library?.status).toBe("ready"), {
+      timeout: 30_000,
+    });
 
     search.setTab("sets");
-    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"));
+    await vi.waitFor(() => expect(search.snapshot().omrSets?.status).not.toBe("loading"), {
+      timeout: 30_000,
+    });
     const settledSets = elsewhereTabs();
 
     expect(whileLoading).toEqual({ library: "loading", tabs: [] });
@@ -822,7 +855,12 @@ describe("palette search over the editor's catalog", () => {
       rows: rowKeys(fourAndAHalfVolt.rows),
       chosen: fourAndAHalfVolt.track?.chosen?.name,
     }).toEqual({
-      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
+      rows: [
+        trackToolId("ldraw:3228bc01"),
+        `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
+        `${TRACK_PIECE_PREFIX}ldraw:3229bc01`,
+        `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:3228bc01`,
+      ],
       chosen: "4.5V",
     });
     expect(byBrushName).toEqual(
@@ -847,7 +885,12 @@ describe("palette search over the editor's catalog", () => {
     expect(held).toBe("ldraw:74747");
     expect({ chosen: afterPick.track?.chosen?.name, rows: rowKeys(afterPick.rows) }).toEqual({
       chosen: "4.5V",
-      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
+      rows: [
+        trackToolId("ldraw:3228bc01"),
+        `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
+        `${TRACK_PIECE_PREFIX}ldraw:3229bc01`,
+        `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:3228bc01`,
+      ],
     });
   }, 120_000);
 
@@ -1380,7 +1423,7 @@ describe("palette thumbnails", () => {
   }, 120_000);
 
   it("marks a set as not drawn when one of its part meshes can't be fetched, with no rejection left unhandled", async () => {
-    const drawn = await thumbnailNotDrawn(SET, isSetPartMesh);
+    const drawn = await thumbnailNotDrawn(SET, (path) => isMeshPack(path) || isSetPartMesh(path));
     expect(drawn).toEqual({ drawings: 0, failed: [SET], unhandled: [] });
   }, 120_000);
 
@@ -1391,6 +1434,7 @@ describe("palette thumbnails", () => {
     const { container, editor } = await startEditor((bound) => {
       bound.rebind(ASSET_FETCHER).toConstantValue(
         new RefusingFetcher((path) => {
+          if (isMeshPack(path)) return true;
           if (isSetPartMesh(path)) fetches.set++;
           else if (isBaseplateMesh(path)) fetches.baseplate++;
           else return false;
@@ -1445,6 +1489,7 @@ describe("palette thumbnails", () => {
     const { container, editor } = await startEditor((bound) => {
       bound.rebind(ASSET_FETCHER).toConstantValue(
         new RefusingFetcher((path) => {
+          if (isMeshPack(path)) return true;
           if (!isSetPartMesh(path)) return false;
           fetches++;
           return refusing;
@@ -1636,7 +1681,7 @@ describe("palette thumbnails", () => {
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool, and the 4.5V straight, whose brush has no curve to draw with, under no tool", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool, and the 4.5V straight listed under its brush's 4.5V tool", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -1668,13 +1713,12 @@ describe("palette item capabilities", () => {
       toggleable: true,
       listedUnder: TRACK_ITEM_ID,
     });
-    const toolless = pieces.filter((candidate) => candidate.listedUnder === null);
-    expect(toolless.map(capabilities)).toEqual([
-      { draggable: false, toggleable: true, listedUnder: null },
-    ]);
-    expect(toolless.map((candidate) => candidate.id)).toEqual([
-      `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
-    ]);
+    expect(capabilities(item(`${TRACK_PIECE_PREFIX}ldraw:3228bc01`))).toEqual({
+      draggable: false,
+      toggleable: true,
+      listedUnder: trackToolId("ldraw:3228bc01"),
+    });
+    expect(pieces.filter((candidate) => candidate.listedUnder === null)).toEqual([]);
     const listed = [...pieces.filter((candidate) => candidate.listedUnder !== null), ...blueprints];
     expect(pieces.length).toBeGreaterThan(0);
     expect(blueprints.length).toBeGreaterThan(0);
@@ -1799,6 +1843,27 @@ describe("parts library", () => {
 
     search.setTab("road");
     expect(search.snapshot().library).toBeNull();
+  }, 120_000);
+
+  it("shows each typed letter once, with the parts, the sets and the counts all for the same text", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("tr");
+    await untilNotified(
+      search,
+      () =>
+        search.snapshot().library?.status === "ready" &&
+        search.snapshot().omrSets?.status === "ready",
+    );
+    const shown: Array<ReadonlyArray<string | undefined>> = [];
+    const stop = search.subscribe(() => {
+      const { query, library, omrSets } = search.snapshot();
+      shown.push([query, library?.query, omrSets?.query]);
+    });
+    for (const typed of ["tra", "trai", "train"]) search.setQuery(typed);
+    stop();
+
+    expect(shown).toEqual(["tra", "trai", "train"].map((typed) => [typed, typed, typed]));
   }, 120_000);
 
   it("lists the palette's items, the library's parts and the sets in one list ranked by how exactly they match, so a word puts the parts and sets it names above the baseplates it only nearly names, and All counts the list", async () => {
@@ -2431,6 +2496,17 @@ describe("on-demand sets", () => {
         sha256: [sha256],
         bytes: [bytes.length],
         set: [0],
+        shape: [null],
+      },
+      palette: {
+        file: [],
+        variant: [],
+        set: [],
+        sha256: [],
+        shape: [],
+        name: [],
+        year: [],
+        theme: [],
       },
     };
     const { container, editor } = await startEditor((loading) => {

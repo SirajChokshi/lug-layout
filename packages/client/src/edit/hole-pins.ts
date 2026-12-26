@@ -127,6 +127,7 @@ export interface IHolePins extends IHoleWorld {
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair>;
   placement(choice: PinChoice): PinPlacement;
   ref(placement: PinPlacement): PinRef;
+  retryUnreached(): boolean;
   prepare(placements: ReadonlyArray<PinPlacement>, studsChecked: StudsChecked): Promise<void>;
 }
 
@@ -316,6 +317,11 @@ export function pinPlacement({ pin, completion }: PinChoice): PinPlacement {
   };
 }
 
+const released = new FinalizationRegistry<{
+  readonly kernel: LayoutKernel;
+  readonly part: number;
+}>(({ kernel, part }) => kernel.partUnload(part));
+
 @injectable()
 export class HolePins implements IHolePins {
   private kernel: LayoutKernel | null = null;
@@ -347,6 +353,7 @@ export class HolePins implements IHolePins {
   private readonly refs = new Map<string, number>();
   private readonly pairsFound = new Map<string, MutablePair>();
   private readonly refused = new Set<string>();
+  private readonly unreached = new Set<string>();
   private readonly preparing = new Map<string, Promise<void>>();
   private readonly near = emptyRegion();
   private readonly held: HeldQuery = { placement: HELD_PLACEMENT, part: 0, pose: ORIGIN_POSE };
@@ -702,7 +709,17 @@ export class HolePins implements IHolePins {
   ref(placement: PinPlacement): PinRef {
     const refId = this.refs.get(placement.key);
     if (refId !== undefined) return { kind: "ready", refId };
-    return this.refused.has(placement.key) ? REFUSED : PENDING;
+    return this.unavailable(placement.key) ? REFUSED : PENDING;
+  }
+
+  retryUnreached(): boolean {
+    if (this.unreached.size === 0) return false;
+    this.unreached.clear();
+    return true;
+  }
+
+  private unavailable(key: string): boolean {
+    return this.refused.has(key) || this.unreached.has(key);
   }
 
   async prepare(
@@ -731,7 +748,7 @@ export class HolePins implements IHolePins {
       const pause = slicedPauses();
       for (const { table, pin } of pool) {
         await pause();
-        const key = this.keyOf(kernel, table);
+        const key = this.load(kernel, table);
         if (key !== null) this.pins.set(key, pin);
       }
     } finally {
@@ -834,14 +851,20 @@ export class HolePins implements IHolePins {
   private keyOf(kernel: LayoutKernel, model: FaceColumns): number | null {
     const known = this.keys.get(model);
     if (known !== undefined) return known;
-    const key = this.nextKey++;
-    if (kernel.partLoad(key, model, this.shapes).kind !== "loaded") return null;
+    const key = this.load(kernel, model);
+    if (key === null) return null;
     this.keys.set(model, key);
+    released.register(model, { kernel, part: key });
     return key;
   }
 
+  private load(kernel: LayoutKernel, model: FaceColumns): number | null {
+    const key = this.nextKey++;
+    return kernel.partLoad(key, model, this.shapes).kind === "loaded" ? key : null;
+  }
+
   private prepared(placement: PinPlacement, studsChecked: StudsChecked): Promise<void> {
-    if (this.refs.has(placement.key) || this.refused.has(placement.key)) return Promise.resolve();
+    if (this.refs.has(placement.key) || this.unavailable(placement.key)) return Promise.resolve();
     let preparing = this.preparing.get(placement.key);
     if (!preparing) {
       preparing = this.importPin(placement, studsChecked).finally(() =>
@@ -856,7 +879,7 @@ export class HolePins implements IHolePins {
     try {
       const added = await this.session.addModelFile(placement.file, "quiet");
       if (added.kind === "refused") {
-        this.refused.add(placement.key);
+        (added.retry === undefined ? this.refused : this.unreached).add(placement.key);
         return;
       }
       await studsChecked(added.item);

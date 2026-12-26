@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, EMPTY_COLUMN, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
   INSTANCE_MATRIX_FLOATS,
   SCENE_BACKEND,
@@ -30,7 +30,6 @@ import { Container } from "inversify";
 import { fork } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { cpus, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,11 +45,19 @@ import type { Placeable, PlaceableCells } from "../src/edit/placeable.ts";
 import { meshesSettled } from "../src/edit/mesh-progress.ts";
 import { parseHeapSnapshot, tallyOwners, type OwnerRules, type OwnerTally } from "./heap-owners.ts";
 import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
+import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
+import {
+  HALF_TILE_LDU,
+  SETS,
+  TILE_LDU,
+  TRACK_ITEM,
+  layTrack,
+  liesInBaseplateLayer,
+  placedPartsOf,
+  setsByTile,
+  tileCentre,
+} from "./tile-layout.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const TILE_LDU = 640;
-const HALF_TILE_LDU = TILE_LDU / 2;
-const SET_EVERY_TILES = 2;
 const ROAD_ROWS = 1;
 const TRACK_ROWS = 3;
 const TRACK_RUN_TILES = 2;
@@ -61,15 +68,6 @@ const RUNS = Number(process.env["LAYOUT_RUNS"] ?? 3);
 const MB = 1e6;
 const BASEPLATE = "ldraw:3811@2";
 const ROAD_PLATE = "ldraw:44336p01@2";
-const TRACK_ITEM = "track:ldraw:74746";
-const SETS: ReadonlyArray<string> = [
-  "omr:10264-1",
-  "omr:10185-1",
-  "omr:10218-1",
-  "omr:10190-1",
-  "omr:7936-1",
-  "omr:10205-1",
-];
 const TILE_ITEMS: ReadonlyArray<string> = [BASEPLATE, ROAD_PLATE, ...SETS];
 const DENSE_FIXTURE = "brick-2x4";
 const DENSE_BRICK = `generated:${DENSE_FIXTURE}`;
@@ -225,17 +223,6 @@ interface OwnerSplit {
   readonly objects: ReadonlyArray<readonly [string, number, number]>;
 }
 
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
 function bytesOf(view: ArrayBufferView): Uint8Array {
   return new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 }
@@ -320,6 +307,9 @@ class WindowlessBackend implements ISceneBackend {
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
     this.scene.placeGhost(x, yLdu, z, rot);
   }
+  placeFitGhost(fit: Parameters<ISceneBackend["placeFitGhost"]>[0]): void {
+    this.scene.placeFitGhost(fit);
+  }
   setGhostVerdict(verdict: GhostVerdict | null): void {
     this.scene.setGhostVerdict(verdict);
   }
@@ -346,6 +336,10 @@ class WindowlessBackend implements ISceneBackend {
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.scene.setIssueBoxes(boxes);
   }
+  setVersionGuides(segments: Float64Array, count: number): void {
+    this.scene.setVersionGuides(segments, count);
+  }
+
   setGuides(segments: ReadonlyArray<GuideSegment>): void {
     this.scene.setGuides(segments);
   }
@@ -449,27 +443,6 @@ async function settled(editor: IEditor, backend: WindowlessBackend): Promise<voi
   }
 }
 
-function tileCentre(index: number): number {
-  return index * TILE_LDU + HALF_TILE_LDU;
-}
-
-function setsByTile(tiles: number): ReadonlyMap<number, string> {
-  const sets = new Map<number, string>();
-  let set = 0;
-  for (let row = 0; row < tiles; row += SET_EVERY_TILES) {
-    for (let column = 0; column < tiles; column++) {
-      if ((row / SET_EVERY_TILES + column) % 2 !== 0) continue;
-      sets.set(row * tiles + column, SETS[set % SETS.length] ?? "");
-      set++;
-    }
-  }
-  return sets;
-}
-
-function liesInBaseplateLayer(placeable: Placeable): boolean {
-  return placeable.slabBoxes.length > 0;
-}
-
 function placementCells(placeable: Placeable): number {
   let cells = 0;
   for (const top of placeable.cells.columnTop) if (top !== EMPTY_COLUMN) cells++;
@@ -552,25 +525,6 @@ class LayoutBuilder {
     }
   }
 
-  layTrack(fromX: number, toX: number, z: number): void {
-    const editor = this.editor;
-    editor.chooseItem(TRACK_ITEM);
-    this.backend.aim(fromX, z);
-    editor.pointerMove(0, 0);
-    editor.dragStart(0, 0);
-    for (let x = fromX + TILE_LDU / 4; x <= toX; x += TILE_LDU / 4) {
-      this.backend.aim(x, z);
-      editor.dragMove(0, 0);
-    }
-    const before = editor.snapshot().track?.pieces ?? 0;
-    editor.dragEnd(0, 0, 0);
-    if ((editor.snapshot().track?.pieces ?? 0) <= before) {
-      throw new Error(
-        `track from ${fromX} to ${toX} at ${z} laid nothing: ${editor.lastRefusal?.reason}`,
-      );
-    }
-  }
-
   buildDense(poses: ReadonlyArray<DensePose>): void {
     for (const pose of poses) this.place(DENSE_BRICK, pose.x, pose.z);
     this.editor.chooseItem(null);
@@ -603,7 +557,13 @@ class LayoutBuilder {
     for (let row = 0; row < TRACK_ROWS; row++) {
       for (let run = 0; run < runs; run++) {
         const fromX = run * (TRACK_RUN_TILES + 1) * TILE_LDU + HALF_TILE_LDU;
-        this.layTrack(fromX, fromX + TRACK_RUN_TILES * TILE_LDU, tileCentre(trackRow + row));
+        layTrack(
+          this.editor,
+          this.backend,
+          fromX,
+          fromX + TRACK_RUN_TILES * TILE_LDU,
+          tileCentre(trackRow + row),
+        );
       }
     }
     const spareRow = trackRow + TRACK_ROWS + 1;
@@ -619,16 +579,6 @@ function cellsOf(editor: IEditor, cells: ReadonlyMap<string, number>): number {
   let total = 0;
   for (let i = 0; i < placements.refId.length; i++) {
     total += cells.get(refs[placements.refId[i] ?? 0] ?? "") ?? 0;
-  }
-  return total;
-}
-
-function partsOf(editor: IEditor): number {
-  const parts = new Map(editor.snapshot().catalog.map((item) => [item.id, item.parts]));
-  const { refs, placements } = editor.dump();
-  let total = editor.snapshot().track?.pieces ?? 0;
-  for (let i = 0; i < placements.refId.length; i++) {
-    total += parts.get(refs[placements.refId[i] ?? 0] ?? "") ?? 0;
   }
   return total;
 }
@@ -777,7 +727,7 @@ async function runChild(
   return {
     scale,
     arrangement: arrangementOf(plan),
-    parts: partsOf(editor),
+    parts: placedPartsOf(editor) + (editor.snapshot().track?.pieces ?? 0),
     placements: editor.snapshot().placements,
     placementCells: cellsOf(editor, cells),
     placing: placementTimes(builder.times),

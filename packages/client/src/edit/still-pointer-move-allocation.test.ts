@@ -1,6 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
-import { SCENE_BACKEND, type BackendInfo, type LookSettings } from "@brr/render";
+import { SCENE_BACKEND, type BackendInfo } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
@@ -8,21 +8,14 @@ import { afterAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { NO_LOOK } from "./aimed-backend.test-support.ts";
+import { importUsersBricks } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import type { PlacementMode } from "./placement-hover.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
-const LICENSE = "Licensed under CC BY 4.0 : see CAreadme.txt";
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 const HEADLESS: BackendInfo = {
   requestedApi: "webgl2",
   activeApi: "webgl2",
@@ -38,6 +31,7 @@ const HOUSE_NDC_Y = 0.13;
 const OVER_THE_HOUSE_TOP_NDC_X = 0.187;
 const OVER_THE_HOUSE_TOP_NDC_Y = 0.19;
 const HOUSE_TOP_Y_PLATES = 9;
+const PROBE_VIEW_DISTANCE_LDU = 2_600;
 const STILL_MOVE_WINDOWS = 5;
 const STILL_MOVE_WINDOW_MOVES = 1_000;
 const STILL_MOVE_WARM_WINDOWS = 4;
@@ -72,27 +66,6 @@ function hoverSettled(editor: IEditor): boolean {
   return editor.snapshot().hover?.placement?.settled === true;
 }
 
-function usersModel(name: string, lines: ReadonlyArray<string>): Uint8Array {
-  return new TextEncoder().encode(
-    [
-      `0 ${name}, a user's own model`,
-      `0 Name: ${name}`,
-      "0 Author: lug-layout test",
-      `0 !LICENSE ${LICENSE}`,
-      ...lines,
-      "",
-    ].join("\n"),
-  );
-}
-
-async function importUserFile(editor: IEditor, name: string, bytes: Uint8Array): Promise<string> {
-  expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
-  const item = editor.snapshot().modelImport?.item;
-  if (!item) throw new Error(`${name} didn't import`);
-  return item;
-}
-
 async function editorOnTheRealBackend(): Promise<IEditor> {
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     scheduledFrame = callback;
@@ -122,16 +95,16 @@ async function editorOnTheRealBackend(): Promise<IEditor> {
     dataset: {},
   } as unknown as HTMLCanvasElement;
   await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+  editor.setViewDistance(PROBE_VIEW_DISTANCE_LDU);
+  editor.goTo(0, 0);
   return editor;
 }
 
 async function withUsersBaseplate(): Promise<IEditor> {
   const editor = await editorOnTheRealBackend();
-  const baseplate = await importUserFile(
-    editor,
-    "my-baseplate.ldr",
-    usersModel("my-baseplate.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat"]),
-  );
+  const baseplate = await importUsersBricks(editor, "my-baseplate.ldr", [
+    "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  ]);
   await chosen(editor, baseplate);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
@@ -139,16 +112,12 @@ async function withUsersBaseplate(): Promise<IEditor> {
 }
 
 async function placingUsersHouse(editor: IEditor): Promise<void> {
-  const house = await importUserFile(
-    editor,
-    "my-house.ldr",
-    usersModel("my-house.ldr", [
-      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
-      "1 1 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
-      "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3020.dat",
-    ]),
-  );
+  const house = await importUsersBricks(editor, "my-house.ldr", [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    "1 1 40 0 0 1 0 0 0 1 0 0 0 1 3003.dat",
+    "1 15 0 -48 0 1 0 0 0 1 0 0 0 1 3020.dat",
+  ]);
   await chosen(editor, house);
   editor.pointerMove(HOUSE_NDC_X, HOUSE_NDC_Y);
   await framesUntil(() => hoverSettled(editor), "the held house's hover is still unsettled");
@@ -160,11 +129,9 @@ async function placingUsersHouse(editor: IEditor): Promise<void> {
 }
 
 async function holdingUsersBrick(editor: IEditor): Promise<void> {
-  const brick = await importUserFile(
-    editor,
-    "my-brick.ldr",
-    usersModel("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
-  );
+  const brick = await importUsersBricks(editor, "my-brick.ldr", [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  ]);
   await chosen(editor, brick);
 }
 

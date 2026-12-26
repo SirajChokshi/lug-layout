@@ -9,6 +9,7 @@ import {
   type LibrarySearchView,
 } from "@brr/client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { BudgetBadge } from "./library-budget.tsx";
 
 const SWATCHES_SHOWN = 16;
 const SHELF_ROWS_SHOWN = 30;
@@ -108,8 +109,6 @@ export function LibraryPartRow({
       data-library-part={part.id}
       data-unplaceable={part.unplaceable === true ? part.id : undefined}
       data-highlighted={highlighted}
-      aria-selected={highlighted}
-      role="option"
     >
       <button
         type="button"
@@ -137,6 +136,7 @@ export function LibraryPartRow({
               ? "loading…"
               : `${hit.colors.length} ${hit.colors.length === 1 ? "colour" : "colours"}`}
           </span>
+          <BudgetBadge itemId={chosen ? libraryPartItem(part.id, chosen.code) : undefined} />
         </span>
       </button>
       <div className="palette-swatches" role="group" aria-label={`${part.title} colours`}>

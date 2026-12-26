@@ -10,7 +10,7 @@ import {
   type Subject,
 } from "@brr/schema/outcome";
 import { ROAD_REASON, type RoadReasonCode } from "../edit/road-reasons.ts";
-import { TRACK_REASON, type TrackReasonCode } from "../edit/track-reasons.ts";
+import { TRACK_REASON, TRACK_REMEDY, type TrackReasonCode } from "../edit/track-reasons.ts";
 import { RAIL_REASON, RAIL_REMEDY, type RailReasonCode } from "../trains/rail-reasons.ts";
 import { STUDIO_REASON, STUDIO_REMEDY, type StudioReasonCode } from "../import/studio-reasons.ts";
 import { WORLD_FILE_REASON, type WorldFileReasonCode } from "@brr/schema/world";
@@ -233,8 +233,13 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
-  [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
-  [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
+  [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
+  [REASON.otherTabKeptEditing]:
+    "the other tab couldn't save its edits, so it kept editing; try again once it has saved",
+  [REASON.savedElsewhere]:
+    "another tab saved a newer copy of this world, so this tab no longer saves it",
+  [REASON.stillOpening]:
+    "this world is still opening, so editing starts once every placed model is in",
   [REASON.playing]: "leave Play first (Shift+P)",
   [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
@@ -291,12 +296,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
       : `${namesOf(subjects)}: you cancelled ${subjects.length === 1 ? "its" : "their"} import`,
   [REASON.studioLineNotRead]: ({ subjects }) =>
     `${namesOf(subjects)} of the Studio file ${subjects.length === 1 ? "is a part line" : "are part lines"} without the fields a part line needs, so ${subjects.length === 1 ? "that part isn't" : "those parts aren't"} in the model`,
+  [REASON.damagedLine]: ({ subjects }) =>
+    `${namesOf(subjects)} of the file ${subjects.length === 1 ? "is a damaged part or shape line" : "are damaged part or shape lines"}, so ${subjects.length === 1 ? "what it draws isn't" : "what they draw isn't"} in the model`,
   [REASON.heldOfImported]: ({ subjects }) => {
     const others = subjects.slice(1);
     return `${namesOf(subjects.slice(0, 1))} is held; ${namesOf(others)} ${isAre(others)} in Your models`;
   },
-  [REASON.layerLocked]: ({ subjects }) =>
-    `layer "${subjects[0]?.name ?? SOMETHING}" is locked, so nothing can be added to it`,
+  [REASON.layerLocked]: ({ subjects, detail }) =>
+    detail ?? `layer "${subjects[0]?.name ?? SOMETHING}" is locked, so nothing can be added to it`,
   [REASON.layerHidden]: ({ subjects }) =>
     `layer "${subjects[0]?.name ?? SOMETHING}" is hidden, so nothing can be added to it`,
   [REASON.trackLocked]: ({ subjects }) =>
@@ -306,6 +313,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.replaceStrands]: ({ subjects }) =>
     `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
   [REASON.belowTable]: "would go below the table",
+  [REASON.cannotSeatExactly]: ({ subjects }, context) =>
+    `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
   [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
@@ -319,6 +328,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [TRACK_REASON.crossesPiece]: ({ subjects }) =>
     `crosses the ${nameOf(subjects[0], "track")} laid there`,
   [TRACK_REASON.crossesRun]: "crosses the run you're drawing",
+  [TRACK_REASON.outerLoopWontClose]:
+    "no outer loop can close around the loop beside it with this system's own track",
+  [TRACK_REASON.outerLoopUnevenSide]:
+    "a side of the loop beside it isn't made of whole straights of this system's track",
+  [TRACK_REASON.outerLoopOffLattice]:
+    "the loop beside it sits off the stud lattice, so no outer loop can sit beside it",
+  [TRACK_REASON.outerLoopNoSpacing]:
+    "this system's crossovers don't agree on a spacing for an outer loop beside the loop here",
   [TRACK_REASON.noSecondLine]:
     "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
   [TRACK_REASON.runsInto]: ({ subjects }, context) =>
@@ -349,6 +366,16 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the end of the ${nameOf(subjects[0], "track")} there is turned ${turnDegrees(count ?? 0)}° to it, and a model turns only a quarter turn at a time`,
   [TRACK_REASON.endShort]: ({ subjects, count }) =>
     `its track stops ${counted(count ?? 0, "stud", "studs")} short of the end of the ${nameOf(subjects[0], "track")} it faces`,
+  [TRACK_REASON.endPast]: ({ subjects, count }) =>
+    `its track runs ${counted(count ?? 0, "stud", "studs")} past the end of the ${nameOf(subjects[0], "track")} it faces`,
+  [TRACK_REASON.endLeft]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its left`,
+  [TRACK_REASON.endRight]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its right`,
+  [TRACK_REASON.endSkewed]: ({ subjects }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is off this track's line`,
+  [TRACK_REASON.endQuarter]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there meets it ${count === 2 ? "a half turn" : "a quarter turn"} round`,
   [RAIL_REASON.offRails]: "not on the rails",
   [RAIL_REASON.seatByClick]: "stands on the rails here: a click sets it on them",
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,
@@ -452,6 +479,8 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
     "mark it isolated if it has an insulated section or auto-reverser",
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
+  [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
+  [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
 
 function isPhrased(code: string): code is PhrasedCode {

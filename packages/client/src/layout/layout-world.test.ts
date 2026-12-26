@@ -13,6 +13,9 @@ import { readFile } from "node:fs/promises";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { describe, expect, it } from "vitest";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
+
+const tableKernel = await layoutKernelForTests();
 
 const bundle = new URL("../../../../tools/asset-pipeline/dist/bundle/standard/", import.meta.url);
 const TECHNIC_BRICK = "ldraw:3701";
@@ -85,7 +88,7 @@ describe("faces through the brick-layout module's world", () => {
           ...MATRIX.map((v, k) => (k === 11 ? STUD_LDU : v)),
         ]),
       },
-      new SnapMating(shapes),
+      { kernel: tableKernel, shapes: new SnapMating(shapes).shapes },
     );
     for (const [part, faces] of [
       [1, brick],

@@ -38,6 +38,9 @@
   --ref-cue-red-500: #e0202a;
   --ref-cue-blue-400: #2f7fe0;
   --ref-plan-table-rim: #f3e6cc;
+  --ref-cyan-500: #00a8cc;
+  --ref-version-red: #d93025;
+  --ref-orange-500: #e37400;
   --ref-sky: #d9e6f2;
   --ref-plan-ground: #e6e9ee;
 
@@ -80,6 +83,9 @@
   --status-danger: var(--ref-red-600);
   --status-danger-soft: var(--ref-red-50);
   --favorite: var(--ref-gold-500);
+  --version-added: var(--ref-cyan-500);
+  --version-removed: var(--ref-version-red);
+  --version-moved: var(--ref-orange-500);
 
   --tool-idle: var(--ref-gray-500);
   --tool-select: var(--ref-blue-600);
@@ -91,6 +97,10 @@
   --route-set: var(--ref-blue-600);
   --route-closed: var(--ref-gray-600);
   --route-halo: var(--ref-gray-0);
+  --train-route-1: var(--ref-blue-600);
+  --train-route-2: var(--ref-orange-600);
+  --train-route-3: var(--ref-violet-600);
+  --train-route-4: var(--ref-green-600);
 
   --icon-ink: var(--ref-gray-800);
   --icon-tone: var(--ref-gray-400);
@@ -120,6 +130,14 @@
   --cue-refused: var(--status-danger);
   --cue-warns: var(--status-warn);
   --plan-table-rim: var(--ref-plan-table-rim);
+  --display-skirt-slate: #3e485a;
+  --display-skirt-black: #1c1c1e;
+  --display-skirt-navy: #1f3a68;
+  --display-skirt-red: #9b2335;
+  --display-skirt-green: #2f6b45;
+  --display-skirt-cream: #d8ccb0;
+  --display-outside-room: #8f8a80;
+  --display-room-backdrop: #ece7dd;
 
   --plan-ground: var(--ref-plan-ground);
 
