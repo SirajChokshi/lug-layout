@@ -54828,6 +54828,7 @@ describe("the showcase view, through the input controller", () => {
         pictures += 1;
       },
       overlayOpen: () => false,
+      devCommands: () => false,
       closeOverlay: () => {},
       focusLayout: () => {},
     };
