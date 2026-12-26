@@ -151,6 +151,16 @@ describe("a user's own track through the compiler's import-pieces reply", () => 
     ]);
   });
 
+  it("names a system after the user's own piece whose file name has spaces, which its custom part id keeps", () => {
+    const rows = compilerRows();
+    const spaced = customId("0123456789ab/my wide curve.dat");
+    const { pieces } = importedTrack(
+      rows,
+      new Map([...candidatesOf(rows), [VENDOR_CURVE, spaced]]),
+    );
+    expect(pieces.find(({ part }) => part === spaced)?.system).toBe(spaced);
+  });
+
   it("refuse a reply whose connectors carry no rail colour, which the protocol requires as a colour or null", () => {
     const rows = compilerRows();
     expect(() => importedTrack(withoutRailColor(rows), candidatesOf(rows))).toThrow(
