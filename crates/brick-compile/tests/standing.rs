@@ -466,7 +466,12 @@ impl Bench {
             .lattice(&model.instances, &drawn)
             .expect("every part compiles");
         let cells = baker
-            .cover(&model.instances, lattice.as_ref(), CoverShard::WHOLE)
+            .cover(
+                &model.instances,
+                &drawn,
+                lattice.as_ref(),
+                CoverShard::WHOLE,
+            )
             .expect("the cover fits")
             .cells
             .expect("a lattice gives cells");
@@ -538,7 +543,12 @@ impl Bench {
             .expect("every part compiles");
         let lattice = seated.seating.lattice.clone();
         let cells = baker
-            .cover(&seated.instances, lattice.as_ref().ok(), CoverShard::WHOLE)
+            .cover(
+                &seated.instances,
+                &drawn,
+                lattice.as_ref().ok(),
+                CoverShard::WHOLE,
+            )
             .expect("the cover bakes")
             .cells
             .map(|cells| (cells.width, cells.depth, cells.footprint.len()));
@@ -1244,6 +1254,49 @@ fn a_model_whose_receptors_take_studs_is_not_framed_by_its_origin_where_its_file
         "framed where its file puts it: {:?}",
         seating.lattice
     );
+}
+
+const FILE_CLEAR: u32 = 0x0800_0000;
+
+#[test]
+fn tiles_legs_and_torsos_of_a_users_file_stand_on_every_anti_stud_at_their_underside() {
+    let bench = Bench::new();
+    for (part, anti_studs) in [
+        ("2412b.dat", 2),
+        ("98138.dat", 1),
+        ("3816b.dat", 1),
+        ("3817b.dat", 1),
+        ("3815c01.dat", 2),
+        ("973.dat", 2),
+        ("4070.dat", 1),
+    ] {
+        for colour in [7, FILE_CLEAR] {
+            let text = format!(
+                "0 My own part\n0 Name: my-part.ldr\n1 {colour} 0 0 0 1 0 0 0 1 0 0 0 1 {part}\n"
+            );
+            let StandingCells { cells, stands_on } = bench.standing_cells(&text);
+            assert_eq!(
+                stands_on.len(),
+                anti_studs,
+                "{part} in {colour}: its own anti-studs"
+            );
+            let footprint: BTreeSet<usize> = cells.footprint.iter().copied().collect();
+            let receptors: BTreeSet<usize> = stands_on.iter().map(|&(_, cell)| cell).collect();
+            assert_eq!(footprint, receptors, "{part} in {colour}: footprint");
+            let footing: BTreeSet<(usize, usize)> = cells
+                .footing
+                .instance
+                .iter()
+                .copied()
+                .zip(cells.footing.cell.iter().copied())
+                .collect();
+            assert_eq!(footing, stands_on, "{part} in {colour}: footing");
+            assert!(
+                cells.flat.is_empty(),
+                "{part} in {colour}: hollow underside"
+            );
+        }
+    }
 }
 
 #[test]
