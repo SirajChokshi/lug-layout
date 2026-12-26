@@ -18295,6 +18295,22 @@ export class Editor implements IEditor, IEditedWorld {
         quantity: (known?.quantity ?? 0) + 1,
       });
     }
+    if (scope.kind === "builder") {
+      for (const record of this.unresolvedTrack) {
+        if (builderOf(record.owner, record.group, this.groupTable) !== scope.builder) continue;
+        const key = `${record.ref} ${record.color ?? ""}`;
+        const known = lines.get(key);
+        lines.set(key, {
+          ref: record.ref,
+          ...(record.color === undefined ? {} : { ldrawColor: record.color }),
+          label:
+            record.color === undefined
+              ? this.unloadedPartName(record.ref)
+              : this.unloadedWhat({ ref: record.ref, color: record.color }),
+          quantity: (known?.quantity ?? 0) + 1,
+        });
+      }
+    }
     return [...lines.values()].toSorted((a, b) =>
       a.label < b.label ? -1 : a.label > b.label ? 1 : 0,
     );

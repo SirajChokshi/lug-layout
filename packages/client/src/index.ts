@@ -277,8 +277,13 @@ export type {
 } from "./contributors/builder-colours.ts";
 export {
   CONTRIBUTOR_COLORS,
+  EVENT_BUDGET,
+  eventBudget,
+  inventoryViews,
   type ContributorPatch,
   type IContributorRoster,
+  type InventoryFile,
+  type InventoryView,
 } from "./contributors/contributor-roster.ts";
 export {
   LAYER_KIND_LABELS,

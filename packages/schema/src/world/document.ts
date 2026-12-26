@@ -198,8 +198,39 @@ export const GroupTableV2 = v.pipe(
   v.check((groups) => noGroupInsideItself(groups), "must not nest a group inside itself"),
 );
 
+export const INVENTORY_CSV_MAX_LENGTH = 1_000_000;
+
+export const InventoryLeftOutV2 = v.strictObject(
+  {
+    part: nonBlankText(LABEL_MAX_LENGTH),
+    color: v.exactOptional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
+    quantity: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+    kind: v.picklist(["custom", "unmatched", "third-party", "unloaded"]),
+  },
+  strictMessage,
+);
+export type InventoryLeftOutV2 = v.InferOutput<typeof InventoryLeftOutV2>;
+
+export const ContributorInventoryV2 = v.strictObject(
+  {
+    name: nonBlankText(LABEL_MAX_LENGTH),
+    csv: v.pipe(
+      v.string(),
+      v.maxLength(INVENTORY_CSV_MAX_LENGTH, "is longer than 1,000,000 characters"),
+    ),
+    leftOut: v.exactOptional(v.array(InventoryLeftOutV2)),
+  },
+  strictMessage,
+);
+export type ContributorInventoryV2 = v.InferOutput<typeof ContributorInventoryV2>;
+
 export const ContributorRecordV2 = v.strictObject(
-  { id: ContributorId, name: Label, color: Rgb },
+  {
+    id: ContributorId,
+    name: Label,
+    color: Rgb,
+    inventory: v.exactOptional(ContributorInventoryV2),
+  },
   strictMessage,
 );
 export type ContributorRecordV2 = v.InferOutput<typeof ContributorRecordV2>;
