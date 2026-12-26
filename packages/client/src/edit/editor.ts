@@ -11885,6 +11885,18 @@ export class Editor implements IEditor, IEditedWorld {
         this.clash.part = this.modelClash.part;
         blocker = train;
       }
+      if (aim.kind === "couple" && CLASH_RANK[this.clash.kind] !== CLASH_RANK.clash) {
+        const joined = this.railYard.coupledRemainderClash(
+          aim,
+          this.partClashes(),
+          this.modelClash,
+        );
+        if (joined !== null && CLASH_RANK[this.modelClash.kind] > CLASH_RANK[this.clash.kind]) {
+          this.clash.kind = this.modelClash.kind;
+          this.clash.part = this.modelClash.part;
+          blocker = joined;
+        }
+      }
     }
     if (blocker === null) return aim;
     const { kind, part } = this.clash;

@@ -49652,6 +49652,47 @@ it("checks the loose parts of a builder's own train against models and other tra
       [485, -380],
     ],
   });
+  const blocking = await importUserFile(
+    editor,
+    "my-wagon-with-bricks-at-both-ends.ldr",
+    userRoadFile("my-wagon-with-bricks-at-both-ends.ldr", [
+      ...wagon,
+      ...[-650, 650].flatMap((x) =>
+        [1, 2, 3, 4, 5, 6].map((k) => `1 4 ${x} ${-BRICK_LDU * k} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+      ),
+    ]),
+  );
+  const side = await importUserFile(
+    editor,
+    "my-wagon-with-bricks-beside.ldr",
+    userRoadFile("my-wagon-with-bricks-beside.ldr", [...wagon, ...looseBrickStack(-160)]),
+  );
+  const couplingTrack = 32 * STUD;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, couplingTrack], [64 * STUD, couplingTrack]);
+  editor.chooseItem(null);
+  await place(plain, 0, couplingTrack);
+  const couplingBlocked = await hover(blocking, 0, couplingTrack);
+  await place(blocking, 0, couplingTrack);
+  const vehiclesAfterRefusedCoupling = yard
+    .trains()
+    .map(({ handle }) => yard.seatOf(handle)?.consist.vehicles.length ?? 0);
+  const couplingClear = await hover(side, 0, couplingTrack);
+  await place(side, 0, couplingTrack);
+  const vehiclesAfterCoupling = yard
+    .trains()
+    .map(({ handle }) => yard.seatOf(handle)?.consist.vehicles.length ?? 0);
+  expect({
+    couplingBlocked,
+    vehiclesAfterRefusedCoupling,
+    couplingClear,
+    vehiclesAfterCoupling,
+  }).toEqual({
+    couplingBlocked: "my-wagon-with-bricks-at-both-ends.ldr would run into my-plain-wagon.ldr",
+    vehiclesAfterRefusedCoupling: [1, 1, 1],
+    couplingClear: null,
+    vehiclesAfterCoupling: [1, 1, 2],
+  });
 }, 180_000);
 
 const MIDDLE_PLATES = 6;

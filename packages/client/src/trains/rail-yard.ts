@@ -255,6 +255,11 @@ export interface IRailYard {
     checkVehicles?: boolean,
     movingModels?: ReadonlySet<PlacedModel>,
   ): string | null;
+  coupledRemainderClash(
+    aim: Extract<RailAim, { readonly kind: "couple" }>,
+    clash: PartClash,
+    out: ClashOut,
+  ): string | null;
   movedSeat(seat: RailSeat, move: SeatMove): RailSeat;
   keptSeat(seat: RailSeat, move: SeatMove | null): RailSeat;
   memberBox(handle: ConsistHandle, member: number): WorldBox | null;
@@ -401,6 +406,28 @@ function stretchesClash(a: Float64Array, b: Float64Array, rails: RailTrack): boo
     }
   }
   return false;
+}
+
+function setPartRange(
+  out: Writable<PosedParts>,
+  parts: PosedParts,
+  from: number,
+  to: number,
+): void {
+  const count = to - from;
+  const index =
+    out.partIndex instanceof Uint16Array && out.partIndex.length >= count
+      ? out.partIndex
+      : new Uint16Array(count);
+  emptyBounds(out.bounds);
+  for (let i = 0; i < count; i++) {
+    index[i] = parts.partIndex[from + i] ?? 0;
+    growBounds(out.bounds, parts.boxes, (from + i) * SOLID_BOX_FLOATS);
+  }
+  out.count = count;
+  out.partIndex = index;
+  out.matrices = parts.matrices.subarray(from * SOLID_MATRIX_FLOATS, to * SOLID_MATRIX_FLOATS);
+  out.boxes = parts.boxes.subarray(from * SOLID_BOX_FLOATS, to * SOLID_BOX_FLOATS);
 }
 
 function copyParts(parts: PosedParts): PosedParts {
@@ -1493,6 +1520,56 @@ export class RailYard implements IRailYard {
       if (CLASH_RANK[out.kind] === CLASH_RANK.clash) return label;
     }
     return label;
+  }
+
+  private readonly coupledViews: ReadonlyArray<Writable<PosedParts>> = Array.from(
+    { length: 4 },
+    () => ({
+      count: 0,
+      partIndex: new Uint16Array(0),
+      matrices: new Float64Array(0),
+      boxes: new Float64Array(0),
+      bounds: new Float64Array(SOLID_BOX_FLOATS),
+    }),
+  );
+
+  coupledRemainderClash(
+    aim: Extract<RailAim, { readonly kind: "couple" }>,
+    clash: PartClash,
+    out: ClashOut,
+  ): string | null {
+    out.kind = "clear";
+    out.part = NO_CLASH_PART;
+    const { seat } = aim;
+    if (seat.remainderSolids.count === 0) return null;
+    let holder: Parked | undefined;
+    for (let p = 0; p < this.parked.length; p++) {
+      const parked = this.parked[p];
+      if (parked?.handle === aim.holder) holder = parked;
+    }
+    const standing = holder?.seat;
+    if (!holder || !standing) return null;
+    const [firstVehicles, secondVehicles, firstRemainders, secondRemainders] = this.coupledViews;
+    if (!firstVehicles || !secondVehicles || !firstRemainders || !secondRemainders) return null;
+    const vehicleSplit =
+      aim.end === "rear" ? standing.solids.count : seat.solids.count - standing.solids.count;
+    const remainderSplit =
+      aim.end === "rear"
+        ? standing.remainderSolids.count
+        : seat.remainderSolids.count - standing.remainderSolids.count;
+    setPartRange(firstVehicles, seat.solids, 0, vehicleSplit);
+    setPartRange(secondVehicles, seat.solids, vehicleSplit, seat.solids.count);
+    setPartRange(firstRemainders, seat.remainderSolids, 0, remainderSplit);
+    setPartRange(
+      secondRemainders,
+      seat.remainderSolids,
+      remainderSplit,
+      seat.remainderSolids.count,
+    );
+    this.recordClash(clash, firstRemainders, secondVehicles, NO_SKIP, out);
+    this.recordClash(clash, firstRemainders, secondRemainders, NO_SKIP, out);
+    this.recordClash(clash, secondRemainders, firstVehicles, NO_SKIP, out);
+    return out.kind === "clear" ? null : trainLabel(holder.members);
   }
 
   private recordClash(
