@@ -52088,6 +52088,38 @@ describe("BlueBrick maps", () => {
     );
   }, 240_000);
 
+  it("places nothing of a map in another world a builder opens while the map's parts are still loading, and says to import it again", async () => {
+    const { editor } = await startImportingEditor();
+    await editor.newWorld("Club show");
+    const show = editor.snapshot().world?.id ?? "";
+    const map = await blueBrickMap("club-square.bbm");
+    let switching: Promise<boolean> | null = null;
+    editor.subscribe(() => {
+      if (editor.snapshot().world?.name === "club-square") switching ??= editor.openWorld(show);
+    });
+
+    const opened = await editor.openBlueBrickFile(map);
+    await switching;
+
+    expect({
+      opened,
+      world: editor.snapshot().world?.name,
+      placed: posesOf(editor),
+      laid: editor.dump().laidTrack,
+      notice: editor.snapshot().modelImport,
+    }).toMatchObject({
+      opened: false,
+      world: "Club show",
+      placed: [],
+      laid: [],
+      notice: {
+        file: map.name,
+        status: "refused",
+        reason: expect.stringContaining("import it again"),
+      },
+    });
+  }, 240_000);
+
   it("attach a ruler end drawn on a part to that part, so it follows the part once the map is open", async () => {
     const { editor, backend, container } = await openedBlueBrickSquare();
     const annotations = container.get(ANNOTATION_SERVICE);
