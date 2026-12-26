@@ -139,7 +139,7 @@ it(
     editor.click(0, 0, 0);
     const wanted = {
       tone: "refused",
-      headline: "Place my-post.ldr",
+      headline: "Can't place",
       detail: "overlaps the Brick 2 × 4 of my-garage",
     };
     expect(await shown(() => editor["outcomes"].latest()?.text, wanted)).toEqual(wanted);
@@ -189,7 +189,7 @@ it(
     editor.pointerMove(0, 0);
     const wanted = {
       hover: { refusal: "Overlaps my-wall", outlined: [placed.box] },
-      said: "overlaps my-wall",
+      said: "overlaps my-wall · move or delete it first",
     };
     const hover = await shown(
       () => ({
@@ -255,7 +255,7 @@ it(
       editor.click(0, 0, 0);
       const refused = {
         tone: "refused",
-        headline: "Place my-post.ldr",
+        headline: "Can't place",
         detail: "overlaps the Brick 2 × 4 (Obsolete) of my-garage",
       };
       expect(await shown(() => editor["outcomes"].latest()?.text, refused)).toEqual(refused);

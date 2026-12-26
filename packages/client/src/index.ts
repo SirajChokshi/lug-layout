@@ -651,6 +651,7 @@ export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
   noExactJoinText,
+  refusedLayerText,
   libraryPieceEndText,
   lowClearanceText,
   selectionFilterText,

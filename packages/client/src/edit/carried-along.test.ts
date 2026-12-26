@@ -214,7 +214,7 @@ it(
       selected: alone,
     });
     expect(gesture).toMatchObject({ kind: "move", models: 1, riders: 2, refusal: null });
-    expect(title).toBe("Moving 1 model, +2 on it");
+    expect(title).toBe("Moving 1 part, +2 on it");
     expect(JSON.stringify(hints)).toContain("Ctrl- or Cmd-drag");
     expect(dragged).toEqual({
       standing: [
