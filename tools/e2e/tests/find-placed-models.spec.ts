@@ -53,7 +53,11 @@ test("Ctrl K lists each placed copy of a user's own model at its stud, and choos
   const listed = await placed.locator(".cmdk-result-title").allTextContents();
   await page.screenshot({ path: test.info().outputPath("placed-copies-listed.png") });
   const framed = await viewAfterMoving(editor, async () => {
-    await placed.filter({ hasText: `at stud ${EAST.x / STUD}, ${EAST.z / STUD}` }).click();
+    await placed
+      .filter({
+        hasText: `outside ${CABIN_FILE}, 40 studs past the right edge and 8 studs from the back`,
+      })
+      .click();
     await expect(page.locator(".cmdk")).toHaveCount(0);
   });
   const chosen = {
@@ -67,8 +71,8 @@ test("Ctrl K lists each placed copy of a user's own model at its stud, and choos
   const frameKey = await viewAfterKey(editor, "f");
 
   expect(listed.toSorted()).toEqual([
-    `${CABIN_FILE} at stud ${WEST.x / STUD}, ${WEST.z / STUD}`,
-    `${CABIN_FILE} at stud ${EAST.x / STUD}, ${EAST.z / STUD}`,
+    `${CABIN_FILE} (23 studs left and 4 studs back from the layout's starting point)`,
+    `${CABIN_FILE} (outside ${CABIN_FILE}, 40 studs past the right edge and 8 studs from the back)`,
   ]);
   expect(chosen).toEqual({
     item: cabin.item,

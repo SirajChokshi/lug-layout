@@ -72,7 +72,7 @@ test("in a hand-laid venue with no crew aisle, a user's own model is out of reac
     walledIn: [
       {
         rule: "reach",
-        message: `${BOOTH_FILE} at stud ${pose.x / 20}, ${pose.z / 20} is out of reach: part of it is more than 750 mm from every table edge you can stand at.`,
+        message: `${BOOTH_FILE} (on Table 1, ${(pose.x - 320 - TABLE[0].x) / 20} studs from the left and ${(pose.z - 320 - TABLE[0].z) / 20} studs from the back) is out of reach: part of it is more than 750 mm from every table edge you can stand at.`,
       },
     ],
     fromTheCrewAisle: [],

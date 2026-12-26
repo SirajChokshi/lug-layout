@@ -16982,19 +16982,27 @@ it("gives an official set's file the Real set match the bundle gives its model w
   }).toEqual({ placed: true, file: bundled, picked: bundled, verdict: "buildable" });
 }, 240_000);
 
-function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string, at: string) {
-  return issues
-    .filter(
-      (issue) =>
-        (issue.rule === "realElements" || issue.rule === "realElementsUnverifiable") &&
-        issue.message.startsWith(`${label} at stud ${at} `),
-    )
-    .map((issue) => [
-      issue.rule,
-      issue.severity,
-      blocksBuilding(issue),
-      issue.message.replace(/^.+? at stud -?\d+, -?\d+ /u, ""),
-    ]);
+const BOARD_LOCATION =
+  /^\(on Board, ([\d.]+) studs? from the left and ([\d.]+) studs? from the back\) /u;
+
+function ruleFiveIssuesOf(issues: ReadonlyArray<PlanIssue>, label: string, copy: number) {
+  const located = issues.flatMap((issue) => {
+    if (
+      (issue.rule !== "realElements" && issue.rule !== "realElementsUnverifiable") ||
+      !issue.message.startsWith(`${label} `)
+    ) {
+      return [];
+    }
+    const rest = issue.message.slice(label.length + 1);
+    const match = BOARD_LOCATION.exec(rest);
+    return match === null
+      ? []
+      : [{ issue, back: Number(match[2]), text: rest.slice(match[0].length) }];
+  });
+  const backs = [...new Set(located.map((entry) => entry.back))].toSorted((a, b) => a - b);
+  return located
+    .filter((entry) => entry.back === backs[copy])
+    .map(({ issue, text }) => [issue.rule, issue.severity, blocksBuilding(issue), text]);
 }
 
 it("warns without blocking for the never-produced pairs a pinned set's own file is drawn with, because the set is sold with its own parts, and keeps them an error in a builder's copy one byte different, which is still recognised as that set: the set's inventory shows LDraw's stand-in is produced whichever file uses it, and both files get the set's Real set check", async () => {
@@ -17045,8 +17053,8 @@ it("warns without blocking for the never-produced pairs a pinned set's own file 
 
   expect({
     differingBytes: [...copy].filter((char, i) => char !== official[i]).length,
-    pinned: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)", "200, 100"),
-    own: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)", "200, 300"),
+    pinned: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)", 0),
+    own: ruleFiveIssuesOf(issues, "2150-1 Train Station (1996)", 1),
     realSets: realSetsText(plans.realSets(planId)),
   }).toEqual({
     differingBytes: 1,
@@ -20034,7 +20042,8 @@ it("sends the plan each track step's rows and saves its lifted pieces, on commit
 const STRAIGHT_53401_LDU = 320;
 const CROSSING_RUN_LDU = 3 * STRAIGHT_53401_LDU;
 const LONE_STRAIGHT_AT_LDU = { x: 320, z: 300 } as const;
-const END_POSITION = /^Open end at stud (-?[\d.]+), (-?[\d.]+) on /u;
+const END_POSITION =
+  /^Open end of .* ([\d.]+) studs? from the left and ([\d.]+) studs? from the back$/u;
 
 function endPositionsLdu(
   messages: ReadonlyArray<string>,
@@ -20092,7 +20101,7 @@ it("lists a placed set's own open track ends in the plan where its file puts the
   ]);
   expect(Math.abs((lone?.x ?? 0) - (crossing?.x ?? 0))).toBe(LONE_STRAIGHT_AT_LDU.x);
   expect(Math.abs((lone?.midZ ?? 0) - (crossing?.midZ ?? 0))).toBe(LONE_STRAIGHT_AT_LDU.z);
-  for (const message of placed) expect(message).toContain(` on ${PLACEABLE_SET} `);
+  for (const message of placed) expect(message).toContain(`Open end of ${PLACEABLE_SET} `);
   expect(seen).toEqual([placed, [], placed]);
 }, 120_000);
 
@@ -31628,31 +31637,31 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
       ],
       [
         "seam",
-        'brick-2x4 at stud 125, 50 stands across the seam between tables "A" and "B"; a seam must fall between placements. Move it 2 studs toward "A" or 2 toward "B". If these tables are one fixed top, mark them as one top under Tables.',
+        'brick-2x4 (on A, 123 studs from the left and 49 studs from the back) stands across the seam between tables "A" and "B"; a seam must fall between placements. Move it 2 studs toward "A" or 2 toward "B". If these tables are one fixed top, mark them as one top under Tables.',
       ],
       [
         "realElementsUnverifiable",
-        "brick-2x4 at stud 125, 50 has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
+        "brick-2x4 (on A, 123 studs from the left and 49 studs from the back) has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
       ],
       [
         "realElementsUnverifiable",
-        "brick-2x4 at stud 15, 15 has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
+        "brick-2x4 (on A, 13 studs from the left and 14 studs from the back) has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
       ],
       [
         "reach",
-        "brick-2x4 at stud 113, 125 is out of reach: part of it is more than 750 mm from every table edge you can stand at.",
+        "brick-2x4 (on A, 111 studs from the left and 124 studs from the back) is out of reach: part of it is more than 750 mm from every table edge you can stand at.",
       ],
       [
         "realElementsUnverifiable",
-        "brick-2x4 at stud 113, 125 has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
+        "brick-2x4 (on A, 111 studs from the left and 124 studs from the back) has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
       ],
       [
         "unsupported",
-        "brick-2x4 at stud 48, 218 isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.",
+        "brick-2x4 (on A, 46 studs from the left and 217 studs from the back) isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.",
       ],
       [
         "realElementsUnverifiable",
-        "brick-2x4 at stud 48, 218 has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
+        "brick-2x4 (on A, 46 studs from the left and 217 studs from the back) has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
       ],
     ],
     plan: ["World-1.two-tables", 5, 5],
@@ -31793,8 +31802,8 @@ it("says while a user's model is held, or moved in a selection, that it would ov
   });
   expect(placed).toEqual([null, null, null]);
   expect(rows).toEqual([
-    ["fit", "brick-2x4 at stud 50, 0"],
-    ["seam", "brick-2x4 at stud 125, 75"],
+    ["fit", "brick-2x4 (outside A, 48 studs from the left and 1 stud past the back edge)"],
+    ["seam", "brick-2x4 (on A, 123 studs from the left and 74 studs from the back)"],
   ]);
   expect(moving).toEqual({
     tone: "caution",
@@ -32062,9 +32071,9 @@ it("measures a user's model's reach from the plan's crew aisles once it has one,
   const annexed = await venue();
 
   const outOfReach =
-    "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 750 mm from every crew aisle.";
+    "brick-2x4 (on Bench, 123 studs from the left and 94 studs from the back) is out of reach: part of it is more than 750 mm from every crew aisle.";
   const facingThePublic =
-    "brick-2x4 at stud 125, 220 is out of reach: part of it is more than 750 mm from every table edge you can stand at.";
+    "brick-2x4 (on Bench, 123 studs from the left and 94 studs from the back) is out of reach: part of it is more than 750 mm from every table edge you can stand at.";
   expect({ beside, fromBack, fromBoth, undone, annexed }).toEqual({
     beside: { issues: [facingThePublic], planMm: [3200, 3200] },
     fromBack: { issues: [outOfReach], planMm: [3200, 3200] },
@@ -43814,7 +43823,13 @@ async function myYardWithDeadEndSidings(): Promise<Uint8Array> {
   );
 }
 
-const END_PLACE = / at stud -?[\d.]+, -?[\d.]+(?= on )/u;
+function studCount(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return `${rounded} ${rounded === 1 ? "stud" : "studs"}`;
+}
+
+const END_PLACE =
+  / (?:on|outside|in) .+, [\d.]+ studs? (?:from the left|past the (?:left|right) edge) and [\d.]+ studs? (?:from the back|past the (?:back|front) edge)$/u;
 
 function openEndRows(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<ReadonlyArray<string>> {
   return issues
@@ -43863,17 +43878,17 @@ it("lists a user's own yard's dead ends and a laid run's open ends as warnings w
     inPlan: openEndRows(plans.issues(planId)),
   }).toEqual({
     outside: [
-      ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
-      ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
-      ["warning", "Open end on Train Track 9V Straight #1"],
-      ["warning", "Open end on Train Track 9V Straight #2"],
+      ["warning", "Dead-end siding of my-yard-with-dead-end-sidings.ldr"],
+      ["warning", "Dead-end siding of my-yard-with-dead-end-sidings.ldr"],
+      ["warning", "Open end of Train Track 9V Straight #1"],
+      ["warning", "Open end of Train Track 9V Straight #2"],
     ],
     outsideAfter: [],
     inPlan: [
-      ["error", "Open end on Train Track 9V Straight #1"],
-      ["error", "Open end on Train Track 9V Straight #2"],
-      ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
-      ["warning", "Dead-end siding on my-yard-with-dead-end-sidings.ldr at stud 0, 0"],
+      ["error", "Open end of Train Track 9V Straight #1"],
+      ["error", "Open end of Train Track 9V Straight #2"],
+      ["warning", "Dead-end siding of my-yard-with-dead-end-sidings.ldr"],
+      ["warning", "Dead-end siding of my-yard-with-dead-end-sidings.ldr"],
     ],
   });
 }, 120_000);
@@ -43937,7 +43952,9 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
   expect({
     inTheApp: issues.filter((issue) => issue.message.match(worldReference)).length,
     onTheSheet: problems.match(worldReference) ?? [],
-    fromTheWalls: problems.match(/[\d.]+ cm from the left wall, [\d.]+ cm from the back wall/gu),
+    fromTheTable: problems.match(
+      /on Table 1, [\d.]+ studs? from the left and [\d.]+ studs? from the back/gu,
+    ),
     numbered: [
       ...new Set(
         problems.match(/\d+ · (?:Train Track 9V Straight|my-yard-with-dead-end-sidings\.ldr)/gu),
@@ -43950,12 +43967,13 @@ it("names the placements in a sheet's plan issues by their numbers on the sheet,
   }).toEqual({
     inTheApp: 5,
     onTheSheet: [],
-    fromTheWalls: [
-      "89.6 cm from the left wall, 38.4 cm from the back wall",
-      "115.2 cm from the left wall, 38.4 cm from the back wall",
-      "89.6 cm from the left wall, 19.2 cm from the back wall",
-      "115.2 cm from the left wall, 19.2 cm from the back wall",
-    ],
+    fromTheTable: issues.flatMap((issue) =>
+      issue.end === undefined
+        ? []
+        : [
+            `on Table 1, ${studCount((issue.end.x - Math.floor(box.minX / STUD_LDU) * STUD_LDU) / STUD_LDU)} from the left and ${studCount((issue.end.z - Math.floor(box.minZ / STUD_LDU) * STUD_LDU) / STUD_LDU)} from the back`,
+          ],
+    ),
     numbered: ["1 · my-yard-with-dead-end-sidings.ldr", "2 · Train Track 9V Straight"],
     uncheckedElements: [
       "1 · my-yard-with-dead-end-sidings.ldr has 4 part and colour pairs that can't be checked against real elements",
