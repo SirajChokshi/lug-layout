@@ -400,6 +400,7 @@ export interface ITrackEditSession {
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
   replacePieces(from: string, to: string): TrackReplacement | null;
   finishLay(lay: TrackLayRequest, change: TrackChange): void;
+  refreshLaySupport(): void;
   layOutcome(): number;
   edited(redone: TrackChange | null): void;
   settleLay(lay: TrackLayRequest): void;
@@ -1886,6 +1887,7 @@ export class TrackEditSession implements ITrackEditSession {
     if (this.lastMismatched.length > 0) this.layMismatches.set(change, this.lastMismatched);
     this.lastOverhangs = overhangs;
     const laid = new Set(lay.change.lay.map((at) => at.index));
+    this.outcomePieces = laid;
     this.lastCommit = commit;
     this.settlingCommit = track.graphSettling ? { origin, shown: this.lastCommit } : null;
     switch (origin.kind) {
@@ -2038,9 +2040,37 @@ export class TrackEditSession implements ITrackEditSession {
   }
 
   private outcomeGeneration = 0;
+  private outcomePieces: ReadonlySet<number> | null = null;
+
+  refreshLaySupport(): void {
+    const laid = this.outcomePieces;
+    if (laid === null) return;
+    const unsupported = this.trackWorld.unsupportedAmong(laid);
+    const low = this.trackWorld.lowClearanceAmong(laid);
+    const previous = this.lastUnsupported;
+    if (
+      unsupported === null || previous === null
+        ? unsupported !== previous
+        : unsupported.pieces !== previous.pieces ||
+          unsupported.block !== previous.block ||
+          unsupported.tilted !== previous.tilted
+    )
+      this.lastUnsupported = unsupported;
+    const previousLow = this.lastLow;
+    if (
+      low === null || previousLow === null
+        ? low !== previousLow
+        : low.pieces !== previousLow.pieces ||
+          low.needPlates !== previousLow.needPlates ||
+          low.hasPlates !== previousLow.hasPlates ||
+          low.train !== previousLow.train
+    )
+      this.lastLow = low;
+  }
 
   private clearLayOutcome(): void {
     this.outcomeGeneration++;
+    this.outcomePieces = null;
     this.lastCommit = null;
     this.lastBlock = null;
     this.lastWithheld = null;

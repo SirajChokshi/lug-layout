@@ -7514,7 +7514,19 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.clearanceDirty = true;
     this.settleOr("layout checks", this.checkLayoutNow);
+    if (this.deferredWork.has("layout checks"))
+      this.deferredWork.set("layout checks", this.finishDeferredLayoutChecks);
   }
+
+  private readonly finishDeferredLayoutChecks = (): void => {
+    this.checkLayoutNow();
+    this.settleOr("checked track view", this.publishCheckedTrack);
+  };
+
+  private readonly publishCheckedTrack = (): void => {
+    this.tracks.refreshLaySupport();
+    this.update(this.tracks.view());
+  };
 
   private readonly checkLayoutNow = (): void => {
     this.syncLaidTrack();
