@@ -157,7 +157,7 @@ impl Loaded {
 
     fn surface(&self) -> &SurfaceTree {
         self.surface
-            .get_or_init(|| SurfaceTree::new(&self.solid.triangles))
+            .get_or_init(|| SurfaceTree::new(&self.solid.triangles, self.solid.body_triangles))
     }
 }
 
@@ -870,7 +870,10 @@ fn place_in(shared: &Shared, loaded: &Loaded, p: Point) -> i32 {
     let first_ray = met.map(|&t| loaded.first_ray[t as usize]);
     let mut place = parity(body, first_ray, p, shared.rays);
     if place == INSIDE {
-        return INSIDE;
+        if loaded.surface().surrounds(p) {
+            return INSIDE;
+        }
+        place = OUTSIDE;
     }
     if !within(&loaded.stud_bounds, p) {
         return place;
