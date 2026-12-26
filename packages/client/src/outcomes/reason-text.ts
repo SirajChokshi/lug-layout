@@ -91,6 +91,15 @@ function otherName(subject: Subject | undefined, context: ReasonContext): string
   return subject?.name !== undefined && name === context.held ? `another ${name}` : name;
 }
 
+function overlapText([model, piece]: ReadonlyArray<Subject>, context: ReasonContext): string {
+  const other = otherName(model, context);
+  if (piece?.name === undefined) return `overlaps ${other}`;
+  const name = builderName(piece.name);
+  return piece.kind === SUBJECT.held
+    ? `its ${name} overlaps ${other}`
+    : `overlaps the ${name} of ${other}`;
+}
+
 function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
   const names = [...new Set(subjects.map((subject) => nameOf(subject)))];
   if (names.length <= 1) return names[0] ?? SOMETHING;
@@ -334,7 +343,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
-  [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
+  [CORE_REASON.collides]: ({ subjects }, context) => overlapText(subjects, context),
   [CORE_REASON.noSupport]: "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
     `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
