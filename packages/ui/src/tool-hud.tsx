@@ -13,6 +13,7 @@ import {
   type IEditor,
   type IHotbar,
   type IOutcomes,
+  type IPaletteThumbnails,
   type IToolTips,
   type PlaySnapshot,
   type ShellMode,
@@ -35,6 +36,7 @@ import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
 import { VersionLegend } from "./version-legend.tsx";
+import { PriorityThumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { useKeptHotbar } from "./use-hotbar.ts";
 import { useCameraSnapshot } from "./view-controls.tsx";
 
@@ -49,6 +51,7 @@ interface ToolStatusProps {
 }
 
 interface HotbarDockProps {
+  readonly thumbnails: IPaletteThumbnails | null;
   readonly editor: Pick<IEditor, "compareWithVersion" | "comparison">;
   readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
@@ -179,7 +182,10 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       onClick={onPick}
     >
       {slot.sketch === null ? (
-        <span className="hotbar-shape" style={shapeStyle(slot)} />
+        <PriorityThumbnail
+          item={{ id: slot.pick, thumbnail: slot.thumbnail }}
+          fallback={<span className="hotbar-shape" style={shapeStyle(slot)} />}
+        />
       ) : (
         <img className="hotbar-sketch" src={slot.sketch} alt="" />
       )}
@@ -403,6 +409,7 @@ export function ToolTip({
 }
 
 export function HotbarDock({
+  thumbnails,
   editor,
   snapshot,
   hotbar,
@@ -422,7 +429,9 @@ export function HotbarDock({
         {shellMode === "play" ? (
           driving
         ) : (
-          <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+          <ThumbnailsContext value={thumbnails}>
+            <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+          </ThumbnailsContext>
         )}
       </div>
     </section>
