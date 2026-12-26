@@ -98,6 +98,13 @@ pub fn keep_authored_joints(
             faces: faces.len(),
         });
     }
+    let world: Vec<Vec<PartFace>> = parts
+        .iter()
+        .zip(faces)
+        .map(|(&instance, part_faces)| world_box_rolls(&authored.instances[instance], part_faces))
+        .collect();
+    let world_refs: Vec<&[PartFace]> = world.iter().map(Vec::as_slice).collect();
+    let faces = world_refs.as_slice();
     let reach: Vec<Option<[[f64; 3]; 2]>> = parts
         .iter()
         .zip(faces)
@@ -579,6 +586,29 @@ fn dust_only_identification(
 
 fn translation(instance: &ModelInstance) -> [f64; 3] {
     TRANSLATION_ENTRIES.map(|entry| instance.matrix.m[entry])
+}
+
+fn world_box_rolls(instance: &ModelInstance, faces: &[PartFace]) -> Vec<PartFace> {
+    let m = &instance.matrix.m;
+    let turn =
+        brick_connect::lattice_rotation([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]);
+    faces
+        .iter()
+        .map(|face| {
+            let mut turned = face.clone();
+            if brick_connect::box_roll(face.sections.iter().copied()).is_some() {
+                turned.sections = match turn {
+                    Some(turn) => brick_connect::turned_box_sections(&face.sections, turn),
+                    None => {
+                        let mut refused = face.sections.clone();
+                        refused[0].size = brick_connect::REFUSED_BOX_ROLL;
+                        refused
+                    }
+                };
+            }
+            turned
+        })
+        .collect()
 }
 
 fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {
