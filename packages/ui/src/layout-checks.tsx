@@ -13,6 +13,7 @@ import {
 } from "@brr/client";
 import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { IssueRows, MarksLocked, PlanChecks, type ShowPlacements } from "./plan-panel.tsx";
+import { useCanvasReveal } from "./canvas-reveal.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
@@ -137,10 +138,12 @@ export function LayoutChecks({
   const placed = plans.placementCount();
   const selected = editor.selectedPlacements();
   const currentRow = useRef<HTMLButtonElement>(null);
+  const revealCanvas = useCanvasReveal();
   const show: ShowPlacements = (placements) => {
     editor.selectPlacements(placements);
     const box = editor.placementsBox(placements);
     if (box) camera.focus(box);
+    revealCanvas();
   };
   return (
     <details
