@@ -18990,11 +18990,14 @@ it("takes a figure out of a builder's own file through a layout worker that answ
   if (!whole) throw new Error(`${MY_SHED_AND_FIGURE} wasn't placed`);
   clickGround(editor, backend, whole.x, whole.z);
   await answeredWithin(posted, () => editor.snapshot().selection !== null);
-  clickGround(editor, backend, whole.x, whole.z);
-  await answeredWithin(posted, () => !editor.layoutWaiting());
   const selected = editor.snapshot().selection?.primary;
   const figure = selected?.kind === "model" ? selected.assembly?.children[1]?.node : undefined;
-  editor.selectInAssembly(figure ?? -1);
+  if (figure === undefined) throw new Error(`${MY_SHED_AND_FIGURE} has no selected figure`);
+  editor.selectInAssembly(figure);
+  await answeredWithin(
+    posted,
+    () => editor.snapshot().selection?.primary.kind === "child" && !editor.layoutWaiting(),
+  );
 
   const tookOut = await editor.takeOutSelected(0);
 
