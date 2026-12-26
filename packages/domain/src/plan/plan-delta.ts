@@ -10,6 +10,7 @@ import { roomFloat64, roomInt32, roomUint8 } from "./typed-array-room.ts";
 
 export const WRITE_ADD = 0;
 export const WRITE_UPDATE = 1;
+export const CURVE_OUTLINES = new WeakSet<TrackOutline>();
 
 const INITIAL_ENTRIES = 16;
 

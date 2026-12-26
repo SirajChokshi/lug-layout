@@ -33,10 +33,23 @@ export interface TableSeams {
   readonly sides: ReadonlyArray<SeamSides>;
 }
 
-let seamEngine: RectsCrossSeam | null = null;
+export type BoundsMeetSeam = (seams: Float64Array, bounds: Float64Array, offset: number) => boolean;
 
-export function useSeamEngine(engine: RectsCrossSeam): void {
+let seamEngine: RectsCrossSeam | null = null;
+let boundsEngine: BoundsMeetSeam | null = null;
+
+export function useSeamEngine(engine: RectsCrossSeam, bounds: BoundsMeetSeam): void {
   seamEngine = engine;
+  boundsEngine = bounds;
+}
+
+export function engineBoundsMeetSeam(
+  seams: Float64Array,
+  bounds: Float64Array,
+  offset: number,
+): boolean {
+  if (boundsEngine === null) throw new Error("the layout module is not loaded");
+  return boundsEngine(seams, bounds, offset);
 }
 
 export function rectsCrossSeam(

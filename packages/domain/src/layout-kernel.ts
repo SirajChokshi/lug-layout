@@ -48,7 +48,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 74;
+export const LAYOUT_PROTOCOL = 76;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -1087,6 +1087,7 @@ export interface LayoutExports {
   readonly brr_layout_roads_refill: Call;
   readonly brr_layout_tiling_fill: Call;
   readonly brr_layout_check: Call;
+  readonly brr_layout_curve_outline_crosses_seam: Call;
   readonly brr_layout_search_new: Call;
   readonly brr_layout_search_drop: Call;
   readonly brr_layout_search_aim: Call;
@@ -1289,6 +1290,7 @@ export const LAYOUT_EXPORT_NAMES: ReadonlyArray<LayoutExportName> = [
   "brr_layout_roads_refill",
   "brr_layout_tiling_fill",
   "brr_layout_check",
+  "brr_layout_curve_outline_crosses_seam",
   "brr_layout_search_new",
   "brr_layout_search_drop",
   "brr_layout_search_aim",
@@ -1515,6 +1517,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>): 
     brr_layout_roads_refill: take("brr_layout_roads_refill"),
     brr_layout_tiling_fill: take("brr_layout_tiling_fill"),
     brr_layout_check: take("brr_layout_check"),
+    brr_layout_curve_outline_crosses_seam: take("brr_layout_curve_outline_crosses_seam"),
     brr_layout_search_new: take("brr_layout_search_new"),
     brr_layout_search_drop: take("brr_layout_search_drop"),
     brr_layout_search_aim: take("brr_layout_search_aim"),
@@ -2440,6 +2443,7 @@ const UNWARM_UNSEATABLE_OP = 5;
 const COPY_UNSEATABLE_OP = 6;
 const UNCOPY_UNSEATABLE_OP = 7;
 const TABLE_SEAM_OP = 8;
+const BOUNDS_MEET_SEAM_OP = 9;
 const UNSEATABLE_HEADER = 7;
 const UNSEATABLE_PLACED = 7;
 export const UNSEATABLE_CONNECTOR_FLOATS = 11;
@@ -3048,7 +3052,10 @@ export class LayoutKernel {
     }
     this.plugins = this.listPlugins();
     installTrackDrag(this);
-    useSeamEngine((seam, seamAt, rects, count) => this.rectsCrossSeam(seam, seamAt, rects, count));
+    useSeamEngine(
+      (seam, seamAt, rects, count) => this.rectsCrossSeam(seam, seamAt, rects, count),
+      (seams, bounds, offset) => this.boundsMeetSeam(seams, bounds, offset),
+    );
   }
 
   static ofShapes(shapes: object): LayoutKernel {
@@ -3899,6 +3906,17 @@ export class LayoutKernel {
     const ints = this.memoryInts();
     for (let k = 0; k < count; k++) this.planFound[k] = ints[out + k] ?? 0;
     return this.planFound;
+  }
+
+  curveOutlineCrossesSeam(curved: ReadonlyArray<boolean>): boolean {
+    const words = this.planCursor[2] ?? 0;
+    const floats = this.planCursor[3] ?? 0;
+    const at = this.exports.brr_layout_words(words + curved.length) >>> WORD_SHIFT;
+    const staged = this.memoryWords();
+    for (let i = 0; i < curved.length; i++) staged[at + words + i] = curved[i] ? 1 : 0;
+    const status = this.exports.brr_layout_curve_outline_crosses_seam(words, floats);
+    if (status < 0) throw this.failure(status);
+    return status === 1;
   }
 
   trackStraightRun(runs: KernelLaidRuns, placement: number): ReadonlyArray<number> {
@@ -6809,6 +6827,21 @@ export class LayoutKernel {
     for (let k = 0; k < 5; k++) staged[at + k] = seam[seamAt + k] ?? Number.NaN;
     for (let k = 0; k < count * 4; k++) staged[at + 5 + k] = rects[k] ?? Number.NaN;
     const status = this.exports.brr_layout_check(TABLE_SEAM_OP, count);
+    if (status < 0) throw this.failure(status);
+    return status === 1;
+  }
+
+  boundsMeetSeam(seams: Float64Array, bounds: Float64Array, offset: number): boolean {
+    const count = seams.length / 5;
+    const at =
+      (this.exports.brr_layout_floats(4 + seams.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    const staged = this.memoryFloats();
+    staged[at] = bounds[offset] ?? Number.NaN;
+    staged[at + 1] = bounds[offset + 2] ?? Number.NaN;
+    staged[at + 2] = bounds[offset + 3] ?? Number.NaN;
+    staged[at + 3] = bounds[offset + 5] ?? Number.NaN;
+    for (let k = 0; k < seams.length; k++) staged[at + 4 + k] = seams[k] ?? Number.NaN;
+    const status = this.exports.brr_layout_check(BOUNDS_MEET_SEAM_OP, count);
     if (status < 0) throw this.failure(status);
     return status === 1;
   }

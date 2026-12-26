@@ -1,6 +1,6 @@
 import { STUD_LDU, lduFromMm } from "@brr/math";
 import type { Reason } from "@brr/schema/outcome";
-import type { PlanDelta } from "./plan-delta.ts";
+import { CURVE_OUTLINES, type PlanDelta } from "./plan-delta.ts";
 import {
   HELD_OFF,
   HELD_OVER,
@@ -51,6 +51,7 @@ import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.t
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { reachContext, type ReachContext } from "./plan-reach.ts";
 import {
+  curveOutlineCrossesSeam,
   outlineMeetsObstacle,
   outlineOutOfReach,
   outlinePlanFindings,
@@ -72,11 +73,10 @@ import { joinedTables, topOfEachTable } from "./table-tops.ts";
 import {
   ALONG_X,
   EDGE_AXIS,
-  EDGE_FROM,
   EDGE_LINE,
-  EDGE_TO,
   SEAM_FLOATS,
   SEAM_PAIR,
+  engineBoundsMeetSeam,
   rectsCrossSeam,
   freeTableEdges,
   type OpenFloor,
@@ -911,21 +911,7 @@ export function trackCrossesSeam(
 }
 
 export function boundsMeetSeam(seams: TableSeams, bounds: Float64Array, offset: number): boolean {
-  const edges = seams.edges;
-  const minX = bounds[offset + BOX_MIN_X] ?? Number.NaN;
-  const minZ = bounds[offset + BOX_MIN_Z] ?? Number.NaN;
-  const maxX = bounds[offset + BOX_MAX_X] ?? Number.NaN;
-  const maxZ = bounds[offset + BOX_MAX_Z] ?? Number.NaN;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    const alongX = edges[seam + EDGE_AXIS] === ALONG_X;
-    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
-    const from = Math.max(edges[seam + EDGE_FROM] ?? Number.NaN, alongX ? minX : minZ);
-    const to = Math.min(edges[seam + EDGE_TO] ?? Number.NaN, alongX ? maxX : maxZ);
-    const acrossMin = alongX ? minZ : minX;
-    const acrossMax = alongX ? maxZ : maxX;
-    if (from < to && acrossMin < line && line < acrossMax) return true;
-  }
-  return false;
+  return engineBoundsMeetSeam(seams.edges, bounds, offset);
 }
 
 function anyOutlineOffTable(
@@ -1278,6 +1264,7 @@ interface MovingBody {
   readonly keepsConnections: KeepsConnections | null;
   readonly runs?: RunsGate | null;
   readonly verb: string;
+  readonly curveRemedy?: string;
 }
 
 function footingOffTables(coverage: CoverageContext, footing: Float64Array): boolean {
@@ -1588,25 +1575,34 @@ function modelMoveClause(
   return movesText(body.verb, moves, sides) ?? modelNoMoveText(moves);
 }
 
+const REDRAW_ON_SEAM = ". Redraw the curve so a joint sits on the seam";
+const REPLACE_ON_SEAM = ". Replace the model or change its file so a joint sits on the seam";
+const isCurveOutline = (outline: TrackOutline): boolean => CURVE_OUTLINES.has(outline);
+
 function seamMoveClause(
   ctx: PlanRegionContext,
   seam: number,
   body: MovingBody,
   sides: SeamSides,
+  outlines: ReadonlyArray<TrackOutline>,
 ): string {
   const edges = ctx.seams.edges;
   const moves = bodyMoves(ctx, edges[seam + EDGE_AXIS] ?? ALONG_X, body);
+  const remedy = () =>
+    curveOutlineCrossesSeam(ctx.coverage, edges, seam, outlines, isCurveOutline)
+      ? (body.curveRemedy ?? "")
+      : "";
   if (moves.square === 0) {
-    return "no move puts a joint on the seam: none of its ends faces straight across it";
+    return `no move puts a joint on the seam: none of its ends faces straight across it${remedy()}`;
   }
   if ((edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0) {
     return "no move of whole studs puts a joint on the seam: the seam is off the stud grid";
   }
   if (moves.onGrid === 0) {
-    return "no move of whole studs puts a joint on the seam: its ends across it are off the stud grid";
+    return `no move of whole studs puts a joint on the seam: its ends across it are off the stud grid${remedy()}`;
   }
-  if (moves.apartStuds > 0) return apartText(moves);
-  return movesText(body.verb, moves, sides) ?? noMoveText(moves);
+  if (moves.apartStuds > 0) return `${apartText(moves)}${remedy()}`;
+  return movesText(body.verb, moves, sides) ?? `${noMoveText(moves)}${remedy()}`;
 }
 
 const sentence = (clause: string): string => `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
@@ -1661,7 +1657,7 @@ function outlineSeamIssue(
     key,
     subject,
     (seam) => outlines.some((outline) => outlineCrossesSeam(ctx.coverage, edges, seam, outline)),
-    (seam, sides) => seamMoveClause(ctx, seam, body, sides),
+    (seam, sides) => seamMoveClause(ctx, seam, body, sides, outlines),
   );
 }
 
@@ -1786,6 +1782,7 @@ export function laidTrackSeamIssue(
     outlines: placement.run ?? [outline],
     footing: null,
     keepsConnections: null,
+    curveRemedy: REDRAW_ON_SEAM,
     verb:
       placement.runScope === RUN_SELECTED
         ? "move the selected track"
@@ -1886,6 +1883,7 @@ export function placementIssues(
         keepsConnections,
         runs: carried.runs ?? null,
         verb: "move",
+        curveRemedy: REPLACE_ON_SEAM,
       });
       if (crossing) out.push(crossing);
     }

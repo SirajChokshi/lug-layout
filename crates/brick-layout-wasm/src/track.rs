@@ -6,7 +6,7 @@ use lug_engine::track::plan_room::{laid_room, on_one_table};
 use lug_engine::track::plan_track::{
     laid_findings, laid_outline_reach, laid_place, laid_reach, laid_seams, Axis as PlanAxis,
     Edge as PlanEdge, LaidPiece, Outline as PlanOutline, OutlineEdge as PlanOutlineEdge,
-    PlanRegion, Reach as PlanReach, Rect as PlanRect,
+    PlanRegion, Reach as PlanReach, Rect as PlanRect, SEAM_CROSSED,
 };
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
 use lug_engine::track::{
@@ -1004,6 +1004,54 @@ impl State {
         self.out.clear();
         self.out.extend(found);
         self.out.len() as i32
+    }
+
+    pub fn curve_outline_crosses_seam(&mut self, words: usize, floats: usize) -> i32 {
+        let (Some(staged), Some(planes)) = (self.words.get(..words), self.floats.get(..floats))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(input) = plan_input(staged, planes) else {
+            return BAD_TRACK_STAGING;
+        };
+        let [region] = input.regions.as_slice() else {
+            return BAD_TRACK_STAGING;
+        };
+        let [seam] = region.seams.as_slice() else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(curved) = words
+            .checked_add(input.pieces.len())
+            .and_then(|end| self.words.get(words..end))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(found) = laid_seams(&input.regions, &input.outlines, &input.pieces) else {
+            return BAD_TRACK_STAGING;
+        };
+        if found.len() != input.pieces.len() {
+            return BAD_TRACK_STAGING;
+        }
+        let outlines: Vec<brick_layout::table_seam::SeamOutline> = curved
+            .iter()
+            .zip(&found)
+            .map(|(&curved, &flags)| brick_layout::table_seam::SeamOutline {
+                curved: curved != 0,
+                crosses: flags & SEAM_CROSSED != 0,
+            })
+            .collect();
+        let seam = [
+            match seam.along {
+                PlanAxis::X => 0.0,
+                PlanAxis::Z => 1.0,
+            },
+            seam.line,
+            seam.from,
+            seam.to,
+        ];
+        i32::from(brick_layout::table_seam::curve_outline_crosses_seam(
+            &seam, &outlines,
+        ))
     }
 
     pub fn track_beside(&mut self, start: u32, words: usize) -> i32 {
