@@ -186,6 +186,7 @@ import {
   STUD_LDU,
   isLatticePose,
   isPlacementLdu,
+  isWithinReachLdu,
   isPlacementPose,
   isStudLatticeLdu,
   offStudLatticeLdu,
@@ -246,6 +247,7 @@ import {
 import type {
   AuthoredPlacement,
   BlueBrickLayout,
+  BlueBrickPartTarget,
   BlueBrickNotes,
   ImportReport,
   LayoutFrameMember,
@@ -265,10 +267,13 @@ import { libraryPartBytes } from "../catalog/library-part-file.ts";
 import {
   blueBrickLayers,
   blueBrickReport,
+  blueBrickTooFar,
   brickKey,
+  blueBrickLeftOutPieces,
   framedPlan,
   relayeredNotes,
   type BlueBrickLeftOut,
+  type BlueBrickOmission,
 } from "./bluebrick-import.ts";
 import {
   BASE_LAYER_ID,
@@ -299,6 +304,7 @@ import {
 import { contentSha256, type LibraryImport } from "@brr/storage";
 import { inject, injectable } from "inversify";
 import {
+  groupedLeftOut,
   lsynthInputs,
   notDrawnItems,
   type BroughtModel,
@@ -560,7 +566,7 @@ import { TrackBridges } from "./track-bridges.ts";
 import { PlanReach } from "./plan-reach.ts";
 import { MovedTrackEnds } from "./moved-track-ends.ts";
 import type { ExtensionTurn } from "./track-extension.ts";
-import { BOX_FLOATS } from "./local-box.ts";
+import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
 import {
   NO_MODELS,
   ON_TOP_FACE,
@@ -2383,6 +2389,7 @@ interface QueuedGroupCommit {
   readonly refused: string;
   readonly pivot: LatticePoint | null;
   readonly kitName: string | null;
+  readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
   readonly warnsOfJoins?: true;
   readonly pinFrame: number | null;
 }
@@ -3685,6 +3692,22 @@ function layoutHeldReason(offLattice: ReadonlyArray<string>, omitted: string): s
     ...(omitted === "" ? [] : [`Left out: ${omitted}.`]),
   ];
   return notes.length === 0 ? null : notes.join(" ");
+}
+
+function boxPastReach(
+  { min, max }: LocalBox,
+  { x, z, rot }: Pick<PlacementPose, "x" | "z" | "rot">,
+): boolean {
+  if (!isRot90(rot)) return true;
+  const cos = rot90Cos(rot);
+  const sin = rot90Sin(rot);
+  return [min[0], max[0]].some((localX) =>
+    [min[2], max[2]].some(
+      (localZ) =>
+        !isWithinReachLdu(x + cos * localX + sin * localZ) ||
+        !isWithinReachLdu(z - sin * localX + cos * localZ),
+    ),
+  );
 }
 
 function unstorablePoseRefusal(label: string, pose: PlacementPose): string {
@@ -8551,7 +8574,11 @@ export class Editor implements IEditor, IEditedWorld {
         ? layout
         : {
             ...layout,
-            leftOut: omitted.map(({ name, reason }) => ({ layout: file.name, name, reason })),
+            leftOut: groupedLeftOut(
+              omitted.map(({ name, reason, x, z }) =>
+                leftOutRecord(file.name, name, reason, { x, z }),
+              ),
+            ),
           };
     const [frame] = members;
     if (!frame) {
@@ -8645,6 +8672,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async openedBlueBrick(file: ModelFileInput): Promise<{ readonly reason: string | null }> {
     const layout = await this.catalog.blueBrickLayout(file.bytes);
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
+    await this.refuseBlueBrickAhead(file, layout);
     const stem = file.name.replace(BLUEBRICK_MAP_FILE, "");
     const name = this.worldNameIssue(stem) === null ? stem : "";
     const left = this.state.world?.id ?? null;
@@ -8665,12 +8693,71 @@ export class Editor implements IEditor, IEditedWorld {
     if (await this.openWorld(left)) await this.deleteWorld(made);
   }
 
+  private async refuseBlueBrickAhead(file: ModelFileInput, layout: BlueBrickLayout): Promise<void> {
+    const siteOf = new Map(layout.sites.map((site) => [brickKey(site.brick), site]));
+    const tooFar = (brick: BlueBrickBrickRef): never => {
+      throw new Error(blueBrickTooFar(siteOf.get(brickKey(brick))?.drawnAs ?? "a brick"));
+    };
+    const drawing = this.trackWorld.drawing();
+    let laysTrack = false;
+    for (const piece of layout.track.flatMap((component) => component.pieces)) {
+      const outcome = layout.mapping[piece.entry]?.outcome;
+      const offered =
+        outcome?.kind === "part" &&
+        (drawing?.brushColor(piece.catalogIndex, outcome.color).offered ?? true);
+      if (!offered) continue;
+      laysTrack = true;
+      if (siteOf.get(brickKey(piece.brick))?.beyondReach) tooFar(piece.brick);
+    }
+    const targets = new Map<number, Placeable | null>();
+    const planning: BlueBrickPartTarget[] = [];
+    const placeableOf = new Map<string, Placeable>();
+    for (const { brick, entry } of layout.parts) {
+      const key = brickKey(brick);
+      if (laysTrack && !siteOf.get(key)?.beyondReach) continue;
+      if (!targets.has(entry)) targets.set(entry, await this.blueBrickPreflight(layout, entry));
+      const placeable = targets.get(entry);
+      if (!placeable) continue;
+      placeableOf.set(key, placeable);
+      planning.push({ brick, plan: framedPlan(placeable) });
+    }
+    const placed =
+      planning.length === 0 ? null : await this.catalog.blueBrickParts(file.bytes, planning);
+    for (const placement of placed?.placements ?? []) {
+      const key = brickKey(placement.brick);
+      const placeable = placeableOf.get(key);
+      if (placeable && siteOf.get(key)?.beyondReach && boxPastReach(placeable.box, placement))
+        tooFar(placement.brick);
+    }
+    if (!laysTrack && (placed?.placements.length ?? 0) === 0) throw new Error(NOTHING_DRAWN);
+  }
+
+  private async blueBrickPreflight(
+    layout: BlueBrickLayout,
+    entry: number,
+  ): Promise<Placeable | null> {
+    const outcome = layout.mapping[entry]?.outcome;
+    if (outcome?.kind === "model") {
+      const refId = this.catalog.itemRefId(`omr:${outcome.model}`);
+      return refId === null ? null : this.catalog.load(refId);
+    }
+    if (outcome?.kind !== "part") return null;
+    const ref = `ldraw:${outcome.part}`;
+    const palette = this.catalog.resolveRef(ref, outcome.color);
+    if (palette) return this.catalog.load(palette.refId);
+    if (this.catalog.offersPart(ref)) return null;
+    return this.catalog.detachedPlaceable(
+      `${outcome.part} in ${this.catalog.colorName(outcome.color)}.ldr`,
+      libraryPartBytes(outcome.part, outcome.color),
+    );
+  }
+
   private async landedBlueBrick(
     file: ModelFileInput,
     layout: BlueBrickLayout,
   ): Promise<{ readonly reason: string | null }> {
     const madeWorld = this.worldsLoaded;
-    const { group, reason } = await this.blueBrickGroup(file, layout);
+    const { group, reason, leftOut } = await this.blueBrickGroup(file, layout);
     if (this.worldsLoaded !== madeWorld) throw new Error(ANOTHER_WORLD_OPENED);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
     const placement = this.placeGroup(
@@ -8682,7 +8769,16 @@ export class Editor implements IEditor, IEditedWorld {
       false,
     );
     if (placement.refusal) throw new Error(placement.refusal.reason);
-    this.commitGroup("place", group, placement, performance.now(), PASTE_REFUSED, null);
+    this.commitGroup(
+      "place",
+      group,
+      placement,
+      performance.now(),
+      PASTE_REFUSED,
+      null,
+      null,
+      leftOut,
+    );
     this.select([]);
     this.camera.fitAll();
     return { reason };
@@ -8691,21 +8787,28 @@ export class Editor implements IEditor, IEditedWorld {
   private async blueBrickGroup(
     file: ModelFileInput,
     layout: BlueBrickLayout,
-  ): Promise<{ readonly group: HeldGroup; readonly reason: string | null }> {
-    const targets = new Map<number, BlueBrickTarget | BlueBrickLeftOut>();
+  ): Promise<{
+    readonly group: HeldGroup;
+    readonly reason: string | null;
+    readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
+  }> {
+    const targets = new Map<number, BlueBrickTarget | BlueBrickOmission>();
     for (const { entry } of layout.parts) {
       if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry));
     }
-    const leftOut: BlueBrickLeftOut[] = layout.mapping.flatMap(({ outcome }, entry) =>
-      outcome.kind === "part" || outcome.kind === "model" ? [] : [{ kind: "unmapped", entry }],
-    );
+    const leftOut: BlueBrickLeftOut[] = layout.sites.flatMap(({ brick, entry }) => {
+      const outcome = layout.mapping[entry]?.outcome;
+      return outcome?.kind === "part" || outcome?.kind === "model"
+        ? []
+        : [{ kind: "unmapped" as const, entry, brick }];
+    });
     const placing: Array<{ readonly brick: BlueBrickBrickRef; readonly target: BlueBrickTarget }> =
       [];
     for (const { brick, entry } of layout.parts) {
       const target = targets.get(entry);
       if (!target) continue;
       if ("placeable" in target) placing.push({ brick, target });
-      else leftOut.push(target);
+      else leftOut.push({ ...target, brick });
     }
     const placed = await this.catalog.blueBrickParts(
       file.bytes,
@@ -8713,9 +8816,9 @@ export class Editor implements IEditor, IEditedWorld {
     );
     const entryOf = new Map(layout.parts.map(({ brick, entry }) => [brickKey(brick), entry]));
     for (const issue of placed.issues) {
-      const entry =
-        issue.kind === "notQuarterTurn" ? entryOf.get(brickKey(issue.brick)) : undefined;
-      if (entry !== undefined) leftOut.push({ kind: "notQuarterTurn", entry });
+      if (issue.kind !== "notQuarterTurn") continue;
+      const entry = entryOf.get(brickKey(issue.brick));
+      if (entry !== undefined) leftOut.push({ kind: "notQuarterTurn", entry, brick: issue.brick });
     }
     const targetOf = new Map(placing.map(({ brick, target }) => [brickKey(brick), target]));
     const active = this.layers.activeLayer();
@@ -8780,6 +8883,7 @@ export class Editor implements IEditor, IEditedWorld {
         kitName: null,
       },
       reason: blueBrickReport(layout, leftOut, placed.issues, unattached),
+      leftOut: blueBrickLeftOutPieces(file.name, layout, leftOut),
     };
   }
 
@@ -8802,7 +8906,12 @@ export class Editor implements IEditor, IEditedWorld {
       const brush = drawing.brushColor(piece.catalogIndex, outcome.color);
       if (!brush.offered) {
         const colorName = this.catalog.colorName(outcome.color);
-        leftOut.push({ kind: "colorNotOffered", entry: piece.entry, colorName });
+        leftOut.push({
+          kind: "colorNotOffered",
+          entry: piece.entry,
+          colorName,
+          brick: piece.brick,
+        });
         continue;
       }
       pieces.push({
@@ -8829,7 +8938,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async blueBrickTarget(
     layout: BlueBrickLayout,
     entry: number,
-  ): Promise<BlueBrickTarget | BlueBrickLeftOut> {
+  ): Promise<BlueBrickTarget | BlueBrickOmission> {
     const outcome = layout.mapping[entry]?.outcome;
     if (outcome?.kind === "model") {
       const refId = this.catalog.itemRefId(`omr:${outcome.model}`);
@@ -18249,9 +18358,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private leftOutLines(scope: BomScope): ReadonlyArray<LeftOutLine> {
     if (scope.kind === "builder" && scope.builder !== null) return [];
-    return this.leftOut
-      .filter(({ x, z }) => this.scopeHolds(scope, x, z))
-      .map(({ layout, name, reason }) => ({ layout, name, reason }));
+    return groupedLeftOut(this.leftOut.filter(({ x, z }) => this.scopeHolds(scope, x, z)));
   }
 
   private unloadedPoints(): ReadonlyArray<UnloadedPoint> {
@@ -21727,7 +21834,7 @@ export class Editor implements IEditor, IEditedWorld {
   private replayQueuedGroup(): void {
     const queued = this.queuedGroup;
     if (!queued) return;
-    const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pinFrame } = queued;
+    const { kind, edit, targets, eventTimeMs, refused, pivot, kitName, leftOut, pinFrame } = queued;
     if (this.state.readOnly || this.gesture) {
       this.queuedGroup = null;
       this.releaseDeferredGroup();
@@ -21756,7 +21863,7 @@ export class Editor implements IEditor, IEditedWorld {
           refused,
           pivot,
           kitName,
-          NO_LEFT_OUT,
+          leftOut,
           pinFrame,
         );
       }
@@ -22204,7 +22311,17 @@ export class Editor implements IEditor, IEditedWorld {
     const { modelPoses, piecePoses } = placement;
     const targets = { modelPoses, piecePoses };
     if (placement.waits) {
-      this.queuedGroup = { kind, edit, targets, eventTimeMs, refused, pivot, kitName, pinFrame };
+      this.queuedGroup = {
+        kind,
+        edit,
+        targets,
+        eventTimeMs,
+        refused,
+        pivot,
+        kitName,
+        leftOut,
+        pinFrame,
+      };
     } else {
       this.dropQueuedGroup();
     }
@@ -23473,8 +23590,8 @@ export class Editor implements IEditor, IEditedWorld {
       const off = offLatticeText(placeable.label, x, z);
       return off === null ? [] : [off];
     });
-    const leftOut = this.leftOut.map(({ layout, name, reason }) => ({ layout, name, reason }));
-    const omitted = leftOut
+    const leftOut = groupedLeftOut(this.leftOut);
+    const omitted = this.leftOut
       .map((piece) => leftOutText({ ...piece, name: `${piece.name} from ${piece.layout}` }))
       .join("; ");
     const reason = layoutHeldReason(offLattice, omitted);
