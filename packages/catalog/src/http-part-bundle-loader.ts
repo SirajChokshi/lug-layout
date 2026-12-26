@@ -560,25 +560,21 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   private flexibleDonorsFile(lod: BundleLod): Promise<CompilerFlexibleDonors | null> {
-    let pinned = this.flexibleDonorTables.get(lod);
-    if (pinned === undefined) {
-      pinned = this.loadIndex(lod).then(async ({ compiler }) => {
-        if (!compiler?.flexibleDonors) return null;
-        const { file, sha256 } = compiler.flexibleDonors;
-        const path = `${lod}/${file}`;
-        const bytes = await this.bytes(path, "structural");
-        const digest = await sha256Hex(bytes);
-        if (digest !== sha256) {
-          throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
-        }
-        return decodedOrThrow(
-          decode(CompilerFlexibleDonors, JSON.parse(new TextDecoder().decode(bytes))),
-          path,
-        );
-      });
-      this.flexibleDonorTables.set(lod, pinned);
-    }
-    return pinned;
+    return this.cached(this.flexibleDonorTables, lod, async () => {
+      const { compiler } = await this.loadIndex(lod);
+      if (!compiler?.flexibleDonors) return null;
+      const { file, sha256 } = compiler.flexibleDonors;
+      const path = `${lod}/${file}`;
+      const bytes = await this.bytes(path, "structural");
+      const digest = await sha256Hex(bytes);
+      if (digest !== sha256) {
+        throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
+      }
+      return decodedOrThrow(
+        decode(CompilerFlexibleDonors, JSON.parse(new TextDecoder().decode(bytes))),
+        path,
+      );
+    });
   }
 
   async loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
