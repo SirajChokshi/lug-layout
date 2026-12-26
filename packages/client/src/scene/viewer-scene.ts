@@ -3,6 +3,7 @@ import {
   DIRECT_COLOR_ALPHA,
   UNCOLOURED_EDGE_SRGB,
   isDirectColor,
+  ldrawColorText,
   type PartBundle,
 } from "@brr/catalog";
 import type { ThumbnailColor } from "@brr/catalog/thumbnail";
@@ -22,6 +23,7 @@ export type ColorSource = Pick<PartBundle, "colors" | "parts">;
 
 export interface DefinedColor {
   readonly name: string;
+  readonly code: number;
   readonly srgb: number;
   readonly alpha: number;
   readonly edgeSrgb: number;
@@ -35,6 +37,7 @@ const FIRST_DEFINED_COLOR = 0x9000000;
 function sameDefinition(a: DefinedColor, b: DefinedColor): boolean {
   return (
     a.name === b.name &&
+    a.code === b.code &&
     a.srgb === b.srgb &&
     a.alpha === b.alpha &&
     a.edgeSrgb === b.edgeSrgb &&
@@ -89,6 +92,11 @@ export class ColorTable {
 
   nameOfCode(code: number): string | null {
     return this.bundle.colors.find((c) => c.code === code)?.name ?? null;
+  }
+
+  fileColorName(code: number): string | null {
+    const color = this.defined.get(code);
+    return color === undefined ? null : `${color.name} (${ldrawColorText(color.code)})`;
   }
 
   bundleColor(code: number): PartBundle["colors"][number] | null {
