@@ -7,6 +7,7 @@ import { REASON } from "../outcomes/outcome-codes.ts";
 import { EDITOR } from "../tokens.ts";
 import {
   COMMANDS,
+  commandBlocker,
   commandEnabled,
   commandForKey,
   commandsForKey,
