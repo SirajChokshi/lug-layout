@@ -365,6 +365,11 @@ impl Compiler {
         self.absent.clear();
     }
 
+    pub fn hold_parts(&mut self, paths: &[&str]) {
+        let paths: Vec<String> = paths.iter().map(|path| (*path).to_string()).collect();
+        self.hold(&paths);
+    }
+
     fn hold(&mut self, paths: &[String]) {
         for path in paths {
             if let Some(text) = self.custom.get(path) {

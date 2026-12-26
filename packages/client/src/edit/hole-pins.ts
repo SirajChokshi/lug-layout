@@ -60,7 +60,6 @@ const GROUP_FRAME = GROUP_HELD - 1;
 const GROUP_MEMBERS_TOP = GROUP_FRAME - 1;
 const GROUP_MEMBERS = 1 << 16;
 const TURNS = 4;
-const CORNERS = 8;
 const POOL_SLICE_MS = 8;
 const BOX_ENDS = 2;
 const ORIGIN_POSE: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -122,6 +121,7 @@ export interface IHoleWorld {
 
 export interface IHolePins extends IHoleWorld {
   start(): Promise<boolean>;
+  builtStudsUp(model: FaceColumns): boolean;
   tip(model: FaceColumns, onto: number, at: Float64Array): number | null;
   startingFor(technic: TechnicSet): boolean;
   pairs(model: FaceColumns, pose: LatticePose): ReadonlyArray<HolePair>;
@@ -287,6 +287,15 @@ function widenAround(
   region.max[1] = Math.max(region.max[1], box.max[1] + dy + margin);
 }
 
+function widenBy(region: WidenedRegion, sideways: number, upright: number): void {
+  region.min[0] -= sideways;
+  region.max[0] += sideways;
+  region.min[1] -= upright;
+  region.max[1] += upright;
+  region.min[2] -= sideways;
+  region.max[2] += sideways;
+}
+
 function meets(region: KernelRegion, other: KernelRegion): boolean {
   for (let k = 0; k < VECTOR_INTS; k++) {
     if ((region.min[k] ?? 0) > (other.max[k] ?? 0) || (region.max[k] ?? 0) < (other.min[k] ?? 0)) {
@@ -326,6 +335,7 @@ const released = new FinalizationRegistry<{
 export class HolePins implements IHolePins {
   private kernel: LayoutKernel | null = null;
   private placedVersion = 0;
+  private readonly studsUp = new WeakMap<FaceColumns, boolean>();
   private tipKernel: LayoutKernel | null = null;
   private tipModel: FaceColumns | null = null;
   private tipOnto = -1;
@@ -545,19 +555,13 @@ export class HolePins implements IHolePins {
     const grouped = this.groupFor(model) && this.stage(kernel);
     const near = this.near;
     clearRegion(near);
-    const reach = window.cells * STUD_LDU;
-    const across = { x: 0, z: 0, yPlates: 0, rot: 0 };
+    const across = { x: window.x, z: window.z, yPlates: window.yPlates, rot: 0 };
     for (let turn = 0; turn < window.turns; turn++) {
-      const rot = (window.rot + turn) % TURNS;
-      for (let corner = 0; corner < CORNERS; corner++) {
-        across.x = window.x + (corner & 1 ? reach : -reach);
-        across.z = window.z + (corner & 2 ? reach : -reach);
-        across.yPlates = window.yPlates + (corner & 4 ? window.plates : -window.plates);
-        across.rot = rot;
-        widenAround(near, box, across.x, across.z, across.yPlates, rot);
-        if (grouped) this.widenForGroup(near, across);
-      }
+      across.rot = (window.rot + turn) % TURNS;
+      widenAround(near, box, across.x, across.z, across.yPlates, across.rot);
+      if (grouped) this.widenForGroup(near, across);
     }
+    widenBy(near, window.cells * STUD_LDU * SIXTEENTHS_PER_LDU, window.plates * PLATE_SIXTEENTHS);
     this.flush(kernel, near);
     const part = this.keyOf(kernel, model);
     if (part === null) return null;
@@ -586,6 +590,16 @@ export class HolePins implements IHolePins {
     held.part = part;
     held.pose = pose;
     return held;
+  }
+
+  builtStudsUp(model: FaceColumns): boolean {
+    const known = this.studsUp.get(model);
+    if (known !== undefined) return known;
+    const part = this.kernel ? this.keyOf(this.kernel, model) : null;
+    if (!this.kernel || part === null) return true;
+    const studsUp = this.kernel.builtStudsUp(part) !== false;
+    this.studsUp.set(model, studsUp);
+    return studsUp;
   }
 
   tip(model: FaceColumns, onto: number, at: Float64Array): number | null {
@@ -900,35 +914,36 @@ export class HolePins implements IHolePins {
       this.loader.loadCrosswalk(PIN_PARTS_LOD),
       this.library.load(),
     ]);
-    const colors = library
-      ? producedColors(library.file, crosswalk)
-      : new Map<string, ReadonlyArray<number>>();
-    const inventoryLines = library
-      ? inventoryCounts(library.file, crosswalk)
-      : new Map<string, number>();
-    const listed = new Set(library?.file.parts.id ?? []);
-    const offered = manifest.parts.filter(
-      (part) =>
-        listed.has(part.id.replace(LDRAW_PART_PREFIX, "")) &&
-        (colors.get(part.id) ?? []).length > 0,
+    if (!library) return [];
+    const colors = producedColors(library.file, crosswalk);
+    const inventoryLines = inventoryCounts(library.file, crosswalk);
+    const titles = new Map(
+      library.file.parts.id.map((id, row) => [
+        `${LDRAW_PART_PREFIX}${id}`,
+        library.file.parts.title[row] ?? id,
+      ]),
     );
+    const joining = new Set([
+      ...manifest.parts.map((part) => part.id),
+      ...(manifest.joiningParts ?? []),
+    ]);
+    const offered = [...joining].filter((part) => titles.has(part));
     const measured: Array<{ table: ConnectorTable; pin: PinPart }> = [];
     const pause = slicedPauses();
     for (const part of offered) {
       await pause();
-      const loaded = await this.loader.readPartConnectors(PIN_PARTS_LOD, part.id);
-      const [color] = colors.get(part.id) ?? [];
-      if (loaded.kind !== "loaded" || !collinear(loaded.connectors) || color === undefined) {
-        continue;
-      }
-      const table = ConnectorTable.fromColumns(loaded.connectors, this.shapes, part.id);
+      const [color] = colors.get(part) ?? [];
+      if (color === undefined) continue;
+      const loaded = await this.loader.readPartConnectors(PIN_PARTS_LOD, part);
+      if (loaded.kind !== "loaded" || !collinear(loaded.connectors)) continue;
+      const table = ConnectorTable.fromColumns(loaded.connectors, this.shapes, part);
       measured.push({
         table,
         pin: {
-          part: part.id,
-          title: part.title,
+          part,
+          title: titles.get(part) ?? part,
           color,
-          inventoryLines: inventoryLines.get(part.id) ?? 0,
+          inventoryLines: inventoryLines.get(part) ?? 0,
         },
       });
     }

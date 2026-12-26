@@ -3,17 +3,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::authored::{identified_quarter_turn, identify_authored, Authored, Rational};
 use crate::buffer_exchange::without_step_previews;
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
-use crate::flatten::INHERIT_COLOR;
+use crate::flatten::{INHERIT_COLOR, MAX_TRIANGLES};
 use crate::ldcad_path::{
     FlexibleDonors, LdcadPath, PathContent, PathPiece, PathRebuild, PathReference,
 };
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
-use brick_math::affine::{Affine, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
+use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 pub const MAX_SUBMODEL_DEPTH: usize = 32;
+pub const MAX_PLACEMENTS: usize = 2_000_000;
 const NO_FLEXIBLE_DONORS: FlexibleDonors = FlexibleDonors {
     donors: Vec::new(),
     fallback_primitives: Vec::new(),
@@ -372,6 +373,7 @@ pub struct BakedModel {
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
     pub damaged_lines: Vec<usize>,
+    pub loose_faces: Vec<LooseFace>,
     pub file_colours: Vec<FileColour>,
     pub authored_identification: Option<AuthoredIdentification>,
     pub lsynth: LsynthGroups,
@@ -385,6 +387,12 @@ pub struct FileColour {
     pub colour: Colour,
     pub drawn_as: u32,
     pub instances: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LooseFace {
+    pub color: u32,
+    pub points: Vec<Vec3>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -417,6 +425,8 @@ pub enum ModelError {
     SubmodelTooDeep {
         file: String,
     },
+    TooManyPlacements,
+    TooManyLooseTriangles,
     StaleIdentification {
         model: String,
         kind: AuthoredLineKind,
@@ -477,6 +487,14 @@ impl std::fmt::Display for ModelError {
             ModelError::SubmodelTooDeep { file } => write!(
                 f,
                 "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at {file}"
+            ),
+            ModelError::TooManyPlacements => write!(
+                f,
+                "the file places more than {MAX_PLACEMENTS} parts and submodels once its submodels are expanded"
+            ),
+            ModelError::TooManyLooseTriangles => write!(
+                f,
+                "the file draws more than {MAX_TRIANGLES} loose triangles once its submodels are expanded"
             ),
             ModelError::CarriedInstanceMissing {
                 instance,
@@ -717,7 +735,7 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
         .zip(&bodies)
         .zip(first_lines)
         .map(|((name, body), first_line)| {
-            let file = ldraw::parse(body);
+            let file = ldraw::parse_model(body);
             let ldcad_path = LdcadPath::read(body, |raw| {
                 file.source_lines.partition_point(|&line| line < raw)
             });
@@ -824,16 +842,38 @@ fn piece_lines(piece: &PathPiece) -> Vec<Line> {
     lines
 }
 
+#[derive(Clone, Copy)]
+struct Extent {
+    bounds: Option<(f64, f64)>,
+    height: usize,
+}
+
+#[derive(Default)]
+struct ExtentCache {
+    whole: Vec<Option<Extent>>,
+    limited: HashMap<(usize, usize), Extent>,
+}
+
 fn section_extent(
     sections: &[Section],
     index: &HashMap<String, usize>,
     donors: &FlexibleDonors,
     at: usize,
     depth: usize,
-) -> Option<(f64, f64)> {
+    cache: &mut ExtentCache,
+) -> Extent {
+    if let Some(known) = cache.whole[at] {
+        if depth + known.height <= MAX_SUBMODEL_DEPTH {
+            return known;
+        }
+    }
+    if let Some(&known) = cache.limited.get(&(at, depth)) {
+        return known;
+    }
     let section = &sections[at];
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
+    let mut height = 0;
     let mut take = |y: f64| {
         low = low.min(y);
         high = high.max(y);
@@ -847,9 +887,16 @@ fn section_extent(
             } => {
                 let child = match index.get(&ldraw::normalize_reference(reference)) {
                     Some(&child) if depth < MAX_SUBMODEL_DEPTH => {
-                        section_extent(sections, index, donors, child, depth + 1)
+                        let extent =
+                            section_extent(sections, index, donors, child, depth + 1, cache);
+                        height = height.max(extent.height + 1);
+                        extent.bounds
                     }
-                    _ => donors.extent(reference),
+                    Some(_) => {
+                        height = MAX_SUBMODEL_DEPTH + 1;
+                        donors.extent(reference)
+                    }
+                    None => donors.extent(reference),
                 };
                 let Some((from, to)) = child else {
                     continue;
@@ -861,7 +908,16 @@ fn section_extent(
             _ => {}
         }
     }
-    (low.is_finite() && high > low).then_some((low, high))
+    let extent = Extent {
+        bounds: (low.is_finite() && high > low).then_some((low, high)),
+        height,
+    };
+    if depth + height <= MAX_SUBMODEL_DEPTH {
+        cache.whole[at] = Some(extent);
+    } else {
+        cache.limited.insert((at, depth), extent);
+    }
+    extent
 }
 
 fn path_part_text(section: &Section, lines: &[Line]) -> String {
@@ -928,8 +984,12 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
                     }))
         })
         .collect();
+    let mut cache = ExtentCache {
+        whole: vec![None; sections.len()],
+        limited: HashMap::new(),
+    };
     let extents: Vec<Option<(f64, f64)>> = (0..sections.len())
-        .map(|at| section_extent(sections, &index, donors, at, 0))
+        .map(|at| section_extent(sections, &index, donors, at, 0, &mut cache).bounds)
         .collect();
     let embedded = |reference: &str| {
         let &at = index.get(&ldraw::normalize_reference(reference))?;
@@ -1151,6 +1211,18 @@ fn bake_identified(
     }
     let index = section_index(&names);
     let main = main_section(&sections);
+    let placed = Walk {
+        sections: &sections,
+        index: &index,
+        names: &names,
+    }
+    .placements(main, 0, &mut vec![None; sections.len()]);
+    if placed.0 > MAX_PLACEMENTS {
+        return Err(ModelError::TooManyPlacements);
+    }
+    if placed.1 > MAX_TRIANGLES {
+        return Err(ModelError::TooManyLooseTriangles);
+    }
     let mut out = WalkOutput {
         authored: options
             .omr_authoring_identification
@@ -1183,6 +1255,7 @@ fn bake_identified(
         inline_parts,
         reached,
         loose,
+        mut loose_faces,
         authored,
         colour_uses,
         session_paints,
@@ -1228,6 +1301,11 @@ fn bake_identified(
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
     }
+    for face in &mut loose_faces {
+        for point in &mut face.points {
+            *point = Affine::LDRAW_TO_Y_UP.apply(*point).map(|v| v + 0.0);
+        }
+    }
     for submodel in &mut submodels {
         submodel.matrix = y_up(&submodel.matrix);
     }
@@ -1257,6 +1335,7 @@ fn bake_identified(
                 }
             })
             .collect(),
+        loose_faces,
         file_colours,
         authored_identification: authored,
         lsynth,
@@ -1372,6 +1451,7 @@ struct WalkOutput<'a> {
     inline_parts: BTreeMap<String, String>,
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
+    loose_faces: Vec<LooseFace>,
     authored: Option<AuthoredIdentification>,
     colour_uses: BTreeMap<DefinitionAt, usize>,
     session_paints: Vec<(usize, DefinitionAt)>,
@@ -1571,6 +1651,46 @@ impl Walk<'_> {
         Ok(())
     }
 
+    fn placements(
+        &self,
+        section: usize,
+        depth: usize,
+        known: &mut [Option<(usize, usize)>],
+    ) -> (usize, usize) {
+        let Some(current) = self.sections.get(section) else {
+            return (0, 0);
+        };
+        if let Some(count) = known[section] {
+            return count;
+        }
+        if depth > MAX_SUBMODEL_DEPTH {
+            return (0, 0);
+        }
+        known[section] = Some((0, 0));
+        let mut count = (0usize, 0usize);
+        for line in &current.lines {
+            match line {
+                Line::Triangle { .. } if current.path.is_none() => {
+                    count.1 = count.1.saturating_add(1)
+                }
+                Line::Quad { .. } if current.path.is_none() => count.1 = count.1.saturating_add(2),
+                Line::Subfile { reference, .. } => {
+                    let below = match self.index.get(reference.as_str()) {
+                        Some(&child) if !self.sections[child].is_part() => {
+                            self.placements(child, depth + 1, known)
+                        }
+                        _ => (0, 0),
+                    };
+                    count.0 = count.0.saturating_add(1).saturating_add(below.0);
+                    count.1 = count.1.saturating_add(below.1);
+                }
+                _ => {}
+            }
+        }
+        known[section] = Some(count);
+        count
+    }
+
     fn refuse_loop(&self, open: &[usize], child: usize) -> Result<(), ModelError> {
         let Some(start) = open.iter().position(|&opened| opened == child) else {
             return Ok(());
@@ -1720,6 +1840,20 @@ fn walk(
             reference,
         } = line
         else {
+            let face = match line {
+                Line::Triangle { color, points } => Some((*color, points.to_vec())),
+                Line::Quad { color, points } => Some((*color, points.to_vec())),
+                _ => None,
+            };
+            if let Some((color, points)) = face {
+                out.loose_faces.push(LooseFace {
+                    color: out.paint(model, color, inherited).code,
+                    points: points
+                        .into_iter()
+                        .map(|point| matrix.apply(point))
+                        .collect(),
+                });
+            }
             continue;
         };
         while let Some((index, definition)) =
@@ -1895,7 +2029,7 @@ pub fn model_part_uses_with(
     )?;
     let mut uses = out.uses;
     for found in &mut uses {
-        found.lines.sort_unstable();
+        brick_math::sort(&mut found.lines);
     }
     Ok(uses)
 }
@@ -2031,6 +2165,21 @@ mod tests {
                 ("3001.dat", Some("9999-1 - 3001.dat")),
             ]
         );
+    }
+
+    #[test]
+    fn a_part_placed_at_a_number_that_is_not_finite_is_a_damaged_line() {
+        for number in ["nan", "inf", "1e999"] {
+            let lost = format!("1 4 {number} 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
+            assert_eq!(
+                bake_model(&lost).unwrap_err(),
+                ModelError::DamagedLines { count: 1 }
+            );
+            let kept =
+                bake_model(&format!("{lost}1 4 20 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n")).unwrap();
+            let parts: Vec<&str> = kept.instances.iter().map(|i| i.part.as_str()).collect();
+            assert_eq!(parts, ["3003.dat"]);
+        }
     }
 
     #[test]
@@ -2744,6 +2893,57 @@ mod tests {
             Err(format!(
                 "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at level{}.ldr",
                 MAX_SUBMODEL_DEPTH + 1
+            ))
+        );
+    }
+
+    #[test]
+    fn submodels_that_multiply_past_the_placement_limit_are_refused_before_they_are_expanded() {
+        let levels = MAX_SUBMODEL_DEPTH;
+        let source: String = (0..=levels)
+            .map(|level| {
+                let child = format!("level{}.ldr", level + 1);
+                let children: &[&str] = if level < levels {
+                    &[&child, &child]
+                } else {
+                    &[]
+                };
+                placing(&format!("level{level}.ldr"), children)
+            })
+            .collect();
+        assert!(source.len() < 8192);
+        let refused = bake_model(&source)
+            .map(|baked| baked.instances.len())
+            .map_err(|e| e.to_string());
+        assert_eq!(
+            refused,
+            Err(format!(
+                "the file places more than {MAX_PLACEMENTS} parts and submodels once its submodels are expanded"
+            ))
+        );
+    }
+
+    #[test]
+    fn submodels_that_multiply_loose_faces_past_the_triangle_limit_are_refused() {
+        let source = |copies: usize| {
+            let mut source = String::from("0 FILE main.ldr\n");
+            for _ in 0..copies {
+                source.push_str(&format!("1 16 0 0 0 {PLACED} scenery.ldr\n"));
+            }
+            source.push_str("0 FILE scenery.ldr\n0 !LDRAW_ORG Model\n");
+            source.push_str(&"4 4 0 0 0 20 0 0 20 0 20 0 0 20\n".repeat(100));
+            source
+        };
+        assert_eq!(
+            bake_model(&source(3)).map(|baked| baked.loose_faces.len()),
+            Ok(300)
+        );
+        assert_eq!(
+            bake_model(&source(MAX_TRIANGLES / 200 + 1))
+                .map(|baked| baked.loose_faces.len())
+                .map_err(|e| e.to_string()),
+            Err(format!(
+                "the file draws more than {MAX_TRIANGLES} loose triangles once its submodels are expanded"
             ))
         );
     }

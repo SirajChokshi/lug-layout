@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { inflateSync } from "node:zlib";
 import { EditorPage, newWorldFromFileMenu } from "./editor-page.ts";
 
 const BOOTH = userFile("my-booth-with-extras.mpd");
@@ -49,6 +50,28 @@ function cellsOf(rows: Locator): Promise<ReadonlyArray<string>> {
 async function downloaded(page: Page, button: Locator): Promise<string> {
   const [file] = await Promise.all([page.waitForEvent("download"), button.click()]);
   return readFile((await file.path()) ?? "", "utf8");
+}
+
+const PDF_STREAM = /\/FlateDecode[^>]*>>\s*stream\r?\n([\s\S]*?)\r?\nendstream/gu;
+const PDF_FILL = /(?<![\d.])([\d.]+) ([\d.]+) ([\d.]+) rg\b/gu;
+
+async function printedColors(sheet: Page): Promise<ReadonlySet<string>> {
+  const pdf = (await sheet.pdf()).toString("latin1");
+  const drawing = [...pdf.matchAll(PDF_STREAM)]
+    .map(([, stream]) => inflateSync(Buffer.from(stream ?? "", "latin1")).toString("latin1"))
+    .join("\n");
+  return new Set(
+    [...drawing.matchAll(PDF_FILL)].map(
+      ([, ...channels]) =>
+        `#${channels
+          .map((channel) =>
+            Math.round(Number(channel) * 255)
+              .toString(16)
+              .padStart(2, "0"),
+          )
+          .join("")}`,
+    ),
+  );
 }
 
 function csvRows(csv: string): ReadonlyArray<string> {
@@ -335,6 +358,7 @@ test("the parts list splits a user's own models by builder, and each builder get
   expect(byMember.map(([member]) => member)).toEqual(["0", "1", "unowned"]);
   expect(byMember.reduce((sum, [, parts]) => sum + Number(parts), 0)).toBe(world);
 
+  const gracesColor = await page.getByLabel("Colour of Grace").inputValue();
   await page.locator('[data-member="1"] .member-open').click();
   await expect(page.locator('.bom[data-parts-list="current"][data-scope="builder:1"]')).toHaveCount(
     1,
@@ -360,11 +384,17 @@ test("the parts list splits a user's own models by builder, and each builder get
   await expect(sheet.locator(".member-sheet h1")).toHaveText("Grace");
   await expect(sheet.locator(".member-sheet")).toContainText("my-sign.ldr");
   await expect(sheet.locator(".member-sheet")).not.toContainText("my-booth-with-extras.mpd");
+  expect(await printedColors(sheet)).toContain(gracesColor);
+  await sheet.evaluate(() => {
+    window.print = () => document.body.setAttribute("data-printed", "");
+  });
+  await sheet.getByRole("button", { name: "Print" }).click();
+  await expect(sheet.locator("body[data-printed]")).toHaveCount(1);
   await sheet.close();
 
   await editor.chooseMode("build");
   await newWorldFromFileMenu(page, "Second show");
-  await page.getByRole("button", { name: /Start with an empty table/u }).click();
+  await expect(page.locator(".welcome")).toHaveCount(0);
   for (const name of ["Linus", "Mae"]) {
     await page.locator(`.builders-panel input[aria-label="New builder's name"]`).fill(name);
     await page.getByRole("button", { name: "Add builder" }).click();

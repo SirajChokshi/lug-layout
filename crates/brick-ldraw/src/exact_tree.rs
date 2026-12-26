@@ -63,6 +63,24 @@ pub struct PlacementTree {
     pub polygons: Vec<TreePolygon>,
 }
 
+impl PlacementTree {
+    pub fn reposes(&self, other: &PlacementTree) -> bool {
+        let placed = self.nodes.iter().zip(&other.nodes).skip(1);
+        self.nodes.len() > 1
+            && self.nodes.len() == other.nodes.len()
+            && self.polygons.len() == other.polygons.len()
+            && placed
+                .clone()
+                .all(|(own, theirs)| own.file == theirs.file && own.parent == theirs.parent)
+            && placed.clone().any(|(own, theirs)| {
+                own.local
+                    .iter()
+                    .zip(&theirs.local)
+                    .any(|(a, b)| a.compare(b) != Ordering::Equal)
+            })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PlanPoint {
     pub x: ExactRational,
@@ -212,7 +230,7 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
         }
     }
 
-    fn source(&self, reference: &str) -> Option<&'a str> {
+    pub fn source(&self, reference: &str) -> Option<&'a str> {
         SEARCH_FOLDERS
             .iter()
             .map(|folder| format!("{folder}/{reference}"))

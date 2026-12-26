@@ -71,26 +71,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("draws the rest of the palette when a thumbnail is cancelled with an import, draws the cancelled one when it's asked for again, and leaves no rejection unhandled", async () => {
+it("draws every thumbnail of the palette, the one cancelled with an import included, though each is asked for once, and leaves no rejection unhandled", async () => {
   const { thumbnails } = paletteOf([WALL, GATE, SHED], (_item, drawing) =>
     drawing === 1 ? new ImportCancelled() : null,
   );
   for (const item of [WALL, GATE, SHED]) thumbnails.request(item);
-  await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(2));
-  const afterCancel = Object.fromEntries(thumbnails.snapshot().urls);
-
-  thumbnails.request(WALL);
   await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(3));
   await settled();
 
   expect({
-    afterCancel,
-    asked: Object.fromEntries(thumbnails.snapshot().urls),
+    drawn: Object.fromEntries(thumbnails.snapshot().urls),
     failed: [...thumbnails.snapshot().failed],
     unhandled,
   }).toEqual({
-    afterCancel: { [GATE]: `thumbnail of ${GATE}`, [SHED]: `thumbnail of ${SHED}` },
-    asked: {
+    drawn: {
       [WALL]: `thumbnail of ${WALL}`,
       [GATE]: `thumbnail of ${GATE}`,
       [SHED]: `thumbnail of ${SHED}`,
@@ -158,5 +152,74 @@ it("draws a thumbnail whose first drawing crashed the import worker when it's as
     failed: [],
     drawings: 3,
     unhandled: [],
+  });
+});
+
+it("draws only the rows still showing when their turn comes, and draws a row that left once it shows again", async () => {
+  const { thumbnails, renderer } = paletteOf([WALL, GATE, SHED], () => null);
+  thumbnails.request(WALL)();
+  thumbnails.request(GATE)();
+  thumbnails.request(GATE);
+  thumbnails.request(SHED);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(SHED)).toBe(true));
+  await settled();
+  const whileAway = [...thumbnails.snapshot().urls.keys()];
+  const drawingsWhileAway = renderer.drawings;
+
+  thumbnails.request(WALL);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(WALL)).toBe(true));
+
+  expect({ whileAway, drawingsWhileAway, drawings: renderer.drawings }).toEqual({
+    whileAway: [GATE, SHED],
+    drawingsWhileAway: 2,
+    drawings: 3,
+  });
+});
+
+it("draws while the pointer keeps moving", async () => {
+  vi.stubGlobal("addEventListener", (_type: string, moved: () => void) => {
+    moved();
+    setInterval(moved, 50).unref();
+  });
+  const { thumbnails } = paletteOf([WALL], () => null);
+  thumbnails.request(WALL);
+
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(WALL)).toBe(true), {
+    timeout: 500,
+  });
+});
+
+it("draws a hotbar slot's picture before library rows still waiting, also when the library asked for it first, and leaves the rest in their order", async () => {
+  const waiting: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (draw: () => void) => {
+    waiting.push(draw);
+    return waiting.length;
+  });
+  const [depot = ""] = SHOWN_AFTER_EACH_REMOUNT;
+  const { thumbnails, renderer } = paletteOf([WALL, GATE, SHED, depot], () => null);
+  thumbnails.request(WALL);
+  thumbnails.request(GATE);
+  thumbnails.request(SHED);
+  await settled();
+  waiting.shift()?.();
+  await settled();
+  const whileWaiting = [...thumbnails.snapshot().urls.keys()];
+
+  thumbnails.request(SHED, true);
+  thumbnails.request(depot, true);
+  await settled();
+  while (waiting.length > 0) {
+    waiting.shift()?.();
+    await settled();
+  }
+
+  expect({
+    whileWaiting,
+    drawn: [...thumbnails.snapshot().urls.keys()],
+    drawings: renderer.drawings,
+  }).toEqual({
+    whileWaiting: [WALL],
+    drawn: [WALL, SHED, depot, GATE],
+    drawings: 4,
   });
 });

@@ -5,13 +5,14 @@ use brick_layout::solid_contact::{
     TRIANGLE_FLOATS,
 };
 use lug_engine::rolling::gear::GEOMETRY_FIELDS;
-use lug_engine::rolling::motion::{HeldEdge, MotionError, Railway, Track, AXLES_PER_VEHICLE};
+use lug_engine::rolling::motion::{
+    HeldEdge, Railway, SwitchSetting, Track, TrackShort, AXLES_PER_VEHICLE,
+};
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 6;
 const LIFT_FLOATS: usize = 5;
 const REFUSED: i32 = -1;
-const PATH_SHORT: i32 = -2;
 
 const VIEW_SWITCHES: u32 = 0;
 const VIEW_EDGE: u32 = 1;
@@ -25,7 +26,8 @@ const VIEW_BLOCKED_BY: u32 = 8;
 const VIEW_PIVOTS: u32 = 9;
 const VIEW_POSES: u32 = 10;
 const VIEW_BOGIES_OFF: u32 = 11;
-const VIEW_SEPARATION: u32 = 12;
+const VIEW_SHARED_PIECE_TICKS: u32 = 12;
+const VIEW_VEHICLE_EDGES: u32 = 13;
 
 struct Cursor<'a> {
     ints: &'a [i32],
@@ -223,8 +225,7 @@ impl Host {
             .add_train(edge, offset, speeds, &axles, &geometry, length)
         {
             Ok(train) => train as i32,
-            Err(MotionError::TrackShort) => REFUSED,
-            Err(MotionError::PathShort) => PATH_SHORT,
+            Err(TrackShort) => REFUSED,
         }
     }
 
@@ -238,11 +239,14 @@ impl Host {
         for _ in 0..count {
             held.push(HeldEdge {
                 edge: c.int(),
-                switch: c.int(),
-                setting: c.int(),
+                settings: std::array::from_fn(|_| SwitchSetting {
+                    switch: c.int(),
+                    leg: c.int(),
+                }),
             });
         }
         let clear = c.float();
+        let stop_ahead = c.float();
         self.held = held;
         let railway = self
             .railway
@@ -253,6 +257,7 @@ impl Host {
         drive.keeper = keeper;
         drive.runs_off_held_end = runs_off;
         drive.clear = clear;
+        drive.stop_ahead = stop_ahead;
         railway.advance(train);
     }
 
@@ -271,7 +276,8 @@ impl Host {
             VIEW_PIVOTS => r.pivots.as_mut_ptr() as usize,
             VIEW_POSES => r.poses.as_mut_ptr() as usize,
             VIEW_BOGIES_OFF => r.bogies_off.as_mut_ptr() as usize,
-            VIEW_SEPARATION => r.separation.as_mut_ptr() as usize,
+            VIEW_SHARED_PIECE_TICKS => std::ptr::from_mut(&mut r.shared_piece_ticks) as usize,
+            VIEW_VEHICLE_EDGES => r.vehicle_edges.as_mut_ptr() as usize,
             _ => 0,
         }
     }
@@ -345,12 +351,6 @@ pub extern "C" fn brr_sim_add_train(edge: i32, offset: f64, vehicles: usize) -> 
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_sim_max_train_length() -> f64 {
-    with(|h| h.railway().max_train_length())
-}
-
-#[allow(unsafe_code)]
-#[no_mangle]
 pub extern "C" fn brr_sim_view(which: u32) -> usize {
     with(|h| h.view(which))
 }
@@ -381,6 +381,18 @@ pub extern "C" fn brr_sim_cancel_turn(train: usize) {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_sim_throttle_share(train: usize, share: f64) {
+    with(|h| h.railway().set_throttle_share(train, share));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_unblock(train: usize) {
+    with(|h| h.railway().unblock(train));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_sim_turn_pending(train: usize) -> u32 {
     with(|h| u32::from(h.railway().turn_pending(train)))
 }
@@ -399,21 +411,14 @@ pub extern "C" fn brr_sim_rerail(train: usize) {
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_sim_reverse(train: usize) -> i32 {
-    with(|h| match h.railway().reverse(train) {
-        Ok(()) => 1,
-        Err(_) => PATH_SHORT,
-    })
+pub extern "C" fn brr_sim_reverse(train: usize) {
+    with(|h| h.railway().reverse(train));
 }
 
 #[allow(unsafe_code)]
 #[no_mangle]
-pub extern "C" fn brr_sim_complete_turn(train: usize) -> i32 {
-    with(|h| match h.railway().complete_turn(train) {
-        Ok(true) => 1,
-        Ok(false) => 0,
-        Err(_) => PATH_SHORT,
-    })
+pub extern "C" fn brr_sim_complete_turn(train: usize) -> u32 {
+    with(|h| u32::from(h.railway().complete_turn(train)))
 }
 
 #[allow(unsafe_code)]

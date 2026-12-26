@@ -36,7 +36,16 @@ async function view(page: Page): Promise<string | null> {
   return page.locator(".view-controls").getAttribute("data-view");
 }
 
-test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D; entering Play runs a user's own train standing still, and Leave play, Shift+P or Build leave Play, stop it and give the view back; a tool picked in Play goes to Build and the table tool to Plan; the palette switches too", async ({
+test("the reason Play has nothing to run goes away on leaving for Plan", async ({ page }) => {
+  const editor = await EditorPage.open(page);
+  const outcome = page.locator(".tool-outcome");
+  await editor.chooseMode("play");
+  await expect(outcome).toContainText("no track is laid");
+  await editor.chooseMode("plan");
+  await expect(outcome).toBeEmpty({ timeout: 1000 });
+});
+
+test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D; entering Plan puts the track tool down so a drag there lays no track; entering Play runs a user's own train standing still, and Leave play, Shift+P or Build leave Play, stop it and give the view back; a tool picked in Play goes to Build and the table tool to Plan; the palette switches too", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -57,7 +66,20 @@ test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D;
   expect(await editor.trainsOnRails()).toBe(1);
 
   const build = { mode: "build", view: await view(page), shown: await shown(page) };
+  await editor.choose(TRACK_ITEM);
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  const piecesBeforePlan = (await editor.trackCounts()).pieces;
   await editor.chooseMode("plan");
+  await expect(editor.root).toHaveAttribute("data-mode", "select");
+  await editor.dragTrack({ x: -400, z: 600 }, { x: 400, z: 600 });
+  expect((await editor.trackCounts()).pieces).toBe(piecesBeforePlan);
+  await editor.escape();
+  await editor.choose(TRACK_ITEM);
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  await editor.chooseMode("plan");
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  await page.locator(".toolbar").getByRole("button", { name: "Select" }).click();
+  await expect(editor.root).toHaveAttribute("data-mode", "select");
   const plan = { mode: "plan", view: await view(page), shown: await shown(page) };
   await editor.chooseMode("play");
   const play = { mode: "play", view: await view(page), shown: await shown(page) };

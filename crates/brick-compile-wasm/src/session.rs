@@ -29,13 +29,16 @@ use brick_ldraw::model::{
     bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
     RecordedIdentification, RecordedRow, UndrawnSections,
 };
+use brick_ldraw::shape::{model_shape, source_shape};
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::LatticeInstance;
 use brick_solid::mesh::WELD_EPSILON_LDU;
 #[cfg(feature = "studio")]
-use brick_studio::read_io;
+use brick_studio::{read_io, StudioArchive, StudioError};
 
+#[cfg(feature = "studio")]
+pub const MAX_STUDIO_HEADER_BYTES: usize = 0x1fff_ffe8;
 const BAKE_RECORD_LOD: &str = "bake records exist only at the standard LOD";
 const GLYPH_LOD: &str = "plan glyphs exist only at the standard LOD";
 #[cfg(not(feature = "studio"))]
@@ -48,17 +51,19 @@ static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(R
 use crate::clock::Stopwatch;
 use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
+#[cfg(feature = "studio")]
+use crate::frame::header_fits;
 use brick_ldraw::export::write_layout;
 
 use crate::frame::{respond, split, Body, Request};
 use crate::layout_file::layout_file;
 use crate::reply::{
     AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section,
+    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, Unseatable,
 };
 use crate::request::{
-    colour_table, FlexibleDonorsInput, GlyphInputs, InlineCheck, KeptAuthored, Operation, Range,
-    RationalInput, RecordedIdentificationInput, VehicleInputs,
+    colour_table, FlexibleDonorsInput, FreeConnector, GlyphInputs, InlineCheck, KeptAuthored,
+    Operation, Range, RationalInput, RecordedIdentificationInput, VehicleInputs,
 };
 use crate::tracking::TrackingLibrary;
 use crate::wire;
@@ -76,6 +81,7 @@ pub struct Session {
 
 struct KeptBake {
     library: String,
+    records: String,
     offered: Vec<String>,
     parts: KeptParts,
 }
@@ -84,6 +90,7 @@ impl KeptBake {
     fn resumable(
         self,
         library: &str,
+        records: &str,
         offered: &[String],
         inputs: &BakeInputs,
     ) -> Option<KeptParts> {
@@ -93,7 +100,8 @@ impl KeptBake {
             &inputs.colours,
             inputs.table_depth,
         );
-        (self.library == library && self.offered == offered && serves).then_some(self.parts)
+        (self.library == library && self.records == records && self.offered == offered && serves)
+            .then_some(self.parts)
     }
 }
 
@@ -108,6 +116,7 @@ struct BakeInputs<'a> {
     glyph: bool,
     piece: Option<Vec<bool>>,
     seat_offset: Option<[f64; 2]>,
+    free_connectors: &'a [FreeConnector],
     framed_by_origin: bool,
     file_colours: Vec<FileColour>,
 }
@@ -198,7 +207,7 @@ impl Session {
             }
             #[cfg(feature = "studio")]
             Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
-                Ok(archive) => Reply::from(archive),
+                Ok(archive) => studio_read(archive, MAX_STUDIO_HEADER_BYTES),
                 Err(error) => Reply::from(error),
             }),
             #[cfg(not(feature = "studio"))]
@@ -240,14 +249,98 @@ impl Session {
                     Err(message) => Reply::error(message),
                 },
             ),
+            Operation::TrackGeometry { query } if crate::facts::handles(query) => {
+                let baked = if self.records_offered {
+                    &self.records
+                } else {
+                    &NO_RECORDS
+                };
+                let kept = self
+                    .kept
+                    .as_ref()
+                    .filter(|kept| kept.library == self.library.key())
+                    .map(|kept| &kept.parts);
+                let result = crate::facts::measure(query, &self.library, baked, kept);
+                let paths = self.library.take_requested();
+                if !paths.is_empty() {
+                    return Ok(Reply::Need { paths });
+                }
+                result.map(|result| Reply::TrackGeometry { result })
+            }
             Operation::TrackGeometry { query } => {
                 reach_track_geometry(query, &self.library);
                 let paths = self.library.take_requested();
                 if !paths.is_empty() {
                     return Ok(Reply::Need { paths });
                 }
-                let result = track_geometry(query, &self.library, &|_| {
+                #[cfg(feature = "plugins")]
+                let mut asked = lug_engine::track::joint_replies::without_models(
+                    &lug_engine::track::subplacements::SubplacementMode::without_identification(
+                        query,
+                    ),
+                );
+                #[cfg(not(feature = "plugins"))]
+                let asked = query.clone();
+                #[cfg(feature = "plugins")]
+                let mut result = track_geometry(&asked, &self.library, &|_| {
                     Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                });
+                #[cfg(not(feature = "plugins"))]
+                let result = track_geometry(&asked, &self.library, &|_| {
+                    Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                });
+                #[cfg(feature = "plugins")]
+                let mut failure = None;
+                #[cfg(feature = "plugins")]
+                while let Err(error) = &result {
+                    let Some(next) = lug_engine::track::joint_replies::without_joint_curves(
+                        &asked,
+                        &self.library,
+                        error,
+                    ) else {
+                        if let Some(first) = failure.take() {
+                            result = Err(first);
+                        }
+                        break;
+                    };
+                    failure.get_or_insert_with(|| error.clone());
+                    asked = next;
+                    result = track_geometry(&asked, &self.library, &|_| {
+                        Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                    });
+                }
+                #[cfg(feature = "plugins")]
+                let result = match (result, failure) {
+                    (Ok(reply), Some(first))
+                        if !lug_engine::track::joint_replies::recovered_joint_curves(
+                            query,
+                            &asked,
+                            &reply,
+                            &self.library,
+                        ) =>
+                    {
+                        Err(first)
+                    }
+                    (result, _) => result,
+                };
+                #[cfg(feature = "plugins")]
+                let result = result.map(|reply| {
+                    let probe = lug_engine::track::joint_replies::gate_probe(query, &self.library)
+                        .and_then(|probe| {
+                            track_geometry(&probe, &self.library, &|_| {
+                                Err::<TrackingLibrary, String>(PIPELINE_ONLY_SOURCES.to_string())
+                            })
+                            .ok()
+                        });
+                    lug_engine::track::joint_replies::complete(
+                        &lug_engine::track::subplacements::SubplacementMode::without_identification(
+                            query,
+                        ),
+                        reply,
+                        probe.as_ref(),
+                        &self.library,
+                        &wheelset_rides_json,
+                    )
                 });
                 let paths = self.library.take_requested();
                 if !paths.is_empty() {
@@ -364,6 +457,7 @@ impl Session {
                 recorded_identification,
                 glyph,
                 seat_offset,
+                free_connectors,
             } => {
                 let source = request.text(wire::segment::SOURCE)?;
                 let mask = request.segment(wire::segment::DRAWN)?;
@@ -427,15 +521,15 @@ impl Session {
                     glyph: *glyph,
                     piece,
                     seat_offset: *seat_offset,
+                    free_connectors,
                     framed_by_origin,
                     file_colours,
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
                 let offered = self.offered_references();
-                let kept = self
-                    .kept
-                    .take()
-                    .and_then(|kept| kept.resumable(self.library.key(), &offered, &inputs));
+                let kept = self.kept.take().and_then(|kept| {
+                    kept.resumable(self.library.key(), &self.records_key, &offered, &inputs)
+                });
                 let (mut reply, parts) = bake(
                     &self.library,
                     self.offered(),
@@ -464,6 +558,7 @@ impl Session {
                 if *keep_parts {
                     self.kept = parts.map(|parts| KeptBake {
                         library: self.library.key().to_string(),
+                        records: self.records_key.clone(),
                         offered,
                         parts,
                     });
@@ -475,7 +570,7 @@ impl Session {
 
     fn offered_references(&self) -> Vec<String> {
         let mut references: Vec<String> = self.offered().keys().cloned().collect();
-        references.sort_unstable();
+        brick_math::sort(&mut references);
         references
     }
 
@@ -547,6 +642,11 @@ fn wire_index(index: i64) -> Result<i32, String> {
 }
 
 fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Reply, String> {
+    let pose_parts = options.authored_pose_parts.clone();
+    let rebake = !options.omr_authoring_identification
+        || !options.kept_authored.is_empty()
+        || !options.carried.is_empty()
+        || options.recorded.is_some();
     let model = match bake_model_with(source, options) {
         Ok(model) => model,
         Err(error) => {
@@ -555,6 +655,11 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
                 reason: model_reason(&error),
             })
         }
+    };
+    let shape = if rebake {
+        source_shape(source, &pose_parts)
+    } else {
+        model_shape(&model)
     };
     let mut part_ids: Vec<String> = Vec::new();
     let mut part_index: HashMap<&str, u32> = HashMap::new();
@@ -616,6 +721,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
             .map(FileColor::from)
             .collect(),
         instances: count,
+        shape,
         lsynth: model
             .lsynth
             .labels
@@ -798,6 +904,16 @@ fn recorded_rows(input: &RecordedIdentificationInput) -> Result<RecordedIdentifi
         RecordedIdentification::new(&input.model, keyed, input.carried.groups()?)?
             .published_without(UndrawnSections::new(&input.undrawn_sections)),
     )
+}
+
+#[cfg(feature = "studio")]
+pub fn studio_read(archive: StudioArchive, header_bytes: usize) -> Reply {
+    let reply = Reply::from(archive);
+    if header_fits(&reply, header_bytes) {
+        reply
+    } else {
+        Reply::from(StudioError::TooLong)
+    }
 }
 
 fn recorded_rational(input: &RationalInput) -> Result<Rational, String> {
@@ -1066,7 +1182,7 @@ fn bake_drawn(
     let Some(faces) = &inputs.faces else {
         let covering = Stopwatch::start();
         let cover = baker
-            .cover(geometry, None, inputs.shard)
+            .cover(geometry, &[], None, inputs.shard)
             .map_err(|e| e.to_string())?;
         phases.cover_ms = covering.elapsed_ms();
         put_cover(body, &cover)?;
@@ -1079,7 +1195,9 @@ fn bake_drawn(
             origin_frame: None,
             lattice_issue: None,
             lattice_reason: None,
+            off_grid_instances: Vec::new(),
             seat_refusals: Vec::new(),
+            unseatable: Unseatable::default(),
             cover: Cover::from(&cover),
             vehicles: None,
             vehicle_issue: None,
@@ -1135,7 +1253,16 @@ fn bake_drawn(
     };
     let covering = Stopwatch::start();
     let cover = baker
-        .cover_resting_on(geometry, lattice.as_ref(), underside, inputs.shard)
+        .cover_resting_on(
+            geometry,
+            &geometry
+                .iter()
+                .map(|instance| &shapes[instance.part.as_str()].1)
+                .collect::<Vec<&LatticeShape>>(),
+            lattice.as_ref(),
+            underside,
+            inputs.shard,
+        )
         .map_err(|e| e.to_string())?;
     phases.cover_ms = covering.elapsed_ms();
     put_cover(body, &cover)?;
@@ -1150,6 +1277,11 @@ fn bake_drawn(
             .collect(),
         None => drawn_faces,
     };
+    let unseatable = Unseatable::from(&faces.connector_sites(
+        inputs.free_connectors,
+        geometry,
+        inputs.piece.as_deref(),
+    ));
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
         Some(vehicles) => match baker.vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
@@ -1164,10 +1296,17 @@ fn bake_drawn(
         recorded_parts: baker.recorded_parts(),
         resumed_parts,
         lattice: lattice.as_ref().map(Lattice::from),
+        off_grid_instances: brick_compile::layout_frames::off_grid_instances(
+            &geometry
+                .iter()
+                .map(|instance| instance.matrix.m)
+                .collect::<Vec<_>>(),
+        ),
         origin_frame: None,
         lattice_issue,
         lattice_reason: lattice_reason.map(Box::new),
         seat_refusals,
+        unseatable,
         cover: Cover::from(&cover),
         vehicles,
         vehicle_issue,
@@ -1234,6 +1373,19 @@ fn put_cover(body: &mut Body, cover: &ModelCover) -> Result<(), String> {
         body.blob(wire::blob::PART_CELL, &cells.part_cells.cell);
         body.blob(wire::blob::PART_INSTANCE, &cells.part_cells.instance);
         body.blob(wire::blob::PART_BOXES, &cells.part_cells.boxes);
+        let meshes = &cells.part_cells.surface_meshes;
+        body.blob(wire::blob::PART_SURFACE_VERTICES, &meshes.vertices);
+        body.blob(wire::blob::PART_SURFACE_INDICES, &meshes.indices);
+        body.blob(wire::blob::PART_SURFACE_MESHES, &meshes.meshes);
+        body.blob(
+            wire::blob::PART_SURFACE_INSTANCE_MESH,
+            &meshes.instance_mesh,
+        );
+        body.blob(
+            wire::blob::PART_SURFACE_INSTANCE_MATRIX,
+            &meshes.instance_matrix,
+        );
+        body.blob(wire::blob::PART_AIMS, &cells.part_cells.aims);
     }
     body.blob(wire::blob::VISIBLE_BITS, &cover.visible_bits());
     Ok(())

@@ -5,6 +5,7 @@ import { errorText } from "../edit/error-text.ts";
 import { EDITOR } from "../tokens.ts";
 import { importRefusal, importTransient } from "./library-part-placer.ts";
 import { omrModelTitle, type OmrModelView, type OmrSetView } from "./omr-set-index.ts";
+import { transientStatus } from "./pinned-source.ts";
 
 export interface OmrPlacementRefusal {
   readonly file: string;
@@ -20,13 +21,6 @@ export interface OmrPlacementView {
 interface Undownloaded {
   readonly reason: string;
   readonly transient: boolean;
-}
-
-const HTTP_SERVER_ERROR = 500;
-const HTTP_TOO_MANY_REQUESTS = 429;
-
-function transientStatus(status: number): boolean {
-  return status === HTTP_TOO_MANY_REQUESTS || status >= HTTP_SERVER_ERROR;
 }
 
 export interface IOmrSetPlacer {
@@ -71,7 +65,13 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     @inject(EDITOR)
     private readonly editor: Pick<
       IEditor,
-      "importModelFile" | "snapshot" | "chooseItem" | "keyboardPickNow" | "warmModelImports"
+      | "importModelFile"
+      | "snapshot"
+      | "chooseItem"
+      | "keyboardPickNow"
+      | "warmModelImports"
+      | "loadingPick"
+      | "failLoadingPick"
     >,
   ) {}
 
@@ -85,7 +85,7 @@ export class OmrSetPlacer implements IOmrSetPlacer {
   }
 
   warm(): void {
-    this.editor.warmModelImports();
+    this.editor.warmModelImports("library");
   }
 
   async place(set: OmrSetView, model: OmrModelView): Promise<boolean> {
@@ -96,10 +96,16 @@ export class OmrSetPlacer implements IOmrSetPlacer {
     }
     this.set({ pending: model.file, refused: null });
     const fromKeyboard = this.editor.keyboardPickNow();
-    const bytes = await pinnedBytes(model);
+    const pick = this.editor.loadingPick(omrModelTitle(set, model));
+    const bytes = await pinnedBytes(model).catch((error: unknown) => {
+      this.editor.failLoadingPick(pick);
+      throw error;
+    });
     const name = `${omrModelTitle(set, model)}.mpd`;
     const downloaded = bytes instanceof Uint8Array;
-    const placed = downloaded && (await this.editor.importModelFile({ name, bytes }, fromKeyboard));
+    if (!downloaded) this.editor.failLoadingPick(pick);
+    const placed =
+      downloaded && (await this.editor.importModelFile({ name, bytes }, fromKeyboard, pick));
     const refused: OmrPlacementRefusal = downloaded
       ? {
           file: model.file,

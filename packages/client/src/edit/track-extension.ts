@@ -2,6 +2,7 @@ import {
   continuingMove,
   runMoves,
   type DrawingKit,
+  type KernelJoinTarget,
   type TrackMove,
   type TrackPieceDef,
   type TrackRun,
@@ -17,7 +18,6 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { joinTargets } from "./join-targets.ts";
 import type { TrackRefusal } from "./track-drag.ts";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 
@@ -36,6 +36,13 @@ export type ExtensionChoice =
       readonly moves: ReadonlyArray<TrackMove>;
       readonly joins: number;
       readonly blocked: null;
+    }
+  | {
+      readonly kind: "descent";
+      readonly moves: ReadonlyArray<TrackMove>;
+      readonly joins: number | null;
+      readonly blocked: TrackBlock | null;
+      readonly rises: Int8Array;
     };
 
 export type ExtensionJoin =
@@ -52,12 +59,18 @@ type TurnChoice = SingleChoice & { readonly kind: ExtensionTurn };
 export interface ExtensionSite {
   readonly kit: DrawingKit;
   endPoses(): ReadonlyArray<Pose16>;
+  joinTargets(
+    ends: ReadonlyArray<Pose16>,
+    from: number | null,
+  ): ReadonlyArray<ReadonlyArray<KernelJoinTarget>>;
   endMayJoin(end: number): boolean;
   joinedEnd(from: number, move: TrackMove): number | null;
   closure(from: number, to: number): ExtensionJoin;
   crosses(from: number, move: TrackMove, joins: number | null): TrackBlock | null;
+  onSeam(from: number, moves: ReadonlyArray<TrackMove>): boolean;
   pieceFit(from: number, move: TrackMove): PieceFit;
   pieceLabel(piece: TrackPieceDef): string;
+  descent(from: number): DescentRun | null;
   branchEnd(end: number): boolean;
 }
 
@@ -80,8 +93,15 @@ export interface TrackChoicePiece {
   readonly ends: number;
 }
 
+export interface DescentRun {
+  readonly moves: ReadonlyArray<TrackMove>;
+  readonly joins: number | null;
+  readonly blocked: TrackBlock | null;
+  readonly rises: Int8Array;
+}
+
 export type TrackChoiceView =
-  | (ChoiceCounts & { readonly kind: ExtensionTurn | "join" })
+  | (ChoiceCounts & { readonly kind: ExtensionTurn | "join" | "descent" })
   | (ChoiceCounts & { readonly kind: "piece"; readonly piece: TrackChoicePiece });
 
 export interface InLineGap {
@@ -99,7 +119,6 @@ export interface UnjoinedEndView {
 }
 
 const ALONG = 0;
-
 function inLineGap(from: Pose16, to: Pose16, straightStuds: bigint): InLineGap | null {
   if (normalizeHeading16(to.heading - from.heading) !== HALF_TURN_16) return null;
   const local = rotateZeta16(subtractZeta16(to.position, from.position), -from.heading);
@@ -184,6 +203,13 @@ export class TrackExtension {
     return this.changes;
   }
 
+  tablesChanged(): void {
+    const focus = this.focus;
+    this.options.clear();
+    if (focus) this.focusWith(focus.from);
+    this.changes++;
+  }
+
   endsChanged(): void {
     this.options.clear();
     this.focus = null;
@@ -213,6 +239,7 @@ export class TrackExtension {
     const ends = this.site.endPoses();
     const order = ends
       .map((pose, index) => ({ index, at: zeta16ToStuds(pose.position) }))
+      .filter(({ index }) => this.site.endMayJoin(index))
       .toSorted((a, b) => a.at.x - b.at.x || a.at.z - b.at.z || a.index - b.index);
     if (order.length === 0) return false;
     const from = order.findIndex(({ index }) => index === this.anchorEnd);
@@ -247,7 +274,7 @@ export class TrackExtension {
     this.site.endPoses().forEach((pose, index) => {
       const at = zeta16ToStuds(pose.position);
       const distance = planeHypot(at.x * STUD_LDU - xLdu, at.z * STUD_LDU - zLdu);
-      if (distance > bestDistance) return;
+      if (distance > bestDistance || !this.site.endMayJoin(index)) return;
       bestDistance = distance;
       best = index;
     });
@@ -267,7 +294,9 @@ export class TrackExtension {
   }
 
   laid(run: ExtensionRun, end: Pose16): void {
-    if (run.choice.kind !== "join") this.preferred = run.choice.kind;
+    if (run.choice.kind !== "join" && run.choice.kind !== "descent") {
+      this.preferred = run.choice.kind;
+    }
     this.continueFrom(end);
   }
 
@@ -328,6 +357,16 @@ export class TrackExtension {
     return this.select(index);
   }
 
+  chooseDescent(): boolean {
+    if (!this.focus && this.anchorEnd !== null) {
+      this.focusWith(this.anchorEnd);
+      this.changes++;
+    }
+    const index =
+      this.focus?.options.choices.findIndex((choice) => choice.kind === "descent") ?? -1;
+    return this.select(index);
+  }
+
   select(index: number): boolean {
     const focus = this.focus;
     if (!focus || index < 0 || index >= focus.options.choices.length) return false;
@@ -370,7 +409,7 @@ export class TrackExtension {
 
   private focusWith(from: number): void {
     const options = this.optionsFrom(from);
-    this.focus = { from, options, index: this.suggested(options.choices) };
+    this.focus = { from, options, index: this.suggested(options.choices, from) };
   }
 
   private findChosen(): ExtensionRun | null {
@@ -420,7 +459,17 @@ export class TrackExtension {
     return index < 0 || !this.site.endMayJoin(index) ? null : index;
   }
 
-  private suggested(choices: ReadonlyArray<ExtensionChoice>): number {
+  private suggested(choices: ReadonlyArray<ExtensionChoice>, from: number): number {
+    const preferred = this.preferredChoice(choices);
+    const chosen = choices[preferred];
+    if (!chosen || !this.site.onSeam(from, chosen.moves)) return preferred;
+    const clear = choices.findIndex(
+      (choice) => choice.blocked === null && !this.site.onSeam(from, choice.moves),
+    );
+    return clear >= 0 ? clear : preferred;
+  }
+
+  private preferredChoice(choices: ReadonlyArray<ExtensionChoice>): number {
     const piece = choices.findIndex((choice) => choice.kind === "piece");
     if (this.preferred === "piece" && piece >= 0) return piece;
     let shortest = -1;
@@ -457,7 +506,7 @@ export class TrackExtension {
       remembered === null
         ? []
         : [{ kind: "piece", moves: [remembered], ...this.site.pieceFit(from, remembered) }];
-    const nearest = joinTargets(this.site.endPoses(), from);
+    const nearest = this.site.joinTargets(this.site.endPoses(), from)[0] ?? [];
     const joins: ExtensionChoice[] = [];
     let unjoined: UnjoinedEndView | null = null;
     nearest.forEach(({ index, distanceLdu }, rank) => {
@@ -479,8 +528,17 @@ export class TrackExtension {
       const moves = runMoves(kit, result.run);
       if (moves.length > 1) joins.push({ kind: "join", moves, joins: index, blocked: null });
     });
+    const descent = this.site.descent(from);
+    const descents: ReadonlyArray<ExtensionChoice> = descent
+      ? [{ kind: "descent", ...descent }]
+      : [];
     const options: EndOptions = {
-      choices: [...turns, ...library, ...joins.toSorted((a, b) => a.moves.length - b.moves.length)],
+      choices: [
+        ...turns,
+        ...descents,
+        ...library,
+        ...joins.toSorted((a, b) => a.moves.length - b.moves.length),
+      ],
       unjoined,
     };
     this.options.set(from, options);

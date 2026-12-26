@@ -4,6 +4,7 @@ import {
   BundleManifest,
   LevelCrossingFacts,
   LibraryEndFaces,
+  LibraryPins,
   OmrLibraryPin,
   SectionVocabularyFile,
   TablePlane,
@@ -21,7 +22,7 @@ import {
   type RealSetInputsFile,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { readLibraryFiles } from "./library-files.ts";
+import { libraryFilesFile, readLibraryPaths } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -134,6 +135,7 @@ import {
 import {
   auditClosure,
   bundleClosure,
+  geometryClosure,
   pinnedDirectory,
   RestoredFiles,
   type BundleClosureRoots,
@@ -168,8 +170,17 @@ import {
   fetchOmrLibrary,
   omrLibraryProblems,
   omrModelSet,
+  restoreOmrLibrary,
   type DerivedOmrSets,
 } from "./catalog/omr-sets.ts";
+import {
+  deriveOmrShapes,
+  omrShapesDrift,
+  omrShapesText,
+  readOmrShapes,
+  shapeRules,
+  type ShapeRules,
+} from "./catalog/omr-shapes.ts";
 import {
   readFixtureModels,
   readOmrErrata,
@@ -184,6 +195,7 @@ import {
   attachShadowLibrary,
   attachLibraryFiles,
   attachElementExistence,
+  attachOmrErrata,
   attachLibraryParts,
   attachOmrSets,
   attachRealSetInputs,
@@ -207,6 +219,7 @@ import { writeOrCheckPin } from "./pin-file.ts";
 import { replaceDirectory, withRunDirectory } from "./catalog/run-directory.ts";
 import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
+import { servedEncoding, storedEncodingNote } from "./put-if-absent.ts";
 import { isPartBundlePublished, unservedManifests, uploadPartBundle } from "./remote-bundle.ts";
 import {
   derivedTrack,
@@ -245,6 +258,7 @@ const fixtureModelsPath = join(repoRoot, BUNDLE_DATA_FILES.fixtureModels);
 const omrErrataPath = join(repoRoot, BUNDLE_DATA_FILES.omrErrata);
 const assemblyCompositionsPath = join(repoRoot, BUNDLE_DATA_FILES.assemblyCompositions);
 const omrLibraryPath = join(repoRoot, BUNDLE_DATA_FILES.omrLibrary);
+const omrShapesPath = join(repoRoot, BUNDLE_DATA_FILES.omrShapes);
 const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const fixturesRoot = join(repoRoot, FIXTURES_DIRECTORY);
 const ldrawRoot = join(repoRoot, ".cache", "ldraw");
@@ -291,9 +305,43 @@ async function readOmrLibrary(): Promise<OmrLibraryPin> {
   );
 }
 
+async function omrShapeRules(): Promise<ShapeRules> {
+  return shapeRules({
+    trackCatalog: await readTrackCatalog(),
+    endFacesPath: join(repoRoot, BUNDLE_DATA_FILES.libraryEndFaces),
+  });
+}
+
+async function omrShapesCommand(check: boolean): Promise<void> {
+  const pin = await readOmrLibrary();
+  await restoreOmrLibrary(pin, omrLibraryRoot);
+  const shapes = deriveOmrShapes(pin, omrLibraryRoot, await omrShapeRules());
+  const text = omrShapesText(shapes);
+  const shaped = Object.values(shapes.models).filter((model) => model.shape !== null).length;
+  const summary = `${shaped} of ${Object.keys(shapes.models).length} OMR models shaped`;
+  if (!check) {
+    await writeFile(omrShapesPath, text);
+    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.omrShapes}: ${summary}\n`);
+    return;
+  }
+  if (text !== (await readFile(omrShapesPath, "utf8"))) {
+    process.stderr.write(
+      `${BUNDLE_DATA_FILES.omrShapes} differs from the shapes the pinned OMR models give (${summary}); run omr-shapes and review the change\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`${BUNDLE_DATA_FILES.omrShapes} matches: ${summary}\n`);
+}
+
 async function omrLibraryCommand(subcommand: string | undefined): Promise<void> {
+  if (subcommand === "restore") {
+    await restoreOmrLibrary(await readOmrLibrary(), omrLibraryRoot);
+    process.stdout.write(`OMR library restored into ${omrLibraryRoot}\n`);
+    return;
+  }
   if (subcommand !== "fetch") {
-    process.stderr.write("usage: cli.ts omr-library fetch\n");
+    process.stderr.write("usage: cli.ts omr-library fetch|restore\n");
     process.exitCode = 2;
     return;
   }
@@ -309,7 +357,7 @@ async function paletteAndFixtureModels(palette: Palette): Promise<ReadonlyArray<
 async function restoreModels(palette: Palette): Promise<void> {
   const { present, downloaded, pruned } = await restoreFiles(
     palette.omrSource,
-    omrFiles(await paletteAndFixtureModels(palette)),
+    omrFiles(await paletteAndFixtureModels(palette), await readOmrErrata(omrErrataPath)),
     omrRoot,
   );
   process.stdout.write(
@@ -326,8 +374,7 @@ async function libraryListing(
   catalog: CatalogLock,
   source: InputLock["source"],
 ): Promise<ReadonlySet<string>> {
-  const listing = await readLibraryFiles(ldrawArchivePath(catalog, catalogRoot, source), source);
-  return new Set(listing.files);
+  return new Set(await readLibraryPaths(ldrawArchivePath(catalog, catalogRoot, source), source));
 }
 
 async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
@@ -340,6 +387,8 @@ async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
   }
   return [...files.values()];
 }
+
+const RUST_TEST_LIBRARY_PARTS = ["3229bc04.dat", "3241ac04.dat"] as const;
 
 async function closureRoots(
   palette: Palette,
@@ -374,6 +423,8 @@ async function closureRoots(
       [
         ...e2e.picks.map(({ part }) => `${part}.dat`),
         ...writtenLibraryReferences(e2e.written, library),
+        ...RUST_TEST_LIBRARY_PARTS,
+        ...(await joiningParts()).map((part) => `${part}.dat`),
       ],
     ),
     vocabularySnaps: inferred.vocabularySnaps,
@@ -556,7 +607,12 @@ async function verifyCommand(): Promise<void> {
       lock.files,
     )),
     ...(await verifyModels(await paletteAndFixtureModels(palette), modelRoots)),
-    ...(await verifyOmrErrata(await readOmrErrata(omrErrataPath), palette.models, modelRoots)),
+    ...(await verifyOmrErrata(
+      await readOmrErrata(omrErrataPath),
+      palette.models,
+      modelRoots,
+      await readOmrLibrary(),
+    )),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "crosswalk")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "inventory-check")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "categories")),
@@ -1228,9 +1284,36 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     decode(TrackGateReport, JSON.parse(await readFile(gatePath, "utf8"))),
     gatePath,
   );
+  const measuredTops = new Map(
+    (Array.isArray(catalog["checks"]) ? (catalog["checks"] as unknown[]) : []).flatMap(
+      (check): [string, string][] => {
+        if (typeof check !== "object" || check === null) return [];
+        const { id, railTopY } = check as Record<string, unknown>;
+        return typeof id === "string" && typeof railTopY === "string" ? [[id, railTopY]] : [];
+      },
+    ),
+  );
+  const heights = new Map(
+    manifestParts.map((part): [string, { undersideLdu: number; riseLdu: number }] => [
+      part.id,
+      { undersideLdu: -part.bounds.min[1], riseLdu: part.bounds.max[1] - part.bounds.min[1] },
+    ]),
+  );
   const bundledCatalog = {
     n: catalog["n"],
-    pieces: catalog["pieces"],
+    pieces: (catalog["pieces"] as Record<string, unknown>[]).map((piece) => {
+      const railTopY = measuredTops.get(String(piece["id"]));
+      const height = heights.get(String(piece["part"]));
+      const connectors = Array.isArray(piece["connectors"])
+        ? (piece["connectors"] as Record<string, unknown>[])
+        : [];
+      const identified =
+        connectors.length > 0 && connectors.every((connector) => connector["railPart"] !== null);
+      if (height === undefined) return piece;
+      return identified && railTopY !== undefined
+        ? { ...piece, railTopY, ...height }
+        : { ...piece, ...height };
+    }),
     interlock: catalog["interlock"],
     contactColors: catalog["contactColors"],
     placedBy: endFaces.placed,
@@ -1240,6 +1323,8 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     railwayWheelsets: gate.pool.railway.map(railwayWheelset),
     endFaceParts: endFaces.parts,
     unsurveyedParts: endFaces.unreadable.map(({ part }) => part),
+    subplacements: endFaces.subplacements ?? [],
+    looseRails: endFaces.looseRails ?? [],
   };
   const geometryPath = join(repoRoot, BUNDLE_DATA_FILES.geometry);
   const geometry: Record<string, unknown> = JSON.parse(await readFile(geometryPath, "utf8"));
@@ -1396,6 +1481,12 @@ interface SharedBuild {
   readonly outlines: CatalogOutlines;
 }
 
+async function joiningParts(): Promise<ReadonlyArray<string>> {
+  const path = join(repoRoot, BUNDLE_DATA_FILES.libraryPins);
+  return decodedOrThrow(decode(LibraryPins, JSON.parse(await readFile(path, "utf8"))), path)
+    .joining;
+}
+
 const SEARCH_FILES_LOD: BundleLod = "standard";
 
 async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
@@ -1454,6 +1545,8 @@ async function buildLod(
     join(repoRoot, BUNDLE_DATA_FILES.trackCatalog),
     "--part-roles",
     partRolesPath,
+    "--joining-parts",
+    join(repoRoot, BUNDLE_DATA_FILES.libraryPins),
   ]);
   await attachPierCourseColors(
     join(out, MANIFEST_FILE),
@@ -1472,6 +1565,7 @@ async function buildLod(
   await attachRealSets(out, shared.realSets, new ElementExistence(shared.elementExistence.file));
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
+  await attachOmrErrata(out, await readOmrErrata(omrErrataPath));
   if (offersSearchFiles) {
     await attachLibraryParts(out, shared.libraryParts.file);
     await attachOmrSets(out, shared.omrSets.file);
@@ -1605,10 +1699,14 @@ async function bundleCommand(): Promise<void> {
     tables: await readInventoryTables(catalog, catalogRoot, setOf.values()),
     setOf,
   });
+  const shapes = await readOmrShapes(omrShapesPath);
+  const drift = omrShapesDrift(shapes, await omrShapeRules());
+  if (drift !== null) throw new Error(`${drift}; run omr-shapes`);
   const omrSets = deriveOmrSets(
     {
       pin: await readOmrLibrary(),
       palette: palette.models,
+      shapes,
       ...(await readSetCatalog(catalog, catalogRoot)),
     },
     catalogSources(catalog, ["sets"]),
@@ -1636,11 +1734,19 @@ async function bundleCommand(): Promise<void> {
   process.stdout.write(
     `real-set inputs: ${importSets.sets.number.length} sets, ${importSets.lines.part.length} inventory lines, ${importSets.parts.rebrickable.length} parts, ${importSets.assemblies.part.length} assemblies\n`,
   );
-  const libraryFiles = await readLibraryFiles(
-    ldrawArchivePath(catalog, catalogRoot, lock.source),
+  const libraryArchive = ldrawArchivePath(catalog, catalogRoot, lock.source);
+  const libraryPaths = await readLibraryPaths(libraryArchive, lock.source);
+  const libraryFiles = libraryFilesFile(
     lock.source,
+    libraryPaths,
+    await geometryClosure(
+      studPrimitives(await readPrimitiveTable(primitiveTablePath)),
+      new RestoredFiles(libraryArchive, lock.source.root, pinnedDirectory(ldrawRoot, lock.files)),
+    ),
   );
-  process.stdout.write(`library files: ${libraryFiles.files.length} listed\n`);
+  process.stdout.write(
+    `library files: ${libraryPaths.length} listed, ${Object.keys(libraryFiles.texts).length} shipped\n`,
+  );
   const outlines = await catalogPlanOutlines();
   const shared = {
     inputs,
@@ -1704,6 +1810,15 @@ async function partBundleBucket(): Promise<string> {
   return bucket;
 }
 
+async function partBundlePublicUrl(): Promise<string | undefined> {
+  const fromEnv = process.env["PART_BUNDLE_BASE_URL"];
+  if (fromEnv) return fromEnv;
+  const store = JSON.parse(await readFile(partBundleStorePath, "utf8")) as {
+    readonly public_base_url?: string | null;
+  };
+  return store.public_base_url ?? undefined;
+}
+
 async function partBundleStore(): Promise<R2ObjectStore | undefined> {
   const tokenId = process.env["CLOUDFLARE_API_TOKEN_ID"];
   const token = process.env["CLOUDFLARE_API_TOKEN"];
@@ -1750,11 +1865,14 @@ async function uploadCommand(): Promise<void> {
     throw new Error("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN_ID");
   }
   const manifestFile = currentManifestFile();
+  const encoding = await servedEncoding(store, await partBundlePublicUrl());
+  process.stdout.write(storedEncodingNote(encoding));
   const { uploaded, present } = await uploadPartBundle(
     store,
     bundleRoot,
     BundleLod.options,
     manifestFile,
+    encoding,
   );
   process.stdout.write(`${manifestFile}: ${uploaded} uploaded, ${present} already present\n`);
 }
@@ -1807,6 +1925,9 @@ switch (command) {
   case "omr-library":
     await omrLibraryCommand(process.argv[3]);
     break;
+  case "omr-shapes":
+    await omrShapesCommand(process.argv.includes("--check"));
+    break;
   case "section-vocabulary":
     await sectionVocabularyCommand(process.argv.includes("--check"));
     break;
@@ -1845,7 +1966,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|restore|omr-shapes [--check]|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
     );
     process.exitCode = 2;
 }

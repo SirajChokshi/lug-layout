@@ -19,7 +19,6 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
-import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
 type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -62,6 +61,7 @@ export type EditorActionId =
   | "lower-track"
   | "raise-track-brick"
   | "lower-track-brick"
+  | "down-to-table"
   | "delete"
   | "select-all"
   | "pick-track-only"
@@ -96,6 +96,7 @@ export type EditorActionId =
   | "zoom-in"
   | "zoom-out"
   | "toggle-joins"
+  | "toggle-builder-colours"
   | "toggle-grid"
   | "toggle-shadows"
   | "toggle-placement-mode"
@@ -104,7 +105,7 @@ export type EditorActionId =
 
 type ShellModeCommandId = `${ShellMode}-mode`;
 
-export type ImportCommandId = "import-model" | "import-layout";
+export type ImportCommandId = "import-model" | "import-layout" | "open-club-folder";
 
 const WORLD_COMMANDS = [
   "new-world",
@@ -116,6 +117,8 @@ const WORLD_COMMANDS = [
   "export-world",
   "world-versions",
   "export-ldraw",
+  "open-plan",
+  "save-plan",
 ] as const;
 
 export type WorldCommandId = (typeof WORLD_COMMANDS)[number];
@@ -150,10 +153,12 @@ export type CommandGroup = "File" | "Tools" | "Edit" | "View" | "Play" | "Help";
 export interface CommandSpec {
   readonly id: CommandId;
   readonly title: string;
+  readonly dev?: boolean;
   readonly group: CommandGroup;
   readonly keys: ReadonlyArray<KeyChord>;
   readonly keywords?: string;
   readonly whileTyping?: boolean;
+  readonly inUntouchedField?: boolean;
   readonly repeats?: boolean;
   readonly claimsKey?: boolean;
 }
@@ -318,6 +323,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "open upload ldraw ldr mpd submodels layout file",
   },
   {
+    id: "open-club-folder",
+    title: "Open a club folder…",
+    group: "File",
+    keys: [],
+    keywords: "club library folder directory members shared lug modules kits",
+  },
+  {
     id: "import-bluebrick",
     title: "Import a BlueBrick map…",
     group: "File",
@@ -339,6 +351,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "brr zip archive restore backup open file",
   },
   {
+    id: "open-plan",
+    title: "Open a plan file (.brrplan.zip)…",
+    group: "File",
+    keys: [],
+    keywords: "brrplan zip archive plan table room load import file",
+  },
+  {
     id: "export-world",
     title: "Export the world (.brr.zip)",
     group: "File",
@@ -358,6 +377,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "File",
     keys: [],
     keywords: "ldraw ldr mpd studio ldcad export download share layout file",
+  },
+  {
+    id: "save-plan",
+    title: "Save the plan file (.brrplan.zip)",
+    group: "File",
+    keys: [],
+    keywords: "brrplan zip archive plan table room download export share file",
   },
   {
     id: "cancel",
@@ -566,6 +592,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     repeats: true,
   },
   {
+    id: "down-to-table",
+    title: "Down to the table",
+    group: "Edit",
+    keys: [{ key: "End" }],
+    keywords: "descend downhill ramp down lower ground descent viaduct bridge",
+  },
+  {
     id: "delete",
     title: "Delete the selection",
     group: "Edit",
@@ -657,6 +690,8 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "z", mod: true }],
     keywords: "back revert",
+    inUntouchedField: true,
+    claimsKey: true,
     repeats: true,
   },
   {
@@ -665,6 +700,8 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "s", mod: true }],
     keywords: "store keep autosave",
+    whileTyping: true,
+    claimsKey: true,
   },
   {
     id: "redo",
@@ -675,6 +712,8 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
       { key: "y", mod: true },
     ],
     keywords: "again forward",
+    inUntouchedField: true,
+    claimsKey: true,
     repeats: true,
   },
   {
@@ -849,6 +888,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keywords: "toggle edges open mismatch",
   },
   {
+    id: "toggle-builder-colours",
+    title: "Colour by builder",
+    group: "View",
+    keys: [],
+    keywords: "toggle builder contributor owner colour color",
+  },
+  {
     id: "toggle-grid",
     title: "Show stud grid",
     group: "View",
@@ -902,6 +948,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "cycle-tier",
     title: "Cycle detail tier",
+    dev: true,
     group: "View",
     keys: [{ key: "l" }],
     keywords: "lod level of detail near mid far voxel",
@@ -909,6 +956,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "measure-frames",
     title: "Measure frame time",
+    dev: true,
     group: "View",
     keys: [{ key: "m" }],
     keywords: "frame time performance benchmark gpu",
@@ -987,10 +1035,14 @@ export function commandSpec(id: CommandId): CommandSpec {
   return spec;
 }
 
-export function commandsForKey(input: KeyInput, typing: boolean): ReadonlyArray<CommandMatch> {
+export function commandsForKey(
+  input: KeyInput,
+  typing: boolean,
+  untouchedField = false,
+): ReadonlyArray<CommandMatch> {
   const bound: CommandMatch[] = [];
   for (const spec of COMMANDS) {
-    if (typing && !spec.whileTyping) continue;
+    if (typing && !spec.whileTyping && !(untouchedField && spec.inUntouchedField)) continue;
     const keyIndex = spec.keys.findIndex(
       (chord) => (!typing || chord.mod === true) && chordMatches(chord, input),
     );
@@ -1005,8 +1057,9 @@ export function commandForKey(
   input: KeyInput,
   typing: boolean,
   enabled: (id: CommandId) => boolean,
+  untouchedField = false,
 ): CommandMatch | null {
-  const bound = commandsForKey(input, typing);
+  const bound = commandsForKey(input, typing, untouchedField);
   return bound.find((match) => enabled(match.id)) ?? bound[0] ?? null;
 }
 
@@ -1025,6 +1078,7 @@ export function shellModeCommand(id: ShellCommandId): ShellMode | null {
     case "show-layers":
     case "import-model":
     case "import-layout":
+    case "open-club-folder":
       return null;
     default: {
       const unhandled: never = id;
@@ -1039,6 +1093,7 @@ const SHELL_COMMANDS: ReadonlySet<CommandId> = new Set<ShellCommandId>([
   "show-layers",
   "import-model",
   "import-layout",
+  "open-club-folder",
   ...WORLD_COMMANDS,
   "build-mode",
   "plan-mode",
@@ -1051,11 +1106,15 @@ export function isShellCommand(id: CommandId): id is ShellCommandId {
 }
 
 export function isImportCommand(id: CommandId): id is ImportCommandId {
-  return id === "import-model" || id === "import-layout";
+  return id === "import-model" || id === "import-layout" || id === "open-club-folder";
+}
+
+function notReady(snapshot: EditorSnapshot): CommandBlock {
+  return refused(snapshot.status === "loading" ? REASON.editorLoading : REASON.editorStopped);
 }
 
 function importBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.status !== "ready") return refused(REASON.editorLoading);
+  if (snapshot.status !== "ready") return notReady(snapshot);
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
 }
@@ -1073,10 +1132,16 @@ function worldBlocker(
   snapshot: EditorSnapshot,
   play: PlaySnapshot | undefined,
 ): CommandBlock | null {
-  if (snapshot.status !== "ready" || snapshot.world === null) {
-    return refused(REASON.editorLoading);
-  }
+  if (snapshot.world === null)
+    return refused(
+      snapshot.status === "stopped" || snapshot.status === "error"
+        ? REASON.editorStopped
+        : REASON.editorLoading,
+    );
+  if (id === "export-world" && snapshot.status === "stopped") return null;
+  if (snapshot.status !== "ready") return notReady(snapshot);
   if (id === "export-world" || id === "export-ldraw") return null;
+  if (id === "save-plan") return snapshot.activePlan === null ? refused(REASON.noPlan) : null;
   if (play !== undefined && playing(play.status)) return refused(REASON.playing);
   switch (id) {
     case "new-world":
@@ -1084,6 +1149,7 @@ function worldBlocker(
     case "world-versions":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
+    case "open-plan":
       return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
     case "import-bluebrick":
       return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
@@ -1130,6 +1196,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "ruler-tool") return snapshot.mode === "ruler";
   if (id === "legend-tool") return snapshot.mode === "legend";
   if (id === "toggle-joins") return snapshot.showJoins;
+  if (id === "toggle-builder-colours") return snapshot.colourByBuilder;
   if (id === "toggle-smart-track") return snapshot.track?.smart === true;
   if (id === "toggle-grid") return snapshot.showGrid;
   if (id === "toggle-shadows") return snapshot.shadows;
@@ -1163,6 +1230,7 @@ const CAMERA_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
   "select-tool",
   ...SHOWCASE_VIEW_COMMANDS,
   "toggle-joins",
+  "toggle-builder-colours",
   "toggle-grid",
   "toggle-shadows",
 ]);
@@ -1227,12 +1295,12 @@ function showcaseCommandBlocker(
 ): CommandBlock | null {
   switch (id) {
     case "toggle-showcase":
-      return showcase || snapshot.status === "ready" ? null : refused(REASON.editorLoading);
+      return showcase || snapshot.status === "ready" ? null : notReady(snapshot);
     case "leave-showcase":
       return showcase ? null : nothingToDo(REASON.nothingToCancel);
     case "save-picture":
     case "save-picture-2x":
-      return snapshot.status === "ready" ? null : refused(REASON.editorLoading);
+      return snapshot.status === "ready" ? null : notReady(snapshot);
     default: {
       const unhandled: never = id;
       throw new Error(`unhandled showcase command ${String(unhandled)}`);
@@ -1285,6 +1353,14 @@ function armsAnEnd(snapshot: EditorSnapshot): boolean {
     track.drag == null &&
     track.openEnds > 0
   );
+}
+
+function nothingToExtend(snapshot: EditorSnapshot): CommandBlock {
+  const track = snapshot.track;
+  if (snapshot.mode !== "track" || !track) return refused(REASON.noOpenEnd);
+  if (track.held !== null) return refused(REASON.holdingPiece);
+  if (track.drag !== null) return refused(REASON.dragging);
+  return refused(track.openEnds > 0 ? REASON.dragToLay : REASON.noTrackToExtend);
 }
 
 function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
@@ -1372,6 +1448,20 @@ function throwSwitchBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return switchSelected ? null : nothingToDo(REASON.noSwitchSelected);
 }
 
+function flipSwitchBlocker(snapshot: EditorSnapshot): CommandBlock | null {
+  if (snapshot.track?.held?.mirror != null) return null;
+  const hands =
+    snapshot.track?.held == null && snapshot.mode === "select"
+      ? (snapshot.selection?.members.filter(
+          (member) => member.kind === "track" && member.otherHand !== null,
+        ).length ?? 0)
+      : 0;
+  if (hands === 0) return refused(REASON.noHeldSwitch);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+  if (snapshot.gesture !== null) return refused(REASON.dragging);
+  return hands === 1 ? null : refused(REASON.severalSwitches);
+}
+
 function duplicateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   return snapshot.selection === null ? nothingToDo(REASON.nothingSelected) : null;
@@ -1391,8 +1481,8 @@ function pasteBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.gesture === null ? null : refused(REASON.dragging);
 }
 
-function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  const cancellable =
+function cancelsInHand(snapshot: EditorSnapshot): boolean {
+  return (
     (snapshot.keyboardCursor !== null && snapshot.selection === null) ||
     (snapshot.mode === "track" && snapshot.track?.drag != null) ||
     snapshot.gesture !== null ||
@@ -1400,9 +1490,23 @@ function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
     snapshot.armedTable !== null ||
     snapshot.drawingAisles ||
     snapshot.noteTool?.draft != null ||
-    snapshot.noteTool?.selected != null ||
-    snapshot.modelImport?.status === "importing";
-  return cancellable ? null : nothingToDo(REASON.nothingToCancel);
+    snapshot.noteTool?.selected != null
+  );
+}
+
+function cancelsImport(snapshot: EditorSnapshot): boolean {
+  return (
+    snapshot.modelImport?.status === "importing" &&
+    snapshot.mode === "select" &&
+    snapshot.selection === null &&
+    !cancelsInHand(snapshot)
+  );
+}
+
+function cancelBlocker(snapshot: EditorSnapshot): CommandBlock | null {
+  return cancelsInHand(snapshot) || cancelsImport(snapshot)
+    ? null
+    : nothingToDo(REASON.nothingToCancel);
 }
 
 function closeLoopBlocker(snapshot: EditorSnapshot): CommandBlock | null {
@@ -1475,7 +1579,7 @@ export function commandBlocker(
     const mode = shellModeCommand(id);
     return mode === null || shellModeOffered(mode, play) ? null : refused(REASON.editorLoading);
   }
-  if (snapshot.status !== "ready") return refused(REASON.editorLoading);
+  if (snapshot.status !== "ready") return notReady(snapshot);
   if (isPlayCommand(id)) return playCommandBlocker(id, play);
   if (play !== undefined && playing(play.status) && !runsDuringPlay(id))
     return refused(REASON.playing);
@@ -1488,21 +1592,21 @@ export function commandBlocker(
     case "rotate-back":
       return rotateBlocker(snapshot);
     case "flip-switch":
-      return snapshot.track?.held?.mirror != null ? null : refused(REASON.noHeldSwitch);
+      return flipSwitchBlocker(snapshot);
     case "next-connector":
       return snapshot.track?.held != null || previewsLibraryPiece(snapshot) || armsAnEnd(snapshot)
         ? null
         : refused(REASON.noHeldTrack);
     case "extend-left":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.track?.extend != null ? null : refused(REASON.noOpenEnd);
+      return snapshot.track?.extend != null ? null : nothingToExtend(snapshot);
     case "extend-straight":
     case "extend-right":
     case "extend-preview":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.track?.extend != null || armsAnEnd(snapshot)
         ? null
-        : refused(REASON.noOpenEnd);
+        : nothingToExtend(snapshot);
     case "next-track-choice":
     case "previous-track-choice":
       return trackChoiceBlocker(snapshot);
@@ -1556,7 +1660,7 @@ export function commandBlocker(
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
+      return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
     case "redo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
@@ -1584,6 +1688,8 @@ export function commandBlocker(
     case "lower-track":
     case "lower-track-brick":
       return lowerTrackBlocker(snapshot);
+    case "down-to-table":
+      return trackDrawingBlocker(snapshot, REASON.heightWhileDrawing);
     case "select-tool":
     case "fit-all":
     case "toggle-plan-view":
@@ -1603,6 +1709,7 @@ export function commandBlocker(
     case "ruler-tool":
     case "legend-tool":
     case "toggle-joins":
+    case "toggle-builder-colours":
     case "toggle-grid":
     case "toggle-shadows":
     case "cycle-tier":
@@ -1719,7 +1826,8 @@ export function runEditorAction(
       const snapshot = editor.snapshot();
       const stroking = snapshot.mode === "track" && snapshot.track?.drag != null;
       if (stroking) editor.dropTrackEnd();
-      else if (!editor.cancelImport()) editor.cancelGesture();
+      else if (cancelsImport(snapshot)) editor.cancelImport();
+      else editor.cancelGesture();
       return;
     }
     case "select-tool": {
@@ -1744,7 +1852,7 @@ export function runEditorAction(
       editor.rotate(eventTimeMs, -1);
       return;
     case "flip-switch":
-      editor.mirrorPiece();
+      editor.mirrorPiece(eventTimeMs);
       return;
     case "next-connector":
       editor.cycleConnector();
@@ -1784,6 +1892,9 @@ export function runEditorAction(
       return;
     case "lower-track-brick":
       editor.raiseTrack(-PLATES_PER_BRICK);
+      return;
+    case "down-to-table":
+      editor.downToTable(eventTimeMs);
       return;
     case "delete":
       editor.deleteSelection(eventTimeMs);
@@ -1935,6 +2046,9 @@ export function runEditorAction(
       return;
     case "toggle-joins":
       editor.setShowJoins(!editor.snapshot().showJoins);
+      return;
+    case "toggle-builder-colours":
+      editor.setColourByBuilder(!editor.snapshot().colourByBuilder);
       return;
     case "toggle-grid":
       editor.setShowGrid(!editor.snapshot().showGrid);

@@ -98,6 +98,13 @@ pub fn keep_authored_joints(
             faces: faces.len(),
         });
     }
+    let world: Vec<Vec<PartFace>> = parts
+        .iter()
+        .zip(faces)
+        .map(|(&instance, part_faces)| world_box_rolls(&authored.instances[instance], part_faces))
+        .collect();
+    let world_refs: Vec<&[PartFace]> = world.iter().map(Vec::as_slice).collect();
+    let faces = world_refs.as_slice();
     let reach: Vec<Option<[[f64; 3]; 2]>> = parts
         .iter()
         .zip(faces)
@@ -227,7 +234,9 @@ impl Drawn<'_> {
             .enumerate()
             .filter_map(|(a, reach)| reach.map(|own| (a, own)))
             .collect();
-        boxed.sort_by(|(a, x), (b, y)| x[0][0].total_cmp(&y[0][0]).then(a.cmp(b)));
+        brick_math::sort_by(&mut boxed, |(a, x), (b, y)| {
+            x[0][0].total_cmp(&y[0][0]).then(a.cmp(b))
+        });
         let mut pairs = Vec::new();
         for (at, &(a, own)) in boxed.iter().enumerate() {
             for &(b, other) in boxed[at + 1..]
@@ -239,7 +248,7 @@ impl Drawn<'_> {
                 }
             }
         }
-        pairs.sort_unstable();
+        brick_math::sort(&mut pairs);
         pairs
     }
 }
@@ -412,7 +421,9 @@ fn carried_groups(
         joints.entry(group[b]).or_default().push((b, a));
     }
     let mut roots: Vec<usize> = joints.keys().copied().collect();
-    roots.sort_by_key(|root| (std::cmp::Reverse(members[root].len()), *root));
+    brick_math::sort_by_key(&mut roots, |root| {
+        (std::cmp::Reverse(members[root].len()), *root)
+    });
     let mut shifts: BTreeMap<usize, [f64; 3]> = BTreeMap::new();
     let mut carried = Vec::new();
     for root in roots {
@@ -579,6 +590,29 @@ fn dust_only_identification(
 
 fn translation(instance: &ModelInstance) -> [f64; 3] {
     TRANSLATION_ENTRIES.map(|entry| instance.matrix.m[entry])
+}
+
+fn world_box_rolls(instance: &ModelInstance, faces: &[PartFace]) -> Vec<PartFace> {
+    let m = &instance.matrix.m;
+    let turn =
+        brick_connect::lattice_rotation([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]);
+    faces
+        .iter()
+        .map(|face| {
+            let mut turned = face.clone();
+            if brick_connect::box_roll(face.sections.iter().copied()).is_some() {
+                turned.sections = match turn {
+                    Some(turn) => brick_connect::turned_box_sections(&face.sections, turn),
+                    None => {
+                        let mut refused = face.sections.clone();
+                        refused[0].size = brick_connect::REFUSED_BOX_ROLL;
+                        refused
+                    }
+                };
+            }
+            turned
+        })
+        .collect()
 }
 
 fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {

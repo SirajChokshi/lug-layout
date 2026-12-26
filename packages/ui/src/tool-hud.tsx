@@ -4,11 +4,17 @@ import {
   hotbarView,
   PINNED_SLOTS,
   toolHints,
+  TOOL_TIP_TEXTS,
+  toolTipId,
+  type EditorMode,
   type EditorSnapshot,
+  type IEditorCamera,
   type HotbarSlotView,
   type IEditor,
   type IHotbar,
   type IOutcomes,
+  type IPaletteThumbnails,
+  type IToolTips,
   type PlaySnapshot,
   type ShellMode,
   type ToolHint,
@@ -16,23 +22,36 @@ import {
   type ToolSpeech,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
-import { useEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { Icon } from "./icons/icon.tsx";
 import { Chord, PLATFORM } from "./keys.tsx";
 import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
 import { VersionLegend } from "./version-legend.tsx";
+import { PriorityThumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { useKeptHotbar } from "./use-hotbar.ts";
+import { useCameraSnapshot } from "./view-controls.tsx";
 
 interface ToolStatusProps {
   readonly snapshot: EditorSnapshot;
   readonly play: PlaySnapshot;
   readonly shellMode: ShellMode;
+  readonly toolTips: IToolTips;
+  readonly welcomeOpen: boolean;
+  readonly camera: IEditorCamera;
   readonly onTryAgain: () => void;
 }
 
 interface HotbarDockProps {
+  readonly thumbnails: IPaletteThumbnails | null;
   readonly editor: Pick<IEditor, "compareWithVersion" | "comparison">;
   readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
@@ -163,7 +182,10 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       onClick={onPick}
     >
       {slot.sketch === null ? (
-        <span className="hotbar-shape" style={shapeStyle(slot)} />
+        <PriorityThumbnail
+          item={{ id: slot.pick, thumbnail: slot.thumbnail }}
+          fallback={<span className="hotbar-shape" style={shapeStyle(slot)} />}
+        />
       ) : (
         <img className="hotbar-sketch" src={slot.sketch} alt="" />
       )}
@@ -254,7 +276,7 @@ function UnreachableBundle({
   );
 }
 
-function MissingLayoutEngine({ error }: { readonly error: string | null }) {
+function FailedStart({ error }: { readonly error: string | null }) {
   return (
     <div className="tool-start-failure">
       <button type="button" data-action="reload" onClick={() => window.location.reload()}>
@@ -270,47 +292,124 @@ function MissingLayoutEngine({ error }: { readonly error: string | null }) {
   );
 }
 
-export function ToolStatus({ snapshot, play, shellMode, onTryAgain }: ToolStatusProps) {
-  const view = toolHints(snapshot, play, shellMode);
+function useToolTip(
+  toolTips: IToolTips,
+  mode: EditorMode,
+  shellMode: ShellMode,
+  ready: boolean,
+): string | null {
+  const tool = toolTipId(mode, shellMode);
+  const shown = useSyncExternalStore(
+    (listener) => toolTips.subscribe(listener),
+    () => toolTips.shown(),
+  );
+  useEffect(() => {
+    if (ready) toolTips.enter(tool);
+  }, [toolTips, tool, ready]);
+  return ready && shown === tool ? TOOL_TIP_TEXTS[tool] : null;
+}
+
+export function ToolStatus({
+  snapshot,
+  play,
+  shellMode,
+  toolTips,
+  welcomeOpen,
+  camera,
+  onTryAgain,
+}: ToolStatusProps) {
+  const { mode: viewMode } = useCameraSnapshot(camera);
+  const view = toolHints(snapshot, play, shellMode, viewMode);
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
+  const tip = useToolTip(
+    toolTips,
+    snapshot.mode,
+    shellMode,
+    snapshot.status === "ready" && !welcomeOpen,
+  );
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
-        <div
-          className="tool-status"
-          role="status"
-          aria-live={view.speech === null ? "polite" : "off"}
-        >
-          <span className="tool-title" title={title}>
+        <div className="tool-status">
+          <span
+            className="tool-title"
+            role="status"
+            aria-live={view.speech === null ? "polite" : "off"}
+            title={title}
+          >
             {view.title}
             {detail !== null && <span className="tool-detail">{detail}</span>}
+            {view.spot !== undefined && <span className="visually-hidden"> {view.spot}</span>}
           </span>
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
             <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
           )}
-          {snapshot.status === "error" && snapshot.startNotice === "engine" && (
-            <MissingLayoutEngine error={snapshot.error} />
-          )}
-          {view.hints.length > 0 && (
-            <ul className="tool-hints">
-              {view.hints.map((hint) => (
-                <li key={hintKey(hint)} data-hint={hintKey(hint)}>
-                  <HintInput hint={hint} />
-                  <span>{hint.text}</span>
-                </li>
-              ))}
-            </ul>
+          {snapshot.status === "error" && snapshot.startNotice !== "unreachable" && (
+            <FailedStart error={snapshot.error} />
           )}
         </div>
+        {tip !== null && (
+          <span className="tool-first-tip" data-tool-tip="">
+            <span className="tool-first-tip-text" aria-hidden="true">
+              {tip}
+            </span>
+            <button
+              type="button"
+              className="tool-first-tip-done"
+              onClick={() => toolTips.dismiss()}
+            >
+              Got it
+            </button>
+          </span>
+        )}
+        {view.hints.length > 0 && (
+          <ul className="tool-hints" aria-live={view.speech === null ? "polite" : "off"}>
+            {view.hints.map((hint) => (
+              <li key={hintKey(hint)} data-hint={hintKey(hint)}>
+                <HintInput hint={hint} />
+                <span>{hint.text}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
+      <span className="tool-speech" data-speech="tip" role="status" aria-live="polite">
+        {tip}
+      </span>
       <PlacementSpeech speech={view.speech} busy={view.busy} />
     </>
   );
 }
 
+export function ToolTip({
+  snapshot,
+  shellMode,
+  toolTips,
+  welcomeOpen,
+}: Pick<ToolStatusProps, "snapshot" | "shellMode" | "toolTips" | "welcomeOpen">) {
+  const tip = useToolTip(
+    toolTips,
+    snapshot.mode,
+    shellMode,
+    snapshot.status === "ready" && !welcomeOpen,
+  );
+  if (tip === null) return null;
+  return (
+    <div className="tool-first-tip" data-tool-tip="">
+      <span className="tool-first-tip-text" aria-hidden="true">
+        {tip}
+      </span>
+      <button type="button" className="tool-first-tip-done" onClick={() => toolTips.dismiss()}>
+        Got it
+      </button>
+    </div>
+  );
+}
+
 export function HotbarDock({
+  thumbnails,
   editor,
   snapshot,
   hotbar,
@@ -330,7 +429,9 @@ export function HotbarDock({
         {shellMode === "play" ? (
           driving
         ) : (
-          <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+          <ThumbnailsContext value={thumbnails}>
+            <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+          </ThumbnailsContext>
         )}
       </div>
     </section>

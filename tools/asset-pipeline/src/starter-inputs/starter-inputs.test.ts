@@ -7,6 +7,7 @@ import {
   pinStarterInputs,
   starterInputProblems,
   starterOutsideParts,
+  starterRecordPacks,
   type LibraryFile,
   type StarterImport,
 } from "./starter-inputs.ts";
@@ -110,6 +111,9 @@ describe("starter inputs", () => {
 
     expect(starterOutsideParts([CAR, shed], library, new Set(["ldraw:3001"]))).toEqual({
       "town/imports/abc/car.mpd": ["ldraw:tree"],
+    });
+    expect(starterRecordPacks([CAR, shed], library, new Set(["ldraw:3001"]))).toEqual({
+      town: { parts: ["ldraw:3001", "ldraw:tree"], outsideBundle: ["ldraw:tree"] },
     });
   });
 });

@@ -5,10 +5,13 @@ import {
   IMPORT_DIRECTORY,
   IMPORT_REF_PREFIX,
   MANIFEST_FILE,
+  STATIONS_FILE,
+  WORLD_FORMAT,
   canonicalJson,
   compareSuperChunks,
   decodeWorldSchemaVersion,
   noteShardPath,
+  otherFormatStated,
   parseJsonText,
   shardPath,
   unexpectedFiles,
@@ -16,6 +19,7 @@ import {
   type SuperChunk,
 } from "./fields.ts";
 import { NoteShardV2, worldNotes, type NoteShardEntryV2 } from "./notes.ts";
+import { readStationsFile, stationsText, type StoredStations } from "./stations.ts";
 import { WorldManifestV1, WorldShardV1, type ConsistRecordV1, type ShardEntryV1 } from "./v1.ts";
 import { decodeWorldManifestV3, decodeWorldShardV3, manifestToV3, shardToV3 } from "./v3.ts";
 import {
@@ -52,7 +56,12 @@ const COPY_OF = "of";
 const COPIED_SET_NAME = /^[A-Za-z0-9_-]+$/u;
 export const PIECE_REF_PREFIX = "piece:";
 export const WHOLE_FILE_PIECE = "w";
-const UNSAFE_FILE_NAME_CHARACTERS = /[^A-Za-z0-9._ -]/gu;
+const UNSAFE_FILE_NAME_CHARACTERS = /[\p{Cc}\\/:*?"<>|]/gu;
+const READING_ORDER_MARKS = /\p{Bidi_Control}/gu;
+const FILE_NAME_END = /[\s.]+$/u;
+const FILE_NAME_START = /^[\s.]+/u;
+const FILE_EXTENSION = /\.[A-Za-z0-9]{1,8}$/u;
+const MAX_FILE_NAME_BYTES = 255;
 const IMPORT_PATH = /^imports\/(?<sha256>[0-9a-f]{64})\/(?<name>[^/]+)$/u;
 const NOT_PART_OF_A_WORLD = "is not part of a world";
 
@@ -134,9 +143,34 @@ export function importedSha256(ref: string): string | null {
   return SHA256_HEX.test(sha256) ? sha256 : null;
 }
 
+function utf8Bytes(character: string): number {
+  const code = character.codePointAt(0) ?? 0;
+  if (code < 0x80) return 1;
+  if (code < 0x800) return 2;
+  return code < 0x10000 ? 3 : 4;
+}
+
+function firstBytes(text: string, limit: number): string {
+  let bytes = 0;
+  let kept = "";
+  for (const character of text) {
+    bytes += utf8Bytes(character);
+    if (bytes > limit) return kept;
+    kept += character;
+  }
+  return kept;
+}
+
 export function importPath(file: Pick<ImportedFile, "sha256" | "name">): string {
-  const name = file.name.replace(UNSAFE_FILE_NAME_CHARACTERS, "_").trim() || file.sha256;
-  return `${IMPORT_DIRECTORY}${file.sha256}/${name}`;
+  const name = file.name
+    .normalize("NFC")
+    .replace(READING_ORDER_MARKS, "")
+    .replace(UNSAFE_FILE_NAME_CHARACTERS, "_")
+    .replace(FILE_NAME_END, "");
+  const extension = FILE_EXTENSION.exec(name)?.[0] ?? "";
+  const stem = name.slice(0, name.length - extension.length).replace(FILE_NAME_START, "");
+  const kept = firstBytes(stem, MAX_FILE_NAME_BYTES - extension.length).replace(FILE_NAME_END, "");
+  return `${IMPORT_DIRECTORY}${file.sha256}/${kept || file.sha256}${extension}`;
 }
 
 export function parseImportPath(path: string): Pick<ImportedFile, "sha256" | "name"> | null {
@@ -189,6 +223,7 @@ export function worldArchiveFiles(archive: Omit<WorldArchive, "imports">): Archi
       name: noteShardPath(shard.superChunk),
       text: canonicalJson(shard),
     })),
+    ...(archive.stations ? [{ name: STATIONS_FILE, text: stationsText(archive.stations) }] : []),
     { name: CREDITS_FILE, text: archive.credits },
   ];
 }
@@ -260,7 +295,7 @@ export function readShardFiles<Shard extends StoredShard>(
     paths.push(path);
     const shard = readJsonFile(files, path, decodeShard);
     if (!shard.ok) {
-      issues.push(...shard.issues);
+      for (const issue of shard.issues) issues.push(issue);
       continue;
     }
     if (compareSuperChunks(shard.value.superChunk, entry.superChunk) !== 0) {
@@ -305,7 +340,7 @@ function readNoteShardFiles(
     paths.push(path);
     const shard = readJsonFile(files, path, decodeNoteShard);
     if (!shard.ok) {
-      issues.push(...shard.issues);
+      for (const issue of shard.issues) issues.push(issue);
       continue;
     }
     if (compareSuperChunks(shard.value.superChunk, entry.superChunk) !== 0) {
@@ -329,6 +364,18 @@ function readNoteShardFiles(
     });
   }
   return { shards, paths, issues };
+}
+
+function readStations(files: ReadonlyMap<string, string>): {
+  readonly file: StoredStations | null;
+  readonly issues: ReadonlyArray<Issue>;
+} {
+  const text = files.get(STATIONS_FILE);
+  if (text === undefined) return { file: null, issues: [] };
+  const json = parseJsonText(text, STATIONS_FILE);
+  if (!json.ok) return { file: null, issues: json.issues };
+  const read = readStationsFile(json.value, STATIONS_FILE, text);
+  return read.ok ? { file: read.value, issues: [] } : { file: null, issues: read.issues };
 }
 
 function readWorldFilesV1(
@@ -357,11 +404,13 @@ function readWorldFilesV2(
   if (!manifest.ok) return manifest;
   const read = readShardFiles(files, manifest.value.shards, decodeShard);
   const notes = readNoteShardFiles(files, manifest.value.noteShards);
+  const stations = readStations(files);
   const index = new WorldDocumentIndex(manifest.value);
   const mended = withoutLostGroups(index, read.shards);
   const issues = [
     ...read.issues,
     ...notes.issues,
+    ...stations.issues,
     ...mended.shards.flatMap((shard) =>
       shardReferenceIssues(index, shard, shardPath(shard.superChunk)),
     ),
@@ -370,14 +419,26 @@ function readWorldFilesV2(
     ),
     ...unexpectedFiles(
       files,
-      new Set([MANIFEST_FILE, ...read.paths, ...notes.paths]),
+      new Set([MANIFEST_FILE, ...read.paths, ...notes.paths, STATIONS_FILE]),
       NOT_PART_OF_A_WORLD,
     ),
   ];
   if (issues.length > 0) return { ok: false, issues };
   return {
     ok: true,
-    value: { manifest: manifest.value, ...mended, notes: notes.shards },
+    value: {
+      manifest: manifest.value,
+      ...mended,
+      notes: notes.shards,
+      ...(stations.file ? { stations: stations.file } : {}),
+    },
+  };
+}
+
+function notAWorld(format: string): Issue {
+  return {
+    path: `${MANIFEST_FILE}.format`,
+    message: `is "${format}", not "${WORLD_FORMAT}": this isn't a Brick Railroad world file this app reads`,
   };
 }
 
@@ -387,7 +448,10 @@ export function readWorldFiles(
   const json = manifestJson(files);
   if (!json.ok) return json;
   const version = decodeWorldSchemaVersion(json.value, MANIFEST_FILE);
-  if (!version.ok) return version;
+  if (!version.ok) {
+    const format = otherFormatStated(json.value);
+    return format === null ? version : { ok: false, issues: [notAWorld(format)] };
+  }
   switch (version.value) {
     case 1:
       return readWorldFilesV1(files, json.value);

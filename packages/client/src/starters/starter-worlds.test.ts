@@ -1,7 +1,9 @@
 import {
   ASSET_FETCHER,
+  LINK_PROGRESS_SHARE,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
+  type ILinkProgressShare,
   type PartAsset,
   type PartModel,
 } from "@brr/catalog";
@@ -44,6 +46,8 @@ import {
   type WorldShardV2,
   type WorldHeader,
   type NoteShardV2,
+  isNewerStations,
+  type StoredStations,
   type WorldIndexEntry,
   importedSha256,
   parseImportPath,
@@ -73,7 +77,16 @@ import {
   starterImporter,
   type OutsidePartFailure,
 } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, HOLE_PINS, MODEL_IMPORTER, STARTER_FILES, STARTER_WORLDS } from "../tokens.ts";
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  HOLE_PINS,
+  MODEL_IMPORTER,
+  NOTICES,
+  STARTER_FILES,
+  STARTER_WORLDS,
+  WORLD_SESSION,
+} from "../tokens.ts";
 import type { IStarterFiles } from "./starter-files.ts";
 import {
   declareStarterImports,
@@ -113,6 +126,8 @@ const DRAG_STEPS = 8;
 const SYNTHETIC_BRICK = "brick-2x4";
 const LOOP = "loop-and-brick";
 const TRAIN_LOOP = "train-loop";
+const FRAME_MS = 16;
+const FIT_ALL_SETTLE_MS = 10_000;
 const TRAIN_LOOP_FAR_STRAIGHT = { x: 0, z: -800 };
 const MISSING_PART = "missing-part";
 const utf8 = new TextEncoder();
@@ -171,6 +186,7 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -235,6 +251,7 @@ interface MemoryWorld {
   header: WorldHeader;
   readonly shards: Map<string, WorldShardV2>;
   readonly notes: Map<string, NoteShardV2>;
+  stations?: StoredStations | null;
 }
 
 const UNWATCHED = (): void => undefined;
@@ -278,10 +295,18 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async restore(
@@ -289,10 +314,18 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     this.deleted.delete(id);
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async read(id: string): Promise<Decoded<StoredWorld>> {
@@ -301,12 +334,21 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     const shards = [...world.shards.values()];
     const notes = [...world.notes.values()];
     const manifest = worldManifest(world.header, shards.map(shardEntry), notes.map(noteShardEntry));
-    return { ok: true, value: { id, manifest, shards, notes } };
+    return {
+      ok: true,
+      value: {
+        id,
+        manifest,
+        shards,
+        notes,
+        ...(world.stations ? { stations: world.stations } : {}),
+      },
+    };
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
     if (this.failSaves) throw new DOMException("", "QuotaExceededError");
-    const world = this.worlds.get(id) ?? {
+    const world: MemoryWorld = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
       notes: new Map(),
@@ -316,6 +358,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     for (const shard of change.put) world.shards.set(shardName(shard.superChunk), shard);
     for (const superChunk of change.dropNotes) world.notes.delete(shardName(superChunk));
     for (const shard of change.putNotes) world.notes.set(shardName(shard.superChunk), shard);
+    if (change.stations !== undefined && !isNewerStations(world.stations))
+      world.stations = change.stations;
     this.worlds.set(id, world);
     return this.entry(id, world);
   }
@@ -393,10 +437,13 @@ class MemoryStarterFiles implements IStarterFiles {
   }
 }
 
+const silentPeers: ILinkProgressShare = { share: () => undefined, listen: () => undefined };
+
 async function startEditor(
   starterFiles: ReadonlyMap<string, Uint8Array>,
   undownloadable: ReadonlySet<string> = new Set(),
   recordFailure: OutsidePartFailure | null = null,
+  starterFileUrls: ReadonlyMap<string, string> | null = null,
 ) {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const backend = new HeadlessBackend();
@@ -406,6 +453,7 @@ async function startEditor(
       bundleBaseUrl: "unused",
       disclaimer: "disclaimer",
       engine: await layoutEngine(),
+      ...(starterFileUrls === null ? {} : { starterFileUrls }),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -421,9 +469,13 @@ async function startEditor(
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const repository = new MemoryRepository(container.get(WORLD_REPOSITORY));
   container.rebind(WORLD_REPOSITORY).toConstantValue(repository);
-  container
-    .rebind(STARTER_FILES)
-    .toConstantValue(new MemoryStarterFiles(starterFiles, undownloadable));
+  if (starterFileUrls === null) {
+    container
+      .rebind(STARTER_FILES)
+      .toConstantValue(new MemoryStarterFiles(starterFiles, undownloadable));
+  } else {
+    container.rebind(LINK_PROGRESS_SHARE).toConstantValue(silentPeers);
+  }
   const starters = container.get(STARTER_WORLDS);
   const editor = container.get(EDITOR);
   const canvas = {
@@ -458,6 +510,19 @@ function trainsOf(editor: IEditor): ReadonlyArray<string> {
   return editor.snapshot().trains.map((train) => `${train.item} on rails ${train.onRails}`);
 }
 
+async function exportedFiles(
+  editor: IEditor,
+  repository: IWorldRepository,
+): Promise<ReadonlyMap<string, Uint8Array>> {
+  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
+  if (!archive.ok) throw new Error("the exported world can't be read back");
+  return new Map(
+    worldArchiveFiles(archive.value)
+      .filter((file) => file.name !== CREDITS_FILE)
+      .map((file) => [file.name, utf8.encode(file.text)]),
+  );
+}
+
 async function authorLoopAndBrick(): Promise<AuthoredWorld> {
   const { editor, backend, repository } = await startEditor(new Map());
   expect(await editor.newWorld("Loop and brick")).toBe(true);
@@ -480,14 +545,8 @@ async function authorLoopAndBrick(): Promise<AuthoredWorld> {
   await click(LOCOMOTIVE, 0, RUN_Z);
   await chosen(editor, null);
   const { track } = editor.snapshot();
-  const archive = await repository.readArchive((await editor.exportWorld()).bytes);
-  if (!archive.ok) throw new Error("the exported world can't be read back");
   return {
-    files: new Map(
-      worldArchiveFiles(archive.value)
-        .filter((file) => file.name !== CREDITS_FILE)
-        .map((file) => [file.name, utf8.encode(file.text)]),
-    ),
+    files: await exportedFiles(editor, repository),
     placed: placed(editor),
     trackPieces: track?.pieces ?? 0,
     openEnds: track?.openEnds ?? 0,
@@ -632,6 +691,32 @@ it("keeps the welcome card up, showing the starter opening, until the starter's 
   }).toEqual({ opened: true, cardWhileItsWorldShowed: [true], cardOnceOpened: false });
 }, 120_000);
 
+it("opens a starter already framed as Fit all, so the view the card uncovers is the one Fit all settles on", async () => {
+  const { container, editor, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const camera = container.get(EDITOR_CAMERA);
+  const home = camera.savedView();
+  const seen: Array<{ view: ReturnType<typeof camera.savedView>; still: boolean }> = [];
+  const stop = editor.subscribe(() => {
+    if (editor.snapshot().world?.name !== "Loop and brick") return;
+    seen.push({ view: camera.savedView(), still: camera.glideSettled() });
+  });
+
+  const opened = await starters.open(LOOP);
+  stop();
+  const uncovered = { view: camera.savedView(), still: camera.glideSettled() };
+  camera.fitAll();
+  for (let nowMs = 0; !camera.glideSettled() && nowMs < FIT_ALL_SETTLE_MS; nowMs += FRAME_MS) {
+    camera.frame(nowMs);
+  }
+
+  const fitted = camera.savedView();
+  expect({ opened, ...uncovered }).toEqual({ opened: true, view: fitted, still: true });
+  expect(fitted).not.toEqual(home);
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen).toEqual(seen.map(() => ({ view: fitted, still: true })));
+}, 120_000);
+
 it("asks for the model compiler when a starter is picked, before the starter's files arrive, and not while the card only shows", async () => {
   const manifest = starterFilePath(LOOP, MANIFEST_FILE);
   const { container, starters } = await startEditor(starterFiles);
@@ -646,11 +731,11 @@ it("asks for the model compiler when a starter is picked, before the starter's f
   );
 
   const opening = starters.open(LOOP);
-  const beforeFiles = warmCompiler.mock.calls.length;
+  const beforeFiles = [...warmCompiler.mock.calls];
   arrives.resolve(await read(manifest));
 
   expect(await opening).toBe(true);
-  expect({ whileShown, beforeFiles }).toEqual({ whileShown: 0, beforeFiles: 1 });
+  expect({ whileShown, beforeFiles }).toEqual({ whileShown: 0, beforeFiles: [["packed"]] });
 }, 120_000);
 
 it("opens a starter that places a part the bundle doesn't carry without that placement, and says which one it couldn't load", async () => {
@@ -675,6 +760,212 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
     note: "1 placement couldn't be loaded: 99999 in Green. It's kept in the world file but not drawn or counted.",
   });
 }, 120_000);
+
+it("says only that a starter is opening and then that it opened, by the starter's name", async () => {
+  const { container, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const notices = container.get(NOTICES);
+  const said = new Map<number, string>();
+  notices.subscribe(() => {
+    for (const { id, text } of notices.notices()) said.set(id, text);
+  });
+
+  const opened = await starters.open(LOOP);
+
+  expect({ opened, said: [...said.values()] }).toEqual({
+    opened: true,
+    said: ['Opening "Loop and brick"…', 'Opened starter world "Loop and brick"'],
+  });
+}, 120_000);
+
+function holdDownloads(container: Container): () => void {
+  const files = container.get(STARTER_FILES);
+  const read = files.read.bind(files);
+  const held = Promise.withResolvers<void>();
+  vi.spyOn(files, "read").mockImplementation(async (path) => {
+    await held.promise;
+    return read(path);
+  });
+  return held.resolve;
+}
+
+type Started = Awaited<ReturnType<typeof startEditor>>;
+
+type LeaveCard = (starters: Started["starters"], editor: IEditor) => Promise<unknown>;
+
+const closeCard: LeaveCard = async (starters) => starters.dismiss();
+
+it.each<[string, LeaveCard, boolean, string]>([
+  ["the card is closed before its download arrives", closeCard, false, "World 1"],
+  ["the card is closed before its download fails", closeCard, true, "World 1"],
+  [
+    "another world is made before its download arrives",
+    (_starters, editor) => editor.newWorld("Blank"),
+    false,
+    "Blank",
+  ],
+])(
+  "opens no starter and reports nothing when %s, and no longer shows it as opening",
+  async (_left, leave, fails, world) => {
+    const unreachable = new Set<string>();
+    const { editor, starters, container } = await startEditor(starterFiles, unreachable);
+    await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    const release = holdDownloads(container);
+    if (fails) unreachable.add(starterFilePath(LOOP, MANIFEST_FILE));
+
+    const opening = starters.open(LOOP);
+    const whileDownloading = starters.view().opening;
+    await leave(starters, editor);
+    starters.show();
+    const askedAgain = starters.view().opening;
+    release();
+    const opened = await opening;
+    const card = starters.view();
+
+    expect({
+      opening: [whileDownloading, askedAgain, card.opening],
+      opened,
+      card: { open: card.open, error: card.error },
+      world: editor.snapshot().world?.name,
+      placed: placed(editor),
+    }).toEqual({
+      opening: [LOOP, null, null],
+      opened: false,
+      card: { open: true, error: null },
+      world,
+      placed: [],
+    });
+  },
+  120_000,
+);
+
+it("opens a starter once when it's picked again while the download a closed card left behind still runs", async () => {
+  const { editor, repository, starters, container } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const release = holdDownloads(container);
+
+  const first = starters.open(LOOP);
+  starters.dismiss();
+  starters.show();
+  const second = starters.open(LOOP);
+  release();
+
+  expect({
+    opened: [await first, await second],
+    opening: starters.view().opening,
+    world: editor.snapshot().world?.name,
+    stored: (await repository.list()).map((entry) => entry.name),
+  }).toEqual({
+    opened: [false, true],
+    opening: null,
+    world: "Loop and brick",
+    stored: ["Loop and brick"],
+  });
+}, 120_000);
+
+it("forgets the starter that unsaved edits refused once the starters are asked for again or another world opens", async () => {
+  const { editor, backend, repository, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  repository.failSaves = true;
+  editor.setAllowThirdParty(true);
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+  const said = () => {
+    const { open, error, blockedByUnsaved } = starters.view();
+    return { open, error: error !== null, discard: blockedByUnsaved };
+  };
+
+  await starters.open(LOOP);
+  const refused = said();
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const closedByModel = starters.view().open;
+  starters.show();
+  const askedAgain = said();
+  await starters.open(LOOP);
+  const refusedAgain = said();
+  repository.failSaves = false;
+  expect(await editor.newWorld("Blank")).toBe(true);
+  const otherWorld = {
+    error: starters.view().error,
+    discard: starters.view().blockedByUnsaved,
+  };
+  starters.show();
+  const otherWorldAsked = said();
+
+  const refusal = { open: true, error: true, discard: { starter: LOOP, world: "World 1" } };
+  const nothing = { open: true, error: false, discard: null };
+  expect({ refused, closedByModel, askedAgain, refusedAgain, otherWorld, otherWorldAsked }).toEqual(
+    {
+      refused: refusal,
+      closedByModel: false,
+      askedAgain: nothing,
+      refusedAgain: refusal,
+      otherWorld: { error: null, discard: null },
+      otherWorldAsked: nothing,
+    },
+  );
+}, 120_000);
+
+it("reads the starter list again for the next empty world after its first read failed", async () => {
+  const unreachable = new Set([STARTER_SHELF_FILE]);
+  const { editor, starters } = await startEditor(starterFiles, unreachable);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("failed"));
+  starters.dismiss();
+  unreachable.clear();
+
+  expect(await editor.newWorld("Blank")).toBe(true);
+  expect(starters.view().error).toBeNull();
+  expect(starters.view().shelf).not.toBe("failed");
+  starters.show();
+
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  expect({ open: starters.view().open, error: starters.view().error }).toEqual({
+    open: true,
+    error: null,
+  });
+  expect(starters.view().starters.map(({ id }) => id)).toContain(LOOP);
+}, 120_000);
+
+it.each<[string, boolean, { opened: boolean; world: string }]>([
+  ["opens the starter they refused", false, { opened: true, world: "Loop and brick" }],
+  [
+    "opens no starter when the card is closed before they're discarded",
+    true,
+    { opened: false, world: "World 1" },
+  ],
+])(
+  "discards the unsaved edits and %s",
+  async (_then, closes, outcome) => {
+    const { editor, repository, starters } = await startEditor(starterFiles);
+    await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    repository.failSaves = true;
+    editor.setAllowThirdParty(true);
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+    await starters.open(LOOP);
+    const refused = starters.view().blockedByUnsaved;
+    repository.failSaves = false;
+
+    const discarding = starters.discardUnsavedAndOpen();
+    if (closes) starters.dismiss();
+    const opened = await discarding;
+
+    expect({
+      refused,
+      card: starters.view().open,
+      unsaved: editor.snapshot().unsavedEdits,
+      opened,
+      world: editor.snapshot().world?.name,
+    }).toEqual({
+      refused: { starter: LOOP, world: "World 1" },
+      card: false,
+      unsaved: false,
+      ...outcome,
+    });
+  },
+  120_000,
+);
 
 type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;
 
@@ -735,7 +1026,7 @@ it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
   120_000,
 );
 
-it("offers the starters for each world that opens empty, not again after Start empty or for a world with models, and whenever asked", async () => {
+it("offers the starters on the fresh profile's empty world, not again after Start empty, on a new empty world or for a world with models, and whenever asked", async () => {
   const { editor, starters } = await startEditor(starterFiles);
   const states: Array<readonly [string, boolean]> = [["fresh profile", starters.view().open]];
   starters.dismiss();
@@ -756,7 +1047,7 @@ it("offers the starters for each world that opens empty, not again after Start e
     ["fresh profile", true],
     ["start empty", false],
     ["starter opened", false],
-    ["new world", true],
+    ["new world", false],
     ["world with models", false],
     ["asked", true],
   ]);
@@ -774,6 +1065,34 @@ it("reads the starter list again when asked for after its first read failed", as
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
   expect(starters.view().error).toBeNull();
   expect(starters.view().starters.map(({ id }) => id)).toContain(LOOP);
+}, 120_000);
+
+it("doesn't offer the starters over a world whose only model couldn't be loaded", async () => {
+  const { container, editor, backend, repository, starters } = await startEditor(starterFiles);
+  starters.dismiss();
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await chosen(editor, null);
+  const files = withMissingPart(await exportedFiles(editor, repository));
+
+  const opened = await container.get(WORLD_SESSION).importWorldFiles(files, "Loop and brick");
+  const { placements, readOnly, unloaded } = editor.snapshot();
+
+  expect({
+    opened,
+    placements,
+    readOnly,
+    notLoaded: unloaded.length,
+    offered: starters.view().open,
+  }).toEqual({
+    opened: "done",
+    placements: 0,
+    readOnly: false,
+    notLoaded: 1,
+    offered: false,
+  });
 }, 120_000);
 
 it("offers to discard unsaved edits and open only for a starter the unsaved edits refuse, not for one that fails to download", async () => {
@@ -815,7 +1134,11 @@ it("offers to discard unsaved edits and open only for a starter the unsaved edit
     downloaded,
     error: afterDownload.error,
     discard: afterDownload.blockedByUnsaved,
-  }).toEqual({ downloaded: false, error: "Failed to fetch", discard: null });
+  }).toEqual({
+    downloaded: false,
+    error: "the connection failed; check it and try again",
+    discard: null,
+  });
   expect({ opened, discard: afterRefusal.blockedByUnsaved }).toEqual({
     opened: false,
     discard: { starter: LOOP, world: "World 1" },
@@ -824,6 +1147,87 @@ it("offers to discard unsaved edits and open only for a starter the unsaved edit
     unsaved: true,
     placed: [`${GREEN_BASEPLATE} 0,0 y0 r0`],
   });
+}, 120_000);
+
+const STARTER_ORIGIN = "https://app.test/starters/";
+const SILENCE_LIMIT_MS = 55_000;
+
+function serveStarterFiles(
+  files: ReadonlyMap<string, Uint8Array>,
+  unanswered: ReadonlySet<string>,
+): void {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const path = url.slice(STARTER_ORIGIN.length);
+    const bytes = files.get(path);
+    if (!url.startsWith(STARTER_ORIGIN) || bytes === undefined) {
+      return Promise.reject(new TypeError("Failed to fetch"));
+    }
+    if (!unanswered.has(path)) return Promise.resolve(new Response(bytes.slice()));
+    return new Promise<Response>((_answer, refuse) => {
+      init?.signal?.addEventListener("abort", () =>
+        refuse(new DOMException("aborted", "AbortError")),
+      );
+    });
+  });
+}
+
+it("gives up on a starter when one of its files gets no answer for 55 s, says which file and stops being busy, and opens the starter when it's picked again", async () => {
+  onTestFinished(() => void vi.useRealTimers());
+  const [shard] = [...authored.files.keys()].filter((name) => name !== MANIFEST_FILE);
+  const unanswered = new Set<string>();
+  serveStarterFiles(starterFiles, unanswered);
+  const { editor, starters } = await startEditor(
+    new Map(),
+    new Set(),
+    null,
+    new Map([...starterFiles.keys()].map((path) => [path, `${STARTER_ORIGIN}${path}`])),
+  );
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const silentFile = starterFilePath(LOOP, shard ?? "");
+  unanswered.add(silentFile);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+
+  void starters.open(LOOP);
+  await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1);
+  const waiting = starters.view();
+  await vi.advanceTimersByTimeAsync(1);
+  const givenUp = starters.view();
+  vi.useRealTimers();
+  unanswered.clear();
+  const pickedAgain = await starters.open(LOOP);
+
+  expect({ opening: waiting.opening, error: waiting.error }).toEqual({
+    opening: LOOP,
+    error: null,
+  });
+  expect({ opening: givenUp.opening, error: givenUp.error }).toEqual({
+    opening: null,
+    error: `GET ${STARTER_ORIGIN}${silentFile} sent nothing for 55 s`,
+  });
+  expect({ pickedAgain, placed: placed(editor) }).toEqual({
+    pickedAgain: true,
+    placed: authored.placed,
+  });
+}, 120_000);
+
+it("reads a starter list that couldn't be read again when the starters are asked for, and offers them", async () => {
+  const undownloadable = new Set([STARTER_SHELF_FILE]);
+  const { starters } = await startEditor(starterFiles, undownloadable);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("failed"));
+  const failed = starters.view();
+  undownloadable.clear();
+
+  starters.show();
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+
+  expect({ error: failed.error, starters: failed.starters }).toEqual({
+    error: "Failed to fetch",
+    starters: [],
+  });
+  expect({
+    error: starters.view().error,
+    starters: starters.view().starters.map((starter) => starter.id),
+  }).toEqual({ error: null, starters: [LOOP, MISSING_PART] });
 }, 120_000);
 
 const AXES = 3;
@@ -850,6 +1254,7 @@ interface ModelSource {
   readonly partIds: ReadonlyArray<string>;
   readonly model: PartModel;
   readonly source: ReadonlyArray<SourceInstance>;
+  readonly placedSource: ReadonlyArray<SourceInstance>;
 }
 
 interface RigidBodySource {
@@ -980,8 +1385,10 @@ function movedRigidly(drawn: ReadonlyArray<Orientation>, source: RigidBodySource
   );
 }
 
+const CUSTOM_DIGEST = /^custom:[^/]+\//u;
+
 function orientationKey(partId: string, orientation: Orientation): string {
-  return `${partId} ${orientation.map((value) => String(value + 0)).join(" ")}`;
+  return `${partId.replace(CUSTOM_DIGEST, "custom:")} ${orientation.map((value) => String(value + 0)).join(" ")}`;
 }
 
 function tally(keys: ReadonlyArray<string>): Map<string, number> {
@@ -1007,7 +1414,7 @@ async function modelSource(container: Container, name: string): Promise<ModelSou
   if (walked.join(" ") !== partIds.join(" ")) {
     throw new Error(`walking ${name}'s source file doesn't give the parts its bake draws`);
   }
-  return { partIds, model, source };
+  return { partIds, model, source, placedSource: await sourceInstances(entry, "carried") };
 }
 
 function omrModelName(ref: string): string | null {
@@ -1031,8 +1438,8 @@ async function sourcePlacedParts(
         keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
       }
     } else if (name !== null) {
-      const { source } = await modelSource(container, name);
-      for (const instance of source) {
+      const { placedSource } = await modelSource(container, name);
+      for (const instance of placedSource) {
         const stored = instance.orientation.map((value) => Math.fround(value));
         keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
       }
@@ -1142,7 +1549,7 @@ it("opens the shipped Train loop with straights a Passing siding drops into as h
     grew: (after?.pieces ?? 0) > (before?.pieces ?? 0),
     trains: trainsOf(editor),
   }).toEqual({
-    held: "replaces 8 pieces",
+    held: "replaces 8 straights",
     openEnds: [0, 0],
     grew: true,
     trains: [`${LOCOMOTIVE} on rails true`],

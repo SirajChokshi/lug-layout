@@ -8,15 +8,25 @@ export interface SimLoad {
   readonly graph: TrackGraphTopology;
   readonly routeSegments: ReadonlyArray<ReadonlyArray<SimPathSegment>>;
   readonly routeLifts?: ReadonlyArray<TrackLift>;
+  readonly switchStates?: Uint8Array;
   readonly capacity: SimCapacity;
   readonly trains: ReadonlyArray<SimTrainLoad>;
   readonly autopilotSeed: number | null;
   readonly openEnds: OpenEndRule;
   readonly obstacles?: SimObstacles;
+  readonly layout?: unknown;
+}
+
+export interface SimTrainRoute {
+  readonly kind: "loop" | "shuttle";
+  readonly behind: boolean;
+  readonly lengthLdu: number;
+  readonly edges: Int32Array;
 }
 
 export interface SimLoaded {
   readonly layout: SimFrameLayout;
+  readonly routes: ReadonlyArray<ReadonlyArray<SimTrainRoute>>;
 }
 
 export interface SimFrameMessage {
