@@ -78,6 +78,7 @@ const REMOVING_KEY = "removing";
 const SHEET_SET_STORE = "sheet-sets";
 const SHEET_SET_KEY = "plans";
 const PICTURE_KEY = "picture";
+const UNDO_HISTORY_KEY = "undo-history";
 export const WORLD_DATABASE_VERSION = 2;
 const WORLD_STORES: ReadonlyArray<StoreSpec> = [
   { name: MANIFEST_STORE },
@@ -224,6 +225,8 @@ export interface IWorldRepository {
   putSheetSets(id: string, sets: unknown): Promise<void>;
   picture(id: string): Promise<unknown>;
   putPicture(id: string, picture: unknown): Promise<void>;
+  undoHistory(id: string): Promise<unknown>;
+  putUndoHistory(id: string, history: unknown): Promise<void>;
   putImportedFiles(files: ReadonlyArray<StoredImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames>;
@@ -639,17 +642,31 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   picture(id: string): Promise<unknown> {
+    return this.keptRecord(id, PICTURE_KEY);
+  }
+
+  putPicture(id: string, picture: unknown): Promise<void> {
+    return this.keepRecord(id, PICTURE_KEY, picture);
+  }
+
+  undoHistory(id: string): Promise<unknown> {
+    return this.keptRecord(id, UNDO_HISTORY_KEY);
+  }
+
+  putUndoHistory(id: string, history: unknown): Promise<void> {
+    return this.keepRecord(id, UNDO_HISTORY_KEY, history);
+  }
+
+  private keptRecord(id: string, key: string): Promise<unknown> {
     return this.inTurn(id, async () => {
       if (!(await this.listed(id))) return undefined;
       return this.withExistingWorld(id, (db) =>
-        requestResult(
-          db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(PICTURE_KEY),
-        ),
+        requestResult(db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(key)),
       );
     });
   }
 
-  putPicture(id: string, picture: unknown): Promise<void> {
+  private keepRecord(id: string, key: string, value: unknown): Promise<void> {
     return this.inTurn(id, async () => {
       if (!(await this.listed(id))) return;
       const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
@@ -666,7 +683,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
           transaction.abort();
           return;
         }
-        sheets.put(picture, PICTURE_KEY);
+        sheets.put(value, key);
         await done;
       });
     });

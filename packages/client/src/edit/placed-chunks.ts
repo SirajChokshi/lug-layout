@@ -2005,6 +2005,18 @@ export class PlacedChunks {
     }
   }
 
+  placementOf(handle: PlacementHandle): PlacementRef | null {
+    for (const entry of this.byChunk.get(handle.chunkKey) ?? []) {
+      if (entry.handle.slot === handle.slot && entry.handle.generation === handle.generation)
+        return entry.placement;
+    }
+    for (const entry of this.byFootprintChunk.get(handle.chunkKey) ?? []) {
+      if (entry.handle.slot === handle.slot && entry.handle.generation === handle.generation)
+        return entry.placement;
+    }
+    return null;
+  }
+
   private detach(handle: PlacementHandle): PlacedEntry {
     const index = this.entries.findIndex((entry) => entry.handle === handle);
     const entry = this.entries[index];
