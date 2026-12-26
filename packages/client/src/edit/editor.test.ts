@@ -4840,6 +4840,59 @@ describe("layers", () => {
     expect(rulerSpans(annotations).map(({ from }) => from)).toEqual(["point", "model"]);
   }, 240_000);
 
+  it("draws overlapping zones in the order of their layers and picks the one on top, following a layer moved down and undone, on the canvas and on the plan sheet", async () => {
+    const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const shapes = vi.spyOn(container.get(SCENE_BACKEND), "setNoteShapes");
+    const layers = container.get(LAYER_SERVICE);
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const upper = layers.create("Club areas", "notes");
+    if (!upper.ok) throw new Error("the layer wasn't created");
+    const zone = (layer: number, name: string, color: string) =>
+      annotations.add({
+        kind: "zone",
+        layer,
+        name,
+        color,
+        outline: [
+          [-200, -200],
+          [200, -200],
+          [200, 200],
+          [-200, 200],
+        ],
+      }).ok;
+    const added = [
+      zone(upper.value, "Members", "#2e7d32"),
+      zone(NOTES_LAYER.id, "Yard", "#c62828"),
+    ];
+    editor.setNoteTool("zone");
+    const seen = () => {
+      noteClick(editor, backend, [0, 0]);
+      const picked = editor.snapshot().noteTool?.selected?.note;
+      return {
+        drawn: shapes.mock.lastCall?.[0].areas.map(({ rgb }) => rgb),
+        printed: editor.planSheetNotes().map((note) => (note.kind === "zone" ? note.name : null)),
+        picked: picked?.kind === "zone" ? picked.name : null,
+      };
+    };
+    const before = seen();
+    layers.move(upper.value, 0);
+    const lowered = seen();
+    editor.undo(0);
+
+    const membersOnTop = {
+      drawn: [0xc62828, 0x2e7d32],
+      printed: ["Yard", "Members"],
+      picked: "Members",
+    };
+    expect({ added, before, lowered, undone: seen() }).toEqual({
+      added: [true, true],
+      before: membersOnTop,
+      lowered: { drawn: [0x2e7d32, 0xc62828], printed: ["Members", "Yard"], picked: "Yard" },
+      undone: membersOnTop,
+    });
+  }, 120_000);
+
   it("puts a user's imported model on the layer active when it's placed, picks through a hidden layer, refuses to select or add to a locked one, undoes each layer change as one step, and reopens with every layer kept", async () => {
     const repository = new MemoryRepository();
     const { editor, backend, container } = await startImportingEditor(() => repository);
@@ -15187,6 +15240,45 @@ it("box-selects a builder's own train by the layer of the track it stands on: ta
   expect(baseLocked).toBe(1);
   expect(railsLocked.trains).toBe(0);
   expect(railsLocked.refusal).toContain("on locked layers left out.");
+}, 120_000);
+
+it("clicks a builder's own train under a layer filter only while the filter takes its track's layer, and clicks the filtered layer's track under another layer's raised track, as a box does", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([], null);
+  const layers = container.get(LAYER_SERVICE);
+  const created = layers.create("Rails", "parts");
+  if (!created.ok) throw new Error("the layer wasn't created");
+  const rails = created.value;
+  drawOval(editor, backend);
+  await placer(editor, backend)(wagons, 0, 0);
+  const past: Ground = [0, 4000];
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-24 * STUD, past[1]], [24 * STUD, past[1]]);
+  layers.setActiveLayer(BASE_LAYER_ID);
+  editor.raiseTrack(PIER_PLATES);
+  dragTrack(editor, backend, [0, past[1] - 24 * STUD], [0, past[1] + 24 * STUD]);
+  await vi.waitFor(() =>
+    expect(editor.dump().laidTrack.some((piece) => piece.yPlates === PIER_PLATES)).toBe(true),
+  );
+  editor.chooseItem(null);
+  const clicked = (layer: number, at: Ground) => {
+    editor.setSelectionFilter({ ...ANY_SELECTION, layer });
+    selectAt(editor, backend, ...at);
+    const { selection } = editor.snapshot();
+    const [member] = selection?.members ?? [];
+    return member?.kind === "track" ? member.yPlates : (member?.item ?? null);
+  };
+
+  expect({
+    trainOnRails: clicked(rails, [0, 0]),
+    trainOnBase: clicked(BASE_LAYER_ID, [0, 0]),
+    crossingOnRails: clicked(rails, past),
+    crossingOnBase: clicked(BASE_LAYER_ID, past),
+  }).toEqual({
+    trainOnRails: wagons,
+    trainOnBase: null,
+    crossingOnRails: 0,
+    crossingOnBase: PIER_PLATES,
+  });
 }, 120_000);
 
 it("refuses to nudge a track piece a builder's own train stands on, naming the train and offering to take it along, and refuses the train with only part of its track selected", async () => {
@@ -43257,6 +43349,15 @@ function unloadedOf(editor: IEditor) {
   };
 }
 
+async function unloadedAsLayerHides(name: string) {
+  const { editor, container } = await openedHandEdited(new IDBFactory(), name);
+  const shown = unloadedOf(editor);
+  container.get(LAYER_SERVICE).setVisible(BASE_LAYER_ID, false);
+  const hidden = unloadedOf(editor);
+  editor.undo(0);
+  return { shown, hidden, undone: unloadedOf(editor) };
+}
+
 describe("worlds the round-2 critic hand-edited", () => {
   it("opens the world with a track piece no catalog has: lays the other 31, keeps the unknown one in the world file where it lay, lists and marks it, and says which piece", async () => {
     const opened = await openedHandEdited(new IDBFactory(), "club-unknown-track.brr.zip");
@@ -43354,6 +43455,19 @@ describe("worlds the round-2 critic hand-edited", () => {
       marked: [],
       kept: opened.source.manifest.consists,
     });
+  }, 240_000);
+
+  it("takes the marks of placements and track the world couldn't load off the canvas while their layer is hidden, keeps them listed, and marks them again once it's shown", async () => {
+    const placements = await unloadedAsLayerHides("club-unknown2.brr.zip");
+    const track = await unloadedAsLayerHides("club-unknown-track.brr.zip");
+
+    expect([placements.shown.marked.length, track.shown.marked.length]).toEqual([4, 1]);
+    for (const { shown, hidden, undone } of [placements, track]) {
+      expect({ hidden, undone }).toEqual({
+        hidden: { listed: shown.listed, marked: [] },
+        undone: shown,
+      });
+    }
   }, 240_000);
 
   it("lists the placements the world couldn't load with where each stands, marks each there, and deletes one from the stored world while the rest stay listed after a reload", async () => {

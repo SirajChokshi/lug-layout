@@ -752,6 +752,7 @@ import {
 } from "../ground/table-ground.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { INoteEditSession, NoteEditView, NoteToolView } from "../notes/note-edit-session.ts";
+import { bottomLayerFirst } from "../notes/note-order.ts";
 import {
   noteToolOf,
   type NoteModelView,
@@ -4138,6 +4139,7 @@ export interface UnloadedPlace {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  readonly layer: number;
 }
 
 export interface UnloadedView {
@@ -4147,12 +4149,17 @@ export interface UnloadedView {
   readonly at: UnloadedPlace | null;
 }
 
-function unloadedLabels(unloaded: ReadonlyArray<UnloadedView>): LabelView[] {
-  return unloaded.flatMap(({ id, what, at }) =>
-    at
-      ? [{ id: `unloaded ${id}`, kind: "unloaded" as const, text: `Not loaded: ${what}`, ...at }]
-      : [],
-  );
+function unloadedLabels(
+  unloaded: ReadonlyArray<UnloadedView>,
+  layers: Pick<LayerTable, "isHidden">,
+): LabelView[] {
+  return unloaded.flatMap(({ id, what, at }) => {
+    if (!at || layers.isHidden(at.layer)) return [];
+    const { x, y, z } = at;
+    return [
+      { id: `unloaded ${id}`, kind: "unloaded" as const, text: `Not loaded: ${what}`, x, y, z },
+    ];
+  });
 }
 
 function studText(ldu: number): number {
@@ -4601,6 +4608,12 @@ export class Editor implements IEditor, IEditedWorld {
   private unresolvedTrack: ReadonlyArray<TrackRecordV2> = [];
   private unresolvedConsists: ReadonlyArray<ConsistRecordV1> = [];
   private olderNumbers = false;
+  private readonly pickedLayers = {
+    isHidden: (layer: number): boolean => {
+      const taken = this.state.selectionFilter.layer;
+      return (taken !== null && layer !== taken) || this.layers.table().isHidden(layer);
+    },
+  };
   private readonly layerLocks: LayerLocks = { isLocked: (layer) => this.layers.isLocked(layer) };
   private lockedInBox = 0;
   private boxRule: BoxRule = "inside";
@@ -4988,6 +5001,7 @@ export class Editor implements IEditor, IEditedWorld {
   private labelsMeasured: ReadonlyArray<LabelView> = NO_LABELS;
   private labelsNoted: ReadonlyArray<LabelView> = NO_LABELS;
   private labelsUnloaded: ReadonlyArray<UnloadedView> = [];
+  private labelsLayers: LayerTable | null = null;
   private labelsTabled: ReadonlyArray<LabelView> = NO_LABELS;
   private labelsFilling: LabelView | null = null;
   private labelsSelection: SelectionView | null = null;
@@ -5871,11 +5885,13 @@ export class Editor implements IEditor, IEditedWorld {
     const preview = drawn ? drawn.previewLabels() : NO_LABELS;
     const noted = this.notes.labels();
     const { unloaded } = state;
+    const layers = this.layers.table();
     if (
       this.labelsReusable &&
       ghostAt === null &&
       noted === this.labelsNoted &&
       unloaded === this.labelsUnloaded &&
+      layers === this.labelsLayers &&
       measured === this.labelsMeasured &&
       tabled === this.labelsTabled &&
       filling === this.labelsFilling &&
@@ -5901,10 +5917,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (selection) {
       labels.push(sizedBoxLabel("selection", "selection", selection.box, selection.size));
     }
-    labels.push(...preview, ...heights, ...noted, ...unloadedLabels(unloaded));
+    labels.push(...preview, ...heights, ...noted, ...unloadedLabels(unloaded, layers));
     this.labelsReusable = ghostAt === null;
     this.labelsNoted = noted;
     this.labelsUnloaded = unloaded;
+    this.labelsLayers = layers;
     this.labelsMeasured = measured;
     this.labelsTabled = tabled;
     this.labelsFilling = filling;
@@ -13760,8 +13777,13 @@ export class Editor implements IEditor, IEditedWorld {
     return this.pickOnRay(this.ray, this.clickHit) ? this.clickHit.member() : null;
   }
 
+  private filterTakesTrain(filter: SelectionFilter, handle: ConsistHandle | null): boolean {
+    if (filter.layer === null) return true;
+    return handle !== null && (this.trainLayer(handle) ?? BASE_LAYER_ID) === filter.layer;
+  }
+
   private pickOnRay(ray: Float64Array, out: MemberHit, drill = false): boolean {
-    const layers = this.layers.table();
+    const layers = this.pickedLayers;
     const filter = this.state.selectionFilter;
     const models = this.placed.models();
     const holds = this.levelHold();
@@ -13779,7 +13801,10 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     const trainHit = this.trainHit;
-    const train = filterTakes(filter, "train", null) && this.railYard.pick(ray, trainHit, holds);
+    const train =
+      filter.kinds !== "track" &&
+      this.railYard.pick(ray, trainHit, holds) &&
+      this.filterTakesTrain(filter, trainHit.handle);
     const pieceHit = this.pieceHit;
     const drawing = this.trackWorld.drawing();
     const track =
@@ -17244,7 +17269,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   planSheetNotes(): ReadonlyArray<SheetNote> {
     const layers = this.layers.table();
-    return this.annotations.records().flatMap((note): SheetNote[] => {
+    const notes = bottomLayerFirst(this.annotations.records(), (note) => note.layer, layers);
+    return notes.flatMap((note): SheetNote[] => {
       if (layers.isHidden(note.layer)) return [];
       switch (note.kind) {
         case "zone":
@@ -23052,7 +23078,12 @@ export class Editor implements IEditor, IEditedWorld {
         id: `placement ${i}`,
         what,
         label: `${what} at stud ${studText(record.x)}, ${studText(record.z)}`,
-        at: { x: record.x, y: record.yPlates * PLATE_LDU, z: record.z },
+        at: {
+          x: record.x,
+          y: record.yPlates * PLATE_LDU,
+          z: record.z,
+          layer: record.layer ?? BASE_LAYER_ID,
+        },
       };
     });
     const laid = this.unresolvedTrack.map((record, i): UnloadedView => {
@@ -23064,7 +23095,7 @@ export class Editor implements IEditor, IEditedWorld {
         id: `track ${i}`,
         what,
         label: `${what} at stud ${studText(x)}, ${studText(z)}`,
-        at: { x, y: record.yPlates * PLATE_LDU, z },
+        at: { x, y: record.yPlates * PLATE_LDU, z, layer: record.layer ?? BASE_LAYER_ID },
       };
     });
     const trains = this.unresolvedConsists.map((record, i): UnloadedView => {
