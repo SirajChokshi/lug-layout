@@ -16305,7 +16305,7 @@ export class Editor implements IEditor, IEditedWorld {
       carried = carriedTrains(this.layoutLink, rails, carrying);
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
-      this.settleOr("carried trains", () => this.carryModelTrains());
+      this.settleOr("carried trains", () => this.refreshTrains());
       return;
     }
     this.carriedKey = key;
@@ -24450,7 +24450,6 @@ export class Editor implements IEditor, IEditedWorld {
     for (const model of this.placed.models()) this.searchable(model);
     this.facts.noteWorld(this.placed.models());
     this.keepModelTablesOfWorld();
-    this.syncLaidTrack();
     this.bridgedPieces.clear();
     this.syncedSeatPieces = null;
     this.forgetLayout();
