@@ -211,3 +211,64 @@ test("with no plan, the Checks row naming the selection is marked current and ke
     nudged: [held, held, held],
   });
 });
+
+test("Fit to models sizes a drawn table round the user's own cottage, shed and baseplate standing on it, on the 8-stud grid, leaves the table beside it alone and undoes in one step", async ({
+  page,
+}) => {
+  const cottageFile = test.info().outputPath(COTTAGE_FILE);
+  const shedFile = test.info().outputPath(SHED_FILE);
+  await writeFile(cottageFile, USER_COTTAGE);
+  await writeFile(shedFile, USER_SHED);
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  const cottage = await editor.importModel(cottageFile);
+  expect(cottage.status, cottage.text).toBe("placeable");
+  await editor.escape();
+  const shed = await editor.importModel(shedFile);
+  expect(shed.status, shed.text).toBe("placeable");
+  await editor.escape();
+  await editor.zoom(400);
+  await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
+  await editor.placeAt(cottage.item, { x: PLATE_HALF_LDU, z: 0 });
+  await editor.placeAt(shed.item, { x: 0, z: -PLATE_HALF_LDU });
+  await editor.placeAt(shed.item, { x: -2 * TABLE_GRID_LDU - 2 * PLATE_HALF_LDU, z: 0 });
+  await editor.escape();
+  const laid = await editor.footprints();
+  await editor.chooseMode("plan");
+  await editor.drawTable(
+    { x: -PLATE_HALF_LDU - TABLE_GRID_LDU, z: -PLATE_HALF_LDU - 3 * TABLE_GRID_LDU },
+    { x: PLATE_HALF_LDU, z: PLATE_HALF_LDU + 2 * TABLE_GRID_LDU },
+  );
+  await editor.drawTable(
+    { x: -3 * PLATE_HALF_LDU - 3 * TABLE_GRID_LDU, z: -PLATE_HALF_LDU - 3 * TABLE_GRID_LDU },
+    { x: -PLATE_HALF_LDU - TABLE_GRID_LDU, z: PLATE_HALF_LDU + 2 * TABLE_GRID_LDU },
+  );
+  await editor.saved();
+  const drawn = await planOf(editor);
+  const row = page.locator(".plan-panel [data-table]").first();
+  const fit = row.locator('[data-action="fit-table"]');
+  await expect(fit).toBeEnabled();
+  await fit.click();
+  await editor.saved();
+  const fitted = await planOf(editor);
+  await expect(fit).toBeDisabled();
+  await editor.press("Control+z");
+  await editor.saved();
+  const undone = await planOf(editor);
+  const [before, beside] = drawn.tables[0] ?? [];
+  const onTable = laid
+    .map((entry) => entry.box)
+    .filter((box) => before !== undefined && box.maxX > before.minX && box.minX < before.maxX);
+  expect(onTable.length).toBe(3);
+  expect({
+    beside: fitted.tables[0]?.[1],
+    first: fitted.tables[0]?.[0],
+    undone,
+    fitRows: fitted.rows.filter((issue) => issue.rule === "fit"),
+  }).toEqual({
+    beside,
+    first: onGridAround(onTable),
+    undone: drawn,
+    fitRows: [],
+  });
+});
