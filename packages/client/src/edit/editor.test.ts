@@ -11544,7 +11544,10 @@ function trackEndsOf(editor: IEditor) {
     .toSorted((a, b) => a.x - b.x || a.z - b.z);
 }
 
-async function startTrainImportingEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
+async function startTrainImportingEditor(
+  outsideParts: ReadonlyArray<OutsidePart> = [],
+  rebind: (bound: Container) => void = () => undefined,
+) {
   const started = await startEditor(
     [LOCOMOTIVE.slice(4)],
     new BundleDirectoryFetcher(),
@@ -11552,6 +11555,7 @@ async function startTrainImportingEditor(outsideParts: ReadonlyArray<OutsidePart
     (bound) => {
       importsInThread(bound, outsideParts);
       bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      rebind(bound);
     },
   );
   await loadCatalogItem(started.catalog, LOCOMOTIVE);
@@ -11588,7 +11592,7 @@ describe("adding a member's file to this world", () => {
     const memberTrack = member.editor.dump().laidTrack.length;
     if (!memberEast) throw new Error("the member's run has no east end");
 
-    const show = await startTrainImportingEditor();
+    const show = await startTrainImportingEditor([{ part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE }]);
     show.editor.chooseItem(TRACK_ITEM_ID);
     dragTrack(show.editor, show.backend, [-MEMBER_RUN_HALF_LDU, 0], [MEMBER_RUN_HALF_LDU, 0]);
     show.editor.chooseItem(null);
@@ -11733,6 +11737,78 @@ describe("adding a member's file to this world", () => {
       placed: [`${cottage} 1420,6400 y0`, `${BASEPLATE} 140,6400 y0`],
     });
   }, 120_000);
+
+  it("brings the model file of a member's train into Your models and this world, so the train can be set on the rails again, and leaves out a train file this app can't load, without saying to set that train", async () => {
+    const tankers = "my-tankers.ldr";
+    const outside = [MY_WAGONS_FILE, tankers].map((file) => ({ part: MY_WAGONS_ROOF, file }));
+    const member = await startTrainImportingEditor(outside);
+    const bytes = await readFile(MY_WAGONS);
+    const wagons = await importUserFile(member.editor, MY_WAGONS_FILE, bytes);
+    const refused = await importUserFile(
+      member.editor,
+      tankers,
+      Buffer.concat([bytes, Buffer.from("0 // Tankers\r\n")]),
+    );
+    const placeMember = placer(member.editor, member.backend);
+    member.editor.chooseItem(TRACK_ITEM_ID);
+    for (const z of [0, 1600]) {
+      dragTrack(member.editor, member.backend, [-MEMBER_RUN_HALF_LDU, z], [MEMBER_RUN_HALF_LDU, z]);
+    }
+    await placeMember(wagons, 0, 0);
+    await placeMember(refused, 0, 1600);
+    member.editor.chooseItem(null);
+    const memberTrains = member.editor.snapshot().trains.map((train) => train.label);
+    const worldFile = await member.editor.exportWorld();
+    const show = await startTrainImportingEditor(outside, (bound) => {
+      const importer = bound.get(MODEL_IMPORTER);
+      bound.rebind(MODEL_IMPORTER).toConstantValue(
+        new HeldImporter(
+          importer,
+          Promise.resolve(),
+          () => false,
+          (fileName) => fileName === tankers,
+        ),
+      );
+    });
+    const repository = show.container.get(WORLD_REPOSITORY);
+
+    const added = await show.editor.addToWorld({
+      name: worldFile.fileName,
+      bytes: worldFile.bytes,
+    });
+    const note = show.editor.snapshot().fileNote;
+    const held = show.editor.snapshot().gesture?.kind ?? null;
+    clickGround(show.editor, show.backend, 0, 0);
+    const listed = show.editor.snapshot().catalog.map((item) => item.id);
+    const stored = await Promise.all(
+      [wagons, refused].map(
+        async (item) => (await repository.importedFile(item.slice("import:".length)))?.name,
+      ),
+    );
+    const exported = await repository.readArchive((await show.editor.exportWorld()).bytes);
+    if (!exported.ok) throw new Error(issueText(exported.issues));
+    await placer(show.editor, show.backend)(wagons, 0, -800);
+
+    expect({
+      memberTrains,
+      added,
+      note,
+      held,
+      listed: [listed.includes(wagons), listed.includes(refused)],
+      stored,
+      carried: exported.value.imports.map((file) => file.name),
+      trains: show.editor.snapshot().trains.map((train) => train.label),
+    }).toEqual({
+      memberTrains: [MY_WAGONS_FILE, tankers],
+      added: true,
+      note: `World 1 is held without its 2 trains ${MY_WAGONS_FILE} and ${tankers}. Set ${MY_WAGONS_FILE} on the rails again once it's placed.`,
+      held: "paste",
+      listed: [true, false],
+      stored: [MY_WAGONS_FILE, undefined],
+      carried: [MY_WAGONS_FILE],
+      trains: [MY_WAGONS_FILE],
+    });
+  }, 240_000);
 
   it("holds the rest of a member's world whose shed this app can't place any more and names the shed it left behind, and refuses a world placing nothing else, naming it too", async () => {
     const member = await storingEditor(new IDBFactory());
