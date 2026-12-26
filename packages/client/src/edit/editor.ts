@@ -5087,7 +5087,6 @@ export class Editor implements IEditor, IEditedWorld {
   };
   private readonly unseatableWarmPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private unseatableUnwarmed: Placeable[] = [];
-  private readonly unseatableTokens = new Map<string, number>();
   private unseatableCount = 0;
   private unseatableHeldSites = 0;
   private unseatableLifted: ReadonlySet<PlacedModel> = NO_MODELS;
@@ -6099,7 +6098,6 @@ export class Editor implements IEditor, IEditedWorld {
       const connected = this.connected.get(placeable.id);
       if (connected !== undefined) this.warmUnseatable(placeable, connected.model);
     }
-    this.searchModels.forEach((model, id) => this.reserveUnseatableCopy(id, model));
     return true;
   }
 
@@ -22427,28 +22425,12 @@ export class Editor implements IEditor, IEditedWorld {
     held.shift = placeable.frameShift;
     held.connectors = this.connectorSites.model(model, this.shapes);
     held.sites = this.connectorSites.tilted(this.connectorSitesOf(placeable));
-    let token = this.unseatableTokens.get(placeable.id);
-    if (token === undefined) {
-      token = this.unseatableTokens.size + 1;
-      this.unseatableTokens.set(placeable.id, token);
-    }
-    kernel.unseatableOwner(held, this.unseatablePlaced, 0, token);
+    kernel.unseatableOwner(held, this.unseatablePlaced, 0);
     this.reserveUnseatableCopies();
   }
 
   private releaseUnseatable(id: string): void {
-    const token = this.unseatableTokens.get(id);
-    const kernel = this.layoutKernel.kernel;
-    if (token !== undefined && kernel !== null) kernel.unseatableRelease(token);
     this.unseatableUnwarmed = this.unseatableUnwarmed.filter((placeable) => placeable.id !== id);
-  }
-
-  private reserveUnseatableCopy(copy: number, model: PlacedModel): void {
-    const kernel = this.layoutKernel.kernel;
-    const token = this.unseatableTokens.get(model.placeable.id);
-    if (kernel === null || token === undefined) return;
-    kernel.unseatableCopy(copy, token);
-    this.reserveUnseatableCopies();
   }
 
   private reserveUnseatableCopies(): void {
@@ -22485,7 +22467,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.add(id, this.connectedOf(model.placeable), pose, model.placeable.id);
     this.searchIds.set(model.id, id);
     this.searchModels.set(id, model);
-    this.reserveUnseatableCopy(id, model);
     this.blockerModels.set(placementSubjectId(model.handle), model);
   }
 
@@ -22495,7 +22476,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.remove(id);
     this.search.add(id, this.connectedOf(model.placeable), pose, model.placeable.id);
     this.searchModels.set(id, model);
-    this.reserveUnseatableCopy(id, model);
   }
 
   private unsearchable(model: PlacedModel): void {
@@ -22504,7 +22484,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.search.remove(id);
     this.searchIds.delete(model.id);
     this.searchModels.delete(id);
-    this.layoutKernel.kernel?.unseatableCopy(id, null);
     this.placedViews.delete(id);
     this.blockerModels.delete(placementSubjectId(model.handle));
   }
@@ -23209,8 +23188,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.syncedLaidSets = null;
     this.syncedLaidRevision = UNSYNCED_LAID_REVISION;
     this.searchIds.clear();
-    const kernel = this.layoutKernel.kernel;
-    if (kernel !== null) this.searchModels.forEach((_, id) => kernel.unseatableCopy(id, null));
     this.searchModels.clear();
     this.placedViews.clear();
     this.blockerModels.clear();
