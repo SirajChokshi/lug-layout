@@ -616,7 +616,7 @@ impl State {
         let Some(answer) = self
             .floats
             .get(..length)
-            .and_then(lug_engine::track::stroke_lines::find)
+            .and_then(|input| self.tracks.stroke_lines.find(input))
         else {
             return REFUSED;
         };
