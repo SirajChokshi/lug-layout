@@ -50781,12 +50781,7 @@ async function settledDragTo(
   return settledGesture(editor, frame);
 }
 
-function pickedAt(editor: IEditor, backend: AimedBackend, x: number, z: number) {
-  backend.aim(4000, 4000);
-  editor.click(0, 0, 0);
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
+function pickedSelection(editor: IEditor) {
   const primary = editor.snapshot().selection?.primary;
   if (!primary) return null;
   return {
@@ -50794,6 +50789,15 @@ function pickedAt(editor: IEditor, backend: AimedBackend, x: number, z: number) 
     label: primary.kind === "child" ? primary.label : primary.kind,
     bottom: Math.round(primary.box.minY / PLATE_LDU),
   };
+}
+
+function pickedAt(editor: IEditor, backend: AimedBackend, x: number, z: number) {
+  backend.aim(4000, 4000);
+  editor.click(0, 0, 0);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  return pickedSelection(editor);
 }
 
 it("lets a train under a user's own gantry be picked on the table through a train on its deck, and picks only the gantry's parts on the chosen level", async () => {
@@ -50842,11 +50846,17 @@ it("lets a train under a user's own gantry be picked on the table through a trai
   heights.choose(0);
   const underDeck = pickedAt(editor, backend, under, 0);
   const wall = { x: 0, z: -TUNNEL_WALL_SIDE_LDU };
-  const foot = pickedAt(editor, backend, wall.x, wall.z);
+  const wholeGantry = pickedAt(editor, backend, wall.x, wall.z);
+  editor.click(0, 0, 0);
+  const foot = pickedSelection(editor);
   heights.choose(GANTRY_DECK_PLATES);
   const footAfter = editor.snapshot().selection?.primary?.kind ?? null;
-  const deck = pickedAt(editor, backend, 0, 0);
+  const gantryOnDeck = pickedAt(editor, backend, 0, 0);
+  editor.click(0, 0, 0);
+  const deck = pickedSelection(editor);
 
+  expect(wholeGantry?.kind).toBe("model");
+  expect(gantryOnDeck?.kind).toBe("model");
   expect(editor.snapshot().trains).toHaveLength(2);
   expect(stack?.kind).toBe("train");
   expect(stack?.bottom).toBeGreaterThan(GANTRY_DECK_PLATES);
