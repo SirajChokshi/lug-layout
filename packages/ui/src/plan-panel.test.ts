@@ -19,8 +19,9 @@ import {
 import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
-import { createElement, createRef, useState, type ReactNode } from "react";
+import { createElement, createRef, Fragment, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { LayoutChecks } from "./layout-checks.tsx";
 import { IssueRows, PlanPanel } from "./plan-panel.tsx";
 import { PrintRequestContext } from "./print-request.ts";
 
@@ -55,7 +56,13 @@ function namedField(name: string): HTMLInputElement {
   return input;
 }
 
+function openNewTableType(): void {
+  const opener = screen.queryByRole("button", { name: "New table type…" });
+  if (opener) fireEvent.click(opener);
+}
+
 function addTableType(values: Readonly<Record<string, string>>): void {
+  openNewTableType();
   for (const [key, value] of Object.entries(values)) {
     fireEvent.change(namedField(`new-table-type-${key}`), { target: { value } });
   }
@@ -70,12 +77,17 @@ function shownFields(role: string, name: string): number {
   return screen.queryAllByRole(role, { name }).length;
 }
 
-function shownAndHeardVerdict(): { shown: string | null; heard: string | null } {
-  const checks = screen.getByRole("region", { name: "Plan issues" });
-  return {
-    shown: within(checks).getByRole("heading").textContent,
-    heard: within(checks).getByRole("status").textContent,
-  };
+function planChecks(): HTMLElement {
+  return screen.getByRole("region", { name: / checks$/u });
+}
+
+function statusOf(name: string): string | null {
+  return within(screen.getByRole("region", { name: `${name} checks` })).getByRole("status")
+    .textContent;
+}
+
+function verdictText(): string | null | undefined {
+  return document.querySelector("[data-plan-verdict-text]")?.textContent;
 }
 
 function renderPanel(
@@ -84,22 +96,35 @@ function renderPanel(
   readOnly = false,
 ): void {
   render(
-    createElement(PlanPanel, {
-      camera: container.get(EDITOR_CAMERA),
-      editor: container.get(EDITOR),
-      drawing: false,
-      drawingAisles: false,
-      held,
-      fillGridStuds: 8,
-      plans: container.get(PLAN_SERVICE),
-      roster: container.get(CONTRIBUTOR_ROSTER),
-      sheets: container.get(PLAN_SHEET_SERVICE),
-      sheetSets: container.get(SHEET_SETS),
-      underlay: container.get(UNDERLAY_SERVICE),
-      ready: true,
-      readOnly,
-      armedType: null,
-    }),
+    createElement(
+      Fragment,
+      null,
+      createElement(LayoutChecks, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        plans: container.get(PLAN_SERVICE),
+        ready: true,
+        readOnly,
+        compact: false,
+        onShowPlan: () => undefined,
+      }),
+      createElement(PlanPanel, {
+        camera: container.get(EDITOR_CAMERA),
+        editor: container.get(EDITOR),
+        drawing: false,
+        drawingAisles: false,
+        held,
+        fillGridStuds: 8,
+        plans: container.get(PLAN_SERVICE),
+        roster: container.get(CONTRIBUTOR_ROSTER),
+        sheets: container.get(PLAN_SHEET_SERVICE),
+        sheetSets: container.get(SHEET_SETS),
+        underlay: container.get(UNDERLAY_SERVICE),
+        ready: true,
+        readOnly,
+        armedType: null,
+      }),
+    ),
   );
 }
 
@@ -253,10 +278,11 @@ it("reads a plan with only a table as buildable as planned, still lists the aisl
   if (!(notMade instanceof HTMLDetailsElement)) throw new Error("no list of checks not made yet");
   const notMadeRows = Array.from(notMade.querySelectorAll("li[data-not-made-check]"));
   expect({
-    verdict: document.querySelector("[data-plan-verdict]")?.textContent,
+    verdict: verdictText(),
     ok: ruleKinds("ok"),
     nothingToCheck: ruleKinds("nothingToCheck").length,
     listed: { open: notMade.open, rows: notMadeRows.length },
+    folded: quietFold(),
     applying: notMadeRows
       .filter((row) => row.getAttribute("data-applies") === "true")
       .map((row) => row.textContent),
@@ -265,11 +291,29 @@ it("reads a plan with only a table as buildable as planned, still lists the aisl
     ok: ["footprint"],
     nothingToCheck: rules.length - 1,
     listed: { open: false, rows: UNCHECKED_PLAN_RULES.length },
+    folded: {
+      open: false,
+      summary: `1 check passes · ${rules.length - 1} have nothing to check`,
+      listedOutside: [],
+    },
     applying: [
       'not checked Aisle width · 1 tableOpen floor of any width beside a table counts as somewhere to stand: no minimum aisle width is set, so this doesn\'t hold back "Buildable as planned".',
     ],
   });
 });
+
+function quietFold() {
+  const fold = document.querySelector("details.plan-quiet");
+  if (!(fold instanceof HTMLDetailsElement)) throw new Error("no fold of passing checks");
+  return {
+    open: fold.open,
+    summary: fold.querySelector(":scope > summary")?.textContent,
+    listedOutside: Array.from(
+      document.querySelectorAll(".plan-section > .plan-checks > li[data-check]"),
+      (row) => row.getAttribute("data-check"),
+    ),
+  };
+}
 
 function withPlacementsLeftToMeasure(plans: IPlanService, unmeasured: number): IPlanService {
   return new Proxy(plans, {
@@ -342,7 +386,7 @@ it.each([
     plans.markLoopIsolated(planId, [[640, 0, 0, 960, 8, 160]], true);
     container.rebind(PLAN_SERVICE).toConstantValue(withTrackFound(plans));
     renderPanel(container, null, readOnly);
-    const rows = screen.getByRole("region", { name: "Plan issues" });
+    const rows = planChecks();
     const buttons = [...rows.querySelectorAll<HTMLButtonElement>(".plan-end-actions button")];
     const usable = buttons.filter((button) => !button.disabled);
     const frames = within(rows)
@@ -537,19 +581,20 @@ it("names each table, table type, obstacle and aisle's group after its own headi
   plans.addVenueItem(planId, "aisles", { name: "Crew", rect, side: "crew" });
   renderPanel(container);
   addTableType({ name: "Club 6ft", widthMm: "1830", depthMm: "760" });
+  fireEvent.click(
+    within(screen.getByRole("group", { name: "Club 6ft" })).getByRole("button", { name: "Edit…" }),
+  );
 
   expect({
     secondTableWidth: inGroup("2 · Table 2", "spinbutton", "Width in studs"),
     pillarKind: inGroup("Pillar", "combobox", "Kind"),
     crewSide: inGroup("Crew", "combobox", "Side"),
     clubTableOwned: inGroup("Club 6ft", "spinbutton", "Owned"),
-    openPlanFile: inGroup("Plan files", "button", "Open plan file"),
   }).toEqual({
     secondTableWidth: true,
     pillarKind: true,
     crewSide: true,
     clubTableOwned: true,
-    openPlanFile: true,
   });
 });
 
@@ -612,7 +657,7 @@ it("turns an issue about a table, room, obstacle or aisle into a button that foc
   plans.addVenueItem(planId, "rooms", { name: "Annex", rect: flat });
   plans.updatePlan(planId, { roomWidthMm: 100, maxReachMm: 0.5 });
   renderPanel(container);
-  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const checks = planChecks();
   const focusedBy = (message: string) => {
     fireEvent.click(within(checks).getByRole("button", { name: message }));
     return document.activeElement?.getAttribute("aria-labelledby")
@@ -680,7 +725,7 @@ it("opens a folded list of tables to focus the one an issue names", async () => 
   renderPanel(container);
   const folded = shownFields("spinbutton", "Width in studs");
   fireEvent.click(
-    within(screen.getByRole("region", { name: "Plan issues" })).getByRole("button", {
+    within(planChecks()).getByRole("button", {
       name: 'Error Table "Table 9" is not inside the room.',
     }),
   );
@@ -700,11 +745,11 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
-  const checks = screen.getByRole("region", { name: "Plan issues" });
+  const checks = planChecks();
   const heard = () => within(checks).getByRole("status").textContent;
   const opened = heard();
   act(() => plans.updatePlan(planId, { roomWidthMm: 100 }));
-  const shown = within(checks).getByRole("heading").textContent;
+  const shown = `Plan 1 rules: ${verdictText()}`;
   const atOnce = heard();
   act(() => vi.advanceTimersByTime(999));
   const justBefore = heard();
@@ -713,39 +758,42 @@ it("repeats a changed verdict line as polite status once it has held for a secon
   vi.useRealTimers();
 
   expect({ opened, shown, atOnce, justBefore, held }).toEqual({
-    opened: "Plan rules: Buildable as planned",
-    shown: "Plan rules: 1 error",
-    atOnce: "Plan rules: Buildable as planned",
-    justBefore: "Plan rules: Buildable as planned",
-    held: "Plan rules: 1 error",
+    opened: "Plan 1 rules: Buildable as planned",
+    shown: "Plan 1 rules: 1 error",
+    atOnce: "Plan 1 rules: Buildable as planned",
+    justBefore: "Plan 1 rules: Buildable as planned",
+    held: "Plan 1 rules: 1 error",
   });
 });
 
-it("puts the plan's checks right after its name, room fields and actions, ahead of the table library, the tables, the venue and the sheets", () => {
+it("lists a plan's checks in Checks and not again in the Plan panel, which goes from its actions to the table library, the tables, the venue and the sheets", () => {
   const container = clientContainer();
   container.get(PLAN_SERVICE).drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
   renderPanel(container);
 
-  expect(
-    Array.from(
+  expect({
+    inChecks: document.querySelector("details.layout-checks .plan-checks") !== null,
+    inPlan: document.querySelector("details.plan-panel .plan-checks") !== null,
+    order: Array.from(
       document.querySelectorAll("details.plan-panel h3, details.plan-panel > .plan-actions button"),
       (element) => (element.textContent ?? "").split(":")[0],
     ),
-  ).toEqual([
-    "View from above",
-    "Print sheets",
-    "Delete plan",
-    "Plan rules",
-    "Table library",
-    "Tables",
-    "Rooms",
-    "Obstacles",
-    "Aisles",
-    "Print sheets",
-    "Save plan file",
-    "Open plan file",
-    "Floor plan underlay",
-  ]);
+  }).toEqual({
+    inChecks: true,
+    inPlan: false,
+    order: [
+      "View from above",
+      "Print sheets",
+      "Delete plan",
+      "Table library",
+      "Tables",
+      "Rooms",
+      "Obstacles",
+      "Aisles",
+      "Print sheets",
+      "Floor plan underlay",
+    ],
+  });
 });
 
 it("keeps a plan's verdict amber while placements are still to be measured, so waiting on a measurement never reads as a pass", () => {
@@ -755,8 +803,8 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
   container.rebind(PLAN_SERVICE).toConstantValue(withPlacementsLeftToMeasure(plans, 2));
   renderPanel(container);
 
-  const verdict = document.querySelector("[data-plan-verdict]");
-  expect({ text: verdict?.textContent, tone: verdict?.className }).toEqual({
+  const verdict = document.querySelector("span[data-plan-verdict]");
+  expect({ text: verdictText(), tone: verdict?.className }).toEqual({
     text: "2 placements not measured yet",
     tone: "plan-warnings",
   });
@@ -990,8 +1038,7 @@ it("warns under Tables to get for a library table placed more often than the clu
   });
 });
 
-it("announces the active plan's verdict as soon as the plan changes, without the hold a change within one plan waits out", () => {
-  vi.useFakeTimers();
+it("names each plan in its own Checks status", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
   const { planId: crowded } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
@@ -1005,19 +1052,12 @@ it("announces the active plan's verdict as soon as the plan changes, without the
   });
   plans.activatePlan(annex);
   renderPanel(container);
-  const onAnnex = shownAndHeardVerdict();
-  act(() => plans.activatePlan(crowded));
-  const switched = shownAndHeardVerdict();
-  vi.useRealTimers();
 
-  expect({ onAnnex, switched }).toEqual({
-    onAnnex: { shown: onAnnex.shown, heard: onAnnex.shown },
-    switched: {
-      shown: "Plan rules: 1 error",
-      heard: "Plan rules: 1 error",
-    },
-  });
-  expect(onAnnex.shown).not.toBe(switched.shown);
+  const both = {
+    annex: "Annex rules: Buildable as planned",
+    plan1: "Plan 1 rules: 1 error",
+  };
+  expect({ annex: statusOf("Annex"), plan1: statusOf("Plan 1") }).toEqual(both);
 });
 
 function offTheTables(slot: number, entirely: boolean): PlanIssue {
