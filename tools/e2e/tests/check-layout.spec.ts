@@ -1,13 +1,7 @@
 import { CHUNK_LDU, lduFromMm } from "@brr/math";
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import {
-  EditorPage,
-  STUD,
-  chooseFromFileMenu,
-  startEmpty,
-  type PlanRegion,
-} from "./editor-page.ts";
+import { EditorPage, STUD, chooseFromFileMenu, type PlanRegion } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const ROAD_STRAIGHT = "ldraw:44336p04@72";
@@ -140,7 +134,7 @@ test("Check this layout plans what's laid, a user's own model over a baseplate e
   await worlds.getByLabel("New world").fill("Elsewhere");
   await worlds.getByRole("button", { name: "Create" }).click();
   await expect(page.locator(".world-title-name")).toHaveText("Elsewhere");
-  await startEmpty(page);
+  await expect(page.locator(".welcome")).toHaveCount(0);
   await expect(page.locator(".plan-glance")).toHaveText("");
   await expect(panel.locator('[data-action="draw-table"]')).toBeVisible();
   expect(await editor.plans()).toEqual([]);
