@@ -56,8 +56,11 @@ test("a builder prepares a world and its library, retries a failed download, and
   });
   await dialog.getByRole("button", { name: /Download for offline use|Retry download/ }).click();
   await expect(dialog.locator(".offline-preparation-missing")).toContainText(
-    model.file.replace(/\.[0-9a-f]{16}\.json$/u, ".json"),
+    "The server answered 503",
     { timeout: 300_000 },
+  );
+  await expect(dialog.locator(".offline-preparation-missing")).toContainText(
+    model.file.replace(/\.[0-9a-f]{16}\.json$/u, ".json"),
   );
   await expect(dialog.getByRole("status")).toContainText("isn't ready for offline use", {
     timeout: 300_000,

@@ -110,7 +110,7 @@ export function OfflinePreparationDialog({
             Download this world and its library to this device before you go to the show. You can
             then open and edit the world without an internet connection.
           </p>
-          <p className="offline-preparation-status" role="status" aria-live="polite">
+          <p className="offline-preparation-status" role="status">
             {status}
           </p>
           {view.error !== null && <p className="offline-preparation-error">{view.error}</p>}
@@ -126,7 +126,7 @@ export function OfflinePreparationDialog({
               ))}
             </ul>
           )}
-          {report !== null && report.missing.length > 0 && (
+          {!busy && report !== null && report.missing.length > 0 && (
             <div>
               <h3>Missing</h3>
               <ul className="offline-preparation-missing" aria-label="Missing items">

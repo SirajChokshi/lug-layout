@@ -106,6 +106,7 @@ interface Wanted {
   readonly group: OfflineGroup;
   readonly keys: readonly string[];
   readonly sha256?: string;
+  readonly manifest?: boolean;
 }
 
 interface Entry {
@@ -313,6 +314,13 @@ class PreparationRun {
   }
 
   private async valid(wanted: Wanted, bytes: Uint8Array): Promise<boolean> {
+    if (wanted.manifest === true) {
+      try {
+        return decode(BundleIndex, JSON.parse(utf8.decode(bytes))).ok;
+      } catch {
+        return false;
+      }
+    }
     const digest = wanted.sha256 ?? contentDigestOf(new URL(wanted.url).pathname);
     if (digest === null) return true;
     return (await contentSha256(bytes)).startsWith(digest);
@@ -339,10 +347,7 @@ class PreparationRun {
 
   async bytes(wanted: Wanted): Promise<Uint8Array | null> {
     const running = this.running.get(wanted.url);
-    if (running !== undefined) {
-      const bytes = await running;
-      return bytes;
-    }
+    if (running !== undefined) return running;
     const known = this.entries.get(wanted.url);
     if (known !== undefined) {
       if (!known.kept) return null;
@@ -651,7 +656,7 @@ async function prepareLibrary(run: PreparationRun): Promise<LibraryRead> {
   });
 
   for (const lod of ["standard", "far"] as const) {
-    const manifest = wanted(lod, deps.manifestFile);
+    const manifest = { ...wanted(lod, deps.manifestFile), manifest: true };
     const index = await run.json(manifest, (input) => decode(BundleIndex, input));
     if (index === null) continue;
     if (lod === "far") {
@@ -1060,7 +1065,7 @@ export class OfflinePreparation implements IOfflinePreparation {
     const library = await prepareLibrary(run);
     await prepareModels(run, library, [...world.models, ...club, ...library.customSources]);
 
-    if (download && run.worker !== null) {
+    if (run.worker !== null) {
       await askWorker(run.worker, [...run.dataUrls]);
     }
     await run.verify();
