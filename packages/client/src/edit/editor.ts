@@ -13673,7 +13673,7 @@ export class Editor implements IEditor, IEditedWorld {
       choices.push({ key: `${set.id}:${piece.id}`, label, set, piece, spec });
     };
 
-    const [second] = selected;
+    const [, second] = selected;
     if (second) {
       add(first, second);
       add(second, first);

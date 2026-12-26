@@ -10277,6 +10277,69 @@ async function pieceItem(
   return piece.placeable.id;
 }
 
+function selectPlacedItem(on: IEditor, ref: string): void {
+  const copy = on.placedCopies(new Set([ref]))[0];
+  if (!copy) throw new Error(`${ref} isn't placed`);
+  on.selectPlacements([copy.key]);
+}
+
+function shoppingSets(on: IEditor) {
+  return (on.bomInput({ kind: "world" }).shopping?.asSets ?? []).flatMap((group) =>
+    group.lines.map(({ id, quantity, partsEach }) => ({ id, quantity, partsEach })),
+  );
+}
+
+it("puts a piece back into a reopened palette set as the original set, with the original set in the parts list", async () => {
+  declarePinnedSetParts("2150-1");
+  const pinned = servingPinnedOmrFiles();
+  try {
+    const repository = new MemoryRepository();
+    const { editor, backend, catalog } = await startSeatingEditor(repository, ["2150-1"]);
+    const item = "omr:2150-1";
+    await loadCatalogItem(catalog, item);
+    await settledPlacer(editor, backend)(item, 0, 0);
+    editor.chooseItem(null);
+    const [placed] = placedRefs(editor);
+    if (!placed) throw new Error(`${item} wasn't placed`);
+    const original = shoppingSets(editor);
+    selectPlacedItem(editor, item);
+    const whole = editor.snapshot().selection?.primary;
+    const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+    editor.selectInAssembly(first ?? -1);
+    expect(await editor.takeOutSelected(0)).toBe(true);
+    expect(shoppingSets(editor)).toEqual(original);
+    await vi.waitFor(() =>
+      expect(editor.snapshot().fileError ?? repository.storedPlacements()).toBe(2),
+    );
+
+    const reopened = await startSeatingEditor(repository, ["2150-1"]);
+    await vi.waitFor(() => expect(placedRefs(reopened.editor)).toHaveLength(2), {
+      timeout: 120_000,
+    });
+    const reopenedSets = shoppingSets(reopened.editor);
+    const piece = placedRefs(reopened.editor).find(({ ref }) => pieceOfRef(ref)?.keep !== "w");
+    if (!piece) throw new Error("the taken-out piece is missing");
+    selectPlacedItem(reopened.editor, piece.ref);
+    const [choice] = reopened.editor.snapshot().selection?.putBack ?? [];
+    const put = await reopened.editor.putBackSelected(choice?.key ?? "", 0);
+    expect({
+      reopenedSets,
+      put,
+      refusal: reopened.editor.snapshot().selectionRefusal,
+      placed: placedRefs(reopened.editor),
+      sets: shoppingSets(reopened.editor),
+    }).toEqual({
+      reopenedSets: original,
+      put: true,
+      refusal: null,
+      placed: [placed],
+      sets: original,
+    });
+  } finally {
+    pinned.mockRestore();
+  }
+}, 240_000);
+
 it("stands a set's minifig and a user's figure, each picked as a piece seated by its own connectors, on a user's brick platform where the same pieces in their files' frames have nothing to rest on, and reopens with the same refs and poses", async () => {
   const repository = new MemoryRepository();
   const { editor, backend, container } = await startSeatingEditor(repository);

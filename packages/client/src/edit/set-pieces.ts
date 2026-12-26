@@ -10,13 +10,10 @@ import {
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import type { Placeable } from "./placeable.ts";
 
-export function sameSetFile(a: PieceOfFile, b: PieceOfFile): boolean {
-  return a.sha256 === b.sha256 && a.copyOf === b.copyOf;
-}
-
 export function rejoinedPiece(set: PieceOfFile, piece: PieceOfFile): PieceSpec | null {
   if (
-    !sameSetFile(set, piece) ||
+    set.sha256 !== piece.sha256 ||
+    set.copyOf !== piece.copyOf ||
     set.seat !== "set" ||
     piece.seat !== "set" ||
     piece.keep === WHOLE_FILE_PIECE ||
@@ -75,9 +72,11 @@ interface CountedPiece {
   count: number;
 }
 
+type CountedSet = Pick<Placeable, "id" | "label" | "parts">;
+
 export interface CompleteSets {
   readonly remaining: ReadonlyMap<number, number>;
-  readonly complete: ReadonlyArray<{ readonly placeable: Placeable; readonly count: number }>;
+  readonly complete: ReadonlyArray<{ readonly placeable: CountedSet; readonly count: number }>;
   readonly transfers: ReadonlyArray<{
     readonly from: string;
     readonly to: string;
@@ -91,7 +90,7 @@ export function completeSets(
 ): CompleteSets {
   const groups = new Map<
     string,
-    { whole: Placeable; original: Placeable; pieces: CountedPiece[] }
+    { whole: Placeable; original: CountedSet; pieces: CountedPiece[] }
   >();
   for (const [refId, count] of placed) {
     const placeable = catalog.placeables()[refId];
@@ -103,9 +102,12 @@ export function completeSets(
       const whole = loadedPlaceable(catalog, wholeRefOf(piece), placeable.worldColor);
       if (whole === null) continue;
       const palette = paletteSetRef(catalog, piece);
-      const original =
+      const paletteView = palette === null ? undefined : catalog.itemView(palette);
+      const original: CountedSet =
         (palette === null ? null : loadedPlaceable(catalog, palette, placeable.worldColor)) ??
-        whole;
+        (paletteView === undefined
+          ? whole
+          : { id: paletteView.id, label: paletteView.label, parts: whole.parts });
       group = { whole, original, pieces: [] };
       groups.set(key, group);
     }
@@ -114,7 +116,7 @@ export function completeSets(
   }
 
   const remaining = new Map(placed);
-  const complete: { placeable: Placeable; count: number }[] = [];
+  const complete: { placeable: CountedSet; count: number }[] = [];
   const transfers: { from: string; to: string; count: number }[] = [];
   for (const { whole, original, pieces } of groups.values()) {
     const total = catalog.assembly(whole).instances(ASSEMBLY_ROOT).length;

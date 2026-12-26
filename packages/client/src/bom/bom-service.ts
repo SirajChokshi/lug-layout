@@ -450,15 +450,16 @@ function transferredLsynth(
       if (!list) return [item];
       const moved = new Map<string, number>();
       for (const transfer of list) {
-        moved.set(transfer.to, (moved.get(transfer.to) ?? 0) + transfer.count / transfer.total);
+        moved.set(transfer.to, (moved.get(transfer.to) ?? 0) + transfer.count);
       }
-      let kept = 1;
+      const total = list[0]?.total ?? 1;
+      let kept = total;
       const result: T[] = [];
-      for (const [to, fraction] of moved) {
-        kept -= fraction;
-        result.push(scale(item, to, fraction));
+      for (const [to, count] of moved) {
+        kept -= count;
+        result.push(scale(item, to, count / total));
       }
-      if (kept > 0) result.push(scale(item, item.sourceId, kept));
+      if (kept > 0) result.push(scale(item, item.sourceId, kept / total));
       return result;
     });
   return {
