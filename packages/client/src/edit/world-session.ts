@@ -606,6 +606,7 @@ export interface IWorldFiles {
 export interface IWorldSession extends IWorldFiles {
   ldrawExportHeader(): Promise<LdrawExportHeader>;
   view(): WorldSessionView;
+  blank(): boolean;
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
   start(edited: IEditedWorld, bundleVersion: string): Promise<void>;
@@ -4715,11 +4716,19 @@ export class WorldSession implements IWorldSession {
     const stored = await this.repository.list();
     if (stored.length !== 1 || stored[0]?.id !== current.id) return null;
     await this.sheetSetsLoaded();
-    const fresh = worldManifest(this.newWorldHeader(FIRST_WORLD_NAME), []);
-    const untouched =
-      persistedApartFromCamera(this.persisted(current).manifest) ===
-      persistedApartFromCamera(fresh);
-    return untouched ? current.id : null;
+    const saved = this.persisted(current).manifest;
+    return this.savesAsNew(saved, FIRST_WORLD_NAME) ? current.id : null;
+  }
+
+  blank(): boolean {
+    if (this.current === null) return false;
+    const { models: _models, ...saved } = this.persisted(this.current).manifest;
+    return this.savesAsNew(saved, this.current.name);
+  }
+
+  private savesAsNew(saved: WorldManifestV2, name: string): boolean {
+    const fresh = worldManifest(this.newWorldHeader(name), []);
+    return persistedApartFromCamera(saved) === persistedApartFromCamera(fresh);
   }
 
   private async replaceFirstWorld(id: string, ownName: string): Promise<string | null> {

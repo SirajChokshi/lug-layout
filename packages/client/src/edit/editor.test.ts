@@ -51901,6 +51901,90 @@ describe("BlueBrick maps", () => {
       },
     ]);
   }, 240_000);
+
+  it("leave a user's own world as it was when they go back to it before the map's parts are in", async () => {
+    const { editor, backend, container } = await storingEditor(new IDBFactory());
+    const repository = container.get(WORLD_REPOSITORY);
+    const event = container.get(EVENT_DETAILS);
+    const mine = editor.snapshot().world?.id ?? "";
+    await placer(editor, backend)(BASEPLATE, 6400, 6400);
+    editor.chooseItem(null);
+    event.edit({ ...eventDraft(event.event()), title: "My club's own show" });
+    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+
+    const opening = editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+    await vi.waitFor(() => expect(editor.snapshot().world?.name).toBe("club-square"), {
+      interval: 1,
+    });
+    expect(await editor.openWorld(mine)).toBe(true);
+    const opened = await opening;
+    await vi.waitFor(() => expect(editor.snapshot().unsavedEdits).toBe(false));
+    const read = await repository.read(mine);
+    if (!read.ok) throw new Error(issueText(read.issues));
+
+    expect({
+      opened,
+      notice: editor.snapshot().modelImport?.reason,
+      placements: read.value.manifest.placements,
+      track: read.value.manifest.track,
+      event: read.value.manifest.event?.title,
+    }).toEqual({
+      opened: false,
+      notice: "another world was opened before its parts were in, so it wasn't laid",
+      placements: 1,
+      track: 0,
+      event: "My club's own show",
+    });
+  }, 240_000);
+
+  it.each(["places a baseplate", "names the event"] as const)(
+    "keep their new world when a user %s in it and the map then can't be laid, and remove it when nothing was done in it",
+    async (edit) => {
+      const { editor, backend, container } = await storingEditor(new IDBFactory());
+      const event = container.get(EVENT_DETAILS);
+      const place = placer(editor, backend);
+      await place(BASEPLATE, 6400, 6400);
+      editor.chooseItem(null);
+      const mine = editor.snapshot().world?.name;
+      const refused = vi.spyOn(container.get(MODEL_IMPORTER), "blueBrickParts");
+      const openedWith = async (work: () => Promise<unknown>) => {
+        const parts = Promise.withResolvers<never>();
+        refused.mockReturnValueOnce(parts.promise);
+        const opening = editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+        await vi.waitFor(() => expect(refused).toHaveBeenCalled(), { timeout: 60_000 });
+        refused.mockClear();
+        await work();
+        parts.reject(new Error("the parts couldn't be laid"));
+        expect(await opening).toBe(false);
+        const { world, worlds, placements } = editor.snapshot();
+        return {
+          shown: world?.name,
+          placements,
+          worlds: worlds.map(({ name }) => name).toSorted(),
+        };
+      };
+
+      const left = await openedWith(async () => undefined);
+      const kept = await openedWith(async () => {
+        if (edit === "names the event") {
+          event.edit({ ...eventDraft(event.event()), title: "Square dance" });
+        } else {
+          await place(BASEPLATE, 0, 0);
+          editor.chooseItem(null);
+        }
+      });
+
+      expect({ left, kept }).toEqual({
+        left: { shown: mine, placements: 1, worlds: [mine] },
+        kept: {
+          shown: "club-square",
+          placements: edit === "names the event" ? 0 : 1,
+          worlds: [mine, "club-square"].toSorted(),
+        },
+      });
+    },
+    240_000,
+  );
 });
 
 const MY_SIDING_RUN = [

@@ -8522,7 +8522,9 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       return await this.landedBlueBrick(file, layout);
     } catch (error: unknown) {
-      if (this.state.world?.id === made) await this.backToWorld(left, made);
+      if (this.state.world?.id === made && this.session.blank()) {
+        await this.backToWorld(left, made);
+      }
       throw error;
     }
   }
@@ -8536,7 +8538,11 @@ export class Editor implements IEditor, IEditedWorld {
     file: ModelFileInput,
     layout: BlueBrickLayout,
   ): Promise<{ readonly reason: string | null }> {
+    const { world } = this;
     const { group, reason } = await this.blueBrickGroup(file, layout);
+    if (this.world !== world) {
+      throw new Error("another world was opened before its parts were in, so it wasn't laid");
+    }
     for (const { placeable } of group.models) this.requestMeshes(placeable);
     const placement = this.placeGroup(
       group,
