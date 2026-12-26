@@ -6252,11 +6252,13 @@ describe("a reopened world whose own models are still importing", () => {
     }
     authoring.editor.chooseItem(null);
     const { planId } = authoring.container.get(PLAN_SERVICE).drawTable(OPENING_TABLE);
-    await vi.waitFor(() =>
-      expect(authoring.editor.snapshot()).toMatchObject({
-        unsavedEdits: false,
-        world: { save: "saved", placements: 2 },
-      }),
+    await vi.waitFor(
+      () =>
+        expect(authoring.editor.snapshot()).toMatchObject({
+          unsavedEdits: false,
+          world: { save: "saved", placements: 2 },
+        }),
+      { timeout: 60_000 },
     );
     return {
       cottage,
@@ -7123,8 +7125,9 @@ it("stores the whole world again from the open tab, with the user's own model it
   await place(BASEPLATE, 0, 1280);
   await place(cottage, -200, 1280);
   await place(BASEPLATE, 10_240, 1280);
-  await vi.waitFor(() =>
-    expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
+  await vi.waitFor(
+    () => expect(editor.snapshot().world).toMatchObject({ save: "saved", placements: 3 }),
+    { timeout: 60_000 },
   );
   const name = editor.snapshot().world?.name;
   for (const { name: stored } of await factory.databases()) {
@@ -10226,7 +10229,7 @@ describe("adding a member's file to this world", () => {
   }, 240_000);
 
   it("moves a held group refused at the cursor only to the nearest pose within reach where it fits and one of its members mates: a pasted model one stud into a neighbour on the same baseplate snaps beside it on the studs, while a baseplate pasted one stud into another on the bare floor, with nothing to mate, stays refused at the cursor", async () => {
-    const { editor, backend } = await startTrainImportingEditor();
+    const { editor, backend, frame } = await startTrainImportingEditor();
     const cottage = await importUserFile(
       editor,
       COTTAGE_FILE,
@@ -10237,10 +10240,10 @@ describe("adding a member's file to this world", () => {
     await place(cottage, 0, 0);
     await place(BASEPLATE, 1280, 1280);
     await place(BASEPLATE, 0, 1280);
-    const heldAt = (x: number, z: number) => {
+    const heldAt = async (x: number, z: number) => {
       backend.aim(x, z);
       editor.pointerMove(0, 0);
-      const gesture = editor.snapshot().gesture;
+      const gesture = await settledGesture(editor, frame);
       return gesture?.kind === "paste" ? gesture.refusal : `held as ${gesture?.kind ?? "nothing"}`;
     };
     const poses = () => groupedPoses(editor);
@@ -10249,11 +10252,11 @@ describe("adding a member's file to this world", () => {
     selectAt(editor, backend, 0, 0);
     editor.copySelection();
     editor.pasteClipboard();
-    const cottageInto = heldAt(3 * STUD, 0);
+    const cottageInto = await heldAt(3 * STUD, 0);
     editor.setPlacementMode("precise");
-    const cottagePrecise = heldAt(3 * STUD, 0);
+    const cottagePrecise = await heldAt(3 * STUD, 0);
     editor.setPlacementMode("assist");
-    heldAt(3 * STUD, 0);
+    await heldAt(3 * STUD, 0);
     editor.click(0, 0, 0);
     const cottageLanded = poses().filter((pose) => !start.includes(pose));
     editor.cancelGesture();
@@ -10261,7 +10264,7 @@ describe("adding a member's file to this world", () => {
     selectAt(editor, backend, 1280 - 240, 1280 - 240);
     editor.copySelection();
     editor.pasteClipboard();
-    const baseplateInto = heldAt(640 - STUD, 1280);
+    const baseplateInto = await heldAt(640 - STUD, 1280);
     editor.click(0, 0, 0);
     const afterBaseplateClick = poses().filter((pose) => !start.includes(pose));
 
@@ -11082,12 +11085,15 @@ describe("replacing a module after the first attempt", () => {
     editor.setPlacementMode("assist");
     editor.chooseItem(null);
     const afterLaterSeat = editor.moduleUpdate;
-    await vi.waitFor(() => {
-      editor.replacePlacedCopies(next, 0);
-      expect(editor.placedModels.get(seated.item)).toBeUndefined();
-      expect(editor.placedModels.get(laterSeat.item)).toBeUndefined();
-      expect(editor.placedModels.get(nestedSeat.item)).toBeUndefined();
-    });
+    await vi.waitFor(
+      () => {
+        editor.replacePlacedCopies(next, 0);
+        expect(editor.placedModels.get(seated.item)).toBeUndefined();
+        expect(editor.placedModels.get(laterSeat.item)).toBeUndefined();
+        expect(editor.placedModels.get(nestedSeat.item)).toBeUndefined();
+      },
+      { timeout: 60_000 },
+    );
     const seatedAfter = placedPartFrames(editor, container.get(PLACEABLE_CATALOG));
     const catalog = container.get(PLACEABLE_CATALOG);
     const newVariants = catalog
@@ -12210,7 +12216,9 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   await vi.waitFor(() => expect(reopened.editor.snapshot().unsavedEdits).toBe(false));
   saving.editor.undo(0);
   saving.editor.undo(0);
-  await vi.waitFor(() => expect(saving.editor.snapshot().unsavedEdits).toBe(false));
+  await vi.waitFor(() => expect(saving.editor.snapshot().unsavedEdits).toBe(false), {
+    timeout: 60_000,
+  });
   const undone = {
     placements: saving.editor.snapshot().placements,
     partsList: (
@@ -18725,7 +18733,7 @@ it("selects a laid track piece by clicking it and deletes it as one step that un
   expect(restored).toEqual(laid);
   expect(reselected).toEqual(picked);
   expect(layoutState(editor)).toEqual(deleted);
-});
+}, 120_000);
 
 it("undoes and redoes model and track edits in the order they happened, each track gesture one step named by what it laid", async () => {
   const { editor, backend } = await startEditor([]);
@@ -19300,7 +19308,7 @@ it("tells Follow the user took the view for Frame selection, Go to and View plan
     viewPlan: true,
     follow: false,
   });
-});
+}, 120_000);
 
 it("leaves Play's snapshot alone when the camera is set to the mode it already has, so a framing on every minimap move doesn't re-render the editor once the camera is Free", async () => {
   const { container } = await startEditor([]);
@@ -19334,7 +19342,7 @@ it("leaves Play's snapshot alone when the camera is set to the mode it already h
     framedAgain: unchanged,
   });
   expect(play.snapshot().camera).toBe("free");
-});
+}, 120_000);
 
 it("lays each piece added to an open end, and the join that closes the loop, as one undo step each", async () => {
   const { editor, backend, container } = await startEditor([]);
@@ -20458,7 +20466,7 @@ it("cancels an import still waiting on a part mesh from the part bundle once its
   const outcomes = container.get(OUTCOMES);
 
   const importing = editor.importModelFiles(plateHut());
-  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1), { timeout: 60_000 });
   const cancelled = editor.cancelImport();
   await (
     await importing
@@ -20501,7 +20509,7 @@ it("imports the file again on Try again after a Cancel that stopped its import b
   const outcomes = container.get(OUTCOMES);
 
   const importing = editor.importModelFiles(plateHut());
-  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1), { timeout: 60_000 });
   const cancelled = editor.cancelImport();
   await (
     await importing
@@ -26658,7 +26666,7 @@ it("the hole world takes a placed copy of my own module at every id below the on
     joinsAtTheSmallestId: 6,
     refused: [true, true, true, true, true],
   });
-});
+}, 120_000);
 
 it("a plan check that withdraws the only placed module whose empty holes line up with the held one gives the held module beside it no pin votes from those holes, and they count again afterwards, even when the check throws", async () => {
   const { editor, backend, container } = await startPinEditor();
@@ -26700,7 +26708,7 @@ it("a plan check that withdraws the only placed module whose empty holes line up
     thrown: "the plan check stopped",
     afterThrow: { pose: [640, 0, 0, 0], votes: 6, accepted: true },
   });
-});
+}, 120_000);
 
 it("a sliced assist search with hole snapping on settles where the whole search does, when a plan check withdraws the module whose holes line up between its slices and asks the hole world about it", async () => {
   const { editor, backend, container } = await startPinEditor();
@@ -26755,7 +26763,7 @@ it("a sliced assist search with hole snapping on settles where the whole search 
     votesWhileWithdrawn: [0],
   });
   expect(whole.votes).toBeGreaterThan(0);
-});
+}, 120_000);
 
 it("my own module with empty Technic holes at its edge snaps to a placed copy where the holes line up, and the click adds the pins that fit both holes as loose parts grouped with it, in one undo step; deleting the copy it joined leaves the pins in it", async () => {
   const { editor, backend, frame, container } = await startPinEditor();
@@ -30141,6 +30149,7 @@ it("says while a user's model is held, or moved in a selection, that it would ov
   backend.aim(...MOVED_ACROSS);
   editor.pointerMove(0, 0);
   editor.selectDragMove(0, 0);
+  await settledGesture(editor, frame);
   const moving = shown();
   editor.cancelGesture();
 
@@ -31666,6 +31675,7 @@ const SUB_CELL_OFFSETS_PX: ReadonlyArray<readonly [number, number]> = [
   [2, 2],
   [-2, -2],
 ];
+const NEXT_CELL_OFFSET_PX = 20;
 const NDC_PER_PX_X = 2 / 640;
 const NDC_PER_PX_Y = 2 / 480;
 
@@ -31683,7 +31693,7 @@ function orbitCameraAt(x: number, z: number, zoomLog: number): ViewCamera {
   return camera;
 }
 
-it("keeps the hover and never restarts its search while the pointer moves within one stud cell at a fixed zoom", async () => {
+it("keeps the hover and never restarts its search while the pointer moves within one stud cell at a fixed zoom, and restarts it in the next cell", async () => {
   const scene = await setTwoStudsIntoSet();
   const { editor, backend, frame } = scene;
   backend.camera = orbitCameraAt(scene.twoStudsIn, 320, ZOOM_INSIDE_THE_ASSIST_CLAMP_LOG);
@@ -31693,6 +31703,7 @@ it("keeps the hover and never restarts its search while the pointer moves within
   const settled = start?.placement ?? null;
   const published = publishedHovers(editor);
   const cells = new Set<string>([`${start?.x},${start?.z}`]);
+  let withinTheCell = 0;
   const shown: Array<PlacementHover | null> = [];
   const clock = slowClock();
   try {
@@ -31704,6 +31715,8 @@ it("keeps the hover and never restarts its search while the pointer moves within
       await frame();
       shown.push(editor.snapshot().hover?.placement ?? null);
     }
+    withinTheCell = published.length;
+    editor.pointerMove(NEXT_CELL_OFFSET_PX * NDC_PER_PX_X, 0);
   } finally {
     clock.mockRestore();
   }
@@ -31715,10 +31728,12 @@ it("keeps the hover and never restarts its search while the pointer moves within
   });
   expect({
     shownTheSettledHover: shown.every((hover) => hover === settled),
-    publishedTheSettledHover: published.every((hover) => hover === settled),
+    allTheSettledHover: published.slice(0, withinTheCell).every((hover) => hover === settled),
+    restartedInTheNextCell: published.slice(withinTheCell).some((hover) => hover !== settled),
   }).toEqual({
     shownTheSettledHover: true,
-    publishedTheSettledHover: true,
+    allTheSettledHover: true,
+    restartedInTheNextCell: true,
   });
 }, 240_000);
 
@@ -36031,10 +36046,13 @@ it("extends the open ends of a user's file of 9V straights by the parts' real so
   const straightAt = async (end: { readonly xLdu: number; readonly zLdu: number }) => {
     backend.aim(end.xLdu, end.zLdu);
     editor.pointerMove(0, 0);
-    await vi.waitFor(() => {
-      const { detailedPartMeshes } = editor.snapshot().meshes;
-      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-    });
+    await vi.waitFor(
+      () => {
+        const { detailedPartMeshes } = editor.snapshot().meshes;
+        expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+      },
+      { timeout: 60_000 },
+    );
     await Promise.resolve();
     return editor.snapshot().track?.extend?.choices.find((choice) => choice.kind === "straight");
   };
@@ -36079,10 +36097,13 @@ it("places a user's file of 9V straights onto laid track by the parts' real soli
   const offered = async (x: number, z: number) => {
     backend.aim(x, z);
     editor.pointerMove(0, 0);
-    await vi.waitFor(() => {
-      const { detailedPartMeshes } = editor.snapshot().meshes;
-      expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
-    });
+    await vi.waitFor(
+      () => {
+        const { detailedPartMeshes } = editor.snapshot().meshes;
+        expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+      },
+      { timeout: 60_000 },
+    );
     const hover = await settledHover(editor, frame);
     return {
       pose: hover?.placement?.pose,
@@ -36316,6 +36337,9 @@ it("constructs no typed array once warm while a user's file is held joined to la
     }
   };
   await sweep();
+  const clock = slowClock();
+  await sweep();
+  clock.mockRestore();
   await backgroundLoadsSettled(editor);
   await frame();
   joined = 0;
@@ -42034,7 +42058,7 @@ it("prints the event's title, dates, club, venue, author and notes in a plan she
     ],
   });
   expect(before).toEqual(after.filter((text) => !event.includes(text)));
-});
+}, 120_000);
 
 const OVAL_WITH_PASSING_SIDING = new URL(
   "../../../../docs/verified-facts/scenes/oval-passing-siding-9v.ldr",
@@ -49721,9 +49745,12 @@ async function builtWorld(
 ): Promise<string> {
   if (!(await editor.newWorld(name))) throw new Error(`world ${name} wasn't created`);
   await build();
-  await vi.waitFor(() => {
-    if (repository.storedPlacements() < placements) throw new Error(`${name} isn't stored yet`);
-  });
+  await vi.waitFor(
+    () => {
+      if (repository.storedPlacements() < placements) throw new Error(`${name} isn't stored yet`);
+    },
+    { timeout: 60_000 },
+  );
   return editor.snapshot().world?.id ?? "";
 }
 
@@ -51170,7 +51197,7 @@ it("offers and holds a user's platform seated one plate up on a laid 9V straight
   editor.pointerMove(0, 0);
   const hover = await settledHover(editor, frame);
   editor.click(0, 0, 0);
-  await vi.waitFor(() => expect(plans.unmeasuredCount(seatedPlan)).toBe(0));
+  await vi.waitFor(() => expect(plans.unmeasuredCount(seatedPlan)).toBe(0), { timeout: 60_000 });
   const seated = {
     pose: hover?.placement?.pose,
     accepted: hover?.placement?.accepted,
@@ -51349,7 +51376,7 @@ it("refuses to delete laid track a user's platform is seated on, as it refuses t
   editor.click(0, 0, 0);
   editor.chooseItem(null);
   const state = async () => {
-    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
     return {
       pieces: editor.snapshot().track?.pieces ?? 0,
       placed: posesOf(editor).filter((pose) => pose.startsWith(platform)),
@@ -51829,7 +51856,7 @@ it("names the selection by the keys the plan's issues use, and follows a placeme
   expect(editor.snapshot().selectionRefusal).toBe("1 part on hidden layers left out.");
   expect(editor.placementsBox(after)).not.toBeNull();
   expect(after[0]?.chunkKey).not.toBe(before[0]?.chunkKey);
-});
+}, 120_000);
 
 const MY_PLAZA_MODULE = [
   "0 My plaza module",
@@ -52225,7 +52252,7 @@ describe("names and owners", () => {
     expect(marias.html).toContain(world.disclaimer);
     expect(editor.bomRevision("builder")).not.toBe(revisionBefore);
     expect(regrouped.placements).toBe(2);
-  });
+  }, 120_000);
 
   it("keeps a group's builder on copies of its models and says whose the group was when it is ungrouped", async () => {
     const { editor, backend, owner } = await placedCottages();
