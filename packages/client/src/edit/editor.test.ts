@@ -27200,6 +27200,33 @@ it("finishes a click on my own module queued while the hole world loads before a
   });
 }, 240_000);
 
+it("puts down a track tool picked while a click on my own module waits for the hole world once that click settles, keeps my module held when no track was picked, and keeps a track tool picked after it", async () => {
+  const trackPicked = await afterQueuedClick((editor) => {
+    editor.chooseItem(TRACK_ITEM_ID);
+    editor.putDownTrack();
+  });
+  const moduleKept = await afterQueuedClick((editor) => editor.putDownTrack());
+  const trackAfter = await afterQueuedClick((editor) => {
+    editor.putDownTrack();
+    editor.chooseItem(TRACK_ITEM_ID);
+  });
+
+  const { module } = trackPicked;
+  const settled = (after: (typeof trackPicked)["after"]) => ({
+    module,
+    queued: true,
+    heldMeanwhile: module,
+    placed: [`${module} 0,0 y0`],
+    refusedClicks: 0,
+    after,
+  });
+  expect({ trackPicked, moduleKept, trackAfter }).toEqual({
+    trackPicked: settled({ activeItem: null, mode: "select", placementModeOverride: false }),
+    moduleKept: settled({ activeItem: module, mode: "place", placementModeOverride: false }),
+    trackAfter: settled({ activeItem: TRACK_ITEM_ID, mode: "track", placementModeOverride: false }),
+  });
+}, 240_000);
+
 it("runs clicks made on my own module while one waits for the hole world in order once it loads, each placing or refused as a click made then: the queue shows the first until it resolves, a second click on the same spot is refused against the module the first placed, and the third places last", async () => {
   const { editor, module, clickAt, holeWorldLoaded } =
     await holdingMyModuleWhileTheHoleWorldLoads();

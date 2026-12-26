@@ -1786,6 +1786,32 @@ describe("palette drag", () => {
     drag.drop(0, 0, 0);
     expect(placedItems(editor)).toEqual([GREEN_BASEPLATE]);
   }, 120_000);
+
+  it("gives back the track tool picked before a palette drop unless the track tool was put down while the dropped item loaded, and still gives back a model picked before", async () => {
+    const dropAcross = async (before: string, putDown: boolean) => {
+      const { container, editor, backend } = await startEditor();
+      const drag = container.get(PALETTE_DRAG);
+      await chosen(editor, before);
+      backend.aim(0, 0);
+      drag.start(GREEN_BASEPLATE);
+      const pending = editor.snapshot().pendingItem;
+      drag.drop(0, 0, 0);
+      drag.end();
+      if (putDown) editor.putDownTrack();
+      await vi.waitFor(() => expect(placedItems(editor)).toEqual([GREEN_BASEPLATE]));
+      await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(GREEN_BASEPLATE));
+      return { pending, mode: editor.snapshot().mode };
+    };
+
+    const kept = await dropAcross(TRACK_ITEM_ID, false);
+    const putDown = await dropAcross(TRACK_ITEM_ID, true);
+    const modelKept = await dropAcross(CROSSROADS, true);
+    expect({ kept, putDown, modelKept }).toEqual({
+      kept: { pending: GREEN_BASEPLATE, mode: "track" },
+      putDown: { pending: GREEN_BASEPLATE, mode: "select" },
+      modelKept: { pending: GREEN_BASEPLATE, mode: "place" },
+    });
+  }, 120_000);
 });
 
 describe("hotbar", () => {
