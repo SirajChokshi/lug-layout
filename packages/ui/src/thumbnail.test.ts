@@ -1,5 +1,5 @@
 import type { IPaletteThumbnails, PaletteThumbnailsView } from "@brr/client";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Thumbnail, ThumbnailsContext } from "./thumbnail.tsx";
@@ -21,7 +21,7 @@ function shown(): string | null | undefined {
 }
 
 function drawnAs(view: PaletteThumbnailsView): IPaletteThumbnails {
-  return { subscribe: () => () => {}, snapshot: () => view, request: () => {} };
+  return { subscribe: () => () => {}, snapshot: () => view, request: () => () => {} };
 }
 
 beforeEach(() => vi.stubGlobal("IntersectionObserver", UnseenObserver));
@@ -62,4 +62,45 @@ it("shows a blueprint's plan sketch in its tile while its picture hasn't been dr
   rerender(tile({ urls: new Map([[OVAL, OVAL_PREVIEW]]), failed: new Set() }));
 
   expect({ waiting, drawn: shown() }).toEqual({ waiting: OVAL_SKETCH, drawn: OVAL_PREVIEW });
+});
+
+it("asks for a preview while its row is in view and lets go of it when the row scrolls away", () => {
+  const observers: ViewObserver[] = [];
+  class ViewObserver {
+    constructor(private readonly report: IntersectionObserverCallback) {
+      observers.push(this);
+    }
+    observe(): void {}
+    disconnect(): void {}
+    show(isIntersecting: boolean): void {
+      act(() =>
+        this.report(
+          [{ isIntersecting } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        ),
+      );
+    }
+  }
+  vi.stubGlobal("IntersectionObserver", ViewObserver);
+  const calls: string[] = [];
+  const thumbnails: IPaletteThumbnails = {
+    ...drawnAs({ urls: new Map(), failed: new Set() }),
+    request: (id) => {
+      calls.push(`show ${id}`);
+      return () => calls.push(`hide ${id}`);
+    },
+  };
+  render(
+    createElement(
+      ThumbnailsContext,
+      { value: thumbnails },
+      createElement(Thumbnail, { item: { id: WALL, thumbnail: null } }),
+    ),
+  );
+  const row = observers.at(-1);
+  row?.show(true);
+  row?.show(false);
+  row?.show(true);
+
+  expect(calls).toEqual([`show ${WALL}`, `hide ${WALL}`, `show ${WALL}`]);
 });

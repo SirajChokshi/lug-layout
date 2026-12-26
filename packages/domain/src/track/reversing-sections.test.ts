@@ -12,9 +12,9 @@ import {
   blockPlacements,
   cycleBlocks,
   randomTopology,
-  seeded,
   type Topology,
 } from "./track-topology.test-support.ts";
+import { lcg } from "../random.test-support.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 
 const kernel = freshLayoutKernel();
@@ -319,7 +319,7 @@ function turnsOn(topology: Topology, end: number, cycle: number): boolean {
 }
 
 it("reports exactly the blocks of track that hold an odd cycle of routes and joins, on any topology, turning where one of their odd cycles passes from route to route", () => {
-  const next = seeded(20261127);
+  const next = lcg(20261127);
   const finder = new ReversingSectionFinder();
   let reversing = 0;
   let trials = 0;

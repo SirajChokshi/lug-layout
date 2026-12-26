@@ -255,23 +255,10 @@ export class LibraryPartIndex {
 
   search(query: LibraryQuery, limit: number, excluded: ReadonlySet<string>): LibraryPartMatches {
     if (!query.includesAnything) return { hits: [], total: 0 };
-    const ranked: Ranked[] = [];
-    for (let i = 0; i < this.parts.length; i++) {
-      const part = this.parts[i];
-      if (part === undefined || excluded.has(part.id)) continue;
-      const match = this.match(i, part, query.terms);
-      if (match !== null) ranked.push(match);
-    }
-    const unplaceable = ({ part }: Ranked): number =>
-      Number(this.parts[part]?.unplaceable === true);
-    ranked.sort(
-      (a, b) =>
-        unplaceable(a) - unplaceable(b) ||
-        b.score - a.score ||
-        (this.parts[b.part]?.uses ?? 0) - (this.parts[a.part]?.uses ?? 0) ||
-        (this.titleWords[a.part] ?? 0) - (this.titleWords[b.part] ?? 0) ||
-        a.part - b.part,
-    );
+    const asTyped = this.ranked(query.terms, excluded);
+    const ranked = asTyped.some(({ quality }) => quality === "exact")
+      ? asTyped
+      : this.withCompounds(query, asTyped, excluded);
     return {
       hits: ranked.slice(0, limit).flatMap(({ part, colors, quality }) => {
         const view = this.parts[part];
@@ -279,6 +266,42 @@ export class LibraryPartIndex {
       }),
       total: ranked.length,
     };
+  }
+
+  private withCompounds(
+    query: LibraryQuery,
+    asTyped: ReadonlyArray<Ranked>,
+    excluded: ReadonlySet<string>,
+  ): ReadonlyArray<Ranked> {
+    const found = new Map<number, Ranked>();
+    const compounded = query.compounds.flatMap((terms) => this.ranked(terms, excluded));
+    for (const match of [...compounded, ...asTyped]) {
+      if (!found.has(match.part)) found.set(match.part, match);
+    }
+    return [...found.values()];
+  }
+
+  private ranked(
+    terms: ReadonlyArray<QueryTerm>,
+    excluded: ReadonlySet<string>,
+  ): ReadonlyArray<Ranked> {
+    const ranked: Ranked[] = [];
+    for (let i = 0; i < this.parts.length; i++) {
+      const part = this.parts[i];
+      if (part === undefined || excluded.has(part.id)) continue;
+      const match = this.match(i, part, terms);
+      if (match !== null) ranked.push(match);
+    }
+    const unplaceable = ({ part }: Ranked): number =>
+      Number(this.parts[part]?.unplaceable === true);
+    return ranked.toSorted(
+      (a, b) =>
+        unplaceable(a) - unplaceable(b) ||
+        b.score - a.score ||
+        (this.parts[b.part]?.uses ?? 0) - (this.parts[a.part]?.uses ?? 0) ||
+        (this.titleWords[a.part] ?? 0) - (this.titleWords[b.part] ?? 0) ||
+        a.part - b.part,
+    );
   }
 
   private ownScore(index: number, term: QueryTerm): number {

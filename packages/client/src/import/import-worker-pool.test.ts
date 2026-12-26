@@ -1,14 +1,19 @@
 import type {
   FlushBakesRequest,
   ImportResult,
+  ImportWorkerBundleParts,
   ImportWorkerPlaced,
   ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
+  ModelTableRequest,
+  ModelTableResponse,
   PlacedImport,
   ThumbnailRequest,
   UseCompilerRequest,
+  UseLayoutModuleRequest,
 } from "@brr/import";
+import type { StagedModelTable } from "@brr/domain";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
@@ -27,6 +32,8 @@ type Sent = RpcEnvelope<
   | UseCompilerRequest
   | FlushBakesRequest
   | BakeHelperHandoff
+  | UseLayoutModuleRequest
+  | ModelTableRequest
 >;
 
 const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
@@ -57,8 +64,11 @@ class FakeWorker extends EventTarget {
     return this.received.filter((message) => message.body.kind === "thumbnail");
   }
 
-  answer(request: Sent, body: ImportWorkerResponse | ImportWorkerProgress): void {
-    const reply: RpcEnvelope<ImportWorkerResponse | ImportWorkerProgress> = {
+  answer(
+    request: Sent,
+    body: ImportWorkerResponse | ImportWorkerProgress | ModelTableResponse,
+  ): void {
+    const reply: RpcEnvelope<ImportWorkerResponse | ImportWorkerProgress | ModelTableResponse> = {
       protocol: IMPORT_PROTOCOL.name,
       version: IMPORT_PROTOCOL.version,
       id: request.id + 1_000,
@@ -68,14 +78,15 @@ class FakeWorker extends EventTarget {
     this.dispatchEvent(new MessageEvent("message", { data: reply }));
   }
 
-  notify(body: ImportWorkerPlaced | ImportWorkerProgress): void {
-    const notice: RpcEnvelope<ImportWorkerPlaced | ImportWorkerProgress> = {
-      protocol: IMPORT_PROTOCOL.name,
-      version: IMPORT_PROTOCOL.version,
-      id: 2_000,
-      replyTo: 0,
-      body,
-    };
+  notify(body: ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts): void {
+    const notice: RpcEnvelope<ImportWorkerPlaced | ImportWorkerProgress | ImportWorkerBundleParts> =
+      {
+        protocol: IMPORT_PROTOCOL.name,
+        version: IMPORT_PROTOCOL.version,
+        id: 2_000,
+        replyTo: 0,
+        body,
+      };
     this.dispatchEvent(new MessageEvent("message", { data: notice }));
   }
 
@@ -84,7 +95,10 @@ class FakeWorker extends EventTarget {
   }
 }
 
-function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
+function poolOfFakes(
+  compiler: EngineModuleSource = { bytes: EMPTY_MODULE },
+  layout: EngineModuleSource = null,
+) {
   const started: FakeWorker[] = [];
   const container = new Container();
   container.load(
@@ -92,7 +106,7 @@ function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       importBakeHelpers: HELPERS,
-      ...(compiler === null ? {} : { engine: { layout: null, compiler, sim: null } }),
+      ...(compiler === null ? {} : { engine: { layout, compiler, sim: null } }),
       createImportWorker: () => {
         const worker = new FakeWorker();
         started.push(worker);
@@ -102,8 +116,13 @@ function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
   );
   const live = () => started.filter((worker) => !worker.terminated);
   const primary = () => {
-    const [found] = live().filter((worker) => !worker.serves());
+    const [found] = live().filter((worker) => !worker.serves() && worker.thumbnails().length === 0);
     if (!found) throw new Error("the pool has no primary");
+    return found;
+  };
+  const artist = () => {
+    const found = live().find((worker) => worker.thumbnails().length > 0);
+    if (!found) throw new Error("no worker was asked for a thumbnail");
     return found;
   };
   const serving = () => live().filter((worker) => worker.serves());
@@ -111,6 +130,7 @@ function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
     pool: container.get(IMPORT_WORKER_POOL),
     started,
     primary,
+    artist,
     serving,
     compiledCompiler: () => container.get(ENGINE_MODULES).module("compiler"),
   };
@@ -193,6 +213,38 @@ it("rejects the import in flight when the primary crashes, and runs the next one
   await expect(nextImport).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
 });
 
+function staged(): StagedModelTable {
+  return {
+    words: new Uint32Array(1),
+    floats: new Float64Array(1),
+  } as unknown as StagedModelTable;
+}
+
+function tableRequest(worker: FakeWorker | undefined): Sent | undefined {
+  return worker?.received.find((message) => message.body.kind === "modelTable");
+}
+
+it("rejects the model table in flight when the table worker crashes, terminates that worker, and builds the next table on a fresh one", async () => {
+  const { pool, started } = poolOfFakes({ bytes: EMPTY_MODULE }, { bytes: EMPTY_MODULE });
+
+  const crashed = pool.modelTable(staged());
+  await vi.waitFor(() => expect(tableRequest(started[0])).toBeDefined());
+  started[0]?.crash("the table worker ran out of memory");
+
+  await expect(crashed).rejects.toThrow("the table worker ran out of memory");
+  expect(started[0]?.terminated).toBe(true);
+  const next = pool.modelTable(staged());
+  await vi.waitFor(() => expect(tableRequest(started[1])).toBeDefined());
+  expect(started[1]?.received.map(({ body }) => body.kind)).toEqual([
+    "useLayoutModule",
+    "modelTable",
+  ]);
+  const out = Uint32Array.of(0, 0, 0, 0, 0);
+  started[1]?.answer(tableRequest(started[1]) as Sent, { kind: "modelTable", out });
+  await expect(next).resolves.toBe(out);
+  expect(started.map((worker) => worker.terminated)).toEqual([true, false]);
+});
+
 function described(error: unknown): string {
   if (error instanceof PartLibraryUnanswered) return `unanswered ${error.part}`;
   if (error instanceof PartLibraryUnserved) {
@@ -258,6 +310,23 @@ it("cancelling stops a hung import and the one queued behind it, terminates the 
   await expect(next).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
 });
 
+function heldDownload() {
+  const download = Promise.withResolvers<Response>();
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    return download.promise;
+  });
+  return { download, asked };
+}
+
+function settledText(request: Promise<unknown>): Promise<string> {
+  return request.then(
+    () => "answered",
+    (error: unknown) => String(error),
+  );
+}
+
 it("settles the pool's other requests in flight when an import is cancelled, as a crash does, instead of leaving them waiting on the worker it stopped", async () => {
   const { pool, primary } = poolOfFakes();
   const hung = pool.run(run, []);
@@ -266,13 +335,7 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
     pool.rollingDiagnostics({ baseUrl: "unused", index: "unused" } as never, ["3001"]),
     pool.layoutParts({ fileName: "my-yard.ldr", text: "" } as never),
     pool.studioSource({ fileName: "my-yard.io", bytes: new Uint8Array() } as never),
-    pool.thumbnail({ meshes: [] } as never, []),
-  ].map((request) =>
-    request.then(
-      () => "answered",
-      (error: unknown) => String(error),
-    ),
-  );
+  ].map(settledText);
 
   pool.cancelImports();
 
@@ -281,17 +344,11 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
     expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),
-    expect.stringContaining("the import was cancelled"),
   ]);
 });
 
 it("never starts an import cancelled while the app's compiler is still downloading", async () => {
-  const download = Promise.withResolvers<Response>();
-  const asked: string[] = [];
-  vi.stubGlobal("fetch", (url: string) => {
-    asked.push(url);
-    return download.promise;
-  });
+  const { download, asked } = heldDownload();
   const { pool, started } = poolOfFakes({ url: COMPILER_URL });
   const cancelled = pool.run(run, []);
   await vi.waitFor(() => expect(asked).toEqual([COMPILER_URL]));
@@ -304,22 +361,12 @@ it("never starts an import cancelled while the app's compiler is still downloadi
 });
 
 it("never sends a layout or Studio request cancelled while the app's compiler is still downloading", async () => {
-  const download = Promise.withResolvers<Response>();
-  const asked: string[] = [];
-  vi.stubGlobal("fetch", (url: string) => {
-    asked.push(url);
-    return download.promise;
-  });
+  const { download, asked } = heldDownload();
   const { pool, started } = poolOfFakes({ url: COMPILER_URL });
   const cancelled = [
     pool.layoutParts({ fileName: "my-yard.ldr", text: "" } as never),
     pool.studioSource({ fileName: "my-yard.io", bytes: new Uint8Array() } as never),
-  ].map((request) =>
-    request.then(
-      () => "answered",
-      (error: unknown) => String(error),
-    ),
-  );
+  ].map(settledText);
   await vi.waitFor(() => expect(asked).toEqual([COMPILER_URL]));
 
   pool.cancelImports();
@@ -356,22 +403,65 @@ it("hands each import only the progress its own worker request posted, and none 
   expect(heard).toEqual(["3 of 40", "12 of 57"]);
 });
 
+it("hands each import only the bundle parts its own worker request named, and none after its result", async () => {
+  const { pool, primary } = poolOfFakes();
+  const heard: Array<ReadonlyArray<string>> = [];
+  const running = pool.run(run, [], undefined, undefined, (partIds) => heard.push(partIds));
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  const [request] = primary().imports();
+  if (request?.body.kind !== "import") throw new Error("no import request");
+  const { ticket } = request.body;
+  primary().notify({ kind: "bundleParts", ticket: ticket + 1, partIds: ["stale"] });
+  primary().notify({ kind: "bundleParts", ticket, partIds: ["a", "b"] });
+  primary().answer(request, imported(0));
+  await running;
+  primary().notify({ kind: "bundleParts", ticket, partIds: ["late"] });
+
+  expect(heard).toEqual([["a", "b"]]);
+});
+
 const thumbnailScene = { scene: {}, colors: [] } as unknown as Omit<ThumbnailRequest, "kind">;
 
 it("keeps a thumbnail waiting through an import's progress notices, and refuses progress sent as a thumbnail's reply", async () => {
-  const { pool, primary } = poolOfFakes();
+  const { pool, artist } = poolOfFakes();
   const answered = pool.thumbnail(thumbnailScene, []);
   const misanswered = pool.thumbnail(thumbnailScene, []).catch(described);
-  await vi.waitFor(() => expect(primary().thumbnails()).toHaveLength(2));
-  const [first, second] = primary().thumbnails();
+  await vi.waitFor(() => expect(artist().thumbnails()).toHaveLength(2));
+  const [first, second] = artist().thumbnails();
   if (!first || !second) throw new Error("no thumbnail requests");
-  primary().notify({ kind: "progress", ticket: 1, resolved: 3, total: 40 });
-  primary().answer(first, { kind: "thumbnail", url: "data:image/png;base64,AA==" });
-  primary().answer(second, { kind: "progress", ticket: 1, resolved: 4, total: 40 });
+  artist().notify({ kind: "progress", ticket: 1, resolved: 3, total: 40 });
+  artist().answer(first, { kind: "thumbnail", url: "data:image/png;base64,AA==" });
+  artist().answer(second, { kind: "progress", ticket: 1, resolved: 4, total: 40 });
 
   expect({ answered: await answered, misanswered: await misanswered }).toEqual({
     answered: "data:image/png;base64,AA==",
     misanswered: "other the import worker answered a thumbnail request with progress",
+  });
+});
+
+it("draws thumbnails on a worker of their own, so an import never waits behind one, cancelling an import leaves them drawing, and a thumbnail that crashes its worker leaves the import running", async () => {
+  const { pool, primary, artist } = poolOfFakes();
+  const drawn = pool.thumbnail(thumbnailScene, []);
+  const cancelled = pool.run(run, []).catch(described);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  pool.cancelImports();
+  artist().answer(artist().thumbnails()[0] as Sent, { kind: "thumbnail", url: "a picture" });
+  const crashing = pool.thumbnail(thumbnailScene, []).catch(described);
+  const running = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  artist().crash("out of memory");
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+
+  expect({
+    drawn: await drawn,
+    cancelled: await cancelled,
+    crashed: await crashing,
+    imported: (await running).report.bakeHelpersFailed,
+  }).toEqual({
+    drawn: "a picture",
+    cancelled: expect.stringContaining("the import was cancelled"),
+    crashed: expect.stringContaining("out of memory"),
+    imported: 0,
   });
 });
 

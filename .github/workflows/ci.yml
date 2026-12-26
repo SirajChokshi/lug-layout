@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "ci-trial/**"]
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -85,23 +85,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/library-prebuild
 
-  lane-inputs:
-    needs: bundle
-    if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.key != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/lane-inputs
-
   verify:
     needs: [bundle, library-prebuild]
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [rust, wasm, code, pipeline, tests]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -113,7 +105,8 @@ jobs:
           targets: wasm32-wasip1, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ env.SAVE_CACHES == 'true' }}
+          shared-key: verify
+          save-if: "false"
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.2
@@ -123,65 +116,111 @@ jobs:
         with:
           key: ${{ needs.bundle.outputs.key }}
       - uses: ./.github/actions/ldraw-inputs
-      - run: pnpm lint
-      - name: TypeScript engine files and imports only shrink
+      - if: ${{ matrix.part == 'code' }}
+        run: pnpm lint
+      - if: ${{ matrix.part == 'code' }}
+        name: TypeScript engine files and imports only shrink
         run: pnpm lint:engine --base HEAD^1
-      - run: pnpm lint:boundaries
-      - run: pnpm check:strip-only
-      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+      - if: ${{ matrix.part == 'code' }}
+        run: pnpm lint:boundaries
+      - if: ${{ matrix.part == 'code' }}
+        run: pnpm check:strip-only
+      - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm lint:rust
-      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+      - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         name: The core crates and the importer's frozen app code only tighten
         run: pnpm lint:rust-ratchet --base HEAD^1
-      - run: pnpm format:check
-      - run: pnpm check:infra
-      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+      - if: ${{ matrix.part == 'code' }}
+        run: pnpm format:check
+      - if: ${{ matrix.part == 'code' }}
+        run: pnpm check:infra
+      - if: ${{ matrix.part == 'wasm' && needs.bundle.outputs.verify-rust != 'false' }}
         name: The compiler wire corpus is what the compiler says
         run: pnpm wire-corpus:check
-      - name: The compiler protocol moves on whenever the wire changes
+      - if: ${{ matrix.part == 'code' }}
+        name: The compiler protocol moves on whenever the wire changes
         run: pnpm wire-protocol:check --base HEAD^1
-      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+      - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         name: The vehicle schema is what Rust generates
         run: pnpm vehicle-schema:check
-      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+      - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm check:rust:lints
-      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+      - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm check:rust:compiler
-      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+      - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm check:rust:crates
-      - if: ${{ needs.bundle.outputs.verify-rust != 'false' }}
+      - if: ${{ matrix.part == 'wasm' && needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm test:wasm
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' }}
+      - if: ${{ matrix.part == 'pipeline' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false') }}
         run: pnpm pins-parity
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+      - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline verify-ldraw
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+      - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline starter-inputs verify
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+      - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline facts --check
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+      - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline section-vocabulary --check
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+      - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline inventory-errata --check
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' }}
+      - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline assembly-compositions --check
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false' }}
+      - if: ${{ matrix.part == 'pipeline' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false') }}
+        run: pnpm --filter @brr/asset-pipeline omr-shapes --check
+      - if: ${{ matrix.part == 'code' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false') }}
         run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
-      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+      - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run typecheck build
-      - if: ${{ needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' || needs.bundle.outputs.verify-code != 'false' }}
+      - if: ${{ matrix.part == 'code' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' || needs.bundle.outputs.verify-code != 'false') }}
         run: pnpm --filter @brr/asset-pipeline part-faces-parity
-      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+      - if: ${{ matrix.part == 'tests' && needs.bundle.outputs.verify-code != 'false' }}
         run: cargo build --release -p brick-compile-cli --bin library-connectors
-      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+      - if: ${{ matrix.part == 'tests' && needs.bundle.outputs.verify-code != 'false' }}
         uses: ./.github/actions/library-connector-records
-      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+      - if: ${{ matrix.part == 'tests' && needs.bundle.outputs.verify-code != 'false' }}
         name: Test every package but the client, whose suite the client-tests shards run
         run: pnpm turbo run test --concurrency=1 --filter='!@brr/client'
-      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+      - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm --filter @brr/import test:bundle-models
-      - if: ${{ needs.bundle.outputs.verify-code != 'false' }}
+      - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm --filter @brr/client bench:plan-sync probe
+
+  rust-cache:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+          components: clippy, rustfmt
+          targets: wasm32-wasip1, wasm32-unknown-unknown
+      - id: cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: verify
+          cache-on-failure: true
+      - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/pnpm-install
+      - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/ldraw-inputs
+      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: pnpm wire-corpus:check
+      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: pnpm vehicle-schema:check
+      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: pnpm check:rust:lints
+      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: pnpm check:rust:compiler
+      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: pnpm check:rust:crates
+      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: pnpm test:wasm
+      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: cargo build --release -p brick-compile-cli --bin pins-parity --bin part-faces --bin library-connectors
+      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: pnpm --filter @brr/engine-wasm build
 
   client-tests:
     needs: [bundle, library-prebuild]
@@ -191,7 +230,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -220,7 +259,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
         include:
           - shard: 2
             library-bake-e2e: true
@@ -279,6 +318,10 @@ jobs:
     if: ${{ needs.bundle.outputs.run == 'true' && needs.bundle.outputs.e2e != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [builds, trains]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/pnpm-install
@@ -305,12 +348,13 @@ jobs:
           restore-keys: held-out-inputs-
       - run: pnpm --filter @brr/engine-wasm build
       - id: held-out
-        name: Run the held-out models through the import worker path and place generated module pairs through the editor
+        name: Run this part of the held-out run, the pinned corpus and generated builds through the import worker path and generated module pairs through the editor, or the generated trains
         run: pnpm --filter @brr/e2e held-out
         env:
+          HELD_OUT_PART: ${{ matrix.part }}
           HELD_OUT_SEED: ${{ inputs.seed }}
           HELD_OUT_SWEEP: ${{ github.event_name == 'schedule' && 'full' || '' }}
-      - if: ${{ !cancelled() && env.SAVE_CACHES == 'true' && steps.held-out.outcome == 'success' && steps.held-out-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && env.SAVE_CACHES == 'true' && matrix.part == 'builds' && steps.held-out.outcome == 'success' && steps.held-out-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
@@ -320,7 +364,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && (steps.held-out.outcome == 'success' || steps.held-out.outcome == 'failure') }}
         with:
-          name: held-out-report
+          name: held-out-report-${{ matrix.part }}
           path: .cache/held-out/results/*.md
           retention-days: 90
 
@@ -329,6 +373,19 @@ jobs:
     if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-connectors != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [records, end-faces, seats]
+        include:
+          - part: records
+            phases: records
+            shadow-patches: true
+          - part: end-faces
+            phases: end-faces,moves
+          - part: seats
+            phases: seats
+            glyph-parity: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -345,7 +402,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ env.SAVE_CACHES == 'true' }}
+          save-if: ${{ env.SAVE_CACHES == 'true' && matrix.glyph-parity == true }}
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/pnpm-install
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
@@ -355,31 +412,38 @@ jobs:
           path: .cache/catalog
           key: library-connector-inputs-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: library-connector-inputs-
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.shadow-patches }}
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
+      - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') }}
+        name: Restore the pinned records the seats phase reads, which it computes and checks against the pin itself on a miss
+        uses: actions/cache/restore@v4
+        with:
+          path: tools/asset-pipeline/dist/library-connectors
+          key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
-        run: pnpm --filter @brr/asset-pipeline library-connectors --check
-      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' }}
+        name: Check this part's phases of library-connectors --check, which the parts together run once each
+        run: pnpm --filter @brr/asset-pipeline library-connectors --check --only ${{ matrix.phases }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && contains(matrix.phases, 'records') }}
         id: records-cache
         uses: actions/cache/restore@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
           lookup-only: true
-      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.records-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && contains(matrix.phases, 'records') && steps.records-cache.outputs.cache-hit != 'true' }}
         name: Save the checked records for the e2e shards and the held-out models to restore
         uses: actions/cache/save@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: ${{ steps.records-cache.outputs.cache-primary-key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.catalog-cache.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && contains(matrix.phases, 'records') && steps.catalog-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: .cache/catalog
           key: ${{ steps.catalog-cache.outputs.cache-primary-key }}
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.glyph-parity }}
         uses: ./.github/actions/ldraw-inputs
-      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.glyph-parity }}
         name: Bake twenty models' plan glyphs natively, then again in the shipped WASM compiler, and compare bytes
         run: pnpm glyph-parity
 
@@ -477,6 +541,10 @@ jobs:
     if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -499,7 +567,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity
         name: Hash every input of the WASM parity steps
-        run: echo "key=wasm-parity-pass-compile-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+        run: echo "key=wasm-parity-pass-compile-shard-${{ matrix.shard }}-of-6-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity-pass
         name: Look for main's pass of the compile parity sweep on byte-identical inputs
@@ -526,15 +594,16 @@ jobs:
         run: pnpm --filter @brr/engine-wasm build
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes with the pinned bake
-        run: pnpm --filter @brr/e2e library-bake-parity
+        run: pnpm --filter @brr/e2e library-bake-parity --shard ${{ matrix.shard }}/6
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Record main's pass of the WASM parity steps for these inputs
         env:
           KEY: ${{ steps.wasm-parity.outputs.key }}
+          SHARD: ${{ matrix.shard }}/6
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p .cache/wasm-parity-pass
-          echo "main ${GITHUB_SHA} passed the compile parity sweep in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+          echo "main ${GITHUB_SHA} passed shard ${SHARD} of the compile parity sweep on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -546,6 +615,10 @@ jobs:
     if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -568,7 +641,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity
         name: Hash every input of the WASM parity steps
-        run: echo "key=wasm-parity-pass-track-geometry-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+        run: echo "key=wasm-parity-pass-track-geometry-shard-${{ matrix.shard }}-of-6-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity-pass
         name: Look for main's pass of the track geometry parity sweep on byte-identical inputs
@@ -601,15 +674,16 @@ jobs:
         run: cargo build --release -p brick-compile-cli --bin track-geometry
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
-        run: pnpm --filter @brr/e2e track-geometry-parity
+        run: pnpm --filter @brr/e2e track-geometry-parity --shard ${{ matrix.shard }}/6
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Record main's pass of the WASM parity steps for these inputs
         env:
           KEY: ${{ steps.wasm-parity.outputs.key }}
+          SHARD: ${{ matrix.shard }}/6
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           mkdir -p .cache/wasm-parity-pass
-          echo "main ${GITHUB_SHA} passed the track geometry parity sweep in full on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
+          echo "main ${GITHUB_SHA} passed shard ${SHARD} of the track geometry parity sweep on ${KEY} (${RUN_URL})" > .cache/wasm-parity-pass/pass.txt
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:

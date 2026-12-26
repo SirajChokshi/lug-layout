@@ -1,7 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, TRACK_ITEM, type Pose } from "./editor-page.ts";
+import { EditorPage, fileChooserOpenedBy, TRACK_ITEM, type Pose } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -43,9 +43,15 @@ async function tabTo(page: Page, selector: string): Promise<void> {
   throw new Error(`Tab never reached ${selector}`);
 }
 
+async function expectCursorAimed(page: Page): Promise<void> {
+  await expect(page.locator("#layout")).toBeFocused();
+  await expect(page.locator(".tool-hud")).toContainText("hide the cursor");
+}
+
 async function expectHeld(page: Page, item: string): Promise<void> {
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", item);
   await expect(page.locator("#edit-state")).toHaveAttribute("data-held-tables", "ready");
+  await expectCursorAimed(page);
 }
 
 async function holdFromLibrary(page: Page, item: string): Promise<void> {
@@ -120,11 +126,6 @@ test("a held part is moved, turned and placed with the keyboard alone, from a li
 
 const OTHER_BASEPLATE = "ldraw:4186@2";
 
-async function expectCursorAimed(page: Page): Promise<void> {
-  await expect(page.locator("#layout")).toBeFocused();
-  await expect(page.locator(".tool-hud")).toContainText("hide the cursor");
-}
-
 async function dropHeld(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
@@ -185,11 +186,7 @@ async function keyboardFileChooser(page: Page) {
   await page.keyboard.press("Enter");
   const item = page.locator('.menu-list [data-action="import-model"]');
   await item.focus();
-  const [chooser] = await Promise.all([
-    page.waitForEvent("filechooser"),
-    page.keyboard.press("Enter"),
-  ]);
-  return chooser;
+  return fileChooserOpenedBy(page, () => page.keyboard.press("Enter"));
 }
 
 test("a dropped or imported model gets the keyboard cursor only when that same import came from the keyboard", async ({

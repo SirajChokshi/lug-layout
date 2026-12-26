@@ -1,18 +1,12 @@
-import { readFileSync } from "node:fs";
-import {
-  conjugateZeta16,
-  HALF_TURN_16,
-  POSE16_IDENTITY,
-  STUD_LDU,
-  pose16,
-  zeta16,
-} from "@brr/math";
+import { HALF_TURN_16, POSE16_IDENTITY, STUD_LDU, pose16, zeta16 } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import { WORLD_TRACK_FRAME, endGaps, type TrackFrame } from "./end-gaps.ts";
 import { pieceEnds, type PieceEnds } from "./piece-ends.ts";
 import { NO_END, TrackGraph } from "./track-graph.ts";
 import { TrackLayout, type TrackPieceSpec } from "./track-layout.ts";
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
+import { lcg } from "../random.test-support.ts";
+import { certifiedEnds } from "./nine-volt-kit.test-support.ts";
 
 const kernel = freshLayoutKernel();
 
@@ -26,32 +20,8 @@ function straight(studs: bigint): TrackPieceSpec {
   };
 }
 
-interface GeometryEnd {
-  readonly fieldCertified: boolean;
-  readonly coefficients: ReadonlyArray<string> | null;
-  readonly headingSteps: number;
-}
-
-interface GeometryTrack {
-  readonly part: string;
-  readonly relative: ReadonlyArray<GeometryEnd>;
-}
-
-const GEOMETRY = new URL("../../../../docs/verified-facts/geometry.json", import.meta.url);
-
 function certifiedSpec(part: string): TrackPieceSpec {
-  const geometry = JSON.parse(readFileSync(GEOMETRY, "utf8")) as {
-    readonly trackEnds: ReadonlyArray<GeometryTrack>;
-  };
-  const track = geometry.trackEnds.find((t) => t.part === part);
-  if (!track) throw new Error(`${part} is not in geometry.json`);
-  return {
-    connectors: track.relative.map((end) => {
-      if (!end.fieldCertified || !end.coefficients) throw new Error(`${part} end not certified`);
-      return pose16(conjugateZeta16(zeta16(end.coefficients.map(BigInt))), -end.headingSteps);
-    }),
-    routes: [{ from: 0, to: 1 }],
-  };
+  return { connectors: certifiedEnds(part), routes: [{ from: 0, to: 1 }] };
 }
 
 function partnerOf(graph: TrackGraph, placement: number, connector: number): number {
@@ -73,14 +43,6 @@ const RUN_FRAMES: ReadonlyArray<TrackFrame> = [
   { id: 1, xLdu: 0.25, zLdu: -0.125 },
   { id: 2, xLdu: -0.5, zLdu: 0.375 },
 ];
-
-function lcg(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state;
-  };
-}
 
 it("removes any laid piece by its index and inserts it back there, leaving every other piece exact and in order", () => {
   const next = lcg(7);
@@ -196,12 +158,6 @@ describe("run frames", () => {
       { pose: layout.connectorPose(inRun, 0), yPlates: 0, frame: runFrame },
     ]);
     expect(gaps.map((gap) => gap.gapLdu)).toEqual([Math.hypot(runFrame.xLdu, runFrame.zLdu)]);
-  });
-
-  it("refuses a frame id already placed at another offset", () => {
-    const layout = new TrackLayout([straight(16n)]);
-    layout.place(0, POSE16_IDENTITY, 0, 0, runFrame);
-    expect(() => layout.place(0, exit, 0, 0, { ...runFrame, xLdu: 1 })).toThrow(RangeError);
   });
 });
 

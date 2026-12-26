@@ -670,7 +670,7 @@ test("a plan lists an imported 9V run's open ends, clears them when the loop clo
   const redone = await editor.planRows();
 
   const onTheRun = expect.stringMatching(
-    /^Open end at \(-?\d+ mm, -?\d+ mm\) on nine-volt-run\.ldr at stud -?\d+, -?\d+$/u,
+    /^Open end at stud -?[\d.]+, -?[\d.]+ on nine-volt-run\.ldr at stud -?\d+, -?\d+$/u,
   );
   expect(placed.filter((row) => row.rule === "trackOpenEnd")).toEqual([
     { rule: "trackOpenEnd", severity: "error", message: onTheRun },
@@ -748,7 +748,7 @@ test("a plan lists the kink in a user's 9V run as ends that don't join, closes t
   expect(ruled(placed, "trackOpenEnd")).toHaveLength(KINKED_RUN_FREE_ENDS);
   expect(ruled(placed, "trackJoin")).toEqual([
     expect.stringMatching(
-      /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at \(-?\d+ mm, -?\d+ mm\)$/u,
+      /^Two ends of kinked-run-and-plastic-oval\.ldr at stud -?\d+, -?\d+ meet 90° off at stud -?[\d.]+, -?[\d.]+$/u,
     ),
   ]);
   expect(placed.filter((row) => row.severity === "warning" && row.rule !== "bomMapping")).toEqual([

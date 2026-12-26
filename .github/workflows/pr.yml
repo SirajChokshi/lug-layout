@@ -2,6 +2,9 @@ name: PR
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: ["land-group/**", "land-retry/**"]
 
 permissions:
   contents: read
@@ -9,7 +12,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: pr-${{ github.event.pull_request.number }}
+  group: pr-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
