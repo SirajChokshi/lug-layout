@@ -21,10 +21,6 @@ const CURSOR: u32 = 0;
 const VERDICT: u32 = 1;
 const OVERLAP: u32 = 2;
 const UNSEATABLE: u32 = 3;
-const WARM_UNSEATABLE: u32 = 4;
-const UNWARM_UNSEATABLE: u32 = 5;
-const COPY_UNSEATABLE: u32 = 6;
-const UNCOPY_UNSEATABLE: u32 = 7;
 const SHAPE_BUCKETS: u64 = 0xff;
 const UNSEATABLE_HEADER: usize = 7;
 const UNSEATABLE_PLACED: usize = 7;
@@ -115,14 +111,6 @@ pub(crate) struct UnseatableStaging {
     key_starts: Vec<usize>,
     buckets: std::collections::HashMap<u64, Vec<usize>>,
     sections: Vec<FaceSection>,
-    warmed: std::collections::HashMap<usize, Warmed>,
-    copies: std::collections::HashMap<usize, usize>,
-}
-
-#[derive(Clone, Copy)]
-struct Warmed {
-    connectors: usize,
-    floats: usize,
 }
 
 fn key_hash(key: &[f64]) -> u64 {
@@ -208,54 +196,7 @@ fn unseatable_pose(words: &[u32]) -> Option<VolumePose> {
 }
 
 impl State {
-    fn reserve_unseatable(&mut self) {
-        let staging = &mut self.unseatable_staging;
-        let mut connectors = 0;
-        let mut floats = 3;
-        let mut models = 1;
-        for warmed in staging.warmed.values() {
-            connectors += warmed.connectors;
-            floats += warmed.floats;
-            models += 1;
-        }
-        for model in staging.copies.values() {
-            if let Some(warmed) = staging.warmed.get(model) {
-                connectors += warmed.connectors;
-                floats += warmed.floats;
-                models += 1;
-            }
-        }
-        staging.check.reserve(connectors, models);
-        let words = UNSEATABLE_HEADER + models * UNSEATABLE_PLACED;
-        if self.floats.len() < floats {
-            self.floats.resize(floats, 0.0);
-        }
-        if self.words.len() < words {
-            self.words.resize(words, 0);
-        }
-    }
-
-    fn unseatable_ledger(&mut self, op: u32, token: usize) -> i32 {
-        match op {
-            UNWARM_UNSEATABLE => {
-                self.unseatable_staging.warmed.remove(&token);
-            }
-            COPY_UNSEATABLE => {
-                let Some(&model) = self.words.first() else {
-                    return BAD_CHECK_STAGING;
-                };
-                self.unseatable_staging.copies.insert(token, model as usize);
-            }
-            UNCOPY_UNSEATABLE => {
-                self.unseatable_staging.copies.remove(&token);
-            }
-            _ => return BAD_CHECK_OP,
-        }
-        self.reserve_unseatable();
-        1
-    }
-
-    fn unseatable(&mut self, warm: Option<usize>) -> i32 {
+    fn unseatable(&mut self) -> i32 {
         let Some(header) = self.words.get(..UNSEATABLE_HEADER) else {
             return BAD_CHECK_STAGING;
         };
@@ -307,16 +248,6 @@ impl State {
                 return placed;
             }
         }
-        if let Some(token) = warm {
-            staging.warmed.insert(
-                token,
-                Warmed {
-                    connectors: header[4] as usize + header[5] as usize,
-                    floats: at,
-                },
-            );
-            self.reserve_unseatable();
-        }
         let owner = self.unseatable_staging.check.owner();
         self.out.clear();
         self.out.reserve(CHECK_ANSWER_WORDS as usize);
@@ -325,11 +256,8 @@ impl State {
     }
 
     pub fn check(&mut self, op: u32, mates: usize) -> i32 {
-        if op == UNSEATABLE || op == WARM_UNSEATABLE {
-            return self.unseatable((op == WARM_UNSEATABLE).then_some(mates));
-        }
-        if matches!(op, UNWARM_UNSEATABLE | COPY_UNSEATABLE | UNCOPY_UNSEATABLE) {
-            return self.unseatable_ledger(op, mates);
+        if op == UNSEATABLE {
+            return self.unseatable();
         }
         if op == BOUNDS_MEET_SEAM {
             return match brick_layout::table_seam::staged_bounds_meet_seam(&self.floats, mates) {
