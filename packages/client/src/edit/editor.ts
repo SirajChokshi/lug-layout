@@ -288,6 +288,7 @@ import {
   importRef,
   importedSha256,
   pieceOfRef,
+  referencedImports,
   setCopyRef,
   WHOLE_FILE_PIECE,
   worldShards,
@@ -854,6 +855,7 @@ import {
 } from "./fill-tool.ts";
 import type {
   ExportedWorld,
+  CarriedMemberFile,
   CarriedShards,
   HeldMemberFile,
   LdrawExportOutcome,
@@ -20353,16 +20355,16 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   async holdKit(name: string, { shards, builders }: CarriedShards): Promise<ReadonlyArray<Issue>> {
-    await this.carriedStudsChecked(shards);
+    await this.carriedStudsChecked(shards, []);
     const stored = await this.storedMembers(shards, true);
     return stored.ok ? this.holdStored(name, stored.value, builders) : stored.issues;
   }
 
   async holdMemberFile(
     name: string,
-    { shards, builders, innerGroups }: CarriedShards,
+    { shards, builders, innerGroups, trains }: CarriedMemberFile,
   ): Promise<HeldMemberFile> {
-    await this.carriedStudsChecked(shards);
+    await this.carriedStudsChecked(shards, trains);
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, (ref, color) =>
       this.catalog.resolveRef(ref, color),
@@ -20405,9 +20407,15 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private async carriedStudsChecked(shards: ReadonlyArray<WorldShardV2>): Promise<void> {
+  private async carriedStudsChecked(
+    shards: ReadonlyArray<WorldShardV2>,
+    trains: ReadonlyArray<ConsistRecordV1>,
+  ): Promise<void> {
     if (!shards.some((shard) => shard.track.length > 0)) return;
-    const refs = new Set(shards.flatMap((shard) => shard.placements.map(({ ref }) => ref)));
+    const refs = new Set([
+      ...shards.flatMap((shard) => shard.placements.map(({ ref }) => ref)),
+      ...[...referencedImports(shards, trains)].map(importRef),
+    ]);
     await Promise.all([...refs].map((ref) => this.studsLanding.get(ref)));
   }
 
