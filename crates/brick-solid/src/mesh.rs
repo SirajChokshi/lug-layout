@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use brick_ldraw::flatten::Triangle;
+pub use brick_ldraw::weld::WELD_EPSILON_LDU;
+use brick_ldraw::weld::{weld_key, WeldKey};
 use brick_math::affine::Vec3;
 
-pub const WELD_EPSILON_LDU: f64 = 0.05;
 const MIN_SMOOTHING_COSINE: f64 = 0.5;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,16 +59,7 @@ impl Mesh {
     }
 }
 
-type WeldKey = (i64, i64, i64);
 type EdgeIncidence = (usize, usize, usize);
-
-fn weld_key(p: Vec3) -> WeldKey {
-    (
-        (p[0] / WELD_EPSILON_LDU).round() as i64,
-        (p[1] / WELD_EPSILON_LDU).round() as i64,
-        (p[2] / WELD_EPSILON_LDU).round() as i64,
-    )
-}
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -168,7 +160,7 @@ fn weld(triangles: &[Triangle]) -> (Welded, HashMap<WeldKey, u32>) {
         })
     };
     for (source, triangle) in (0u32..).zip(triangles) {
-        let windings: &[[usize; 3]] = if triangle.double_sided {
+        let windings: &[[usize; 3]] = if triangle.double_sided || triangle.unclipped {
             &[[0, 1, 2], [0, 2, 1]]
         } else {
             &[[0, 1, 2]]
