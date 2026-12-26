@@ -448,6 +448,22 @@ it("indexes every colour a brush offers, so a piece offered only in its second c
   });
 });
 
+it("runs trains on the same rails whichever kit is picked up when two kits are laid equally", async () => {
+  const bundle = await trackBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const kits = [NINE_VOLT_STRAIGHT, PLASTIC_STRAIGHT];
+  for (const [index, kit] of kits.entries()) {
+    layPiece(layout, placeableIndex(layout, kit), studPose(0, 32 * index, 0));
+  }
+  const rails = [...kits, ...kits].map((kit) => {
+    expect(layout.useSystem(kit)).toBe(true);
+    const { railPart, railTopY, halfWidthLdu } = layout.playTrack();
+    return { railPart, railTopY, halfWidthLdu };
+  });
+
+  expect(new Set(rails.map((rail) => JSON.stringify(rail))).size).toBe(1);
+});
+
 it("ties each stud of laid track to the track part that carries it", () => {
   const owners = new Set<number>();
   const parts = new Set<number>();
