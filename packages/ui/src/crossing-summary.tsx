@@ -1,20 +1,18 @@
-import type { CrossingView } from "@brr/client";
+import { mmFromLdu, STUD_LDU, type CrossingView } from "@brr/client";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const millimetres = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
-const MM_PER_LDU = 0.4;
-const LDU_PER_STUD = 20;
 
 function length(ldu: number): string {
-  return `${millimetres.format(ldu * MM_PER_LDU)} mm`;
+  return `${millimetres.format(mmFromLdu(ldu))} mm`;
 }
 
 function studs(ldu: number): string {
-  const count = ldu / LDU_PER_STUD;
+  const count = ldu / STUD_LDU;
   return `${integer.format(count)} ${count === 1 ? "stud" : "studs"}`;
 }
 
-export function crossingHeadline(crossing: CrossingView, index: number): string {
+function crossingHeadline(crossing: CrossingView, index: number): string {
   const pieces = `${integer.format(crossing.tracks)} track ${crossing.tracks === 1 ? "piece" : "pieces"}`;
   return `Crossing ${index + 1}: ${pieces} over ${integer.format(crossing.roadwayCells)} studs of road`;
 }

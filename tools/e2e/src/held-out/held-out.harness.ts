@@ -1,5 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { randomInt } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,9 +18,9 @@ import {
 } from "./generator.ts";
 import { importsWithinLimit } from "./import-limit.ts";
 import { cachingFetch, type HeldOutInput } from "./import-path.ts";
-import { runTrains, trainsMarkdown } from "./trains/train-harness.ts";
 import { poolCandidates } from "./pool-candidates.ts";
 import { markdownReport, partCoverage, type CheckedInput, type InputSet } from "./report.ts";
+import { seedFrom } from "./run-seed.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const CORPUS = fileURLToPath(new URL("../../held-out/corpus.json", import.meta.url));
@@ -30,9 +29,7 @@ const BUNDLE_ROOT =
 const CACHE_ROOT = join(REPO_ROOT, ".cache/held-out");
 const RECORDS_ROOT = join(REPO_ROOT, ".cache/library-bake");
 const LIBRARY_CONNECTORS_ROOT = join(REPO_ROOT, "tools/asset-pipeline/dist/library-connectors");
-const SEED_RANGE = 2 ** 31;
 const DEFAULT_BUILDS_PER_KIND = 4;
-const DEFAULT_TRAINS_PER_KIND = 1;
 const DEFAULT_IMPORT_LIMIT_SECONDS = 60;
 const HARNESS_TIMEOUT_MS = 3_600_000;
 const MS_PER_SECOND = 1000;
@@ -44,14 +41,6 @@ const SET_OF_KIND: Readonly<Record<GeneratedKind, InputSet>> = {
   modular: "generated modulars",
   "small MOC": "generated small MOCs",
 };
-
-function seedFromEnvironment(): number {
-  const given = process.env["HELD_OUT_SEED"];
-  if (given === undefined || given === "") return randomInt(SEED_RANGE);
-  const seed = Number(given);
-  if (!Number.isInteger(seed) || seed < 0) throw new Error(`HELD_OUT_SEED ${given} is not a seed`);
-  return seed;
-}
 
 function importLimitFromEnvironment(): number {
   const given = process.env["HELD_OUT_IMPORT_LIMIT_SECONDS"];
@@ -105,7 +94,7 @@ it(
   "runs the pinned held-out corpus and freshly generated builds through the import worker path and the editor's checks",
   async () => {
     const started = performance.now();
-    const seed = seedFromEnvironment();
+    const seed = seedFrom(process.env["HELD_OUT_SEED"]);
     process.stdout.write(`held-out generator seed ${seed} (HELD_OUT_SEED=${seed} reproduces it)\n`);
     const bundle = await openBundle(BUNDLE_ROOT, RECORDS_ROOT, LIBRARY_CONNECTORS_ROOT);
     const ldrawCache = join(CACHE_ROOT, "ldraw");
@@ -194,15 +183,6 @@ it(
       repoRoot: REPO_ROOT,
     });
 
-    const trains = await runTrains(
-      bundle,
-      REPO_ROOT,
-      CACHE_ROOT,
-      builds,
-      seed,
-      Number(process.env["HELD_OUT_TRAINS_PER_KIND"] ?? DEFAULT_TRAINS_PER_KIND),
-    );
-
     const report = markdownReport(
       {
         coverage: partCoverage(memo.values()),
@@ -217,7 +197,7 @@ it(
         threadStartsMs: imports.threadStartsMs(),
       },
       checked,
-    ).concat("\n", acceptanceMarkdown(acceptance), "\n", trainsMarkdown(trains, seed));
+    ).concat("\n", acceptanceMarkdown(acceptance));
     const results = join(CACHE_ROOT, "results");
     await mkdir(results, { recursive: true });
     await writeFile(join(results, `seed-${seed}.md`), report);
@@ -236,24 +216,6 @@ it(
     expect(unsound, "a generated build collides nowhere, and its doubled copy somewhere").toEqual(
       [],
     );
-    expect(
-      trains.outcomes.flatMap(({ train }) =>
-        train.problems.map((problem) => `${train.name}: ${problem}`),
-      ),
-      "every generated train is sound: nothing overlaps, each planned wheelset meets its rail, each negative misses",
-    ).toEqual([]);
-    expect(
-      trains.outcomes.flatMap(({ train, failures }) =>
-        failures.map((failure) => `${train.name}: ${failure}`),
-      ),
-      "generated trains use only official library parts, so each must import cleanly",
-    ).toEqual([]);
-    expect(
-      trains.outcomes.flatMap(({ train, mismatches }) =>
-        mismatches.map((mismatch) => `${train.name}: ${mismatch}`),
-      ),
-      "an imported train keeps the generator's instance order, parts and positions, which its expected outcome indexes",
-    ).toEqual([]);
     expect(
       acceptance.scenarioProblems,
       "the acceptance pair engages every pin in a hole with no collision only when aligned; one stud forward or back, at least one pin collides or misses a hole",

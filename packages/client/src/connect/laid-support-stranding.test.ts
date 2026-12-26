@@ -1,28 +1,19 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import type { LatticePose, ModelConnectors } from "@brr/domain";
+import type { LatticePose } from "@brr/domain";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { catalogBody } from "../layout/boxed-volumes.test-support.ts";
 import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
 import { fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import {
-  CONNECTION_SOLVER,
-  CONNECTOR_TABLES,
-  PLACEABLE_CATALOG,
-  PLACEMENT_SEARCH,
-} from "../tokens.ts";
-import { FrozenTechnic } from "./frozen-technic.ts";
-import { partBoxes } from "./part-boxes.ts";
-import { FrozenVolumes } from "./placeable-volumes.ts";
+import { CONNECTION_SOLVER, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
 import { placementChoice } from "./placement-search.ts";
-import { StudSolids } from "./stud-solids.ts";
 
 const LAID_STUDS = (1 << 30) - 1;
 const SEATED = 1;
 const TABLE_Y_PLATES = 0;
 const BRICK_PLATES = 3;
 const OFFICIAL_BRICK = "generated:brick-2x4";
-const NO_INSTANCES = { count: 0, partIndex: [], matrices: new Float64Array(0) };
 const SCENE_TIMEOUT_MS = 120_000;
 
 it(
@@ -36,28 +27,9 @@ it(
     await catalog.start(await container.get(PART_BUNDLE_LOADER).loadIndex("standard"));
     const search = container.get(PLACEMENT_SEARCH);
     const solver = container.get(CONNECTION_SOLVER);
-    const placeable = await catalog.load(catalog.itemRefId(OFFICIAL_BRICK) ?? -1);
-    const { tables: parts } = await container.get(CONNECTOR_TABLES).load(placeable);
-    const boxes = partBoxes(placeable.partBoxes);
-    const brickModel = (): ModelConnectors => search.model(parts, placeable.partTransforms, []);
-    const brick = {
-      model: brickModel(),
-      volumes: FrozenVolumes.ofPlaceable(placeable),
-      boxes,
-      technic: FrozenTechnic.ofParts(
-        catalog.parts().map((part) => part.technic),
-        placeable.partTransforms,
-        boxes,
-      ),
-      studs: StudSolids.of({
-        instances: NO_INSTANCES,
-        parts: [],
-        tables: [],
-        primitiveBoxes: [],
-        model: brickModel(),
-      }),
-    };
-    search.insertFixed(LAID_STUDS, brickModel());
+    const brick = await catalogBody(container, OFFICIAL_BRICK);
+    const laid = await catalogBody(container, OFFICIAL_BRICK);
+    search.insertFixed(LAID_STUDS, laid.model);
     const choice = placementChoice();
     const near = { x: 0, z: 0, yPlates: BRICK_PLATES, rot: 0, cells: 1, plates: 1, turns: 1 };
     search.search(brick, { ...near, radiusLdu: 0, firstTurn: 0 }, TABLE_Y_PLATES, null, choice);

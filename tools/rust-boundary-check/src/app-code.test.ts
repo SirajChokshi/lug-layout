@@ -82,6 +82,8 @@ describe("appCodeViolations", () => {
         "#[cfg(all(not(test), unix))]",
         "pub fn pier_height() {}",
         'const FAULT: &str = "the rail profile has no head band";',
+        "pub fn track_speed() {}",
+        "pub struct TrackBed;",
         "",
       ].join("\n"),
     });
@@ -101,6 +103,8 @@ describe("appCodeViolations", () => {
           { path: "crates/brick-layout/src/snap.rs", line: 10, words: ["road"] },
           { path: "crates/brick-layout/src/snap.rs", line: 12, words: ["pier"] },
           { path: "crates/brick-layout/src/snap.rs", line: 13, words: ["rail"] },
+          { path: "crates/brick-layout/src/snap.rs", line: 14, words: ["track"] },
+          { path: "crates/brick-layout/src/snap.rs", line: 15, words: ["track"] },
         ],
       },
     ]);
@@ -166,30 +170,39 @@ describe("appCodeViolations", () => {
     ]);
   });
 
-  it("reads the data files code includes, but not documentation an attribute includes", () => {
-    const geom = crate("brick-geom", {
-      "crates/brick-geom/src/lib.rs":
-        '#![doc = include_str!("../README.md")]\nconst KNOWN: &str = include_str!("known-parts.json");\n',
-    });
-    const files = new Map([
-      ["crates/brick-geom/README.md", "Rotates 3001.dat"],
-      ["crates/brick-geom/src/known-parts.json", '[\n  "3001",\n  "ldraw:3811",\n  "10017-1"\n]\n'],
-    ]);
-    expect(violations([geom], NO_RATCHET, (path) => files.get(path) ?? null)).toEqual([
-      {
-        kind: "part-number",
-        path: "crates/brick-geom/src/known-parts.json",
-        line: 3,
-        text: "ldraw:3811",
-      },
-      {
-        kind: "part-number",
-        path: "crates/brick-geom/src/known-parts.json",
-        line: 4,
-        text: "10017-1",
-      },
-    ]);
-  });
+  it.each([
+    ["parentheses", 'include_str!("known-parts.json")'],
+    ["brackets", 'include_str!["known-parts.json"]'],
+    ["braces", 'include_bytes!{"known-parts.json"}'],
+  ])(
+    "reads the data files code includes with %s, but not documentation an attribute includes",
+    (_, include) => {
+      const geom = crate("brick-geom", {
+        "crates/brick-geom/src/lib.rs": `#![doc = include_str!("../README.md")]\nconst KNOWN: &str = ${include};\n`,
+      });
+      const files = new Map([
+        ["crates/brick-geom/README.md", "Rotates 3001.dat"],
+        [
+          "crates/brick-geom/src/known-parts.json",
+          '[\n  "3001",\n  "ldraw:3811",\n  "10017-1"\n]\n',
+        ],
+      ]);
+      expect(violations([geom], NO_RATCHET, (path) => files.get(path) ?? null)).toEqual([
+        {
+          kind: "part-number",
+          path: "crates/brick-geom/src/known-parts.json",
+          line: 3,
+          text: "ldraw:3811",
+        },
+        {
+          kind: "part-number",
+          path: "crates/brick-geom/src/known-parts.json",
+          line: 4,
+          text: "10017-1",
+        },
+      ]);
+    },
+  );
 
   it("refuses a frozen file that's gone and app lines given to a crate that isn't there", () => {
     const ratchet = { appLines: { "brick-compiler": 3 }, frozen: [FROZEN] };

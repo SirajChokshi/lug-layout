@@ -17,6 +17,7 @@ import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import * as v from "valibot";
+import { dealtTo, shardName, sweepShard } from "./sweep-shard.ts";
 
 const INDEX_FILE = "library-bake.json";
 const PART_ID_PREFIX = "ldraw:";
@@ -231,11 +232,18 @@ async function main(): Promise<void> {
       },
       ldraw: { type: "string", default: "../../.cache/ldraw-library" },
       workers: { type: "string", default: String(availableParallelism()) },
+      shard: { type: "string" },
     },
   });
   const workers = Number(values.workers);
+  const runShard = sweepShard(values.shard);
   const started = performance.now();
-  const { options, expected } = await expectedParts(values.records);
+  const { options, expected: pinned } = await expectedParts(values.records);
+  const expected = dealtTo(runShard, pinned, (part) => part.id, "pinned parts");
+  const share =
+    runShard === null
+      ? ""
+      : ` shard ${shardName(runShard)} (${expected.length} of ${pinned.length} pinned parts)`;
   const { colors } = options;
   if (colors === undefined) throw new Error(`${INDEX_FILE} records no colours`);
   const inference = await inferenceInputs(values.vocabulary, values.inferred);
@@ -259,7 +267,7 @@ async function main(): Promise<void> {
   const mismatches = results.flatMap((result) => result.mismatches).toSorted();
   const seconds = ((performance.now() - started) / 1000).toFixed(0);
   process.stdout.write(
-    `library bake parity: ${identical} of ${expected.length} parts identical between the native pipeline and the shipped WASM compiler (records, standard GLBs, plan glyphs and failures), ${glyphs} glyphs decoded by @brr/schema, in ${seconds} s on ${workers} workers\n`,
+    `library bake parity${share}: ${identical} of ${expected.length} parts identical between the native pipeline and the shipped WASM compiler (records, standard GLBs, plan glyphs and failures), ${glyphs} glyphs decoded by @brr/schema, in ${seconds} s on ${workers} workers\n`,
   );
   for (const mismatch of mismatches.slice(0, MISMATCHES_SHOWN))
     process.stdout.write(`  ${mismatch}\n`);

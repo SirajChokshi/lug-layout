@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, TRACK_WORLD } from "../tokens.ts";
+import type { IEditor } from "./editor.ts";
 import { PartClash } from "../trains/part-clash.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import {
@@ -13,7 +14,7 @@ import {
   HeadlessBackend,
   NO_LOOK,
 } from "./headless-editor.test-support.ts";
-import { trackToolId } from "./track-edit-session.ts";
+import { TRACK_PIECE_PREFIX, trackToolId } from "./track-edit-session.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 import type { ITrackWorld } from "./track-world.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
@@ -55,13 +56,17 @@ function gantrySiding(name: string, plateBeside: boolean): Uint8Array {
 }
 
 interface PlacedSiding {
+  readonly editor: IEditor;
+  readonly backend: HeadlessBackend;
   readonly world: ITrackWorld;
   readonly drawing: TrackDrawing;
   readonly eastX: number;
   readonly eastZ: number;
 }
 
-async function placedSiding(plateBeside: boolean): Promise<PlacedSiding> {
+type ModelFile = { readonly name: string; readonly bytes: Uint8Array };
+
+async function placedSiding(plateBeside: boolean, model?: ModelFile): Promise<PlacedSiding> {
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const backend = new HeadlessBackend();
   const container = new Container();
@@ -80,8 +85,12 @@ async function placedSiding(plateBeside: boolean): Promise<PlacedSiding> {
     .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
   const editor = container.get(EDITOR);
   await editor.start(CANVAS, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  const name = plateBeside ? "my-gantry-siding.ldr" : "my-gantry-siding-with-the-plate-behind.ldr";
-  expect(await editor.importModelFile({ name, bytes: gantrySiding(name, plateBeside) })).toBe(true);
+  const name =
+    model?.name ??
+    (plateBeside ? "my-gantry-siding.ldr" : "my-gantry-siding-with-the-plate-behind.ldr");
+  expect(
+    await editor.importModelFile({ name, bytes: model?.bytes ?? gantrySiding(name, plateBeside) }),
+  ).toBe(true);
   await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
   const item = editor.snapshot().modelImport?.item;
   if (!item) throw new Error(`${name} didn't import`);
@@ -89,7 +98,9 @@ async function placedSiding(plateBeside: boolean): Promise<PlacedSiding> {
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   editor.click(0, 0, 0);
-  const east = editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING);
+  const east =
+    editor.dump().trackEnds.find((end) => end.heading === EAST_HEADING) ??
+    (model ? { xLdu: 0, zLdu: 0 } : undefined);
   if (!east) throw new Error(`${name} has no open end facing east`);
   await chosen(editor, trackToolId(STRAIGHT));
   backend.aim(east.xLdu, east.zLdu);
@@ -106,7 +117,7 @@ async function placedSiding(plateBeside: boolean): Promise<PlacedSiding> {
   world.ensureObstacles();
   const drawing = world.drawing();
   if (!drawing) throw new Error(`${name} left no track drawing`);
-  return { world, drawing, eastX: east.xLdu, eastZ: east.zLdu };
+  return { editor, backend, world, drawing, eastX: east.xLdu, eastZ: east.zLdu };
 }
 
 function straightPastTheEnd({ eastX, eastZ }: PlacedSiding, studsOn: number): Pose16 {
@@ -169,6 +180,116 @@ it(
       { tested: [true], pieces: [DRAG_STRAIGHTS] },
       { tested: [false], pieces: [DRAG_STRAIGHTS] },
     ]);
+  },
+  TIMEOUT_MS,
+);
+
+const CROSSING = "ldraw:32087";
+const CLEARING_BAND_Z = -100;
+const LINE_HALF = 800;
+
+function signalFile(blocksRoute: boolean): ModelFile {
+  const name = blocksRoute ? "my-signal-in-the-way.ldr" : "my-signal-beside-the-line.ldr";
+  return {
+    name,
+    bytes: new TextEncoder().encode(
+      [
+        `0 ${name}, a user's own model`,
+        `0 Name: ${name}`,
+        "0 Author: lug-layout test",
+        "1 4 0 -8 0 0 0 1 0 1 0 -1 0 0 3021.dat",
+        "1 15 -60 -8 0 1 0 0 0 1 0 0 0 1 3005.dat",
+        ...(blocksRoute ? ["1 15 -40 -8 -120 1 0 0 0 1 0 0 0 1 3003.dat"] : []),
+        "",
+      ].join("\n"),
+    ),
+  };
+}
+
+type Point = readonly [number, number];
+
+function editorDrag({ editor, backend }: PlacedSiding, from: Point, to: Point): void {
+  backend.aim(from[0], from[1]);
+  editor.pointerMove(0, 0);
+  editor.dragStart(0, 0);
+  for (let step = 1; step <= DRAG_STEPS; step++) {
+    const t = step / DRAG_STEPS;
+    backend.aim(from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t);
+    editor.dragMove(0, 0);
+  }
+  editor.dragEnd(0, 0, 0);
+}
+
+async function smartAcross(model: ModelFile, lineX: number, fromX: number, toX: number) {
+  const siding = await placedSiding(true, model);
+  editorDrag(siding, [lineX, -LINE_HALF], [lineX, LINE_HALF]);
+  editorDrag(siding, [fromX, CLEARING_BAND_Z], [toX, CLEARING_BAND_Z]);
+  const { drawing } = siding;
+  const pieces = Array.from({ length: drawing.pieceCount }, (_, at) => drawing.laidPieceView(at));
+  return {
+    crossings: pieces.filter((piece) => piece.piece === CROSSING).length,
+    beside: pieces.filter((piece) => piece.xLdu !== lineX && piece.xLdu > -200 && piece.xLdu < 200)
+      .length,
+    west: pieces.filter((piece) => piece.xLdu < lineX - 200).length,
+    east: pieces.filter((piece) => piece.xLdu > lineX + 200).length,
+  };
+}
+
+it(
+  "routes Smart track across laid track and past a user's own signal whose box it overlaps but whose parts it clears, before and after the crossing, and still stops at that signal when one of its bricks stands in the way",
+  async () => {
+    const after = [];
+    for (const blocks of [false, true]) {
+      after.push({
+        exit: await smartAcross(signalFile(blocks), -640, -1340, 600),
+        lead: await smartAcross(signalFile(blocks), 320, -900, 700),
+      });
+    }
+    const stoppedAtTheSignal = { crossings: 1, beside: 0, west: 2, east: 1 };
+    expect(after).toEqual([
+      {
+        exit: { crossings: 1, beside: 1, west: 2, east: 3 },
+        lead: { crossings: 1, beside: 1, west: 3, east: 1 },
+      },
+      {
+        exit: stoppedAtTheSignal,
+        lead: { crossings: 0, beside: 0, west: 2, east: 0 },
+      },
+    ]);
+  },
+  TIMEOUT_MS,
+);
+
+const LINE_BESIDE_SIGNAL = 200;
+
+it(
+  "holds a crossing beside a builder's own signal while its solids are waiting, and once they arrive with no track change the held crossing is no longer blocked",
+  async () => {
+    const siding = await placedSiding(true, signalFile(false));
+    const { editor, backend, world } = siding;
+    editorDrag(siding, [LINE_BESIDE_SIGNAL, -LINE_HALF], [LINE_BESIDE_SIGNAL, LINE_HALF]);
+    await chosen(editor, null);
+    await chosen(editor, `${TRACK_PIECE_PREFIX}${CROSSING}`);
+    const held = () => {
+      backend.aim(LINE_BESIDE_SIGNAL, CLEARING_BAND_Z);
+      editor.pointerMove(0, 0);
+      const view = editor.snapshot().track?.held;
+      if (!view) throw new Error("no crossing is held");
+      return { item: view.item, replaces: view.replaces, blocked: view.blocked?.code ?? null };
+    };
+    const clash = world.heldClash.bind(world);
+    const waiting = vi.spyOn(world, "heldClash").mockImplementation((...args) => {
+      clash(...args);
+      args[7].kind = "waiting";
+    });
+    const whileWaiting = held();
+    waiting.mockRestore();
+    world.solidsArrived();
+    const afterArrival = held();
+    expect({ whileWaiting, afterArrival }).toEqual({
+      whileWaiting: { item: CROSSING, replaces: 1, blocked: "brick-track:runs-into" },
+      afterArrival: { item: CROSSING, replaces: 1, blocked: null },
+    });
   },
   TIMEOUT_MS,
 );

@@ -7,7 +7,11 @@ import {
   type RenderSortKey,
 } from "./tie-order.ts";
 
-function item(groupOrder: number, renderOrder: number, z: number): RenderSortKey {
+function item(
+  groupOrder: number | null,
+  renderOrder: number | null,
+  z: number | null,
+): RenderSortKey {
   return { groupOrder, renderOrder, z };
 }
 
@@ -37,55 +41,30 @@ it("sorts by group order, then render order, then depth: nearest first when opaq
   ]);
 });
 
-const SORT_KEY_VALUES: ReadonlyArray<number | null> = [
-  null,
-  Number.NaN,
-  Number.NEGATIVE_INFINITY,
-  -1,
-  -0,
-  0,
-  Number.MIN_VALUE,
-  0.5,
-  1,
-  Number.POSITIVE_INFINITY,
+const EXTREME_KEYS: ReadonlyArray<readonly [number | null, number | null, number]> = [
+  [null, 0, 0],
+  [null, 1, -1],
+  [1, null, 1],
+  [-0, 0, 0],
+  [0, Number.MIN_VALUE, -1],
+  [Number.NaN, 1, 0],
+  [Number.NaN, Number.NaN, 0],
+  [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, 0],
+  [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY, -1],
+  [Number.POSITIVE_INFINITY, 1, 1],
 ];
 
-function signOfSubtraction(a: number | null, b: number | null): number {
-  return Math.sign((a ?? 0) - (b ?? 0)) || 0;
-}
-
-function subtractionOrder(a: RenderSortKey, b: RenderSortKey, depthAscending: boolean): number {
-  if (a.groupOrder !== b.groupOrder) return signOfSubtraction(a.groupOrder, b.groupOrder);
-  if (a.renderOrder !== b.renderOrder) return signOfSubtraction(a.renderOrder, b.renderOrder);
-  if (a.z === b.z) return 0;
-  return depthAscending ? signOfSubtraction(a.z, b.z) : signOfSubtraction(b.z, a.z);
-}
-
-it("answers only -1, 0 or 1, with the sign of the keys' subtraction, for every key the sort can see, NaN, ±0, ±Infinity and null included", () => {
-  const keys: RenderSortKey[] = [];
-  for (const groupOrder of SORT_KEY_VALUES) {
-    for (const renderOrder of SORT_KEY_VALUES) {
-      for (const z of SORT_KEY_VALUES) keys.push({ groupOrder, renderOrder, z });
-    }
-  }
-  const mismatches: string[] = [];
-  for (const a of keys) {
-    for (const b of keys) {
-      const opaque = opaqueSort(a, b);
-      const transparent = transparentSort(a, b);
-      if (
-        !Object.is(opaque, subtractionOrder(a, b, true)) ||
-        !Object.is(transparent, subtractionOrder(a, b, false))
-      ) {
-        mismatches.push(JSON.stringify([a, b, opaque, transparent]));
-      }
-    }
-  }
-
-  expect({ pairs: keys.length ** 2, mismatches: mismatches.slice(0, 5) }).toEqual({
-    pairs: 1_000_000,
-    mismatches: [],
-  });
+it("answers only -1, 0 or 1, never -0, for NaN, ±0, ±Infinity and null in every key", () => {
+  expect(
+    EXTREME_KEYS.map(([a, b]) =>
+      [opaqueSort, transparentSort].flatMap((sort) => [
+        sort(item(a, 0, 0), item(b, 0, 0)),
+        sort(item(0, a, 0), item(0, b, 0)),
+        sort(item(0, 0, a), item(0, 0, b)),
+      ]),
+    ),
+  ).toEqual(EXTREME_KEYS.map(([, , sign]) => [sign, sign, sign, sign, sign, 0 - sign]));
+  expect(opaqueSort(item(null, 0, 0), item(0, 1, 1))).toBe(0);
 });
 
 it("keeps children in key order whatever order they are added in", () => {

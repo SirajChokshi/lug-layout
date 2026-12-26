@@ -1,3 +1,5 @@
+import { compileJobOf } from "./compile-batch.ts";
+import { CompileThreads } from "./compile-threads.ts";
 import { PRIMITIVE_FAMILIES } from "./part-geometry.ts";
 import { PartReader } from "./part-readings.ts";
 import { PinnedLibrary } from "./pinned-library.ts";
@@ -13,6 +15,7 @@ import {
   exactRationalToFloat64,
 } from "@brr/math";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import type { Bundle } from "../bundle.ts";
 import { importThroughWorkerPath, type ImportOutcome } from "../import-path.ts";
@@ -41,11 +44,21 @@ export interface TrainRun {
   readonly outcomes: ReadonlyArray<TrainOutcome>;
   readonly notBuilt: ReadonlyArray<string>;
   readonly pools: Readonly<Record<string, number>>;
+  readonly poolThreads: number;
   readonly seconds: {
     readonly pools: number;
     readonly generation: number;
     readonly imports: number;
   };
+}
+
+export function poolThreadsFrom(given: string | undefined, cores: number): number {
+  if (given === undefined || given === "") return Math.max(1, cores);
+  const threads = Number(given);
+  if (!Number.isInteger(threads) || threads < 1) {
+    throw new Error(`HELD_OUT_POOL_THREADS ${given} is not a thread count`);
+  }
+  return threads;
 }
 
 function ldu(text: string): number {
@@ -118,7 +131,8 @@ export async function runTrains(
   perKind: number,
 ): Promise<TrainRun> {
   const started = performance.now();
-  const library = await PinnedLibrary.open(repoRoot, join(cacheRoot, "ldraw-library"));
+  const extractRoot = join(cacheRoot, "ldraw-library");
+  const library = await PinnedLibrary.open(repoRoot, extractRoot);
   const families = new RegExp(
     Object.values(PRIMITIVE_FAMILIES)
       .map((pattern) => pattern.source)
@@ -127,12 +141,16 @@ export async function runTrains(
   );
   const vocabulary = [...(await library.primitiveNames(families)), ...bundle.job.studPrimitives];
   const rails = await railBands(repoRoot);
+  const threads = await CompileThreads.start(
+    { repoRoot, extractRoot, module: bundle.compiler, job: compileJobOf(bundle.job) },
+    poolThreadsFrom(process.env["HELD_OUT_POOL_THREADS"], availableParallelism()),
+  );
   const pools = await trainPools(
     bundle,
     library,
-    new PartReader(bundle, library, vocabulary),
+    new PartReader(threads, vocabulary, bundle.job.studPrimitives),
     rails,
-  );
+  ).finally(() => threads.close());
   const pooled = performance.now();
   const generation = generateTrains(pools, rails, seed, perKind);
   const generated = performance.now();
@@ -171,6 +189,7 @@ export async function runTrains(
       wheels: pools.wheels.length,
       "running-gear parts": pools.running.length,
     },
+    poolThreads: threads.count,
     seconds: {
       pools: Math.round((pooled - started) / MS_PER_SECOND),
       generation: Math.round((generated - pooled) / MS_PER_SECOND),
@@ -190,7 +209,7 @@ export function trainsMarkdown(run: TrainRun, seed: number): string {
     return `| ${cell(train.kind)} | ${cell(train.name)} | ${train.model.placements.length} | ${expected.wheelsets.length} | ${expected.notWheelsets.map((line) => line.reason).join(", ") || "none"} | ${expected.vehicles.length} | ${expected.couplingsInModel.length} | ${expected.unresolvedRunningGear.length} | ${cell(train.problems.length === 0 ? "sound" : train.problems.join("; "))} | ${cell(importCell)} |`;
   });
   return [
-    `#### Generated trains, custom-train mode (seed ${seed})`,
+    `#### Generated trains, custom-train mode (seed ${seed}, \`HELD_OUT_SEED=${seed} HELD_OUT_PART=trains\` reproduces it)`,
     "",
     `Pools from the pinned library, by geometry and primitive references only: ${Object.entries(
       run.pools,
@@ -198,7 +217,7 @@ export function trainsMarkdown(run: TrainRun, seed: number): string {
       .map(([name, count]) => `${count} ${name}`)
       .join(
         ", ",
-      )}. Pools took ${run.seconds.pools} s, generation ${run.seconds.generation} s, imports ${run.seconds.imports} s.${run.notBuilt.length > 0 ? ` Not built this run: ${run.notBuilt.join(", ")}.` : ""}`,
+      )}. Pools took ${run.seconds.pools} s on ${run.poolThreads} compile threads, generation ${run.seconds.generation} s, imports ${run.seconds.imports} s.${run.notBuilt.length > 0 ? ` Not built this run: ${run.notBuilt.join(", ")}.` : ""}`,
     "",
     "| Kind | File | Parts | Wheelsets | Not wheelsets | Vehicles | Couplings in model | Unresolved | Generator check | Import |",
     "|---|---|---|---|---|---|---|---|---|---|",

@@ -1,12 +1,7 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import { expect, it, vi } from "vitest";
-import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
-import {
-  importUsersBricks,
-  startAimedEditor,
-  type AimedBackend,
-} from "./aimed-editor.test-support.ts";
+import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 
 const MY_SIDING_YARD = "my-siding-yard-module.ldr";
 const YARD_AT = 320;
@@ -23,13 +18,6 @@ const RAY_FLOATS = 6;
 const WINDOWS = { windowCalls: 4000, warmWindows: 20, windows: 25 };
 const QUIET_WINDOW: HeapAllocation = { young: 0, old: 0, collections: 0 };
 const EXACT_AIM_ALLOCATION_TIMEOUT_MS = 60_000;
-
-async function placeAt(editor: Editor, backend: AimedBackend, item: string, x: number, z: number) {
-  await chosen(editor, item);
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
-}
 
 it(
   "aiming over a user's module reads its own 9V straight's exact layers without allocating: the outer sleepers aim at the sleeper level, the module's own 1 x 2 brick at its box top, and the gap between two sleepers at the table, in turn",

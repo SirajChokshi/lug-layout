@@ -26,14 +26,6 @@ export const NO_REVERSING_SECTIONS = new ReversingSections(
   new Int32Array(0),
 );
 
-function reversingSections(
-  turningEnd: Int32Array,
-  placementStart: Int32Array,
-  placements: Int32Array,
-): ReversingSections {
-  return new ReversingSections(turningEnd, placementStart, placements);
-}
-
 export class ReversingSectionFinder extends LinkBlockFinder {
   private linkBlock = new Int32Array(0);
   private block = 0;
@@ -46,7 +38,7 @@ export class ReversingSectionFinder extends LinkBlockFinder {
 
   find(graph: ReversingTopology): ReversingSections {
     this.searchBlocks(graph);
-    return this.sections(NO_REVERSING_SECTIONS, reversingSections);
+    return this.sections(NO_REVERSING_SECTIONS, (a, b, c) => new ReversingSections(a, b, c));
   }
 
   protected prepare(ends: number, links: number): void {

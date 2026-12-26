@@ -1,8 +1,8 @@
 import { CHUNK_STUDS, PLATE_LDU } from "@brr/math";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
-import { getHeapSpaceStatistics } from "node:v8";
 import { CellWindowIndex } from "../src/edit/cell-window-index.ts";
+import { settle, youngGenerationBytes } from "./heap-probe.test-support.ts";
 
 const BORDER_CELLS = 1;
 const WINDOW_CELLS = CHUNK_STUDS + 2 * BORDER_CELLS;
@@ -12,8 +12,6 @@ const LAYER_LDU = BRICK_PLATES * PLATE_LDU;
 const FOOTPRINT_KIND = 1;
 const WARMUP_CYCLES = 200;
 const TIMED_CYCLES = 200;
-const SETTLE_MS = 50;
-const YOUNG_GENERATION_SPACES: ReadonlyArray<string> = ["new_space", "new_large_object_space"];
 const NEIGHBOUR_DX = Int8Array.of(-1, 0, 1, -1, 1, -1, 0, 1);
 const NEIGHBOUR_DZ = Int8Array.of(-1, -1, -1, 0, 0, 1, 1, 1);
 
@@ -22,14 +20,6 @@ interface Probe {
   readonly endMs: number;
   readonly youngBytes: number;
   readonly culled: number;
-}
-
-function youngGenerationBytes(): number {
-  let bytes = 0;
-  for (const space of getHeapSpaceStatistics()) {
-    if (YOUNG_GENERATION_SPACES.includes(space.space_name)) bytes += space.space_used_size;
-  }
-  return bytes;
 }
 
 function owner(layer: number, cellX: number, cellZ: number): number {
@@ -105,10 +95,6 @@ function probeCycles(
   }
   const endMs = performance.now();
   return { startMs, endMs, youngBytes: youngGenerationBytes() - youngBefore, culled };
-}
-
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
 }
 
 const collect: unknown = Reflect.get(globalThis, "gc");

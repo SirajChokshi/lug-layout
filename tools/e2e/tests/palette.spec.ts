@@ -277,6 +277,7 @@ test("searching a shelf's name lists the sets filed on it first, a locomotive an
   await locomotiveRow.click();
   await expect(locomotiveRow).toHaveAttribute("aria-pressed", "true");
   await editor.escape();
+  await search.hover();
 
   expect(await firstResult("modular")).toBe("omr:10264-1");
   expect(await listedAt("omr:10185-1")).toBeGreaterThan(0);

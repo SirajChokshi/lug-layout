@@ -87,6 +87,17 @@ function derive(assemblies: ReadonlyArray<string>) {
       record("970c00", "Hips and Legs"),
       record("970c99", "Hips and Glittery Legs"),
       record("973c27h01pr0003", "Torso Chef, White Arms, Yellow Hands", MINIFIG_UPPER_BODY),
+      record("3814", "Torso [Plain]", MINIFIG_UPPER_BODY),
+      record("3818", "Arm, Right", MINIFIG_UPPER_BODY),
+      record("3819", "Arm, Left", MINIFIG_UPPER_BODY),
+      record("3820", "Minifig Hand", MINIFIG_UPPER_BODY),
+      record("973c27h01", "Torso, White Arms, Yellow Hands [Plain]", MINIFIG_UPPER_BODY),
+      record("973c27h27", "Torso, White Arms and Hands [Plain]", MINIFIG_UPPER_BODY),
+      record(
+        "973c27h01x",
+        "Torso, Crown print, White Arms, Yellow Hands [Plain]",
+        MINIFIG_UPPER_BODY,
+      ),
       record("3001", "Brick 2 x 4", "11"),
     ],
     colors: [
@@ -105,6 +116,35 @@ function derive(assemblies: ReadonlyArray<string>) {
 }
 
 describe("assembly compositions, from pinned sources only", () => {
+  it("splits a plain torso named by its arm and hand colours into torso, arms and hands, and leaves a printed one whole", () => {
+    const split = derive(["973c27h01", "973c27h27", "973c27h01x"]).compositions;
+    expect(
+      split.map(({ assembly, components }) => [
+        assembly,
+        components.map(({ part: piece, color: inColor, quantity }) => [piece, inColor, quantity]),
+      ]),
+    ).toEqual([
+      [
+        "973c27h01",
+        [
+          ["3814", null, 1],
+          ["3818", WHITE, 1],
+          ["3819", WHITE, 1],
+          ["3820", YELLOW, 2],
+        ],
+      ],
+      [
+        "973c27h27",
+        [
+          ["3814", null, 1],
+          ["3818", WHITE, 1],
+          ["3819", WHITE, 1],
+          ["3820", WHITE, 2],
+        ],
+      ],
+    ]);
+  });
+
   it("identifies a hips-and-legs assembly from its pinned Rebrickable name: hips in the line's own colour and both legs in the named colour, with the source line and the dump's hash, unverified", () => {
     expect(derive(["970c27"]).compositions).toEqual([
       {
