@@ -19,11 +19,15 @@ const LONGER_THAN_A_LABEL = "x".repeat(201);
 
 type Cell = readonly [number, number, number];
 
-async function readFixture(file: string): Promise<BlueBrickMap> {
+async function readBytes(file: string, bytes: Uint8Array): Promise<BlueBrickMap> {
   const compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
-  const read = compiler.readBlueBrick(await readFile(new URL(file, blueBrickFixtures)));
+  const read = compiler.readBlueBrick(bytes);
   if (read.status !== "read") throw new Error(`${file}: ${read.message}`);
   return read.map;
+}
+
+async function readFixture(file: string): Promise<BlueBrickMap> {
+  return readBytes(file, await readFile(new URL(file, blueBrickFixtures)));
 }
 
 function layerOf<K extends BlueBrickLayer["kind"]>(
@@ -387,5 +391,19 @@ it("map properties and layer names the world can't hold are reported and the res
       reason: expect.stringContaining("event.author: must be 1 to 200 characters"),
     },
     { kind: "eventField", field: "startDate", reason: "event.startDate: is not a calendar date" },
+  ]);
+});
+
+it("a layer of a type the reader doesn't know is reported as skipped, with its place in the file", async () => {
+  const yard = await readFile(new URL("synthetic-yard.bbm", blueBrickFixtures), "utf8");
+  const sketched = yard.replace('<Layer type="text"', '<Layer type="sketch"');
+  const notes = blueBrickNotes(
+    await readBytes("synthetic-yard.bbm", new TextEncoder().encode(sketched)),
+  );
+  expect(sketched).not.toBe(yard);
+  expect(notes.layers.map((layer) => layer.kind)).toEqual(["parts", "parts", "notes", "notes"]);
+  expect(notes.notes.filter((note) => note.kind === "text")).toEqual([]);
+  expect(notes.issues.filter((issue) => issue.kind === "skippedLayer")).toEqual([
+    { kind: "skippedLayer", position: 4, layerType: "sketch" },
   ]);
 });
