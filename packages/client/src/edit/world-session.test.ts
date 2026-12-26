@@ -4380,7 +4380,7 @@ it("reports the stored named versions on export, and still exports when they can
   const id = session.view().world?.id ?? "";
   await repository.saveVersion(id, "Saved in another tab");
   (await session.exportWorld()).delivered();
-  const stored = latestSaid(outcomes).detail;
+  const stored = latestSaid(outcomes)?.detail;
 
   const reading = vi.spyOn(repository, "versions").mockRejectedValue(new Error("can't read"));
   try {

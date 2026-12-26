@@ -30,6 +30,7 @@ async function openedWorldsDialog(namedVersions: number | null) {
       save: "saved",
       pinnedBundleVersion: "test",
       openMs: 0,
+      newerStations: false,
     },
     worlds: [{ id: "yard", name: "Yard", placements: 4, track: 0, shards: 1, savedAt: 0 }],
   };
