@@ -1,40 +1,30 @@
 import {
   HALF_TURN_16,
   ZETA16_COEFFICIENT_COUNT,
-  ZETA16_ORDER,
+  addZeta16,
   normalizeHeading16,
+  pose16,
   subtractZeta16,
+  writeZeta16Numbers,
+  zeta16,
   type Pose16,
 } from "@brr/math";
+import {
+  TRACK_DRAG_CLEAR,
+  TRACK_DRAG_CLEARS,
+  TRACK_DRAG_FOLLOW,
+  TRACK_DRAG_GOAL,
+  TRACK_DRAG_STUDLESS,
+  TRACK_DRAG_SUPPORT,
+  askedFrame,
+  stageTrackCoefficients,
+  type TrackDrag,
+} from "../kernel-track-drag.ts";
 import { shortClearClosure, type ClosureSite, type SupportSite } from "./clear-closure.ts";
 import type { ClosureEngine, ClosureResult } from "./closure.ts";
-import {
-  addRotated,
-  coefficientNumbers,
-  coefficientsLduInto,
-  type KitOutlines,
-} from "./kit-outlines.ts";
-import {
-  PROJECTED_ARC,
-  PROJECTED_DISTANCE,
-  PROJECTED_TANGENT,
-  PROJECTION_FLOATS,
-  PROJECTION_QUERY_FLOATS,
-  QUERY_FROM_ARC,
-  QUERY_TANGENT_HALF_SPAN,
-  QUERY_TO_ARC,
-  QUERY_X,
-  QUERY_Z,
-  type StrokePath,
-} from "./stroke-path.ts";
-import {
-  NO_OBSTACLE,
-  ObstacleSkips,
-  RUN_CROSSING,
-  poseLdu,
-  studlessTopBlocker,
-  type TrackClearance,
-} from "./track-clearance.ts";
+import { BASIS_X, BASIS_Z, coefficientNumbers, type KitOutlines } from "./kit-outlines.ts";
+import type { StrokePath } from "./stroke-path.ts";
+import { NO_OBSTACLE, ObstacleSkips, poseLdu, type TrackClearance } from "./track-clearance.ts";
 import { advance, type TrackMove } from "./track-pose.ts";
 import { runMoves } from "./track-solver.ts";
 
@@ -80,41 +70,14 @@ export type SettledWholeClosure = (site: ClosureSite) => ClosureResult;
 
 export type SettledStrokeJoin = Exclude<StrokeJoin, { readonly kind: "searching" }>;
 
-const SEARCHING: StrokeJoin = { kind: "searching" };
-
-const HEADING_RADIANS = (2 * Math.PI) / ZETA16_ORDER;
-const LOOKAHEAD_PIECES = 3;
-const HEADING_WEIGHT_PIECES_PER_RADIAN = 0.5;
 const JOIN_SLACK_PIECES = 2;
 const JOIN_BACKOFF_PIECES = 4;
-const MAX_FOLLOWED_PIECES = 512;
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
-
-function headingError(heading: number, tangent: number): number {
-  if (Number.isNaN(tangent)) return 0;
-  const d = heading * HEADING_RADIANS - tangent;
-  return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
-}
+const entryDigits = new Float64Array(ZETA16_COEFFICIENT_COUNT);
 
 export class StrokeRouter {
   readonly startReachLdu: number;
-  private readonly projection = new Float64Array(PROJECTION_FLOATS);
-  private readonly query = new Float64Array(PROJECTION_QUERY_FLOATS);
-  private readonly branchCosts = new Float64Array(LOOKAHEAD_PIECES + 1);
-  private readonly branchX = new Float64Array(LOOKAHEAD_PIECES + 1);
-  private readonly branchZ = new Float64Array(LOOKAHEAD_PIECES + 1);
-  private readonly branchProgress = new Float64Array(LOOKAHEAD_PIECES + 1);
-  private readonly branchHeading = new Int32Array(LOOKAHEAD_PIECES + 1);
-  private readonly coefficients = new Float64Array(ZETA16_COEFFICIENT_COUNT);
-  private readonly next = new Float64Array(ZETA16_COEFFICIENT_COUNT);
-  private readonly stepLdu = new Float64Array(2);
-  private readonly originLdu = new Float64Array(2);
-  private originPose: Pose16 | null = null;
-  private finalStart: Pose16 | null = null;
-  private finalGoal: Pose16 | null = null;
-  private finalCoefficients: Float64Array | null = null;
-  private readonly chosenFrames = new Int32Array(MAX_FOLLOWED_PIECES);
-  private readonly chosenProgress = new Float64Array(MAX_FOLLOWED_PIECES + 1);
+  private entryBuffer = new Float64Array(0);
   private lastMoves: ReadonlyArray<TrackMove> = NO_MOVES;
   private readonly joinLimits = new Int32Array(JOIN_BACKOFF_PIECES + 1);
   private readonly lastJoinLimits = new Int32Array(JOIN_BACKOFF_PIECES + 1);
@@ -131,18 +94,38 @@ export class StrokeRouter {
   private lastScanGoalOwner = NO_OBSTACLE;
   private lastScanClosesRun = false;
   private readonly retrySkips = new ObstacleSkips();
-  private readonly windowLdu: number;
-  private readonly tangentSpanLdu: number;
-  private readonly headingWeightLdu: number;
 
   constructor(
     private readonly outlines: KitOutlines,
     private readonly closures: ClosureEngine,
   ) {
     this.startReachLdu = outlines.maxLengthLdu / 2;
-    this.windowLdu = 2 * outlines.maxLengthLdu;
-    this.tangentSpanLdu = outlines.maxLengthLdu / 2;
-    this.headingWeightLdu = HEADING_WEIGHT_PIECES_PER_RADIAN * outlines.maxLengthLdu;
+  }
+
+  kitHandle(engine: TrackDrag): number {
+    const { outlines } = this;
+    this.entryBuffer = engine.kitEntries(outlines, this.kitEntries);
+    return engine.kit(outlines, this.kitOf);
+  }
+  private readonly kitOf = () => ({ ...this.outlines, basisX: BASIS_X, basisZ: BASIS_Z });
+  private readonly kitEntries = () =>
+    this.outlines.frames.flatMap((frame) => {
+      const entry = frame.move.piece.connectors[frame.move.from];
+      if (!entry || !writeZeta16Numbers(entry.position, entryDigits, 0))
+        throw new RangeError(`${frame.move.piece.id} has no connector ${frame.move.from}`);
+      return [...entryDigits, entry.heading];
+    });
+  private engine: TrackDrag | null = null;
+
+  bindStroke(stroke: StrokePath): void {
+    if (this.engine === null) throw new Error("the layout engine didn't load");
+    stroke.bind(this.engine);
+  }
+
+  private bindSite(site: StrokeSite, stroke: StrokePath | null = null): TrackDrag {
+    this.closures().prepare(site.clearance, site.support.studlessTops, 0);
+    this.engine = site.clearance.mirror.boundStroke(stroke);
+    return this.engine;
   }
 
   follow(
@@ -152,123 +135,83 @@ export class StrokeRouter {
     goal: StrokeGoal | null = null,
     fromArcLdu = 0,
   ): FollowedRun {
-    const { outlines, coefficients, next, stepLdu, chosenFrames, chosenProgress } = this;
-    const { clearance } = site;
-    const origin = this.originOf(start);
-    const originX = origin[0] ?? 0;
-    const originZ = origin[1] ?? 0;
-    coefficients.fill(0);
-    const final = goal ? this.finalOf(goal.pose, start) : null;
-    const finalHeading = goal ? normalizeHeading16(goal.pose.heading + HALF_TURN_16) : -1;
-    let heading = start.heading;
-    let x = originX;
-    let z = originZ;
-    let progress = this.progressOf(stroke, x, z, fromArcLdu);
-    let count = 0;
-    chosenProgress[0] = progress;
-    let laidLdu = Math.min(fromArcLdu, stroke.length);
-    let blocked: TrackMove | null = null;
-    let blocker = NO_OBSTACLE;
-    let joined = false;
-    const mark = clearance.count;
+    const engine = this.bindSite(site, stroke);
+    const kit = this.kitHandle(engine);
+    const clearance = site.clearance.engineHandle();
+    const tops = site.support.studlessTops.engineHandle();
+    const frames = this.outlines.frames;
+    const mark = site.clearance.count;
+    const fixed = 2 * ZETA16_COEFFICIENT_COUNT + 1 + this.entryBuffer.length;
+    const floats = engine.floatSpace(fixed + 3 * stroke.points);
+    floats.set(engine.poseNumbers(start.position), 0);
+    stageTrackCoefficients(
+      floats,
+      ZETA16_COEFFICIENT_COUNT,
+      goal
+        ? coefficientNumbers(subtractZeta16(goal.pose.position, start.position))
+        : NO_COEFFICIENTS,
+    );
+    floats[2 * ZETA16_COEFFICIENT_COUNT] = fromArcLdu;
+    floats.set(this.entryBuffer, 2 * ZETA16_COEFFICIENT_COUNT + 1);
+    stroke.copyInto(floats, fixed);
+    const words = engine.wordSpace(3);
+    const clears = site.support.clears;
+    words[0] = (goal ? TRACK_DRAG_GOAL : 0) | (clears ? TRACK_DRAG_CLEARS : 0);
+    words[1] = frames.length;
+    words[2] = stroke.points;
+    const handle = engine.call(
+      TRACK_DRAG_FOLLOW,
+      kit,
+      clearance,
+      tops,
+      start.heading,
+      goal ? normalizeHeading16(goal.pose.heading + HALF_TURN_16) : 0,
+      site.startOwner,
+      goal ? goalOwnerIn(goal, mark) : NO_OBSTACLE,
+      3,
+      fixed + 3 * stroke.points,
+    );
+    const { retrySkips } = this;
     try {
-      while (count < MAX_FOLLOWED_PIECES) {
-        const chosen = this.choose(stroke, x, z, heading, progress);
-        const frame = outlines.frames[chosen];
-        if (!frame) break;
-        if (stroke.length - progress < frame.lengthLdu / 2) break;
-        if (laidLdu + frame.lengthLdu > stroke.length + outlines.maxLengthLdu) break;
-        next.set(coefficients);
-        addRotated(frame.delta, heading, next, 1);
-        const nextHeading = normalizeHeading16(heading + frame.turn);
-        const lands =
-          final !== null && nextHeading === finalHeading && sameCoefficients(next, final);
-        const exceptA = count === 0 ? site.startOwner : mark + count - 1;
-        const exceptB = lands && goal ? goalOwnerIn(goal, mark) : NO_OBSTACLE;
-        let hit = outlines.blocker(clearance, frame, heading, x, z, exceptA, exceptB);
-        const { clears, place } = site.support;
-        if (hit !== NO_OBSTACLE && hit < mark && clears && place) {
-          const { retrySkips } = this;
-          const placed = place(frame, originX, originZ, coefficients, heading);
+      for (;;) {
+        const status = engine.step(handle);
+        const out = engine.out();
+        if (status === TRACK_DRAG_CLEAR && clears) {
           retrySkips.clear();
-          while (
-            hit !== NO_OBSTACLE &&
-            hit < mark &&
-            clears(hit, frame, placed[1] ?? 0, placed[2] ?? 0, placed[0] ?? 0, retrySkips)
-          ) {
-            hit = outlines.blocker(
-              clearance,
-              frame,
-              heading,
-              x,
-              z,
-              exceptA,
-              exceptB,
-              retrySkips.ids,
-              retrySkips.length,
-            );
-          }
+          const yes = clears(
+            out[0] ?? NO_OBSTACLE,
+            askedFrame(frames, out[1] ?? 0),
+            engine.floatAt(out, 3),
+            engine.floatAt(out, 5),
+            out[2] ?? 0,
+            retrySkips,
+          );
+          engine.kernel.closureAnswer(handle, yes, retrySkips);
+          continue;
         }
-        if (hit !== NO_OBSTACLE) {
-          blocked = frame.move;
-          blocker = hit >= mark ? RUN_CROSSING : hit;
-          break;
-        }
-        outlines.addTo(clearance, frame, heading, x, z);
-        chosenFrames[count] = chosen;
-        count++;
-        coefficients.set(next);
-        heading = nextHeading;
-        coefficientsLduInto(coefficients, stepLdu);
-        x = originX + (stepLdu[0] ?? 0);
-        z = originZ + (stepLdu[1] ?? 0);
-        progress = this.progressOf(stroke, x, z, progress);
-        chosenProgress[count] = progress;
-        laidLdu += frame.lengthLdu;
-        if (lands) {
-          joined = true;
-          break;
-        }
+        const done = engine.followed(status, out);
+        const run = engine.followedRun<TrackMove>();
+        run.moves = this.chosenMoves(out, done.count);
+        run.progressLdu = done.progressLdu;
+        run.blocked = frames[done.blocked]?.move ?? null;
+        run.blocker = done.blocker;
+        run.joined = done.joined;
+        return run;
       }
     } finally {
-      clearance.truncate(mark);
+      engine.drop(handle);
     }
-    const progressLdu = new Float64Array(count + 1);
-    for (let i = 0; i <= count; i++) progressLdu[i] = chosenProgress[i] ?? 0;
-    return { moves: this.chosenMoves(count), progressLdu, blocked, blocker, joined };
   }
 
-  private originOf(start: Pose16): Float64Array {
-    if (start !== this.originPose) {
-      const origin = poseLdu(start);
-      this.originLdu[0] = origin.x;
-      this.originLdu[1] = origin.z;
-      this.originPose = start;
-    }
-    return this.originLdu;
-  }
-
-  private finalOf(goal: Pose16, start: Pose16): Float64Array {
-    const cached = this.finalCoefficients;
-    if (cached && goal === this.finalGoal && start === this.finalStart) return cached;
-    const final = coefficientNumbers(subtractZeta16(goal.position, start.position));
-    this.finalCoefficients = final;
-    this.finalGoal = goal;
-    this.finalStart = start;
-    return final;
-  }
-
-  private chosenMoves(count: number): ReadonlyArray<TrackMove> {
+  private chosenMoves(out: Int32Array, count: number): ReadonlyArray<TrackMove> {
     const { frames } = this.outlines;
     const last = this.lastMoves;
     let same = last.length === count;
-    for (let i = 0; same && i < count; i++) {
-      same = last[i] === frames[this.chosenFrames[i] ?? 0]?.move;
-    }
+    for (let i = 0; same && i < count; i++) same = last[i] === frames[out[4 + i] ?? 0]?.move;
     if (same) return last;
     const moves: TrackMove[] = [];
     for (let i = 0; i < count; i++) {
-      const frame = frames[this.chosenFrames[i] ?? 0];
+      const frame = frames[out[4 + i] ?? 0];
       if (frame) moves.push(frame.move);
     }
     this.lastMoves = moves;
@@ -353,6 +296,19 @@ export class StrokeRouter {
     return true;
   }
 
+  private stageRun(engine: TrackDrag, start: Pose16, moves: ReadonlyArray<TrackMove>): number {
+    const words = engine.wordSpace(1 + moves.length);
+    words[0] = moves.length;
+    for (let i = 0; i < moves.length; i++) {
+      const move = moves[i];
+      if (!move) throw new RangeError(`move ${i} is missing`);
+      words[1 + i] = this.outlines.frames.indexOf(this.outlines.frameFor(move));
+    }
+    const floats = engine.floatSpace(ZETA16_COEFFICIENT_COUNT);
+    stageTrackCoefficients(floats, 0, start.position);
+    return 1 + moves.length;
+  }
+
   private searchJoin(
     start: Pose16,
     followed: FollowedRun,
@@ -379,17 +335,15 @@ export class StrokeRouter {
         clearance.truncate(mark + k);
         const from = poses[k];
         if (!from) continue;
-        const maxPieces = this.joinLimits[backoffFrom - k] ?? 0;
         const run = shortClearClosure(
           from,
           goal.pose,
           { ...site, outlines, startOwner: mark + k - 1, goalOwner: goalOwnerIn(goal, mark) },
-          maxPieces,
+          this.joinLimits[backoffFrom - k] ?? 0,
           this.closures(),
         );
-        if (run) {
+        if (run)
           return { kind: "exact", moves: [...followed.moves.slice(0, k), ...runMoves(kit, run)] };
-        }
       }
       clearance.truncate(mark);
       if (goal.closesRun) return { kind: "impossible" };
@@ -453,116 +407,41 @@ export class StrokeRouter {
     goalOwner: number,
     closesRun: boolean,
   ): StudlessScan {
-    const { outlines } = this;
-    const { clearance, support } = site;
-    const mark = clearance.count;
+    const engine = this.bindSite(site);
+    const kit = this.kitHandle(engine);
+    const clearance = site.clearance.engineHandle();
+    const tops = site.support.studlessTops.engineHandle();
+    const mark = site.clearance.count;
+    const wordCount = this.stageRun(engine, start, moves);
+    const handle = engine.call(
+      TRACK_DRAG_STUDLESS,
+      kit,
+      clearance,
+      tops,
+      start.heading,
+      0,
+      site.startOwner,
+      closesRun ? mark : goalOwner,
+      wordCount,
+      ZETA16_COEFFICIENT_COUNT,
+    );
     try {
-      let pose = start;
-      for (let i = 0; i < moves.length; i++) {
-        const move = moves[i];
-        if (!move) continue;
-        const frame = outlines.frameFor(move);
-        const at = poseLdu(pose);
-        const top = outlines.blockerBesideJoins(
-          support.studlessTops,
-          clearance,
-          frame,
-          pose.heading,
-          at.x,
-          at.z,
-          i === 0 ? site.startOwner : mark + i - 1,
-          i === moves.length - 1 ? (closesRun ? mark : goalOwner) : NO_OBSTACLE,
+      for (;;) {
+        const status = engine.step(handle);
+        const out = engine.out();
+        if (status !== TRACK_DRAG_SUPPORT) return engine.scanned(status, out);
+        const frame = askedFrame(this.outlines.frames, out[0] ?? 0);
+        const pose = pose16(
+          addZeta16(start.position, zeta16(engine.supportOffset(out))),
+          out[1] ?? 0,
         );
-        if (top !== NO_OBSTACLE && !support.supported(frame, pose)) {
-          return { supportedPieces: i, blocker: studlessTopBlocker(top) };
-        }
-        outlines.addTo(clearance, frame, pose.heading, at.x, at.z);
-        pose = advance(pose, move);
+        engine.kernel.closureAnswer(handle, site.support.supported(frame, pose));
       }
-      return { supportedPieces: moves.length, blocker: NO_OBSTACLE };
     } finally {
-      clearance.truncate(mark);
+      engine.drop(handle);
     }
-  }
-
-  private progressOf(stroke: StrokePath, x: number, z: number, from: number): number {
-    this.projectFrom(stroke, x, z, from);
-    return Math.max(from, this.projection[PROJECTED_ARC] ?? from);
-  }
-
-  private projectFrom(stroke: StrokePath, x: number, z: number, from: number): void {
-    const query = this.query;
-    query[QUERY_X] = x;
-    query[QUERY_Z] = z;
-    query[QUERY_FROM_ARC] = from;
-    query[QUERY_TO_ARC] = from + this.windowLdu;
-    query[QUERY_TANGENT_HALF_SPAN] = this.tangentSpanLdu;
-    stroke.project(query, this.projection);
-  }
-
-  private choose(
-    stroke: StrokePath,
-    x: number,
-    z: number,
-    heading: number,
-    progress: number,
-  ): number {
-    const costs = this.branchCosts;
-    this.branchX[LOOKAHEAD_PIECES] = x;
-    this.branchZ[LOOKAHEAD_PIECES] = z;
-    this.branchHeading[LOOKAHEAD_PIECES] = heading;
-    this.branchProgress[LOOKAHEAD_PIECES] = progress;
-    let best = 0;
-    let bestCost = Number.POSITIVE_INFINITY;
-    for (let f = 0; f < this.outlines.frames.length; f++) {
-      this.branch(stroke, f, LOOKAHEAD_PIECES);
-      const cost = costs[LOOKAHEAD_PIECES] ?? Number.POSITIVE_INFINITY;
-      if (cost < bestCost) {
-        bestCost = cost;
-        best = f;
-      }
-    }
-    return best;
-  }
-
-  private branch(stroke: StrokePath, f: number, depth: number): void {
-    const costs = this.branchCosts;
-    const frame = this.outlines.frames[f];
-    if (!frame) {
-      costs[depth] = Number.POSITIVE_INFINITY;
-      return;
-    }
-    const heading = this.branchHeading[depth] ?? 0;
-    const progress = this.branchProgress[depth] ?? 0;
-    const ex = (this.branchX[depth] ?? 0) + (frame.exitX[heading] ?? 0);
-    const ez = (this.branchZ[depth] ?? 0) + (frame.exitZ[heading] ?? 0);
-    const exitHeading = normalizeHeading16(heading + frame.turn);
-    const p = this.projection;
-    this.projectFrom(stroke, ex, ez, progress);
-    const arc = Math.max(progress, p[PROJECTED_ARC] ?? progress);
-    const cost =
-      (p[PROJECTED_DISTANCE] ?? 0) +
-      this.headingWeightLdu * headingError(exitHeading, p[PROJECTED_TANGENT] ?? Number.NaN);
-    if (depth === 1 || arc >= stroke.length) {
-      costs[depth] = cost;
-      return;
-    }
-    const child = depth - 1;
-    this.branchX[child] = ex;
-    this.branchZ[child] = ez;
-    this.branchHeading[child] = exitHeading;
-    this.branchProgress[child] = arc;
-    let bestChild = Number.POSITIVE_INFINITY;
-    for (let g = 0; g < this.outlines.frames.length; g++) {
-      this.branch(stroke, g, child);
-      const childCost = costs[child] ?? Number.POSITIVE_INFINITY;
-      if (childCost < bestChild) bestChild = childCost;
-    }
-    costs[depth] = cost + bestChild;
   }
 }
 
-function sameCoefficients(a: Float64Array, b: Float64Array): boolean {
-  for (let k = 0; k < ZETA16_COEFFICIENT_COUNT; k++) if (a[k] !== b[k]) return false;
-  return true;
-}
+const SEARCHING: StrokeJoin = { kind: "searching" };
+const NO_COEFFICIENTS = new Float64Array(ZETA16_COEFFICIENT_COUNT);

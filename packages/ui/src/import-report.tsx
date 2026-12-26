@@ -505,6 +505,20 @@ export function ImportReportDetails({
             ].join(", ")}
           </dd>
         </div>
+        {report.flexiblePaths.length > 0 && (
+          <div data-kind="flexiblePaths">
+            <dt>Flexible paths</dt>
+            <dd>
+              {report.flexiblePaths.map((path, index) => (
+                <div key={`${path.label}-${index}`}>
+                  {path.label || "Flexible path"}
+                  {path.unverified ? ": rebuilt from unverified donor shapes" : ""}
+                  {path.provenance.length > 0 ? ` (${path.provenance.join("; ")})` : ""}
+                </div>
+              ))}
+            </dd>
+          </div>
+        )}
         {report.fileColors.length > 0 && <FileColors colors={report.fileColors} />}
         {report.mainColorParts.length > 0 && <MainColorParts parts={report.mainColorParts} />}
         {restTie && <RestTieRow tie={restTie} />}
