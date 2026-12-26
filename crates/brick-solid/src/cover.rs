@@ -2137,6 +2137,76 @@ mod tests {
         );
     }
 
+    fn facing_outward(min: Vec3, max: Vec3) -> Vec<Triangle> {
+        let centre = [0, 1, 2].map(|axis| (min[axis] + max[axis]) / 2.0);
+        let mut faces = box_triangles(min, max, true, true, max[1]).split_off(2);
+        for face in &mut faces {
+            let [a, b, c] = face.points;
+            let [u, v] = [b, c].map(|p| [0, 1, 2].map(|axis| p[axis] - a[axis]));
+            let normal = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let outward: f64 = (0..3).map(|k| normal[k] * (a[k] - centre[k])).sum();
+            if outward < 0.0 {
+                face.points.swap(1, 2);
+            }
+            face.double_sided = false;
+        }
+        faces
+    }
+
+    #[test]
+    fn the_opening_of_a_users_own_portal_on_whole_plates_and_studs_stays_clear_and_a_block_of_that_size_stays_solid(
+    ) {
+        let portal = || {
+            let mut faces = facing_outward([0.0, 0.0, 0.0], [60.0, 8.0, 20.0]);
+            faces.extend(facing_outward([0.0, 112.0, 0.0], [60.0, 120.0, 20.0]));
+            faces.extend(facing_outward([0.0, 8.0, 0.0], [5.0, 112.0, 20.0]));
+            faces.extend(facing_outward([55.0, 8.0, 0.0], [60.0, 112.0, 20.0]));
+            faces
+        };
+        let block = || facing_outward([0.0, 0.0, 0.0], [60.0, 120.0, 20.0]);
+        let two_sided = |mut faces: Vec<Triangle>| {
+            faces.iter_mut().for_each(|face| face.double_sided = true);
+            faces
+        };
+        let mirrored = Affine {
+            m: [-1.0, 0.0, 0.0, 60.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        };
+        let middle = |faces: Vec<Triangle>, at: Affine| {
+            let cells = cover_of(
+                &[PartSolid::from_mesh(&mesh::build(&faces, &[]))],
+                &[(0, OPAQUE, at)],
+                &[],
+                Some(CellLattice::phased(PHASE, 0.0)),
+            )
+            .cells
+            .expect("a phase gives cells");
+            let column = ((30.0 - cells.origin[0]) / STUD_LDU).floor() as usize;
+            let row = ((HALF_STUD_LDU - cells.origin[1]) / STUD_LDU).floor() as usize;
+            let cell = (row * cells.width + column) as u32;
+            let boxes = &cells.part_cells;
+            (0..boxes.len())
+                .filter(|&k| boxes.cell[k] == cell)
+                .map(|k| {
+                    let at = k * PART_BOX_INTS;
+                    [BOX_BOTTOM, BOX_TOP].map(|end| boxes.boxes[at + end] / 16)
+                })
+                .collect::<Vec<_>>()
+        };
+        for at in [Affine::IDENTITY, mirrored] {
+            assert_eq!(middle(portal(), at), [[0, 8], [112, 120]]);
+            assert_eq!(middle(block(), at), [[0, 120]]);
+        }
+        assert_eq!(
+            middle(two_sided(portal()), Affine::IDENTITY),
+            [[0, 120]],
+            "faces whose facing cannot be read don't open a part"
+        );
+    }
+
     #[test]
     fn a_part_reaching_no_further_than_the_weld_into_a_cell_or_thinner_than_the_weld_in_it_has_no_box_there(
     ) {

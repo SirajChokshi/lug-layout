@@ -129,7 +129,7 @@
         ],
         "part": "my-tee",
         "placed": [],
-        "refusal": "my-tee: 3 ends with routes 0-1 match no track piece kind"
+        "refusal": "my-tee route 0→2: no path family keeps both rails on rail heads (arc 0.178)"
       },
       {"part":"my-missing","unreadable":"my-nowhere.dat is not in the library"},
       {"faceEnds":0,"gate":[],"looseRail":true,"part":"my-loose-legacy-rail","placed":[]},

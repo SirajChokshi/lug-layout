@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 use super::{Extraction, WithheldFace};
 use brick_connect::constants;
 use brick_connect::{
-    is_ball, joined_pieces, mating_faces, Connector, Gender, MatingFace, Source, Status,
-    Unreadable, SPHERE,
+    is_ball, joined_pieces, mating_faces, separate_receptors, Connector, Gender, MatingFace,
+    Source, Status, Unreadable, SPHERE,
 };
 
 const FREE_AXIS: i64 = constants::free::AXIS;
@@ -139,7 +139,9 @@ pub(super) fn free_faces_of_partly_held(extraction: &Extraction) -> Vec<FreeFace
                 .and_then(|slot| at_slot.get(&slot))
                 .map(|held| {
                     held.iter()
-                        .filter(|holder| tier(holder.source) < own)
+                        .filter(|holder| {
+                            tier(holder.source) < own && !separate_receptors(holder, face)
+                        })
                         .map(|holder| (*holder).clone())
                         .collect()
                 })
@@ -216,44 +218,36 @@ pub fn published_faces(extraction: &Extraction) -> Vec<PublishedFace> {
     }
     let mut kept = vec![true; faces.len()];
     for indices in at_slot.values() {
-        let Some(top) = indices.iter().map(|&i| tier(faces[i].face.source)).min() else {
-            continue;
-        };
-        let holder = indices
-            .iter()
-            .copied()
-            .find(|&i| tier(faces[i].face.source) == top)
-            .expect("the top tier holds the slot");
-        let lower: Vec<usize> = indices
-            .iter()
-            .copied()
-            .filter(|&i| tier(faces[i].face.source) > top)
-            .collect();
-        for lower in lower {
-            kept[lower] = false;
-            if faces[lower].face.source != Source::Inferred {
-                faces[holder].pieces = joined_pieces(&faces[holder].pieces, &faces[lower].pieces);
-            }
-        }
-        let held: Vec<usize> = indices
-            .iter()
-            .copied()
-            .filter(|&i| tier(faces[i].face.source) == top)
-            .collect();
-        for (n, &first) in held.iter().enumerate() {
-            if !kept[first] {
+        let mut by_tier = indices.clone();
+        by_tier.sort_by_key(|&i| tier(faces[i].face.source));
+        let mut holding: Vec<usize> = Vec::new();
+        for index in by_tier {
+            let own = tier(faces[index].face.source);
+            let above = holding.iter().copied().find(|&held| {
+                tier(faces[held].face.source) < own
+                    && !separate_receptors(&faces[held].face, &faces[index].face)
+            });
+            if let Some(holder) = above {
+                kept[index] = false;
+                if faces[index].face.source != Source::Inferred {
+                    faces[holder].pieces =
+                        joined_pieces(&faces[holder].pieces, &faces[index].pieces);
+                }
                 continue;
             }
-            for &second in &held[n + 1..] {
-                if !kept[second] || !same_receptor(&faces[first].face, &faces[second].face) {
-                    continue;
-                }
-                kept[second] = false;
-                faces[first].pieces = joined_pieces(&faces[first].pieces, &faces[second].pieces);
-                if standing(&faces[second].face) < standing(&faces[first].face) {
-                    faces[first].face.source = faces[second].face.source;
-                    faces[first].face.status = faces[second].face.status;
-                }
+            let twin = holding.iter().copied().find(|&held| {
+                tier(faces[held].face.source) == own
+                    && same_receptor(&faces[held].face, &faces[index].face)
+            });
+            let Some(first) = twin else {
+                holding.push(index);
+                continue;
+            };
+            kept[index] = false;
+            faces[first].pieces = joined_pieces(&faces[first].pieces, &faces[index].pieces);
+            if standing(&faces[index].face) < standing(&faces[first].face) {
+                faces[first].face.source = faces[index].face.source;
+                faces[first].face.status = faces[index].face.status;
             }
         }
     }

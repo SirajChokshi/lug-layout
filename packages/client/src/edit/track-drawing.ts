@@ -1189,6 +1189,7 @@ export interface PlayTrack {
   readonly pieces: ReadonlyArray<TrackPiece>;
   readonly railPart: string;
   readonly railTopY: number;
+  readonly pieceRailTops: ReadonlyArray<number>;
   readonly halfWidthLdu: number;
   readonly railHeads: CompilerVehicles["railHeads"];
 }
@@ -2694,11 +2695,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return true;
   }
 
-  private railTopOf(catalogIndex: number): number {
-    const system = this.pieces[catalogIndex]?.system;
+  private railTopOf(catalogIndex: number, unmeasured: SystemKit = this.active): number {
+    const piece = this.pieces[catalogIndex];
+    if (piece?.railTopY !== undefined && piece.undersideLdu !== undefined)
+      return piece.undersideLdu - Number(piece.railTopY);
     return (
-      (system === undefined ? undefined : this.kitOfSystem(system))?.railTopLdu ??
-      this.active.railTopLdu
+      (piece ? this.kitOfSystem(piece.system) : undefined)?.railTopLdu ?? unmeasured.railTopLdu
     );
   }
 
@@ -2808,6 +2810,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       pieces: this.pieces,
       railPart: rail.straight.piece.part,
       railTopY: rail.railTopLdu,
+      pieceRailTops: this.pieces.map((_, index) => this.railTopOf(index, rail)),
       halfWidthLdu: trackWidthLdu(rail) / 2,
     };
   }
