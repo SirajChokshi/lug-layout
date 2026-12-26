@@ -46064,6 +46064,15 @@ function unloadedOf(editor: IEditor) {
   };
 }
 
+async function unloadedAsLayerHides(name: string) {
+  const { editor, container } = await openedHandEdited(new IDBFactory(), name);
+  const shown = unloadedOf(editor);
+  container.get(LAYER_SERVICE).setVisible(BASE_LAYER_ID, false);
+  const hidden = unloadedOf(editor);
+  editor.undo(0);
+  return { shown, hidden, undone: unloadedOf(editor) };
+}
+
 describe("worlds the round-2 critic hand-edited", () => {
   it("opens the world with a track piece no catalog has: lays the other 31, keeps the unknown one in the world file where it lay, lists and marks it, and says which piece", async () => {
     const opened = await openedHandEdited(new IDBFactory(), "club-unknown-track.brr.zip");
@@ -46192,6 +46201,19 @@ describe("worlds the round-2 critic hand-edited", () => {
       marked: [],
       kept: opened.source.manifest.consists,
     });
+  }, 240_000);
+
+  it("takes the marks of placements and track the world couldn't load off the canvas while their layer is hidden, keeps them listed, and marks them again once it's shown", async () => {
+    const placements = await unloadedAsLayerHides("club-unknown2.brr.zip");
+    const track = await unloadedAsLayerHides("club-unknown-track.brr.zip");
+
+    expect([placements.shown.marked.length, track.shown.marked.length]).toEqual([4, 1]);
+    for (const { shown, hidden, undone } of [placements, track]) {
+      expect({ hidden, undone }).toEqual({
+        hidden: { listed: shown.listed, marked: [] },
+        undone: shown,
+      });
+    }
   }, 240_000);
 
   it("lists the placements the world couldn't load with where each stands, marks each there, and deletes one from the stored world while the rest stay listed after a reload", async () => {
