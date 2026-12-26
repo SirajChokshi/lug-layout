@@ -18,6 +18,7 @@ export type SupportBandAt = (
   lowPlates: number,
   highPlates: number,
   reach: PlanReach | null,
+  headLdu?: number,
 ) => SupportBand;
 
 export interface BandPieces {
@@ -130,6 +131,7 @@ export class TrackBands {
   private readonly reachedBands = new BandTable<ReachedBand>();
   private readonly solidBands = new BandTable<DragField>();
   private readonly layerBands = new BandTable<ReadonlyArray<SolidLayer>>();
+  private readonly taller = new Map<number, TrackBands>();
   private changes = 0;
 
   constructor(
@@ -160,16 +162,37 @@ export class TrackBands {
     this.supportChanged();
     this.solidBands.clear();
     this.layerBands.clear();
+    for (const bands of this.taller.values()) bands.changed();
   }
 
   private supportChanged(): void {
     this.changes++;
     this.reachedBands.clear();
+    for (const bands of this.taller.values()) bands.supportChanged();
   }
 
   clear(): void {
     this.changed();
     this.layingBands.clear();
+    for (const bands of this.taller.values()) bands.clear();
+  }
+
+  reachingAbove(headLdu: number): TrackBands {
+    if (!(headLdu > 0)) return this;
+    let bands = this.taller.get(headLdu);
+    if (!bands) {
+      bands = new TrackBands(
+        this.pieces,
+        [this.range[0], this.range[1] + headLdu],
+        this.supportedOn,
+        this.adopt,
+      );
+      bands.clearing = (field, yPlates) => this.clearing?.(field, yPlates);
+      bands.source = (lowPlates, highPlates, reach) =>
+        this.source(lowPlates, highPlates, reach, headLdu);
+      this.taller.set(headLdu, bands);
+    }
+    return bands;
   }
 
   bandBottomLdu(lowPlates: number): number {
