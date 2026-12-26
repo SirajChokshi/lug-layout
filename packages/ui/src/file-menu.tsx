@@ -80,6 +80,7 @@ function useStoredWorldCheck(editor: IEditor): void {
   useEffect(() => {
     const check = (): void => {
       void editor.keepStoredWorld();
+      void editor.saveAgainIfFailed();
     };
     document.addEventListener("visibilitychange", check);
     window.addEventListener("pagehide", check);

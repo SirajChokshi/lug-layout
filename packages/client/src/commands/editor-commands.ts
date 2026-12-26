@@ -1088,9 +1088,9 @@ function worldBlocker(
   snapshot: EditorSnapshot,
   play: PlaySnapshot | undefined,
 ): CommandBlock | null {
-  if (snapshot.status !== "ready" || snapshot.world === null) {
-    return refused(REASON.editorLoading);
-  }
+  if (snapshot.world === null) return refused(REASON.editorLoading);
+  if (id === "export-world" && snapshot.status === "stopped") return null;
+  if (snapshot.status !== "ready") return refused(REASON.editorLoading);
   if (id === "export-world" || id === "export-ldraw") return null;
   if (play !== undefined && playing(play.status)) return refused(REASON.playing);
   switch (id) {

@@ -544,6 +544,24 @@ it("keeps the ghost it shows, asking for no frame, when sent the same model agai
   expect(backend.needsFrame()).toBe(true);
 });
 
+it("asks for a frame once its WebGL2 context is lost, so an editor that is drawing nothing still draws the frame that reports the loss", () => {
+  const { backend } = tieredBackend();
+  const canvas = new EventTarget();
+  const renderer = { backend: {} } as unknown as WebGPURenderer;
+  backend["renderer"] = renderer;
+  backend["watchForFailure"](renderer, canvas as unknown as HTMLCanvasElement);
+  frameDrawn(backend);
+  const whileDrawn = backend.needsFrame();
+
+  canvas.dispatchEvent(new Event("webglcontextlost"));
+
+  expect({ whileDrawn, onceLost: backend.needsFrame() }).toEqual({
+    whileDrawn: false,
+    onceLost: true,
+  });
+  expect(() => backend.renderFrame(frameStats())).toThrow("WebGL2 context lost");
+});
+
 it("has the ghost hold a part it only gains and release one it only loses, and keep its meshes for the same parts in another order", () => {
   const { backend, listener } = tieredBackend();
   const twoParts = { detailed: [0, 1], far: [] };

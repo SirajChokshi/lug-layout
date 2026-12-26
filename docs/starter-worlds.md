@@ -21,6 +21,8 @@ apps/web/starters/
 
 The card's title and counts come from each starter's `manifest.json`; only the summary lives in `starters.json`. The app bundles every file in the directory as an asset, and opening a starter hands its files to the same reader and the same import path as the File menu's **Import a world (.brr.zip)…**, so a starter is checked and loaded exactly like a file a user imports. No code knows what any starter contains: there are no set numbers, categories, titles or per-starter branches, and a starter may place anything a world can, imported models included.
 
+The card downloads `starters.json` and a starter's files through `STARTER_FILE_FETCH`, the same retrying, stall-watched fetch as the engine modules (`docs/part-bundle.md`, *Stalled reads*). A download that gets no answer fails after 55 s like any other: the card stops saying "Opening…", shows the error, and picking the starter again downloads it again. A starter list that couldn't be read is read again the next time **File > Starter worlds…** asks for the card.
+
 ## Editing or adding a starter
 
 1. Start from an empty world named as the card should show it, or reopen a starter: pick it on the welcome card (**File > Starter worlds…** shows the card).

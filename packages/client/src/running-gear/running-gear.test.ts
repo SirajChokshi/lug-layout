@@ -8,9 +8,10 @@ import {
   type PartVehicle,
   type IAssetFetcher,
 } from "@brr/catalog";
+import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { vehicleSpec } from "../sim/consist.ts";
 import {
   detectedBogies,
@@ -497,5 +498,30 @@ describe("Running gear editor", () => {
     await editor.setModels([source]);
     expect(editor.effectiveVehicles("10133-1")).toEqual(source.vehicles);
     expect(editor.snapshot().storeProblem).toMatch(/this browser has no IndexedDB/);
+  });
+});
+
+describe("The saved running gear database", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is let go by a tab that has read it when a newer version of the editor updates it in another tab, rather than blocking that update", async () => {
+    const origin = new IDBFactory();
+    vi.stubGlobal("indexedDB", origin);
+    await new IndexedDbRunningGearOverrideStore().all();
+    const [stored] = await origin.databases();
+
+    const update = await new Promise<"updated" | "blocked">((resolve, reject) => {
+      const newerTab = origin.open(stored?.name ?? "", (stored?.version ?? 0) + 1);
+      newerTab.addEventListener("blocked", () => resolve("blocked"));
+      newerTab.addEventListener("success", () => {
+        newerTab.result.close();
+        resolve("updated");
+      });
+      newerTab.addEventListener("error", () => reject(newerTab.error));
+    });
+
+    expect(update).toBe("updated");
   });
 });

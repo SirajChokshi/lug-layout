@@ -91,6 +91,7 @@ import {
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
+  StoredByNewerVersion,
   WorldNotStored,
   WorldSavedElsewhere,
   contentSha256,
@@ -245,7 +246,9 @@ function unrestoredWorldText(name: string, error: unknown): string {
 }
 
 function unconfirmedWorldText(name: string, error: unknown): string {
-  return `This browser can't say whether ${name} is still saved here (${errorText(error)}). Export a .brr.zip to keep a copy.`;
+  return error instanceof StoredByNewerVersion
+    ? `${name} isn't saved from here on: ${error.message}.`
+    : `This browser can't say whether ${name} is still saved here (${errorText(error)}). Export a .brr.zip to keep a copy.`;
 }
 
 function unstoredModelsText(name: string, error: unknown): string {
@@ -581,6 +584,7 @@ export interface IWorldFiles {
   worldPicture(id: string): Promise<string | null>;
   watchWorldPictures(listener: (id: string) => void): () => void;
   retrySave(): Promise<void>;
+  saveAgainIfFailed(): Promise<void>;
   takeEditing(): Promise<boolean>;
   giveBackEditing(): void;
   saveWorld(): Promise<boolean>;
@@ -863,6 +867,8 @@ function listedNames(names: ReadonlyArray<string>): string {
 type WorldOpening = "opened" | "reloaded";
 
 const CAMERA_SAVE_DELAY_MS = 500;
+const SAVE_RETRY_FIRST_MS = 5_000;
+const SAVE_RETRY_LONGEST_MS = 300_000;
 const NOT_FOLLOWING = (): void => undefined;
 const TAKE_RETRY_MS = 250;
 const TAKE_POLL_MS = 20;
@@ -1323,6 +1329,8 @@ export class WorldSession implements IWorldSession {
   private saveScheduled = false;
   private cameraSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private cameraSaveDueMs = 0;
+  private saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveRetryDelayMs = SAVE_RETRY_FIRST_MS;
   private fileQueue: Promise<void> = Promise.resolve();
   private openingModels: OpeningModels | null = null;
   private libraryModels: OpeningModels | null = null;
@@ -1343,6 +1351,7 @@ export class WorldSession implements IWorldSession {
   private readonly reloadsQueued = new Set<WorldLease>();
   private saveFailed = false;
   private lastSaveError: string | null = null;
+  private errorBeingRetried: string | null = null;
   private copyLost = false;
   private unstoredModels: ReadonlyArray<string> = [];
   private readonly exportedModels = new Map<string, Set<string>>();
@@ -1415,6 +1424,7 @@ export class WorldSession implements IWorldSession {
   }
 
   dispose(): void {
+    this.stopRetryingSave();
     this.stopHearingDeletes();
     this.stopWatchingStoredCopy();
     this.releaseLease();
@@ -2036,7 +2046,9 @@ export class WorldSession implements IWorldSession {
       const fileError =
         error instanceof WorldDeleted
           ? error.message
-          : `saving failed: ${errorText(error)}. The edits stay in this tab and are saved with the next change.`;
+          : error instanceof StoredByNewerVersion
+            ? `saving failed: ${errorText(error)}.`
+            : `saving failed: ${errorText(error)}. The edits stay in this tab and are saved with the next change.`;
       this.update({ fileError });
       this.reportSavePending(saveRefusal(error, fileError));
     } finally {
@@ -2048,6 +2060,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private syncUnsaved(): void {
+    if (!this.saveFailed) this.stopRetryingSave();
     const unsavedEdits =
       !this.openWorldDeleted() &&
       (this.unsavedContent() ||
@@ -2113,6 +2126,35 @@ export class WorldSession implements IWorldSession {
     });
   }
 
+  saveAgainIfFailed(): Promise<void> {
+    return this.inFileQueue(async () => {
+      if (!this.failedSaveToRetry()) return;
+      this.errorBeingRetried = this.lastSaveError;
+      await this.saveNow().finally(() => {
+        this.errorBeingRetried = null;
+      });
+    });
+  }
+
+  private failedSaveToRetry(): boolean {
+    return this.saveFailed && !this.openWorldDeleted();
+  }
+
+  private retrySaveLater(): void {
+    if (this.saveRetryTimer !== null || !this.failedSaveToRetry()) return;
+    this.saveRetryTimer = setTimeout(() => {
+      this.saveRetryTimer = null;
+      this.saveRetryDelayMs = Math.min(this.saveRetryDelayMs * 2, SAVE_RETRY_LONGEST_MS);
+      void this.saveAgainIfFailed();
+    }, this.saveRetryDelayMs);
+  }
+
+  private stopRetryingSave(): void {
+    if (this.saveRetryTimer !== null) clearTimeout(this.saveRetryTimer);
+    this.saveRetryTimer = null;
+    this.saveRetryDelayMs = SAVE_RETRY_FIRST_MS;
+  }
+
   private allStored(): boolean {
     return (
       !this.saveFailed &&
@@ -2159,7 +2201,11 @@ export class WorldSession implements IWorldSession {
 
   private reportSavePending(cause: Reason): void {
     this.savePending = true;
-    reportRefused(this.outcomes, SAVE, cause, "document");
+    if (this.errorBeingRetried === null || this.lastSaveError !== this.errorBeingRetried) {
+      reportRefused(this.outcomes, SAVE, cause, "document");
+    }
+    if (cause.code === REASON.storageFull) this.stopRetryingSave();
+    else this.retrySaveLater();
   }
 
   private reportSavedOnceStored(): void {
@@ -2193,6 +2239,7 @@ export class WorldSession implements IWorldSession {
 
   keepStoredWorld(): Promise<void> {
     return this.inFileQueue(async () => {
+      await this.retryReopen();
       await this.keepStoredCopy();
     });
   }
@@ -2677,8 +2724,8 @@ export class WorldSession implements IWorldSession {
         } catch (error) {
           const name = this.current?.name ?? "";
           this.releaseLease();
-          this.update({ readOnly: false });
           if (await this.deletedForGood(id)) {
+            this.update({ readOnly: false });
             this.stopWatchingStoredCopy();
             await this.leaveDeleted(id, name).then(
               () => this.refreshWorlds(),
@@ -2723,6 +2770,21 @@ export class WorldSession implements IWorldSession {
       },
       true,
       false,
+    );
+  }
+
+  private async retryReopen(): Promise<void> {
+    const id = this.current?.id ?? null;
+    if (id === null || this.lease !== null || !this.state.readOnly || this.openWorldDeleted()) {
+      return;
+    }
+    await this.openStored(id).catch(() => undefined);
+    if (this.lease === null) return;
+    await this.refreshWorlds().catch(() => undefined);
+    this.reportOpened(
+      FILE_ACTIONS.reopen,
+      quotedName(this.current?.name ?? ""),
+      this.state.readOnly ? [] : [reasonFor(REASON.otherTabLetGo)],
     );
   }
 

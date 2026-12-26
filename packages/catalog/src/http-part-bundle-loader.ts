@@ -78,7 +78,7 @@ import type {
 import { FetchPool, type FetchLane, type FetchPoolPolicy } from "./fetch-pool.ts";
 import { MeshPacks } from "./mesh-packs.ts";
 import type { ILinkProgress } from "./link-progress/link-progress.ts";
-import { markedBody, silenceBounded } from "./link-progress/silence-watch.ts";
+import { markedBody, silenceBounded, type SilenceWatch } from "./link-progress/silence-watch.ts";
 import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
@@ -206,16 +206,16 @@ function joined(chunks: ReadonlyArray<Uint8Array>, length: number): ArrayBuffer 
 
 async function download(
   url: string,
-  signal: AbortSignal,
+  watch: SilenceWatch,
   link: ILinkProgress,
 ): Promise<ArrayBuffer> {
-  const response = await fetch(url, { signal });
+  const response = await fetch(url, { signal: watch.signal });
   link.markProgress();
   if (!response.ok) {
     throw new AssetResponseError(url, response.status, retryAfterMs(response.headers));
   }
   if (response.body === null) return new ArrayBuffer(0);
-  const { chunks, length } = await markedBody(response.body, link);
+  const { chunks, length } = await markedBody(response.body, link, watch);
   return joined(chunks, length);
 }
 
@@ -236,7 +236,7 @@ export class HttpAssetFetcher implements IAssetFetcher {
 
   private get(path: string): Promise<ArrayBuffer> {
     const url = `${this.baseUrl.replace(/\/$/u, "")}/${path}`;
-    return silenceBounded(url, this.link, (signal) => download(url, signal, this.link));
+    return silenceBounded(url, this.link, (watch) => download(url, watch, this.link));
   }
 }
 

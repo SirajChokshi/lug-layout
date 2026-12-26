@@ -16,6 +16,7 @@ export {
   WORLD_SAVES,
 } from "./tokens.ts";
 export type { IAssetCache } from "./asset-cache.ts";
+export { StoredByNewerVersion } from "./indexed-db.ts";
 export type { IImportCompactor, ImportCompaction } from "./import-compaction.ts";
 export type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 export type { IPersistenceRequests } from "./persistence-requests.ts";
@@ -23,6 +24,7 @@ export type { PersistentStorage } from "./persistent-storage.ts";
 export type { IWorldDeletions } from "./world-deletions.ts";
 export type { IWorldLocks, WorldLease } from "./world-locks.ts";
 export type { IWorldSaves, WorldNotice } from "./world-saves.ts";
+export { openDatabase } from "./indexed-db.ts";
 export type {
   BringProgress,
   BroughtLayouts,
