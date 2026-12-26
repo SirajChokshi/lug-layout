@@ -323,6 +323,7 @@ import { importGapItems } from "../bom/import-gaps.ts";
 import { tablesBroughtBy } from "../bom/brought-tables.ts";
 import { builderOf } from "../bom/builders.ts";
 import { ListRevision } from "../bom/list-revision.ts";
+import { groupOwnership } from "./group-owners.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
@@ -20295,6 +20296,10 @@ export class Editor implements IEditor, IEditedWorld {
         unnamed: group.name,
         owner: group.owner ?? null,
         mixedOwners: false,
+        groupMembers: groupOwnership(groupId, members, this.groupTable, this.trackWorld.drawing(), {
+          models: this.unresolved,
+          track: this.unresolvedTrack,
+        }),
       };
     }
     const models = members.flatMap((member) => (member.kind === "model" ? [member.model] : []));
