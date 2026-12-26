@@ -5682,6 +5682,32 @@ describe("groups", () => {
     }).toEqual({ poses: redone, groups, clicked: { selected: twoCottages, ...group1 } });
   }, 240_000);
 
+  it("gives a new group the lowest numbered name no group has, so one made after a group was renamed to the next number doesn't repeat that name", async () => {
+    const { editor, backend } = await startImportingEditor();
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(cottage, 0, 0);
+    await place(cottage, 200, 0);
+
+    selectAt(editor, backend, 0, 0);
+    toggleAt(editor, backend, [200, 0]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Group 2" }, 0);
+    selectAt(editor, backend, 0, 0);
+    toggleAt(editor, backend, [-240, 240]);
+    editor.groupSelection(0);
+
+    expect({
+      made: editor.snapshot().history.undoLabel,
+      names: editor.dump().groups.map((group) => group.name),
+    }).toEqual({ made: 'group "Group 1"', names: ["Group 2", "Group 1"] });
+  }, 240_000);
+
   it("groups laid track with a user's own baseplate, refuses a click on any member while one is on a locked or hidden layer, naming the group, leaves the group out of a box selection and out of Select everything, and deleting the group then undoing gives every member its group back", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const layers = container.get(LAYER_SERVICE);
@@ -40386,6 +40412,47 @@ it("still refuses the user's wagons held behind the user's caboose where the use
     refusal: `${MY_BLUE_CABOOSE_FILE} + 1 would run past the end of the track.`,
     trains: [MY_BLUE_CABOOSE_FILE],
   });
+}, 120_000);
+
+const MY_ARTICULATED_TRAIN_FILE = "my-articulated-turntable-train.ldr";
+const MY_ARTICULATED_TRAIN = new URL(
+  `../../../import/test-data/${MY_ARTICULATED_TRAIN_FILE}`,
+  import.meta.url,
+);
+const MY_BENDING_RUN_WEST_END = [-160, 0] as const;
+const MY_BENDING_RUN_BENDS_FROM = [160, 0] as const;
+const MY_BENDING_RUN_DRAWN_TO = [1120, 960] as const;
+
+it("sets a builder's own articulated train, which stands longer round a curve than on a straight, on the rails at either open end of a drawn 9V run that bends, facing either way: held at the end it slides along until it fits, and isn't refused for running past the end", async () => {
+  const { editor, backend } = await startEditorOn();
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, MY_BENDING_RUN_WEST_END, MY_BENDING_RUN_BENDS_FROM);
+  dragTrack(editor, backend, MY_BENDING_RUN_BENDS_FROM, MY_BENDING_RUN_DRAWN_TO);
+  const run = editor.trackRoutes().map(isCurve);
+  const openEnds = editor.dump().trackEnds;
+  const train = await importUserFile(
+    editor,
+    MY_ARTICULATED_TRAIN_FILE,
+    await readFile(MY_ARTICULATED_TRAIN),
+  );
+  await chosen(editor, train);
+  const held = [];
+  for (const turned of [false, true]) {
+    if (turned) editor.rotate(0, 1);
+    for (const end of openEnds) {
+      backend.aim(end.xLdu, end.zLdu);
+      editor.pointerMove(0, 0);
+      const refusal = editor.snapshot().hover?.refusal ?? null;
+      editor.click(0, 0, 0);
+      const set = trainLabels(editor);
+      if (set.length > 0) editor.undo(0);
+      held.push({ refusal, set });
+    }
+  }
+
+  const onTheRails = { refusal: null, set: [MY_ARTICULATED_TRAIN_FILE] };
+  expect(run).toEqual([false, true, true, true, false, true]);
+  expect(held).toEqual([onTheRails, onTheRails, onTheRails, onTheRails]);
 }, 120_000);
 
 const MY_SHORT_OVAL_HALF_STRAIGHT_LDU = 160;
