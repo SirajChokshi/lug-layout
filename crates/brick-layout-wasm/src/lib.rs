@@ -1061,6 +1061,12 @@ pub extern "C" fn brr_layout_track_run_frame(floats: usize) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_track_stroke_lines(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_stroke_lines(floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_model(op: u32, a: u32, b: u32, c: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.model(op, a, b, c))
 }
