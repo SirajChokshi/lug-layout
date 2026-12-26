@@ -210,7 +210,7 @@ export class RailTrack {
   }
 
   pointAt(edge: number, offsetLdu: number, out: Float64Array): void {
-    out[0] = Math.min(Math.max(offsetLdu, 0), this.simTrack.edgeLength[edge] ?? 0);
+    out[0] = Math.max(offsetLdu, 0);
     trackPoint(this.simTrack, edge, out, 0);
   }
 
