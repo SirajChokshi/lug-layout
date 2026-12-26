@@ -8,7 +8,7 @@ import {
   type BillOfMaterials,
 } from "@brr/client";
 import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -145,8 +145,8 @@ it("counts the world while nothing is selected, and the selection again once som
 
   panel.show(partsList());
   expect(screen.getByRole<HTMLInputElement>("radio", { name: "World" }).checked).toBe(true);
-  expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "world" });
+  await waitFor(() => expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "world" }));
 
   panel.show(partsList(), "Curve");
-  expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "selection" });
+  await waitFor(() => expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "selection" }));
 });
