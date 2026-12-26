@@ -54,7 +54,12 @@ const COPY_OF = "of";
 const COPIED_SET_NAME = /^[A-Za-z0-9_-]+$/u;
 export const PIECE_REF_PREFIX = "piece:";
 export const WHOLE_FILE_PIECE = "w";
-const UNSAFE_FILE_NAME_CHARACTERS = /[^A-Za-z0-9._ -]/gu;
+const UNSAFE_FILE_NAME_CHARACTERS = /[\p{Cc}\\/:*?"<>|]/gu;
+const READING_ORDER_MARKS = /\p{Bidi_Control}/gu;
+const FILE_NAME_END = /[\s.]+$/u;
+const FILE_NAME_START = /^[\s.]+/u;
+const FILE_EXTENSION = /\.[A-Za-z0-9]{1,8}$/u;
+const MAX_FILE_NAME_BYTES = 255;
 const IMPORT_PATH = /^imports\/(?<sha256>[0-9a-f]{64})\/(?<name>[^/]+)$/u;
 const NOT_PART_OF_A_WORLD = "is not part of a world";
 
@@ -136,9 +141,34 @@ export function importedSha256(ref: string): string | null {
   return SHA256_HEX.test(sha256) ? sha256 : null;
 }
 
+function utf8Bytes(character: string): number {
+  const code = character.codePointAt(0) ?? 0;
+  if (code < 0x80) return 1;
+  if (code < 0x800) return 2;
+  return code < 0x10000 ? 3 : 4;
+}
+
+function firstBytes(text: string, limit: number): string {
+  let bytes = 0;
+  let kept = "";
+  for (const character of text) {
+    bytes += utf8Bytes(character);
+    if (bytes > limit) return kept;
+    kept += character;
+  }
+  return kept;
+}
+
 export function importPath(file: Pick<ImportedFile, "sha256" | "name">): string {
-  const name = file.name.replace(UNSAFE_FILE_NAME_CHARACTERS, "_").trim() || file.sha256;
-  return `${IMPORT_DIRECTORY}${file.sha256}/${name}`;
+  const name = file.name
+    .normalize("NFC")
+    .replace(READING_ORDER_MARKS, "")
+    .replace(UNSAFE_FILE_NAME_CHARACTERS, "_")
+    .replace(FILE_NAME_END, "");
+  const extension = FILE_EXTENSION.exec(name)?.[0] ?? "";
+  const stem = name.slice(0, name.length - extension.length).replace(FILE_NAME_START, "");
+  const kept = firstBytes(stem, MAX_FILE_NAME_BYTES - extension.length).replace(FILE_NAME_END, "");
+  return `${IMPORT_DIRECTORY}${file.sha256}/${kept || file.sha256}${extension}`;
 }
 
 export function parseImportPath(path: string): Pick<ImportedFile, "sha256" | "name"> | null {

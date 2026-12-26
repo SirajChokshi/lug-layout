@@ -36,6 +36,7 @@ import {
   worldDatabaseName,
 } from "./world-repository.ts";
 import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
+import { readZip, writeStoredZip } from "./zip.ts";
 
 const utf8 = new TextEncoder();
 
@@ -239,6 +240,85 @@ class RecordingStorage implements PersistentStorage {
     return this.persistRequests > 0;
   }
 }
+
+it("carries model files under the names their owners saved them, in world and plan files, changing only what a file name can't hold", async () => {
+  const repository = new IndexedDbWorldRepository(NO_DATABASE, null);
+  const names = [
+    "Häuserzeile.ldr",
+    "Ha\u0308userzeile.ldr",
+    "Bob's Diner (v2) [2025] & co, 100% #1.mpd",
+    "Вокзал.ldr",
+    "駅.ldr",
+    "駅".repeat(251) + ".ldr",
+    "\u{1f682}.io",
+    "aux.ldr",
+    "yard.",
+    " yard 2.ldr ",
+    'a/b\\c:d*e?f"g<h>i|j\tk\u0085l.ldr',
+    "yard\u202erdl.\u202c.io",
+    ".io",
+    "\u3000",
+  ];
+  const files = await Promise.all(names.map((name, i) => modelFile(name, `0 Model ${i}\n`)));
+  const [unnamedStudio, unnamed] = files.slice(-2).map((file) => file.sha256);
+  const carriedNames = [
+    "Häuserzeile.ldr",
+    "Häuserzeile.ldr",
+    ...names.slice(2, 5),
+    "駅".repeat(83) + ".ldr",
+    "\u{1f682}.io",
+    "aux.ldr",
+    "yard",
+    "yard 2.ldr",
+    "a_b_c_d_e_f_g_h_i_j_k_l.ldr",
+    "yardrdl.io",
+    `${unnamedStudio}.io`,
+    unnamed,
+  ];
+
+  const world = await repository.readArchive(repository.packArchive(archivePlacing(files, files)));
+  const plan = await repository.readPlanArchive(
+    repository.packPlanArchive(planPlacing(files, files)),
+  );
+
+  const readNames = (read: typeof world | typeof plan) => {
+    if (!read.ok) return read.issues;
+    const bySha256 = new Map(read.value.imports.map((file) => [file.sha256, file.name]));
+    return files.map((file) => bySha256.get(file.sha256));
+  };
+  expect({ world: readNames(world), plan: readNames(plan) }).toEqual({
+    world: carriedNames,
+    plan: carriedNames,
+  });
+});
+
+async function packedAgainOnAMac(archive: Uint8Array): Promise<Uint8Array> {
+  const entries = await readZip(archive);
+  if (!entries.ok) throw new Error("the packed archive can't be read");
+  return writeStoredZip(
+    [...entries.value].map(([name, bytes]) => ({ name: name.normalize("NFD"), bytes })),
+  );
+}
+
+it("opens a world and a plan file packed again on a Mac, which spells accented letters in file names as two characters", async () => {
+  const repository = new IndexedDbWorldRepository(NO_DATABASE, null);
+  const file = await modelFile("Häuserzeile.ldr", "0 Row of houses\n");
+
+  const world = await repository.readArchive(
+    await packedAgainOnAMac(repository.packArchive(archivePlacing([file], [file]))),
+  );
+  const plan = await repository.readPlanArchive(
+    await packedAgainOnAMac(repository.packPlanArchive(planPlacing([file], [file]))),
+  );
+
+  const carried = (read: typeof world | typeof plan) =>
+    read.ok ? read.value.imports.map(({ name, sha256 }) => ({ name, sha256 })) : read.issues;
+  const decomposed = [{ name: "Ha\u0308userzeile.ldr", sha256: file.sha256 }];
+  expect({ world: carried(world), plan: carried(plan) }).toEqual({
+    world: decomposed,
+    plan: decomposed,
+  });
+});
 
 it("asks for persistent storage once, on the first save that changes a world's content", async () => {
   const storage = new RecordingStorage();
