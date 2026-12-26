@@ -253,9 +253,9 @@ export function EventPanel({
         <h2>Event</h2>
         <span className="event-glance">{glance(stored)}</span>
       </summary>
+      <EventForm events={events} world={world} editable={editable} />
       {open && (
         <>
-          <EventForm events={events} world={world} editable={editable} />
           <h3>Size</h3>
           <LayoutSizeTable meter={size} />
         </>
