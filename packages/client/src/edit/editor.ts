@@ -16327,6 +16327,13 @@ export class Editor implements IEditor, IEditedWorld {
           { changes: [], reasons: [], object: `${label} from ${of}` },
         );
         const taken = view.added.find((placed) => placed.handle.refId === out.piece?.refId);
+        if (model.viewHidden && out.rest) {
+          const rest = view.added.find((placed) => placed.handle.refId === out.rest?.refId);
+          if (rest) {
+            this.placed.carryUpperParts(model, rest);
+            if (this.placed.upperPartsHidden() > 0) this.update({ insideView: "on" });
+          }
+        }
         this.select(taken ? [{ kind: "model", model: taken }] : []);
       });
       return committed;
@@ -23438,7 +23445,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private heldGhost(held: HeldGroup): ChunkInstances {
-    const ghosts: GhostMember[] = held.models.map(({ placeable, pose }) => ({ placeable, pose }));
+    const ghosts: GhostMember[] = held.models.map(({ model, placeable, pose }) => ({
+      placeable:
+        (held.kind === "move" ? this.placed.visibleParts(model, placeable) : null) ?? placeable,
+      pose,
+    }));
     const track = this.trackWorld.drawing();
     if (track && held.pieces.length > 0) {
       const pieces = track.piecesGhost(held.pieces, held.frame);
@@ -23464,15 +23475,24 @@ export class Editor implements IEditor, IEditedWorld {
   private heldGhostGlyphs(held: HeldGroup, ghost: ChunkInstances): GhostGlyphs | null {
     const sprites: GhostSprite[] = [];
     let modelParts = 0;
-    for (const { placeable, pose } of held.models) {
+    let parts: Uint8Array | null = null;
+    for (const { model, placeable, pose } of held.models) {
+      const hidden = held.kind === "move" ? model?.viewHidden : null;
+      if (hidden && hidden.length === placeable.parts.count) {
+        parts ??= new Uint8Array(ghost.count);
+        for (let i = 0; i < hidden.length; i++) {
+          if (hidden[i] !== 1) parts[modelParts++] = GHOST_PART_PLAIN;
+        }
+        continue;
+      }
       const sprite = this.placed.planSprite(placeable);
       if (sprite === null) return null;
       const { x, z, rot } = relativePose(pose, held.frame);
       sprites.push({ sprite, x, z, rot });
       modelParts += placeable.parts.count;
     }
-    if (ghost.count === modelParts) return { sprites, parts: null, studs: null };
-    const parts = new Uint8Array(ghost.count);
+    if (ghost.count === modelParts && parts === null) return { sprites, parts: null, studs: null };
+    parts ??= new Uint8Array(ghost.count);
     parts.fill(GHOST_PART_PLAIN, modelParts);
     return { sprites, parts, studs: null };
   }
