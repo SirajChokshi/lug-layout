@@ -12550,7 +12550,9 @@ async function leftOutGaps(
     timeout: 60_000,
   });
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const planFile = await savedPlanSaid({ editor, container }, planId);
   return {
+    planFile,
     plan: plans
       .issues(planId)
       .filter((issue) => issue.rule === "leftOut")
@@ -12624,6 +12626,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   const sign = unbuiltYardPiece("sign.ldr", UNBUILT_YARD_EMPTY);
   const lamp = unbuiltYardPiece("lamp.ldr", UNBUILT_YARD_EMPTY);
   const expectedGaps = {
+    planFile: planLeavesOut("2 layout pieces that couldn't be placed"),
     plan: [
       unbuiltYardPlanRow("lamp.ldr", UNBUILT_YARD_EMPTY),
       unbuiltYardPlanRow("sign.ldr", UNBUILT_YARD_EMPTY),
@@ -43285,6 +43288,30 @@ describe("worlds the round-2 critic hand-edited", () => {
     });
   }, 240_000);
 
+  it("says a saved plan file leaves out the track piece that couldn't be loaded for the plan it lies in, and says nothing of it for another plan", async () => {
+    const { editor, container } = await openedHandEdited(
+      new IDBFactory(),
+      "club-unknown-track.brr.zip",
+    );
+    const plans = container.get(PLAN_SERVICE);
+    const roomFrom = (originChunkX: number) =>
+      plans.createPlan({
+        name: "Club room",
+        roomWidthMm: 1024,
+        roomDepthMm: 1024,
+        originChunkX,
+        originChunkZ: -2,
+      });
+
+    expect({
+      aroundThePiece: await savedPlanSaid({ editor, container }, roomFrom(1)),
+      acrossTheLoop: await savedPlanSaid({ editor, container }, roomFrom(-5)),
+    }).toEqual({
+      aroundThePiece: planLeavesOut("1 track piece that couldn't be loaded"),
+      acrossTheLoop: { status: "applied", detail: null },
+    });
+  }, 240_000);
+
   it("refuses a world whose train has no running gear and leaves the open world's track as it was, so a pasted piece joins none of the refused world's track", async () => {
     const { editor, backend, container } = await trainLoopEditor(new IDBFactory());
     const repository = container.get(WORLD_REPOSITORY);
@@ -43542,7 +43569,7 @@ describe("worlds the round-2 critic hand-edited", () => {
   }, 240_000);
 });
 
-it("counts placements a world couldn't load as a gap: the plan lists each as an error naming its part, colour and stud, and the parts list says they aren't in it while its totals and catalog files leave them out", async () => {
+it("counts placements a world couldn't load as a gap: the plan lists each as an error naming its part, colour and stud, its saved plan file is said to leave them out, and the parts list says they aren't in it while its totals and catalog files leave them out", async () => {
   const { editor, backend, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -43576,8 +43603,10 @@ it("counts placements a world couldn't load as a gap: the plan lists each as an 
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable({ minX: -320, minZ: -320, maxX: 1600, maxZ: 320 });
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const planFile = await savedPlanSaid({ editor, container }, planId);
 
   expect({
+    planFile,
     rows: plans
       .issues(planId)
       .filter((issue) => issue.rule === "unloaded")
@@ -43592,6 +43621,7 @@ it("counts placements a world couldn't load as a gap: the plan lists each as an 
       .map((row) => row.split(",").slice(0, 3).join(",")),
     rebrickableFile: bom.files.rebrickableCsv.includes("3811m"),
   }).toEqual({
+    planFile: planLeavesOut("2 placements that couldn't be loaded"),
     rows: [
       [
         "error",
@@ -52642,6 +52672,19 @@ function planLeavesOut(what: string) {
   };
 }
 
+async function savedPlanSaid(
+  { editor, container }: Pick<Awaited<ReturnType<typeof startEditor>>, "editor" | "container">,
+  planId: string,
+) {
+  const plans = container.get(PLAN_SERVICE);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  if (!(await editor.exportPlan(planId))) {
+    throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+  }
+  const said = saidLast(container.get(OUTCOMES));
+  return { status: said?.status, detail: said?.detail };
+}
+
 describe("names and owners", () => {
   it("splits a user's imported models into one parts list per builder, by each model's own owner or else its group's, leaves the rest unowned, and writes each builder's own BrickLink wanted list and member sheet", async () => {
     const { editor, backend, container } = await startImportingEditor();
@@ -52939,17 +52982,10 @@ describe("names and owners", () => {
   }, 240_000);
 
   it("says a saved plan file leaves out the names, builders and groups its models have in the world, and says nothing of them once they have none", async () => {
-    const { editor, backend, container, owner, said } = await placedCottages();
+    const { editor, backend, container, owner } = await placedCottages();
     const plans = container.get(PLAN_SERVICE);
     const { planId } = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
-    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
-    const savedPlan = async () => {
-      if (!(await editor.exportPlan(planId))) {
-        throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
-      }
-      const { status, detail } = said();
-      return { status, detail };
-    };
+    const savedPlan = () => savedPlanSaid({ editor, container }, planId);
 
     const plain = await savedPlan();
     selectAt(editor, backend, 0, 0);
@@ -52964,6 +53000,29 @@ describe("names and owners", () => {
       plain: { status: "applied", detail: null },
       labelled: planLeavesOut("the name of 1 model and the builder of 1 model"),
       grouped: planLeavesOut("the name of 1 model, the builders of 2 models and 1 group"),
+    });
+  }, 240_000);
+
+  it("says a saved plan file leaves out the builders its tables have, and says nothing of them once the tables have none", async () => {
+    const { editor, container, owner } = await placedCottages();
+    const plans = container.get(PLAN_SERVICE);
+    const first = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    const second = plans.drawTable({ minX: 1280, minZ: -1280, maxX: 3840, maxZ: 1280 });
+    const { planId } = first;
+    const savedPlan = () => savedPlanSaid({ editor, container }, planId);
+
+    plans.setTableOwner(planId, first.tableId, owner);
+    const one = await savedPlan();
+    plans.setTableOwner(planId, second.tableId, owner);
+    const both = await savedPlan();
+    plans.setTableOwner(planId, first.tableId, null);
+    plans.setTableOwner(planId, second.tableId, null);
+    const none = await savedPlan();
+
+    expect({ one, both, none }).toEqual({
+      one: planLeavesOut("the builder of 1 table"),
+      both: planLeavesOut("the builders of 2 tables"),
+      none: { status: "applied", detail: null },
     });
   }, 240_000);
 });

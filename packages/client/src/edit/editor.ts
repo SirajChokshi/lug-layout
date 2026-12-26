@@ -827,6 +827,7 @@ import type {
   KitContents,
   MemberLabels,
   MemberRecords,
+  MissingItems,
   ModelImportCredit,
   WorldImportCredit,
   ModelFileInput,
@@ -4157,6 +4158,11 @@ function unloadedLabels(unloaded: ReadonlyArray<UnloadedView>): LabelView[] {
 
 function studText(ldu: number): number {
   return ldu / STUD_LDU;
+}
+
+function trackRecordSpot({ position }: TrackRecordV2): Pick<UnloadedPlace, "x" | "z"> {
+  const studs = zeta16FloorStuds(decodeTrackPosition(position));
+  return { x: Number(studs.x) * STUD_LDU, z: Number(studs.z) * STUD_LDU };
 }
 
 type StoredRecords = Pick<StoredContents, "shards" | "consists">;
@@ -21778,8 +21784,19 @@ export class Editor implements IEditor, IEditedWorld {
         imported: imported.value,
         trainImports: trainImports.value,
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
+        missing: this.missingFrom(planId),
         labelsLeft: this.labelsAmong(models, pieces),
       },
+    };
+  }
+
+  private missingFrom(planId: string): MissingItems {
+    const inPlan = ({ x, z }: LatticePoint): boolean =>
+      this.scopeHolds({ kind: "plan", planId }, x, z);
+    return {
+      layoutPieces: this.leftOut.filter(inPlan).length,
+      placements: this.unresolved.filter(inPlan).length,
+      trackPieces: this.unresolvedTrack.map(trackRecordSpot).filter(inPlan).length,
     };
   }
 
