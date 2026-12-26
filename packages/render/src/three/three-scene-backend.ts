@@ -2250,7 +2250,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     sun.position.copy(SUN_DIRECTION);
     this.scene.add(sun, sun.target);
     if (look.plastic) {
-      const environment = skyEnvironment(renderer);
+      const environment = skyEnvironment();
       this.scene.environment = environment;
       this.scene.environmentIntensity = ENVIRONMENT_INTENSITY;
       for (const materials of [

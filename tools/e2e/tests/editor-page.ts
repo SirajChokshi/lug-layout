@@ -1062,7 +1062,7 @@ export class EditorPage {
       await this.page.mouse.move(a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t);
     }
     await this.page.mouse.up();
-    await this.settle();
+    await this.piersPlaced();
     return this.trackCounts();
   }
 
@@ -1079,7 +1079,7 @@ export class EditorPage {
       await this.page.mouse.move(at.sx, at.sy);
     }
     await this.page.mouse.up();
-    await this.settle();
+    await this.piersPlaced();
     return this.trackCounts();
   }
 
@@ -1149,6 +1149,13 @@ export class EditorPage {
 
   async selectionCount(): Promise<number> {
     return Number(await this.root.getAttribute("data-selection-count"));
+  }
+
+  private async piersPlaced(): Promise<void> {
+    await this.settle();
+    await expect(this.page.locator('[data-placing-piers="true"]')).toHaveCount(0, {
+      timeout: MODEL_IMPORT_TIMEOUT_MS,
+    });
   }
 
   async trackCounts(): Promise<TrackCounts> {
