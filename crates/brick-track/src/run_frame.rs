@@ -1147,8 +1147,10 @@ fn footing_off_tables(footing: &[Rect], scene: &Scene, axis: Axis, by: f64) -> b
     })
 }
 
-fn footing_crosses(footing: &[Rect], seam: &Seam, by: f64) -> bool {
+fn footing_crosses(footing: &[Rect], seam: &Seam, reach: &Field, by: f64) -> bool {
     let along = other(seam.across);
+    let past_low = seam.line.sub(reach);
+    let past_high = seam.line.add(reach);
     let mut below = false;
     let mut above = false;
     for rect in footing {
@@ -1169,8 +1171,8 @@ fn footing_crosses(footing: &[Rect], seam: &Seam, by: f64) -> bool {
         if from.compare(to) != Ordering::Less {
             continue;
         }
-        below |= moved.min(seam.across).compare(&seam.line) == Ordering::Less;
-        above |= moved.max(seam.across).compare(&seam.line) == Ordering::Greater;
+        below |= moved.min(seam.across).compare(&past_low) == Ordering::Less;
+        above |= moved.max(seam.across).compare(&past_high) == Ordering::Greater;
     }
     below && above
 }
@@ -1206,7 +1208,7 @@ fn body_keeps(body: &Body, scene: &Scene, edges: &[Seam], axis: Axis, by: f64) -
             return false;
         }
         for seam in scene.seams.iter().filter(|seam| seam.across == axis) {
-            if footing_crosses(footing, seam, by) {
+            if footing_crosses(footing, seam, &scene.reach, by) {
                 return false;
             }
         }
@@ -1410,6 +1412,24 @@ mod tests {
         assert_eq!(judge_on_two_tables(8.0, &[line(0)], &[])[3], UNDECIDED);
         let out = judge_on_two_tables(8.0, &[switch], &[]);
         assert_eq!(out[3..6], [FAULT, -340.0, 20.0]);
+    }
+
+    #[test]
+    fn a_run_frame_move_may_leave_the_footing_past_the_seam_by_the_allowed_overhang_and_no_more() {
+        let toward_low = |reach: f64| {
+            let mut input = vec![
+                2.0, -800.0, -400.0, 0.0, 400.0, 0.0, -400.0, 800.0, 400.0, reach, 1.0, 1.0, 0.0,
+                -400.0, 400.0, 0.0,
+            ];
+            input.extend([-4.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+            input.extend([1.0, -0.0001, -0.0001, 0.0001, 0.0001, 1.0]);
+            input.extend(line(0));
+            input.extend([1.0, 0.0, 1.0, 1.0, 0.0, -100.0, 120.0, 100.0]);
+            judge(&input).unwrap()[4]
+        };
+        assert_eq!(toward_low(20.0), -100.0);
+        assert_eq!(toward_low(19.0), -120.0);
+        assert_eq!(toward_low(0.0), -120.0);
     }
 
     #[test]
