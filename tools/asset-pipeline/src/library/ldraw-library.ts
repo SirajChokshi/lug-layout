@@ -118,6 +118,7 @@ function libraryPath(entryPath: string, root: string): string | undefined {
 
 function unofficialProblem(path: string, bytes: Buffer): string | undefined {
   if (!LDRAW_EXTENSIONS.has(extname(path).toLowerCase())) return undefined;
+  if (!bytes.includes(UNOFFICIAL_PREFIX)) return undefined;
   const { header } = parseLdraw(bytes.toString("utf8"));
   return header.ldrawOrg.startsWith(UNOFFICIAL_PREFIX) ? `unofficial file ${path}` : undefined;
 }

@@ -40,6 +40,7 @@ export const shadowLibraryPublication: Publication<ShadowLibraryPin> = {
   indexFile: SHADOW_LIBRARY_INDEX_FILE,
   leafNoun: "files",
   rebuildCommand: "shadow-library --check",
+  concurrency: 64,
   pinnedIndex: (pin) => pin.index,
   list: listed,
   contentType,
