@@ -27,6 +27,10 @@ const READY = 1;
 const INITIAL_SLOTS = 1024;
 const ENTRY_LIMIT = 1 << 15;
 const NO_TRACK = new Int32Array(1);
+const OVERHANGS = 2;
+const EACH = 8;
+const BOXES = 9;
+const BULK_LIMIT = 1 << 18;
 
 export class LayoutCoverage implements CoverageRemote {
   private slots = new Int32Array(INITIAL_SLOTS).fill(-1);
@@ -68,6 +72,15 @@ export class LayoutCoverage implements CoverageRemote {
   private settledRevision = 0;
   private readonly listeners: Array<() => void> = [];
   private epoch = 0;
+
+  private bulkSlots = new Int32Array(0);
+  private bulkKeys = new Float64Array(0);
+  private bulkKeyStoreBits = new Uint32Array(this.bulkKeys.buffer);
+  private bulkAnswers = new Uint8Array(0);
+  private bulkCount = 0;
+  private readonly bulkKey = new Float64Array(6);
+  private readonly bulkKeyBits = new Uint32Array(this.bulkKey.buffer);
+  private outputBytes = new Uint8Array(this.outputs.buffer);
 
   private readonly seamWords = new Uint32Array(4);
   private seamFloats = new Float64Array(64);
@@ -147,6 +160,7 @@ export class LayoutCoverage implements CoverageRemote {
 
   forget(): void {
     this.clear();
+    this.clearBulk();
     this.settledRevision++;
     for (const listener of this.listeners) listener();
   }
@@ -173,6 +187,23 @@ export class LayoutCoverage implements CoverageRemote {
     probe[5] = length;
     for (let i = 0; i < length; i++) probe[6 + i] = subjects[i] ?? Number.NaN;
     let entry = this.find(size);
+    if (entry < 0 && op === OVERHANGS && count > 0 && length === count * 4 && this.bulkCount > 0) {
+      let known = true;
+      let overhangs = false;
+      for (let k = 0; k < count; k++) {
+        this.setBulkKey(set, by, subjects, k * 4, 4);
+        const found = this.findBulk();
+        if (found < 0) {
+          known = false;
+          break;
+        }
+        if (this.bulkAnswers[found] === 1) overhangs = true;
+      }
+      if (known) {
+        answer.status = overhangs ? 1 : 0;
+        return out;
+      }
+    }
     if (entry < 0) {
       entry = this.insert(size);
       this.queueCover(entry, set, edges, op, count, by, length);
@@ -232,6 +263,7 @@ export class LayoutCoverage implements CoverageRemote {
       const from = answer.outStarts[k] ?? 0;
       const to = answer.outStarts[k + 1] ?? from;
       this.store(entry, answer.status[k] ?? 0, answer.out, from, to - from);
+      this.indexCover(entry);
     }
     for (let k = 0; k < flight.tracks.length; k++) {
       const entry = flight.tracks[k] ?? 0;
@@ -257,6 +289,7 @@ export class LayoutCoverage implements CoverageRemote {
       const grown = new Float64Array(Math.max(this.outputs.length * 2, this.outputTop + span));
       grown.set(this.outputs);
       this.outputs = grown;
+      this.outputBytes = new Uint8Array(grown.buffer);
     }
     for (let i = 0; i < span; i++) this.outputs[this.outputTop + i] = values[from + i] ?? 0;
     this.entryOut[entry] = this.outputTop;
@@ -270,6 +303,118 @@ export class LayoutCoverage implements CoverageRemote {
     if (this.probe.length >= size) return;
     this.probe = new Float64Array(Math.max(size, this.probe.length * 2));
     this.probeBits = new Uint32Array(this.probe.buffer);
+  }
+
+  private setBulkKey(
+    set: number,
+    by: number,
+    values: Float64Array,
+    at: number,
+    stride: number,
+  ): void {
+    const key = this.bulkKey;
+    key[0] = set;
+    key[1] = by;
+    key[2] = values[at] ?? Number.NaN;
+    key[3] = values[at + (stride === 6 ? 2 : 1)] ?? Number.NaN;
+    key[4] = values[at + 3] ?? Number.NaN;
+    key[5] = values[at + (stride === 6 ? 5 : 3)] ?? Number.NaN;
+  }
+
+  private bulkHash(): number {
+    let hash = 0x811c9dc5 | 0;
+    const bits = this.bulkKeyBits;
+    for (let i = 0; i < bits.length; i++) hash = Math.imul(hash ^ (bits[i] ?? 0), 0x01000193);
+    hash ^= hash >>> 16;
+    hash = Math.imul(hash, 0x85ebca6b);
+    hash ^= hash >>> 13;
+    hash = Math.imul(hash, 0xc2b2ae35);
+    hash ^= hash >>> 16;
+    return hash;
+  }
+
+  private clearBulk(): void {
+    this.bulkSlots.fill(-1);
+    this.bulkCount = 0;
+  }
+
+  private findBulk(): number {
+    if (this.bulkSlots.length === 0) return -1;
+    const mask = this.bulkSlots.length - 1;
+    let slot = this.bulkHash() & mask;
+    const bits = this.bulkKeyStoreBits;
+    const key = this.bulkKeyBits;
+    for (;;) {
+      const record = this.bulkSlots[slot] ?? -1;
+      if (record < 0) return -1;
+      const at = record * key.length;
+      let same = true;
+      for (let i = 0; i < key.length; i++) {
+        if (bits[at + i] !== key[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return record;
+      slot = (slot + 1) & mask;
+    }
+  }
+
+  private indexCover(entry: number): void {
+    const from = this.entryInput[entry] ?? 0;
+    const op = this.inputs[from + 2];
+    if ((op !== EACH && op !== BOXES) || this.entryStatus[entry] !== 0) return;
+    const stride = op === BOXES ? 6 : 4;
+    const count = this.inputs[from + 3] ?? 0;
+    const out = this.entryOut[entry] ?? 0;
+    const available = (this.entryOutLength[entry] ?? 0) * 8;
+    for (let k = 0; k < count && k < available; k++) {
+      this.setBulkKey(
+        this.inputs[from + 1] ?? 0,
+        this.inputs[from + 4] ?? 0,
+        this.inputs,
+        from + 6 + k * stride,
+        stride,
+      );
+      if (this.findBulk() >= 0) continue;
+      if (this.bulkCount >= BULK_LIMIT) this.clearBulk();
+      if (this.bulkCount === this.bulkAnswers.length) {
+        const capacity = Math.max(1024, this.bulkAnswers.length * 2);
+        const keys = new Float64Array(capacity * this.bulkKey.length);
+        const answers = new Uint8Array(capacity);
+        keys.set(this.bulkKeys);
+        answers.set(this.bulkAnswers);
+        this.bulkKeys = keys;
+        this.bulkKeyStoreBits = new Uint32Array(keys.buffer);
+        this.bulkAnswers = answers;
+      }
+      if ((this.bulkCount + 1) * 2 > this.bulkSlots.length) {
+        this.bulkSlots = new Int32Array(Math.max(2048, this.bulkSlots.length * 2)).fill(-1);
+        const mask = this.bulkSlots.length - 1;
+        for (let r = 0; r < this.bulkCount; r++) {
+          for (let i = 0; i < this.bulkKeyBits.length; i++)
+            this.bulkKeyBits[i] = this.bulkKeyStoreBits[r * this.bulkKeyBits.length + i] ?? 0;
+          let slot = this.bulkHash() & mask;
+          while (this.bulkSlots[slot] !== -1) slot = (slot + 1) & mask;
+          this.bulkSlots[slot] = r;
+        }
+        this.setBulkKey(
+          this.inputs[from + 1] ?? 0,
+          this.inputs[from + 4] ?? 0,
+          this.inputs,
+          from + 6 + k * stride,
+          stride,
+        );
+      }
+      const record = this.bulkCount++;
+      for (let i = 0; i < this.bulkKeyBits.length; i++)
+        this.bulkKeyStoreBits[record * this.bulkKeyBits.length + i] = this.bulkKeyBits[i] ?? 0;
+      this.bulkAnswers[record] = this.outputBytes[out * 8 + k] ?? 0;
+      const mask = this.bulkSlots.length - 1;
+      let slot = this.bulkHash() & mask;
+      while (this.bulkSlots[slot] !== -1) slot = (slot + 1) & mask;
+      this.bulkSlots[slot] = record;
+    }
   }
 
   private hash(size: number): number {
