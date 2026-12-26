@@ -2,7 +2,8 @@ use crate::compile::CompiledPart;
 use brick_ldraw::flatten::StudReference;
 use brick_ldraw::round::{PlacedRound, RoundShape};
 use brick_math::affine::{Affine, Vec3};
-use brick_solid::coaxial::RollingSurface;
+use brick_math::exact::ExactRational;
+use brick_solid::coaxial::{BandStep, RollingSurface};
 use brick_solid::cover::{tree_order, PartSolid};
 use brick_solid::mesh::{ColorGroup, Mesh};
 
@@ -16,6 +17,7 @@ const ROLLING_UNREAD: u8 = 0;
 const ROLLING_READ: u8 = 1;
 const SURFACE_BYTES: usize = 1 + 6 * 4;
 const SURFACE_AXES: usize = 3;
+const EXACT_SURFACE: u8 = 0x80;
 const ROUND_VALUES: usize = 5;
 const ROUND_BYTES: usize = 2 + ROUND_VALUES * 8;
 const WALL: u8 = 0;
@@ -400,16 +402,38 @@ fn put_rolling(out: &mut Vec<u8>, rolling: Option<&[RollingSurface]>) -> Result<
             .ok_or(RecordError::Count {
                 what: "rolling axes",
             })?;
-        out.push(axis);
-        for value in [
-            surface.at[0],
-            surface.at[1],
-            surface.from,
-            surface.to,
-            surface.radii[0],
-            surface.radii[1],
-        ] {
-            out.extend_from_slice(&value.to_le_bytes());
+        if surface.on_grid() {
+            out.push(axis);
+            for value in [
+                surface.at[0],
+                surface.at[1],
+                surface.from.grid().unwrap_or(0),
+                surface.to.grid().unwrap_or(0),
+                surface.radii[0].grid().unwrap_or(0),
+                surface.radii[1].grid().unwrap_or(0),
+            ] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+        } else {
+            out.push(axis | EXACT_SURFACE);
+            out.extend_from_slice(&surface.at[0].to_le_bytes());
+            out.extend_from_slice(&surface.at[1].to_le_bytes());
+            for value in [
+                &surface.from,
+                &surface.to,
+                &surface.radii[0],
+                &surface.radii[1],
+            ] {
+                out.push(u8::from(value.is_root()));
+                for part in [value.rational().numerator(), value.rational().denominator()] {
+                    let text = part.to_string();
+                    let length = u16::try_from(text.len()).map_err(|_| RecordError::Count {
+                        what: "rolling exact digits",
+                    })?;
+                    out.extend_from_slice(&length.to_le_bytes());
+                    out.extend_from_slice(text.as_bytes());
+                }
+            }
         }
     }
     Ok(())
@@ -462,6 +486,31 @@ impl<'a> Reader<'a> {
         Ok(i32::from_le_bytes(self.array()?))
     }
 
+    fn digits(&mut self) -> Result<String, RecordError> {
+        let length = usize::from(self.u16()?);
+        let bytes = self.take(length)?;
+        String::from_utf8(bytes.to_vec()).map_err(|_| RecordError::Truncated)
+    }
+
+    fn step(&mut self) -> Result<BandStep, RecordError> {
+        let root = match self.array::<1>()?[0] {
+            0 => false,
+            1 => true,
+            _ => return Err(RecordError::Truncated),
+        };
+        let numerator = self.digits()?;
+        let denominator = self.digits()?;
+        ExactRational::parse(&numerator, &denominator)
+            .map(|value| {
+                if root {
+                    BandStep::root(value)
+                } else {
+                    BandStep::exact(value)
+                }
+            })
+            .ok_or(RecordError::Truncated)
+    }
+
     fn rolling(&mut self) -> Result<Option<Vec<RollingSurface>>, RecordError> {
         match self.array::<1>()?[0] {
             ROLLING_UNREAD => return Ok(None),
@@ -472,20 +521,26 @@ impl<'a> Reader<'a> {
         self.fits(count, SURFACE_BYTES)?;
         let mut surfaces = Vec::with_capacity(count);
         for _ in 0..count {
-            let axis = self.array::<1>()?[0];
+            let flag = self.array::<1>()?[0];
+            let axis = flag & !EXACT_SURFACE;
             if usize::from(axis) >= SURFACE_AXES {
-                return Err(RecordError::SurfaceAxis { axis });
+                return Err(RecordError::SurfaceAxis { axis: flag });
             }
             let at = [self.i32()?, self.i32()?];
-            let (from, to) = (self.i32()?, self.i32()?);
-            let radii = [self.i32()?, self.i32()?];
-            surfaces.push(RollingSurface {
-                axis: usize::from(axis),
-                at,
-                from,
-                to,
-                radii,
-            });
+            if flag & EXACT_SURFACE == 0 {
+                let (from, to) = (self.i32()?, self.i32()?);
+                let radii = [self.i32()?, self.i32()?];
+                surfaces.push(RollingSurface::grid(usize::from(axis), at, from, to, radii));
+            } else {
+                let [from, to, r0, r1] = [self.step()?, self.step()?, self.step()?, self.step()?];
+                surfaces.push(RollingSurface {
+                    axis: usize::from(axis),
+                    at,
+                    from,
+                    to,
+                    radii: [r0, r1],
+                });
+            }
         }
         Ok(Some(surfaces))
     }
@@ -606,16 +661,16 @@ mod tests {
                 RollingSurface {
                     axis: 0,
                     at: [i32::MIN, -544],
-                    from: -832,
-                    to: -744,
-                    radii: [328, 336],
+                    from: (-832).into(),
+                    to: (-744).into(),
+                    radii: [328.into(), 336.into()],
                 },
                 RollingSurface {
                     axis: 2,
                     at: [0, i32::MAX],
-                    from: 744,
-                    to: 832,
-                    radii: [336, 328],
+                    from: 744.into(),
+                    to: 832.into(),
+                    radii: [336.into(), 328.into()],
                 },
             ]),
         }

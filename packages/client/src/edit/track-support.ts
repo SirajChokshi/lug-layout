@@ -311,6 +311,10 @@ export class TrackSupport {
     private readonly studs: ReadonlyMap<number, TrackStuds> = new Map(),
   ) {}
 
+  undersideOrigins(catalogIndex: number): Int32Array {
+    return this.undersides.get(catalogIndex)?.origins ?? NO_CELLS;
+  }
+
   surfaceStuds(catalogIndex: number): TrackStuds | null {
     return this.studs.get(catalogIndex) ?? null;
   }
@@ -475,10 +479,6 @@ export class TrackSupport {
       if (restsAt(x, z, part.exact, seats, studlessTops, flatTops, onTable)) return true;
     }
     return false;
-  }
-
-  antiStudCount(catalogIndex: number): number {
-    return (this.undersides.get(catalogIndex)?.origins.length ?? 0) / 2;
   }
 
   antiStudsOverBareGround(

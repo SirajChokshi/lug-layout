@@ -43,6 +43,12 @@ export interface CreatedGroup {
   readonly id: number;
 }
 
+export interface CopiedGroups {
+  readonly table: GroupTable;
+  readonly groups: ReadonlyArray<number>;
+  readonly copyOf: (group: number | null) => number | null;
+}
+
 const SELECTION = "selection";
 
 function refused<T>(path: string, message: string): Decoded<T> {
@@ -77,6 +83,12 @@ function outermostIds(groups: ReadonlyArray<GroupRecordV2>): ReadonlyMap<number,
     for (const visited of chain) outermost.set(visited, root);
   }
   return outermost;
+}
+
+function freeIdFrom(used: ReadonlySet<number>, from: number): number | null {
+  for (let id = from; id <= GROUP_ID_MAX; id++) if (!used.has(id)) return id;
+  for (let id = 0; id < from; id++) if (!used.has(id)) return id;
+  return null;
 }
 
 export class GroupTable {
@@ -121,6 +133,45 @@ export class GroupTable {
     rows.push(record.value);
     rows.sort((a, b) => a.id - b.id);
     return { ok: true, value: { table: new GroupTable(rows), id } };
+  }
+
+  copiesOf(source: GroupTable, members: Iterable<number | null>): Decoded<CopiedGroups> {
+    const copied = new Map<number, GroupRecordV2>();
+    for (const member of members) {
+      let id = member ?? undefined;
+      while (id !== undefined && !copied.has(id)) {
+        const record = source.group(id);
+        if (!record) return source.unlisted(id);
+        copied.set(id, record);
+        id = record.parent;
+      }
+    }
+    const used = new Set(this.byId.keys());
+    const copy = new Map<number, number>();
+    let next = Math.min((this.groups.at(-1)?.id ?? -1) + 1, GROUP_ID_MAX);
+    for (const from of copied.keys()) {
+      const id = freeIdFrom(used, next);
+      if (id === null) {
+        return refused("groups", `already use every group id 0-${GROUP_ID_MAX}`);
+      }
+      used.add(id);
+      next = id;
+      copy.set(from, id);
+    }
+    const rows = [...this.groups];
+    for (const [from, record] of copied) {
+      const id = copy.get(from) ?? from;
+      const parent = record.parent === undefined ? undefined : copy.get(record.parent);
+      rows.push(withParent({ ...record, id }, parent));
+    }
+    return {
+      ok: true,
+      value: {
+        table: new GroupTable(rows.toSorted((a, b) => a.id - b.id)),
+        groups: [...copy.values()].toSorted((a, b) => a - b),
+        copyOf: (group) => (group === null ? null : (copy.get(group) ?? null)),
+      },
+    };
   }
 
   relabelled(id: number, labels: GroupLabels): Decoded<GroupTable> {

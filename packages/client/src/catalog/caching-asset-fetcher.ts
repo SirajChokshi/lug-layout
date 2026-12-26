@@ -1,6 +1,7 @@
 import { AssetResponseError, NETWORK_ASSET_FETCHER, type IAssetFetcher } from "@brr/catalog";
-import { contentDigestOf } from "@brr/schema/bundle";
-import { isContentAddressedPath } from "@brr/schema/bundle-pointer";
+import { BundleIndex, contentDigestOf } from "@brr/schema/bundle";
+import { BUNDLE_MANIFEST_FILE_PATTERN, isContentAddressedPath } from "@brr/schema/bundle-pointer";
+import { decode } from "@brr/schema/decode";
 import { ASSET_CACHE, contentSha256, type IAssetCache } from "@brr/storage";
 import { inject, injectable } from "inversify";
 
@@ -11,8 +12,22 @@ async function matchesAddress(path: string, bytes: Uint8Array): Promise<boolean>
   return digest !== null && (await contentSha256(bytes)).startsWith(digest);
 }
 
+function isPinnedManifest(path: string): boolean {
+  return BUNDLE_MANIFEST_FILE_PATTERN.test(path.slice(path.lastIndexOf("/") + 1));
+}
+
+function isBundleIndex(bytes: Uint8Array): boolean {
+  try {
+    return decode(BundleIndex, JSON.parse(utf8.decode(bytes))).ok;
+  } catch {
+    return false;
+  }
+}
+
 @injectable()
 export class CachingAssetFetcher implements IAssetFetcher {
+  private readonly manifestsServedFromCache = new Set<string>();
+
   constructor(
     @inject(NETWORK_ASSET_FETCHER) private readonly network: IAssetFetcher,
     @inject(ASSET_CACHE) private readonly cache: IAssetCache,
@@ -27,7 +42,21 @@ export class CachingAssetFetcher implements IAssetFetcher {
   }
 
   private read(path: string): Promise<Uint8Array<ArrayBuffer>> {
+    if (isPinnedManifest(path)) return this.pinnedManifest(path);
     return isContentAddressedPath(path) ? this.cacheFirst(path) : this.networkFirst(path);
+  }
+
+  private async pinnedManifest(path: string): Promise<Uint8Array<ArrayBuffer>> {
+    if (!this.manifestsServedFromCache.has(path)) {
+      const kept = await this.cache.get(path);
+      if (kept !== undefined) {
+        this.manifestsServedFromCache.add(path);
+        return kept;
+      }
+    }
+    const bytes = await this.download(path);
+    if (isBundleIndex(bytes)) void this.cache.put(path, bytes);
+    return bytes;
   }
 
   private async cacheFirst(path: string): Promise<Uint8Array<ArrayBuffer>> {
