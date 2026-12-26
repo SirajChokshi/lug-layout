@@ -22,6 +22,7 @@ import {
   writeOrCheckPin,
   type ServedScope,
 } from "../publication/pinned-publication.ts";
+import { readRecordPackGroups } from "./record-packs.ts";
 import { assembleLibraryBake, LIBRARY_BAKE_PIN } from "./assemble.ts";
 import { libraryBakePointer, libraryBakePublication } from "./publish.ts";
 
@@ -120,6 +121,7 @@ async function precompute(check: boolean): Promise<void> {
         primitives,
         colors,
       },
+      packs: await readRecordPackGroups(repoRoot),
     });
   });
   const seconds = Math.round((performance.now() - started) / 1000);

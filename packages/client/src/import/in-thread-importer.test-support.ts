@@ -881,6 +881,8 @@ export class RetiringWorkerPool implements IImportWorkerPool {
     private readonly connectors: PartConnectorSource,
   ) {}
 
+  openRecords(): void {}
+
   async prefetchRecords(): Promise<void> {}
 
   run(

@@ -1999,7 +1999,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private readonly detailedPending = new Set<number>();
-  private readonly farPending = new Set<number>();
   private readonly waitingOwners = new Set<number>();
   private readonly dirtyOwners = new Set<number>();
   private readonly ownerChunks = new Map<number, Set<number>>();
@@ -2012,17 +2011,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly chunkMerging = new RowMerging(MOST_MERGED_CHUNK_BYTES);
   private readonly vehicleMerging = new RowMerging(MOST_MERGED_VEHICLE_BYTES);
 
-  private pending(part: number, level: PaletteLevel): boolean {
-    return (level === "far" ? this.farPending : this.detailedPending).has(part);
+  private shellPending(part: number): boolean {
+    const far = this.farLevel.parts[part]?.source;
+    if (far !== undefined && far.mesh.positions.length > 0) return false;
+    return this.detailedPending.has(part);
   }
 
-  expectMesh(index: number, level: PaletteLevel): void {
-    (level === "far" ? this.farPending : this.detailedPending).add(index);
+  expectMesh(index: number): void {
+    this.detailedPending.add(index);
     this.partStandInChanged(index);
   }
 
-  settleMissingMesh(index: number, level: PaletteLevel): void {
-    if ((level === "far" ? this.farPending : this.detailedPending).delete(index)) {
+  settleMissingMesh(index: number): void {
+    if (this.detailedPending.delete(index)) {
       this.partStandInChanged(index);
     }
   }
@@ -2045,15 +2046,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const part = runs.shape[run] ?? 0;
     const tier = record.tier;
     if (!record.tiered || tier === TIER_NEAR || tier === TIER_UNSET) {
-      return this.pending(part, "detailed");
+      return this.detailedPending.has(part);
     }
     const instanceClass = runs.instanceClass[run] ?? 0;
     if (tier === TIER_FAR && isVoxelized(instanceClass)) return this.farModelPending(owner);
-    if (isNotUpright(instanceClass)) return this.pending(part, "detailed");
-    if (this.pending(part, "far")) return true;
-    const far = this.farLevel.parts[part]?.source;
-    if (far !== undefined && far.mesh.positions.length > 0) return false;
-    return this.pending(part, "detailed");
+    return isNotUpright(instanceClass) ? this.detailedPending.has(part) : this.shellPending(part);
   }
 
   private computeOwnerWaits(owner: number): boolean {
@@ -2076,7 +2073,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ownerWaits(owner: number, parts: Uint32Array, from: number, to: number): boolean {
     if (owner !== 0 && this.ownerChunks.has(owner)) return this.waitingOwners.has(owner);
     for (let k = from; k < to; k++) {
-      if (this.pending(parts[k] ?? 0, "detailed")) return true;
+      if (this.detailedPending.has(parts[k] ?? 0)) return true;
     }
     return false;
   }
@@ -2203,7 +2200,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private laidPending(): boolean {
-    return this.detailedPending.size > 0 || this.farPending.size > 0;
+    return this.detailedPending.size > 0;
   }
 
   private chunkWaits(record: ChunkRecord): boolean {
@@ -2459,12 +2456,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const part = owner - STUD_OF_UNOWNED_PART;
     const tier = record.tier;
     if (!record.tiered || tier === TIER_NEAR || tier === TIER_UNSET) {
-      return this.pending(part, "detailed");
+      return this.detailedPending.has(part);
     }
-    if (this.pending(part, "far")) return true;
-    const far = this.farLevel.parts[part]?.source;
-    if (far !== undefined && far.mesh.positions.length > 0) return false;
-    return this.pending(part, "detailed");
+    return this.shellPending(part);
   }
 
   private maskStuds(record: ChunkRecord, mesh: StudMesh, from: number, count: number): void {
@@ -3035,7 +3029,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (index >= this.detailedLevel.parts.length) {
         throw new RangeError(`part ${index} is not in the palette`);
       }
-      if ((level === "far" ? this.farPending : this.detailedPending).delete(index)) {
+      if (
+        level === "detailed" ? this.detailedPending.delete(index) : this.detailedPending.has(index)
+      ) {
         arrived.add(index);
       }
       const geometries = level === "far" ? this.farLevel : this.detailedLevel;
@@ -3635,7 +3631,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private ghostWaits({ partRuns }: InstancePage): boolean {
     for (let run = 0; run < partRuns.shape.length; run++) {
-      if (this.pending(partRuns.shape[run] ?? 0, "detailed")) return true;
+      if (this.detailedPending.has(partRuns.shape[run] ?? 0)) return true;
     }
     return false;
   }
