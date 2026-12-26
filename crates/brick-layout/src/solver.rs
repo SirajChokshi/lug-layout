@@ -551,6 +551,7 @@ impl ConnectionSolver {
         let answer = during(self);
         self.held_back = false;
         self.withdrawn_until_next_edit();
+        self.restore()?;
         answer
     }
 
