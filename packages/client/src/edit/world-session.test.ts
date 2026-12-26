@@ -7156,6 +7156,44 @@ describe("worlds and models left unreachable", () => {
     expect((await repository.importedFile(shed.sha256))?.name).toBe(shed.name);
   });
 
+  it("holds a member's file whose model this app can't place any more and stores no file for it, but still refuses a plan file and a kit file placing it", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const { shed, bytes } = await shedArchive(repository);
+    edited.outcome = { kind: "refused", reason: "it can't be read" };
+    const plan = repository.packPlanArchive(planCarrying([shed]));
+    const said = async (action: Promise<boolean>) => [await action, session.view().fileError];
+
+    const added = await said(session.addToWorld({ name: "adas-shed.brr.zip", bytes }));
+    const held = edited.heldKits.map(({ name }) => name);
+    const opened = await said(session.openPlan({ name: "show-floor.brrplan.zip", bytes: plan }));
+    const kit = await said(session.addKitFiles(oneKitFile(bytes)));
+
+    const refusal = "the imported file my-shed.ldr can't be placed any more";
+    expect({ added, held, opened, kit }).toEqual({
+      added: [true, null],
+      held: ["Show"],
+      opened: [false, `opening the plan failed: ${refusal}`],
+      kit: [false, `adding the kit failed: ${refusal}`],
+    });
+    expect(await repository.importedFile(shed.sha256)).toBeUndefined();
+  });
+
+  it("compares the open world with a named version placing a model this app can't place any more", async () => {
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({ edited });
+    const { bytes } = await shedArchive(repository);
+    edited.outcome = { kind: "refused", reason: "it can't be read" };
+    await session.importWorld(bytes);
+    expect(await session.saveVersion("Before the show")).toBe(true);
+    const comparing = vi.spyOn(edited, "compareWith");
+
+    expect(await session.compareWithVersion(1)).toBe(true);
+    expect(comparing).toHaveBeenCalledWith(
+      expect.objectContaining({ version: 1, name: "Before the show" }),
+    );
+  });
+
   it("keeps an unplaced model in the world's list when this app can't place it any more", async () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });
