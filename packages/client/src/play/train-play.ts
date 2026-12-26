@@ -237,6 +237,10 @@ export function playing(status: PlayStatus): boolean {
   return status === "loading" || status === "running";
 }
 
+export function inPlay(status: PlayStatus): boolean {
+  return status !== "idle";
+}
+
 const MISSING_REASON: Readonly<Record<PlayMissing, ReasonCode>> = {
   track: REASON.noTrack,
   train: REASON.noTrain,

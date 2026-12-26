@@ -14649,6 +14649,66 @@ it("says why a key does nothing: PageUp on a placed model, O outside Draw track,
   });
 }, 120_000);
 
+it("keeps the layout still in Play with nothing to run: keys refuse and say to leave Play, a click and a drag change nothing, tools still answer, and Undo works again after leaving", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const play = container.get(TRAIN_PLAY);
+  const input = container.get(INPUT_CONTROLLER);
+  const press = (key: string, mod = false, shift = false) =>
+    input.keyDown({
+      key,
+      ctrlKey: mod,
+      metaKey: false,
+      shiftKey: shift,
+      altKey: false,
+      repeat: false,
+      composing: false,
+      timeStampMs: 0,
+      focus: LAYOUT_FOCUS,
+    });
+  const place = placer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  await place(ROAD_PLATE, 1280, 0);
+  editor.chooseItem(null);
+  const posesBefore = posesOf(editor);
+  press("P", false, true);
+  await vi.waitFor(() => expect(play.snapshot().status).toBe("empty"));
+  const refusals = (
+    [
+      ["z", true],
+      ["Delete", false],
+      ["ArrowRight", false],
+    ] as const
+  ).map(([key, mod]) => {
+    press(key, mod);
+    return saidLast(outcomes)?.status;
+  });
+  backend.aim(1280, 0);
+  input.pointerDown(tablePointer(0));
+  input.pointerUp(tablePointer(0), false);
+  const selectedByClick = editor.snapshot().selection;
+  backend.aim(0, 0);
+  input.pointerDown(tablePointer(0));
+  backend.aim(3200, 0);
+  input.pointerMove(tablePointer(200));
+  input.pointerMove(tablePointer(400));
+  input.pointerUp(tablePointer(400), false);
+  const posesInPlay = posesOf(editor);
+  press("t");
+  const tool = editor.snapshot().mode;
+  editor.chooseItem(null);
+  play.stop();
+  press("z", true);
+
+  expect({ refusals, selectedByClick, posesInPlay, tool }).toEqual({
+    refusals: ["refused", "refused", "refused"],
+    selectedByClick: null,
+    posesInPlay: posesBefore,
+    tool: "track",
+  });
+  expect(posesOf(editor)).toHaveLength(1);
+}, 120_000);
+
 it("says what a gesture did or why it didn't: a table moved out from under a model, a typed move to where the selection is or off the world, a refused click, a click with Draw track, and the piece that closes a loop", async () => {
   const { editor, backend, container } = await startEditor([]);
   const outcomes = container.get(OUTCOMES);

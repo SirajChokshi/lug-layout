@@ -313,11 +313,15 @@ describe("file commands", () => {
   const live = (snapshot: EditorSnapshot, running?: PlaySnapshot): ReadonlyArray<CommandId> =>
     FILE_COMMANDS.filter((id) => commandEnabled(id, snapshot, running));
 
-  it("opens no other world under a running train, but still exports the one it runs in", () => {
-    expect([live(ready), live(ready, play({}))]).toEqual([
-      FILE_COMMANDS,
-      ["import-model", "import-layout", "export-world"],
-    ]);
+  it("opens no other world in Play, but still exports the current world", () => {
+    const allowed = ["import-model", "import-layout", "export-world"];
+    expect([
+      live(ready),
+      live(ready, play({ status: "idle" })),
+      ...(["waiting", "loading", "running", "empty", "error"] as const).map((status) =>
+        live(ready, play({ status })),
+      ),
+    ]).toEqual([FILE_COMMANDS, FILE_COMMANDS, allowed, allowed, allowed, allowed, allowed]);
   });
 
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
