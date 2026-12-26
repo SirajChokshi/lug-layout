@@ -618,6 +618,11 @@ export class ViewCamera {
     this.pose.pitch = view.pitch;
   }
 
+  placeInSafeArea(view: SavedViewV1): void {
+    this.place(view);
+    this.offsetToSafeCentre(this.pose);
+  }
+
   ndcOf(x: number, y: number, z: number, out: Float64Array): boolean {
     const { pose } = this;
     const cosPitch = Math.cos(pose.pitch);

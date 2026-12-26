@@ -245,6 +245,7 @@ export interface IRailYard {
     except?: ReadonlySet<ConsistHandle>,
   ): string | null;
   movedSeat(seat: RailSeat, move: SeatMove): RailSeat;
+  keptSeat(seat: RailSeat, move: SeatMove | null): RailSeat;
   memberBox(handle: ConsistHandle, member: number): WorldBox | null;
   memberCouplers(handle: ConsistHandle): ReadonlyArray<VehicleCouplers> | null;
   memberOffsets(handle: ConsistHandle): Float64Array | null;
@@ -1482,7 +1483,22 @@ export class RailYard implements IRailYard {
     }
     out.poses = poses;
     out.solids = moved;
+    out.groundY = seat.groundY + move.liftLdu;
     return out;
+  }
+
+  keptSeat(seat: RailSeat, move: SeatMove | null): RailSeat {
+    const from = move === null ? seat : this.movedSeat(seat, move);
+    return {
+      ...from,
+      poses: from.poses.slice(),
+      solids: {
+        ...from.solids,
+        matrices: from.solids.matrices.slice(),
+        boxes: from.solids.boxes.slice(),
+        bounds: from.solids.bounds.slice(),
+      },
+    };
   }
 
   standingOn(placement: number): ConsistHandle | null {

@@ -4,6 +4,7 @@ import {
   type IEditor,
   type IEditorCamera,
   type IPlanTrackHeights,
+  type ITrainPlay,
   type PlanLevelView,
   type ScrollChoice,
   type ShowcaseCommandId,
@@ -13,6 +14,7 @@ import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } f
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
 import { Menu, type MenuItem } from "./menu.tsx";
+import { SoundToggle } from "./sound-toggle.tsx";
 
 function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   return useSyncExternalStore(
@@ -161,6 +163,7 @@ interface ViewControlsProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
   readonly trackHeights: IPlanTrackHeights;
+  readonly play: ITrainPlay;
   readonly snapshot: ShellSnapshot;
   readonly compact: boolean;
   readonly showcaseOn: boolean;
@@ -171,6 +174,7 @@ export function ViewControls({
   editor,
   camera,
   trackHeights,
+  play,
   snapshot,
   compact,
   showcaseOn,
@@ -225,6 +229,7 @@ export function ViewControls({
         <Icon name="shadows" />
         <span className={compact ? "visually-hidden" : undefined}>Shadows</span>
       </button>
+      <SoundToggle editor={editor} play={play} compact={compact} />
       <button
         type="button"
         data-action="toggle-showcase"

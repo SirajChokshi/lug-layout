@@ -459,10 +459,10 @@ function EditorShell({
   }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
-      enterShellMode(next, editor, camera, play);
+      enterShellMode(next, mode, editor, camera, play);
       if (next !== "play") setChosenMode(next);
     },
-    [editor, camera, play],
+    [mode, editor, camera, play],
   );
   const showPlan = useCallback(
     (planId: string) => {
@@ -691,6 +691,7 @@ function EditorShell({
             editor={editor}
             camera={camera}
             trackHeights={trackHeights}
+            play={play}
             snapshot={snapshot}
             compact={layout !== "wide"}
             showcaseOn={showcaseOn}
@@ -726,6 +727,7 @@ function EditorShell({
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
           <LayersPanel
+            editor={editor}
             layers={layers}
             readOnly={snapshot.readOnly}
             opening={snapshot.opening !== null}
@@ -746,6 +748,7 @@ function EditorShell({
                 snapshot={live}
                 play={playSnapshot}
                 roster={roster}
+                layers={layers}
                 onEditorAction={runAction}
               />
             )}
