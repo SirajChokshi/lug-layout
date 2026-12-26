@@ -338,6 +338,7 @@ import {
   sessionKernel,
   sessionModel,
   sessionOf,
+  testLayoutVolumes,
 } from "../layout/layout-module.test-support.ts";
 import type { IRunningGear } from "../running-gear/running-gear-editor.ts";
 import type { IRailYard, RailSeat } from "../trains/rail-yard.ts";
@@ -40947,7 +40948,7 @@ it("gives a user's MILS module whose track reaches past its baseplate the same v
   const held = new HeldPlanCheck(
     (model, at) => trackWorld.carriedTrackAt(model, at),
     (model) => trackWorld.carriedInstances(model),
-    sessionKernel(sessionOf(container)),
+    testLayoutVolumes(sessionKernel(sessionOf(container))),
   );
 
   expect({

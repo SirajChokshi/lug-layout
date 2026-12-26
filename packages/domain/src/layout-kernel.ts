@@ -815,6 +815,120 @@ const PLAN_LINE_FLOATS = 4;
 const PLAN_SEAM_FLOATS = 5;
 const NO_PLAN_FLOATS = new Float64Array(0);
 
+export interface TrackPlanStaging {
+  words: Uint32Array;
+  floats: Float64Array;
+  readonly cursor: Int32Array;
+  pieceWord: number;
+  pieceFloat: number;
+  wordCount: number;
+  floatCount: number;
+  reserve(words: number, floats: number): void;
+}
+
+export function packTrackPlan(
+  target: TrackPlanStaging,
+  outlines: ReadonlyArray<KernelPlanOutline | undefined>,
+  outlineCount: number,
+  pieceCount: number,
+  regions: ReadonlyArray<KernelPlanRegion>,
+  ask: number,
+): void {
+  let words = PLAN_HEADER_WORDS + pieceCount * PLAN_PIECE_WORDS;
+  let floats = pieceCount * PLAN_PIECE_FLOATS;
+  for (let i = 0; i < outlineCount; i++) {
+    const outline = outlines[i];
+    if (outline === undefined) continue;
+    words +=
+      PLAN_OUTLINE_HEADER_WORDS +
+      outline.from.length * PLAN_EDGE_WORDS +
+      outline.ends.length * NETWORK_POSE_WORDS;
+    floats += 1 + outline.x.length * PLAN_POINT_FLOATS;
+  }
+  for (let i = 0; i < regions.length; i++) {
+    const region = regions[i];
+    if (region === undefined) continue;
+    words += PLAN_REGION_HEADER_WORDS;
+    floats +=
+      PLAN_RECT_FLOATS +
+      PLAN_REGION_LIMITS +
+      region.coverage.surfaceEdges.length +
+      region.obstacleEdges.length +
+      (region.seams.edges.length / PLAN_SEAM_FLOATS) * PLAN_LINE_FLOATS +
+      (region.reach?.free.length ?? 0);
+  }
+  target.reserve(words, floats);
+  const staged = target.words;
+  const planes = target.floats;
+  const cursor = target.cursor;
+  cursor[0] = 0;
+  cursor[1] = 0;
+  staged[cursor[0]++] = outlineCount;
+  staged[cursor[0]++] = pieceCount;
+  staged[cursor[0]++] = regions.length;
+  staged[cursor[0]++] = ask;
+  for (let i = 0; i < outlineCount; i++) {
+    const outline = outlines[i];
+    if (outline === undefined) {
+      staged[cursor[0]++] = 0;
+      staged[cursor[0]++] = 0;
+      staged[cursor[0]++] = 0;
+      planes[cursor[1]++] = OUTLINE_UNITS_PER_LDU;
+      continue;
+    }
+    staged[cursor[0]++] = outline.x.length;
+    staged[cursor[0]++] = outline.from.length;
+    staged[cursor[0]++] = outline.ends.length;
+    for (let e = 0; e < outline.from.length; e++) {
+      staged[cursor[0]++] = outline.from[e] ?? 0;
+      staged[cursor[0]++] = outline.to[e] ?? 0;
+      staged[cursor[0]++] = (outline.weight[e] ?? 0) >>> 0;
+    }
+    for (let e = 0; e < outline.ends.length; e++) {
+      const end = outline.ends[e];
+      if (end !== undefined) writeNetworkPose(staged, cursor[0], end);
+      cursor[0] += NETWORK_POSE_WORDS;
+    }
+    planes[cursor[1]++] = OUTLINE_UNITS_PER_LDU;
+    for (let p = 0; p < outline.x.length; p++) {
+      planes[cursor[1]++] = outline.x[p] ?? 0;
+      planes[cursor[1]++] = outline.z[p] ?? 0;
+    }
+  }
+  target.pieceWord = cursor[0];
+  target.pieceFloat = cursor[1];
+  cursor[0] += pieceCount * PLAN_PIECE_WORDS;
+  cursor[1] += pieceCount * PLAN_PIECE_FLOATS;
+  for (let i = 0; i < regions.length; i++) {
+    const region = regions[i];
+    if (region === undefined) continue;
+    const free = region.reach?.free ?? NO_PLAN_FLOATS;
+    staged[cursor[0]++] = region.coverage.surfaceEdges.length / PLAN_RECT_FLOATS;
+    staged[cursor[0]++] = region.obstacleEdges.length / PLAN_RECT_FLOATS;
+    staged[cursor[0]++] = region.seams.edges.length / PLAN_SEAM_FLOATS;
+    staged[cursor[0]++] = free.length / PLAN_LINE_FLOATS;
+    staged[cursor[0]++] = region.reach === null ? 0 : 1;
+    const { room } = region;
+    planes[cursor[1]++] = room.minX;
+    planes[cursor[1]++] = room.minZ;
+    planes[cursor[1]++] = room.maxX;
+    planes[cursor[1]++] = room.maxZ;
+    planes[cursor[1]++] = region.coverage.reachLdu;
+    planes[cursor[1]++] = region.reach?.limitLdu ?? 0;
+    for (let k = 0; k < free.length; k++) planes[cursor[1]++] = free[k] ?? 0;
+    const surfaces = region.coverage.surfaceEdges;
+    for (let k = 0; k < surfaces.length; k++) planes[cursor[1]++] = surfaces[k] ?? 0;
+    const obstacles = region.obstacleEdges;
+    for (let k = 0; k < obstacles.length; k++) planes[cursor[1]++] = obstacles[k] ?? 0;
+    const seams = region.seams.edges;
+    for (let k = 0; k < seams.length; k += PLAN_SEAM_FLOATS) {
+      for (let j = 0; j < PLAN_LINE_FLOATS; j++) planes[cursor[1]++] = seams[k + j] ?? 0;
+    }
+  }
+  target.wordCount = words;
+  target.floatCount = floats;
+}
+
 export const PLAN_TRACK_OVERHANGS = 1;
 export const PLAN_TRACK_OFF_TABLES = 2;
 export const PLAN_TRACK_OVER_OBSTACLE = 4;
@@ -3313,6 +3427,7 @@ export class LayoutKernel {
   private readonly progressWords = new Uint32Array(SOLVER_PROGRESS_IN_WORDS);
   private readonly planCursor = new Int32Array(4);
   private planFound = new Int32Array(8);
+  private planFoundCount = 0;
   trackPlanWords: Uint32Array = new Uint32Array(0);
   private readonly planRoomBits = new Uint32Array(2);
   private readonly planRoomValue = new Float64Array(this.planRoomBits.buffer);
@@ -4198,10 +4313,22 @@ export class LayoutKernel {
     cursor[3] = floats;
   }
 
+  trackPlanStaged(words: Uint32Array, floats: Float64Array): Int32Array {
+    const wordAt = this.exports.brr_layout_words(words.length) >>> WORD_SHIFT;
+    const floatAt = this.exports.brr_layout_floats(floats.length) >>> FLOAT_SHIFT;
+    this.memoryWords().set(words, wordAt);
+    this.memoryFloats().set(floats, floatAt);
+    this.planCursor[2] = words.length;
+    this.planCursor[3] = floats.length;
+    const found = this.trackPlanRun();
+    return found.slice(0, this.planFoundCount);
+  }
+
   trackPlanRun(): Int32Array {
     const cursor = this.planCursor;
     const count = this.exports.brr_layout_track_plan(cursor[2] ?? 0, cursor[3] ?? 0);
     if (count < 0) throw this.failure(count);
+    this.planFoundCount = count;
     const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
     if (this.planFound.length < count) this.planFound = new Int32Array(count * 2);
     const ints = this.memoryInts();

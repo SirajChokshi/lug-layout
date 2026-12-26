@@ -1,4 +1,3 @@
-import { inProcessPlanWorker } from "@brr/client/run-frame-judge";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog";
 import {
@@ -579,7 +578,6 @@ export async function startHeadlessEditor(
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
       startLayoutWorker: startLayoutWorkerThread,
-      startPlanWorker: inProcessPlanWorker,
       engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
     }),
   );

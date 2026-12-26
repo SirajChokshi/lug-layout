@@ -13,6 +13,7 @@ import {
   type ModelTrackPiece,
   type OverlapHit,
   type PartInstances,
+  type PartBoxes,
   type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
@@ -178,7 +179,13 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   }
 
   body(item: string, facts: BodyFacts): PlacementBody {
-    const body = this.mating.body(facts);
+    const boxes = this.prebuiltBoxes(facts);
+    const body = this.mating.body(facts, {
+      table: facts.table,
+      volumes: facts.prebuiltVolumes,
+      studs: facts.prebuiltStuds,
+      boxes,
+    });
     this.link.registerBody(item, facts, body);
     return body;
   }
@@ -198,6 +205,13 @@ export class LayoutPlacementSearch implements IPlacementSearch {
       trackPieces,
     });
     return model;
+  }
+
+  private prebuiltBoxes(facts: BodyFacts): PartBoxes | undefined {
+    const boxes = facts.prebuiltBoxes;
+    if (boxes === undefined)
+      return facts.partBoxes.length < 6 ? { boxes: new Int32Array(0) } : undefined;
+    return { boxes: Int32Array.from(boxes.out, (word) => word | 0) };
   }
 
   private bodyId(body: PlacementBody): number {

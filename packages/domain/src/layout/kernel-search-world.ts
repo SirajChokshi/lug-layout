@@ -37,6 +37,7 @@ import {
   type LayoutKernel,
 } from "../layout-kernel.ts";
 import type { NetworkEndRef, NetworkMember } from "../track/track-network.ts";
+import { TwinProfiles } from "../layout-twin-profiles.ts";
 import { KernelHoleWorld } from "./kernel-hole-world.ts";
 import { KernelPlacementCheck, PlacementCheckAnswer, copyHit } from "./kernel-placement-check.ts";
 import {
@@ -146,9 +147,15 @@ export function placementChoice(): PlacementChoice {
 
 const NO_PART_INSTANCE = -1;
 
-export class KernelShapesTable implements KernelShapes {
+export class KernelShapesTable extends TwinProfiles implements KernelShapes {
   count = 0;
   private sections = 0;
+  protected maleCodeOf = new Uint8Array(0);
+  protected femaleCodeOf = new Uint8Array(0);
+  private readonly tokens = new Map<string, number>([["", 0]]);
+  private readonly groupTokens: number[] = [];
+  readonly twinRoles: number[] = [];
+  readonly twinFamilies: string[] = [];
   private readonly capsOf: number[] = [];
   private readonly slideOf: boolean[] = [];
   private readonly firstOf: number[] = [];
@@ -189,7 +196,52 @@ export class KernelShapesTable implements KernelShapes {
     }
     this.lengthOf.push(length);
     this.sections += codes.length;
+    this.groupTokens.push(this.token(group ?? ""));
+    if (this.maleCodeOf.length < this.sections) {
+      const capacity = Math.max(this.sections, this.maleCodeOf.length * 2, 16);
+      const male = new Uint8Array(capacity);
+      const female = new Uint8Array(capacity);
+      male.set(this.maleCodeOf);
+      female.set(this.femaleCodeOf);
+      this.maleCodeOf = male;
+      this.femaleCodeOf = female;
+    }
+    const first = this.sections - codes.length;
+    for (let s = first; s < this.sections; s++) {
+      const code = this.codes[s] ?? 0;
+      const section = COMPILER_WIRE.section;
+      const neighbour =
+        code === section.flareJoinsPrevious ? s - 1 : code === section.flareJoinsNext ? s + 1 : -2;
+      const flare = neighbour !== -2;
+      const seated =
+        flare &&
+        neighbour >= first &&
+        neighbour < this.sections &&
+        this.codes[neighbour] === section.round;
+      this.maleCodeOf[s] = seated ? section.round : code;
+      this.femaleCodeOf[s] = flare ? section.round : code;
+    }
+    this.shaped(shape, this.groupTokens[shape] ?? 0, length);
     return shape;
+  }
+
+  group(shape: number): number {
+    return this.groupTokens[shape] ?? 0;
+  }
+
+  protected token(name: string): number {
+    let token = this.tokens.get(name);
+    if (token === undefined) {
+      token = this.tokens.size;
+      this.tokens.set(name, token);
+    }
+    return token;
+  }
+
+  override twin(shape: number, role: number, lead: number, reach: number, family: string): void {
+    super.twin(shape, role, lead, reach, family);
+    this.twinRoles[shape] = role;
+    this.twinFamilies[shape] = family;
   }
 
   copyFrom(other: KernelShapes & Partial<Pick<KernelShapesTable, "widest">>): void {

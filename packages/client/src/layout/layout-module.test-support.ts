@@ -16,8 +16,13 @@ import {
   type ResumableClearClosure,
   SnapMating,
   SnapShapes,
+  ModelJobs,
+  readModelJobs,
+  stageModelTable,
+  stageModelVolumes,
   type TableColumns,
 } from "@brr/domain";
+import type { LayoutVolumes } from "../edit/plan-shapes.ts";
 import {
   LAYOUT_RPC_PROTOCOL,
   RpcEndpoint,
@@ -162,6 +167,12 @@ export function bindTestLayoutLoader(container: Container): void {
   });
 }
 
+export function installTestLayoutNow(container: Container): void {
+  const link = container.get(LAYOUT_LINK);
+  const status = link.startNow(new WebAssembly.Module(testLayoutBytes));
+  if (status.state !== "loaded") throw new Error(layoutModuleError(status));
+}
+
 export async function installTestLayoutKernel(container: Container): Promise<void> {
   const status = await container.get(LAYOUT_MODULE).install();
   if (status.state !== "loaded") throw new Error(layoutModuleError(status));
@@ -214,6 +225,7 @@ export type EngineSearch = KernelSearchWorld & { readonly mating: SnapMating };
 
 export function engineSearchOn(kernel: LayoutKernel, mating?: SnapMating): EngineSearch {
   const search = new KernelSearchWorld(kernel, () => performance.now());
+  kernel.follow(search.shapes);
   const known = mating ?? new SnapMating(new SnapShapes());
   search.followShapes(known.shapes);
   return Object.assign(search, { mating: known });
@@ -221,6 +233,23 @@ export function engineSearchOn(kernel: LayoutKernel, mating?: SnapMating): Engin
 
 export async function engineSearchIn(container: Container): Promise<EngineSearch> {
   return engineSearchOn(await layoutKernelForTests(), container.get(SNAP_MATING));
+}
+
+export function testLayoutVolumes(kernel: LayoutKernel): LayoutVolumes {
+  const shapes = new SnapShapes();
+  return {
+    volumes: (source) => {
+      const jobs = new ModelJobs();
+      stageModelVolumes(jobs, source);
+      const staged = {
+        ...stageModelTable([], { count: 0, partIndex: [], matrices: new Float64Array(0) }, shapes),
+        jobs: jobs.jobs,
+      };
+      const built = readModelJobs(kernel.modelTable(staged), 0)[0];
+      if (!built) throw new Error("a model's volumes need the layout module");
+      return built;
+    },
+  };
 }
 
 export function sessionKernel(session: LayoutSession): LayoutKernel {

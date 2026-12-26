@@ -1,6 +1,7 @@
 import { runJudge } from "./run-frame-judge.ts";
 import {
   addRunIssues,
+  coverageKernelOf,
   runScene,
   BOX_STRIDE,
   CoverageScratch,
@@ -171,6 +172,17 @@ class HintTally {
   }
 }
 
+function coverageRevision(regions: ReadonlyArray<PlanRegionContext>): number {
+  let revision = 0;
+  for (let i = 0; i < regions.length; i++) {
+    const region = regions[i];
+    if (region === undefined) continue;
+    const remote = coverageKernelOf(region.coverage).remote;
+    if (remote !== undefined) revision = Math.max(revision, remote.revision);
+  }
+  return revision;
+}
+
 export class HeldPlanCheck {
   private readonly shapes = new PlanShapes();
 
@@ -200,6 +212,7 @@ export class HeldPlanCheck {
   private bodyRuns: boolean | null = null;
   private readonly latticePose: HeldPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
   private judged = -1;
+  private covered = -1;
   private hints: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
   private before: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
   private readonly shownMm = new Float64Array(3);
@@ -230,6 +243,7 @@ export class HeldPlanCheck {
       this.placeable === placeable &&
       this.regions === regions &&
       (this.bodyRuns !== true || this.judged === runJudge.revision()) &&
+      this.covered === coverageRevision(regions) &&
       pose.x === x &&
       pose.z === z &&
       pose.yPlates === yPlates &&
@@ -240,6 +254,7 @@ export class HeldPlanCheck {
     this.placeable = placeable;
     this.regions = regions;
     this.judged = runJudge.revision();
+    this.covered = coverageRevision(regions);
     pose.x = x;
     pose.z = z;
     pose.yPlates = yPlates;

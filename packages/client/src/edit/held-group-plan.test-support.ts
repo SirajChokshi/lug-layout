@@ -1,4 +1,4 @@
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 import { PART_BUNDLE_LOADER, ASSET_FETCHER } from "@brr/catalog";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
@@ -12,7 +12,7 @@ import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { PlanPose } from "./placed-chunks.ts";
 import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
-const planTestKernel = await layoutKernelForTests();
+const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 
 const MY_SIGNAL_BOX = [
   "0 My signal box, a user's own model built from official parts",

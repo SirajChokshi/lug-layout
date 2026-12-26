@@ -10,7 +10,6 @@ import {
   type ModelJob,
   type ModelJobResult,
   type KernelModelTable,
-  type LayoutKernel,
   type PartInstances,
   type SnapShapes,
   type StagedModelTable,
@@ -42,7 +41,6 @@ export interface ModelTableRunner {
 }
 
 const PART_BOX_INTS = 6;
-const NO_LAYOUT_MODULE = "a model's connectors need the layout module, and this build ships none";
 
 export class ModelTables implements IModelTables {
   readonly prebuilt = new PrebuiltModelTables();
@@ -131,16 +129,14 @@ export class ModelTables implements IModelTables {
   }
 }
 
-export function inThreadModelTables(loader: {
-  separate(): Promise<LayoutKernel | null>;
+export function inThreadModelTables(layout: {
+  start(): Promise<{ readonly state: string }>;
+  modelTableLater(staged: StagedModelTable): Promise<Uint32Array>;
 }): ModelTableRunner {
-  let separate: Promise<LayoutKernel | null> | null = null;
   return {
     async modelTable(staged) {
-      separate ??= loader.separate();
-      const kernel = await separate;
-      if (kernel === null) throw new Error(NO_LAYOUT_MODULE);
-      return kernel.modelTable(staged);
+      await layout.start();
+      return layout.modelTableLater(staged);
     },
   };
 }

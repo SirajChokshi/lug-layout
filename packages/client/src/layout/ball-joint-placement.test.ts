@@ -1,16 +1,11 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { MateReport, type LatticePose } from "@brr/domain";
+import { MateReport, placementChoice, type LatticePose, type PlacementBody } from "@brr/domain";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { FrozenTechnic } from "../connect/frozen-technic.ts";
-import { partBoxes } from "../connect/part-boxes.ts";
-import { FrozenVolumes } from "../connect/placeable-volumes.ts";
-import { placementChoice, type PlacementBody } from "../connect/placement-search.ts";
-import { StudSolids } from "../connect/stud-solids.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import {
@@ -19,14 +14,13 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import {
   CONNECTOR_TABLES,
-  LAYOUT_KERNEL_INSTALLER,
-  LAYOUT_KERNEL_LOADER,
   MODEL_IMPORTER,
+  MODEL_TABLES,
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
   SNAP_SHAPES,
 } from "../tokens.ts";
-import { installTestLayoutKernel } from "./layout-module.test-support.ts";
+import { bindTestLayoutLoader, installTestLayoutKernel } from "./layout-module.test-support.ts";
 
 const USER_FILES = new URL("../../../test-fixtures/user-files/", import.meta.url);
 const HITCH_AT: LatticePose = { x: 0, z: 0, yPlates: 0, rot: 0 };
@@ -38,6 +32,7 @@ const UPRIGHT_SEAT_PLATES = 8;
 async function scene() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  bindTestLayoutLoader(container);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const loader = container.get(PART_BUNDLE_LOADER);
   container.rebind(MODEL_IMPORTER).toConstantValue(
@@ -46,7 +41,6 @@ async function scene() {
     }),
   );
   await installTestLayoutKernel(container);
-  await container.get(LAYOUT_KERNEL_LOADER).load();
   const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(await loader.loadIndex("standard"));
   const search = container.get(PLACEMENT_SEARCH);
@@ -63,29 +57,35 @@ async function scene() {
     const ref = catalog.itemRefId(outcome.item.id);
     if (ref === null) throw new Error(`${name} has no placeable`);
     const placeable = await catalog.load(ref);
-    const { tables } = await container.get(CONNECTOR_TABLES).load(placeable);
-    const model = search.model(tables, placeable.partTransforms, [], []);
+    const { tables, table } = await container.get(CONNECTOR_TABLES).load(placeable);
+    const prebuilt = container.get(MODEL_TABLES).prebuilt.of(placeable);
     const parts = catalog.parts();
-    const kernel = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
-    const boxes = partBoxes(placeable.partBoxes, kernel);
-    return {
-      model,
-      volumes: FrozenVolumes.ofPlaceable(placeable, kernel),
-      boxes,
-      technic: FrozenTechnic.ofParts(
-        parts.map((part) => part.technic),
-        placeable.partTransforms,
-        boxes,
-      ),
-      studs: StudSolids.of({
-        instances: placeable.partTransforms,
-        parts,
-        tables,
-        primitiveBoxes: catalog.studPrimitiveBoxes(),
-        model,
-        kernel,
-      }),
-    };
+    const { cells, partTransforms } = placeable;
+    return search.body(placeable.id, {
+      tables,
+      instances: partTransforms,
+      trackEnds: [],
+      trackPieces: [],
+      table,
+      cells: {
+        cellX0: cells.cellX0,
+        cellZ0: cells.cellZ0,
+        width: cells.width,
+        depth: cells.depth,
+        columnBottom: cells.columnBottom,
+        columnTop: cells.columnTop,
+        parts: cells.parts,
+      },
+      slabBoxes: placeable.slabBoxes,
+      road: placeable.road,
+      partBoxes: placeable.partBoxes,
+      technic: parts.map((part) => part.technic),
+      studParts: parts,
+      primitiveBoxes: catalog.studPrimitiveBoxes(),
+      ...(prebuilt?.volumes ? { prebuiltVolumes: prebuilt.volumes } : {}),
+      ...(prebuilt?.studs ? { prebuiltStuds: prebuilt.studs } : {}),
+      ...(prebuilt?.boxes ? { prebuiltBoxes: prebuilt.boxes } : {}),
+    });
   };
   return { search, shapes: container.get(SNAP_SHAPES), bodyOf };
 }
@@ -98,7 +98,7 @@ it("seats a user's own trailer tongue on the ball joint of the user's own hitch,
   const { search, shapes, bodyOf } = await scene();
   const hitch = await bodyOf("my-ball-hitch.ldr");
   const trailer = await bodyOf("my-ball-trailer.ldr");
-  search.add(1, hitch, HITCH_AT, "hitch");
+  search.add(1, hitch, HITCH_AT, true);
   const report = new MateReport();
   const ballsAt = (pose: LatticePose) => {
     search.evaluate(trailer.model, pose, report);
@@ -135,7 +135,7 @@ it("reports axis code 7 for a user's own upright CV joint socket when a turned m
   const { search, shapes, bodyOf } = await scene();
   const socket = await bodyOf("my-upright-cv-socket.mpd");
   const male = await bodyOf("my-upright-cv-male.mpd");
-  search.add(1, socket, HITCH_AT, "socket");
+  search.add(1, socket, HITCH_AT, true);
   const report = new MateReport();
   const ballsAt = (pose: LatticePose) => {
     search.evaluate(male.model, pose, report);
@@ -161,7 +161,7 @@ it("seats a trailer tongue on a ball joint whose plate is turned off the lattice
   const { search, shapes, bodyOf } = await scene();
   const hitch = await bodyOf("my-angled-ball-hitch.ldr");
   const trailer = await bodyOf("my-ball-trailer.ldr");
-  search.add(1, hitch, HITCH_AT, "hitch");
+  search.add(1, hitch, HITCH_AT, true);
   const report = new MateReport();
   search.evaluate(trailer.model, SEATED, report);
   let balls = 0;

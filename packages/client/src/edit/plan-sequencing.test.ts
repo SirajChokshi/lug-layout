@@ -33,7 +33,11 @@ import { partPlaceable, type Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
+import {
+  layoutKernelForTests,
+  testLayoutVolumes,
+  testRoads,
+} from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 const onKernel = trackKernelFor(kernel);
@@ -117,7 +121,7 @@ class Sequence {
     new RecordingBackend(),
     new RecordingPlanScene(),
     undefined,
-    kernel,
+    testLayoutVolumes(kernel),
   );
   readonly drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   readonly plansBackend = new RecordingBackend();

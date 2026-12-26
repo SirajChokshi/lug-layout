@@ -137,6 +137,7 @@ import { searchingClosures, settledClosures } from "./closure-search.test-suppor
 import {
   layoutConfig,
   layoutKernelForTests,
+  testLayoutVolumes,
   testRoads,
 } from "../layout/layout-module.test-support.ts";
 import { lcg as seeded } from "../plan/plan-sync.test-support.ts";
@@ -1708,7 +1709,7 @@ function placeGround(items: ReadonlyArray<GroundItem>): ReadonlyArray<PlacedMode
     new RecordingBackend(),
     new RecordingPlanScene(),
     undefined,
-    kernel,
+    testLayoutVolumes(kernel),
   );
   const refs = items.map((item) => item.placeable);
   const refOf = (refId: number): Placeable => {

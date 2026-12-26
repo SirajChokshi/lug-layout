@@ -37,7 +37,14 @@ export {
   type PlacementHandle,
   type PlacementLabels,
 } from "./world.ts";
-export { attachCoverage, NO_COVERAGE_KERNEL, type CoverageKernel } from "./kernel-cover.ts";
+export {
+  attachCoverage,
+  coverageKernelOf,
+  NO_COVERAGE_KERNEL,
+  type CoverAnswer,
+  type CoverageKernel,
+  type CoverageRemote,
+} from "./kernel-cover.ts";
 export {
   EditHistory,
   NO_TRACK_CHANGE,

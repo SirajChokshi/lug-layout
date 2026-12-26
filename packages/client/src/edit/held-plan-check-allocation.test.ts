@@ -1,4 +1,4 @@
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows, measureSteady, type HeapAllocation } from "@brr/config/allocation";
 import type { PlanRegionContext } from "@brr/domain";
@@ -20,7 +20,7 @@ import { NO_INSTANCES } from "./placed-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
 import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
-const planTestKernel = await layoutKernelForTests();
+const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 
 const WINDOW_MOVES = 10_000;
 const WARM_WINDOWS = 20;

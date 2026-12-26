@@ -25,7 +25,7 @@ import {
   type StudSeats,
 } from "./track-obstacles.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 
@@ -96,7 +96,7 @@ class GeneratedWorld {
     new RecordingBackend(),
     new RecordingPlanScene(),
     undefined,
-    kernel,
+    testLayoutVolumes(kernel),
   );
   readonly live: LiveHandle[] = [];
 

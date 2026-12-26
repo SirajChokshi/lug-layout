@@ -11,6 +11,7 @@ import {
   END_MISS_KINDS,
   LAYOUT_PROTOCOL,
   SUPPORT_QUERY_WORDS,
+  UNKNOWN_COVER_SET,
   type KernelClearance,
   type KernelClosureStatus,
   KernelSeam,
@@ -92,6 +93,10 @@ import { ABSENT, IdSets, LayoutCursor, LayoutWords } from "./layout-words.ts";
 
 export type LayoutReplier = (reply: LayoutReply, transfer?: ArrayBuffer[]) => void;
 
+const COVER_LOAD = 0;
+const COVER_PIECES = 1;
+const COVER_HEADER = 5;
+const COVER_ROOM_FLOATS = 8;
 const NO_IDS: ReadonlySet<number> = new Set();
 const NO_MOVING = -1;
 const NO_CARRIED = -1;
@@ -162,10 +167,26 @@ interface MutableShapes {
   readonly sizes: number[];
   readonly lengths: number[];
   readonly groups: string[];
+  readonly twinRoles: number[];
+  readonly twinLeads: number[];
+  readonly twinReaches: number[];
+  readonly twinFamilies: string[];
 }
 
 function emptyShapes(): MutableShapes {
-  return { caps: [], slides: [], sectionCounts: [], codes: [], sizes: [], lengths: [], groups: [] };
+  return {
+    caps: [],
+    slides: [],
+    sectionCounts: [],
+    codes: [],
+    sizes: [],
+    lengths: [],
+    groups: [],
+    twinRoles: [],
+    twinLeads: [],
+    twinReaches: [],
+    twinFamilies: [],
+  };
 }
 
 function freshPose(): { x: number; z: number; yPlates: number; rot: number } {
@@ -651,6 +672,7 @@ export class LayoutSession {
     private readonly now: () => number,
   ) {
     this.search = new KernelSearchWorld(kernel, now);
+    kernel.follow(this.search.shapes);
     this.holes = this.search.holes;
     this.plugins = kernel.plugins;
   }
@@ -876,6 +898,20 @@ export class LayoutSession {
       );
       section += count;
     }
+    if (shapes.caps.length === 0) return;
+    this.kernel.mirror(shapeTable);
+    const roles: number[] = [];
+    const leads: number[] = [];
+    const reaches: number[] = [];
+    const families: string[] = [];
+    for (let k = 0; k < shapes.caps.length; k++) {
+      const shape = this.workerShapeOf[first + k] ?? 0;
+      roles.push(shapeTable.twinRoles[shape] ?? -1);
+      leads.push(shapeTable.spanLead(shape));
+      reaches.push(shapeTable.spanReach(shape));
+      families.push(shapeTable.twinFamilies[shape] ?? "");
+    }
+    this.reply({ kind: "twins", firstShape: first, roles, leads, reaches, families });
   }
 
   private shapedBody(staged: StagedBody): StagedBody {
@@ -915,8 +951,13 @@ export class LayoutSession {
   private announce(): ShapeDefinitions | null {
     const shapes = this.search.shapes;
     if (shapes.count === this.announced) return null;
+    this.kernel.mirror(shapes);
     const out = emptyShapes();
     for (let shape = this.announced; shape < shapes.count; shape++) {
+      out.twinRoles.push(shapes.twinRoles[shape] ?? -1);
+      out.twinLeads.push(shapes.spanLead(shape));
+      out.twinReaches.push(shapes.spanReach(shape));
+      out.twinFamilies.push(shapes.twinFamilies[shape] ?? "");
       out.caps.push(shapes.caps(shape));
       out.slides.push(shapes.slides(shape));
       out.groups.push(shapes.groupName(shape));
@@ -2610,6 +2651,92 @@ export class LayoutSession {
     this.reply({ kind: "editor", ticket, answer });
   }
 
+  private readonly coverSets = new Map<number, Float64Array>();
+
+  private loadCover(id: number, edges: Float64Array): void {
+    const kernel = this.kernel;
+    const at = kernel.coverStage(edges.length);
+    const floats = kernel.coverFloats();
+    for (let i = 0; i < edges.length; i++) floats[at + i] = edges[i] ?? Number.NaN;
+    kernel.cover(COVER_LOAD, id, edges.length / 4, 0, true);
+    this.coverSets.set(id, edges);
+  }
+
+  private planCoverage(
+    call: Extract<EngineCall, { op: "planCoverage" }>,
+  ): Extract<EditorAnswer, { op: "planCoverage" }> {
+    const kernel = this.kernel;
+    for (let s = 0; s < call.setIds.length; s++) {
+      const from = call.setStarts[s] ?? 0;
+      const to = call.setStarts[s + 1] ?? from;
+      this.loadCover(call.setIds[s] ?? 0, call.setEdges.slice(from, to));
+    }
+    const covers = call.covers;
+    const status: number[] = [];
+    const out: number[] = [];
+    const outStarts: number[] = [0];
+    let at = 0;
+    while (at < covers.length) {
+      const id = covers[at] ?? 0;
+      const op = covers[at + 1] ?? 0;
+      const count = covers[at + 2] ?? 0;
+      const by = covers[at + 3] ?? 0;
+      const length = covers[at + 4] ?? 0;
+      const subjects = at + COVER_HEADER;
+      at = subjects + length;
+      let staged = kernel.coverStage(Math.max(length, COVER_ROOM_FLOATS));
+      let floats = kernel.coverFloats();
+      for (let i = 0; i < length; i++) floats[staged + i] = covers[subjects + i] ?? Number.NaN;
+      let answer = kernel.cover(op, id, count, by, false);
+      if (answer === UNKNOWN_COVER_SET) {
+        const edges = this.coverSets.get(id);
+        if (edges === undefined)
+          throw new Error("the layout engine lost the tables it was asked to cover with");
+        this.loadCover(id, edges);
+        staged = kernel.coverStage(Math.max(length, COVER_ROOM_FLOATS));
+        floats = kernel.coverFloats();
+        for (let i = 0; i < length; i++) floats[staged + i] = covers[subjects + i] ?? Number.NaN;
+        answer = kernel.cover(op, id, count, by, false);
+        if (answer === UNKNOWN_COVER_SET)
+          throw new Error("the layout engine lost the tables it was asked to cover with");
+      }
+      if (op === COVER_PIECES && answer > 0) kernel.coverStage(0);
+      const from = kernel.coverAt();
+      const view = kernel.coverFloats();
+      const span = Math.max(
+        length,
+        COVER_ROOM_FLOATS,
+        op === COVER_PIECES && answer > 0 ? answer * 4 : 0,
+      );
+      for (let i = 0; i < span; i++) out.push(view[from + i] ?? Number.NaN);
+      status.push(answer);
+      outStarts.push(out.length);
+    }
+    const tracks: number[] = [];
+    const trackStarts: number[] = [0];
+    for (let t = 0; t + 1 < call.trackWordStarts.length; t++) {
+      const words = call.trackWords.subarray(
+        call.trackWordStarts[t] ?? 0,
+        call.trackWordStarts[t + 1] ?? 0,
+      );
+      const floats = call.trackFloats.subarray(
+        call.trackFloatStarts[t] ?? 0,
+        call.trackFloatStarts[t + 1] ?? 0,
+      );
+      const found = kernel.trackPlanStaged(words, floats);
+      for (let k = 0; k < found.length; k++) tracks.push(found[k] ?? 0);
+      trackStarts.push(tracks.length);
+    }
+    return {
+      op: "planCoverage",
+      status: Int32Array.from(status),
+      out: Float64Array.from(out),
+      outStarts: Uint32Array.from(outStarts),
+      tracks: Int32Array.from(tracks),
+      trackStarts: Uint32Array.from(trackStarts),
+    };
+  }
+
   private engine(call: EngineCall): void {
     const kernel = this.kernel;
     switch (call.op) {
@@ -2776,6 +2903,19 @@ export class LayoutSession {
           moved: changes.moved,
           segments: changes.segments.slice(0, changes.segmentCount * FOOTPRINT_SEGMENT_FLOATS),
         });
+        return;
+      }
+      case "planCoverage":
+        this.editorReply(call.ticket, this.planCoverage(call));
+        return;
+      case "runFrameJudge": {
+        let output: Float64Array;
+        try {
+          output = kernel.runFrame(call.input);
+        } catch {
+          output = new Float64Array(0);
+        }
+        this.editorReply(call.ticket, { op: "runFrameJudge", output });
         return;
       }
       case "modelBuild":

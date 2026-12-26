@@ -66,6 +66,7 @@ import { LAYOUT_RPC_PROTOCOL, RpcEndpoint, type LayoutWorkerStart, type RpcPort 
 import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, LAYOUT_DRIVE, LAYOUT_WORKER, SNAP_SHAPES } from "../tokens.ts";
+import { LayoutCoverage } from "./layout-coverage.ts";
 
 function journaled(request: LayoutRequest): boolean {
   switch (request.kind) {
@@ -602,7 +603,36 @@ export class LayoutLink {
     return starting;
   }
 
+  startNow(module: WebAssembly.Module): LayoutModuleStatus {
+    if (this.current.state === "loaded") return this.current;
+    this.module = module;
+    let reply: LayoutReply | null = null;
+    this.settleStart = (answer) => {
+      reply = answer;
+    };
+    this.open().post({ kind: "start", module });
+    const answer = reply as LayoutReply | null;
+    if (answer === null || answer.kind !== "ready") {
+      this.settleStart = null;
+      return this.current;
+    }
+    this.kinds = answer.kinds;
+    this.lattices = answer.lattices;
+    this.current = { state: "loaded", protocol: answer.protocol, plugins: answer.plugins };
+    this.starting = Promise.resolve(this.current);
+    this.coverage.settle();
+    return this.current;
+  }
+
   private async startOnce(): Promise<LayoutModuleStatus> {
+    try {
+      return await this.startModule();
+    } finally {
+      queueMicrotask(() => this.coverage.settle());
+    }
+  }
+
+  private async startModule(): Promise<LayoutModuleStatus> {
     try {
       const module = await this.modules.module("layout");
       if (module === null) {
@@ -711,6 +741,7 @@ export class LayoutLink {
     if (settle) {
       this.current = { state: "failed", reason };
       this.batchWords.reset();
+      this.abandonCoverage();
       settle(failed);
       return;
     }
@@ -720,8 +751,15 @@ export class LayoutLink {
     }
     this.current = { state: "failed", reason };
     this.batchWords.reset();
+    this.abandonCoverage();
     this.failureListener?.(reason);
   };
+
+  private abandonCoverage(): void {
+    this.coverage.forget();
+    for (const settle of this.runFrameWaits.values()) settle(null);
+    this.runFrameWaits.clear();
+  }
 
   private restart(module: WebAssembly.Module, reason: string): void {
     this.recovering = true;
@@ -732,6 +770,7 @@ export class LayoutLink {
         const stopped = reply.kind === "failed" ? reply.reason : reason;
         this.current = { state: "failed", reason: stopped };
         this.batchWords.reset();
+        this.abandonCoverage();
         this.failureListener?.(stopped);
         return;
       }
@@ -754,12 +793,16 @@ export class LayoutLink {
         if (!journaled(request)) endpoint.post(request);
       }
       this.flush();
+      this.coverage.settle();
       this.arriveNow();
     };
     this.open().post({ kind: "start", module });
   }
 
   private forgetAnswers(): void {
+    this.coverage.forget();
+    for (const settle of this.runFrameWaits.values()) settle(null);
+    this.runFrameWaits.clear();
     this.flightIds.fill(NO_FLIGHT);
     this.hoverPending = null;
     this.hoverAimCount = 0;
@@ -806,6 +849,17 @@ export class LayoutLink {
       }
       case "failed":
         this.workerFailed(reply.reason);
+        return;
+      case "twins":
+        for (let k = 0; k < reply.roles.length; k++) {
+          this.shapes.twin(
+            reply.firstShape + k,
+            reply.roles[k] ?? -1,
+            reply.leads[k] ?? 0,
+            reply.reaches[k] ?? 0,
+            reply.families[k] ?? "",
+          );
+        }
         return;
       case "pinned": {
         this.owedReplies--;
@@ -860,6 +914,18 @@ export class LayoutLink {
         return;
       case "editor":
         this.owedReplies--;
+        if (reply.answer.op === "planCoverage") {
+          this.coverage.landed(reply.ticket, reply.answer);
+          this.arrive();
+          return;
+        }
+        if (reply.answer.op === "runFrameJudge") {
+          const settle = this.runFrameWaits.get(reply.ticket);
+          this.runFrameWaits.delete(reply.ticket);
+          settle?.(reply.answer.output);
+          this.arrive();
+          return;
+        }
         this.editorAnswers.set(reply.ticket, reply.answer);
         this.arrive();
         return;
@@ -1170,6 +1236,16 @@ export class LayoutLink {
         shapes.lengths.slice(section, section + count),
         shapes.groups[k],
       );
+      const main = this.mainShapeOfWorker[first + k] ?? 0;
+      if (shapes.twinRoles) {
+        this.shapes.twin(
+          main,
+          shapes.twinRoles[k] ?? -1,
+          shapes.twinLeads?.[k] ?? 0,
+          shapes.twinReaches?.[k] ?? 0,
+          shapes.twinFamilies?.[k] ?? "",
+        );
+      }
       section += count;
     }
   }
@@ -1629,6 +1705,40 @@ export class LayoutLink {
     );
     if (answer.op !== "compareFootprints") throw LAYOUT_PENDING;
     return answer;
+  }
+
+  readonly coverage = new LayoutCoverage({
+    sendCoverage: (call) => {
+      this.owedReplies++;
+      this.engine(call);
+    },
+    coverageState: () => {
+      const state = this.current.state;
+      if (state === "absent" || state === "failed") return "missing";
+      return state === "loaded" && !this.recovering ? "ready" : "waiting";
+    },
+    coverageAnswersNow: () => !this.asynchronous && !this.holding,
+  });
+
+  readonly planCoverage = { kernel: null, remote: this.coverage };
+
+  private readonly runFrameWaits = new Map<number, (output: Float64Array | null) => void>();
+
+  async runFrameJudge(input: Float64Array): Promise<Float64Array | null> {
+    const status = await this.start();
+    if (status.state !== "loaded") return null;
+    return new Promise((resolve) => {
+      const ticket = this.nextEngineTicket++;
+      this.runFrameWaits.set(ticket, resolve);
+      this.owedReplies++;
+      try {
+        this.engine({ op: "runFrameJudge", ticket, input });
+      } catch {
+        this.runFrameWaits.delete(ticket);
+        this.owedReplies--;
+        resolve(null);
+      }
+    });
   }
 
   modelBuild(staged: StagedModelTable): Uint32Array {
@@ -2839,7 +2949,7 @@ export class LayoutTrackEngine {
       this.writeRamp(edit, call);
       this.link.edit(LAYOUT_EDIT.trackEngine);
       this.link.flush();
-    this.link.flush();
+      this.link.flush();
       this.revision++;
       return id;
     }

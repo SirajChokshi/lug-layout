@@ -3,12 +3,12 @@ import { STUD_LDU } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import type { PlaceableCells } from "./placeable.ts";
 import { PlanShapes, type ShapeSource } from "./plan-shapes.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 
-const planKernel = await layoutKernelForTests();
+const planKernel = testLayoutVolumes(await layoutKernelForTests());
 function planShapes(): PlanShapes {
   const shapes = new PlanShapes();
-  shapes.useKernel(planKernel);
+  shapes.useLayoutVolumes(planKernel);
   return shapes;
 }
 

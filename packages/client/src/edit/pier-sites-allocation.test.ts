@@ -1,4 +1,4 @@
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 import { PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
 import { WORLD_TRACK_FRAME, type PlacementHandle } from "@brr/domain";
@@ -16,7 +16,7 @@ import type { Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 
-const planTestKernel = await layoutKernelForTests();
+const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 
 const NINE_VOLT_STRAIGHT = "ldraw:74746";
 const NINE_VOLT_CURVE = "ldraw:74747";

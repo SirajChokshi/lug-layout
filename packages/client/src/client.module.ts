@@ -359,7 +359,6 @@ export interface MainThreadConfig {
   readonly startSimWorker?: () => RpcPort;
   readonly startLayoutWorker?: () => RpcPort;
   readonly layoutDrive?: ILayoutDrive;
-  readonly startPlanWorker?: () => RpcPort;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
@@ -400,13 +399,11 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
       return config.startLayoutWorker();
     });
     bind(LAYOUT_DRIVE).toConstantValue(config.layoutDrive ?? DRIVEN_ELSEWHERE);
-    const startPlan = config.startPlanWorker;
     bind(PLAN_SERVICE)
       .toDynamicValue((context) => {
-        const modules = context.get(ENGINE_MODULES);
-        if (startPlan)
-          runJudge.prepare(() => ({ port: startPlan(), layout: modules.module("layout") }));
-        return new PlanService(context.get(SCENE_BACKEND), context.get(LAYOUT_LINK));
+        const layout = context.get(LAYOUT_LINK);
+        runJudge.prepare(layout);
+        return new PlanService(context.get(SCENE_BACKEND), layout);
       })
       .inSingletonScope();
     bind(SIM_WORKER_PORT)

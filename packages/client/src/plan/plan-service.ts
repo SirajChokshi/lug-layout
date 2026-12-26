@@ -2,8 +2,8 @@ import { runJudge } from "../edit/run-frame-judge.ts";
 import type { RealSetMatch } from "@brr/schema/bundle";
 import {
   lowestFreeName,
-  NO_COVERAGE_KERNEL,
   PLAN_NOUN,
+  type CoverageKernel,
   BOX_MAX_X,
   BOX_MAX_Y,
   BOX_MAX_Z,
@@ -600,7 +600,23 @@ function sizedByRooms(before: PlanRegion, edited: PlanRegion): PlanRegion {
 @injectable()
 export class PlanService implements IPlanService {
   private readonly grow: BoundsGrower = (room, wanted, step) => {
-    return this.layout.boundsGrow(
+    const layout = this.layout;
+    if (!("boundsGrow" in layout)) {
+      const kernel = layout.kernel;
+      if (!kernel) throw new Error("the layout module isn't loaded");
+      return kernel.boundsGrow(
+        room.minX,
+        room.maxX,
+        wanted.minX,
+        wanted.maxX,
+        room.minZ,
+        room.maxZ,
+        wanted.minZ,
+        wanted.maxZ,
+        step,
+      );
+    }
+    return layout.boundsGrow(
       Float64Array.of(
         room.minX,
         room.maxX,
@@ -650,10 +666,20 @@ export class PlanService implements IPlanService {
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
-    @inject(LAYOUT_LINK) private readonly layout: Pick<LayoutLink, "boundsGrow">,
+    @inject(LAYOUT_LINK)
+    private readonly layout:
+      | Pick<LayoutLink, "boundsGrow" | "planCoverage" | "start">
+      | CoverageKernel,
   ) {
-    this.evaluation = new PlanEvaluation(NO_COVERAGE_KERNEL);
+    if ("start" in layout) void layout.start();
+    const coverage: CoverageKernel = "planCoverage" in layout ? layout.planCoverage : layout;
+    this.evaluation = new PlanEvaluation(coverage);
     runJudge.subscribe(this, PlanService.runsJudged);
+    coverage.remote?.onSettled(() => {
+      this.evaluation.resetChanges();
+      this.evaluation.recheckCoverage();
+      this.afterChange(true);
+    });
     const rows = this.evaluation.rows;
     this.view = {
       first: () => rows.first(),
@@ -742,7 +768,8 @@ export class PlanService implements IPlanService {
       ? 0
       : this.evaluation.unmeasuredCount(index) +
           this.evaluation.pendingRuns() +
-          (runJudge.busy() ? 1 : 0);
+          (runJudge.busy() ? 1 : 0) +
+          (this.evaluation.coverageUnsettled() ? 1 : 0);
   }
 
   customParts(planId: string): number {

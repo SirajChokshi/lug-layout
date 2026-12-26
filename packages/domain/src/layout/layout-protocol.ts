@@ -365,6 +365,10 @@ export interface ShapeDefinitions {
   readonly groups: ReadonlyArray<string>;
   readonly widestMale?: ReadonlyArray<number>;
   readonly widestFemale?: ReadonlyArray<number>;
+  readonly twinRoles?: ReadonlyArray<number>;
+  readonly twinLeads?: ReadonlyArray<number>;
+  readonly twinReaches?: ReadonlyArray<number>;
+  readonly twinFamilies?: ReadonlyArray<string>;
 }
 
 export interface StagedModel {
@@ -589,6 +593,14 @@ export type LayoutReply =
     }
   | { readonly kind: "failed"; readonly reason: string }
   | {
+      readonly kind: "twins";
+      readonly firstShape: number;
+      readonly roles: ReadonlyArray<number>;
+      readonly leads: ReadonlyArray<number>;
+      readonly reaches: ReadonlyArray<number>;
+      readonly families: ReadonlyArray<string>;
+    }
+  | {
       readonly kind: "pinned";
       readonly keys: ReadonlyArray<number | null>;
     }
@@ -707,6 +719,19 @@ export type EngineCall =
       readonly guideY: number;
     }
   | { readonly op: "modelBuild"; readonly ticket: number; readonly staged: StagedModelTable }
+  | {
+      readonly op: "planCoverage";
+      readonly ticket: number;
+      readonly setIds: Uint32Array;
+      readonly setEdges: Float64Array;
+      readonly setStarts: Uint32Array;
+      readonly covers: Float64Array;
+      readonly trackWords: Uint32Array;
+      readonly trackWordStarts: Uint32Array;
+      readonly trackFloats: Float64Array;
+      readonly trackFloatStarts: Uint32Array;
+    }
+  | { readonly op: "runFrameJudge"; readonly ticket: number; readonly input: Float64Array }
   | { readonly op: "boundsGrow"; readonly ticket: number; readonly bounds: Float64Array }
   | {
       readonly op: "guidewayRiding";
@@ -760,5 +785,14 @@ export type EditorAnswer =
       readonly segments: Float64Array;
     }
   | { readonly op: "modelBuild"; readonly out: Uint32Array }
+  | {
+      readonly op: "planCoverage";
+      readonly status: Int32Array;
+      readonly out: Float64Array;
+      readonly outStarts: Uint32Array;
+      readonly tracks: Int32Array;
+      readonly trackStarts: Uint32Array;
+    }
+  | { readonly op: "runFrameJudge"; readonly output: Float64Array }
   | { readonly op: "boundsGrow"; readonly growth: BoundsGrowth }
   | { readonly op: "guidewayRiding"; readonly riding: KernelRiding };
