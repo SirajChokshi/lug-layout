@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   OMR_SETS_FORMAT,
@@ -7,6 +7,7 @@ import {
   type CrosswalkSourcePin,
   type OmrLibraryPin,
   type OmrSetsFile,
+  type OmrShapesFile,
   type PaletteModel,
 } from "@brr/schema/bundle";
 import * as v from "valibot";
@@ -33,6 +34,15 @@ export interface OmrSetsInputs {
   readonly palette: ReadonlyArray<PaletteModel>;
   readonly setsCsv: string;
   readonly themesCsv: string;
+  readonly shapes: OmrShapesFile;
+}
+
+function shapeOf(shapes: OmrShapesFile, file: string, hash: string): string | null {
+  const known = shapes.models[file];
+  if (known === undefined || known.sha256 !== hash) {
+    throw new Error(`omr-shapes.json has no shape for ${file} as omr-library.json pins it`);
+  }
+  return known.shape;
 }
 
 export interface DerivedOmrSets {
@@ -111,6 +121,39 @@ export async function fetchOmrLibrary(
   return { source, files: Object.fromEntries(files.toSorted(byName)) };
 }
 
+async function pinnedBytes(
+  pin: OmrLibraryPin,
+  directory: string,
+  file: string,
+  network: RetryingFetch,
+): Promise<void> {
+  const pinned = pin.files[file];
+  if (pinned === undefined) return;
+  const path = join(directory, file);
+  const present = await readFile(path).catch(() => null);
+  if (present !== null && sha256(present) === pinned.sha256) return;
+  const bytes = await download(pin.source, file, network);
+  if (bytes === undefined || sha256(bytes) !== pinned.sha256) {
+    throw new Error(`${downloadUrl(pin.source, file)} isn't the file omr-library.json pins`);
+  }
+  await writeFile(path, bytes);
+}
+
+export async function restoreOmrLibrary(
+  pin: OmrLibraryPin,
+  directory: string,
+  network: RetryingFetch = NETWORK,
+): Promise<void> {
+  await mkdir(directory, { recursive: true });
+  const pending = Object.keys(pin.files);
+  const worker = async (): Promise<void> => {
+    for (let file = pending.shift(); file !== undefined; file = pending.shift()) {
+      await pinnedBytes(pin, directory, file, network);
+    }
+  };
+  await Promise.all(Array.from({ length: FETCH_CONCURRENCY }, worker));
+}
+
 export function omrLibraryProblems(
   pin: OmrLibraryPin,
   omrSource: BundleSource,
@@ -139,7 +182,7 @@ export function omrLibraryProblems(
 }
 
 export function deriveOmrSets(
-  { pin, palette, setsCsv, themesCsv }: OmrSetsInputs,
+  { pin, palette, setsCsv, themesCsv, shapes }: OmrSetsInputs,
   sources: Readonly<Record<string, CrosswalkSourcePin>>,
 ): DerivedOmrSets {
   const themes = themeTable(themesCsv);
@@ -175,6 +218,16 @@ export function deriveOmrSets(
     if (index === undefined) throw new Error(`${file} names set ${set}, which sets.csv.gz lacks`);
     return index;
   };
+  const rows = new Map(csvRecords(setsCsv).map((row) => [row["set_num"] ?? "", row]));
+  const carried = pinned
+    .filter((model) => inPalette.has(model.sha256))
+    .map((model) => {
+      const row = rows.get(model.set);
+      if (row === undefined) {
+        throw new Error(`${model.file} names set ${model.set}, which sets.csv.gz lacks`);
+      }
+      return { ...model, row };
+    });
   return {
     file: {
       format: OMR_SETS_FORMAT,
@@ -195,6 +248,17 @@ export function deriveOmrSets(
         sha256: offered.map((model) => model.sha256),
         bytes: offered.map((model) => model.bytes),
         set: offered.map(setOf),
+        shape: offered.map((model) => shapeOf(shapes, model.file, model.sha256)),
+      },
+      palette: {
+        file: carried.map((model) => model.file),
+        variant: carried.map((model) => model.variant),
+        set: carried.map((model) => model.set),
+        sha256: carried.map((model) => model.sha256),
+        shape: carried.map((model) => shapeOf(shapes, model.file, model.sha256)),
+        name: carried.map((model) => model.row["name"] ?? ""),
+        year: carried.map((model) => Number(model.row["year"])),
+        theme: carried.map((model) => themeOf(model.row["theme_id"] ?? "")),
       },
     },
     report: {

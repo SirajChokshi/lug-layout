@@ -12,6 +12,8 @@ const SYNTHESIZED: &str = "SYNTHESIZED";
 pub struct LsynthGroups {
     pub labels: Vec<String>,
     pub colors: Vec<u32>,
+    pub unverified: Vec<bool>,
+    pub provenance: Vec<Vec<String>>,
     pub instance_element: Vec<i32>,
 }
 
@@ -87,6 +89,8 @@ fn synth_blocks(marks: &[SynthMark]) -> Vec<SynthBlock<'_>> {
 pub(crate) struct LsynthWalk {
     labels: Vec<String>,
     colors: Vec<u32>,
+    unverified: Vec<bool>,
+    provenance: Vec<Vec<String>>,
     uses: Vec<Vec<(String, usize)>>,
     instance_element: Vec<i32>,
 }
@@ -95,6 +99,8 @@ impl LsynthWalk {
     fn element(&mut self, label: &str, color: u32) -> usize {
         self.labels.push(label.to_string());
         self.colors.push(color);
+        self.unverified.push(false);
+        self.provenance.push(Vec::new());
         self.uses.push(Vec::new());
         self.labels.len() - 1
     }
@@ -111,8 +117,22 @@ impl LsynthWalk {
         }
     }
 
-    fn skip(&mut self) {
+    pub(crate) fn skip(&mut self) {
         self.instance_element.push(NO_ELEMENT);
+    }
+
+    pub(crate) fn path_element(
+        &mut self,
+        label: &str,
+        color: u32,
+        reference: &str,
+        unverified: bool,
+        provenance: &[String],
+    ) {
+        let element = self.element(label, color);
+        self.unverified[element] = unverified;
+        self.provenance[element] = provenance.to_vec();
+        self.assign(element, reference);
     }
 
     pub(crate) fn finish(self, description: impl Fn(&str) -> Option<String>) -> LsynthGroups {
@@ -137,6 +157,8 @@ impl LsynthWalk {
         LsynthGroups {
             labels,
             colors: self.colors,
+            unverified: self.unverified,
+            provenance: self.provenance,
             instance_element: self.instance_element,
         }
     }

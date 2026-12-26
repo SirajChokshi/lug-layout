@@ -15,6 +15,7 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import type { BillOfMaterials } from "../bom/bom-service.ts";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, type SheetArea } from "../sheets/sheet-areas.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { BOM_SERVICE, PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
@@ -32,6 +33,8 @@ function countedNothing(planId: string): Partial<BillOfMaterials> {
   };
 }
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function hall(widthMm: number, depthMm: number) {
   const container = new Container();
   container.load(
@@ -41,6 +44,7 @@ function hall(widthMm: number, depthMm: number) {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
     name: "Hall",
@@ -53,6 +57,9 @@ function hall(widthMm: number, depthMm: number) {
     billOfMaterials: async () => countedNothing(planId) as BillOfMaterials,
     ownVsBuy: async () => {
       throw new Error("a sheet compares no parts list");
+    },
+    libraryBudget: () => {
+      throw new Error("a sheet keeps no library budget");
     },
   });
   return { plans, planId, sheets: container.get(PLAN_SHEET_SERVICE) };
@@ -67,6 +74,11 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
     },
     bomRevision: () => "0",
     bomWorld: () => 0,
+    itemParts: async () => null,
+    placedPartsRevision: () => 0,
+    placedParts: () => {
+      throw new Error("a sheet counts no placed parts");
+    },
     worldName: () => "Show",
     planSheetNotes: () => notes,
     planSheetShapes: () => ({

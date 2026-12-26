@@ -1,4 +1,4 @@
-import type { BundleModelEntry } from "@brr/schema/bundle";
+import { CUSTOM_PART_NAMESPACE, type BundleModelEntry } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -35,6 +35,7 @@ interface Section {
 
 export interface SourceInstance {
   readonly partId: string;
+  readonly reference: string;
   readonly orientation: ReadonlyArray<number>;
 }
 
@@ -154,6 +155,7 @@ function partIdOf(reference: string): string {
 
 export async function sourceInstances(
   entry: BundleModelEntry,
+  customParts: "bundled" | "carried" = "bundled",
 ): Promise<ReadonlyArray<SourceInstance>> {
   const file = decodeURIComponent(new URL(entry.source).pathname.split("/").pop() ?? "");
   const bytes = await readFile(new URL(file, pinnedOmr));
@@ -168,12 +170,17 @@ export async function sourceInstances(
       normalized(part.official),
     ]),
   );
-  const notDrawn = new Set(
+  const custom = new Set(
     (entry.notDrawn ?? [])
       .filter((section) => section.kind === CUSTOM_PART)
       .map((section) => normalized(section.section)),
   );
-  return walkedInstances(main, sections, official, notDrawn);
+  if (customParts === "bundled") return walkedInstances(main, sections, official, custom);
+  return walkedInstances(main, sections, official, new Set()).map((instance) =>
+    custom.has(instance.reference)
+      ? { ...instance, partId: `${CUSTOM_PART_NAMESPACE}${instance.reference}` }
+      : instance,
+  );
 }
 
 export function importedInstances(text: string): ReadonlyArray<SourceInstance> {
@@ -201,6 +208,7 @@ function walkedInstances(
       if (notDrawn.has(subfile.reference)) continue;
       instances.push({
         partId: partIdOf(official.get(subfile.reference) ?? subfile.reference),
+        reference: subfile.reference,
         orientation: yUpOrientation(placed),
       });
     }

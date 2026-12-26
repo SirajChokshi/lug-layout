@@ -4,13 +4,24 @@ import {
   type IAssetFetcher,
   type PartBundle,
 } from "@brr/catalog";
-import { NO_MEETINGS, PlanDelta, emptyFacts, type PlanIssue, type TrackOutline } from "@brr/domain";
+import {
+  NO_MEETINGS,
+  coverageContext,
+  outlinePlanFindings,
+  PlanDelta,
+  PLAN_MEETS_TABLE,
+  PLAN_PIECE_FLOATS,
+  emptyFacts,
+  type PlanIssue,
+  type TrackOutline,
+} from "@brr/domain";
 import { chunkKey, mmFromLdu, pose16, zeta16, type Pose16 } from "@brr/math";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { writeTrackChange, writeViewUpdate, type PlanModelSource } from "../plan/plan-producer.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
@@ -19,6 +30,8 @@ import { ColorTable } from "../scene/viewer-scene.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -61,6 +74,7 @@ let bundle: PartBundle;
 beforeAll(async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   bundle = await container
     .get(PART_BUNDLE_LOADER)
@@ -77,6 +91,7 @@ function planOf(
 ): { readonly plans: IPlanService; readonly planId: string } {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -506,6 +521,49 @@ function userRunFrom(x: bigint): ReadonlyArray<string> {
   );
 }
 
+describe("the moved laid track's footprint", () => {
+  it("is staged for the plan check exactly as the plan rows measure each piece, on every heading", () => {
+    const catalog = bundle.trackCatalog.pieces.map((piece) => piece.part);
+    const laid: Array<readonly [string, Pose16]> = [];
+    for (const id of catalog) {
+      for (let heading = 0; heading < 16; heading++) {
+        laid.push([id, studPose(BigInt(20 + laid.length * 3), BigInt(30 + heading), heading)]);
+      }
+    }
+    const plan = piecesLaidIn(ABUTTING, laid);
+    const poses = laid.map(([, pose]) => pose);
+    const catalogs = laid.map(([id]) =>
+      bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, id)),
+    );
+    const run = kernel.trackPlanRun.bind(kernel);
+    const staged: number[][] = [];
+    kernel.trackPlanRun = () => {
+      for (let index = 0; index < laid.length; index++) {
+        const at = kernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
+        staged.push(Array.from(kernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
+      }
+      return run();
+    };
+    try {
+      plan.drawing.movedPlanFindings(
+        laid.length,
+        {
+          catalogIndex: (index) => catalogs[index] ?? 0,
+          pose: (index) => poses[index] ?? studPose(0n, 0n, EAST),
+        },
+        plan.plans.tableRegions(),
+      );
+    } finally {
+      kernel.trackPlanRun = run;
+    }
+    const rows = laid.map((_, index) => {
+      const { box } = plan.drawing.footprintAt(index);
+      return [box.minX, box.minZ, box.maxX, box.maxZ];
+    });
+    expect(staged).toEqual(rows);
+  });
+});
+
 describe("a model's own track, judged by its exact outlines like laid track", () => {
   it.each([
     ["two 9V straights", [STRAIGHT, STRAIGHT]],
@@ -581,10 +639,14 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
     const besideTheJoiner = carriedIn(ABUTTING, { ...run, body: beyond, footing: beyond });
     const [straight] = besideTheJoiner.outlines;
     expect(
-      straight?.meetsOpenRect(
-        Float64Array.of(beyond.minX, beyond.minZ, beyond.maxX, beyond.maxZ),
-        0,
-      ),
+      straight &&
+        (outlinePlanFindings(
+          straight,
+          coverageContext([beyond], 0, { kernel }),
+          new Float64Array(0),
+        ) &
+          PLAN_MEETS_TABLE) !==
+          0,
     ).toBe(true);
     expect([
       outlineRows(carriedIn(ABUTTING, { ...run, body: astride, footing: astride })),
@@ -603,6 +665,27 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       [
         "trackOffTable: Track carried by my-9v-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 0 mm past the edge of every table.",
       ],
+    ]);
+  });
+
+  it("a user's run lying wholly past the table's edge, one straight inside the allowed overhang and one beyond it, is entirely off the tables", () => {
+    const plan = carriedIn(
+      [EDGE_TABLE],
+      {
+        label: "my-9v-run.ldr",
+        start: studPose(EDGE_STUDS + 30n, 50n, EAST),
+        track: [STRAIGHT, STRAIGHT],
+      },
+      400,
+    );
+    const [inBand, beyond] = plan.outlines;
+    expect([
+      (inBand?.minX ?? 0) > EDGE_TABLE.maxX,
+      (inBand?.maxX ?? 0) < EDGE_TABLE.maxX + 1000,
+      (beyond?.maxX ?? 0) > EDGE_TABLE.maxX + 1000,
+    ]).toEqual([true, true, true]);
+    expect(outlineRows(plan)).toEqual([
+      "trackOffTable: Track carried by my-9v-run.ldr at stud 0, 0 overhangs the tables: part of its outline is more than 400 mm past the edge of every table. It is entirely off the tables.",
     ]);
   });
 

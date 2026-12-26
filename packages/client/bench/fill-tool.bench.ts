@@ -73,6 +73,7 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -86,6 +87,7 @@ class HeadlessBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -192,7 +194,7 @@ async function measure(
   held: string,
   side: number,
 ): Promise<Row> {
-  const reach = editor.snapshot().fillGridStuds * STUD_LDU * side - STUD_LDU;
+  const reach = editor.snapshot().fillGridStuds * STUD_LDU * (side - 1) - STUD_LDU;
   press(editor, backend, 0, 0);
   for (let i = 0; i < PREVIEW_WARMUP; i++) {
     const sign = i % 2 === 0 ? 1 : -1;

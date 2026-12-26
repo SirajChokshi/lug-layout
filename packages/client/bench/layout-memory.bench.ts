@@ -307,6 +307,9 @@ class WindowlessBackend implements ISceneBackend {
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
     this.scene.placeGhost(x, yLdu, z, rot);
   }
+  placeFitGhost(fit: Parameters<ISceneBackend["placeFitGhost"]>[0]): void {
+    this.scene.placeFitGhost(fit);
+  }
   setGhostVerdict(verdict: GhostVerdict | null): void {
     this.scene.setGhostVerdict(verdict);
   }
@@ -333,6 +336,10 @@ class WindowlessBackend implements ISceneBackend {
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.scene.setIssueBoxes(boxes);
   }
+  setVersionGuides(segments: Float64Array, count: number): void {
+    this.scene.setVersionGuides(segments, count);
+  }
+
   setGuides(segments: ReadonlyArray<GuideSegment>): void {
     this.scene.setGuides(segments);
   }
