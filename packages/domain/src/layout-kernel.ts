@@ -4984,6 +4984,22 @@ export class LayoutKernel {
     ).slice();
   }
 
+  envelopePassing(
+    handle: number,
+    guideway: number,
+    budget: number,
+    units: number,
+  ): Float64Array | null {
+    const length = this.exports.brr_layout_envelope_passing(handle, guideway, budget, units);
+    if (length === WORK_PENDING) return null;
+    if (length < 0) throw this.failure(length);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_out_floats() >>> 0,
+      length,
+    ).slice();
+  }
+
   envelopeDrop(handle: number): void {
     this.exports.brr_layout_envelope_drop(handle);
   }

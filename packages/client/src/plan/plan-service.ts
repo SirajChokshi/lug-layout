@@ -67,6 +67,7 @@ import {
   type ReachContext,
   type SeamTally,
   type TableJoint,
+  type ParallelTrackState,
   type TrainBlock,
   type TrainClearanceGap,
   type TableTop,
@@ -280,6 +281,7 @@ export interface IPlanService {
   setRaisedTrack(track: ReadonlyMap<number, number>, models: ReadonlyMap<number, number>): void;
   setTrackOverRoad(track: ReadonlySet<number>, models: ReadonlySet<number>): void;
   setTrainClearance(models: ReadonlyMap<number, TrainBlock>, gap: TrainClearanceGap | null): void;
+  setParallelTracks(state: ParallelTrackState): void;
   setTrains(count: number): void;
   checkConnectionsWith(connections: ConnectionCheck | null): void;
   describeElementsWith(describe: ElementsDescriber | null): void;
@@ -1192,6 +1194,12 @@ export class PlanService implements IPlanService {
     const blocksChanged = evaluation.setTrainClearance(MODEL_SEGMENT, models);
     const gapChanged = evaluation.setTrainClearanceGap(gap);
     if (blocksChanged || gapChanged) this.afterChange(false);
+  }
+
+  setParallelTracks(state: ParallelTrackState): void {
+    const evaluation = this.evaluation;
+    evaluation.resetChanges();
+    if (evaluation.setParallelTracks(state)) this.afterChange(false);
   }
 
   setTrains(count: number): void {
