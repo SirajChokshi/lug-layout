@@ -519,6 +519,10 @@ Reopening a world imports every model file it places again, and nearly all of th
 - **What's kept.** Only baked replies. A reply that needs files, or a failure, is never stored. Replies the primary still holds when it's closed are lost, and the next open bakes those models again. When a world save finds the site's storage full, the session clears `brr-bakes` along with `brr-assets` before it tries again.
 - **Helper deadline.** The primary gives its helpers four times its own bake time plus 5 s. A shard it takes from the cache counts the bake time its reply recorded, so a reopen whose helpers miss the cache doesn't cut them short.
 - **Report.** `ImportReport.bakeShards` counts the bake shards an import used, and `bakeShardsFromCache` how many came from the cache.
+
+## Kept model results
+
+The editor's layout module computes which connectors of each model remain open. `KeptModelResults` (`@brr/client`) keeps up to 64 MiB of these results in `brr-bakes`, under `model-results/` and the SHA-256 of the layout module, so reopening a world reuses them. It reads them while the layout module loads and before a saved world is restored, and writes new results together one second after they are computed. Connector shape numbers are replaced by the order in which each model first uses them, and the definitions of those shapes are stored with the input, because the same model can receive different shape numbers on different visits. A result is reused only when the stored input and shape definitions are exactly equal, and its shape numbers are mapped back to the current ones. Missing or unreadable data is computed again. These are derived results; saved worlds do not contain them.
 - **Plan glyph.** With a bake cache the primary cover bake always asks for the glyph, so its identity stays the same whether or not `PlanGlyphCache` already holds the glyph.
 - **A new compiler starts afresh**, as its key is in every entry's key, and changing a model's file, colour or custom part changes its identity.
 

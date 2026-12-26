@@ -23051,6 +23051,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.forgetPick();
     this.markVersionStale();
     await this.loadStoredPlaceables(stored);
+    await this.layoutKernel.kernel?.keptModelResultsReady();
     await leaveOpenWorld();
     const restored = this.restore(stored, "kept", (ref, color) => this.readyTarget(ref, color));
     if (!restored.ok) return restored.issues;

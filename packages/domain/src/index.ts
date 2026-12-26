@@ -786,6 +786,7 @@ export {
   type StagedModelTable,
   type FaceColumns,
   type KernelShapes,
+  type IKeptModelResults,
   type StagedShapeCounts,
   type LayoutExportName,
   type LayoutExports,

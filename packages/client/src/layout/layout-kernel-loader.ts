@@ -1,7 +1,9 @@
 import type { LayoutKernel } from "@brr/domain";
-import { inject, injectable } from "inversify";
+import { BAKE_CACHE, type IAssetCache } from "@brr/storage";
+import { inject, injectable, optional } from "inversify";
 import type { IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES } from "../tokens.ts";
+import { KeptModelResults } from "./kept-model-results.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
 export interface ILayoutKernelLoader {
@@ -13,11 +15,19 @@ export interface ILayoutKernelLoader {
 export class LayoutKernelLoader implements ILayoutKernelLoader {
   private loading: Promise<LayoutKernel | null> | null = null;
 
-  constructor(@inject(ENGINE_MODULES) private readonly modules: IEngineModules) {}
+  constructor(
+    @inject(ENGINE_MODULES) private readonly modules: IEngineModules,
+    @inject(BAKE_CACHE) @optional() private readonly cache: IAssetCache | null = null,
+  ) {}
 
   load(): Promise<LayoutKernel | null> {
     if (this.loading) return this.loading;
-    const loading = this.instantiate();
+    const loading = this.instantiate().then((kernel) => {
+      if (kernel !== null && this.cache !== null) {
+        kernel.keepModelResults(new KeptModelResults(this.cache, this.modules.digest("layout")));
+      }
+      return kernel;
+    });
     this.loading = loading;
     loading.catch(() => {
       if (this.loading === loading) this.loading = null;

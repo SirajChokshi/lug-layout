@@ -1539,6 +1539,15 @@ export interface FaceColumns {
   readonly kernel?: LayoutKernel | null;
 }
 
+export interface IKeptModelResults {
+  readonly ready: Promise<void>;
+  resolve(
+    raw: Float64Array,
+    shapes: KernelShapes,
+    compute: (raw: Float64Array) => Float64Array,
+  ): Float64Array;
+}
+
 export interface KernelShapes extends TwinProfiles {
   readonly count: number;
   caps(shape: number): number;
@@ -5677,6 +5686,15 @@ export class LayoutKernel {
   }
 
   private readonly slantedLoaded = new WeakMap<object, number>();
+  private keptModelResults: IKeptModelResults | null = null;
+
+  keepModelResults(kept: IKeptModelResults): void {
+    this.keptModelResults = kept;
+  }
+
+  keptModelResultsReady(): Promise<void> {
+    return this.keptModelResults?.ready ?? Promise.resolve();
+  }
 
   slantedOf(model: object): Float64Array | null {
     if (!this.anySlanted) return null;
@@ -5701,15 +5719,23 @@ export class LayoutKernel {
     }
     const raw = this.slantedRaw.get(model);
     if (raw === undefined) return null;
-    this.slantedFloats(raw.length).set(raw);
-    const count = this.volumes(this.exports.brr_layout_slanted_model());
-    const open = this.slantedFloats(count * SLANTED_CONNECTOR_FLOATS).slice(
-      0,
-      count * SLANTED_CONNECTOR_FLOATS,
-    );
+    const kept = this.keptModelResults;
+    const open =
+      kept !== null && this.mirrored !== null
+        ? kept.resolve(raw, this.mirrored, (input) => this.computeSlanted(input))
+        : this.computeSlanted(raw);
     this.slantedRaw.delete(model);
     this.slantedOpen.set(model, open);
     return open;
+  }
+
+  private computeSlanted(raw: Float64Array): Float64Array {
+    this.slantedFloats(raw.length).set(raw);
+    const count = this.volumes(this.exports.brr_layout_slanted_model());
+    return this.slantedFloats(count * SLANTED_CONNECTOR_FLOATS).slice(
+      0,
+      count * SLANTED_CONNECTOR_FLOATS,
+    );
   }
 
   slantedOpenCount(model: object): number {
