@@ -696,6 +696,25 @@ describe("shunting in Play", () => {
     expect(moving.apply({ kind: "uncouple", train: 0, cut: 1, keepRear: false })).toBe(false);
   });
 
+  it("refuses to couple across a gap on the preceding track piece", () => {
+    const play = session(straights(ORIGIN, 20), [
+      { cars: 1, edge: 2 * 9, offsetLdu: 280, coupled: true },
+      { cars: 1, edge: 2 * 7, offsetLdu: 100, coupled: true },
+    ]);
+    const sim = play.simulation;
+    const before = bodyCentres(sim);
+    expect(sim.coupling(0)).toBeNull();
+    expect(sim.coupling(1)).toBeNull();
+    expect(play.apply({ kind: "couple", train: 0, other: 1 })).toBe(false);
+    expect(bodyCentres(sim)).toEqual(before);
+
+    play.apply({ kind: "drive", train: 1, signedSpeedLduPerS: 200 });
+    advance(sim, 5);
+    stop(play, 1);
+    expect(sim.coupling(0)?.train).toBe(1);
+    expect(play.apply({ kind: "couple", train: 0, other: 1 })).toBe(true);
+  });
+
   it("keeps a switch locked while uncoupled cars stand on it", () => {
     const play = session(branchingLine(), [
       { cars: 2, edge: THROUGH_EDGE, offsetLdu: 640, coupled: true },

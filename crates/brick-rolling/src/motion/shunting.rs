@@ -191,7 +191,7 @@ impl Railway {
                         offset: front.offset,
                         edges,
                     },
-                    start,
+                    start + self.length_of(rear.edge) - rear.offset,
                 ));
             }
         }
