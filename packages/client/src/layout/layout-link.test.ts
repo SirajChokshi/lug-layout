@@ -2,8 +2,6 @@ import {
   LAID_TRACK_OWNER,
   LAYOUT_BATCH,
   LAYOUT_PROTOCOL,
-  type KernelEndFit,
-  type KernelModelAt,
   type KernelZetaPose,
   type LayoutAskOp,
   type LayoutReply,
@@ -37,21 +35,6 @@ const STRAIGHT_STUDS = 1;
 const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const NO_DRIVE = { until: () => undefined };
-const MODEL_AT_ORIGIN: KernelModelAt = { x: 0, z: 0, plates: 0, rot: 0 };
-
-function endFit(): KernelEndFit {
-  return {
-    along: 0,
-    aside: 0,
-    rise: 0,
-    turn: 0,
-    quarter: 0,
-    skewed: false,
-    fitted: false,
-    fit: { x: 0, z: 0, plates: 0, rot: 0 },
-  };
-}
-
 function asksIn(words: Float64Array, count: number) {
   const asks: Array<{
     op: LayoutAskOp;

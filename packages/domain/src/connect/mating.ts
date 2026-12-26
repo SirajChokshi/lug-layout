@@ -1,15 +1,8 @@
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
-import { LayoutKernel, type KernelModelTable, type ModelJobResult } from "../layout-kernel.ts";
-import type { BodyFacts, PlacementBody, TableColumns } from "../layout/kernel-search-world.ts";
-import type { TrackEnd } from "../track/end-gaps.ts";
-import { AXIS_FREE, ConnectorTable, GENDER_MALE } from "./connector-table.ts";
-import { FrozenTechnic } from "./frozen-technic.ts";
-import { ModelConnectors, type ModelTrackPiece } from "./model-connectors.ts";
-import { partBoxes, type PartBoxes } from "./part-boxes.ts";
-import { FrozenVolumes } from "./placeable-volumes.ts";
 import type { SnapShapes } from "./snap-shapes.ts";
-import { StudSolids } from "./stud-solids.ts";
-import type { PartInstances } from "./submodel-frames.ts";
+import { assembleBody, assembleModel } from "./body-index.ts";
+import { LayoutKernel } from "../layout-kernel.ts";
+import { AXIS_FREE, GENDER_MALE } from "./connector-table.ts";
 
 const AXIS_SIGN = 1;
 const PAIR_KEY_SPAN = 2 ** 16;
@@ -17,44 +10,10 @@ const NO_OFFSETS = new Int32Array(0);
 const SPAN_VALUES = 7;
 const SPAN_WORDS = 2 * SPAN_VALUES;
 
-function axisLine(axis: number): number {
-  return axis === AXIS_FREE ? AXIS_FREE : axis & ~AXIS_SIGN;
-}
-
-function tableOf(table: TableColumns | null): ConnectorTable | null {
-  if (table === null || table instanceof ConnectorTable) return table;
-  const { shape, gender, source, status, origin, axis, axisFree, piece, originFree } = table;
-  return new ConnectorTable(
-    shape,
-    gender,
-    source,
-    status,
-    origin,
-    axis,
-    axisFree,
-    piece,
-    originFree,
-    table.unreadable,
-  );
-}
-
 export const SPAN_FROM = 0;
 export const SPAN_TO = 1;
 export const SPAN_WIDEST = 2;
 export const SPAN_FLOATS = 3;
-
-export interface MateFreedom {
-  readonly spins: boolean;
-  readonly axis: number;
-  readonly freeAboutVertical: boolean;
-}
-
-export interface BuiltBody {
-  readonly table?: KernelModelTable | undefined;
-  readonly volumes?: ModelJobResult | undefined;
-  readonly studs?: ModelJobResult | undefined;
-  readonly boxes?: PartBoxes | undefined;
-}
 
 const bits = new Float64Array(1);
 const words = new Uint32Array(bits.buffer);
@@ -73,12 +32,8 @@ export class SnapMating {
 
   constructor(readonly shapes: SnapShapes) {}
 
-  private kernel(): LayoutKernel {
-    return LayoutKernel.ofShapes(this.shapes);
-  }
-
   private ask(maleShape: number, femaleShape: number, offsetSixteenths: number): Int32Array {
-    const kernel = this.kernel();
+    const kernel = LayoutKernel.ofShapes(this.shapes);
     kernel.mateShapes(this.shapes);
     return kernel.modelMate(maleShape, femaleShape, offsetSixteenths);
   }
@@ -89,39 +44,12 @@ export class SnapMating {
     return at + SPAN_WORDS;
   }
 
-  model(
-    parts: ReadonlyArray<TableColumns | null>,
-    instances: PartInstances,
-    trackEnds: ReadonlyArray<TrackEnd> = [],
-    trackPieces: ReadonlyArray<ModelTrackPiece> = [],
-    table?: KernelModelTable,
-  ): ModelConnectors {
-    const tables = parts.map(tableOf);
-    const built = table ?? ModelConnectors.table(this.kernel(), tables, instances, this.shapes);
-    return ModelConnectors.fromTable(built, tables, instances, this.shapes, trackEnds, trackPieces);
+  model(...args: Parameters<typeof assembleModel> extends [unknown, ...infer R] ? R : never) {
+    return assembleModel(this.shapes, ...args);
   }
 
-  body(facts: BodyFacts, built: BuiltBody = {}): PlacementBody {
-    const { instances, primitiveBoxes } = facts;
-    const tables = facts.tables.map(tableOf);
-    const model = this.model(tables, instances, facts.trackEnds, facts.trackPieces, built.table);
-    const kernel = built.volumes && built.studs && built.boxes ? null : this.kernel();
-    const boxes = built.boxes ?? partBoxes(facts.partBoxes, kernel);
-    return {
-      model,
-      volumes: FrozenVolumes.ofPlaceable(facts, built.volumes ?? kernel),
-      boxes,
-      technic: FrozenTechnic.ofParts(facts.technic, instances, boxes),
-      studs: StudSolids.of({
-        prebuilt: built.studs,
-        kernel,
-        instances,
-        parts: facts.studParts,
-        tables,
-        primitiveBoxes,
-        model,
-      }),
-    };
+  body(...args: Parameters<typeof assembleBody> extends [unknown, ...infer R] ? R : never) {
+    return assembleBody(this.shapes, ...args);
   }
 
   ranges(maleShape: number, femaleShape: number): Int32Array {
@@ -168,7 +96,7 @@ export class SnapMating {
     femaleShape: number,
     offsetSixteenths: number,
     maleAxis: number,
-  ): MateFreedom {
+  ): { spins: boolean; axis: number; freeAboutVertical: boolean } {
     if (!this.engages(maleShape, femaleShape, offsetSixteenths)) {
       throw new RangeError(
         `shapes ${maleShape} and ${femaleShape} don't mate at offset ${offsetSixteenths}/${SIXTEENTHS_PER_LDU} LDU, so they have no freedom to report`,
@@ -178,7 +106,7 @@ export class SnapMating {
     const at = this.readSpan(out);
     return {
       spins: out[at] === 1,
-      axis: axisLine(maleAxis),
+      axis: maleAxis === AXIS_FREE ? AXIS_FREE : maleAxis & ~AXIS_SIGN,
       freeAboutVertical: out[at + 1] === 1,
     };
   }

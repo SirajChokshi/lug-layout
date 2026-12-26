@@ -107,7 +107,21 @@ async function freshSearchOf(container: Container): Promise<KernelSearchWorld> {
   const kept = session.search;
   const kernel = await layoutKernelForTests();
   const fresh = new KernelSearchWorld(kernel, () => performance.now());
-  fresh.shapes.copyFrom(kept.shapes);
+  const keptShapes = kept.shapes;
+  for (let shape = fresh.shapes.count; shape < keptShapes.count; shape++) {
+    const from = keptShapes.firstSection(shape);
+    const sections = Array.from({ length: keptShapes.sectionCount(shape) }, (_, k) => from + k);
+    fresh.shapes.add(
+      keptShapes.caps(shape),
+      keptShapes.slides(shape),
+      sections.map((s) => keptShapes.internedCode(s)),
+      sections.map((s) => keptShapes.internedSize(s)),
+      sections.map((s) => keptShapes.span(s)),
+      keptShapes.groupName(shape),
+      keptShapes.widest(shape, true),
+      keptShapes.widest(shape, false),
+    );
+  }
   fresh.holes.open(sessionPinTables(session));
   const records = kept["records"];
   records.forEach((placed, id) => {

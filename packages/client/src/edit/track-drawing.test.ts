@@ -4248,7 +4248,9 @@ it("drops the layout module's pending closure job with a cancelled drag, so late
     searching: false,
   });
   expect(callsAfterFrame).toBe(callsAtCancel);
-  expect(() => module.closureAdvance(handle, 1, new Int32Array(CLEAR_QUERY_WORDS))).toThrow();
+  expect(() => module.closureAdvance(handle, 1, new Int32Array(CLEAR_QUERY_WORDS))).toThrow(
+    `closure job ${handle} isn't running`,
+  );
 });
 
 const PLASTIC_CURVE = "ldraw:53400";

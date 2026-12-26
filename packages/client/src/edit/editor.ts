@@ -181,7 +181,7 @@ import {
   type TrackPieceRef,
   type KernelConnectorModel,
 } from "@brr/domain";
-import { FOOTPRINT_SEGMENT_FLOATS, FootprintColumns, KernelChanges } from "@brr/domain";
+import { FOOTPRINT_SEGMENT_FLOATS, FootprintColumns, VersionChanges } from "@brr/domain";
 import type { LayoutVolumes } from "./plan-shapes.ts";
 import {
   NO_RINGS,
@@ -4958,7 +4958,7 @@ export class Editor implements IEditor, IEditedWorld {
     readonly items: VersionItems;
     readonly columns: FootprintColumns;
   } | null = null;
-  private readonly versionChanges = new KernelChanges();
+  private readonly versionChanges = new VersionChanges();
   private shownComparison: VersionComparison | null = null;
   private shownVersions: ReadonlyArray<WorldVersionEntry> | null = null;
   private versionGuidesHidden = false;

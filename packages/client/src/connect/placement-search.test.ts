@@ -31,7 +31,6 @@ import {
   type LatticePose,
   LAYOUT_IMPORTS,
   LayoutKernel,
-  LazyHeld,
   MateReport,
   ModelConnectors,
   NO_INSTANCE,
@@ -3694,7 +3693,9 @@ function zoneCovers(zones: ReadonlyArray<ZoneCells>, owner: number, x: number, z
 }
 
 function heldAt(local: CellVolumes, pose: LatticePose): HeldCells {
-  return new LazyHeld(new PosedCells(0)).as(local, pose);
+  const posed = new PosedCells(0);
+  posed.place(local, pose);
+  return { local, pose, posed };
 }
 
 const cellBodies = new WeakMap<PlacementBody, PlacementBody[]>();

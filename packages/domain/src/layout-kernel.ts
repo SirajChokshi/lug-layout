@@ -3046,7 +3046,7 @@ const WORD_BITS = 32n;
 
 export const FOOTPRINT_SEGMENT_FLOATS = CHANGE_SEGMENT_FLOATS;
 
-export class KernelChanges {
+export class VersionChanges {
   added = 0;
   removed = 0;
   moved = 0;
@@ -6791,7 +6791,7 @@ export class LayoutKernel {
     this.exports.brr_layout_changes_release();
   }
 
-  compareFootprints(columns: FootprintColumns, guideY: number, changes: KernelChanges): void {
+  compareFootprints(columns: FootprintColumns, guideY: number, changes: VersionChanges): void {
     this.stageFootprints(columns);
     const count = this.exports.brr_layout_changes_compare(
       columns.wordCount,

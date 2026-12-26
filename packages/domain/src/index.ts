@@ -629,7 +629,7 @@ export {
   SECTION_FEMALE_FINGER,
   SnapShapes,
 } from "./connect/snap-shapes.ts";
-export { SnapMating, type BuiltBody, type MateFreedom } from "./connect/mating.ts";
+export { SnapMating } from "./connect/mating.ts";
 export {
   ModelConnectors,
   NO_INSTANCE,
@@ -710,7 +710,7 @@ export {
   MODEL_VOLUMES,
   layoutExportsFrom,
   type KernelBogie,
-  KernelChanges,
+  VersionChanges,
   FOOTPRINT_SEGMENT_FLOATS,
   FootprintColumns,
   type KernelClearance,
@@ -972,8 +972,9 @@ export {
 } from "./layout/kernel-track-network-service.ts";
 export { KernelBodyIndex } from "./layout/kernel-body-index.ts";
 export {
-  BodyIndex,
-  LazyHeld,
+  assembleBody,
+  assembleModel,
+  type BuiltBody,
   type HeldCells,
   type IBodyIndex,
   type SearchBody,

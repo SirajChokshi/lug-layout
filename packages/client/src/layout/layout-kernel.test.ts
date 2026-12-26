@@ -1,7 +1,7 @@
 import {
   FOOTPRINT_SEGMENT_FLOATS,
   FootprintColumns,
-  KernelChanges,
+  VersionChanges,
   LAYOUT_IMPORTS,
   LAYOUT_PROTOCOL,
   LayoutKernel,
@@ -214,7 +214,7 @@ describe("the brick-layout module through its driver", () => {
     side.reset();
     side.lattice(1, 120, 0, 0, 1, -10, -20, 10, 20);
     side.lattice(2, 0, 200, 0, 0, -10, -20, 10, 20);
-    const changes = new KernelChanges();
+    const changes = new VersionChanges();
     layout.compareFootprints(side, -4, changes);
     expect([changes.added, changes.removed, changes.moved]).toEqual([1, 1, 1]);
     const segments = Array.from({ length: changes.segmentCount }, (_, k) =>
@@ -231,7 +231,7 @@ describe("the brick-layout module through its driver", () => {
     side.reset();
     side.lattice(1, 120, 0, 0, 1, -10, -20, 10, 20);
     side.lattice(1, 140, 0, 0, 0, -10, -20, 10, 20);
-    const twins = new KernelChanges();
+    const twins = new VersionChanges();
     layout.compareFootprints(side, -4, twins);
     expect([twins.added, twins.removed, twins.moved]).toEqual([2, 2, 0]);
     layout.releaseFootprints();

@@ -49,12 +49,18 @@ import { PlanService, type NewPlan, type TableInput } from "../src/plan/plan-ser
 import { RecordingBackend } from "../src/plan/plan-sync.test-support.ts";
 import { buildTrackPlan } from "../src/scene/track-plan.ts";
 import { ColorTable } from "../src/scene/viewer-scene.ts";
-import { layoutKernelForTests, trackKernelFor } from "../src/layout/layout-module.test-support.ts";
+import {
+  layoutKernelForTests,
+  layoutLinkForTests,
+  workerTrackKernel,
+} from "../src/layout/layout-module.test-support.ts";
 import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
 
 const EMPTY_WORLD = { ...TWO_CHUNKS_SQUARE, minY: 0, maxY: 0 };
 const kernel = await layoutKernelForTests();
-const onKernel = trackKernelFor(kernel);
+const [laidTrack, laidClosures] = await workerTrackKernel();
+const onKernel = [laidTrack, laidClosures] as const;
+const layoutLink = await layoutLinkForTests();
 
 const ROWS = 122_880;
 const SIZES: ReadonlyArray<number> = [38, 135, 423, 1920, 15_360, ROWS];
@@ -391,7 +397,7 @@ function build(
   region: NewPlan | null,
   backend: ISceneBackend = new RecordingBackend(),
 ): Built {
-  const plans = new PlanService(backend, { kernel });
+  const plans = new PlanService(backend, layoutLink);
   const delta = new PlanDelta();
   writeFullRebuild(delta, models, track);
   plans.apply(delta);
@@ -987,7 +993,7 @@ function carriedRunScenario(built: Built, run: BenchModel): Scenario {
 
 function outlineVariant(loaded: LoadedTrack, deltas: TrackDeltas): ProbeVariant {
   const track = loaded.drawing;
-  const plans = new PlanService(new RecordingBackend(), { kernel });
+  const plans = new PlanService(new RecordingBackend(), layoutLink);
   const delta = new PlanDelta();
   writeFullRebuild(delta, [], track);
   plans.apply(delta);
@@ -1232,7 +1238,7 @@ async function fallbackCosts(ids: Ids, lines: string[]): Promise<void> {
   const scratch = new CoverageScratch();
   for (const tables of FALLBACK_TABLES) {
     const region = fallbackRegion(tables);
-    const plans = new PlanService(new RecordingBackend(), { kernel });
+    const plans = new PlanService(new RecordingBackend(), layoutLink);
     const planId = plans.createPlan({
       name: region.name,
       roomWidthMm: ROOM_MM,
@@ -1339,7 +1345,7 @@ async function trackIssueCosts(lines: string[]): Promise<void> {
       lift: [],
       lay: Array.from({ length: count }, (_, slot) => openStraight(straight, slot)),
     });
-    const plans = new PlanService(new RecordingBackend(), { kernel });
+    const plans = new PlanService(new RecordingBackend(), layoutLink);
     const rowsOfStraights = Math.ceil((count + 1) / OPEN_STRAIGHTS_PER_ROW) + 1;
     const studMm = 8;
     const widthMm = Number(OPEN_STRAIGHT_PITCH.x) * (OPEN_STRAIGHTS_PER_ROW + 1) * studMm;
@@ -1587,7 +1593,7 @@ async function memoryPerRow(ids: Ids, lines: string[]): Promise<void> {
   const delta = new PlanDelta();
   writeFullRebuild(delta, models, null);
   const withDelta = await footprint();
-  const plans = new PlanService(new RecordingBackend(), { kernel });
+  const plans = new PlanService(new RecordingBackend(), layoutLink);
   plans.apply(delta);
   const planId = plans.createPlan(tableRegion(ROOM_MM));
   plans.addTable(planId, fullTable);

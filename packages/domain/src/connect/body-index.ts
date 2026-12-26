@@ -1,12 +1,18 @@
-import type { LayoutKernel } from "../layout-kernel.ts";
+import { LayoutKernel, type KernelModelTable, type ModelJobResult } from "../layout-kernel.ts";
 import type { TechnicSet } from "../technic-fit.ts";
 import type { CellVolumes } from "../volume-index.ts";
 import type { LatticePose } from "./candidate-poses.ts";
-import type { SnapMating } from "./mating.ts";
-import { KernelBodyIndex } from "../layout/kernel-body-index.ts";
-import type { PartBoxes } from "./part-boxes.ts";
-import type { PosedCells } from "./posed-cells.ts";
-import type { StudSolids } from "./stud-solids.ts";
+import { ConnectorTable } from "./connector-table.ts";
+import { FrozenTechnic } from "./frozen-technic.ts";
+import { ModelConnectors, type ModelTrackPiece } from "./model-connectors.ts";
+import { partBoxes, type PartBoxes } from "./part-boxes.ts";
+import { FrozenVolumes } from "./placeable-volumes.ts";
+import type { SnapShapes } from "./snap-shapes.ts";
+import { StudSolids } from "./stud-solids.ts";
+import type { PartInstances } from "./submodel-frames.ts";
+import type { TrackEnd } from "../track/end-gaps.ts";
+import type { KernelBodyIndex } from "../layout/kernel-body-index.ts";
+import type { BodyFacts, PlacementBody, TableColumns } from "../layout/kernel-search-world.ts";
 
 export interface SearchBody {
   readonly volumes: CellVolumes;
@@ -39,101 +45,75 @@ export interface IBodyIndex {
   ): boolean;
 }
 
-export class LazyHeld implements HeldCells {
-  local: CellVolumes;
-  private readonly at = { x: 0, z: 0, yPlates: 0, rot: 0 };
-  private fresh = false;
-
-  constructor(private readonly scratch: PosedCells) {
-    this.local = scratch;
-  }
-
-  get pose(): LatticePose {
-    return this.at;
-  }
-
-  get posed(): CellVolumes {
-    if (!this.fresh) {
-      this.scratch.place(this.local, this.at);
-      this.fresh = true;
-    }
-    return this.scratch;
-  }
-
-  as(local: CellVolumes, pose: LatticePose): this {
-    this.local = local;
-    this.at.x = pose.x;
-    this.at.z = pose.z;
-    this.at.yPlates = pose.yPlates;
-    this.at.rot = pose.rot;
-    this.fresh = false;
-    return this;
-  }
+export interface BuiltBody {
+  readonly table?: KernelModelTable | undefined;
+  readonly volumes?: ModelJobResult | undefined;
+  readonly studs?: ModelJobResult | undefined;
+  readonly boxes?: PartBoxes | undefined;
 }
 
-export class PartlyPosedHeld implements HeldCells {
-  local: CellVolumes;
-  private readonly at = { x: 0, z: 0, yPlates: 0, rot: 0 };
-
-  constructor(readonly posed: PosedCells) {
-    this.local = posed;
-  }
-
-  get pose(): LatticePose {
-    return this.at;
-  }
-
-  as(local: CellVolumes, pose: LatticePose): this {
-    this.local = local;
-    this.at.x = pose.x;
-    this.at.z = pose.z;
-    this.at.yPlates = pose.yPlates;
-    this.at.rot = pose.rot;
-    return this;
-  }
+function tableOf(table: TableColumns | null): ConnectorTable | null {
+  if (table === null || table instanceof ConnectorTable) return table;
+  const { shape, gender, source, status, origin, axis, axisFree, piece, originFree, unreadable } =
+    table;
+  return new ConnectorTable(
+    shape,
+    gender,
+    source,
+    status,
+    origin,
+    axis,
+    axisFree,
+    piece,
+    originFree,
+    unreadable,
+  );
 }
 
-export class BodyIndex implements IBodyIndex {
-  private readonly inner: KernelBodyIndex;
+export function assembleModel(
+  shapes: SnapShapes,
+  parts: ReadonlyArray<TableColumns | null>,
+  instances: PartInstances,
+  trackEnds: ReadonlyArray<TrackEnd> = [],
+  trackPieces: ReadonlyArray<ModelTrackPiece> = [],
+  table?: KernelModelTable,
+): ModelConnectors {
+  const tables = parts.map(tableOf);
+  const built =
+    table ?? ModelConnectors.table(LayoutKernel.ofShapes(shapes), tables, instances, shapes);
+  return ModelConnectors.fromTable(built, tables, instances, shapes, trackEnds, trackPieces);
+}
 
-  constructor(kernel: LayoutKernel, mating: SnapMating) {
-    this.inner = new KernelBodyIndex(kernel, mating);
-  }
-
-  checkIndex(): KernelBodyIndex {
-    return this.inner;
-  }
-
-  add(placement: number, body: SearchBody, pose: LatticePose, item: string): void {
-    this.inner.add(placement, body, pose, item);
-  }
-
-  remove(placement: number): void {
-    this.inner.remove(placement);
-  }
-
-  clear(): void {
-    this.inner.clear();
-  }
-
-  withhold(placements: ReadonlySet<number>): void {
-    this.inner.withhold(placements);
-  }
-
-  restingOn(held: HeldCells, moving: number): number[] {
-    return this.inner.restingOn(held, moving);
-  }
-
-  restingOnInto(held: HeldCells, moving: number, out: number[]): number {
-    return this.inner.restingOnInto(held, moving, out);
-  }
-
-  standsOnTable(
-    held: HeldCells,
-    standing: number,
-    tableLdu: number,
-    covered: TableCellCovered,
-  ): boolean {
-    return this.inner.standsOnTable(held, standing, tableLdu, covered);
-  }
+export function assembleBody(
+  shapes: SnapShapes,
+  facts: BodyFacts,
+  built: BuiltBody = {},
+): PlacementBody {
+  const { instances, primitiveBoxes } = facts;
+  const tables = facts.tables.map(tableOf);
+  const model = assembleModel(
+    shapes,
+    tables,
+    instances,
+    facts.trackEnds,
+    facts.trackPieces,
+    built.table,
+  );
+  const kernel = built.volumes && built.studs && built.boxes ? null : LayoutKernel.ofShapes(shapes);
+  const boxes = built.boxes ?? partBoxes(facts.partBoxes, kernel);
+  return {
+    model,
+    volumes: FrozenVolumes.ofPlaceable(facts, built.volumes ?? kernel),
+    boxes,
+    technic: FrozenTechnic.ofParts(facts.technic, instances, boxes),
+    studs: StudSolids.of({
+      prebuilt: built.studs,
+      kernel,
+      instances,
+      parts: facts.studParts,
+      tables,
+      primitiveBoxes,
+      model,
+    }),
+  };
 }

@@ -4,7 +4,7 @@ import {
   SCREEN_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
   FootprintColumns,
-  KernelChanges,
+  VersionChanges,
   TILE_ALIGN_OUT_WORDS,
   FOOTPRINT_SEGMENT_FLOATS,
   type BoundsGrowth,
@@ -32,7 +32,6 @@ import {
   type KernelOuterLoop,
   type KernelLaidEnds,
   type KernelModelAt,
-  type KernelEndFit,
   type KernelBranchAim,
   type KernelBranchSide,
   type KernelLaidRuns,
@@ -2968,7 +2967,7 @@ export class LayoutSession {
         kernel.releaseFootprints();
         return;
       case "compareFootprints": {
-        const changes = new KernelChanges();
+        const changes = new VersionChanges();
         kernel.compareFootprints(footprintsOf(call.words, call.floats), call.guideY, changes);
         this.editorReply(call.ticket, {
           op: "compareFootprints",
