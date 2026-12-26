@@ -22703,6 +22703,53 @@ it("cancels every import running or waiting when Cancel is pressed: the second o
   }).toEqual({ cancelled: true, offered: [0, 0], imported: [] });
 }, 120_000);
 
+it("cancels a layout import stalled on a piece the part library never answers: the piece after it never imports, nothing is held, it says the builder cancelled it, and the same layout imports once the library answers", async () => {
+  let reachable = false;
+  let unanswered = 0;
+  const mirror: FetchFunction = async (url) => {
+    if (!reachable && url.endsWith("/3001.dat")) {
+      unanswered += 1;
+      await new Promise<never>(() => undefined);
+    }
+    return pinnedMirror(url);
+  };
+  const { editor, container } = await startImportingEditor(undefined, [], mirror);
+  const outcomes = container.get(OUTCOMES);
+  const layout = { name: "my-hut-layout.ldr", bytes: new TextEncoder().encode(MY_HUT_LAYOUT) };
+
+  const importing = editor.importLayoutFile(layout);
+  await vi.waitFor(() => expect(unanswered).toBe(1));
+  expect(editor.cancelImport()).toBe(true);
+  const afterCancel = {
+    held: await importing,
+    said: saidLast(outcomes),
+    modelImport: editor.snapshot().modelImport,
+    holding: editor.snapshot().gesture !== null,
+    pieces: editor
+      .snapshot()
+      .catalog.filter((item) => item.label.startsWith("hut-"))
+      .map((item) => item.label),
+  };
+  reachable = true;
+  const heldOnceAnswered = await editor.importLayoutFile(layout);
+
+  expect(afterCancel).toEqual({
+    held: false,
+    said: {
+      status: "no-change",
+      headline: "Import my-hut-layout.ldr as a layout",
+      detail: "you cancelled the import",
+    },
+    modelImport: null,
+    holding: false,
+    pieces: [],
+  });
+  expect({ heldOnceAnswered, status: editor.snapshot().modelImport?.status }).toEqual({
+    heldOnceAnswered: true,
+    status: "held",
+  });
+}, 120_000);
+
 it("refuses a builder's import, storing nothing, when the part library doesn't serve a part its listing has, says which, and imports the same file once it does, still skipping and reporting a part the library doesn't have", async () => {
   let serving = false;
   const mirror: FetchFunction = async (url) => {
@@ -54751,6 +54798,42 @@ describe("BlueBrick maps", () => {
         status: "refused",
         reason: expect.stringContaining("import it again"),
       },
+    });
+  }, 240_000);
+
+  it("stop on Cancel while the part library never finishes sending one of the map's parts, placing none of the map and saying the builder cancelled it", async () => {
+    let unanswered = 0;
+    const mirror: FetchFunction = async (url) => {
+      if (url.endsWith("/s/3001s01.dat")) {
+        unanswered += 1;
+        await new Promise<never>(() => undefined);
+      }
+      return pinnedMirror(url);
+    };
+    const { editor, container } = await startImportingEditor(undefined, [], mirror);
+    const outcomes = container.get(OUTCOMES);
+
+    const opening = editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
+    await vi.waitFor(() => expect(unanswered).toBe(1), { timeout: 120_000 });
+    expect(editor.cancelImport()).toBe(true);
+    const opened = await opening;
+
+    expect({
+      opened,
+      said: saidLast(outcomes),
+      modelImport: editor.snapshot().modelImport,
+      placed: editor.dump().placements.refId.length,
+      laid: editor.dump().laidTrack.length,
+    }).toEqual({
+      opened: false,
+      said: {
+        status: "no-change",
+        headline: "Import club-square.bbm as a world",
+        detail: "you cancelled the import",
+      },
+      modelImport: null,
+      placed: 0,
+      laid: 0,
     });
   }, 240_000);
 
