@@ -25,7 +25,7 @@ test("a yard ladder held over a straight of a hand-drawn oval drops in one click
   const over = await editor.screenOf({ x: -640, z: 0 });
   await page.mouse.move(over.sx, over.sy);
   if (!(await editor.toolHint()).includes("lay it")) await editor.press("x");
-  await expect.poll(() => editor.toolHint()).toContain("replaces 2 pieces · 3 ends open");
+  await expect.poll(() => editor.toolHint()).toContain("replaces 2 straights · 3 ends open");
   await page.mouse.click(over.sx, over.sy);
 
   const laid = await editor.trackCounts();

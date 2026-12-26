@@ -62,6 +62,7 @@ export type EditorActionId =
   | "lower-track"
   | "raise-track-brick"
   | "lower-track-brick"
+  | "down-to-table"
   | "delete"
   | "select-all"
   | "pick-track-only"
@@ -564,6 +565,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keys: [{ key: "PageDown", shift: true }],
     keywords: "height elevation lower",
     repeats: true,
+  },
+  {
+    id: "down-to-table",
+    title: "Down to the table",
+    group: "Edit",
+    keys: [{ key: "End" }],
+    keywords: "descend downhill ramp down lower ground descent viaduct bridge",
   },
   {
     id: "delete",
@@ -1584,6 +1592,8 @@ export function commandBlocker(
     case "lower-track":
     case "lower-track-brick":
       return lowerTrackBlocker(snapshot);
+    case "down-to-table":
+      return trackDrawingBlocker(snapshot, REASON.heightWhileDrawing);
     case "select-tool":
     case "fit-all":
     case "toggle-plan-view":
@@ -1784,6 +1794,9 @@ export function runEditorAction(
       return;
     case "lower-track-brick":
       editor.raiseTrack(-PLATES_PER_BRICK);
+      return;
+    case "down-to-table":
+      editor.downToTable(eventTimeMs);
       return;
     case "delete":
       editor.deleteSelection(eventTimeMs);

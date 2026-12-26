@@ -10,11 +10,13 @@ export function SidePanel({
   panels,
   compact,
   drawerOpen,
+  tip,
   children,
 }: {
   readonly panels: IPanelLayout;
   readonly compact: boolean;
   readonly drawerOpen: boolean | null;
+  readonly tip?: ReactNode;
   readonly children: ReactNode;
 }) {
   const { side } = usePanelLayout(panels);
@@ -50,6 +52,7 @@ export function SidePanel({
       <div id={SIDE_PANEL_BODY_ID} className="side-panel-body">
         {children}
       </div>
+      {tip}
     </aside>
   );
 }

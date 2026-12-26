@@ -80,7 +80,7 @@ export class ShowWorldBuilder {
     private readonly track: TrackLayer,
     private readonly kit: TrackKit,
     private readonly items: ShowItems,
-    private readonly plans: Pick<IPlanService, "activePlanId" | "plans">,
+    private readonly plans: Pick<IPlanService, "activePlanId" | "plans" | "issues">,
   ) {}
 
   async build(models: ReadonlyArray<ShowModule>): Promise<ShowWorld> {
@@ -97,6 +97,14 @@ export class ShowWorldBuilder {
     await this.phase("roads", async () => {
       for (const row of rows) if (row.road) await this.road(row.road);
     });
+    const seamPlan = this.plans.activePlanId();
+    const acrossSeams =
+      seamPlan === null
+        ? 0
+        : this.plans.issues(seamPlan).filter((issue) => issue.rule === "trackSeam").length;
+    if (acrossSeams === 0) {
+      throw new Error("no laid track piece stands across a table seam");
+    }
     const items: string[] = [];
     await this.phase("model imports", async () => {
       for (const model of models) items.push(await this.path.importModel(model));

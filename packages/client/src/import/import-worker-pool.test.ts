@@ -6,10 +6,14 @@ import type {
   ImportWorkerProgress,
   ImportWorkerRequest,
   ImportWorkerResponse,
+  ModelTableRequest,
+  ModelTableResponse,
   PlacedImport,
   ThumbnailRequest,
   UseCompilerRequest,
+  UseLayoutModuleRequest,
 } from "@brr/import";
+import type { StagedModelTable } from "@brr/domain";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
@@ -28,6 +32,8 @@ type Sent = RpcEnvelope<
   | UseCompilerRequest
   | FlushBakesRequest
   | BakeHelperHandoff
+  | UseLayoutModuleRequest
+  | ModelTableRequest
 >;
 
 const EMPTY_MODULE = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
@@ -58,8 +64,11 @@ class FakeWorker extends EventTarget {
     return this.received.filter((message) => message.body.kind === "thumbnail");
   }
 
-  answer(request: Sent, body: ImportWorkerResponse | ImportWorkerProgress): void {
-    const reply: RpcEnvelope<ImportWorkerResponse | ImportWorkerProgress> = {
+  answer(
+    request: Sent,
+    body: ImportWorkerResponse | ImportWorkerProgress | ModelTableResponse,
+  ): void {
+    const reply: RpcEnvelope<ImportWorkerResponse | ImportWorkerProgress | ModelTableResponse> = {
       protocol: IMPORT_PROTOCOL.name,
       version: IMPORT_PROTOCOL.version,
       id: request.id + 1_000,
@@ -86,7 +95,10 @@ class FakeWorker extends EventTarget {
   }
 }
 
-function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
+function poolOfFakes(
+  compiler: EngineModuleSource = { bytes: EMPTY_MODULE },
+  layout: EngineModuleSource = null,
+) {
   const started: FakeWorker[] = [];
   const container = new Container();
   container.load(
@@ -94,7 +106,7 @@ function poolOfFakes(compiler: EngineModuleSource = { bytes: EMPTY_MODULE }) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       importBakeHelpers: HELPERS,
-      ...(compiler === null ? {} : { engine: { layout: null, compiler, sim: null } }),
+      ...(compiler === null ? {} : { engine: { layout, compiler, sim: null } }),
       createImportWorker: () => {
         const worker = new FakeWorker();
         started.push(worker);
@@ -193,6 +205,38 @@ it("rejects the import in flight when the primary crashes, and runs the next one
   expect(crashedPool).not.toContain(primary());
   primary().answer(primary().imports()[0] as Sent, imported(0));
   await expect(nextImport).resolves.toMatchObject({ report: { bakeHelpersFailed: 0 } });
+});
+
+function staged(): StagedModelTable {
+  return {
+    words: new Uint32Array(1),
+    floats: new Float64Array(1),
+  } as unknown as StagedModelTable;
+}
+
+function tableRequest(worker: FakeWorker | undefined): Sent | undefined {
+  return worker?.received.find((message) => message.body.kind === "modelTable");
+}
+
+it("rejects the model table in flight when the table worker crashes, terminates that worker, and builds the next table on a fresh one", async () => {
+  const { pool, started } = poolOfFakes({ bytes: EMPTY_MODULE }, { bytes: EMPTY_MODULE });
+
+  const crashed = pool.modelTable(staged());
+  await vi.waitFor(() => expect(tableRequest(started[0])).toBeDefined());
+  started[0]?.crash("the table worker ran out of memory");
+
+  await expect(crashed).rejects.toThrow("the table worker ran out of memory");
+  expect(started[0]?.terminated).toBe(true);
+  const next = pool.modelTable(staged());
+  await vi.waitFor(() => expect(tableRequest(started[1])).toBeDefined());
+  expect(started[1]?.received.map(({ body }) => body.kind)).toEqual([
+    "useLayoutModule",
+    "modelTable",
+  ]);
+  const out = Uint32Array.of(0, 0, 0, 0, 0);
+  started[1]?.answer(tableRequest(started[1]) as Sent, { kind: "modelTable", out });
+  await expect(next).resolves.toBe(out);
+  expect(started.map((worker) => worker.terminated)).toEqual([true, false]);
 });
 
 function described(error: unknown): string {

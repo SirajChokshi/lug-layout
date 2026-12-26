@@ -9,6 +9,30 @@ export interface GhostMember {
   readonly pose: PlacementPose;
 }
 
+export function ghostMember(
+  instances: ChunkInstances,
+  x: number,
+  yPlates: number,
+  z: number,
+  rot: number,
+): GhostMember {
+  const turn = isRot90(rot) ? rot : 0;
+  const cos = rot90Cos(turn);
+  const sin = rot90Sin(turn);
+  const { originX, originZ } = instances;
+  return {
+    placeable: { parts: instances, studs: instances.studs },
+    pose: {
+      refId: 0,
+      colorId: 0,
+      x: x + cos * originX + sin * originZ,
+      z: z - sin * originX + cos * originZ,
+      yPlates,
+      rot: turn,
+    },
+  };
+}
+
 const TRANSLATION_X = 3;
 const TRANSLATION_Y = 7;
 const TRANSLATION_Z = 11;

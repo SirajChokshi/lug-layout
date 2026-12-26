@@ -1,6 +1,7 @@
 import { decode, type Decoded } from "@brr/schema/decode";
 import {
   BASE_LAYER,
+  BASE_LAYER_ID,
   LAYER_ID_MAX,
   LayerRecordV2,
   LayerTableV2,
@@ -16,7 +17,8 @@ export type LayerAction =
   | "hide"
   | "lock"
   | "unlock"
-  | "opacity";
+  | "opacity"
+  | "remove";
 
 export type LayerPatch = Partial<Pick<LayerRecordV2, "name" | "visible" | "locked" | "opacity">>;
 
@@ -136,6 +138,19 @@ export class LayerTable {
     const order = this.layers.filter((row) => row !== layer);
     order.splice(position, 0, layer);
     return { ok: true, value: new LayerTable(order) };
+  }
+
+  removed(id: number): Decoded<LayerTable> {
+    const layer = this.byId.get(id);
+    if (!layer) return this.unlisted(id);
+    if (id === BASE_LAYER_ID)
+      return refused(layerPath(id), "is the base layer, which every world keeps");
+    if (layer.locked) return refused(layerPath(id), "is locked; unlock it before removing it");
+    const lastOfItsKind =
+      layer.kind === "notes" && !this.layers.some((row) => row !== layer && row.kind === "notes");
+    if (lastOfItsKind)
+      return refused(layerPath(id), "is the only notes layer, which every world keeps");
+    return { ok: true, value: new LayerTable(this.layers.filter((row) => row !== layer)) };
   }
 
   private unlisted<T>(id: number): Decoded<T> {
