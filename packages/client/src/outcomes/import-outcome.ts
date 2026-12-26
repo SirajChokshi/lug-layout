@@ -155,7 +155,11 @@ export type ImportedFileResult =
       readonly skips: ImportSkips;
     }
   | { readonly kind: "cancelled"; readonly file: string }
-  | { readonly kind: "not-a-model"; readonly file: string; readonly holds: Exclude<ChosenFileKind, "model"> };
+  | {
+      readonly kind: "not-a-model";
+      readonly file: string;
+      readonly holds: Exclude<ChosenFileKind, "model">;
+    };
 
 const NOT_A_MODEL_REASON: Readonly<Record<Exclude<ChosenFileKind, "model">, ReasonCode>> = {
   plan: REASON.planFile,
