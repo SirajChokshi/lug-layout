@@ -294,6 +294,17 @@ describe("world schema", () => {
     );
   });
 
+  it("keeps every key in sorted order and refuses values JSON can't hold", () => {
+    const special: unknown = JSON.parse('{"__proto__":{"x":1},"toJSON":2,"2":3,"10":4}');
+    expect(canonicalJson(special)).toBe('{"10":4,"2":3,"__proto__":{"x":1},"toJSON":2}\n');
+    expect(() => canonicalJson({ placements: [{ x: Number.NaN }] })).toThrow(
+      "$.placements[0].x is NaN, which JSON can't hold",
+    );
+    expect(() => canonicalJson({ placements: [undefined] })).toThrow(
+      "$.placements[0] is a undefined, which canonical JSON doesn't hold",
+    );
+  });
+
   const header: WorldHeader = {
     name: "Town",
     bundleVersion: "1fd935a2278f8b65",
