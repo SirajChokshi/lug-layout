@@ -102,6 +102,7 @@ import { errorText } from "../edit/error-text.ts";
 import { learnedPiers, NO_LEARNED_PIERS, type LearnedPierCourses } from "../edit/learned-piers.ts";
 import { identificationInFrameVariant, type FrameSource } from "../edit/frame-variant.ts";
 import { MergedParts } from "../edit/merged-parts.ts";
+import { ownTitle } from "../edit/module-update.ts";
 import { NO_MESHES, type MeshCounts, type MeshProgress } from "../edit/mesh-progress.ts";
 import { PLAIN_NUMBER, numberedText, type NumberedName } from "../edit/numbered-name.ts";
 import { PartMeshStream } from "../edit/part-mesh-stream.ts";
@@ -212,6 +213,7 @@ export interface CatalogItemView {
   readonly thirdPartyVendor?: string;
   readonly unverified?: true;
   readonly numbered?: NumberedName;
+  readonly title?: string;
   readonly officialSet?: true;
   readonly trackBrushes?: ReadonlyArray<string>;
   readonly laysParts?: ReadonlyArray<string>;
@@ -405,6 +407,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
     onProgress?: ImportProgressWatcher,
     connectors?: ConnectorNeed,
   ): Promise<ImportOutcome>;
+  renumberImports(numbers: ReadonlyMap<string, number>): ReadonlyMap<string, CatalogItemView>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   pierCourses(): LearnedPierCourses;
   pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>>;
@@ -519,6 +522,15 @@ function importedAssemblies(
   const { instanceCount, submodels } = model;
   const assembly = ModelAssembly.of({ name, instanceCount, submodels, vehicles: [] });
   return { sha256, listed: directAssemblies(assembly) };
+}
+
+function importAuthor(sections: ModelCredit["sections"]): string {
+  return sections[0]?.author.trim() ?? "";
+}
+
+function numberedImport(name: string, number: number, author: string): NumberedName | null {
+  if (number === PLAIN_NUMBER) return null;
+  return { name, number, ...(author === "" ? {} : { author }) };
 }
 
 interface FileOfWhole {
@@ -2306,6 +2318,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     for (let index = before; index < palette.parts.length; index++) this.meshes?.provide(index);
     const listing = this.listingOf(file, model, parts, set, naming);
     const { numbered } = listing;
+    const title = listing.listing === undefined ? ownTitle(credit) : null;
     const listed = numbered === null ? listing.label : numberedText(numbered);
     const id = importRef(file.sha256);
     const placeable = this.importedPlaceable(id, listed, remapped, credit);
@@ -2335,6 +2348,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ...(listing.color === null ? {} : { color: listing.color }),
       ...(listing.listing === undefined ? {} : { listing: listing.listing }),
       ...(numbered === null ? {} : { numbered }),
+      ...(title === null ? {} : { title }),
       ...(listing.officialSet ? { officialSet: true } : {}),
       ...(listing.theme === undefined ? {} : { theme: listing.theme }),
       ...(listing.listing === undefined
@@ -2354,6 +2368,39 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const slot = { ...plain, view, realSet, pinnedSet };
     this.slots.push(slot);
     return { placeable, model: remapped, credit, slot, realSetUnread };
+  }
+
+  renumberImports(numbers: ReadonlyMap<string, number>): ReadonlyMap<string, CatalogItemView> {
+    const renumbered = new Map<string, CatalogItemView>();
+    this.slots = this.slots.map((slot, refId) => {
+      const { listing } = slot.view;
+      const item = listing?.kind === "variant" ? listing.item : slot.id;
+      const number = numbers.get(item);
+      if (number === undefined) return slot;
+      const name = slot.view.numbered?.name ?? slot.view.label;
+      const source = this.placeablesByRefId[this.itemRefId(item) ?? refId];
+      const numbered = numberedImport(name, number, importAuthor(source?.credit?.sections ?? []));
+      const label = numbered === null ? name : numberedText(numbered);
+      const placeable: { label: string; groupLabel: string } | null =
+        this.placeablesByRefId[refId] ?? null;
+      if (placeable !== null) {
+        placeable.label = label;
+        placeable.groupLabel = label;
+      }
+      const rolling: { label: string } | undefined = this.playModels.get(slot.id);
+      if (rolling !== undefined) rolling.label = label;
+      const { numbered: _replaced, ...kept } = slot.view;
+      const view: CatalogItemView = {
+        ...kept,
+        label,
+        groupLabel: label,
+        shortLabel: withoutYear(label),
+        ...(numbered === null ? {} : { numbered }),
+      };
+      renumbered.set(slot.id, view);
+      return { ...slot, view };
+    });
+    return renumbered;
   }
 
   private importedShelf(
@@ -2404,15 +2451,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       titleOf: (partId) => titles.get(partId),
       colorOf: (code) => this.bundleColors.find((color) => color.code === code),
     });
-    const author = model.sections[0]?.author.trim() ?? "";
     const asFile = (label: string): ResolvedListing => ({
       label,
       shortLabel: null,
       color: null,
-      numbered:
-        file.number === PLAIN_NUMBER
-          ? null
-          : { name: label, number: file.number, ...(author === "" ? {} : { author }) },
+      numbered: numberedImport(label, file.number, importAuthor(model.sections)),
       officialSet: naming.officialSet,
       ...(naming.theme === undefined ? {} : { theme: naming.theme }),
     });
