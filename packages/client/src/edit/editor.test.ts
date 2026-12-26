@@ -23046,6 +23046,113 @@ it("cancels a layout import stalled on a piece the part library never answers: t
   });
 }, 120_000);
 
+it.each([
+  {
+    kind: "an LDraw layout",
+    start: (editor: IEditor) =>
+      editor.importLayoutFile({
+        name: "my-hut-layout.ldr",
+        bytes: new TextEncoder().encode(MY_HUT_LAYOUT),
+      }),
+  },
+  {
+    kind: "a BlueBrick map",
+    start: async (editor: IEditor) =>
+      editor.openBlueBrickFile(await blueBrickMap("club-square.bbm")),
+  },
+])(
+  "stops $kind when Cancel is pressed while a part it uses stalls, places and holds nothing of it, and says it was cancelled",
+  async ({ start }) => {
+    let asked = false;
+    const { editor, container } = await startImportingEditor(undefined, [], async (url) => {
+      asked ||= url.endsWith("/3001.dat");
+      return signalBoxStalls(url);
+    });
+
+    const importing = start(editor);
+    await vi.waitFor(() => expect(asked).toBe(true), { timeout: 60_000 });
+    const cancelled = editor.cancelImport();
+    const landed = cancelled ? await importing : null;
+
+    expect({
+      cancelled,
+      landed,
+      status: editor.snapshot().modelImport?.status ?? null,
+      placements: editor.snapshot().placements,
+      laid: editor.dump().laidTrack,
+      holding: editor.snapshot().gesture,
+      said: saidLast(container.get(OUTCOMES))?.detail,
+    }).toEqual({
+      cancelled: true,
+      landed: false,
+      status: null,
+      placements: 0,
+      laid: [],
+      holding: null,
+      said: "you cancelled the import",
+    });
+  },
+  120_000,
+);
+
+it.each(["layoutParts", "layoutFrames"] as const)(
+  "ends a layout import at once when Cancel is pressed during %s, saves none of its models, and imports it again afterwards",
+  async (stage) => {
+    const { editor, container } = await startImportingEditor();
+    const importer = container.get(MODEL_IMPORTER);
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const originalParts = importer.layoutParts.bind(importer);
+    const originalFrames = importer.layoutFrames.bind(importer);
+    const parts = vi.spyOn(importer, "layoutParts").mockImplementation(async (name, text) => {
+      if (stage === "layoutParts") {
+        reached.resolve();
+        await release.promise;
+      }
+      return originalParts(name, text);
+    });
+    const frames = vi.spyOn(importer, "layoutFrames").mockImplementation(async (pieces) => {
+      if (stage === "layoutFrames") {
+        reached.resolve();
+        await release.promise;
+      }
+      return originalFrames(pieces);
+    });
+    const file = { name: "my-hut-layout.ldr", bytes: new TextEncoder().encode(MY_HUT_LAYOUT) };
+    const before = editor.snapshot().catalog.map((item) => item.id);
+    let settled = false;
+    const importing = editor.importLayoutFile(file).then((landed) => {
+      settled = true;
+      return landed;
+    });
+    try {
+      await reached.promise;
+      expect(editor.cancelImport()).toBe(true);
+      await vi.waitFor(() => expect(settled).toBe(true), { timeout: 5_000 });
+      expect(await importing).toBe(false);
+    } finally {
+      release.resolve();
+      parts.mockRestore();
+      frames.mockRestore();
+    }
+    await importing;
+    expect({
+      catalog: editor.snapshot().catalog.map((item) => item.id),
+      status: editor.snapshot().modelImport?.status ?? null,
+      holding: editor.snapshot().gesture,
+      said: saidLast(container.get(OUTCOMES))?.detail,
+    }).toEqual({
+      catalog: before,
+      status: null,
+      holding: null,
+      said: "you cancelled the import",
+    });
+    expect(await editor.importLayoutFile(file)).toBe(true);
+    expect(editor.snapshot().catalog.length).toBeGreaterThan(before.length);
+  },
+  120_000,
+);
+
 it("refuses a builder's import, storing nothing, when the part library doesn't serve a part its listing has, says which, and imports the same file once it does, still skipping and reporting a part the library doesn't have", async () => {
   let serving = false;
   const mirror: FetchFunction = async (url) => {
