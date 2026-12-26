@@ -876,9 +876,9 @@ export class TableTool {
     return this.armed;
   }
 
-  arm(typeId: number | null): void {
+  arm(typeId: number | null, turn: TableTurn = 0): void {
     this.cancel();
-    this.armed = typeId === null ? null : { typeId, turn: 0 };
+    this.armed = typeId === null ? null : { typeId, turn };
     this.stamp = null;
     if (typeId !== null) this.aisles = false;
   }
