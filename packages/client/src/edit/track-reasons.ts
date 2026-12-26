@@ -1,5 +1,5 @@
 import type { Reason } from "@brr/schema/outcome";
-import type { REASON } from "../outcomes/outcome-codes.ts";
+import type { LayerReasonCode, REASON } from "../outcomes/outcome-codes.ts";
 
 export const TRACK_REASON = {
   crossesPiece: "brick-track:crosses-piece",
@@ -53,5 +53,5 @@ export const TRACK_REMEDY = {
 } as const;
 
 export type TrackBlock = Reason & {
-  readonly code: TrackReasonCode | typeof REASON.trackLocked;
+  readonly code: TrackReasonCode | typeof REASON.trackLocked | LayerReasonCode;
 };
