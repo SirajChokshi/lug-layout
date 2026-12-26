@@ -756,6 +756,8 @@ export class InputController implements IInputController {
 
   doubleClick(pointer: PointerInput): void {
     if (this.playing() || this.viewing()) return;
-    this.editor.selectTrackPath(pointer.ndcX, pointer.ndcY, pointer.shiftKey ? "network" : "run");
+    const { ndcX, ndcY, shiftKey } = pointer;
+    const path = this.editor.selectTrackPath(ndcX, ndcY, shiftKey ? "network" : "run");
+    if (!path && !shiftKey) this.editor.selectPiece(ndcX, ndcY);
   }
 }
