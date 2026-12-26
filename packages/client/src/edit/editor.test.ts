@@ -36127,6 +36127,119 @@ it("fills a table's strips with a builder's own smaller baseplate from an import
     refs: [BASEPLATE, own].toSorted(),
   });
 }, 120_000);
+it("fills joined club tables across their joint and out to the allowed overhang with a builder's own baseplate", async () => {
+  const { editor, catalog, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(
+          new InThreadModelImporter(
+            bound.get(PART_BUNDLE_LOADER),
+            servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+          ),
+        );
+    },
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const wide = lduFromMm(1829);
+  const deep = lduFromMm(762);
+  const plate = 32 * STUD_LDU;
+  const back = { minX: 0, minZ: 0, maxX: wide, maxZ: deep };
+  const front = { minX: 0, minZ: deep, maxX: wide, maxZ: 2 * deep };
+  const tables = [back, front];
+  const { planId } = plans.drawTable(back);
+  plans.drawTable(front);
+  await editor.importModelFile({ name: "my-baseplate.ldr", bytes: usersBaseplate() });
+  const own = editor.snapshot().modelImport?.item ?? "";
+  await chosen(editor, own);
+  const refId = catalog.itemRefId(own) ?? -1;
+  const filled = async () => {
+    await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull(), {
+      timeout: 60_000,
+    });
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    const poses = placedPoses(editor, refId);
+    const cover = tableCover(editor, catalog, tables);
+    return {
+      fullPlates: poses.length,
+      rows: [...new Set(poses.map(([, z]) => (z - plate / 2) / plate))].toSorted((a, b) => a - b),
+      doubled: cover.doubled,
+      refused: editor.snapshot().lastFill?.refused,
+      offOrAcross: plans
+        .issues(planId)
+        .map((issue) => issue.rule)
+        .filter((rule) => rule === "fit" || rule === "seam"),
+    };
+  };
+
+  editor.fillTables(0);
+  const separate = await filled();
+  editor.undo(0);
+  plans.updatePlan(planId, { maxOverhangMm: 15 });
+  plans.joinTables(planId, 1, 2, true);
+  editor.fillTables(0);
+  const oneTop = await filled();
+  const total = editor.snapshot().placements;
+  editor.fillTables(0);
+  await vi.waitFor(() => expect(editor.snapshot().lastFill?.placed).toBe(0));
+
+  expect({ separate, oneTop }).toEqual({
+    separate: { fullPlates: 28, rows: [0, 1, 3, 4], doubled: 0, refused: 0, offOrAcross: [] },
+    oneTop: {
+      fullPlates: 42,
+      rows: [0, 1, 2, 3, 4, 5],
+      doubled: 0,
+      refused: 0,
+      offOrAcross: [],
+    },
+  });
+  expect(editor.snapshot().placements).toBe(total);
+  expect(editor.snapshot().lastFill?.alreadyThere).toBe(total);
+}, 240_000);
+
+it("fills joined tables with a user's model on a fixed grid and out to the allowed overhang", async () => {
+  const userModel = "brick-2x4";
+  const { editor, catalog, container } = await startEditor([], new BundleDirectoryFetcher(), [
+    userModel,
+  ]);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({
+    minX: 0,
+    minZ: 0,
+    maxX: 20 * STUD_LDU,
+    maxZ: 63 * STUD_LDU,
+  });
+  plans.drawTable({
+    minX: 20 * STUD_LDU,
+    minZ: 0,
+    maxX: 32 * STUD_LDU,
+    maxZ: 63 * STUD_LDU,
+  });
+  await chosen(editor, brick);
+  editor.cycleFillGrid();
+  editor.cycleFillGrid();
+  editor.cycleFillGrid();
+  expect(editor.snapshot().fillGridStuds).toBe(32);
+
+  const fillAndUndo = () => {
+    editor.fillTables(0);
+    const placed = editor.snapshot().placements;
+    if (placed > 0) editor.undo(0);
+    return placed;
+  };
+  const separate = fillAndUndo();
+  plans.joinTables(planId, 1, 2, true);
+  const joined = fillAndUndo();
+  plans.updatePlan(planId, { maxOverhangMm: 8 });
+  const overhanging = fillAndUndo();
+
+  expect({ separate, joined, overhanging }).toEqual({ separate: 0, joined: 1, overhanging: 2 });
+}, 120_000);
 
 it("fills the active plan's tables with a user's model, inside the tables, and the plan counts every tile", async () => {
   const userModel = "brick-2x4";

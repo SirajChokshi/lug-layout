@@ -1,5 +1,8 @@
 use brick_math::units::STUD_LDU;
 
+mod tops;
+pub use tops::TilingTops;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileSize {
     pub width: usize,
@@ -164,6 +167,8 @@ pub struct ExcludedTile {
 pub struct TilingCover {
     pub tiles: Vec<CoverTile>,
     pub bare: usize,
+    pub wanted: usize,
+    pub existing: usize,
     excluded: Vec<bool>,
     open: Vec<bool>,
     placed: Vec<PlacedTile>,

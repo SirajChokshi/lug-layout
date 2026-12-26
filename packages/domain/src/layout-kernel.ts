@@ -249,6 +249,13 @@ export const TILING_PLATE_WORDS = 3;
 export const TILING_EXCLUDED_WORDS = 3;
 export const TILING_TILE_WORDS = 3;
 
+export interface TilingTops {
+  readonly groups: ArrayLike<number>;
+  readonly overhang: number;
+  readonly grid: readonly [number, number] | null;
+  readonly existing: ArrayLike<number>;
+}
+
 export interface TilingInput {
   readonly held: ArrayLike<number>;
   readonly regions: ArrayLike<number>;
@@ -256,11 +263,13 @@ export interface TilingInput {
   readonly plates: ArrayLike<number>;
   readonly excluded: ArrayLike<number>;
   readonly limit: number;
+  readonly tops?: TilingTops;
 }
 
 export interface TilingCover {
   bare: number;
   tiles: Int32Array;
+  existing?: number;
 }
 const TILE_ALIGN_HEAD_WORDS = 9;
 const TILE_ALIGN_NEIGHBOUR_WORDS = 6;
@@ -7065,17 +7074,33 @@ export class LayoutKernel {
   }
 
   tilingFill(input: TilingInput, into: TilingCover): void {
-    const { held, regions, blocked, plates, excluded, limit } = input;
+    const { held, regions, blocked, plates, excluded, limit, tops } = input;
     const regionCount = regions.length / TILING_BOX_WORDS;
     const blockedCount = blocked.length / TILING_BOX_WORDS;
     const plateCount = plates.length / TILING_PLATE_WORDS;
     const excludedCount = excluded.length / TILING_EXCLUDED_WORDS;
+    const extra = tops
+      ? [
+          Math.floor(tops.overhang * 2),
+          tops.grid?.[0] ?? 0,
+          tops.grid?.[1] ?? 0,
+          tops.existing.length / TILING_BOX_WORDS,
+          ...Array.from(tops.groups),
+          ...Array.from(regions, (v) => Math.round(v * 2)),
+          ...Array.from(tops.existing, (v) => Math.round(v * 2)),
+        ]
+      : [];
     const at = this.reserveWords(
-      TILING_HELD_WORDS + regions.length + blocked.length + plates.length + excluded.length,
+      TILING_HELD_WORDS +
+        regions.length +
+        blocked.length +
+        plates.length +
+        excluded.length +
+        extra.length,
     );
     const words = this.wordView;
     let w = at;
-    for (const list of [held, regions, blocked, plates, excluded]) {
+    for (const list of [held, regions, blocked, plates, excluded, extra]) {
       for (let i = 0; i < list.length; i++) words[w++] = list[i] ?? 0;
     }
     const count = this.roads(
@@ -7090,8 +7115,10 @@ export class LayoutKernel {
     const out = this.outSignedWords();
     const first = this.outAt();
     into.bare = out[first] ?? 0;
-    const tiles = (count - 1) / TILING_TILE_WORDS;
+    const trailer = tops && regionCount > 0 ? 1 : 0;
+    const tiles = (count - 1 - trailer) / TILING_TILE_WORDS;
     into.tiles = Int32Array.from(out.subarray(first + 1, first + 1 + tiles * TILING_TILE_WORDS));
+    into.existing = trailer > 0 ? (out[first + count - 1] ?? 0) : 0;
   }
 
   tileAlign(input: TileAlignInput, into: Int32Array): void {
