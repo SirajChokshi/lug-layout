@@ -9222,7 +9222,9 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       return await this.landedBlueBrick(file, layout, batch);
     } catch (error: unknown) {
-      if (this.state.world?.id === made) await this.backToWorld(left, made);
+      if (this.state.world?.id === made && this.session.blank()) {
+        await this.backToWorld(left, made);
+      }
       throw error;
     }
   }
