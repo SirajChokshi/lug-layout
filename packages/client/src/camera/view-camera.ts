@@ -833,11 +833,9 @@ export class ViewCamera {
     if (!this.tweening) return;
     this.tweening = false;
     this.landingYaw = Number.NaN;
-    if (this.mode === "plan") {
-      this.pose.yaw = this.to.yaw;
-      this.pose.pitch = this.to.pitch;
-      this.orthographic = true;
-    }
+    this.pose.yaw = this.to.yaw;
+    this.pose.pitch = this.to.pitch;
+    if (this.mode === "plan") this.orthographic = true;
   }
 
   step(nowMs: number): void {
