@@ -174,6 +174,7 @@ const ACROSS_THE_SEAM = 'between tables "A" and "B"; a seam must fall between pl
 const EIGHT_EITHER_WAY = 'Move 8 studs toward "A" or 8 toward "B".';
 const NO_END_FACES_ACROSS =
   "No move puts a joint on the seam: none of its ends faces straight across it.";
+const REDRAW_ON_SEAM = " Redraw the curve so a joint sits on the seam.";
 const ONE_TOP = "If these tables are one fixed top, mark them as one top under Tables.";
 
 function acrossTables(label: string, tables: string, move: string): string {
@@ -213,9 +214,20 @@ describe("track across the seam between two abutting tables, from each piece's o
     expect([outlineRows(straightEnd).length, outlineRows(singleEnd).length]).toEqual([1, 0]);
   });
 
-  it("a 9V curve whose end sits on the seam but faces along it is across it", () => {
+  it("a 9V curve whose end sits on the seam but faces along it is across it, and its row says to redraw the curve so a joint sits on the seam, unless the seam is off the stud grid", () => {
     const plan = laidIn(ABUTTING, studPose(SEAM_STUDS, 20n, NORTH), [CURVE]);
-    expect(outlineRows(plan)).toEqual([across("Train Track 9V Curved #1", NO_END_FACES_ACROSS)]);
+    const offGrid = laidIn(
+      [
+        { ...WEST_TABLE, maxX: SEAM_LDU + 10 },
+        { ...EAST_TABLE, minX: SEAM_LDU + 10 },
+      ],
+      studPose(SEAM_STUDS, 20n, NORTH),
+      [CURVE],
+    );
+    expect([outlineRows(plan), outlineRows(offGrid)]).toEqual([
+      [across("Train Track 9V Curved #1", `${NO_END_FACES_ACROSS}${REDRAW_ON_SEAM}`)],
+      [across("Train Track 9V Curved #1", NO_END_FACES_ACROSS)],
+    ]);
   });
 
   it("a 9V straight joined to a curve exactly on the seam: neither is across it", () => {
