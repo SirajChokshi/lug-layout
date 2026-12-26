@@ -6,7 +6,7 @@ import type { WheelInput } from "../camera/editor-camera.ts";
 import { safeInsets, type ScreenRect } from "../camera/safe-insets.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
-import { EDITOR_CAMERA, INPUT_CONTROLLER, PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
+import { EDITOR, EDITOR_CAMERA, INPUT_CONTROLLER, PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
 
 const useTestEngine = await preloadedLayoutEngine();
 
@@ -27,6 +27,8 @@ const WIDE_LAYOUT_PANELS: ReadonlyArray<ScreenRect> = [
   { left: 272, top: 812, right: 1_280, bottom: 878 },
   { left: 0, top: 878, right: 1_600, bottom: 900 },
 ];
+const FRAMES_PER_KEY_REPEAT = 2;
+const HELD_KEY_REPEATS = 200;
 const SKIRT_DROP_LDU = 4 * PLATE_LDU;
 const PAST_TABLE_Z = -EMPTY_WORLD_TABLE_HALF_LDU - EMPTY_WORLD_TABLE_HALF_LDU / 4;
 const FAR_SAVED_DISTANCE_LDU = 200_000;
@@ -85,10 +87,19 @@ function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
     input.wheel(event);
     settle();
   };
+  const holdKey = (id: "cursor-right", repeats: number, repeated: () => void) => {
+    for (let repeat = 0; repeat < repeats; repeat++) {
+      input.run(id, nowMs);
+      for (let frame = 0; frame < FRAMES_PER_KEY_REPEAT; frame++) camera.frame((nowMs += FRAME_MS));
+      repeated();
+    }
+  };
   return {
     camera,
+    editor: container.get(EDITOR),
     ndcOf,
     scroll,
+    holdKey,
     settle,
     plans: container.get(PLAN_SERVICE),
     ground: container.get(TABLE_GROUND),
@@ -98,6 +109,17 @@ function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
 function onScreen([ndcX, ndcY]: readonly [number, number]): boolean {
   return Math.abs(ndcX) < 1 && Math.abs(ndcY) < 1;
 }
+
+it("keeps the keyboard cursor on screen all the while its arrow key is held", () => {
+  const { editor, ndcOf, holdKey } = services();
+  let shown = 0;
+  holdKey("cursor-right", HELD_KEY_REPEATS, () => {
+    const cursor = editor.snapshot().keyboardCursor;
+    if (cursor !== null && onScreen(ndcOf(cursor.x, TABLE_TOP_Y, cursor.z))) shown++;
+  });
+
+  expect(shown).toBe(HELD_KEY_REPEATS);
+});
 
 describe("the wheel over the display table", () => {
   it.each([
