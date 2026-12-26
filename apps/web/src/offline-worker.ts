@@ -313,7 +313,35 @@ async function resumedPictures(): Promise<void> {
   await picturePrefetch;
 }
 
+const PREPARED_CACHE = "brr-offline-prepared";
+const preparedLedger = new URL("/brr-offline-prepared.json", origin).href;
+let preparedWrites: Promise<void> = Promise.resolve();
+
+async function readPrepared(): Promise<Map<string, string[]>> {
+  if (!(await caches.has(PREPARED_CACHE))) return new Map();
+  const stored = await (await caches.open(PREPARED_CACHE)).match(preparedLedger);
+  if (stored === undefined) return new Map();
+  const value: unknown = await stored.json();
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("The list of files prepared for offline use couldn't be read.");
+  }
+  return new Map(Object.entries(value).map(([world, urls]) => [world, [...seenList(urls)]]));
+}
+
+function keepPrepared(world: string, urls: readonly string[], replace: boolean): Promise<void> {
+  const write = preparedWrites.then(async () => {
+    const prepared = await readPrepared();
+    const before = replace ? [] : (prepared.get(world) ?? []);
+    prepared.set(world, [...new Set([...before, ...urls])]);
+    const cache = await caches.open(PREPARED_CACHE);
+    await cache.put(preparedLedger, new Response(JSON.stringify(Object.fromEntries(prepared))));
+  });
+  preparedWrites = write.catch(() => undefined);
+  return write;
+}
+
 async function boundData(previous: string | undefined): Promise<void> {
+  const prepared = [...(await readPrepared()).values()].flat();
   const data = await caches.open(DATA_CACHE);
   const entries = await data.keys();
   const current = await buildReads();
@@ -331,7 +359,7 @@ async function boundData(previous: string | undefined): Promise<void> {
     await writeLedger(SHELL_CACHE, current);
     return;
   }
-  const kept = new Set([...current, ...(earlier ?? [])]);
+  const kept = new Set([...current, ...(earlier ?? []), ...prepared]);
   await writeLedger(SHELL_CACHE, current);
   await Promise.all(
     entries.filter((entry) => !kept.has(entry.url)).map((entry) => data.delete(entry)),
@@ -342,7 +370,9 @@ async function retireOldBuilds(): Promise<void> {
   const shells = (await caches.keys()).filter((name) => name.startsWith(SHELL_PREFIX));
   const older = shells.filter((name) => name !== SHELL_CACHE);
   const previous = older.at(-OLDER_SHELLS_KEPT);
-  await boundData(previous);
+  const cleanup = preparedWrites.then(() => boundData(previous));
+  preparedWrites = cleanup.catch(() => undefined);
+  await cleanup;
   await Promise.all(older.slice(0, -OLDER_SHELLS_KEPT).map((name) => caches.delete(name)));
 }
 
@@ -387,9 +417,33 @@ addEventListener("message", (raw) => {
   const [reply] = event.ports;
   const prepared = preparedUrls(event.data);
   if (prepared !== null && reply !== undefined) {
-    const noted = prepared.length === 0 ? Promise.resolve() : noteReads(prepared);
+    const message = event.data as {
+      readonly prepareOffline: unknown;
+      readonly world?: unknown;
+      readonly replace?: unknown;
+    };
+    let noted: Promise<void> = Promise.resolve();
+    if (typeof message.world === "string") {
+      const requested = seenList(message.prepareOffline);
+      noted =
+        requested.length === prepared.length
+          ? keepPrepared(message.world, prepared, message.replace === true)
+          : Promise.reject(new Error("Some files can't be kept for offline use."));
+    }
     event.waitUntil(
-      noted.then(() => reply.postMessage({ cache: SHELL_CACHE, shell: [...shellUrls] }, [])),
+      noted.then(
+        () => reply.postMessage({ cache: SHELL_CACHE, shell: [...shellUrls] }, []),
+        (error: unknown) =>
+          reply.postMessage(
+            {
+              error:
+                error instanceof Error && error.name === "QuotaExceededError"
+                  ? "This browser's storage for the site is full."
+                  : "The browser couldn't record these files for offline use. Try again.",
+            },
+            [],
+          ),
+      ),
     );
     return;
   }

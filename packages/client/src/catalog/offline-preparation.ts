@@ -22,7 +22,7 @@ import {
   type IClubLibraryRepository,
   type IWorldRepository,
 } from "@brr/storage";
-import { errorText } from "../edit/error-text.ts";
+import { errorText, storageIsFull } from "../edit/error-text.ts";
 import type { IEditor } from "../edit/editor.ts";
 import type { IModelImporter } from "../import/worker-model-importer.ts";
 
@@ -66,6 +66,7 @@ export interface OfflineReport {
   }>;
   readonly missing: ReadonlyArray<OfflineMissing>;
   readonly persistent: boolean;
+  readonly cancelled?: boolean;
 }
 
 export interface OfflinePreparationView {
@@ -74,6 +75,7 @@ export interface OfflinePreparationView {
   readonly downloaded: number;
   readonly report: OfflineReport | null;
   readonly error: string | null;
+  readonly cancelling?: boolean;
 }
 
 export interface IOfflinePreparation {
@@ -81,6 +83,7 @@ export interface IOfflinePreparation {
   subscribe(listener: () => void): () => void;
   check(): Promise<void>;
   download(): Promise<void>;
+  cancel(): void;
 }
 
 export interface OfflinePreparationDeps {
@@ -219,20 +222,52 @@ function shellInfo(value: unknown): ShellInfo | null {
   };
 }
 
-function askWorker(worker: ServiceWorker, urls: readonly string[]): Promise<ShellInfo | null> {
+interface Retention {
+  readonly world: string;
+  readonly urls: readonly string[];
+  readonly replace: boolean;
+}
+
+function askWorker(
+  worker: ServiceWorker,
+  retention?: Retention,
+): Promise<ShellInfo | string | null> {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
-    const finish = (value: ShellInfo | null): void => {
+    const finish = (value: ShellInfo | string | null): void => {
       clearTimeout(timer);
       channel.port1.close();
       resolve(value);
     };
     const timer = setTimeout(() => finish(null), WORKER_REPLY_MS);
     channel.port1.addEventListener("message", (event: MessageEvent<unknown>) => {
-      finish(shellInfo(event.data));
+      const data = event.data;
+      if (
+        typeof data === "object" &&
+        data !== null &&
+        "error" in data &&
+        typeof data.error === "string"
+      ) {
+        finish(data.error);
+      } else {
+        finish(shellInfo(data));
+      }
     });
     channel.port1.start();
-    worker.postMessage({ prepareOffline: urls }, [channel.port2]);
+    try {
+      worker.postMessage(
+        retention === undefined
+          ? { prepareOffline: [] }
+          : {
+              prepareOffline: retention.urls,
+              world: retention.world,
+              replace: retention.replace,
+            },
+        [channel.port2],
+      );
+    } catch (error) {
+      finish(errorText(error));
+    }
   });
 }
 
@@ -273,10 +308,14 @@ async function offlineWorker(
   return download ? activeWorker(registration) : registration.active;
 }
 
-async function network(url: string, reload = false): Promise<Response> {
+const FULL_STORAGE = "This browser's storage for the site is full. Free some space and try again.";
+const CANCELLED = "Download cancelled. Download again to get the remaining files.";
+
+async function network(run: PreparationRun, url: string, reload = false): Promise<Response> {
+  run.requireDownload();
   if (!navigator.onLine) throw new Error("You're offline. Connect to the internet and try again.");
   const response = await fetch(url, {
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT_MS), run.stopping.signal]),
     ...(reload ? { cache: "reload" as const } : {}),
   });
   if (!response.ok) throw new Error(`The server answered ${response.status}.`);
@@ -287,9 +326,13 @@ class PreparationRun {
   readonly entries = new Map<string, Entry>();
   private readonly running = new Map<string, Promise<Uint8Array | null>>();
   readonly dataUrls = new Set<string>();
+  readonly stopping = new AbortController();
   worker: ServiceWorker | null = null;
+  shell: ShellInfo | null = null;
   checked = 0;
   downloaded = 0;
+  cancelled = false;
+  stopped: string | null = null;
 
   private constructor(
     readonly deps: OfflinePreparationDeps,
@@ -307,6 +350,25 @@ class PreparationRun {
     const data = await caches.open(DATA_CACHE);
     const cached = new Set((await data.keys()).map((request) => request.url));
     return new PreparationRun(deps, download, data, cached, progress);
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    this.stop(CANCELLED);
+  }
+
+  stop(reason: string): void {
+    this.stopped ??= reason;
+    this.stopping.abort();
+  }
+
+  requireDownload(): void {
+    if (this.stopped !== null) throw new Error(this.stopped);
+  }
+
+  failure(error: unknown): string {
+    if (storageIsFull(error)) this.stop(FULL_STORAGE);
+    return this.stopped ?? errorText(error);
   }
 
   mark(id: string, group: OfflineGroup, name: string, kept: boolean, reason = ""): void {
@@ -333,16 +395,18 @@ class PreparationRun {
         const bytes = new Uint8Array(await response.arrayBuffer());
         if (await this.valid(wanted, bytes)) return bytes;
       }
-      if (this.download) {
-        await this.data.delete(wanted.url);
-        this.cached.delete(wanted.url);
-      }
+      if (this.download) await this.data.delete(wanted.url);
+      this.cached.delete(wanted.url);
     }
+    return (await this.asset(wanted)) ?? null;
+  }
+
+  private async asset(wanted: Wanted): Promise<Uint8Array | undefined> {
     for (const key of wanted.keys) {
       const bytes = await this.deps.assets.get(key).catch(() => undefined);
       if (bytes !== undefined && (await this.valid(wanted, bytes))) return bytes;
     }
-    return null;
+    return undefined;
   }
 
   async bytes(wanted: Wanted): Promise<Uint8Array | null> {
@@ -372,13 +436,20 @@ class PreparationRun {
     const entry = this.entries.get(wanted.url);
     if (entry === undefined) return null;
     try {
+      if (this.cancelled) throw new Error(CANCELLED);
       let bytes = await this.stored(wanted);
+      if (bytes !== null && !this.cached.has(wanted.url)) {
+        this.requireDownload();
+        await this.data.put(wanted.url, new Response(new Uint8Array(bytes), { status: 200 }));
+        this.cached.add(wanted.url);
+      }
       if (bytes === null && this.download) {
-        const response = await network(wanted.url);
+        const response = await network(this, wanted.url);
         bytes = new Uint8Array(await response.arrayBuffer());
         if (!(await this.valid(wanted, bytes))) {
           throw new Error("The downloaded file is damaged. Try again.");
         }
+        if (this.stopped !== null) throw new Error(this.stopped);
         const headers = new Headers();
         const type = response.headers.get("content-type");
         if (type !== null) headers.set("content-type", type);
@@ -393,11 +464,13 @@ class PreparationRun {
         entry.kept = true;
         entry.reason = "";
         if (this.cached.has(wanted.url)) this.dataUrls.add(wanted.url);
+      } else if (this.stopped !== null) {
+        entry.reason = this.stopped;
       }
       return bytes;
     } catch (error) {
       entry.kept = false;
-      entry.reason = errorText(error);
+      entry.reason = this.failure(error);
       return null;
     } finally {
       this.checked++;
@@ -435,13 +508,25 @@ class PreparationRun {
   }
 
   async verify(): Promise<void> {
-    const keys = new Set((await this.data.keys()).map((request) => request.url));
-    for (const url of this.dataUrls) {
-      if (keys.has(url)) continue;
+    const removed = (url: string): void => {
       const entry = this.entries.get(url);
-      if (entry !== undefined) {
+      if (entry !== undefined && entry.kept) {
         entry.kept = false;
         entry.reason = "The browser removed this file. Download it again.";
+      }
+    };
+    const keys = new Set((await this.data.keys()).map((request) => request.url));
+    for (const url of this.dataUrls) {
+      if (!keys.has(url)) removed(url);
+    }
+    if (this.shell !== null) {
+      const shell = (await caches.has(this.shell.cache))
+        ? new Set(
+            (await (await caches.open(this.shell.cache)).keys()).map((request) => request.url),
+          )
+        : new Set<string>();
+      for (const url of this.shell.shell) {
+        if (!shell.has(url)) removed(url);
       }
     }
   }
@@ -480,8 +565,10 @@ async function prepareEditor(run: PreparationRun): Promise<void> {
     if (run.worker === null) {
       throw new Error("The editor hasn't been saved for offline use yet.");
     }
-    const info = await askWorker(run.worker, []);
+    const info = await askWorker(run.worker);
+    if (typeof info === "string") throw new Error(info);
     if (info === null) throw new Error("The editor didn't answer. Reload the page and try again.");
+    run.shell = info;
     const cache = await caches.open(info.cache);
     const kept = new Set((await cache.keys()).map((request) => request.url));
     await parallel(info.shell, async (url) => {
@@ -493,12 +580,13 @@ async function prepareEditor(run: PreparationRun): Promise<void> {
       run.mark(url, "editor", name, false, "Not downloaded yet.");
       if (!run.download) return;
       try {
-        const response = await network(url, true);
+        const response = await network(run, url, true);
+        run.requireDownload();
         await cache.put(url, response);
         run.mark(url, "editor", name, true);
         run.downloaded++;
       } catch (error) {
-        run.mark(url, "editor", name, false, errorText(error));
+        run.mark(url, "editor", name, false, run.failure(error));
       }
     });
   } catch (error) {
@@ -578,27 +666,30 @@ async function readWorld(run: PreparationRun, id: string | null): Promise<WorldF
 async function readClub(
   run: PreparationRun,
 ): Promise<ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array }>> {
-  const club = await run.deps.club.read();
-  if (!club.ok) {
-    run.mark("club", "models", "Club library", false, "The club library couldn't be read.");
-    return [];
-  }
-  if (club.value === null) return [];
   const models: { name: string; bytes: Uint8Array }[] = [];
-  for (const entry of club.value.entries) {
-    const bytes = await run.deps.club.bytes(entry.sha256);
-    const id = `club:${entry.sha256}`;
-    run.mark(
-      id,
-      "models",
-      entry.path,
-      bytes !== null,
-      bytes === null ? "This club file is missing. Open the club folder again." : "",
-    );
-    if (bytes !== null && entry.kind === "model") models.push({ name: entry.path, bytes });
-    if (bytes !== null && entry.kind === "kit") {
-      await addKit(run, id, entry.path, bytes, models);
+  try {
+    const club = await run.deps.club.read();
+    if (!club.ok) {
+      run.mark("club", "models", "Club library", false, "The club library couldn't be read.");
+    } else if (club.value !== null) {
+      for (const entry of club.value.entries) {
+        const bytes = await run.deps.club.bytes(entry.sha256);
+        const id = `club:${entry.sha256}`;
+        run.mark(
+          id,
+          "models",
+          entry.path,
+          bytes !== null,
+          bytes === null ? "This club file is missing. Open the club folder again." : "",
+        );
+        if (bytes !== null && entry.kind === "model") models.push({ name: entry.path, bytes });
+        if (bytes !== null && entry.kind === "kit") {
+          await addKit(run, id, entry.path, bytes, models);
+        }
+      }
     }
+  } catch (error) {
+    run.mark("club", "models", "Club library", false, errorText(error));
   }
   for (const kit of await run.deps.worlds.kits()) {
     const id = `kit:${kit.id}`;
@@ -982,6 +1073,8 @@ export class OfflinePreparation implements IOfflinePreparation {
   };
   private readonly listeners = new Set<() => void>();
   private active: Promise<void> | null = null;
+  private current: PreparationRun | null = null;
+  private cancelRequested = false;
 
   constructor(private readonly deps: OfflinePreparationDeps) {}
 
@@ -1006,6 +1099,13 @@ export class OfflinePreparation implements IOfflinePreparation {
     return this.start(true);
   }
 
+  cancel(): void {
+    if (this.active === null || this.state.phase !== "downloading") return;
+    this.cancelRequested = true;
+    this.current?.cancel();
+    this.update({ cancelling: true });
+  }
+
   private update(change: Partial<OfflinePreparationView>): void {
     this.state = { ...this.state, ...change };
     for (const listener of this.listeners) listener();
@@ -1013,20 +1113,24 @@ export class OfflinePreparation implements IOfflinePreparation {
 
   private start(download: boolean): Promise<void> {
     const previous = this.state.report;
+    this.cancelRequested = false;
+    this.current = null;
     this.update({
       phase: download ? "downloading" : "checking",
       checked: 0,
       downloaded: 0,
       error: null,
+      cancelling: false,
       report: previous?.worldId === this.deps.editor.snapshot().world?.id ? previous : null,
     });
     const active = this.execute(download)
-      .then((report) => this.update({ phase: "idle", report }))
+      .then((report) => this.update({ phase: "idle", report, cancelling: false }))
       .catch((error: unknown) =>
-        this.update({ phase: "idle", report: null, error: errorText(error) }),
+        this.update({ phase: "idle", report: null, error: errorText(error), cancelling: false }),
       )
       .finally(() => {
         this.active = null;
+        this.current = null;
       });
     this.active = active;
     return active;
@@ -1059,14 +1163,45 @@ export class OfflinePreparation implements IOfflinePreparation {
       this.update({ checked: run.checked, downloaded: run.downloaded });
     });
 
+    this.current = run;
+    if (this.cancelRequested) run.cancel();
+
     await prepareEditor(run);
     const world = await readWorld(run, id);
     const club = await readClub(run);
     const library = await prepareLibrary(run);
     await prepareModels(run, library, [...world.models, ...club, ...library.customSources]);
 
+    if (run.cancelled) {
+      run.mark("download-cancelled", "library", "Download", false, CANCELLED);
+    } else if (run.stopped !== null) {
+      run.mark("storage-full", "library", "Device storage", false, run.stopped);
+    }
+
     if (run.worker !== null) {
-      await askWorker(run.worker, [...run.dataUrls]);
+      const complete = [...run.entries.values()].every((entry) => entry.kept);
+      const retained = await askWorker(run.worker, {
+        world: id ?? "",
+        urls: [...run.dataUrls],
+        replace: complete,
+      });
+      if (retained === null || typeof retained === "string") {
+        run.mark(
+          "retention",
+          "editor",
+          "Keeping files for offline use",
+          false,
+          retained ?? "The editor didn't confirm that these files will be kept. Try again.",
+        );
+      } else if (run.shell !== null && retained.cache !== run.shell.cache) {
+        run.mark(
+          "retention",
+          "editor",
+          "Keeping files for offline use",
+          false,
+          "The editor was updated during this download. Check again.",
+        );
+      }
     }
     await run.verify();
 
@@ -1106,6 +1241,14 @@ export class OfflinePreparation implements IOfflinePreparation {
       };
     }).filter((group) => group.total > 0);
     const persistent = (await navigator.storage?.persisted?.().catch(() => false)) ?? false;
+    if (run.cancelled && !missing.some((item) => item.id === "download-cancelled")) {
+      missing.push({
+        id: "download-cancelled",
+        group: "library",
+        name: "Download",
+        reason: CANCELLED,
+      });
+    }
     return {
       worldId: id,
       worldName: initial.world?.name ?? "",
@@ -1113,6 +1256,7 @@ export class OfflinePreparation implements IOfflinePreparation {
       groups,
       missing,
       persistent,
+      ...(run.cancelled ? { cancelled: true } : {}),
     };
   }
 }

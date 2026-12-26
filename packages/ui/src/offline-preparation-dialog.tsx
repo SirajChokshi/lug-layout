@@ -73,10 +73,13 @@ export function OfflinePreparationDialog({
   };
 
   let status: string;
-  if (view.phase === "checking") status = "Checking what's saved on this device…";
+  if (view.cancelling === true) status = "Cancelling download…";
+  else if (view.phase === "checking") status = "Checking what's saved on this device…";
   else if (view.phase === "downloading")
     status = `Downloading… ${integer.format(view.downloaded)} files downloaded, ${integer.format(view.checked)} checked.`;
   else if (view.error !== null) status = "Couldn't check this world.";
+  else if (report?.cancelled === true)
+    status = "Download cancelled. Files already downloaded are still saved on this device.";
   else if (changed)
     status = `${name} has unsaved changes. Download again to save them for offline use.`;
   else if (ready) status = `${name} is ready for offline use.`;
@@ -113,6 +116,11 @@ export function OfflinePreparationDialog({
           <p className="offline-preparation-status" role="status">
             {status}
           </p>
+          {view.phase === "downloading" && (
+            <p className="world-list-note">
+              You can close this dialog and the download will continue.
+            </p>
+          )}
           {view.error !== null && <p className="offline-preparation-error">{view.error}</p>}
           {report !== null && (
             <ul className="offline-preparation-groups" aria-label="Offline contents">
@@ -162,6 +170,16 @@ export function OfflinePreparationDialog({
           </p>
         </div>
         <div className="offline-preparation-actions">
+          {view.phase === "downloading" && (
+            <button
+              type="button"
+              data-action="cancel-offline"
+              disabled={view.cancelling === true}
+              onClick={() => preparation.cancel()}
+            >
+              Cancel download
+            </button>
+          )}
           <button
             type="button"
             data-action="check-offline"

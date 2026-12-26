@@ -86,3 +86,39 @@ test("a builder prepares a world and its library, retries a failed download, and
     timeout: 180_000,
   });
 });
+
+test("a builder cancels an offline download and retries it", async ({ page, context }) => {
+  await EditorPage.openStarter(page, "train-loop");
+  await chooseFromFileMenu(page, "prepare-offline");
+  const dialog = page.getByRole("dialog", { name: "Prepare for offline use" });
+  await expect(dialog.getByRole("status")).toContainText("isn't ready for offline use", {
+    timeout: 180_000,
+  });
+
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  let holding = true;
+  await context.route("**/bundle/standard/model-*.json", async (route) => {
+    if (holding) await held;
+    await route.fallback().catch(() => undefined);
+  });
+
+  await dialog.getByRole("button", { name: /Download for offline use|Retry download/ }).click();
+  await expect(dialog.getByRole("button", { name: "Cancel download" })).toBeVisible();
+  await expect(dialog.getByRole("status")).toContainText(/Downloading… [1-9]/u, {
+    timeout: 180_000,
+  });
+  await dialog.getByRole("button", { name: "Cancel download" }).click();
+  await expect(dialog.getByRole("status")).toContainText("Download cancelled", {
+    timeout: 60_000,
+  });
+  await expect(dialog).toHaveAttribute("data-offline-ready", "false");
+
+  holding = false;
+  release();
+  await context.unrouteAll({ behavior: "ignoreErrors" });
+  await dialog.getByRole("button", { name: "Retry download" }).click();
+  await expect(dialog.getByRole("status")).toContainText("is ready for offline use", {
+    timeout: 300_000,
+  });
+  await expect(dialog).toHaveAttribute("data-offline-ready", "true");
+});
