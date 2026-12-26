@@ -22,9 +22,12 @@ function pinned(id: string): LibraryBakePart {
 class Asked implements PartConnectorSource {
   readonly files: string[] = [];
   readonly connectors: string[] = [];
+  readonly lookups: ReadonlyArray<string>[] = [];
   readonly records = {
-    lookup: async (ids: ReadonlyArray<string>) =>
-      new Map(ids.filter((id) => id !== "ldraw:unpinned").map((id) => [id, pinned(id)])),
+    lookup: async (ids: ReadonlyArray<string>) => {
+      this.lookups.push(ids);
+      return new Map(ids.filter((id) => id !== "ldraw:unpinned").map((id) => [id, pinned(id)]));
+    },
     bytes: async (file: string) => {
       this.files.push(file);
       if (file === "broken.glb") throw new Error("offline");
@@ -75,7 +78,7 @@ it("fetches the files every pick's studs need, before any part is picked", async
   });
 });
 
-it("asks once for the records an import of each model reads, in the models' order, whatever fails", async () => {
+it("asks once for the records an import of each model reads, in the models' order and for small models together, whatever fails", async () => {
   const asked = new Asked();
   const prefetch = new RecordPrefetch(
     compiler,
@@ -89,8 +92,9 @@ it("asks once for the records an import of each model reads, in the models' orde
   await prefetch.models(["bundled.dat broken.dat", "broken.dat inline.dat unpinned.dat"]);
   await vi.waitFor(() => expect(asked.connectors).toHaveLength(4));
 
-  expect({ files: asked.files, connectors: asked.connectors }).toEqual({
+  expect({ files: asked.files, connectors: asked.connectors, lookups: asked.lookups }).toEqual({
     files: ["bundled.bin", "broken.glb", "broken.bin", "official.glb", "official.bin"],
     connectors: ["ldraw:bundled", "ldraw:broken", "ldraw:official", "ldraw:unpinned"],
+    lookups: [["ldraw:bundled", "ldraw:broken", "ldraw:official", "ldraw:unpinned"]],
   });
 });
