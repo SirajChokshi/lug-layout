@@ -5421,6 +5421,13 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly replacementSearchIds: number[] = [];
   private replacementSearchCount = 0;
 
+  private clearReplacementSearch(): void {
+    for (let i = 0; i < this.replacementSearchCount; i++) {
+      const id = this.replacementSearchIds[i];
+      if (id !== undefined && this.search.has(id)) this.search.remove(id);
+    }
+  }
+
   private replacementSearchId(): number {
     return this.pooledSearchId(this.replacementSearchIds, this.replacementSearchCount++);
   }
@@ -7094,6 +7101,7 @@ export class Editor implements IEditor, IEditedWorld {
     const replaced: PlacedModel[] = [];
     const kept: KeptCopyView[] = [];
     const standing = new Map<PlacedModel, SupportRider>();
+    this.clearReplacementSearch();
     this.replacementSearchCount = 0;
     try {
       for (const copy of copies) {
@@ -7155,7 +7163,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.keepStrandedReplacements(replaced, kept, standing, offered);
     } finally {
-      for (const { searchId } of standing.values()) this.search.remove(searchId);
+      this.clearReplacementSearch();
     }
     return { replaced, kept };
   }
