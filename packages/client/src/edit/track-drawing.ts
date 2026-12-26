@@ -4201,6 +4201,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
         fitMissed: (anchor, entry) => this.kernel.trackFitMiss(anchor, entry, straightStuds),
         branchSide: (asked) => this.engine().trackBranchSide(asked),
+        shortCrossingApproach: (stroke, crossing) =>
+          this.engine().drag.shortCrossingApproach(stroke, crossing),
         beside: (placement) => placement < this.graph.placementCount,
         frameOf: (placement) =>
           placement < 0 ? WORLD_TRACK_FRAME : this.combined.frame(placement),
