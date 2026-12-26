@@ -215,6 +215,7 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
   const needsAttention =
     storageWarnings.length > 0 ||
     failedSave ||
+    world?.save === "deleted" ||
     snapshot.importRetry !== null ||
     openingFile !== null ||
     retriesWorld;
