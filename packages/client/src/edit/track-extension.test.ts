@@ -19,6 +19,7 @@ function siteWithAKinkInTheMiddle(): ExtensionSite {
       return unused();
     },
     endPoses: () => ends,
+    joinTargets: unused,
     endMayJoin: (end) => !KINKED.has(end),
     joinedEnd: unused,
     closure: unused,

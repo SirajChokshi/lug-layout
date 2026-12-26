@@ -508,6 +508,50 @@ test("the gap in a user's own 9V file is offered as a one-click close that names
   expect(await editor.laidTrack()).toEqual(laid);
 });
 
+test("a user's two imported parallel lines are offered a half circle at each end, and closing both makes a loop", async ({
+  page,
+}) => {
+  const lift = await undersideBelowOriginLdu(STRAIGHT_FILE.replace(".dat", ""));
+  const file = test.info().outputPath("my-two-lines.ldr");
+  await writeFile(
+    file,
+    [
+      "0 My two lines",
+      ...[0, 2 * R40_LDU].flatMap((z) =>
+        [-RUN_HALF_SPAN_LDU, RUN_HALF_SPAN_LDU].map((x) =>
+          ldrawLine(
+            {
+              color: "16",
+              position: [x, -lift, z - R40_LDU],
+              matrix: IDENTITY,
+              file: STRAIGHT_FILE,
+            },
+            LDRAW_DECIMALS,
+          ),
+        ),
+      ),
+      "",
+    ].join("\n"),
+  );
+  const editor = await importAndPlace(page, file);
+  const modelEnds = await editor.trackEnds();
+  const offers = await editor.loopOffers();
+  expect(modelEnds).toHaveLength(4);
+  expect(offers.map((offer) => offer.pieces)).toEqual([HALF_TURN_CURVES, HALF_TURN_CURVES]);
+
+  await editor.previewLoop(0);
+  const first = await editor.closeLoop(0);
+  expect(first).toEqual({ pieces: HALF_TURN_CURVES, openEnds: 2, joins: 11, lastCommit: "joined" });
+  expect((await editor.loopOffers()).map((offer) => offer.pieces)).toEqual([HALF_TURN_CURVES]);
+  await editor.closeLoop(0);
+  expect(await editor.trackEnds()).toEqual([]);
+
+  await editor.undo();
+  await editor.undo();
+  expect(await editor.laidTrack()).toEqual([]);
+  expect(await editor.trackEnds()).toEqual(modelEnds);
+});
+
 test("a curve turned 0.1° off the field is reported and nothing joins it", async ({ page }) => {
   const { text, pieces } = await layout(
     "off-field-curve",
