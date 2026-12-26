@@ -1,6 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import type { ItemSize } from "../edit/size-labels.ts";
 import { describe, expect, it } from "vitest";
+import type { CatalogRow } from "../catalog/catalog-results.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
@@ -10,7 +11,12 @@ import type { MatchQuality } from "../catalog/search-text.ts";
 import { AssemblyIndex } from "../catalog/set-assemblies.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import type { NamedGroup, PlacedCopy } from "../edit/editor.ts";
-import { searchPalette, type PaletteResult, type PaletteSources } from "./command-search.ts";
+import {
+  itemsNotListedAsParts,
+  searchPalette,
+  type PaletteResult,
+  type PaletteSources,
+} from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
 function studField(wide: number, deep: number): ItemSize {
@@ -126,8 +132,9 @@ const NO_SETS = {
   assemblies: new AssemblyIndex([]),
   sets: { query: "", hits: [] },
 };
-const AS_TYPED: Pick<PaletteSources, "understood"> = {
+const AS_TYPED: Pick<PaletteSources, "understood" | "closest"> = {
   understood: (query) => query,
+  closest: () => [],
 };
 const LIBRARY_GREEN = { code: 2, name: "Green", rgb: "#00852B" };
 const TREE: LibraryPartHit = {
@@ -542,11 +549,64 @@ describe("palette search", () => {
         placed.filter((copy) => copy.name !== null && named(copy.name)),
       groups: (named: (name: string) => boolean) => groups.filter((group) => named(group.name)),
       understood: () => LibraryQuery.parse("tree"),
+      closest: () => [],
     };
     const results = searchPalette("tre", sources);
 
     expect(results.map(name)).toContain("part:3470");
     expect(results.filter((result) => result.kind === "placed").map(name)).toHaveLength(1);
     expect(results.map(name)).toContain("group:Tre (3)");
+  });
+
+  it("lists the closest matches last and marks them, once each, and only when few rows match every word", () => {
+    const treeRow: CatalogRow = { kind: "part", key: "part:3470", quality: "exact", hit: TREE };
+    const sources = {
+      ...NO_SETS,
+      catalog,
+      index,
+      recent: [],
+      remote: SERVER_OFF,
+      library: NO_PARTS,
+      enabled: () => true,
+      placed: () => [],
+      groups: () => [],
+      understood: (query: LibraryQuery) => query,
+      closest: (_query: LibraryQuery, listed: ReadonlyArray<CatalogRow>) =>
+        [treeRow].filter(({ key }) => !listed.some((row) => row.key === key)),
+    };
+    const listed = (query: string, library = NO_PARTS) =>
+      searchPalette(query, { ...sources, library }).map(
+        (result) => `${name(result)}${result.closest === true ? " (closest)" : ""}`,
+      );
+    const manyParts = Array.from({ length: 8 }, (_, nth) => ({
+      ...TREE,
+      part: { ...TREE.part, id: `tree-${nth}` },
+    }));
+
+    expect(listed("lovely tree")).toEqual(["part:3470 (closest)"]);
+    expect(listed("crossroads").at(-1)).toBe("part:3470 (closest)");
+    expect(listed("tree", { query: "tree", hits: [TREE], offered: [] })).not.toContain(
+      "part:3470 (closest)",
+    );
+    expect(listed("tree", { query: "tree", hits: manyParts, offered: [] })).not.toContain(
+      "part:3470 (closest)",
+    );
+
+    const [green] = itemsNotListedAsParts(
+      index,
+      index.search(LibraryQuery.parse("4186"), "all"),
+      [],
+    );
+    if (green === undefined) throw new Error("the catalog has no part 4186");
+    const fromServer = searchPalette("lovely baseplate", {
+      ...sources,
+      remote: served("lovely baseplate", ["ldraw:4186@2"]),
+      closest: () => [{ kind: "item", key: "item:ldraw:4186", ...green }, treeRow],
+    });
+
+    expect(fromServer.map((result) => [name(result), result.closest === true])).toEqual([
+      ["ldraw:4186@2", false],
+      ["part:3470", true],
+    ]);
   });
 });
