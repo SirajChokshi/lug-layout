@@ -23220,7 +23220,12 @@ export class Editor implements IEditor, IEditedWorld {
         ...(color === undefined ? {} : { color }),
       };
     });
-    return { placements, track, placed: creditsOf(placeablesOf(models)) };
+    return {
+      placements,
+      track,
+      placed: creditsOf(placeablesOf(models)),
+      laysThirdParty: (this.trackWorld.drawing()?.thirdPartyIssues(track) ?? []).length > 0,
+    };
   }
 
   private unheldInPlan(planName: string, members: ReadonlyArray<PlacedModel>): Issue | null {
