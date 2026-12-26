@@ -321,6 +321,7 @@ import {
 import { importGapItems } from "../bom/import-gaps.ts";
 import { tablesBroughtBy } from "../bom/brought-tables.ts";
 import { builderOf } from "../bom/builders.ts";
+import { ListRevision } from "../bom/list-revision.ts";
 import { ShoppingListBuilder, type ShoppingList } from "../bom/shopping-list.ts";
 import { colorNamer } from "../catalog/palette-index.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
@@ -1997,13 +1998,19 @@ function vehicleRefs({ refId, coupled }: ConsistPose): ReadonlyArray<number> {
   return [refId, ...coupled.map((vehicle) => vehicle.refId)];
 }
 
+function inKeyOrder<Key extends number | string, Value>(
+  counts: ReadonlyMap<Key, Value>,
+): ReadonlyMap<Key, Value> {
+  return new Map([...counts].toSorted(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 function summedCounts(
   a: ReadonlyMap<number, number>,
   b: ReadonlyMap<number, number>,
-): Map<number, number> {
+): ReadonlyMap<number, number> {
   const sum = new Map(a);
   for (const [refId, count] of b) sum.set(refId, (sum.get(refId) ?? 0) + count);
-  return sum;
+  return inKeyOrder(sum);
 }
 
 interface ScopedBom {
@@ -3527,6 +3534,7 @@ interface HeldLeftOut {
 }
 
 const NO_LEFT_OUT: ReadonlyArray<LeftOutPieceV2> = [];
+const NO_PIECE_COUNTS: ReadonlyMap<string, number> = new Map();
 const NO_STATIONS: ReadonlyArray<StationRecordV1> = [];
 const NO_STATION_ROUTES: ReadonlyArray<StationRouteV1> = [];
 const NO_INNER_GROUPS: ReadonlyArray<GroupRecordV2> = [];
@@ -4726,6 +4734,7 @@ export class Editor implements IEditor, IEditedWorld {
   );
   private readonly movedPlanPieces = new MovedPlanPieces();
   private readonly placedCounts = new PlacedCounts();
+  private readonly worldList = new ListRevision();
   private partsRevision = 0;
   private placedRevision = 0;
   private readonly placeableItemParts = new WeakMap<Placeable, ItemParts>();
@@ -18119,9 +18128,45 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   bomRevision(kind: BomScope["kind"]): string {
+    if (kind === "world") {
+      return `${this.worldList.after(this.partsRevision, () => this.worldListFacts())}`;
+    }
     return kind === "selection"
       ? `${this.partsRevision} ${this.selectionRevision}`
       : `${this.partsRevision}`;
+  }
+
+  private worldListFacts(): ReadonlyArray<unknown> {
+    const placeables = this.catalog.placeables();
+    const factsOf = (counts: ReadonlyMap<number, number>): ReadonlyArray<unknown> =>
+      [...inKeyOrder(counts)].flatMap(([refId, count]) => {
+        const placeable = placeables[refId];
+        if (!placeable) return [refId, count];
+        return [
+          refId,
+          count,
+          placeable,
+          this.catalog.shortName(placeable),
+          this.catalog.notDrawn(placeable),
+          this.catalog.importGaps(placeable),
+          this.catalog.lsynth(placeable),
+        ];
+      });
+    const vehicles = new Map<number, number>();
+    for (const { pose } of this.consists.consists()) {
+      for (const refId of vehicleRefs(pose)) vehicles.set(refId, (vehicles.get(refId) ?? 0) + 1);
+    }
+    const pieces = this.trackWorld.drawing()?.pieceCounts() ?? NO_PIECE_COUNTS;
+    return [
+      this.worldName(),
+      this.catalogItems,
+      this.leftOut,
+      ...this.unloadedLines({ kind: "world" }).flatMap((line) => Object.values(line)),
+      ...factsOf(this.placedCounts.of(this.world)),
+      "vehicles",
+      ...factsOf(vehicles),
+      ...[...inKeyOrder(pieces)].flat(),
+    ];
   }
 
   placedPartsRevision(): number {
@@ -18467,9 +18512,11 @@ export class Editor implements IEditor, IEditedWorld {
       colors,
       this.catalogItems,
     );
-    for (const [refId, count] of placed) shopping.addPlaced(this.placeableAt(refId), count);
-    for (const [refId, count] of stock) shopping.addRollingStock(this.placeableAt(refId), count);
-    for (const counts of [placed, stock]) {
+    for (const [refId, count] of inKeyOrder(placed))
+      shopping.addPlaced(this.placeableAt(refId), count);
+    for (const [refId, count] of inKeyOrder(stock))
+      shopping.addRollingStock(this.placeableAt(refId), count);
+    for (const counts of [inKeyOrder(placed), inKeyOrder(stock)]) {
       for (const [refId, count] of counts) {
         for (const [kind, each] of this.trackWorld.modelTrackKinds(this.placeableAt(refId))) {
           shopping.addModelTrackKind(kind, each * count);
@@ -18477,7 +18524,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     const track = this.trackWorld.drawing();
-    for (const { piece, color, count } of pieces.values()) {
+    for (const { piece, color, count } of inKeyOrder(pieces).values()) {
       if (!track) throw new Error(`track piece ${piece} is listed with no track laid`);
       const part = track.pieceByIndex(piece);
       shopping.addLaidTrackKind(part.piece.kind, count);
