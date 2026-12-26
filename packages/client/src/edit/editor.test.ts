@@ -14101,7 +14101,7 @@ function editedWorld(editor: IEditor) {
   };
 }
 
-it("says a plan file is already in the world it was saved from, and still names a different model it would overlap where it opens", async () => {
+it("says a plan file is already in the world it was saved from, says how else to place one that would overlap a different model, and names the two bundles only for unknown track or a model left without support", async () => {
   const saving = await startImportingEditor();
   const cottage = await importUserFile(
     saving.editor,
@@ -14128,10 +14128,35 @@ it("says a plan file is already in the world it was saved from, and still names 
   );
   await placer(blocked.editor, blocked.backend)(shed, 1600, 1600);
   blocked.editor.chooseItem(null);
-  const openedOverShed = await blocked.editor.openPlan({
-    name: saved.fileName,
-    bytes: saved.bytes,
-  });
+  const repository = blocked.container.get(WORLD_REPOSITORY);
+  const archive = await repository.readPlanArchive(saved.bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const { manifest, shards } = archive.value;
+  const fromOlderBundle = {
+    ...archive.value,
+    manifest: { ...manifest, bundleVersion: "older-bundle" },
+  };
+  const unknownTrack = shards.map((shard) => ({
+    ...shard,
+    track: shard.track.map((record) => ({ ...record, ref: "ldraw:74746zz" })),
+  }));
+  const placedAt = (yPlates: number) =>
+    shards.map((shard) => ({
+      ...shard,
+      placements: shard.placements.map((record) => ({ ...record, yPlates })),
+    }));
+  const refusalOf = async (plan: typeof archive.value) => {
+    const bytes = repository.packPlanArchive(plan);
+    await blocked.editor.openPlan({ name: saved.fileName, bytes });
+    return blocked.editor.snapshot().fileError;
+  };
+  const overShed = await refusalOf(fromOlderBundle);
+  const withUnknownTrack = await refusalOf({ ...fromOlderBundle, shards: unknownTrack });
+  const floating = await refusalOf({ ...fromOlderBundle, shards: placedAt(100) });
+  const sunk = await refusalOf({ ...fromOlderBundle, shards: placedAt(-100) });
+  const layers = blocked.container.get(LAYER_SERVICE);
+  layers.setLocked(layers.activeLayer(), true);
+  const onLockedLayer = await refusalOf(fromOlderBundle);
 
   expect({ reopened, error: saving.editor.snapshot().fileError, after }).toEqual({
     reopened: false,
@@ -14140,10 +14165,20 @@ it("says a plan file is already in the world it was saved from, and still names 
     after: before,
   });
   expect(before.poses.length + before.track.length).toBeGreaterThan(1);
-  expect(openedOverShed).toBe(false);
-  expect(blocked.editor.snapshot().fileError).toMatch(
-    /^opening the plan failed: World-1\.plan-1\.brrplan\.zip: my-cottage: overlaps my-shed$/u,
-  );
+  const bundles = String.raw`\(saved with bundle older-bundle; this app has bundle .+\)$`;
+  expect({ overShed, onLockedLayer, withUnknownTrack, floating, sunk }).toEqual({
+    overShed:
+      "Open the plan file: World-1.plan-1.brrplan.zip: my-cottage: overlaps my-shed · open the file in a new world or use File > Add a world or plan file to this world to place it elsewhere",
+    onLockedLayer:
+      'opening the plan failed: World-1.plan-1.brrplan.zip: Layer "Parts" is locked, so nothing can be added to it',
+    withUnknownTrack: expect.stringMatching(
+      new RegExp(`"ldraw:74746zz" isn't a placeable track piece;.* ${bundles}`, "u"),
+    ),
+    floating: expect.stringMatching(
+      new RegExp(`my-cottage: nothing here to rest on ${bundles}`, "u"),
+    ),
+    sunk: expect.stringMatching(new RegExp(`my-cottage: would go below the table ${bundles}`, "u")),
+  });
 }, 240_000);
 
 async function userWorldWithAPlan(factory: IDBFactory) {
