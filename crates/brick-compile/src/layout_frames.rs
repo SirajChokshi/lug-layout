@@ -480,11 +480,96 @@ pub fn layout_frames(pieces: &[Piece]) -> Layout {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OffGridInstance {
+    pub instance: u32,
+    pub at: [i32; 3],
+    pub heading: u8,
+}
+
+const STUD_SIXTEENTHS: i32 = STUD_LDU * 16;
+const HEADING_STEPS: i64 = 16;
+
+fn exact_sixteenths(value: f64) -> Option<i32> {
+    brick_math::identify::sixteenths(value).and_then(|steps| i32::try_from(steps).ok())
+}
+
+fn flat_heading(m: &[f64; 12]) -> Option<u8> {
+    if m[1] != 0.0 || m[4] != 0.0 || m[5] != 1.0 || m[6] != 0.0 || m[9] != 0.0 {
+        return None;
+    }
+    let step = brick_math::zeta16::step_radians();
+    let radians = brick_math::trig::atan2(m[8], m[0]);
+    let heading =
+        brick_math::zeta16::normalize_heading(brick_math::zeta16::js_round(radians / step) as i64);
+    let (sin, cos) = brick_math::trig::sincos(heading as f64 * step);
+    let fits = [m[0] - cos, m[2] + sin, m[8] - sin, m[10] - cos]
+        .iter()
+        .all(|residual| brick_math::identify::identifies(*residual));
+    fits.then(|| u8::try_from(heading.rem_euclid(HEADING_STEPS)).unwrap_or(0))
+}
+
+pub fn off_grid_instances(matrices: &[[f64; 12]]) -> Vec<OffGridInstance> {
+    matrices
+        .iter()
+        .enumerate()
+        .filter_map(|(index, m)| {
+            let heading = flat_heading(m)?;
+            let at = [
+                exact_sixteenths(m[3])?,
+                exact_sixteenths(m[7])?,
+                exact_sixteenths(m[11])?,
+            ];
+            let off =
+                at[X].rem_euclid(STUD_SIXTEENTHS) != 0 || at[Z].rem_euclid(STUD_SIXTEENTHS) != 0;
+            off.then_some(OffGridInstance {
+                instance: u32::try_from(index).ok()?,
+                at,
+                heading,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const BRICK: &str = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+
+    #[test]
+    fn off_grid_instances_record_exact_sixteenths_and_skip_the_rest() {
+        let at = |x: f64, z: f64| [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, -8.0, 0.0, 0.0, 1.0, z];
+        let turned = [0.0, 0.0, 1.0, 10.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0];
+        let recorded = off_grid_instances(&[
+            at(-150.0, 0.0),
+            at(-160.0, 0.0),
+            at(-150.03, 0.0),
+            at(0.0, 2.5),
+            turned,
+        ]);
+        assert_eq!(
+            recorded,
+            vec![
+                OffGridInstance {
+                    instance: 0,
+                    at: [-2400, -128, 0],
+                    heading: 0,
+                },
+                OffGridInstance {
+                    instance: 3,
+                    at: [0, -128, 40],
+                    heading: 0,
+                },
+                OffGridInstance {
+                    instance: 4,
+                    at: [160, 0, 0],
+                    heading: 12,
+                },
+            ]
+        );
+    }
 
     fn piece(plain: Option<Vec3>, framed: Option<(Vec3, Vec3)>) -> Piece {
         Piece {

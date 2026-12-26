@@ -55,6 +55,7 @@ import {
   outlineOutOfReach,
   outlinePlanFindings,
   outlineSeamFindings,
+  outlineCrossesWalls,
   rectsOutOfReach,
 } from "../kernel-track-plan.ts";
 import {
@@ -585,7 +586,7 @@ export function coverageContext(
   return attachCoverage(coverage, kernel);
 }
 
-const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [] };
+const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [], slackLdu: 0 };
 const NO_STANDING_OBSTACLES: ReadonlyArray<StandingObstacle> = [];
 
 function sameEdges(a: Float64Array, b: Float64Array): boolean {
@@ -637,7 +638,7 @@ export function regionContext(region: PlanRegion, kernel: CoverageKernel): PlanR
     },
     coverage,
     seams: coverage.surfacesFinite
-      ? tableSeams(tables, topOfEachTable(tables, joinedTables(region)))
+      ? tableSeams(tables, topOfEachTable(tables, joinedTables(region)), coverage.reachLdu)
       : NO_SEAMS,
     reach: reachable ? reachContext(freeTableEdges(standing, blocking, open), limitLdu) : null,
     reachStanding: reachable
@@ -855,6 +856,7 @@ function crossesSeam(
   seam: number,
   rects: Float64Array,
   count: number,
+  slackLdu = 0,
 ): boolean {
   const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
   const line = seams[seam + EDGE_LINE] ?? Number.NaN;
@@ -870,8 +872,8 @@ function crossesSeam(
     const acrossMax = (alongX ? rects[at + 3] : rects[at + 2]) ?? Number.NaN;
     if (!(alongMin < alongMax && acrossMin < acrossMax)) continue;
     if (!(Math.max(alongMin, from) < Math.min(alongMax, to))) continue;
-    if (acrossMin < line) below = true;
-    if (acrossMax > line) above = true;
+    if (acrossMin < line - slackLdu) below = true;
+    if (acrossMax > line + slackLdu) above = true;
   }
   return below && above;
 }
@@ -895,7 +897,7 @@ function crossesWalls(
   if (fitArm(walls, box, offset) !== FIT_MEASURED) return true;
   return outline === null
     ? rectsFitIssueCount(walls, scratch.occupancy, rects) > 0
-    : outlineOffTable(walls, outline);
+    : outlineCrossesWalls(outline, walls);
 }
 
 export function trackOffTables(
@@ -1000,9 +1002,8 @@ function anyOutlineCrossesAnySeam(
 }
 
 function crossesAnySeam(seams: TableSeams, rects: Float64Array, count: number): boolean {
-  const edges = seams.edges;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (crossesSeam(edges, seam, rects, count)) return true;
+  for (let seam = 0; seam < seams.edges.length; seam += SEAM_FLOATS) {
+    if (crossesSeam(seams.edges, seam, rects, count, seams.slackLdu)) return true;
   }
   return false;
 }
@@ -1014,10 +1015,9 @@ function rowReachFails(
   count: number,
   scratch: CoverageScratch,
 ): boolean {
-  const { coverage } = ctx;
   return outline === null
-    ? rectsOutOfReach(coverage, reach, scratch.occupancy, count)
-    : outlineOutOfReach(coverage, reach, outline);
+    ? rectsOutOfReach(ctx.coverage, reach, scratch.occupancy, count)
+    : count > 0 && outlineOutOfReach(ctx.coverage, reach, outline, scratch.occupancy);
 }
 
 function obstaclesInTheWay(
@@ -1692,7 +1692,7 @@ function footingSeamIssue(
     "seam",
     key,
     label,
-    (seam) => crossesSeam(ctx.seams.edges, seam, footing, count),
+    (seam) => crossesSeam(ctx.seams.edges, seam, footing, count, ctx.seams.slackLdu),
     (seam, sides) => modelMoveClause(ctx, seam, body, sides),
   );
 }
@@ -1704,10 +1704,9 @@ function outlineOffTableIssue(
   outlines: ReadonlyArray<TrackOutline>,
 ): PlanIssue | null {
   const { coverage, region } = ctx;
-  if (!anyOutlineOffTable(coverage, outlines)) return null;
-  const entirelyOffTables = !outlines.some(
-    (outline) => (outlinePlanFindings(outline, coverage, NO_SEAMS.edges) & PLAN_MEETS_TABLE) !== 0,
-  );
+  const found = outlines.map((outline) => outlinePlanFindings(outline, coverage, NO_SEAMS.edges));
+  if (!found.some((flags) => (flags & OFF_TABLE_FLAGS) !== 0)) return null;
+  const entirelyOffTables = !found.some((flags) => (flags & PLAN_MEETS_TABLE) !== 0);
   const limit = `${region.maxOverhangMm} mm`;
   const reach = `${subject} overhangs the tables: part of its outline is more than ${limit} past the edge of every table.`;
   return issue(

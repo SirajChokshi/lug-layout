@@ -15,9 +15,65 @@ export interface BakeFaces {
   readonly sectionSizes: Float64Array;
   readonly sectionLengths: Float64Array;
   readonly pieces: Uint16Array;
+  readonly freeConnectors: ReadonlyArray<FreeConnector>;
+}
+
+export interface FreeConnector {
+  readonly part: number;
+  readonly male: boolean;
+  readonly origin: readonly [number, number, number];
+  readonly axis: readonly [number, number, number];
+  readonly caps: number;
+  readonly slide: boolean;
+  readonly group: string;
+  readonly sections: ReadonlyArray<{
+    readonly code: number;
+    readonly size: number;
+    readonly length: number;
+  }>;
 }
 
 const COORDINATES = 3;
+const GENDER_MALE = 0;
+
+function freeConnectors(parts: ReadonlyArray<PartConnectors | null>): FreeConnector[] {
+  const out: FreeConnector[] = [];
+  parts.forEach((part, index) => {
+    if (part === null) return;
+    for (let f = 0; f < part.freeFace.length; f++) {
+      const k = part.freeFace[f] ?? 0;
+      const from = part.sectionStart[k] ?? 0;
+      const to = from + (part.sectionCount[k] ?? 0);
+      const sections = [];
+      for (let s = from; s < to; s++) {
+        sections.push({
+          code: part.sectionCode[s] ?? 0,
+          size: part.sectionSize[s] ?? 0,
+          length: part.sectionLength[s] ?? 0,
+        });
+      }
+      out.push({
+        part: index,
+        male: (part.gender[k] ?? GENDER_MALE) === GENDER_MALE,
+        origin: [
+          part.freeOrigin[f * COORDINATES] ?? 0,
+          part.freeOrigin[f * COORDINATES + 1] ?? 0,
+          part.freeOrigin[f * COORDINATES + 2] ?? 0,
+        ],
+        axis: [
+          part.freeAxis[f * COORDINATES] ?? 0,
+          part.freeAxis[f * COORDINATES + 1] ?? 0,
+          part.freeAxis[f * COORDINATES + 2] ?? 0,
+        ],
+        caps: part.caps[k] ?? 0,
+        slide: (part.slide[k] ?? 0) !== 0,
+        group: part.group[k] ?? "",
+        sections,
+      });
+    }
+  });
+  return out;
+}
 
 function isAxial(part: PartConnectors, connector: number): boolean {
   return (part.axis[connector] ?? AXIS_FREE) !== AXIS_FREE;
@@ -103,5 +159,6 @@ export function bakeFaces(
     sectionSizes,
     sectionLengths,
     pieces,
+    freeConnectors: freeConnectors(parts),
   };
 }

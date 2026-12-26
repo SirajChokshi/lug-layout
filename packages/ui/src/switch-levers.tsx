@@ -4,6 +4,7 @@ import {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   type ITrainPlay,
+  type PlayStationView,
   type PlaySwitchView,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
@@ -245,6 +246,120 @@ function Lever({
         </text>
       )}
     </g>
+  );
+}
+
+const STATION_WIDTH_PX = 24;
+const STATION_HEIGHT_PX = 24;
+
+function StationMark({
+  play,
+  view,
+}: {
+  readonly play: ITrainPlay;
+  readonly view: PlayStationView;
+}) {
+  const remove = (): void => play.removeStation(view.index);
+  const onKeyDown = (event: KeyboardEvent<SVGGElement>): void => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    remove();
+  };
+  return (
+    <g
+      className="station-mark"
+      data-station={view.index}
+      role="button"
+      tabIndex={0}
+      aria-label={`Station ${view.index + 1}`}
+      transform="translate(0 0)"
+      visibility="hidden"
+      onClick={remove}
+      onKeyDown={onKeyDown}
+    >
+      <title>{`Station ${view.index + 1}. Click to remove it.`}</title>
+      <line className="switch-lever-stem" y2={-LEVER_RISE_PX} />
+      <rect
+        className="station-mark-board"
+        x={-STATION_WIDTH_PX / 2}
+        y={-LEVER_RISE_PX - STATION_HEIGHT_PX / 2}
+        width={STATION_WIDTH_PX}
+        height={STATION_HEIGHT_PX}
+        rx={3}
+      />
+      <text className="station-mark-label" y={-LEVER_RISE_PX}>
+        {view.index + 1}
+      </text>
+    </g>
+  );
+}
+
+function placeStations(
+  play: ITrainPlay,
+  layer: SVGSVGElement,
+  count: number,
+  points: Float64Array,
+  placed: Array<PlacedLabel | null>,
+  box: LayerBox,
+): void {
+  play.projectStations(points);
+  const nodes = layer.children;
+  for (let i = 0; i < count; i++) {
+    const node = nodes[i];
+    let mark = placed[i] ?? null;
+    if (mark?.node !== node) {
+      mark = placedLabel(node);
+      placed[i] = mark;
+    }
+    if (!mark) continue;
+    const o = i * PROJECTION_FLOATS;
+    const visible = points[o + PROJECTED_IN_VIEW] === 1;
+    if ((mark.node.getAttribute("visibility") === "visible") !== visible) {
+      mark.node.setAttribute("visibility", visible ? "visible" : "hidden");
+    }
+    if (!visible) continue;
+    mark.translate.setTranslate(
+      (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * box.width,
+      ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * box.height,
+    );
+  }
+}
+
+export function StationMarks({ play }: { readonly play: ITrainPlay }) {
+  const { status, stations } = usePlaySnapshot(play);
+  const layerRef = useRef<SVGSVGElement>(null);
+  const count = status === "running" ? stations.length : 0;
+  useEffect(() => {
+    const layer = layerRef.current;
+    if (!layer || count === 0) return;
+    const points = new Float64Array(count * PROJECTION_FLOATS);
+    const placed: Array<PlacedLabel | null> = [];
+    const box: LayerBox = { left: 0, top: 0, width: 0, height: 0, hitRadius: LEVER_HIT_RADIUS_PX };
+    measureLayer(layer, box);
+    const resized = new ResizeObserver(() => measureLayer(layer, box));
+    resized.observe(layer);
+    let frame = 0;
+    const tick = (): void => {
+      placeStations(play, layer, count, points, placed, box);
+      frame = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => {
+      cancelAnimationFrame(frame);
+      resized.disconnect();
+    };
+  }, [play, count]);
+  if (count === 0) return null;
+  return (
+    <svg className="switch-levers" ref={layerRef} role="group" aria-label="Stations">
+      {stations.map((view) =>
+        view.gone ? (
+          <g key={view.id} data-station-gone={view.id} visibility="hidden" />
+        ) : (
+          <StationMark key={view.id} play={play} view={view} />
+        ),
+      )}
+    </svg>
   );
 }
 

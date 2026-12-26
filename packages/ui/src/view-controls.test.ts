@@ -1,4 +1,11 @@
-import { EDITOR, EDITOR_CAMERA, commandSpec, mainThreadModules } from "@brr/client";
+import {
+  EDITOR,
+  EDITOR_CAMERA,
+  PLAN_TRACK_HEIGHTS,
+  TRAIN_PLAY,
+  commandSpec,
+  mainThreadModules,
+} from "@brr/client";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
@@ -20,6 +27,8 @@ it("names the zoom menu's item for framing the selection after the command it ru
     createElement(ViewControls, {
       editor: container.get(EDITOR),
       camera: container.get(EDITOR_CAMERA),
+      trackHeights: container.get(PLAN_TRACK_HEIGHTS),
+      play: container.get(TRAIN_PLAY),
       snapshot: container.get(EDITOR).snapshot(),
       compact: false,
       showcaseOn: false,
