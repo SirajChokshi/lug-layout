@@ -46965,6 +46965,25 @@ it("stops saying what the last lay did once another track tool is chosen, so tra
   expect(toolHints(editor.snapshot()).title).toBe("Next piece: straight");
 }, 180_000);
 
+it("restores the warning about an open end when a drawn run is undone and redone", async () => {
+  const { editor, backend } = await raisedEditor([]);
+  await placer(editor, backend)(ROAD_STRAIGHT, 0, 64 * STUD);
+  await supportChecked(editor);
+  const draw = trackDrawer(editor, backend);
+  draw([0, 16 * STUD], [0, 32 * STUD]);
+  draw([0, 112 * STUD], [0, 96 * STUD]);
+  draw([0, 32 * STUD], [0, 96 * STUD]);
+  const laid = toolHints(editor.snapshot());
+  editor.undo(0);
+  const undone = toolHints(editor.snapshot());
+  editor.redo(0);
+  const redone = toolHints(editor.snapshot());
+
+  expect(laid.title).toBe("Laid, end left open");
+  expect(undone.title).not.toBe("Laid, end left open");
+  expect(redone).toMatchObject({ tone: laid.tone, title: laid.title, detail: laid.detail });
+}, 180_000);
+
 it("forgets how many piers the last run built when a new world opens", async () => {
   const { editor, backend } = await raisedEditor([]);
   editor.chooseItem(TRACK_ITEM_ID);
