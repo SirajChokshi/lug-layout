@@ -334,6 +334,26 @@ it("names a drawn aisle with the lowest number no aisle has, after the first of 
   ]);
 });
 
+it("a plan file added to a world keeps its name unless a plan there has it, and then takes a numbered copy of it", () => {
+  const { plans } = planService();
+  const { planId } = plans.drawTable(tableRectAt(0));
+  const first = plans.plans().find((plan) => plan.id === planId);
+  if (!first) throw new Error("the plan is gone");
+  const hall = { ...planRecord(first), name: "Club hall" };
+  plans.updatePlan(planId, { name: "Club hall" });
+
+  for (const record of [hall, hall, { ...hall, name: "Station yard" }]) {
+    plans.restore(plans.addition(record).after);
+  }
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual([
+    "Club hall",
+    "Club hall (2)",
+    "Club hall (3)",
+    "Station yard",
+  ]);
+});
+
 const ONE_STUD = 20;
 
 interface TrackRow {
