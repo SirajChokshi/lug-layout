@@ -95,6 +95,7 @@ const NO_PART_FITS = "no part fits there exactly";
 const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
 const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
 const ALONG_TRACK = "the stroke follows the track laid there";
+const TOO_CLOSE = "the stroke runs too close to the track laid there";
 
 function sideMissText({ hand, block }: SideMiss): string {
   if (hand === null) return "no switch toward the stroke fits here";
@@ -113,6 +114,8 @@ export function noFitText(noFit: NoFit): string {
       return NOT_CROSSOVER_SPACING;
     case "along":
       return ALONG_TRACK;
+    case "too-close":
+      return TOO_CLOSE;
     default: {
       const unhandled: never = noFit;
       throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
