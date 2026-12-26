@@ -15208,7 +15208,8 @@ export class Editor implements IEditor, IEditedWorld {
         writeModelUpdates(delta, this.factUpdates, this.facts.flush(this.factUpdates));
       this.plans.apply(delta);
     }
-    if (view.added.length + view.removed.length > 0) this.trackWorld.invalidateObstacles();
+    if (view.removed.length > 0) this.trackWorld.invalidateObstacles();
+    else if (view.added.length > 0) this.trackWorld.modelsAdded(view.added);
     if (edit.groups !== null && documentOnly) this.partsRevision++;
     if (!documentOnly) {
       if (hasTrack && this.state.mode === "track") this.trackWorld.ensureObstacles();

@@ -20568,6 +20568,43 @@ it("lays a piece onto a road plate's roadway, reports it unsupported, and says w
   expect(editor.dump().laidTrack).toHaveLength(laid + 2);
 }, 120_000);
 
+it("judges laid track's support again when a placed model reaches a piece or a model is taken away, and keeps the verdicts when one lands clear of the track", async () => {
+  const { editor, backend } = await startEditor([]);
+  const place = placer(editor, backend);
+  await place(ROAD_STRAIGHT, 0, 0);
+  await supportChecked(editor);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [0, -48 * STUD], [0, -16 * STUD]);
+  editor.extendTrack("straight", 0);
+  editor.dropTrackEnd();
+  const judged = vi.spyOn(TrackDrawing.prototype, "supportVerdicts");
+  const after = async (act: () => Promise<unknown>) => {
+    judged.mockClear();
+    const placements = editor.snapshot().placements;
+    await act();
+    await supportChecked(editor);
+    return {
+      placed: editor.snapshot().placements - placements,
+      judgedAgain: judged.mock.calls.length > 0,
+      unsupported: editor.snapshot().track?.unsupported,
+    };
+  };
+
+  const clearOfTheTrack = await after(() => place(BASEPLATE_32, 160 * STUD, 160 * STUD));
+  const besideTheTrack = await after(() => place(BASEPLATE_32, -20 * STUD, -32 * STUD));
+  const takenAway = await after(async () => {
+    editor.chooseItem(null);
+    selectAt(editor, backend, 160 * STUD, 160 * STUD);
+    editor.deleteSelection(0);
+  });
+
+  expect({ clearOfTheTrack, besideTheTrack, takenAway }).toEqual({
+    clearOfTheTrack: { placed: 1, judgedAgain: false, unsupported: 1 },
+    besideTheTrack: { placed: 1, judgedAgain: true, unsupported: 1 },
+    takenAway: { placed: -1, judgedAgain: true, unsupported: 1 },
+  });
+}, 120_000);
+
 it("saves the world without a track run once it is undone, and with it again once it is redone", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const container = new Container();
