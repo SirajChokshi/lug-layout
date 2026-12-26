@@ -67,6 +67,7 @@ pub enum Facing {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectorFact {
+    pub origin: [i32; 3],
     pub instance: i32,
     pub shape: u16,
     pub gender: Gender,
@@ -183,6 +184,7 @@ fn facts_of(connectors: &[SolverConnector]) -> Vec<ConnectorFact> {
     connectors
         .iter()
         .map(|c| ConnectorFact {
+            origin: c.origin,
             instance: c.instance,
             shape: c.shape,
             gender: c.gender,
@@ -579,6 +581,23 @@ impl ConnectionSolver {
 
     pub fn candidates(&self) -> &Candidates {
         &self.candidates
+    }
+
+    pub fn owners(&self) -> Vec<i32> {
+        self.placed.keys().copied().collect()
+    }
+
+    pub fn owner_pose(&self, owner: i32) -> Option<(PartKey, LatticePose)> {
+        self.placed.get(&owner).copied()
+    }
+
+    pub fn connector_axis(&self, part: PartKey, connector: u32) -> Option<u8> {
+        let fact = self.facts.get(&part)?.get(connector as usize)?;
+        Some(match fact.facing {
+            Facing::Toward(axis) => axis as u8,
+            Facing::LowestDown => Axis::NegY as u8,
+            Facing::Free => FREE_AXIS,
+        })
     }
 
     pub fn reach(&self) -> i32 {

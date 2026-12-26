@@ -1,8 +1,8 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { Container } from "inversify";
 import { mainThreadModules } from "../client.module.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
-import { PLACEABLE_CATALOG, TRACK_NETWORK, TRACK_WORLD } from "../tokens.ts";
+import { installTestLayoutKernel, layoutConfig } from "../layout/layout-module.test-support.ts";
+import { LAID_TRACK, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 
 export const STRAIGHT = "ldraw:74746";
@@ -15,13 +15,14 @@ export async function startTrackWorld() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   const bundle = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
   await installTestLayoutKernel(container);
   await container.get(PLACEABLE_CATALOG).start(bundle);
-  const network = container.get(TRACK_NETWORK);
+  const network = container.get(LAID_TRACK);
   const world = container.get(TRACK_WORLD);
   world.start(bundle, NO_PLACED);
   const drawing = world.drawing();

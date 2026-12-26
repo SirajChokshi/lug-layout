@@ -28,7 +28,8 @@ export type { ILayoutMove, LayoutMoveState } from "./move/layout-move.ts";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
 export type { DisplayStyle } from "./ground/table-ground.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
-export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
+export type { LayoutModuleStatus } from "./layout/layout-module-installer.ts";
+export type { ILayoutDrive } from "./layout/layout-link.ts";
 export type { ModelCredit } from "./scene/viewer-scene.ts";
 export type { ICredits } from "./credits/credits-service.ts";
 export {
@@ -237,6 +238,7 @@ export {
   type PlanRenames,
   type PlanRowSegment,
   type TableInput,
+  type TablePatch,
   type TableTypeInput,
   type VenueInput,
 } from "./plan/plan-service.ts";
@@ -450,6 +452,7 @@ export {
   PLAN_TRACK_HEIGHTS,
   SHOWCASE,
   STARTER_WORLDS,
+  LAYOUT_LINK,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
 export { PLAY_CAMERA_MODES, type PlayCameraMode } from "./play/play-camera.ts";

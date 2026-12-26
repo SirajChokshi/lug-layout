@@ -1,14 +1,14 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
-import type { LatticePose, ModelConnectors } from "@brr/domain";
+import type { LatticePose, ModelConnectors, WorldModel } from "@brr/domain";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
-import { EDITOR, MODEL_IMPORTER, TRACK_END_FINDER, TRACK_NETWORK } from "../tokens.ts";
+import { layoutConfig, sessionOf } from "../layout/layout-module.test-support.ts";
+import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
 import {
@@ -33,7 +33,7 @@ const QUIET_WINDOW = { young: 0, old: 0, collections: 0 };
 const TIMEOUT_MS = 60_000;
 
 interface Placing {
-  readonly model: ModelConnectors;
+  readonly model: WorldModel | ModelConnectors;
   readonly pose: LatticePose;
   readonly owner: number;
 }
@@ -78,7 +78,7 @@ it(
         bundleBaseUrl: "unused",
         disclaimer: "unused",
         startSimWorker: () => new MessageChannel().port1,
-        engine: await layoutEngine(),
+        ...(await layoutConfig()),
       }),
     );
     container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -86,10 +86,10 @@ it(
     container
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
-    const network = container.get(TRACK_NETWORK);
-    const finder = container.get(TRACK_END_FINDER);
     const editor = container.get(EDITOR);
     await editor.start(CANVAS, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
+    await vi.waitFor(() => expect(editor.snapshot().engine.layout.state).toBe("loaded"));
+    const { network, trackEnds: finder } = sessionOf(container).search;
     expect(
       await editor.importModelFile({
         name: "my-wagon-in-a-crane-yard.ldr",

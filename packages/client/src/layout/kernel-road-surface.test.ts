@@ -3,7 +3,7 @@ import { NO_STUD, NO_TOP, type RoadSurface } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { TOP_SURFACE_STEPS_PER_LDU, type PartTopSurface, type Vec3 } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
-import { roadSurfaceOf, type SurfaceGrid } from "./kernel-roads.ts";
+import { roadSurfaceOf, type SurfaceGrid } from "./road-index.ts";
 import { testRoads } from "./layout-module.test-support.ts";
 
 const PLATE = 8;

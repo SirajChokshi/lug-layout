@@ -1,6 +1,12 @@
-import { RECT_FLOATS, type CellVolumes, type LayoutKernel, type PlanShape } from "@brr/domain";
+import {
+  type CellVolumes,
+  FrozenVolumes,
+  type ModelJobResult,
+  type PlaceableColumns,
+  type PlanShape,
+  RECT_FLOATS,
+} from "@brr/domain";
 import { STUD_LDU, isRot90, rot90Cos, rot90Sin, type Rot90 } from "@brr/math";
-import { FrozenVolumes, type PlaceableColumns } from "../connect/placeable-volumes.ts";
 import { NO_PREBUILT_TABLES, type PrebuiltSource } from "../layout/model-tables.ts";
 import type { PlaceableCells } from "./placeable.ts";
 
@@ -140,16 +146,20 @@ function buildShape(
   };
 }
 
+export interface LayoutVolumes {
+  volumes(source: PlaceableColumns): ModelJobResult;
+}
+
 export class PlanShapes {
   private readonly byPlaceable = new Map<string, CachedShapes>();
 
   constructor(
-    private kernel: LayoutKernel | null = null,
+    private layout: LayoutVolumes | null = null,
     private readonly prebuilt: PrebuiltSource = NO_PREBUILT_TABLES,
   ) {}
 
-  useKernel(kernel: LayoutKernel): void {
-    this.kernel = kernel;
+  useLayoutVolumes(layout: LayoutVolumes): void {
+    this.layout = layout;
   }
 
   of(
@@ -163,7 +173,7 @@ export class PlanShapes {
       cached = {
         volumes: FrozenVolumes.ofPlaceable(
           source,
-          this.prebuilt.of(source)?.volumes ?? this.kernel,
+          this.prebuilt.of(source)?.volumes ?? this.layout?.volumes(source) ?? null,
         ),
         without,
         byTurn: Array.from<PlanShape | null | undefined>({ length: QUARTER_TURNS }),

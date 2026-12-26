@@ -10,8 +10,16 @@ import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
-import { EDITOR, LAYER_SERVICE, MODEL_IMPORTER, OUTCOMES, PLACEMENT_SEARCH } from "../tokens.ts";
+import { layoutEngine, loopbackLayout } from "../layout/layout-module.test-support.ts";
+import {
+  EDITOR,
+  LAYER_SERVICE,
+  LAYOUT_DRIVE,
+  LAYOUT_WORKER,
+  MODEL_IMPORTER,
+  OUTCOMES,
+  PLACEMENT_SEARCH,
+} from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import {
   BundleDirectoryFetcher,
@@ -58,6 +66,9 @@ async function builder(outsidePart?: string) {
       engine: await layoutEngine(),
     }),
   );
+  const loopback = loopbackLayout();
+  container.rebind(LAYOUT_WORKER).toConstantValue(loopback.start);
+  container.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const loader = container.get(PART_BUNDLE_LOADER);

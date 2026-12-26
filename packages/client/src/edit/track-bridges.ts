@@ -1,7 +1,7 @@
+import type { IPlacementSearch } from "../layout/layout-placement-search.ts";
 import type { ConnectorTable, ModelConnectors, PartInstances } from "@brr/domain";
 import { chunkKey, chunkOf } from "@brr/math";
 import type { WorldBox } from "@brr/render";
-import type { IPlacementSearch } from "../connect/placement-search.ts";
 import { boxesTouch } from "./plan-facts.ts";
 import type { SeatPiece, TrackOwner } from "./track-drawing.ts";
 

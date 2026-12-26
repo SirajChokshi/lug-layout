@@ -1,4 +1,10 @@
 import {
+  installTestLayoutNow,
+  layoutConfig,
+  workerTrackKernel,
+  layoutLinkForTests,
+} from "../layout/layout-module.test-support.ts";
+import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
@@ -14,7 +20,6 @@ import {
   turnoutOf,
   type PlanRegionContext,
   type ResumableClearClosure,
-  type LayoutKernel,
 } from "@brr/domain";
 import {
   POSE16_IDENTITY,
@@ -34,7 +39,6 @@ import { gunzipSync } from "node:zlib";
 import { isDeepStrictEqual } from "node:util";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, writeTrackChange } from "../plan/plan-producer.ts";
 import { EDITOR, MODEL_IMPORTER, PLAN_SERVICE, TRACK_WORLD } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
@@ -85,12 +89,11 @@ import { trainSubject } from "../outcomes/reason-subjects.ts";
 import type { TrackPiece } from "@brr/schema/bundle";
 import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
-import { layoutEngine, layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+const layoutWorker = await layoutConfig();
 
-const useTestEngine = await preloadedLayoutEngine();
-
-const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const link = await layoutLinkForTests();
+const onKernel = await workerTrackKernel();
+const [, , workerClosures] = onKernel;
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const SMART_OFF_GOLDEN = new URL(
@@ -241,9 +244,11 @@ let loader: IPartBundleLoader;
 
 function clientContainer(): Container {
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-  useTestEngine(container);
+  container.load(
+    ...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused", ...layoutWorker }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  installTestLayoutNow(container);
   return container;
 }
 
@@ -262,26 +267,21 @@ function pieceIndex(id: string): number {
 function drawingWith(
   colors: ColorTable,
   smart: boolean,
-  closures?: () => ResumableClearClosure,
-  module: () => LayoutKernel = onKernel,
+  closures: () => ResumableClearClosure = onKernel[1],
 ): TrackDrawing {
   const made = new TrackDrawing(
     { ...bundle, ...railHeads },
     bundle.parts,
     colors,
-    module,
+    onKernel[0],
     closures,
   );
   made.setSmart(smart);
   return made;
 }
 
-function drawing(
-  smart: boolean,
-  closures?: () => ResumableClearClosure,
-  module?: () => LayoutKernel,
-): TrackDrawing {
-  return drawingWith(new ColorTable(bundle), smart, closures, module);
+function drawing(smart: boolean, closures?: () => ResumableClearClosure): TrackDrawing {
+  return drawingWith(new ColorTable(bundle), smart, closures);
 }
 
 function layLine(
@@ -572,7 +572,7 @@ function laidFrom(
   instances: TrackInstances,
   raisedPlates = 0,
 ): ReadonlyArray<number> {
-  const track = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
+  const track = modelTrackEnds(link, instances, bundle.parts, bundle.trackCatalog);
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
   const pieces = heldPieces(track, frame, raisedPlates);
@@ -590,7 +590,7 @@ function laidFrom(
 
 async function filePieces(name: string, text: string): Promise<ReadonlyArray<FramedTrackPiece>> {
   const track = modelTrackEnds(
-    kernel,
+    link,
     await importedInstances(name, text),
     bundle.parts,
     bundle.trackCatalog,
@@ -1085,7 +1085,7 @@ it(
   async () => {
     const text = await readFile(USERS_OFF_GRID, "utf8");
     const track = modelTrackEnds(
-      kernel,
+      link,
       await importedInstances(USERS_OFF_GRID_FILE, text),
       bundle.parts,
       bundle.trackCatalog,
@@ -1404,7 +1404,7 @@ async function usersShedPlaced(): Promise<TrackDrawing> {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
@@ -2863,8 +2863,8 @@ function compareSliced(
 it(
   "while the layout module searches closures frame by frame, a route smart track composes across laid track shows on the move what a search run to the end shows, a stroke it leaves to the plain join shows its run unjoined until the search settles, and every stroke lays what that search lays",
   async () => {
-    const searching = await searchingClosures();
-    const settled = settledClosures(kernel);
+    const searching = await searchingClosures(workerClosures);
+    const settled = settledClosures(workerClosures);
     const random = seeded(PENDING_SEED);
     const tally: PendingTally = { differences: [], composedMoves: 0, searchedMoves: 0 };
     for (let i = 0; i < PENDING_STROKES; i++) {
