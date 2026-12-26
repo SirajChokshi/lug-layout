@@ -1,3 +1,4 @@
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { emptyFacts, NO_MEETINGS, PlanDelta } from "@brr/domain";
 import type { WorldBox } from "@brr/render";
 import { Container } from "inversify";
@@ -6,6 +7,8 @@ import { mainThreadModules } from "../client.module.ts";
 import { writeFullRebuild, type PlanModelSource } from "../plan/plan-producer.ts";
 import { LAYOUT_SIZE, PLAN_SERVICE } from "../tokens.ts";
 import { sizeMeasures } from "./layout-size.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function placed(id: number, ref: string, box: WorldBox): PlanModelSource {
   return {
@@ -35,6 +38,7 @@ const UNREAD: WorldBox = {
 it("measures the plan extent of every placement, follows the layout as it changes, and never guesses past a box it can't read", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const meter = container.get(LAYOUT_SIZE);
   const delta = new PlanDelta();

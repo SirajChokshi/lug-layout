@@ -19,6 +19,7 @@ import {
   OWNED_PARTS,
   PALETTE,
   PANEL_LAYOUT,
+  TOOL_TIPS,
   RUNNING_GEAR,
   SCALE_BAR,
   BUILDER_COLOURS,
@@ -114,6 +115,36 @@ const newAddress = import.meta.env.VITE_MOVED_TO;
 const formerAddress = import.meta.env.VITE_MOVED_FROM;
 const params = readEditorParams(location.search);
 
+let openingDistanceApplied = false;
+
+function dropOpeningDistance(): void {
+  const url = new URL(location.href);
+  url.searchParams.delete("openingDistance");
+  history.replaceState(history.state, "", url);
+}
+
+function openAtDistance(distanceLdu: number): void {
+  if (openingDistanceApplied) return;
+  openingDistanceApplied = true;
+  dropOpeningDistance();
+  const editor = container.get(EDITOR);
+  const applyWhenReady = (): void => {
+    if (editor.snapshot().status !== "ready") return;
+    unsubscribe();
+    const applyOnceFramed = (): void => {
+      if (editor.renderedFrames() === 0) {
+        requestAnimationFrame(applyOnceFramed);
+        return;
+      }
+      editor.setViewDistance(distanceLdu);
+      document.documentElement.setAttribute("data-opening-distance", "applied");
+    };
+    requestAnimationFrame(applyOnceFramed);
+  };
+  const unsubscribe = editor.subscribe(applyWhenReady);
+  applyWhenReady();
+}
+
 function root(): ReactNode {
   const page = readSitePage(location.search, newAddress === undefined ? "app" : "moved");
   switch (page) {
@@ -140,6 +171,7 @@ function root(): ReactNode {
         />
       );
     case "app":
+      if (params.openingDistanceLdu !== null) openAtDistance(params.openingDistanceLdu);
       break;
     default: {
       const unhandled: never = page;
@@ -169,6 +201,7 @@ function root(): ReactNode {
       switchRoutes={container.get(SWITCH_ROUTES)}
       palette={container.get(PALETTE)}
       panels={container.get(PANEL_LAYOUT)}
+      toolTips={container.get(TOOL_TIPS)}
       hotbar={container.get(HOTBAR)}
       input={container.get(INPUT_CONTROLLER)}
       notices={container.get(NOTICES)}
@@ -188,5 +221,9 @@ function root(): ReactNode {
     />
   );
 }
+
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted) container.get(EDITOR).dispose();
+});
 
 createRoot(rootElement).render(<StrictMode>{root()}</StrictMode>);

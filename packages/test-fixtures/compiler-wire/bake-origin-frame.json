@@ -7,11 +7,17 @@
       "footingCell": [104,32],
       "footingInstance": [72,32],
       "footprint": [0,32],
+      "partAims": [980,0],
       "partBoxes": [344,624],
       "partCell": [136,104],
       "partInstance": [240,104],
+      "partSurfaceIndices": [968,0],
+      "partSurfaceInstanceMatrix": [980,0],
+      "partSurfaceInstanceMesh": [968,12],
+      "partSurfaceMeshes": [968,0],
+      "partSurfaceVertices": [968,0],
       "unenclosed": [32,0],
-      "visibleBits": [968,4]
+      "visibleBits": [980,4]
     },
     "cover": {
       "cells": {"bottomY":0.0,"fieldStuds":[4,2],"origin":[-40.0,-20.0],"size":[5,2]},
@@ -28,6 +34,11 @@
       "phaseLayerStuds": 0,
       "phaseLayerY": 0.0
     },
+    "offGridInstances": [
+      {"at":[8,384,0],"heading":0,"instance":0},
+      {"at":[8,768,0],"heading":0,"instance":1},
+      {"at":[168,896,160],"heading":0,"instance":2}
+    ],
     "originFrame": {"offset":[0.5,0.0,0.0],"wrapper":true},
     "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
     "recordedParts": 1,
@@ -71,6 +82,18 @@
     "request": {
       "authoredPoseParts": ["74746"],
       "colors": [{"alpha":128,"code":36,"rgb":"#C91A09"},{"alpha":128,"code":47,"rgb":"#FCFCFC"}],
+      "freeConnectors": [
+        {
+          "axis": [0.0,0.9659258262890683,0.25881904510252074],
+          "caps": 1,
+          "group": "peg",
+          "male": true,
+          "origin": [0.0,0.0,0.0],
+          "part": 0,
+          "sections": [{"code":0,"length":6.0,"size":2.0}],
+          "slide": false
+        }
+      ],
       "glyph": true,
       "keepParts": true,
       "omrAuthoringIdentification": true,
