@@ -52,8 +52,8 @@ function view(obsoleteMagnets: ReadonlyArray<string>): GearView {
 
 function showPanel(shown: GearView, dirty = false) {
   const snapshot: GearSnapshot = {
-    models: [{ name: shown.model, sha256: shown.sha256, vehicles: 1, sources: ["detected"] }],
-    selected: { model: shown.model, vehicle: 0 },
+    models: [{ label: shown.model, sha256: shown.sha256, vehicles: 1, sources: ["detected"] }],
+    selected: { sha256: shown.sha256, vehicle: 0 },
     view: shown,
     dirty,
     busy: false,
@@ -65,7 +65,6 @@ function showPanel(shown: GearView, dirty = false) {
     snapshot: () => snapshot,
     setModels: async () => {},
     effectiveVehicles: () => [],
-    gearSource: () => "detected",
     select: () => {},
     assignPart: () => {},
     setPivot: () => {},
