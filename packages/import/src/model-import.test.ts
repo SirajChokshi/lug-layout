@@ -12,6 +12,7 @@ import {
   LIBRARY_BAKE_FORMAT,
   LIBRARY_BAKE_INDEX_FILE,
   ModelFile as ModelFileSchema,
+  PinnedOmrErrataFile,
   RollingDiagnosticsFile,
   rollingDiagnosticsFit,
   CompilerFlexibleDonors,
@@ -70,6 +71,7 @@ import {
 } from "./model-import.ts";
 import { LayoutModuleTables } from "./layout-module-tables.ts";
 import { PlanGlyphCache } from "./plan-glyph-cache.ts";
+import { importStudioFile } from "./studio-import.ts";
 import { ShadowMirror, type IShadowLibrary } from "./shadow-mirror.ts";
 import { NO_BYTE_CACHE, type IByteCache } from "./verified-files.ts";
 
@@ -202,17 +204,6 @@ interface BundledModel {
   };
 }
 
-function withBakedErrata(pinned: string, errata: ReadonlyArray<ModelErratum>): string {
-  const lines = pinned.split(/(?<=\n)/u);
-  for (const { line, from, to } of errata) {
-    const original = lines[line - 1] ?? "";
-    const content = original.replace(/\r?\n$/u, "");
-    expect(content, `the pinned line ${line} the bake corrected`).toBe(from);
-    lines[line - 1] = `${to}${original.slice(content.length)}`;
-  }
-  return lines.join("");
-}
-
 async function bundleManifest(): Promise<Manifest> {
   return JSON.parse(await readFile(new URL("manifest.json", bundleRoot), "utf8")) as Manifest;
 }
@@ -300,6 +291,9 @@ interface ImportOptions {
   readonly track?: boolean;
   readonly piece?: ModelPiece;
   readonly connectors?: PartConnectorSource;
+  readonly studioArchive?: Uint8Array;
+  readonly omrErrata?: PinnedOmrErrataFile;
+  readonly sourceSha256?: string;
   readonly records?: IPartRecords;
 }
 
@@ -320,10 +314,25 @@ async function importWith(
     track = false,
     piece,
     connectors,
+    studioArchive,
+    omrErrata: givenErrata,
+    sourceSha256,
     records,
   }: ImportOptions = {},
 ): Promise<ImportResult> {
   const manifest = await bundleManifest();
+  const errataRef = decodedOrThrow(decode(BundleIndex, manifest), "manifest.json").omrErrata;
+  const omrErrata =
+    givenErrata ??
+    (errataRef === undefined
+      ? null
+      : decodedOrThrow(
+          decode(
+            PinnedOmrErrataFile,
+            JSON.parse(await readFile(new URL(errataRef.file, bundleRoot), "utf8")),
+          ),
+          errataRef.file,
+        ));
   const partTable = JSON.parse(
     await readFile(new URL(manifest.partTable.file, bundleRoot), "utf8"),
   ) as { readonly parts: ReadonlyArray<{ readonly id: string }> };
@@ -359,8 +368,18 @@ async function importWith(
     track: track
       ? importTrackContext(decodedOrThrow(decode(BundleIndex, manifest), "manifest.json"))
       : null,
+    omrErrata,
+    ...(sourceSha256 === undefined ? {} : { sourceSha256 }),
     ...(piece === undefined ? {} : { piece }),
   };
+  if (studioArchive !== undefined) {
+    return importStudioFile(
+      engine,
+      compiler ?? (await bundleCompiler()),
+      new LdrawMirror(manifest.source, fetchUrl),
+      { kind: "studio", job, bytes: studioArchive, bricklinkParts: {} },
+    );
+  }
   return engine.importText(job, undefined, customFiles);
 }
 
@@ -1244,6 +1263,33 @@ it("identifies a turned sub-model's own stud mate 20,000 LDU from the origin fro
   expect(identified(Float64Array.from(result.matrices))).toEqual([0, 0, 4]);
 });
 
+it("keeps the printed place of a user's own track piece that a turned leg leaves off the whole grid, as it does for official track, and still tidies a brick beside it", async () => {
+  const official = await readFile(new URL("parts/74746.dat", pinnedLibrary), "utf8");
+  const result = await importWith(
+    pinnedMirror,
+    "my-yard.mpd",
+    [
+      "0 FILE my-yard.ldr",
+      "0 My yard",
+      "0 !LDRAW_ORG Model",
+      "1 16 706.146652 0 -0.02 1 0 0 0 1 0 0 0 1 my-straight.dat",
+      "1 16 706.146652 0 799.98 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 40.02 0 1600 1 0 0 0 1 0 0 0 1 3001.dat",
+      "",
+      "0 FILE my-straight.dat",
+      "0 My straight",
+      "0 Name: my-straight.dat",
+      "0 Author: me",
+      "0 !LDRAW_ORG Unofficial_Part",
+      ...official.split(/\r?\n/u).filter((line) => /^[1-5] /u.test(line)),
+    ].join("\r\n"),
+    { track: true },
+  );
+  const placesX = Array.from(result.partTransforms).filter((_, at) => at % MATRIX_FLOATS === 3);
+  expect(result.track.pieces).toHaveLength(1);
+  expect(placesX).toEqual([706.146652, 706.146652, 40]);
+});
+
 it("has a bundle record for every palette model", async () => {
   const manifest = await bundleManifest();
   expect(manifest.models.map((model) => model.name).toSorted()).toEqual(
@@ -1297,9 +1343,10 @@ describe.runIf(process.env[EVERY_BUNDLE_MODEL_OPT_IN] === "1")(
       const result = await importWith(
         pinnedMirror,
         model.file,
-        withBakedErrata(await readFile(new URL(model.file, root), "utf8"), entry?.errata ?? []),
+        await readFile(new URL(model.file, root), "utf8"),
         { compiler, track: true },
       );
+      expect(result.report.omrErrata ?? []).toEqual(entry?.errata ?? []);
       const record = JSON.parse(
         await readFile(new URL(entry?.file ?? "", bundleRoot), "utf8"),
       ) as ModelFile;
@@ -1600,6 +1647,121 @@ it("compiles a custom part from the file's own sub-file over the library file of
   expect(other?.partId).not.toBe(one?.partId);
 });
 
+const ZIP_CRC32_POLYNOMIAL = 0xedb88320;
+const ZIP_VERSION = 20;
+
+function zipCrc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) {
+      crc = crc & 1 ? ZIP_CRC32_POLYNOMIAL ^ (crc >>> 1) : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function studioArchiveOf(model: Uint8Array): Uint8Array {
+  const name = new TextEncoder().encode("modelv2.ldr");
+  const crc = zipCrc32(model);
+  const local = new DataView(new ArrayBuffer(30));
+  local.setUint32(0, 0x04034b50, true);
+  local.setUint16(4, ZIP_VERSION, true);
+  local.setUint32(14, crc, true);
+  local.setUint32(18, model.length, true);
+  local.setUint32(22, model.length, true);
+  local.setUint16(26, name.length, true);
+  const central = new DataView(new ArrayBuffer(46));
+  central.setUint32(0, 0x02014b50, true);
+  central.setUint16(4, ZIP_VERSION, true);
+  central.setUint16(6, ZIP_VERSION, true);
+  central.setUint32(16, crc, true);
+  central.setUint32(20, model.length, true);
+  central.setUint32(24, model.length, true);
+  central.setUint16(28, name.length, true);
+  const localLength = 30 + name.length + model.length;
+  const centralLength = 46 + name.length;
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, 1, true);
+  end.setUint16(10, 1, true);
+  end.setUint32(12, centralLength, true);
+  end.setUint32(16, localLength, true);
+  const parts = [
+    new Uint8Array(local.buffer),
+    name,
+    model,
+    new Uint8Array(central.buffer),
+    name,
+    new Uint8Array(end.buffer),
+  ];
+  const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+it("matches pinned OMR errata on the import's original bytes, not on text that lost invalid bytes", async () => {
+  const pinned = new TextEncoder().encode(
+    "0 pinned \uFFFD\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+  );
+  const copy = new Uint8Array([...pinned.slice(0, 9), 0xff, ...pinned.slice(12)]);
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  const text = decoder.decode(copy);
+  expect(text).toBe(decoder.decode(pinned));
+  const sha256 = createHash("sha256").update(pinned).digest("hex");
+  const errata: ModelErratum = {
+    line: 2,
+    from: "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    to: "1 4 20 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    summary: "Move the brick.",
+  };
+  const omrErrata = { files: { [sha256]: [errata] }, models: { [sha256]: "pinned" } };
+
+  const official = await importWith(pinnedMirror, "pinned.ldr", text, {
+    omrErrata,
+    sourceSha256: sha256,
+  });
+  expect(official.report.omrErrata).toEqual([errata]);
+
+  const copied = await importWith(pinnedMirror, "my-copy.ldr", text, {
+    omrErrata,
+    sourceSha256: createHash("sha256").update(copy).digest("hex"),
+  });
+  expect(copied.report.omrErrata).toBeUndefined();
+
+  const unknown = await importWith(pinnedMirror, "my-copy.ldr", text, { omrErrata });
+  expect(unknown.report.omrErrata).toBeUndefined();
+});
+
+it("leaves a Studio archive unpatched even when the model read from it matches a pinned OMR file", async () => {
+  const model = new Uint8Array(await readFile(new URL("10016-1.mpd", omrRoot)));
+  const archive = studioArchiveOf(model);
+  const extracted = new TextDecoder().decode(model).replaceAll("\r\n", "\n");
+  const sha256 = createHash("sha256").update(extracted).digest("hex");
+  const errata: ModelErratum = {
+    line: 122,
+    from: "1 0 140 0 0.31 1 0 0 0 1 0 0 0 1 10016 - train car - wheels.ldr",
+    to: "1 0 139 0 0.05 1 0 0 0 1 0 0 0 1 10016 - train car - wheels.ldr",
+    summary: "Seat the bogie on its base.",
+  };
+  const omrErrata = { files: { [sha256]: [errata] }, models: { [sha256]: "10016-1" } };
+
+  const asText = await importWith(pinnedMirror, "10016-1.mpd", extracted, { omrErrata });
+  expect(asText.report.omrErrata).toEqual([errata]);
+
+  const studio = await importWith(pinnedMirror, "my-10016-1.io", "", {
+    studioArchive: archive,
+    omrErrata,
+  });
+  expect(studio.studio?.convertedLines).toBe(0);
+  expect(studio.report.omrErrata).toBeUndefined();
+  expect(Array.from(studio.partTransforms)).not.toEqual(Array.from(asText.partTransforms));
+});
+
 const PRINTED_PART = [
   ...customHeader("printed.dat", CC_BY_4),
   "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s\\printed-s01.dat",
@@ -1649,6 +1811,52 @@ it("gives a custom part one id wherever its section sits in a file, however the 
   expect(first).toEqual([expect.stringMatching(customIdPattern("printed.dat"))]);
   expect(ids).toEqual(ids.map(() => first));
 });
+
+const WAGON_ON_UNEVEN_WHEELS = [
+  "0 FILE my-wagon.ldr",
+  "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
+  "1 0 120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat",
+  "1 0 -120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat",
+  "0 NOFILE",
+  ...customFile("my-wheelset.dat", CC_BY_4, [
+    "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat",
+    "1 16 -52 0 0 1 0 0 0 1 0 0 0 1 my-near-wheel.dat",
+    "1 16 54 0 0 -1 0 0 0 1 0 0 0 -1 my-far-wheel.dat",
+  ]),
+  ...customFile("my-near-wheel.dat", CC_BY_4, [
+    UNOFFICIAL_PART,
+    "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat",
+    "1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat",
+  ]),
+  ...customFile("my-far-wheel.dat", CC_BY_4, [
+    UNOFFICIAL_PART,
+    "1 16 2 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat",
+    "1 16 8 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat",
+  ]),
+  "",
+].join("\n");
+
+it(
+  "names a custom part by its own file in the reason a train won't run, in the placement announced before the result and in the report",
+  async () => {
+    const announced: Array<string | null> = [];
+    const result = await importOutsideTheBundle(
+      "my-wagon.mpd",
+      WAGON_ON_UNEVEN_WHEELS,
+      null,
+      (placed) => announced.push(placed.bake.vehicleIssue),
+    );
+
+    const reason =
+      "my-wheelset.dat has a wheelset profile, but its two wheel mouldings are not placed as mirror images about its centre";
+    expect({
+      announced,
+      reported: result.report.vehicleIssue,
+      baked: result.bake?.vehicleIssue,
+    }).toEqual({ announced: [reason], reported: reason, baked: reason });
+  },
+  BAKE_TIMEOUT_MS,
+);
 
 function studioPart(
   name: string,

@@ -454,6 +454,9 @@ const BLUEPRINT_LABELS: Readonly<Record<TrackBlueprint, string>> = {
   "reversing-loop": "Reversing loop",
   "yard-ladder": "Yard ladder",
 };
+const PIECE_ALIASES: Readonly<Partial<Record<KitPart["piece"]["kind"], ReadonlyArray<string>>>> = {
+  switch: ["points", "turnout"],
+};
 const BLUEPRINT_ALIASES: Readonly<Record<TrackBlueprint, ReadonlyArray<string>>> = {
   oval: ["loop", "circuit"],
   "double-oval": ["double track", "double loop", "circuit"],
@@ -2364,6 +2367,8 @@ export class TrackEditSession implements ITrackEditSession {
       const part = parts[kit.partIndex];
       const brushes = track.brushes().filter((brush) => brush.pieces.includes(catalogIndex));
       const drawsWith = pieceToolOf(track, catalogIndex);
+      const thrown = track.pieceSet.thrown(catalogIndex);
+      const forms = thrown === null ? [kit] : [kit, track.pieceByIndex(thrown)];
       return {
         id: `${TRACK_PIECE_PREFIX}${kit.piece.id}`,
         label: track.pieceSet.label(catalogIndex),
@@ -2377,7 +2382,7 @@ export class TrackEditSession implements ITrackEditSession {
         studsDeep: part ? Math.round((part.boundsMax[2] - part.boundsMin[2]) / STUD_LDU) : 0,
         size: trackPieceSize(kit),
         thumbnail: null,
-        aliases: [],
+        aliases: PIECE_ALIASES[kit.piece.kind] ?? [],
         elements: [],
         displayColor: false,
         draggable: false,
@@ -2387,6 +2392,7 @@ export class TrackEditSession implements ITrackEditSession {
         shelf: null,
         ...(kit.piece.thirdParty ? { thirdPartyVendor: kit.piece.thirdParty.vendor } : {}),
         ...(kit.piece.status === "unverified" ? { unverified: true as const } : {}),
+        laysParts: forms.map(({ piece }) => piece.part),
         ...(brushes.length > 0 ? { trackBrushes: brushes.map((brush) => brush.key) } : {}),
       };
     });

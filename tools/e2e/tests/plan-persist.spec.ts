@@ -62,7 +62,7 @@ test("tables drawn in a world, the plan's reach limit and a user's own model on 
   await reach.fill("900");
   await reach.press("Enter");
   await editor.saved();
-  await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
+  await expect(page.locator(".layout-checks [data-unmeasured]")).toHaveCount(0);
   const drawn = await planOf(editor);
   expect(drawn.poses).toHaveLength(2);
   expect(drawn.plans.map((plan) => [plan.maxReachMm, plan.tables.length])).toEqual([[900, 2]]);

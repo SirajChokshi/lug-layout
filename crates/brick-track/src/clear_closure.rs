@@ -990,7 +990,7 @@ fn cheapest_first(site: &Site<'_>, runs: &[Vec<u8>]) -> Vec<Candidate> {
             cost: site.cost_of(moves),
         })
         .collect();
-    candidates.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+    brick_math::sort_by(&mut candidates, |a, b| a.cost.total_cmp(&b.cost));
     candidates
 }
 

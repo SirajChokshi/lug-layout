@@ -106,6 +106,7 @@ pub struct OpenEnd {
     pub pose: Pose16,
     pub y_plates: i32,
     pub instance: i32,
+    pub connector: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -639,7 +640,7 @@ fn open_ends(held: &[HeldPiece]) -> Vec<OpenEnd> {
         } else {
             (piece.run + 1) as u32
         };
-        for pose in &piece.ends {
+        for (connector, pose) in piece.ends.iter().enumerate() {
             let member = Member {
                 owner: 0,
                 piece: ends.len() as u32,
@@ -653,12 +654,12 @@ fn open_ends(held: &[HeldPiece]) -> Vec<OpenEnd> {
                     frame,
                 }],
             );
-            ends.push((*pose, piece));
+            ends.push((*pose, piece, connector as u32));
         }
     }
     ends.iter()
         .enumerate()
-        .filter(|&(k, (_, piece))| {
+        .filter(|&(k, (_, piece, _))| {
             piece.run == WORLD_RUN
                 && among
                     .partner(
@@ -670,10 +671,11 @@ fn open_ends(held: &[HeldPiece]) -> Vec<OpenEnd> {
                     )
                     .is_none()
         })
-        .map(|(_, (pose, piece))| OpenEnd {
-            pose: *pose,
+        .map(|(_, &(pose, piece, connector))| OpenEnd {
+            pose,
             y_plates: piece.y_plates,
             instance: piece.instance,
+            connector,
         })
         .collect()
 }

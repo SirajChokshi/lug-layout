@@ -185,6 +185,8 @@
   --layout-narrow-max-width: 700px;
   --layout-narrow-max-height: 500px;
   --layout-narrow-search-basis: 112px;
+  --dialog-width-narrow: 400px;
+  --dialog-inset: var(--space-8);
   --dialog-wide-max-width: 1100px;
   --dialog-chrome-height: 260px;
   --layer-hud: 5;
