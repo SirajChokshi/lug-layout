@@ -90,6 +90,8 @@ interface Stopped {
 
 const MOVE: TableEdges = { minX: true, maxX: true, minZ: true, maxZ: true };
 
+export type TableMove = (planId: string, tableId: string, from: LduRect, to: LduRect) => void;
+
 export type TablePress = "draw" | "move" | "resize-x" | "resize-z" | "resize-xz" | "resize-zx";
 
 export type TableCursor =
@@ -871,6 +873,8 @@ export class TableTool {
   constructor(
     private readonly plans: IPlanService,
     private readonly y: number,
+    private readonly moveTable: TableMove = (planId, tableId, _from, to) =>
+      plans.placeTable(planId, tableId, to),
   ) {}
 
   get dragging(): boolean {
@@ -1187,6 +1191,7 @@ export class TableTool {
 
   private placed(handle: TableHandle, rect: LduRect): void {
     if (handle.aisle) this.plans.placeAisle(handle.planId, handle.id, rect);
+    else if (isMove(handle.edges)) this.moveTable(handle.planId, handle.id, handle.rect, rect);
     else this.plans.placeTable(handle.planId, handle.id, rect);
   }
 

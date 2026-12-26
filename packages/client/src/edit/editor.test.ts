@@ -30827,6 +30827,101 @@ it("draws and resizes a table on the 8-stud grid, checks a user's model against 
   expect({ ...state(), redo: editor.snapshot().history.redo }).toEqual({ ...removed, redo: null });
 }, 120_000);
 
+it("moves what stands on a dragged table alone with it as one undo step, leaves a model across the seam and the next table's track where they are and says how many joins open, refuses the drag when a carried model would land on another or is on a locked layer, and moves the table alone once that's switched off", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const outcomes = container.get(OUTCOMES);
+  const plans = container.get(PLAN_SERVICE);
+  const place = placer(editor, backend);
+  editor.setPlacementMode("precise");
+  await place(BASEPLATE, 320, 320);
+  await place(BASEPLATE, 1280, 320);
+  await place(BASEPLATE, -960, 320);
+  trackDrawer(editor, backend)([0, 960], [1920, 960]);
+  editor.chooseItem(null);
+  const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  plans.drawTable({ minX: 1280, minZ: 0, maxX: 2560, maxZ: 1280 });
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0));
+  const drag = (to: number): void => {
+    const [table] = plans.regionView(planId).tables;
+    const from = ((table?.surface.minX ?? 0) + (table?.surface.maxX ?? 0)) / 2;
+    editor.setTableTool(true);
+    backend.aim(from, 640);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    backend.aim(from + to, 640);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+  const state = () => {
+    const { poses, laidTrack, openEnds, joins } = layoutState(editor);
+    return {
+      table: plans.regionView(planId).tables[0]?.surface.minX,
+      poses,
+      track: laidTrack.map((piece) => Number(piece.position[0])).toSorted((a, b) => a - b),
+      openEnds,
+      joins,
+      undoDepth: editor.snapshot().history.undoDepth,
+    };
+  };
+  const start = state();
+
+  drag(-640);
+  const taken = { ...state(), said: saidLast(outcomes) };
+  editor.undo(0);
+  const undone = state();
+  editor.redo(0);
+  const redone = state();
+  drag(-640);
+  const blocked = { ...state(), said: saidLast(outcomes) };
+  plans.takeLayoutWithTables(false);
+  drag(-640);
+  const alone = state();
+  plans.takeLayoutWithTables(true);
+  container.get(LAYER_SERVICE).setLocked(BASE_LAYER_ID, true);
+  drag(640);
+  const locked = { ...state(), said: saidLast(outcomes) };
+
+  expect(start.track).toHaveLength(6);
+  expect(taken).toEqual({
+    table: -640,
+    poses: start.poses
+      .map((pose) => (pose.endsWith(" 320 320 0 0") ? shiftedLayoutPose(pose, -640, 0) : pose))
+      .toSorted(),
+    track: start.track.map((studs, index) => (index < 4 ? studs - 32 : studs)),
+    openEnds: (start.openEnds ?? 0) + 2,
+    joins: (start.joins ?? 0) - 1,
+    undoDepth: start.undoDepth + 1,
+    said: {
+      status: "applied",
+      headline: "Moved 1 table, 1 model and 4 track pieces",
+      detail: "opens 1 join with track that stays",
+    },
+  });
+  expect(undone).toEqual(start);
+  const { said: _said, ...takenState } = taken;
+  expect(redone).toEqual(takenState);
+  expect(blocked).toEqual({
+    ...redone,
+    said: {
+      status: "refused",
+      headline: "Move the table and what stands on it",
+      detail:
+        '3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud -48, 16; untick "Dragging a table moves what stands on it" to move the table alone',
+    },
+  });
+  expect(alone).toEqual({ ...redone, table: -1280, undoDepth: redone.undoDepth + 1 });
+  expect(locked).toEqual({
+    ...alone,
+    undoDepth: alone.undoDepth + 1,
+    said: {
+      status: "refused",
+      headline: "Move the table and what stands on it",
+      detail:
+        'Layer "Parts" is locked · click its lock in Layers to unlock it; untick "Dragging a table moves what stands on it" to move the table alone',
+    },
+  });
+}, 120_000);
+
 it("keeps the armed library table's view the same while the pointer moves and renews it when its type, turn, name or size changes", async () => {
   const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
   const plans = container.get(PLAN_SERVICE);
