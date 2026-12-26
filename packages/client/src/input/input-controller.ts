@@ -234,7 +234,7 @@ export class InputController implements IInputController {
       snapshot.mode === "select" &&
       snapshot.pendingItem === null &&
       snapshot.gesture?.kind !== "paste" &&
-      !this.playing() &&
+      this.play.snapshot().status === "idle" &&
       !this.viewing()
     );
   }

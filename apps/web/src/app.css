@@ -2192,6 +2192,13 @@ button.plan-issue:hover {
   );
 }
 
+.editor:has(> .touch-selection) .version-legend {
+  bottom: calc(
+    var(--footer-clearance) + var(--hotbar-block) + var(--control-min-size) + var(--space-5) +
+      var(--space-2) + var(--touch-selection-block, 0px)
+  );
+}
+
 .editor[data-layout="narrow"][data-drawer] > .touch-selection,
 .editor[data-showcase="on"] > .touch-selection {
   display: none;
