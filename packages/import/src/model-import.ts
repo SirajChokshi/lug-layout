@@ -491,6 +491,11 @@ function joinedShards(
   };
 }
 
+function withPartsByFileName(outcome: BakeOutcome): BakeOutcome {
+  if (outcome.status !== "baked" || outcome.vehicleIssue === null) return outcome;
+  return { ...outcome, vehicleIssue: withoutReservedPaths(outcome.vehicleIssue) };
+}
+
 function placementBake(baked: BakedModel): PlacementBake {
   return {
     lattice: baked.lattice,
@@ -1749,10 +1754,11 @@ export class ModelImportEngine {
     library: LibraryFiles,
     records: RecordFiles | null,
   ): Promise<CachedBake> {
-    if (this.bakes === null) {
-      return { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null };
-    }
-    return this.bakes.bake(this.compiler, request, library, records);
+    const baked =
+      this.bakes === null
+        ? { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null }
+        : await this.bakes.bake(this.compiler, request, library, records);
+    return { ...baked, outcome: withPartsByFileName(baked.outcome) };
   }
 
   private async fromRecords(

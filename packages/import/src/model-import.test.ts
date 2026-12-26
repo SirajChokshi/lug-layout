@@ -1650,6 +1650,52 @@ it("gives a custom part one id wherever its section sits in a file, however the 
   expect(ids).toEqual(ids.map(() => first));
 });
 
+const WAGON_ON_UNEVEN_WHEELS = [
+  "0 FILE my-wagon.ldr",
+  "1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat",
+  "1 0 120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat",
+  "1 0 -120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat",
+  "0 NOFILE",
+  ...customFile("my-wheelset.dat", CC_BY_4, [
+    "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat",
+    "1 16 -52 0 0 1 0 0 0 1 0 0 0 1 my-near-wheel.dat",
+    "1 16 54 0 0 -1 0 0 0 1 0 0 0 -1 my-far-wheel.dat",
+  ]),
+  ...customFile("my-near-wheel.dat", CC_BY_4, [
+    UNOFFICIAL_PART,
+    "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat",
+    "1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat",
+  ]),
+  ...customFile("my-far-wheel.dat", CC_BY_4, [
+    UNOFFICIAL_PART,
+    "1 16 2 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat",
+    "1 16 8 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat",
+  ]),
+  "",
+].join("\n");
+
+it(
+  "names a custom part by its own file in the reason a train won't run, in the placement announced before the result and in the report",
+  async () => {
+    const announced: Array<string | null> = [];
+    const result = await importOutsideTheBundle(
+      "my-wagon.mpd",
+      WAGON_ON_UNEVEN_WHEELS,
+      null,
+      (placed) => announced.push(placed.bake.vehicleIssue),
+    );
+
+    const reason =
+      "my-wheelset.dat has a wheelset profile, but its two wheel mouldings are not placed as mirror images about its centre";
+    expect({
+      announced,
+      reported: result.report.vehicleIssue,
+      baked: result.bake?.vehicleIssue,
+    }).toEqual({ announced: [reason], reported: reason, baked: reason });
+  },
+  BAKE_TIMEOUT_MS,
+);
+
 function studioPart(
   name: string,
   license: string | null,
