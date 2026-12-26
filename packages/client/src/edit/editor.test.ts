@@ -9285,6 +9285,38 @@ it("takes a figure out of a builder's own file whose earlier sub-model holds a b
   });
 }, 240_000);
 
+async function namedStation(name: string) {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  await placer(editor, backend)(item, 0, 0);
+  const placed = placedRefs(editor)[0];
+  if (!placed) throw new Error(`${MY_STATION_PLATFORM} wasn't placed`);
+  selectAt(editor, backend, placed.x, placed.z);
+  editor.labelSelection({ name }, 0);
+  const station = editor.snapshot().selection?.primary;
+  const figure =
+    station?.kind === "model"
+      ? station.assembly?.children.find((child) => child.label === "My figure (2)")
+      : undefined;
+  if (!figure) throw new Error(`${MY_STATION_PLATFORM} lists no second figure`);
+  editor.selectInAssembly(figure.node);
+  return editor;
+}
+
+it("leaves a named model's name on the model when a piece is taken out of it, and calls the piece by its own name", async () => {
+  const editor = await namedStation("Maria's station");
+
+  const tookOut = await editor.takeOutSelected(0);
+
+  const piece = editor.snapshot().selection;
+  editor.selectAll();
+  const names = editor.snapshot().selection?.members.map((member) => member.label);
+  expect(tookOut).toBe(true);
+  expect(piece?.labels?.name).toBeNull();
+  expect(piece?.primary.label).toContain("My figure (2)");
+  expect(names?.filter((name) => name === "Maria's station")).toHaveLength(1);
+}, 240_000);
+
 it("takes a piece out of a user's own set where it stands as two whole models from the file in the set's own frame, deletes a piece of what is left, undoes and redoes each as one step, and reopens with the pieces", async () => {
   const repository = new MemoryRepository();
   const { editor, backend } = await startImportingEditor(() => repository);
