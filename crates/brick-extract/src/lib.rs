@@ -6,6 +6,7 @@ pub mod bore;
 mod covered;
 mod depth_bands;
 pub mod ends;
+mod faceted;
 mod geometry_copy;
 pub mod grouped_balls;
 mod inferred;
@@ -31,7 +32,7 @@ use brick_math::identify::{identifies, sixteenths};
 pub use covered::CoveredFloor;
 pub use geometry_copy::{canonical, faces_path, GeometryCopy};
 pub use inferred::{
-    DrawnReceptor, DrawnWall, EntranceClosure, Inference, InferredFeatures, Openness,
+    DrawnReceptor, DrawnWall, EntranceClosure, FacetedCopy, Inference, InferredFeatures, Openness,
     SectionVocabulary, Uninferred,
 };
 pub use meta::{parse_metas, Meta, MetaError, ParsedMeta};
@@ -583,7 +584,11 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
         issues.retain(|issue| !matches!(issue, Issue::UndrawnHoleInterior { .. }));
         extraction.issues.extend(issues);
         merge(&mut extraction, primitive, anchor_keys);
-        let candidates = self.primitives.where_open(path);
+        let mut candidates = self.primitives.where_open(path);
+        let copies = self
+            .inferred
+            .faceted_copies(path, &self.primitives.open_primitives());
+        candidates.extend(self.primitives.where_open_at(&copies));
         let opened = self.inferred.open(path, candidates);
         extraction.issues.extend(opened.issues);
         extraction.off_lattice.extend(opened.off_lattice);
