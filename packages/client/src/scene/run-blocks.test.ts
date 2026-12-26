@@ -119,7 +119,7 @@ it(
         1,
       );
       run(autopilot, AUTOPILOT_MINUTES);
-      expect(autopilot.simulation.separationCounters[0]).toBe(0);
+      expect(autopilot.simulation.sharedPieceTicks).toBe(0);
       for (const arrivals of autopilot.simulation.keeper?.arrivals ?? []) {
         expect(arrivals).toBeGreaterThanOrEqual(MIN_ARRIVALS_PER_TRAIN);
       }
@@ -127,6 +127,20 @@ it(
   },
   AUTOPILOT_TIMEOUT_MS,
 );
+
+type PointXZ = readonly [number, number];
+
+function bogiesXZ(
+  target: SimSession,
+): readonly [readonly [PointXZ, PointXZ], readonly [PointXZ, PointXZ]] {
+  const poses = new Float64Array(2 * POSE_FLOATS_PER_VEHICLE);
+  target.simulation.writeVehiclePoses(poses);
+  const bogie = (index: number): PointXZ => [poses[2 * index] ?? 0, poses[2 * index + 1] ?? 0];
+  return [
+    [bogie(0), bogie(1)],
+    [bogie(2), bogie(3)],
+  ];
+}
 
 it("runs two manual trains on a switchless oval, and stops the follower on the stopped leader's track piece with their couplers touching", () => {
   const fronts = [
@@ -137,7 +151,7 @@ it("runs two manual trains on a switchless oval, and stops the follower on the s
   both.apply({ kind: "throttle", train: 0, speedLduPerS: OVAL_SPEED_LDU_PER_S });
   both.apply({ kind: "throttle", train: 1, speedLduPerS: OVAL_SPEED_LDU_PER_S });
   run(both, OVAL_MINUTES);
-  expect(both.simulation.separationCounters[0]).toBe(0);
+  expect(both.simulation.sharedPieceTicks).toBe(0);
   expect(Array.from(both.simulation.trainSpeed)).toEqual([
     OVAL_SPEED_LDU_PER_S,
     OVAL_SPEED_LDU_PER_S,
@@ -153,16 +167,20 @@ it("runs two manual trains on a switchless oval, and stops the follower on the s
     speed: sim.trainSpeed[0],
     heldBy: sim.keeper?.heldBy[0],
     gapLdu: sim.keeper?.clearAheadLdu[0],
-    sharedPieceTicks: (sim.separationCounters[0] ?? 0) > 0,
+    sharedPieceTicks: sim.sharedPieceTicks > 0,
   }).toEqual({ speed: 0, heldBy: 1, gapLdu: 0, sharedPieceTicks: true });
-  expect(sim.separationCounters[1]).toBeGreaterThan(0);
-  expect(sim.separationCounters[1]).toBeLessThanOrEqual(couplersTouchingBogieDistance);
+  const [followerBogies, leaderBogies] = bogiesXZ(following);
+  const closestBogies = Math.min(
+    ...followerBogies.flatMap(([x, z]) =>
+      leaderBogies.map(([otherX, otherZ]) => Math.hypot(otherX - x, otherZ - z)),
+    ),
+  );
+  expect(closestBogies).toBeGreaterThan(0);
+  expect(closestBogies).toBeLessThanOrEqual(couplersTouchingBogieDistance);
 });
 
 function leadBogieXZ(target: SimSession): readonly [number, number] {
-  const poses = new Float64Array(target.simulation.vehicles * POSE_FLOATS_PER_VEHICLE);
-  target.simulation.writeVehiclePoses(poses);
-  return [poses[0] ?? 0, poses[1] ?? 0];
+  return bogiesXZ(target)[0][0];
 }
 
 function endAheadInFrame(target: SimSession): number {
@@ -307,6 +325,6 @@ it("drives two trains head-on along one line until their couplers touch on the p
   expect({
     speeds: Array.from(sim.trainSpeed),
     heldBy: Array.from(sim.keeper?.heldBy ?? []),
-    sharedPiece: (sim.separationCounters[0] ?? 0) > 0,
+    sharedPiece: sim.sharedPieceTicks > 0,
   }).toEqual({ speeds: [0, 0], heldBy: [1, 0], sharedPiece: true });
 });
