@@ -181,10 +181,14 @@ it("counts the world while nothing is selected, and the selection again once som
 
   panel.show(partsList());
   expect(screen.getByRole<HTMLInputElement>("radio", { name: "World" }).checked).toBe(true);
-  expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "world" });
+  await vi.waitFor(() => {
+    expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "world" });
+  });
 
   panel.show(partsList(), "Curve");
-  expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "selection" });
+  await vi.waitFor(() => {
+    expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "selection" });
+  });
 });
 
 function toBuyReport(buy: number): OwnVsBuyReport {
