@@ -1,3 +1,5 @@
+use std::ops::RangeInclusive;
+
 use rustc_hash::FxHashMap;
 
 const TILE_SHIFT: i32 = 6;
@@ -7,6 +9,7 @@ const TILE_CELLS: usize = (TILE * TILE) as usize;
 const WORD_BITS: i32 = 64;
 const MAX_STACKED: u8 = u8::MAX;
 const GROWTH_MARGIN_TILES: i32 = 2;
+const MAX_GRID_TILES: i64 = 1 << 20;
 const NO_TILE: u32 = u32::MAX;
 const NO_OWNER: i32 = -1;
 const STACKED: i32 = -2;
@@ -46,6 +49,7 @@ pub struct StudPlane {
     tiles_w: i32,
     tiles_d: i32,
     slot_of: Vec<u32>,
+    outlying: FxHashMap<(i32, i32), u32>,
     rows: Vec<u64>,
     counts: Vec<u8>,
     fill: Vec<u32>,
@@ -69,6 +73,7 @@ impl StudPlane {
             tiles_w: 0,
             tiles_d: 0,
             slot_of: Vec::new(),
+            outlying: FxHashMap::default(),
             rows: Vec::new(),
             counts: Vec::new(),
             fill: Vec::new(),
@@ -217,14 +222,54 @@ impl StudPlane {
                 current = next;
             }
         }
-        n
+        if self.outlying.is_empty() {
+            return n;
+        }
+        n + self.count_outlying(
+            raster,
+            words,
+            [cell_x, cell_z],
+            first_row..=last_row,
+            first_word..=last_word,
+        )
+    }
+
+    #[cold]
+    fn count_outlying(
+        &self,
+        raster: &[u64],
+        words: i32,
+        [cell_x, cell_z]: [i32; 2],
+        rows: RangeInclusive<i32>,
+        columns: RangeInclusive<i32>,
+    ) -> u32 {
+        rows.flat_map(|j| columns.clone().map(move |w| (j, w)))
+            .map(|(j, w)| {
+                let at = self.outlying_window(cell_x + w * TILE, cell_z + j);
+                (at & raster[(j * words + w) as usize]).count_ones()
+            })
+            .sum()
+    }
+
+    fn outlying_window(&self, cell_x: i32, cell_z: i32) -> u64 {
+        let word = |tile_x: i32| {
+            let slot = self.outlying_slot(tile_x, cell_z >> TILE_SHIFT);
+            u128::from(self.row_of(slot, (cell_z & TILE_MASK) as usize))
+        };
+        let tile_x = cell_x >> TILE_SHIFT;
+        let both = word(tile_x + 1) << WORD_BITS | word(tile_x);
+        (both >> (cell_x & TILE_MASK)) as u64
     }
 
     fn word(&self, slot_row: i32, column: i32, row: usize) -> u64 {
         if column < 0 || column >= self.tiles_w {
             return 0;
         }
-        match self.slot_of[(slot_row + column) as usize] {
+        self.row_of(self.slot_of[(slot_row + column) as usize], row)
+    }
+
+    fn row_of(&self, slot: u32, row: usize) -> u64 {
+        match slot {
             NO_TILE => 0,
             slot => self.rows[slot as usize * TILE as usize + row],
         }
@@ -320,9 +365,24 @@ impl StudPlane {
         let x = tile_x - self.tile_x0;
         let z = tile_z - self.tile_z0;
         if x < 0 || z < 0 || x >= self.tiles_w || z >= self.tiles_d {
-            return NO_TILE;
+            return self.outlying_slot(tile_x, tile_z);
         }
         self.slot_of[(z * self.tiles_w + x) as usize]
+    }
+
+    fn outlying_slot(&self, tile_x: i32, tile_z: i32) -> u32 {
+        if self.outlying.is_empty() {
+            return NO_TILE;
+        }
+        self.outlying
+            .get(&(tile_x, tile_z))
+            .copied()
+            .unwrap_or(NO_TILE)
+    }
+
+    fn in_grid(&self, tile_x: i32, tile_z: i32) -> bool {
+        (self.tile_x0..self.tile_x0 + self.tiles_w).contains(&tile_x)
+            && (self.tile_z0..self.tile_z0 + self.tiles_d).contains(&tile_z)
     }
 
     fn ensure_tile(&mut self, tile_x: i32, tile_z: i32) -> u32 {
@@ -330,11 +390,7 @@ impl StudPlane {
         if existing != NO_TILE {
             return existing;
         }
-        if tile_x < self.tile_x0
-            || tile_z < self.tile_z0
-            || tile_x >= self.tile_x0 + self.tiles_w
-            || tile_z >= self.tile_z0 + self.tiles_d
-        {
+        if !self.in_grid(tile_x, tile_z) {
             self.grow_grid(tile_x, tile_z);
         }
         let slot = self.fill.len() as u32;
@@ -342,9 +398,17 @@ impl StudPlane {
         self.counts.resize(self.counts.len() + TILE_CELLS, 0);
         self.fill.push(0);
         self.owners.push(TileOwners::Empty);
-        let index = (tile_z - self.tile_z0) * self.tiles_w + (tile_x - self.tile_x0);
-        self.slot_of[index as usize] = slot;
+        self.index_tile(tile_x, tile_z, slot);
         slot
+    }
+
+    fn index_tile(&mut self, tile_x: i32, tile_z: i32, slot: u32) {
+        if self.in_grid(tile_x, tile_z) {
+            let index = (tile_z - self.tile_z0) * self.tiles_w + (tile_x - self.tile_x0);
+            self.slot_of[index as usize] = slot;
+        } else {
+            self.outlying.insert((tile_x, tile_z), slot);
+        }
     }
 
     fn grow_grid(&mut self, tile_x: i32, tile_z: i32) {
@@ -363,6 +427,9 @@ impl StudPlane {
         let z0 = z0.min(tile_z - GROWTH_MARGIN_TILES);
         let x1 = x1.max(tile_x + GROWTH_MARGIN_TILES + 1);
         let z1 = z1.max(tile_z + GROWTH_MARGIN_TILES + 1);
+        if i64::from(x1 - x0) * i64::from(z1 - z0) > MAX_GRID_TILES {
+            return;
+        }
         let width = x1 - x0;
         let mut slot_of = vec![NO_TILE; (width * (z1 - z0)) as usize];
         for z in 0..self.tiles_d {
@@ -376,6 +443,9 @@ impl StudPlane {
         self.tile_z0 = z0;
         self.tiles_w = width;
         self.tiles_d = z1 - z0;
+        for ((x, z), slot) in std::mem::take(&mut self.outlying) {
+            self.index_tile(x, z, slot);
+        }
     }
 }
 
@@ -437,6 +507,45 @@ mod tests {
         assert_eq!(plane.count_under(&under, 1, 1, 62, 7), 3);
         assert_eq!(plane.count_under(&under, 1, 1, 63, 7), 1);
         assert_eq!(plane.count_under(&under, 1, 1, 62, 8), 0);
+    }
+
+    #[test]
+    fn cells_a_world_apart_are_counted_and_owned_without_a_grid_between_them() {
+        let mut plane = StudPlane::new();
+        let far = 3_000_000;
+        let cells = [
+            (0, 0),
+            (far, far),
+            (far + 63, far),
+            (far + 64, far),
+            (-far, 5),
+        ];
+        for (owner, (x, z)) in (0..).zip(cells) {
+            plane.add(x, z, owner).unwrap();
+        }
+        assert!(plane.slot_of.len() <= MAX_GRID_TILES as usize);
+        for (owner, (x, z)) in (0..).zip(cells) {
+            assert_eq!(plane.owner_at(x, z), CellOwner::Sole(owner));
+            assert_eq!(plane.count_under(&raster(&[0]), 1, 1, x, z), 1);
+        }
+        assert_eq!(plane.count_under(&raster(&[1, 2]), 1, 1, far + 62, far), 2);
+        for (owner, (x, z)) in (0..).zip(cells) {
+            plane.remove(x, z, owner).unwrap();
+            assert_eq!(plane.owner_at(x, z), CellOwner::Nobody);
+        }
+    }
+
+    #[test]
+    fn an_outlying_tile_joins_the_grid_that_grows_over_it() {
+        let mut plane = StudPlane::new();
+        let far = 1020 * TILE;
+        plane.add(0, 0, 0).unwrap();
+        plane.add(far, far, 1).unwrap();
+        assert_eq!(plane.outlying.len(), 1);
+        plane.add(far - 2 * TILE, far - 2 * TILE, 2).unwrap();
+        assert!(plane.outlying.is_empty());
+        assert_eq!(plane.owner_at(far, far), CellOwner::Sole(1));
+        assert_eq!(plane.count_under(&raster(&[0]), 1, 1, far, far), 1);
     }
 
     #[test]

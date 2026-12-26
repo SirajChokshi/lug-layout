@@ -259,14 +259,36 @@ fn inward(end: &PlacedEnd) -> Vec3 {
     unit(column(&end.placement, 1))
 }
 
+fn across(placement: &Affine) -> f64 {
+    length(column(placement, 0))
+}
+
+fn drawn_radius(placement: &Affine, radius: f64) -> Option<f64> {
+    let along_x = sixteenth(radius * across(placement))?;
+    let along_z = sixteenth(radius * length(column(placement, 2)))?;
+    (along_x == along_z).then_some(along_x)
+}
+
+fn draws_radius(cylinder: &Affine, radius: f64) -> bool {
+    let drawn = across(cylinder);
+    (drawn - radius).abs() <= COAXIAL_LDU || sixteenth(drawn) == Some(radius)
+}
+
+fn drawn_end(end: &PlacedEnd) -> Option<PlacedEnd> {
+    Some(PlacedEnd {
+        end: HoleEnd {
+            counterbore_radius: drawn_radius(&end.placement, end.end.counterbore_radius)?,
+            counterbore_length: end.end.counterbore_length * length(column(&end.placement, 1)),
+            bore_radius: drawn_radius(&end.placement, end.end.bore_radius)?,
+        },
+        ..end.clone()
+    })
+}
+
 fn through(a: &PlacedEnd, b: &PlacedEnd, bore: Vec<Section>, pieces: &PieceMap) -> Connector {
     let along = inward(a);
-    let scale_a = length(column(&a.placement, 1));
-    let scale_b = length(column(&b.placement, 1));
     let start = translation(&a.placement);
     let end = translation(&b.placement);
-    let a_bore = a.end.counterbore_length * scale_a;
-    let b_bore = b.end.counterbore_length * scale_b;
     let middle = [0, 1, 2].map(|k| (start[k] + end[k]) / 2.0);
     let x = unit(column(&a.placement, 0));
     let z = unit(column(&a.placement, 2));
@@ -292,13 +314,13 @@ fn through(a: &PlacedEnd, b: &PlacedEnd, bore: Vec<Section>, pieces: &PieceMap) 
                 std::iter::once(Section {
                     shape: SectionShape::Round,
                     radius: a.end.counterbore_radius,
-                    length: a_bore,
+                    length: a.end.counterbore_length,
                 })
                 .chain(bore)
                 .chain(std::iter::once(Section {
                     shape: SectionShape::Round,
                     radius: b.end.counterbore_radius,
-                    length: b_bore,
+                    length: b.end.counterbore_length,
                 })),
             ),
             caps: Caps::None,
@@ -319,10 +341,6 @@ fn span(a: &PlacedEnd, b: &PlacedEnd) -> f64 {
     )
 }
 
-fn counterbore_depth(end: &PlacedEnd) -> f64 {
-    end.end.counterbore_length * length(column(&end.placement, 1))
-}
-
 fn drawn_runs(
     a: &PlacedEnd,
     cylinders: &[Affine],
@@ -338,7 +356,7 @@ fn drawn_runs(
             let size = length(axis);
             if size == 0.0
                 || dot(axis, along).abs() < size * (1.0 - OPPOSED_COSINE)
-                || (length(column(m, 0)) - radius).abs() > COAXIAL_LDU
+                || !draws_radius(m, radius)
             {
                 return None;
             }
@@ -437,24 +455,23 @@ struct Walls<'c> {
 }
 
 fn bore(a: &PlacedEnd, b: &PlacedEnd, walls: Walls) -> Bore {
-    let scale = length(column(&a.placement, 0));
     let span = span(a, b);
-    let from = counterbore_depth(a);
-    let to = span - counterbore_depth(b);
-    if !drawn_runs(a, walls.outward, a.end.bore_radius * scale, (from, to)).is_empty() {
+    let from = a.end.counterbore_length;
+    let to = span - b.end.counterbore_length;
+    if !drawn_runs(a, walls.outward, a.end.bore_radius, (from, to)).is_empty() {
         return Bore::Undrawn;
     }
-    let bores = drawn_runs(a, walls.cylinders, a.end.bore_radius * scale, (from, to));
+    let bores = drawn_runs(a, walls.cylinders, a.end.bore_radius, (from, to));
     if let [(low, high)] = bores.as_slice() {
         if *low <= from + COAXIAL_LDU && *high >= to - COAXIAL_LDU {
             return Bore::Drawn(vec![Section {
                 shape: SectionShape::Round,
                 radius: a.end.bore_radius,
-                length: span - from - counterbore_depth(b),
+                length: span - from - b.end.counterbore_length,
             }]);
         }
     }
-    let counterbores = drawn_runs(a, walls.full, a.end.counterbore_radius * scale, (from, to));
+    let counterbores = drawn_runs(a, walls.full, a.end.counterbore_radius, (from, to));
     let tagged = |runs: Vec<(f64, f64)>, radius: f64| {
         runs.into_iter()
             .map(move |(low, high)| Run { low, high, radius })
@@ -625,7 +642,7 @@ impl SplitHole {
             std::iter::once(Section {
                 shape: SectionShape::Round,
                 radius: end.end.counterbore_radius,
-                length: counterbore_depth(end),
+                length: end.end.counterbore_length,
             })
             .chain(stop.sections),
         );
@@ -635,11 +652,11 @@ impl SplitHole {
             inner_end: [0, 1, 2].map(|k| mouth[k] + along[k] * stop.depth),
             into_gap: along,
             gap,
-            bore_radius: end.end.bore_radius * length(column(&end.placement, 0)),
+            bore_radius: end.end.bore_radius,
             counterbore: Section {
                 shape: SectionShape::Round,
-                radius: end.end.counterbore_radius * length(column(&end.placement, 0)),
-                length: counterbore_depth(end),
+                radius: end.end.counterbore_radius,
+                length: end.end.counterbore_length,
             },
             far: stop.depth + gap,
             bore: Section {
@@ -784,11 +801,22 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                 ..cell
             }));
         }
+        let mut issues = Vec::new();
         let ends: Vec<PlacedEnd> = found
             .ends
             .iter()
             .filter(|end| kept(unplaceable(&end.placement.m)))
-            .cloned()
+            .filter_map(|end| {
+                let drawn = drawn_end(end);
+                if drawn.is_none() {
+                    issues.push(Issue::ScaledFixedShape {
+                        source: Source::Primitive,
+                        id: None,
+                        scale: [0, 1, 2].map(|axis| length(column(&end.placement, axis))),
+                    });
+                }
+                drawn
+            })
             .collect();
         let cylinders: Vec<Affine> = found
             .cylinders
@@ -812,7 +840,6 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         for (finding, _) in open_cells(&found, &pieces) {
             kept(finding);
         }
-        let mut issues = Vec::new();
         let walls = Walls {
             cylinders: &cylinders,
             full: &full,
@@ -835,7 +862,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             .ends
             .iter()
             .filter(|end| unplaceable(&end.placement.m).is_none())
-            .cloned()
+            .filter_map(drawn_end)
             .collect();
         let cylinders: Vec<Affine> = found
             .cylinders
@@ -863,7 +890,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         };
         let mouth_only = |end: &PlacedEnd| Stop {
             sections: Vec::new(),
-            depth: counterbore_depth(end),
+            depth: end.end.counterbore_length,
         };
         pairings(&ends, walls)
             .into_iter()
@@ -885,7 +912,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                 }
                 Pairing::Undrawn(a, b) => {
                     let (a, b) = (&ends[a], &ends[b]);
-                    let gap = span(a, b) - counterbore_depth(a) - counterbore_depth(b);
+                    let gap = span(a, b) - a.end.counterbore_length - b.end.counterbore_length;
                     Some(HolePair {
                         ends: [
                             SplitHole::of(a, mouth_only(a), gap, &pieces),
