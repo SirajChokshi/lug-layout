@@ -4438,3 +4438,58 @@ footer a {
 .train-rename-form button {
   width: auto;
 }
+
+.builder-inventory-toggle {
+  align-self: flex-start;
+}
+
+.builder-inventory {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.builder-inventory-count,
+.builder-inventory p {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.builder-inventory-import {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-min-size);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.builder-inventory-import input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.own-vs-buy-choice {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.builder-inventory-lots {
+  flex-basis: 100%;
+  max-height: calc(var(--space-8) * 4);
+  overflow-y: auto;
+  display: block;
+  border-collapse: collapse;
+}
+
+.builder-inventory-lots th,
+.builder-inventory-lots td {
+  padding: var(--space-1) var(--space-2);
+  text-align: start;
+}
