@@ -1,3 +1,4 @@
+import { runJudge, type PlanWorkerPort } from "./edit/run-frame-judge.ts";
 import {
   ASSET_FETCHER,
   BUNDLE_BASE_URL,
@@ -21,7 +22,7 @@ import {
   SnapShapes,
   TrackEndFinder,
 } from "@brr/domain";
-import { renderModule } from "@brr/render";
+import { renderModule, SCENE_BACKEND } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
 import { ContainerModule, type ResolutionContext } from "inversify";
@@ -35,6 +36,7 @@ import { LibraryPartIndexSource } from "./catalog/library-part-index-source.ts";
 import { LibraryPartSearch } from "./catalog/library-part-search.ts";
 import { OmrSetPlacer } from "./catalog/omr-set-placer.ts";
 import { AssemblyPlacer } from "./catalog/assembly-placer.ts";
+import { OmrSetIndexSource } from "./catalog/omr-set-index-source.ts";
 import { OmrSetSearch } from "./catalog/omr-set-search.ts";
 import { Palette } from "./catalog/palette.ts";
 import { PaletteCatalog } from "./catalog/palette-catalog.ts";
@@ -53,6 +55,7 @@ import { HotbarService, LocalStorageHotbarStore } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { WindowLayoutMove } from "./move/layout-move.ts";
 import { NoticeService } from "./edit/notices.ts";
+import { Confirmations } from "./outcomes/confirmations.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
 import { RestFaces } from "./connect/rest-faces.ts";
 import { BodyIndex } from "./connect/body-index.ts";
@@ -62,10 +65,12 @@ import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
 import { Editor } from "./edit/editor.ts";
 import { EditorFrameLoop } from "./edit/editor-frame-loop.ts";
+import { LocalStorageToolTipStore, ToolTips } from "./commands/tool-tips.ts";
 import { LocalStorageSmartTrackStore } from "./edit/smart-track-store.ts";
 import { TrackEditSession } from "./edit/track-edit-session.ts";
 import { TrackPathSelection } from "./edit/track-path-selection.ts";
 import { TrackWorld } from "./edit/track-world.ts";
+import { WorldPictures } from "./edit/world-pictures.ts";
 import { WorldSession } from "./edit/world-session.ts";
 import { EventDetailsService } from "./event/event-details.ts";
 import { UnderlayService } from "./underlay/underlay-service.ts";
@@ -86,6 +91,7 @@ import {
 import { layoutEngineMissing } from "./layout/layout-engine-missing.ts";
 import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
 import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import { ModelTables, inThreadModelTables } from "./layout/model-tables.ts";
 import { TrackNetworkService } from "./layout/track-network.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
@@ -101,6 +107,7 @@ import { SvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
 import { SheetTiler } from "./sheets/tile-grid.ts";
 import { BomService } from "./bom/bom-service.ts";
 import { OwnedPartsService } from "./bom/owned-parts-service.ts";
+import { ClubLibraryService } from "./catalog/club-library.ts";
 import { IndexedDbRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
 import { SimWorkerProxy } from "./sim/sim-client.ts";
@@ -118,10 +125,12 @@ import {
   ANNOTATION_SERVICE,
   NOTE_EDIT_SESSION,
   BOM_SERVICE,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   CATALOG_SEARCH,
   COMMAND_CATALOG_SEARCH,
   COMMAND_LIBRARY_PART_SEARCH,
+  COMMAND_OMR_SET_SEARCH,
   COMMAND_PALETTE_SEARCH,
   CONNECTION_SOLVER,
   HOLE_PINS,
@@ -149,6 +158,7 @@ import {
   CONNECTOR_SNAP,
   LAYOUT_KERNEL_INSTALLER,
   LAYOUT_KERNEL_LOADER,
+  MODEL_TABLES,
   LDRAW_LIBRARY_BASE_URL,
   LIBRARY_BAKE_BASE_URL,
   LIBRARY_CONNECTORS_BASE_URL,
@@ -156,6 +166,7 @@ import {
   LIBRARY_PART_PLACER,
   LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_SEARCH,
+  OMR_SET_INDEX_SOURCE,
   OMR_SET_PLACER,
   ASSEMBLY_PLACER,
   OMR_SET_SEARCH,
@@ -169,6 +180,7 @@ import {
   INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
   LIBRARY_FILTER_STORE,
@@ -181,6 +193,8 @@ import {
   PANEL_LAYOUT_STORE,
   VIEW_PREFERENCES_STORE,
   SMART_TRACK_STORE,
+  TOOL_TIP_STORE,
+  TOOL_TIPS,
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
@@ -217,6 +231,7 @@ import {
   STARTER_FILES,
   STARTER_WORLDS,
   SHOWCASE,
+  WORLD_PICTURES,
   WORLD_SESSION,
 } from "./tokens.ts";
 
@@ -234,6 +249,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(ASSET_FETCHER).to(RetryingAssetFetcher).inSingletonScope();
   bind(EDITOR).to(Editor).inSingletonScope();
   bind(WORLD_SESSION).to(WorldSession).inSingletonScope();
+  bind(WORLD_PICTURES).to(WorldPictures).inSingletonScope();
   bind(PLACEABLE_CATALOG).to(PlaceableCatalog).inSingletonScope();
   bind(EDITOR_FRAME_LOOP).to(EditorFrameLoop).inSingletonScope();
   bind(TRACK_WORLD).to(TrackWorld).inSingletonScope();
@@ -249,7 +265,6 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(LAYOUT_MOVE).to(WindowLayoutMove).inSingletonScope();
   bind(CREDITS).to(CreditsService).inSingletonScope();
   bind(SIM_CLIENT).to(SimWorkerProxy).inSingletonScope();
-  bind(PLAN_SERVICE).to(PlanService).inSingletonScope();
   bind(ANNOTATION_SERVICE).to(AnnotationService).inSingletonScope();
   bind(NOTE_EDIT_SESSION).to(NoteEditSession).inSingletonScope();
   bind(LAYER_SERVICE).to(LayerService).inSingletonScope();
@@ -271,6 +286,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(RUNNING_GEAR).to(RunningGearEditor).inSingletonScope();
   bind(BOM_SERVICE).to(BomService).inSingletonScope();
   bind(OWNED_PARTS).to(OwnedPartsService).inSingletonScope();
+  bind(CLUB_LIBRARY).to(ClubLibraryService).inSingletonScope();
   bind(TRAIN_PLAY).to(TrainPlay).inSingletonScope();
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
   bind(SWITCH_ROUTES).to(SwitchRoutes).inSingletonScope();
@@ -329,13 +345,16 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
+  bind(CONFIRMATIONS).to(Confirmations).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
   bind(LIBRARY_PART_INDEX_SOURCE).to(LibraryPartIndexSource).inSingletonScope();
   bind(LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(COMMAND_LIBRARY_PART_SEARCH).to(LibraryPartSearch).inSingletonScope();
   bind(LIBRARY_PART_PLACER).to(LibraryPartPlacer).inSingletonScope();
+  bind(OMR_SET_INDEX_SOURCE).to(OmrSetIndexSource).inSingletonScope();
   bind(OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
+  bind(COMMAND_OMR_SET_SEARCH).to(OmrSetSearch).inSingletonScope();
   bind(OMR_SET_PLACER).to(OmrSetPlacer).inSingletonScope();
   bind(ASSEMBLY_PLACER).to(AssemblyPlacer).inSingletonScope();
   bind(PALETTE_CATALOG).to(PaletteCatalog).inSingletonScope();
@@ -348,6 +367,8 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(VIEW_PREFERENCES_STORE).to(LocalStorageViewPreferencesStore).inSingletonScope();
   bind(PANEL_LAYOUT).to(PanelLayoutService).inSingletonScope();
   bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
+  bind(TOOL_TIP_STORE).to(LocalStorageToolTipStore).inSingletonScope();
+  bind(TOOL_TIPS).to(ToolTips).inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
   bind(SHOWCASE).to(Showcase).inSingletonScope();
@@ -364,6 +385,7 @@ export interface MainThreadConfig {
   readonly shadowLibraryBaseUrl?: string;
   readonly catalogApiBaseUrl?: string;
   readonly startSimWorker?: () => RpcPort;
+  readonly startPlanWorker?: () => PlanWorkerPort;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
@@ -379,6 +401,17 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
       return config.createImportWorker();
     });
     bind(IMPORT_BAKE_HELPERS).toConstantValue(config.importBakeHelpers ?? 0);
+    bind(MODEL_TABLES)
+      .toDynamicValue(
+        (context) =>
+          new ModelTables(
+            context.get(SNAP_SHAPES),
+            config.createImportWorker
+              ? context.get(IMPORT_WORKER_POOL)
+              : inThreadModelTables(context.get(LAYOUT_KERNEL_LOADER)),
+          ),
+      )
+      .inSingletonScope();
     bind(BUNDLE_MANIFEST_FILE).toConstantValue(
       config.bundleManifestFile ?? DEFAULT_BUNDLE_MANIFEST_FILE,
     );
@@ -390,6 +423,15 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }
+    const startPlan = config.startPlanWorker;
+    bind(PLAN_SERVICE)
+      .toDynamicValue((context) => {
+        const modules = context.get(ENGINE_MODULES);
+        if (startPlan)
+          runJudge.prepare(() => ({ port: startPlan(), layout: modules.module("layout") }));
+        return new PlanService(context.get(SCENE_BACKEND), context.get(LAYOUT_KERNEL_INSTALLER));
+      })
+      .inSingletonScope();
     bind(SIM_WORKER_PORT)
       .toDynamicValue(() => {
         if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");

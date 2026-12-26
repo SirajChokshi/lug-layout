@@ -24,6 +24,8 @@ export type WorldSchemaVersion = (typeof WORLD_SCHEMA_VERSIONS)[number];
 export const SUPER_CHUNK_CHUNKS = 8;
 export const MANIFEST_FILE = "manifest.json";
 export const CREDITS_FILE = "CREDITS.txt";
+export const STATIONS_FILE = "stations.json";
+export const STATIONS_FORMAT = "brr.stations";
 export const SHARD_DIRECTORY = "shards/";
 export const NOTE_SHARD_DIRECTORY = "notes/";
 export const IMPORT_DIRECTORY = "imports/";
@@ -43,6 +45,7 @@ export const CatalogRef = v.pipe(
 );
 const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
+const INT64_MIN_TEXT = String(INT64_MIN);
 
 function newerVersionMessage(input: unknown, expected: string): string {
   return typeof input === "number" && input > WORLD_SCHEMA_VERSION
@@ -156,6 +159,7 @@ export function decodeTrackPosition(position: ReadonlyArray<string>): Zeta16 {
 const COEFFICIENT_TEXT = /^(?:0|-?[1-9]\d*)$/u;
 
 function fitsInt64(text: string): boolean {
+  if (text.length > INT64_MIN_TEXT.length) return false;
   const value = BigInt(text);
   return value >= INT64_MIN && value <= INT64_MAX;
 }

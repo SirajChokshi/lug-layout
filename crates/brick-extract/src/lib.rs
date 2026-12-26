@@ -7,6 +7,7 @@ mod covered;
 mod depth_bands;
 pub mod ends;
 mod geometry_copy;
+pub mod grouped_balls;
 mod inferred;
 mod meta;
 mod primitive;
@@ -14,13 +15,14 @@ mod profile;
 mod records;
 mod shadow;
 mod solid;
+pub mod spheres;
 pub mod technic;
 
 use std::collections::{HashMap, HashSet};
 
 use brick_connect::{
-    column, direction_code, joined_pieces, mating_faces, Bounding, Connector, Gender, Grid,
-    MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE,
+    column, direction_code, joined_pieces, mating_faces, separate_receptors, Bounding, Connector,
+    Gender, Grid, MatingFace, Scaling, Shape, Source, Status, CAP_FAR, NO_PIECE,
 };
 use brick_ldraw::library::Library;
 use brick_ldraw::malformed::{non_finite, unplaceable, Malformation, MalformedGeometry};
@@ -181,6 +183,9 @@ pub enum Issue {
         reason: Withholding,
         shadow_closes: bool,
         mesh: EntranceClosure,
+    },
+    UndrawnPlug {
+        plug: MatingFace,
     },
     CoveredInference {
         inferred: MatingFace,
@@ -412,13 +417,22 @@ fn anchor_keys(connector: &Connector) -> Vec<SlotKey> {
     slots(connector).into_iter().map(SlotKey::Anchor).collect()
 }
 
+const SPHERE_POLARITY: u8 = 2;
+
 fn face_slot(face: &MatingFace) -> Slot {
-    let polarity = match face.gender {
-        Gender::Male => 0,
-        Gender::Female => 1,
+    let sphere = if records::sphere(face) {
+        SPHERE_POLARITY
+    } else {
+        0
     };
+    let polarity = sphere
+        + match face.gender {
+            Gender::Male => 0,
+            Gender::Female => 1,
+        };
     let lattice = face.origin.map(sixteenths);
-    match (lattice, direction_code(face.axis)) {
+    let direction = direction_code(face.axis).map(|axis| if sphere > 0 { 0 } else { axis });
+    match (lattice, direction) {
         ([Some(x), Some(y), Some(z)], Some(axis)) => Slot::Lattice {
             polarity,
             sixteenths: [x, y, z],
@@ -442,27 +456,50 @@ fn anchor_and_face_keys(connector: &Connector) -> Vec<SlotKey> {
     keys
 }
 
+fn a_receptor_of_its_own(holder: &Connector, candidate: &Connector) -> bool {
+    let (Ok(held), Ok(found)) = (mating_faces(holder), mating_faces(candidate)) else {
+        return false;
+    };
+    let mut sharing = found
+        .iter()
+        .flat_map(|face| {
+            held.iter()
+                .filter(move |holder| face_slot(holder) == face_slot(face))
+                .map(move |holder| (holder, face))
+        })
+        .peekable();
+    sharing.peek().is_some() && sharing.all(|(holder, face)| separate_receptors(holder, face))
+}
+
 fn merge(
     extraction: &mut Extraction,
     candidates: Vec<Connector>,
     keys: fn(&Connector) -> Vec<SlotKey>,
 ) {
-    let mut occupied: HashMap<SlotKey, Occupant> = HashMap::new();
+    let mut occupied: HashMap<SlotKey, Vec<Occupant>> = HashMap::new();
     for (index, connector) in extraction.connectors.iter().enumerate() {
         for key in keys(connector) {
-            occupied.entry(key).or_insert(Occupant::Tier(index));
+            occupied.entry(key).or_default().push(Occupant::Tier(index));
         }
     }
     for connector in &extraction.suppressed {
         for key in keys(connector) {
-            occupied.entry(key).or_insert(Occupant::Cleared);
+            occupied.entry(key).or_default().push(Occupant::Cleared);
         }
     }
     for candidate in candidates {
         let candidate_keys = keys(&candidate);
         let holder = candidate_keys
             .iter()
-            .find_map(|key| occupied.get(key).copied());
+            .filter_map(|key| occupied.get(key))
+            .flatten()
+            .copied()
+            .find(|occupant| match occupant {
+                Occupant::Tier(index) => {
+                    !a_receptor_of_its_own(&extraction.connectors[*index], &candidate)
+                }
+                Occupant::Cleared => true,
+            });
         match holder {
             Some(Occupant::Tier(index)) => {
                 let kept = &mut extraction.connectors[index];
@@ -482,7 +519,7 @@ fn merge(
             None => {
                 let index = extraction.connectors.len();
                 for key in candidate_keys {
-                    occupied.insert(key, Occupant::Tier(index));
+                    occupied.entry(key).or_default().push(Occupant::Tier(index));
                 }
                 extraction.connectors.push(candidate);
             }
@@ -524,8 +561,22 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
     }
 
     pub fn extract(&mut self, path: &str) -> Extraction {
+        if self.shadow.is_path_part(path) {
+            return Extraction {
+                connectors: Vec::new(),
+                suppressed: Vec::new(),
+                off_lattice: Vec::new(),
+                curated: false,
+                issues: Vec::new(),
+                withheld: Vec::new(),
+            };
+        }
         let mut extraction = self.shadow.snaps(path);
-        let (primitive, issues) = self.primitives.connectors(path);
+        self.inferred
+            .promote_grouped_balls(path, &mut extraction.connectors);
+        self.withhold_undrawn_plugs(path, &mut extraction);
+        let (primitive, mut issues) = self.primitives.connectors(path);
+        issues.retain(|issue| !matches!(issue, Issue::UndrawnHoleInterior { .. }));
         extraction.issues.extend(issues);
         merge(&mut extraction, primitive, anchor_keys);
         let candidates = self.primitives.where_open(path);
@@ -533,11 +584,12 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
         extraction.issues.extend(opened.issues);
         extraction.off_lattice.extend(opened.off_lattice);
         merge(&mut extraction, opened.connectors, anchor_and_face_keys);
-        let holes = self.primitives.split_holes(path);
+        let holes = self.primitives.unresolved_pairs(path);
         let split = self.inferred.hole_inner_ends(path, holes);
         extraction.issues.extend(split.issues);
         extraction.off_lattice.extend(split.off_lattice);
-        merge(&mut extraction, split.connectors, anchor_and_face_keys);
+        let holes = covered::drop_inferred_holes_in_pins(&extraction, split.connectors);
+        merge(&mut extraction, holes, anchor_and_face_keys);
         let inferred = self.inferred.infer(path);
         let held: HashSet<Slot> = extraction
             .connectors
@@ -620,6 +672,21 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ConnectorExtractor<'a, L, S> 
             _ => true,
         });
         extraction
+    }
+
+    fn withhold_undrawn_plugs(&mut self, path: &str, extraction: &mut Extraction) {
+        for (index, connector) in extraction.connectors.iter().enumerate() {
+            let plugs = mating_faces(connector).unwrap_or_default();
+            for (face, plug) in plugs.into_iter().enumerate() {
+                if plug.gender == Gender::Male && self.inferred.undrawn_plug(path, &plug) {
+                    extraction.withheld.push(WithheldFace {
+                        connector: index,
+                        face,
+                    });
+                    extraction.issues.push(Issue::UndrawnPlug { plug });
+                }
+            }
+        }
     }
 
     pub fn missing_drawn_receptors(

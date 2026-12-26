@@ -750,7 +750,7 @@ fn unpaired_seams(faces: &[Face]) -> Option<Vec<Seam>> {
             .iter()
             .flat_map(|&(low, high, _)| [low, high])
             .collect();
-        stops.sort_by(|p, q| order_along(p, q, by_x));
+        brick_math::sort_by(&mut stops, |p, q| order_along(p, q, by_x));
         stops.dedup_by(|p, q| order_along(p, q, by_x) == Ordering::Equal);
         for pair in stops.windows(2) {
             let net: i64 = spans
@@ -1020,7 +1020,7 @@ impl<'a> Level<'a> {
         }) {
             return self.short_of_full(square);
         }
-        faces.sort_by(|a, b| b.extent.total_cmp(&a.extent));
+        brick_math::sort_by(&mut faces, |a, b| b.extent.total_cmp(&a.extent));
         let gap = subtracted(
             vec![square.region()],
             faces.iter().map(|face| face.plan.cut()),

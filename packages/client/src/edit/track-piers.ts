@@ -1,5 +1,4 @@
 import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
-import type { BundleLod } from "@brr/schema/bundle";
 import type { PlacementPose } from "@brr/domain";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import { inject, injectable } from "inversify";
@@ -7,6 +6,7 @@ import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { PLACEABLE_CATALOG, WORLD_SESSION } from "../tokens.ts";
 import type { IWorldSession } from "./world-session.ts";
 import { BOX_FLOATS } from "./local-box.ts";
+import { PierKitBook } from "./learned-piers.ts";
 import type { Placeable } from "./placeable.ts";
 import {
   flatPierStack,
@@ -26,7 +26,6 @@ import {
 } from "./pier-sites.ts";
 import { posedBoxInto } from "./placed-chunks.ts";
 
-const PIER_PARTS_LOD: BundleLod = "standard";
 const PIER_COLOR_ID = 0;
 const ON_THE_TABLE = 0;
 const NO_TRACK_COLOR = -1;
@@ -88,6 +87,7 @@ export interface ITrackPiers {
 interface PierOffer {
   refId: number;
   settled: boolean;
+  unansweredIn?: number;
   readonly ready: Promise<void>;
 }
 
@@ -124,25 +124,34 @@ function pierPose(refId: number, x: number, z: number, rot: number): PlacementPo
 
 @injectable()
 export class TrackPiers implements ITrackPiers {
-  private kits: Promise<ReadonlyArray<PierKit>> | null = null;
-  private loadedKits: ReadonlyArray<PierKit> | null = null;
-  private readonly offers = new PierOffers();
+  private offers = new PierOffers();
+  private readonly books: PierKitBook<ReadonlyArray<PierKit>>;
   private readonly geometries = new WeakMap<Placeable, PierGeometry | null>();
   private readonly sites = new PierSites();
   private readonly posed = new Float64Array(BOX_FLOATS);
   private taken = new Float64Array(BOX_FLOATS);
   private takenCount = 0;
   private waiting: PierOffer | null = null;
+  private requests = 0;
 
   constructor(
     @inject(WORLD_SESSION) private readonly session: IWorldSession,
     @inject(PLACEABLE_CATALOG) private readonly catalog: IPlaceableCatalog,
-    @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
-  ) {}
+    @inject(PART_BUNDLE_LOADER) loader: IPartBundleLoader,
+  ) {
+    this.books = new PierKitBook(
+      loader,
+      () => this.catalog.pierCourses(),
+      pierKits,
+      () => {
+        this.offers = new PierOffers();
+      },
+    );
+  }
 
   prepare(wants: ReadonlyArray<PierWant>): void {
     if (wants.length === 0) return;
-    void this.kitList().then(
+    void this.books.ready().then(
       (kits) => {
         for (const want of wants) {
           void this.preparedOffer(kits, want)?.ready.catch(() => undefined);
@@ -153,9 +162,11 @@ export class TrackPiers implements ITrackPiers {
   }
 
   chosen(request: PierRequest): ReadonlyArray<PlacementPose> | null {
-    const kits = this.loadedKits;
+    const kits = this.books.stale() ? null : this.books.current;
+    if (!kits) void this.books.ready().catch(() => undefined);
     if (!kits) return null;
     this.takenCount = 0;
+    if (!this.waiting) this.requests++;
     this.waiting = null;
     let chosen: PlacementPose[] | null = null;
     const { pieces, ground } = request;
@@ -171,8 +182,8 @@ export class TrackPiers implements ITrackPiers {
   }
 
   async piersFor(request: PierRequest): Promise<ReadonlyArray<PlacementPose>> {
-    await this.kitList();
     for (;;) {
+      await this.books.ready();
       const chosen = this.chosen(request);
       if (chosen) return chosen;
       const waiting = this.waiting;
@@ -242,12 +253,9 @@ export class TrackPiers implements ITrackPiers {
         cover(x, z, x + STUD_LDU, z + STUD_LDU);
       }
       for (let i = 0; i + 1 < restPoints.length; i += 2) {
-        cover(
-          restPoints[i] ?? 0,
-          restPoints[i + 1] ?? 0,
-          restPoints[i] ?? 0,
-          restPoints[i + 1] ?? 0,
-        );
+        const x = restPoints[i] ?? 0;
+        const z = restPoints[i + 1] ?? 0;
+        cover(x, z, x, z);
       }
     }
     if (minX > maxX || minZ > maxZ) ground.around(0, 0, 0, 0);
@@ -348,15 +356,14 @@ export class TrackPiers implements ITrackPiers {
     const color = trackColor ?? NO_TRACK_COLOR;
     const key = kit * TOPS + top;
     const known = this.offers.get(key, height, color);
-    if (known) return known;
+    const unansweredIn = known?.unansweredIn ?? this.requests;
+    if (known && unansweredIn === this.requests) return known;
     const chosenKit = kits[kit];
-    const stack = !chosenKit
-      ? null
-      : top === FLAT_TOP
-        ? flatPierStack(chosenKit, height)
-        : pierStack(chosenKit, height);
+    const stacked = top === FLAT_TOP ? flatPierStack : pierStack;
+    const stack = chosenKit ? stacked(chosenKit, height) : null;
     const colors = stack && pierColors(stack, trackColor);
-    const file = chosenKit && stack && colors ? pierFile(chosenKit, stack, colors) : null;
+    const file =
+      chosenKit && stack && colors ? this.books.file(chosenKit, stack, colors, pierFile) : null;
     const offer: PierOffer = {
       refId: NOT_PREPARED,
       settled: file === null,
@@ -364,8 +371,9 @@ export class TrackPiers implements ITrackPiers {
         file === null
           ? Promise.resolve()
           : this.imported(file).then((refId) => {
-              offer.refId = refId;
+              offer.refId = refId ?? NOT_PREPARED;
               offer.settled = true;
+              if (refId === null) offer.unansweredIn = this.requests;
             }),
     };
     this.offers.set(key, height, color, offer);
@@ -373,25 +381,11 @@ export class TrackPiers implements ITrackPiers {
     return offer;
   }
 
-  private async imported(file: PierFile): Promise<number> {
+  private async imported(file: PierFile): Promise<number | null> {
     const bytes = new TextEncoder().encode(file.text);
     const added = await this.session.addModelFile({ name: file.name, bytes }, "offer");
+    if (added.kind === "refused" && added.retry !== undefined) return null;
     if (added.kind === "refused") return NOT_PREPARED;
     return this.catalog.itemRefId(added.item) ?? NOT_PREPARED;
-  }
-
-  private kitList(): Promise<ReadonlyArray<PierKit>> {
-    this.kits ??= this.loader.loadManifest(PIER_PARTS_LOD).then(
-      ({ pierCourses }) => {
-        const kits = pierKits(pierCourses);
-        this.loadedKits = kits;
-        return kits;
-      },
-      (error: unknown) => {
-        this.kits = null;
-        throw error;
-      },
-    );
-    return this.kits;
   }
 }

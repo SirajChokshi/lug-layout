@@ -17,6 +17,7 @@ import {
   type SnapShapes,
 } from "@brr/domain";
 import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   CORE_REASON,
   PLACEMENT_SUBJECT,
@@ -53,6 +54,10 @@ function sectionProfile(code: number): SectionProfile {
     case SECTION_MALE_FINGER:
     case SECTION_FEMALE_FINGER:
       return "finger";
+    case COMPILER_WIRE.section.sphere:
+      return "sphere";
+    case COMPILER_WIRE.section.box:
+      return "box";
     default:
       throw new RangeError(`snap section code ${code} has no profile`);
   }
@@ -68,9 +73,10 @@ export function connectorKind(
   const first = shapes.firstSection(shape);
   const sections: ConnectorSectionView[] = [];
   for (let s = first; s < first + shapes.sectionCount(shape); s++) {
+    const profile = sectionProfile(shapes.internedCode(s));
     sections.push({
-      profile: sectionProfile(shapes.internedCode(s)),
-      sizeLdu: shapes.internedSize(s),
+      profile,
+      sizeLdu: profile === "box" ? 0 : shapes.internedSize(s),
       lengthLdu: shapes.span(s),
     });
   }
@@ -483,6 +489,35 @@ export function mateCounts(
   return hoverCounts(tallies, report, held, seats);
 }
 
+const SLANTED_JOINT_FLOATS = 7;
+
+export function withSlantedMates(
+  counts: ReadonlyArray<HoverMateCount>,
+  slanted: ArrayLike<number>,
+  length: number,
+  shapes: SnapShapes,
+  studShapes: Pick<ReadonlySet<number>, "has">,
+  placedView: PlacedView,
+): ReadonlyArray<HoverMateCount> {
+  if (length === 0) return counts;
+  const added: HoverMateCount[] = [];
+  for (let at = 0; at + SLANTED_JOINT_FLOATS <= length; at += SLANTED_JOINT_FLOATS) {
+    const partner = placedView(slanted[at + 1] ?? -1);
+    const joint = at / SLANTED_JOINT_FLOATS;
+    added.push({
+      kind: connectorKind(shapes, slanted[at + 3] ?? 0, slanted[at + 4] ?? 0, studShapes),
+      partnerKinds: [connectorKind(shapes, slanted[at + 5] ?? 0, slanted[at + 6] ?? 0, studShapes)],
+      connectors: 1,
+      seatable: 1,
+      joints: 1,
+      jointIds: new Set([-(joint + 1)]),
+      partners: partner === null ? [] : [partner],
+      inferred: 0,
+    });
+  }
+  return [...counts, ...added];
+}
+
 function hasShapedRow(report: MateReport): boolean {
   for (let k = 0; k < report.count; k++) {
     if ((report.shape[k] ?? NO_SHAPE) !== NO_SHAPE) return true;
@@ -631,8 +666,8 @@ function placeOf({ x, yPlates, z }: LatticePose): Place {
   };
 }
 
-export function liftStrandsReason(stranded: Subject): Reason {
-  return reasonFor(REASON.replaceStrands, [stranded]);
+export function liftStrandsReason(stranded: Subject, plate?: Subject): Reason {
+  return reasonFor(REASON.replaceStrands, plate ? [stranded, plate] : [stranded]);
 }
 
 function connectorsOfKind(

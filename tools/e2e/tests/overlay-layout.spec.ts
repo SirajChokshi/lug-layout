@@ -332,6 +332,32 @@ async function toolstripStopsClippedByTab(page: Page): Promise<ReadonlyArray<str
   return clipped;
 }
 
+function focusedToolTip(): { readonly inStrip: boolean; readonly offScreen: string | null } {
+  const focused = document.activeElement;
+  const inStrip = focused !== null && focused.closest(".toolstrip") !== null;
+  const tip = focused?.querySelector(".tool-tip") ?? null;
+  if (!inStrip || tip === null) return { inStrip, offScreen: null };
+  const { left, right, width } = tip.getBoundingClientRect();
+  const whole = width > 0 && left >= 0 && right <= window.innerWidth;
+  return { inStrip, offScreen: whole ? null : (tip.textContent ?? "") };
+}
+
+async function toolTipsOffScreenByTab(page: Page): Promise<ReadonlyArray<string>> {
+  await page.locator(".toolstrip button").first().focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  const clipped: string[] = [];
+  for (
+    let stop = await page.evaluate(focusedToolTip);
+    stop.inStrip;
+    stop = await page.evaluate(focusedToolTip)
+  ) {
+    if (stop.offScreen !== null) clipped.push(stop.offScreen);
+    await page.keyboard.press("Tab");
+  }
+  return clipped;
+}
+
 function barsHoldingMoreThanTheyShow(selectors: ReadonlyArray<string>): string[] {
   return selectors.flatMap((selector) => {
     const bar = document.querySelector(selector);
@@ -580,6 +606,55 @@ for (const viewport of PHONE_VIEWPORTS) {
       expect(unreachable).toEqual({ build: [], plan: [], play: [] });
     });
 
+    test("in the 2D plan over a raised run, the Levels menu stays reachable open and closed and its list stays on screen", async ({
+      page,
+    }) => {
+      const editor = await EditorPage.open(page);
+      for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
+      await editor.choose(TRACK_ITEM);
+      for (let plate = 0; plate < RAISED_RUN_PLATES; plate++) await editor.press("PageUp");
+      await editor.dragTrack({ x: -RAISED_RUN_END_LDU, z: 0 }, { x: RAISED_RUN_END_LDU, z: 0 });
+      await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(0);
+      await editor.escape();
+      await chooseShellMode(page, "plan");
+      await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
+      const levels = page.locator(".toolstrip").getByRole("button", { name: "Levels" });
+      await levels.scrollIntoViewIfNeeded();
+      await expect(levels).toBeInViewport({ ratio: 1 });
+      await expect(levels).toHaveAttribute("aria-expanded", "false");
+      expect(await page.evaluate(unreachableToolstripControls)).toEqual([]);
+      await expectOverlaysApart(page, viewport);
+      const menu = page.locator(".toolstrip .menu-list");
+      for (const chosen of [RAISED_RUN_PLATES, 0] as const) {
+        await levels.tap();
+        await expect(levels).toHaveAttribute("aria-expanded", "true");
+        expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+        await menu.locator(`[data-action="level-${chosen}"]`).tap();
+        await expect(menu).toHaveCount(0);
+        await expect(levels).toHaveAttribute("aria-expanded", "false");
+        expect(await page.evaluate(unreachableToolstripControls)).toEqual([]);
+        await expectOverlaysApart(page, viewport);
+      }
+      await levels.tap();
+      await expect(levels).toHaveAttribute("aria-expanded", "true");
+      expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+      await levels.tap();
+      await expect(menu).toHaveCount(0);
+      await expect(levels).toHaveAttribute("aria-expanded", "false");
+    });
+
+    test("every toolstrip button's tip is whole on screen when Tab reaches the button, in Build and Play", async ({
+      page,
+    }) => {
+      await openEditor(page);
+      const clipped: Record<string, ReadonlyArray<string>> = {};
+      for (const mode of ["build", "play"] as const) {
+        await chooseShellMode(page, mode);
+        clipped[mode] = await toolTipsOffScreenByTab(page);
+      }
+      expect(clipped).toEqual({ build: [], play: [] });
+    });
+
     test("a drawer toggle opened from the keyboard keeps its tip down while its drawer is open", async ({
       page,
     }) => {
@@ -826,10 +901,11 @@ for (const pointer of POINTERS) {
         await expectOverlaysApart(page, viewport);
       });
 
-      test("the track height key and the canvas key naming a raised run's open ends keep clear of each other and of the scale bar in the 2D plan", async ({
+      test("the track height key, the Levels menu open and closed, and the canvas key naming a raised run's open ends keep clear of each other and of the scale bar in the 2D plan", async ({
         page,
       }) => {
         const editor = await EditorPage.open(page);
+        await editor.serveLdrawLibrary();
         for (const x of RAISED_RUN_PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
         await page.keyboard.press("p");
         await expect(page.locator(".view-controls")).toHaveAttribute("data-view", "plan");
@@ -841,6 +917,26 @@ for (const pointer of POINTERS) {
         await expect(page.locator(".scale-bar")).toBeVisible();
         await expect(page.locator(".height-key")).toBeVisible();
         await expect(page.locator(".canvas-key li[data-cue='end-open']")).toBeVisible();
+        const levels = page.getByRole("button", { name: "Levels" });
+        await levels.scrollIntoViewIfNeeded();
+        await expect(levels).toBeInViewport({ ratio: 1 });
+        await expect(levels).toHaveAttribute("aria-expanded", "false");
+        await expectOverlaysApart(page, viewport);
+        const menu = page.locator(".toolstrip .menu-list");
+        await levels.click();
+        await expect(levels).toHaveAttribute("aria-expanded", "true");
+        expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+        await menu.locator(`[data-action="level-${RAISED_RUN_PLATES}"]`).click();
+        await expect(menu).toHaveCount(0);
+        await expect(levels).toHaveAttribute("aria-expanded", "false");
+        await expect(levels).toContainText(`${RAISED_RUN_PLATES} plates`);
+        await expectOverlaysApart(page, viewport);
+        await levels.click();
+        await expect(levels).toHaveAttribute("aria-expanded", "true");
+        expect(await menu.evaluate(menuPlacement)).toEqual(MENU_IN_VIEW);
+        await page.keyboard.press("Escape");
+        await expect(menu).toHaveCount(0);
+        await expect(levels).toHaveAttribute("aria-expanded", "false");
         await expectOverlaysApart(page, viewport);
       });
 

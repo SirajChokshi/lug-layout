@@ -1,6 +1,7 @@
 import {
   SMART_TRACK_DOES,
   TOO_STEEP,
+  noExactJoinText,
   colorDisplayName,
   commandSpec,
   heightText,
@@ -73,7 +74,9 @@ function closureText(drag: TrackDragView): string {
     case "exact":
       return "joins the open end exactly";
     case "impossible":
-      return "no exact join exists with any run of 9V straights and R40 curves: release lays nothing";
+      return drag.fitMiss.length === 0
+        ? "no exact join exists with any run of these track pieces: release lays nothing"
+        : `${noExactJoinText(drag.fitMiss)}; release lays nothing`;
     case "blocked":
       if (drag.noFit !== null) return `${noFitText(drag.noFit)}: release lays nothing`;
       if (drag.withheld) return `${joinBlockText(drag.blocked)}: ${releaseOf(drag)}`;
@@ -193,7 +196,9 @@ function commitText(track: TrackView): string {
     case "laid":
       return laidText(track);
     case "refused-impossible":
-      return "refused: no exact join exists";
+      return track.lastFitMiss.length === 0
+        ? "refused: no exact join exists"
+        : `refused: ${noExactJoinText(track.lastFitMiss)}`;
     case "refused-blocked":
       return track.lastBlock
         ? `refused: every exact join ${reasonText(track.lastBlock)}`
@@ -333,6 +338,8 @@ function choiceLabel(choice: TrackChoiceView): string {
       return choice.piece.label;
     case "join":
       return `Join: ${choice.straights + choice.curves} pieces`;
+    case "descent":
+      return "Down to the table";
     default: {
       const unhandled: never = choice;
       throw new Error(`unhandled choice ${String(unhandled)}`);
@@ -636,9 +643,15 @@ function TrackLoops({ editor, track }: { readonly editor: IEditor; readonly trac
                 onFocus={() => editor.previewTrackLoop(closure.key)}
                 onBlur={() => editor.previewTrackLoop(null)}
                 onClick={(event) => editor.closeTrackLoop(closure.key, event.timeStamp)}
-                title={`${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`}
+                title={
+                  closure.mixedRails === null
+                    ? `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart`
+                    : `${loopText(closure)} · ${studsText(closure.gapLdu)} studs apart · ${closure.mixedRails}`
+                }
               >
-                {`Close with ${piecesText(closure.pieces)}`}
+                {closure.mixedRails === null
+                  ? `Close with ${piecesText(closure.pieces)}`
+                  : `Close with ${piecesText(closure.pieces)} · ${closure.mixedRails}`}
               </button>
             </li>
           ))}

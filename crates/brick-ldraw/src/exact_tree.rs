@@ -230,7 +230,7 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
         }
     }
 
-    fn source(&self, reference: &str) -> Option<&'a str> {
+    pub fn source(&self, reference: &str) -> Option<&'a str> {
         SEARCH_FOLDERS
             .iter()
             .map(|folder| format!("{folder}/{reference}"))

@@ -13,7 +13,7 @@ use brick_extract::{
 };
 use brick_ldraw::ldraw::{parse, Line};
 use brick_ldraw::library::{resolve_reference, Library, Lod};
-use brick_ldraw::model::{bake_model, official_reference};
+use brick_ldraw::model::{bake_model_with, official_reference, BakeOptions};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{self, identifies};
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -325,6 +325,9 @@ fn issue_key(issue: &Issue) -> String {
                 Withholding::NotProvenOpen => "not proven open",
             }
         ),
+        Issue::UndrawnPlug { plug } => {
+            format!("{}: plug the part does not draw", source_key(plug.source))
+        }
         Issue::CoveredInference { cover, floor, .. } => format!(
             "tier 4: dropped, covered exactly by a verified {} face{}",
             source_key(cover.source),
@@ -494,7 +497,14 @@ fn omr_tube_check(
     let mut by_part: BTreeMap<String, [usize; 4]> = BTreeMap::new();
     for model_path in &models {
         let source = fs::read_to_string(model_path).map_err(|e| e.to_string())?;
-        let baked = bake_model(&source).map_err(|e| format!("{}: {e}", model_path.display()))?;
+        let baked = bake_model_with(
+            &source,
+            BakeOptions {
+                flexible_donors: Some(brick_compile_cli::flexible_donors()),
+                ..BakeOptions::default()
+            },
+        )
+        .map_err(|e| format!("{}: {e}", model_path.display()))?;
         let mut studs: Vec<Worldly> = Vec::new();
         let mut candidates: Vec<(Worldly, bool, String, Vec3)> = Vec::new();
         let mut seen_candidates: std::collections::HashSet<(usize, [i64; 3])> =

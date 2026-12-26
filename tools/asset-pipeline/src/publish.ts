@@ -21,7 +21,10 @@ import {
   LibraryPartsFile,
   type MeshPackRef,
   ModelFile,
+  type ModelErratum,
+  type OmrErrata,
   OmrSetsFile,
+  PinnedOmrErrataFile,
   RealSetInputsFile,
   PartShape,
   PartTableFile,
@@ -29,6 +32,7 @@ import {
   rollingDiagnosticsFit,
   type RollingDiagnosticsRef,
   SectionVocabularyFile,
+  CompilerFlexibleDonors,
   type SectionVocabularyRef,
 } from "@brr/schema/bundle";
 import { THUMBNAIL_PX } from "@brr/catalog/thumbnail";
@@ -47,8 +51,10 @@ export const MANIFEST_FILE = "manifest.json";
 const CROSSWALK_FILE = "crosswalk.json";
 const LIBRARY_PARTS_FILE = "library-parts.json";
 const OMR_SETS_FILE = "omr-sets.json";
+const OMR_ERRATA_FILE = "omr-errata.json";
 const REAL_SET_INPUTS_FILE = "real-set-inputs.json";
 export const SECTION_VOCABULARY_FILE = "section-vocabulary.json";
+export const FLEXIBLE_DONORS_BUNDLE_FILE = "flexible-donors.json";
 export const ROLLING_DIAGNOSTICS_FILE = "rolling-diagnostics.json";
 const LIBRARY_FILES_FILE = "library-files.json";
 const ELEMENT_EXISTENCE_FILE = "element-existence.json";
@@ -229,6 +235,23 @@ export function attachRealSetInputs(directory: string, realSetInputs: unknown): 
   return attachSearchFile(directory, "realSetInputs", REAL_SET_INPUTS_FILE, realSetInputs);
 }
 
+export async function attachOmrErrata(directory: string, errata: OmrErrata): Promise<void> {
+  const files: Record<string, ModelErratum[]> = {};
+  const models: Record<string, string> = {};
+  for (const { sha256: pinned, model, line, from, to, evidence } of errata.errata) {
+    (files[pinned] ??= []).push({ line, from, to, summary: evidence.summary });
+    models[pinned] = model;
+  }
+  const pinnedFiles: v.InferOutput<typeof PinnedOmrErrataFile> = { files, models };
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
+  const bytes = JSON.stringify(pinnedFiles);
+  await writeFile(join(directory, OMR_ERRATA_FILE), bytes);
+  const ref: HashedFileRef = { file: OMR_ERRATA_FILE, sha256: sha256(bytes) };
+  await writeFile(manifestPath, `${JSON.stringify({ ...compiled, omrErrata: ref }, null, 2)}\n`);
+}
+
 export async function attachElementExistence(
   directory: string,
   elementExistence: unknown,
@@ -318,6 +341,26 @@ export async function attachSectionVocabulary(
   await writeFile(
     manifestPath,
     `${JSON.stringify({ ...compiled, compiler: { ...compiler, sectionVocabulary } }, null, 2)}\n`,
+  );
+}
+
+export async function attachFlexibleDonors(directory: string, donorsPath: string): Promise<void> {
+  const manifestPath = join(directory, MANIFEST_FILE);
+  const compiled: unknown = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!isRecord(compiled)) throw new Error(`${manifestPath} is not a compiled bundle`);
+  const { compiler } = compiled;
+  if (compiler === null) return;
+  if (!isRecord(compiler)) throw new Error(`${manifestPath} has no compiler section`);
+  const bytes = await readFile(donorsPath);
+  decodedOrThrow(decode(CompilerFlexibleDonors, JSON.parse(bytes.toString("utf8"))), donorsPath);
+  await writeFile(join(directory, FLEXIBLE_DONORS_BUNDLE_FILE), bytes);
+  const flexibleDonors: SectionVocabularyRef = {
+    file: FLEXIBLE_DONORS_BUNDLE_FILE,
+    sha256: sha256(bytes),
+  };
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify({ ...compiled, compiler: { ...compiler, flexibleDonors } }, null, 2)}\n`,
   );
 }
 
@@ -541,6 +584,9 @@ export async function publishBundle(
   if (manifest.elementExistence !== undefined) {
     await publishHashedJson(directory, ElementExistenceFile, manifest.elementExistence, publish);
   }
+  if (manifest.omrErrata !== undefined) {
+    await publishHashedJson(directory, PinnedOmrErrataFile, manifest.omrErrata, publish);
+  }
   for (const { shape } of manifest.catalogParts) await publishJson(PartShape, shape.file);
   const catalogContents = await Promise.all(
     manifest.catalogParts
@@ -592,6 +638,18 @@ export async function publishBundle(
   const connectivity = indexes.get("connectivity");
   if (manifest.compiler !== null && connectivity !== undefined) {
     await publishSectionVocabulary(manifest.compiler.sectionVocabulary, connectivity);
+  }
+  if (manifest.compiler?.flexibleDonors !== undefined) {
+    const ref = manifest.compiler.flexibleDonors;
+    const bytes = await readFile(join(directory, ref.file));
+    decodedOrThrow(decode(CompilerFlexibleDonors, JSON.parse(bytes.toString("utf8"))), ref.file);
+    const digest = sha256(bytes);
+    if (digest !== ref.sha256) {
+      throw new Error(
+        `${ref.file}: its SHA-256 is ${digest}, but the manifest references ${ref.sha256}`,
+      );
+    }
+    await publish(ref.file);
   }
   await publishJson(CreditTableFile, manifest.creditTable.file);
   const published = new Set(renamed.values());
