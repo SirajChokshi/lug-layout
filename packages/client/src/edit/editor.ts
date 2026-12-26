@@ -24082,10 +24082,31 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private readonly evaluateLeftAhead = (): void => {
+    const held = this.leftHeld;
+    const targets = this.leftTargets;
+    if (held === null || targets === null) return;
+    for (let index = 0; index < held.models.length; index++) {
+      const member = held.models[index];
+      const target = targets[index];
+      if (!member?.model || !target) continue;
+      const standing = member.model.handle;
+      if (samePose(target, standing)) continue;
+      const { model } = this.connectedOf(member.placeable);
+      if (
+        !this.search.evaluateAhead(model, standing) ||
+        !this.search.evaluateAhead(model, target)
+      ) {
+        return;
+      }
+    }
+  };
+
   private readonly countLeftOfWithdrawn = (): void => {
     const held = this.leftHeld;
     const targets = this.leftTargets;
     if (held === null || targets === null) return;
+    if (held.models.length > 1) this.search.ahead(this.evaluateLeftAhead);
     for (let index = 0; index < held.models.length; index++) {
       const member = held.models[index];
       const target = targets[index];
@@ -25187,6 +25208,29 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
+  private aheadMembers: ReadonlyArray<ModelMember> | null = null;
+  private aheadPoses: ReadonlyArray<PlacementPose> | null = null;
+  private aheadOrder: Int32Array | null = null;
+
+  private readonly checkMembersAhead = (): void => {
+    const members = this.aheadMembers;
+    const poses = this.aheadPoses;
+    const order = this.aheadOrder;
+    if (members === null || poses === null || order === null) return;
+    for (let ranked = 0; ranked < poses.length; ranked++) {
+      const index = order[ranked] ?? 0;
+      const pose = poses[index];
+      const member = members[index];
+      if (!pose || !member) continue;
+      if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) return;
+      if (
+        !this.search.checkAhead(this.connectedOf(member.placeable), pose, RESTS_ON_TABLE_Y_PLATES)
+      ) {
+        return;
+      }
+    }
+  };
+
   private modelRefusal(
     check: ModelCheck,
     poses: ReadonlyArray<PlacementPose>,
@@ -25197,6 +25241,17 @@ export class Editor implements IEditor, IEditedWorld {
     components.begin(members.length);
     for (const component of held) components.support(component);
     const order = this.memberRanking.rank(poses, members);
+    if (poses.length > 1) {
+      this.aheadMembers = members;
+      this.aheadPoses = poses;
+      this.aheadOrder = order;
+      try {
+        this.search.ahead(this.checkMembersAhead);
+      } finally {
+        this.aheadMembers = null;
+        this.aheadPoses = null;
+      }
+    }
     for (let ranked = 0; ranked < poses.length; ranked++) {
       const index = order[ranked] ?? 0;
       const pose = poses[index];
