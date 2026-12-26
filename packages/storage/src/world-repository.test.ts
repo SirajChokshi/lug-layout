@@ -27,6 +27,7 @@ import type { PersistentStorage } from "./persistent-storage.ts";
 import { storageModule } from "./storage.module.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE, WORLD_REPOSITORY } from "./tokens.ts";
 import {
+  DELETED_WORLDS_DATABASE,
   IMPORT_DATABASE,
   WORLD_INDEX_DATABASE,
   contentSha256,
@@ -1255,4 +1256,42 @@ it("keeps a world's named versions when deleting its database fails and the dele
     listed: (await worlds.list()).map((entry) => entry.id),
     versions: (await worlds.versions(id)).map((version) => version.name),
   }).toEqual({ kept: true, listed: [id], versions: ["before the refit"] });
+});
+
+it.each([
+  ["one stored world", (broken: string) => worldDatabaseName(broken), ["Fine"]],
+  ["the record of deleted worlds", () => DELETED_WORLDS_DATABASE, ["Fine", "Broken"]],
+])(
+  "lists every world it can read again when the world list is gone and %s can't be opened",
+  async (_, unreadable, names) => {
+    const factory = new IDBFactory();
+    const worlds = repositoryOn(factory);
+    const { id: broken } = await worlds.create({ ...HEADER, name: "Broken" }, [], []);
+    await worlds.create({ ...HEADER, name: "Fine" }, [], []);
+    await deleteDatabase(factory, WORLD_INDEX_DATABASE);
+    const refused = unreadable(broken);
+    const open = factory.open.bind(factory);
+    vi.spyOn(factory, "open").mockImplementation((name, version) => {
+      if (name === refused) throw new DOMException("The disk can't be read.", "UnknownError");
+      return open(name, version);
+    });
+
+    const relisted = await worlds.relistStored().then(() => "done", String);
+
+    expect({ relisted, listed: (await worlds.list()).map(({ name }) => name).toSorted() }).toEqual({
+      relisted: "done",
+      listed: names.toSorted(),
+    });
+  },
+);
+
+it("leaves the worlds already on the list as they were when it lists the others again", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  await worlds.create({ ...HEADER, name: "First" }, [], []);
+  await worlds.create({ ...HEADER, name: "Second" }, [], []);
+  const before = await worlds.list();
+
+  await worlds.relistStored();
+
+  expect(await worlds.list()).toEqual(before);
 });

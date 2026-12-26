@@ -89,8 +89,9 @@ const WORLD_STORES: ReadonlyArray<StoreSpec> = [
 ];
 const NOTE_SHARD_KEY_PREFIX = "notes/";
 const VERSIONS_KEY = "versions";
+const VERSION_KEY = /^versions\/(?<version>[1-9][0-9]*)$/u;
 const VERSIONS_STORE = "versions";
-const VERSIONS_DATABASE_PREFIX = "brr-versions-";
+export const VERSIONS_DATABASE_PREFIX = "brr-versions-";
 const VERSIONS_STORES: ReadonlyArray<StoreSpec> = [{ name: VERSIONS_STORE }];
 
 export interface ShardFile {
@@ -329,6 +330,10 @@ export function worldDatabaseName(id: string): string {
   return `${WORLD_DATABASE_PREFIX}${id}`;
 }
 
+export function versionsDatabaseName(id: string): string {
+  return `${VERSIONS_DATABASE_PREFIX}${id}`;
+}
+
 function noteShardKey(superChunk: SuperChunk): string {
   return `${NOTE_SHARD_KEY_PREFIX}${shardName(superChunk)}`;
 }
@@ -495,14 +500,33 @@ function versionKey(version: number): string {
   return `${VERSIONS_KEY}/${version}`;
 }
 
-function versionEntries(text: unknown): WorldVersionEntry[] {
+function listedVersions(text: unknown): ReadonlyArray<unknown> {
   if (typeof text !== "string") return [];
   const json = parseJsonText(text, VERSIONS_KEY);
-  if (!json.ok || !Array.isArray(json.value)) return [];
-  return json.value.flatMap((value: unknown) => {
-    const entry = decode(WorldVersionEntry, value);
-    return entry.ok ? [entry.value] : [];
+  return json.ok && Array.isArray(json.value) ? json.value : [];
+}
+
+function versionEntry(listed: unknown): WorldVersionEntry | null {
+  const entry = decode(WorldVersionEntry, listed);
+  return entry.ok ? entry.value : null;
+}
+
+function versionEntries(text: unknown): WorldVersionEntry[] {
+  return listedVersions(text).flatMap((listed) => versionEntry(listed) ?? []);
+}
+
+function newestVersion(
+  versions: ReadonlyArray<WorldVersionEntry>,
+  keys: ReadonlyArray<IDBValidKey>,
+): number {
+  const copies = keys.flatMap((key) => {
+    const copy = VERSION_KEY.exec(String(key))?.groups?.["version"];
+    return copy === undefined ? [] : [Number(copy)];
   });
+  return [...versions.map(({ version }) => version), ...copies].reduce(
+    (newest, version) => Math.max(newest, version),
+    0,
+  );
 }
 
 function versionTexts(value: unknown): StoredTexts | null {
@@ -829,11 +853,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
 
   async relistStored(): Promise<void> {
     if (typeof this.factory.databases !== "function") return;
-    const deleted = await this.tombstonedIds();
+    const deleted = await this.tombstonedIds().catch(() => new Set<string>());
+    const listed = new Set((await this.list()).map(({ id }) => id));
     for (const { name } of await this.factory.databases()) {
       if (!name?.startsWith(WORLD_DATABASE_PREFIX)) continue;
       const id = name.slice(WORLD_DATABASE_PREFIX.length);
-      if (!deleted.has(id)) await this.relist(id);
+      if (!deleted.has(id) && !listed.has(id)) await this.relist(id).catch(() => null);
     }
   }
 
@@ -1105,13 +1130,15 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     create: boolean,
     use: (store: IDBObjectStore, transaction: IDBTransaction) => Promise<T>,
   ): Promise<T | undefined> {
-    const name = `${VERSIONS_DATABASE_PREFIX}${id}`;
+    const name = versionsDatabaseName(id);
     const db = create
       ? await openDatabase(this.factory, name, VERSIONS_STORES)
       : await openExistingDatabase(this.factory, name, VERSIONS_STORES, 1);
     if (db === null) return undefined;
     try {
-      const transaction = db.transaction(VERSIONS_STORE, create ? "readwrite" : "readonly");
+      const transaction = db.transaction(VERSIONS_STORE, create ? "readwrite" : "readonly", {
+        durability: create ? "strict" : "default",
+      });
       const result = await use(transaction.objectStore(VERSIONS_STORE), transaction);
       return result;
     } finally {
@@ -1124,22 +1151,23 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     decodedOrThrow(storedWorld(id, texts), VERSION_NOT_SAVED);
     const entry = await this.withVersions(id, true, async (store, transaction) => {
       const done = transactionDone(transaction);
-      const versions = versionEntries(await requestResult(store.get(VERSIONS_KEY)));
+      const list: unknown = await requestResult(store.get(VERSIONS_KEY));
+      const versions = versionEntries(list);
       if (versions.length >= MOST_VERSIONS) {
         done.catch(() => undefined);
         transaction.abort();
         throw new Error(`this world keeps ${MOST_VERSIONS} versions; delete one to save another`);
       }
-      const newest = versions.reduce((most, saved) => Math.max(most, saved.version), 0);
+      const newest = newestVersion(versions, await requestResult(store.getAllKeys()));
       const saved = decodedOrThrow(
         decode(WorldVersionEntry, { version: newest + 1, name, savedAt: Date.now() }, "version"),
         VERSION_NOT_SAVED,
       );
-      store.put(
+      store.add(
         { manifest: texts.manifest, shards: Object.fromEntries(texts.shards) },
         versionKey(saved.version),
       );
-      store.put(canonicalJson([...versions, saved]), VERSIONS_KEY);
+      store.put(canonicalJson([...listedVersions(list), saved]), VERSIONS_KEY);
       await done;
       return saved;
     });
@@ -1168,9 +1196,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   async removeVersion(id: string, version: number): Promise<void> {
     await this.withVersions(id, true, async (store, transaction) => {
       const done = transactionDone(transaction);
-      const versions = versionEntries(await requestResult(store.get(VERSIONS_KEY)));
+      const listed = listedVersions(await requestResult(store.get(VERSIONS_KEY)));
       store.delete(versionKey(version));
-      store.put(canonicalJson(versions.filter((saved) => saved.version !== version)), VERSIONS_KEY);
+      store.put(
+        canonicalJson(listed.filter((saved) => versionEntry(saved)?.version !== version)),
+        VERSIONS_KEY,
+      );
       await done;
     });
   }
@@ -1188,7 +1219,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         transaction.objectStore(WORLD_INDEX_STORE).delete(id);
         await transactionDone(transaction);
       });
-      await deleteDatabase(this.factory, `${VERSIONS_DATABASE_PREFIX}${id}`);
+      await deleteDatabase(this.factory, versionsDatabaseName(id)).catch(() => undefined);
     } catch (error) {
       await this.writeRemoving(id, false).catch(() => undefined);
       this.deleting.delete(id);

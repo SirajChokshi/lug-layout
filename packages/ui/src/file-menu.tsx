@@ -1,6 +1,7 @@
 import {
   newWorldName,
   type FileCommandId,
+  type IConfirmations,
   type IEditor,
   type IStarterWorlds,
   type ReportedWorldExport,
@@ -57,6 +58,31 @@ function deliverExport(exported: ReportedWorldExport): void {
     return;
   }
   exported.delivered();
+}
+
+export function replacingUnsavedWorld(
+  editor: Pick<IEditor, "snapshot">,
+  confirmations: IConfirmations,
+  replacement: string,
+  replace: () => unknown,
+  cancel: () => void = () => undefined,
+): void {
+  const { storageError, unsavedEdits, world } = editor.snapshot();
+  if (storageError === null || !unsavedEdits) {
+    replace();
+    return;
+  }
+  void confirmations
+    .ask({
+      title: `Replace unsaved "${world?.name ?? ""}"?`,
+      detail: `Its unsaved edits will be lost when ${replacement} opens.`,
+      action: "Replace",
+    })
+    .then((confirmed) => {
+      if (confirmed) return replace();
+      cancel();
+      return undefined;
+    });
 }
 
 export function exportWorldFile(editor: IEditor): void {
@@ -220,28 +246,20 @@ export function useFileCommands(
       });
       return;
     }
-    const { storageError, placements, world } = editor.snapshot();
-    const replace = (): Promise<unknown> =>
-      openChosenFile(editor, file, ({ name, bytes }) => editor.importWorld(bytes, name)).finally(
-        () => {
-          input.value = "";
-        },
-      );
-    if (storageError === null || placements === 0) {
-      void replace();
-      return;
-    }
-    void confirmations
-      .ask({
-        title: `Replace unsaved "${world?.name ?? ""}"?`,
-        detail: `Its unsaved edits will be lost when ${file.name} opens.`,
-        action: "Replace",
-      })
-      .then((confirmed) => {
-        if (confirmed) return replace();
+    replacingUnsavedWorld(
+      editor,
+      confirmations,
+      file.name,
+      () =>
+        openChosenFile(editor, file, ({ name, bytes }) => editor.importWorld(bytes, name)).finally(
+          () => {
+            input.value = "";
+          },
+        ),
+      () => {
         input.value = "";
-        return undefined;
-      });
+      },
+    );
   };
 
   const elements = (

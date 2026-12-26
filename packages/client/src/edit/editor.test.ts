@@ -13526,6 +13526,68 @@ it("keeps layout pieces authored between whole LDU at their exact offsets from t
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(FRACTION_YARD_AS_AUTHORED);
 }, 240_000);
 
+const MY_MIXED_YARD = [
+  "0 FILE my-mixed-yard.mpd",
+  "0 My mixed yard: a tower turned 45 degrees, a hut half an LDU off it and a crate in line with it",
+  "0 Name: my-mixed-yard.mpd",
+  "0 Author: lug-layout test",
+  "1 16 0 0 0 0.707107 0 0.707107 0 1 0 -0.707107 0 0.707107 tower.ldr",
+  "1 16 200.5 0 0 1 0 0 0 1 0 0 0 1 hut.ldr",
+  "1 16 400 0 0 1 0 0 0 1 0 0 0 1 crate.ldr",
+  "0",
+  "0 FILE tower.ldr",
+  "0 Tower",
+  "0 Name: tower.ldr",
+  "0 Author: lug-layout test",
+  "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0",
+  "0 FILE hut.ldr",
+  "0 Hut",
+  "0 Name: hut.ldr",
+  "0 Author: lug-layout test",
+  "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "0",
+  "0 FILE crate.ldr",
+  "0 Crate",
+  "0 Name: crate.ldr",
+  "0 Author: lug-layout test",
+  "1 6 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+  "",
+].join("\n");
+
+it("stores, exports and reopens every piece of a user's layout file, also one that a framed copy stood in for before it was kept as drawn", async () => {
+  const factory = new IDBFactory();
+  const saving = await storingEditor(factory);
+  const held = await saving.editor.importLayoutFile({
+    name: "my-mixed-yard.mpd",
+    bytes: new TextEncoder().encode(MY_MIXED_YARD),
+  });
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(saving.editor.snapshot().placements).toBe(3), { timeout: 60_000 });
+  await vi.waitFor(() => expect(saving.editor.snapshot().unsavedEdits).toBe(false));
+  const exported = await saving.editor.exportWorld().then(({ bytes }) => bytes.length > 0, String);
+  const reopened = await storingEditor(factory);
+  await vi.waitFor(() => expect(reopened.editor.snapshot().opening).toBeNull(), {
+    timeout: 60_000,
+  });
+  const { placements, unloaded } = reopened.editor.snapshot();
+
+  expect({ held, exported, placements, unloaded }).toEqual({
+    held: true,
+    exported: true,
+    placements: 3,
+    unloaded: [],
+  });
+}, 240_000);
+
 const SHED_OFF_GRID = [0.5, 0];
 
 it("saves the compiler's off-grid offset with a layout piece and names that offset again after reopening it a quarter turn round", async () => {

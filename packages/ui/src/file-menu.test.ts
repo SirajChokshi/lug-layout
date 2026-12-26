@@ -8,8 +8,9 @@ import {
   type EditorSnapshot,
 } from "@brr/client";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
 import { Container } from "inversify";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConfirmationsContext, ConfirmHost } from "./confirm-dialog.tsx";
 import { useFileCommands } from "./file-menu.tsx";
@@ -95,4 +96,73 @@ it("counts a track-only world's track in the Worlds list and the delete question
     opens: true,
     warned: true,
   });
+});
+
+function importing(shown: Partial<EditorSnapshot>) {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const editor = container.get(EDITOR);
+  const starters = container.get(STARTER_WORLDS);
+  const snapshot = { ...editor.snapshot(), ...shown };
+  vi.spyOn(editor, "snapshot").mockReturnValue(snapshot);
+  const importWorld = vi.spyOn(editor, "importWorld").mockResolvedValue(true);
+  const picker = {
+    pickModels: () => undefined,
+    pickLayout: () => undefined,
+    pickBlueBrick: () => undefined,
+    pickClubFolder: () => undefined,
+  };
+  const Menu = () => useFileCommands(editor, snapshot, starters, picker).elements;
+  render(
+    createElement(
+      ConfirmationsContext.Provider,
+      { value: container.get(CONFIRMATIONS) },
+      createElement(Fragment, null, createElement(Menu), createElement(ConfirmHost)),
+    ),
+  );
+  const file = new File(["world"], "yard.brr.zip");
+  fireEvent.change(screen.getByLabelText("Import a .brr.zip world"), {
+    target: { files: [file] },
+  });
+  return importWorld;
+}
+
+it("asks before an import replaces a world this browser can't store that holds laid track but no placement", async () => {
+  const importWorld = importing({
+    storageError: "storage is off",
+    unsavedEdits: true,
+    placements: 0,
+    world: {
+      id: null,
+      name: "World 1",
+      placements: 0,
+      track: 4,
+      shards: 1,
+      save: "saved",
+      pinnedBundleVersion: "1",
+      openMs: 0,
+      newerStations: false,
+    },
+  });
+
+  expect(screen.getByRole("alertdialog", { name: 'Replace unsaved "World 1"?' })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(importWorld).not.toHaveBeenCalled();
+});
+
+it("imports over an empty world this browser can't store without asking", async () => {
+  const importWorld = importing({
+    storageError: "storage is off",
+    unsavedEdits: false,
+    placements: 0,
+  });
+
+  await vi.waitFor(() => expect(importWorld).toHaveBeenCalledOnce());
+  expect(screen.queryByRole("alertdialog")).toBeNull();
 });

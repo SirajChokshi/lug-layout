@@ -417,6 +417,7 @@ describe("confirmations the editor asks for", () => {
       status: "ready",
       placements: 2,
       storageError: "The world couldn't be saved.",
+      unsavedEdits: true,
       world: worldOf(editor, "failed"),
     };
     vi.spyOn(editor, "snapshot").mockReturnValue(snapshot);

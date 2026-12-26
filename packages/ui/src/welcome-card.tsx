@@ -1,6 +1,7 @@
-import type { IStarterWorlds, StarterWorldView, WelcomeView } from "@brr/client";
+import type { IEditor, IStarterWorlds, StarterWorldView, WelcomeView } from "@brr/client";
 import { useRef } from "react";
 import { useConfirmations } from "./confirm-dialog.tsx";
+import { replacingUnsavedWorld } from "./file-menu.tsx";
 import { shortcutText } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 
@@ -21,15 +22,23 @@ function contentsText(starter: StarterWorldView): string {
 }
 
 function StarterButton({
+  editor,
   starters,
   starter,
   view,
 }: {
+  readonly editor: Pick<IEditor, "snapshot">;
   readonly starters: IStarterWorlds;
   readonly starter: StarterWorldView;
   readonly view: WelcomeView;
 }) {
+  const confirmations = useConfirmations();
   const opening = view.opening === starter.id;
+  const onOpen = (): void => {
+    replacingUnsavedWorld(editor, confirmations, `"${starter.name}"`, () =>
+      starters.open(starter.id),
+    );
+  };
   return (
     <li>
       <button
@@ -40,7 +49,7 @@ function StarterButton({
         aria-busy={opening}
         onPointerEnter={() => starters.prepare()}
         onFocus={() => starters.prepare()}
-        onClick={() => void starters.open(starter.id)}
+        onClick={onOpen}
       >
         {starter.picture !== null && (
           <img
@@ -61,10 +70,12 @@ function StarterButton({
 }
 
 export function WelcomeCard({
+  editor,
   starters,
   view,
   onImport,
 }: {
+  readonly editor: Pick<IEditor, "snapshot">;
   readonly starters: IStarterWorlds;
   readonly view: WelcomeView;
   readonly onImport: () => void;
@@ -106,7 +117,13 @@ export function WelcomeCard({
         {reading && <p className="welcome-note">Loading…</p>}
         <ul className="starter-list">
           {view.starters.map((starter) => (
-            <StarterButton key={starter.id} starters={starters} starter={starter} view={view} />
+            <StarterButton
+              key={starter.id}
+              editor={editor}
+              starters={starters}
+              starter={starter}
+              view={view}
+            />
           ))}
         </ul>
         <p className="welcome-import">
