@@ -19140,10 +19140,22 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const regions = tables.flatMap((t) => [t.minX, t.minZ, t.maxX, t.maxZ]);
     const blocked: number[] = [];
-    for (const model of this.placed.models()) {
-      if (model.handle.yPlates > RESTS_ON_TABLE_Y_PLATES + 1) continue;
-      const { minX, minZ, maxX, maxZ } = model.box;
-      blocked.push(minX, minZ, maxX, maxZ);
+    const models = this.placed.models();
+    let footingLength = 1;
+    for (const model of models) footingLength += 5 + model.placeable.partBoxes.length;
+    const footing = new Float64Array(footingLength);
+    footing[0] = held.box.max[1];
+    let at = 1;
+    for (const model of models) {
+      const { x, yPlates, z, rot } = model.handle;
+      const parts = model.placeable.partBoxes;
+      footing[at++] = x;
+      footing[at++] = yPlates;
+      footing[at++] = z;
+      footing[at++] = rot;
+      footing[at++] = parts.length / BOX_FLOATS;
+      footing.set(parts, at);
+      at += parts.length;
     }
     const sizes = plates.flatMap((p) => [p.wide, p.deep, p.preference]);
     const excluded: number[] = [];
@@ -19176,6 +19188,7 @@ export class Editor implements IEditor, IEditedWorld {
           plates: sizes,
           excluded,
           limit: MAX_FILL_TILES,
+          footing,
           ...(topsInput ? { tops: topsInput } : {}),
         },
         cover,
