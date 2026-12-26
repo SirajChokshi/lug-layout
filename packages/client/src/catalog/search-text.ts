@@ -14,19 +14,20 @@ export function searchWords(text: string): ReadonlyArray<string> {
     .filter((word) => word !== "");
 }
 
-const SPELLINGS: ReadonlyMap<string, string> = new Map([
-  ["grey", "gray"],
-  ["gray", "grey"],
-  ["colour", "color"],
-  ["color", "colour"],
+const ALSO_CALLED: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
+  ["grey", ["gray"]],
+  ["gray", ["grey"]],
+  ["colour", ["color"]],
+  ["color", ["colour"]],
+  ["switch", ["turnout", "points"]],
+  ["curved", ["curve"]],
 ]);
 
 export function withSpellings(words: ReadonlyArray<string>): ReadonlyArray<string> {
   const spelt: string[] = [];
   for (const word of words) {
     spelt.push(word);
-    const other = SPELLINGS.get(word);
-    if (other !== undefined) spelt.push(other);
+    spelt.push(...(ALSO_CALLED.get(word) ?? []));
   }
   return spelt;
 }
@@ -120,8 +121,7 @@ export function withSpellingsAndStems(words: ReadonlyArray<string>): ReadonlyArr
   const forms: string[] = [];
   for (const word of words) {
     pushWithStem(forms, word);
-    const other = SPELLINGS.get(word);
-    if (other !== undefined) pushWithStem(forms, other);
+    for (const other of ALSO_CALLED.get(word) ?? []) pushWithStem(forms, other);
   }
   return forms;
 }

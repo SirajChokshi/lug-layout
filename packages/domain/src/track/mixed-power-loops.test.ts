@@ -5,9 +5,9 @@ import {
   blockPlacements,
   cycleBlocks,
   randomTopology,
-  seeded,
   type Topology,
 } from "./track-topology.test-support.ts";
+import { lcg } from "../random.test-support.ts";
 
 const PROPERTY_TRIALS = 1000;
 const MAX_LINKS = 13;
@@ -41,7 +41,7 @@ function oracleLoops(topology: Topology, rails: Uint8Array): ReadonlyArray<Oracl
 }
 
 it("flags exactly the blocks of track on a cycle that hold both powered and unpowered pieces, on any topology, at the lowest joint where the rails change", () => {
-  const next = seeded(20261201);
+  const next = lcg(20261201);
   const finder = new MixedPowerLoopFinder();
   let flagged = 0;
   let trials = 0;

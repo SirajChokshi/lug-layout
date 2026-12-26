@@ -10,14 +10,6 @@ export interface Topology extends TrackLinkTopology {
   readonly links: ReadonlyArray<Link>;
 }
 
-export function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state;
-  };
-}
-
 const PIECE_ROUTES: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
   [[0, 1]],
   [

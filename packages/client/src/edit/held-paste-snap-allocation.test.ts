@@ -1,6 +1,6 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { measureSteady, type PerCallAllocation } from "@brr/config/allocation";
-import { SCENE_BACKEND, type LookSettings } from "@brr/render";
+import { SCENE_BACKEND } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
@@ -9,6 +9,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, HOLE_PINS, MODEL_IMPORTER } from "../tokens.ts";
+import { NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
@@ -24,14 +25,6 @@ const CLICK_WINDOWS = {
   maxWindows: 200,
   budgetMs: 300_000,
   confirmCalls: 2_000,
-};
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
 };
 
 class AimedBackend extends RecordingBackend {

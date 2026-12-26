@@ -225,8 +225,6 @@ export class ModelAssembly {
   private readonly parents: Int32Array;
   private readonly kinds: ReadonlyArray<AssemblyNodeKind>;
   private readonly names: ReadonlyArray<string>;
-  private readonly submodels: Int32Array;
-  private readonly depths: Uint16Array;
   private readonly childLists: ReadonlyArray<ReadonlyArray<number>>;
   private readonly first: Uint32Array;
   private readonly last: Uint32Array;
@@ -254,8 +252,6 @@ export class ModelAssembly {
     walk(top);
     this.size = visit.length;
     this.parents = new Int32Array(this.size);
-    this.submodels = new Int32Array(this.size);
-    this.depths = new Uint16Array(this.size);
     this.first = new Uint32Array(this.size);
     this.last = new Uint32Array(this.size);
     this.order = new Uint32Array(instanceCount);
@@ -280,10 +276,7 @@ export class ModelAssembly {
     visit.forEach((id, own) => {
       const node = draft.node(id);
       const atTop = id === top;
-      const parent = atTop ? NO_NODE : (renumber[node.parent] ?? NO_NODE);
-      this.parents[own] = parent;
-      this.submodels[own] = node.submodel;
-      this.depths[own] = parent === NO_NODE ? 0 : (this.depths[parent] ?? 0) + 1;
+      this.parents[own] = atTop ? NO_NODE : (renumber[node.parent] ?? NO_NODE);
       kinds.push(atTop && node.kind !== "vehicle" ? root.kind : node.kind);
       names.push(atTop ? root.name : node.name);
       tokens.push(atTop ? "" : draft.token(id));
@@ -321,10 +314,6 @@ export class ModelAssembly {
     return new ModelAssembly(draft, instanceCount);
   }
 
-  get instanceCount(): number {
-    return this.order.length;
-  }
-
   private checked(node: number): number {
     if (!Number.isInteger(node) || node < 0 || node >= this.size) {
       throw new RangeError(`assembly node ${node} is outside the ${this.size} nodes`);
@@ -350,14 +339,6 @@ export class ModelAssembly {
 
   nodeWithToken(token: string): number {
     return this.byToken.get(token) ?? NO_NODE;
-  }
-
-  submodelOf(node: number): number {
-    return this.submodels[this.checked(node)] ?? NO_SUBMODEL;
-  }
-
-  depthOf(node: number): number {
-    return this.depths[this.checked(node)] ?? 0;
   }
 
   children(node: number): ReadonlyArray<number> {

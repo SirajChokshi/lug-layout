@@ -72,6 +72,7 @@ export function fixtureBundleLoader(): IPartBundleLoader {
 export interface CheckedModel {
   readonly pending: Placeable;
   readonly checked: Placeable;
+  readonly bundle: ModelBundle["bundle"];
 }
 
 export async function fixtureModelChecks(name: string): Promise<CheckedModel> {
@@ -88,22 +89,11 @@ export async function fixtureModelChecks(name: string): Promise<CheckedModel> {
       new ColorTable(bundle),
       null,
     );
-  return { pending: placeable(null), checked: placeable(model.studCover) };
+  return { pending: placeable(null), checked: placeable(model.studCover), bundle };
 }
 
 export async function fixtureModel(name: string): Promise<Placeable> {
-  const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
-  return modelPlaceable(
-    testRoads,
-    `${entry.origin}:${name}`,
-    name,
-    name,
-    model,
-    { name, source: entry.source, sections: model.sections },
-    bundle.parts,
-    new ColorTable(bundle),
-    null,
-  );
+  return (await fixtureModelChecks(name)).checked;
 }
 
 export class WithFixtureModels implements IPartBundleLoader {
@@ -157,8 +147,13 @@ export class WithFixtureModels implements IPartBundleLoader {
     return this.shipped.loadPartFiles(lod);
   }
 
-  loadManifest(lod: BundleLod): Promise<BundleManifest> {
-    return this.shipped.loadManifest(lod);
+  async loadManifest(lod: BundleLod): Promise<BundleManifest> {
+    const [manifest, fixtures] = await Promise.all([
+      this.shipped.loadManifest(lod),
+      this.fixtures.loadManifest("standard"),
+    ]);
+    const added = fixtures.models.filter((entry) => this.names.includes(entry.name));
+    return { ...manifest, models: [...manifest.models, ...added] };
   }
 
   load(lod: BundleLod, include: PartFilter): Promise<PartBundle> {
