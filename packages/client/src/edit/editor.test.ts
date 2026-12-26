@@ -29765,6 +29765,60 @@ it("keeps the armed library table's view the same while the pointer moves and re
   expect(armed()).toBeNull();
 }, 120_000);
 
+it("keeps the held table type, still turned, through undo and redo of a table it placed, so the next click places another, and puts it down only when undo takes the type itself away", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher(), []);
+  const plans = container.get(PLAN_SERVICE);
+  const stamp = (x: number, z: number): void => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    editor.dragStart(0, 0);
+    editor.dragEnd(0, 0, 0);
+  };
+  const count = () => plans.regionView(plans.activePlanId() ?? "").tables.length;
+  const held = () => {
+    const { armedTable, mode } = editor.snapshot();
+    return { type: armedTable?.typeId ?? null, turn: armedTable?.turn ?? null, mode };
+  };
+  const added = plans.addTableType({
+    name: "Club board",
+    widthMm: 1280,
+    depthMm: 640,
+    heightMm: 750,
+    color: "#c8a165",
+    owned: 4,
+  });
+  if (!added.ok) throw new Error(`the table type wasn't added: ${JSON.stringify(added.issues)}`);
+  const typeId = added.value;
+
+  editor.armTableType(typeId);
+  stamp(1610, 790);
+  editor.rotate(0);
+  stamp(800, 3200);
+  editor.undo(0);
+  const afterUndo = { tables: count(), ...held() };
+  editor.redo(0);
+  const afterRedo = { tables: count(), ...held() };
+  editor.undo(0);
+  stamp(800, 3200);
+  const placedAgain = { tables: count(), ...held() };
+  editor.undo(0);
+  editor.undo(0);
+  editor.undo(0);
+
+  const holding = { type: typeId, turn: 1, mode: "table" };
+  expect({
+    afterUndo,
+    afterRedo,
+    placedAgain,
+    typeGone: { types: plans.tableTypes().length, ...held() },
+  }).toEqual({
+    afterUndo: { tables: 1, ...holding },
+    afterRedo: { tables: 2, ...holding },
+    placedAgain: { tables: 2, ...holding },
+    typeGone: { types: 0, type: null, turn: null, mode: "table" },
+  });
+}, 240_000);
+
 it("places library tables a quarter turn at a time with their corner on the 8-stud grid, numbered and counted against those owned, checks a user's model across their seam, and resizes and removes them with their type, each one undo step", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
