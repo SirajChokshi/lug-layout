@@ -272,6 +272,32 @@ test("a builder's own copy of a known set, renamed, turned and moved, is recogni
   expect(edited.text).toMatch(/^my-recoloured-station\.mpd added(?! as )/u);
 });
 
+const MORE_SETS_WAGON = "10170-1";
+const MORE_SETS_WAGON_FILE = new URL(`../../../.cache/omr/${MORE_SETS_WAGON}.mpd`, import.meta.url);
+
+test("a set picked from More sets is shelved with its theme like the palette's sets, not under Your models", async ({
+  page,
+}) => {
+  const sets = await shippedSets();
+  const bytes = await readFile(MORE_SETS_WAGON_FILE);
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await page
+    .context()
+    .route(`${sets.baseUrl}**`, (route) => route.fulfill({ status: 200, body: bytes }));
+  await editor.searchSets(MORE_SETS_WAGON);
+  expect(await editor.pickOmrModel(`${MORE_SETS_WAGON}.mpd`)).toBeNull();
+  await editor.escape();
+  await page.locator(".palette-search").fill("");
+  const shelved = page.locator(`.palette [data-item^="import:"]`, { hasText: MORE_SETS_WAGON });
+  await expect(shelved).toHaveCount(1, { timeout: IMPORTED_TIMEOUT_MS });
+  const shelf = await shelved.evaluate(
+    (row) => row.closest("[data-shelf]")?.getAttribute("data-shelf") ?? "",
+  );
+  expect(shelf).toBe("trains");
+  await expect(page.locator('.palette [data-shelf="yours"]')).toHaveCount(0);
+});
+
 test("a set's download keeps the aim its own pick came from, whatever the builder picks while it downloads", async ({
   page,
 }, testInfo) => {

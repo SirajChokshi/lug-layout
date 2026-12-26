@@ -71,6 +71,7 @@ export const REASON = {
   editorLoading: "lug:editor-loading",
   readOnly: "lug:read-only",
   savedElsewhere: "lug:saved-elsewhere",
+  otherTabKeptEditing: "lug:other-tab-kept-editing",
   stillOpening: "lug:still-opening",
   playing: "lug:playing",
   showcasing: "lug:showcasing",

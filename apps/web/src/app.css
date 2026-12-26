@@ -590,6 +590,7 @@ button.world-flag {
 }
 
 .editor[data-layout="narrow"][data-drawer] .tool-hud,
+.editor[data-layout="narrow"][data-drawer] .tool-first-tip,
 .editor[data-layout="narrow"][data-drawer] .hotbar-dock,
 .editor[data-layout="narrow"][data-drawer] .tool-outcome-overlay,
 .editor[data-layout="narrow"][data-drawer] .scale-bar,
@@ -1065,6 +1066,17 @@ button.world-flag {
 
 .layer-down .icon {
   rotate: 90deg;
+}
+
+.layer-remove {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.layer-remove-choice {
+  flex: 1;
+  min-width: 0;
 }
 
 .layers-issue {
@@ -2323,6 +2335,7 @@ button.plan-issue:hover {
   ),
 .editor[data-showcase="on"] > main > .scale-bar,
 .editor[data-showcase="on"] > .editor-footer > .tool-hud,
+.editor[data-showcase="on"] .tool-first-tip,
 .editor[data-showcase="on"] > section > .hotbar-dock,
 .editor[data-showcase="on"] > section > .tool-outcome-overlay {
   display: none;
@@ -2674,6 +2687,45 @@ footer a {
   display: flex;
   gap: var(--space-2);
   align-items: center;
+}
+
+.display-toggle {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: var(--target-min);
+  margin-bottom: var(--space-2);
+}
+
+.display-skirts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.display-label {
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+}
+
+.display-skirt,
+.display-skirt-custom {
+  width: var(--target-min);
+  height: var(--target-min);
+  padding: 0;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+}
+
+.display-skirt[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.display-skirt:disabled,
+.display-skirt-custom:disabled {
+  opacity: 0.45;
 }
 
 .road-joins-toggle {

@@ -304,6 +304,7 @@ export interface GroundSettings {
   readonly floorYLdu: number;
   readonly grid: boolean;
   readonly table: GroundRect | null;
+  readonly skirtSrgb?: number;
   readonly underlay?: GroundUnderlay;
 }
 

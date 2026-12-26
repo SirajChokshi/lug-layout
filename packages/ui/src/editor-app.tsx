@@ -32,6 +32,7 @@ import {
   type IOwnedParts,
   type IPalette,
   type IPanelLayout,
+  type IToolTips,
   type IPlanService,
   type IPlanSheetService,
   type ISheetSets,
@@ -71,7 +72,9 @@ import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
 import { LibraryColumn } from "./library-column.tsx";
+import { DisplaySection } from "./display-section.tsx";
 import { Minimap } from "./minimap.tsx";
+import { LibraryBudgetProvider } from "./library-budget.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
@@ -92,7 +95,7 @@ import { TrackToolSection } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 import { SelectFilterPanel } from "./select-filter-panel.tsx";
 import { ShortcutSheet } from "./shortcut-sheet.tsx";
-import { HotbarDock, ToolStatus } from "./tool-hud.tsx";
+import { HotbarDock, ToolStatus, ToolTip } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
@@ -154,6 +157,7 @@ interface EditorAppProps {
   readonly switchRoutes: ISwitchRoutes;
   readonly palette: IPalette;
   readonly panels: IPanelLayout;
+  readonly toolTips: IToolTips;
   readonly hotbar: IHotbar;
   readonly input: IInputController;
   readonly notices: INotices;
@@ -396,6 +400,7 @@ function EditorShell({
   switchRoutes,
   palette,
   panels,
+  toolTips,
   hotbar,
   input,
   notices,
@@ -442,10 +447,10 @@ function EditorShell({
   }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
-      enterShellMode(next, editor, camera, play);
+      enterShellMode(next, mode, editor, camera, play);
       if (next !== "play") setChosenMode(next);
     },
-    [editor, camera, play],
+    [mode, editor, camera, play],
   );
   const showPlan = useCallback(
     (planId: string) => {
@@ -554,6 +559,13 @@ function EditorShell({
   const libraryShown = mode !== "play";
   const shownDrawer = narrow && (drawer !== "library" || libraryShown) ? drawer : null;
   const toggleDrawer = (which: Drawer): void => setDrawer(shownDrawer === which ? null : which);
+  const toolTip = (
+    <LiveSnapshot editor={editor}>
+      {(live) => (
+        <ToolTip snapshot={live} shellMode={mode} toolTips={toolTips} welcomeOpen={welcome.open} />
+      )}
+    </LiveSnapshot>
+  );
   return (
     <div
       ref={setRoot}
@@ -665,6 +677,8 @@ function EditorShell({
           <ViewControls
             editor={editor}
             camera={camera}
+            trackHeights={trackHeights}
+            play={play}
             snapshot={snapshot}
             compact={layout !== "wide"}
             showcaseOn={showcaseOn}
@@ -677,18 +691,30 @@ function EditorShell({
         panels={panels}
         hidden={!libraryShown}
         drawerOpen={narrow ? shownDrawer === "library" : null}
+        tip={toolTip}
       >
-        <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+        <LibraryBudgetProvider
+          editor={editor}
+          service={bomService}
+          ownedParts={ownedParts}
+          ready={snapshot.status === "ready"}
+          catalog={snapshot.catalog}
+          trackTools={snapshot.trackTools}
+        >
+          <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+        </LibraryBudgetProvider>
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <SidePanel
         panels={panels}
         compact={layout !== "wide"}
         drawerOpen={narrow ? shownDrawer === "side" : null}
+        tip={toolTip}
       >
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
           <LayersPanel
+            editor={editor}
             layers={layers}
             readOnly={snapshot.readOnly}
             opening={snapshot.opening !== null}
@@ -709,6 +735,7 @@ function EditorShell({
                 snapshot={live}
                 play={playSnapshot}
                 roster={roster}
+                layers={layers}
                 onEditorAction={runAction}
               />
             )}
@@ -733,6 +760,9 @@ function EditorShell({
               onRetry={retryDeferred}
             />
           )}
+        </ShellSection>
+        <ShellSection mode={mode} modes={EDITING}>
+          <DisplaySection editor={editor} display={snapshot.display} />
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
           <Minimap
@@ -847,12 +877,15 @@ function EditorShell({
       {showState && <CameraState camera={camera} editor={editor} />}
       {showState && <OutcomeState outcomes={outcomes} />}
       <EditorFooter disclaimer={disclaimer}>
+        {toolTip}
         <LiveSnapshot editor={editor}>
           {(live) => (
             <ToolStatus
               snapshot={live}
               play={playSnapshot}
               shellMode={mode}
+              toolTips={toolTips}
+              welcomeOpen={welcome.open}
               onTryAgain={() => editor.retryStart()}
             />
           )}

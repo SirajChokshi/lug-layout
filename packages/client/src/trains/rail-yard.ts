@@ -205,8 +205,19 @@ export interface IRailYard {
   watchModels(models: ObstacleModels): void;
   obstacleModels(): ObstacleModels | null;
   rails(): RailTrack | null;
-  aim(model: PlayModel, ray: Float64Array, reversed: boolean): RailAim;
-  aimStanding(handle: ConsistHandle, ray: Float64Array, reversed: boolean): RailAim;
+  standingGhosts(): ReadonlyArray<RailGhost>;
+  aim(
+    model: PlayModel,
+    ray: Float64Array,
+    reversed: boolean,
+    holds?: ((bottomLdu: number) => boolean) | null,
+  ): RailAim;
+  aimStanding(
+    handle: ConsistHandle,
+    ray: Float64Array,
+    reversed: boolean,
+    holds?: ((bottomLdu: number) => boolean) | null,
+  ): RailAim;
   seatOf(handle: ConsistHandle): RailSeat | null;
   runsSameWay(held: RailSeat, standing: RailSeat): boolean | null;
   ghost(seat: RailSeat): RailGhost;
@@ -219,7 +230,7 @@ export interface IRailYard {
   watchGear(changed: () => void): void;
   remove(handle: ConsistHandle): void;
   clear(): void;
-  pick(ray: Float64Array, out: RailPick): boolean;
+  pick(ray: Float64Array, out: RailPick, holds?: ((bottomLdu: number) => boolean) | null): boolean;
   box(handle: ConsistHandle): WorldBox | null;
   shownBox(handle: ConsistHandle): WorldBox | null;
   standingFootprints(): ReadonlyArray<VehicleFootprint>;
@@ -234,6 +245,7 @@ export interface IRailYard {
     except?: ReadonlySet<ConsistHandle>,
   ): string | null;
   movedSeat(seat: RailSeat, move: SeatMove): RailSeat;
+  keptSeat(seat: RailSeat, move: SeatMove | null): RailSeat;
   memberBox(handle: ConsistHandle, member: number): WorldBox | null;
   memberCouplers(handle: ConsistHandle): ReadonlyArray<VehicleCouplers> | null;
   memberOffsets(handle: ConsistHandle): Float64Array | null;
@@ -526,6 +538,8 @@ export class RailYard implements IRailYard {
   private otherRun: RailRun | null = null;
   private readonly poser = new RunningGearPoser();
   private readonly spot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly levelSpot = new Float64Array(RAIL_SPOT_FLOATS);
+  private readonly levelLift = new Float64Array(1);
   private movedPoses = new Float64Array(0);
   private movedMatrices = new Float64Array(0);
   private movedBoxes = new Float64Array(0);
@@ -628,6 +642,10 @@ export class RailYard implements IRailYard {
     return this.track;
   }
 
+  standingGhosts(): ReadonlyArray<RailGhost> {
+    return this.parked.flatMap(({ seat }) => (seat === null ? [] : [this.ghost(seat)]));
+  }
+
   watchModels(models: ObstacleModels): void {
     this.watched = models;
     this.obstacles = null;
@@ -679,22 +697,32 @@ export class RailYard implements IRailYard {
     return models;
   }
 
-  aim(model: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
+  aim(
+    model: PlayModel,
+    ray: Float64Array,
+    reversed: boolean,
+    holds: ((bottomLdu: number) => boolean) | null = null,
+  ): RailAim {
     const rails = this.track;
     if (!rails) return OFF_THE_RAILS;
     const held = [{ model, reversed: false }];
-    const aimed = this.seatAt(held, model.label, ray, reversed, rails);
+    const aimed = this.seatAt(held, model.label, ray, reversed, rails, holds);
     if (aimed.kind !== "seat") return aimed;
     const holder = this.clashing(aimed.seat, NO_PARKED, rails);
     return holder ? this.couple(held, aimed.seat, holder, null, rails) : aimed;
   }
 
-  aimStanding(handle: ConsistHandle, ray: Float64Array, reversed: boolean): RailAim {
+  aimStanding(
+    handle: ConsistHandle,
+    ray: Float64Array,
+    reversed: boolean,
+    holds: ((bottomLdu: number) => boolean) | null = null,
+  ): RailAim {
     const rails = this.track;
     const parked = this.parked.find((candidate) => candidate.handle === handle);
     if (!rails || !parked) return OFF_THE_RAILS;
     const label = trainLabel(parked.members);
-    const aimed = this.seatAt(parked.members, label, ray, reversed, rails);
+    const aimed = this.seatAt(parked.members, label, ray, reversed, rails, holds);
     if (aimed.kind !== "seat") return aimed;
     const other = this.clashing(aimed.seat, new Set([parked]), rails);
     return other ? this.couple(parked.members, aimed.seat, other, parked, rails) : aimed;
@@ -709,12 +737,34 @@ export class RailYard implements IRailYard {
     return null;
   }
 
+  private nearestOnLevel(
+    rails: RailTrack,
+    x: number,
+    z: number,
+    holds: (bottomLdu: number) => boolean,
+  ): boolean {
+    const network = rails.network;
+    const spot = this.spot;
+    const candidate = this.levelSpot;
+    spot[SPOT_DISTANCE] = Number.POSITIVE_INFINITY;
+    for (let edge = 0; edge < network.edgeCount; edge += 2) {
+      network.nearestOnRoute(edge, x, z, candidate);
+      const distance = candidate[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY;
+      if (distance >= (spot[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY)) continue;
+      network.lift(edge, this.levelLift, 0);
+      if (!holds(this.levelLift[0] ?? 0)) continue;
+      spot.set(candidate.subarray(0, spot.length));
+    }
+    return (spot[SPOT_DISTANCE] ?? Number.POSITIVE_INFINITY) < Number.POSITIVE_INFINITY;
+  }
+
   private seatAt(
     members: ReadonlyArray<TrainMember>,
     label: string,
     ray: Float64Array,
     reversed: boolean,
     rails: RailTrack,
+    holds: ((bottomLdu: number) => boolean) | null,
   ): SeatAim {
     const directionY = ray[RAY_DIRECTION + 1] ?? 0;
     if (directionY >= 0) return OFF_THE_RAILS;
@@ -722,7 +772,9 @@ export class RailYard implements IRailYard {
     const x = (ray[RAY_ORIGIN] ?? 0) + (ray[RAY_DIRECTION] ?? 0) * t;
     const z = (ray[RAY_ORIGIN + 2] ?? 0) + (ray[RAY_DIRECTION + 2] ?? 0) * t;
     const network = rails.network;
-    if (!network.nearest(x, z, this.spot)) return OFF_THE_RAILS;
+    const found =
+      holds === null ? network.nearest(x, z, this.spot) : this.nearestOnLevel(rails, x, z, holds);
+    if (!found) return OFF_THE_RAILS;
     if ((this.spot[SPOT_DISTANCE] ?? 0) > rails.play.halfWidthLdu) return OFF_THE_RAILS;
     rails.preferSetLeg(x, z, this.spot);
     const forward = this.spot[SPOT_EDGE] ?? 0;
@@ -1036,7 +1088,11 @@ export class RailYard implements IRailYard {
     this.hideRiding();
   }
 
-  pick(ray: Float64Array, out: RailPick): boolean {
+  pick(
+    ray: Float64Array,
+    out: RailPick,
+    holds: ((bottomLdu: number) => boolean) | null = null,
+  ): boolean {
     let best: ConsistHandle | null = null;
     let bestT = Number.POSITIVE_INFINITY;
     let bestMember = 0;
@@ -1044,6 +1100,7 @@ export class RailYard implements IRailYard {
       const parked = this.parked[i];
       const seat = parked?.seat;
       if (!parked || !seat || parked.carriedBy) continue;
+      if (holds !== null && !holds(seat.solids.bounds[1] ?? 0)) continue;
       const t = this.partsHit(parked, seat, ray);
       if (t < bestT) {
         best = parked.handle;
@@ -1426,7 +1483,22 @@ export class RailYard implements IRailYard {
     }
     out.poses = poses;
     out.solids = moved;
+    out.groundY = seat.groundY + move.liftLdu;
     return out;
+  }
+
+  keptSeat(seat: RailSeat, move: SeatMove | null): RailSeat {
+    const from = move === null ? seat : this.movedSeat(seat, move);
+    return {
+      ...from,
+      poses: from.poses.slice(),
+      solids: {
+        ...from.solids,
+        matrices: from.solids.matrices.slice(),
+        boxes: from.solids.boxes.slice(),
+        bounds: from.solids.bounds.slice(),
+      },
+    };
   }
 
   standingOn(placement: number): ConsistHandle | null {

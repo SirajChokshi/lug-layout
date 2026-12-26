@@ -114,7 +114,9 @@ export function WorldTitle({
         </span>
       ) : (
         <span className="world-save" data-opening="1">
-          {`Opening, ${opening.imported} of ${opening.models} models`}
+          {opening.models === 0
+            ? "Opening"
+            : `Opening, ${opening.imported} of ${opening.models} models`}
         </span>
       )}
       {world.save === "failed" && !savedElsewhere && (
@@ -144,10 +146,16 @@ export function WorldTitle({
         </button>
       )}
       {readOnly && opening === null && (
-        <span className="world-flag" data-read-only="1">
-          {savedElsewhere
-            ? "Not saved: another tab saved newer work"
-            : "Read-only: open in another tab"}
+        <span
+          className="world-flag"
+          data-read-only="1"
+          title={
+            savedElsewhere
+              ? undefined
+              : "Pick something to place or change something here to edit in this tab"
+          }
+        >
+          {savedElsewhere ? "Not saved: another tab saved newer work" : "Following another tab"}
         </span>
       )}
       {storageError !== null && (

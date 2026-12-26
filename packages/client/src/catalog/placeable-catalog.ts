@@ -44,6 +44,7 @@ import type {
   LsynthElementLine,
   ModelBake,
   OriginFrame,
+  PartResolution,
   PlacedImport,
   PlacementBake,
   ImportProgressListener,
@@ -136,7 +137,12 @@ import { catalogItemOf, importListing, type CatalogListing } from "./catalog-lis
 import { importGaps, type ImportGap } from "../bom/import-gaps.ts";
 import { importPartCredits } from "./custom-part-credits.ts";
 import { PartSolids, type IPartSolids } from "./part-solids.ts";
-import { YOUR_MODELS, bundleShelving, type LibraryShelf } from "./library-shelves.ts";
+import {
+  YOUR_MODELS,
+  bundleShelving,
+  type LibraryShelf,
+  type ShelvedModel,
+} from "./library-shelves.ts";
 import { modelLabel, withoutYear } from "./model-label.ts";
 import { OMR_SETS_LOD, omrModelLabel, shapeIndex } from "./omr-set-index.ts";
 import {
@@ -389,6 +395,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   notDrawn(placeable: Placeable): ReadonlyArray<NotDrawnSection>;
   importGaps(placeable: Placeable): ReadonlyArray<ImportGap>;
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine>;
+  unresolved(placeable: Placeable): number;
   shortName(placeable: Placeable): string;
   importParts(placeable: Placeable): ImportPartCredits | null;
   baked(
@@ -1084,6 +1091,35 @@ function trackPieceParts({
   );
 }
 
+function resolvedPart(part: PartResolution): boolean {
+  switch (part.kind) {
+    case "bundle":
+    case "compiled":
+    case "custom":
+      return true;
+    case "customRefused":
+    case "notInLibrary":
+    case "missingSubfile":
+    case "rejected":
+    case "inlineDiffers":
+    case "malformed":
+    case "tooLarge":
+    case "failed":
+      return false;
+    default: {
+      const unhandled: never = part;
+      throw new Error(`unhandled part resolution ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
+function unresolvedInstances(report: ImportReport): number {
+  let count = 0;
+  for (const part of report.parts) if (!resolvedPart(part)) count += part.instances;
+  for (const color of report.unknownColors) count += color.instances;
+  return count;
+}
+
 @injectable()
 export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly listeners = new Set<() => void>();
@@ -1107,6 +1143,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private realSetInputs: Promise<RealSetInputs | null> | null = null;
   private movedRefs: ReadonlyMap<string, string> = new Map();
   private trackPieceParts: ReadonlyMap<string, ItemPart> = new Map();
+  private trackPartIds: ReadonlySet<string> = new Set();
+  private shelfOf: (model: ShelvedModel) => LibraryShelf = bundleShelving([]);
   private studBoxes: ReadonlyArray<Float64Array> = [];
   private studMeshes: ReadonlyArray<PartMesh> = [];
   private trainRefIds: ReadonlyArray<number> = [];
@@ -1124,6 +1162,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importPartsById = new Map<string, ImportPartCredits | null>();
   private readonly importGapsById = new Map<string, ReadonlyArray<ImportGap>>();
   private readonly lsynthById = new Map<string, ReadonlyArray<LsynthElementLine>>();
+  private readonly unresolvedById = new Map<string, number>();
   private readonly shortNamesById = new Map<string, string>();
   private readonly variantOffsets = new Map<string, Vec3>();
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
@@ -1190,6 +1229,8 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const palette = new MergedParts(shapes.map(undrawnPart));
     this.palette = palette;
     this.trackPieceParts = trackPieceParts(index);
+    this.trackPartIds = new Set(index.trackCatalog.pieces.map((piece) => piece.part));
+    this.shelfOf = bundleShelving(index.models);
     this.studBoxes = studPrimitiveBoxes(studPrimitives);
     this.studMeshes = studPrimitiveMeshes(studPrimitives);
     this.meshes = new PartMeshStream(this.loader, this.backend, palette, index.lod, (progress) => {
@@ -1265,7 +1306,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     });
     const skipped: SkippedModel[] = [];
     const trains: number[] = [];
-    const shelfOf = bundleShelving(index.models);
+    const shelfOf = this.shelfOf;
     for (const entry of index.models) {
       if (entry.lattice === null) {
         skipped.push({
@@ -1966,6 +2007,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     );
     this.lsynthById.set(added.placeable.id, first.lsynth);
     this.learnedPierCourses = learnedPiers(this.learnedPierCourses, first.pierCourses);
+    this.unresolvedById.set(
+      added.placeable.id,
+      Math.max(0, first.fileInstanceCount - first.instanceCount),
+    );
     this.noteVehicleIssue(added.placeable, first.bake);
     return {
       kind: "checking",
@@ -2021,6 +2066,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importPartsById.set(added.placeable.id, importPartCredits(result.report));
     this.importGapsById.set(added.placeable.id, importGaps(result.report));
     this.lsynthById.set(added.placeable.id, result.lsynth);
+    this.unresolvedById.set(added.placeable.id, unresolvedInstances(result.report));
     return {
       ...reports,
       kind: "placeable",
@@ -2114,7 +2160,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const view: CatalogItemView = {
       ...plain.view,
       customParts: parts.partIds.filter(isCustomPartId).length,
-      shelf: listing.listing === undefined ? YOUR_MODELS : null,
+      shelf: this.importedShelf(listing, model, parts),
       ...(listing.shortLabel === null ? {} : { shortLabel: listing.shortLabel }),
       ...(listing.color === null ? {} : { color: listing.color }),
       ...(listing.listing === undefined ? {} : { listing: listing.listing }),
@@ -2138,6 +2184,25 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const slot = { ...plain, view, realSet, pinnedSet };
     this.slots.push(slot);
     return { placeable, model: remapped, credit, slot, realSetUnread };
+  }
+
+  private importedShelf(
+    listing: ResolvedListing,
+    model: PlacementModel,
+    parts: ImportedParts,
+  ): LibraryShelf | null {
+    if (listing.listing !== undefined) return null;
+    if (!listing.officialSet) return YOUR_MODELS;
+    let trackPieces = 0;
+    for (let at = 0; at < model.instanceCount; at++) {
+      const part = parts.partIds[model.partIndex[at] ?? -1];
+      if (part !== undefined && this.trackPartIds.has(part)) trackPieces++;
+    }
+    return this.shelfOf({
+      set: { theme: listing.theme },
+      vehicles: model.vehicles.length,
+      trackPieces,
+    });
   }
 
   private listingOf(
@@ -2259,6 +2324,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     this.importPartsById.set(pending.id, importPartCredits(result.report));
     this.importGapsById.set(pending.id, importGaps(result.report));
     this.lsynthById.set(pending.id, result.lsynth);
+    this.unresolvedById.set(pending.id, unresolvedInstances(result.report));
     const { bake } = result;
     if (!bake) {
       return { ...reports, kind: "failed", failure: result.report.bakeIssue ?? OFF_GRID };
@@ -2388,6 +2454,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   lsynth(placeable: Placeable): ReadonlyArray<LsynthElementLine> {
     return this.lsynthById.get(placeable.id) ?? [];
+  }
+
+  unresolved(placeable: Placeable): number {
+    return this.unresolvedById.get(placeable.id) ?? 0;
   }
 
   importGaps(placeable: Placeable): ReadonlyArray<ImportGap> {

@@ -424,6 +424,12 @@ class MemoryWorldRepository implements IWorldRepository {
   }
 
   async putSheetSets(): Promise<void> {}
+
+  async picture(): Promise<unknown> {
+    return undefined;
+  }
+
+  async putPicture(): Promise<void> {}
 }
 
 class InProcessImportPool implements IImportWorkerPool {

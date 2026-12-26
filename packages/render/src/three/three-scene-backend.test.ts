@@ -1,4 +1,5 @@
 import { plasticColors } from "../palette-colors.test-support.ts";
+import { ROOM_FLOOR_RENDER_ORDER } from "./render-orders.ts";
 import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import {
@@ -76,6 +77,7 @@ import {
   CUE_SELECTION_HALO_SRGB,
   CUE_SELECTION_SRGB,
   CUE_WARNS_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
 } from "../design-tokens.ts";
 import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
@@ -744,6 +746,44 @@ it("draws the display stage, and its extent while something is held, from the re
     },
     released: { table: "at x 320, z 120, 240 by 160", skirtDownTo: -388, extent: "none" },
     without: { table: "none", skirtDownTo: null, extent: "none" },
+  });
+});
+
+function roomLook(backend: ThreeSceneBackend) {
+  const ground = backend["ground"];
+  const group: Object3D = backend["planOverlayGroup"];
+  let floors = 0;
+  let outlines = 0;
+  group.traverse((object) => {
+    if (object.type === "LineSegments") outlines++;
+    else if (object instanceof Mesh && object.renderOrder === ROOM_FLOOR_RENDER_ORDER) floors++;
+  });
+  return {
+    outsideDarkened: ground["roomShown"].value === 1,
+    skirt: ground["skirt"].value.getHex(),
+    floors,
+    outlines,
+  };
+}
+
+it("darkens the floor outside a plan's rooms and tints the backdrop while the plan's own room floors and its one outline stay as drawn, however many rooms it has, and colours the stage's skirt as chosen", () => {
+  const { backend } = tieredBackend();
+  const ground = { topYLdu: -4, floorYLdu: -1879, grid: true, table: tableAt(-100, -60) };
+  backend.setGround(ground);
+  const plain = roomLook(backend);
+  const many = Array.from({ length: 12 }, (_v, at) => worldBox(at * 1400, 0, 1280));
+  backend.setPlanOverlays([{ ...room(0), floors: many, tables: [] }]);
+  const roomed = roomLook(backend);
+  backend.setGround({ ...ground, skirtSrgb: 0x9b2335 });
+  const dressed = roomLook(backend);
+  backend.setPlanOverlays([{ ...room(0), tables: [], active: false }]);
+  const inactive = roomLook(backend);
+
+  expect({ plain, roomed, dressed, inactive }).toEqual({
+    plain: { outsideDarkened: false, skirt: DISPLAY_SKIRT_SLATE_SRGB, floors: 0, outlines: 0 },
+    roomed: { outsideDarkened: true, skirt: DISPLAY_SKIRT_SLATE_SRGB, floors: 12, outlines: 1 },
+    dressed: { outsideDarkened: true, skirt: 0x9b2335, floors: 12, outlines: 1 },
+    inactive: { outsideDarkened: false, skirt: 0x9b2335, floors: 1, outlines: 1 },
   });
 });
 

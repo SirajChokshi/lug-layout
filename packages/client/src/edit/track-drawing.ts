@@ -276,7 +276,7 @@ import {
   type TrackSupport,
 } from "./track-support.ts";
 import { rectMeetsRings, rectMeetsSection } from "./track-studs.ts";
-import { rayRingLayerHit } from "./placed-chunks.ts";
+import { rayRingLayerHit, type LevelHold } from "./placed-chunks.ts";
 import { writeChunkSquares } from "./plan-reach.ts";
 import {
   BandTable,
@@ -2005,6 +2005,12 @@ function joinRuns(runs: Int32Array, a: number, b: number): void {
   else if (second < first) runs[first] = second;
 }
 
+export interface LaidPartCount {
+  readonly partIndex: number;
+  readonly ldrawColor: number;
+  readonly count: number;
+}
+
 interface MovedRailPiece {
   readonly catalogIndex: number;
   placement: Pose16;
@@ -2128,6 +2134,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     fitted: false,
     fit: { x: 0, z: 0, plates: 0, rot: 0 },
   };
+  private levelHold: LevelHold | null = null;
   private endPlates: number[] = [];
   private endOwners: number[] = [];
   private readonly carriedRails = new WeakMap<ReadonlyArray<HeldTrackPiece>, CarriedRails>();
@@ -2630,6 +2637,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return brush ? this.useBrush(brush.key) : this.useSystem(tool);
   }
 
+  private brushForTool(tool: string): TrackBrushView | null {
+    const brush = this.brushOfTool(tool);
+    if (brush) return brush;
+    const active = this.activeBrush;
+    if (active?.system === tool) return active;
+    return this.brushList.find((candidate) => candidate.system === tool) ?? null;
+  }
+
   private brushOfTool(tool: string): TrackBrushView | null {
     return this.brushList.find((candidate) => toolKeyOf(candidate) === tool) ?? null;
   }
@@ -2901,6 +2916,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return this.surfaces.has(catalogIndex);
   }
 
+  pieceBottom(placement: number): number {
+    const y = this.combined.yPlates(placement);
+    const rest = Math.min(y, y + this.combined.rise(placement)) * PLATE_LDU;
+    return this.spanBottom[placement] ?? rest;
+  }
+
   aimedSurfaceHit(
     placement: number,
     ray: Float64Array,
@@ -2973,6 +2994,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       pieces.push(p);
     }
     return pieces;
+  }
+
+  laidPartCounts(): ReadonlyMap<string, LaidPartCount> {
+    const counts = new Map<string, { partIndex: number; ldrawColor: number; count: number }>();
+    for (let p = 0; p < this.layout.count; p++) {
+      const { part } = this.placedAt(p);
+      const ldrawColor = this.layout.color(p) ?? this.colors.codeAt(part.color);
+      const key = `${part.partIndex}:${ldrawColor}`;
+      const known = counts.get(key);
+      if (known) known.count++;
+      else counts.set(key, { partIndex: part.partIndex, ldrawColor, count: 1 });
+    }
+    return counts;
   }
 
   countPiece(counter: PartSink, placement: number): void {
@@ -3624,6 +3658,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       : END_PICK_FLOOR_LDU;
   }
 
+  holdLevel(holds: LevelHold | null): void {
+    this.levelHold = holds;
+  }
+
   endNear(
     xLdu: number,
     zLdu: number,
@@ -3631,11 +3669,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     aheadReachLdu = this.endReachLdu,
   ): number | null {
     const studs = this.endStuds();
+    const holds = this.levelHold;
     let best = NO_END;
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let slot = 0; slot + 1 < studs.length; slot += 2) {
       const index = slot >> 1;
       if (index === except || !this.endJoinable[index]) continue;
+      if (holds !== null && !holds(this.pieceBottom(this.endOwners[index] ?? 0))) continue;
       const dx = xLdu - (studs[slot] ?? 0) * STUD_LDU;
       const dz = zLdu - (studs[slot + 1] ?? 0) * STUD_LDU;
       const distance = planeHypot(dx, dz);
@@ -4909,6 +4949,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   arrangedInstances(pieces: ReadonlyArray<ArrangedPiece>, tool: string | null): ChunkInstances {
     const brush = tool === null ? null : this.brushOfTool(tool);
+    const lifted = pieces.map(({ piece, placement }) => ({
+      piece,
+      pose: placement,
+      yPlates: 0,
+      rise: 0,
+      color: this.colorIn(brush, this.pieceByIndex(piece)),
+    }));
+    return this.piecesGhost(lifted, ORIGIN_FRAME);
+  }
+
+  laidInstances(visibility: Pick<LayerTable, "isHidden">): ChunkInstances {
+    const shown: TrackPieceAt[] = [];
+    for (let placement = 0; placement < this.layout.count; placement++) {
+      if (!visibility.isHidden(this.layout.layer(placement))) shown.push(this.laidPiece(placement));
+    }
+    return this.piecesGhost(shown, ORIGIN_FRAME);
+  }
+
+  pricedLaidInstances(pieces: ReadonlyArray<ArrangedPiece>, tool: string | null): ChunkInstances {
+    const brush = tool === null ? this.activeBrush : this.brushForTool(tool);
     const lifted = pieces.map(({ piece, placement }) => ({
       piece,
       pose: placement,
@@ -8351,7 +8411,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (const { member, to } of retags) this.layout.regroup(member, to);
   }
 
-  pieceOnRay(ray: Float64Array, layers: Pick<LayerTable, "isHidden">, out: TrackPieceHit): boolean {
+  pieceOnRay(
+    ray: Float64Array,
+    layers: Pick<LayerTable, "isHidden">,
+    out: TrackPieceHit,
+    holds: LevelHold | null = null,
+  ): boolean {
     const dy = ray[RAY_DIRECTION_Y] ?? 0;
     if (dy === 0) return false;
     const boxes = this.pieceBoxes;
@@ -8360,6 +8425,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     let bestDistance = Number.POSITIVE_INFINITY;
     for (let p = 0; p < this.layout.count; p++) {
       if (layers.isHidden(this.layout.layer(p))) continue;
+      if (holds !== null && !holds(this.pieceBottom(p))) continue;
       const top = boxes[p * PIECE_BOX_FLOATS + MAX_Y_IN_BOX] ?? 0;
       const distance = (top - (ray[RAY_ORIGIN_Y] ?? 0)) / dy;
       if (distance < 0 || distance >= bestDistance) continue;
@@ -8818,7 +8884,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   heightLabels(): ReadonlyArray<LabelView> {
     this.labelCache ??= this.measuredLabels();
-    return this.labelCache;
+    const holds = this.levelHold;
+    if (holds === null) return this.labelCache;
+    const top = this.verticalRange()[1];
+    return this.labelCache.filter(
+      (label) => !label.id.startsWith("height:") || holds(label.y - top),
+    );
   }
 
   private measuredLabels(): ReadonlyArray<LabelView> {
