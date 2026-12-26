@@ -217,7 +217,7 @@ class PinnedLibraryListing implements ILibraryListing {
       const servable = (path: string) => pinned.has(path) || declared.has(path);
       const files = [...listed.files];
       return {
-        served: { source: listed.source, files: new Set(files.filter(servable)) },
+        served: { ...listed, files: new Set(files.filter(servable)) },
         dropped: new Set(files.filter((path) => !servable(path))),
         declared,
       };

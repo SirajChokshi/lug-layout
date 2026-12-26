@@ -643,7 +643,7 @@ async function pinnedListing(): Promise<ILibraryListing> {
       .filter((entry) => entry.isFile())
       .map((entry) => `${entry.parentPath}/${entry.name}`.slice(root.length).replaceAll("//", "/")),
   );
-  return { read: async () => ({ source: manifest.source, files }) };
+  return { read: async () => ({ source: manifest.source, files, texts: new Map() }) };
 }
 
 it(

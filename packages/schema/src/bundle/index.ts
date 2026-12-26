@@ -1374,12 +1374,13 @@ export type ShadowLibraryIndexRef = v.InferOutput<typeof ShadowLibraryIndexRef>;
 export const LibraryFilesRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
 export type LibraryFilesRef = v.InferOutput<typeof LibraryFilesRef>;
 
-export const LIBRARY_FILES_FORMAT = 1;
+export const LIBRARY_FILES_FORMAT = 2;
 
 export const LibraryFilesFile = v.strictObject({
   format: v.literal(LIBRARY_FILES_FORMAT),
   source: v.strictObject(BundleSource.entries),
   files: v.pipe(v.array(v.string()), v.readonly()),
+  texts: v.pipe(v.record(v.string(), v.string()), v.readonly()),
 });
 export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
 
