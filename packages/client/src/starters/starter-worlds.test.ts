@@ -731,11 +731,11 @@ it("asks for the model compiler when a starter is picked, before the starter's f
   );
 
   const opening = starters.open(LOOP);
-  const beforeFiles = warmCompiler.mock.calls.length;
+  const beforeFiles = [...warmCompiler.mock.calls];
   arrives.resolve(await read(manifest));
 
   expect(await opening).toBe(true);
-  expect({ whileShown, beforeFiles }).toEqual({ whileShown: 0, beforeFiles: 1 });
+  expect({ whileShown, beforeFiles }).toEqual({ whileShown: 0, beforeFiles: [["packed"]] });
 }, 120_000);
 
 it("opens a starter that places a part the bundle doesn't carry without that placement, and says which one it couldn't load", async () => {

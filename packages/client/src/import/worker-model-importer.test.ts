@@ -36,6 +36,7 @@ function recordingPool(asked: Array<Omit<BlueBrickLayoutRequest, "kind">>): IImp
     modelTable: unused,
     warmCompiler: unused,
     compilerIdentity: unused,
+    openRecords: unused,
     prefetchRecords: unused,
     cancelImports: unused,
   };

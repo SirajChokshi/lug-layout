@@ -22,6 +22,7 @@ import type {
   ModelTableResponse,
   PlacementListener,
   PostedCompiler,
+  OpenRecordsRequest,
   PrefetchRecordsRequest,
   RollingDiagnosticsRequest,
   RollingDiagnosticsRows,
@@ -87,6 +88,7 @@ export interface IImportWorkerPool {
   modelTable(staged: StagedModelTable): Promise<Uint32Array>;
   warmCompiler(): void;
   compilerIdentity(): Promise<string | null>;
+  openRecords(request: Omit<OpenRecordsRequest, "kind">): void;
   prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void>;
   cancelImports(): void;
 }
@@ -110,6 +112,7 @@ interface RequestWorker {
     | ThumbnailRequest
     | UseCompilerRequest
     | FlushBakesRequest
+    | OpenRecordsRequest
     | PrefetchRecordsRequest
     | BakeHelperHandoff,
     ImportWorkerMessage
@@ -550,6 +553,11 @@ export class ImportWorkerPool implements IImportWorkerPool {
 
   compilerIdentity(): Promise<string | null> {
     return this.engineModules.digest("compiler");
+  }
+
+  openRecords(request: Omit<OpenRecordsRequest, "kind">): void {
+    const primary = this.primary ?? this.startPrimary();
+    primary.endpoint.post({ ...request, kind: "openRecords" }, []);
   }
 
   async prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void> {

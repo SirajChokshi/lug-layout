@@ -127,7 +127,7 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   prepare(): void {
-    this.editor.warmModelImports();
+    this.editor.warmModelImports("packed");
   }
 
   async open(id: string): Promise<boolean> {

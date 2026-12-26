@@ -12,6 +12,7 @@ import type {
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
+  PartReach,
 } from "@brr/import";
 import { SCENE_BACKEND } from "@brr/render";
 import type { BundleLod } from "@brr/schema/bundle";
@@ -68,8 +69,8 @@ class RestCopyImporter implements IModelImporter {
     private readonly copy: CopyImport,
   ) {}
 
-  warmCompiler(): Promise<void> {
-    return this.inner.warmCompiler();
+  warmCompiler(reach: PartReach): Promise<void> {
+    return this.inner.warmCompiler(reach);
   }
 
   async prefetchRecords(): Promise<void> {}
