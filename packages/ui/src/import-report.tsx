@@ -62,6 +62,7 @@ function refusalText(part: RefusedCustomPart): string {
     case "malformed":
       return `${origin}: refused before drawing: ${part.message}.`;
     case "tooLarge":
+    case "empty":
       return `${origin}: not drawn: ${part.message}.`;
     case "unresolved":
     case "tooDeep":
