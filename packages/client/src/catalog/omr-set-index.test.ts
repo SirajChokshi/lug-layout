@@ -206,8 +206,9 @@ describe("OmrSetIndex", () => {
     });
   });
 
-  it("finds a set by an acronym with or without its dots, by a colon typed or left out, by its owner without the possessive, by its number ahead of a hyphenated name, and by the other name builders use", () => {
+  it("finds a set by a compound word typed as two words, by an acronym with or without its dots, by a colon typed or left out, by its owner without the possessive, by its number ahead of a hyphenated name, and by the other name builders use", () => {
     const names = {
+      "1-1": "Crossroads Diner",
       "2-1": "U.S.S. Constellation",
       "3-1": "Railway Bridge",
       "4-1": "M:Tron Hauler",
@@ -219,18 +220,20 @@ describe("OmrSetIndex", () => {
       sets: {
         number: Object.keys(names),
         name: Object.values(names),
-        year: [2000, 2000, 2000, 2000, 2000],
-        theme: [0, 0, 0, 0, 0],
-        parts: [10, 10, 10, 10, 10],
+        year: [2000, 2000, 2000, 2000, 2000, 2000],
+        theme: [0, 0, 0, 0, 0, 0],
+        parts: [10, 10, 10, 10, 10, 10],
       },
       models: { file: [], variant: [], sha256: [], bytes: [], set: [], shape: [] },
     });
     const listed = (query: string) => found(sets, query).sets;
 
+    expect(listed("cross roads diner")).toEqual([["1-1", "named"]]);
     expect(listed("uss constellation")).toEqual([["2-1", "named"]]);
     expect(listed("u.s.s. constellation")).toEqual([["2-1", "named"]]);
     expect(listed("railroad bridge")).toEqual([["3-1", "named"]]);
     expect(listed("mtron")).toEqual([["4-1", "named"]]);
+    expect(listed("m tron")).toEqual([["4-1", "named"]]);
     expect(listed("75039 v-wing")).toEqual([["75039-1", "named"]]);
     expect(listed("luigi garage")).toEqual([["6-1", "named"]]);
   });
