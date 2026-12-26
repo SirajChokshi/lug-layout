@@ -26,6 +26,7 @@ import {
   PLAN_SHEET_FILE,
   REBRICKABLE_CSV_FILE,
   planManifest,
+  type PlanMissingPieces,
   type PlanOutputs,
   type PlanRecordV2,
 } from "@brr/schema/plan";
@@ -515,15 +516,9 @@ export interface MemberLabels {
   readonly groups: number;
 }
 
-export interface MissingItems {
-  readonly layoutPieces: number;
-  readonly placements: number;
-  readonly trackPieces: number;
-}
-
 export interface PlanContents extends KitContents {
   readonly region: PlanRegion;
-  readonly missing: MissingItems;
+  readonly missing: PlanMissingPieces | null;
   readonly labelsLeft: MemberLabels;
   readonly trainImports: ReadonlyArray<ModelImportCredit>;
 }
@@ -531,6 +526,7 @@ export interface PlanContents extends KitContents {
 export interface StoredPlan {
   readonly plan: PlanRecordV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
+  readonly missing?: PlanMissingPieces;
 }
 
 export type PlanOpening =
@@ -1135,6 +1131,7 @@ interface MemberFile extends CarriedShards {
   readonly notes: number;
   readonly layers: number;
   readonly plans: ReadonlyArray<CarriedPlan>;
+  readonly missing?: PlanMissingPieces;
 }
 
 const PLAN_ARCHIVE_SUFFIX = /(?:\.brrplan)?\.zip$/iu;
@@ -1180,6 +1177,7 @@ function leftBehindText(
     ...(member.notes === 0 ? [] : [`its ${countedText(member.notes, "note", "notes")}`]),
     ...(member.layers === 0 ? [] : [`its ${countedText(member.layers, "layer", "layers")}`]),
     ...member.plans.map(planLeftBehind),
+    ...(member.missing ? missingNamed(member.missing) : []),
   ];
   if (left.length === 0) return null;
   const reset =
@@ -1247,7 +1245,7 @@ const PLAN_LEAVES = "a plan file carries no trains";
 interface PackedPlan {
   readonly exported: ExportedWorld;
   readonly trainsLeft: ReadonlyArray<string>;
-  readonly missing: MissingItems;
+  readonly missing: PlanMissingPieces | null;
   readonly labelsLeft: MemberLabels;
 }
 
@@ -1268,11 +1266,12 @@ function missingLeft(count: number, item: string, unmet: string): string[] {
   return count === 0 ? [] : [`${countedText(count, item, `${item}s`)} that couldn't be ${unmet}`];
 }
 
-function missingNamed({ layoutPieces, placements, trackPieces }: MissingItems): string[] {
+function missingNamed(missing: PlanMissingPieces | null): string[] {
+  if (missing === null) return [];
   return [
-    ...missingLeft(layoutPieces, "layout piece", "placed"),
-    ...missingLeft(placements, "placement", "loaded"),
-    ...missingLeft(trackPieces, "track piece", "loaded"),
+    ...missingLeft(missing.leftOut.length, "layout piece", "placed"),
+    ...missingLeft(missing.placements.length, "placement", "loaded"),
+    ...missingLeft(missing.track.length, "track piece", "loaded"),
   ];
 }
 
@@ -4488,7 +4487,6 @@ export class WorldSession implements IWorldSession {
     const plan = this.plans.regions.find((region) => region.id === planId);
     const tableTypes = this.plans.tableTypes.length;
     const leftOut = [
-      ...missingNamed(missing),
       ...(trainsLeft.length > 0 ? [trainsNamed(trainsLeft)] : []),
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
       ...venueBuildersNamed(plan),
@@ -4507,8 +4505,17 @@ export class WorldSession implements IWorldSession {
           ]
         : []),
     ];
-    const reasons: Reason[] =
-      leftOut.length === 0
+    const reasons: Reason[] = [
+      ...(missing === null
+        ? []
+        : [
+            {
+              code: REASON.planFileMissingPieces,
+              subjects: [],
+              detail: listedNames(missingNamed(missing)),
+            },
+          ]),
+      ...(leftOut.length === 0
         ? []
         : [
             {
@@ -4516,7 +4523,8 @@ export class WorldSession implements IWorldSession {
               subjects: [],
               detail: `it leaves out ${listedNames(leftOut)}`,
             },
-          ];
+          ]),
+    ];
     this.reportDone(
       FILE_ACTIONS["saving the plan"],
       `${quotedName(plan?.name ?? "")} to ${exported.fileName}`,
@@ -4559,6 +4567,7 @@ export class WorldSession implements IWorldSession {
         disclaimer: this.disclaimer,
         ...(event === null ? {} : { event }),
         ...(sheets === null ? {} : { sheets }),
+        ...(missing === null ? {} : { missing }),
       },
       shards.map(shardEntry),
     );
@@ -4598,7 +4607,11 @@ export class WorldSession implements IWorldSession {
           imports,
           "the plan opened",
           async () => {
-            const opening = await this.editedWorld().addPlan({ plan: manifest.plan, shards });
+            const opening = await this.editedWorld().addPlan({
+              plan: manifest.plan,
+              shards,
+              ...(manifest.missing ? { missing: manifest.missing } : {}),
+            });
             switch (opening.kind) {
               case "opened":
                 this.adoptPlanFile(manifest.event ?? null, manifest.sheets ?? []);
@@ -4685,6 +4698,7 @@ export class WorldSession implements IWorldSession {
         notes: 0,
         layers: 0,
         plans: [{ name: manifest.plan.name, tables: manifest.plan.footprint.tables.length }],
+        ...(manifest.missing ? { missing: manifest.missing } : {}),
       };
     }
     const claimsPlan = !plan.issues.some((issue) => issue.path === NOT_A_PLAN);
