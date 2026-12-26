@@ -100,6 +100,7 @@ import {
   withPlanIds,
 } from "./plan-document.ts";
 import { nextTableRect } from "./next-table.ts";
+import { tablesAroundTheirModels } from "./placements-box.ts";
 
 export const DEFAULT_MAX_OVERHANG_MM = 0;
 export const DEFAULT_MAX_REACH_MM = 750;
@@ -264,6 +265,8 @@ export interface IPlanService {
   placeTable(planId: string, tableId: string, rect: LduRect): void;
   placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
   turnTable(planId: string, tableId: string): void;
+  fittedTable(planId: string, tableId: string): LduRect | null;
+  fitTable(planId: string, tableId: string): void;
   addVenueItem<L extends VenueList>(planId: string, list: L, item: VenueInput<L>): string;
   updateVenueItem<L extends VenueList>(
     planId: string,
@@ -531,6 +534,13 @@ function withResizedTable(
     : next;
 }
 
+function tableBlocks(plan: PlanRegion): LduRect[] {
+  const { obstacles, aisles } = plan.footprint;
+  return [...obstacles.filter((obstacle) => !isMarker(obstacle)), ...aisles].map((area) =>
+    mmRectInWorld(plan, area.rect),
+  );
+}
+
 function withTurnedTable(plan: PlanRegion, tableId: string, grow: BoundsGrower): PlanRegion {
   const tables = plan.footprint.tables.map((t) => (t.id === tableId ? turnedTable(t) : t));
   const turned = tables.find((t) => t.id === tableId);
@@ -653,6 +663,10 @@ export class PlanService implements IPlanService {
   private reach = false;
   private layoutTaken = true;
   private changes = 0;
+  private fits: {
+    readonly changes: number;
+    readonly fitted: ReadonlyMap<string, LduRect | null>;
+  } | null = null;
   private regionContexts: ReadonlyArray<PlanRegionContext> = [];
   private tabledRegions: ReadonlyArray<PlanRegionContext> = [];
   private readonly view: PlanPlacementsView;
@@ -1583,6 +1597,24 @@ export class PlanService implements IPlanService {
 
   turnTable(planId: string, tableId: string): void {
     this.editRegion(planId, (plan) => withTurnedTable(plan, tableId, this.grow), true);
+  }
+
+  fittedTable(planId: string, tableId: string): LduRect | null {
+    if (!this.regionView(planId).tables.some((top) => top.id === tableId)) return null;
+    if (this.fits?.changes !== this.changes) {
+      const plans = this.tableRegions().map((region) => ({
+        tables: region.tables,
+        obstacles: tableBlocks(region.region),
+        rooms: region.region.footprint.rooms.length > 0 ? floorRects(region.region) : [],
+      }));
+      this.fits = { changes: this.changes, fitted: tablesAroundTheirModels(this.view, plans) };
+    }
+    return this.fits.fitted.get(tableId) ?? null;
+  }
+
+  fitTable(planId: string, tableId: string): void {
+    const fitted = this.fittedTable(planId, tableId);
+    if (fitted) this.placeTable(planId, tableId, fitted);
   }
 
   drawAisle(rect: LduRect): string | null {
