@@ -169,7 +169,7 @@ test("a press anywhere on a draggable library entry lands on something inside it
   for (const [query, selector] of [
     ["3470", '.palette-ranked [data-library-part="3470"] .palette-result-main'],
     ["minifig", ".palette-ranked [data-assembly-item]"],
-    [MORE_SETS_ONLY, ".palette-ranked [data-omr-model]"],
+    ["Titanic", ".palette-ranked [data-omr-model]"],
   ] as const) {
     await page.locator(".palette-search").fill(query);
     await expect(page.locator(`${selector}[draggable="true"]`).first()).toBeVisible();
