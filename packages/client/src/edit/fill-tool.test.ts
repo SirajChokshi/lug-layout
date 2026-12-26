@@ -277,7 +277,13 @@ describe("a settled fill", () => {
       { kind: "refused", ax: 640, ay: GUIDE_Y, az: 0, bx: 1280, by: GUIDE_Y, bz: 640 },
       { kind: "refused", ax: 1280, ay: GUIDE_Y, az: 0, bx: 640, by: GUIDE_Y, bz: 640 },
     ]);
-    expect(fill.view()).toEqual({ wanted: 3, refused: 1, alreadyThere: 1, overLimit: false });
+    expect(fill.view()).toEqual({
+      wanted: 3,
+      refused: 1,
+      alreadyThere: 1,
+      replaces: 0,
+      overLimit: false,
+    });
     expect(fill.requests(7, 15, 1, 4).map((request) => request.to)).toEqual([
       { refId: 7, colorId: 15, x: 320, z: 320, yPlates: 3, rot: 1, layer: 4, group: null },
     ]);

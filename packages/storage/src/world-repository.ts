@@ -72,6 +72,7 @@ const MANIFEST_KEY = "manifest";
 const REMOVING_KEY = "removing";
 const SHEET_SET_STORE = "sheet-sets";
 const SHEET_SET_KEY = "plans";
+const PICTURE_KEY = "picture";
 export const WORLD_DATABASE_VERSION = 2;
 const WORLD_STORES: ReadonlyArray<StoreSpec> = [
   { name: MANIFEST_STORE },
@@ -210,6 +211,8 @@ export interface IWorldRepository {
   readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>>;
   sheetSets(id: string): Promise<unknown>;
   putSheetSets(id: string, sets: unknown): Promise<void>;
+  picture(id: string): Promise<unknown>;
+  putPicture(id: string, picture: unknown): Promise<void>;
   putImportedFiles(files: ReadonlyArray<StoredImport>): Promise<void>;
   importedFile(sha256: string): Promise<StoredImport | undefined>;
   importNames(files: ReadonlyArray<ImportName>): Promise<StoredNames>;
@@ -559,6 +562,40 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         return manifestText === undefined ? null : savedCopy(manifestText, sets);
       });
       if (written !== undefined && written !== null) this.bases.set(id, written);
+    });
+  }
+
+  picture(id: string): Promise<unknown> {
+    return this.inTurn(id, async () => {
+      if (!(await this.listed(id))) return undefined;
+      return this.withExistingWorld(id, (db) =>
+        requestResult(
+          db.transaction(SHEET_SET_STORE).objectStore(SHEET_SET_STORE).get(PICTURE_KEY),
+        ),
+      );
+    });
+  }
+
+  putPicture(id: string, picture: unknown): Promise<void> {
+    return this.inTurn(id, async () => {
+      if (!(await this.listed(id))) return;
+      const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
+      await this.withExistingWorld(id, async (db) => {
+        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite");
+        const done = transactionDone(transaction);
+        const sheets = transaction.objectStore(SHEET_SET_STORE);
+        const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
+        const sheetRecord = requestResult(sheets.get(SHEET_SET_KEY));
+        const removing = requestResult(transaction.objectStore(MANIFEST_STORE).get(REMOVING_KEY));
+        const stored = savedCopy(await manifest, await sheetRecord);
+        if (deleting || (await removing) !== undefined || movedSince(this.bases.get(id), stored)) {
+          done.catch(() => undefined);
+          transaction.abort();
+          return;
+        }
+        sheets.put(picture, PICTURE_KEY);
+        await done;
+      });
     });
   }
 

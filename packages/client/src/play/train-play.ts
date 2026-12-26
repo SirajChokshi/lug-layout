@@ -844,9 +844,8 @@ export class TrainPlay implements ITrainPlay {
       return;
     }
     this.frameTrain(frame.data, layout, this.state.driven, train, rails);
-    this.editorCamera.placeView(
-      mode === "cab" ? this.riding.cab(this.framing) : this.riding.chase(this.framing),
-    );
+    if (mode === "cab") this.editorCamera.placeView(this.riding.cab(this.framing));
+    else this.editorCamera.placeViewInSafeArea(this.riding.chase(this.framing));
   }
 
   private frameTrain(

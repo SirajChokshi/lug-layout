@@ -81,6 +81,7 @@ import type { ITrackPiers } from "./edit/track-piers.ts";
 import type { IHolePins } from "./edit/hole-pins.ts";
 import type { IVehicleIds } from "./trains/vehicle-ids.ts";
 import type { IStarterFiles } from "./starters/starter-files.ts";
+import type { IWorldPictures } from "./edit/world-pictures.ts";
 import type { IStarterWorlds } from "./starters/starter-worlds.ts";
 import type { IBuilderColours } from "./contributors/builder-colours.ts";
 import type { IContributorRoster } from "./contributors/contributor-roster.ts";
@@ -89,6 +90,9 @@ import type { IShowcase } from "./showcase/showcase.ts";
 export const EDITOR: ServiceIdentifier<IEditor> = Symbol.for("brr.client.Editor");
 export const WORLD_SESSION: ServiceIdentifier<IWorldSession> =
   Symbol.for("brr.client.WorldSession");
+export const WORLD_PICTURES: ServiceIdentifier<IWorldPictures> = Symbol.for(
+  "brr.client.WorldPictures",
+);
 export const PLACEABLE_CATALOG: ServiceIdentifier<IPlaceableCatalog> = Symbol.for(
   "brr.client.PlaceableCatalog",
 );

@@ -72,7 +72,9 @@ import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
 import { LibraryColumn } from "./library-column.tsx";
+import { DisplaySection } from "./display-section.tsx";
 import { Minimap } from "./minimap.tsx";
+import { LibraryBudgetProvider } from "./library-budget.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
@@ -445,10 +447,10 @@ function EditorShell({
   }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
-      enterShellMode(next, editor, camera, play);
+      enterShellMode(next, mode, editor, camera, play);
       if (next !== "play") setChosenMode(next);
     },
-    [editor, camera, play],
+    [mode, editor, camera, play],
   );
   const showPlan = useCallback(
     (planId: string) => {
@@ -675,6 +677,8 @@ function EditorShell({
           <ViewControls
             editor={editor}
             camera={camera}
+            trackHeights={trackHeights}
+            play={play}
             snapshot={snapshot}
             compact={layout !== "wide"}
             showcaseOn={showcaseOn}
@@ -689,7 +693,16 @@ function EditorShell({
         drawerOpen={narrow ? shownDrawer === "library" : null}
         tip={toolTip}
       >
-        <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+        <LibraryBudgetProvider
+          editor={editor}
+          service={bomService}
+          ownedParts={ownedParts}
+          ready={snapshot.status === "ready"}
+          catalog={snapshot.catalog}
+          trackTools={snapshot.trackTools}
+        >
+          <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+        </LibraryBudgetProvider>
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <SidePanel
@@ -701,6 +714,7 @@ function EditorShell({
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
           <LayersPanel
+            editor={editor}
             layers={layers}
             readOnly={snapshot.readOnly}
             opening={snapshot.opening !== null}
@@ -721,6 +735,7 @@ function EditorShell({
                 snapshot={live}
                 play={playSnapshot}
                 roster={roster}
+                layers={layers}
                 onEditorAction={runAction}
               />
             )}
@@ -745,6 +760,9 @@ function EditorShell({
               onRetry={retryDeferred}
             />
           )}
+        </ShellSection>
+        <ShellSection mode={mode} modes={EDITING}>
+          <DisplaySection editor={editor} display={snapshot.display} />
         </ShellSection>
         <ShellSection mode={mode} modes={IN_3D}>
           <Minimap

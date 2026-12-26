@@ -25,6 +25,7 @@ import { PLATE_LDU, composePose16, type Pose16 } from "@brr/math";
 import {
   PLAN_SCENE_BACKEND,
   SCENE_BACKEND,
+  type ChunkInstances,
   type IPlanSceneBackend,
   type ISceneBackend,
   type WorldBox,
@@ -86,6 +87,7 @@ import type {
   CarriedTrackParts,
   LayerVisibility,
   PlacedModels,
+  LevelHold,
   PlacedModel,
   PlanPose,
   RebuildReport,
@@ -108,7 +110,7 @@ import {
   type UnsupportedPiece,
 } from "./track-drawing.ts";
 import { ModelBands } from "./model-bands.ts";
-import { planPartGlyph, planPartLines } from "./plan-part-lines.ts";
+import { planLevelGlyph, planPartGlyph, planPartLines } from "./plan-part-lines.ts";
 import type { SupportBand } from "./track-bands.ts";
 import { OBSTACLE_RECT_FLOATS, solidRectsIn, withStanding } from "./track-obstacles.ts";
 import {
@@ -223,6 +225,7 @@ export interface ITrackWorld extends PlanTrackSource {
   loadSupport(): Promise<void> | null;
   support(): TrackSupport | null;
   drawing(): TrackDrawing | null;
+  laidInstances(): ChunkInstances | null;
   pieceCatalog(): TrackCatalog["pieces"];
   requestPieceMeshes(): void;
   apply(change: TrackChange): RebuildReport;
@@ -280,6 +283,7 @@ export interface ITrackWorld extends PlanTrackSource {
     groundX: number,
     groundZ: number,
     out: Float64Array,
+    holds?: LevelHold | null,
   ): boolean;
   carrierOf(piece: number): PlacedModel | null;
   modelCounts(): ModelTrackCounts;
@@ -443,7 +447,10 @@ export class TrackWorld implements ITrackWorld {
     private readonly modelTables: Pick<IModelTables, "addJobProvider" | "prebuilt" | "tables">,
     @inject(RAIL_YARD) private readonly railYard: Pick<IRailYard, "standingFootprints">,
     @inject(PLAN_SCENE_BACKEND)
-    private readonly plan: Pick<IPlanSceneBackend, "setPartLines" | "setPartGlyph">,
+    private readonly plan: Pick<
+      IPlanSceneBackend,
+      "setPartLines" | "setPartGlyph" | "setLevelGlyph"
+    >,
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(TRACK_NETWORK)
     private readonly network: Pick<
@@ -479,7 +486,11 @@ export class TrackWorld implements ITrackWorld {
     this.syncLaidTrack();
     this.catalog.parts().forEach((part, index) => {
       const lines = planPartLines(part, bundle.trackCatalog.pieces);
-      if (!lines) return;
+      if (!lines) {
+        const level = planLevelGlyph(part);
+        if (level) this.plan.setLevelGlyph(index, level);
+        return;
+      }
       this.plan.setPartLines(index, lines);
       const glyph = planPartGlyph(part);
       if (glyph) this.plan.setPartGlyph(index, glyph.sprite, glyph.outline);
@@ -542,6 +553,10 @@ export class TrackWorld implements ITrackWorld {
 
   drawing(): TrackDrawing | null {
     return this.track;
+  }
+
+  laidInstances(): ChunkInstances | null {
+    return this.track?.laidInstances(this.visibility) ?? null;
   }
 
   pieceCatalog(): TrackCatalog["pieces"] {
@@ -1061,6 +1076,7 @@ export class TrackWorld implements ITrackWorld {
     groundX: number,
     groundZ: number,
     out: Float64Array,
+    holds: LevelHold | null = null,
   ): boolean {
     const drawing = this.track;
     const range = this.heldRanges.get(model);
@@ -1068,6 +1084,7 @@ export class TrackWorld implements ITrackWorld {
     const laid = drawing.pieceCount;
     let found = false;
     for (let k = range[0]; k < range[1]; k++) {
+      if (holds !== null && !holds(drawing.pieceBottom(laid + k))) continue;
       if (drawing.aimedSurfaceHit(laid + k, ray, groundX, groundZ, out, found)) found = true;
     }
     return found;

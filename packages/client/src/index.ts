@@ -16,8 +16,17 @@ export {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
 } from "@brr/render";
+export {
+  DISPLAY_SKIRT_BLACK_SRGB,
+  DISPLAY_SKIRT_CREAM_SRGB,
+  DISPLAY_SKIRT_GREEN_SRGB,
+  DISPLAY_SKIRT_NAVY_SRGB,
+  DISPLAY_SKIRT_RED_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
+} from "@brr/render";
 export type { ILayoutMove, LayoutMoveState } from "./move/layout-move.ts";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
+export type { DisplayStyle } from "./ground/table-ground.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
 export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
 export type { ModelCredit } from "./scene/viewer-scene.ts";
@@ -96,6 +105,7 @@ export type {
   SelectionItemView,
   SelectionLabelPatch,
   SelectionLabels,
+  SelectionLayer,
   SelectionTally,
   SelectionView,
   TrackSelectionView,
@@ -649,6 +659,8 @@ export { FOOTPRINT_FLOATS, boxInContext } from "./camera/editor-camera.ts";
 export type { IScaleBar, ScaleBarView } from "./camera/scale-bar.ts";
 export type {
   IPlanTrackHeights,
+  PlanLevelRow,
+  PlanLevelView,
   TrackHeightKeyView,
   TrackHeightRow,
   TrackHeightSwatch,
@@ -744,7 +756,10 @@ export type {
   BomTotals,
   IBomService,
   IBomSource,
+  BudgetedItem,
   LeftOutLine,
+  LibraryBudget,
+  LibraryBudgetLedger,
   LsynthInput,
   LsynthLine,
   OwnVsBuyReport,
@@ -760,6 +775,8 @@ export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
 export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
+  BomLine,
+  BudgetCost,
   CatalogBom,
   StickerFold,
   OwnedParts,

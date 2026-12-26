@@ -130,6 +130,14 @@
   --cue-refused: var(--status-danger);
   --cue-warns: var(--status-warn);
   --plan-table-rim: var(--ref-plan-table-rim);
+  --display-skirt-slate: #3e485a;
+  --display-skirt-black: #1c1c1e;
+  --display-skirt-navy: #1f3a68;
+  --display-skirt-red: #9b2335;
+  --display-skirt-green: #2f6b45;
+  --display-skirt-cream: #d8ccb0;
+  --display-outside-room: #8f8a80;
+  --display-room-backdrop: #ece7dd;
 
   --plan-ground: var(--ref-plan-ground);
 
