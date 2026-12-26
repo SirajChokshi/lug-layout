@@ -159,6 +159,17 @@ const TURNS_SHORT_OF_THE_LINE_STUDS = [8, 12, 20];
 const TURN_THAT_FITS_STUDS = 56;
 const PRESSED_OFF_THE_MIDDLE_STUDS = [-3, 0, 3];
 const PRESSED_ALONG_THE_LINE_STUDS = [10, 24, 90];
+const BRANCH_PAST_A_RAMP: ReadonlyArray<StudPoint> = [
+  [20, 0.4],
+  [70, 14],
+  [200, 40],
+];
+const BRANCH_BESIDE_A_MODEL: ReadonlyArray<StudPoint> = [
+  [20, -0.4],
+  [74, -14],
+  [114, -40],
+];
+const BESIDE_THE_LINE: StudRect = [-20, -7.5, 200, -5.5];
 const STOPPED_SHORT_STROKES: ReadonlyArray<readonly [StudPoint, StudPoint]> = [
   [
     [15, 28],
@@ -427,19 +438,20 @@ function pieceAt(layout: TrackDrawing, xStuds: number, zStuds: number): number {
   return found;
 }
 
-function raisedOnly([minX, minZ, maxX, maxZ]: readonly [
-  number,
-  number,
-  number,
-  number,
-]): SupportBandAt {
-  const obstacles: TrackObstacles = {
+type StudRect = readonly [minX: number, minZ: number, maxX: number, maxZ: number];
+
+function modelOver(rect: StudRect): TrackObstacles {
+  return {
     ...NO_TRACK_OBSTACLES,
-    rects: Float64Array.from([minX, minZ, maxX, maxZ], (studs) => studs * STUD_LDU),
+    rects: Float64Array.from(rect, (studs) => studs * STUD_LDU),
     owners: new Int32Array(1),
     unseated: new Uint8Array(1),
     blockers: [{ kind: SUBJECT.placement, id: "raised-deck", name: "Raised deck" }],
   };
+}
+
+function raisedOnly(rect: StudRect): SupportBandAt {
+  const obstacles = modelOver(rect);
   return (_low, high) => ({ obstacles: high > 0 ? obstacles : NO_TRACK_OBSTACLES, pending: false });
 }
 
@@ -2574,6 +2586,77 @@ it(
     expect(lowEnd.outcome.change.lift).toEqual([]);
     expect(lowEnd.view?.blocked).toMatchObject({ code: TRACK_REASON.crossesPiece });
     expect(lowEnd.layout.endPoses()).toHaveLength(lowEnd.openEnds + 2);
+  },
+  TIMEOUT_MS,
+);
+
+function offTheGround({ yPlates, rise }: { yPlates: number; rise?: number }): boolean {
+  return yPlates !== 0 || (rise ?? 0) !== 0;
+}
+
+it(
+  "a stroke that branches off a level line whose switch beside the press is blocked never takes a stretch of the same line past a ramp, at another height",
+  () => {
+    const layout = drawing(false);
+    layLine(layout, [0, 0], 0, 4);
+    layLine(layout, [0, SWITCH_BLOCKING_STUDS], 0, 4);
+    layout.setRampPlates(RAMP_RISE_PLATES);
+    layout.setDrawingPlates(RAMP_TOP_PLATES);
+    stroke(
+      layout,
+      polyline([
+        [64, 0],
+        [240, 0],
+      ]),
+    );
+    layout.setDrawingPlates(0);
+    layout.setSmart(true);
+    const raised = layout.records().filter(offTheGround);
+    const { outcome } = stroke(layout, polyline(BRANCH_PAST_A_RAMP));
+
+    expect(raised.map(({ rise }) => rise ?? 0)).toContain(RAMP_RISE_PLATES);
+    expect(outcome.change.lift.filter(offTheGround)).toEqual([]);
+    expect(layout.records().filter(offTheGround)).toEqual(raised);
+    expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a branch held where a model's outline covers its switch lays, once the model's solids arrive and clear it, what the same stroke drawn afresh lays, on a generated line and on a user's own yard",
+  async () => {
+    for (const lay of LINE_AND_USERS_YARD) {
+      const layout = drawing(true);
+      await lay(layout);
+      let solidsWaiting = true;
+      const obstacles = modelOver(BESIDE_THE_LINE);
+      layout.setBands(() => ({ obstacles, pending: false }));
+      layout.setModelMeets(() => solidsWaiting);
+      const shown = () => {
+        const view = layout.dragView();
+        return { pieces: view?.pieces, closure: view?.closure, noFit: view?.noFit };
+      };
+      const press = () => {
+        const [first, ...rest] = polyline(BRANCH_BESIDE_A_MODEL);
+        const [x, z] = first ?? [0, 0];
+        layout.beginDrag(x * STUD_LDU, z * STUD_LDU, x * STUD_LDU, Math.round(z) * STUD_LDU);
+        for (const [toX, toZ] of rest) layout.moveDrag(toX * STUD_LDU, toZ * STUD_LDU);
+      };
+      press();
+      const waiting = shown();
+      solidsWaiting = false;
+      layout.modelSolidsChanged();
+      const arrived = shown();
+      layout.cancelDrag();
+      press();
+
+      expect(waiting).toMatchObject({
+        pieces: 0,
+        noFit: { block: { code: TRACK_REASON.runsInto } },
+      });
+      expect(arrived.pieces).toBeGreaterThan(0);
+      expect(arrived).toEqual(shown());
+    }
   },
   TIMEOUT_MS,
 );
