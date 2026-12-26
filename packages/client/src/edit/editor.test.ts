@@ -23496,6 +23496,27 @@ it("imports several files a builder picks at once and reports every one in one o
   expect(latest?.text.detail).toContain("my-shed.ldr is held; my-wall.ldr is in Your models");
 }, 120_000);
 
+it("says a plan file dropped or picked as a model is a plan file and names the two places that take one, a second download of it and one dropped with a world file included", async () => {
+  const { editor, container } = await startEditor();
+  const saidOf = async (...names: ReadonlyArray<string>) => {
+    const imported = await editor.importModelFiles(names.map((name) => pickedFile(name, "PK")));
+    await imported.reported;
+    return saidLast(container.get(OUTCOMES))?.detail;
+  };
+  const whereItOpens =
+    "a plan file: open it with File > Open a plan file (.brrplan.zip)… or add it with File > Add a world or plan file to this world…";
+
+  expect({
+    alone: await saidOf("World-1.plan-1.brrplan.zip"),
+    downloadedTwice: await saidOf("World-1.plan-1.brrplan (1).zip"),
+    withAWorld: await saidOf("World-1.plan-1.brrplan.zip", "World-1.brr.zip"),
+  }).toEqual({
+    alone: `it's ${whereItOpens}`,
+    downloadedTwice: `it's ${whereItOpens}`,
+    withAWorld: `World-1.plan-1.brrplan.zip is ${whereItOpens}; World-1.brr.zip is a world file: open it with File > Import a world (.brr.zip)…`,
+  });
+}, 120_000);
+
 it("puts a batch's one outcome on the World card's import line whichever file a builder picked last, a model or a file that isn't one", async () => {
   const { editor, container } = await startImportingEditor(undefined, [], pinnedMirror);
   const outcomes = container.get(OUTCOMES);
