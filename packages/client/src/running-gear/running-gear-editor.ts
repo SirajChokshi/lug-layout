@@ -259,7 +259,7 @@ export class RunningGearEditor implements IRunningGear {
       return;
     }
     const others = this.otherVehicles(source.sha256, selected.vehicle);
-    await this.persist(() => this.write(source, [...others, draft]));
+    await this.persist(source, selected.vehicle, [...others, draft]);
   }
 
   async reset(): Promise<void> {
@@ -267,10 +267,7 @@ export class RunningGearEditor implements IRunningGear {
     const selected = this.selected;
     if (!source || !selected) return;
     const others = this.otherVehicles(source.sha256, selected.vehicle);
-    await this.persist(async () => {
-      await this.write(source, others);
-      this.draft = null;
-    });
+    await this.persist(source, selected.vehicle, others);
   }
 
   private otherVehicles(sha256: string, vehicle: number): ReadonlyArray<VehicleOverride> {
@@ -294,6 +291,16 @@ export class RunningGearEditor implements IRunningGear {
       await this.store.save(override);
       this.stored.set(source.sha256, override);
     }
+  }
+
+  private showStored(
+    source: GearModelSource,
+    vehicle: number,
+    replaced: VehicleOverride | null,
+  ): void {
+    if (this.selected?.model !== source.name || this.selected.vehicle !== vehicle) return;
+    if (this.dirty && this.draft !== replaced) return;
+    this.draft = this.storedVehicle(source.sha256, vehicle) ?? null;
     this.dirty = false;
   }
 
@@ -308,12 +315,18 @@ export class RunningGearEditor implements IRunningGear {
     return effectiveVehicle(baked, saved, source.instanceBoxes, source.instanceCorners);
   }
 
-  private async persist(work: () => Promise<void>): Promise<void> {
+  private async persist(
+    source: GearModelSource,
+    vehicle: number,
+    vehicles: ReadonlyArray<VehicleOverride>,
+  ): Promise<void> {
+    const replaced = this.draft;
     this.busy = true;
     this.error = null;
     this.publish();
     try {
-      await work();
+      await this.write(source, vehicles);
+      this.showStored(source, vehicle, replaced);
     } catch (e) {
       this.error = String(e);
     } finally {

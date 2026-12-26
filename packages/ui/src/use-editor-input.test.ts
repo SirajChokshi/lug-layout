@@ -1,3 +1,4 @@
+import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import {
   EDITOR,
   EDITOR_CAMERA,
@@ -24,6 +25,8 @@ import { Menu } from "./menu.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 
+const useTestEngine = await preloadedLayoutEngine();
+
 afterEach(cleanup);
 
 const CANVAS_OPTIONS: EditorOptions = {
@@ -42,6 +45,7 @@ function services() {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   return {
     editor: container.get(EDITOR),
     camera: container.get(EDITOR_CAMERA),
@@ -369,6 +373,35 @@ describe("editor keys and focused controls", () => {
     });
   });
 
+  it("leaves Enter to a button reached with Tab after it was clicked, though the page has run no timer since the click", () => {
+    let clicks = 0;
+    render(
+      createElement(
+        Layout,
+        null,
+        createElement("button", { type: "button", onClick: () => clicks++ }, "Forward"),
+        createElement("input", { type: "range", "aria-label": "Throttle" }),
+      ),
+    );
+    const forward = byRole("button", "Forward");
+    const throttle = byRole("slider", "Throttle");
+    forward.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    forward.focus();
+    forward.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    const enterAfterClick = press(forward, "Enter");
+    press(forward, "Tab");
+    throttle.focus();
+    press(throttle, "Tab", { shiftKey: true });
+    forward.focus();
+    const enterAfterTab = press(forward, "Enter");
+
+    expect({
+      tabbedBack: document.activeElement === forward,
+      enterAfterClick,
+      enterAfterTab,
+    }).toEqual({ tabbedBack: true, enterAfterClick: true, enterAfterTab: false });
+  });
+
   it("keeps Ctrl+A from selecting the page's text anywhere but a text field", async () => {
     const user = userEvent.setup();
     render(createElement(Layout, null, CONTROLS));
@@ -382,6 +415,37 @@ describe("editor keys and focused controls", () => {
       fromBody: true,
       fromClickedButton: true,
       fromField: false,
+    });
+  });
+
+  it("sends Ctrl+Z and Ctrl+Shift+Z from a field nobody has typed in since it took focus to the layout's undo and redo, as after Tab leaves a typed table size, and leaves them to a field being typed in or a field of a dialog", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    render(createElement(Layout, { made }, CONTROLS));
+    const asked = (target: HTMLElement, init: KeyboardEventInit = {}): string[] => {
+      const before = made.outcomes.recent().length;
+      press(target, "z", { ctrlKey: true, ...init });
+      return made.outcomes
+        .recent()
+        .slice(before)
+        .map((entry) => entry.action.name);
+    };
+    const field = byRole("textbox", "X studs");
+    field.focus();
+    const untouched = [...asked(field), ...asked(field, { shiftKey: true })];
+    await user.type(field, "4");
+    const typedIn = asked(field);
+    const find = byRole("searchbox", "Find a part");
+    find.focus();
+    const inDialog = asked(find);
+    field.focus();
+    const focusedAgain = asked(field);
+
+    expect({ untouched, typedIn, inDialog, focusedAgain }).toEqual({
+      untouched: ["Undo", "Redo"],
+      typedIn: [],
+      inDialog: [],
+      focusedAgain: ["Undo"],
     });
   });
 

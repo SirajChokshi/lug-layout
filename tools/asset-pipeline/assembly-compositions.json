@@ -1291,6 +1291,50 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c01h01",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c01h01",
+          "name": "Torso, Yellow Arms and Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Yellow",
+          "id": 14
+        },
+        "hands": {
+          "name": "Yellow",
+          "id": 14
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c01h01pr0005",
       "components": [
         {
@@ -1415,6 +1459,94 @@
         "file": "parts/76382pq4.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c01h03",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 14,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 0,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c01h03",
+          "name": "Torso, Yellow Arms, Black Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Yellow",
+          "id": 14
+        },
+        "hands": {
+          "name": "Black",
+          "id": 0
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c03h01",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 0,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 0,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c03h01",
+          "name": "Torso, Black Arms, Yellow Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Black",
+          "id": 0
+        },
+        "hands": {
+          "name": "Yellow",
+          "id": 14
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
       },
       "status": "unverified"
     },
@@ -1643,6 +1775,50 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c03h12",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 0,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 0,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 72,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c03h12",
+          "name": "Torso, Black Arms, Dark Bluish Gray Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Black",
+          "id": 0
+        },
+        "hands": {
+          "name": "Dark Bluish Gray",
+          "id": 72
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c03h12pr2188",
       "components": [
         {
@@ -1867,6 +2043,50 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c14h12",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 71,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 71,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 72,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c14h12",
+          "name": "Torso, Light Bluish Gray Arms, Dark Bluish Gray Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Light Bluish Gray",
+          "id": 71
+        },
+        "hands": {
+          "name": "Dark Bluish Gray",
+          "id": 72
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c16h01pr0005",
       "components": [
         {
@@ -1931,6 +2151,94 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c19h19",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 70,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 70,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 70,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c19h19",
+          "name": "Torso, Reddish Brown Arms, Reddish Brown Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Reddish Brown",
+          "id": 70
+        },
+        "hands": {
+          "name": "Reddish Brown",
+          "id": 70
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c22h01",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 4,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 4,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c22h01",
+          "name": "Torso, Red Arms, Yellow Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Red",
+          "id": 4
+        },
+        "hands": {
+          "name": "Yellow",
+          "id": 14
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c22h01pr0062",
       "components": [
         {
@@ -1959,6 +2267,94 @@
         "file": "parts/76382p65.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c24h01",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 379,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 379,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c24h01",
+          "name": "Torso, Sand Blue Arms, Yellow Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Sand Blue",
+          "id": 379
+        },
+        "hands": {
+          "name": "Yellow",
+          "id": 14
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c24h03",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 379,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 379,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 0,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c24h03",
+          "name": "Torso, Sand Blue Arms, Black Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Sand Blue",
+          "id": 379
+        },
+        "hands": {
+          "name": "Black",
+          "id": 0
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
       },
       "status": "unverified"
     },
@@ -2055,6 +2451,50 @@
         "file": "parts/76382pr6.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c27h01",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c27h01",
+          "name": "Torso, White Arms, Yellow Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "White",
+          "id": 15
+        },
+        "hands": {
+          "name": "Yellow",
+          "id": 14
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
       },
       "status": "unverified"
     },
@@ -2763,6 +3203,50 @@
       "status": "unverified"
     },
     {
+      "assembly": "973c27h27",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 15,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 15,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c27h27",
+          "name": "Torso, White Arms and Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "White",
+          "id": 15
+        },
+        "hands": {
+          "name": "White",
+          "id": 15
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
+      },
+      "status": "unverified"
+    },
+    {
       "assembly": "973c27h27pr0090",
       "components": [
         {
@@ -2791,6 +3275,50 @@
         "file": "parts/76382p90.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c28h01",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 1,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 1,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 14,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c28h01",
+          "name": "Torso, Blue Arms, Yellow Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Blue",
+          "id": 1
+        },
+        "hands": {
+          "name": "Yellow",
+          "id": 14
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
       },
       "status": "unverified"
     },
@@ -3111,6 +3639,50 @@
         "file": "parts/76382p4q.dat",
         "commit": "c70360d1c588be894997b2168c61909bc8058c4d",
         "archive": "31a407b5b251d3b6c37497d19459ea2b1c58858b7682c38ba97f4afd9a33d2d2"
+      },
+      "status": "unverified"
+    },
+    {
+      "assembly": "973c31h03",
+      "components": [
+        {
+          "part": "3814",
+          "color": null,
+          "quantity": 1
+        },
+        {
+          "part": "3818",
+          "color": 2,
+          "quantity": 1
+        },
+        {
+          "part": "3819",
+          "color": 2,
+          "quantity": 1
+        },
+        {
+          "part": "3820",
+          "color": 0,
+          "quantity": 2
+        }
+      ],
+      "source": {
+        "kind": "rebrickable-torso-name",
+        "record": {
+          "part_num": "973c31h03",
+          "name": "Torso, Green Arms, Black Hands [Plain]",
+          "part_cat_id": "60"
+        },
+        "parts": "b544375151f86b7b5bd8e9cebbe352b3bc6be80b9826e206246b83f8174b1039",
+        "arms": {
+          "name": "Green",
+          "id": 2
+        },
+        "hands": {
+          "name": "Black",
+          "id": 0
+        },
+        "colors": "28fa55f9f048f5db68a2969cd88681f90c50a7690cf69d18c2441263ba413756"
       },
       "status": "unverified"
     },

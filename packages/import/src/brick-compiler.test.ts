@@ -288,7 +288,7 @@ it(
 );
 
 it(
-  "records shape only the bake that carries them, and a narrower set drops the rest until it is sent again",
+  "records shape only the bake that carries them, and a narrower set, whether its bake succeeds or is refused, drops the rest until it is sent again",
   async () => {
     const recorded = await compileAll("standard", true);
     const recordOf = (part: string): Uint8Array => {
@@ -327,8 +327,11 @@ it(
     for (const records of [both, null, brickOnly, both]) {
       bakes.push(await baked(compiler, request, library, paths, records));
     }
+    const oneInstanceShort = { ...request, drawn: new Uint8Array([1]) };
+    expect(() => compiler.bake(oneInstanceShort, library, brickOnly)).toThrow("drawn");
+    bakes.push(await baked(compiler, request, library, paths, both));
 
-    expect(bakes.map((bake) => bake.recordedParts)).toEqual([2, 0, 1, 2]);
+    expect(bakes.map((bake) => bake.recordedParts)).toEqual([2, 0, 1, 2, 2]);
     for (const bake of bakes) {
       expect(bake).toEqual({ ...bakes[0], recordedParts: bake.recordedParts, phases: bake.phases });
     }

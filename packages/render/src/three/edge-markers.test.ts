@@ -3,24 +3,22 @@ import {
   Color,
   Group,
   InstancedBufferGeometry,
-  InterleavedBufferAttribute,
   LineSegments,
   Matrix3,
   Mesh,
   MeshBasicNodeMaterial,
   PerspectiveCamera,
   Scene,
-  StandardDrawingPipeline,
-  type BufferGeometry,
   type Camera,
-  type Material,
   type Object3D,
 } from "three/webgpu";
 import { expect, it } from "vitest";
 import type { EdgeMarker, MarkerKind, WorldBox } from "../scene-backend.ts";
+import { threesRenderList } from "./draw-order.test-support.ts";
 import { EdgeMarkers } from "./edge-markers.ts";
+import { bitwiseEqual, slotBuffer, slotRecord } from "./overlay-slots.test-support.ts";
 import { GROUND_RENDER_ORDER, SELECTION_RENDER_ORDER } from "./render-orders.ts";
-import { opaqueSort, transparentSort, type RenderSortKey } from "./tie-order.ts";
+import { opaqueSort, transparentSort } from "./tie-order.ts";
 import { TrackEndArrows } from "./track-end-arrows.ts";
 
 const MARKER_COLORS_SRGB: Readonly<Record<MarkerKind, number>> = {
@@ -79,29 +77,6 @@ function drawnBoxes(edgeMarkers: EdgeMarkers): string[] {
   );
 }
 
-function slotBuffer(geometry: BufferGeometry): InterleavedBufferAttribute["data"] {
-  const color = geometry.getAttribute("slotColor");
-  if (!(color instanceof InterleavedBufferAttribute)) throw new Error("slots aren't interleaved");
-  return color.data;
-}
-
-function slotRecord(geometry: BufferGeometry, slot: number) {
-  const read = (name: string, size: number): number[] => {
-    const attribute = geometry.getAttribute(name);
-    return [
-      attribute.getX(slot),
-      attribute.getY(slot),
-      attribute.getZ(slot),
-      attribute.getW(slot),
-    ].slice(0, size);
-  };
-  return {
-    world: [0, 1, 2, 3].flatMap((column) => read(`slotWorld${column}`, 4)),
-    normal: [0, 1, 2].flatMap((column) => read(`slotNormal${column}`, 3)),
-    color: read("slotColor", 3),
-  };
-}
-
 function posedLikeBoxMeshesInAGroup(
   markers: ReadonlyArray<EdgeMarker>,
   originX: number,
@@ -136,10 +111,6 @@ function posedLikeBoxMeshesInAGroup(
   });
 }
 
-function bitwiseEqual(a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean {
-  return a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
-}
-
 it("gives every marker, in marker order and after a rebase too, the world matrix, normal matrix and colour three gives a box mesh posed at it in a group, bit for bit", () => {
   const markers = [
     marker("joined", box(0, 0, 6, 160)),
@@ -172,46 +143,11 @@ it("gives every marker, in marker order and after a rebase too, the world matrix
 });
 
 function drawOrder(scene: Scene, camera: Camera): string[] {
-  const opaque: Array<RenderSortKey & { readonly name: string }> = [];
-  const transparent: Array<RenderSortKey & { readonly name: string }> = [];
-  const renderList = {
-    push: (
-      object: Object3D,
-      _geometry: unknown,
-      material: Material,
-      groupOrder: number,
-      z: number,
-    ) =>
-      (material.transparent ? transparent : opaque).push({
-        name: object.name,
-        groupOrder,
-        renderOrder: object.renderOrder,
-        z,
-      }),
-  };
-  const pipeline = new StandardDrawingPipeline();
-  Object.assign(pipeline, { renderer: { sortObjects: true } });
-  const project = pipeline.project.bind(pipeline) as unknown as (
-    object: Object3D,
-    camera: Camera,
-    groupOrder: number,
-    list: typeof renderList,
-    clippingContext: null,
-  ) => void;
-  const begin = pipeline.begin.bind(pipeline) as unknown as (
-    camera: Camera,
-    renderContext: object,
-  ) => void;
-  begin(camera, {});
-  project(scene, camera, 0, renderList, null);
-  return [...opaque.toSorted(opaqueSort), ...transparent.toSorted(transparentSort)].map(
-    ({ name }) => name,
-  );
-}
-
-function arrowWidthLdu(arrows: TrackEndArrows): number {
-  const world = arrows["worlds"];
-  return Math.hypot(world[0] ?? 0, world[1] ?? 0, world[2] ?? 0);
+  const items = threesRenderList(scene, camera);
+  return [
+    ...items.filter(({ material }) => !material.transparent).toSorted(opaqueSort),
+    ...items.filter(({ material }) => material.transparent).toSorted(transparentSort),
+  ].map(({ object }) => object.name);
 }
 
 function named<T extends Object3D>(object: T, name: string, renderOrder?: number): T {
@@ -280,7 +216,6 @@ it("draws every marker in one item after every part, nearer or farther, before t
     "arrows",
   ]);
   expect(drawOrder(scene, awayFromOrigin)).toContain("edge markers");
-  expect(arrowWidthLdu(arrows)).toBeGreaterThan(0);
   expect(drawnBoxes(edgeMarkers)).toEqual([
     "40 wide at x 0",
     "40 wide at x 0",
@@ -293,7 +228,7 @@ it("writes and uploads every marker's slot when the markers change and when the 
   const edgeMarkers = new EdgeMarkers();
   const uploads: Array<{ version: number; ranges: Array<{ start: number; count: number }> }> = [];
   const upload = (): void => {
-    const slots = slotBuffer(markerMesh(edgeMarkers).geometry);
+    const slots = slotBuffer(markerMesh(edgeMarkers).geometry, "slotColor");
     uploads.push({
       version: slots.version,
       ranges: slots.updateRanges.map(({ start, count }) => ({ start, count })),

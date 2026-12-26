@@ -1,6 +1,8 @@
 export { WORLD_FILE_REASON, issuesReason, type WorldFileReasonCode } from "./file-reasons.ts";
 export {
   CREDITS_FILE,
+  STATIONS_FILE,
+  STATIONS_FORMAT,
   CatalogRef,
   Coefficient,
   Count,
@@ -124,6 +126,21 @@ export {
   type TablePairV2,
 } from "./document.ts";
 export {
+  STATIONS_SCHEMA_VERSION,
+  STATION_DIRECTIONS,
+  STATION_DWELL_TICKS_MAX,
+  STATION_STOP_SIDES,
+  StationRecordV1,
+  StationRouteV1,
+  StationsFileV1,
+  isNewerStations,
+  readStationsFile,
+  stationsFile,
+  stationsText,
+  type NewerStationsFile,
+  type StoredStations,
+} from "./stations.ts";
+export {
   LegendEntryV2,
   LegendNoteV2,
   ModelEndV2,
@@ -163,6 +180,7 @@ export {
   noteShardReferenceIssues,
   shardEntry,
   shardReferenceIssues,
+  withoutLostGroups,
   worldHeader,
   worldManifest,
   worldShard,
@@ -225,7 +243,12 @@ export {
   type WorldArchive,
   type WorldFiles,
 } from "./archive.ts";
-export { KitIndexEntry, WorldIndexEntry, type KitLibrary } from "./world-index.ts";
+export {
+  KitIndexEntry,
+  WorldIndexEntry,
+  WorldVersionEntry,
+  type KitLibrary,
+} from "./world-index.ts";
 export {
   PlanSheetsListV2,
   PlanSheetsV2,

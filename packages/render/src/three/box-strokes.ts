@@ -12,32 +12,9 @@ export interface StrokeStyle {
 export type StrokedShape = "box" | "footprint";
 
 const CORE_ORDER_STEP = 1 / 64;
-const HALF = 0.5;
-const UNIT_SQUARE = [
-  -HALF,
-  0,
-  -HALF,
-  HALF,
-  0,
-  -HALF,
-  HALF,
-  0,
-  -HALF,
-  HALF,
-  0,
-  HALF,
-  HALF,
-  0,
-  HALF,
-  -HALF,
-  0,
-  HALF,
-  -HALF,
-  0,
-  HALF,
-  -HALF,
-  0,
-  -HALF,
+export const UNIT_SQUARE_EDGES = [
+  -0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, -0.5, 0, 0.5,
+  -0.5, 0, -0.5,
 ];
 
 function unitBoxEdges(): LineSegmentsGeometry {
@@ -50,7 +27,7 @@ function unitBoxEdges(): LineSegmentsGeometry {
 }
 
 function unitSquareEdges(): LineSegmentsGeometry {
-  return new LineSegmentsGeometry().setPositions(UNIT_SQUARE);
+  return new LineSegmentsGeometry().setPositions(UNIT_SQUARE_EDGES);
 }
 
 export class BoxStrokes {
@@ -78,10 +55,6 @@ export class BoxStrokes {
       depthWrite: false,
       transparent: true,
     });
-  }
-
-  get widthsPx(): readonly [number, number] {
-    return [this.halo.linewidth, this.core.linewidth];
   }
 
   get coreSrgb(): number {

@@ -26,14 +26,12 @@ export { LIVE_ROAD_VIEW };
 export type { RoadCellVolumes };
 
 export interface StreetSide {
-  readonly side: RoadSide;
   readonly outwardX: number;
   readonly outwardZ: number;
   readonly line: number;
   readonly from: number;
   readonly to: number;
   readonly topLdu: number;
-  readonly cells: number;
 }
 
 export interface RoadFitCounts {
@@ -121,7 +119,6 @@ export type LiftVerdict = "apart" | "covered" | "exposed";
 const SIDES: ReadonlyArray<RoadSide> = ["minX", "maxX", "minZ", "maxZ"];
 const SIDE_OUTWARD_X: ReadonlyArray<number> = [-1, 1, 0, 0];
 const SIDE_OUTWARD_Z: ReadonlyArray<number> = [0, 0, -1, 1];
-const NO_STREET_SIDES: ReadonlyArray<StreetSide> = [];
 const streetSidesOf = new WeakMap<RoadSurface, ReadonlyArray<StreetSide>>();
 const STATUSES = ["joined", "open", "flush", "mismatch"] as const;
 const VERDICTS: ReadonlyArray<LiftVerdict> = ["apart", "covered", "exposed"];
@@ -215,19 +212,16 @@ export class KernelRoadWorld {
     for (let at = start; at < start + count; at += ROAD_STREET_SIDE_WORDS) {
       const code = words[at] ?? 0;
       sides.push({
-        side: SIDES[code] ?? "minX",
         outwardX: SIDE_OUTWARD_X[code] ?? 0,
         outwardZ: SIDE_OUTWARD_Z[code] ?? 0,
         line: words[at + 1] ?? 0,
         from: words[at + 2] ?? 0,
         to: words[at + 3] ?? 0,
         topLdu: (words[at + 4] ?? 0) / SIXTEENTHS_PER_LDU,
-        cells: words[at + 5] ?? 0,
       });
     }
-    const found = sides.length > 0 ? sides : NO_STREET_SIDES;
-    streetSidesOf.set(surface, found);
-    return found;
+    streetSidesOf.set(surface, sides);
+    return sides;
   }
 
   cellsKey(volumes: RoadCellVolumes): number {

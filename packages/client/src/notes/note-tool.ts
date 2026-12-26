@@ -59,6 +59,7 @@ export interface NoteTool {
   press(pointer: NotePointer): void;
   drag(pointer: NotePointer): void;
   release(pointer: NotePointer | null): void;
+  dropPress(): void;
   cancel(): boolean;
   finish(): void;
   takeBack(): boolean;

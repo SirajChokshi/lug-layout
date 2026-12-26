@@ -4,7 +4,10 @@ use serde_json::{json, Value};
 
 use super::{Extraction, WithheldFace};
 use brick_connect::constants;
-use brick_connect::{joined_pieces, mating_faces, Gender, MatingFace, Source, Status, Unreadable};
+use brick_connect::{
+    is_ball, joined_pieces, mating_faces, Connector, Gender, MatingFace, Source, Status,
+    Unreadable, SPHERE,
+};
 
 const FREE_AXIS: i64 = constants::free::AXIS;
 
@@ -14,6 +17,35 @@ pub const CONNECTIVITY_LICENSE: &str = "CC BY-SA 4.0";
 pub struct TierRecord {
     pub faces: Vec<MatingFace>,
     pub unreadable: Vec<Unreadable>,
+}
+
+fn paired_ball(extraction: &Extraction, connector: &Connector) -> bool {
+    if !is_ball(connector) {
+        return false;
+    }
+    let Ok(own) = mating_faces(connector) else {
+        return false;
+    };
+    let Some(centre) = own.first().map(|face| face.origin) else {
+        return false;
+    };
+    let gender = own.first().map(|face| face.gender);
+    extraction.connectors.iter().any(|other| {
+        is_ball(other)
+            && other.group == connector.group
+            && mating_faces(other).ok().is_some_and(|faces| {
+                faces
+                    .first()
+                    .is_some_and(|face| face.origin == centre && Some(face.gender) != gender)
+            })
+    })
+}
+
+fn readable(extraction: &Extraction, connector: &Connector) -> Result<Vec<MatingFace>, Unreadable> {
+    if paired_ball(extraction, connector) {
+        return Err(Unreadable::Generic);
+    }
+    mating_faces(connector)
 }
 
 impl TierRecord {
@@ -32,7 +64,7 @@ impl PartRecords {
     pub fn of(extraction: &Extraction) -> PartRecords {
         let mut records = PartRecords::default();
         for connector in &extraction.connectors {
-            if let Err(reason) = mating_faces(connector) {
+            if let Err(reason) = readable(extraction, connector) {
                 records.tier(connector.source).unreadable.push(reason);
             }
         }
@@ -60,10 +92,21 @@ pub struct PublishedFace {
     pub pieces: Vec<u16>,
 }
 
-pub(super) type ExactSlot = (u8, [i32; 3], u8);
+pub(super) type ExactSlot = (u8, bool, [i32; 3], u8);
+
+pub(super) fn sphere(face: &MatingFace) -> bool {
+    face.sections.iter().any(|section| section.code == SPHERE)
+        && face.caps & brick_connect::CAP_DIRECTED == 0
+}
 
 pub(super) fn exact_slot(face: &MatingFace) -> Option<ExactSlot> {
-    Some((gender_code(face.gender), face.sixteenths?, face.direction?))
+    let direction = face.direction?;
+    Some((
+        gender_code(face.gender),
+        sphere(face),
+        face.sixteenths?,
+        if sphere(face) { 0 } else { direction },
+    ))
 }
 
 pub(super) struct FreeFace {
@@ -78,7 +121,7 @@ pub(super) fn free_faces_of_partly_held(extraction: &Extraction) -> Vec<FreeFace
         .connectors
         .iter()
         .enumerate()
-        .filter_map(|(index, connector)| mating_faces(connector).ok().map(|f| (index, f)))
+        .filter_map(|(index, connector)| readable(extraction, connector).ok().map(|f| (index, f)))
         .collect();
     let mut at_slot: HashMap<ExactSlot, Vec<&MatingFace>> = HashMap::new();
     for (_, found) in &faces {
@@ -147,7 +190,7 @@ pub(super) fn same_receptor(a: &MatingFace, b: &MatingFace) -> bool {
 pub fn published_faces(extraction: &Extraction) -> Vec<PublishedFace> {
     let mut faces: Vec<PublishedFace> = Vec::new();
     for (index, connector) in extraction.connectors.iter().enumerate() {
-        if let Ok(found) = mating_faces(connector) {
+        if let Ok(found) = readable(extraction, connector) {
             faces.extend(
                 found
                     .into_iter()
