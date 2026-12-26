@@ -741,6 +741,7 @@ interface Seated {
 }
 
 export interface SeatPiece extends Seated {
+  readonly placement: number;
   readonly joints: ReadonlyArray<number>;
   readonly carriers: ReadonlyArray<TrackOwner>;
 }
@@ -2969,6 +2970,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private listSeatPieces(support: TrackSupport): ReadonlyArray<SeatPiece> {
     const seatOfPiece = new Int32Array(this.pieceCount).fill(NOT_SEATED);
     const seated: Seated[] = [];
+    const placements: number[] = [];
     for (let p = 0; p < this.pieceCount; p++) {
       const entry = this.placements.at(p);
       const cached = this.seatOf.get(entry);
@@ -2977,6 +2979,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       if (!seat) continue;
       seatOfPiece[p] = seated.length;
       seated.push(seat);
+      placements.push(p);
     }
     const joints = seated.map((): number[] => []);
     const carriers = seated.map((): TrackOwner[] => []);
@@ -2994,6 +2997,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     }
     return seated.map((seat, s) => ({
       ...seat,
+      placement: placements[s] ?? NOT_SEATED,
       joints: joints[s] ?? NO_JOINTS,
       carriers: carriers[s] ?? NO_SEAT_CARRIERS,
     }));
