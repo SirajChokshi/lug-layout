@@ -14,10 +14,8 @@ import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { TrackDrawing } from "./track-drawing.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
-const kernel = await layoutKernelForTests();
-const onKernel = trackKernelFor(kernel);
+const onKernel = await trackKernelFor();
 
 v8.setFlagsFromString("--no-turbo-inlining");
 

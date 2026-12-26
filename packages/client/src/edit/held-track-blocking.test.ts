@@ -1,4 +1,4 @@
-import { trackKernelFor } from "../layout/layout-module.test-support.ts";
+import { trackKernelFor, layoutLinkForTests } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type PartBundle } from "@brr/catalog";
 import { ZETA16_EXACT_NUMBER_BOUND, ZETA16_ZERO, pose16, zeta16 } from "@brr/math";
 import { Container } from "inversify";
@@ -12,10 +12,9 @@ import { ColorTable } from "../scene/viewer-scene.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { TrackDrawing } from "./track-drawing.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
-const kernel = await layoutKernelForTests();
-const onKernel = trackKernelFor(kernel);
+const link = await layoutLinkForTests();
+const onKernel = await trackKernelFor();
 
 const STRAIGHT = "ldraw:74746";
 const PELL_NUMERATOR = 14_398_739_476_117_879n;
@@ -55,7 +54,7 @@ it("checks a held straight against a laid straight whose ends sit on a Pell conv
     drawing.arrangementChange(drawing.arrangementOfPiece(catalogIndex), pose16(PELL_ORIGIN, 0), 0),
   );
   const track = modelTrackEnds(
-    kernel,
+    link,
     instancesAt(bundle, [[STRAIGHT, pose16(ZETA16_ZERO, 0)]]),
     bundle.parts,
     bundle.trackCatalog,

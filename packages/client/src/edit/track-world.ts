@@ -1,7 +1,6 @@
 import { attachRunJudge, carriedRunInput } from "./carried-run-input.ts";
 import {
   type ClosureKernel,
-  type LayoutKernel,
   ModelJobs,
   type LatticePose,
   LayerTable,
@@ -468,40 +467,6 @@ export class TrackWorld implements ITrackWorld {
 
   private readonly trackSeats = new ModelTrackFrames();
 
-  private readonly modelEngine: Parameters<typeof modelTrackEnds>[0] & {
-    modelResult(): Int32Array;
-  } = {
-    modelStage: () => {
-      throw new Error("model track ends are staged through model jobs");
-    },
-    modelCall: () => {
-      throw new Error("model track ends are staged through model jobs");
-    },
-    modelResult: () => new Int32Array(0),
-  };
-
-  private seatModel: Uint32Array = Uint32Array.of(0);
-  private seatLoaded = false;
-  private readonly seatEngine = {
-    networkSeatModel: (words: Uint32Array): Int32Array => {
-      this.seatModel = words;
-      this.seatLoaded = true;
-      return words[0] === 0 ? new Int32Array(0) : new Int32Array(2);
-    },
-    networkSeat: (
-      pose: {
-        readonly x: number;
-        readonly z: number;
-        readonly yPlates: number;
-        readonly rot: number;
-      },
-      cells: number,
-      out: Int32Array,
-    ): boolean =>
-      this.seatLoaded &&
-      this.solids.trackSeat(this.seatModel, pose.x, pose.z, pose.yPlates, pose.rot, cells, out),
-  } as unknown as LayoutKernel;
-
   private clearClosure: ReturnType<typeof resumableClearClosure> | null = null;
 
   private readonly closureEngine = (): ResumableClearClosure => {
@@ -852,19 +817,13 @@ export class TrackWorld implements ITrackWorld {
     catalog: TrackCatalog,
     built?: Uint32Array,
   ): ModelTrackEnds {
-    let out = built;
-    if (!out) {
-      const jobs = new ModelJobs();
-      modelTrackEnds(jobs, inputs.instances, this.catalog.parts(), inputs.catalog);
-      out = this.solids.modelTrack(jobs.jobs);
-    }
     const track = modelTrackEnds(
-      this.modelEngine,
+      this.solids,
       inputs.instances,
       this.catalog.parts(),
       inputs.catalog,
       catalog.pieces.length,
-      out,
+      built,
     );
     let byImport = this.modelTracks.get(id);
     if (!byImport) {
@@ -886,16 +845,14 @@ export class TrackWorld implements ITrackWorld {
   ): boolean {
     const catalog = this.trackCatalog;
     if (!catalog) return false;
-    const kernel = this.seatEngine;
     const seats = this.trackSeats;
     if (!seats.holds(placeable)) {
       seats.load(
-        kernel,
         placeable,
         seats.staged(placeable) ? null : this.trackSeatInput(placeable, catalog),
       );
     }
-    const found = seats.find(kernel, x, z, yPlates, rot, cells);
+    const found = seats.find(this.solids, x, z, yPlates, rot, cells);
     if (found) out.set(seats.seat);
     return found;
   }

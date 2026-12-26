@@ -1,4 +1,12 @@
-import { trackKernelFor } from "../layout/layout-module.test-support.ts";
+import {
+  closureKernelOf,
+  installTestLayoutKernel,
+  layoutConfig,
+  layoutLinkForTests,
+  layoutVolumesOn,
+  testRoads,
+  trackKernelFor,
+} from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -7,6 +15,7 @@ import {
   type PartBundle,
 } from "@brr/catalog";
 import {
+  CLEAR_QUERY_WORDS,
   CLOSURE_BUDGET,
   ConnectorTable,
   EditHistory,
@@ -28,6 +37,7 @@ import {
   solveClosure,
   TrackClearance,
   beginClosure,
+  SnapShapes,
   type ClosureSite,
   type ResumableClearClosure,
   type TrackSegment,
@@ -134,17 +144,12 @@ import {
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { searchingClosures, settledClosures } from "./closure-search.test-support.ts";
-import {
-  layoutConfig,
-  layoutKernelForTests,
-  testLayoutVolumes,
-  testRoads,
-} from "../layout/layout-module.test-support.ts";
 import { lcg as seeded } from "../plan/plan-sync.test-support.ts";
 
-const kernel = await layoutKernelForTests();
-const onKernel = trackKernelFor(kernel);
-const settledSearch = settledClosures(kernel);
+const link = await layoutLinkForTests();
+const onKernel = await trackKernelFor();
+const workerClosures = closureKernelOf(onKernel[1]);
+const settledSearch = settledClosures(workerClosures);
 const settledNow = () => settledSearch;
 
 const NO_TRACK_PARTS = (): ReadonlySet<number> => new Set();
@@ -361,6 +366,7 @@ beforeAll(async () => {
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
+  await installTestLayoutKernel(container);
   const bundle = await trackBundle();
   drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   ovalStrokes = handDrawnOval(drawing, [180, 190]);
@@ -1709,7 +1715,7 @@ function placeGround(items: ReadonlyArray<GroundItem>): ReadonlyArray<PlacedMode
     new RecordingBackend(),
     new RecordingPlanScene(),
     undefined,
-    testLayoutVolumes(kernel),
+    layoutVolumesOn(link, new SnapShapes()),
   );
   const refs = items.map((item) => item.placeable);
   const refOf = (refId: number): Placeable => {
@@ -3408,7 +3414,7 @@ it("returns the same solve for the same field, poses and owners, and solves agai
   const { layout, kitOutlines, start, goal } = await gapClosure();
   const field = new DragField([], NO_TRACK_OBSTACLES, NOTHING_SUPPORTED);
   const twin = new DragField([], NO_TRACK_OBSTACLES, NOTHING_SUPPORTED);
-  const engine = new KernelClearClosure(kernel);
+  const engine = new KernelClearClosure(workerClosures);
   const closures = new FieldClosures(layout.kit, kitOutlines, () => engine);
   const other = new FieldClosures(layout.kit, kitOutlines, () => engine);
   const NO_OWNER = -1;
@@ -3438,7 +3444,7 @@ function rectOutline([x0, z0, x1, z1]: readonly [number, number, number, number]
 
 it("asks at most a frame's work of support questions in each frame of a module search on studless ground, and settles across frames on the result one unbounded search finds", async () => {
   const { layout, kitOutlines, start, goal } = await gapClosure();
-  const module = await layoutKernelForTests();
+  const module = workerClosures;
   const clearance = new TrackClearance();
   clearance.add(rectOutline(GAP_WALL_LDU));
   const studlessTops = new TrackClearance();
@@ -3600,7 +3606,7 @@ it("plays the rails on the graph of exactly the layout it hands them, after ever
       }
       const play = layout.playTrack();
       expect(graphArrays(play.graph), `seed ${seed}, step ${step}`).toEqual(
-        graphArrays(TrackGraph.of(play.layout, kernel)),
+        graphArrays(TrackGraph.of(play.layout, onKernel[0])),
       );
       seen.joined = Math.max(seen.joined, play.graph.joinCount);
       seen.switches = Math.max(seen.switches, play.graph.switchCount);
@@ -3966,9 +3972,9 @@ function unjoined(layout: TrackDrawing) {
 }
 
 it("shows the stroke unjoined while the layout module searches for its closure, frame by frame, and lays the closure it finds on release", async () => {
-  const searching = await searchingClosures();
+  const searching = await searchingClosures(workerClosures);
   const ground = await brickWall(SEARCH_AREA_STUDS[0] / 2, SEARCH_WALL_SPAN_STUDS);
-  const settled = settledClosures(kernel);
+  const settled = settledClosures(workerClosures);
   const oracle = await searchLayout(ground, () => settled);
   const framed = await searchLayout(ground, () => searching);
   const released = await searchLayout(ground, () => searching);
@@ -4124,9 +4130,9 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
     "my-repeated-straight.ldr",
     MY_REPEATED_STRAIGHT,
   );
-  const authored = modelTrackEnds(kernel, asAuthored, bundle.parts, bundle.trackCatalog);
+  const authored = modelTrackEnds(link, asAuthored, bundle.parts, bundle.trackCatalog);
   const unrepeated = modelTrackEnds(
-    kernel,
+    link,
     withoutRepeatedInstances(asAuthored),
     bundle.parts,
     bundle.trackCatalog,
@@ -4217,7 +4223,7 @@ it("lays a piece toward a user's file that repeats one 9V straight, whose coinci
 });
 
 it("drops the layout module's pending closure job with a cancelled drag, so later frames ask the module nothing and the module refuses the job's handle", async () => {
-  const module = await layoutKernelForTests();
+  const module = workerClosures;
   const begun = vi.spyOn(module, "closureBegin");
   const advanced = vi.spyOn(module, "closureAdvance");
   const searching = await searchingClosures(module);
@@ -4242,7 +4248,7 @@ it("drops the layout module's pending closure job with a cancelled drag, so late
     searching: false,
   });
   expect(callsAfterFrame).toBe(callsAtCancel);
-  expect(() => kernel.closureAnswer(handle, true)).toThrow("the layout module answered -42");
+  expect(() => module.closureAdvance(handle, 1, new Int32Array(CLEAR_QUERY_WORDS))).toThrow();
 });
 
 const PLASTIC_CURVE = "ldraw:53400";

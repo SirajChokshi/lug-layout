@@ -4,8 +4,6 @@ import {
   ABSENT,
   sameMember,
   type CandidatePoses,
-  type KernelEndFit,
-  type KernelModelAt,
   type KernelFitMiss,
   type KernelLadder,
   type KernelLaidPiece,
@@ -49,14 +47,6 @@ export interface ILaidTrack extends NetworkAmongKernel {
   syncLaid(members: ReadonlyArray<NetworkMember>): void;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
   refs(ends: ReadonlyArray<NetworkEndRef>): NetworkRefs;
-  trackEndFit(
-    model: KernelModelAt,
-    local: KernelZetaPose,
-    localPlates: number,
-    open: KernelZetaPose,
-    openPlates: number,
-    out: KernelEndFit,
-  ): boolean;
   trackFitMiss(
     anchor: KernelZetaPose,
     entry: KernelZetaPose,
@@ -194,40 +184,6 @@ export class LayoutLaidTrack implements ILaidTrack {
       partner: (owner, piece, end) => partners.get(endKey(owner, piece, end)) ?? null,
       pointHolders: (owner, piece, end) => holders.get(endKey(owner, piece, end)) ?? [],
     };
-  }
-
-  trackEndFit(
-    model: KernelModelAt,
-    local: KernelZetaPose,
-    localPlates: number,
-    open: KernelZetaPose,
-    openPlates: number,
-    out: KernelEndFit,
-  ): boolean {
-    const words = this.link.request();
-    words.push(model.x);
-    words.push(model.z);
-    words.push(model.plates);
-    words.push(model.rot);
-    pushZeta(words, local);
-    words.push(localPlates);
-    pushZeta(words, open);
-    words.push(openPlates);
-    const answer = this.link.ask(LAYOUT_ASK.trackEndFit);
-    const found = answer.next() === 1;
-    out.along = answer.next();
-    out.aside = answer.next();
-    out.rise = answer.next();
-    out.turn = answer.next();
-    out.quarter = answer.next();
-    const flags = answer.next();
-    out.skewed = (flags & 1) !== 0;
-    out.fitted = (flags & 2) !== 0;
-    out.fit.x = answer.next();
-    out.fit.z = answer.next();
-    out.fit.plates = answer.next();
-    out.fit.rot = answer.next();
-    return found;
   }
 
   trackFitMiss(

@@ -3,11 +3,8 @@ import { ConnectorTable, SnapShapes } from "@brr/domain";
 import { CONNECTOR_SOURCE, type ConnectorRecordFile } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
 import type { PartConnectorRecord } from "../catalog/placeable-catalog.ts";
-import { Container } from "inversify";
-import { mainThreadModules } from "../client.module.ts";
-import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
-import { ModelTables, inThreadModelTables } from "../layout/model-tables.ts";
-import { LAYOUT_LINK } from "../tokens.ts";
+import { layoutLinkForTests } from "../layout/layout-module.test-support.ts";
+import { ModelTables } from "../layout/model-tables.ts";
 import {
   ConnectorTables,
   type ConnectedPlaceable,
@@ -69,16 +66,13 @@ function recordSource(asked: string[] = []) {
   };
 }
 
-const layoutContainer = new Container();
-layoutContainer.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-bindTestLayoutLoader(layoutContainer);
-const layoutLink = layoutContainer.get(LAYOUT_LINK);
+const link = await layoutLinkForTests();
 
 function connectorTables(source: ConnectorRecordSource, shapes: SnapShapes): ConnectorTables {
   return new ConnectorTables(
     source,
     shapes,
-    new ModelTables(shapes, inThreadModelTables(layoutLink)),
+    new ModelTables(shapes, { modelTable: (staged) => link.modelTableLater(staged) }),
   );
 }
 

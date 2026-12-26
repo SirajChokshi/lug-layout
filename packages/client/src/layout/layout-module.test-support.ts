@@ -14,12 +14,13 @@ import {
   type WorldBody,
   type WorldModel,
   type ResumableClearClosure,
+  ModelJobs,
   SnapMating,
   SnapShapes,
-  ModelJobs,
   readModelJobs,
   stageModelTable,
   stageModelVolumes,
+  type PartInstances,
   type TableColumns,
 } from "@brr/domain";
 import type { LayoutVolumes } from "../edit/plan-shapes.ts";
@@ -47,7 +48,7 @@ import {
   PLACEMENT_SEARCH,
   SNAP_MATING,
 } from "../tokens.ts";
-import type { ILayoutDrive } from "./layout-link.ts";
+import type { ILayoutDrive, LayoutLink } from "./layout-link.ts";
 import { layoutModuleError } from "./layout-module-installer.ts";
 
 export function layoutModuleBytes(): Promise<Uint8Array<ArrayBuffer>> {
@@ -205,20 +206,65 @@ export async function workerTrackKernel(): Promise<
   ];
 }
 
-export function trackKernelFor(
-  kernel: LayoutKernel,
-): readonly [LayoutKernel, () => ResumableClearClosure] {
-  let closures: ResumableClearClosure | null = null;
-  return [
-    kernel,
-    () => {
-      if (closures === null) {
-        const engine = resumableClearClosure(kernel);
-        closures = withTopsMirror(engine, (tops) => engine.mirrored(tops));
-      }
-      return closures;
+export async function layoutLinkForTests(): Promise<LayoutLink> {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      ...(await layoutConfig()),
+    }),
+  );
+  await installTestLayoutKernel(container);
+  return container.get(LAYOUT_LINK);
+}
+
+const NO_INSTANCES: PartInstances = {
+  count: 0,
+  partIndex: new Int32Array(0),
+  matrices: new Float64Array(0),
+};
+
+export async function layoutClosuresForTests(): Promise<ClosureKernel> {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      ...(await layoutConfig()),
+    }),
+  );
+  await installTestLayoutKernel(container);
+  return container.get(LAYOUT_CLOSURES);
+}
+
+export function layoutVolumesOn(link: LayoutLink, shapes: SnapShapes): LayoutVolumes {
+  return {
+    volumes: (source) => {
+      const jobs = new ModelJobs();
+      stageModelVolumes(jobs, source);
+      const staged = { ...stageModelTable([], NO_INSTANCES, shapes), jobs: jobs.jobs };
+      const volumes = readModelJobs(link.modelBuild(staged), 0)[0];
+      if (!volumes) throw new Error("a model's volumes need the layout module");
+      return volumes;
     },
-  ];
+  };
+}
+
+const closureKernels = new WeakMap<() => ResumableClearClosure, ClosureKernel>();
+
+export async function trackKernelFor(): Promise<
+  readonly [ILaidTrack, () => ResumableClearClosure]
+> {
+  const [laid, closures, kernel] = await workerTrackKernel();
+  closureKernels.set(closures, kernel);
+  return [laid, closures];
+}
+
+export function closureKernelOf(closures: () => ResumableClearClosure): ClosureKernel {
+  const kernel = closureKernels.get(closures);
+  if (!kernel) throw new Error("these closures came from no test layout worker");
+  return kernel;
 }
 
 export type EngineSearch = KernelSearchWorld & { readonly mating: SnapMating };
@@ -269,4 +315,4 @@ export function sessionBody(container: Container, item: string, facts: BodyFacts
   return sessionOf(container)["body"](link.bodyId(body));
 }
 
-export const testRoads: LayoutKernel = await layoutKernelForTests();
+export const testRoads: LayoutLink = await layoutLinkForTests();

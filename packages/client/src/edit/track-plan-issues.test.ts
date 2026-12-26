@@ -1,4 +1,4 @@
-import { trackKernelFor } from "../layout/layout-module.test-support.ts";
+import { trackKernelFor, layoutLinkForTests } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -51,12 +51,11 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing, type TrackCarrier } from "./track-drawing.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const useTestEngine = await preloadedLayoutEngine();
 
-const kernel = await layoutKernelForTests();
-const onKernel = trackKernelFor(kernel);
+const link = await layoutLinkForTests();
+const onKernel = await trackKernelFor();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -200,7 +199,7 @@ function userModel(
   const frame = latticeFrame(MODEL_AT.x, MODEL_AT.z, 0);
   if (!frame) throw new Error("the model is off the lattice");
   const instances = written(instancesAt(bundle, pieces));
-  const track = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
+  const track = modelTrackEnds(link, instances, bundle.parts, bundle.trackCatalog);
   const held = heldPieces(track, frame, 0);
   const model: PlanModelSource = {
     id: 1,

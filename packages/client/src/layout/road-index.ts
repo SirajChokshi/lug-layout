@@ -2,7 +2,6 @@ import type { PartShapeAsset } from "@brr/catalog";
 import {
   LIVE_ROAD_VIEW,
   liftVerdictOf,
-  type LayoutKernel,
   type PartInstances,
   type LiftVerdict,
   type RoadFitCounts,
@@ -22,6 +21,7 @@ import { BOX_FLOATS } from "../edit/local-box.ts";
 import type { PlacedModel } from "../edit/placed-chunks.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import type { TurnDirection } from "../edit/turn.ts";
+import type { LayoutLink } from "./layout-link.ts";
 
 export const ANY_TURN = 4;
 export const HELD_TURN = 1;
@@ -305,7 +305,7 @@ const CELL_POCKET = 2;
 
 const PART_BOX_FLOATS = 5;
 
-export type RoadSurfaces = Pick<LayoutKernel, "roadsParts">;
+export type RoadSurfaces = Pick<LayoutLink, "roadsParts">;
 
 function cellCode(code: string | undefined): number {
   if (code === "f") return CELL_FLAT;
@@ -319,7 +319,7 @@ export function roadSurfaceOf(
   partBoxes: Float32Array,
   grid: SurfaceGrid,
   parts: ReadonlyArray<PartShapeAsset>,
-): ReturnType<LayoutKernel["roadsParts"]> {
+): ReturnType<RoadSurfaces["roadsParts"]> {
   const count = instances.count;
   const staged = new Map<number, number>();
   const used: Array<PartShapeAsset | undefined> = [];

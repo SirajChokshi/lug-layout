@@ -1,7 +1,7 @@
 import {
   layoutConfig,
-  layoutKernelForTests,
   workerTrackKernel,
+  layoutLinkForTests,
 } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
@@ -85,7 +85,7 @@ import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 const layoutWorker = await layoutConfig();
 
-const kernel = await layoutKernelForTests();
+const link = await layoutLinkForTests();
 const onKernel = await workerTrackKernel();
 const [, , workerClosures] = onKernel;
 
@@ -496,7 +496,7 @@ async function usersYardInstances(): Promise<TrackInstances> {
 }
 
 function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArray<number> {
-  const track = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
+  const track = modelTrackEnds(link, instances, bundle.parts, bundle.trackCatalog);
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
   const pieces = heldPieces(track, frame, 0);
@@ -514,7 +514,7 @@ function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArra
 
 async function filePieces(name: string, text: string): Promise<ReadonlyArray<FramedTrackPiece>> {
   const track = modelTrackEnds(
-    kernel,
+    link,
     await importedInstances(name, text),
     bundle.parts,
     bundle.trackCatalog,
@@ -966,7 +966,7 @@ it(
   async () => {
     const text = await readFile(USERS_OFF_GRID, "utf8");
     const track = modelTrackEnds(
-      kernel,
+      link,
       await importedInstances(USERS_OFF_GRID_FILE, text),
       bundle.parts,
       bundle.trackCatalog,

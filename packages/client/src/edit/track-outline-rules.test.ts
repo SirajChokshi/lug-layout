@@ -35,7 +35,7 @@ import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
-const onKernel = trackKernelFor(kernel);
+const onKernel = await trackKernelFor();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const STRAIGHT = "ldraw:74746";

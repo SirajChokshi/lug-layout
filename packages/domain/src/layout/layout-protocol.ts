@@ -3,8 +3,6 @@ import type { PartInstances } from "../connect/submodel-frames.ts";
 import type {
   BoundsGrowth,
   EditCheckOp,
-  KernelDescent,
-  KernelDescentPlan,
   KernelAuthoredVehicle,
   KernelModelFrame,
   KernelRiding,
@@ -73,7 +71,6 @@ export const LAYOUT_ASK = {
   trackEndPropose: 18,
   networkAmong: 19,
   networkRefs: 20,
-  trackEndFit: 21,
   trackFitMiss: 22,
   solidsCross: 23,
   roadFit: 24,
@@ -650,41 +647,6 @@ export interface Hovered {
   readonly error: unknown;
 }
 
-export type ClosureDrag =
-  | {
-      readonly kind: "call";
-      readonly op: number;
-      readonly kit: number;
-      readonly clearance: number;
-      readonly tops: number;
-      readonly startHeading: number;
-      readonly finalHeading: number;
-      readonly startOwner: number;
-      readonly goalOwner: number;
-      readonly words: Uint32Array;
-      readonly floats: Float64Array;
-      readonly job: number | null;
-    }
-  | {
-      readonly kind: "blocker";
-      readonly clearance: number;
-      readonly joinedIn: number;
-      readonly heading: number;
-      readonly words: Uint32Array;
-      readonly floats: Float64Array;
-    }
-  | {
-      readonly kind: "query";
-      readonly op: number;
-      readonly clearance: number;
-      readonly tops: number;
-      readonly floatA: number;
-      readonly floatB: number;
-      readonly floats: Float64Array;
-    }
-  | { readonly kind: "step"; readonly job: number }
-  | { readonly kind: "descent"; readonly descent: KernelDescent };
-
 export type EngineCall =
   | {
       readonly op: "supportSet";
@@ -776,7 +738,6 @@ export type EngineCall =
     }
   | { readonly op: "runFrameJudge"; readonly ticket: number; readonly input: Float64Array }
   | { readonly op: "bodyBuild"; readonly ticket: number; readonly facts: BodyFacts }
-  | { readonly op: "closureDrag"; readonly ticket: number; readonly drag: ClosureDrag }
   | {
       readonly op: "shapeMate";
       readonly ticket: number;
@@ -860,12 +821,6 @@ export type EditorAnswer =
   | { readonly op: "runFrameJudge"; readonly output: Float64Array }
   | { readonly op: "editCheck"; readonly answer: Int32Array }
   | { readonly op: "shapeMate"; readonly out: Int32Array }
-  | {
-      readonly op: "closureDrag";
-      readonly status: number;
-      readonly out: Int32Array;
-      readonly descent: KernelDescentPlan | null;
-    }
   | {
       readonly op: "bodyBuild";
       readonly out: Uint32Array;

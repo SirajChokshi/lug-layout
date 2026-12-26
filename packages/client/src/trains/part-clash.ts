@@ -4,13 +4,13 @@ import {
   boxesCross,
   composeAffine,
   posedBoxBounds,
-  type LayoutKernel,
 } from "@brr/domain";
 import { isRot90, rot90Cos, rot90Sin } from "@brr/math";
 import type { IPartSolids } from "../catalog/part-solids.ts";
 import type { Placeable } from "../edit/placeable.ts";
+import type { LayoutLink } from "../layout/layout-link.ts";
 
-export type SolidKernel = Pick<LayoutKernel, "solidsCross">;
+export type SolidKernel = Pick<LayoutLink, "solidsCross">;
 
 const MAX = 3;
 const AXES = 3;

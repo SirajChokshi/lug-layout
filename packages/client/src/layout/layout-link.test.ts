@@ -33,8 +33,7 @@ import {
 
 const AT_ORIGIN: KernelZetaPose = { position: [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], heading: 0 };
 const TURNED_AWAY: KernelZetaPose = { position: [16n, 0n, 0n, 0n, 3n, 0n, 0n, 0n], heading: 9 };
-const HELD_PLATES = 0;
-const OPEN_PLATES = 1;
+const STRAIGHT_STUDS = 1;
 const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const NO_DRIVE = { until: () => undefined };
@@ -119,18 +118,7 @@ it("asks the layout module across a real message channel: the first ask waits fo
   );
   const status = await container.get(LAYOUT_MODULE).install();
   const laid = container.get(LAID_TRACK);
-  const ask = () => {
-    const out = endFit();
-    const found = laid.trackEndFit(
-      MODEL_AT_ORIGIN,
-      AT_ORIGIN,
-      HELD_PLATES,
-      TURNED_AWAY,
-      OPEN_PLATES,
-      out,
-    );
-    return { found, out };
-  };
+  const ask = () => laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, STRAIGHT_STUDS);
   let waited = false;
   try {
     ask();
@@ -142,15 +130,7 @@ it("asks the layout module across a real message channel: the first ask waits fo
   const before = posted.count;
   const again = ask();
   const kernel = await layoutKernelForTests();
-  const expected = endFit();
-  const expectedFound = kernel.trackEndFit(
-    MODEL_AT_ORIGIN,
-    AT_ORIGIN,
-    HELD_PLATES,
-    TURNED_AWAY,
-    OPEN_PLATES,
-    expected,
-  );
+  const expected = kernel.trackFitMiss(AT_ORIGIN, TURNED_AWAY, STRAIGHT_STUDS);
 
   expect({
     state: status.state,
@@ -161,8 +141,8 @@ it("asks the layout module across a real message channel: the first ask waits fo
   }).toEqual({
     state: "loaded",
     waited: true,
-    answered: { found: expectedFound, out: expected },
-    again: { found: expectedFound, out: expected },
+    answered: expected,
+    again: expected,
     postedAgain: 0,
   });
 });

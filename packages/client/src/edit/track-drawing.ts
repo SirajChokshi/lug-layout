@@ -143,14 +143,12 @@ import {
   rampShear as shearOfRamp,
   type RampShear,
   type RunHeights,
-  type KernelEndMiss,
   type KernelFitMiss,
   type KernelLadder,
   type KernelLaidPiece,
   type KernelZetaPose,
   type NetworkAmongKernel,
   type NetworkEndRef,
-  type LayoutKernel,
   type KernelPlanOutline,
   PLAN_ASK_FINDINGS,
   PLAN_ASK_ONE_TABLE,
@@ -181,7 +179,6 @@ import {
   type LatticePose,
   type FootprintColumns,
   SCREEN_FLOATS,
-  trackDragOf,
   type TrackDragEngine,
   type KernelDescent,
   type KernelDescentPlan,
@@ -1182,10 +1179,10 @@ export function withTopsMirror<E extends ResumableClearClosure>(
   return engine;
 }
 
-export type TrackEngine = LayoutKernel | LayoutTrackEngine;
+export type TrackEngine = LayoutTrackEngine;
 
 export interface TrackQueries extends NetworkAmongKernel {
-  trackEngine?(): LayoutTrackEngine;
+  trackEngine(): LayoutTrackEngine;
   trackStuddedRest(
     studlessTops: number,
     outline: Float64Array,
@@ -1193,12 +1190,6 @@ export interface TrackQueries extends NetworkAmongKernel {
     studs: number,
   ): boolean;
   trackLadder(ladder: KernelLadder): ReadonlyArray<KernelLaidPiece>;
-  trackEndMiss(
-    held: KernelZetaPose,
-    heldPlates: number,
-    open: KernelZetaPose,
-    openPlates: number,
-  ): KernelEndMiss | null;
   trackFitMiss(
     anchor: KernelZetaPose,
     entry: KernelZetaPose,
@@ -2254,7 +2245,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private dragRunRise = DEFAULT_RAMP_PLATES;
   private dragRunBands = -1;
   private dragRunTables = -1;
-  private readonly seamRuns = new SeamClearRuns(() => this.engine() as LayoutKernel);
+  private readonly seamRuns = new SeamClearRuns(() => this.engine());
   private lastDragRun: DragRun | null = null;
   private shownDragFrom: TrackDragView | null = null;
   private shownDragRun: DragRun | null = null;
@@ -2435,16 +2426,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private graphPending = false;
   private readonly outlinesOfFrame = new WeakMap<MoveFrame, KitOutlines>();
 
-  private readonly engine = (): TrackEngine =>
-    this.kernel.trackEngine?.() ?? (this.kernel as unknown as LayoutKernel);
+  private readonly engine = (): TrackEngine => this.kernel.trackEngine();
 
   private dragEngine(): TrackDragEngine {
     const closures = this.closureEngine() as ResumableClearClosure & {
       readonly engine?: TrackDragEngine;
     };
-    if (closures.engine) return closures.engine;
-    const engine = this.engine();
-    return "drag" in engine ? engine.drag : trackDragOf(engine);
+    return closures.engine ?? this.engine().drag;
   }
 
   serveClearances(...clearances: TrackClearance[]): void {
@@ -3424,12 +3412,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private mixedRails(): MixedRails {
-    this.railMeetings ??= MixedRails.of(
-      this.engine() as LayoutKernel,
-      this.pieces,
-      this.railHeads,
-      this.railRides,
-    );
+    this.railMeetings ??= MixedRails.of(this.engine(), this.pieces, this.railHeads, this.railRides);
     return this.railMeetings;
   }
 
@@ -7327,7 +7310,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const { kit } = systemKit;
     const moves = [kit.straight, kit.left, kit.right];
     const defs = [...new Set([pair[0].piece, pair[1].piece, ...moves.map((move) => move.piece)])];
-    const laid: Array<Parameters<LayoutKernel["trackOuterLoop"]>[0]["laid"][number]> = [];
+    const laid: Array<Parameters<TrackEngine["trackOuterLoop"]>[0]["laid"][number]> = [];
     const layout = this.combined;
     for (let p = 0; p < layout.count; p++) {
       const part = this.pieceByIndex(layout.piece(p));
@@ -7658,7 +7641,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const ends = (this.graph.endStart[under + 1] ?? 0) - (this.graph.endStart[under] ?? 0);
     if (ends !== ENDS_PER_RUN) return null;
     const straight = straightThrough(
-      this.engine() as LayoutKernel,
+      this.engine() as unknown as Parameters<typeof straightThrough>[0],
       this.graph,
       this.combined,
       this.layout.count,
@@ -7754,7 +7737,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     arrangements: ReadonlyArray<TrackArrangement>,
   ): ReadonlyArray<ReadonlyArray<TrackInsertion>> {
     return trackInsertions(
-      this.engine() as LayoutKernel,
+      this.engine() as unknown as Parameters<typeof trackInsertions>[0],
       this.graph,
       this.combined,
       this.layout.count,

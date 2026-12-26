@@ -1,6 +1,7 @@
 import {
   CANDIDATE_WORDS,
   NETWORK_SEAT_WORDS,
+  SCREEN_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
   FootprintColumns,
   KernelChanges,
@@ -15,7 +16,6 @@ import {
   stageModelVolumes,
   stageStudSolids,
   type KernelShapes,
-  SCREEN_FLOATS,
   SUPPORT_QUERY_WORDS,
   UNKNOWN_COVER_SET,
   CLEAR_QUERY_WORDS,
@@ -43,7 +43,6 @@ import {
   type KernelEndRail,
   type KernelHeldBlueprint,
   type KernelDescent,
-  type KernelDescentPlan,
   type ModelJob,
   type NetworkAmongEnd,
   type SnapAim,
@@ -82,7 +81,6 @@ import {
   SNAP_LATTICE_NAMES,
   SOLID_MATRIX_WORDS,
   type ClosureCall,
-  type ClosureDrag,
   type EngineCall,
   type EditorAnswer,
   type SlantedOpening,
@@ -240,11 +238,11 @@ class TrackEngineHost {
 
   constructor(private readonly kernel: LayoutKernel) {}
 
-  private kit(id: number): number {
+  kit(id: number): number {
     return id === 0 ? 0 : (this.kits.get(id) ?? id);
   }
 
-  private clearance(id: number): number {
+  clearance(id: number): number {
     return id === 0 ? 0 : (this.clearances.get(id) ?? id);
   }
 
@@ -632,17 +630,6 @@ export class LayoutSession {
   };
   private readonly snapScreen = new Float64Array(SCREEN_FLOATS);
   private readonly mainShapeView = new KernelShapesTable();
-  private readonly endFitModel: KernelModelAt = { x: 0, z: 0, plates: 0, rot: 0 };
-  private readonly endFit: KernelEndFit = {
-    along: 0,
-    aside: 0,
-    rise: 0,
-    turn: 0,
-    quarter: 0,
-    skewed: false,
-    fitted: false,
-    fit: { x: 0, z: 0, plates: 0, rot: 0 },
-  };
   private readonly clearances = new Map<number, number>();
   private readonly kits = new Map<number, number>();
   private readonly jobs = new Map<number, number>();
@@ -1362,30 +1349,6 @@ export class LayoutSession {
       case LAYOUT_ASK.networkRefs:
         this.refs();
         return;
-      case LAYOUT_ASK.trackEndFit: {
-        const model = this.endFitModel;
-        model.x = cursor.next();
-        model.z = cursor.next();
-        model.plates = cursor.next();
-        model.rot = cursor.next();
-        const local = this.zetaPose(cursor);
-        const localPlates = cursor.next();
-        const open = this.zetaPose(cursor);
-        const fit = this.endFit;
-        const found = this.kernel.trackEndFit(model, local, localPlates, open, cursor.next(), fit);
-        words.push(found ? 1 : 0);
-        words.push(fit.along);
-        words.push(fit.aside);
-        words.push(fit.rise);
-        words.push(fit.turn);
-        words.push(fit.quarter);
-        words.push((fit.skewed ? 1 : 0) | (fit.fitted ? 2 : 0));
-        words.push(fit.fit.x);
-        words.push(fit.fit.z);
-        words.push(fit.fit.plates);
-        words.push(fit.fit.rot);
-        return;
-      }
       case LAYOUT_ASK.solidsCross: {
         const a = cursor.next();
         const b = cursor.next();
@@ -2692,85 +2655,6 @@ export class LayoutSession {
     return this.search.slantedOf(this.body(body));
   }
 
-  private closureDrag(ticket: number, drag: ClosureDrag): void {
-    const kernel = this.kernel;
-    const clearance = (id: number): number => (id === 0 ? 0 : handleOf(this.clearances, id));
-    const kit = (id: number): number => (id === 0 ? 0 : handleOf(this.kits, id));
-    let status = 0;
-    let descent: KernelDescentPlan | null = null;
-    switch (drag.kind) {
-      case "call": {
-        const handle = kernel.trackDrag(
-          drag.op,
-          kit(drag.kit),
-          clearance(drag.clearance),
-          clearance(drag.tops),
-          drag.startHeading,
-          drag.finalHeading,
-          drag.startOwner,
-          drag.goalOwner,
-          drag.words,
-          drag.words.length,
-          drag.floats,
-          drag.floats.length,
-        );
-        if (drag.job === null) status = handle;
-        else {
-          const known = this.jobs.get(drag.job);
-          if (known !== undefined) kernel.closureDrop(known);
-          this.jobs.set(drag.job, handle);
-          status = drag.job;
-        }
-        break;
-      }
-      case "blocker":
-        status = kernel.trackDragBlocker(
-          clearance(drag.clearance),
-          drag.joinedIn,
-          drag.heading,
-          drag.words,
-          drag.words.length,
-          drag.floats,
-          drag.floats.length,
-        );
-        break;
-      case "query":
-        status = kernel.trackDragQuery(
-          drag.op,
-          clearance(drag.clearance),
-          clearance(drag.tops),
-          drag.floatA,
-          drag.floatB,
-          drag.floats,
-          drag.floats.length,
-        );
-        break;
-      case "step":
-        status = kernel.trackDragStep(handleOf(this.jobs, drag.job));
-        break;
-      case "descent":
-        descent = kernel.trackDescent({ ...drag.descent, kit: kit(drag.descent.kit) });
-        break;
-      default: {
-        const unhandled: never = drag;
-        throw new Error(`unhandled closure drag ${String(unhandled)}`);
-      }
-    }
-    const ints = kernel.trackDragInts();
-    const start = kernel.trackDragStart();
-    const head = ints[start] ?? 0;
-    const length = Math.min(
-      ints.length - start,
-      DRAG_OUT_FLOOR + 4 * Math.max(0, status) + 4 * Math.max(0, head),
-    );
-    this.editorReply(ticket, {
-      op: "closureDrag",
-      status,
-      out: ints.slice(start, start + length),
-      descent,
-    });
-  }
-
   private bodyBuild(ticket: number, facts: BodyFacts): void {
     const kernel = this.kernel;
     kernel.mirror(this.search.shapes);
@@ -2958,7 +2842,7 @@ export class LayoutSession {
           kind: "studdedRest",
           ticket: call.ticket,
           rests: kernel.trackStuddedRest(
-            handleOf(this.clearances, call.tops),
+            this.trackEngine().clearance(call.tops),
             call.outline,
             call.cells,
             call.cells.length / 2,
@@ -3106,9 +2990,6 @@ export class LayoutSession {
       case "bodyBuild":
         this.bodyBuild(call.ticket, call.facts);
         return;
-      case "closureDrag":
-        this.closureDrag(call.ticket, call.drag);
-        return;
       case "shapeMate": {
         kernel.mateShapes(this.mainShapes());
         this.editorReply(call.ticket, {
@@ -3202,13 +3083,14 @@ export class LayoutSession {
         return;
       case "begin": {
         const { begin } = call;
+        const track = this.trackEngine();
         this.jobs.set(
           call.job,
           kernel.closureBegin({
             ...begin,
-            kit: handleOf(this.kits, begin.kit),
-            clearance: handleOf(this.clearances, begin.clearance),
-            studlessTops: handleOf(this.clearances, begin.studlessTops),
+            kit: track.kit(begin.kit),
+            clearance: track.clearance(begin.clearance),
+            studlessTops: track.clearance(begin.studlessTops),
           }),
         );
         return;

@@ -999,7 +999,6 @@ export {
   type ConnectorCall,
   type BodyDefinition,
   type ClosureCall,
-  type ClosureDrag,
   type ClosureStepped,
   type EnvelopeCall,
   type EnvelopeReply,

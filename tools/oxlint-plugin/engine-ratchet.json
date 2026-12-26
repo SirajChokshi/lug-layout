@@ -421,7 +421,6 @@
       "packages/domain/src/track/end-gaps.ts#endGaps",
       "packages/domain/src/track/heading-footprints.ts#FOOTPRINT_FLOATS",
       "packages/domain/src/track/heading-footprints.ts#convexHull",
-      "packages/domain/src/track/kernel-clear-closure.ts#KernelClearClosure",
       "packages/domain/src/track/track-insertion.ts#trackInsertions",
       "packages/domain/src/track/kit-outlines.ts#KitOutlines",
       "packages/domain/src/track/mixed-power-loops.ts#MixedPowerLoopFinder",

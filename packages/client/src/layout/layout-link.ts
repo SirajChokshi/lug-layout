@@ -28,7 +28,6 @@ import {
   type BodyDefinition,
   type BodyFacts,
   type ClosureCall,
-  type ClosureDrag,
   type ClosureStepped,
   type ConnectorCall,
   type EnvelopeCall,
@@ -310,7 +309,6 @@ const STATELESS = -1;
 const STATELESS_ASKS: ReadonlySet<number> = new Set([
   LAYOUT_ASK.roadsParts,
   LAYOUT_ASK.networkAmong,
-  LAYOUT_ASK.trackEndFit,
   LAYOUT_ASK.trackFitMiss,
   LAYOUT_ASK.solidsCross,
 ]);
@@ -1796,16 +1794,6 @@ export class LayoutLink {
     return answer;
   }
 
-  closureDrag(key: string, drag: ClosureDrag): Extract<EditorAnswer, { op: "closureDrag" }> {
-    const answer = this.editorQuery(`closureDrag:${key}`, (ticket) => ({
-      op: "closureDrag",
-      ticket,
-      drag,
-    }));
-    if (answer.op !== "closureDrag") throw LAYOUT_PENDING;
-    return answer;
-  }
-
   modelBuild(staged: StagedModelTable): Uint32Array {
     const answer = this.editorQuery(`modelBuild:${stagedKey(staged)}`, (ticket) => ({
       op: "modelBuild",
@@ -2652,7 +2640,7 @@ export class LayoutTrackEngine {
     this.drag = new TrackDrag(this as unknown as LayoutKernel);
   }
 
-  private sync(): void {
+  sync(): void {
     if (this.epoch === this.link.restarts) return;
     const fresh = this.epoch === -1;
     this.epoch = this.link.restarts;
@@ -2700,6 +2688,23 @@ export class LayoutTrackEngine {
   networkAmong(ends: Arg<"networkAmong", 0>): Out<"networkAmong"> {
     if (!this.among) throw new Error("the track engine has no network");
     return this.among.networkAmong(ends);
+  }
+
+  claimId(): number {
+    return this.nextId++;
+  }
+
+  ownsDrag(id: number): boolean {
+    return this.jobs.has(id);
+  }
+
+  clearanceCount(id: number): number {
+    return this.clearances.get(id)?.length ?? 0;
+  }
+
+  clearanceAdd(id: number, outlines: ReadonlyArray<Float64Array>): number {
+    for (const outline of outlines) this.trackClearanceAppend(id, outline);
+    return this.clearanceCount(id);
   }
 
   trackKitNew(kit: Arg<"trackKitNew", 0>): number {
