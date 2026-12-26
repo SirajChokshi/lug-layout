@@ -890,6 +890,12 @@
   color: var(--tone);
 }
 
+@media (hover: hover) {
+  .hotbar li[data-pinned="false"]:not(:hover, :has(:focus-visible)) .hotbar-pin {
+    opacity: 0;
+  }
+}
+
 @media (hover: none) {
   .hotbar {
     padding-top: calc(var(--target-min) + var(--space-2));
