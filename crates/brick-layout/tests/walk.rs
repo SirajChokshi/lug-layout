@@ -226,6 +226,7 @@ impl Scene {
             instance: vec![0; count],
             cell_box: vec![part.across; count],
             height_box: vec![[part.bottom, part.top]; count],
+            ..CellParts::default()
         };
         let volumes = LocalVolumes {
             cell_x: part.cells.iter().map(|cell| cell[0]).collect(),
