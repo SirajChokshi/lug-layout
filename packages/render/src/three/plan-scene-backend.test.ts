@@ -1137,6 +1137,27 @@ describe("the plan scene", () => {
     expect({ waiting, after }).toEqual({ waiting: true, after: false });
   });
 
+  it("keeps a waiting laid part's stand-in when an import brings a new colour", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.expectMesh(0, "detailed");
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
+    backend.setChunk(chunkKey(0, 0), chunkWithStuds(0, []));
+    const before = backend.plan.prepareStandIns();
+    const { ldrawColors } = palette();
+    backend.setColors(
+      plasticColors(
+        Uint8Array.of(0xc9, 0x1a, 0x09, 0x00, 0x55, 0xbf, 0x12, 0x34, 0x56),
+        Uint8Array.of(255, 255, 255),
+      ),
+      ldrawColors,
+    );
+    backend.setChunk(chunkKey(1, 0), trainModel());
+    const after = backend.plan.prepareStandIns();
+    expect({ before, after }).toEqual({ before: true, after: true });
+  });
+
   it("keeps a waiting model's arrived parts hidden behind its glyph until its last part settles, masking the same glyph buffers in place", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
