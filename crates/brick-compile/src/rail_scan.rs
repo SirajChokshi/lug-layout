@@ -59,10 +59,6 @@ pub fn greater(a: &ExactRational, b: &ExactRational) -> ExactRational {
     }
 }
 
-fn integer(value: i64) -> ExactRational {
-    ExactRational::integer(value)
-}
-
 pub fn plan_sub(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
     PlanPoint {
         x: a.x.sub(&b.x),
@@ -208,10 +204,10 @@ pub fn scan_line_along(
     face_extremes: &[PlanPoint; 2],
 ) -> ScanLine {
     let normal = PlanPoint {
-        x: integer(0).sub(&direction.z),
+        x: direction.z.neg(),
         z: direction.x.clone(),
     };
-    let inward = integer(SCAN_INWARD_LDU);
+    let inward = ExactRational::integer(SCAN_INWARD_LDU);
     let centre = PlanPoint {
         x: start.x.add(&direction.x.mul(&inward)),
         z: start.z.add(&direction.z.mul(&inward)),
@@ -467,7 +463,7 @@ pub fn rail_section(heads: &RailHeads, line: &ScanLine) -> Option<RailSection> {
         .flat_map(|level| level.intervals)
         .collect();
     let [near, far] = outermost_pair(&merged_intervals(&intervals))?;
-    let two = integer(2);
+    let two = ExactRational::integer(2);
     let middle = |interval: &Interval| {
         interval
             .from

@@ -229,11 +229,16 @@ impl PartSolid {
             .collect()
     }
 
-    pub fn lowest_y(&self, matrix: &Affine) -> f64 {
+    pub fn points(&self, matrix: Affine) -> impl Iterator<Item = Vec3> + '_ {
         self.triangles
             .iter()
             .flatten()
-            .map(|p| matrix.apply(*p)[1])
+            .map(move |p| matrix.apply(*p))
+    }
+
+    pub fn lowest_y(&self, matrix: &Affine) -> f64 {
+        self.points(*matrix)
+            .map(|p| p[1])
             .fold(f64::INFINITY, f64::min)
     }
 

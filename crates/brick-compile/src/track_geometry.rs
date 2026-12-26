@@ -39,9 +39,7 @@ use brick_math::zeta16::{
 };
 use brick_solid::coaxial::RollingSurface;
 
-fn rational(value: &ExactRational) -> Value {
-    json!({ "numerator": value.numerator().to_string(), "denominator": value.denominator().to_string() })
-}
+use crate::vehicle::rational_text as rational;
 
 fn point(value: &PlanPoint) -> Value {
     json!({ "x": rational(&value.x), "z": rational(&value.z) })

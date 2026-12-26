@@ -583,7 +583,7 @@ fn world_box_rolls(instance: &ModelInstance, faces: &[PartFace]) -> Vec<PartFace
         .collect()
 }
 
-fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {
+pub(crate) fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {
     faces.iter().fold(None, |found, face| {
         let origin = instance.matrix.apply(
             face.origin
@@ -602,7 +602,7 @@ fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 
     })
 }
 
-fn overlaps(a: &[[f64; 3]; 2], b: &[[f64; 3]; 2]) -> bool {
+pub(crate) fn overlaps(a: &[[f64; 3]; 2], b: &[[f64; 3]; 2]) -> bool {
     (0..3).all(|axis| a[0][axis] <= b[1][axis] && b[0][axis] <= a[1][axis])
 }
 

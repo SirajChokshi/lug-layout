@@ -5,12 +5,12 @@
   },
   "parts": 24985,
   "records": {
-    "connectivity": 19066,
+    "connectivity": 19071,
     "connectors": 7651
   },
   "faces": {
-    "connectivity": 371132,
-    "connectors": 59057
+    "connectivity": 371188,
+    "connectors": 59054
   },
   "partsWithPieces": 7411
 }

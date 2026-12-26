@@ -7,10 +7,14 @@ use std::sync::Arc;
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, RecordShelf};
 use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table};
 use brick_compile::record::{BakeRecord, RecordError};
-use brick_compile::vehicle::{part_bounds, RailHeadBand};
+use brick_compile::vehicle::{part_bounds, PartFace, RailHeadBand};
 use brick_compile::{compile_part, CompileOptions};
+use brick_extract::{
+    published_faces, verified_patch_paths, ConnectorExtractor, InferredFeatures,
+    PrimitiveConnectors, PrimitiveTable, SectionVocabulary, ShadowPatches, ShadowSnaps,
+};
 use brick_ldraw::colors::ColourTable;
-use brick_ldraw::model::bake_model;
+use brick_ldraw::model::{bake_model_with, BakeOptions};
 use brick_ldraw::Lod;
 use brick_solid::cover::{tree_order, CoverShard, PartSolid};
 use serde_json::Value;
@@ -174,6 +178,49 @@ fn a_record_carrying_another_order_is_refused_or_rebuilds_a_different_solid() {
     assert!(record.part_solid().expect("own order").same_bits(&built));
 }
 
+fn drawn_faces(
+    library: &common::MemoryLibrary,
+    drawn: &[brick_ldraw::model::ModelInstance],
+) -> Vec<Vec<PartFace>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let json = |path: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join(path)).expect("readable repo file"))
+            .expect("JSON")
+    };
+    let shadow = common::library_at(&root.join(".cache/ldcad-shadow-bundle"));
+    let patches = common::library_at(&root.join("tools/asset-pipeline/shadow-patches"));
+    let verified = verified_patch_paths(&json("tools/asset-pipeline/shadow-patches/manifest.json"));
+    let table = json("tools/asset-pipeline/primitive-connectors.json");
+    let inferred = json("tools/asset-pipeline/inferred-connectors.json");
+    let mut extractor = ConnectorExtractor::new(
+        ShadowSnaps::new(library, &shadow).patched(ShadowPatches {
+            files: &patches,
+            verified: &verified,
+            copies: &[],
+        }),
+        PrimitiveConnectors::new(
+            library,
+            PrimitiveTable::from_json(&table).expect("the primitive table reads"),
+        ),
+        InferredFeatures::new(
+            library,
+            SectionVocabulary::from_json(&json("tools/asset-pipeline/section-vocabulary.json"))
+                .expect("the section vocabulary reads"),
+            inferred["cavityProbe"].as_str().expect("a cavity probe"),
+        )
+        .expect("the cavity probe measures"),
+    );
+    drawn
+        .iter()
+        .map(|instance| {
+            published_faces(&extractor.extract(&format!("parts/{}", instance.part)))
+                .iter()
+                .filter_map(|published| PartFace::of(&published.face))
+                .collect()
+        })
+        .collect()
+}
+
 const RECORDED_TRAIN: &str = "10013-1.mpd";
 
 fn palette() -> Value {
@@ -207,11 +254,15 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
         ..CompileOptions::default()
     };
     let mut shelf = RecordShelf::new();
-    let parts: BTreeSet<String> = bake_model(&source)
-        .expect("model")
+    let identified = BakeOptions {
+        omr_authoring_identification: true,
+        ..BakeOptions::default()
+    };
+    let source = bake_model_with(&source, identified).expect("model");
+    let parts: BTreeSet<String> = source
         .instances
-        .into_iter()
-        .map(|instance| instance.part)
+        .iter()
+        .map(|instance| instance.part.clone())
         .collect();
     for reference in &parts {
         let Ok(compiled) = compile_part(&library, reference, &options) else {
@@ -224,12 +275,13 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
             Arc::new(BakeRecord::decode(&bytes).expect("decode")),
         );
     }
-    let drawn: Vec<_> = bake_model(&source)
-        .expect("model")
+    let drawn: Vec<_> = source
         .instances
         .into_iter()
         .filter(|instance| shelf.contains_key(&instance.part))
         .collect();
+    let faces = drawn_faces(&library, &drawn);
+    let faces: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
     let bake = |records: Option<&RecordShelf>| {
         let baker = ModelBaker::new(
             &library,
@@ -258,9 +310,7 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
                 CoverShard::WHOLE,
             )
             .expect("cover");
-        let vehicles = baker
-            .vehicles(&drawn, &vec![&[][..]; drawn.len()], &rails)
-            .expect("vehicles");
+        let vehicles = baker.vehicles(&drawn, &faces, &rails).expect("vehicles");
         let refused = drawn.iter().all(|instance| {
             matches!(
                 baker.standard_part(&instance.part),

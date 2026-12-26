@@ -512,6 +512,10 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     detail ?? "this browser cleared the world's saved copy, so it's saved again from this tab",
   [REASON.realSetUnread]: ({ subjects, detail }) =>
     `its Real set check can't read set ${subjects.find(isOfficialSet)?.id ?? SOMETHING}'s inventory (${detail ?? "the inventory wasn't read"}), so it shows no Real set match; the next official set you import tries again`,
+  [REASON.vehicleWontRun]: ({ subjects, detail }) =>
+    detail?.startsWith("it runs, but ")
+      ? `${subjects.find((subject) => subject.kind === SUBJECT.catalogItem)?.name ?? SOMETHING} on the rails: ${detail.slice("it runs, but ".length)}`
+      : `${subjects.find((subject) => subject.kind === SUBJECT.catalogItem)?.name ?? SOMETHING} won't run on the rails: ${detail ?? "its running gear can't carry it"}`,
   [REASON.partsMoved]: ({ subjects }) => movedText(subjects),
 };
 
