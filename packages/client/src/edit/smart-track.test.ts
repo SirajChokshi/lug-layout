@@ -10,6 +10,7 @@ import {
   PlanDelta,
   TRACK_SEGMENT,
   crossingOf,
+  type StrokePath,
   turnoutOf,
   type PlanRegionContext,
   type ResumableClearClosure,
@@ -2138,6 +2139,25 @@ it(
   },
   TIMEOUT_MS,
 );
+
+it("a stroke moved onto a crossing follows small pointer movements to its end, in the world and in a run frame", () => {
+  const layout = drawing(true);
+  layout.beginDrag(800, 800, 800, 800);
+  const drag = layout["drag"];
+  if (!drag) throw new Error("no drag");
+  drag["framedMovedFrame"] = { id: 1, xLdu: 100, zLdu: 200 };
+  const out = new Float64Array(2);
+  const endOf = (path: StrokePath) => {
+    path.pointAt(path.length, out);
+    return [...out];
+  };
+  for (const z of [700, 696, 692, 600, 597, 603]) {
+    layout.moveDrag(800, z);
+    expect(endOf(drag["strokeMovedBy"](40, 0))).toEqual([840, z]);
+    expect(endOf(drag["framedStrokeMovedBy"](40, 0))).toEqual([740, z - 200]);
+  }
+  layout.endDrag();
+});
 
 it(
   "a stroke pressed on a line, near its open end or five pieces back, on its middle or off it, and drawn along it and on past that end extends the line from the end with straights and lifts nothing, while one that leaves through the line's side still branches off with a switch, on generated 9V and 6-wide lines and a user's own yard",

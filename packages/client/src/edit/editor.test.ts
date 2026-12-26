@@ -19077,8 +19077,16 @@ function unsettled(placement: PlacementHover | null | undefined): boolean {
   return placement?.settled === false || placement?.turnSettled === false;
 }
 
+function previewUnsettled(editor: IEditor): boolean {
+  const { hover, gesture } = editor.snapshot();
+  return (
+    unsettled(hover?.placement) ||
+    ((gesture?.kind === "move" || gesture?.kind === "paste") && unsettled(gesture.placement))
+  );
+}
+
 async function settledHover(editor: IEditor, frame: () => Promise<void>) {
-  for (let frames = 0; unsettled(editor.snapshot().hover?.placement); frames++) {
+  for (let frames = 0; previewUnsettled(editor); frames++) {
     if (frames >= SETTLE_FRAMES) {
       throw new Error(`the hover is still unsettled after ${SETTLE_FRAMES} frames`);
     }
@@ -57950,6 +57958,22 @@ it("saves a user's platform and the laid straight it stands on as a kit, beside 
   const [clubKit] = member.editor.snapshot().kits;
   if (!clubKit) throw new Error("the kit wasn't listed");
   await member.editor.placeKit(clubKit.id);
+  member.backend.aim(0, 0);
+  const clock = slowClock();
+  let searching: ReadonlyArray<string>;
+  try {
+    member.editor.pointerMove(0, 0);
+    searching = (placementFeedback(member.editor.snapshot())?.lines ?? []).map(({ text }) => text);
+    await settledHover(member.editor, member.frame);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(searching).toContain("Finding a fit…");
+  const kitFeedback = (placementFeedback(member.editor.snapshot())?.lines ?? []).map(
+    ({ text }) => text,
+  );
+  expect(kitFeedback).toContain("Held by the track that came along");
+  expect(kitFeedback.filter((text) => text.startsWith("Stands loose"))).toEqual([]);
   clickGround(member.editor, member.backend, 0, 0);
   await supportChecked(member.editor);
 
