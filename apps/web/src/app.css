@@ -1097,20 +1097,36 @@ button.world-flag {
   font-size: var(--text-small);
 }
 
-.builders-panel > summary {
-  cursor: pointer;
+.builder-holdings {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--text-secondary);
 }
 
-.builders-glance {
-  margin-left: auto;
+.builder-names {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.builder-holdings-count {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  color: var(--text-secondary);
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .builders-note {
   margin: 0 0 var(--space-3);
   color: var(--text-secondary);
+}
+
+.builder-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
 .builder-list {
@@ -1122,7 +1138,6 @@ button.world-flag {
   list-style: none;
 }
 
-.builder-row,
 .builder-add,
 .owner-add {
   display: flex;

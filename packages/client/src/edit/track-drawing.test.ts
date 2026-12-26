@@ -4293,3 +4293,49 @@ it("never swaps a piece into an overlap, judging the swapped pieces against each
   ]);
   expect([0, 1, 2].map((p) => layout.laidPiece(p))).toEqual(before);
 });
+
+it("gives replaced track the owner and group all the lifted pieces share, and neither when they don't share one", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const straight = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === NINE_VOLT_STRAIGHT);
+  layPiece(yard, straight, studPose(0, 0, 0));
+  layPiece(yard, straight, studPose(16, 0, 0));
+  const own = (
+    owners: ReadonlyArray<number | undefined>,
+    groups: ReadonlyArray<number | null> = [null, null],
+  ) => {
+    const lift = owners.map((_, at) => yard.laidPiece(at));
+    yard.applyTrack({
+      lift,
+      lay: lift.map((at, i) => {
+        const { owner: _owner, ...rest } = at;
+        const owner = owners[i];
+        const tagged = { ...rest, group: groups[i] ?? null };
+        return owner === undefined ? tagged : { ...tagged, owner };
+      }),
+    });
+  };
+  const replace = () => {
+    const order = [1, 0].map((at) => yard.laidPiece(at));
+    const replacement = {
+      pieces: order.map((at) => ({ piece: at.piece, placement: at.pose })),
+      ends: [],
+    };
+    yard.applyTrack(yard.arrangementChange(replacement, studPose(0, 0, 0), 0, new Set([0, 1])));
+    return Array.from({ length: yard.pieceCount }, (_, at) => {
+      const laid = yard.laidPiece(at);
+      return `${laid.owner ?? "none"} in ${laid.group ?? "no group"}`;
+    });
+  };
+  own([7, 7], [2, 2]);
+  const shared = replace();
+  own([7, 3], [2, 5]);
+  const split = replace();
+
+  expect({ shared, split }).toEqual({
+    shared: ["7 in 2", "7 in 2"],
+    split: ["none in no group", "none in no group"],
+  });
+});
