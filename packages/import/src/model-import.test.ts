@@ -1631,6 +1631,35 @@ function shadowingSubfile(triangle: string): string {
   );
 }
 
+it("leaves out and reports a custom part or a library file with no faces and no studs, so it takes up no room in the model, and draws one that is only studs", async () => {
+  const result = await importWith(
+    pinnedMirror,
+    "custom-parts.mpd",
+    modelOf(
+      ["3001.dat", "only-stud.dat", "only-line.dat", "only-header.dat", "4-4edge.dat"],
+      [
+        customFile("only-stud.dat", null, ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat"]),
+        customFile("only-line.dat", null, ["2 24 -40 0 0 40 0 0"]),
+        customFile("only-header.dat", null, []),
+      ],
+    ),
+  );
+
+  expect(result.report.parts).toMatchObject([
+    { reference: "3001.dat", kind: "bundle" },
+    { reference: "only-stud.dat", kind: "custom" },
+    { reference: "only-line.dat", kind: "customRefused", gate: "empty" },
+    { reference: "only-header.dat", kind: "customRefused", gate: "empty" },
+    { reference: "4-4edge.dat", kind: "failed", message: "it has no faces and no studs" },
+  ]);
+  expect(result.partIds).toEqual([
+    "ldraw:3001",
+    expect.stringMatching(customIdPattern("only-stud.dat")),
+  ]);
+  expect(result.bake?.studCover.studs).toBe(BRICK_2X4_STUDS + 1);
+  expect(result.bake?.lattice?.aabbMax[0]).toBe(CUSTOM_SPACING_LDU);
+});
+
 it("compiles a custom part from the file's own sub-file over the library file of that name, and names it after every file it reaches", async () => {
   const first = await importWith(pinnedMirror, "custom-parts.mpd", shadowingSubfile(TRIANGLE));
   const second = await importWith(
