@@ -20,6 +20,7 @@ import {
   OmrSetsFile,
   RealSetInputsFile,
   ModelFile,
+  type ModelFileUndrawn,
   PartShape,
   PartTableFile,
   RollingDiagnosticsFile,
@@ -41,7 +42,7 @@ import type * as v from "valibot";
 import { crosswalkMaps } from "./crosswalk.ts";
 import { importTrackContext } from "./import-track-context.ts";
 import { NO_SEAT_OFFSET } from "./part-bundle.ts";
-import { modelPartCells } from "./model-part-cells.ts";
+import { modelPartCells, packedSurfaces } from "./model-part-cells.ts";
 import { PartBundleUnreachable } from "./part-bundle-unreachable.ts";
 import {
   parseFarMeshGlb,
@@ -65,6 +66,7 @@ import type {
   PartModelLattice,
   ModelFarMesh,
   ModelRecord,
+  UndrawnParts,
   PartAsset,
   PartMesh,
   PartShapeRecord,
@@ -142,9 +144,12 @@ function modelCells(cells: ModelFile["cover"]["cells"], label: string): ModelCel
           cells.partCells.boxes,
           width * depth,
           label,
+          packedSurfaces(cells.partCells, width),
+          cells.partCells.aims ?? [],
         )
       : null,
     fieldStuds: cells.fieldStuds,
+    ...(cells.unseatable === undefined ? {} : { unseatable: cells.unseatable }),
   };
 }
 
@@ -415,6 +420,8 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       model: { ...partModel(file), ...glyph },
       parts: file.shapes.map((shape) => shapeRecord(shape, names)),
       identification: file.authoredIdentification ?? null,
+      undrawnSource: file.undrawnSource ?? null,
+      undrawn: file.undrawn === undefined ? null : undrawnParts(file.undrawn, file.name),
     };
   }
 
@@ -898,6 +905,31 @@ function shapeRecord(shape: PartShape, studPrimitiveNames: ReadonlyArray<string>
   };
 }
 
+function undrawnParts(undrawn: ModelFileUndrawn, label: string): UndrawnParts {
+  return {
+    sections: undrawn.sections,
+    names: undrawn.names,
+    at: Uint32Array.from(undrawn.at),
+    part: Uint16Array.from(undrawn.part),
+    ldrawColor: Uint32Array.from(undrawn.color),
+    matrices: Float32Array.from(undrawn.matrix),
+    partTransforms: Float64Array.from(undrawn.transform),
+    submodel: Int32Array.from(undrawn.submodel),
+    rest: undrawn.rest.map((shape) => ({
+      boundsMin: shape.bounds.min,
+      boundsMax: shape.bounds.max,
+      studMatrices: Float32Array.from(shape.studs),
+    })),
+    lattice: modelLattice(undrawn.lattice),
+    studCover: {
+      studs: undrawn.cover.studs,
+      covered: undrawn.cover.coveredStuds,
+      visibleBits: Uint32Array.from(undrawn.cover.visibleBits),
+    },
+    cells: modelCells(undrawn.cover.cells, label),
+  };
+}
+
 function partModel(file: ModelFile): PartModel {
   const { cover } = file;
   return {
@@ -914,6 +946,7 @@ function partModel(file: ModelFile): PartModel {
     ldrawColor: Uint32Array.from(file.instances.color),
     matrices: Float32Array.from(file.instances.matrix),
     partTransforms: Float64Array.from(file.partTransforms),
+    offGridInstances: file.offGridInstances ?? [],
     submodels: {
       count: file.submodels.parent.length,
       parent: Int32Array.from(file.submodels.parent),

@@ -94,6 +94,7 @@ class AimedBackend implements ISceneBackend {
   setIssueBoxes(): void {}
   setGuides(): void {}
   setVersionGuides(): void {}
+  placeFitGhost(): void {}
   setNoteShapes(): void {}
   projectToNdc(): void {}
   aim(x: number, z: number): void {

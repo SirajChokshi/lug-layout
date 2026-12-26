@@ -35,7 +35,9 @@ import {
   LIBRARY_CONNECTORS_BASE_URL,
   SHADOW_LIBRARY_BASE_URL,
 } from "../tokens.ts";
+import { ImportCancelled } from "./import-cancelled.ts";
 import type { IImportWorkerPool } from "./import-worker-pool.ts";
+import { LearnedPierRequests } from "./learned-pier-requests.ts";
 
 export interface ModelFile {
   readonly name: string;
@@ -80,6 +82,7 @@ export interface IModelImporter {
     targets: ReadonlyArray<BlueBrickPartTarget>,
   ): Promise<BlueBrickPartPlacements>;
   warmCompiler(): Promise<void>;
+  compilerIdentity?(): Promise<string | null>;
   prefetchRecords(files: ReadonlyArray<ModelFile>, lod?: BundleLod): Promise<void>;
   cancelImports(): void;
 }
@@ -112,6 +115,10 @@ export async function blueBrickBundle(loader: IPartBundleLoader): Promise<BlueBr
 
 @injectable()
 export class WorkerModelImporter implements IModelImporter {
+  private readonly piers = new LearnedPierRequests();
+  private queued: Promise<unknown> = Promise.resolve();
+  private cancels = 0;
+
   constructor(
     @inject(IMPORT_WORKER_POOL) private readonly workers: IImportWorkerPool,
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -236,6 +243,7 @@ export class WorkerModelImporter implements IModelImporter {
   }
 
   cancelImports(): void {
+    this.cancels += 1;
     this.workers.cancelImports();
   }
 
@@ -254,6 +262,10 @@ export class WorkerModelImporter implements IModelImporter {
     const { fileName: _, ...job } = await this.job("", lod);
     const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));
     await this.workers.prefetchRecords({ ...this.sources(context), job, texts });
+  }
+
+  compilerIdentity(): Promise<string | null> {
+    return this.workers.compilerIdentity();
   }
 
   private libraryFiles(context: ImportContext): { readonly libraryFiles?: LibraryFilesSource } {
@@ -308,7 +320,7 @@ export class WorkerModelImporter implements IModelImporter {
       colors: context.compilerColors,
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
-      track: context.track,
+      track: this.piers.track(context.track),
     };
   }
 
@@ -320,13 +332,43 @@ export class WorkerModelImporter implements IModelImporter {
     onProgress?: ImportProgressListener,
     onBundleParts?: BundlePartsListener,
   ): Promise<ImportResult> {
+    const cancels = this.cancels;
     const context = await this.loader.importContext(lod);
-    return this.workers.run(
-      { ...this.sources(context), input },
+    const turn = this.queued.then(() => {
+      if (cancels !== this.cancels) throw new ImportCancelled();
+      return this.send(context, input, transfer, onPlaced, onProgress, onBundleParts);
+    });
+    this.queued = turn.catch(() => undefined);
+    return turn;
+  }
+
+  private async send(
+    context: ImportContext,
+    input: ImportInput,
+    transfer: Transferable[],
+    onPlaced: PlacementListener | undefined,
+    onProgress: ImportProgressListener | undefined,
+    onBundleParts: BundlePartsListener | undefined,
+  ): Promise<ImportResult> {
+    const track = this.piers.track(input.job.track);
+    const result = await this.workers.run(
+      {
+        ...this.sources(context),
+        input:
+          input.kind === "ldraw"
+            ? { ...input, job: { ...input.job, track } }
+            : { ...input, job: { ...input.job, track } },
+      },
       transfer,
-      onPlaced,
+      onPlaced &&
+        ((placed) => {
+          this.piers.learn(placed.pierCourses);
+          onPlaced(placed);
+        }),
       onProgress,
       onBundleParts,
     );
+    this.piers.learn(result.pierCourses);
+    return result;
   }
 }
