@@ -107,6 +107,7 @@ export type PlanRuleId =
   | "reach"
   | "overlap"
   | "roadJoin"
+  | "crossingParts"
   | "bomMapping"
   | RealElementsRuleId
   | "unloaded"

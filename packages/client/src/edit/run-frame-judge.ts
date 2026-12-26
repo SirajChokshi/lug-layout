@@ -107,6 +107,20 @@ class RunFrameJudge {
     };
   }
 
+  async crossings(input: Float64Array): Promise<Float64Array> {
+    this.outstanding++;
+    try {
+      const open = await this.open();
+      const endpoint = this.endpoint;
+      if (!open || endpoint === null) throw new Error("the plan worker has no layout module");
+      const reply = await endpoint.request({ kind: "crossings", input }, [input.buffer]);
+      if (reply.kind === "failed") throw new Error(reply.message);
+      return reply.output;
+    } finally {
+      this.outstanding--;
+    }
+  }
+
   private changed(): void {
     this.answers++;
     for (const listener of this.listeners) listener();
@@ -175,7 +189,10 @@ export function servePlanRequests(
     }
     (kernel ?? Promise.reject(new Error("the plan worker has no layout module")))
       .then((loaded) => {
-        const output = loaded.runFrame(message.input);
+        const output =
+          message.kind === "crossings"
+            ? loaded.crossingCheck(message.input)
+            : loaded.runFrame(message.input);
         endpoint.reply(id, { kind: "judged", output }, [output.buffer]);
       })
       .catch((error: unknown) =>

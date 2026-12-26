@@ -1,4 +1,5 @@
 mod cells;
+pub mod crossing;
 mod fit;
 mod grid;
 mod lift;

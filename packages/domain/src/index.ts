@@ -368,6 +368,7 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
+export type { CrossingOwner, PlanCrossing } from "./plan/crossing-issues.ts";
 export { RUN_ALONE, RUN_SELECTED } from "./plan/run-scopes.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export {

@@ -87,6 +87,7 @@ import {
   type UnloadedPoint,
 } from "./unloaded-placements.ts";
 import type { TrackOutline } from "./track-outline.ts";
+import type { PlanCrossing } from "./crossing-issues.ts";
 
 type RunOf = (row: number) => ReadonlyArray<TrackOutline> | null;
 type ScopeOf = (row: number) => number;
@@ -103,6 +104,7 @@ export interface PlanContents {
   readonly roadCells: number;
   readonly roadPartSkippedModels: number;
   readonly trackOverRoad: number;
+  readonly crossingsChecked: boolean;
   readonly unmeasured: number;
   readonly reachMeasured: boolean;
   readonly clearanceMeasured: boolean;
@@ -261,7 +263,12 @@ class RegionState {
 
   contents(): Omit<
     PlanContents,
-    "clearanceMeasured" | "trackOverRoad" | "trains" | "trainsChecked" | "trainsBeingChecked"
+    | "clearanceMeasured"
+    | "trackOverRoad"
+    | "crossingsChecked"
+    | "trains"
+    | "trainsChecked"
+    | "trainsBeingChecked"
   > {
     return {
       placements: this.insideCount,
@@ -568,6 +575,16 @@ export class PlanEvaluation {
   private trainGap: TrainClearanceGap | null = null;
   private trains = 0;
   private readonly trackOverRoad = new Map<number, ReadonlySet<number>>();
+  private crossings: ReadonlyArray<PlanCrossing> | null = null;
+  private crossingVersion = 0;
+  private readonly crossingCache = new WeakMap<
+    RegionState,
+    {
+      readonly base: ReadonlyArray<PlanIssue>;
+      readonly signature: string;
+      readonly issues: ReadonlyArray<PlanIssue>;
+    }
+  >();
   private before = new Uint32Array(4);
   private bomBefore = new Float64Array(4 * BOM_SUMS);
   private readonly scratch = new CoverageScratch();
@@ -665,7 +682,8 @@ export class PlanEvaluation {
       (this.trainGap === null ? 0 : 1) +
       state.bomIssueCount() +
       state.rowIssueCount +
-      state.trackCount
+      state.trackCount +
+      this.crossingIssues(region).length
     );
   }
 
@@ -688,6 +706,7 @@ export class PlanEvaluation {
       trackOverRoad:
         this.countTrackOverRoad(region, TRACK_SEGMENT) +
         this.countTrackOverRoad(region, MODEL_SEGMENT),
+      crossingsChecked: this.crossings !== null,
       trains: this.trains,
       trainsChecked: this.trainGap === null,
       trainsBeingChecked: this.trainGap?.kind === "checking",
@@ -710,10 +729,58 @@ export class PlanEvaluation {
 
   issueVersion(region: number): number {
     const state = this.state(region);
-    return state.issueVersion + state.seamVersion;
+    return state.issueVersion + state.seamVersion + this.crossingVersion;
   }
 
   issues(region: number): ReadonlyArray<PlanIssue> {
+    const base = this.baseIssues(region);
+    const state = this.state(region);
+    const crossing = this.crossingIssues(region);
+    if (crossing.length === 0) {
+      this.crossingCache.delete(state);
+      return base;
+    }
+    const signature = JSON.stringify(crossing);
+    const cached = this.crossingCache.get(state);
+    if (cached && cached.base === base && cached.signature === signature) return cached.issues;
+    const issues = [...base, ...crossing];
+    this.crossingCache.set(state, { base, signature, issues });
+    return issues;
+  }
+
+  private crossingIssues(region: number | null): PlanIssue[] {
+    const out: PlanIssue[] = [];
+    for (const crossing of this.crossings ?? []) {
+      if (crossing.missing.length === 0) continue;
+      const rows: number[] = [];
+      for (const owner of crossing.owners) {
+        const row = this.rows.find(owner.segment, owner.source);
+        if (row !== NO_ROW) rows.push(row);
+      }
+      const included =
+        region === null
+          ? rows.length > 0 && rows.every((row) => (this.regionsIn[row] ?? 0) === 0)
+          : rows.some((row) => this.isInside(region, row));
+      if (!included) continue;
+      const placements = rows.map((row) => this.rows.keyOf(row));
+      for (const message of crossing.missing) {
+        out.push({
+          rule: "crossingParts",
+          severity: region === null ? "warning" : "error",
+          placements,
+          message,
+          overhangMm: 0,
+          overhangShownMm: 0,
+          nearestTableMm: 0,
+          entirelyOffTables: false,
+          offTableMm2: 0,
+        });
+      }
+    }
+    return out;
+  }
+
+  private baseIssues(region: number): ReadonlyArray<PlanIssue> {
     return this.state(region).issueList(
       this.rows,
       this.trackIssues,
@@ -771,6 +838,7 @@ export class PlanEvaluation {
       if (!this.trackIssueInRegions(i)) found.push(trackIssue(WORLD_ORIGIN_REGION, track, i));
     }
     const kept = found.filter((issue) => LAYOUT_RULES.has(issue.rule)).map(asWarning);
+    kept.push(...this.crossingIssues(null));
     this.sandbox = kept.length === 0 ? NO_ISSUES : kept;
     this.sandboxAt = this.version;
     return this.sandbox;
@@ -1111,6 +1179,14 @@ export class PlanEvaluation {
   setTrackOverRoad(segment: number, sources: ReadonlySet<number>): boolean {
     if (sameMembers(this.trackOverRoad.get(segment) ?? NO_SOURCES, sources)) return false;
     this.trackOverRoad.set(segment, new Set(sources));
+    this.version++;
+    return true;
+  }
+
+  setCrossings(crossings: ReadonlyArray<PlanCrossing> | null): boolean {
+    if (JSON.stringify(this.crossings) === JSON.stringify(crossings)) return false;
+    this.crossings = crossings;
+    this.crossingVersion++;
     this.version++;
     return true;
   }

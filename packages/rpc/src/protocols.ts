@@ -13,7 +13,8 @@ export type BakeHelperHandoff =
 
 export type PlanWorkerRequest =
   | { readonly kind: "layout"; readonly module: WebAssembly.Module }
-  | { readonly kind: "judge"; readonly input: Float64Array };
+  | { readonly kind: "judge"; readonly input: Float64Array }
+  | { readonly kind: "crossings"; readonly input: Float64Array };
 
 export type PlanWorkerReply =
   | { readonly kind: "judged"; readonly output: Float64Array }

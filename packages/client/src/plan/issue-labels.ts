@@ -36,6 +36,8 @@ function issueLabel(issue: PlanIssue): string {
       return "overlaps";
     case "roadJoin":
       return "road doesn't join";
+    case "crossingParts":
+      return "missing crossing parts";
     case "bomMapping":
       return "no catalog id";
     case "realElements":

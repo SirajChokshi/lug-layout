@@ -18,6 +18,7 @@ pub mod model_studs;
 pub mod model_volumes;
 pub mod orientation;
 pub mod placed;
+pub mod plan_outline;
 pub mod plugin;
 pub mod pose;
 pub mod probes;
