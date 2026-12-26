@@ -1,9 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { EditorPage, TRACK_ITEM, isCurve, routeMiddle } from "./editor-page.ts";
-import { showStarters } from "./starter-walk.ts";
-
-const READY_TIMEOUT_MS = 150_000;
 
 const MY_TWIN_LINE_YARD = fileURLToPath(
   new URL("../../../packages/import/test-data/my-twin-line-yard.ldr", import.meta.url),
@@ -78,11 +75,7 @@ async function usersYardWithTheirTrain(editor: EditorPage): Promise<void> {
 test("Fit all in Play, with the library folded away, frames every placement of the Train loop starter on the open canvas clear of the panels, as Fit all in Build does", async ({
   page,
 }) => {
-  const editor = await EditorPage.open(page);
-  await editor.serveLdrawLibrary();
-  await showStarters(page);
-  await page.locator('.welcome [data-starter="train-loop"]').click();
-  await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
+  const editor = await EditorPage.openStarter(page, "train-loop");
 
   expect(await offCanvasInBuildThenPlay(editor)).toEqual({ build: [], play: [] });
 });

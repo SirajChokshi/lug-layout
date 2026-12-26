@@ -178,6 +178,7 @@ test("an oval held beside a laid oval lands as its outer loop where a crossover 
   await expect.poll(() => editor.toolHint()).toContain("Outer oval");
   await expect.poll(() => editor.toolHint()).not.toContain("refused");
   await page.mouse.click(beside.sx, beside.sy);
+  await expect.poll(async () => (await editor.laidTrack()).length).toBeGreaterThan(before.length);
   await editor.escape();
   const both = await editor.laidTrack();
   expect(both.length).toBeGreaterThan(before.length);
@@ -196,6 +197,11 @@ test("an oval held beside a laid oval lands as its outer loop where a crossover 
   await page.mouse.move(over.sx, over.sy);
   await expect.poll(() => editor.toolHint()).toContain("replaces 4 straights");
   await page.mouse.click(over.sx, over.sy);
+  await expect
+    .poll(async () =>
+      (await editor.laidTrack()).some((piece) => /^ldraw:7554[12]/u.test(piece.ref)),
+    )
+    .toBe(true);
   await editor.escape();
   expect(await editor.trackEnds()).toEqual([]);
   expect((await editor.laidTrack()).some((piece) => /^ldraw:7554[12]/u.test(piece.ref))).toBe(true);
@@ -225,6 +231,12 @@ test("an oval held beside a 9V loop carried by an imported model lands as that l
   for (const z of [200, -200, 400, -400, 600, -600, 800, -800, 1000, -1000, 1200, -1200]) {
     beside = await editor.screenOf({ x: 0, z });
     await page.mouse.move(beside.sx, beside.sy);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
     if ((await editor.toolHint()).includes("Outer oval")) break;
   }
   await expect.poll(() => editor.toolHint()).toContain("Outer oval");
@@ -262,6 +274,12 @@ test("an oval held beside an imported 9V loop off the lattice is refused, saying
   for (const z of [200, -200, 400, -400, 600, -600, 800, -800, 1000, -1000, 1200, -1200]) {
     beside = await editor.screenOf({ x: 0, z });
     await page.mouse.move(beside.sx, beside.sy);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        }),
+    );
     if ((await editor.toolHint()).includes(OFF_LATTICE_HINT)) break;
   }
   await expect.poll(() => editor.toolHint()).toContain(OFF_LATTICE_HINT);

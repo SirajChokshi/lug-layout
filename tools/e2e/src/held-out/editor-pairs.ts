@@ -219,6 +219,7 @@ export class EditorPath {
         throw new Error(`${what} didn't happen within ${WAIT_FRAME_LIMIT} frames`);
       }
       await this.frame();
+      if (done()) return;
       await new Promise((resolve) => setTimeout(resolve, LOAD_POLL_MS));
     }
   }
@@ -260,7 +261,15 @@ export class EditorPath {
     ) {
       if (performance.now() > deadline)
         throw new Error(`${item} didn't load within ${LOAD_TIMEOUT_MS} ms`);
-      await new Promise((resolve) => setTimeout(resolve, LOAD_POLL_MS));
+      await new Promise<void>((resolve) => {
+        const finish = (): void => {
+          clearTimeout(timer);
+          unsubscribe();
+          resolve();
+        };
+        const timer = setTimeout(finish, LOAD_POLL_MS);
+        const unsubscribe = this.editor.subscribe(finish);
+      });
     }
     for (
       let press = 0;

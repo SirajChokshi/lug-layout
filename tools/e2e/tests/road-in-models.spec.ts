@@ -191,27 +191,24 @@ test("a user's own car with a tile roof parks on a palette road plate with no re
 
 async function amberPixels(page: Page): Promise<number> {
   const png = await page.locator("canvas.scene").screenshot();
-  return page.evaluate(
-    async (bytes) => {
-      const bitmap = await createImageBitmap(
-        new Blob([new Uint8Array(bytes)], { type: "image/png" }),
-      );
-      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("no 2D canvas to read the scene back");
-      context.drawImage(bitmap, 0, 0);
-      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
-      let amber = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        const r = data[i] ?? 0;
-        const g = data[i + 1] ?? 0;
-        const b = data[i + 2] ?? 0;
-        if (r > 200 && g > 110 && g < 200 && b < 70) amber++;
-      }
-      return amber;
-    },
-    [...png],
-  );
+  return page.evaluate(async (bytes) => {
+    const bitmap = await createImageBitmap(
+      new Blob([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], { type: "image/png" }),
+    );
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("no 2D canvas to read the scene back");
+    context.drawImage(bitmap, 0, 0);
+    const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+    let amber = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i] ?? 0;
+      const g = data[i + 1] ?? 0;
+      const b = data[i + 2] ?? 0;
+      if (r > 200 && g > 110 && g < 200 && b < 70) amber++;
+    }
+    return amber;
+  }, png.toString("base64"));
 }
 
 test("open road edges are drawn while Show road joins is on in Build, around Market Street's tiles and a user's own street, and never in Play", async ({

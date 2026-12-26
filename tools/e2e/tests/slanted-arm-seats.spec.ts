@@ -1,6 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, STUD, type LatticePoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  STUD,
+  type HoverState,
+  type LatticePoint,
+  type ScreenPoint,
+} from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const FIGURE_AT: LatticePoint = { x: 0, z: 0 };
@@ -41,6 +47,15 @@ function usersFile(name: string, lines: ReadonlyArray<string>): string {
     ...lines,
     "",
   ].join("\n");
+}
+
+async function refusedArmHover(editor: EditorPage, point: ScreenPoint): Promise<HoverState> {
+  const { page } = editor;
+  await page.mouse.move(point.sx, point.sy);
+  await editor.hoverIn("assist");
+  await page.mouse.move(point.sx + 1, point.sy);
+  await page.mouse.move(point.sx, point.sy);
+  return editor.hoverIn("assist");
 }
 
 async function seatArm(
@@ -206,11 +221,7 @@ test("a user's own arm held half way round keeps that roll and is refused where 
   let refusedSeats = 0;
   for (let i = 0; i <= PROBE_STEPS; i++) {
     const point = await editor.screenOfPoint(x, box.maxY - SHOULDER_DEPTH - (i * STUD) / 4, z);
-    await page.mouse.move(point.sx, point.sy);
-    await page.waitForTimeout(700);
-    await page.mouse.move(point.sx + 1, point.sy);
-    await page.mouse.move(point.sx, point.sy);
-    const hover = await editor.hoverIn("assist");
+    const hover = await refusedArmHover(editor, point);
     const joints = hover.placement?.joints ?? 0;
     if (joints > 0) {
       expect(hover.placement?.accepted).toBe(false);
@@ -310,11 +321,7 @@ test("a user's own arm is refused beside a brick on the builder's own torso shou
   let refusedSeats = 0;
   for (let i = 0; i <= PROBE_STEPS; i++) {
     const point = await editor.screenOfPoint(x, box.maxY - SHOULDER_DEPTH - (i * STUD) / 4, z);
-    await page.mouse.move(point.sx, point.sy);
-    await page.waitForTimeout(700);
-    await page.mouse.move(point.sx + 1, point.sy);
-    await page.mouse.move(point.sx, point.sy);
-    const hover = await editor.hoverIn("assist");
+    const hover = await refusedArmHover(editor, point);
     const joints = hover.placement?.joints ?? 0;
     if (joints > 0) {
       expect(hover.placement?.accepted).toBe(false);
@@ -358,11 +365,7 @@ test("a user's own arm is refused where the head of the builder's own minifig to
   let refusedSeats = 0;
   for (let i = 0; i <= PROBE_STEPS; i++) {
     const point = await editor.screenOfPoint(x, box.maxY - SHOULDER_DEPTH - (i * STUD) / 4, z);
-    await page.mouse.move(point.sx, point.sy);
-    await page.waitForTimeout(700);
-    await page.mouse.move(point.sx + 1, point.sy);
-    await page.mouse.move(point.sx, point.sy);
-    const hover = await editor.hoverIn("assist");
+    const hover = await refusedArmHover(editor, point);
     const joints = hover.placement?.joints ?? 0;
     if (joints > 0) {
       expect(hover.placement?.accepted).toBe(false);
@@ -413,11 +416,7 @@ for (const inside of INSIDE_ARMS) {
     let refusedSeats = 0;
     for (let i = 0; i <= PROBE_STEPS; i++) {
       const point = await editor.screenOfPoint(x, box.maxY - SHOULDER_DEPTH - (i * STUD) / 4, z);
-      await page.mouse.move(point.sx, point.sy);
-      await page.waitForTimeout(700);
-      await page.mouse.move(point.sx + 1, point.sy);
-      await page.mouse.move(point.sx, point.sy);
-      const hover = await editor.hoverIn("assist");
+      const hover = await refusedArmHover(editor, point);
       const joints = hover.placement?.joints ?? 0;
       if (joints > 0) {
         expect(hover.placement?.accepted).toBe(false);
