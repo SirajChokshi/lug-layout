@@ -23,7 +23,8 @@ it("a pinned source cut off mid-body is refused with the reason instead of throw
       url: "https://sets.test/10277-1.mpd",
       sha256: "0".repeat(64),
     }),
-  ).resolves.toBe(
-    "its LDraw file couldn't be downloaded: the connection failed; check it and try again",
-  );
+  ).resolves.toEqual({
+    reason: "its LDraw file couldn't be downloaded: the connection failed; check it and try again",
+    transient: true,
+  });
 });
