@@ -1076,6 +1076,38 @@ it("fetches the meshes of the track a stored world has laid when it opens, and o
   expect(whenPicked.length).toBeGreaterThan(2);
 }, 120_000);
 
+it("keeps a click queued while a set loads when another pick begins, and places it once that set has loaded", async () => {
+  const { editor, backend } = await startEditor([PLACEABLE_SET], new BundleDirectoryFetcher());
+  const set = `omr:${PLACEABLE_SET}`;
+  placerNow(editor, backend)(set, 640, 640);
+  const queued = editor.snapshot().queuedPlacement;
+
+  const libraryPick = editor.pickLibraryModel({
+    name: "my-shed.ldr",
+    bytes: new TextEncoder().encode(
+      [
+        "0 My shed",
+        "0 Name: my-shed.ldr",
+        "0 Author: lug-layout test (a user's model written from official parts)",
+        "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+        "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat",
+        "",
+      ].join("\n"),
+    ),
+  });
+  const whileQueued = { queuedPlacement: editor.snapshot().queuedPlacement };
+  await settledChoice(editor);
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1));
+  const placed = editor.snapshot().placements;
+  await libraryPick;
+  await settledChoice(editor);
+
+  expect(queued).toMatchObject({ item: set });
+  expect(whileQueued.queuedPlacement).toMatchObject({ item: set });
+  expect(placed).toBe(1);
+  expect(editor.snapshot().queuedPlacement).toBeNull();
+}, 120_000);
+
 class RendererStartingOnCue extends HeadlessBackend {
   readonly cue = Promise.withResolvers<void>();
 
