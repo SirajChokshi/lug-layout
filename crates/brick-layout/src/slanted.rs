@@ -515,6 +515,7 @@ fn inside_mated(a: &SlantedConnector, b: &SlantedConnector, shapes: &[SnapShape]
 }
 
 const INSIDE_CELL_LDU: f64 = 32.0;
+const INSIDE_CELL_MAX_LDU: f64 = JOINT_REACH_LDU + 1.0;
 
 fn cell_of(origin: Vector, cell: f64) -> [i64; AXES] {
     origin.map(|v| (v / cell).floor() as i64)
@@ -527,7 +528,7 @@ pub fn open_connectors(all: Vec<SlantedConnector>, shapes: &[SnapShape]) -> Vec<
         .filter_map(|c| shapes.get(c.shape as usize))
         .map(|shape| shape.length() * 2.0)
         .fold(INSIDE_CELL_LDU, f64::max)
-        .min(JOINT_REACH_LDU);
+        .min(INSIDE_CELL_MAX_LDU);
     let mut cells: std::collections::HashMap<[i64; AXES], Vec<usize>> =
         std::collections::HashMap::new();
     for (i, connector) in all.iter().enumerate() {
