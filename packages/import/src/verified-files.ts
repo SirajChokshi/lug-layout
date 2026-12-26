@@ -79,11 +79,34 @@ export class VerifiedFiles {
     this.recentBytes = 0;
   }
 
+  async restore(file: string): Promise<boolean> {
+    const known = this.recent.get(file);
+    if (known !== undefined)
+      return known.then(
+        () => true,
+        () => false,
+      );
+    const digest = contentDigestOf(file);
+    if (digest === null) return false;
+    const hit = await this.cachedBytes(file, digest);
+    if (hit === undefined) return false;
+    if (!this.recent.has(file)) {
+      this.recent.set(file, Promise.resolve(hit));
+      this.keepRecent(hit.length);
+    }
+    return true;
+  }
+
+  private async cachedBytes(file: string, digest: string): Promise<Uint8Array | undefined> {
+    const hit = await this.cache.get(file);
+    return hit !== undefined && (await sha256Hex(hit)).startsWith(digest) ? hit : undefined;
+  }
+
   private async readAddressed(file: string): Promise<Uint8Array> {
     const digest = contentDigestOf(file);
     if (digest === null) throw new Error(`${file} is not content-addressed`);
-    const hit = await this.cache.get(file);
-    if (hit !== undefined && (await sha256Hex(hit)).startsWith(digest)) {
+    const hit = await this.cachedBytes(file, digest);
+    if (hit !== undefined) {
       this.cached++;
       return hit;
     }
