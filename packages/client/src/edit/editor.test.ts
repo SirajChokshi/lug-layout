@@ -21451,6 +21451,19 @@ it("drops the warning about a laid piece once Ctrl+Z takes the piece back, and g
   expect(redone).toMatchObject({ tone: laid.tone, title: laid.title, detail: laid.detail });
 }, 120_000);
 
+it("names each next piece the builder steps to right after a lay that left a warning", async () => {
+  const { editor } = await unsupportedLay();
+  const choices = editor.snapshot().track?.extend?.choices.map(({ kind }) => kind) ?? [];
+  const titles = choices.map(() => {
+    editor.cycleTrackChoice(1);
+    return toolHints(editor.snapshot()).title;
+  });
+
+  expect(choices).toEqual(expect.arrayContaining(["straight", "left", "right"]));
+  expect(titles).toEqual(titles.map(() => expect.stringMatching(/^Next/u)));
+  expect(new Set(titles).size).toBe(choices.length);
+}, 120_000);
+
 function importReport(
   fileName: string,
   instanceCount: number,

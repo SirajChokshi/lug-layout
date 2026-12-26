@@ -1630,7 +1630,7 @@ export class TrackEditSession implements ITrackEditSession {
     const track = this.trackWorld.drawing();
     if (!track || this.held || track.isDragging()) return null;
     const { extension } = track;
-    return extension.nextEntry() || extension.nextEnd() ? this.paint(track) : null;
+    return extension.nextEntry() || extension.nextEnd() ? this.showChoice(track) : null;
   }
 
   armNear(xLdu: number, zLdu: number): boolean {
@@ -1644,13 +1644,18 @@ export class TrackEditSession implements ITrackEditSession {
   cycleChoice(step: 1 | -1): TrackEditView | null {
     const track = this.trackWorld.drawing();
     if (!track || this.held || track.isDragging()) return null;
-    return track.extension.cycle(step) ? this.paint(track) : null;
+    return track.extension.cycle(step) ? this.showChoice(track) : null;
   }
 
   selectChoice(index: number): TrackEditView | null {
     const track = this.trackWorld.drawing();
     if (!track || this.held || track.isDragging()) return null;
-    return track.extension.select(index) ? this.paint(track) : null;
+    return track.extension.select(index) ? this.showChoice(track) : null;
+  }
+
+  private showChoice(track: TrackDrawing): TrackEditView | null {
+    this.clearLayOutcome();
+    return this.paint(track) ?? this.view();
   }
 
   selectDescent(): TrackEditView | null {
