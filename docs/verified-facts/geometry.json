@@ -878,6 +878,81 @@
       "arc": null
     },
     {
+      "part": "3229bc01",
+      "ends": [
+        {
+          "marker": "rail joints",
+          "x": -156.0722576129026,
+          "z": -15.371775677415599,
+          "outward": -2.9452431127404313,
+          "toleranceLdu": 0.000500001
+        },
+        {
+          "marker": "rail joints",
+          "x": 156.0722576129026,
+          "z": -15.371775677415599,
+          "outward": -0.196349540849362,
+          "toleranceLdu": 0.000500001
+        }
+      ],
+      "relative": [
+        {
+          "marker": "rail joints",
+          "xStuds": 0,
+          "zStuds": 0,
+          "headingSteps": 8,
+          "headingResidualDegrees": 0.00001496134950241148,
+          "toleranceLdu": 0.000500001,
+          "fieldSearch": {
+            "bestResidualLdu": 0.00020488590152467623,
+            "solutionCount": 1
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        {
+          "marker": "rail joints",
+          "xStuds": 15.307337294603592,
+          "zStuds": -3.0448186995485287,
+          "headingSteps": 15,
+          "headingResidualDegrees": 0.00001496134950241148,
+          "toleranceLdu": 0.000500001,
+          "fieldSearch": {
+            "bestResidualLdu": 0.00020488590152467623,
+            "solutionCount": 947
+          },
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "40",
+            "-40",
+            "0",
+            "0",
+            "0"
+          ]
+        }
+      ],
+      "outwardPointsAwayFromCentre": true,
+      "arc": {
+        "chordLdu": 312.1445152258052,
+        "turnSteps": -1,
+        "radiusFromChordLdu": 800,
+        "helpRotationPoint": null,
+        "endDistancesToHelpRotationPointLdu": null
+      }
+    },
+    {
       "part": "3240bc01",
       "ends": [
         {
@@ -950,55 +1025,73 @@
       "part": "3241ac01",
       "ends": [
         {
-          "marker": "end face in s/3241s01.dat",
-          "x": -156.0726,
-          "z": -15.3714,
-          "outward": -2.9452433738652415,
-          "toleranceLdu": 0.0026
+          "marker": "rail joints",
+          "x": -156.0722576129026,
+          "z": -15.371775677415599,
+          "outward": -2.9452431127404313,
+          "toleranceLdu": 0.000500001
         },
         {
-          "marker": "end face in s/3241s01.dat",
-          "x": 156.071986035,
-          "z": -15.37106513,
-          "outward": -0.19634922362088408,
-          "toleranceLdu": 0.003698252
+          "marker": "rail joints",
+          "x": 156.0722576129026,
+          "z": -15.371775677415599,
+          "outward": -0.196349540849362,
+          "toleranceLdu": 0.000500001
         }
       ],
       "relative": [
         {
-          "marker": "end face in s/3241s01.dat",
+          "marker": "rail joints",
           "xStuds": 0,
           "zStuds": 0,
           "headingSteps": 8,
-          "headingResidualDegrees": -0.000014961349579234453,
-          "toleranceLdu": 0.0026,
+          "headingResidualDegrees": 0.00001496134950241148,
+          "toleranceLdu": 0.000500001,
           "fieldSearch": {
-            "bestResidualLdu": 0,
-            "solutionCount": 27737
+            "bestResidualLdu": 0.00020488590152467623,
+            "solutionCount": 1
           },
-          "fieldCertified": false,
-          "coefficients": null
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
         },
         {
-          "marker": "end face in s/3241s01.dat",
-          "xStuds": 15.307344033529194,
-          "zStuds": -3.044802968479617,
+          "marker": "rail joints",
+          "xStuds": 15.307337294603592,
+          "zStuds": -3.0448186995485287,
           "headingSteps": 15,
-          "headingResidualDegrees": 0.00001817585290275758,
-          "toleranceLdu": 0.003698252,
+          "headingResidualDegrees": 0.00001496134950241148,
+          "toleranceLdu": 0.000500001,
           "fieldSearch": {
-            "bestResidualLdu": 0.0034749162628955332,
-            "solutionCount": 53058
+            "bestResidualLdu": 0.00020488590152467623,
+            "solutionCount": 947
           },
-          "fieldCertified": false,
-          "coefficients": null
+          "fieldCertified": true,
+          "coefficients": [
+            "0",
+            "0",
+            "0",
+            "40",
+            "-40",
+            "0",
+            "0",
+            "0"
+          ]
         }
       ],
       "outwardPointsAwayFromCentre": true,
       "arc": {
-        "chordLdu": 312.14458603517954,
+        "chordLdu": 312.1445152258052,
         "turnSteps": -1,
-        "radiusFromChordLdu": 800.0001814784393,
+        "radiusFromChordLdu": 800,
         "helpRotationPoint": null,
         "endDistancesToHelpRotationPointLdu": null
       }

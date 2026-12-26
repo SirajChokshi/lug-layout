@@ -1,10 +1,15 @@
-import type { KernelKit, LayoutKernel } from "./layout-kernel.ts";
+import type { KernelDescent, KernelDescentPlan, KernelKit, LayoutKernel } from "./layout-kernel.ts";
 
 export const TRACK_DRAG_FOLLOW = 0;
 export const TRACK_DRAG_STUDLESS = 1;
 export const TRACK_DRAG_BLOCKER = 3;
 export const TRACK_DRAG_COVERING = 4;
 export const TRACK_DRAG_PROJECT = 5;
+export const TRACK_DRAG_RAMP_KIT = 6;
+export const TRACK_DRAG_RAMP_BAND = 7;
+export const TRACK_DRAG_RAMP_DRAG = 8;
+export const TRACK_DRAG_RAMP_REST = 9;
+export const TRACK_DRAG_RAMP_END = 10;
 export const TRACK_DRAG_GOAL = 1;
 export const TRACK_DRAG_CLEARS = 2;
 export const TRACK_DRAG_BOX = 4;
@@ -21,6 +26,12 @@ export function askedFrame<Frame>(frames: ReadonlyArray<Frame>, index: number): 
 
 const INITIAL_WORDS = 256;
 const INITIAL_FLOATS = 512;
+
+const seamKits = new WeakMap<object, (kit: number) => void>();
+
+export function bindSeamKit(owner: object, bind: (kit: number) => void): void {
+  seamKits.set(owner, bind);
+}
 
 export class TrackDrag {
   private words = new Uint32Array(INITIAL_WORDS);
@@ -56,9 +67,13 @@ export class TrackDrag {
 
   kit(owner: object, kit: () => KernelKit): number {
     const known = this.kits.get(owner);
-    if (known !== undefined) return known;
+    if (known !== undefined) {
+      seamKits.get(owner)?.(known);
+      return known;
+    }
     const handle = this.kernel.trackKitNew(kit());
     this.kits.set(owner, handle);
+    seamKits.get(owner)?.(handle);
     this.kitsReleased.register(owner, handle);
     return handle;
   }
@@ -81,8 +96,7 @@ export class TrackDrag {
   }
 
   floatSpace(count: number): Float64Array {
-    if (this.floats.length < count)
-      this.floats = new Float64Array(Math.max(count, this.floats.length * 2));
+    if (this.floats.length < count) this.floats = new Float64Array(count * 2);
     return this.floats;
   }
 
@@ -130,6 +144,10 @@ export class TrackDrag {
       this.floats,
       floatCount,
     );
+  }
+
+  descent(descent: KernelDescent): KernelDescentPlan | null {
+    return this.kernel.trackDescent(descent);
   }
 
   step(handle: number): number {
@@ -184,18 +202,79 @@ export class TrackDrag {
     return this.pair[0] ?? 0;
   }
 
+  private readonly followedDone: {
+    count: number;
+    progressLdu: Float64Array;
+    blocked: number;
+    blocker: number;
+    joined: boolean;
+  }[] = [];
+  private followedAt = 0;
+
   followed(status: number, out: Int32Array) {
     if (status !== TRACK_DRAG_DONE) throw new Error(`the layout module answered ${status}`);
     const count = out[0] ?? 0;
-    const progressLdu = new Float64Array(count + 1);
+    this.followedAt = (this.followedAt + 1) % FOLLOWED_RUNS;
+    let done = this.followedDone[this.followedAt];
+    if (done === undefined) {
+      done = {
+        count,
+        progressLdu: new Float64Array(count + 1),
+        blocked: -1,
+        blocker: -1,
+        joined: false,
+      };
+      this.followedDone[this.followedAt] = done;
+    }
+    done.count = count;
+    if (done.progressLdu.length !== count + 1) done.progressLdu = new Float64Array(count + 1);
+    const progressLdu = done.progressLdu;
     for (let i = 0; i <= count; i++) progressLdu[i] = this.floatAt(out, 4 + count + 2 * i);
-    return {
-      count,
-      progressLdu,
-      blocked: out[1] ?? -1,
-      blocker: out[2] ?? -1,
-      joined: out[3] === 1,
-    };
+    done.blocked = out[1] ?? -1;
+    done.blocker = out[2] ?? -1;
+    done.joined = out[3] === 1;
+    return done;
+  }
+
+  poseNumbers(position: ArrayLike<bigint | number>): Float64Array {
+    let known = poseNumbers.get(position);
+    if (known === undefined) {
+      known = new Float64Array(8);
+      for (let k = 0; k < 8; k++) known[k] = Number(position[k] ?? 0);
+      poseNumbers.set(position, known);
+    }
+    return known;
+  }
+
+  private readonly runs: {
+    moves: ReadonlyArray<unknown>;
+    progressLdu: Float64Array;
+    blocked: unknown;
+    blocker: number;
+    joined: boolean;
+  }[] = [];
+  private runAt = 0;
+
+  followedRun<Move>(): {
+    moves: ReadonlyArray<Move>;
+    progressLdu: Float64Array;
+    blocked: Move | null;
+    blocker: number;
+    joined: boolean;
+  } {
+    this.runAt = (this.runAt + 1) % FOLLOWED_RUNS;
+    let run = this.runs[this.runAt];
+    if (run === undefined) {
+      run = {
+        moves: [],
+        progressLdu: new Float64Array(0),
+        blocked: null,
+        blocker: -1,
+        joined: false,
+      };
+      this.runs[this.runAt] = run;
+    }
+    return run as never;
   }
 
   scanned(status: number, out: Int32Array) {
@@ -207,8 +286,19 @@ export class TrackDrag {
     return Array.from({ length: 8 }, (_unused, k) => BigInt(this.floatAt(out, 2 + 2 * k)));
   }
 
+  private outView: Int32Array = new Int32Array(0);
+  private outBuffer: ArrayBufferLike = this.outView.buffer;
+  private outStart = -1;
+
   out(): Int32Array {
-    return this.kernel.trackOut();
+    const ints = this.kernel.trackDragInts();
+    const start = this.kernel.trackDragStart();
+    if (ints.buffer !== this.outBuffer || start !== this.outStart) {
+      this.outBuffer = ints.buffer;
+      this.outStart = start;
+      this.outView = ints.subarray(start);
+    }
+    return this.outView;
   }
 
   floatAt(out: Int32Array, at: number): number {
@@ -226,6 +316,8 @@ export function stageTrackCoefficients(
   for (let k = 0; k < 8; k++) out[at + k] = Number(value[k] ?? 0);
 }
 
+const poseNumbers = new WeakMap<object, Float64Array>();
+
 const drags = new WeakMap<LayoutKernel, TrackDrag>();
 
 export function installTrackDrag(kernel: LayoutKernel): void {
@@ -239,6 +331,7 @@ export function trackDragOf(kernel: LayoutKernel): TrackDrag {
 }
 
 const NO_OBSTACLE = -1;
+const FOLLOWED_RUNS = 8;
 const BOX_FLOATS = 4;
 
 export class ClearanceMirror {
