@@ -408,8 +408,12 @@ describe("the whole plan sheet", () => {
         verdict: {
           ...SHEET.verdict,
           problems: [
-            { severity: "warning", message: "2 parts have no BrickLink id.", numbers: [] },
-            { severity: "error", message: "Open end at (40 mm, 96 mm) on the curve", numbers: [2] },
+            { severity: "warning", message: "2 parts have no BrickLink id.", placements: [] },
+            {
+              severity: "error",
+              message: "Open end at (40 mm, 96 mm) on the curve",
+              placements: SHEET.placements.slice(1),
+            },
           ],
         },
       }),
