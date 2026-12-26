@@ -2790,6 +2790,7 @@ export class WorldSession implements IWorldSession {
     const worlds = await this.repository.list();
     const kits = await this.readableKits();
     this.savedVersions = id === null ? [] : await this.readableVersions(id);
+    this.dropDeletedComparison();
     this.update({ worlds, kits });
   }
 
@@ -3079,6 +3080,7 @@ export class WorldSession implements IWorldSession {
         this.reloadsQueued.delete(lease);
         if (this.lease !== lease || !this.state.readOnly) return;
         await this.loadWorld(id, "reloaded");
+        await this.listVersions(id);
       },
       true,
       false,
@@ -3151,6 +3153,7 @@ export class WorldSession implements IWorldSession {
     plans: PlanState,
     held: NextLease | null,
   ): void {
+    const sameWorld = current.id !== null && this.current?.id === current.id;
     this.events.restore(event);
     this.current = current;
     this.undoHistoryKept = null;
@@ -3175,7 +3178,11 @@ export class WorldSession implements IWorldSession {
     this.openingModels = null;
     this.libraryModels = null;
     this.openedWhenIn = null;
-    this.savedVersions = [];
+    if (!sameWorld) {
+      this.savedVersions = [];
+      this.comparedVersion = null;
+      void this.editedWorld().compareWith(null);
+    }
     this.update({
       fileError: null,
       opening: null,
@@ -3183,9 +3190,6 @@ export class WorldSession implements IWorldSession {
       storageWarnings: [],
       savedElsewhere: false,
     });
-    this.comparedVersion = null;
-    void this.editedWorld().compareWith(null);
-    if (current.id !== null) void this.listVersions(current.id);
     if (current.newerStations !== null) {
       const refusal = newerStationsText(current.newerStations);
       this.update({ readOnly: true, fileError: refusal });
@@ -3206,6 +3210,8 @@ export class WorldSession implements IWorldSession {
       );
       if (this.current?.id !== id) return;
       if (reloaded) {
+        await this.listVersions(id);
+        if (this.current?.id !== id) return;
         this.update({ readOnly: !this.lease?.exclusive });
       } else {
         this.holdNewerSave(current);
@@ -4297,7 +4303,16 @@ export class WorldSession implements IWorldSession {
     const versions = await this.readableVersions(id);
     if (this.current?.id !== id) return;
     this.savedVersions = versions;
+    this.dropDeletedComparison();
     this.update({});
+  }
+
+  private dropDeletedComparison(): void {
+    const compared = this.comparedVersion;
+    if (compared !== null && !this.savedVersions.some((saved) => saved.version === compared)) {
+      this.comparedVersion = null;
+      void this.editedWorld().compareWith(null);
+    }
   }
 
   saveVersion(name: string): Promise<boolean> {
