@@ -56527,6 +56527,26 @@ describe("names and owners", () => {
         unnamed: "Group 1",
         owner: null,
         mixedOwners: false,
+        groupMembers: {
+          owner: null,
+          mixed: true,
+          members: expect.arrayContaining([
+            {
+              owner: maria.value,
+              inherits: false,
+              nestedGroup: null,
+              models: [{ name: "Maria's cottage", count: 1 }],
+              track: 0,
+            },
+            {
+              owner: null,
+              inherits: true,
+              nestedGroup: null,
+              models: [{ name: cottageLabel, count: 1 }],
+              track: 0,
+            },
+          ]),
+        },
       },
       groupLabelled: {
         labels: {
@@ -56535,11 +56555,160 @@ describe("names and owners", () => {
           unnamed: "Maria's street",
           owner: maria.value,
           mixedOwners: false,
+          groupMembers: {
+            owner: maria.value,
+            mixed: false,
+            members: expect.arrayContaining([
+              {
+                owner: maria.value,
+                inherits: false,
+                nestedGroup: null,
+                models: [{ name: "Maria's cottage", count: 1 }],
+                track: 0,
+              },
+              {
+                owner: maria.value,
+                inherits: true,
+                nestedGroup: null,
+                models: [{ name: cottageLabel, count: 1 }],
+                track: 0,
+              },
+            ]),
+          },
         },
         undo: 'name and owner of group "Maria\'s street"',
         groups: [{ id: 0, name: "Maria's street", owner: maria.value }],
       },
     });
+  }, 240_000);
+
+  it("shows the owners of a group's imported models and laid track, and changes only the group owner while members keep their own", async () => {
+    const { editor, backend, container } = await startImportingEditor();
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 200, 400]) await place(cottage, x, 0);
+    for (const z of [40, 60]) {
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [-24 * STUD, z * STUD], [24 * STUD, z * STUD]);
+      editor.chooseItem(null);
+    }
+    const [alice, bob, carol] = ["Alice", "Bob", "Carol"].map((name) => {
+      const added = roster.add(name);
+      if (!added.ok) throw new Error(`${name} wasn't added`);
+      return added.value;
+    });
+    if (alice === undefined || bob === undefined || carol === undefined)
+      throw new Error("the builders weren't added");
+
+    const firstTrack = () =>
+      boxSelect(editor, backend, [-30 * STUD, 35 * STUD], [30 * STUD, 45 * STUD]);
+    const all = () => boxSelect(editor, backend, [-40 * STUD, -10 * STUD], [40 * STUD, 70 * STUD]);
+    const shown = () => {
+      const labels = editor.snapshot().selection?.labels;
+      return {
+        target: labels?.target,
+        group: labels?.owner,
+        members: labels?.groupMembers?.owner,
+        mixed: labels?.groupMembers?.mixed,
+      };
+    };
+    const holdings = () =>
+      [alice, bob, carol].map(
+        (builder) => editor.builderHoldings().get(builder) ?? { models: 0, track: 0 },
+      );
+    const stored = () => {
+      const { placements, laidTrack } = editor.dump();
+      return {
+        models: placements.owner.map((owner) => owner ?? null),
+        track: laidTrack.map((piece) => ({ owner: piece.owner ?? null, group: piece.group })),
+      };
+    };
+
+    selectAt(editor, backend, 0, 0);
+    editor.labelSelection({ name: "Alice's cottage", owner: alice }, 0);
+    firstTrack();
+    editor.labelSelection({ owner: alice }, 0);
+    toggleAt(editor, backend, [0, 0]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Alice's yard" }, 0);
+    const shared = shown();
+
+    selectAt(editor, backend, 200, 0);
+    editor.labelSelection({ owner: bob }, 0);
+    toggleAt(editor, backend, [400, 0]);
+    editor.groupSelection(0);
+    editor.labelSelection({ name: "Bob's yard", owner: bob }, 0);
+
+    all();
+    editor.groupSelection(0);
+    const mixed = shown();
+    const before = stored();
+    const initialHoldings = holdings();
+    const firstCount = editor.dump().laidTrack.filter((piece) => piece.owner === alice).length;
+    const secondCount = editor.dump().laidTrack.length - firstCount;
+
+    editor.labelSelection({ owner: carol }, 0);
+    const changed = shown();
+    const changedHoldings = holdings();
+    const after = stored();
+    const details = editor.snapshot().selection?.labels?.groupMembers?.members;
+    editor.undo(0);
+    all();
+    const undone = shown();
+    editor.redo(0);
+    all();
+    const redone = shown();
+    editor.labelSelection({ owner: null }, 0);
+    const cleared = shown();
+
+    expect(firstCount).toBeGreaterThan(0);
+    expect(secondCount).toBeGreaterThan(0);
+    expect(shared).toEqual({ target: "group", group: null, members: alice, mixed: false });
+    expect(mixed).toEqual({ target: "group", group: null, members: null, mixed: true });
+    expect(changed).toEqual({ target: "group", group: carol, members: null, mixed: true });
+    expect(after).toEqual(before);
+    expect(initialHoldings).toEqual([
+      { models: 1, track: firstCount },
+      { models: 2, track: 0 },
+      { models: 0, track: 0 },
+    ]);
+    expect(changedHoldings).toEqual([
+      { models: 1, track: firstCount },
+      { models: 2, track: 0 },
+      { models: 0, track: secondCount },
+    ]);
+    expect(details).toEqual(
+      expect.arrayContaining([
+        {
+          owner: alice,
+          inherits: false,
+          nestedGroup: null,
+          models: [{ name: "Alice's cottage", count: 1 }],
+          track: firstCount,
+        },
+        expect.objectContaining({
+          owner: bob,
+          inherits: false,
+          nestedGroup: "Bob's yard",
+        }),
+        {
+          owner: carol,
+          inherits: true,
+          nestedGroup: null,
+          models: [],
+          track: secondCount,
+        },
+      ]),
+    );
+    expect(undone).toEqual(mixed);
+    expect(redone).toEqual(changed);
+    expect(cleared).toEqual(mixed);
+    expect(holdings()).toEqual(initialHoldings);
   }, 240_000);
 
   it("keeps every chosen model selected when an owner is set for all of them and one already has that owner", async () => {

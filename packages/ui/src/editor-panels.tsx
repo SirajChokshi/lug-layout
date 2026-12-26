@@ -703,6 +703,7 @@ function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
         owner={labels.owner}
         mixed={labels.mixedOwners}
         fromGroup={labels.fromGroup === true}
+        {...(labels.groupMembers ? { groupMembers: labels.groupMembers } : {})}
         disabled={disabled}
         onChange={(owner, timeStamp) => editor.labelSelection({ owner }, timeStamp)}
       />
