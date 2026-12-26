@@ -32540,6 +32540,56 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
   });
 }, 120_000);
 
+it("a nudge, a turn or a group leaves the world's parts list as it was and updates the lists of the places it moved in, while a placed, deleted, restored or laid piece updates the world's too", async () => {
+  const userModel = "brick-2x4";
+  const { editor, backend, catalog, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [userModel],
+  );
+  const boms = container.get(BOM_SERVICE);
+  const brick = `omr:${userModel}`;
+  await loadCatalogItem(catalog, brick);
+  const place = placer(editor, backend);
+  await place(brick, 300, 300);
+  await place(brick, -2000, 0);
+  const updatedBy = async (edit: () => unknown) => {
+    const before = [editor.bomRevision("world"), editor.bomRevision("region")];
+    const listed = await boms.billOfMaterials(editor, { kind: "world" });
+    await edit();
+    const after = [editor.bomRevision("world"), editor.bomRevision("region")];
+    const recounted = await boms.billOfMaterials(editor, { kind: "world" });
+    return {
+      world: before[0] !== after[0],
+      region: before[1] !== after[1],
+      recount: JSON.stringify(recounted) !== JSON.stringify(listed),
+    };
+  };
+  selectAt(editor, backend, 300, 300);
+  const moved = {
+    nudge: await updatedBy(() => editor.moveSelectionBy(20 * STUD_LDU, 0, 0)),
+    turn: await updatedBy(() => editor.rotate(0)),
+    undo: await updatedBy(() => editor.undo(0)),
+  };
+  editor.selectAll();
+  const grouped = await updatedBy(() => editor.groupSelection(0));
+  selectAt(editor, backend, -2000, 0);
+  const counted = {
+    deleted: await updatedBy(() => editor.deleteSelection(0)),
+    restored: await updatedBy(() => editor.undo(0)),
+    placed: await updatedBy(() => place(brick, -4000, 0)),
+    laid: await updatedBy(() => place(`${TRACK_PIECE_PREFIX}${TRACK_STRAIGHT}`, 4000, 4000)),
+  };
+
+  const kept = { world: false, region: true, recount: false };
+  const updated = { world: true, region: true, recount: true };
+  expect({ moved, grouped, counted }).toEqual({
+    moved: { nudge: kept, turn: kept, undo: kept },
+    grouped: kept,
+    counted: { deleted: updated, restored: updated, placed: updated, laid: updated },
+  });
+}, 120_000);
+
 it("a selection change leaves the world, region and plan parts lists as they were, and a layout edit updates every list", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog } = await startEditor([], new BundleDirectoryFetcher(), [
