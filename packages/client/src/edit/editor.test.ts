@@ -3002,10 +3002,12 @@ it("buys the obsolete minifig hips and legs of a user's own file under the numbe
   });
 }, 240_000);
 
-async function saveShiftedPivot(gear: IRunningGear, model: string): Promise<string | null> {
-  gear.select(model, 0);
+async function saveShiftedPivot(gear: IRunningGear, label: string): Promise<string | null> {
+  const model = gear.snapshot().models.find((shown) => shown.label.startsWith(label));
+  if (!model) throw new Error(`${label} isn't listed`);
+  gear.select(model.sha256, 0);
   const pivot = gear.snapshot().view?.pivots[0];
-  if (!pivot) throw new Error(`${model} has no bogie pivot`);
+  if (!pivot) throw new Error(`${label} has no bogie pivot`);
   gear.setPivot(0, pivot[0] + PIVOT_SHIFT_LDU, pivot[2]);
   await gear.save();
   return gear.snapshot().error;
@@ -3157,6 +3159,26 @@ it("stops a train driven at an open end short of it, as at a buffer stop, saying
   });
 }, 120_000);
 
+it("runs two different files of one name each on its own running gear", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([], 400, new InThreadSim());
+  const flatbed = await importUserFile(editor, MY_WAGONS_FILE, await readFile(MY_FLATBED));
+  const place = placer(editor, backend);
+  await place(wagons, 0, 0);
+  await place(flatbed, -100, 1600);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+
+  await play.start();
+  const trains = play.snapshot().trains.map((train) => train.vehicles);
+  const offered = container
+    .get(RUNNING_GEAR)
+    .snapshot()
+    .models.map((model) => model.vehicles);
+  play.stop();
+
+  expect({ trains, offered }).toEqual({ trains: [2, 1], offered: [2, 1] });
+}, 240_000);
+
 it("runs every train on the rails, imported ones included, from exactly where each stands on its saved running gear, two cars of one file as one coupled consist, each standing still until its throttle opens and then setting off forward at 10 studs/s, takes the throttle to whichever train is clicked on the table, and stands them back there when Play stops", async () => {
   const sim = new InThreadSim();
   const overrides = new MemoryOverrideStore();
@@ -3194,7 +3216,7 @@ it("runs every train on the rails, imported ones included, from exactly where ea
   const gear = container.get(RUNNING_GEAR);
   await vi.waitFor(() => expect(gear.snapshot().models).toHaveLength(3));
   const detected = standingPoses(backend);
-  const saveError = await saveShiftedPivot(gear, LOCOMOTIVE.slice(4));
+  const saveError = await saveShiftedPivot(gear, LOCOMOTIVE_NAME);
   await vi.waitFor(() => expect(sameStanding(standingPoses(backend), detected)).toBe(false));
   const parked = standingPoses(backend);
   const play = container.get(TRAIN_PLAY);
