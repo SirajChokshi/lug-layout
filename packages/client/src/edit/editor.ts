@@ -3337,6 +3337,7 @@ interface CancellableImport {
 
 interface LayoutImportBatch extends CancellableImport {
   readonly stopped: Promise<never>;
+  readonly mapModels: Set<string>;
 }
 
 async function layoutWait<T>(batch: LayoutImportBatch, work: PromiseLike<T> | T): Promise<T> {
@@ -9031,6 +9032,7 @@ export class Editor implements IEditor, IEditedWorld {
     const batch: LayoutImportBatch = {
       cancelled: false,
       stopped,
+      mapModels: new Set(),
       stop: () => reject(new ImportCancelled()),
     };
     this.layoutFiles = new ImportFileTally((progress) => {
@@ -9227,10 +9229,15 @@ export class Editor implements IEditor, IEditedWorld {
       throw new Error(this.state.fileError ?? "a new world couldn't be made");
     }
     const made = this.state.world?.id ?? null;
+    const madeName = this.state.world?.name ?? "";
     try {
       return await this.landedBlueBrick(file, layout, batch);
     } catch (error: unknown) {
-      if (this.state.world?.id === made && this.session.blank()) {
+      if (
+        this.state.world?.id === made &&
+        (await this.session.blank(madeName, batch.mapModels)) &&
+        this.state.world?.id === made
+      ) {
         await this.backToWorld(left, made);
       }
       throw error;
@@ -9529,6 +9536,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutFiles?.piece(),
     );
     if (added.kind === "refused") return { kind: "refused", entry, reason: added.reason };
+    batch.mapModels.add(added.item);
     await layoutWait(batch, this.studsLanding.get(added.item));
     const refId = this.catalog.itemRefId(added.item);
     if (refId === null) throw new Error(`${added.item} isn't in the catalog`);

@@ -671,7 +671,7 @@ export interface IWorldFiles {
 export interface IWorldSession extends IWorldFiles {
   ldrawExportHeader(): Promise<LdrawExportHeader>;
   view(): WorldSessionView;
-  blank(): boolean;
+  blank(name: string, mapModels: ReadonlySet<string>): Promise<boolean>;
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
   start(edited: IEditedWorld, bundleVersion: string): Promise<void>;
@@ -5429,10 +5429,16 @@ export class WorldSession implements IWorldSession {
     return this.savesAsNew(saved, FIRST_WORLD_NAME) ? current.id : null;
   }
 
-  blank(): boolean {
-    if (this.current === null) return false;
-    const { models: _models, ...saved } = this.persisted(this.current).manifest;
-    return this.savesAsNew(saved, this.current.name);
+  async blank(name: string, mapModels: ReadonlySet<string>): Promise<boolean> {
+    const current = this.current;
+    if (current === null) return false;
+    if (current.id !== null && (await this.mayHaveVersions(current.id))) return false;
+    if (this.current === null || this.current.id !== current.id) return false;
+    const { models = [], ...saved } = this.persisted(this.current).manifest;
+    return (
+      models.every((model) => mapModels.has(`${IMPORT_REF_PREFIX}${model}`)) &&
+      this.savesAsNew(saved, name)
+    );
   }
 
   private savesAsNew(saved: WorldManifestV2, name: string): boolean {
