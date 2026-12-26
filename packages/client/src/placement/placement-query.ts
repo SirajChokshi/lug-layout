@@ -343,6 +343,10 @@ export class PlacementQuery<Group> {
     this.cell.forget();
   }
 
+  trainsChanged(): void {
+    this.cell.forget();
+  }
+
   propose(subject: PlacementSubject, input: GestureInput, startedMs: number): void {
     const window = this.window;
     searchWindow(input, window);

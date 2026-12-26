@@ -9045,7 +9045,7 @@ function poseOfPlacement({
   return { x, z, yPlates, rot };
 }
 
-function servingPinnedOmrFiles() {
+function servingPinnedOmrFiles(arrived: Promise<void> = Promise.resolve()) {
   const network = globalThis.fetch;
   return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
@@ -9053,6 +9053,7 @@ function servingPinnedOmrFiles() {
     if (url.hostname !== "raw.githubusercontent.com" || !file.endsWith(".mpd")) {
       return network(input, init);
     }
+    await arrived;
     return new Response(new Uint8Array(await readFile(new URL(file, PINNED_OMR_FILES))));
   });
 }
@@ -9730,6 +9731,113 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
       pinned.mockRestore();
     }
   }, 480_000);
+});
+
+function selectFirstPieceOf(
+  editor: IEditor,
+  backend: AimedBackend,
+  placed: { readonly x: number; readonly z: number },
+  set: string,
+): void {
+  const onSet = [0, 100, -100, 200, -200]
+    .flatMap((dx) =>
+      [0, 100, -100, 200, -200].map((dz) => ({ x: placed.x + dx, z: placed.z + dz })),
+    )
+    .find((point) => {
+      editor.chooseItem(null);
+      clickGround(editor, backend, point.x, point.z);
+      return editor.snapshot().selection !== null;
+    });
+  if (!onSet) throw new Error(`no point selects ${set}`);
+  if (editor.snapshot().selection?.primary.kind !== "model") {
+    clickGround(editor, backend, onSet.x, onSet.z);
+  }
+  const whole = editor.snapshot().selection?.primary;
+  const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
+  editor.selectInAssembly(first ?? -1);
+}
+
+describe("a world asked for while a set's pinned file downloads for a piece to come out of the set", () => {
+  it.each([
+    { when: "has opened before the file arrives", fileFirst: false },
+    { when: "is still opening when the file arrives", fileFirst: true },
+  ])(
+    "keeps the file out of a world that $when, and in the set's world once the piece comes out there",
+    async ({ fileFirst }) => {
+      const set = "2150-1";
+      declarePinnedSetParts(set);
+      const arrived = Promise.withResolvers<void>();
+      const pinned = servingPinnedOmrFiles(arrived.promise);
+      try {
+        const repository = new MemoryRepository();
+        const { editor, backend, catalog, container } = await startSeatingEditor(repository, [set]);
+        const item = `omr:${set}`;
+        await loadCatalogItem(catalog, item);
+        await settledPlacer(editor, backend)(item, 0, 0);
+        editor.chooseItem(null);
+        const [placed] = placedRefs(editor);
+        if (!placed) throw new Error(`${set} wasn't placed`);
+        const setsWorld = editor.snapshot().world?.id ?? "";
+        const yourModels = (): ReadonlyArray<string> =>
+          editor
+            .snapshot()
+            .catalog.filter(({ id }) => id.startsWith("import:"))
+            .map(({ label }) => label);
+        const keptByWorld = async () => {
+          await editor.saveWorld();
+          return Object.fromEntries(
+            await Promise.all(
+              (await repository.list()).map(async ({ id, name }) => {
+                const read = await repository.read(id);
+                return [name, read.ok ? (read.value.manifest.models ?? []) : null];
+              }),
+            ),
+          );
+        };
+        const created = Promise.withResolvers<void>();
+        const create = repository.create.bind(repository);
+        const creating = vi.spyOn(repository, "create").mockImplementation(async (...world) => {
+          await created.promise;
+          return create(...world);
+        });
+        const handedOver = vi.spyOn(container.get(WORLD_SESSION), "addModelFile");
+        const downloading = (): boolean =>
+          pinned.mock.calls.some(([asked]) => String(asked).endsWith(".mpd"));
+        selectFirstPieceOf(editor, backend, placed, set);
+
+        const comingOut = editor.takeOutSelected(0);
+        await vi.waitFor(() => expect(downloading()).toBe(true), { timeout: 120_000 });
+        const opening = editor.newWorld("Second");
+        await vi.waitFor(() => expect(creating).toHaveBeenCalled(), { timeout: 120_000 });
+        if (fileFirst) arrived.resolve();
+        await vi.waitFor(() => expect(handedOver.mock.calls.length > 0).toBe(fileFirst), {
+          timeout: 120_000,
+        });
+        created.resolve();
+        await opening;
+        arrived.resolve();
+        const [abandoned] = await Promise.allSettled([comingOut]);
+        const second = {
+          world: editor.snapshot().world?.name,
+          yourModels: yourModels(),
+          kept: await keptByWorld(),
+        };
+        await editor.openWorld(setsWorld);
+        selectFirstPieceOf(editor, backend, placed, set);
+        const tookOut = await editor.takeOutSelected(0);
+
+        expect({ abandoned, second, tookOut, kept: await keptByWorld() }).toEqual({
+          abandoned: { status: "fulfilled", value: false },
+          second: { world: "Second", yourModels: [], kept: { "World 1": [], Second: [] } },
+          tookOut: true,
+          kept: { "World 1": [expect.stringMatching(/^[0-9a-f]{64}$/u)], Second: [] },
+        });
+      } finally {
+        pinned.mockRestore();
+      }
+    },
+    480_000,
+  );
 });
 
 const MY_BRICK_PLATFORM = "my-brick-platform.mpd";
@@ -21126,6 +21234,100 @@ it("cancels an import still waiting on a part mesh from the part bundle once its
   });
 }, 120_000);
 
+it("leaves in a builder's hand what they picked up while their file was still importing, a baseplate when the import is then refused and the ruler when it finishes, and lists the file in Your models", async () => {
+  const fetcher = new PlateMeshFetcher();
+  fetcher.held = Promise.withResolvers<void>();
+  const { editor } = await startPlateHutEditor(fetcher);
+  const hand = () => {
+    const { mode, activeItem } = editor.snapshot();
+    return { mode, activeItem };
+  };
+
+  const refusing = editor.importModelFiles(plateHut());
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(1));
+  editor.chooseItem(BASEPLATE);
+  fetcher.held.resolve();
+  const refused = await refusing;
+  await refused.reported;
+  const afterRefusal = { offered: refused.offered, hand: hand() };
+  fetcher.refusing = false;
+  fetcher.held = Promise.withResolvers<void>();
+  const finishing = editor.retryImport();
+  await vi.waitFor(() => expect(fetcher.plateFetches).toBe(2));
+  editor.setMeasuring(true);
+  fetcher.held.resolve();
+  const finished = await finishing;
+  await finished.reported;
+
+  expect({
+    afterRefusal,
+    afterImport: {
+      offered: finished.offered,
+      held: finished.held,
+      hand: hand(),
+      inYourModels: editor
+        .snapshot()
+        .catalog.filter((item) => item.id.startsWith("import:"))
+        .map((item) => item.label),
+    },
+  }).toEqual({
+    afterRefusal: { offered: 0, hand: { mode: "place", activeItem: BASEPLATE } },
+    afterImport: {
+      offered: 1,
+      held: null,
+      hand: { mode: "measure", activeItem: null },
+      inYourModels: ["my-plate-hut.ldr"],
+    },
+  });
+}, 120_000);
+
+it("leaves in a builder's hand what they picked up while a library part, or a piece of their own file, that they picked first was still loading: a baseplate, then the copy of it they carry, with the part and the piece both listed", async () => {
+  const { editor, backend } = await startImportingEditor(undefined, [], pinnedMirror);
+  const depot = await importUserFile(
+    editor,
+    "my-depot.mpd",
+    new TextEncoder().encode(
+      [
+        "0 FILE my-depot.mpd",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-cart.ldr",
+        "1 16 0 0 80 1 0 0 0 1 0 0 0 1 my-wall.ldr",
+        "0 FILE my-cart.ldr",
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "0 FILE my-wall.ldr",
+        "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+        "",
+      ].join("\n"),
+    ),
+  );
+
+  const brick = editor.pickLibraryModel({
+    name: "3004 Brick 1 x 2 in Red.ldr",
+    bytes: new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat\n"),
+  });
+  editor.chooseItem(BASEPLATE);
+  const part = await brick;
+  const afterPart = { picked: part.kind, held: editor.snapshot().activeItem };
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  selectAt(editor, backend, 0, 0);
+  editor.copySelection();
+  const cart = editor.pickSetPiece(depot, "my-cart.ldr");
+  editor.pasteClipboard();
+  const piece = await cart;
+  const { gesture, activeItem, catalog } = editor.snapshot();
+
+  expect({
+    afterPart,
+    afterPiece: { picked: piece.kind, carried: gesture?.kind, held: activeItem },
+    listed: [part, piece].map(
+      (outcome) => outcome.kind === "added" && catalog.some((item) => item.id === outcome.item),
+    ),
+  }).toEqual({
+    afterPart: { picked: "added", held: BASEPLATE },
+    afterPiece: { picked: "added", carried: "paste", held: null },
+    listed: [true, true],
+  });
+}, 120_000);
+
 it("imports the file again on Try again after a Cancel that stopped its import before it finished, while a part mesh it was placed with first was still loading, and the stud check of the fresh import passes", async () => {
   const fetcher = new PlateMeshFetcher();
   fetcher.refusing = false;
@@ -22780,6 +22982,94 @@ class CrashingImporter implements IModelImporter {
     return this.inner.blueBrickParts(bytes, targets);
   }
 }
+
+class SilentLibraryImporter extends InThreadModelImporter {
+  silent = false;
+  readonly unanswered: Array<string> = [];
+
+  override importText(
+    ...file: Parameters<InThreadModelImporter["importText"]>
+  ): Promise<ImportResult> {
+    if (!this.silent) return super.importText(...file);
+    this.unanswered.push(file[0]);
+    return Promise.reject(new PartLibraryUnanswered(file[0]));
+  }
+}
+
+it.each([
+  { held: "a builder's own pin", fromKit: false },
+  { held: "a pin picked on its own seat from a builder's kit", fromKit: true },
+])(
+  "seats $held in their own post's hole when the pin comes back to the hole once the part library answers, having warned to try again and asked for its copy once while it stayed over the hole",
+  async ({ fromKit }) => {
+    const { editor, backend, container, catalog } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        const loader = bound.get(PART_BUNDLE_LOADER);
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new SilentLibraryImporter(loader, servedConnectors(loader)));
+      },
+    );
+    const importer = container.get(MODEL_IMPORTER);
+    if (!(importer instanceof SilentLibraryImporter)) {
+      throw new Error("the silent library importer isn't bound");
+    }
+    const encoder = new TextEncoder();
+    const imported = (name: string, text: string) =>
+      importUserFile(editor, name, encoder.encode(text));
+    const post = await imported("my-technic-post.ldr", MY_TECHNIC_POST);
+    const pin = fromKit
+      ? await pieceItem(catalog, await imported(MY_PIN_KIT_FILE, MY_PIN_KIT), "Pin", "own")
+      : await imported("my-pin.ldr", MY_PIN);
+    await placer(editor, backend)(post, 0, 0);
+    selectAt(editor, backend, 0, 0);
+    const box = selectedBox(editor);
+    const holeZ = (box.minZ + box.maxZ) / 2;
+    const pointAt = (x: number) => {
+      backend.aim(x, holeZ);
+      editor.pointerMove(0, 0);
+      return editor.snapshot().frameRefusal;
+    };
+    await chosen(editor, pin);
+    importer.silent = true;
+    pointAt(box.maxX);
+    await vi.waitFor(() => expect(editor.snapshot().frameRefusal).not.toBeNull(), {
+      timeout: 20_000,
+    });
+    for (let move = 0; move < 3; move++) {
+      pointAt(box.maxX);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const unanswered = { warning: pointAt(box.maxX), asked: importer.unanswered.length };
+    importer.silent = false;
+    const offTheHole = pointAt(box.maxX + OUT_OF_ASSIST_REACH_LDU);
+    pointAt(box.maxX);
+    await vi.waitFor(
+      () =>
+        expect(
+          editor.snapshot().activeItem !== pin || editor.snapshot().frameRefusal !== null,
+        ).toBe(true),
+      { timeout: 20_000 },
+    );
+    await settledChoice(editor);
+
+    expect(unanswered).toEqual({
+      warning: expect.stringMatching(
+        /can't seat where its connectors meet that partner: .*didn't answer.*Try again/u,
+      ),
+      asked: 1,
+    });
+    expect({
+      offTheHole,
+      backOverTheHole: editor.snapshot().frameRefusal,
+      holdsItsCopy: editor.snapshot().activeItem !== pin,
+    }).toEqual({ offTheHole: null, backOverTheHole: null, holdsItsCopy: true });
+  },
+  180_000,
+);
 
 it("warns that a builder's own pin can't be copied to seat in their own post's hole only while the pin is held over that hole: not for a pin let go before its copy failed, not once the pointer leaves the hole, again back over it, and not once the pin is let go", async () => {
   const { editor, backend, container } = await startEditor(
@@ -48706,6 +48996,133 @@ it("lets a train under a user's own gantry be picked on the table through a trai
   expect(footAfter).toBeNull();
   expect(deck?.label).toBe("Gantry deck");
 }, 180_000);
+
+it("names a train by its new name in the refusal of a model held still through it, as soon as the train is renamed", async () => {
+  const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
+    LOCOMOTIVE.slice(4),
+  ]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
+  await settledPlacer(editor, backend)(LOCOMOTIVE, 0, 0);
+
+  const unnamed = await heldAlongTrack(editor, backend, frame, low, 0);
+  editor.renameTrain(0, "Night Mail", 0);
+  const renamed = (await settledHover(editor, frame))?.refusal ?? null;
+
+  expect({ unnamed, renamed }).toEqual({
+    unnamed: `Cuts through ${LOCOMOTIVE_NAME} standing there`,
+    renamed: "Cuts through Night Mail standing there",
+  });
+}, 180_000);
+
+it("checks a model held still over the track again when redo sets a train under it and undo takes the train away, so the click places it only over bare track", async () => {
+  const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
+    LOCOMOTIVE.slice(4),
+  ]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
+  await settledPlacer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.undo(0);
+  const heldRefusal = async () => (await settledHover(editor, frame))?.refusal ?? null;
+  const clicked = async () => {
+    editor.click(0, 0, 0);
+    await queueSettled(editor);
+    return editor.snapshot().placements;
+  };
+
+  const overBareTrack = await heldAlongTrack(editor, backend, frame, low, 0);
+  editor.redo(0);
+  const overRedoneTrain = await heldRefusal();
+  const placedThroughTrain = await clicked();
+  editor.undo(0);
+  const overBareTrackAgain = await heldRefusal();
+  const placedOverBareTrack = await clicked();
+
+  expect({
+    overBareTrack,
+    overRedoneTrain,
+    placedThroughTrain,
+    overBareTrackAgain,
+    placedOverBareTrack,
+  }).toEqual({
+    overBareTrack: null,
+    overRedoneTrain: `Cuts through ${LOCOMOTIVE_NAME} standing there`,
+    placedThroughTrain: 0,
+    overBareTrackAgain: null,
+    placedOverBareTrack: 1,
+  });
+}, 180_000);
+
+function fingerOnTable(clientX: number): PointerInput {
+  return { ...tablePointer(clientX), touch: true };
+}
+
+function pressAndDrag(
+  input: IInputController,
+  backend: AimedBackend,
+  from: Ground,
+  to: Ground,
+  pointer: (clientX: number) => PointerInput,
+): void {
+  backend.aim(...from);
+  if (!pointer(0).touch) input.pointerMove(pointer(0));
+  input.pointerDown(pointer(0));
+  input.pointerMove(pointer(10));
+  backend.aim(...to);
+  input.pointerMove(pointer(40));
+  input.pointerUp(pointer(40), false);
+  input.pointerLeave();
+}
+
+it("a finger's drag along the rails with a builder's own wagons just picked up sets them where it lifts, as a mouse's drag does, and never starts an area fill", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  const fills: unknown[] = [];
+  editor.subscribe(() => fills.push(editor.snapshot().fillDraft));
+  const setBy = async (pointer: (clientX: number) => PointerInput) => {
+    await chosen(editor, wagons);
+    fills.length = 0;
+    pressAndDrag(input, backend, [-500, 0], [-300, 0], pointer);
+    const set = {
+      filling: fills.some((draft) => draft !== null),
+      trains: editor.snapshot().trains.length,
+      poses: standingPoses(backend),
+    };
+    editor.undo(0);
+    return set;
+  };
+  const byMouse = await setBy(tablePointer);
+  const byFinger = await setBy(fingerOnTable);
+
+  expect(byMouse).toMatchObject({ filling: false, trains: 1 });
+  expect(byFinger).toEqual(byMouse);
+}, 120_000);
+
+it("a finger's fill with a road plate held, pressed a stud past the flush join beside a laid road plate, starts flush against that plate, as a mouse's fill does", async () => {
+  const { editor, backend, container } = await startEditor([]);
+  const input = container.get(INPUT_CONTROLLER);
+  await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
+  await chosen(editor, RECESSED_ROAD_PLATE);
+  const filledBy = (pointer: (clientX: number) => PointerInput) => {
+    pressAndDrag(input, backend, [660, 320], [1500, 320], pointer);
+    const xs = placedXs(editor);
+    editor.undo(0);
+    return xs;
+  };
+  const byMouse = filledBy(tablePointer);
+  const byFinger = filledBy(fingerOnTable);
+
+  expect({ byMouse, byFinger }).toEqual({
+    byMouse: [320, 640, 960, 1280, 1600],
+    byFinger: [320, 640, 960, 1280, 1600],
+  });
+}, 120_000);
 
 const PLATFORM_CENTRE_LDU = 100;
 const UNDER_THE_OVERHANG_BRICKS = 4;

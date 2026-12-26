@@ -3189,6 +3189,19 @@ interface ImportBatch {
   readonly fromKeyboard: boolean;
   pick: number | null;
   uncancelled: boolean;
+  readonly claim: number;
+}
+
+interface Hand {
+  readonly mode: EditorMode;
+  readonly activeItem: string | null;
+  readonly gesturing: boolean;
+}
+
+const EMPTY_HAND: Hand = { mode: "select", activeItem: null, gesturing: false };
+
+function sameHand(a: Hand, b: Hand): boolean {
+  return a.mode === b.mode && a.activeItem === b.activeItem && a.gesturing === b.gesturing;
 }
 
 interface PendingCheck {
@@ -5047,6 +5060,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly studChecks = new Set<Placeable>();
   private readonly studsLanding = new Map<string, Promise<void>>();
   private readonly importBatches = new Set<ImportBatch>();
+  private handSeen = EMPTY_HAND;
+  private handClaims = 0;
+  private handOwner = 0;
   private importTurn: Promise<unknown> = Promise.resolve();
   private retryFiles: ReadonlyArray<ChosenFile> = [];
   private readonly rejoinedNames = new Map<string, string>();
@@ -8009,10 +8025,16 @@ export class Editor implements IEditor, IEditedWorld {
     begun: number | null,
     fromKeyboard: boolean,
   ): Promise<ImportedFiles> {
-    const batch: ImportBatch = { cancelled: false, fromKeyboard, pick: null, uncancelled: false };
-    this.importBatches.add(batch);
     const model = files.findLast((file) => chosenFileKind(file.name) === "model");
-    batch.pick = begun ?? (model === undefined ? null : this.beginPick(pickName(model.name)));
+    const pick = begun ?? (model === undefined ? null : this.beginPick(pickName(model.name)));
+    const batch: ImportBatch = {
+      cancelled: false,
+      fromKeyboard,
+      pick,
+      uncancelled: false,
+      claim: this.claimHand(),
+    };
+    this.importBatches.add(batch);
     return this.importBatch(files, batch);
   }
 
@@ -8042,8 +8064,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private chooseForBatch(batch: ImportBatch, item: string | null): void {
     const cue = this.state.pickCue;
-    if (item === null) this.chooseItem(null);
-    else this.chooseItemFrom(item, batch.fromKeyboard);
+    this.handOver(batch.claim, item, batch.fromKeyboard);
     if (batch.pick === null) return;
     batch.pick = this.pickSerial;
     if (item === null && cue !== null) this.update({ pickCue: cue });
@@ -8241,12 +8262,13 @@ export class Editor implements IEditor, IEditedWorld {
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome> {
     const fromKeyboard = this.keyboardPickNow();
     const libraryPick = this.beginPick(pickName(file.name));
+    const claim = this.claimHand();
     return this.duringPick(
       libraryPick,
       async () => {
         const added = await this.session.addModelFile(file, "quiet");
         if (added.kind === "added" && !this.state.readOnly) {
-          this.chooseItemFrom(added.item, fromKeyboard);
+          this.handOver(claim, added.item, fromKeyboard);
         }
         return added;
       },
@@ -8257,9 +8279,10 @@ export class Editor implements IEditor, IEditedWorld {
   pickSetPiece(set: string, submodel: string): Promise<ModelFileOutcome> {
     const fromKeyboard = this.keyboardPickNow();
     const pick = this.beginPick(assemblyTitle(submodel).replaceAll("_", " "));
+    const claim = this.claimHand();
     return this.duringPick(
       pick,
-      () => this.setPiece(set, submodel, pick, fromKeyboard),
+      () => this.setPiece(set, submodel, claim, fromKeyboard),
       (outcome) => outcome.kind === "refused",
     );
   }
@@ -8267,7 +8290,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async setPiece(
     set: string,
     submodel: string,
-    pick: number,
+    claim: number,
     fromKeyboard: boolean,
   ): Promise<ModelFileOutcome> {
     const refId = this.catalog.itemRefId(set);
@@ -8287,7 +8310,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (piece.kind === "refused") return piece;
     if (piece.kind === "empty") return { kind: "refused", reason: `${submodel} draws nothing` };
     this.listPiece(piece.placeable.id);
-    if (!this.state.readOnly) this.chooseItemFrom(piece.placeable.id, fromKeyboard);
+    if (!this.state.readOnly) this.handOver(claim, piece.placeable.id, fromKeyboard);
     return { kind: "added", item: piece.placeable.id };
   }
 
@@ -9591,6 +9614,34 @@ export class Editor implements IEditor, IEditedWorld {
     this.groupPinMemo = null;
   }
 
+  private handNow(): Hand {
+    const { mode, activeItem } = this.state;
+    return { mode, activeItem, gesturing: this.gesture !== null };
+  }
+
+  private countBuilderClaim(): void {
+    const hand = this.handNow();
+    if (sameHand(hand, this.handSeen)) return;
+    this.handSeen = hand;
+    this.handClaims += 1;
+    this.handOwner = this.handClaims;
+  }
+
+  private claimHand(): number {
+    this.countBuilderClaim();
+    this.handClaims += 1;
+    return this.handClaims;
+  }
+
+  private handOver(claim: number, id: string | null, fromKeyboard: boolean): void {
+    this.countBuilderClaim();
+    if (this.handOwner > claim) return;
+    if (id === null) this.chooseItem(null);
+    else this.chooseItemFrom(id, fromKeyboard);
+    this.handSeen = this.handNow();
+    this.handOwner = claim;
+  }
+
   private holdItem(id: string | null): void {
     this.retryUnreachedPins();
     if (noteToolOf(this.state.mode) !== null) this.setNoteTool(null);
@@ -10068,6 +10119,7 @@ export class Editor implements IEditor, IEditedWorld {
   private placeGhost(): void {
     const placeable = this.active;
     this.frameCopyBuilding = false;
+    this.frameVariants.startAim();
     if (!placeable || !this.hovering || this.fillTool?.previewing) {
       if (this.queried === null) this.query.cancel();
       this.releaseHeldJoins();
@@ -13524,9 +13576,12 @@ export class Editor implements IEditor, IEditedWorld {
     if (pieceSpecOf(model.placeable.id).seat === "own") {
       return "it stands on its own seat, so its pieces only come out of a set placed whole";
     }
+    const { world } = this;
     const token = this.catalog.assembly(model.placeable).tokenOf(node);
     const placeable = await this.catalog.merged(model.placeable);
-    const file = await this.wholeFileOf(placeable);
+    const file = await this.wholeFileOf(placeable, () =>
+      this.world === world ? null : "another world was opened",
+    );
     if (typeof file === "string") return file;
     const { whole, offset } = file;
     const current = pieceSpecOf(placeable.id);
@@ -13553,10 +13608,13 @@ export class Editor implements IEditor, IEditedWorld {
     return { rest: restLeft, piece: pieceLeft, offset };
   }
 
-  private async wholeFileOf(placeable: Placeable): Promise<WholeFile | string> {
+  private async wholeFileOf(
+    placeable: Placeable,
+    refusal?: () => string | null,
+  ): Promise<WholeFile | string> {
     const whole =
       importedSha256(placeable.id) === null
-        ? await this.setCopyOf(placeable)
+        ? await this.setCopyOf(placeable, refusal)
         : await this.catalog.wholeFile(placeable.id, placeable.worldColor);
     if (typeof whole === "string") return whole;
     const offset: FileOffset = [
@@ -13571,13 +13629,17 @@ export class Editor implements IEditor, IEditedWorld {
       : `its file seats ${offset.map((ldu) => ldu + 0).join(", ")} LDU off the copy placed here`;
   }
 
-  private async setCopyOf(placeable: Placeable): Promise<Placeable | string> {
+  private async setCopyOf(
+    placeable: Placeable,
+    refusal?: () => string | null,
+  ): Promise<Placeable | string> {
     const source = this.catalog.modelSource(await this.catalog.merged(placeable));
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
     if (this.catalog.itemRefId(importRef(source.sha256)) === null) {
       const bytes = source.bytes ?? (await pinnedSourceBytes(source));
       if (typeof bytes === "string") return bytes;
-      const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
+      const file = { name: source.file, bytes };
+      const added = await this.session.addModelFile(file, "quiet", undefined, refusal);
       if (added.kind === "refused") return added.reason;
     }
     return this.catalog.wholeFile(setCopyRef(source.sha256, source.model), placeable.worldColor);
@@ -14569,7 +14631,7 @@ export class Editor implements IEditor, IEditedWorld {
       offset,
       piece.copyOf,
     );
-    if (variant.kind === "refused") return { kind: "refused", reason: variant.reason };
+    if (variant.kind === "refused") return variant;
     const files = await this.pieceAndVariantWholes(source, piece, variant.item);
     if (typeof files === "string") return { kind: "refused", reason: files };
     const [whole, shifted] = files;
@@ -15210,6 +15272,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private applyConsists(edit: AppliedEdit): void {
+    if (edit.consists.length > 0) this.query.trainsChanged();
     let renamed = false;
     for (const change of edit.consists) {
       if (change.removed === null && change.added === null && change.from && change.to) {
