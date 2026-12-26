@@ -3676,6 +3676,19 @@ export class LayoutKernel {
     return candidates;
   }
 
+  upperParts(input: Float64Array): Float64Array {
+    const at =
+      (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(input, at);
+    const count = this.exports.brr_layout_upper_parts(input.length);
+    if (count < 0) throw this.failure(count);
+    return new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    ).slice();
+  }
+
   runFrame(input: Float64Array): Float64Array {
     const at =
       (this.exports.brr_layout_floats(input.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;

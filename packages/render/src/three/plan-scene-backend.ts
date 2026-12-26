@@ -687,6 +687,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly partLines: Array<PlanPartLines | undefined> = [];
   private studShapes: ReadonlyArray<StudShape> = [];
   private readonly batches = new Map<number, PlanBatch>();
+  private readonly openedOwners = new Map<number, number>();
   private readonly placementBatch = new Map<number, PlanBatch>();
   private readonly partBatch = new Map<number, PlanBatch>();
   private readonly dirty: PlanBatch[] = [];
@@ -1003,6 +1004,12 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   setPlacements(key: number, instances: PlanInstances): void {
     this.deletePlacements(key);
+    if (instances.opened) {
+      for (let i = 0; i < instances.count; i++) {
+        if (instances.opened[i] === 1) this.openedOwners.set(instances.owner[i] ?? 0, key);
+      }
+      for (const batch of this.batches.values()) this.markDirty(batch);
+    }
     const batch = this.batchAt(instances.originX, instances.originZ);
     batch.placements.set(key, instances);
     this.placementBatch.set(key, batch);
@@ -1012,6 +1019,14 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   deletePlacements(key: number): void {
     const batch = this.placementBatch.get(key);
     if (!batch) return;
+    let opened = false;
+    for (const [owner, at] of this.openedOwners) {
+      if (at === key) {
+        this.openedOwners.delete(owner);
+        opened = true;
+      }
+    }
+    if (opened) for (const other of this.batches.values()) this.markDirty(other);
     batch.placements.delete(key);
     this.placementBatch.delete(key);
     this.markDirty(batch);
@@ -1429,7 +1444,23 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       return;
     }
     if (this.band.active) this.addLevelParts(batch);
-    else this.addSprites(batch);
+    else {
+      this.addSprites(batch);
+      if (this.openedOwners.size > 0) {
+        const meshes = this.levelParts.meshes(
+          batch.parts.values(),
+          batch.originX,
+          batch.originZ,
+          (part) => this.source.partMesh(part),
+          (page, n) =>
+            this.openedOwners.has(page.owners[n] ?? 0) &&
+            this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0) === null,
+          () => ACTIVE_LEVEL,
+          [SPRITE_RENDER_ORDER, LOWER_DIMMED_RENDER_ORDER, DIMMED_RENDER_ORDER],
+        );
+        for (const mesh of meshes) batch.group.add(mesh);
+      }
+    }
     for (const paint of this.paints()) {
       this.addPartGlyphs(batch, paint);
       this.addDots(batch, paint);
@@ -1476,7 +1507,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       if (!instances) continue;
       for (let i = 0; i < instances.count; i++) {
         const slot = this.slotOf(instances.sprite[i] ?? 0);
-        if (!slot) continue;
+        if (!slot || instances.opened?.[i] === 1) continue;
         sourceOf[drawn] = s;
         instanceOf[drawn] = i;
         heights[drawn] = this.spriteY(instances, i);

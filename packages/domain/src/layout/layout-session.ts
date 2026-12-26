@@ -166,6 +166,7 @@ const READ_ONLY_ENGINE: ReadonlySet<string> = new Set([
   "shapeMate",
   "planCoverage",
   "runFrameJudge",
+  "upperParts",
   "modelBuild",
   "boundsGrow",
 ]);
@@ -3401,6 +3402,16 @@ export class LayoutSession {
           output = new Float64Array(0);
         }
         this.editorReply(call.ticket, { op: "runFrameJudge", output });
+        return;
+      }
+      case "upperParts": {
+        let output: Float64Array | null;
+        try {
+          output = kernel.upperParts(call.input);
+        } catch {
+          output = null;
+        }
+        this.editorReply(call.ticket, { op: "upperParts", output });
         return;
       }
       case "modelBuild":

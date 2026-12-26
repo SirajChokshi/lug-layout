@@ -70,7 +70,12 @@ import { CanvasKey } from "./canvas-key.tsx";
 import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
-import { EditorFooter, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
+import {
+  EditorFooter,
+  InsideViewPanel,
+  PlacementToolbar,
+  SelectionPanel,
+} from "./editor-panels.tsx";
 import { KitLibrary } from "./kit-library.tsx";
 import { ClubLibrary } from "./club-library.tsx";
 import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
@@ -774,6 +779,9 @@ function EditorShell({
         onRevealCanvas={revealCanvas}
         tip={toolTip}
       >
+        <ChromeSnapshot editor={editor}>
+          {(live) => <InsideViewPanel editor={editor} snapshot={live} />}
+        </ChromeSnapshot>
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
           <LayersPanel

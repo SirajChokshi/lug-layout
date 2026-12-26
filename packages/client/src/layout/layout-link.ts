@@ -878,7 +878,10 @@ export class LayoutLink {
       const held = this.heldPosts.splice(0);
       const unsent = new Set<number>();
       for (const request of held) {
-        if (request.kind === "engine" && request.call.op === "runFrameJudge") {
+        if (
+          request.kind === "engine" &&
+          (request.call.op === "runFrameJudge" || request.call.op === "upperParts")
+        ) {
           unsent.add(request.call.ticket);
           continue;
         }
@@ -893,7 +896,7 @@ export class LayoutLink {
         this.runFrameWaits.set(ticket, waiting);
         this.owedReplies++;
         try {
-          this.engine({ op: "runFrameJudge", ticket, input: waiting.input });
+          this.engine({ op: waiting.op, ticket, input: waiting.input });
         } catch {
           this.runFrameWaits.delete(ticket);
           this.owedReplies--;
@@ -1028,7 +1031,7 @@ export class LayoutLink {
           this.arrive();
           return;
         }
-        if (reply.answer.op === "runFrameJudge") {
+        if (reply.answer.op === "runFrameJudge" || reply.answer.op === "upperParts") {
           const waiting = this.runFrameWaits.get(reply.ticket);
           this.runFrameWaits.delete(reply.ticket);
           waiting?.settle(reply.answer.output);
@@ -1944,19 +1947,31 @@ export class LayoutLink {
     {
       readonly settle: (output: Float64Array | null) => void;
       readonly input: Float64Array;
+      readonly op: "runFrameJudge" | "upperParts";
       retried: boolean;
     }
   >();
 
-  async runFrameJudge(input: Float64Array): Promise<Float64Array | null> {
+  runFrameJudge(input: Float64Array): Promise<Float64Array | null> {
+    return this.floatQuery("runFrameJudge", input);
+  }
+
+  upperParts(input: Float64Array): Promise<Float64Array | null> {
+    return this.floatQuery("upperParts", input);
+  }
+
+  private async floatQuery(
+    op: "runFrameJudge" | "upperParts",
+    input: Float64Array,
+  ): Promise<Float64Array | null> {
     const status = await this.start();
     if (status.state !== "loaded") return null;
     return new Promise((resolve) => {
       const ticket = this.nextEngineTicket++;
-      this.runFrameWaits.set(ticket, { settle: resolve, input, retried: false });
+      this.runFrameWaits.set(ticket, { settle: resolve, input, op, retried: false });
       this.owedReplies++;
       try {
-        this.engine({ op: "runFrameJudge", ticket, input });
+        this.engine({ op, ticket, input });
       } catch {
         this.runFrameWaits.delete(ticket);
         this.owedReplies--;
