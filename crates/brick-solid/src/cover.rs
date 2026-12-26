@@ -24,7 +24,7 @@ use self::round_facets::RoundFacets;
 pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
-use crate::stud_fit::StudShape;
+use crate::stud_fit::{ReceptorSeats, StudShape};
 use brick_geom::clip::{clip_to_box, polygon_area};
 use brick_ldraw::colors::is_translucent_file_colour;
 use brick_ldraw::flatten::INHERIT_COLOR;
@@ -724,6 +724,7 @@ enum CoverSight {
 
 struct Coverers<'a, 'b> {
     model: &'b ModelSolids<'a>,
+    receptors: Option<&'b ReceptorSeats>,
     sight: CoverSight,
     stud: StudShape,
     directions: Vec<Vec3>,
@@ -738,6 +739,7 @@ impl<'a, 'b> Coverers<'a, 'b> {
         let directions = enclosure_directions();
         Coverers {
             model,
+            receptors: None,
             sight: CoverSight::Visual,
             stud,
             last_hit_along: vec![None; directions.len() + 1],
@@ -750,8 +752,13 @@ impl<'a, 'b> Coverers<'a, 'b> {
 }
 
 impl<'a, 'b> Coverers<'a, 'b> {
-    fn physically_enclosing(model: &'b ModelSolids<'a>, stud: StudShape) -> Self {
+    fn physically_enclosing(
+        model: &'b ModelSolids<'a>,
+        receptors: Option<&'b ReceptorSeats>,
+        stud: StudShape,
+    ) -> Self {
         let mut coverers = Coverers::new(model, stud);
+        coverers.receptors = receptors;
         coverers.sight = CoverSight::Physical;
         coverers
     }
@@ -882,6 +889,19 @@ impl<'a, 'b> Coverers<'a, 'b> {
             }
         }
         self.nearby = nearby;
+        for instance in self
+            .receptors
+            .into_iter()
+            .flat_map(|receptors| receptors.holding(stud.base))
+        {
+            if !seated.iter().any(|seat| seat.instance == instance) {
+                seated.push(Seat {
+                    kind: CoverKind::AntiStud,
+                    enclosed: false,
+                    instance,
+                });
+            }
+        }
     }
 }
 
@@ -990,6 +1010,7 @@ pub struct CoverModel<'a, 'b> {
     pub solids: &'b [PartSolid],
     pub opacity: &'b Opacity,
     pub stud: StudShape,
+    pub receptors: Option<&'b ReceptorSeats>,
 }
 
 #[derive(Default)]
@@ -1011,6 +1032,7 @@ pub fn model_cover(
         solids,
         opacity,
         stud,
+        receptors: None,
     };
     model_cover_with(
         &model,
@@ -1053,6 +1075,7 @@ pub fn model_cover_resting_on(
         solids,
         opacity,
         stud,
+        receptors,
     } = *model;
     let boxes: Vec<[Vec3; 2]> = instances
         .iter()
@@ -1062,8 +1085,15 @@ pub fn model_cover_resting_on(
     for [min, max] in &boxes {
         aabb = aabb.grow(*min).grow(*max);
     }
+    for root in receptors
+        .into_iter()
+        .flat_map(|receptors| receptors.roots_at(underside_y))
+    {
+        aabb = aabb.grow(root);
+    }
     let model = ModelSolids::new(instances, &boxes, solids, opacity);
     let mut coverers = Coverers::new(&model, stud);
+    coverers.receptors = receptors;
     coverers.enclosed = std::mem::take(&mut probes.enclosed);
 
     let (mut visible, candidates) = if shard.takes_none() {
@@ -1092,7 +1122,7 @@ pub fn model_cover_resting_on(
             let floor_y = column_floor_y(underside_y, lattice, table_depth);
             let mut physical = model
                 .has_clear_faces()
-                .then(|| Coverers::physically_enclosing(&model, stud));
+                .then(|| Coverers::physically_enclosing(&model, receptors, stud));
             model_cells(
                 instances,
                 &boxes,
