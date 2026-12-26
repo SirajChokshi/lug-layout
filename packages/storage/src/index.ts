@@ -3,6 +3,7 @@ export { storageModule } from "./storage.module.ts";
 export {
   ASSET_CACHE,
   ASSET_CACHE_BUDGET,
+  CLUB_LIBRARY_REPOSITORY,
   BAKE_CACHE,
   IMPORT_COMPACTOR,
   INDEXED_DB,
@@ -17,6 +18,7 @@ export {
 } from "./tokens.ts";
 export type { IAssetCache } from "./asset-cache.ts";
 export type { IImportCompactor, ImportCompaction } from "./import-compaction.ts";
+export type { IClubLibraryRepository } from "./club-library-repository.ts";
 export type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 export type { IPersistenceRequests } from "./persistence-requests.ts";
 export type { PersistentStorage } from "./persistent-storage.ts";

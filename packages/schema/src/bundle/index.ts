@@ -496,6 +496,12 @@ export const LibrarySeats = v.strictObject({
 });
 export type LibrarySeats = v.InferOutput<typeof LibrarySeats>;
 
+export const LibraryPins = v.strictObject({
+  rule: v.string(),
+  joining: v.array(v.string()),
+});
+export type LibraryPins = v.InferOutput<typeof LibraryPins>;
+
 const modelSectionEntries = {
   name: v.string(),
   title: v.string(),
@@ -812,6 +818,12 @@ export const ModelErratum = v.object({
   summary: v.string(),
 });
 export type ModelErratum = v.InferOutput<typeof ModelErratum>;
+
+export const PinnedOmrErrataFile = v.strictObject({
+  files: v.record(Sha256Hex, v.pipe(v.array(ModelErratum), v.minLength(1))),
+  models: v.record(Sha256Hex, v.string()),
+});
+export type PinnedOmrErrataFile = v.InferOutput<typeof PinnedOmrErrataFile>;
 
 const IntegerVec3 = v.tuple([Integer, Integer, Integer]);
 const CountVec3 = v.tuple([Count, Count, Count]);
@@ -1374,12 +1386,13 @@ export type ShadowLibraryIndexRef = v.InferOutput<typeof ShadowLibraryIndexRef>;
 export const LibraryFilesRef = v.strictObject({ file: v.string(), sha256: Sha256Hex });
 export type LibraryFilesRef = v.InferOutput<typeof LibraryFilesRef>;
 
-export const LIBRARY_FILES_FORMAT = 1;
+export const LIBRARY_FILES_FORMAT = 3;
 
 export const LibraryFilesFile = v.strictObject({
   format: v.literal(LIBRARY_FILES_FORMAT),
   source: v.strictObject(BundleSource.entries),
-  files: v.pipe(v.array(v.string()), v.readonly()),
+  files: v.string(),
+  texts: v.pipe(v.record(v.string(), v.string()), v.readonly()),
 });
 export type LibraryFilesFile = v.InferOutput<typeof LibraryFilesFile>;
 
@@ -1763,6 +1776,7 @@ export const BundleIndex = v.object({
   connectivity: FileRef,
   crosswalk: FileRef,
   connectorPacks: v.optional(ConnectorPacks),
+  joiningParts: v.optional(v.array(v.string())),
   catalogPack: v.optional(FileRef),
   meshPacks: v.optional(v.array(MeshPackRef)),
   partTable: FileRef,
@@ -1771,6 +1785,7 @@ export const BundleIndex = v.object({
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
+  omrErrata: v.optional(HashedFileRef),
   realSetInputs: v.optional(FileRef),
   realElementStandIns: v.optional(v.array(RealElementStandIn)),
   elementExistence: v.optional(HashedFileRef),
@@ -3362,6 +3377,12 @@ export const SectionVocabularyFile = v.strictObject({
 });
 export type SectionVocabularyFile = v.InferOutput<typeof SectionVocabularyFile>;
 
+export const RecordPackRef = v.strictObject({
+  file: v.string(),
+  parts: v.pipe(v.array(v.string()), v.minLength(1), v.readonly()),
+});
+export type RecordPackRef = v.InferOutput<typeof RecordPackRef>;
+
 export const LIBRARY_CONNECTORS_FORMAT = 1;
 export const LIBRARY_CONNECTORS_INDEX_FILE = "library-connectors.json";
 
@@ -3372,8 +3393,20 @@ export const LibraryConnectorsIndex = v.strictObject({
   sectionVocabulary: Sha256Hex,
   connectivity: v.strictObject({ file: v.string() }),
   connectors: v.strictObject({ file: v.string() }),
+  packs: v.optional(v.pipe(v.array(RecordPackRef), v.readonly())),
 });
 export type LibraryConnectorsIndex = v.InferOutput<typeof LibraryConnectorsIndex>;
+
+export const PartConnectorRecords = v.strictObject({
+  connectivity: v.nullable(ConnectorRecordFile),
+  connectors: v.nullable(ConnectorRecordFile),
+});
+export type PartConnectorRecords = v.InferOutput<typeof PartConnectorRecords>;
+
+export const LibraryConnectorsPack = v.strictObject({
+  parts: v.record(v.string(), PartConnectorRecords),
+});
+export type LibraryConnectorsPack = v.InferOutput<typeof LibraryConnectorsPack>;
 
 export const LibraryConnectorsPin = v.strictObject({
   index: LibraryConnectorsIndexRef,
@@ -3471,6 +3504,13 @@ export const LibraryBakeBucket = v.strictObject({
 });
 export type LibraryBakeBucket = v.InferOutput<typeof LibraryBakeBucket>;
 
+export const LIBRARY_BAKE_PACK_LISTING = "parts.json";
+
+export const LibraryBakePack = v.strictObject({
+  parts: v.record(v.string(), LibraryBakePart),
+});
+export type LibraryBakePack = v.InferOutput<typeof LibraryBakePack>;
+
 export const LibraryBakeIndex = v.strictObject({
   format: v.literal(LIBRARY_BAKE_FORMAT),
   source: GithubMirror,
@@ -3478,6 +3518,7 @@ export const LibraryBakeIndex = v.strictObject({
   licenses: StringList,
   buckets: v.pipe(v.array(v.string()), v.length(LIBRARY_BAKE_BUCKETS), v.readonly()),
   failed: v.record(v.string(), v.string()),
+  packs: v.optional(v.pipe(v.array(RecordPackRef), v.readonly())),
 });
 export type LibraryBakeIndex = v.InferOutput<typeof LibraryBakeIndex>;
 
@@ -3583,6 +3624,7 @@ export {
 } from "./level-crossing.ts";
 
 export { decodePlanGlyph, type PlanGlyph } from "./glyph.ts";
+export { packSortedPaths, unpackSortedPaths } from "./sorted-paths.ts";
 export { decodeCatalogPack, encodeCatalogPack, type CatalogPackFiles } from "./catalog-pack.ts";
 
 export { ElementExistence, NO_ELEMENT_FAMILY, REBRICKABLE_ANY_COLOR } from "./element-existence.ts";

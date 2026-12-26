@@ -175,7 +175,7 @@ fn crossing_interval(
 
 pub fn merged_intervals(intervals: &[Interval]) -> Vec<Interval> {
     let mut sorted: Vec<&Interval> = intervals.iter().collect();
-    sorted.sort_by(|a, b| a.from.compare(&b.from));
+    brick_math::sort_by(&mut sorted, |a, b| a.from.compare(&b.from));
     let mut merged: Vec<Interval> = Vec::new();
     for interval in sorted {
         match merged.last_mut() {
@@ -283,7 +283,7 @@ pub fn level_scans_from_top(flat: &[&FlatPolygon], line: &ScanLine) -> Vec<Level
         .filter_map(|polygon| scan_intervals(&polygon.outline, line).map(|i| (*polygon, i)))
         .collect();
     let mut levels: Vec<&Exact> = crossed.iter().map(|(polygon, _)| &polygon.y).collect();
-    levels.sort_by(|a, b| a.compare(b));
+    brick_math::sort_by(&mut levels, |a, b| a.compare(b));
     levels.dedup_by(|a, b| a.compare(b) == Ordering::Equal);
     levels
         .into_iter()

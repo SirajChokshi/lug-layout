@@ -1,6 +1,6 @@
 import { plasticColors } from "../palette-colors.test-support.ts";
 import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, chunkKey } from "@brr/math";
 import type { PlanGlyph } from "@brr/schema/bundle";
 import {
   AlwaysDepth,
@@ -1028,7 +1028,7 @@ describe("the plan scene", () => {
   it("hides the studs of a laid part no model owns until that part's mesh arrives", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
-    backend.expectMesh(0, "detailed");
+    backend.expectMesh(0);
     const chunk = chunkWithStuds(0, UPRIGHT);
     backend.setChunk(7, {
       ...chunk,
@@ -1048,17 +1048,16 @@ describe("the plan scene", () => {
       return bases;
     };
     const waiting = studBases();
-    backend.settleMissingMesh(0, "detailed");
+    backend.settleMissingMesh(0);
     const settled = studBases();
     expect({ waiting, settled }).toEqual({ waiting: [0], settled: [1] });
   });
 
-  it("hides a laid part's studs again when its area moves to a tier whose far mesh is still loading", () => {
+  it("keeps a laid part's studs when its area moves to a tier whose far mesh isn't in, since its detailed mesh is drawn there", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
     backend.setFarStuds([studPrimitive()]);
     backend.forceTier("near");
-    backend.expectMesh(0, "far");
     backend.setChunk(7, {
       ...chunkWithStuds(0, UPRIGHT),
       studOwners: Uint32Array.of((STUD_OF_UNOWNED_PART | 0) >>> 0),
@@ -1076,13 +1075,13 @@ describe("the plan scene", () => {
     const far = studShown();
     backend.forceTier("near");
     const back = studShown();
-    expect({ near, far, back }).toEqual({ near: true, far: false, back: true });
+    expect({ near, far, back }).toEqual({ near: true, far: true, back: true });
   });
 
   it("forgets an emptied stand-in batch, so a later mesh arrival no longer reaches it", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
-    backend.expectMesh(0, "detailed");
+    backend.expectMesh(0);
     backend.plan.setSprite(0, blueSprite());
     backend.plan.setPlacements(0, { ...placements(0, 0, 0), owner: Uint32Array.of(1) });
     backend.setChunk(0, { ...chunkWithStuds(0, []), owners: Uint32Array.of(1) });
@@ -1095,7 +1094,7 @@ describe("the plan scene", () => {
     plan.deletePlacements(0);
     backend.deleteChunk(0);
     plan.prepareStandIns();
-    backend.settleMissingMesh(0, "detailed");
+    backend.settleMissingMesh(0);
     const after = {
       owners: plan["ownerStandIns"].size,
       parts: plan["partStandIns"].has(0),
@@ -1110,10 +1109,10 @@ describe("the plan scene", () => {
   it("stands in a laid part's glyph until that part's mesh arrives", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
-    backend.expectMesh(0, "detailed");
+    backend.expectMesh(0);
     backend.plan.setPartLines(0, laidTrackLines());
     backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
-    backend.setChunk(7, chunkWithStuds(0, []));
+    backend.setChunk(chunkKey(2, -3), chunkWithStuds(0, []));
     const shown = () =>
       backend.plan.standIns.children.flatMap((batch) =>
         batch.children.filter((child): child is Mesh => child instanceof Mesh && child.visible),
@@ -1137,13 +1136,34 @@ describe("the plan scene", () => {
     expect({ waiting, after }).toEqual({ waiting: true, after: false });
   });
 
+  it("keeps a waiting laid part's stand-in when an import brings a new colour", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.expectMesh(0);
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
+    backend.setChunk(chunkKey(0, 0), chunkWithStuds(0, []));
+    const before = backend.plan.prepareStandIns();
+    const { ldrawColors } = palette();
+    backend.setColors(
+      plasticColors(
+        Uint8Array.of(0xc9, 0x1a, 0x09, 0x00, 0x55, 0xbf, 0x12, 0x34, 0x56),
+        Uint8Array.of(255, 255, 255),
+      ),
+      ldrawColors,
+    );
+    backend.setChunk(chunkKey(1, 0), trainModel());
+    const after = backend.plan.prepareStandIns();
+    expect({ before, after }).toEqual({ before: true, after: true });
+  });
+
   it("keeps a waiting model's arrived parts hidden behind its glyph until its last part settles, masking the same glyph buffers in place", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
     const wagon = { ...trackPart(), id: "wagon" };
     backend.addParts([wagon]);
-    backend.expectMesh(0, "detailed");
-    backend.expectMesh(2, "detailed");
+    backend.expectMesh(0);
+    backend.expectMesh(2);
     backend.plan.setSprite(0, blueSprite());
     backend.plan.setPlacements(0, {
       ...placements(0, 0, 0),
@@ -1193,7 +1213,7 @@ describe("the plan scene", () => {
     };
     const record = backend["chunks"].get(0);
     if (record) record.needsRebuild = true;
-    backend.settleMissingMesh(2, "detailed");
+    backend.settleMissingMesh(2);
     const stillWaiting = backend.plan.prepareStandIns();
     backend.plan.prepareStandIns();
 

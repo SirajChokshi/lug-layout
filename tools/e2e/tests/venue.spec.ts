@@ -110,7 +110,7 @@ test("a venue's room rectangles, pillar, door, power point and the aisles drawn 
   await editor.placeAt(booth.item, BOOTH_ON_THE_FRONT_EDGE);
   await editor.escape();
   await editor.saved();
-  await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
+  await expect(page.locator(".layout-checks [data-unmeasured]")).toHaveCount(0);
   const beforeVenue = await rowsOf(editor);
 
   await editor.addVenueItem("rooms", {});

@@ -15,7 +15,7 @@ import {
 import type { Autopilot } from "./blocks/autopilot.ts";
 import { NO_TRAIN, type BlockKeeper } from "./blocks/block-keeper.ts";
 import { NO_BLOCK } from "./blocks/block-map.ts";
-import { ENGINE_PATH_SHORT, SimEngine, type SimTrainMirrors } from "./sim-engine.ts";
+import { SimEngine, type SimTrainMirrors } from "./sim-engine.ts";
 import { MANUAL_ROUTE, type TrainRoutes } from "./routing/train-routes.ts";
 import { obstacleWords, type SimObstacles } from "./train-clearance.ts";
 
@@ -162,6 +162,7 @@ export class Simulation {
   endAhead(train: number): boolean {
     const keeper = this.keeper;
     if (!keeper || this.derailed(train)) return false;
+    if (this.trainSpeed[train] === 0 && keeper.hasRoomAhead(train)) return false;
     return keeper.heldBy[train] === NO_TRAIN && keeper.heldEndIsOpen(train, this.switchStates);
   }
 
@@ -216,9 +217,6 @@ export class Simulation {
         );
       }
       length += vehicle.lengthLdu;
-    }
-    if (length > this.engine.maxTrainLength()) {
-      throw new Error(`a ${length} LDU train is longer than this track's path buffer allows`);
     }
     this.engine.pushSwitches(this.switchStates);
     const added = this.engine.addTrain(
@@ -539,6 +537,9 @@ export class Simulation {
   rerail(train: number): boolean {
     this.assertTrain(train);
     if (!this.derailed(train)) return false;
+    if (this.keeper?.takeBack(train, this.overrunLdu(train), this, this.switchStates) === false) {
+      return false;
+    }
     this.engine.pushSwitches(this.switchStates);
     this.engine.rerail(train);
     this.pull();
@@ -586,11 +587,9 @@ export class Simulation {
     this.assertTrain(train);
     if ((this.trainSpeed[train] ?? 0) !== 0 || this.derailed(train)) return false;
     this.engine.pushSwitches(this.switchStates);
-    if (this.engine.reverse(train) === ENGINE_PATH_SHORT) {
-      throw new Error(`train ${train} path buffer does not cover its length`);
-    }
+    this.engine.reverse(train);
     this.pull();
-    this.keeper?.reseat(train, this, this.switchStates);
+    this.keeper?.turnRound(train, this);
     return true;
   }
 
@@ -673,11 +672,8 @@ export class Simulation {
   private completeTurn(train: number): void {
     this.engine.pushSwitches(this.switchStates);
     const turned = this.engine.completeTurn(train);
-    if (turned === ENGINE_PATH_SHORT) {
-      throw new Error(`train ${train} path buffer does not cover its length`);
-    }
     this.pull();
-    if (turned === 1) this.keeper?.reseat(train, this, this.switchStates);
+    if (turned) this.keeper?.turnRound(train, this);
   }
 
   private advanceTrain(train: number): void {
@@ -689,6 +685,7 @@ export class Simulation {
       runsOff =
         this.openEndRule === "derail" &&
         keeper.routeState(train) === "manual" &&
+        keeper.heldBy[train] === NO_TRAIN &&
         keeper.heldEndIsOpen(train, this.switchStates);
       clear = keeper.clearAheadLdu[train] ?? 0;
       keeper.heldChain(train, this.trainEdge[train] ?? 0);

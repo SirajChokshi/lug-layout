@@ -448,6 +448,22 @@ it("indexes every colour a brush offers, so a piece offered only in its second c
   });
 });
 
+it("runs trains on the same rails whichever kit is picked up when two kits are laid equally", async () => {
+  const bundle = await trackBundle();
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const kits = [NINE_VOLT_STRAIGHT, PLASTIC_STRAIGHT];
+  for (const [index, kit] of kits.entries()) {
+    layPiece(layout, placeableIndex(layout, kit), studPose(0, 32 * index, 0));
+  }
+  const rails = [...kits, ...kits].map((kit) => {
+    expect(layout.useSystem(kit)).toBe(true);
+    const { railPart, railTopY, halfWidthLdu } = layout.playTrack();
+    return { railPart, railTopY, halfWidthLdu };
+  });
+
+  expect(new Set(rails.map((rail) => JSON.stringify(rail))).size).toBe(1);
+});
+
 it("ties each stud of laid track to the track part that carries it", () => {
   const owners = new Set<number>();
   const parts = new Set<number>();
@@ -4292,4 +4308,50 @@ it("never swaps a piece into an overlap, judging the swapped pieces against each
     "swap",
   ]);
   expect([0, 1, 2].map((p) => layout.laidPiece(p))).toEqual(before);
+});
+
+it("gives replaced track the owner and group all the lifted pieces share, and neither when they don't share one", async () => {
+  const bundle = await container
+    .get(PART_BUNDLE_LOADER)
+    .load("standard", (part) => part.role === "track");
+  const yard = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const straight = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === NINE_VOLT_STRAIGHT);
+  layPiece(yard, straight, studPose(0, 0, 0));
+  layPiece(yard, straight, studPose(16, 0, 0));
+  const own = (
+    owners: ReadonlyArray<number | undefined>,
+    groups: ReadonlyArray<number | null> = [null, null],
+  ) => {
+    const lift = owners.map((_, at) => yard.laidPiece(at));
+    yard.applyTrack({
+      lift,
+      lay: lift.map((at, i) => {
+        const { owner: _owner, ...rest } = at;
+        const owner = owners[i];
+        const tagged = { ...rest, group: groups[i] ?? null };
+        return owner === undefined ? tagged : { ...tagged, owner };
+      }),
+    });
+  };
+  const replace = () => {
+    const order = [1, 0].map((at) => yard.laidPiece(at));
+    const replacement = {
+      pieces: order.map((at) => ({ piece: at.piece, placement: at.pose })),
+      ends: [],
+    };
+    yard.applyTrack(yard.arrangementChange(replacement, studPose(0, 0, 0), 0, new Set([0, 1])));
+    return Array.from({ length: yard.pieceCount }, (_, at) => {
+      const laid = yard.laidPiece(at);
+      return `${laid.owner ?? "none"} in ${laid.group ?? "no group"}`;
+    });
+  };
+  own([7, 7], [2, 2]);
+  const shared = replace();
+  own([7, 3], [2, 5]);
+  const split = replace();
+
+  expect({ shared, split }).toEqual({
+    shared: ["7 in 2", "7 in 2"],
+    split: ["none in no group", "none in no group"],
+  });
 });

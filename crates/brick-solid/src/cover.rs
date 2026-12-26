@@ -24,7 +24,7 @@ use self::round_facets::RoundFacets;
 pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
-use crate::stud_fit::StudShape;
+use crate::stud_fit::{ReceptorSeats, StudShape};
 use brick_geom::clip::{clip_to_box, polygon_area};
 use brick_ldraw::colors::is_translucent_file_colour;
 use brick_ldraw::flatten::INHERIT_COLOR;
@@ -724,6 +724,7 @@ enum CoverSight {
 
 struct Coverers<'a, 'b> {
     model: &'b ModelSolids<'a>,
+    receptors: Option<&'b ReceptorSeats>,
     sight: CoverSight,
     stud: StudShape,
     directions: Vec<Vec3>,
@@ -738,6 +739,7 @@ impl<'a, 'b> Coverers<'a, 'b> {
         let directions = enclosure_directions();
         Coverers {
             model,
+            receptors: None,
             sight: CoverSight::Visual,
             stud,
             last_hit_along: vec![None; directions.len() + 1],
@@ -750,8 +752,13 @@ impl<'a, 'b> Coverers<'a, 'b> {
 }
 
 impl<'a, 'b> Coverers<'a, 'b> {
-    fn physically_enclosing(model: &'b ModelSolids<'a>, stud: StudShape) -> Self {
+    fn physically_enclosing(
+        model: &'b ModelSolids<'a>,
+        receptors: Option<&'b ReceptorSeats>,
+        stud: StudShape,
+    ) -> Self {
         let mut coverers = Coverers::new(model, stud);
+        coverers.receptors = receptors;
         coverers.sight = CoverSight::Physical;
         coverers
     }
@@ -882,6 +889,19 @@ impl<'a, 'b> Coverers<'a, 'b> {
             }
         }
         self.nearby = nearby;
+        for instance in self
+            .receptors
+            .into_iter()
+            .flat_map(|receptors| receptors.holding(stud.base))
+        {
+            if !seated.iter().any(|seat| seat.instance == instance) {
+                seated.push(Seat {
+                    kind: CoverKind::AntiStud,
+                    enclosed: false,
+                    instance,
+                });
+            }
+        }
     }
 }
 
@@ -990,6 +1010,7 @@ pub struct CoverModel<'a, 'b> {
     pub solids: &'b [PartSolid],
     pub opacity: &'b Opacity,
     pub stud: StudShape,
+    pub receptors: Option<&'b ReceptorSeats>,
 }
 
 #[derive(Default)]
@@ -1011,6 +1032,7 @@ pub fn model_cover(
         solids,
         opacity,
         stud,
+        receptors: None,
     };
     model_cover_with(
         &model,
@@ -1053,6 +1075,7 @@ pub fn model_cover_resting_on(
         solids,
         opacity,
         stud,
+        receptors,
     } = *model;
     let boxes: Vec<[Vec3; 2]> = instances
         .iter()
@@ -1062,8 +1085,15 @@ pub fn model_cover_resting_on(
     for [min, max] in &boxes {
         aabb = aabb.grow(*min).grow(*max);
     }
+    for root in receptors
+        .into_iter()
+        .flat_map(|receptors| receptors.roots_at(underside_y))
+    {
+        aabb = aabb.grow(root);
+    }
     let model = ModelSolids::new(instances, &boxes, solids, opacity);
     let mut coverers = Coverers::new(&model, stud);
+    coverers.receptors = receptors;
     coverers.enclosed = std::mem::take(&mut probes.enclosed);
 
     let (mut visible, candidates) = if shard.takes_none() {
@@ -1092,7 +1122,7 @@ pub fn model_cover_resting_on(
             let floor_y = column_floor_y(underside_y, lattice, table_depth);
             let mut physical = model
                 .has_clear_faces()
-                .then(|| Coverers::physically_enclosing(&model, stud));
+                .then(|| Coverers::physically_enclosing(&model, receptors, stud));
             model_cells(
                 instances,
                 &boxes,
@@ -1273,9 +1303,13 @@ fn extreme_faces(solid: &PartSolid) -> Faces {
 
 fn extremes_first(boxes: &[[Vec3; 2]]) -> Vec<usize> {
     let mut lowest_first: Vec<usize> = (0..boxes.len()).collect();
-    lowest_first.sort_by(|&a, &b| boxes[a][0][1].total_cmp(&boxes[b][0][1]));
+    brick_math::sort_by(&mut lowest_first, |&a, &b| {
+        boxes[a][0][1].total_cmp(&boxes[b][0][1])
+    });
     let mut highest_first = lowest_first.clone();
-    highest_first.sort_by(|&a, &b| boxes[b][1][1].total_cmp(&boxes[a][1][1]));
+    brick_math::sort_by(&mut highest_first, |&a, &b| {
+        boxes[b][1][1].total_cmp(&boxes[a][1][1])
+    });
     let mut taken = vec![false; boxes.len()];
     let mut order = Vec::with_capacity(boxes.len());
     for (&low, &high) in lowest_first.iter().zip(&highest_first) {
@@ -1342,7 +1376,7 @@ fn model_cells(
             seats.extend(seated.iter().map(|seat| (seat.instance, cell)));
         }
     }
-    seats.sort_unstable();
+    brick_math::sort(&mut seats);
     seats.dedup();
     let footing = InstanceFooting {
         instance: seats.iter().map(|&(instance, _)| instance).collect(),
@@ -2134,6 +2168,76 @@ mod tests {
             boxes_of(hollow_brick).len(),
             1,
             "walls on the cell edges bound it"
+        );
+    }
+
+    fn facing_outward(min: Vec3, max: Vec3) -> Vec<Triangle> {
+        let centre = [0, 1, 2].map(|axis| (min[axis] + max[axis]) / 2.0);
+        let mut faces = box_triangles(min, max, true, true, max[1]).split_off(2);
+        for face in &mut faces {
+            let [a, b, c] = face.points;
+            let [u, v] = [b, c].map(|p| [0, 1, 2].map(|axis| p[axis] - a[axis]));
+            let normal = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let outward: f64 = (0..3).map(|k| normal[k] * (a[k] - centre[k])).sum();
+            if outward < 0.0 {
+                face.points.swap(1, 2);
+            }
+            face.double_sided = false;
+        }
+        faces
+    }
+
+    #[test]
+    fn the_opening_of_a_users_own_portal_on_whole_plates_and_studs_stays_clear_and_a_block_of_that_size_stays_solid(
+    ) {
+        let portal = || {
+            let mut faces = facing_outward([0.0, 0.0, 0.0], [60.0, 8.0, 20.0]);
+            faces.extend(facing_outward([0.0, 112.0, 0.0], [60.0, 120.0, 20.0]));
+            faces.extend(facing_outward([0.0, 8.0, 0.0], [5.0, 112.0, 20.0]));
+            faces.extend(facing_outward([55.0, 8.0, 0.0], [60.0, 112.0, 20.0]));
+            faces
+        };
+        let block = || facing_outward([0.0, 0.0, 0.0], [60.0, 120.0, 20.0]);
+        let two_sided = |mut faces: Vec<Triangle>| {
+            faces.iter_mut().for_each(|face| face.double_sided = true);
+            faces
+        };
+        let mirrored = Affine {
+            m: [-1.0, 0.0, 0.0, 60.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        };
+        let middle = |faces: Vec<Triangle>, at: Affine| {
+            let cells = cover_of(
+                &[PartSolid::from_mesh(&mesh::build(&faces, &[]))],
+                &[(0, OPAQUE, at)],
+                &[],
+                Some(CellLattice::phased(PHASE, 0.0)),
+            )
+            .cells
+            .expect("a phase gives cells");
+            let column = ((30.0 - cells.origin[0]) / STUD_LDU).floor() as usize;
+            let row = ((HALF_STUD_LDU - cells.origin[1]) / STUD_LDU).floor() as usize;
+            let cell = (row * cells.width + column) as u32;
+            let boxes = &cells.part_cells;
+            (0..boxes.len())
+                .filter(|&k| boxes.cell[k] == cell)
+                .map(|k| {
+                    let at = k * PART_BOX_INTS;
+                    [BOX_BOTTOM, BOX_TOP].map(|end| boxes.boxes[at + end] / 16)
+                })
+                .collect::<Vec<_>>()
+        };
+        for at in [Affine::IDENTITY, mirrored] {
+            assert_eq!(middle(portal(), at), [[0, 8], [112, 120]]);
+            assert_eq!(middle(block(), at), [[0, 120]]);
+        }
+        assert_eq!(
+            middle(two_sided(portal()), Affine::IDENTITY),
+            [[0, 120]],
+            "faces whose facing cannot be read don't open a part"
         );
     }
 

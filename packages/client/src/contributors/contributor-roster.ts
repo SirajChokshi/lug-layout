@@ -1,10 +1,106 @@
 import { decode, type Decoded, type Issue } from "@brr/schema/decode";
+import { readOwnedPartsCsv, summedOwnedParts, type OwnedParts } from "@brr/domain";
 import {
   CONTRIBUTOR_ID_MAX,
   ContributorRecordV2,
+  LABEL_MAX_LENGTH,
   type ContributorRecordV2 as Contributor,
+  type InventoryLeftOutV2,
 } from "@brr/schema/world";
 import { injectable } from "inversify";
+import type { BillOfMaterials } from "../bom/bom-service.ts";
+
+export interface InventoryFile {
+  readonly name: string;
+  readonly csv: string;
+}
+
+export interface InventoryView {
+  readonly name: string;
+  readonly owned: OwnedParts;
+  readonly leftOut: ReadonlyArray<InventoryLeftOutV2>;
+}
+
+export interface CountedInventory {
+  readonly issues: ReadonlyArray<Issue>;
+  readonly leftOut: number;
+}
+
+export const EVENT_BUDGET = "Event budget";
+
+type StoredInventory = NonNullable<Contributor["inventory"]>;
+
+const NOTHING_LEFT_OUT: ReadonlyArray<InventoryLeftOutV2> = [];
+
+const parsed = new WeakMap<InventoryFile, Decoded<InventoryView>>();
+
+const budgets = new WeakMap<ReadonlyArray<Contributor>, OwnedParts | null>();
+
+function decodeInventory(file: StoredInventory): Decoded<InventoryView> {
+  const read = readOwnedPartsCsv(file.name, file.csv);
+  if (!read.ok) return { ok: false, issues: [{ path: "inventory", message: read.problem }] };
+  const leftOut = "leftOut" in file && file.leftOut ? file.leftOut : NOTHING_LEFT_OUT;
+  return { ok: true, value: { name: file.name, owned: read.owned, leftOut } };
+}
+
+function inventoryOf(file: StoredInventory): Decoded<InventoryView> {
+  const known = parsed.get(file);
+  if (known) return known;
+  const decoded = decodeInventory(file);
+  parsed.set(file, decoded);
+  return decoded;
+}
+
+function leftOutOf(counted: BillOfMaterials): InventoryLeftOutV2[] {
+  const { custom, unmapped, thirdParty } = counted.rebrickable;
+  return [
+    ...custom.map((line) => ({
+      part: line.part,
+      color: line.ldrawColor,
+      quantity: line.quantity,
+      kind: "custom" as const,
+    })),
+    ...unmapped.map((line) => ({
+      part: line.part,
+      color: line.ldrawColor,
+      quantity: line.quantity,
+      kind: "unmatched" as const,
+    })),
+    ...thirdParty.map((line) => ({
+      part: line.part,
+      color: line.ldrawColor,
+      quantity: line.quantity,
+      kind: "third-party" as const,
+    })),
+    ...counted.unloaded.map((line) => ({
+      part: line.ref.slice(line.ref.indexOf(":") + 1),
+      ...(line.ldrawColor === undefined ? {} : { color: line.ldrawColor }),
+      quantity: line.quantity,
+      kind: "unloaded" as const,
+    })),
+  ];
+}
+
+export function inventoryViews(
+  roster: ReadonlyArray<Contributor>,
+): ReadonlyMap<number, InventoryView> {
+  const views = new Map<number, InventoryView>();
+  for (const builder of roster) {
+    if (!builder.inventory) continue;
+    const view = inventoryOf(builder.inventory);
+    if (view.ok) views.set(builder.id, view.value);
+  }
+  return views;
+}
+
+export function eventBudget(roster: ReadonlyArray<Contributor>): OwnedParts | null {
+  const known = budgets.get(roster);
+  if (known !== undefined) return known;
+  const lists = [...inventoryViews(roster).values()].map((view) => view.owned);
+  const budget = lists.length === 0 ? null : summedOwnedParts(EVENT_BUDGET, lists);
+  budgets.set(roster, budget);
+  return budget;
+}
 
 export const CONTRIBUTOR_COLORS: ReadonlyArray<string> = [
   "#1f77b4",
@@ -28,8 +124,11 @@ export interface IContributorRoster {
   contributor(id: number): Contributor | undefined;
   add(name: string): Decoded<number>;
   update(id: number, patch: ContributorPatch): ReadonlyArray<Issue>;
+  setInventory(id: number, file: InventoryFile | null): ReadonlyArray<Issue>;
+  countInventory(id: number, counted: BillOfMaterials): CountedInventory;
   onEdit(listener: () => void): () => void;
   restore(contributors: ReadonlyArray<Contributor>): void;
+  generation(): number;
 }
 
 function contributorPath(id: number): string {
@@ -56,6 +155,7 @@ export class ContributorRoster implements IContributorRoster {
   private readonly listeners = new Set<() => void>();
   private readonly editListeners = new Set<() => void>();
   private roster: ReadonlyArray<Contributor> = [];
+  private worlds = 0;
 
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -112,9 +212,52 @@ export class ContributorRoster implements IContributorRoster {
     return [];
   }
 
+  setInventory(id: number, file: InventoryFile | null): ReadonlyArray<Issue> {
+    return this.storeInventory(id, file, NOTHING_LEFT_OUT);
+  }
+
+  countInventory(id: number, counted: BillOfMaterials): CountedInventory {
+    const builder = this.contributor(id);
+    const leftOut = leftOutOf(counted);
+    const issues = this.storeInventory(
+      id,
+      { name: `${builder?.name ?? "Builder"}'s parts`, csv: counted.files.rebrickableCsv },
+      leftOut,
+    );
+    return { issues, leftOut: leftOut.reduce((sum, line) => sum + line.quantity, 0) };
+  }
+
+  private storeInventory(
+    id: number,
+    file: InventoryFile | null,
+    leftOut: ReadonlyArray<InventoryLeftOutV2>,
+  ): ReadonlyArray<Issue> {
+    const current = this.contributor(id);
+    if (!current) return [{ path: contributorPath(id), message: "isn't on the roster" }];
+    const { inventory: _previous, ...bare } = current;
+    if (file === null) {
+      if (current.inventory) this.edit(this.roster.map((c) => (c.id === id ? bare : c)));
+      return [];
+    }
+    const name = file.name.trim().slice(0, LABEL_MAX_LENGTH) || "inventory.csv";
+    const inventory =
+      leftOut.length > 0 ? { name, csv: file.csv, leftOut: [...leftOut] } : { name, csv: file.csv };
+    const read = inventoryOf(inventory);
+    if (!read.ok) return read.issues;
+    const record = decode(ContributorRecordV2, { ...bare, inventory }, contributorPath(id));
+    if (!record.ok) return record.issues;
+    this.edit(this.roster.map((c) => (c.id === id ? record.value : c)));
+    return [];
+  }
+
   restore(contributors: ReadonlyArray<Contributor>): void {
     this.roster = contributors;
+    this.worlds++;
     this.changed();
+  }
+
+  generation(): number {
+    return this.worlds;
   }
 
   private edit(next: ReadonlyArray<Contributor>): void {

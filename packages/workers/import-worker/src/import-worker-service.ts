@@ -48,6 +48,7 @@ import { inject, injectable } from "inversify";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
 import type { IHeldWrites } from "./held-writes.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
+import { BUNDLE_CONNECTORS_KEY, keptFetch } from "./kept-library-fetch.ts";
 import {
   BAKE_HELPER_REGISTRY,
   BAKE_WRITES,
@@ -125,7 +126,11 @@ export class ImportWorkerService implements IImportWorkerService {
     ]);
     let records = this.connectorStores.get(key);
     if (records === undefined) {
-      const files = new VerifiedFiles(base.href, this.countedFetch, this.assetCache);
+      const files = new VerifiedFiles(
+        base.href,
+        keptFetch(this.countedFetch, this.assetCache, BUNDLE_CONNECTORS_KEY),
+        this.assetCache,
+      );
       const read = async (path: string): Promise<unknown> =>
         JSON.parse(utf8.decode(await files.kept(path)));
       records = new ConnectorRecords(
@@ -204,8 +209,7 @@ export class ImportWorkerService implements IImportWorkerService {
     );
     await Promise.allSettled([
       prefetch.studs(),
-      prefetch.indexes(),
-      prefetch.models(request.texts),
+      request.texts.length === 0 ? prefetch.indexes() : prefetch.models(request.texts),
     ]);
   }
 

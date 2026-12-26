@@ -171,10 +171,13 @@ export class StarterWorlds implements IStarterWorlds {
         (track?.pieces ?? 0) === 0 &&
         this.plans.plans().length === 0;
       const opening = this.state.opening !== null;
-      if (!this.seenWorld || world.id !== this.worldId) {
+      if (!this.seenWorld) {
         this.seenWorld = true;
         this.worldId = world.id;
         if (!opening) this.offer = empty && !readOnly ? "emptyWorld" : "none";
+      } else if (world.id !== this.worldId) {
+        this.worldId = world.id;
+        if (!opening) this.offer = "none";
       } else if (!opening && this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }
