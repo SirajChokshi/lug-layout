@@ -1,6 +1,7 @@
 use brick_plugin::{Described, Descriptor, Refusal, Sealed};
 
 use crate::bridge::Bridge;
+use crate::carry::CarryLayers;
 use crate::face::RecordFace;
 use crate::ids::PartKey;
 use crate::mating::{MatingRule, PoseLattice};
@@ -21,6 +22,10 @@ pub trait LayoutPlugin: Described {
     }
 
     fn pose_lattice(&self) -> Option<&dyn PoseLattice> {
+        None
+    }
+
+    fn carry_layers(&self) -> Option<&dyn CarryLayers> {
         None
     }
 }

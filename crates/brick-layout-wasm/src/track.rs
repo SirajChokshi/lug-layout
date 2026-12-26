@@ -1,3 +1,4 @@
+use brick_layout::carry::{tables_holding, TableSubject};
 use brick_math::zeta16::Pose16;
 use lug_engine::track::branch_side::{
     same_side_branches, straight_run, BranchChoice, LaidRuns, Point, StrokeSide, NO_PARTNER,
@@ -9,6 +10,7 @@ use lug_engine::track::plan_track::{
     PlanRegion, Reach as PlanReach, Rect as PlanRect,
 };
 use lug_engine::track::polygon::{edge_normals, outline_box, Polygon, MIN_POLYGON_POINTS};
+use lug_engine::track::table_drag::{moved_marks, EndPiece};
 use lug_engine::track::{
     beside_sites, branch_end, descent_count, end_fit, fit_miss, plan_descent, rail_meetings,
     rests_on_studded_top, run_clear, yard_ladder, Algebraic, ArrangedPiece, Arrangement,
@@ -733,12 +735,16 @@ const PLAN_SEAMS: usize = 1;
 const PLAN_REACH: usize = 2;
 const PLAN_ONE_TABLE: usize = 3;
 const PLAN_PLACE: usize = 4;
+const PLAN_TABLES: usize = 5;
+const PLAN_MARKS: usize = 6;
 
 struct PlanInput {
     asks: usize,
     regions: Vec<PlanRegion>,
     outlines: Vec<PlanOutline>,
     pieces: Vec<LaidPiece>,
+    words_read: usize,
+    floats_read: usize,
 }
 
 fn plan_outline(words: &mut Staged<'_>, floats: &mut Floats<'_>) -> Option<PlanOutline> {
@@ -806,7 +812,121 @@ fn plan_input(words: &[u32], floats: &[f64]) -> Option<PlanInput> {
         outlines,
         pieces,
         asks,
+        words_read: words.at,
+        floats_read: floats.at,
     })
+}
+
+fn plan_tables(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
+    let [region] = input.regions.as_slice() else {
+        return None;
+    };
+    let mut words = Staged {
+        words: words.get(input.words_read..)?,
+        at: 0,
+    };
+    let mut floats = Floats {
+        floats: floats.get(input.floats_read..)?,
+        at: 0,
+    };
+    let carrying = match words.word()? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let count = words.word()?;
+    let on_track = if input.pieces.is_empty() {
+        Vec::new()
+    } else {
+        lug_engine::track::plan_track::tables_under_pieces(region, &input.outlines, &input.pieces)?
+    };
+    let array = |r: PlanRect| [r.min_x, r.min_z, r.max_x, r.max_z];
+    let mut subjects = Vec::new();
+    for _ in 0..count {
+        let footing_count = words.word()?;
+        let kind = words.word()?;
+        let start = words.word()?;
+        let end = words.word()?;
+        let anchor = [floats.float()?, floats.float()?];
+        let footing = repeated(footing_count, || floats.rect())?
+            .into_iter()
+            .map(array)
+            .collect();
+        let min_x = floats.float()?;
+        floats.float()?;
+        let min_z = floats.float()?;
+        let max_x = floats.float()?;
+        floats.float()?;
+        let max_z = floats.float()?;
+        let fallback = match kind {
+            0 | 3 => Some([min_x, min_z, max_x, max_z]),
+            1 | 2 => None,
+            _ => return None,
+        };
+        if start > end {
+            return None;
+        }
+        let covered_tables = on_track
+            .get(start..end)?
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        subjects.push(TableSubject {
+            anchor,
+            footing,
+            fallback,
+            covered_tables,
+        });
+    }
+    if words.at != words.words.len() || floats.at != floats.floats.len() {
+        return None;
+    }
+    let tables: Vec<_> = region.tables.iter().copied().map(array).collect();
+    Some(tables_holding(
+        &tables,
+        region.overhang_ldu,
+        &subjects,
+        carrying,
+    ))
+}
+
+fn plan_marks(input: &PlanInput, words: &[u32], floats: &[f64]) -> Option<Vec<u32>> {
+    let mut words = Staged {
+        words: words.get(input.words_read..)?,
+        at: 0,
+    };
+    let mut floats = Floats {
+        floats: floats.get(input.floats_read..)?,
+        at: 0,
+    };
+    let translation = [floats.float()?, floats.float()?];
+    let mark_count = floats.whole()?;
+    let marks = repeated(usize::try_from(mark_count).ok()?, || {
+        Some([floats.float()?, floats.float()?])
+    })?;
+    let count = words.word()?;
+    let mut pieces = Vec::new();
+    for _ in 0..count {
+        let moving = match words.word()? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let connectors = words.word()?;
+        let placement = words.pose()?;
+        let connectors = repeated(connectors, || words.pose())?;
+        pieces.push(EndPiece {
+            placement,
+            connectors,
+            frame: [floats.float()?, floats.float()?],
+            moving,
+        });
+    }
+    if words.at != words.words.len() || floats.at != floats.floats.len() {
+        return None;
+    }
+    moved_marks(&marks, translation, &pieces)
 }
 
 fn word_signed(word: usize) -> i32 {
@@ -1049,6 +1169,8 @@ impl State {
             PLAN_REACH => laid_outline_reach(&input.regions, &input.outlines, &input.pieces),
             PLAN_ONE_TABLE => on_one_table(&input.regions, &input.outlines, &input.pieces),
             PLAN_PLACE => laid_place(&input.regions, &input.outlines, &input.pieces),
+            PLAN_TABLES => plan_tables(&input, words, floats),
+            PLAN_MARKS => plan_marks(&input, words, floats),
             _ => None,
         };
         let Some(found) = found else {

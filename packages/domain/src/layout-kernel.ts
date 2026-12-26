@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 85;
+export const LAYOUT_PROTOCOL = 86;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -1017,9 +1017,11 @@ export const PLAN_ROOM_TABLE_DEEP = 3;
 export const PLAN_ROOM_FLOATS = 4;
 export const PLAN_ROOM_BRANCHING = 2 + PLAN_ROOM_FLOATS * 2;
 export const PLAN_ASK_PLACE = 4;
-export const PLAN_ASK_CURVE_SEAM = 5;
-export const PLAN_ASK_RECTS_SEAM = 6;
-export const PLAN_ASK_BOUNDS_SEAM = 7;
+export const PLAN_ASK_TABLES = 5;
+export const PLAN_ASK_MARKS = 6;
+export const PLAN_ASK_CURVE_SEAM = 8;
+export const PLAN_ASK_RECTS_SEAM = 9;
+export const PLAN_ASK_BOUNDS_SEAM = 10;
 export const PLAN_PLACE_ON_TABLE = 1;
 export const PLAN_PLACE_OVER_OBSTACLE = 2;
 export const PLAN_MEETS_TABLE = 64;
@@ -2270,7 +2272,7 @@ export interface KernelConnectorModel {
   sites: KernelEncodedConnectors;
 }
 
-export type EditCheckOp = "strand" | "support" | "keeps" | "holders" | "partners";
+export type EditCheckOp = "strand" | "support" | "keeps" | "holders" | "partners" | "carry";
 
 const EDIT_CHECK_OP: Readonly<Record<EditCheckOp, number>> = {
   strand: 0,
@@ -2278,6 +2280,7 @@ const EDIT_CHECK_OP: Readonly<Record<EditCheckOp, number>> = {
   keeps: 2,
   holders: 3,
   partners: 4,
+  carry: 5,
 };
 
 export interface EditsStaging {
@@ -2865,6 +2868,8 @@ export class LayoutKernel {
   trackPlanFloats: Float64Array = new Float64Array(0);
   trackPlanPieceWord = 0;
   trackPlanPieceFloat = 0;
+  trackPlanTailWord = 0;
+  trackPlanTailFloat = 0;
   private readonly radiusBits = new Float64Array(1);
   private readonly radiusWords = new Uint32Array(this.radiusBits.buffer);
   private withdrawnKeys = new Float64Array(0);
@@ -3690,9 +3695,11 @@ export class LayoutKernel {
     pieceCount: number,
     regions: ReadonlyArray<KernelPlanRegion>,
     ask: number,
+    extraWords = 0,
+    extraFloats = 0,
   ): void {
-    let words = PLAN_HEADER_WORDS + pieceCount * PLAN_PIECE_WORDS;
-    let floats = pieceCount * PLAN_PIECE_FLOATS;
+    let words = PLAN_HEADER_WORDS + pieceCount * PLAN_PIECE_WORDS + extraWords;
+    let floats = pieceCount * PLAN_PIECE_FLOATS + extraFloats;
     for (let i = 0; i < outlineCount; i++) {
       const outline = outlines[i];
       if (outline === undefined) continue;
@@ -3789,6 +3796,8 @@ export class LayoutKernel {
       }
       for (let k = 0; k < walls.length; k++) planes[cursor[1]++] = walls[k] ?? 0;
     }
+    this.trackPlanTailWord = cursor[0];
+    this.trackPlanTailFloat = cursor[1];
     cursor[2] = words;
     cursor[3] = floats;
   }
