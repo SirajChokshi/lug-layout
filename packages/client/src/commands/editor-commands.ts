@@ -691,6 +691,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keys: [{ key: "z", mod: true }],
     keywords: "back revert",
     inUntouchedField: true,
+    claimsKey: true,
     repeats: true,
   },
   {
@@ -710,6 +711,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     ],
     keywords: "again forward",
     inUntouchedField: true,
+    claimsKey: true,
     repeats: true,
   },
   {
@@ -1105,8 +1107,12 @@ export function isImportCommand(id: CommandId): id is ImportCommandId {
   return id === "import-model" || id === "import-layout" || id === "open-club-folder";
 }
 
+function notReady(snapshot: EditorSnapshot): CommandBlock {
+  return refused(snapshot.status === "loading" ? REASON.editorLoading : REASON.editorStopped);
+}
+
 function importBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.status !== "ready") return refused(REASON.editorLoading);
+  if (snapshot.status !== "ready") return notReady(snapshot);
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   return snapshot.modelImport?.status === "importing" ? refused(REASON.importRunning) : null;
 }
@@ -1124,9 +1130,8 @@ function worldBlocker(
   snapshot: EditorSnapshot,
   play: PlaySnapshot | undefined,
 ): CommandBlock | null {
-  if (snapshot.status !== "ready" || snapshot.world === null) {
-    return refused(REASON.editorLoading);
-  }
+  if (snapshot.status !== "ready") return notReady(snapshot);
+  if (snapshot.world === null) return refused(REASON.editorLoading);
   if (id === "export-world" || id === "export-ldraw") return null;
   if (id === "save-plan") return snapshot.activePlan === null ? refused(REASON.noPlan) : null;
   if (play !== undefined && playing(play.status)) return refused(REASON.playing);
@@ -1282,12 +1287,12 @@ function showcaseCommandBlocker(
 ): CommandBlock | null {
   switch (id) {
     case "toggle-showcase":
-      return showcase || snapshot.status === "ready" ? null : refused(REASON.editorLoading);
+      return showcase || snapshot.status === "ready" ? null : notReady(snapshot);
     case "leave-showcase":
       return showcase ? null : nothingToDo(REASON.nothingToCancel);
     case "save-picture":
     case "save-picture-2x":
-      return snapshot.status === "ready" ? null : refused(REASON.editorLoading);
+      return snapshot.status === "ready" ? null : notReady(snapshot);
     default: {
       const unhandled: never = id;
       throw new Error(`unhandled showcase command ${String(unhandled)}`);
@@ -1552,7 +1557,7 @@ export function commandBlocker(
     const mode = shellModeCommand(id);
     return mode === null || shellModeOffered(mode, play) ? null : refused(REASON.editorLoading);
   }
-  if (snapshot.status !== "ready") return refused(REASON.editorLoading);
+  if (snapshot.status !== "ready") return notReady(snapshot);
   if (isPlayCommand(id)) return playCommandBlocker(id, play);
   if (play !== undefined && playing(play.status) && !runsDuringPlay(id))
     return refused(REASON.playing);
