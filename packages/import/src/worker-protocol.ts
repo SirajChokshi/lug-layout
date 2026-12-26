@@ -1,6 +1,11 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { StagedModelTable } from "@brr/domain";
-import type { PinnedOmrErrataFile, UnreadBandDiagnostic } from "@brr/schema/bundle";
+import type {
+  AssembledFileText,
+  ChosenFileText,
+  PinnedOmrErrataFile,
+  UnreadBandDiagnostic,
+} from "@brr/schema/bundle";
 import type { Reason } from "@brr/schema/outcome";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
 import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
@@ -96,6 +101,11 @@ export interface LayoutPartsRequest {
   readonly frames?: ReadonlyArray<LayoutFramePiece>;
 }
 
+export interface AssemblePartFilesRequest {
+  readonly kind: "assemblePartFiles";
+  readonly files: ReadonlyArray<ChosenFileText>;
+}
+
 export interface BlueBrickLayoutRequest {
   readonly kind: "blueBrickLayout";
   readonly ldrawLibraryUrl?: string;
@@ -158,6 +168,7 @@ export interface ThumbnailRequest {
 export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
+  | { readonly kind: "assemblePartFiles"; readonly files: ReadonlyArray<AssembledFileText> }
   | {
       readonly kind: "layoutParts";
       readonly parts: ReadonlyArray<LayoutPart>;

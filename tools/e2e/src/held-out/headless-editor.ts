@@ -30,6 +30,7 @@ import {
   type IBakeHelper,
   type ImportResult,
   type LayoutPart,
+  type AssemblePartFilesRequest,
   type LayoutFramePiece,
   type LayoutFrames,
   type LayoutPartsRequest,
@@ -50,6 +51,7 @@ import {
   type PartPalette,
   type RebaseEvent,
 } from "@brr/render";
+import type { AssembledFileText } from "@brr/schema/bundle";
 import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
@@ -505,6 +507,12 @@ class InProcessImportPool implements IImportWorkerPool {
     return {};
   }
 
+  async assemblePartFiles({
+    files,
+  }: Omit<AssemblePartFilesRequest, "kind">): Promise<ReadonlyArray<AssembledFileText>> {
+    return new BrickCompiler(this.bundle.compiler).assemblePartFiles(files);
+  }
+
   async layoutParts({
     fileName,
     text,
@@ -561,6 +569,7 @@ class InProcessImportPool implements IImportWorkerPool {
     return Promise.resolve(null);
   }
 
+  openRecords(): void {}
   async prefetchRecords(): Promise<void> {}
 }
 
