@@ -339,55 +339,11 @@ function writeCanonical(value: unknown, path: string, out: string[]): void {
   }
 }
 
-const NEEDS_CANONICAL_WRITER = new Error();
-const SPECIAL_JSON_KEY = /^(?:0|[1-9][0-9]*|__proto__|toJSON)$/u;
-
-function isJsonPrimitive(value: unknown): value is string | number | boolean | null {
-  return (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "boolean" ||
-    (typeof value === "number" && Number.isFinite(value))
-  );
-}
-
-function sortedJsonValue(value: unknown): unknown {
-  if (isJsonPrimitive(value)) return value;
-  if (Array.isArray(value)) {
-    const length = value.length;
-    const out: unknown[] = [];
-    for (let index = 0; index < length; index++) {
-      const item: unknown = value[index];
-      out.push(sortedJsonValue(item));
-    }
-    return out;
-  }
-  if (typeof value === "object" && value !== null && isPlainObject(value)) {
-    const out: Record<string, unknown> = {};
-    const keys = Object.keys(value);
-    keys.sort();
-    for (const key of keys) {
-      if (SPECIAL_JSON_KEY.test(key)) throw NEEDS_CANONICAL_WRITER;
-      const item = value[key];
-      out[key] = sortedJsonValue(item);
-    }
-    return out;
-  }
-  throw NEEDS_CANONICAL_WRITER;
-}
-
 export function canonicalJson(value: unknown): string {
-  let sorted: unknown;
-  try {
-    sorted = sortedJsonValue(value);
-  } catch (error) {
-    if (error !== NEEDS_CANONICAL_WRITER) throw error;
-    const out: string[] = [];
-    writeCanonical(value, "$", out);
-    out.push("\n");
-    return out.join("");
-  }
-  return `${JSON.stringify(sorted)}\n`;
+  const out: string[] = [];
+  writeCanonical(value, "$", out);
+  out.push("\n");
+  return out.join("");
 }
 
 export function parseJsonText(text: string, path: string): Decoded<unknown> {

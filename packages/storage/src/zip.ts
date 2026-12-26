@@ -27,18 +27,43 @@ const MEBIBYTE = 2 ** 20;
 const MAX_UNPACKED_BYTES = 1024 * MEBIBYTE;
 
 const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
+  const table = new Uint32Array(256 * 4);
   for (let n = 0; n < 256; n++) {
     let c = n;
     for (let k = 0; k < 8; k++) c = c & 1 ? CRC32_POLYNOMIAL ^ (c >>> 1) : c >>> 1;
     table[n] = c >>> 0;
   }
+  for (let n = 256; n < table.length; n++) {
+    const previous = table[n - 256] ?? 0;
+    table[n] = (table[previous & 0xff] ?? 0) ^ (previous >>> 8);
+  }
   return table;
 })();
 
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
 export function crc32(bytes: Uint8Array): number {
   let crc = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) {
+  let i = 0;
+  if (LITTLE_ENDIAN) {
+    while (i < bytes.length && ((bytes.byteOffset + i) & 3) !== 0) {
+      crc = (CRC_TABLE[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
+      i++;
+    }
+    if (i < bytes.length) {
+      const words = new Uint32Array(bytes.buffer, bytes.byteOffset + i, (bytes.length - i) >>> 2);
+      for (let w = 0; w < words.length; w++) {
+        crc ^= words[w] ?? 0;
+        crc =
+          (CRC_TABLE[768 + (crc & 0xff)] ?? 0) ^
+          (CRC_TABLE[512 + ((crc >>> 8) & 0xff)] ?? 0) ^
+          (CRC_TABLE[256 + ((crc >>> 16) & 0xff)] ?? 0) ^
+          (CRC_TABLE[crc >>> 24] ?? 0);
+      }
+      i += words.length * 4;
+    }
+  }
+  for (; i < bytes.length; i++) {
     crc = (CRC_TABLE[(crc ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
   }
   return (crc ^ 0xffffffff) >>> 0;
