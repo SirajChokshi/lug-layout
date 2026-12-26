@@ -18,6 +18,7 @@ import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
+const WORKING_VIEW_DISTANCE_LDU = 2_600;
 export const TRACK_ITEM = "track:ldraw:74746";
 export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
@@ -149,6 +150,7 @@ export interface PlanFootprint {
 
 export interface TrackEnd {
   readonly xLdu: number;
+  readonly yPlates: number;
   readonly zLdu: number;
   readonly heading: number;
 }
@@ -528,7 +530,9 @@ export class EditorPage {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
-    await page.goto(`/?api=${api}&state=1&dev=1${query}`);
+    await page.goto(
+      `/?api=${api}&state=1&dev=1&openingDistance=${WORKING_VIEW_DISTANCE_LDU}${query}`,
+    );
     const editor = new EditorPage(page, bake);
     await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
@@ -538,6 +542,9 @@ export class EditorPage {
       "ready",
     );
     await editor.worldOpened();
+    await expect(page.locator("html")).toHaveAttribute("data-opening-distance", "applied", {
+      timeout: READY_TIMEOUT_MS,
+    });
     return editor;
   }
 
@@ -1055,7 +1062,7 @@ export class EditorPage {
       await this.page.mouse.move(a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t);
     }
     await this.page.mouse.up();
-    await this.settle();
+    await this.piersPlaced();
     return this.trackCounts();
   }
 
@@ -1072,7 +1079,7 @@ export class EditorPage {
       await this.page.mouse.move(at.sx, at.sy);
     }
     await this.page.mouse.up();
-    await this.settle();
+    await this.piersPlaced();
     return this.trackCounts();
   }
 
@@ -1142,6 +1149,13 @@ export class EditorPage {
 
   async selectionCount(): Promise<number> {
     return Number(await this.root.getAttribute("data-selection-count"));
+  }
+
+  private async piersPlaced(): Promise<void> {
+    await this.settle();
+    await expect(this.page.locator('[data-placing-piers="true"]')).toHaveCount(0, {
+      timeout: MODEL_IMPORT_TIMEOUT_MS,
+    });
   }
 
   async trackCounts(): Promise<TrackCounts> {

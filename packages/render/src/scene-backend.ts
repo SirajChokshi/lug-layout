@@ -101,6 +101,7 @@ export interface StudInstances {
   readonly primitiveIndex: Uint8Array;
   readonly colorIndex: Uint16Array;
   readonly matrices: Float32Array;
+  readonly part?: Uint32Array;
 }
 
 export interface FarModelPlacement {
@@ -196,6 +197,7 @@ export interface GhostGlyphs {
   readonly sprites?: ReadonlyArray<GhostSprite>;
   readonly parts: Uint8Array | null;
   readonly studs: Uint8Array | null;
+  readonly replaced?: EnvelopeShape;
   readonly partColors?: Uint16Array;
 }
 
@@ -226,6 +228,13 @@ export interface GhostVerdict {
   readonly hit: WorldBox | null;
   readonly blockers: ReadonlyArray<WorldBox>;
   readonly precise: boolean;
+}
+
+export interface FitGhostPose {
+  readonly x: number;
+  readonly yLdu: number;
+  readonly z: number;
+  readonly rot: number;
 }
 
 export type TrackEndKind = "open" | "gap" | "target" | "joinable";
@@ -296,6 +305,7 @@ export interface GroundSettings {
   readonly floorYLdu: number;
   readonly grid: boolean;
   readonly table: GroundRect | null;
+  readonly skirtSrgb?: number;
   readonly underlay?: GroundUnderlay;
 }
 
@@ -394,6 +404,7 @@ export interface ISceneBackend {
     sides?: GhostSideMarks | null,
   ): void;
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;
+  placeFitGhost(fit: FitGhostPose | null): void;
   setGhostVerdict(verdict: GhostVerdict | null): void;
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;
