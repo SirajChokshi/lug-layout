@@ -496,7 +496,7 @@ function TrackBrushRow({
                 className="track-brush"
                 data-brush={choice.brush}
                 aria-checked={active?.brush === choice.brush}
-                disabled={snapshot.readOnly}
+                disabled={snapshot.status !== "ready"}
                 title={brushTitle(choice)}
                 onClick={() => editor.chooseTrackBrush(choice.brush)}
               >
@@ -533,9 +533,6 @@ function TrackBrushRow({
                 );
                 if (allow && first !== undefined && editor.snapshot().allowThirdParty) {
                   editor.chooseTrackBrush(first.brush);
-                } else if (!editor.snapshot().allowThirdParty && active?.thirdPartyVendor != null) {
-                  const drawing = editor.snapshot().trackBrushes.find((choice) => choice.active);
-                  if (drawing !== undefined) editor.chooseTrackBrush(drawing.brush);
                 }
               }}
             />

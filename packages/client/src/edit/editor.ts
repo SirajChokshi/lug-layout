@@ -9589,7 +9589,7 @@ export class Editor implements IEditor, IEditedWorld {
   chooseTrackBrush(brush: string): void {
     const choice = this.state.trackBrushes.find((candidate) => candidate.brush === brush);
     if (!choice) return;
-    if (this.state.mode === "track" && choice.tool !== null) {
+    if (this.state.mode === "track" && !this.state.readOnly && choice.tool !== null) {
       this.chooseItem(choice.tool);
       return;
     }

@@ -476,6 +476,26 @@ function EditorShell({
   const layout = useEditorLayout();
   const narrow = layout === "narrow";
   const [drawer, setDrawer] = useState<Drawer | null>(null);
+  const openTrack = useCallback(() => {
+    const current = editor.snapshot();
+    if (current.mode !== "track") {
+      const tool =
+        current.trackTools.find((candidate) => candidate.active)?.item ??
+        defaultTrackTool(current.trackTools);
+      if (tool !== null) editor.chooseItem(tool);
+    }
+    panels.setOpen("side", true);
+    if (narrow) setDrawer("side");
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const section = document.querySelector<HTMLDetailsElement>("details.track-tool-section");
+        if (section) {
+          section.open = true;
+          section.scrollIntoView({ block: "nearest" });
+        }
+      }),
+    );
+  }, [editor, panels, narrow]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
@@ -710,17 +730,7 @@ function EditorShell({
             editor={editor}
             snapshot={snapshot}
             palette={palette}
-            onOpenTrack={() => {
-              const current = editor.snapshot();
-              if (current.mode !== "track") {
-                const tool =
-                  current.trackTools.find((candidate) => candidate.active)?.item ??
-                  defaultTrackTool(current.trackTools);
-                if (tool !== null) editor.chooseItem(tool);
-              }
-              panels.setOpen("side", true);
-              if (narrow) setDrawer("side");
-            }}
+            onOpenTrack={openTrack}
           />
         </LibraryBudgetProvider>
         <KitLibrary editor={editor} snapshot={snapshot} />

@@ -120,7 +120,10 @@ test("the library's Track tab lists the current system's pieces at once and foll
   await palette.locator(".palette-search").fill("R56");
   const hidden = palette.locator("[data-hidden-third-party]");
   await expect(hidden).toHaveAttribute("data-hidden-third-party", "1");
+  await page.locator(".track-tool-section > summary").click();
+  await expect(page.locator(".track-tool-section [data-third-party-toggle]")).toBeHidden();
   await hidden.getByRole("button", { name: "Open Draw track settings" }).click();
+  await expect(page.locator(".track-tool-section [data-third-party-toggle]")).toBeVisible();
   await page.locator(".track-tool-section [data-third-party-toggle]").click();
   const wide = palette.locator('.palette-results [data-group="track-piece:fxbricks:FxTrackR56"]');
   await expect(wide.locator("[data-track-brush-tag]")).toHaveText("Fx Bricks");
@@ -136,6 +139,19 @@ test("the library's Track tab lists the current system's pieces at once and foll
   );
   await thirdParty.click();
   await expect(thirdParty).toHaveAttribute("aria-pressed", "true");
+
+  await palette.locator(".palette-search").fill("curved");
+  const official = palette.locator(
+    '.palette-results [data-group="track-piece:ldraw:74747"] .palette-result-main',
+  );
+  await official.click();
+  await expect(official).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".track-tool-section [data-third-party-toggle]").click();
+  await expect(page.locator('.track-tool-section [data-brush="thirdparty-fxbricks"]')).toHaveCount(
+    0,
+  );
+  await expect(official).toHaveAttribute("aria-pressed", "true");
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
 });
 
 test("the 9V · Dark Grey system lays 9V track in Dark Grey, and the colour is still there after a reload", async ({
