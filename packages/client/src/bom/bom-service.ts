@@ -99,7 +99,7 @@ export function lsynthInputs(
 
 export interface UnloadedLine {
   readonly ref: string;
-  readonly ldrawColor: number;
+  readonly ldrawColor?: number;
   readonly label: string;
   readonly quantity: number;
 }
@@ -148,7 +148,7 @@ function unloadedItems(unloaded: ReadonlyArray<UnloadedLine>): ReadonlyArray<Unc
   return unloaded.map((line) => ({
     source: UNLOADED_SOURCE,
     item: line.ref,
-    ldrawColor: line.ldrawColor,
+    ldrawColor: line.ldrawColor ?? null,
     quantity: line.quantity,
     why: "notLoaded" as const,
     reason: UNLOADED_REASON,
