@@ -101,6 +101,7 @@ test("a keyboard user browses placed objects by type and table, selects, frames,
   await expect(panel.getByText("No placed objects match “nothing matches this”.")).toBeVisible();
 
   await page.setViewportSize({ width: 393, height: 852 });
+  await expect(page.locator(".editor")).toHaveAttribute("data-layout", "narrow");
   await open();
   await expect(panel).toBeVisible();
   await panel.getByLabel("Filter objects").fill("Station bush");

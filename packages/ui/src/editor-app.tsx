@@ -100,7 +100,7 @@ import { HotbarDock, ToolStatus, ToolTip } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
-import { useEditorLayout } from "./use-compact-layout.ts";
+import { isNarrowLayout, useEditorLayout } from "./use-compact-layout.ts";
 import { useReducedMotion } from "./use-reduced-motion.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
 import {
@@ -494,7 +494,7 @@ function EditorShell({
         showcase.setOn(false);
         if (mode === "play") chooseMode("build");
         panels.setOpen("side", true);
-        if (narrow) setDrawer("side");
+        if (isNarrowLayout()) setDrawer("side");
         setObjectsOpen(true);
         setObjectsRevealed((count) => count + 1);
         return;
