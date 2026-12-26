@@ -35,7 +35,7 @@ import type { IEditor, LayoutEditIntent } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
-import type { ITrainPlay } from "../play/train-play.ts";
+import { inPlay, type ITrainPlay } from "../play/train-play.ts";
 import { showcaseDrag } from "../showcase/showcase-drag.ts";
 import type { IShowcase, PictureScale } from "../showcase/showcase.ts";
 import { EDITOR, EDITOR_CAMERA, HOTBAR, OUTCOMES, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
@@ -272,11 +272,11 @@ export class InputController implements IInputController {
 
   mode(): InputMode {
     if (this.shell?.overlayOpen() === true) return "overlay";
-    return this.playing() ? "play" : "edit";
+    return this.play.snapshot().status === "running" ? "play" : "edit";
   }
 
   private playing(): boolean {
-    return this.play.snapshot().status === "running";
+    return inPlay(this.play.snapshot().status);
   }
 
   private viewing(): boolean {
