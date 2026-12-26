@@ -19086,7 +19086,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.relabelGroup(groupId, patch, eventTimeMs);
       return;
     }
-    const requests = this.selection.models.flatMap((model) => {
+    const { models } = this.selection;
+    const requests = models.flatMap((model) => {
       const before = labelsOf(model.handle);
       const after = patchedLabels(before, patch);
       return before.name === after.name && before.owner === after.owner
@@ -19096,7 +19097,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (requests.length === 0) return;
     const pivot = this.selection.rememberedPivot;
     const { added } = this.show(this.history.relabel(requests), eventTimeMs);
-    this.select(restoredMembers(added, NO_TRACK_CHANGE), pivot);
+    const relabelled = new Map(added.map((model) => [model.placement, model]));
+    const kept = models.map((model) => relabelled.get(model.placement) ?? model);
+    this.select(restoredMembers(kept, NO_TRACK_CHANGE), pivot);
   }
 
   private relabelGroup(id: number, patch: SelectionLabelPatch, eventTimeMs: number): void {

@@ -53728,6 +53728,22 @@ describe("names and owners", () => {
     });
   }, 240_000);
 
+  it("keeps every chosen model selected when an owner is set for all of them and one already has that owner", async () => {
+    const { editor, backend, owner } = await placedCottages();
+    selectAt(editor, backend, 0, 0);
+    editor.labelSelection({ owner }, 0);
+    const boxed = boxSelect(editor, backend, [-400, -400], [800, 400]).selected;
+    const before = editor.snapshot().selection?.labels;
+
+    editor.labelSelection({ owner }, 0);
+
+    const after = editor.snapshot().selection?.labels;
+    expect(boxed.length).toBeGreaterThan(1);
+    expect(before).toMatchObject({ target: "models", mixedOwners: true });
+    expect(after).toMatchObject({ target: "models", owner, mixedOwners: false });
+    expect(selectedItems(editor)).toEqual(boxed);
+  }, 240_000);
+
   it("says it set the name and owner of a model, by the name it has after, as a label change and not a move, and calls a named model by its own name", async () => {
     const { editor, backend, owner, said } = await placedCottages();
     const cottageLabel = selectAt(editor, backend, 0, 0)?.label ?? "";
