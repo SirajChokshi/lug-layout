@@ -71,21 +71,14 @@ const PART_HEADER: &str = "0 !LDRAW_ORG Part UPDATE 2026-01
 0 BFC CERTIFY CCW
 ";
 
-const AXLE: &str = "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 88] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
-0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=10 -25 10]
-0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=-10 -25 -10]
-1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
-1 16 10 -25 10 1 0 0 0 1 0 0 0 1 stud.dat
-1 16 -10 -25 -10 1 0 0 0 1 0 0 0 1 stud.dat
+const AXLE: &str = "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
 ";
 
-const FLANGED_WHEEL: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 8] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
-1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
+const FLANGED_WHEEL: &str = "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
 1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
 ";
 
-const PLAIN_WHEEL: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 8] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
-1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
+const PLAIN_WHEEL: &str = "1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
 ";
 
 const CROWNED_TREAD_WHEEL: &str = "1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
@@ -107,38 +100,24 @@ const CROWNED_TREAD_WHEEL: &str = "1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
 const WHEELS_ON_AN_AXLE: &str = "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat
 1 16 -52 0 0 1 0 0 0 1 0 0 0 1 my-wheel.dat
 1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-axle.dat
-1 16 10 -17 10 1 0 0 0 1 0 0 0 1 stud.dat
-1 16 -10 -17 -10 1 0 0 0 1 0 0 0 1 stud.dat
 ";
 
-const WHEELSET_IN_ONE_FILE: &str = "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 88] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
-1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
+const WHEELSET_IN_ONE_FILE: &str = "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
 1 16 -52 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
 1 16 -46 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
 1 16 52 0 0 0 -6 0 21 0 0 0 0 -21 4-4cyli.dat
 1 16 46 0 0 0 -2 0 29 0 0 0 0 -29 4-4cyli.dat
 ";
 
-const AXLE_WITH_ONE_WHEEL_MOULDED_ON: &str = "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 88] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
-1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
+const AXLE_WITH_ONE_WHEEL_MOULDED_ON: &str = "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
 1 16 -52 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
 1 16 -46 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
 ";
 
-const AXLE_HOLDER: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 8] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
-0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=10 -25 10]
-0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4] [pos=-10 -25 -10]
-1 16 -4 0 0 0 8 0 3 0 0 0 0 3 4-4cyli.dat
-1 16 10 -25 10 1 0 0 0 1 0 0 0 1 stud.dat
-1 16 -10 -25 -10 1 0 0 0 1 0 0 0 1 stud.dat
-";
-
 const WAGON_ON_MY_WHEELSETS: &str = "0 A wagon on my own wheelsets
 1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
-1 0 120 -71 0 1 0 0 0 1 0 0 0 1 3022.dat
-1 0 120 -46 0 1 0 0 0 1 0 0 0 1 my-wheelset.dat
-1 0 -120 -71 0 1 0 0 0 1 0 0 0 1 3022.dat
-1 0 -120 -46 0 1 0 0 0 1 0 0 0 1 my-wheelset.dat
+1 0 120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat
+1 0 -120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat
 ";
 
 const JUMPER_ON_A_FIXED_AXLE_WAGON: &str = "0 A wagon on fixed axles with a jumper on its floor
@@ -680,18 +659,10 @@ fn my_wheelset_rides_the_same_whether_its_wheels_and_axle_are_drawn_apart_or_run
         "parts/my-wheelset.dat",
         &part("my-wheelset.dat", WHEELSET_IN_ONE_FILE),
     );
-    let axle_without_studs = "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 88] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]
-1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
-";
-    let wheels_on_axle_without_studs = "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat
-1 16 -52 0 0 1 0 0 0 1 0 0 0 1 my-wheel.dat
-1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-axle.dat
-";
     let without_part_headers = [
         ("parts/my-wheel.dat", FLANGED_WHEEL),
-        ("parts/my-axle.dat", axle_without_studs),
-        ("parts/my-wheelset.dat", wheels_on_axle_without_studs),
-        ("parts/my-holder.dat", AXLE_HOLDER),
+        ("parts/my-axle.dat", AXLE),
+        ("parts/my-wheelset.dat", WHEELS_ON_AN_AXLE),
     ]
     .into_iter()
     .fold(Pipeline::new(), |pipeline, (path, body)| {
@@ -709,10 +680,8 @@ fn my_wheelset_rides_the_same_whether_its_wheels_and_axle_are_drawn_apart_or_run
             .to_string(),
         |text, x| {
             format!(
-                "{text}1 0 {x} -71 0 1 0 0 0 1 0 0 0 1 3022.dat\n\
-                 1 0 {x} -46 0 1 0 0 0 1 0 0 0 1 my-axle.dat\n\
-                 1 0 {} -46 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat\n",
-                x + 52
+                "{text}1 0 {x} -46 0 0 0 1 0 1 0 -1 0 0 my-axle.dat\n\
+                 1 0 {x} -46 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat\n"
             )
         },
     );
@@ -737,18 +706,10 @@ fn my_wheelset_rides_the_same_whether_its_wheels_and_axle_are_drawn_apart_or_run
             .collect::<Vec<_>>()
     };
 
-    let holders = "1 0 120 -46 0 1 0 0 0 1 0 0 0 1 my-holder.dat\n1 0 -120 -46 0 1 0 0 0 1 0 0 0 1 my-holder.dat\n";
-    let held_one_file = format!("{WAGON_ON_MY_WHEELSETS}{holders}");
-    let held_pressed_together = format!("{pressed_together}{holders}");
-    let in_one_file =
-        in_one_file.with_part("parts/my-holder.dat", &part("my-holder.dat", AXLE_HOLDER));
-    let one_wheel_moulded_on =
-        one_wheel_moulded_on.with_part("parts/my-holder.dat", &part("my-holder.dat", AXLE_HOLDER));
-
     for (pipeline, wagon) in [
-        (in_one_file, held_one_file.as_str()),
-        (without_part_headers, held_one_file.as_str()),
-        (one_wheel_moulded_on, held_pressed_together.as_str()),
+        (in_one_file, WAGON_ON_MY_WHEELSETS),
+        (without_part_headers, WAGON_ON_MY_WHEELSETS),
+        (one_wheel_moulded_on, pressed_together.as_str()),
     ] {
         let read = pipeline
             .vehicles(wagon)
@@ -759,6 +720,82 @@ fn my_wheelset_rides_the_same_whether_its_wheels_and_axle_are_drawn_apart_or_run
             read.iter().map(instances_of).collect::<Vec<_>>(),
             vec![(0..parts).collect::<Vec<_>>()]
         );
+    }
+}
+
+#[test]
+fn custom_wheelsets_carry_only_the_custom_bodies_whose_surfaces_they_support() {
+    let wheelset = WHEELSET_IN_ONE_FILE.replace(
+        "-44 0 0 0 88 0 2.5 0 0 0 0 2.5",
+        "-44 0 0 0 88 0 3 0 0 0 0 3",
+    );
+    let body = "4 16 -200 -75 -60 200 -75 -60 200 -75 60 -200 -75 60
+4 16 -200 -83 -60 200 -83 -60 200 -83 60 -200 -83 60
+4 16 -200 -83 -60 200 -83 -60 200 -63 -60 -200 -63 -60
+4 16 -200 -83 60 200 -83 60 200 -63 60 -200 -63 60
+";
+    let car = |dx: i32, dz: i32, gap: f64| {
+        format!(
+            "1 4 {dx} 0 {dz} 1 0 0 0 1 0 0 0 1 custom-body.dat\n\
+             1 0 {} {} {dz} 0 0 1 0 1 0 -1 0 0 custom-wheelset.dat\n\
+             1 0 {} {} {dz} 0 0 1 0 1 0 -1 0 0 custom-wheelset.dat\n",
+            dx + 100,
+            -46.0 + gap,
+            dx - 100,
+            -46.0 + gap
+        )
+    };
+    let pipeline = Pipeline::new()
+        .with_part("parts/custom-body.dat", &part("custom-body.dat", body))
+        .with_part(
+            "parts/custom-wheelset.dat",
+            &part("custom-wheelset.dat", &wheelset),
+        )
+        .with_part(
+            "parts/custom-panel.dat",
+            &part(
+                "custom-panel.dat",
+                "4 16 -20 -83 -20 20 -83 -20 20 -83 20 -20 -83 20\n",
+            ),
+        );
+    let read = |text: &str| -> Vec<Vec<usize>> {
+        match pipeline.vehicles(text) {
+            Ok(vehicles) => vehicles.iter().map(instances_of).collect(),
+            Err(VehiclesError::Detection(
+                VehicleError::TooFewGuides { .. } | VehicleError::Misjoined { .. },
+            )) => Vec::new(),
+            Err(error) => panic!("{error:?}"),
+        }
+    };
+
+    let original = car(0, 0, 0.0);
+    assert_eq!(read(&original), vec![vec![0, 1, 2]]);
+    for (heading, cos, sin) in TURNED_HEADINGS {
+        let file = format!("0 FILE custom-car.ldr\n{original}0 NOFILE\n");
+        assert_eq!(
+            read(&turned("custom-car.ldr", &file, cos, sin)),
+            vec![vec![0, 1, 2]],
+            "{heading}"
+        );
+    }
+
+    for gap in [0.0625, 1.0, 10.0, 40.0] {
+        assert_eq!(
+            read(&car(0, 0, gap)),
+            Vec::<Vec<usize>>::new(),
+            "gap of {gap} LDU"
+        );
+    }
+
+    let loose = format!(
+        "{original}1 2 0 15 0 1 0 0 0 1 0 0 0 1 custom-panel.dat\n\
+         1 2 0 -100 300 1 0 0 0 1 0 0 0 1 custom-panel.dat\n"
+    );
+    assert_eq!(read(&loose), vec![vec![0, 1, 2]]);
+
+    for (dx, dz) in [(400, 0), (0, 120)] {
+        let pair = format!("{original}{}", car(dx, dz, 0.0));
+        assert_eq!(read(&pair), vec![vec![0, 1, 2], vec![3, 4, 5]]);
     }
 }
 
