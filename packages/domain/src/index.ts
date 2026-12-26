@@ -111,6 +111,7 @@ export {
   groupingChange,
   relabellingChange,
   ungroupingChange,
+  type AdoptedGroups,
   type CopiedGroups,
   type GroupAction,
   type GroupMembers,

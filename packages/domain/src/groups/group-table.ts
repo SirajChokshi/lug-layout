@@ -43,6 +43,10 @@ export interface CreatedGroup {
   readonly id: number;
 }
 
+export interface AdoptedGroups extends CreatedGroup {
+  readonly inside: ReadonlyMap<number, number>;
+}
+
 export interface CopiedGroups {
   readonly table: GroupTable;
   readonly groups: ReadonlyArray<number>;
@@ -85,6 +89,22 @@ function outermostIds(groups: ReadonlyArray<GroupRecordV2>): ReadonlyMap<number,
   return outermost;
 }
 
+function holdingGroups(
+  carried: ReadonlyArray<GroupRecordV2>,
+  tags: Iterable<number | null>,
+): ReadonlyArray<GroupRecordV2> {
+  const parentOf = new Map(carried.map((group) => [group.id, group.parent]));
+  const holding = new Set<number>();
+  for (const tag of tags) {
+    let id = tag ?? undefined;
+    while (id !== undefined && parentOf.has(id) && !holding.has(id)) {
+      holding.add(id);
+      id = parentOf.get(id);
+    }
+  }
+  return carried.filter((group) => holding.has(group.id));
+}
+
 function freeIdFrom(used: ReadonlySet<number>, from: number): number | null {
   for (let id = from; id <= GROUP_ID_MAX; id++) if (!used.has(id)) return id;
   for (let id = 0; id < from; id++) if (!used.has(id)) return id;
@@ -124,8 +144,8 @@ export class GroupTable {
         return refused(groupPath(child), `is inside group ${record.parent}, not outermost`);
       }
     }
-    const id = this.freeId();
-    if (id === null) return refused("groups", `already use every group id 0-${GROUP_ID_MAX}`);
+    const [id] = this.freeIds(1);
+    if (id === undefined) return this.full();
     const record = decode(GroupRecordV2, { id, name: nameFor(id) }, groupPath(id));
     if (!record.ok) return record;
     const nested = new Set(children);
@@ -133,6 +153,26 @@ export class GroupTable {
     rows.push(record.value);
     rows.sort((a, b) => a.id - b.id);
     return { ok: true, value: { table: new GroupTable(rows), id } };
+  }
+
+  adopted(
+    name: string,
+    carried: ReadonlyArray<GroupRecordV2>,
+    tags: Iterable<number | null>,
+  ): Decoded<AdoptedGroups> {
+    const kept = holdingGroups(carried, tags);
+    const [id, ...copies] = this.freeIds(kept.length + 1);
+    if (id === undefined || copies.length < kept.length) return this.full();
+    const outer = decode(GroupRecordV2, { id, name }, groupPath(id));
+    if (!outer.ok) return outer;
+    const inside = new Map(kept.map((group, position) => [group.id, copies[position] ?? id]));
+    const rows = [...this.groups, outer.value];
+    for (const group of kept) {
+      const parent = group.parent === undefined ? id : (inside.get(group.parent) ?? id);
+      rows.push({ id: inside.get(group.id) ?? id, name: group.name, parent });
+    }
+    rows.sort((a, b) => a.id - b.id);
+    return { ok: true, value: { table: new GroupTable(rows), id, inside } };
   }
 
   copiesOf(source: GroupTable, members: Iterable<number | null>): Decoded<CopiedGroups> {
@@ -209,11 +249,16 @@ export class GroupTable {
     return refused(groupPath(id), "isn't in the group table");
   }
 
-  private freeId(): number | null {
-    const highest = this.groups.at(-1)?.id ?? -1;
-    if (highest < GROUP_ID_MAX) return highest + 1;
-    for (let id = 0; id <= GROUP_ID_MAX; id++) if (!this.byId.has(id)) return id;
-    return null;
+  private full<T>(): Decoded<T> {
+    return refused("groups", `already use every group id 0-${GROUP_ID_MAX}`);
+  }
+
+  private freeIds(count: number): number[] {
+    const above = (this.groups.at(-1)?.id ?? -1) + 1;
+    const ids: number[] = [];
+    for (let id = above; ids.length < count && id <= GROUP_ID_MAX; id++) ids.push(id);
+    for (let id = 0; ids.length < count && id < above; id++) if (!this.byId.has(id)) ids.push(id);
+    return ids;
   }
 }
 
