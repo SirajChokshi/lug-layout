@@ -353,7 +353,7 @@ import {
   type IBomSource,
 } from "../bom/bom-service.ts";
 import { memberSheetsHtml } from "../bom/member-sheet.ts";
-import { UNCOUNTED_WHY_TEXT } from "../bom/part-labels.ts";
+import { partLabel, UNCOUNTED_WHY_TEXT } from "../bom/part-labels.ts";
 import type { ShoppingGroup } from "../bom/shopping-list.ts";
 import type {
   ConnectedPlaceable,
@@ -3476,6 +3476,71 @@ it("shops for a user's loose brick in a translucent colour its file defines on a
 
   expect(shoppingLines(bom.shopping?.asParts)).toEqual([
     ["parts", [[expect.stringMatching(/^3001 Brick 2 x 4, LDraw colour 0x[0-9A-F]+$/u), 1, 1]]],
+  ]);
+}, 120_000);
+
+function fileWithOwnParts(
+  name: string,
+  ownParts: ReadonlyArray<readonly [file: string, title: string, shape: string]>,
+): Uint8Array {
+  return new TextEncoder().encode(
+    [
+      `0 FILE ${name}`,
+      `0 ${name}, a builder's own model`,
+      `0 Name: ${name}`,
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      ...ownParts.map(([file], layer) => `1 15 0 ${-24 * (layer + 1)} 0 1 0 0 0 1 0 0 0 1 ${file}`),
+      "0 NOFILE",
+      ...ownParts.flatMap(([file, title, shape]) => [
+        `0 FILE ${file}`,
+        `0 ${title}`,
+        `0 Name: ${file}`,
+        "0 Author: lug-layout test",
+        "0 !LDRAW_ORG Unofficial_Part",
+        `0 !LICENSE ${CC_BY_4}`,
+        `1 16 0 0 0 1 0 0 0 1 0 0 0 1 ${shape}`,
+        "0 NOFILE",
+      ]),
+      "",
+    ].join("\n"),
+  );
+}
+
+it("names a part a file defines itself by the title that file gives it, with its file name beside it, in the parts list and in the import's real-elements check, as it names a library part by number and title and never by a custom id, and tells two builders' different parts that share a file name and a title apart by the file each comes from", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const alices = await importUserFile(
+    editor,
+    "alices-house.mpd",
+    fileWithOwnParts("alices-house.mpd", [
+      ["Club-Sign.dat", "Club  sign", "3001.dat"],
+      ["Roof-Print.dat", "Printed roof 2 x 4", "3001.dat"],
+    ]),
+  );
+  const bobs = await importUserFile(
+    editor,
+    "bobs-shed.mpd",
+    fileWithOwnParts("bobs-shed.mpd", [["Club-Sign.dat", "Club  sign", "3004.dat"]]),
+  );
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.realElements).toBeDefined());
+  const checked = editor.snapshot().modelImport?.realElements;
+  const place = placer(editor, backend);
+  await place(alices, 0, 0);
+  await place(bobs, 400, 0);
+  editor.chooseItem(null);
+
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  const listed = new Set(bom.ldraw.map((line) => partLabel(bom.names, line.part)));
+  expect([...listed].toSorted()).toEqual([
+    "3001 Brick 2 x 4",
+    "Club sign from alices-house.mpd (club-sign.dat)",
+    "Club sign from bobs-shed.mpd (club-sign.dat)",
+    "Printed roof 2 x 4 (roof-print.dat)",
+  ]);
+  expect(checked?.kind === "checked" ? Object.values(checked.customPartNames) : checked).toEqual([
+    "Club sign (club-sign.dat)",
   ]);
 }, 120_000);
 
