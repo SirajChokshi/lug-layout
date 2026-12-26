@@ -40,9 +40,9 @@ variable "workers_dev_enabled" {
 }
 
 variable "zone_id" {
-  description = "Zone that owns route_pattern. Required when route_pattern is set."
+  description = "Zone that owns route_pattern and the buckets' custom domains. The default is this project's zone; another deployment sets its own, or null with every domain and route_pattern null."
   type        = string
-  default     = null
+  default     = "ed132e64c0c7d661828cf78c582d7573"
 }
 
 variable "route_pattern" {
@@ -57,9 +57,9 @@ variable "route_pattern" {
 }
 
 variable "part_bundle_domain" {
-  description = "Custom domain serving the part bundle bucket in zone_id, for example parts.example.org."
+  description = "Custom domain serving the part bundle bucket in zone_id, for example parts.example.org. The default is this project's; another deployment sets its own or null."
   type        = string
-  default     = null
+  default     = "brickrailroad-parts.chokshi.org"
 
   validation {
     condition     = var.part_bundle_domain == null || var.zone_id != null
