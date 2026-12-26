@@ -1,7 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
 import { readZip } from "@brr/storage/zip";
-import { EditorPage, TRACK_ITEM, byPosition, type LatticePoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  TRACK_ITEM,
+  byPosition,
+  chooseFromFileMenu,
+  type LatticePoint,
+} from "./editor-page.ts";
 
 const GROCER = "omr:10185-1";
 const BASEPLATE = "ldraw:3811@2";
@@ -114,7 +120,7 @@ test("a plan of two tables, a modular, track across a road plate and two user mo
   await page.screenshot({ path: test.info().outputPath("plan-saved.png") });
 
   const download = page.waitForEvent("download");
-  await page.locator('[data-action="save-plan"]').click();
+  await chooseFromFileMenu(page, "save-plan");
   const file = await download;
   expect(file.suggestedFilename()).toBe("World-1.plan-1.brrplan.zip");
   const planFile = test.info().outputPath(file.suggestedFilename());
