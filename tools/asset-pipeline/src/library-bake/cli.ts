@@ -151,6 +151,7 @@ async function readPin(): Promise<LibraryBakePin> {
 
 const commands = {
   publication: libraryBakePublication,
+  compressGlbs: libraryBakePointer,
   storeConfigPath,
   root: outRoot,
   readPin,
@@ -169,6 +170,7 @@ const libraryBakePointerRetainingLiveBundles = {
 switch (process.argv[2]) {
   case "published":
   case "upload":
+  case "compress":
   case "served":
   case "verify-served":
     await runPublicationCommand(commands, process.argv.slice(2));
@@ -192,7 +194,7 @@ switch (process.argv[2]) {
     break;
   default:
     process.stderr.write(
-      "usage: library-bake [--check] | published | upload | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
+      "usage: library-bake [--check] | published | upload | compress | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
     );
     process.exitCode = 1;
 }
