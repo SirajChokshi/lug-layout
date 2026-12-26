@@ -614,7 +614,7 @@ it("adds each new table the size of the last, beside it in the room and clear of
   });
 });
 
-it("keeps a plan as large as its rooms when a smaller width is typed, and adds a table clear of an aisle", () => {
+it("keeps a plan as large as its rooms when a smaller width is typed, as no edit to undo, and adds a table clear of an aisle", () => {
   const { plans } = planService();
   const planId = plans.createPlan({
     name: "Two rooms",
@@ -639,15 +639,20 @@ it("keeps a plan as large as its rooms when a smaller width is typed, and adds a
     rect: { x: 1600, z: 0, width: 800, depth: 1600 },
     side: "crew",
   });
+  let edits = 0;
+  plans.onEdit(() => edits++);
   plans.updatePlan(planId, { roomWidthMm: 3200, roomDepthMm: 800 });
+  const editsTypingSmaller = edits;
   plans.addNextTable(planId);
   const footprint = plans.plans().find((plan) => plan.id === planId)?.footprint;
 
   expect({
     size: [footprint?.roomWidthMm, footprint?.roomDepthMm],
+    editsTypingSmaller,
     added: footprint?.tables.at(-1)?.rect,
   }).toEqual({
     size: [6400, 1600],
+    editsTypingSmaller: 0,
     added: { x: 0, z: 800, width: 1600, depth: 800 },
   });
 });
