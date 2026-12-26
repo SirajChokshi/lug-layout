@@ -43,6 +43,20 @@ function saveGlance(save: WorldFileView["save"]): string {
   }
 }
 
+interface ReadOnlyFlag {
+  readonly text: string;
+  readonly title?: string;
+}
+
+function readOnlyFlagOf(newerStations: boolean, savedElsewhere: boolean): ReadOnlyFlag {
+  if (newerStations) return { text: "Read-only: newer stations.json" };
+  if (savedElsewhere) return { text: "Not saved: another tab saved newer work" };
+  return {
+    text: "Following another tab",
+    title: "Pick something to place or change something here to edit in this tab",
+  };
+}
+
 function BackupFlag({ editor, narrow }: { readonly editor: IEditor; readonly narrow: boolean }) {
   const note = useRef<HTMLDivElement>(null);
   const noteId = useId();
@@ -99,8 +113,9 @@ export function WorldTitle({
 }) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
-  const { world, storageError, readOnly, opening } = snapshot;
+  const { world, storageError, readOnly, opening, savedElsewhere } = snapshot;
   if (world === null) return null;
+  const readOnlyFlag = readOnlyFlagOf(world.newerStations, savedElsewhere);
   return (
     <div className="world-title" data-world-id={world.id ?? ""} data-save={world.save}>
       <span className="world-title-name">{world.name}</span>
@@ -119,15 +134,35 @@ export function WorldTitle({
             : `Opening, ${opening.imported} of ${opening.models} models`}
         </span>
       )}
-      {world.save === "failed" && (
+      {world.save === "failed" && !savedElsewhere && (
         <button type="button" className="world-retry" onClick={() => void editor.retrySave()}>
           Retry
         </button>
       )}
       {mayBeCleared(snapshot) && <BackupFlag editor={editor} narrow={narrow} />}
+      {savedElsewhere && (
+        <button
+          type="button"
+          className="world-retry"
+          data-action="open-newer-save"
+          title="Another tab saved a newer copy of this world"
+          onClick={() => {
+            if (
+              !snapshot.unsavedEdits ||
+              window.confirm(
+                `Open the newer copy of "${world.name}"? The edits this tab couldn't save will be dropped.`,
+              )
+            ) {
+              void editor.discardUnsavedEdits();
+            }
+          }}
+        >
+          Open newer save
+        </button>
+      )}
       {readOnly && opening === null && (
-        <span className="world-flag" data-read-only="1">
-          Read-only: open in another tab
+        <span className="world-flag" data-read-only="1" title={readOnlyFlag.title}>
+          {readOnlyFlag.text}
         </span>
       )}
       {storageError !== null && (

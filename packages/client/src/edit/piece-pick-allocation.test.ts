@@ -1,3 +1,4 @@
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { allocationWindows } from "@brr/config/allocation";
 import type { PlacementHandle } from "@brr/domain";
 import { expect, it, vi } from "vitest";
@@ -7,6 +8,8 @@ import { startBundleEditor } from "./bundle-editor.test-support.ts";
 import type { Placeable } from "./placeable.ts";
 import { NO_PART_HIT, PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+
+const planTestKernel = await layoutKernelForTests();
 
 const WINDOW_PICKS = 200;
 const WARM_WINDOWS = 20;
@@ -69,7 +72,12 @@ it("picks the part of a user's own set under a ray, as a click on the set does, 
     name: null,
     placeable: set,
   };
-  const placed = new PlacedChunks(new RecordingBackend(), new RecordingPlanScene());
+  const placed = new PlacedChunks(
+    new RecordingBackend(),
+    new RecordingPlanScene(),
+    undefined,
+    planTestKernel,
+  );
   placed.addAll([{ placement: { handle }, handle, placeable: set }]);
   const [model] = placed.models();
   if (!model) throw new Error(`${MY_SIGNAL_BOX} wasn't placed`);
