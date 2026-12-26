@@ -37,6 +37,15 @@ struct Gathered {
     issues: Vec<Issue>,
     children: Vec<String>,
     curated: bool,
+    too_deep: Option<String>,
+}
+
+impl Gathered {
+    fn reached_through(&mut self, inner: &Gathered) {
+        if self.too_deep.is_none() {
+            self.too_deep.clone_from(&inner.too_deep);
+        }
+    }
 }
 
 pub fn patch_path(part: &str) -> String {
@@ -113,6 +122,12 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         let mut issues = Vec::new();
         let mut seen = HashSet::new();
         self.closure_issues(path, &mut seen, &mut issues);
+        issues.extend(
+            gathered
+                .too_deep
+                .iter()
+                .map(|file| Issue::TooDeep { file: file.clone() }),
+        );
         let mut malformed = Vec::new();
         let mut placeable: Vec<Traced> = Vec::with_capacity(gathered.connectors.len());
         for traced in &gathered.connectors {
@@ -261,9 +276,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         }
         let mut out = Gathered::default();
         if depth > MAX_DEPTH {
-            out.issues.push(Issue::TooDeep {
-                file: path.to_string(),
-            });
+            out.too_deep = Some(path.to_string());
             return Rc::new(out);
         }
         if let Some(source) = self.library.source(path) {
@@ -289,6 +302,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     continue;
                 };
                 let inherited = self.gather(&child, depth + 1);
+                out.reached_through(&inherited);
                 out.curated |= inherited.curated && child.starts_with(PART_FOLDER);
                 out.connectors.extend(
                     inherited
@@ -416,6 +430,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                 continue;
             }
             out.issues.extend(read.issues.iter().cloned());
+            out.reached_through(&read);
             for connector in chosen {
                 if !out
                     .connectors
@@ -483,6 +498,7 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     }
                 }
                 let included = self.gather(&target, depth + 1);
+                out.reached_through(&included);
                 let offsets = grid.map_or_else(|| vec![[0.0; 3]], |grid| grid.offsets());
                 for offset in offsets {
                     let at = placement.then(&shifted(offset));
