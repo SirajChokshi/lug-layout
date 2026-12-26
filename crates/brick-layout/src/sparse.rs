@@ -79,6 +79,7 @@ pub struct WalkProgress {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MateRow {
     pub connector: u32,
+    pub own_class: u32,
     pub partner_class: u32,
     pub partner_source: u8,
     pub partner_status: u8,
@@ -1577,7 +1578,7 @@ impl SparseFinder {
                     }
                     Some(rows) => {
                         n += 1;
-                        rows.push(Self::row(i, &here, d, axis, at));
+                        rows.push(Self::row(i, own, &here, d, axis, at));
                     }
                 }
             }
@@ -1585,9 +1586,10 @@ impl SparseFinder {
         n
     }
 
-    fn row(i: usize, slot: &Slot, offset: i32, axis: u8, at: [i32; 3]) -> MateRow {
+    fn row(i: usize, own_class: u32, slot: &Slot, offset: i32, axis: u8, at: [i32; 3]) -> MateRow {
         MateRow {
             connector: i as u32,
+            own_class,
             partner_class: slot.class,
             partner_source: slot.source,
             partner_status: slot.status,
@@ -1693,7 +1695,14 @@ impl SparseFinder {
                 None => n += self.new_joint(turned.instance[i], &here, wanted, at),
                 Some(rows) => {
                     n += 1;
-                    rows.push(Self::row(i, &here, offset, wanted, at));
+                    rows.push(Self::row(
+                        i,
+                        turned.connector_class[i],
+                        &here,
+                        offset,
+                        wanted,
+                        at,
+                    ));
                 }
             }
         }

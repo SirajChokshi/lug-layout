@@ -17,8 +17,7 @@ import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
-import { layoutKernelForTests } from "./layout-module.test-support.ts";
+import { layoutKernelForTests, layoutKernelOf } from "./layout-module.test-support.ts";
 
 const tableKernel = await layoutKernelForTests();
 

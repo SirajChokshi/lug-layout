@@ -101,7 +101,7 @@ import {
 } from "./source-orientation.test-support.ts";
 import { MemoryKits } from "../edit/memory-kits.test-support.ts";
 import { copiedChunk } from "../edit/copied-chunk.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const TRACK_SYSTEM = "ldraw:74746";
 const TRACK_ITEM_ID = trackToolId(TRACK_SYSTEM);
@@ -452,7 +452,7 @@ async function startEditor(
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "disclaimer",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
       ...(starterFileUrls === null ? {} : { starterFileUrls }),
     }),
   );

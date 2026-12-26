@@ -1,13 +1,18 @@
-import { ModelConnectors, SnapMating, SnapShapes, type CellVolumes } from "@brr/domain";
+import {
+  partBoxes,
+  type CellVolumes,
+  FrozenTechnic,
+  FrozenVolumes,
+  ModelConnectors,
+  type PlacementBody,
+  type SearchBody,
+  SnapMating,
+  SnapShapes,
+  StudSolids,
+} from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import type { Container } from "inversify";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
-import type { SearchBody } from "../connect/body-index.ts";
-import { FrozenTechnic } from "../connect/frozen-technic.ts";
-import { partBoxes } from "../connect/part-boxes.ts";
-import { FrozenVolumes } from "../connect/placeable-volumes.ts";
-import type { PlacementBody } from "../connect/placement-search.ts";
-import { StudSolids } from "../connect/stud-solids.ts";
 import { CONNECTOR_TABLES, PLACEABLE_CATALOG, PLACEMENT_SEARCH } from "../tokens.ts";
 import { layoutKernelForTests } from "./layout-module.test-support.ts";
 

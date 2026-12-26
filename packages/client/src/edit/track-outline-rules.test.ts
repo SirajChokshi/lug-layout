@@ -1,3 +1,4 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -29,14 +30,19 @@ import { writeTrackChange, writeViewUpdate, type PlanModelSource } from "../plan
 import type { IPlanService } from "../plan/plan-service.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
-import { LAYOUT_KERNEL_INSTALLER, PLAN_SERVICE } from "../tokens.ts";
+import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing } from "./track-drawing.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import {
+  layoutKernelForTests,
+  sessionKernel,
+  sessionOf,
+  trackSessionKernel,
+} from "../layout/layout-module.test-support.ts";
 
 const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = await trackKernelFor();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -113,8 +119,7 @@ function planOf(tables: ReadonlyArray<LduTable>, overhangMm: number): Omit<LaidP
       heightMm: 750,
     });
   }
-  const engine = container.get(LAYOUT_KERNEL_INSTALLER).kernel;
-  if (engine === null) throw new Error("the layout engine didn't load for this test");
+  const engine = sessionKernel(sessionOf(container));
   return { plans, planId, engine };
 }
 
@@ -131,7 +136,7 @@ function piecesLaidIn(
   overhangMm = 0,
 ): LaidPlan {
   const { plans, planId, engine } = planOf(tables, overhangMm);
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const change = {
     lift: [],
     lay: pieces.map(([partId, pose], index) => ({
@@ -528,7 +533,7 @@ function carriedIn(
   readonly outlines: ReadonlyArray<TrackOutline>;
 } {
   const plan = planOf(tables, overhangMm);
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const outlines = [model, ...(model.beside ? [model.beside] : [])].flatMap((run) =>
     chainedPoses(bundle, run.start, run.track).map(([partId, pose]) =>
       drawing.outlineAt(bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, partId)), pose),
@@ -615,12 +620,13 @@ describe("the moved laid track's footprint", () => {
     const catalogs = laid.map(([id]) =>
       bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, id)),
     );
-    const run = kernel.trackPlanRun.bind(kernel);
+    const planKernel = trackSessionKernel(onKernel[1]);
+    const run = planKernel.trackPlanRun.bind(planKernel);
     const staged: number[][] = [];
-    kernel.trackPlanRun = () => {
+    planKernel.trackPlanRun = () => {
       for (let index = 0; index < laid.length; index++) {
-        const at = kernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
-        staged.push(Array.from(kernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
+        const at = planKernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
+        staged.push(Array.from(planKernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
       }
       return run();
     };
@@ -634,7 +640,7 @@ describe("the moved laid track's footprint", () => {
         plan.plans.tableRegions(),
       );
     } finally {
-      kernel.trackPlanRun = run;
+      planKernel.trackPlanRun = run;
     }
     const rows = laid.map((_, index) => {
       const { box } = plan.drawing.footprintAt(index);

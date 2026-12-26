@@ -599,6 +599,10 @@ export interface IEditedWorld extends IPlanSheetSource {
   openedWithOlderNumbers(): boolean;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
   settleGesture(): Promise<boolean>;
+  queuedEditsWaiting?(): boolean;
+  layoutStopped?(): boolean;
+  onQueuedEdits?(listener: () => void): () => void;
+  resumeQueuedEdits?(): void;
   addArrived(worldName: string): Promise<ReadonlyArray<Issue>>;
   addImportedModel(
     file: LibraryImport,
@@ -669,7 +673,7 @@ export interface IWorldFiles {
 }
 
 export interface IWorldSession extends IWorldFiles {
-  ldrawExportHeader(): Promise<LdrawExportHeader>;
+  ldrawExportHeader(recapture?: () => void): Promise<LdrawExportHeader>;
   view(): WorldSessionView;
   blank(name: string, mapModels: ReadonlySet<string>): Promise<boolean>;
   modelFileName(sha256: string): string | null;
@@ -1633,7 +1637,10 @@ export class WorldSession implements IWorldSession {
     @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
     @inject(BAKE_CACHE) private readonly bakes: Pick<IAssetCache, "clear">,
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
-    @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
+    @inject(PLAN_SERVICE) private readonly planService: Pick<
+      IPlanService,
+      "onRenamed" | "plans" | "editsWaiting" | "onEditsWaiting"
+    >,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributors" | "restore" | "onEdit">,
@@ -1645,9 +1652,95 @@ export class WorldSession implements IWorldSession {
   ) {
     roster.onEdit(() => this.documentEdited());
     this.stopHearingDeletes = deletions.listen((id) => this.deletedElsewhere(id));
+    this.stopHearingPlanEdits = this.planService.onEditsWaiting(this.planEditsWaitingChanged);
   }
 
+  private readonly stopHearingPlanEdits: () => void;
+
+  private stopHearingEditorEdits: () => void = () => undefined;
+  private disposed = false;
+
+  private planEditsWaiting(): boolean {
+    return (
+      !this.state.readOnly &&
+      (this.planService.editsWaiting() || this.edited?.queuedEditsWaiting?.() === true)
+    );
+  }
+
+  private pendingEditsStopped(): boolean {
+    return this.disposed || this.edited?.layoutStopped?.() === true;
+  }
+
+  private async waitForPendingEdits(): Promise<void> {
+    while (!this.discarding && this.planEditsWaiting() && !this.pendingEditsStopped()) {
+      this.edited?.resumeQueuedEdits?.();
+      await new Promise<void>((resolve) => {
+        const stops: Array<() => void> = [];
+        const check = (): void => {
+          if (!this.discarding && this.planEditsWaiting() && !this.pendingEditsStopped()) return;
+          this.pendingEditWaits.delete(check);
+          for (const stop of stops) stop();
+          resolve();
+        };
+        this.pendingEditWaits.add(check);
+        stops.push(this.planService.onEditsWaiting(check));
+        const stopEditor = this.edited?.onQueuedEdits?.(check);
+        if (stopEditor) stops.push(stopEditor);
+      });
+    }
+  }
+
+  private readonly pendingEditWaits = new Set<() => void>();
+
+  private pendingEditsDetail(): string {
+    return this.pendingEditsStopped()
+      ? "the layout engine stopped before all edits were applied; reload the page to reopen the saved world"
+      : "some edits are still waiting to be applied";
+  }
+
+  private async savePendingEditsNow(): Promise<void> {
+    await this.saveNow();
+    while (
+      !this.discarding &&
+      this.planEditsWaiting() &&
+      !this.pendingEditsStopped() &&
+      this.canSave()
+    ) {
+      await this.saveNow();
+    }
+  }
+
+  private async saveBeforeExport(): Promise<void> {
+    await this.savePendingEditsNow();
+    if (this.planEditsWaiting()) {
+      throw new Error(`Can't export yet: ${this.pendingEditsDetail()}`);
+    }
+  }
+
+  private readonly planEditsWaitingChanged = (): void => {
+    const current = this.current;
+    const save = this.state.world?.save;
+    if (current && !this.saveFailed) {
+      if (
+        this.planEditsWaiting() &&
+        this.pendingEditsStopped() &&
+        (save === "saved" || save === "saving")
+      ) {
+        this.setWorldView(current, { save: "failed" });
+      } else if (this.planEditsWaiting() && save === "saved") {
+        this.setWorldView(current, { save: "saving" });
+      } else if (!this.planEditsWaiting() && save === "saving" && this.worldSavesInFlight === 0) {
+        this.setWorldView(current, { save: this.settledSave() });
+      }
+    }
+    this.syncUnsaved();
+  };
+
   dispose(): void {
+    this.disposed = true;
+    for (const release of this.pendingEditWaits) release();
+    this.stopHearingEditorEdits();
+    this.stopHearingPlanEdits();
     this.stopRetryingSave();
     this.stopHearingDeletes();
     this.stopWatchingStoredCopy();
@@ -1771,7 +1864,10 @@ export class WorldSession implements IWorldSession {
   }
 
   async start(edited: IEditedWorld, bundleVersion: string): Promise<void> {
+    this.stopHearingEditorEdits();
     this.edited = edited;
+    this.stopHearingEditorEdits =
+      edited.onQueuedEdits?.(this.planEditsWaitingChanged) ?? (() => undefined);
     this.bundleVersion = bundleVersion;
     await this.openFirstWorld();
     this.persistence.onSettled(() => void this.checkStorageKept());
@@ -2161,6 +2257,9 @@ export class WorldSession implements IWorldSession {
   }
 
   private async saveNow(): Promise<void> {
+    if (!this.discarding && this.planEditsWaiting() && !this.pendingEditsStopped()) {
+      await this.waitForPendingEdits();
+    }
     const current = this.current;
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
@@ -2310,7 +2409,8 @@ export class WorldSession implements IWorldSession {
   }
 
   private settledSave(): SaveState {
-    if (this.unsavedContent() || this.cameraDirty) return "saving";
+    if (this.planEditsWaiting() && this.pendingEditsStopped()) return "failed";
+    if (this.unsavedContent() || this.cameraDirty || this.planEditsWaiting()) return "saving";
     return this.copyLost || this.unstoredSheetSets !== null ? "failed" : "saved";
   }
 
@@ -2325,6 +2425,7 @@ export class WorldSession implements IWorldSession {
       !this.openWorldDeleted() &&
       (this.unsavedContent() ||
         this.contentSaving ||
+        this.planEditsWaiting() ||
         this.unstoredContent() ||
         this.sheetSetsUnsaved() ||
         this.copyLost);
@@ -2451,8 +2552,8 @@ export class WorldSession implements IWorldSession {
       }
       const reported = this.savedReports;
       await this.keepStoredCopy();
-      await this.saveNow();
-      if (this.saveFailed || this.copyLost) return false;
+      await this.savePendingEditsNow();
+      if (this.saveFailed || this.copyLost || this.planEditsWaiting()) return false;
       await this.storeUnstoredSheetSets();
       if (this.unstoredSheetSets !== null) return false;
       if (this.savedReports === reported) this.reportSaved();
@@ -2981,7 +3082,7 @@ export class WorldSession implements IWorldSession {
     await this.inFileQueue(async () => {
       if (this.lease !== lease || this.state.readOnly || !lease.canHandOver) return;
       if (!(await this.editedWorld().settleGesture())) return;
-      await this.saveNow();
+      await this.savePendingEditsNow();
       await this.storeUnstoredSheetSets();
       if (!this.safelyStored()) return;
       this.stopWatchingStoredCopy();
@@ -3013,6 +3114,7 @@ export class WorldSession implements IWorldSession {
     return (
       this.canSave() &&
       this.allStored() &&
+      !this.planEditsWaiting() &&
       !this.unsavedContent() &&
       !this.contentSaving &&
       !this.unstoredContent() &&
@@ -3389,21 +3491,23 @@ export class WorldSession implements IWorldSession {
 
   private async storeLateEdits(next: string): Promise<void> {
     while (
-      (this.unsavedContent() || this.sheetSetsUnsaved()) &&
+      (this.unsavedContent() || this.sheetSetsUnsaved() || this.planEditsWaiting()) &&
       this.canSave() &&
       !this.discarding &&
       !this.openWorldDeleted()
     ) {
-      await this.saveNow();
+      await this.savePendingEditsNow();
       await this.storeUnstoredSheetSets();
       if (this.openWorldDeleted()) return;
-      const contentRefused = this.saveFailed && this.unsavedContent();
+      const contentRefused = (this.saveFailed && this.unsavedContent()) || this.planEditsWaiting();
       if (!contentRefused && this.unstoredSheetSets === null) {
         this.lateEditsStoredIn = this.current?.id ?? null;
         continue;
       }
       const left = this.current?.name ?? "";
-      const why = this.lastSaveError ?? this.unstoredSheetSets?.reason ?? "";
+      const why = this.planEditsWaiting()
+        ? this.pendingEditsDetail()
+        : (this.lastSaveError ?? this.unstoredSheetSets?.reason ?? "");
       throw new Error(
         `"${left}" was edited while "${next}" was opening, and those edits couldn't be saved (${why}), so "${left}" stays open`,
       );
@@ -4019,9 +4123,22 @@ export class WorldSession implements IWorldSession {
     outcomeReason: (error: unknown) => Reason = (error) => failureReason(error, failureText(error)),
   ): Promise<FileActionOutcome> {
     return this.inFileQueue(async () => {
-      if (savesFirst) await this.saveNow();
+      if (savesFirst) await this.savePendingEditsNow();
       if (!keepsCurrentEdits) await this.storeUnstoredSheetSets();
-      const refusal = keepsCurrentEdits ? null : this.unsavedRefusal(action);
+      const refusal =
+        savesFirst && this.planEditsWaiting()
+          ? {
+              code: REASON.unsavedEdits,
+              subjects: [this.worldSubjectOf()],
+              detail: this.pendingEditsDetail(),
+              remedies:
+                this.copyLost || this.pendingEditsStopped()
+                  ? []
+                  : [{ code: REMEDY.discardUnsaved, subjects: [] }],
+            }
+          : keepsCurrentEdits
+            ? null
+            : this.unsavedRefusal(action);
       if (refusal !== null) {
         this.update({ fileError: unsavedRefusalText(action, refusal) });
         reportRefused(this.outcomes, outcomeAction, refusal, "document");
@@ -4510,14 +4627,24 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  async ldrawExportHeader(): Promise<LdrawExportHeader> {
+  async ldrawExportHeader(recapture?: () => void): Promise<LdrawExportHeader> {
     const current = this.current;
     if (!current) throw new Error("no world is open");
     const worldName = current.name;
     const edited = this.editedWorld();
-    const placed = edited.placedCredits();
-    const importedModels = edited.importedCredits([]);
+    let placed = edited.placedCredits();
+    let importedModels = edited.importedCredits([]);
+    const pending = this.planEditsWaiting();
     return this.inFileQueue(async () => {
+      if (pending || this.planEditsWaiting()) {
+        if (this.current?.id !== current.id) {
+          throw new Error("Can't export yet: another world is open");
+        }
+        await this.saveBeforeExport();
+        placed = edited.placedCredits();
+        importedModels = edited.importedCredits([]);
+        recapture?.();
+      }
       const loadedCredits = await this.loadCredits();
       const imported = await this.importedModelCredits(importedModels, loadedCredits);
       const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, imported));
@@ -4538,7 +4665,7 @@ export class WorldSession implements IWorldSession {
 
   private packWorld(): Promise<PackedWorld> {
     return this.inFileQueue(async () => {
-      await this.saveNow();
+      await this.saveBeforeExport();
       void this.checkStorageKept();
       const current = this.current;
       if (!current) throw new Error("no world is open");
@@ -4550,6 +4677,7 @@ export class WorldSession implements IWorldSession {
         creditsForExport(loadedCredits, edited.placedCredits(), imported),
       );
       await this.sheetSetsLoaded();
+      if (this.planEditsWaiting()) await this.saveBeforeExport();
       const { contents, shards, notes, manifest } = this.persisted(current);
       const { files: models, missing } = await this.filesToExport(
         shards,

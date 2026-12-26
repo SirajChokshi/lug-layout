@@ -378,6 +378,10 @@ class RegionState {
     return true;
   }
 
+  forgetRowIssues(): void {
+    this.rowIssues = new Map();
+  }
+
   private issuesOfRow(
     rows: PlanRows,
     rowWrites: Uint32Array,
@@ -598,6 +602,26 @@ export class PlanEvaluation {
   constructor(kernel: CoverageKernel) {
     this.kernel = kernel;
     this.fit();
+  }
+
+  coverageUnsettled(): boolean {
+    return this.kernel.remote?.unsettled === true;
+  }
+
+  recheckCoverage(): void {
+    for (const state of this.regions) {
+      this.withdrawRegion(state);
+      this.withdrawTrack(state);
+      state.ctx = regionContext(state.ctx.region, this.kernel);
+      this.evaluateRegion(state);
+      this.evaluateTrack(state);
+      this.rebuildLists(state);
+      state.forgetRowIssues();
+      state.issueVersion++;
+    }
+    this.flaggedMembershipChanged = true;
+    this.trackIssuesChanged = true;
+    this.version++;
   }
 
   checkConnectionsWith(connections: ConnectionCheck | null): void {

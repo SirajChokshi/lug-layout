@@ -78,6 +78,7 @@ interface LayingSlots {
   previous: BuiltBand | null;
 }
 
+const DETACHED_BANDS = 32;
 const NO_BAND: SupportBand = { obstacles: NO_TRACK_OBSTACLES, pending: false };
 const NO_SHARED_OUTLINES: SharingOutlines = [];
 const UNSUPPORTED: SupportedPiece = () => false;
@@ -129,6 +130,7 @@ export class TrackBands {
   private source: SupportBandAt = () => NO_BAND;
   private readonly layingBands = new BandTable<LayingSlots>();
   private readonly reachedBands = new BandTable<ReachedBand>();
+  private readonly detachedBands = new Map<LayingBand, SupportBand>();
   private readonly solidBands = new BandTable<DragField>();
   private readonly layerBands = new BandTable<ReadonlyArray<SolidLayer>>();
   private readonly taller = new Map<number, TrackBands>();
@@ -168,6 +170,7 @@ export class TrackBands {
   private supportChanged(): void {
     this.changes++;
     this.reachedBands.clear();
+    this.detachedBands.clear();
     for (const bands of this.taller.values()) bands.supportChanged();
   }
 
@@ -257,7 +260,20 @@ export class TrackBands {
   }
 
   detached(support: SupportBand): LayingBand {
-    return this.bandOf(support, NO_SHARED_OUTLINES);
+    for (const [band, previous] of this.detachedBands) {
+      if (sameSupportBand(previous, support)) {
+        this.detachedBands.delete(band);
+        this.detachedBands.set(band, previous);
+        return band;
+      }
+    }
+    const band = this.bandOf(support, NO_SHARED_OUTLINES);
+    if (this.detachedBands.size >= DETACHED_BANDS) {
+      const oldest = this.detachedBands.keys().next().value;
+      if (oldest) this.detachedBands.delete(oldest);
+    }
+    this.detachedBands.set(band, support);
+    return band;
   }
 
   private clearedBand(

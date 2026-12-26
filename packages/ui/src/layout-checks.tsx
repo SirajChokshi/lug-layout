@@ -3,7 +3,6 @@ import {
   checksHeldWarning,
   issueTallyText,
   planTally,
-  planVerdict,
   planVerdictText,
   type IEditor,
   type IEditorCamera,
@@ -70,7 +69,8 @@ function glanceText(
 ): string {
   const active = plans.plans().find((plan) => plan.id === plans.activePlanId()) ?? null;
   const parts: string[] = heldWarning === null ? [] : ["held warning"];
-  if (active) parts.push(`${active.name}: ${shortVerdict(planVerdict(plans, active.id))}`);
+  if (active)
+    parts.push(`${active.name}: ${shortVerdict(plans.displayedCoverage(active.id).verdict)}`);
   if (outside > 0) {
     const where = active ? " outside plans" : "";
     parts.push(`${counted(outside, "warning", "warnings")}${where}`);
@@ -183,8 +183,8 @@ export function LayoutChecks({
       ) : (
         <ul className="layout-checks-plans">
           {regions.map((plan) => {
-            const verdict = planVerdict(plans, plan.id);
-            const tally = planTally(plans, plan.id);
+            const { verdict } = plans.displayedCoverage(plan.id);
+            const tally = verdict.kind === "unchecked" ? planTally(plans, plan.id) : verdict.tally;
             return (
               <li key={plan.id} data-plan-check={plan.id} data-plan-verdict={verdict.kind}>
                 <div className="layout-checks-plan-head">

@@ -511,6 +511,12 @@ pub extern "C" fn brr_layout_volumes_remove(handle: u32, owner: i32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_volumes_footprints_meet(handle: u32, a: i32, b: i32) -> i32 {
+    STATE.with_borrow_mut(|state| state.volumes_footprints_meet(handle, a, b))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_volumes_clear(handle: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.volumes_clear(handle))
 }
@@ -842,6 +848,47 @@ pub extern "C" fn brr_layout_solver_votes(
 ) -> i32 {
     let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
     STATE.with_borrow_mut(|state| state.solver_votes(handle, aim, which))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_reaching(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.solver_reaching(handle, aim))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_stranded(
+    solver: u32,
+    volumes: u32,
+    rests: u32,
+    count: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| state.solver_stranded(solver, volumes, rests, count as usize))
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_holding(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+) -> i32 {
+    let aim = solver::Aim::of(part_low, part_high, x, z, y_plates, rot);
+    STATE.with_borrow_mut(|state| state.solver_holding_mates(handle, aim))
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]

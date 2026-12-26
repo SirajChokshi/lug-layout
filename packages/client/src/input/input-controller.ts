@@ -475,6 +475,10 @@ export class InputController implements IInputController {
   }
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
+    this.editor.inOrder(() => this.runMatchNow(match, eventTimeMs));
+  }
+
+  private runMatchNow(match: CommandMatch, eventTimeMs: number): void {
     if (match.id === "save") this.shell?.commitFocusedField?.();
     if (match.id === "pick-slot") {
       this.keyboardPick = this.hotbar.snapshot().slots[match.slot] !== undefined;

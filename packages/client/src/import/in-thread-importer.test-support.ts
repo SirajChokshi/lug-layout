@@ -57,8 +57,8 @@ import {
 import { blueBrickBundle, type IModelImporter } from "./worker-model-importer.ts";
 import { LearnedPierRequests } from "./learned-pier-requests.ts";
 import type { IImportWorkerPool, ImportRun } from "./import-worker-pool.ts";
-import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
-import { inThreadModelTables } from "../layout/model-tables.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import type { ModelTableRunner } from "../layout/model-tables.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const pinnedLibraries: ReadonlyArray<URL> = [
@@ -897,7 +897,10 @@ export class RetiringWorkerPool implements IImportWorkerPool {
   retired = 0;
   held: string | null = null;
   readonly known: Array<ReadonlyArray<string>> = [];
-  private readonly modelTables = inThreadModelTables(new TestLayoutKernelLoader());
+  private readonly modelTables: ModelTableRunner = {
+    modelTable: async (staged) => (await this.tableKernel).modelTable(staged),
+  };
+  private readonly tableKernel = layoutKernelForTests();
 
   constructor(
     private readonly loader: IPartBundleLoader,
