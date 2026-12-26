@@ -9,6 +9,7 @@ pub mod clearance;
 mod closed_sides;
 pub mod descent;
 pub mod insertion;
+pub mod join_targets;
 #[cfg(feature = "joints")]
 pub mod joint_replies;
 pub mod kit;
