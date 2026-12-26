@@ -2348,9 +2348,11 @@ button.plan-issue:hover {
   top: var(--panel-gap);
   right: var(--panel-gap);
   z-index: var(--layer-menu);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  max-width: calc(100vw - 2 * var(--panel-gap));
   padding: var(--space-2);
   border: 1px solid var(--border-chrome);
   border-radius: var(--radius-md);
@@ -2360,15 +2362,17 @@ button.plan-issue:hover {
 }
 
 .showcase-bar button {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
 }
 
 .showcase-status {
+  min-width: 0;
   margin: 0 var(--space-2);
   color: var(--text-secondary);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .scene-labels,
