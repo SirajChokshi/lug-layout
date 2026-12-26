@@ -6597,3 +6597,51 @@ describe("worlds and models left unreachable", () => {
     });
   });
 });
+
+describe("receiving a builder's returned work", () => {
+  it("keeps the previous world available to open when every saved version slot is used", async () => {
+    const { session, repository } = await sessionOnIndexedDb();
+    const header: WorldHeader = {
+      ...SHOW,
+      layers: [BASE_LAYER],
+      groups: [{ id: 1, name: "Ada's yard", owner: 3 }],
+    };
+    const pack = (placements: ReadonlyArray<PlacementRecordV2>): Uint8Array => {
+      const shards = worldShards(placements, []);
+      return repository.packArchive({
+        manifest: worldManifest(header, shards.map(shardEntry)),
+        shards,
+        notes: [],
+        credits: "",
+        imports: [],
+      });
+    };
+    const original = { ...PLATE, group: 1 };
+    const moved = { ...original, x: BASEPLATE_LDU * 2 };
+    expect(await session.importWorld(pack([original]))).toBe(true);
+    const id = session.view().world?.id ?? "";
+    for (let n = 1; n <= 20; n++) await repository.saveVersion(id, `Version ${n}`);
+    const before = await repository.read(id);
+    if (!before.ok) throw new Error("the original world wasn't stored");
+
+    expect(await session.returnBuilder(3, { name: "ada.brr.zip", bytes: pack([moved]) })).toBe(
+      true,
+    );
+
+    const after = await repository.read(id);
+    if (!after.ok) throw new Error("the returned world wasn't stored");
+    expect(after.value.shards.flatMap((shard) => shard.placements.map((p) => p.x))).toEqual([
+      moved.x,
+    ]);
+    const backup = session
+      .view()
+      .worlds.find((world) => world.name === "Show (before Ada returned work)");
+    if (!backup) throw new Error("the previous world wasn't saved");
+    expect(await repository.versions(id)).toHaveLength(20);
+    expect(await session.openWorld(backup.id)).toBe(true);
+    const restored = await repository.read(backup.id);
+    if (!restored.ok) throw new Error("the previous world didn't open");
+    expect(restored.value.shards).toEqual(before.value.shards);
+    expect(restored.value.manifest.groups).toEqual(before.value.manifest.groups);
+  });
+});

@@ -197,4 +197,17 @@ test("a coordinator sends one builder's models and notes as a world or kit, and 
   ).toEqual(["Ada: add a shed", "Grace: keep the entrance"]);
   expect(merged.files).toHaveLength(3);
   expect(worldTrack(merged.world.shards)).toEqual([]);
+
+  await chooseFromFileMenu(page, "open-world");
+  await page
+    .locator(".worlds-dialog .world-row")
+    .filter({ hasText: "Club show (before Ada returned work)" })
+    .getByRole("button", { name: "Open", exact: true })
+    .click();
+  await expect(page.locator(".world-title-name")).toHaveText(
+    "Club show (before Ada returned work)",
+  );
+  const previous = await archiveOf(await download(page, "export-world", "previous.brr.zip"));
+  expect(owned(previous)).toEqual(["Ada 300,300", "Grace 700,300"]);
+  expect(previous.files).toHaveLength(2);
 });

@@ -4138,27 +4138,55 @@ export class WorldSession implements IWorldSession {
             this.importedFiles.get(file.sha256) ?? this.unlistedFiles.get(file.sha256) ?? file,
         ),
       );
-      const now = this.currentArchive();
-      if (
-        this.current?.id !== id ||
-        !this.canSave() ||
-        canonicalJson(persistedApartFromCamera(now.manifest)) !==
-          canonicalJson(persistedApartFromCamera(before.manifest)) ||
-        canonicalJson(now.shards) !== canonicalJson(before.shards) ||
-        canonicalJson(now.notes) !== canonicalJson(before.notes)
-      ) {
-        throw new Error("this world changed while the returned file was read; return it again");
-      }
+      const ensureUnchanged = (): void => {
+        const now = this.currentArchive();
+        if (
+          this.current?.id !== id ||
+          !this.canSave() ||
+          canonicalJson(persistedApartFromCamera(now.manifest)) !==
+            canonicalJson(persistedApartFromCamera(before.manifest)) ||
+          canonicalJson(now.shards) !== canonicalJson(before.shards) ||
+          canonicalJson(now.notes) !== canonicalJson(before.notes) ||
+          canonicalJson(now.stations ?? null) !== canonicalJson(before.stations ?? null)
+        ) {
+          throw new Error("this world changed while the returned file was read; return it again");
+        }
+      };
+      ensureUnchanged();
       const builder = this.roster.contributors().find((entry) => entry.id === builderId);
-      const versions = await this.repository.versions(id);
-      const backup =
-        versions.length < MOST_VERSIONS
-          ? `Before ${builder?.name ?? "builder"} returned work`.slice(0, WORLD_NAME_MAX_LENGTH)
-          : null;
-      if (backup !== null) await this.repository.saveVersion(id, backup);
-
       const stored = await this.repository.read(id);
       if (!stored.ok) throw issuesError(stored.issues);
+      await this.sheetSetsLoaded();
+      const backupName = unusedWorldName(
+        `${current.name} (before ${builder?.name ?? "builder"} returned work)`
+          .slice(0, WORLD_NAME_MAX_LENGTH)
+          .trim(),
+        await this.repository.list(),
+      );
+      const { sheets: _backupSheets, ...backupHeader } = worldHeader(stored.value.manifest);
+      const sheets = await this.repository.sheetSets(id);
+      const backup = await this.withRoomToStore(() =>
+        this.repository.create(
+          { ...backupHeader, name: backupName },
+          stored.value.shards,
+          stored.value.notes,
+          stored.value.stations ?? null,
+        ),
+      );
+      if (sheets !== undefined) {
+        try {
+          await this.repository.putSheetSets(backup.id, sheets);
+        } catch (error) {
+          await this.repository.remove(backup.id).catch(() => undefined);
+          throw error;
+        }
+      }
+      try {
+        ensureUnchanged();
+      } catch (error) {
+        await this.repository.remove(backup.id).catch(() => undefined);
+        throw error;
+      }
       const shardNames = new Set(merged.shards.map((shard) => shardName(shard.superChunk)));
       const noteNames = new Set(merged.notes.map((shard) => shardName(shard.superChunk)));
       const { sheets: _sheets, ...header } = worldHeader(merged.manifest);
@@ -4186,10 +4214,7 @@ export class WorldSession implements IWorldSession {
       await this.loadWorld(id);
       await this.refreshWorlds();
       const name = builder?.name ?? "the builder";
-      const note =
-        backup !== null
-          ? `${name}'s returned work replaced their previous contribution. The world before this change is saved as "${backup}".`
-          : `${name}'s returned work replaced their previous contribution.`;
+      const note = `${name}'s returned work replaced their previous contribution. The previous world is saved as "${backup.name}"; open it with File > Open a world….`;
       this.update({ fileNote: note });
       this.reportDone(
         FILE_ACTIONS["returning a builder's work"],

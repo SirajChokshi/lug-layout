@@ -1,6 +1,7 @@
 import { withSettledEnds } from "@brr/domain";
 import {
   BASE_LAYER_ID,
+  CONTRIBUTOR_ID_MAX,
   GROUP_ID_MAX,
   LAYER_ID_MAX,
   WORLD_NAME_MAX_LENGTH,
@@ -95,6 +96,10 @@ function stationsOf(stations: StoredStations | undefined): {
     routes: stations.routes ?? [],
     nextId: stations.nextId ?? Math.max(-1, ...stations.stations.map((station) => station.id)) + 1,
   };
+}
+
+function stationLocation(station: StationRecordV1): string {
+  return canonicalJson([station.piece, station.route, station.direction, station.offsetSixteenths]);
 }
 
 function settle(notes: ReadonlyArray<NoteRecordV2>, placements: ReadonlyArray<PlacementRecordV2>) {
@@ -213,16 +218,8 @@ export function builderArchive(
   const keptGroups = new Map<number, GroupRecordV2>();
   const keepGroups = (group: number | undefined): number | undefined => {
     const chain = ancestors(group, owners.groups);
-    const foreign = chain.findIndex(
-      (entry) => entry.owner !== undefined && entry.owner !== builderId,
-    );
-    const kept = foreign === -1 ? chain : chain.slice(0, foreign);
-    kept.forEach((entry, index) => {
-      const parent = kept[index + 1];
-      const base = without(entry, "parent");
-      keptGroups.set(entry.id, parent ? { ...base, parent: parent.id } : base);
-    });
-    return kept[0]?.id;
+    for (const entry of chain) keptGroups.set(entry.id, entry);
+    return chain[0]?.id;
   };
 
   const placements: PlacementRecordV2[] = [];
@@ -337,7 +334,12 @@ export function builderArchive(
       view: archive.manifest.view,
       disclaimer: archive.manifest.disclaimer,
       layers,
-      contributors: [builder],
+      contributors: [
+        builder,
+        ...(archive.manifest.contributors ?? []).filter(
+          (other) => other.id !== builderId && groups.some((group) => group.owner === other.id),
+        ),
+      ],
       ...(groups.length > 0 ? { groups } : {}),
       ...(consists.length > 0 ? { consists } : {}),
       ...(models.length > 0 ? { models } : {}),
@@ -470,6 +472,28 @@ export function returnBuilderArchive(
     if (root) incomingGroups.set(root.id, { ...root, owner: source ?? builderId });
   }
 
+  const contributors = [...(current.manifest.contributors ?? [])];
+  const foreignGroupOwner = (id: number): number => {
+    const arriving = returned.manifest.contributors?.find((builder) => builder.id === id);
+    if (!arriving) throw new Error(`the returned file names a missing builder ${id}`);
+    const named = contributors.filter((builder) => builder.name === arriving.name);
+    const known =
+      named.find((builder) => builder.id === arriving.id) ??
+      named.find((builder) => builder.color === arriving.color) ??
+      named[0];
+    if (known) return known.id;
+    const added = {
+      ...arriving,
+      id: freeId(
+        new Set(contributors.map((builder) => builder.id)),
+        arriving.id,
+        CONTRIBUTOR_ID_MAX,
+      ),
+    };
+    contributors.push(added);
+    return added.id;
+  };
+
   const mappedGroups = new Map<number, number>();
   const usedIncoming = withAncestors(
     [
@@ -488,7 +512,12 @@ export function returnBuilderArchive(
     const group = incomingGroups.get(id);
     if (!group) throw new Error(`the returned file names a missing group ${id}`);
     const parent = group.parent === undefined ? undefined : mapGroup(group.parent);
-    const owner = group.owner !== undefined || id === looseTrackGroup ? builderId : undefined;
+    const owner =
+      group.owner !== undefined && group.owner !== source
+        ? foreignGroupOwner(group.owner)
+        : group.owner !== undefined || id === looseTrackGroup
+          ? builderId
+          : undefined;
     const candidate = (at: number): GroupRecordV2 => ({
       id: at,
       name: group.name,
@@ -574,19 +603,38 @@ export function returnBuilderArchive(
     throw new Error("returned track is in the same place as other track in this world");
   }
 
-  const hereStations = stationsOf(current.stations);
-  const thereStations = stationsOf(returned.stations);
   const oldPieces = new Set([
     ...currentPlacements
       .filter((p) => here.record(p) === builderId)
       .map((p) => `model:${modelKey(p)}`),
     ...currentTrack.filter((t) => here.record(t) === builderId).map((t) => `track:${trackKey(t)}`),
   ]);
+  const placements = [...keptPlacements, ...addedPlacements];
+  const track = [...keptTrack, ...addedTrack];
+  const consists = [...keptTrains, ...addedTrains];
+  const finalPieces = new Set([
+    ...placements.map((placement) => `model:${modelKey(placement)}`),
+    ...track.map((piece) => `track:${trackKey(piece)}`),
+  ]);
+  const unsupported = keptTrains.find((train) => {
+    const key = pieceKey(train.track);
+    return oldPieces.has(key) && !finalPieces.has(key);
+  });
+  if (unsupported) {
+    const owner = current.manifest.contributors?.find(
+      (builder) => builder.id === here.train(unsupported),
+    );
+    const train = unsupported.name ?? "a train";
+    throw new Error(
+      `the returned file removes the track or model under ${owner ? `${owner.name}'s ` : ""}${train}; move that train first or keep its track or model`,
+    );
+  }
+  const hereStations = stationsOf(current.stations);
+  const thereStations = stationsOf(returned.stations);
   const keptStations = hereStations.stations.filter(
     (station) => !oldPieces.has(pieceKey(station.piece)),
   );
-  const keptStationIds = new Set(keptStations.map((station) => station.id));
-  const usedStationIds = new Set(keptStationIds);
+  const usedStationIds = new Set(keptStations.map((station) => station.id));
   const stationMap = new Map<number, number>();
   let nextStation = Math.max(hereStations.nextId, thereStations.nextId);
   const addedStations = thereStations.stations.map((station) => {
@@ -606,31 +654,86 @@ export function returnBuilderArchive(
     stationMap.set(station.id, id);
     return { ...station, id };
   });
+
+  const previousStations = new Map<number, number>(
+    keptStations.map((station) => [station.id, station.id]),
+  );
+  const matched = new Set<number>();
+  const replacedStations = hereStations.stations.filter((station) =>
+    oldPieces.has(pieceKey(station.piece)),
+  );
+  for (const sameId of [true, false]) {
+    for (const previous of replacedStations) {
+      if (previousStations.has(previous.id)) continue;
+      const found = thereStations.stations.find(
+        (station) =>
+          !matched.has(station.id) &&
+          stationLocation(station) === stationLocation(previous) &&
+          (!sameId || station.id === previous.id),
+      );
+      const mapped = found === undefined ? undefined : stationMap.get(found.id);
+      if (found !== undefined && mapped !== undefined) {
+        matched.add(found.id);
+        previousStations.set(previous.id, mapped);
+      }
+    }
+  }
+
   const keptTrainPieces = new Set(keptTrains.map((train) => pieceKey(train.track)));
   const addedTrainPieces = new Set(addedTrains.map((train) => pieceKey(train.track)));
-  const routes: StationRouteV1[] = [
-    ...hereStations.routes.flatMap((route) => {
-      const key = pieceKey(route.train);
-      if (!keptTrainPieces.has(key) && (oldPieces.has(key) || addedTrainPieces.has(key))) return [];
-      const stops = route.stops.filter((stop) => keptStationIds.has(stop));
-      return stops.length > 0 ? [{ ...route, stops }] : [];
-    }),
-    ...thereStations.routes.flatMap((route) => {
-      const stops = route.stops.flatMap((stop) => {
-        const mapped = stationMap.get(stop);
-        return mapped === undefined ? [] : [mapped];
-      });
-      return stops.length > 0 ? [{ ...route, stops }] : [];
-    }),
-  ];
+  const routes: StationRouteV1[] = [];
+  const replacedRoutes = new Map<string, StationRouteV1>();
+  for (const route of hereStations.routes) {
+    const key = pieceKey(route.train);
+    if (!keptTrainPieces.has(key) && (oldPieces.has(key) || addedTrainPieces.has(key))) {
+      replacedRoutes.set(key, route);
+      continue;
+    }
+    const stops = route.stops.map((stop) => {
+      const mapped = previousStations.get(stop);
+      if (mapped === undefined) {
+        throw new Error(
+          "the returned file removes a station on another train's route; keep that station or change the route first",
+        );
+      }
+      return mapped;
+    });
+    routes.push({ ...route, stops });
+  }
+
+  const outsideStations = new Set(keptStations.map((station) => station.id));
+  const returnedRoutes = new Map(
+    thereStations.routes.map((route) => [pieceKey(route.train), route] as const),
+  );
+  for (const key of new Set([...returnedRoutes.keys(), ...replacedRoutes.keys()])) {
+    const returnedRoute = returnedRoutes.get(key);
+    const previous = replacedRoutes.get(key);
+    const incoming = (returnedRoute?.stops ?? []).flatMap((stop) => {
+      const mapped = stationMap.get(stop);
+      return mapped === undefined ? [] : [mapped];
+    });
+    const route = returnedRoute ?? previous;
+    if (!route) continue;
+    if (!returnedRoute && !addedTrainPieces.has(key)) continue;
+    const stops: number[] = [];
+    let next = 0;
+    if (previous && previous.stops.some((stop) => outsideStations.has(stop))) {
+      for (const stop of previous.stops) {
+        if (outsideStations.has(stop)) stops.push(stop);
+        else {
+          const incomingStop = incoming[next++];
+          if (incomingStop !== undefined) stops.push(incomingStop);
+        }
+      }
+    }
+    stops.push(...incoming.slice(next));
+    if (stops.length > 0) routes.push({ ...route, stops });
+  }
   const stations = [
     ...keptStations,
     ...addedStations.flatMap((station) => (station ? [station] : [])),
   ];
 
-  const placements = [...keptPlacements, ...addedPlacements];
-  const track = [...keptTrack, ...addedTrack];
-  const consists = [...keptTrains, ...addedTrains];
   const imports = new Map(current.imports.map((file) => [file.sha256, file]));
   for (const file of returned.imports) {
     if (!imports.has(file.sha256)) imports.set(file.sha256, file);
@@ -649,10 +752,10 @@ export function returnBuilderArchive(
   const header = {
     ...base,
     layers,
+    contributors,
     ...(groupList.length > 0 ? { groups: groupList } : {}),
     ...(consists.length > 0 ? { consists } : {}),
     ...(models.length > 0 ? { models } : {}),
-    ...(returned.manifest.allowThirdParty ? { allowThirdParty: true } : {}),
   };
   const shards = worldShards(
     placements,

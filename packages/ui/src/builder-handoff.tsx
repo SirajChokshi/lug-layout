@@ -147,7 +147,8 @@ export function BuilderHandoff({ editor, builders, readOnly }: BuilderHandoffPro
         >
           <p>
             Replace {builders.find((entry) => entry.id === pending.builder)?.name ?? "this builder"}
-            's contribution with {pending.name}? Other builders' work stays as it is.
+            's contribution with {pending.name}? Other builders' work stays as it is. The current
+            world will be saved as a separate copy first.
           </p>
           <div className="builder-handoff-actions">
             <button
