@@ -4172,7 +4172,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     reachable: (placement: number) => boolean,
   ): KernelStrokeLine | null {
     this.freshSmartFits();
-    const engine = this.kernel();
+    const engine = this.engine();
     const { combined } = this;
     const cache = this.strokeCache;
     if (
