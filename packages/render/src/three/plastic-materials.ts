@@ -200,17 +200,21 @@ function applyStudBasis(lookups: StudLookups): void {
   instanceColor.assign(lookups.linearColorTexture.load(lookupTexel(colorIndex)).rgb);
 }
 
-function outputsJoiningPass(builder: NodeBuilder, outputs: MRTNode | null): MRTNode | null {
+function setupForPass(material: LookMaterial, builder: NodeBuilder, setup: () => void): void {
   const passOutputs: MRTNode | null = builder.renderer.getMRT();
-  return passOutputs === null ? null : outputs;
+  if (passOutputs === null) material.mrtNode = null;
+  try {
+    setup();
+  } finally {
+    material.mrtNode = material.lookOutputs;
+  }
 }
 
 class LookStandardMaterial extends MeshStandardNodeMaterial {
   lookOutputs: MRTNode | null = null;
 
   override setup(builder: NodeBuilder): void {
-    this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);
-    super.setup(builder);
+    setupForPass(this, builder, () => super.setup(builder));
   }
 }
 
@@ -218,8 +222,7 @@ class LookPhysicalMaterial extends MeshPhysicalNodeMaterial {
   lookOutputs: MRTNode | null = null;
 
   override setup(builder: NodeBuilder): void {
-    this.mrtNode = outputsJoiningPass(builder, this.lookOutputs);
-    super.setup(builder);
+    setupForPass(this, builder, () => super.setup(builder));
   }
 }
 
@@ -324,6 +327,7 @@ function withLookOutputs(
   emissiveOver: EmissiveOver | null,
 ): MeshStandardNodeMaterial {
   material.lookOutputs = edgeOutputOf(lookups, colorIndex);
+  material.mrtNode = material.lookOutputs;
   const own = look.glow
     ? materialEmissive.add(varying(lookups.linearGlowTexture.load(lookupTexel(colorIndex)).rgb))
     : materialEmissive;
@@ -520,6 +524,7 @@ export class PlasticMaterials {
     );
     withLookOutputs(material, look, this.lookups, mergedColorIndex(), this.emissiveOver);
     material.lookOutputs = material.lookOutputs?.merge(mergedIdOutput()) ?? null;
+    material.mrtNode = material.lookOutputs;
     return this.adopt(this.merged, look.key, this.scaledByFinish(material, look));
   }
 
