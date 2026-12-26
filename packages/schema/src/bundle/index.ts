@@ -143,7 +143,7 @@ export const NamedTrackSystem = v.pipe(
 );
 export type NamedTrackSystem = v.InferOutput<typeof NamedTrackSystem>;
 
-const CUSTOM_TRACK_SYSTEM = /^custom:\S+$/u;
+const CUSTOM_TRACK_SYSTEM = /^custom:\S(?:.*\S)?$/u;
 
 const CustomTrackSystem = v.pipe(
   v.custom<`custom:${string}`>(

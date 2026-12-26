@@ -30,6 +30,7 @@ use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::IDENTIFY_LDU;
 #[cfg(not(target_os = "wasi"))]
 use brick_math::trig::planar_length;
+use brick_math::trig::{cos, sin};
 use brick_math::units;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -2027,6 +2028,193 @@ fn a_stud_tube_supplies_its_four_diagonal_receptors_only_where_they_are_open() {
             ..
         }
     )));
+}
+
+fn rim(x: f64, z: f64, radius: f64, sides: u32) -> Vec<[f64; 2]> {
+    (0..=sides)
+        .map(|k| f64::from(k % sides) * std::f64::consts::TAU / f64::from(sides))
+        .map(|turn| [x + radius * cos(turn), z + radius * sin(turn)])
+        .collect()
+}
+
+fn faceted_wall(rim: &[[f64; 2]], from: f64, to: f64, outward: bool) -> String {
+    let (first, last) = if outward { (to, from) } else { (from, to) };
+    rim.windows(2)
+        .map(|chord| {
+            let ([ax, az], [bx, bz]) = (chord[0], chord[1]);
+            format!(
+                "4 16 {ax:.4} {first} {az:.4} {bx:.4} {first} {bz:.4} {bx:.4} {last} {bz:.4} {ax:.4} {last} {az:.4}\n"
+            )
+        })
+        .collect()
+}
+
+fn faceted_disc(x: f64, z: f64, rim: &[[f64; 2]], y: f64, upward: bool) -> String {
+    rim.windows(2)
+        .map(|chord| {
+            let (a, b) = if upward {
+                (chord[0], chord[1])
+            } else {
+                (chord[1], chord[0])
+            };
+            format!(
+                "3 16 {x} {y} {z} {:.4} {y} {:.4} {:.4} {y} {:.4}\n",
+                a[0], a[1], b[0], b[1]
+            )
+        })
+        .collect()
+}
+
+fn faceted_annulus(inner: &[[f64; 2]], outer: &[[f64; 2]], y: f64) -> String {
+    inner
+        .windows(2)
+        .zip(outer.windows(2))
+        .map(|(a, b)| {
+            format!(
+                "4 16 {:.4} {y} {:.4} {:.4} {y} {:.4} {:.4} {y} {:.4} {:.4} {y} {:.4}\n",
+                a[0][0], a[0][1], a[1][0], a[1][1], b[1][0], b[1][1], b[0][0], b[0][1]
+            )
+        })
+        .collect()
+}
+
+fn faceted_stud(x: f64, z: f64, sides: u32) -> String {
+    let rim = rim(x, z, 6.0, sides);
+    faceted_wall(&rim, -4.0, 0.0, true) + &faceted_disc(x, z, &rim, -4.0, true)
+}
+
+fn faceted_tube(x: f64, z: f64, sides: u32) -> String {
+    let (bore, skin) = (rim(x, z, 6.0, sides), rim(x, z, 8.0, sides));
+    faceted_wall(&bore, 4.0, 8.0, false)
+        + &faceted_wall(&skin, 4.0, 8.0, true)
+        + &faceted_annulus(&bore, &skin, 8.0)
+}
+
+fn faceted_plate(columns: i32, rows: i32, sides: u32) -> String {
+    custom_plate(columns, rows, &[])
+        .lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split(' ').collect();
+            let at = |field: usize| fields[field].parse::<f64>().expect("a coordinate");
+            match fields.last() {
+                Some(&"stud.dat") => faceted_stud(at(2), at(4), sides),
+                Some(&"stud4.dat") => faceted_tube(at(2), at(4), sides),
+                _ => format!("{line}\n"),
+            }
+        })
+        .collect()
+}
+
+fn pinned_extractor<'a>(
+    library: &'a MemoryLibrary,
+    shadow: &'a MemoryLibrary,
+) -> ConnectorExtractor<'a, MemoryLibrary, MemoryLibrary> {
+    ConnectorExtractor::new(
+        ShadowSnaps::new(library, shadow),
+        PrimitiveConnectors::new(library, tube_table()),
+        InferredFeatures::new(library, shadow_vocabulary(shadow), "p/stud.dat")
+            .expect("the pinned stud measures"),
+    )
+}
+
+#[test]
+fn a_plate_whose_studs_and_tubes_are_drawn_as_polygons_gets_the_faces_their_primitives_give_it() {
+    let facet_counts = [8, 12, 16, 24, 32, 48];
+    let mut parts = vec![("parts/primitives.dat".to_string(), custom_plate(4, 2, &[]))];
+    for sides in facet_counts {
+        parts.push((
+            format!("parts/{sides}-sided.dat"),
+            faceted_plate(4, 2, sides),
+        ));
+    }
+    let named: Vec<(&str, String)> = parts
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.clone()))
+        .collect();
+    let library = with_parts(pinned("ldraw"), &named);
+    let shadow = pinned("ldcad-shadow");
+    let mut extractor = pinned_extractor(&library, &shadow);
+    let expected = face_keys(&extractor.extract("parts/primitives.dat").connectors);
+    let studs = expected
+        .iter()
+        .filter(|(gender, ..)| *gender == Gender::Male)
+        .count();
+    assert_eq!((studs, expected.len() - studs), (8, 11));
+    for sides in facet_counts {
+        let extraction = extractor.extract(&format!("parts/{sides}-sided.dat"));
+        assert_eq!(face_keys(&extraction.connectors), expected, "{sides} sides");
+        assert!(extraction.off_lattice.is_empty(), "{sides} sides");
+    }
+}
+
+fn post_beside_a_faceted_stud(post: &str) -> String {
+    format!(
+        "0 Custom Posts\n0 BFC CERTIFY CCW\n1 16 0 4 0 20 0 0 0 4 0 0 0 10 box.dat\n{}{post}",
+        faceted_stud(-10.0, 0.0, 16)
+    )
+}
+
+#[test]
+fn polygons_are_a_round_wall_only_as_a_closed_ring_of_eight_or_more_sides_on_one_circle_facing_one_way_in_a_part_that_draws_no_round_primitive(
+) {
+    let sixteen = rim(10.0, 0.0, 6.0, 16);
+    let top = faceted_disc(10.0, 0.0, &sixteen, -4.0, true);
+    let wall = faceted_wall(&sixteen, -4.0, 0.0, true);
+    let six = rim(10.0, 0.0, 6.0, 6);
+    let mut bulged = sixteen.clone();
+    bulged[5][0] += 0.01;
+    let mut inside_out = faceted_wall(&sixteen[..16], -4.0, 0.0, true);
+    inside_out += &faceted_wall(&sixteen[15..], -4.0, 0.0, false);
+    let posts = [
+        ("six-sided", faceted_wall(&six, -4.0, 0.0, true)),
+        ("bulged", faceted_wall(&bulged, -4.0, 0.0, true)),
+        ("open", faceted_wall(&sixteen[..16], -4.0, 0.0, true)),
+        ("inside-out", inside_out),
+        (
+            "beside-a-primitive",
+            wall.clone() + "1 16 0 8 0 1 0 0 0 1 0 0 0 1 4-4disc.dat\n",
+        ),
+    ];
+    let mut parts: Vec<(String, String)> = posts
+        .iter()
+        .map(|(name, post)| {
+            let closed = if *name == "six-sided" {
+                faceted_disc(10.0, 0.0, &six, -4.0, true)
+            } else {
+                top.clone()
+            };
+            (
+                format!("parts/{name}.dat"),
+                post_beside_a_faceted_stud(&(post.clone() + &closed)),
+            )
+        })
+        .collect();
+    parts.push((
+        "parts/round.dat".to_string(),
+        post_beside_a_faceted_stud(&(wall + &top)),
+    ));
+    let named: Vec<(&str, String)> = parts
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.clone()))
+        .collect();
+    let library = with_parts(pinned("ldraw"), &named);
+    let shadow = pinned("ldcad-shadow");
+    let mut extractor = pinned_extractor(&library, &shadow);
+    let mut studs = |name: &str| {
+        let extraction = extractor.extract(&format!("parts/{name}.dat"));
+        let mut origins: Vec<[f64; 3]> = faces_of(&extraction.connectors)
+            .iter()
+            .filter(|face| face.gender == Gender::Male)
+            .map(|face| face.origin)
+            .collect();
+        origins.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+        origins
+    };
+    assert_eq!(studs("round"), vec![[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0]]);
+    for name in ["six-sided", "bulged", "open", "inside-out"] {
+        assert_eq!(studs(name), vec![[-10.0, 0.0, 0.0]], "{name}");
+    }
+    assert_eq!(studs("beside-a-primitive"), Vec::<[f64; 3]>::new());
 }
 
 #[test]
