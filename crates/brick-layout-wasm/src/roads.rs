@@ -29,11 +29,13 @@ const STEP_WORDS: usize = 2;
 const PLATE_WORDS: usize = 2;
 const FIXED_HEIGHT: u32 = 1;
 
+type CachedCrossing = (Rc<HeldColumns>, [bool; 2], Rc<CrossingEdges>);
+
 #[derive(Default)]
 pub struct Roads {
     worlds: Vec<Option<RoadWorld>>,
     surfaces: BTreeMap<u64, Rc<RoadSurface>>,
-    crossing: BTreeMap<u64, (Rc<HeldColumns>, [bool; 2], Rc<CrossingEdges>)>,
+    crossing: BTreeMap<u64, CachedCrossing>,
     next_surface: u32,
     footprints: Vec<Footprint>,
     plates: Vec<u64>,

@@ -12401,7 +12401,6 @@ export class Editor implements IEditor, IEditedWorld {
     });
     const connected = this.connectedOf(placeable);
     const keptTracks = shown.accepted ? shown.trackJoins : 0;
-    const keptJoints = shown.accepted ? shown.joints : NO_JOINTS_TO_KEEP;
     for (const candidate of candidates) {
       const pose: LatticePose = {
         x: candidate.x,
@@ -12427,8 +12426,6 @@ export class Editor implements IEditor, IEditedWorld {
         const refused = this.heldPoseRefusal(placeable, pose) !== null;
         this.heldShapesWait = shapesWait;
         if (refused) continue;
-        this.search.evaluate(connected.model, pose, this.snapMates);
-        if (this.snapMates.jointCount < keptJoints) continue;
         this.hoverX = pose.x;
         this.hoverZ = pose.z;
         this.placeRot = pose.rot;

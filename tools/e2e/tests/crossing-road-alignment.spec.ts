@@ -30,8 +30,17 @@ async function mode(editor: EditorPage, wanted: "assist" | "precise"): Promise<v
   await expect.poll(async () => (await editor.placementModes()).mode).toBe(wanted);
 }
 
+async function pointAt(editor: EditorPage, item: string, at: LatticePoint, rot = 0) {
+  await editor.escape();
+  const point = await editor.screenOf(at);
+  await editor.choose(item);
+  await editor.turnGhostTo(rot);
+  await editor.page.mouse.move(point.sx, point.sy);
+  return point;
+}
+
 async function hover(editor: EditorPage, item: string, at: LatticePoint, rot = 0) {
-  await editor.aim(item, at, rot);
+  await pointAt(editor, item, at, rot);
   await expect.poll(async () => (await editor.hoverState())?.placement?.settled).toBe(true);
   const placement = (await editor.hoverState())?.placement;
   return {
@@ -73,7 +82,7 @@ for (const custom of [false, true]) {
         await editor.choose(item);
       }
       const [shiftX, , shiftZ] = await editor.frameShift(item);
-      const aligned = { x: TRACK_X - shiftX, z: -shiftZ };
+      const aligned = { x: TRACK_X - shiftX, z: shiftZ === 0 ? 0 : -shiftZ };
       const off = { x: aligned.x, z: aligned.z + 100 };
 
       await mode(editor, "precise");
@@ -88,7 +97,13 @@ for (const custom of [false, true]) {
       expect(turned).toMatchObject({ accepted: true, ...aligned, trackJoins: 1 });
       expect(turned.rot === 0 || turned.rot === 2).toBe(true);
 
-      await editor.placeAt(item, { x: aligned.x - 60, z: aligned.z + 40 });
+      const drop = { x: aligned.x - 60, z: aligned.z + 40 };
+      await expect.poll(() => hover(editor, item, drop)).toEqual(expected);
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect
+        .poll(async () => (await editor.poses()).filter((pose) => pose.item === item).length)
+        .toBe(1);
       await editor.escape();
       const placed = (await editor.poses()).filter((pose) => pose.item === item);
       expect(placed).toHaveLength(1);
