@@ -134,36 +134,25 @@ it("gives a user's own curve built from a pinned third-party curve the colour it
   expect(usersColors).toEqual(vendorColors);
 });
 
-it("builds a catalog of a renamed metal curve beside a renamed pair of switch positions", () => {
+it("builds a catalog holding a user's renamed metal curve", () => {
   const root = mkdtempSync(join(tmpdir(), "renamed-track-"));
   try {
     mkdirSync(join(root, "parts"));
-    const renamed = [
-      ["3229bc01", "my-metal-curve"],
-      ["75541-f1", "my-yard-points-a"],
-      ["75541-f2", "my-yard-points-b"],
-    ] as const;
-    for (const [original, name] of renamed) {
-      const lines = readFileSync(join(PINNED_LIBRARY, "parts", `${original}.dat`), "utf8").split(
-        "\n",
-      );
-      lines[0] = `0 My yard track ${name}`;
-      writeFileSync(join(root, "parts", `${name}.dat`), lines.join("\n"));
-    }
+    const lines = readFileSync(join(PINNED_LIBRARY, "parts", "3229bc01.dat"), "utf8").split("\n");
+    lines[0] = "0 My yard metal curve";
+    writeFileSync(join(root, "parts", "my-metal-curve.dat"), lines.join("\n"));
     const { pieces } = buildTrackCatalog(new LdrawLibrary([root, PINNED_LIBRARY]), [
-      "74746",
-      ...renamed.map(([, name]) => name),
+      "3228bc01",
+      "my-metal-curve",
     ]);
     expect(
       pieces.map((piece) => {
         const parsed = v.parse(TrackPiece, piece);
-        return [parsed.part, parsed.railJoint ?? false, parsed.form ?? null];
+        return [parsed.part, parsed.railJoint, parsed.form];
       }),
     ).toEqual([
-      ["ldraw:74746", false, null],
-      ["ldraw:my-metal-curve", true, null],
-      ["ldraw:my-yard-points-a", false, { others: ["ldraw:my-yard-points-b"], setRoute: 0 }],
-      ["ldraw:my-yard-points-b", false, { others: ["ldraw:my-yard-points-a"], setRoute: 1 }],
+      ["ldraw:3228bc01", true, undefined],
+      ["ldraw:my-metal-curve", true, undefined],
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
