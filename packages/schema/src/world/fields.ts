@@ -1,5 +1,6 @@
 import {
   STUD_LDU,
+  STUD_SIXTEENTHS,
   ZETA16_COEFFICIENT_COUNT,
   chunkOf,
   isLatticePose,
@@ -45,6 +46,7 @@ export const CatalogRef = v.pipe(
 );
 const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
+const INT64_MIN_TEXT = String(INT64_MIN);
 
 function newerVersionMessage(input: unknown, expected: string): string {
   return typeof input === "number" && input > WORLD_SCHEMA_VERSION
@@ -68,12 +70,28 @@ const SchemaVersionOnly = v.looseObject(
   "must be an object",
 );
 
+const NewerSchemaVersion = v.looseObject({
+  schemaVersion: v.pipe(v.number(), v.gtValue(WORLD_SCHEMA_VERSION)),
+});
+
 export function decodeWorldSchemaVersion(
   value: unknown,
   path: string,
 ): Decoded<WorldSchemaVersion> {
   const read = decode(SchemaVersionOnly, value, path);
-  return read.ok ? { ok: true, value: read.value.schemaVersion } : read;
+  if (read.ok) return { ok: true, value: read.value.schemaVersion };
+  if (!v.is(NewerSchemaVersion, value)) return read;
+  return {
+    ok: false,
+    issues: read.issues.map((issue) => ({ ...issue, code: WORLD_FILE_REASON.newer })),
+  };
+}
+
+const StatedFormat = v.looseObject({ format: v.string() });
+
+export function otherFormatStated(manifest: unknown): string | null {
+  const stated = decode(StatedFormat, manifest, MANIFEST_FILE);
+  return stated.ok && stated.value.format !== WORLD_FORMAT ? stated.value.format : null;
 }
 
 export const Ldu = v.config(
@@ -114,6 +132,20 @@ export const QuarterTurn = v.config(
 );
 
 export const FiniteNumber = v.pipe(v.number(), v.finite("must be a finite number"));
+
+const HALF_STUD_LDU = STUD_LDU / 2;
+const WORLD_VALUE_RECOVERY =
+  "Import an unedited copy saved by the app, or correct this value in the world file and import the file again";
+const OFF_GRID_MESSAGE = `must be within half a stud (${HALF_STUD_LDU} LDU) of the stud grid. ${WORLD_VALUE_RECOVERY}`;
+const StudPhase = v.pipe(
+  FiniteNumber,
+  v.minValue(-HALF_STUD_LDU, OFF_GRID_MESSAGE),
+  v.maxValue(HALF_STUD_LDU, OFF_GRID_MESSAGE),
+  v.description(
+    "the signed offset in LDU of the model's content from the stud grid in its own frame, kept from the compiler",
+  ),
+);
+export const OffGrid = v.pipe(v.tuple([StudPhase, StudPhase]), v.readonly());
 
 export function strictMessage(issue: v.StrictObjectIssue | v.StrictTupleIssue): string {
   if (issue.expected === "never") return "is not part of this format";
@@ -158,6 +190,7 @@ export function decodeTrackPosition(position: ReadonlyArray<string>): Zeta16 {
 const COEFFICIENT_TEXT = /^(?:0|-?[1-9]\d*)$/u;
 
 function fitsInt64(text: string): boolean {
+  if (text.length > INT64_MIN_TEXT.length) return false;
   const value = BigInt(text);
   return value >= INT64_MIN && value <= INT64_MAX;
 }
@@ -185,9 +218,26 @@ export const Coefficient = v.config(
   { abortPipeEarly: true },
 );
 
+const STUD_SCALE = BigInt(STUD_SIXTEENTHS);
+
+function fitsInt64AsSixteenths(studs: string): boolean {
+  return fitsInt64(String(BigInt(studs) * STUD_SCALE));
+}
+
+const StudCoefficient = v.config(
+  v.pipe(
+    Coefficient,
+    v.check(
+      fitsInt64AsSixteenths,
+      `is outside the range the app can save for a track position. ${WORLD_VALUE_RECOVERY}`,
+    ),
+  ),
+  { abortPipeEarly: true },
+);
+
 export const TrackPosition = v.config(
   v.pipe(
-    v.array(Coefficient),
+    v.array(StudCoefficient),
     v.length(ZETA16_COEFFICIENT_COUNT, `must have ${ZETA16_COEFFICIENT_COUNT} coefficients`),
     v.check((position: string[]) => onLattice(position), "is outside the int32 LDU range"),
   ),

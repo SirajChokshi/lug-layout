@@ -980,6 +980,23 @@ describe("PlacementSearch", () => {
     expect([choice.accepted, choice.votes]).toEqual([true, 4]);
   });
 
+  it("strands no baseplate that still lies on another's studs once the model on top of it goes", () => {
+    const f = fixture();
+    const slab = studdedSlab(f, 4, 4);
+    const raised = 31;
+    place(f, BASEPLATE, slab);
+    place(f, raised, slab, { x: 0, z: 0, yPlates: 1, rot: 0 });
+    place(f, BRICK, block(f, 2, 2, BRICK_LDU), { x: 0, z: 0, yPlates: 1, rot: 0 });
+    const onTable = (placement: number): boolean => placement === BASEPLATE;
+    expect(f.search.strandedByRemoval(new Set([BRICK]), onTable)).toEqual({ kind: "none" });
+    expect(f.search.strandedByRemoval(new Set([BASEPLATE, BRICK]), onTable)).toEqual(
+      stranded(raised),
+    );
+    expect(f.search.strandedByRemoval(new Set([BASEPLATE, raised]), onTable)).toEqual(
+      stranded(BRICK),
+    );
+  });
+
   it("counts as holding a placed model the mates on its connectors that don't face up: under it or beside it, never above it", () => {
     const f = fixture();
     const plate = world(f);
@@ -2708,9 +2725,62 @@ describe("PlacementSearch withdrawals during carries", () => {
     },
     CARRY_TIMEOUT_MS,
   );
+
+  it("snaps a lifted plate back onto the plate under it, though a search beside it ran while it still stood there", () => {
+    const f = fixture();
+    const plate: Piece = {
+      connectors: f.connectors([
+        table([
+          [f.stud, GENDER_MALE, HALF, PLATE_LDU, HALF, AXIS_POS_Y],
+          [f.receptor(4), GENDER_FEMALE, HALF, 0, HALF, AXIS_NEG_Y],
+        ]),
+      ]),
+      volumes: columns(1, 1, 0, PLATE_LDU),
+      parts: partsOf([[0, 0, 0, STUD_LDU, PLATE_LDU, STUD_LDU]]),
+    };
+    place(f, PLATE, plate);
+    place(f, OTHER, plate, { x: 0, z: 0, yPlates: 1, rot: 0 });
+    const beside = window(-STUD_LDU, 0, 1, 1, 0);
+    const standing = choose(f, plate, beside);
+    expect([standing.accepted, standing.x, standing.votes]).toEqual([false, -STUD_LDU, 0]);
+    const back = f.search.withdrawn(new Set([OTHER]), () => choose(f, plate, beside));
+    expect([back.accepted, back.x, back.votes]).toEqual([true, 0, 1]);
+  });
 });
 
 type OfficialParts = Awaited<ReturnType<typeof officialParts>>;
+
+describe("PlacementSearch with custom models built from official parts", () => {
+  it.each([-4, 4])(
+    "snaps a lifted brick back onto a stack on a user's display base, searching from %i studs away, and refuses that place once the brick is put back",
+    async (dx) => {
+      const parts = await officialParts();
+      const { live, officialBrick } = parts;
+      live.place(80, parts.displayBase(), ORIGIN);
+      const lower = seatedNear(live, officialBrick, window(2 * STUD_LDU, 2 * STUD_LDU, 1));
+      live.place(81, officialBrick, lower);
+      const upper = { ...lower, yPlates: lower.yPlates + 3 };
+      live.place(82, officialBrick, upper);
+      const at = window(upper.x + dx * STUD_LDU, upper.z, 4, upper.yPlates, 0);
+      const ask = () => {
+        const choice = placementChoice();
+        live.search.search(bodyOf(officialBrick), at, TABLE_Y_PLATES, null, choice);
+        return [choice.accepted, choice.x, choice.z, choice.yPlates, choice.votes];
+      };
+      const blocked = [false, at.x, at.z, at.yPlates, 0];
+      expect(ask()).toEqual(blocked);
+      expect(live.search.withdrawn(new Set([82]), ask)).toEqual([
+        true,
+        upper.x + Math.sign(dx) * 3 * STUD_LDU,
+        upper.z,
+        upper.yPlates,
+        2,
+      ]);
+      expect(ask()).toEqual(blocked);
+    },
+    60_000,
+  );
+});
 
 const OFFICIAL_ROWS = 10;
 const OFFICIAL_COLUMNS = 12;

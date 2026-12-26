@@ -413,6 +413,16 @@ impl Compiler {
         reply
     }
 
+    pub fn supply(&mut self, reply: &Reply) -> bool {
+        let needed = reply.needed();
+        if needed.is_empty() {
+            return false;
+        }
+        self.hold(&needed);
+        self.requested.push(needed);
+        true
+    }
+
     pub fn served(
         &mut self,
         request: &Value,
@@ -421,12 +431,9 @@ impl Compiler {
     ) -> Reply {
         for _ in 0..MAX_ROUNDS {
             let reply = self.call(request, segments, records);
-            let needed = reply.needed();
-            if needed.is_empty() {
+            if !self.supply(&reply) {
                 return reply;
             }
-            self.hold(&needed);
-            self.requested.push(needed);
         }
         panic!("the compiler still needed files after {MAX_ROUNDS} rounds");
     }

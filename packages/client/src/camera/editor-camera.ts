@@ -9,6 +9,7 @@ import { PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
 import { BOX_FLOATS, boxFloats, unionBox, type FitBox } from "./projected-fit.ts";
 import {
   ViewCamera,
+  storedPose,
   type CameraTarget,
   TWO_FINGER_SPREAD_RATIO,
   ZOOM_REQUEST_FLOATS,
@@ -67,6 +68,7 @@ export interface IEditorCamera {
   zoomBy(scaleRatio: number): void;
   setMode(mode: ViewMode): void;
   setScroll(scroll: ScrollChoice): void;
+  setReducedMotion(reduced: boolean): void;
   focus(box: WorldBox): void;
   frameFollowed(box: WorldBox): void;
   fitAll(): void;
@@ -90,6 +92,7 @@ export interface IEditorCamera {
   restoreView(view: SavedViewV1 | null): void;
   captureView(): CapturedView;
   resumeView(view: CapturedView): void;
+  storeInstead(view: CapturedView | null): void;
   keepInView(x: number, y: number, z: number, share: number): void;
   placeView(view: SavedViewV1): void;
   placeViewInSafeArea(view: SavedViewV1): void;
@@ -220,6 +223,7 @@ export class EditorCamera implements IEditorCamera {
   private wheelGestureLastMs = Number.NEGATIVE_INFINITY;
   private framesSinceWheel = Number.POSITIVE_INFINITY;
   private held = false;
+  private storedInstead: CapturedView | null = null;
 
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: CameraTarget,
@@ -474,6 +478,10 @@ export class EditorCamera implements IEditorCamera {
     this.update({ scroll });
   }
 
+  setReducedMotion(reduced: boolean): void {
+    this.view.reduceMotion(reduced);
+  }
+
   focus(box: WorldBox): void {
     this.view.frame(box);
     this.framed();
@@ -553,7 +561,7 @@ export class EditorCamera implements IEditorCamera {
   }
 
   follow(x: number, z: number): void {
-    this.view.follow(x, z);
+    this.view.glideAfter(x, z);
   }
 
   viewPlan(planId: string): void {
@@ -581,7 +589,12 @@ export class EditorCamera implements IEditorCamera {
   }
 
   storedView(): SavedViewV1 {
-    return this.stillOpening() ? this.view.placeholderView() : this.view.storedView();
+    if (this.stillOpening()) return this.view.placeholderView();
+    return this.storedInstead ? storedPose(this.storedInstead) : this.view.storedView();
+  }
+
+  storeInstead(view: CapturedView | null): void {
+    this.storedInstead = view;
   }
 
   matchesView(view: SavedViewV1): boolean {

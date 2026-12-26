@@ -79,7 +79,7 @@ export class LibraryPartPlacer implements ILibraryPartPlacer {
   ) {}
 
   warm(): void {
-    this.editor.warmModelImports();
+    this.editor.warmModelImports("library");
   }
 
   prepare(part: LibraryPartView, color: CatalogColorView): void {

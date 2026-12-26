@@ -103,6 +103,29 @@ impl Body {
     }
 }
 
+#[cfg(feature = "studio")]
+struct Room(usize);
+
+#[cfg(feature = "studio")]
+impl std::io::Write for Room {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
+            .ok_or(std::io::ErrorKind::WriteZero)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(feature = "studio")]
+pub fn header_fits(reply: &Reply, bytes: usize) -> bool {
+    serde_json::to_writer(Room(bytes), reply).is_ok()
+}
+
 pub fn respond(reply: &Reply, body: &[u8]) -> Vec<u8> {
     match serde_json::to_vec(reply) {
         Ok(header) => framed(&header, body).unwrap_or_else(unencodable),

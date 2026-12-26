@@ -89,7 +89,7 @@ export {
 } from "./notes/note-state.ts";
 export { SavedNoteShards } from "./notes/saved-note-shards.ts";
 export { snapRulerEnd, type RulerSnap, type SnapModel } from "./notes/ruler-snap.ts";
-export { studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
+export { cornersInLine, studRect, zoneContains, type ZoneOutline } from "./notes/zone-outline.ts";
 export {
   LayerTable,
   type LayerAction,
@@ -112,6 +112,7 @@ export {
   relabellingChange,
   ungroupingChange,
   type CopiedGroups,
+  type AdoptedGroups,
   type GroupAction,
   type GroupMembers,
   type GroupRetag,
@@ -137,6 +138,9 @@ export {
   type TrackPieceRef,
 } from "./rail/consist-layout.ts";
 export {
+  AIM_X,
+  AIM_Z,
+  RAIL_AIM_FLOATS,
   RAIL_SPOT_FLOATS,
   RailNetwork,
   RailRun,
@@ -287,7 +291,13 @@ export {
   type VenueItems,
   type VenueList,
 } from "./plan/plan-region.ts";
-export { tableJoints, withTablesJoined, withoutTable, type TableJoint } from "./plan/table-tops.ts";
+export {
+  tableJoints,
+  topOfEachTable,
+  withTablesJoined,
+  withoutTable,
+  type TableJoint,
+} from "./plan/table-tops.ts";
 export { markedEnds, withEndMarked, type TrackEndPoint } from "./plan/marked-ends.ts";
 export { reachBands, type ReachBands } from "./plan/plan-reach-band.ts";
 export { isolatedLoops, loopKey, withLoopIsolated } from "./plan/isolated-loops.ts";
@@ -367,6 +377,7 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
+export { RUN_ALONE, RUN_SELECTED } from "./plan/run-scopes.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export {
   PlanEvaluation,
@@ -385,6 +396,7 @@ export {
   EDGE_TO,
   SEAM_FLOATS,
   freeTableEdges,
+  useSeamEngine,
 } from "./plan/plan-table-edges.ts";
 export {
   MEETING_AXIS,
@@ -578,6 +590,8 @@ export {
 export {
   brickLinkWantedListXml,
   plainBomCsv,
+  type FileColorOf,
+  type FileColorRef,
   rebrickableCsv,
   type UncountedItem,
   type UncountedWhy,
@@ -587,6 +601,7 @@ export {
   ownVsBuy,
   partsLedger,
   readOwnedPartsCsv,
+  summedOwnedParts,
   type BudgetCost,
   type PartsBudget,
   type PartsLedger,
@@ -682,14 +697,15 @@ export {
   type RestModel,
   type RestVerdict,
 } from "./connect/kernel-rest-faces.ts";
+export { layoutExportsFrom, type LayoutExports } from "./layout-exports.ts";
 export {
   ENVELOPE_BOX_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
-  LAYOUT_EXPORT_NAMES,
   LAYOUT_PROTOCOL,
   TILING_TILE_WORDS,
   type TilingCover,
   type TilingInput,
+  type TilingTops,
   SUPPORT_HELD,
   SUPPORT_HELD_BY_UNHELD,
   SUPPORT_NOT_HELD,
@@ -702,7 +718,6 @@ export {
   MODEL_TRACK,
   MODEL_TRACK_CATALOG,
   MODEL_VOLUMES,
-  layoutExportsFrom,
   type KernelBogie,
   KernelChanges,
   FOOTPRINT_SEGMENT_FLOATS,
@@ -732,6 +747,7 @@ export {
   type KernelZetaPose,
   type KernelBranchAim,
   type KernelEndFit,
+  type KernelEndFitOf,
   type KernelModelAt,
   type KernelBranchSide,
   type KernelFitMiss,
@@ -783,8 +799,6 @@ export {
   type FaceColumns,
   type KernelShapes,
   type StagedShapeCounts,
-  type LayoutExportName,
-  type LayoutExports,
   type KernelHeld,
   type PartLoad,
   type LayoutPluginInfo,
@@ -856,6 +870,7 @@ export {
   NETWORK_POSE_WORDS,
   NETWORK_SEAT_WORDS,
   type NetworkAmongEnd,
+  type KernelJoinTarget,
   type NetworkEndsJoined,
   RAILS_MIXED,
   RAILS_BAND_ONLY,
