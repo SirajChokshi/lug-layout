@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -132,4 +132,29 @@ it("gives a user's own curve built from a pinned third-party curve the colour it
 
   expect(vendorColors?.every((color) => typeof color === "number")).toBe(true);
   expect(usersColors).toEqual(vendorColors);
+});
+
+it("builds a catalog holding a user's renamed metal curve", () => {
+  const root = mkdtempSync(join(tmpdir(), "renamed-track-"));
+  try {
+    mkdirSync(join(root, "parts"));
+    const lines = readFileSync(join(PINNED_LIBRARY, "parts", "3229bc01.dat"), "utf8").split("\n");
+    lines[0] = "0 My yard metal curve";
+    writeFileSync(join(root, "parts", "my-metal-curve.dat"), lines.join("\n"));
+    const { pieces } = buildTrackCatalog(new LdrawLibrary([root, PINNED_LIBRARY]), [
+      "3228bc01",
+      "my-metal-curve",
+    ]);
+    expect(
+      pieces.map((piece) => {
+        const parsed = v.parse(TrackPiece, piece);
+        return [parsed.part, parsed.railJoint, parsed.form];
+      }),
+    ).toEqual([
+      ["ldraw:3228bc01", true, undefined],
+      ["ldraw:my-metal-curve", true, undefined],
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
