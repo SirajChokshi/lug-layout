@@ -608,6 +608,7 @@ import {
   type GroupVerdict,
   type KeptJoints,
   type LiftOffer,
+  type ModelInsertion,
   type MovedGroup,
   type PlacementHost,
   type QueryFrameOutcome,
@@ -2451,6 +2452,7 @@ interface GroupEdit extends ModelCheck {
   readonly landing: HeldLanding | null;
   readonly copiedTrains: ReadonlyArray<CopiedTrain>;
   readonly copiedGroups: GroupTable | null;
+  readonly innerGroups?: ReadonlyArray<GroupRecordV2>;
 }
 
 interface RulerAnchor {
@@ -2566,6 +2568,7 @@ interface Copied {
   readonly pivot: LatticePoint;
   readonly trains: ReadonlyArray<CopiedTrain>;
   readonly groups: GroupTable | null;
+  readonly innerGroups?: ReadonlyArray<GroupRecordV2>;
 }
 
 interface ReplacementClosure {
@@ -3485,6 +3488,7 @@ interface HeldLeftOut {
 const NO_LEFT_OUT: ReadonlyArray<LeftOutPieceV2> = [];
 const NO_STATIONS: ReadonlyArray<StationRecordV1> = [];
 const NO_STATION_ROUTES: ReadonlyArray<StationRouteV1> = [];
+const NO_INNER_GROUPS: ReadonlyArray<GroupRecordV2> = [];
 const FILE_FRAME: readonly [number, number, number] = [0, 0, 0];
 
 function unplacedMember(
@@ -4966,6 +4970,10 @@ export class Editor implements IEditor, IEditedWorld {
   private leftTargets: ReadonlyArray<PlacementPose> | null = null;
   private readonly liftWithdrawn = new Set<number>();
   private readonly checkTrackSkip: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
+  private modelInsert: {
+    readonly pose: LatticePose;
+    readonly replaces: ReadonlyArray<number>;
+  } | null = null;
   private readonly strandIds = new Set<number>();
   private readonly refusalIds = new Set<number>();
   private readonly componentSupport = new ComponentSupport();
@@ -10852,6 +10860,8 @@ export class Editor implements IEditor, IEditedWorld {
       mixedRails: (placeable, pose) => this.carriedMixedRails(placeable, pose),
       trackJoinPose: (placeable, connected, cursor, yPlates, kept) =>
         this.trackJoinPose(placeable, connected, cursor, yPlates, kept),
+      modelInsertion: (placeable, connected, cursor, yPlates) =>
+        this.modelInsertion(placeable, connected, cursor, yPlates),
       lift: (placeable, connected, window, pose) =>
         this.liftOffer(placeable, connected, window, pose),
       groupAt: (pose) => this.queriedGroupAt(pose),
@@ -12477,6 +12487,45 @@ export class Editor implements IEditor, IEditedWorld {
       }
     }
     return null;
+  }
+
+  private modelInsertion(
+    placeable: Placeable,
+    connected: Connected,
+    cursor: LatticePose,
+    yPlates: number,
+  ): ModelInsertion | null {
+    this.modelInsert = null;
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    if (!drawing || !carried || carried.openEnds.length === 0 || drawing.endCount === 0) {
+      return null;
+    }
+    const insertion = drawing.modelInsertion(carried, cursor.x, cursor.z);
+    if (insertion === null || insertion.replaces.size === 0) return null;
+    const at = zeta16ToStuds(insertion.placement.position);
+    const heading =
+      ((insertion.placement.heading % HEADINGS_PER_TURN) + HEADINGS_PER_TURN) % HEADINGS_PER_TURN;
+    const x = at.x * STUD_LDU;
+    const z = at.z * STUD_LDU;
+    const quarter = HEADINGS_PER_TURN / 4;
+    if (heading % quarter !== 0 || !onStudLattice(x, z)) return null;
+    const pose: LatticePose = {
+      x,
+      z,
+      yPlates: insertion.yPlates - (carried.openEnds[0]?.yPlates ?? 0),
+      rot: (4 - heading / quarter) % 4,
+    };
+    const replaces = [...insertion.replaces];
+    const skip = this.trackSkip(this.pieceMembers(replaces), NO_MODELS);
+    const block = this.trackPlacementReason(placeable, pose, NO_MODELS, skip);
+    const accepted = this.trackWorld.withoutLaid(skip.moving, () =>
+      this.search.accepts(connected, pose, yPlates, this.tileChoice.overlap),
+    );
+    if (block !== null) return { pose, replaces: replaces.length, joins: 0, refusal: block };
+    if (!accepted) return null;
+    this.modelInsert = { pose, replaces };
+    return { pose, replaces: replaces.length, joins: insertion.joins, refusal: null };
   }
 
   private carriedJoinAt(spot: LatticeSpot): LatticePose {
@@ -14741,7 +14790,17 @@ export class Editor implements IEditor, IEditedWorld {
     const lifts = lifted.map((model) => ({ placement: model.placement, to: null }));
     const pinned = seated.map((pin) => ({ placement: null, to: { ...pin, layer, group } }));
     const requests = [...lifts, { placement: null, to }, ...refill, ...pinned];
-    this.show(this.history.commit("place", requests, NO_TRACK_CHANGE, null, grouping), eventTimeMs);
+    const inserted = this.modelInsert;
+    const change =
+      inserted !== null &&
+      inserted.pose.x === pose.x &&
+      inserted.pose.z === pose.z &&
+      inserted.pose.yPlates === pose.yPlates &&
+      inserted.pose.rot === pose.rot &&
+      this.query.placement?.replacesTrack !== undefined
+        ? this.trackChange(this.pieceMembers(inserted.replaces), null)
+        : NO_TRACK_CHANGE;
+    this.show(this.history.commit("place", requests, change, null, grouping), eventTimeMs);
     this.keepPlacedChain(placeable.id);
   }
 
@@ -14848,6 +14907,14 @@ export class Editor implements IEditor, IEditedWorld {
     const updated = this.facts.flush(this.factUpdates);
     appendViewUpdate(delta, view);
     writeModelUpdates(delta, this.factUpdates, updated);
+  }
+
+  private noteTrackLaid(laid: ReadonlyArray<TrackPieceAt>): void {
+    const drawing = this.trackWorld.drawing();
+    if (drawing === null) return;
+    for (const { piece, pose, yPlates, rise } of laid) {
+      this.facts.noteTrackLaid(drawing.pieceBox(piece, pose, yPlates, rise));
+    }
   }
 
   private queueFactFlush(): void {
@@ -15247,6 +15314,7 @@ export class Editor implements IEditor, IEditedWorld {
     const hasTrack = this.trackWorld.drawing() !== null;
     const trackRows = trackChanged && hasTrack;
     if (trackChanged || carriedTrackChanged) this.facts.noteTrackChanged();
+    if (trackRows) this.noteTrackLaid(edit.track.lay);
     if (worldChanged || trackRows) {
       const delta = this.planDelta;
       delta.reset();
@@ -19065,7 +19133,11 @@ export class Editor implements IEditor, IEditedWorld {
     return stored.ok ? this.holdStored(name, stored.value) : stored.issues;
   }
 
-  async holdMemberFile(name: string, shards: ReadonlyArray<WorldShardV2>): Promise<HeldMemberFile> {
+  async holdMemberFile(
+    name: string,
+    shards: ReadonlyArray<WorldShardV2>,
+    groups: ReadonlyArray<GroupRecordV2>,
+  ): Promise<HeldMemberFile> {
     await this.carriedStudsChecked(shards);
     await this.ensureStoredPlaceables({ shards, consists: [] });
     const { shards: resolvable, unresolved } = withoutUnresolved(shards, (ref, color) =>
@@ -19074,7 +19146,9 @@ export class Editor implements IEditor, IEditedWorld {
     const { shards: laid, unlaid } = this.withoutUnlaidTrack(resolvable);
     const stored = await this.storedMembers(laid);
     return {
-      issues: stored.ok ? this.holdStored(name, stored.value) : stored.issues,
+      issues: stored.ok
+        ? this.holdStored(name, { ...stored.value, innerGroups: groups })
+        : stored.issues,
       unloaded: unloadedItems(unresolved.map((record) => this.unloadedWhat(record))),
       unloadedTrack: unloadedItems(unlaid.map(({ ref }) => partNumber(this.currentPieceRef(ref)))),
     };
@@ -19109,13 +19183,14 @@ export class Editor implements IEditor, IEditedWorld {
 
   private holdStored(
     name: string,
-    { models, pieces }: Omit<Copied, "pivot" | "trains" | "groups">,
+    stored: Omit<Copied, "pivot" | "trains" | "groups">,
   ): ReadonlyArray<Issue> {
+    const { models, pieces } = stored;
     if (models.length + pieces.length === 0) {
       return [{ path: name, message: "holds no parts or track" }];
     }
     if (this.clickQueued()) {
-      this.afterQueuedClick.push(() => this.holdStored(name, { models, pieces }));
+      this.afterQueuedClick.push(() => this.holdStored(name, stored));
       return [];
     }
     const targets = {
@@ -19124,7 +19199,7 @@ export class Editor implements IEditor, IEditedWorld {
     };
     const pivot = latticeCentre(unionBox(this.placedBoxes(pieces, targets)));
     this.holdItem(null);
-    this.holdCopied({ models, pieces, pivot, trains: NO_COPIED_TRAINS, groups: null }, name);
+    this.holdCopied({ ...stored, pivot, trains: NO_COPIED_TRAINS, groups: null }, name);
     return [];
   }
 
@@ -19137,6 +19212,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...this.pasteEdit(copied.models, copied.pieces),
       copiedTrains: copied.trains,
       copiedGroups: kitName === null ? copied.groups : null,
+      ...(copied.innerGroups ? { innerGroups: copied.innerGroups } : {}),
       frameModel: copied.models.length > 0 ? 0 : null,
       frame: copied.models[0]?.pose ?? WORLD_FRAME,
       grabX: grab.x,
@@ -21716,7 +21792,7 @@ export class Editor implements IEditor, IEditedWorld {
       edit.landing === null ? null : this.landedDocument(edit, edit.landing, placement);
     const leftOutChange =
       leftOut.length === 0 ? null : { before: this.leftOut, after: [...this.leftOut, ...leftOut] };
-    const grouping = kitName === null ? this.copiedGrouping(edit) : this.kitGrouping(kitName);
+    const grouping = kitName === null ? this.copiedGrouping(edit) : this.kitGrouping(kitName, edit);
     const lifts: PlacementRequest[] = (placement.lifts ?? []).map((model) => ({
       placement: model.placement,
       to: null,
@@ -21848,13 +21924,17 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private kitGrouping(name: string): CommitGrouping {
-    const created = this.groupTable.created([], () => name);
-    if (!created.ok) throw new Error(`group "${name}" can't be made: ${issueText(created.issues)}`);
-    const { table, id } = created.value;
+  private kitGrouping(name: string, { models, pieces, innerGroups }: GroupEdit): CommitGrouping {
+    const tags = [
+      ...models.filter(isNewMember).map(({ pose }) => pose.group),
+      ...pieces.filter(isNewPiece).map(({ group }) => group),
+    ];
+    const adopted = this.groupTable.adopted(name, innerGroups ?? NO_INNER_GROUPS, tags);
+    if (!adopted.ok) throw new Error(`group "${name}" can't be made: ${issueText(adopted.issues)}`);
+    const { table, id, inside } = adopted.value;
     return {
       change: { action: "group", groups: [id], before: this.groupTable, after: table },
-      groupOf: () => id,
+      groupOf: (carried) => (carried === null ? id : (inside.get(carried) ?? id)),
     };
   }
 

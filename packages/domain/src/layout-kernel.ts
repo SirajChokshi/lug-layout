@@ -15,6 +15,7 @@ import { instanceRotations } from "./instance-rotations.ts";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { type TwinProfiles } from "./layout-twin-profiles.ts";
 import type { RoadSurface } from "./road-joins.ts";
+import { useSeamEngine } from "./plan/plan-table-edges.ts";
 import {
   PROBE_RAYS,
   SOLID_BOX_FLOATS,
@@ -47,7 +48,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 71;
+export const LAYOUT_PROTOCOL = 74;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -382,6 +383,7 @@ export interface NetworkAmongEnd {
   readonly pose: Pose16;
   readonly yPlates: number;
   readonly frame: number;
+  readonly connector?: number;
 }
 
 export interface NetworkEndsJoined {
@@ -557,6 +559,10 @@ const STRAIGHT_RAMP = 2;
 const INSERTIONS_PREPARE = 0;
 const INSERTIONS_QUERY = 1;
 const INSERTIONS_STRAIGHT = 2;
+const INSERTIONS_MODEL_QUERY = 3;
+const RAIL_FIT_WORDS = 2;
+
+export type KernelEndFitOf = (placement: number, connector: number, out: Uint32Array) => void;
 
 export type KernelStraight =
   | { readonly kind: "level"; readonly studs: number }
@@ -569,11 +575,13 @@ export interface KernelLaidEnds {
   readonly pose: Pose16;
   readonly ends: ReadonlyArray<Pose16>;
   readonly partners: ReadonlyArray<number>;
+  readonly connectors?: ArrayLike<number>;
 }
 
 export interface KernelHeldBlueprint {
   readonly pieces: ReadonlyArray<{ readonly piece: number; readonly placement: Pose16 }>;
   readonly ends: ReadonlyArray<Pose16>;
+  readonly fits?: ArrayLike<number> | undefined;
 }
 
 export interface KernelCutIn {
@@ -2431,6 +2439,7 @@ const WARM_UNSEATABLE_OP = 4;
 const UNWARM_UNSEATABLE_OP = 5;
 const COPY_UNSEATABLE_OP = 6;
 const UNCOPY_UNSEATABLE_OP = 7;
+const TABLE_SEAM_OP = 8;
 const UNSEATABLE_HEADER = 7;
 const UNSEATABLE_PLACED = 7;
 export const UNSEATABLE_CONNECTOR_FLOATS = 11;
@@ -3039,6 +3048,9 @@ export class LayoutKernel {
     }
     this.plugins = this.listPlugins();
     installTrackDrag(this);
+    useSeamEngine((seam, seamAt, rects, count, slackLdu) =>
+      this.rectsCrossSeam(seam, seamAt, rects, count, slackLdu),
+    );
   }
 
   static ofShapes(shapes: object): LayoutKernel {
@@ -4232,9 +4244,10 @@ export class LayoutKernel {
     };
   }
 
-  trackInsertionsPrepare(laid: ReadonlyArray<KernelLaidEnds>): void {
+  trackInsertionsPrepare(laid: ReadonlyArray<KernelLaidEnds>, fitOf?: KernelEndFitOf): void {
     const words: number[] = [laid.length];
-    for (const placement of laid) {
+    const fit = new Uint32Array(RAIL_FIT_WORDS);
+    laid.forEach((placement, p) => {
       words.push(placement.piece, placement.yPlates >>> 0, placement.rise >>> 0);
       this.pushZetaPose(words, placement.pose);
       words.push(placement.ends.length);
@@ -4242,8 +4255,11 @@ export class LayoutKernel {
         this.pushZetaPose(words, end);
         const partner = placement.partners[k] ?? -1;
         words.push(partner < 0 ? UNJOINED_END : partner);
+        fit.fill(0);
+        fitOf?.(p, placement.connectors?.[k] ?? k, fit);
+        this.pushRailFit(words, fit, 0);
       });
-    }
+    });
     this.trackInsertionsCall(INSERTIONS_PREPARE, 0, 0, words);
   }
 
@@ -4253,13 +4269,17 @@ export class LayoutKernel {
     through: number,
   ): ReadonlyArray<KernelCutIn> {
     const words: number[] = [held.ends.length];
-    for (const end of held.ends) this.pushZetaPose(words, end);
+    held.ends.forEach((end, k) => {
+      this.pushZetaPose(words, end);
+      if (held.fits) this.pushRailFit(words, held.fits, k);
+    });
     words.push(held.pieces.length);
     for (const { piece, placement } of held.pieces) {
       words.push(piece);
       this.pushZetaPose(words, placement);
     }
-    const read = this.trackInsertionsCall(INSERTIONS_QUERY, through, liftable, words);
+    const mode = held.fits ? INSERTIONS_MODEL_QUERY : INSERTIONS_QUERY;
+    const read = this.trackInsertionsCall(mode, through, liftable, words);
     const cuts: KernelCutIn[] = [];
     for (let c = 0; c < read.count; c++) {
       const placement = read.pose();
@@ -4294,6 +4314,11 @@ export class LayoutKernel {
     const studs = read.float();
     if (kind === STRAIGHT_LEVEL) return { kind: "level", studs };
     return kind === STRAIGHT_RAMP ? { kind: "ramp" } : null;
+  }
+
+  private pushRailFit(words: number[], fits: ArrayLike<number> | undefined, end: number): void {
+    const at = end * RAIL_FIT_WORDS;
+    words.push(fits?.[at] ?? 0, fits?.[at + 1] ?? 0);
   }
 
   private pushZetaPose(words: number[], at: KernelZetaPose): void {
@@ -6777,6 +6802,24 @@ export class LayoutKernel {
         fixedYLdu ?? tablePlates,
       ),
     );
+  }
+
+  rectsCrossSeam(
+    seam: Float64Array,
+    seamAt: number,
+    rects: Float64Array,
+    count: number,
+    slackLdu: number,
+  ): boolean {
+    const floats = 6 + count * 4;
+    const at = (this.exports.brr_layout_floats(floats) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    const staged = this.memoryFloats();
+    for (let k = 0; k < 5; k++) staged[at + k] = seam[seamAt + k] ?? Number.NaN;
+    staged[at + 5] = slackLdu;
+    for (let k = 0; k < count * 4; k++) staged[at + 6 + k] = rects[k] ?? Number.NaN;
+    const status = this.exports.brr_layout_check(TABLE_SEAM_OP, count);
+    if (status < 0) throw this.failure(status);
+    return status === 1;
   }
 
   check(op: CheckOp, query: KernelCheckQuery): Int32Array {

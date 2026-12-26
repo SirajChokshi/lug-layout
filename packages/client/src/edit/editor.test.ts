@@ -11031,6 +11031,185 @@ describe("adding a member's file to this world", () => {
       afterBaseplateClick: [`${cottage} ${4 * STUD},0 in none`],
     });
   }, 120_000);
+
+  it("keeps a member's own groups inside the group their world arrives as, each with its name, its nesting and its models and track under an id free here, leaves behind a group the member emptied, leaves the member's groups whole when the arrived world is ungrouped, and keeps them through undo, redo and the saved file", async () => {
+    const member = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    member.editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(
+      member.editor,
+      member.backend,
+      [-MEMBER_RUN_HALF_LDU, -1280],
+      [MEMBER_RUN_HALF_LDU, -1280],
+    );
+    const memberPlace = placer(member.editor, member.backend);
+    for (const x of [0, 200, 400, 800, 1200, 1600, 1800]) await memberPlace(cottage, x, 0);
+    const groupAs = (name: string) => {
+      member.editor.groupSelection(0);
+      member.editor.labelSelection({ name }, 0);
+    };
+    selectAt(member.editor, member.backend, 0, 0);
+    toggleAt(member.editor, member.backend, [200, 0]);
+    groupAs("Corner");
+    toggleAt(member.editor, member.backend, [400, 0]);
+    groupAs("Street");
+    boxSelect(
+      member.editor,
+      member.backend,
+      [-MEMBER_RUN_HALF_LDU - 200, -1500],
+      [MEMBER_RUN_HALF_LDU + 200, -1100],
+    );
+    toggleAt(member.editor, member.backend, [800, 0]);
+    groupAs("Depot");
+    selectAt(member.editor, member.backend, 1600, 0);
+    toggleAt(member.editor, member.backend, [1800, 0]);
+    groupAs("Emptied");
+    member.editor.deleteSelection(0);
+    const memberGroups = member.editor.dump().groups;
+    const memberTrack = member.editor.dump().laidTrack.length;
+    const worldFile = await member.editor.exportWorld();
+
+    const show = await startTrainImportingEditor();
+    const showPlace = placer(show.editor, show.backend);
+    await showPlace(BASEPLATE, 0, 0);
+    await showPlace(BASEPLATE, 640, 0);
+    selectAt(show.editor, show.backend, 0, 0);
+    toggleAt(show.editor, show.backend, [640, 0]);
+    show.editor.groupSelection(0);
+    show.editor.chooseItem(null);
+    const depth = show.editor.snapshot().history.undoDepth;
+    const cottages = () => {
+      const { refs, placements } = show.editor.dump();
+      return placements.refId
+        .flatMap((ref, i) =>
+          refs[ref] === cottage
+            ? [{ x: placements.x[i] ?? 0, z: placements.z[i] ?? 0, group: placements.group[i] }]
+            : [],
+        )
+        .toSorted((a, b) => a.x - b.x);
+    };
+    const tags = () => ({
+      groups: show.editor.dump().groups,
+      cottages: cottages().map(({ group }) => group ?? null),
+      track: [...new Set(laidGroups(show.editor))],
+    });
+    expect(await show.editor.addToWorld({ name: worldFile.fileName, bytes: worldFile.bytes })).toBe(
+      true,
+    );
+    clickGround(show.editor, show.backend, ...AWAY_FROM_THE_SHOW);
+    const placed = {
+      ...tags(),
+      laid: show.editor.dump().laidTrack.length,
+      steps: show.editor.snapshot().history.undoDepth - depth,
+      selected: groupedSelection(show.editor).groups,
+    };
+    const saved = await show.editor.exportWorld();
+    const archive = await show.container.get(WORLD_REPOSITORY).readArchive(saved.bytes);
+    show.editor.ungroupSelection(0);
+    const ungrouped = tags();
+    const [first] = cottages();
+    if (!first) throw new Error("no cottage arrived");
+    selectAt(show.editor, show.backend, first.x, first.z);
+    const street = groupedSelection(show.editor);
+    show.editor.undo(0);
+    show.editor.undo(0);
+    const undone = tags();
+    show.editor.redo(0);
+    const redone = tags();
+
+    const showGroup = { id: 0, name: "Group 1" };
+    const arrived = [
+      { id: 1, name: "World 1" },
+      { id: 2, name: "Corner", parent: 3 },
+      { id: 3, name: "Street", parent: 1 },
+      { id: 4, name: "Depot", parent: 1 },
+    ];
+    expect(memberGroups).toEqual([
+      { id: 0, name: "Corner", parent: 1 },
+      { id: 1, name: "Street" },
+      { id: 2, name: "Depot" },
+      { id: 3, name: "Emptied" },
+    ]);
+    expect(placed).toEqual({
+      groups: [showGroup, ...arrived],
+      cottages: [2, 2, 3, 4, 1],
+      track: [4],
+      laid: memberTrack,
+      steps: 1,
+      selected: ["World 1"],
+    });
+    expect(archive.ok && archive.value.manifest.groups).toEqual(placed.groups);
+    expect(ungrouped).toEqual({
+      groups: [
+        showGroup,
+        { id: 2, name: "Corner", parent: 3 },
+        { id: 3, name: "Street" },
+        { id: 4, name: "Depot" },
+      ],
+      cottages: [2, 2, 3, 4, null],
+      track: [4],
+    });
+    expect(street).toEqual({
+      selected: [cottage, cottage, cottage],
+      groups: ["Street"],
+      loose: 0,
+      refusal: null,
+    });
+    expect(undone).toEqual({ groups: [showGroup], cottages: [], track: [] });
+    expect(redone).toEqual({ groups: placed.groups, cottages: placed.cottages, track: [4] });
+  }, 240_000);
+
+  it("keeps a member's own group inside the group their world arrives as, and a copy of the arrived world pastes with copies of both groups around its models", async () => {
+    const member = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const memberPlace = placer(member.editor, member.backend);
+    await memberPlace(cottage, 0, 0);
+    await memberPlace(cottage, 200, 0);
+    selectAt(member.editor, member.backend, 0, 0);
+    toggleAt(member.editor, member.backend, [200, 0]);
+    member.editor.groupSelection(0);
+    member.editor.labelSelection({ name: "Corner" }, 0);
+    const worldFile = await member.editor.exportWorld();
+
+    const show = await startTrainImportingEditor();
+    await placer(show.editor, show.backend)(BASEPLATE, 0, 0);
+    const tags = () => {
+      const { refs, placements, groups } = show.editor.dump();
+      const cottages = placements.refId.flatMap((ref, i) =>
+        refs[ref] === cottage ? [placements.group[i] ?? null] : [],
+      );
+      return { groups, cottages: cottages.toSorted((a, b) => (a ?? -1) - (b ?? -1)) };
+    };
+    expect(await show.editor.addToWorld({ name: worldFile.fileName, bytes: worldFile.bytes })).toBe(
+      true,
+    );
+    clickGround(show.editor, show.backend, ...AWAY_FROM_THE_SHOW);
+    const arrived = tags();
+    show.editor.copySelection();
+    show.editor.pasteClipboard();
+    clickGround(show.editor, show.backend, AWAY_FROM_THE_SHOW[0] + 3200, AWAY_FROM_THE_SHOW[1]);
+    const pasted = tags();
+
+    expect(arrived).toEqual({
+      groups: [
+        { id: 0, name: "World 1" },
+        { id: 1, name: "Corner", parent: 0 },
+      ],
+      cottages: [1, 1],
+    });
+    expect(pasted).toEqual({
+      groups: [...arrived.groups, { id: 2, name: "Corner", parent: 3 }, { id: 3, name: "World 1" }],
+      cottages: [1, 1, 2, 2],
+    });
+  }, 240_000);
 });
 
 function standingUpdate(editor: IEditor) {
@@ -41133,6 +41312,220 @@ it("drops track blueprints as one undo step each: a passing siding in place of t
   expect(laidState(editor)).toMatchObject({ laid: run.laid, ends: run.ends });
 }, 120_000);
 
+const BESIDE_THE_RUN_LDU = 6 * STUD;
+const MY_PASSING_SIDING = [
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 75541-f2.dat",
+  "1 16 803.927742 0 -304.628225 -0.980785 0 -0.19509 0 1 0 0.19509 0 -0.980785 74747.dat",
+  "1 16 1120 0 -320 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1440 0 -320 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1756.072257 0 -304.628225 -0.980785 0 0.19509 0 1 0 -0.19509 0 -0.980785 74747.dat",
+  "1 16 2240 0 0 -1 0 0 0 1 0 0 0 -1 75542-f2.dat",
+  "1 16 800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1120 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1440 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1760 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+];
+
+const MY_SIDING_WITH_PLATFORM = [
+  ...MY_PASSING_SIDING,
+  "1 4 1120 -32 -640 1 0 0 0 1 0 0 0 1 3001.dat",
+];
+
+const MY_OTHER_SWITCHES_SIDING = [
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 75541-f1.dat",
+  "1 16 803.927742 0 -304.628225 -0.980785 0 -0.19509 0 1 0 0.19509 0 -0.980785 74747.dat",
+  "1 16 1120 0 -320 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1440 0 -320 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1756.072257 0 -304.628225 -0.980785 0 0.19509 0 1 0 -0.19509 0 -0.980785 74747.dat",
+  "1 16 2240 0 0 -1 0 0 0 1 0 0 0 -1 75542-f1.dat",
+  "1 16 800 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1120 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1440 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 1760 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+];
+
+const MY_OTHER_SYSTEM_RUN = [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
+];
+
+const MY_UNFIT_RUN = [
+  "1 16 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 320 0 0 1 0 0 0 1 0 0 0 1 74747.dat",
+];
+
+it("drops a passing siding held beside a run laid off a user's own track file into that run, its bypass on the side the cursor is on, and leaves a switch held there out of it", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const file = await importUserFile(
+    editor,
+    "my-9v-run.ldr",
+    userRoadFile("my-9v-run.ldr", twoStraightsAt(0)),
+  );
+  await placer(editor, backend)(file, 0, 0);
+  const ownSiding = await importUserFile(
+    editor,
+    "my-passing-siding.ldr",
+    userRoadFile("my-passing-siding.ldr", MY_PASSING_SIDING),
+  );
+  const runStart = -ONE_STRAIGHT_LDU;
+  const runEnd = runStart - BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU;
+  trackDrawer(editor, backend)([runStart, 0], [runEnd, 0]);
+  const beside: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, BESIDE_THE_RUN_LDU];
+  const otherSide: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, -BESIDE_THE_RUN_LDU];
+  const held = (item: string, at: PlanPoint) => {
+    const before = editor.dump().laidTrack;
+    const openBefore = editor.dump().trackEnds;
+    editor.chooseItem(item);
+    heldDetail(editor, backend, at);
+    const detail = shownHint(editor.snapshot()).detail;
+    const heldPose = backend.ghost;
+    const modelsBefore = editor.dump().placements.x.length;
+    editor.click(0, 0, 0);
+    const laid = laidBeside(before, editor);
+    const after = editor.dump().laidTrack;
+    const placed = editor.dump().placements;
+    const modelsAfter = placed.x.length;
+    const posesAfter = placed.x.map((x, i) => ({ x, z: placed.z[i], rot: placed.rot[i] }));
+    const openAfter = editor.dump().trackEnds;
+    if (JSON.stringify(after) !== JSON.stringify(before) || modelsAfter !== modelsBefore)
+      editor.undo(0);
+    const restored = editor.dump().laidTrack;
+    const modelsRestored = editor.dump().placements.x.length;
+    editor.dropTrackEnd();
+    return {
+      detail,
+      heldPose,
+      posesAfter,
+      modelsRestored,
+      before,
+      after,
+      openBefore,
+      openAfter,
+      restored,
+      modelsBefore,
+      modelsAfter,
+      ...laid,
+    };
+  };
+  const siding = blueprintId("passing-siding", TRACK_SYSTEM);
+  const onNearSide = held(siding, beside);
+  const onFarSide = held(siding, otherSide);
+  const switchBeside = held(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`, beside);
+  const importedNear = held(ownSiding, beside);
+  const importedFar = held(ownSiding, otherSide);
+  const platformSiding = await importUserFile(
+    editor,
+    "my-siding-with-platform.ldr",
+    userRoadFile("my-siding-with-platform.ldr", MY_SIDING_WITH_PLATFORM),
+  );
+  const withPlatform = held(platformSiding, beside);
+  const plasticRun = await importUserFile(
+    editor,
+    "my-plastic-run.ldr",
+    userRoadFile("my-plastic-run.ldr", MY_OTHER_SYSTEM_RUN),
+  );
+  const otherSystem = held(plasticRun, beside);
+  const otherSystemOnLine = held(plasticRun, [beside[0], 0]);
+  const bentRun = await importUserFile(
+    editor,
+    "my-bent-run.ldr",
+    userRoadFile("my-bent-run.ldr", MY_UNFIT_RUN),
+  );
+  const noFit = held(bentRun, beside);
+  const noFitOnLine = held(bentRun, [beside[0], 0]);
+  const crossover = await importUserFile(
+    editor,
+    "my-other-switches-siding.ldr",
+    userRoadFile("my-other-switches-siding.ldr", MY_OTHER_SWITCHES_SIDING),
+  );
+  const otherSwitches = held(crossover, beside);
+
+  expect(onNearSide.detail).toBe("replaces 8 straights");
+  expect(onFarSide.detail).toBe("replaces 8 straights");
+  expect(onNearSide.side).toBe(1);
+  expect(onFarSide.side).toBe(-1);
+  expect(onNearSide.undo).toBe("lay 10 pieces in place of 8");
+  expect(onNearSide.restored).toEqual(onNearSide.before);
+  expect(onFarSide.restored).toEqual(onFarSide.before);
+  expect(onNearSide.openAfter).toEqual(onNearSide.openBefore);
+  expect(onFarSide.openAfter).toEqual(onFarSide.openBefore);
+  expect(onNearSide.after.length).toBe(onNearSide.before.length + 2);
+  expect(onNearSide.after.filter((piece) => piece.ref.startsWith("ldraw:755")).length).toBe(2);
+  expect(switchBeside.detail).toBe(
+    "crosses the Train Track 9V Straight laid there; takes 35 × 21 studs",
+  );
+  expect(switchBeside.heldPose).toEqual({ x: -1760, z: BESIDE_THE_RUN_LDU, rot: 0 });
+  expect(switchBeside.after).toEqual(switchBeside.before);
+  expect(importedNear.detail).toContain("Click replaces 8 track pieces laid there");
+  expect(importedFar.detail).toContain("Click replaces 8 track pieces laid there");
+  expect(importedNear.detail).toContain("track joins at 2 of 2 ends");
+  expect(importedFar.detail).toContain("track joins at 2 of 2 ends");
+  expect({
+    nearModels: importedNear.modelsAfter - importedNear.modelsBefore,
+    farModels: importedFar.modelsAfter - importedFar.modelsBefore,
+    nearLaid: importedNear.after.length - importedNear.before.length,
+    farLaid: importedFar.after.length - importedFar.before.length,
+  }).toEqual({ nearModels: 1, farModels: 1, nearLaid: -8, farLaid: -8 });
+  expect(importedNear.posesAfter.at(-1)).toEqual({ x: -1600, z: 160, rot: 0 });
+  expect(importedFar.posesAfter.at(-1)).toEqual({ x: -1920, z: -160, rot: 2 });
+  expect(importedNear.restored).toEqual(importedNear.before);
+  expect(importedFar.restored).toEqual(importedFar.before);
+  expect([
+    importedNear.modelsRestored,
+    importedFar.modelsRestored,
+    onNearSide.modelsRestored,
+    onFarSide.modelsRestored,
+  ]).toEqual([
+    importedNear.modelsBefore,
+    importedFar.modelsBefore,
+    onNearSide.modelsBefore,
+    onFarSide.modelsBefore,
+  ]);
+  expect({
+    otherSystem: [otherSystem.detail, otherSystem.modelsAfter - otherSystem.modelsBefore],
+    noFit: [noFit.detail, noFit.modelsAfter - noFit.modelsBefore],
+    otherSwitches: [
+      otherSwitches.detail,
+      otherSwitches.modelsAfter - otherSwitches.modelsBefore,
+      otherSwitches.after.length - otherSwitches.before.length,
+    ],
+  }).toEqual({
+    otherSystem: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
+    noFit: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
+    otherSwitches: [otherSwitches.detail, 1, -8],
+  });
+  expect({
+    otherSystemOnLine: [
+      otherSystemOnLine.detail,
+      otherSystemOnLine.modelsAfter - otherSystemOnLine.modelsBefore,
+    ],
+    noFitOnLine: [noFitOnLine.detail, noFitOnLine.modelsAfter - noFitOnLine.modelsBefore],
+  }).toEqual({
+    otherSystemOnLine: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
+    noFitOnLine: [
+      "Magnetic · 0° · Crosses the Train Track 9V Straight laid there · track joins at 0 of 2 ends",
+      0,
+    ],
+  });
+  expect(otherSwitches.detail).toContain("Click replaces 8 track pieces laid there");
+  expect(otherSwitches.detail).toContain("track joins at 2 of 2 ends");
+  expect(withPlatform.detail).toContain("Click replaces 8 track pieces laid there");
+  expect({
+    models: withPlatform.modelsAfter - withPlatform.modelsBefore,
+    laid: withPlatform.after.length - withPlatform.before.length,
+    restored: withPlatform.restored,
+  }).toEqual({ models: 1, laid: -8, restored: withPlatform.before });
+}, 120_000);
+
 const SKETCH_DATA_URL = "data:image/svg+xml,";
 
 function sketchOf(planSketch: string | undefined) {
@@ -43663,7 +44056,11 @@ const SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING = { x: 20, z: 420, yPlates: 1 };
 const NOT_HELD =
   "isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.";
 
-async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
+async function usersModelsReopened(
+  trackFrom: readonly [number, number],
+  trackTo: readonly [number, number],
+  shedAt: (editor: IEditor) => { readonly x: number; readonly z: number; readonly yPlates: number },
+) {
   const { editor, backend, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -43679,7 +44076,7 @@ async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
   const shed = await importUserFile(editor, MY_SHED, new TextEncoder().encode(MY_SHED_TEXT));
   const siding = await importUserFile(editor, MY_SIDING, MY_SIDING_FILE);
   const signal = await importUserFile(editor, MY_SIGNAL, MY_SIGNAL_FILE);
-  trackDrawer(editor, backend)([-480, 0], [480, 0]);
+  trackDrawer(editor, backend)(trackFrom, trackTo);
   editor.chooseItem(null);
   const place = placer(editor, backend);
   await place(shed, 0, SHED_BESIDE_TRACK_Z);
@@ -43687,7 +44084,7 @@ async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
   await place(signal, SIGNAL_ON_THE_TABLE.x, SIGNAL_ON_THE_TABLE.z);
   editor.chooseItem(null);
   const reopenedAt = new Map([
-    [shed, { x: 0, z, yPlates }],
+    [shed, shedAt(editor)],
     [siding, SIDING_AT],
     [signal, SIGNAL_ON_A_SLEEPER_STUD_OF_THE_SIDING],
   ]);
@@ -43696,21 +44093,20 @@ async function usersModelRowsReopenedWithShedAt(z: number, yPlates: number) {
     ...reopenedAt.get(placement.ref),
   }));
   const plans = container.get(PLAN_SERVICE);
-  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
-  await supportChecked(editor);
-  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
-  return {
-    reopened,
-    placed: editor.dump().placements.refId.length,
-    rows: plans
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 1280, maxZ: 640 });
+  const rows = async () => {
+    await supportChecked(editor);
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    return plans
       .issues(planId)
       .filter(
         (issue) =>
           PLAN_ROWS_UNDER_TEST.has(issue.rule) &&
           USERS_MODELS.some((name) => issue.message.startsWith(name)),
       )
-      .map((issue) => [issue.rule, issue.severity, issue.message]),
+      .map((issue) => [issue.rule, issue.severity, issue.message]);
   };
+  return { editor, backend, reopened, rows };
 }
 
 it.each([
@@ -43739,14 +44135,39 @@ it.each([
 ])(
   "checks a reopened world file in which a user's own shed stands $where against laid track, beside a user's signal seated on a sleeper stud of the user's own 9V siding, which mates with it and isn't listed",
   async ({ z, yPlates, rows }) => {
-    expect(await usersModelRowsReopenedWithShedAt(z, yPlates)).toEqual({
-      reopened: true,
-      placed: USERS_MODELS.length,
-      rows,
-    });
+    const world = await usersModelsReopened([-480, 0], [480, 0], () => ({ x: 0, z, yPlates }));
+    expect({
+      reopened: world.reopened,
+      placed: world.editor.dump().placements.refId.length,
+      rows: await world.rows(),
+    }).toEqual({ reopened: true, placed: USERS_MODELS.length, rows });
   },
   120_000,
 );
+
+it("lists a user's shed standing on a laid curve as crossing it and held by nothing again once the track's delete is undone", async () => {
+  const { editor, backend, reopened, rows } = await usersModelsReopened(
+    [480, 0],
+    [1120, 640],
+    (laid) => {
+      const curve = laid.trackRoutes().filter(isCurve)[1];
+      if (!curve) throw new Error("the stroke laid no second curve");
+      const { x, z } = halfway(curve);
+      return { x: Math.round(x / STUD) * STUD, z: Math.round(z / STUD) * STUD, yPlates: 0 };
+    },
+  );
+  const onTrack = await rows();
+  pathSelected(editor, backend, [560, 0], "network");
+  editor.deleteSelection(0);
+  const trackDeleted = { laid: editor.dump().laidTrack.length, rows: await rows() };
+  editor.undo(0);
+  const undone = await rows();
+
+  expect(reopened).toBe(true);
+  expect(onTrack.map(([rule]) => rule)).toEqual(["unsupported", "overlap"]);
+  expect(trackDeleted).toEqual({ laid: 0, rows: [] });
+  expect(undone).toEqual(onTrack);
+}, 120_000);
 
 const MY_GANTRY_SIDING = "my-gantry-siding.ldr";
 const MY_GANTRY_SIDING_FILE = moduleFile(MY_GANTRY_SIDING, [
@@ -49722,6 +50143,37 @@ it("refuses a pair lifted onto a deck brick when its trailing member straddles i
   });
 }, 180_000);
 
+it("holds my own passing siding beside a raised line on the chosen level in place of the straights it replaces, and away from the line refuses it for nothing on that level under the pointer", async () => {
+  const { editor, backend, container, frame } = await levelEditor();
+  const ownSiding = await importUserFile(
+    editor,
+    "my-passing-siding.ldr",
+    userRoadFile("my-passing-siding.ldr", MY_PASSING_SIDING),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.raiseTrack(MIDDLE_PLATES);
+  await layRaised(editor, backend, [0, 0], [-BLUEPRINT_RUN_STRAIGHTS * ONE_STRAIGHT_LDU, 0]);
+  editor.chooseItem(null);
+  const heights = await intoPlan(container, frame);
+  heights.choose(MIDDLE_PLATES);
+  await chosen(editor, ownSiding);
+  const heldAt = async (x: number, z: number) => {
+    backend.aim(x, z);
+    editor.pointerMove(0, 0);
+    const hover = await settledHover(editor, frame);
+    return {
+      replaces: hover?.placement?.replacesTrack ?? 0,
+      refusal: hover?.refusal ?? null,
+    };
+  };
+  const besideLine = await heldAt(-SIDING_BESIDE_FILE_LDU, BESIDE_THE_RUN_LDU);
+  const awayFromLine = await heldAt(...OPEN_GROUND);
+  const level = heights.levels()?.rows.find((row) => row.plates === MIDDLE_PLATES)?.text;
+
+  expect(besideLine).toEqual({ replaces: 8, refusal: null });
+  expect(awayFromLine).toEqual({ replaces: 0, refusal: `Nothing on ${level} under the pointer` });
+}, 180_000);
+
 it("takes a station platform beside the track under a train body's overhang, setting the train by it and the platform by the standing train, while a platform reaching the body is refused", async () => {
   const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
     LOCOMOTIVE.slice(4),
@@ -53554,7 +54006,7 @@ const AFTER_OVAL_SEAM: LduRect = {
   maxX: 200 * STUD,
   maxZ: 96 * STUD,
 };
-const SEAM_MOVE = /Move (?:the whole run )?(\d+) studs? toward "([^"]+)"/u;
+const SEAM_MOVE = /Move (?:(the whole run|the selected track) )?(\d+) studs? toward "([^"]+)"/u;
 
 it("judges a seam move for a selection of both loops of a double oval as one body: following the outer loop's row with both selected clears every seam, where the outer loop's own move would put the inner loop across it", async () => {
   const { editor, backend, container } = await startImportingEditor();
@@ -53572,7 +54024,12 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
   const seamMove = () => {
     const rows = plans.issues(planId).filter((issue) => issue.rule === "trackSeam");
     const move = SEAM_MOVE.exec(rows[0]?.message ?? "");
-    return { rows: rows.length, studs: Number(move?.[1] ?? 0), toward: move?.[2] ?? null };
+    return {
+      rows: rows.length,
+      scope: move?.[1] ?? null,
+      studs: Number(move?.[2] ?? 0),
+      toward: move?.[3] ?? null,
+    };
   };
   backend.aim(...outer[1]);
   editor.selectTrackPath(0, 0, "run");
@@ -53586,9 +54043,9 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
     .filter((issue) => issue.rule === "trackSeam")
     .map((issue) => issue.message.split(" stands")[0]);
 
-  expect(outerAlone).toEqual({ rows: 4, studs: 16, toward: "Table 2" });
+  expect(outerAlone).toEqual({ rows: 4, scope: "the whole run", studs: 16, toward: "Table 2" });
   expect({ bothLoops, acrossAfterFollowing }).toEqual({
-    bothLoops: { rows: 4, studs: 48, toward: "Table 2" },
+    bothLoops: { rows: 4, scope: "the selected track", studs: 48, toward: "Table 2" },
     acrossAfterFollowing: [],
   });
 }, 120_000);

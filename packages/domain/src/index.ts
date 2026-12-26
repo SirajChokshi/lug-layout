@@ -112,6 +112,7 @@ export {
   relabellingChange,
   ungroupingChange,
   type CopiedGroups,
+  type AdoptedGroups,
   type GroupAction,
   type GroupMembers,
   type GroupRetag,
@@ -367,6 +368,7 @@ export {
   placementLabel,
 } from "./plan/plan-rows.ts";
 export { PlanDelta, WRITE_ADD, WRITE_UPDATE } from "./plan/plan-delta.ts";
+export { RUN_ALONE, RUN_SELECTED } from "./plan/run-scopes.ts";
 export { pointInRoom, type UnloadedPoint } from "./plan/unloaded-placements.ts";
 export {
   PlanEvaluation,
@@ -385,6 +387,7 @@ export {
   EDGE_TO,
   SEAM_FLOATS,
   freeTableEdges,
+  useSeamEngine,
 } from "./plan/plan-table-edges.ts";
 export {
   MEETING_AXIS,
@@ -732,6 +735,7 @@ export {
   type KernelZetaPose,
   type KernelBranchAim,
   type KernelEndFit,
+  type KernelEndFitOf,
   type KernelModelAt,
   type KernelBranchSide,
   type KernelFitMiss,
