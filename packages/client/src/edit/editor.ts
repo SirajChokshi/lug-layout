@@ -5418,6 +5418,12 @@ export class Editor implements IEditor, IEditedWorld {
   private pinProbeFirst = 0;
   private pinProbeCount = 0;
   private readonly stagedSearchIds: number[] = [];
+  private readonly replacementSearchIds: number[] = [];
+  private replacementSearchCount = 0;
+
+  private replacementSearchId(): number {
+    return this.pooledSearchId(this.replacementSearchIds, this.replacementSearchCount++);
+  }
   private readonly facts: PlanFacts;
   private readonly trackBridges: TrackBridges;
   private readonly bridgedPieces = new Map<string, WorldBox>();
@@ -7088,6 +7094,7 @@ export class Editor implements IEditor, IEditedWorld {
     const replaced: PlacedModel[] = [];
     const kept: KeptCopyView[] = [];
     const standing = new Map<PlacedModel, SupportRider>();
+    this.replacementSearchCount = 0;
     try {
       for (const copy of copies) {
         const { x: atX, z: atZ } = copy.handle;
@@ -7124,7 +7131,7 @@ export class Editor implements IEditor, IEditedWorld {
           keep(refusal);
           continue;
         }
-        const id = this.nextSearchId++;
+        const id = this.replacementSearchId();
         const { x, z, yPlates, rot } = pose;
         const at = { x, z, yPlates, rot };
         this.search.add(id, this.connectedOf(fresh), at, fresh.id);
@@ -7197,7 +7204,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
       if (refusedOne) continue;
       const anchors = [...standing.values()].map((trial) => {
-        const id = this.nextSearchId++;
+        const id = this.replacementSearchId();
         this.search.add(id, this.connectedOf(trial.placeable), trial.pose, trial.placeable.id);
         return id;
       });
