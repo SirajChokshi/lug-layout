@@ -153,7 +153,7 @@ function byCodePoint(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function tallied(entries: ReadonlyArray<string>): string {
+export function tallied(entries: ReadonlyArray<string>): string {
   return countsOf(entries.toSorted(byCodePoint)).map(timesText).join(", ");
 }
 
