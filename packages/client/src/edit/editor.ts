@@ -2694,6 +2694,7 @@ class FillTileMemo {
   z = 0;
   rot = 0;
   yPlates = 0;
+  fillLevelYPlates = 0;
   state: FillTileState = "free";
   revision = -1;
   trackRevision = -1;
@@ -10129,6 +10130,7 @@ export class Editor implements IEditor, IEditedWorld {
     rot: number,
     aimRay: Float64Array,
     placedRoads: PlacedRoads,
+    fillLevel: number | null = null,
   ): PlacementCheck {
     const check = this.check;
     const train = this.activeTrain;
@@ -10143,7 +10145,7 @@ export class Editor implements IEditor, IEditedWorld {
     pose.x = x;
     pose.z = z;
     pose.rot = rot;
-    pose.yPlates = this.restingYPlatesAt(x, z);
+    pose.yPlates = fillLevel ?? this.restingYPlatesAt(x, z);
     const choice = this.tileChoice;
     this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
     check.yPlates = pose.yPlates;
@@ -16046,6 +16048,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     fill.layTables(placeable.cells, this.ghostRot, this.state.fillGridStuds * STUD_LDU, tables);
+    this.fillBaseYPlates = RESTS_ON_TABLE_Y_PLATES;
     this.fillReplaces = false;
     this.commitFill(fill, placeable, eventTimeMs);
   }
@@ -16679,14 +16682,30 @@ export class Editor implements IEditor, IEditedWorld {
       const liftedBefore = this.fillLifted.size;
       const refillBefore = this.fillRefills.length;
       const spansBefore = this.fillSpans.length;
-      const check = this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads);
+      let check = this.checkPlacement(placeable, x, z, rot, this.downRayAt(x, z), placedRoads);
+      const aboveFill = check.yPlates > this.fillBaseYPlates;
+      if (aboveFill) {
+        check = this.checkPlacement(
+          placeable,
+          x,
+          z,
+          rot,
+          this.downRayAt(x, z),
+          placedRoads,
+          this.fillBaseYPlates,
+        );
+      }
       const there =
         placementRefused(check, "refused") && this.alreadyPlacedAt(placeable, x, z, rot);
       this.fillLiftReason = null;
       const refused =
         placementRefused(check, "refused") &&
         !there &&
-        !(this.fillReplaces && this.fillReplacesUnder(placeable, tile, x, z, rot, check.yPlates));
+        !(
+          !aboveFill &&
+          this.fillReplaces &&
+          this.fillReplacesUnder(placeable, tile, x, z, rot, check.yPlates)
+        );
       if (refused && !there && (reason === null || this.fillLiftReason !== null)) {
         const refusal = this.fillLiftReason ?? placementRefusal(check, "refused");
         if (refusal !== null && typeof refusal !== "string") {
@@ -16812,6 +16831,7 @@ export class Editor implements IEditor, IEditedWorld {
       memo.x !== x ||
       memo.z !== z ||
       memo.rot !== rot ||
+      memo.fillLevelYPlates !== this.fillBaseYPlates ||
       memo.revision !== this.search.revision() ||
       memo.trackRevision !==
         (this.trackWorld.drawing()?.laidSetsRevision ?? NO_LAID_DRAWING_REVISION) ||
@@ -16890,6 +16910,7 @@ export class Editor implements IEditor, IEditedWorld {
     memo.x = x;
     memo.z = z;
     memo.rot = rot;
+    memo.fillLevelYPlates = this.fillBaseYPlates;
     memo.yPlates = yPlates;
     memo.state = state;
     memo.revision = this.search.revision();
