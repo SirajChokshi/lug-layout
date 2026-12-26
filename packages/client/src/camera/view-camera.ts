@@ -112,6 +112,12 @@ export interface CapturedView {
   readonly orbitTargetY: number;
 }
 
+export function storedPose(view: CapturedView): SavedViewV1 {
+  const { mode, pose, orbitYaw, orbitPitch, orbitTargetY } = view;
+  if (mode !== "plan") return pose;
+  return { ...pose, targetY: orbitTargetY, yaw: orbitYaw, pitch: orbitPitch };
+}
+
 function requireFiniteTarget(x: number, z: number): void {
   if (!Number.isFinite(x) || !Number.isFinite(z)) {
     throw new RangeError(`the view can't centre on ${x}, ${z}: it isn't a point on the ground`);
