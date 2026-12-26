@@ -17,6 +17,7 @@ import {
   PartLibraryUnanswered,
   PartLibraryUnserved,
 } from "@brr/catalog/part-library-failures";
+import { ConnectorsUnread } from "../catalog/placeable-catalog.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import { CAMERA_FOV_DEGREES } from "@brr/render";
 import { decode, issueText, type Decoded, type Issue } from "@brr/schema/decode";
@@ -805,7 +806,11 @@ function worldImportReason(error: unknown): Reason {
 }
 
 function partSourceFailed(error: unknown): boolean {
-  return libraryFailure(error) || error instanceof BundlePartUnloaded;
+  return (
+    libraryFailure(error) ||
+    error instanceof BundlePartUnloaded ||
+    error instanceof ConnectorsUnread
+  );
 }
 
 export function modelImportFailure(error: unknown): string {

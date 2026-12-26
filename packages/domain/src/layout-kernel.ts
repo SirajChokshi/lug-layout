@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 80;
+export const LAYOUT_PROTOCOL = 81;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -1982,6 +1982,16 @@ export interface KernelProposals {
 
 const ALREADY_LOADED: PartLoad = { kind: "already-loaded" };
 
+export type SnapOverAim = Pick<
+  SnapAim,
+  "xSixteenths" | "zSixteenths" | "heightSixteenths" | "heading" | "anchor"
+>;
+
+export interface HeldBody {
+  readonly points: Float64Array;
+  readonly lengths: Uint32Array;
+}
+
 export interface SnapAim {
   xSixteenths: number;
   zSixteenths: number;
@@ -2812,6 +2822,24 @@ export class LayoutKernel {
       aim.riseSixteenths,
       aim.targetPlacement,
       aim.target,
+    );
+    if (count < 0) throw this.failure(count);
+    return count;
+  }
+
+  trackSnapOver(aim: SnapOverAim, { points, lengths }: HeldBody): number {
+    const at = this.exports.brr_layout_floats(points.length) >>> FLOAT_SHIFT;
+    const floats = this.memoryFloats();
+    for (let f = 0; f < points.length; f++) floats[at + f] = points[f] ?? 0;
+    this.stageLeadingWords(lengths, lengths.length);
+    const count = this.exports.brr_layout_track_snap_over(
+      aim.xSixteenths,
+      aim.zSixteenths,
+      aim.heightSixteenths,
+      aim.heading,
+      aim.anchor,
+      lengths.length,
+      points.length,
     );
     if (count < 0) throw this.failure(count);
     return count;

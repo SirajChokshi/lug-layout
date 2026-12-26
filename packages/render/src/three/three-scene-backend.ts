@@ -1362,6 +1362,8 @@ class EarlierNeeds {
 
 const EARLIER_NEEDS_KEPT = 3;
 
+const NO_OWNERS: ReadonlyArray<number> = [];
+
 class RowMerging {
   bytes = 0;
   nextAt = NO_MERGE_WANTED;
@@ -1408,6 +1410,7 @@ class ChunkRecord {
   swaps: SwapColumns | undefined = undefined;
   owners: ReadonlyArray<number> = [];
   ownedParts: ReadonlyArray<number> = [];
+  studOnlyOwners: ReadonlyArray<number> = NO_OWNERS;
   maskedMatrices: Float32Array | null = null;
   readonly merged: MergedRows[] = [];
   merge: RowMerge | null = null;
@@ -1544,6 +1547,32 @@ function holdsOwners(page: InstancePage): boolean {
   const owners = page.owners;
   for (let n = 0; n < page.partCount; n++) if ((owners[n] ?? 0) !== 0) return true;
   return false;
+}
+
+function studOnlyOwnersOf(
+  page: InstancePage,
+  partOwners: ReadonlyArray<number>,
+): ReadonlyArray<number> {
+  const owners = page.owners;
+  let found: Set<number> | null = null;
+  let last = 0;
+  for (let n = page.partCount; n < page.instanceCount; n++) {
+    const owner = owners[n] ?? 0;
+    if (owner === last) continue;
+    last = owner;
+    if (owner === 0 || owner >= STUD_OF_UNOWNED_PART) continue;
+    found ??= new Set();
+    found.add(owner);
+  }
+  if (!found) return NO_OWNERS;
+  for (let i = 0; i < partOwners.length; i++) found.delete(partOwners[i] ?? 0);
+  return found.size === 0 ? NO_OWNERS : [...found];
+}
+
+function removeFromSet(index: Map<number, Set<number>>, key: number, value: number): void {
+  const set = index.get(key);
+  set?.delete(value);
+  if (set?.size === 0) index.delete(key);
 }
 
 function addToSet(index: Map<number, Set<number>>, key: number, value: number): void {
@@ -1998,6 +2027,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly waitingOwners = new Set<number>();
   private readonly dirtyOwners = new Set<number>();
   private readonly ownerChunks = new Map<number, Set<number>>();
+  private readonly studOnlyChunks = new Map<number, Set<number>>();
   private readonly partOwners = new Map<number, Set<number>>();
   private readonly retieredRecords: ChunkRecord[] = [];
   private readonly fromVehicle = new Vector3();
@@ -2130,6 +2160,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         flipped.add(key);
         this.plan.chunkStandInsChanged(key);
       }
+      for (const key of this.studOnlyChunks.get(owner) ?? NO_KEYS) flipped.add(key);
     }
     this.dirtyOwners.clear();
     for (const key of flipped) {
@@ -2139,6 +2170,24 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private indexOwners(record: ChunkRecord): void {
+    this.indexPartOwners(record);
+    this.unindexStudOnlyOwners(record);
+    const owners = studOnlyOwnersOf(record.page, record.owners);
+    for (let i = 0; i < owners.length; i++) {
+      addToSet(this.studOnlyChunks, owners[i] ?? 0, record.key);
+    }
+    record.studOnlyOwners = owners;
+  }
+
+  private unindexStudOnlyOwners(record: ChunkRecord): void {
+    const owners = record.studOnlyOwners;
+    for (let i = 0; i < owners.length; i++) {
+      removeFromSet(this.studOnlyChunks, owners[i] ?? 0, record.key);
+    }
+    record.studOnlyOwners = NO_OWNERS;
+  }
+
+  private indexPartOwners(record: ChunkRecord): void {
     if (record.owners.length === 0 && !holdsOwners(record.page)) return;
     this.unindexOwners(record);
     const page = record.page;
@@ -2162,9 +2211,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private unindexOwners(record: ChunkRecord): void {
     for (const owner of record.owners) {
-      const keys = this.ownerChunks.get(owner);
-      keys?.delete(record.key);
-      if (keys?.size === 0) this.ownerChunks.delete(owner);
+      removeFromSet(this.ownerChunks, owner, record.key);
       this.dirtyOwners.add(owner);
     }
     for (const part of record.ownedParts) {
@@ -3484,6 +3531,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     existing.detachRows();
     this.chunks.delete(key);
     this.unindexOwners(existing);
+    this.unindexStudOnlyOwners(existing);
     this.settleOwners();
     const at = this.chunkList.indexOf(existing);
     if (at >= 0) {

@@ -509,9 +509,14 @@ impl EditChecks {
             holders.clear();
             let seen = self.mates(worlds.solver, worlds.joints, at, None, &mut holders)?;
             connections.push(seen.count - self.joints.len() as u32);
-            let mut rooted = anchored;
+            let connectorless = worlds
+                .solver
+                .facts(at.part)
+                .is_some_and(|facts| facts.is_empty())
+                && !worlds.joints.has_ends(owner);
+            let mut rooted = anchored || connectorless;
             self.nodes.clear();
-            if !anchored {
+            if !rooted {
                 for &holder in &holders {
                     if holder == owner as u32 {
                         continue;

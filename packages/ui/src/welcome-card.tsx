@@ -127,8 +127,8 @@ export function WelcomeCard({
           ))}
         </ul>
         <p className="welcome-import">
-          Built something yourself? Bring in an LDraw (.ldr, .mpd) or Studio (.io) file, or drop it
-          on the table.{" "}
+          Built something yourself? Bring in an LDraw (.ldr, .mpd, .dat) or Studio (.io) file, or
+          drop it on the table.{" "}
           <button
             type="button"
             data-action="import-model"
