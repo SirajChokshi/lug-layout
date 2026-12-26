@@ -270,7 +270,7 @@ pub struct Railway {
     edge_placement: Option<Vec<i32>>,
     placement_train: Vec<i32>,
     placement_tick: Vec<i64>,
-    pub separation: [f64; 3],
+    pub shared_piece_ticks: f64,
     pub pivots: Vec<f64>,
     pub poses: Vec<f64>,
     pub bogies_off: Vec<f64>,
@@ -318,7 +318,7 @@ impl Railway {
             edge_placement: None,
             placement_train: Vec::new(),
             placement_tick: Vec::new(),
-            separation: [0.0, f64::INFINITY, 0.0],
+            shared_piece_ticks: 0.0,
             pivots: vec![0.0; vehicles * PIVOT_POINT_FLOATS],
             poses: vec![0.0; vehicles * VEHICLE_POSE_FLOATS],
             bogies_off: vec![0.0; vehicles],
@@ -934,17 +934,17 @@ impl Railway {
     pub fn end_tick(&mut self) {
         self.tick += 1;
         if self.edge_placement.is_some() {
-            self.measure_separation();
+            self.count_shared_pieces();
         }
     }
 
-    fn measure_separation(&mut self) {
+    fn count_shared_pieces(&mut self) {
         let Some(edges) = self.edge_placement.take() else {
             return;
         };
         self.sync_all_in();
         for t in 0..self.trains.len() {
-            self.pose_train(t, true, false);
+            self.pose_train(t, false, false);
             self.sync_out(t);
         }
         let tick = i64::from(self.tick);
@@ -963,33 +963,8 @@ impl Railway {
             }
         }
         if shared {
-            self.separation[0] += 1.0;
+            self.shared_piece_ticks += 1.0;
         }
-        let mut nearest = f64::INFINITY;
-        for a in 0..self.trains.len() {
-            for b in a + 1..self.trains.len() {
-                let ta = self.trains[a];
-                let tb = self.trains[b];
-                for pa in ta.vehicle_start..ta.vehicle_start + ta.vehicle_count {
-                    for pb in tb.vehicle_start..tb.vehicle_start + tb.vehicle_count {
-                        for ia in 0..2 {
-                            for ib in 0..2 {
-                                let oa = pa * PIVOT_POINT_FLOATS + ia * 2;
-                                let ob = pb * PIVOT_POINT_FLOATS + ib * 2;
-                                let dx = self.pivots[ob] - self.pivots[oa];
-                                let dz = self.pivots[ob + 1] - self.pivots[oa + 1];
-                                nearest = nearest.min(dx * dx + dz * dz);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        let nearest = nearest.sqrt();
-        if nearest < self.separation[1] {
-            self.separation[1] = nearest;
-        }
-        self.separation[2] += 1.0;
         self.edge_placement = Some(edges);
     }
 

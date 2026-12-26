@@ -10,7 +10,7 @@ use lug_engine::rolling::motion::{
 };
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 const LIFT_FLOATS: usize = 5;
 const REFUSED: i32 = -1;
 
@@ -26,7 +26,7 @@ const VIEW_BLOCKED_BY: u32 = 8;
 const VIEW_PIVOTS: u32 = 9;
 const VIEW_POSES: u32 = 10;
 const VIEW_BOGIES_OFF: u32 = 11;
-const VIEW_SEPARATION: u32 = 12;
+const VIEW_SHARED_PIECE_TICKS: u32 = 12;
 const VIEW_VEHICLE_EDGES: u32 = 13;
 
 struct Cursor<'a> {
@@ -276,7 +276,7 @@ impl Host {
             VIEW_PIVOTS => r.pivots.as_mut_ptr() as usize,
             VIEW_POSES => r.poses.as_mut_ptr() as usize,
             VIEW_BOGIES_OFF => r.bogies_off.as_mut_ptr() as usize,
-            VIEW_SEPARATION => r.separation.as_mut_ptr() as usize,
+            VIEW_SHARED_PIECE_TICKS => std::ptr::from_mut(&mut r.shared_piece_ticks) as usize,
             VIEW_VEHICLE_EDGES => r.vehicle_edges.as_mut_ptr() as usize,
             _ => 0,
         }
