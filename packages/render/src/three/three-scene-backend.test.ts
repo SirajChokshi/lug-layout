@@ -36,7 +36,7 @@ import {
   type Material,
   type Sphere,
 } from "three/webgpu";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   ChunkInstances,
   ChunkTier,
@@ -2659,7 +2659,15 @@ const TOWN_CHUNKS = [
 ] as const;
 const TOWN_VIEW = [1_600, 6_000, 9_000, 1_600, 0, 640] as const;
 
+function stopClock(): void {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
 it("redraws the shadow map only when what casts, a tier or the fitted area changes, and never for a view move inside its fit", () => {
+  stopClock();
   const shadowed = shadowedBackend(TOWN_CHUNKS);
   const { backend } = shadowed;
   showView(backend, ...TOWN_VIEW);
@@ -2679,8 +2687,26 @@ it("redraws the shadow map only when what casts, a tier or the fitted area chang
   backend.setShadows(false);
   backend.setVehiclePose(0, 660, 0, 320, 0);
   const turnedOff = shadowMapRedrawn(shadowed);
+  backend.setShadows(true);
+  const turnedOn = shadowMapRedrawn(shadowed);
+  backend.setShadows(false);
+  const turnedOffAgain = shadowMapRedrawn(shadowed);
+  backend.setShadows(true);
+  const turnedOnUnchanged = shadowMapRedrawn(shadowed);
 
-  expect({ opened, orbited, still, placed, vehicle, vehicleStill, zoomedOut, turnedOff }).toEqual({
+  expect({
+    opened,
+    orbited,
+    still,
+    placed,
+    vehicle,
+    vehicleStill,
+    zoomedOut,
+    turnedOff,
+    turnedOn,
+    turnedOffAgain,
+    turnedOnUnchanged,
+  }).toEqual({
     opened: true,
     orbited: false,
     still: false,
@@ -2689,6 +2715,9 @@ it("redraws the shadow map only when what casts, a tier or the fitted area chang
     vehicleStill: false,
     zoomedOut: true,
     turnedOff: false,
+    turnedOn: true,
+    turnedOffAgain: false,
+    turnedOnUnchanged: false,
   });
 });
 
@@ -2797,6 +2826,34 @@ function partsOutsideShadowCamera(
   return outside;
 }
 
+const STREET_VIEW = [1_500, 900, 1_400, 1_550, 0, 600] as const;
+
+function shadowArea({ sun }: ShadowedBackend): ReadonlyArray<number> {
+  const { left, right, bottom, top, near, far } = sun.shadow.camera;
+  return [left, right, bottom, top, near, far, ...sun.position, ...sun.target.position];
+}
+
+it("draws the shadow map once when shadows come back on after the view moved, over the same area as if they had stayed on", () => {
+  const [keptOn, turnedBackOn] = [shadowedBackend(TOWN_CHUNKS), shadowedBackend(TOWN_CHUNKS)];
+  for (const { backend } of [keptOn, turnedBackOn]) {
+    showView(backend, ...TOWN_VIEW);
+    drawUntilRest(backend);
+  }
+  const openedArea = shadowArea(keptOn);
+  turnedBackOn.backend.setShadows(false);
+  for (const { backend } of [keptOn, turnedBackOn]) {
+    showView(backend, ...STREET_VIEW);
+    drawUntilRest(backend);
+  }
+  turnedBackOn.sun.shadow.needsUpdate = false;
+  turnedBackOn.backend.setShadows(true);
+
+  expect(shadowMapRedrawn(turnedBackOn)).toBe(true);
+  expect(turnedBackOn.backend.needsFrame()).toBe(false);
+  expect(shadowArea(turnedBackOn)).toEqual(shadowArea(keptOn));
+  expect(shadowArea(turnedBackOn)).not.toEqual(openedArea);
+});
+
 it.each<ShadowedScene>([
   { scene: "every chunk in view", opened: TOWN_PARTS, view: TOWN_VIEW, placedAfter: [] },
   {
@@ -2834,10 +2891,20 @@ it.each([
     software: HARDWARE,
     on: false,
   },
-])("starts with $start", ({ look, software, on }) => {
-  const { sun } = shadowedBackend(TOWN_CHUNKS, look, software);
+])("starts with $start, then hides and shows them as told", ({ look, software, on }) => {
+  const { backend, sun } = shadowedBackend(TOWN_CHUNKS, look, software);
+  const shown = () => sun.castShadow && sun.shadow.intensity > 0;
+  const shownAfter = (told: boolean) => {
+    backend.setShadows(told);
+    return shown();
+  };
 
-  expect(sun.castShadow).toBe(on);
+  expect([shown(), shownAfter(false), shownAfter(true), shownAfter(false)]).toEqual([
+    on,
+    false,
+    true,
+    false,
+  ]);
 });
 
 it.each([
