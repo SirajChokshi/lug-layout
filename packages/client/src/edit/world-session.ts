@@ -970,6 +970,7 @@ const MODELS_GRACE_MS = 2000;
 interface HeldLibrary {
   readonly files: ReadonlyArray<LibraryImport>;
   readonly numbered: ReadonlyArray<LibraryImport>;
+  readonly unread: ReadonlyArray<string>;
 }
 
 class OpeningModels {
@@ -1011,6 +1012,18 @@ function failedModelsText(name: string, failed: ReadonlyArray<string>): string {
 function lostModelsText(name: string, count: number): string {
   const [models, them] = count === 1 ? ["1 model", "it"] : [`${count} models`, "them"];
   return `"${name}" keeps ${models} it doesn't place, whose file this browser no longer has, so Your models opened without ${them}. Import the file again to bring ${them} back.`;
+}
+
+export const IMPORT_LABEL_DIGITS = 8;
+
+function unreadModelText(sha256: string, error: unknown): string {
+  return `the file of imported model ${sha256.slice(0, IMPORT_LABEL_DIGITS)} can't be read here: ${errorText(error)}`;
+}
+
+function unreadLibraryText(name: string, unread: ReadonlyArray<string>): string {
+  const [models, them] =
+    unread.length === 1 ? ["1 model", "it"] : [`${unread.length} models`, "them"];
+  return `"${name}" keeps ${models} it doesn't place that Your models opened without: ${unread.join("; ")}. The world still keeps ${them}. Reload the page to try again.`;
 }
 
 function unshownUnderlayText(name: string, error: unknown): string {
@@ -3413,13 +3426,22 @@ export class WorldSession implements IWorldSession {
       (sha256) => !placedImports.has(sha256) && !this.importedFiles.has(sha256),
     );
     const opened = new OpeningModels(new Set(placedWaiting));
+    const unread = new Map<string, string>();
     const settle = (sha256: string, refusal: string | null): void => {
-      if (opened.settle(sha256, refusal) && this.openingModels === opened) {
+      const said = unread.get(sha256) ?? refusal;
+      if (opened.settle(sha256, said) && this.openingModels === opened) {
         this.update({ opening: opened.view() });
       }
     };
     const failed: string[] = [];
-    const importing = this.ensureImports(placed, fileOf, kept, settle, contents.models, failed);
+    const readable = (sha256: string): Promise<StoredImport | undefined> =>
+      fileOf(sha256).catch((error: unknown) => {
+        const message = unreadModelText(sha256, error);
+        unread.set(sha256, `${message} (tried again the next time it opens)`);
+        if (placedImports.has(sha256)) failed.push(message);
+        return undefined;
+      });
+    const importing = this.ensureImports(placed, readable, kept, settle, contents.models, failed);
     const imported = importing.then(
       () => true,
       () => false,
@@ -3447,8 +3469,11 @@ export class WorldSession implements IWorldSession {
     this.update({ opening: opened.view() });
     this.modelsIn = this.inFileQueue(() =>
       this.finishOpening(opened, manifest, importing, !inTime, failed, async () => {
-        const library = await this.holdLibrary(keptWaiting, kept);
+        const library = await this.holdLibrary(keptWaiting, kept, fileOf);
         if (this.openingModels !== opened) return library.numbered;
+        if (library.unread.length > 0) {
+          this.warnWhileOpen(unreadLibraryText(manifest.name, library.unread));
+        }
         const lost = keptWaiting.filter((sha256) => !kept.has(sha256)).length;
         if (lost > 0) this.warnWhileOpen(lostModelsText(manifest.name, lost));
         this.undoHistoryKept = { revision: this.editedWorld().undoHistoryRevision() };
@@ -3591,11 +3616,18 @@ export class WorldSession implements IWorldSession {
   private async holdLibrary(
     models: ReadonlyArray<string>,
     kept: Set<string>,
+    fileOf: (sha256: string) => Promise<StoredImport | undefined>,
   ): Promise<HeldLibrary> {
     const waiting = models.filter((sha256) => !this.importedFiles.has(sha256));
+    const unread = new Map<string, string>();
     const found = await Promise.all(
       waiting.map(
-        (sha256) => this.unlistedFiles.get(sha256) ?? this.repository.importedFile(sha256),
+        (sha256) =>
+          this.unlistedFiles.get(sha256) ??
+          fileOf(sha256).catch((error: unknown) => {
+            unread.set(sha256, unreadModelText(sha256, error));
+            return undefined;
+          }),
       ),
     );
     const stored = found.filter((file) => file !== undefined);
@@ -3608,8 +3640,10 @@ export class WorldSession implements IWorldSession {
       files.push(file);
       if (each.number === undefined) numbered.push(file);
     }
-    for (const sha256 of waiting) if (!this.unlistedFiles.has(sha256)) kept.delete(sha256);
-    return { files, numbered };
+    for (const sha256 of waiting) {
+      if (!this.unlistedFiles.has(sha256) && !unread.has(sha256)) kept.delete(sha256);
+    }
+    return { files, numbered, unread: [...unread.values()] };
   }
 
   private async loadLibrary(world: string, files: ReadonlyArray<LibraryImport>): Promise<void> {
