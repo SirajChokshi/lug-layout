@@ -288,6 +288,10 @@ class BaseplateWorld implements IEditedWorld {
     return [];
   }
 
+  creditsFor(): ReadonlyArray<ModelCredit> {
+    return [];
+  }
+
   importedCredits(): ReadonlyArray<WorldImportCredit> {
     return [];
   }

@@ -1,4 +1,4 @@
-import type { IBuilderColours, IContributorRoster } from "@brr/client";
+import type { IBuilderColours, IContributorRoster, IEditor } from "@brr/client";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
@@ -19,7 +19,10 @@ it("saves a builder's new name on Enter or on leaving the field, and drops it on
     wanted: () => false,
     show: () => {},
   } as unknown as IBuilderColours;
-  const { container } = render(createElement(BuildersPanel, { roster, colours, readOnly: false }));
+  const editor = {} as IEditor;
+  const { container } = render(
+    createElement(BuildersPanel, { editor, roster, colours, readOnly: false }),
+  );
   const panel = container.querySelector("details");
   if (panel === null) throw new Error("the builders panel is not drawn");
   panel.open = true;

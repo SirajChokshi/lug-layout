@@ -1,4 +1,10 @@
-import { LAYER_NAME_MAX_LENGTH, type IBuilderColours, type IContributorRoster } from "@brr/client";
+import {
+  LAYER_NAME_MAX_LENGTH,
+  type IBuilderColours,
+  type IContributorRoster,
+  type IEditor,
+} from "@brr/client";
+import { BuilderHandoff } from "./builder-handoff.tsx";
 import type { ContributorRecordV2 } from "@brr/schema/world";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { useDraftText } from "./use-draft-text.ts";
@@ -160,12 +166,13 @@ function ColourPlanToggle({ colours }: { readonly colours: IBuilderColours }) {
 }
 
 interface BuildersPanelProps {
+  readonly editor: IEditor;
   readonly roster: IContributorRoster;
   readonly colours: IBuilderColours;
   readonly readOnly: boolean;
 }
 
-export function BuildersPanel({ roster, colours, readOnly }: BuildersPanelProps) {
+export function BuildersPanel({ editor, roster, colours, readOnly }: BuildersPanelProps) {
   const builders = useRoster(roster);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -199,6 +206,9 @@ export function BuildersPanel({ roster, colours, readOnly }: BuildersPanelProps)
             ))}
           </ul>
           {builders.length > 0 && <ColourPlanToggle colours={colours} />}
+          {builders.length > 0 && (
+            <BuilderHandoff editor={editor} builders={builders} readOnly={readOnly} />
+          )}
           <form className="builder-add" aria-label="Add a builder" onSubmit={onAdd}>
             <input
               type="text"

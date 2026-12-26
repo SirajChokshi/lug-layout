@@ -1154,6 +1154,35 @@ button.world-flag {
   margin-top: var(--space-4);
 }
 
+.builder-handoff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.builder-handoff h3,
+.builder-handoff p {
+  margin: 0;
+}
+
+.builder-handoff select {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.builder-handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.builder-handoff-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
 .selection-labels {
   display: flex;
   flex-direction: column;

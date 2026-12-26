@@ -96,6 +96,15 @@ export const KitLibrary = memo(function KitLibrary({ editor, snapshot }: KitLibr
                     <span className="palette-kit-name">{kit.name}</span>
                     <span className="palette-kit-meta">{kitContents(kit)}</span>
                   </button>
+                  <button
+                    type="button"
+                    data-action="open-kit"
+                    aria-label={`Open ${kit.name} as a world`}
+                    title="Open as a world"
+                    onClick={() => void editor.openKit(kit.id)}
+                  >
+                    Open
+                  </button>
                   <button type="button" title="Download" onClick={() => onDownload(kit)}>
                     File
                   </button>

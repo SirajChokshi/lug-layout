@@ -155,6 +155,7 @@ export {
   type WorldFileView,
   type WorldRetryView,
 } from "./edit/world-session.ts";
+export type { BuilderFormat } from "./edit/builder-handoff.ts";
 export {
   BLUEBRICK_MAP_FILE,
   chosenFileKind,

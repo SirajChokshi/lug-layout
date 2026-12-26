@@ -851,6 +851,7 @@ import type {
   WorldSessionView,
 } from "./world-session.ts";
 import { modelImportFailureSentence, readOnlyReason, worldReadOnly } from "./world-session.ts";
+import type { BuilderFormat } from "./builder-handoff.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import {
   BLUEBRICK_MAP_FILE,
@@ -22093,6 +22094,18 @@ export class Editor implements IEditor, IEditedWorld {
     return creditsOf(this.worldPlaceables());
   }
 
+  creditsFor(
+    records: ReadonlyArray<{ readonly ref: string; readonly color: number }>,
+  ): ReadonlyArray<ModelCredit> {
+    return creditsOf(
+      records.flatMap(({ ref, color }) => {
+        const target = this.catalog.resolveRef(ref, color);
+        const placeable = target === null ? undefined : this.catalog.placeables()[target.refId];
+        return placeable ? [placeable] : [];
+      }),
+    );
+  }
+
   importedCredits(kept: ReadonlyArray<string>): ReadonlyArray<WorldImportCredit> {
     const carried = [...this.worldPlaceables(), ...this.keptPlaceables(kept)];
     return this.oneEachFile(carried).flatMap((placeable) => {
@@ -23644,6 +23657,22 @@ export class Editor implements IEditor, IEditedWorld {
 
   exportWorld(): Promise<ReportedWorldExport> {
     return this.session.exportWorld();
+  }
+
+  exportBuilder(
+    builderId: number,
+    format: BuilderFormat,
+    returning = false,
+  ): Promise<ExportedWorld | null> {
+    return this.session.exportBuilder(builderId, format, returning);
+  }
+
+  returnBuilder(builderId: number, file: ModelFileInput): Promise<boolean> {
+    return this.session.returnBuilder(builderId, file);
+  }
+
+  openKit(id: string): Promise<boolean> {
+    return this.session.openKit(id);
   }
 
   ldrawExported(outcome: LdrawExportOutcome): void {

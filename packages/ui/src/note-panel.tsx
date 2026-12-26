@@ -286,6 +286,29 @@ function SelectedFields({ notes, roster, selected }: SelectedFieldsProps) {
   }
 }
 
+function NoteOwner({
+  notes,
+  roster,
+  note,
+}: {
+  readonly notes: INoteEditSession;
+  readonly roster: IContributorRoster;
+  readonly note: NoteRecordV2;
+}) {
+  return (
+    <OwnerField
+      roster={roster}
+      owner={note.owner ?? null}
+      mixed={false}
+      disabled={false}
+      onChange={(owner) => {
+        const { index: _index, owner: _previous, ...unowned } = note;
+        notes.updateSelected(owner === null ? unowned : { ...unowned, owner });
+      }}
+    />
+  );
+}
+
 interface NewNoteFieldsProps {
   readonly notes: INoteEditSession;
   readonly view: NoteToolView;
@@ -369,6 +392,14 @@ export function NotePanel({ editor, notes, roster, snapshot }: NotePanelProps) {
       {selected ? (
         <>
           <SelectedFields notes={notes} roster={roster} selected={selected} />
+          {selected.note.kind !== "zone" && (
+            <NoteOwner
+              key={`owner ${selected.id}`}
+              notes={notes}
+              roster={roster}
+              note={selected.note}
+            />
+          )}
           <div className="selection-actions">
             <button
               type="button"
