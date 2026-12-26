@@ -95,6 +95,41 @@ export function outlineSeamFindings(
   return runOutline(trackPlanEngine(coverage), outline, asked, PLAN_ASK_SEAMS);
 }
 
+const seamOutlines: KernelPlanOutline[] = [];
+const NO_SEAM_FINDINGS = new Int32Array(0);
+
+export function outlinesSeamFindings(
+  row: ReadonlyArray<TrackOutline>,
+  coverage: PlanCoverage,
+  seams: Float64Array,
+): Int32Array {
+  if (row.length === 0 || seams.length === 0) return NO_SEAM_FINDINGS;
+  const kernel = trackPlanEngine(coverage);
+  seamOutlines.length = row.length;
+  for (let i = 0; i < row.length; i++) {
+    const outline = row[i];
+    if (outline !== undefined) seamOutlines[i] = outline.kernelOutline();
+  }
+  kernel.trackPlanOpen(
+    seamOutlines,
+    row.length,
+    row.length,
+    regionOf(coverage, seams, null),
+    PLAN_ASK_SEAMS,
+  );
+  for (let i = 0; i < row.length; i++) {
+    const wordAt = kernel.trackPlanPieceWord + i * PLAN_PIECE_WORDS;
+    row[i]?.writeKernelPiece(
+      kernel.trackPlanWords,
+      wordAt,
+      kernel.trackPlanFloats,
+      kernel.trackPlanPieceFloat + i * PLAN_PIECE_FLOATS,
+    );
+    kernel.trackPlanWords[wordAt] = i;
+  }
+  return kernel.trackPlanRun();
+}
+
 const curveOutlines: KernelPlanOutline[] = [];
 const oneSeam = new Float64Array(5);
 
