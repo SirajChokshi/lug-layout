@@ -35,6 +35,12 @@ export interface EnvelopeKernel {
   envelopeCheckResume(handle: number, units: number): KernelClearance | null;
   envelopeOutline(handle: number, stepLdu: number, pairs: number): Float64Array | null;
   envelopeOutlineRoutes(count: number): Uint32Array;
+  envelopePassing(
+    handle: number,
+    guideway: number,
+    budget: number,
+    units: number,
+  ): Float64Array | null;
 }
 
 interface Outlined {
@@ -55,6 +61,10 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
   private readonly envelopes = new Map<number, EnvelopeResult | null>();
   private readonly checks = new Map<number, Job<KernelClearance>>();
   private readonly outlines = new Map<number, Job<Outlined>>();
+  private readonly passings = new Map<
+    number,
+    Job<{ readonly result: Float64Array; readonly failed: string | null }>
+  >();
   private routes: Uint32Array = new Uint32Array(0);
 
   constructor(@inject(LAYOUT_LINK) private readonly link: LayoutLink) {
@@ -83,6 +93,11 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
         for (const job of this.outlines.values()) {
           if (job.job === reply.job)
             job.answer = { segments: reply.segments, routes: reply.routes };
+        }
+        return;
+      case "passing":
+        for (const job of this.passings.values()) {
+          if (job.job === reply.job) job.answer = { result: reply.result, failed: reply.failed };
         }
         return;
       default: {
@@ -123,6 +138,7 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
     this.envelopes.delete(handle);
     this.checks.delete(handle);
     this.outlines.delete(handle);
+    this.passings.delete(handle);
     this.link.envelopes({ op: "dropEnvelope", handle });
   }
 
@@ -161,5 +177,23 @@ export class LayoutEnvelopeKernel implements EnvelopeKernel {
 
   envelopeOutlineRoutes(count: number): Uint32Array {
     return this.routes.subarray(0, count);
+  }
+
+  envelopePassing(
+    handle: number,
+    guideway: number,
+    budget: number,
+    units: number,
+  ): Float64Array | null {
+    let passing = this.passings.get(handle);
+    if (!passing) {
+      passing = { job: this.nextHandle++, stepLdu: 0, answer: null };
+      this.passings.set(handle, passing);
+      this.link.envelopes({ op: "passing", handle, guideway, job: passing.job, budget, units });
+    }
+    if (passing.answer === null) return null;
+    this.passings.delete(handle);
+    if (passing.answer.failed !== null) throw new Error(passing.answer.failed);
+    return passing.answer.result;
   }
 }

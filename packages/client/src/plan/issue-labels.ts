@@ -60,6 +60,8 @@ function issueLabel(issue: PlanIssue): string {
       return "reversing loop";
     case "trackMixedPower":
       return "mixed-power loop";
+    case "parallelTrack":
+      return "parallel tracks too close";
     default: {
       const unhandled: never = rule;
       throw new Error(`unhandled plan rule ${String(unhandled)}`);

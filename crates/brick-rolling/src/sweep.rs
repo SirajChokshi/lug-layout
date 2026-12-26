@@ -2,6 +2,10 @@ use crate::path::{excess, fast_excess, Ahead, Excess, Path};
 use crate::real::{Point, Real};
 use crate::section::{Bogie, Guide, LocalBox, Rigid, Section};
 
+mod passing;
+
+pub use passing::{PassingCheck, PassingOutcome};
+
 const MAX_DEPTH: u32 = 56;
 const SMALLEST_STEP: f64 = 1e-12;
 const STEER_RATIO: f64 = 0.75;
@@ -128,9 +132,24 @@ struct Frame {
     mid: [f64; 2],
 }
 
+#[derive(Clone, Copy)]
+struct TrackGuide<'a> {
+    trail: (f64, f64),
+    lead: (f64, f64),
+    bogie: Option<&'a Bogie>,
+}
+
+#[derive(Clone, Copy)]
+struct FrameGuides<'a> {
+    path: &'a Path,
+    front: TrackGuide<'a>,
+    rear: TrackGuide<'a>,
+}
+
 struct Placed<'a> {
     frame: Frame,
     rigid: &'a Rigid,
+    guides: FrameGuides<'a>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -581,27 +600,64 @@ impl<'a> Sweep<'a> {
         };
         let rear_point = guide_point(section.rear(), rear_trail, rear_lead_piece)?;
         let front_point = guide_point(section.front(), front_trail, front_lead_piece)?;
+        let track_guide = |guide: Guide, trail: (f64, f64), lead: (f64, f64)| -> TrackGuide<'a> {
+            TrackGuide {
+                trail,
+                lead,
+                bogie: match guide {
+                    Guide::Axle { .. } => None,
+                    Guide::Bogie(index) => Some(section.bogie(index)),
+                },
+            }
+        };
+        let rear_guides = track_guide(section.rear(), (a, b), (low_rear_lead, high_rear_lead));
+        let front_guides = track_guide(
+            section.front(),
+            (low_front, high_front),
+            (low_front_lead, high_front_lead),
+        );
         let body = Placed {
             frame: frame(front_point, rear_point, section.span(), section.mid()),
             rigid: section.body(),
+            guides: FrameGuides {
+                path,
+                front: front_guides,
+                rear: rear_guides,
+            },
         };
-        let bogie_placed =
-            |guide: Guide, trail: Point, lead: Option<Point>| -> Option<Placed<'a>> {
-                let Guide::Bogie(index) = guide else {
-                    return None;
-                };
-                let bogie = section.bogie(index);
-                let rigid = bogie.rigid.as_ref()?;
-                let [u, w] = bogie.pivot_offset();
-                Some(Placed {
-                    frame: frame(lead?, trail, bogie.spacing(), [-u, -w]),
-                    rigid,
-                })
+        let bogie_placed = |guide: Guide,
+                            trail: Point,
+                            lead: Option<Point>,
+                            source: TrackGuide<'a>|
+         -> Option<Placed<'a>> {
+            let Guide::Bogie(index) = guide else {
+                return None;
             };
+            let bogie = section.bogie(index);
+            let rigid = bogie.rigid.as_ref()?;
+            let [u, w] = bogie.pivot_offset();
+            Some(Placed {
+                frame: frame(lead?, trail, bogie.spacing(), [-u, -w]),
+                rigid,
+                guides: FrameGuides {
+                    path,
+                    front: TrackGuide {
+                        trail: source.lead,
+                        lead: source.lead,
+                        bogie: None,
+                    },
+                    rear: TrackGuide {
+                        trail: source.trail,
+                        lead: source.trail,
+                        bogie: None,
+                    },
+                },
+            })
+        };
         Some([
             Some(body),
-            bogie_placed(section.front(), front_trail, front_lead_piece),
-            bogie_placed(section.rear(), rear_trail, rear_lead_piece),
+            bogie_placed(section.front(), front_trail, front_lead_piece, front_guides),
+            bogie_placed(section.rear(), rear_trail, rear_lead_piece, rear_guides),
         ])
     }
 
