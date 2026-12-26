@@ -11,6 +11,7 @@ import {
 } from "./plan-region.ts";
 import { placementLabel } from "./plan-rows.ts";
 import { BOX_STRIDE, type PlacementKey, type PlanIssue } from "./plan-rules.ts";
+import { WORLD_ORIGIN_REGION } from "./sandbox-region.ts";
 import { roomFloat64, roomInt32, roomUint8 } from "./typed-array-room.ts";
 
 export const TRACK_OPEN_END = 0;
@@ -274,7 +275,9 @@ function reversingReason(
     code: PLAN_TRACK_REASON.reversingLoop,
     subjects,
     count: rows.quantity[issue] ?? owners.length,
-    ...(isolated ? {} : { remedies: [{ code: PLAN_TRACK_REMEDY.markIsolated, subjects: [] }] }),
+    ...(isolated || region === WORLD_ORIGIN_REGION
+      ? {}
+      : { remedies: [{ code: PLAN_TRACK_REMEDY.markIsolated, subjects: [] }] }),
   };
 }
 

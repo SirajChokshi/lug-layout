@@ -463,6 +463,25 @@ it("never calls my balloon loop's isolated mark stale while the plan can't be ch
   });
 });
 
+it("gives my balloon loop the same reason outside any plan as inside one, without the isolated mark only a plan can hold", () => {
+  const { plans } = planService();
+  plans.apply(rebuiltWithTrackRow([], myBalloonLoop(MY_BALLOON)));
+  const outside = plans.sandboxIssues().map((issue) => issue.message);
+  const planId = plans.createPlan({
+    name: "Spare room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: -4,
+    originChunkZ: 0,
+  });
+  const inside = plans.issues(planId).map((issue) => issue.message);
+  const [reason = "", mark] = inside[0]?.split(" · ") ?? [];
+
+  expect(inside).toHaveLength(1);
+  expect(mark).toBeDefined();
+  expect(outside).toEqual([reason]);
+});
+
 it("measures a new plan's reach at 750 mm, keeps an opened plan file's own limit, shades the back of a 768 mm table beyond reach of a crew aisle, and adds the reach band once it's shown", () => {
   const { plans, backend } = planService();
   const planId = plans.createPlan({
