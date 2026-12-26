@@ -128,6 +128,7 @@ import type {
   WorldLoadReport,
   WorldSessionView,
 } from "./world-session.ts";
+import { unusedVersionName } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -1175,6 +1176,22 @@ describe("unsaved edits after a failed save", () => {
         "The saved versions of Other can't be read here (the versions can't be read). The layout itself opened and is saved as usual.",
       ],
     });
+  });
+
+  it("saves an unnamed version under the name offered for it, past the names already taken", async () => {
+    const { session } = await sessionOnIndexedDb();
+    for (let i = 0; i < 3; i++) await session.saveVersion("");
+    const first = session.versions.find((saved) => saved.name === "Version 1");
+    await session.removeVersion(first?.version ?? 0);
+    const offered = unusedVersionName(session.versions);
+    await session.saveVersion("");
+
+    expect(offered).toBe("Version 4");
+    expect(session.versions.map((saved) => saved.name).toSorted()).toEqual([
+      "Version 2",
+      "Version 3",
+      offered,
+    ]);
   });
 
   it("refuses to discard when the browser cleared the saved copy and storing it again failed, and keeps the tab's world", async () => {
