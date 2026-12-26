@@ -660,6 +660,7 @@ export {
 } from "./commands/tool-hints.ts";
 export type {
   CommandResult,
+  GroupResult,
   ItemResult,
   PaletteResult,
   PlacedResult,
