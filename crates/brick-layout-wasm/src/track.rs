@@ -936,6 +936,43 @@ fn insertion_arrangement(staged: &mut Staged<'_>) -> Option<Arrangement> {
 }
 
 impl State {
+    pub fn track_join_targets(&mut self, selected: u32, words: usize) -> i32 {
+        let Some(rest) = self.words.get(..words) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(curve) = position_of(rest) else {
+            return BAD_TRACK_STAGING;
+        };
+        let rest = &rest[POSITION_WORDS..];
+        if !rest.len().is_multiple_of(POSE_WORDS) {
+            return BAD_TRACK_STAGING;
+        }
+        let Some(ends) = rest
+            .as_chunks::<POSE_WORDS>()
+            .0
+            .iter()
+            .map(|block| pose_of(block).map(|pose| WidePose::of(&pose)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let selected = (selected != u32::MAX).then_some(selected as usize);
+        let Some(found) = lug_engine::track::join_targets::join_targets(&ends, &curve, selected)
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        for targets in found {
+            self.out.push(targets.len() as u32);
+            for target in targets {
+                let bits = target.distance_ldu.to_bits();
+                self.out
+                    .extend([target.index as u32, bits as u32, (bits >> 32) as u32]);
+            }
+        }
+        i32::try_from(self.out.len()).unwrap_or(CELL_OUT_OF_RANGE)
+    }
+
     pub fn track_straight_run(&mut self, words: usize) -> i32 {
         let Some(found) = self.words.get(..words).and_then(straight_run_of) else {
             return BAD_TRACK_STAGING;
@@ -1774,6 +1811,12 @@ pub extern "C" fn brr_layout_track_seams_set(floats: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_plan(words: usize, floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_plan(words, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_join_targets(selected: u32, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_join_targets(selected, words))
 }
 
 #[allow(unsafe_code)]

@@ -2,6 +2,7 @@ import {
   continuingMove,
   runMoves,
   type DrawingKit,
+  type KernelJoinTarget,
   type TrackMove,
   type TrackPieceDef,
   type TrackRun,
@@ -17,7 +18,6 @@ import {
   zeta16ToStuds,
   type Pose16,
 } from "@brr/math";
-import { joinTargets } from "./join-targets.ts";
 import type { TrackRefusal } from "./track-drag.ts";
 import { TRACK_REASON, type TrackBlock } from "./track-reasons.ts";
 
@@ -59,6 +59,10 @@ type TurnChoice = SingleChoice & { readonly kind: ExtensionTurn };
 export interface ExtensionSite {
   readonly kit: DrawingKit;
   endPoses(): ReadonlyArray<Pose16>;
+  joinTargets(
+    ends: ReadonlyArray<Pose16>,
+    from: number | null,
+  ): ReadonlyArray<ReadonlyArray<KernelJoinTarget>>;
   endMayJoin(end: number): boolean;
   joinedEnd(from: number, move: TrackMove): number | null;
   closure(from: number, to: number): ExtensionJoin;
@@ -115,7 +119,6 @@ export interface UnjoinedEndView {
 }
 
 const ALONG = 0;
-
 function inLineGap(from: Pose16, to: Pose16, straightStuds: bigint): InLineGap | null {
   if (normalizeHeading16(to.heading - from.heading) !== HALF_TURN_16) return null;
   const local = rotateZeta16(subtractZeta16(to.position, from.position), -from.heading);
@@ -502,7 +505,7 @@ export class TrackExtension {
       remembered === null
         ? []
         : [{ kind: "piece", moves: [remembered], ...this.site.pieceFit(from, remembered) }];
-    const nearest = joinTargets(this.site.endPoses(), from);
+    const nearest = this.site.joinTargets(this.site.endPoses(), from)[0] ?? [];
     const joins: ExtensionChoice[] = [];
     let unjoined: UnjoinedEndView | null = null;
     nearest.forEach(({ index, distanceLdu }, rank) => {

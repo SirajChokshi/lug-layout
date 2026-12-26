@@ -856,6 +856,7 @@ export {
   NETWORK_POSE_WORDS,
   NETWORK_SEAT_WORDS,
   type NetworkAmongEnd,
+  type KernelJoinTarget,
   type NetworkEndsJoined,
   RAILS_MIXED,
   RAILS_BAND_ONLY,
