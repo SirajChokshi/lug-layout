@@ -31,6 +31,7 @@ import { CrossingSummary } from "./crossing-summary.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
+import { radioTabIndex, stepRadio } from "./radio-keys.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const LISTED_GAPS = 8;
@@ -443,8 +444,9 @@ function TrackBrushRow({
         role="radiogroup"
         aria-label="Draw with"
         aria-describedby={undrawable.length > 0 ? noteId : undefined}
+        onKeyDown={stepRadio}
       >
-        {drawable.map((choice) => (
+        {drawable.map((choice, index) => (
           <button
             key={choice.brush}
             type="button"
@@ -452,6 +454,7 @@ function TrackBrushRow({
             className="track-brush"
             data-brush={choice.brush}
             aria-checked={choice.active}
+            tabIndex={radioTabIndex(choice.active, active?.tool == null, index)}
             disabled={snapshot.readOnly}
             title={brushTitle(choice)}
             onClick={() => editor.chooseTrackBrush(choice.brush)}

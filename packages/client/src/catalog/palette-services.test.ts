@@ -2411,7 +2411,13 @@ describe("assemblies from a set", () => {
 
     expect({ brokenOff, refused, placed, after: placer.view() }).toEqual({
       brokenOff: false,
-      refused: { pending: null, refused: { item: minifig.item, reason: "connection reset" } },
+      refused: {
+        pending: null,
+        refused: {
+          item: minifig.item,
+          reason: "its LDraw file couldn't be downloaded: connection reset",
+        },
+      },
       placed: true,
       after: { pending: null, refused: null },
     });

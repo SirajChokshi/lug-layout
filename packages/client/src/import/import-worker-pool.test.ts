@@ -14,6 +14,7 @@ import type {
   UseLayoutModuleRequest,
 } from "@brr/import";
 import type { StagedModelTable } from "@brr/domain";
+import { ImporterUnloaded } from "./importer-unloaded.ts";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
@@ -92,6 +93,10 @@ class FakeWorker extends EventTarget {
 
   crash(message: string): void {
     this.dispatchEvent(Object.assign(new Event("error"), { message }));
+  }
+
+  failToLoad(): void {
+    this.dispatchEvent(new Event("error"));
   }
 }
 
@@ -345,6 +350,19 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
     expect.stringContaining("the import was cancelled"),
     expect.stringContaining("the import was cancelled"),
   ]);
+});
+
+it("refuses an import whose worker script didn't load as the importer not loading, and starts a new worker for the next one", async () => {
+  const { pool, primary } = poolOfFakes();
+  const unloaded = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().failToLoad();
+  await expect(unloaded).rejects.toBeInstanceOf(ImporterUnloaded);
+
+  const next = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+  await expect(next).resolves.toMatchObject({ report: {} });
 });
 
 it("never starts an import cancelled while the app's compiler is still downloading", async () => {

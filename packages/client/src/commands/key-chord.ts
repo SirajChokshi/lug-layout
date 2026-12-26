@@ -25,6 +25,8 @@ const KEY_NAMES: Readonly<Record<string, string>> = {
   Delete: "Del",
   Backspace: "⌫",
   Enter: "Enter",
+  PageUp: "Page Up",
+  PageDown: "Page Down",
   " ": "Space",
 };
 
@@ -58,7 +60,7 @@ export function chordKeys(chord: KeyChord, platform: KeyPlatform): ReadonlyArray
   const keys: string[] = [];
   if (chord.mod) keys.push(mod);
   if (chord.shift) keys.push(shift);
-  keys.push(KEY_NAMES[chord.key] ?? chord.key.toUpperCase());
+  keys.push(KEY_NAMES[chord.key] ?? (chord.key.length === 1 ? chord.key.toUpperCase() : chord.key));
   return keys;
 }
 

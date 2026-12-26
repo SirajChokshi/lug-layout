@@ -11,6 +11,7 @@ import { useEffect } from "react";
 import { carriesFiles } from "./model-files.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
+import { tabStops } from "./tab-stops.ts";
 
 const INPUT_ROLES: Readonly<Record<string, ControlRole>> = {
   checkbox: "toggle",
@@ -40,7 +41,7 @@ const ARIA_ROLES: Readonly<Record<string, ControlRole>> = {
 
 const DIALOG = '[role="dialog"], [role="alertdialog"], dialog';
 
-function isTyping(target: EventTarget | null): boolean {
+export function isTyping(target: EventTarget | null): boolean {
   if (target instanceof HTMLInputElement) return INPUT_ROLES[target.type] === undefined;
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
   return target instanceof HTMLElement && target.isContentEditable;
@@ -48,7 +49,12 @@ function isTyping(target: EventTarget | null): boolean {
 
 function controlRole(element: Element): ControlRole | null {
   const aria = element.getAttribute("role");
-  if (aria !== null) return ARIA_ROLES[aria] ?? null;
+  if (aria !== null) {
+    const role = ARIA_ROLES[aria] ?? null;
+    if (!(element instanceof HTMLButtonElement)) return role;
+    if (role === "radio") return "radio-button";
+    return role === "toggle" ? "button" : role;
+  }
   if (element instanceof HTMLInputElement) return INPUT_ROLES[element.type] ?? null;
   if (element instanceof HTMLButtonElement || element.tagName === "SUMMARY") return "button";
   if (element instanceof HTMLAnchorElement && element.hasAttribute("href")) return "link";
@@ -453,6 +459,21 @@ class EditHandoff {
       );
     });
   }
+}
+
+export function keepFocusNear(pressed: HTMLElement, within: string): void {
+  if (focusedByPointer(pressed)) return;
+  const homes: HTMLElement[] = [];
+  for (let home = pressed.parentElement; home !== null; home = home.parentElement) {
+    homes.push(home);
+    if (home.matches(within)) break;
+  }
+  setTimeout(() => {
+    if (document.activeElement !== document.body) return;
+    const stop = homes.flatMap((home) => (home.isConnected ? tabStops(home) : []))[0];
+    if (stop === undefined) focusLayout();
+    else stop.focus();
+  }, 0);
 }
 
 function returnToLayoutAfter(field: EventTarget | null): void {

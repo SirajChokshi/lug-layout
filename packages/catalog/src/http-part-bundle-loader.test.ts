@@ -198,6 +198,23 @@ it("after a failed load, asks for the manifest again instead of replaying the fa
   expect(fetcher.requested).toEqual([MANIFEST, MANIFEST]);
 });
 
+it.each([
+  ["the section vocabulary", "loadSectionVocabularyAttribution"],
+  ["the connector records", "loadConnectivityAttribution"],
+] as const)(
+  "after a failed load of %s, asks again instead of replaying the failure",
+  async (_, load) => {
+    const container = new Container();
+    await container.load(catalogModule);
+    container.bind(BUNDLE_MANIFEST_FILE).toConstantValue("manifest.json");
+    container.bind(ASSET_FETCHER).toConstantValue(new FailingFetcher());
+    const loader = container.get(PART_BUNDLE_LOADER);
+
+    await expect(loader[load]("standard")).rejects.toThrow("attempt 1");
+    await expect(loader[load]("standard")).rejects.toThrow("attempt 2");
+  },
+);
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();

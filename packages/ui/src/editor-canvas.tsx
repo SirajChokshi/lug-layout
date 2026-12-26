@@ -19,6 +19,7 @@ import {
   openDroppedFolder,
 } from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
+import { isTyping } from "./use-editor-input.ts";
 
 const LAYOUT_LABEL =
   "Layout. Arrow keys move the keyboard cursor, Shift moves it 8 studs, Enter places or selects at it, and ] and [ step through placements.";
@@ -108,6 +109,11 @@ function showInputState(
   marquee.style.height = `${box.height}px`;
 }
 
+function leaveField(): void {
+  const { activeElement } = document;
+  if (activeElement instanceof HTMLElement && isTyping(activeElement)) activeElement.blur();
+}
+
 interface EditorCanvasProps {
   readonly editor: IEditor;
   readonly club: IClubLibrary;
@@ -171,6 +177,7 @@ export function EditorCanvas({
     };
     const onPointerDown = (event: PointerEvent): void => {
       readView(canvas, view);
+      if (event.pointerType === TOUCH) leaveField();
       if (input.pointerDown(readPointer(pointer, event))) {
         try {
           canvas.setPointerCapture(event.pointerId);
@@ -185,6 +192,13 @@ export function EditorCanvas({
     const onPointerUp = (event: PointerEvent): void => {
       if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
       input.pointerUp(readPointer(pointer, event), event.type === "pointercancel");
+    };
+    const onTouchEnd = (event: TouchEvent): void => {
+      const lifted = event.changedTouches[0];
+      const covered =
+        lifted !== undefined &&
+        document.elementFromPoint(lifted.clientX, lifted.clientY) !== canvas;
+      if (covered || isTyping(document.activeElement)) event.preventDefault();
     };
     const onWheel = (event: WheelEvent): void => {
       event.preventDefault();
@@ -282,6 +296,7 @@ export function EditorCanvas({
     canvas.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("pointercancel", onPointerUp);
     canvas.addEventListener("pointerleave", onLeave);
+    canvas.addEventListener("touchend", onTouchEnd, { passive: false });
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("gesturestart", onGestureStart);
     canvas.addEventListener("gesturechange", onGestureChange);
@@ -303,6 +318,7 @@ export function EditorCanvas({
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerUp);
       canvas.removeEventListener("pointerleave", onLeave);
+      canvas.removeEventListener("touchend", onTouchEnd);
       canvas.removeEventListener("wheel", onWheel);
       canvas.removeEventListener("gesturestart", onGestureStart);
       canvas.removeEventListener("gesturechange", onGestureChange);

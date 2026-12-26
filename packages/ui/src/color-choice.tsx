@@ -1,5 +1,6 @@
 import { colorDisplayName, type CatalogColorView, type PaletteColorChoice } from "@brr/client";
 import { useId, useState, type ReactNode } from "react";
+import { radioTabIndex, stepRadio } from "./radio-keys.ts";
 
 function ColorMenu({
   className,
@@ -95,12 +96,18 @@ export function SectionColor({
         }
       >
         {(menu) => (
-          <div className="palette-colors" role="radiogroup" aria-label={`${noun} colour`}>
+          <div
+            className="palette-colors"
+            role="radiogroup"
+            aria-label={`${noun} colour`}
+            onKeyDown={stepRadio}
+          >
             <button
               type="button"
               role="radio"
               className="palette-color-any"
               aria-checked={colors.current === null}
+              tabIndex={radioTabIndex(colors.current === null, current === undefined, 0)}
               popoverTarget={menu}
               popoverTargetAction="hide"
               onClick={() => onChoose(null)}
@@ -115,6 +122,7 @@ export function SectionColor({
                 className="palette-color"
                 data-color={color.code}
                 aria-checked={colors.current === color.code}
+                tabIndex={colors.current === color.code ? 0 : -1}
                 aria-label={colorDisplayName(color.name)}
                 title={`${colorDisplayName(color.name)} (LDraw ${color.code}): ${parts} ${noun}`}
                 style={{ background: color.rgb }}

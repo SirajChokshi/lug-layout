@@ -813,7 +813,7 @@ import { laidPieceRecord, laidPieceRef } from "../trains/rail-track.ts";
 import { carriedTrains, type CarryingModel } from "../trains/carried-trains.ts";
 import { consistLabel, trainLabel } from "../catalog/model-label.ts";
 import { colorDisplayName } from "../catalog/palette-index.ts";
-import { errorText } from "./error-text.ts";
+import { connectionFailed, errorText } from "./error-text.ts";
 import { idleTime } from "./idle-time.ts";
 import { exportFileStem, exportOwnerName } from "./export-file-name.ts";
 import { layoutLdrawInput, snapshotLayoutLdrawSource } from "./layout-ldraw.ts";
@@ -871,6 +871,7 @@ import type {
 } from "./world-session.ts";
 import { modelImportFailureSentence, readOnlyReason, worldReadOnly } from "./world-session.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
+import { ImporterUnloaded } from "../import/importer-unloaded.ts";
 import {
   BLUEBRICK_MAP_FILE,
   chosenFileKind,
@@ -912,6 +913,16 @@ import {
   type ImportProgress,
   type ImportProgressWatcher,
 } from "../catalog/import-progress-relay.ts";
+type CatalogErrorSource =
+  | "track-support"
+  | "clearance"
+  | "piers"
+  | "item"
+  | "pins"
+  | "held-parts"
+  | "parts-list"
+  | "credits";
+
 export type EditorStatus = "loading" | "ready" | "stopped" | "error";
 export type EditAction = EditKind;
 
@@ -1571,6 +1582,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   start(canvas: HTMLCanvasElement, options: EditorOptions): Promise<void>;
   dispose(): void;
   retryStart(): void;
+  retryMeshes(): void;
   subscribe(listener: () => void): () => void;
   onWorldClosed(listener: () => void): void;
   snapshot(): EditorSnapshot;
@@ -2045,6 +2057,12 @@ const OFF_RAILS: Reason = {
   code: RAIL_REASON.offRails,
   subjects: [],
   remedies: [{ code: RAIL_REMEDY.ontoRails, subjects: [] }],
+};
+
+const NO_RAILS_LAID: Reason = {
+  code: RAIL_REASON.offRails,
+  subjects: [],
+  remedies: [{ code: RAIL_REMEDY.layTrack, subjects: [] }],
 };
 
 function offRails(block: TrackBlock): Reason {
@@ -4670,6 +4688,7 @@ export class Editor implements IEditor, IEditedWorld {
       farPartMeshes: NO_MESHES,
       farModelMeshes: NO_MESHES,
       undrawnParts: [],
+      requestedMeshFailed: false,
     },
     measuring: false,
     measurement: null,
@@ -5249,7 +5268,9 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly factUpdates: PlacedModel[] = [];
   private factsQueued = false;
   private mappingRequested = false;
-  private trackSupportError: string | null = null;
+  private catalogFailure: { readonly source: CatalogErrorSource; readonly message: string } | null =
+    null;
+  private readonly droppedImports = new Map<string, string>();
   private trackSupportLoad: Promise<void> | null = null;
   private readonly liveRoads = new LiveRoads(this.kernelRoads.worldOf);
   private joinMarkers = NO_JOIN_MARKERS;
@@ -6190,13 +6211,8 @@ export class Editor implements IEditor, IEditedWorld {
       const layoutInstall = this.layoutKernel.install();
       const firstIndexLoad = this.loader.loadIndex(EDITOR_LOD);
       firstIndexLoad.catch(() => undefined);
-      const backend = await this.backend.init({
-        canvas,
-        api: options.api,
-        pixelRatio: options.pixelRatio,
-        antialias: true,
-        look: options.look,
-      });
+      const backend = await this.startDrawing(canvas, options);
+      if (backend === null) return;
       const shadows = this.viewPreferences.load().shadows ?? backend.shadows;
       this.backend.setShadows(shadows);
       this.update({ shadows });
@@ -6258,6 +6274,28 @@ export class Editor implements IEditor, IEditedWorld {
   dispose(): void {
     this.session.dispose();
     this.link.close?.();
+  }
+
+  private async startDrawing(
+    canvas: HTMLCanvasElement,
+    options: EditorOptions,
+  ): Promise<BackendInfo | null> {
+    try {
+      return await this.backend.init({
+        canvas,
+        api: options.api,
+        pixelRatio: options.pixelRatio,
+        antialias: true,
+        look: options.look,
+      });
+    } catch (error) {
+      this.update({ status: "error", error: String(error), startNotice: "graphics" });
+      return null;
+    }
+  }
+
+  retryMeshes(): void {
+    this.catalog.retryMeshes();
   }
 
   retryStart(): void {
@@ -6343,7 +6381,7 @@ export class Editor implements IEditor, IEditedWorld {
       const credits = this.state.credits;
       if (credits) this.update({ credits: { ...credits, partFiles: manifest.credits.length } });
     } catch (error) {
-      this.update({ catalogError: `the part credits can't be loaded: ${errorText(error)}` });
+      this.catalogFailed("credits", `the part credits can't be loaded: ${errorText(error)}`);
     }
   }
 
@@ -6404,6 +6442,9 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       return await adopting;
     } catch (error) {
+      if (connectionFailed(error) || error instanceof ImporterUnloaded) {
+        this.droppedImports.set(file.name, errorText(error));
+      }
       if (this.state.modelImport === shown) {
         this.update({
           modelImport:
@@ -7571,15 +7612,24 @@ export class Editor implements IEditor, IEditedWorld {
     this.repaintTrackPreview();
   }
 
+  private catalogFailed(source: CatalogErrorSource, catalogError: string): void {
+    this.catalogFailure = { source, message: catalogError };
+    this.update({ catalogError });
+  }
+
+  private catalogRecovered(source: CatalogErrorSource): void {
+    const failure = this.catalogFailure;
+    if (failure?.source !== source) return;
+    this.catalogFailure = null;
+    if (this.state.catalogError === failure.message) this.update({ catalogError: null });
+  }
+
   private loadTrackSupport(): void {
     const loading = this.trackWorld.loadSupport();
     if (!loading) return;
     this.trackSupportLoad = loading.then(
       () => {
-        if (this.trackSupportError !== null && this.state.catalogError === this.trackSupportError) {
-          this.update({ catalogError: null });
-        }
-        this.trackSupportError = null;
+        this.catalogRecovered("track-support");
         this.layoutChanged();
         if (this.tracks.dragging()) this.update(this.tracks.moveDrag(this.hitX, this.hitZ));
         else {
@@ -7588,8 +7638,10 @@ export class Editor implements IEditor, IEditedWorld {
         }
       },
       (error: unknown) => {
-        this.trackSupportError = `track connector records can't be read: ${errorText(error)}`;
-        this.update({ catalogError: this.trackSupportError });
+        this.catalogFailed(
+          "track-support",
+          `track connector records can't be read: ${errorText(error)}`,
+        );
       },
     );
   }
@@ -8019,12 +8071,15 @@ export class Editor implements IEditor, IEditedWorld {
     const track = this.trackWorld.drawing();
     if (!track) return;
     this.tallestTrains.measure(track.playTrack().railPart).then(
-      () => this.applyTallestTrain(),
-      (error: unknown) => {
-        this.update({
-          catalogError: `trains can't be measured for clearance: ${errorText(error)}`,
-        });
+      () => {
+        this.catalogRecovered("clearance");
+        this.applyTallestTrain();
       },
+      (error: unknown) =>
+        this.catalogFailed(
+          "clearance",
+          `trains can't be measured for clearance: ${errorText(error)}`,
+        ),
     );
   }
 
@@ -8379,7 +8434,10 @@ export class Editor implements IEditor, IEditedWorld {
       batch.uncancelled = true;
       return { chosen: null, offered: false, result: Promise.resolve(bytes) };
     }
-    const added = await this.session.addModelFile({ name: file.name, bytes }, "announce");
+    const added = this.orWorthRetrying(
+      file.name,
+      await this.session.addModelFile({ name: file.name, bytes }, "announce"),
+    );
     if (added.kind === "refused") {
       if (added.retry !== "cancelled") batch.uncancelled = true;
       const skips = added.skips ?? NO_SKIPS;
@@ -8424,6 +8482,13 @@ export class Editor implements IEditor, IEditedWorld {
         () => ({ ...listed, listedAs: listedName, skips: NO_SKIPS }),
       ),
     };
+  }
+
+  private orWorthRetrying(name: string, added: ModelFileOutcome): ModelFileOutcome {
+    const reason = this.droppedImports.get(name);
+    this.droppedImports.delete(name);
+    if (reason === undefined || added.kind !== "refused" || added.retry !== undefined) return added;
+    return { ...added, reason, retry: "network" };
   }
 
   private pickSerial = 0;
@@ -8480,7 +8545,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.duringPick(
       libraryPick,
       async () => {
-        const added = await this.session.addModelFile(file, "quiet");
+        const added = this.orWorthRetrying(
+          file.name,
+          await this.session.addModelFile(file, "quiet"),
+        );
         if (added.kind === "added" && !this.state.readOnly) {
           this.handOver(claim, added.item, fromKeyboard);
         }
@@ -9639,6 +9707,7 @@ export class Editor implements IEditor, IEditedWorld {
     const depth = this.history.undoDepth;
     const redo = this.history.redoDepth;
     this.tracks.setPiering(true);
+    this.catalogRecovered("piers");
     this.update(this.tracks.view());
     this.piersFor(track, raised, change).then(
       (piers) => {
@@ -9659,10 +9728,8 @@ export class Editor implements IEditor, IEditedWorld {
       (error: unknown) => {
         this.tracks.setPiering(false);
         this.tracks.refuseWithoutPiers();
-        this.update({
-          ...this.tracks.view(),
-          catalogError: `track piers can't be built: ${errorText(error)}`,
-        });
+        this.update(this.tracks.view());
+        this.catalogFailed("piers", `track piers can't be built: ${errorText(error)}`);
       },
     );
   }
@@ -9965,6 +10032,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.mode === "table") this.setTableTool(false);
     this.cancelFill();
     if (id !== null && this.state.readOnly) return;
+    if (id !== null) this.catalogRecovered("item");
     const refusedPiece =
       id === null || this.state.allowThirdParty ? null : this.thirdPartyPiece(id);
     if (refusedPiece?.thirdParty) {
@@ -10091,11 +10159,11 @@ export class Editor implements IEditor, IEditedWorld {
             mode: "select",
             activeItem: null,
             pendingItem: null,
-            catalogError: `${this.labelOf(id)} can't be loaded: ${errorText(error)}`,
             ...(this.state.pickCue === null
               ? { pickCue: { name: this.labelOf(id), failed: true } }
               : {}),
           });
+          this.catalogFailed("item", `${this.labelOf(id)} can't be loaded: ${errorText(error)}`);
           this.settleQueuedClick();
         },
       );
@@ -10428,7 +10496,7 @@ export class Editor implements IEditor, IEditedWorld {
       return check;
     }
     if (train) {
-      check.refusal = check.trackBlock ? offRails(check.trackBlock) : OFF_RAILS;
+      check.refusal = check.trackBlock ? offRails(check.trackBlock) : this.awayFromRails();
       return check;
     }
     check.refusal = this.roadOverlap(placeable, placedRoads, pose)?.reason ?? null;
@@ -11295,7 +11363,7 @@ export class Editor implements IEditor, IEditedWorld {
     return (
       this.layers.activeLayerReason() ??
       this.heldTrackReason(placeable, pose, lifted) ??
-      (trainOffRails ? OFF_RAILS : null) ??
+      (trainOffRails ? this.awayFromRails() : null) ??
       this.roadOverlapWithout(placeable, lifted, pose)?.reason ??
       this.standingTrainCut(placeable, pose) ??
       this.unseatableReason(placeable, pose, lifted)
@@ -12233,6 +12301,10 @@ export class Editor implements IEditor, IEditedWorld {
     return Math.max(floor, Math.floor(top / PLATE_LDU));
   }
 
+  private awayFromRails(): Reason {
+    return this.railYard.rails() === null ? NO_RAILS_LAID : OFF_RAILS;
+  }
+
   private aimTrain(train: PlayModel, ray: Float64Array, reversed: boolean): RailAim {
     return this.clearedRailAim(
       this.railYard.aim(train, ray, reversed, this.levelHold()),
@@ -12572,7 +12644,7 @@ export class Editor implements IEditor, IEditedWorld {
         ? null
         : (this.layers.activeLayerReason() ??
           (grouped ? null : this.query.reason) ??
-          (this.activeTrain !== null ? OFF_RAILS : null));
+          (this.activeTrain !== null ? this.awayFromRails() : null));
     const shown = this.state.hover;
     const refusal = onRails ? this.railRefusal : this.causeText(cause, shown);
     const waiting = onRails ? this.railWaiting : null;
@@ -13404,7 +13476,7 @@ export class Editor implements IEditor, IEditedWorld {
       return;
     }
     if (this.activeTrain !== null) {
-      this.refuse(this.refusedFor(active.id, at, OFF_RAILS), null, placeAction(active));
+      this.refuse(this.refusedFor(active.id, at, this.awayFromRails()), null, placeAction(active));
       this.update({ hover: this.hoverView() });
       return;
     }
@@ -13479,12 +13551,13 @@ export class Editor implements IEditor, IEditedWorld {
   private watchPinsStart(): void {
     this.holePins.start().then(
       (ready) => {
+        this.catalogRecovered("pins");
         if (ready) this.search.bridgesChanged();
         this.replayOrRehover();
       },
       (error: unknown) => {
         this.pinsStarted = false;
-        this.update({ catalogError: errorText(error) });
+        this.catalogFailed("pins", errorText(error));
         this.replayOrRehover();
       },
     );
@@ -13617,6 +13690,7 @@ export class Editor implements IEditor, IEditedWorld {
   private awaitHeldTables(held: GroupEdit): void {
     if (this.awaitedTables === held.models) return;
     this.awaitedTables = held.models;
+    this.catalogRecovered("held-parts");
     const missing = held.models
       .map((member) => member.placeable)
       .filter((placeable) => !this.connectorTables.loaded(placeable));
@@ -13628,7 +13702,7 @@ export class Editor implements IEditor, IEditedWorld {
           if (refused !== null) {
             this.failedTables = held.models;
             this.failedTablesReason = refused;
-            this.update({ catalogError: refused });
+            this.catalogFailed("held-parts", refused);
           } else this.search.bridgesChanged();
           this.replayShapesWaits();
           this.replayOrRehover();
@@ -13637,7 +13711,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.awaitedTables = null;
           this.failedTables = held.models;
           this.failedTablesReason = errorText(error);
-          this.update({ catalogError: this.failedTablesReason });
+          this.catalogFailed("held-parts", this.failedTablesReason);
           this.replayShapesWaits();
           this.replayOrRehover();
         },
@@ -13820,9 +13894,12 @@ export class Editor implements IEditor, IEditedWorld {
     this.holePins
       .prepare(unawaited, (item) => this.studsLanding.get(item) ?? Promise.resolve())
       .then(
-        () => this.pinsSettled(unawaited),
+        () => {
+          this.catalogRecovered("pins");
+          this.pinsSettled(unawaited);
+        },
         (error: unknown) => {
-          this.update({ catalogError: errorText(error) });
+          this.catalogFailed("pins", errorText(error));
           this.pinsSettled(unawaited);
         },
       );
@@ -17847,14 +17924,19 @@ export class Editor implements IEditor, IEditedWorld {
     try {
       this.facts.mapWith(await this.loader.loadCrosswalk(EDITOR_LOD));
       this.queueFactFlush();
-      if (!(await this.realElements.load())) return;
+      const elementsLoaded = await this.realElements.load();
+      this.catalogRecovered("parts-list");
+      if (!elementsLoaded) return;
       this.facts.checkElementsWith((placeable) => this.elementCountsOf(placeable));
       this.plans.describeElementsWith((ref) => this.describeElements(ref));
       this.plans.realSetsWith((ref) => this.catalog.realSetOf(ref));
       this.queueFactFlush();
     } catch (error) {
       this.mappingRequested = false;
-      this.update({ catalogError: `part mappings can't be read: ${errorText(error)}` });
+      this.catalogFailed(
+        "parts-list",
+        `shop part numbers for the parts list didn't load: ${errorText(error)}`,
+      );
     }
   }
 

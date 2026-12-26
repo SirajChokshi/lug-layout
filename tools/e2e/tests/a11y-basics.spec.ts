@@ -44,6 +44,11 @@ async function ringOf(control: Locator): Promise<string> {
   });
 }
 
+const tabStopsIn = (radios: Locator) =>
+  radios.evaluateAll(
+    (nodes) => nodes.filter((node) => node instanceof HTMLElement && node.tabIndex === 0).length,
+  );
+
 function escaped(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
@@ -176,6 +181,71 @@ test("each hotbar slot is named by the caption and key it shows", async ({ page 
       new RegExp(`^${escaped(caption)}\\s+slot ${escaped(key)}$`, "u"),
     );
   }
+});
+
+test("each colour and track system group is one tab stop whose arrow keys choose and keep focus", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  const systems = page.getByRole("radiogroup", { name: "Track system" }).getByRole("radio");
+  const colours = page.getByRole("radiogroup", { name: "baseplates colour" }).getByRole("radio");
+  expect({ systems: await tabStopsIn(systems), colours: await tabStopsIn(colours) }).toEqual({
+    systems: 1,
+    colours: 1,
+  });
+  for (const radios of [systems, colours]) {
+    await radios.first().focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(radios.nth(1)).toBeFocused();
+    await expect(radios.nth(1)).toBeChecked();
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowLeft");
+    await expect(radios.last()).toBeFocused();
+    await expect(radios.last()).toBeChecked();
+    expect(await tabStopsIn(radios)).toBe(1);
+  }
+});
+
+test("stepping through identical parts says where each one is, without the key hints", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.placeAt(BASEPLATE, { x: 0, z: 0 });
+  await editor.placeAt(BASEPLATE, { x: 640, z: 0 });
+  await editor.escape();
+  await editor.escape();
+  const status = page.locator(".tool-hud").getByRole("status");
+  await editor.press("]");
+  await expect(status).toHaveText(/ at -?\d+, -?\d+ studs$/u);
+  const first = (await status.textContent()) ?? "";
+  await editor.press("]");
+
+  await expect(status).not.toHaveText(first);
+  await expect(status).toHaveText(/ at -?\d+, -?\d+ studs$/u);
+  await expect(page.locator(".tool-hints")).toContainText("Shift-click");
+});
+
+test.describe("high contrast", () => {
+  test.use({ contextOptions: { forcedColors: "active" } });
+
+  test("a pressed mode, a chosen tab and a colour swatch still show which is which", async ({
+    page,
+  }) => {
+    await EditorPage.open(page);
+    const build = page.locator('.mode-switch [data-action="build-mode"]');
+    const plan = page.locator('.mode-switch [data-action="plan-mode"]');
+    const red = page.locator('[data-section="baseplates"] .palette-color').first();
+
+    expect({
+      build: await ringOf(build),
+      plan: (await ringOf(plan)).startsWith("none"),
+      tab: await ringOf(page.locator('.palette-tab[aria-selected="true"]')),
+      red: await red.evaluate((node) => {
+        if (!(node instanceof HTMLElement)) return false;
+        return getComputedStyle(node).backgroundColor === node.style.backgroundColor;
+      }),
+    }).toEqual({ build: "solid 2px", plan: true, tab: "solid 2px", red: true });
+  });
 });
 
 for (const { width, height, hasTouch } of SHOWCASE_VIEWPORTS) {

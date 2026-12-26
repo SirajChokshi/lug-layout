@@ -131,7 +131,8 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   async open(id: string): Promise<boolean> {
-    if (this.state.opening !== null || !this.state.starters.some((s) => s.id === id)) return false;
+    const starter = this.state.starters.find((s) => s.id === id);
+    if (this.state.opening !== null || starter === undefined) return false;
     this.publish({ opening: id, error: null, blockedByUnsaved: null });
     this.prepare();
     let outcome: FileActionOutcome = "failed";
@@ -139,7 +140,7 @@ export class StarterWorlds implements IStarterWorlds {
     try {
       const files = this.filesOf(id);
       if (!(await this.stillWanted(files))) return false;
-      outcome = await this.session.importWorldFiles(await files);
+      outcome = await this.session.importWorldFiles(await files, starter.name);
       if (outcome !== "done") {
         error = this.editor.snapshot().fileError ?? "the starter can't be opened";
       }

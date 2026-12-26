@@ -36,6 +36,15 @@ async function view(page: Page): Promise<string | null> {
   return page.locator(".view-controls").getAttribute("data-view");
 }
 
+test("the reason Play has nothing to run goes away on leaving for Plan", async ({ page }) => {
+  const editor = await EditorPage.open(page);
+  const outcome = page.locator(".tool-outcome");
+  await editor.chooseMode("play");
+  await expect(outcome).toContainText("no track is laid");
+  await editor.chooseMode("plan");
+  await expect(outcome).toBeEmpty({ timeout: 1000 });
+});
+
 test("Build, Plan and Play each show their own panels and open in 3D, 2D and 3D; entering Plan puts the track tool down so a drag there lays no track; entering Play runs a user's own train standing still, and Leave play, Shift+P or Build leave Play, stop it and give the view back; a tool picked in Play goes to Build and the table tool to Plan; the palette switches too", async ({
   page,
 }) => {

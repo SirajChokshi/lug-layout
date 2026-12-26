@@ -69,6 +69,7 @@ export const REASON = {
   storageFull: "lug:storage-full",
   savesItself: "lug:saves-itself",
   editorLoading: "lug:editor-loading",
+  editorStopped: "lug:editor-stopped",
   readOnly: "lug:read-only",
   savedElsewhere: "lug:saved-elsewhere",
   otherTabKeptEditing: "lug:other-tab-kept-editing",

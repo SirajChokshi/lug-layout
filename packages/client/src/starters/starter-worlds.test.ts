@@ -80,6 +80,7 @@ import {
   EDITOR_CAMERA,
   HOLE_PINS,
   MODEL_IMPORTER,
+  NOTICES,
   STARTER_FILES,
   STARTER_WORLDS,
   WORLD_SESSION,
@@ -739,6 +740,23 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
   });
 }, 120_000);
 
+it("says only that a starter is opening and then that it opened, by the starter's name", async () => {
+  const { container, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const notices = container.get(NOTICES);
+  const said = new Map<number, string>();
+  notices.subscribe(() => {
+    for (const { id, text } of notices.notices()) said.set(id, text);
+  });
+
+  const opened = await starters.open(LOOP);
+
+  expect({ opened, said: [...said.values()] }).toEqual({
+    opened: true,
+    said: ['Opening "Loop and brick"…', 'Opened starter world "Loop and brick"'],
+  });
+}, 120_000);
+
 function holdDownloads(container: Container): () => void {
   const files = container.get(STARTER_FILES);
   const read = files.read.bind(files);
@@ -1038,7 +1056,7 @@ it("doesn't offer the starters over a world whose only model couldn't be loaded"
   await chosen(editor, null);
   const files = withMissingPart(await exportedFiles(editor, repository));
 
-  const opened = await container.get(WORLD_SESSION).importWorldFiles(files);
+  const opened = await container.get(WORLD_SESSION).importWorldFiles(files, "Loop and brick");
   const { placements, readOnly, unloaded } = editor.snapshot();
 
   expect({
@@ -1095,7 +1113,11 @@ it("offers to discard unsaved edits and open only for a starter the unsaved edit
     downloaded,
     error: afterDownload.error,
     discard: afterDownload.blockedByUnsaved,
-  }).toEqual({ downloaded: false, error: "Failed to fetch", discard: null });
+  }).toEqual({
+    downloaded: false,
+    error: "the connection failed; check it and try again",
+    discard: null,
+  });
   expect({ opened, discard: afterRefusal.blockedByUnsaved }).toEqual({
     opened: false,
     discard: { starter: LOOP, world: "World 1" },
