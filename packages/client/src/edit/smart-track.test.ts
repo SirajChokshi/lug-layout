@@ -124,6 +124,7 @@ const SLOTTED_RAIL = "ldraw:3228bc01";
 const NEXT_STRAIGHT_STUDS = 16;
 const SWITCH_BLOCKING_STUDS = 16;
 const LINE_STRAIGHTS = 8;
+const CROSSED_STRAIGHT_STUDS = 16;
 const PROPERTY_STROKES = 64;
 const PROPERTY_SEED = 0x51de_c0de;
 const PENDING_STROKES = 24;
@@ -596,6 +597,49 @@ it(
     expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
     expect(layout.openEnds()).toHaveLength(4);
     expect(layout.joinedPairs()).toBe(layout.pieceCount - 1);
+  },
+  TIMEOUT_MS,
+);
+
+it.each([STRAIGHT, SIX_WIDE_STRAIGHT])(
+  "lays a line drawn straight across a laid %s run from open ground as straights through the crossing, pressed at any stud along one of the run's straights: no curve, both new ends on the stud grid and no further from the stroke than half a straight",
+  async (straight) => {
+    const acrossFrom = 2 * CROSSED_STRAIGHT_STUDS;
+    const drawn = Array.from({ length: CROSSED_STRAIGHT_STUDS }, (_v, offset) => {
+      const layout = drawing(true);
+      layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, straight);
+      const x = acrossFrom + offset;
+      const crossed = stroke(
+        layout,
+        polyline([
+          [x, -64],
+          [x, 64],
+        ]),
+      );
+      const ends = layout.openEnds().filter((end) => end.zLdu !== 0);
+      return {
+        crossings: crossed.laid.filter(isCrossing).length,
+        curves: crossed.view?.curves,
+        ends: ends.length,
+        offGrid: ends.filter((end) => end.xLdu % STUD_LDU !== 0 || end.zLdu % STUD_LDU !== 0)
+          .length,
+        furtherThanHalfAStraight: ends.filter(
+          (end) => Math.abs(end.xLdu / STUD_LDU - x) > CROSSED_STRAIGHT_STUDS / 2,
+        ).length,
+        unjoined: endsJoinedOrOpen(layout, allPieces(layout)).length,
+      };
+    });
+
+    expect(drawn).toEqual(
+      drawn.map(() => ({
+        crossings: 1,
+        curves: 0,
+        ends: 2,
+        offGrid: 0,
+        furtherThanHalfAStraight: 0,
+        unjoined: 0,
+      })),
+    );
   },
   TIMEOUT_MS,
 );
