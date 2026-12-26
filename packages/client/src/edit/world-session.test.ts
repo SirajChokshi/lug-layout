@@ -11,7 +11,9 @@ import {
   type AppliedGroupChange,
   type PlacementRef,
   type PlacementTarget,
+  type TrackPieceAt,
 } from "@brr/domain";
+import { pose16 } from "@brr/math";
 import {
   SCENE_BACKEND,
   type BufferMemory,
@@ -27,6 +29,7 @@ import {
   BASE_LAYER_ID,
   DEFAULT_WORLD_DOCUMENT,
   WORLD_NAME_MAX_LENGTH,
+  decodeTrackPosition,
   importRef,
   noteShardEntry,
   noteShards,
@@ -35,6 +38,7 @@ import {
   worldManifest,
   worldShards,
   worldShardsV1,
+  worldTrack,
   type ConsistRecordV1,
   type ImportedFile,
   type LayerRecordV2,
@@ -43,6 +47,7 @@ import {
   type StoredStations,
   type PlacementRecordV2,
   type SavedViewV1,
+  type TrackRecordV2,
   type WorldArchive,
   type WorldHeader,
   type WorldIndexEntry,
@@ -3440,6 +3445,273 @@ function deletedDatabase(origin: IDBFactory, name: string): Promise<void> {
     request.addEventListener("error", () => reject(request.error));
   });
 }
+
+class TrackedWorld extends BaseplateWorld {
+  track: ReadonlyArray<TrackRecordV2> = [];
+  private readonly undone: Array<ReadonlyArray<TrackRecordV2>> = [];
+
+  override contents(): WorldContents {
+    return {
+      ...super.contents(),
+      track: this.track.map((piece, index) => ({ ...piece, index })),
+    };
+  }
+
+  override async load(
+    ...opening: Parameters<BaseplateWorld["load"]>
+  ): Promise<ReadonlyArray<Issue>> {
+    const issues = await super.load(...opening);
+    this.track = worldTrack(opening[0].shards);
+    this.undone.length = 0;
+    return issues;
+  }
+
+  relay(track: ReadonlyArray<TrackRecordV2>): ReadonlyArray<TrackPieceAt> {
+    const kept = new Set(track);
+    const lifted = this.track.filter((piece) => !kept.has(piece));
+    this.undone.push(this.track);
+    this.track = track;
+    return lifted.map((piece, index) => ({
+      index,
+      piece: 0,
+      pose: pose16(decodeTrackPosition(piece.position), piece.heading),
+      yPlates: piece.yPlates,
+      rise: 0,
+      layer: 0,
+      group: null,
+      color: null,
+    }));
+  }
+
+  before(): ReadonlyArray<TrackRecordV2> {
+    return this.undone.at(-1) ?? this.track;
+  }
+}
+
+function laidAt(x: number, z: number): TrackRecordV2 {
+  return {
+    index: 0,
+    ref: "ldraw:74746",
+    heading: 0,
+    position: [String(x), "0", "0", "0", String(z), "0", "0", "0"],
+    yPlates: 0,
+  };
+}
+
+type SaveFault = "refused" | "landed" | "full" | "slow";
+
+class FaultySaves {
+  readonly saved: WorldChange[] = [];
+  private readonly faults: SaveFault[] = [];
+
+  next(...faults: ReadonlyArray<SaveFault>): void {
+    this.faults.push(...faults);
+  }
+
+  over(stored: IWorldRepository): IWorldRepository {
+    const faulty =
+      <Args extends ReadonlyArray<unknown>>(
+        store: (...args: Args) => Promise<WorldIndexEntry>,
+      ): ((...args: Args) => Promise<WorldIndexEntry>) =>
+      async (...args) => {
+        const fault = this.faults.shift();
+        if (fault === "refused") throw new Error("the disk failed");
+        if (fault === "full") throw new DOMException("", "QuotaExceededError");
+        const summary = await store(...args);
+        if (fault === "landed") throw new Error("the world list couldn't be written");
+        if (fault === "slow") await new Promise((resolve) => setTimeout(resolve, 2));
+        return summary;
+      };
+    const save = faulty((id: string, change: WorldChange) => {
+      this.saved.push(change);
+      return stored.save(id, change);
+    });
+    const restore = faulty(stored.restore.bind(stored));
+    return new Proxy(stored, {
+      get: (target, key, receiver) =>
+        key === "save" ? save : key === "restore" ? restore : Reflect.get(target, key, receiver),
+    });
+  }
+}
+
+function storedShardTexts(origin: IDBFactory, id: string): Promise<ReadonlyMap<string, string>> {
+  return new Promise((resolve, reject) => {
+    const opening = origin.open(worldDatabaseName(id));
+    opening.addEventListener("error", () => reject(opening.error));
+    opening.addEventListener("success", () => {
+      const db = opening.result;
+      const store = db.transaction("shards").objectStore("shards");
+      const names = store.getAllKeys();
+      const texts = store.getAll();
+      texts.addEventListener("success", () => {
+        db.close();
+        resolve(new Map(names.result.map((name, i) => [String(name), String(texts.result[i])])));
+      });
+    });
+  });
+}
+
+async function wholeSaveTexts(edited: IEditedWorld): Promise<ReadonlyMap<string, string>> {
+  const origin = new IDBFactory();
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "disclaimer" }));
+  container.rebind(INDEXED_DB).toConstantValue(origin);
+  container.rebind(PERSISTENT_STORAGE).toConstantValue(null);
+  const { world, refs, track } = edited.contents();
+  const whole = worldShards(worldPlacements(world, refs), track);
+  const { id } = await container.get(WORLD_REPOSITORY).create(SHOW, whole, []);
+  return storedShardTexts(origin, id);
+}
+
+function randomBelow(seed: number): (below: number) => number {
+  let state = seed;
+  return (below) => {
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+    return Math.floor((state / 2 ** 32) * below);
+  };
+}
+
+async function trackedTab(origin = new IDBFactory()) {
+  const faults = new FaultySaves();
+  const edited = new TrackedWorld();
+  const tab = await sessionOnIndexedDb({
+    origin,
+    edited,
+    storage: (stored) => faults.over(stored),
+  });
+  return { ...tab, edited, faults, origin };
+}
+
+type TrackedTab = Awaited<ReturnType<typeof trackedTab>>;
+
+async function savedWorld({ session }: TrackedTab): Promise<string> {
+  await vi.waitFor(
+    async () => {
+      const { unsavedEdits, world } = session.view();
+      if (unsavedEdits || world?.save === "failed") await session.retrySave();
+      expect(session.view().unsavedEdits).toBe(false);
+      expect(session.view().world?.save).not.toBe("saving");
+    },
+    { interval: 1, timeout: 5000 },
+  );
+  return session.view().world?.id ?? "";
+}
+
+function relay({ session, edited }: TrackedTab, track: ReadonlyArray<TrackRecordV2>): void {
+  session.trackEdited(edited.relay(track));
+}
+
+describe("saving after track edits", () => {
+  const SHARD_APART_STUDS = 300;
+  const FAULTS: ReadonlyArray<ReadonlyArray<SaveFault>> = [
+    ["refused"],
+    ["landed"],
+    ["full"],
+    ["full", "full"],
+    ["slow"],
+    ["slow", "landed"],
+    ["refused", "landed"],
+  ];
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("writes only the shards an edit changes once this tab has stored the rest", async () => {
+    const tab = await trackedTab();
+    const near = laidAt(0, 0);
+    const far = laidAt(SHARD_APART_STUDS, 0);
+    relay(tab, [near, far]);
+    await savedWorld(tab);
+    tab.faults.saved.length = 0;
+
+    relay(tab, [near, far, laidAt(SHARD_APART_STUDS, 16)]);
+    await savedWorld(tab);
+    relay(tab, [near]);
+    await savedWorld(tab);
+
+    expect(tab.faults.saved.map(({ put, drop }) => [put.length, drop.length])).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+  });
+
+  it("writes every shard with track again when the world's document changes too, so each is checked against its layers and groups", async () => {
+    const tab = await trackedTab();
+    const laid = [laidAt(0, 0), laidAt(SHARD_APART_STUDS, 0)];
+    relay(tab, laid);
+    await savedWorld(tab);
+
+    relay(tab, laid);
+    tab.session.documentEdited();
+    await savedWorld(tab);
+
+    expect(tab.faults.saved.at(-1)?.put).toHaveLength(laid.length);
+  });
+
+  it("leaves the same bytes stored as saving the whole world would, through random edits, failed and retried saves, cleared storage and switched worlds, and a second tab opens the same world", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const random = randomBelow(20_261_225);
+    const tab = await trackedTab();
+    const { session, edited, faults, origin } = tab;
+    const anywhere = (): TrackRecordV2 =>
+      laidAt(random(2) * SHARD_APART_STUDS, random(2) * SHARD_APART_STUDS);
+    const other = await tab.repository.create({ ...SHOW, name: "Other" }, [], []);
+    const own = session.view().world?.id ?? "";
+    const edits: ReadonlyArray<() => void | Promise<unknown>> = [
+      () => relay(tab, [...edited.track, anywhere()]),
+      () => relay(tab, [...edited.track, ...Array.from({ length: 4 }, anywhere)]),
+      () => relay(tab, edited.track.toSpliced(random(edited.track.length), 1)),
+      () => relay(tab, edited.track.toSpliced(random(edited.track.length), 4)),
+      () => relay(tab, edited.before()),
+      () => relay(tab, edited.before()),
+      () => relay(tab, [...edited.track]),
+      () => relay(tab, []),
+      () => {
+        const at = random(edited.track.length);
+        relay(
+          tab,
+          edited.track.map((piece, i) => (i === at ? { ...piece, color: random(2) } : piece)),
+        );
+      },
+      () => session.placementsEdited(edited.place(edited.placements)),
+      () => session.documentEdited(),
+      () => faults.next(...(FAULTS[random(FAULTS.length)] ?? [])),
+      () => faults.next(...(FAULTS[random(FAULTS.length)] ?? [])),
+      () => savedWorld(tab),
+      async () => deletedDatabase(origin, worldDatabaseName(await savedWorld(tab))),
+      async () => {
+        const id = await savedWorld(tab);
+        if (random(2) === 0) await deletedDatabase(origin, worldDatabaseName(id));
+        else faults.next("slow");
+        relay(tab, [...edited.track, anywhere()]);
+        await new Promise((resolve) => setTimeout(resolve, random(4)));
+        relay(tab, edited.before());
+      },
+      async () => session.openWorld((await savedWorld(tab)) === own ? other.id : own),
+      async () => {
+        await savedWorld(tab);
+        await session.discardUnsavedEdits();
+      },
+    ];
+
+    for (let step = 0; step < 600; step++) {
+      await edits[random(edits.length)]?.();
+      if (random(3) > 0) continue;
+      await savedWorld(tab);
+      await session.keepStoredWorld();
+      const id = await savedWorld(tab);
+      expect(await storedShardTexts(origin, id), `after step ${step}`).toEqual(
+        await wholeSaveTexts(edited),
+      );
+    }
+    const id = await savedWorld(tab);
+    const follower = await trackedTab(origin);
+    await follower.session.openWorld(id);
+
+    expect(follower.edited.contents().track).toEqual(edited.contents().track);
+  }, 60_000);
+});
 
 describe("camera saving", () => {
   afterEach(() => {

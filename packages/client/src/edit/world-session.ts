@@ -1941,6 +1941,7 @@ export class WorldSession implements IWorldSession {
     const current = this.current;
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
+    if (this.documentDirty) this.dirty.forgetStored();
     this.contentSaving = this.unsavedContent();
     const mended = this.contentSaving ? this.ungrouped : [];
     this.dirty.touchShards(mended);
@@ -1991,6 +1992,7 @@ export class WorldSession implements IWorldSession {
         .finally(() => {
           this.contentSaving = false;
         });
+      this.dirty.accept(change);
       this.savedNotes.accept(noteChange);
       if (this.ungrouped === mended) this.ungrouped = [];
       if (restored) this.undoHistoryKept = null;
@@ -3415,6 +3417,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private async restoreClearedWorld(current: OpenWorld, id: string) {
+    this.dirty.forgetStored();
     if (await this.deletedWorld(id)) {
       this.unlistWorld(id);
       throw this.deletedWorldError(id, current.name);
@@ -3443,6 +3446,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private async storeWholeWorld(current: OpenWorld, id: string) {
+    this.dirty.forgetStored();
     const contents = this.editedWorld().contents();
     const whole = this.wholeWorld();
     const header = this.header(current);
@@ -3469,6 +3473,7 @@ export class WorldSession implements IWorldSession {
         this.repository.restore(id, header, whole.shards, whole.notes, whole.stations),
       );
       this.savedNotes.reset(whole.notes);
+      this.dirty.accept(pending);
       return summary;
     } catch (error) {
       this.dirty.restore(pending);
