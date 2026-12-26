@@ -2875,39 +2875,46 @@ const NEAR_EYE_HEIGHT_LDU = 800;
 const MID_EYE_HEIGHT_LDU = 3_000;
 const FAR_TIER_EYE_HEIGHT_LDU = 12_000;
 
-it("draws a chunk's new tier into the shadow map on the first frame the view rests, which it asks for, but at once when the chunk leaves the far tier", () => {
-  const shadowed = shadowedBackend([[0, 0]]);
-  const { backend } = shadowed;
-  backend.setFarStuds([]);
-  const frameFrom = (eyeHeight: number) => {
-    showView(backend, 320, eyeHeight, 321, 320, 0, 320);
-    return restingFrame();
-  };
-  const restingFrame = () => {
-    const redrawn = shadowMapRedrawn(shadowed);
-    return { redrawn, asksForAnother: backend.needsFrame() };
-  };
-  frameFrom(NEAR_EYE_HEIGHT_LDU);
-  restingFrame();
+it.each([
+  { chunk: "a chunk of parts", farModel: false },
+  { chunk: "a chunk drawn by a far model", farModel: true },
+])(
+  "draws the new tier of $chunk into the shadow map when the view rests, or at once when a far model gives way to its parts",
+  ({ farModel }) => {
+    const shadowed = shadowedBackend([[0, 0]]);
+    const { backend } = shadowed;
+    backend.setFarStuds([]);
+    if (farModel) backend.setFarModel(7, { ...FAR_MODEL, chunkKeys: [0] });
+    const frameFrom = (eyeHeight: number) => {
+      showView(backend, 320, eyeHeight, 321, 320, 0, 320);
+      return restingFrame();
+    };
+    const restingFrame = () => {
+      const redrawn = shadowMapRedrawn(shadowed);
+      return { redrawn, asksForAnother: backend.needsFrame() };
+    };
+    frameFrom(NEAR_EYE_HEIGHT_LDU);
+    restingFrame();
 
-  expect({
-    toMid: frameFrom(MID_EYE_HEIGHT_LDU),
-    backToNear: frameFrom(NEAR_EYE_HEIGHT_LDU),
-    toFar: frameFrom(FAR_TIER_EYE_HEIGHT_LDU),
-    rested: restingFrame(),
-    restedAgain: restingFrame(),
-    leavingFar: frameFrom(MID_EYE_HEIGHT_LDU),
-    restedAtMid: restingFrame(),
-  }).toEqual({
-    toMid: { redrawn: false, asksForAnother: true },
-    backToNear: { redrawn: false, asksForAnother: true },
-    toFar: { redrawn: false, asksForAnother: true },
-    rested: { redrawn: true, asksForAnother: false },
-    restedAgain: { redrawn: false, asksForAnother: false },
-    leavingFar: { redrawn: true, asksForAnother: true },
-    restedAtMid: { redrawn: false, asksForAnother: false },
-  });
-});
+    expect({
+      toMid: frameFrom(MID_EYE_HEIGHT_LDU),
+      backToNear: frameFrom(NEAR_EYE_HEIGHT_LDU),
+      toFar: frameFrom(FAR_TIER_EYE_HEIGHT_LDU),
+      rested: restingFrame(),
+      restedAgain: restingFrame(),
+      leavingFar: frameFrom(MID_EYE_HEIGHT_LDU),
+      restedAtMid: restingFrame(),
+    }).toEqual({
+      toMid: { redrawn: false, asksForAnother: true },
+      backToNear: { redrawn: false, asksForAnother: true },
+      toFar: { redrawn: false, asksForAnother: true },
+      rested: { redrawn: true, asksForAnother: false },
+      restedAgain: { redrawn: false, asksForAnother: false },
+      leavingFar: { redrawn: farModel, asksForAnother: true },
+      restedAtMid: { redrawn: !farModel, asksForAnother: false },
+    });
+  },
+);
 
 interface PlacedPart {
   readonly originX: number;
