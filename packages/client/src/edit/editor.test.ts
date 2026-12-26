@@ -40654,6 +40654,50 @@ it("counts the stud a refused spot blocks among the studs left bare when no plat
   expect(lastFill?.reason).toMatch(/overlaps brick-2x4/u);
 }, 120_000);
 
+it.each([
+  {
+    name: "my-pinned-module.ldr",
+    stands: "beside a module whose side pins reach over the table",
+    lines: [
+      "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+      "1 0 310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+      "1 0 310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+      "1 0 320 -14 -240 1 0 0 0 1 0 0 0 1 2780.dat",
+      "1 0 320 -14 240 1 0 0 0 1 0 0 0 1 2780.dat",
+    ],
+    at: 320,
+    laid: [960, 1600],
+  },
+  {
+    name: "my-two-banks.ldr",
+    stands: "between the two baseplates of one model",
+    lines: ["1 2 -640 0 0 1 0 0 0 1 0 0 0 1 3811.dat", "1 2 640 0 0 1 0 0 0 1 0 0 0 1 3811.dat"],
+    at: 960,
+    laid: [960],
+  },
+])(
+  "lays whole baseplates $stands",
+  async ({ name, lines, at, laid }) => {
+    const { editor, backend, container } = await startMilsEditor();
+    container
+      .get(PLAN_SERVICE)
+      .drawTable({ minX: 0, minZ: 0, maxX: 96 * STUD_LDU, maxZ: 32 * STUD_LDU });
+    const file = [`0 ${name}`, `0 Name: ${name}`, "0 Author: lug-layout test", ...lines, ""];
+    const model = await importUserFile(editor, name, new TextEncoder().encode(file.join("\n")));
+    await placer(editor, backend)(model, at, 320);
+    await chosen(editor, BASEPLATE);
+
+    editor.fillTables(0);
+    await vi.waitFor(() => expect(editor.snapshot().lastFill).not.toBeNull());
+
+    expect(platesOnTable(editor).toSorted((a, b) => a.x - b.x)).toEqual(
+      laid.map((x) => ({ ref: BASEPLATE, x, z: 320 })),
+    );
+    expect(editor.snapshot().lastFill?.leftovers?.bareStuds).toBe(0);
+  },
+  120_000,
+);
+
 it("covers two overlapping tables once each", async () => {
   const { editor, catalog, container } = await startEditor([]);
   const plans = container.get(PLAN_SERVICE);
