@@ -64,6 +64,13 @@ describe("shortcut map", () => {
     });
   });
 
+  it("says where each command on a shared arrow key works, except the cursor moves, which answer by default", () => {
+    const arrows = COMMANDS.filter((spec) => spec.keys.some(({ key }) => key.startsWith("Arrow")));
+    expect(
+      arrows.filter((spec) => spec.where === undefined).every(({ id }) => id.startsWith("cursor-")),
+    ).toBe(true);
+  });
+
   it("routes a shared chord to the first command that would act, and to the first bound when none would", () => {
     expect([
       commandForKey(press("ArrowLeft"), false, anyEnabled),
