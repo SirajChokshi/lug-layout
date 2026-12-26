@@ -87,6 +87,7 @@ function switchLock(
   holder: string,
   hold: number,
   reversed: boolean,
+  derailed: boolean,
   layout: SimFrameLayout,
 ): SwitchLock {
   const onward = reversed ? "Back" : "Forward";
@@ -100,6 +101,7 @@ function switchLock(
     where = `${holder} has only just left it`;
     unlock = `Use ${onward} to move ${holder} a little further and unlock it`;
   }
+  if (derailed) unlock = `Rerail ${holder}, then drive it clear of this switch to unlock it`;
   return {
     why: `Locked: ${where}`,
     unlock,
@@ -996,6 +998,7 @@ export class TrainPlay implements ITrainPlay {
       }),
       data[layout.switchHoldStart + index] ?? 0,
       (data[layout.trainFacingStart + holder] ?? 1) < 0,
+      (data[layout.trainDerailSpeedStart + holder] ?? 0) > 0,
       layout,
     );
   }
