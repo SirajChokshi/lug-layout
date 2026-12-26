@@ -865,7 +865,6 @@ class GhostPartRow {
   filled = 0;
   fitBound = false;
   fitMatrices: InstancedBufferAttribute | null = null;
-  fitColors: InstancedBufferAttribute | null = null;
   fitColorIndices: InstancedBufferAttribute | null = null;
   fitAmber: InstancedBufferAttribute | null = null;
   materials: PlasticMaterials | null = null;
@@ -881,7 +880,6 @@ class GhostPartRow {
     readonly mirrored: number,
     readonly mesh: InstancedMesh,
     readonly matrices: InstancedBufferAttribute,
-    readonly colors: InstancedBufferAttribute | undefined,
     readonly colorIndices: InstancedBufferAttribute,
     readonly amber: InstancedBufferAttribute,
     readonly capacity: number,
@@ -1673,19 +1671,14 @@ function partMeshInOneBuffer(
   geometry: BufferGeometry,
   material: Material,
   capacity: number,
-  colored: boolean,
 ): ColorIndexedMesh {
-  const colorBytes = colored ? COLOR_CHANNELS * FLOAT_BYTES : 0;
-  const buffer = new ArrayBuffer(
-    capacity * (MATRIX4_FLOATS * FLOAT_BYTES + colorBytes + FLOAT_BYTES),
-  );
-  const colorsAt = capacity * MATRIX4_FLOATS * FLOAT_BYTES;
+  const buffer = new ArrayBuffer(capacity * (MATRIX4_FLOATS * FLOAT_BYTES + FLOAT_BYTES));
   const mesh = new ColorIndexedMesh(
     geometry,
     material,
     capacity,
     new InstancedBufferAttribute(
-      new Uint32Array(buffer, colorsAt + capacity * colorBytes, capacity),
+      new Uint32Array(buffer, capacity * MATRIX4_FLOATS * FLOAT_BYTES, capacity),
       1,
     ),
   );
@@ -1693,12 +1686,6 @@ function partMeshInOneBuffer(
     new Float32Array(buffer, 0, capacity * MATRIX4_FLOATS),
     MATRIX4_FLOATS,
   );
-  if (colored) {
-    mesh.instanceColor = new InstancedBufferAttribute(
-      new Float32Array(buffer, colorsAt, capacity * COLOR_CHANNELS),
-      COLOR_CHANNELS,
-    );
-  }
   return mesh;
 }
 
@@ -1706,12 +1693,10 @@ function orderedPartMesh(
   geometry: BufferGeometry,
   material: Material,
   capacity: number,
-  colored: boolean,
 ): ColorIndexedMesh {
-  const order = new TransparentInstanceOrder(capacity, colored);
+  const order = new TransparentInstanceOrder(capacity);
   const mesh = new ColorIndexedMesh(geometry, material, capacity, order.colorIndices);
   mesh.instanceMatrix = order.matrices;
-  if (order.colors) mesh.instanceColor = order.colors;
   mesh.transparentOrder = order;
   mesh.onBeforeRender = (_renderer, _scene, camera) => order.order(camera, mesh);
   return mesh;
@@ -1726,28 +1711,13 @@ function writePartInstances(
   page: InstancePage,
   start: number,
   count: number,
-  colored: boolean,
 ): void {
   const order = mesh.transparentOrder;
   if (order) {
-    order.bind(
-      page.matrices,
-      colored ? page.linearColors : undefined,
-      page.colorIndex,
-      start,
-      count,
-    );
+    order.bind(page.matrices, page.colorIndex, start, count);
     return;
   }
   copyRange(page.matrices, start * MATRIX4_FLOATS, count * MATRIX4_FLOATS, mesh.instanceMatrix);
-  if (colored && mesh.instanceColor) {
-    copyRange(
-      page.linearColors,
-      start * COLOR_CHANNELS,
-      count * COLOR_CHANNELS,
-      mesh.instanceColor,
-    );
-  }
   copyRange(page.colorIndex, start, count, mesh.instanceColorIndex);
 }
 
@@ -2308,13 +2278,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       const count = Math.max(rows.nearCount[row] ?? 0, rows.shellCount[row] ?? 0);
       const order = mesh.transparentOrder;
       if (order) {
-        order.bind(
-          record.maskedMatrices ?? page.matrices,
-          order.colors ? page.linearColors : undefined,
-          page.colorIndex,
-          start,
-          count,
-        );
+        order.bind(record.maskedMatrices ?? page.matrices, page.colorIndex, start, count);
         continue;
       }
       const matrices = mesh.instanceMatrix.array;
@@ -3604,17 +3568,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (!row || !row.fitBound) continue;
       row.fitBound = false;
       row.mesh.instanceMatrix = row.matrices;
-      if (row.colors) row.mesh.instanceColor = row.colors;
       (row.mesh as ColorIndexedMesh).recolor(row.colorIndices);
       showPieceStageAmber(row.mesh, row.amber);
       row.mesh.count = row.filled;
       fitInstancedSphere(row.mesh);
       row.fitMatrices?.dispose();
-      row.fitColors?.dispose();
       row.fitColorIndices?.dispose();
       row.fitAmber?.dispose();
       row.fitMatrices = null;
-      row.fitColors = null;
       row.fitColorIndices = null;
       row.fitAmber = null;
     }
@@ -3796,9 +3757,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     mesh.material = material;
     shadeBy(mesh, material);
     copyRange(page.matrices, start * MATRIX4_FLOATS, count * MATRIX4_FLOATS, found.matrices);
-    if (found.colors) {
-      copyRange(page.linearColors, start * COLOR_CHANNELS, count * COLOR_CHANNELS, found.colors);
-    }
     copyRange(page.colorIndex, start, count, found.colorIndices);
     writePieceStageAmber(mesh, found.amber, this.ghostMarks, start, count);
     mesh.count = count;
@@ -3864,17 +3822,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       new Float32Array(capacity * MATRIX4_FLOATS),
       MATRIX4_FLOATS,
     );
-    const colors =
-      kind === MESH_KIND_BODY
-        ? new InstancedBufferAttribute(new Float32Array(capacity * COLOR_CHANNELS), COLOR_CHANNELS)
-        : undefined;
     const colorIndices = new InstancedBufferAttribute(new Uint32Array(capacity), 1);
     const mesh = this.instancedMesh(
       this.partGeometry(this.detailedLevel, meshes, row),
       this.partMaterial(this.detailedLevel, meshes, row, this.ghostMaterials),
       capacity,
       matrices,
-      colors,
       colorIndices,
     );
     shareIdentityOnParent(mesh, holder);
@@ -3887,7 +3840,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       meshes.mirrored[row] ?? 0,
       mesh,
       matrices,
-      colors,
       colorIndices,
       new InstancedBufferAttribute(new Float32Array(capacity), 1),
       capacity,
@@ -4056,16 +4008,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private bindFitParts(row: GhostPartRow): void {
     const n = row.filled;
     const matrices = fitCopy(row.matrices, n);
-    const colors = row.colors ? fitCopy(row.colors, n) : null;
     const colorIndices = fitCopy(row.colorIndices, n);
     const amber = fitCopy(row.amber, n);
     row.fitMatrices = matrices;
-    row.fitColors = colors;
     row.fitColorIndices = colorIndices;
     row.fitAmber = amber;
     row.fitBound = true;
     row.mesh.instanceMatrix = matrices;
-    if (colors) row.mesh.instanceColor = colors;
     (row.mesh as ColorIndexedMesh).recolor(colorIndices);
     showPieceStageAmber(row.mesh, amber);
     row.mesh.count = 2 * n;
@@ -4132,7 +4081,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
           }
         }
         matrices.needsUpdate = true;
-        if (row.colors && row.fitColors) copyFitTwice(row.colors, row.fitColors, n);
         if (row.fitColorIndices) copyFitTwice(row.colorIndices, row.fitColorIndices, n);
         if (row.fitAmber) copyFitTwice(row.amber, row.fitAmber, n);
         fitInstancedSphere(row.mesh);
@@ -4852,21 +4800,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const count = Math.max(nearCount, shellCount);
     const firstLevel = nearCount > 0 ? this.detailedLevel : this.shellLevel(meshes, row);
     const geometry = this.partGeometry(firstLevel, meshes, row);
-    const colored = meshes.kind[row] === MESH_KIND_BODY;
     const material = this.partMaterial(firstLevel, meshes, row, materials);
     const mesh = this.pooledPartMesh(
       reusable?.takePart(meshes, row),
       geometry,
       material,
       count,
-      colored,
       this.rowMayBlend(meshes, row),
     );
     mesh.geometry = geometry;
     mesh.material = material;
     mesh.count = count;
     shadeBy(mesh, material);
-    writePartInstances(mesh, page, start, count, colored);
+    writePartInstances(mesh, page, start, count);
     const bounds = this.rowBounds;
     bounds.fitParts(page.matrices, start, count);
     if (!swaps) {
@@ -4920,7 +4866,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     geometry: BufferGeometry,
     material: MeshStandardNodeMaterial,
     count: number,
-    colored: boolean,
     blends: boolean,
   ): ColorIndexedMesh {
     if (
@@ -4933,8 +4878,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     taken?.dispose();
     const capacity = slimCapacity(taken ? taken.instanceMatrix.count : 0, count);
     const mesh = blends
-      ? orderedPartMesh(geometry, material, capacity, colored)
-      : partMeshInOneBuffer(geometry, material, capacity, colored);
+      ? orderedPartMesh(geometry, material, capacity)
+      : partMeshInOneBuffer(geometry, material, capacity);
     mesh.matrixAutoUpdate = false;
     shareIdentityOnParent(mesh, mesh);
     return mesh;
@@ -5026,12 +4971,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     material: MeshStandardNodeMaterial,
     count: number,
     matrices: InstancedBufferAttribute,
-    colors: InstancedBufferAttribute | undefined,
     colorIndices: InstancedBufferAttribute,
   ): ColorIndexedMesh {
     const mesh = new ColorIndexedMesh(geometry, material, count, colorIndices);
     mesh.instanceMatrix = matrices;
-    if (colors) mesh.instanceColor = colors;
     mesh.matrixAutoUpdate = false;
     shadeBy(mesh, material);
     return mesh;

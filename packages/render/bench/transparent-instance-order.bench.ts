@@ -16,7 +16,6 @@ const CAMERAS = 256;
 const ORBIT_STEP_RADIANS = 0.01;
 const EYE_DISTANCE_LDU = 1_500;
 const EYE_HEIGHT_LDU = 900;
-const COLOR_CHANNELS = 3;
 const SEED = 0x2545f491;
 
 function scattered(count: number): Float32Array {
@@ -56,12 +55,10 @@ geometry.computeBoundingSphere();
 const rows: string[] = [];
 for (const count of INSTANCE_COUNTS) {
   const source = scattered(count);
-  const colors = new Float32Array(count * COLOR_CHANNELS).fill(0.5);
-  const order = new TransparentInstanceOrder(count, true);
-  order.bind(source, colors, new Uint32Array(count), 0, count);
+  const order = new TransparentInstanceOrder(count);
+  order.bind(source, new Uint32Array(count), 0, count);
   const mesh = new InstancedMesh(geometry, material, count);
   mesh.instanceMatrix = order.matrices;
-  if (order.colors) mesh.instanceColor = order.colors;
   mesh.updateMatrixWorld();
   const label = `${count.toLocaleString("en-US")} instances`;
   rows.push(
