@@ -112,6 +112,28 @@ const inputs: CrosswalkInputs = {
     ["4125165i", facts("Sticker  1 x  4 Shell Logo", "Bricklink 2431pb044")],
     ["4188571a", facts("Sticker  1.9 x  1.9 with Santa Fe Super Chief Logo")],
     ["4188571z", facts("Plate  1 x  1 with Sticker Holder")],
+    ["4521703u", facts('Sticker  3.5 x  3.9 with "Town" Map')],
+    ["975", facts("~Minifig Arm Right (Obsolete)")],
+    [
+      "3818",
+      {
+        ...facts("Minifig Arm Right", "BrickLink 982"),
+        history: ["2009-05-28 [Eldar] Moved from 982"],
+      },
+    ],
+    ["2599", { ...facts("~Minifig Ski Pole (Obsolete)"), aliasOf: "90540" }],
+    ["90540", facts("Minifig Ski Pole", "BrickLink 90540")],
+    ["2446p50", facts("~Minifig Helmet Standard with Blue and Silver Spyrius Pattern (Obsolete)")],
+    [
+      "30124bp50",
+      {
+        ...facts(
+          "Minifig Helmet Standard with Blue and Silver Spyrius Pattern",
+          "Bricklink 2446pb07",
+        ),
+        history: ["2024-07-26 [MagFors] Original pattern made as 2446p50 by Damien Roux"],
+      },
+    ],
     ["2495", facts("Minifig Hand Truck")],
     ["2496", facts("Minifig Hand Truck Wheel")],
     ["2495c01", shortcut("Minifig Hand Truck (Complete)", ["2495", 16], ["2496", 0])],
@@ -172,7 +194,7 @@ const inputs: CrosswalkInputs = {
     ["25893", facts("~Tile Special (Obsolete)")],
     ["25893a", facts("Tile Special with Groove", "BrickLink 25893")],
   ]),
-  stickers: new Set(["4174735a", "4125165i", "4188571a", "6148328vc01"]),
+  stickers: new Set(["4174735a", "4125165i", "4188571a", "6148328vc01", "4521703u"]),
   inventoryColors: new Map([
     [
       "43822",
@@ -236,7 +258,10 @@ describe("crosswalk derivation", () => {
     const unsold = Object.entries(crosswalk.parts)
       .filter(([, part]) => part.notSoldAlone === true)
       .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
-    expect(unsold).toEqual([["ldraw:4188571a", null, null]]);
+    expect(unsold).toEqual([
+      ["ldraw:4188571a", null, null],
+      ["ldraw:4521703u", null, null],
+    ]);
     expect(crosswalk.parts["ldraw:4188571z"]).toBeUndefined();
   });
 
@@ -331,6 +356,34 @@ describe("crosswalk derivation", () => {
       },
     ]);
     expect(crosswalk.parts["ldraw:3816b"]?.rebrickable).toBe("3816");
+  });
+
+  it("leaves an obsolete file unmapped when the one current file with its title is of another number and nothing links them", () => {
+    expect(crosswalk.parts["ldraw:3818"]?.bricklink).toBe("982");
+    expect(crosswalk.parts["ldraw:975"]).toBeUndefined();
+  });
+
+  it("gives an obsolete file the ids of the current file with its title when it is an alias of that file or that file's history names it", () => {
+    expect([crosswalk.parts["ldraw:2599"], crosswalk.parts["ldraw:2446p50"]]).toEqual([
+      {
+        rebrickable: null,
+        bricklink: "90540",
+        via: { rebrickable: null, bricklink: "obsolete:90540" },
+      },
+      {
+        rebrickable: null,
+        bricklink: "2446pb07",
+        via: { rebrickable: null, bricklink: "obsolete:30124bp50" },
+      },
+    ]);
+  });
+
+  it("leaves a sticker with no id of its own not sold alone, whatever sheet its element number names", () => {
+    expect(crosswalk.parts["ldraw:4521703u"]).toMatchObject({
+      rebrickable: null,
+      bricklink: null,
+      notSoldAlone: true,
+    });
   });
 
   it("leaves an obsolete file unmapped when two current files share its number and title, or when its file isn't obsolete", () => {

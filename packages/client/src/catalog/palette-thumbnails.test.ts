@@ -160,3 +160,37 @@ it("draws a thumbnail whose first drawing crashed the import worker when it's as
     unhandled: [],
   });
 });
+
+it("draws only the rows still showing when their turn comes, and draws a row that left once it shows again", async () => {
+  const { thumbnails, renderer } = paletteOf([WALL, GATE, SHED], () => null);
+  thumbnails.request(WALL)();
+  thumbnails.request(GATE)();
+  thumbnails.request(GATE);
+  thumbnails.request(SHED);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(SHED)).toBe(true));
+  await settled();
+  const whileAway = [...thumbnails.snapshot().urls.keys()];
+  const drawingsWhileAway = renderer.drawings;
+
+  thumbnails.request(WALL);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(WALL)).toBe(true));
+
+  expect({ whileAway, drawingsWhileAway, drawings: renderer.drawings }).toEqual({
+    whileAway: [GATE, SHED],
+    drawingsWhileAway: 2,
+    drawings: 3,
+  });
+});
+
+it("draws while the pointer keeps moving", async () => {
+  vi.stubGlobal("addEventListener", (_type: string, moved: () => void) => {
+    moved();
+    setInterval(moved, 50).unref();
+  });
+  const { thumbnails } = paletteOf([WALL], () => null);
+  thumbnails.request(WALL);
+
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(WALL)).toBe(true), {
+    timeout: 500,
+  });
+});
