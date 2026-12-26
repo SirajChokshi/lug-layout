@@ -11503,7 +11503,7 @@ describe("adding a member's file to this world", () => {
     });
   }, 240_000);
 
-  it("holds the rest of a member's world whose part this app's catalog lacks, my own cottage with its own part included, places it at the cursor, and names the part it left behind, as opening the world does", async () => {
+  it("holds the rest of a member's world whose part this app's catalog lacks, my own cottage with its own part included, places it at the cursor, and names the part it left behind and the pieces two of its layouts had already left out, as opening the world does", async () => {
     const { editor, backend, container } = await startTrainImportingEditor();
     const repository = container.get(WORLD_REPOSITORY);
     const cottage = await importUserFile(
@@ -11524,16 +11524,26 @@ describe("adding a member's file to this world", () => {
         placement.x === 640 ? { ...placement, ref: "ldraw:3811m" } : placement,
       ),
     }));
+    const { manifest } = archive.value;
+    const leftOut = [
+      { layout: "my-station.mpd", name: "shed.ldr" },
+      { layout: "my-yard.mpd", name: "lamp.ldr" },
+      { layout: "my-station.mpd", name: "shed.ldr" },
+    ].map((piece) => ({ ...piece, reason: UNBUILT_YARD_EMPTY, x: 0, z: 0 }));
     const start = posesOf(editor);
 
     const added = await editor.addToWorld({
       name: exported.fileName,
-      bytes: repository.packArchive({ ...archive.value, shards }),
+      bytes: repository.packArchive({
+        ...archive.value,
+        manifest: { ...manifest, leftOut },
+        shards,
+      }),
     });
     const held = editor.snapshot().gesture?.kind;
     const said = saidLast(container.get(OUTCOMES));
     clickGround(editor, backend, 640, 6400);
-    const leftBehind = `${archive.value.manifest.name} is held without 1 placement this app can't load (3811m in Green).`;
+    const leftBehind = `${manifest.name} is held without 1 placement this app can't load (3811m in Green), 2 pieces already left out of my-station.mpd (shed.ldr ×2) and 1 piece already left out of my-yard.mpd (lamp.ldr).`;
 
     expect({
       added,
@@ -11547,7 +11557,7 @@ describe("adding a member's file to this world", () => {
       held: "paste",
       said: {
         status: "applied",
-        headline: `Holding "${archive.value.manifest.name}"`,
+        headline: `Holding "${manifest.name}"`,
         detail: leftBehind,
       },
       fileError: null,
@@ -13913,7 +13923,7 @@ function startServedEditor(storage: IDBFactory, locks?: IWorldLocks) {
   });
 }
 
-it("reports the pieces a user's layout leaves out in its import report, as a gap in the parts list and as plan issues where they would stand, and names them again when the world reopens", async () => {
+it("reports the pieces a user's layout leaves out in its import report, as a gap in the parts list and as plan issues where they would stand, and names them again when the world reopens or is added to another", async () => {
   const storage = new IDBFactory();
   const locks = new SharedWorldLocks();
   const saving = await startServedEditor(storage, locks);
@@ -13944,6 +13954,14 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   const reopened = await startServedEditor(storage, locks);
   const opened = shownNotice(reopened.editor);
   const openedReport = reopened.editor.snapshot().modelImport?.leftOut;
+  const file = await saving.editor.exportWorld();
+  const show = await startServedEditor(new IDBFactory());
+  await show.editor.addToWorld({ name: file.fileName, bytes: file.bytes });
+  const added = {
+    fileError: show.editor.snapshot().fileError,
+    note: show.editor.snapshot().fileNote,
+    said: saidLast(show.container.get(OUTCOMES))?.detail,
+  };
   const gaps = await leftOutGaps(saving);
   const [savedPlan] = saving.container.get(PLAN_SERVICE).plans();
   const reopenedGaps = await leftOutGaps(reopened, savedPlan?.id);
@@ -13963,6 +13981,8 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
 
   const sign = unbuiltYardPiece("sign.ldr", UNBUILT_YARD_EMPTY);
   const lamp = unbuiltYardPiece("lamp.ldr", UNBUILT_YARD_EMPTY);
+  const heldWithout =
+    "World 1 is held without 2 pieces already left out of my-unbuilt-yard.mpd (lamp.ldr, sign.ldr).";
   const expectedGaps = {
     planFile: planRecordsMissing("2 layout pieces that couldn't be placed"),
     plan: [
@@ -13981,6 +14001,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     placements,
     opened,
     openedReport,
+    added,
     apart: records.map(({ x, z }) => [x - (records[1]?.x ?? 0), z - (records[1]?.z ?? 0)]),
     gaps,
     reopenedGaps,
@@ -13990,6 +14011,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     placements: 1,
     opened: `"World 1" opened as a world: Left out: sign.ldr from my-unbuilt-yard.mpd: ${UNBUILT_YARD_EMPTY}; lamp.ldr from my-unbuilt-yard.mpd: ${UNBUILT_YARD_EMPTY}.`,
     openedReport: [sign, lamp],
+    added: { fileError: null, note: heldWithout, said: heldWithout },
     apart: [
       [-40.5, -500],
       [0, 0],
