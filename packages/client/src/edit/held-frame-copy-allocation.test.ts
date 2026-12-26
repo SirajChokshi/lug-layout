@@ -5,6 +5,8 @@ import type {
   LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
+  BundlePartsListener,
+  ImportProgressListener,
   ImportResult,
   LayoutPart,
   PlacementListener,
@@ -77,13 +79,32 @@ class RestCopyImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     if (!fileName.startsWith(COPY_PREFIX))
-      return this.inner.importText(fileName, text, lod, onPlaced);
+      return this.inner.importText(
+        fileName,
+        text,
+        lod,
+        onPlaced,
+        onProgress,
+        onBundleParts,
+        sourceSha256,
+      );
     this.copyImports++;
     switch (this.copy) {
       case "builds":
-        return this.inner.importText(fileName, text, lod, onPlaced);
+        return this.inner.importText(
+          fileName,
+          text,
+          lod,
+          onPlaced,
+          onProgress,
+          onBundleParts,
+          sourceSha256,
+        );
       case "refused":
         return Promise.reject(new Error(`${fileName}: this test refuses the rest copy`));
       case "neverFinishes":
@@ -119,8 +140,12 @@ class RestCopyImporter implements IModelImporter {
     return this.inner.rollingDiagnostics(partIds, lod);
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {

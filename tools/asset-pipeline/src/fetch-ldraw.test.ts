@@ -13,7 +13,7 @@ import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import type { OmrErratum, Palette, PaletteModel } from "@brr/schema/bundle";
+import type { OmrErratum, OmrLibraryPin, Palette, PaletteModel } from "@brr/schema/bundle";
 import {
   bundleRoots,
   droppedPins,
@@ -511,6 +511,16 @@ describe("verifyOmrErrata", () => {
     expect(await verifyOmrErrata({ errata: [plate] }, [station(STATION_SHA256)], roots)).toEqual(
       [],
     );
+    const library: OmrLibraryPin = {
+      source: SOURCE,
+      files: { [STATION_FILE]: { sha256: STATION_SHA256, bytes: STATION_TEXT.length } },
+    };
+    expect(await verifyOmrErrata({ errata: [plate] }, [], roots, library)).toEqual([]);
+    expect(
+      await verifyOmrErrata({ errata: [{ ...plate, sha256: "e".repeat(64) }] }, [], roots, library),
+    ).toEqual([
+      `erratum for station line 2 pins ${STATION_FILE} ${"e".repeat(64)}, but the OMR library pins ${STATION_FILE} ${STATION_SHA256}; re-check it against the new file`,
+    ]);
   });
 
   it("fails an erratum once its model is re-pinned, its evidence no longer reads as recorded, or it names no OMR model", async () => {
@@ -532,7 +542,7 @@ describe("verifyOmrErrata", () => {
     ).toEqual([
       `erratum for station line 2 pins ${STATION_FILE} ${STATION_SHA256}, but the palette pins ${STATION_FILE} ${repinned}; re-check it against the new file`,
       `erratum for station line 2 pins ${STATION_FILE} ${STATION_SHA256}, but the palette pins ${STATION_FILE} ${repinned}; re-check it against the new file`,
-      "erratum for garage line 2: no OMR model garage in the palette",
+      "erratum for garage line 2: no OMR model garage in the palette or the OMR library",
     ]);
     expect(
       await verifyOmrErrata({ errata: [staleTwin] }, [station(STATION_SHA256)], roots),
