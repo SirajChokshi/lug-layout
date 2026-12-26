@@ -3761,6 +3761,79 @@ it("draws translucent colours a user's own file defines in their own value, alph
 
 const LDCONFIG_CHROME_SILVER = 383;
 
+function drawnOwnColors(drawing: HeadlessBackend) {
+  return {
+    faces: drawing.partIds.flatMap((id, index) =>
+      isCustomPartId(id) ? drawing.drawnFaces(index) : [],
+    ),
+    studs: [...drawing.chunks.values()]
+      .flatMap(({ studs }) =>
+        Array.from(studs.colorIndex.subarray(0, studs.count), (index) => ({
+          ...drawing.drawnColor(index),
+          ...drawing.drawnLook(index),
+        })),
+      )
+      .toSorted((one, other) => one.srgb - other.srgb),
+  };
+}
+
+it("draws the faces and studs of a user's own part in the colours its file defines, on a code LDConfig gives a glow as on codes it lacks, draws a face in a code nobody defines in the part's own colour, and draws the same when the world is opened again", async () => {
+  const repository = new MemoryRepository();
+  const { editor, backend, manifest } = await startImportingEditor(() => repository);
+  const model = await importUserFile(
+    editor,
+    "my-sign-stand.mpd",
+    new TextEncoder().encode(
+      [
+        "0 FILE my-sign-stand.mpd",
+        "0 my-sign-stand.mpd, a user's own model",
+        `0 !COLOUR My_Pale_Green CODE ${GLOW_IN_DARK_OPAQUE} VALUE #C8E6A0 EDGE #5A6E46`,
+        "0 !COLOUR My_Smoke CODE 900 VALUE #635F52 EDGE #171316 ALPHA 160",
+        "0 !COLOUR My_Pearl CODE 901 VALUE #ABADAC EDGE #333333 PEARLESCENT",
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-sign.dat",
+        "0 FILE my-sign.dat",
+        "0 My sign, the user's own part",
+        `4 ${GLOW_IN_DARK_OPAQUE} -40 -80 0 40 -80 0 40 0 0 -40 0 0`,
+        "4 900 -40 -160 0 40 -160 0 40 -80 0 -40 -80 0",
+        "4 902 -40 -240 0 40 -240 0 40 -160 0 -40 -160 0",
+        `1 ${GLOW_IN_DARK_OPAQUE} -10 0 0 1 0 0 0 1 0 0 0 1 stud.dat`,
+        "1 901 10 0 0 1 0 0 0 1 0 0 0 1 stud.dat",
+        "",
+      ].join("\n"),
+    ),
+  );
+  await placer(editor, backend)(model, 0, 0);
+  await vi.waitFor(() => expect(repository.storedPlacements()).toBe(1));
+  const reopened = await startImportingEditor(() => repository);
+
+  expect(
+    manifest.colors.find((color) => color.code === GLOW_IN_DARK_OPAQUE)?.luminance,
+  ).toBeGreaterThan(0);
+  const drawn = {
+    faces: [null, { srgb: 0xc8e6a0, alpha: 255 }, { srgb: 0x635f52, alpha: 160 }],
+    studs: [
+      {
+        srgb: 0xabadac,
+        alpha: 255,
+        edgeSrgb: 0x333333,
+        finish: finishIndexOf("pearlescent"),
+        luminance: 0,
+      },
+      {
+        srgb: 0xc8e6a0,
+        alpha: 255,
+        edgeSrgb: expect.any(Number),
+        finish: finishIndexOf(undefined),
+        luminance: 0,
+      },
+    ],
+  };
+  expect(drawnOwnColors(backend)).toEqual(drawn);
+  await vi.waitFor(() => expect(drawnOwnColors(reopened.backend)).toEqual(drawn), {
+    timeout: 60_000,
+  });
+}, 120_000);
+
 it("draws colours a user's own file defines on codes LDConfig gives chrome or a glow in the plain look, never LDConfig's finish or glow", async () => {
   const { editor, backend, manifest } = await startImportingEditor();
   const model = await importUserFile(
