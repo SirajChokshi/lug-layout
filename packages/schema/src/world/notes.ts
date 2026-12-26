@@ -41,6 +41,10 @@ function twiceSignedArea(outline: ReadonlyArray<Readonly<StudPoint>>): bigint {
   return sum;
 }
 
+function wholeCorners(outline: ReadonlyArray<Readonly<StudPoint>>): boolean {
+  return outline.every((point) => point.every((ldu) => Number.isSafeInteger(ldu)));
+}
+
 function samePoint(a: Readonly<StudPoint>, b: Readonly<StudPoint>): boolean {
   return a[0] === b[0] && a[1] === b[1];
 }
@@ -57,7 +61,10 @@ const Outline = v.pipe(
   v.minLength(ZONE_VERTEX_MIN, `must have at least ${ZONE_VERTEX_MIN} corners`),
   v.maxLength(ZONE_VERTEX_MAX, `must have at most ${ZONE_VERTEX_MAX} corners`),
   v.check((outline) => noVertexTwiceInARow(outline), "repeats a corner back to back"),
-  v.check((outline) => twiceSignedArea(outline) !== 0n, "encloses no area"),
+  v.check(
+    (outline) => !wholeCorners(outline) || twiceSignedArea(outline) !== 0n,
+    "encloses no area",
+  ),
 );
 
 export const ZoneNoteV2 = v.strictObject(

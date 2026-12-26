@@ -76,6 +76,13 @@ export function decodeWorldSchemaVersion(
   return read.ok ? { ok: true, value: read.value.schemaVersion } : read;
 }
 
+const StatedFormat = v.looseObject({ format: v.string() });
+
+export function otherFormatStated(manifest: unknown): string | null {
+  const stated = decode(StatedFormat, manifest, MANIFEST_FILE);
+  return stated.ok && stated.value.format !== WORLD_FORMAT ? stated.value.format : null;
+}
+
 export const Ldu = v.config(
   v.pipe(
     v.number(),
