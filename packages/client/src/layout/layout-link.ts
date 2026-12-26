@@ -2661,6 +2661,7 @@ interface RampCall {
 interface ClientDrag {
   step: number;
   answers: number;
+  sentAnswers: number;
   parked: boolean;
   revision: number;
   readonly call: RampCall;
@@ -3300,6 +3301,7 @@ export class LayoutTrackEngine {
       const job: ClientDrag = {
         step: 0,
         answers: 0,
+        sentAnswers: 0,
         parked: false,
         revision: this.scene,
         call: copyRamp(call),
@@ -3345,6 +3347,8 @@ export class LayoutTrackEngine {
     const job = this.jobs.get(id);
     if (!job) return;
     job.answers++;
+    if (job.answers <= job.sentAnswers) return;
+    job.sentAnswers = job.answers;
     const words = this.mutate(TRACK_ENGINE.dragAnswer);
     words.push(id);
     words.push(job.answers);
