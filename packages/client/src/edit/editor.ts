@@ -23680,8 +23680,12 @@ export class Editor implements IEditor, IEditedWorld {
     imports: ReadonlyArray<ImportedFile>,
   ): ReadonlyArray<string> {
     const items = new Map(this.catalogItems.map((item) => [item.group, item.label]));
-    const files = new Map(imports.map((file) => [importRef(file.sha256), file.name]));
-    const label = (ref: string): string => items.get(ref) ?? files.get(ref) ?? ref;
+    const files = new Map(imports.map((file) => [file.sha256, file.name]));
+    const label = (ref: string): string => {
+      const sha256 = importedSha256(ref);
+      const file = sha256 === null ? undefined : files.get(sha256);
+      return items.get(ref) ?? file ?? this.unloadedPartName(ref);
+    };
     return consists.map(
       (consist) =>
         consist.name ??
