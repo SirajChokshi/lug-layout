@@ -379,15 +379,15 @@ describe("two trains on one line", () => {
         { cars: 1, edge: 2 * (pieces.length - 3) + 1, offsetLdu },
       ]);
       const sim = both.simulation;
-      const at = [0, 0];
+      const along = [0, 0];
       const speed = [0, 0];
       const step = (train: number): void => {
         const edge = sim.trainEdge[train] ?? 0;
         const passed = train === 0 ? edge >> 1 : pieces.length - 1 - (edge >> 1);
         const now = passed * pieceLdu + (sim.trainOffset[train] ?? 0);
-        const moved = (now - (at[train] ?? 0)) * SIM_TICK_HZ;
+        const moved = (now - (along[train] ?? 0)) * SIM_TICK_HZ;
         hardest[train] = Math.max(hardest[train] ?? 0, (speed[train] ?? 0) - moved);
-        at[train] = now;
+        along[train] = now;
         speed[train] = moved;
       };
       both.apply({ kind: "drive", train: 0, signedSpeedLduPerS: TOP_SPEED });
