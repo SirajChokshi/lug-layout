@@ -1201,7 +1201,7 @@ describe("unsaved edits after a failed save", () => {
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     await deleting.session.deleteWorld(id);
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     const placementsBefore = holding.edited.placements;
 
     const discarded = await holding.session.discardUnsavedEdits();
@@ -1321,7 +1321,7 @@ describe("unsaved edits after a failed save", () => {
       afterRetry,
       toldOtherTabs: told.mock.calls.map(([world]) => world),
       listed: (await reloaded.repository.list()).some((world) => world.id === id),
-    }).toEqual({ deleted: false, afterRetry: "failed", toldOtherTabs: [], listed: false });
+    }).toEqual({ deleted: false, afterRetry: "deleted", toldOtherTabs: [], listed: false });
   });
 });
 
@@ -2128,7 +2128,7 @@ describe("print sheet sets", () => {
       sheetSets: (await reloaded.repository.sheetSets(id)) ?? null,
     }).toEqual({
       deleted: false,
-      afterRetry: "failed",
+      afterRetry: "deleted",
       toldOtherTabs: [],
       listed: false,
       sheetSets: null,
@@ -2400,7 +2400,7 @@ describe("a world the user deleted", () => {
       openedTheSameWorld: true,
       deleted: true,
       told: DELETED_WORLD_TOLD,
-      afterRetry: { save: "failed", fileError: DELETED_WORLD_TOLD },
+      afterRetry: { save: "deleted", fileError: DELETED_WORLD_TOLD },
       listed: false,
     });
   });
@@ -2444,7 +2444,7 @@ describe("a world the user deleted", () => {
 
     const deleted = await deleting.session.deleteWorld(id);
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     await deleting.session.keepStoredWorld();
     const { manifest } = await deleting.repository.checkStored(id, []);
 
@@ -2504,7 +2504,7 @@ describe("a world the user deleted", () => {
 
       const deleted = await deleting.session.deleteWorld(id);
       holding.session.placementsEdited(holding.edited.place(1));
-      await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+      await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
       const afterEdit = {
         told: holding.session.view().fileError,
         unsavedEdits: holding.session.view().unsavedEdits,
@@ -2653,7 +2653,7 @@ describe("a world the user deleted", () => {
       .map((world) => world.id)
       .includes(id);
     holding.session.placementsEdited(holding.edited.place(2));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     await holding.session.keepStoredWorld();
     const afterTheHoldingTabsReload = (
       await (await sessionOnIndexedDb({ origin })).repository.list()
@@ -2823,7 +2823,7 @@ describe("a world the user deleted", () => {
     const next = deleting.session.view().world?.id;
     await sessionOnIndexedDb({ origin });
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     const toldOnSave = holding.session.view().fileError;
     await holding.session.keepStoredWorld();
     const reloaded = await sessionOnIndexedDb({ origin });
@@ -2911,8 +2911,8 @@ describe("a world the user deleted", () => {
     const deletingTabAtDelete = deleting.session.view();
     deleting.session.placementsEdited(deleting.edited.place(1));
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("deleted"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     const fresh = await sessionOnIndexedDb({ origin });
 
     expect({

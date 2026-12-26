@@ -28,7 +28,7 @@ function mayBeCleared(snapshot: ShellSnapshot): boolean {
   );
 }
 
-function saveGlance(save: WorldFileView["save"]): string {
+function saveGlance(save: Exclude<WorldFileView["save"], "deleted">): string {
   switch (save) {
     case "saving":
       return "Saving…";
@@ -121,19 +121,19 @@ export function WorldTitle({
   return (
     <div className="world-title" data-world-id={world.id ?? ""} data-save={world.save}>
       <span className="world-title-name">{world.name}</span>
-      {opening === null ? (
+      {opening !== null ? (
+        <span className="world-save" data-opening="1">
+          {opening.models === 0
+            ? "Opening"
+            : `Opening, ${opening.imported} of ${opening.models} models`}
+        </span>
+      ) : world.save === "deleted" ? null : (
         <span
           className={narrow && world.save === "saved" ? "world-save visually-hidden" : "world-save"}
           data-save={world.save}
           title={contentsText(world)}
         >
           {saveGlance(world.save)}
-        </span>
-      ) : (
-        <span className="world-save" data-opening="1">
-          {opening.models === 0
-            ? "Opening"
-            : `Opening, ${opening.imported} of ${opening.models} models`}
         </span>
       )}
       {world.save === "failed" && !savedElsewhere && (
