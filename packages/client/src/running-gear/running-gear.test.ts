@@ -516,6 +516,22 @@ describe("Running gear editor", () => {
     expect(editor.snapshot().dirty).toBe(true);
   });
 
+  it("has no vehicle chosen once the chosen one has left the rails, and has it and its unsaved edit again when it returns", async () => {
+    const locomotive = await gearSource("10133-1");
+    const flatbed = await gearSource("my-flatbed-wagon", fixtureBundleLoader());
+    const editor = new RunningGearEditor(new MemoryOverrideStore());
+    await editor.setModels([locomotive]);
+    editor.select(locomotive.sha256, 0);
+    editor.removeBogie(0);
+    const edited = editor.snapshot();
+    await editor.setModels([flatbed]);
+    const gone = editor.snapshot();
+    await editor.setModels([locomotive]);
+
+    expect({ selected: gone.selected, view: gone.view }).toEqual({ selected: null, view: null });
+    expect(editor.snapshot()).toEqual(edited);
+  });
+
   it("runs the detected gear and says so when IndexedDB is missing", async () => {
     expect(globalThis.indexedDB).toBeUndefined();
     const source = await gearSource("10133-1");
