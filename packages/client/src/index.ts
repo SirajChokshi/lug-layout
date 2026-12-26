@@ -214,6 +214,8 @@ export {
   placementKeyText,
   studPointText,
   roomOriginCentredOn,
+  mmRectFromWorld,
+  wallBounds,
   tableName,
   tableNeeds,
 } from "@brr/domain";

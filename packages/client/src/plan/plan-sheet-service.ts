@@ -6,6 +6,7 @@ import {
   regionOriginZ,
   rectsOverlap,
   studPointText,
+  wallBounds,
   type LduRect,
   type OutlineRing,
   type PlanIssue,
@@ -363,6 +364,7 @@ export class PlanSheetService implements IPlanSheetService {
     const region = plans.plans().find((plan) => plan.id === planId);
     if (!region) throw new Error(`no plan ${planId}`);
     const view = plans.regionView(planId);
+    const walls = wallBounds(region);
     const shapes = source.planSheetShapes();
     const issues = this.issuesToPrint(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
@@ -427,7 +429,7 @@ export class PlanSheetService implements IPlanSheetService {
       event: sheetEvent(this.events.event()),
       originX: regionOriginX(region),
       originZ: regionOriginZ(region),
-      room: view.room,
+      room: walls,
       rooms: region.footprint.rooms.map(({ rect }) => mmRectInWorld(region, rect)),
       tables: view.tables.map((table) => this.sheetTable(region, table)),
       obstacles: region.footprint.obstacles.map(({ name, rect, kind }) => ({
@@ -446,7 +448,7 @@ export class PlanSheetService implements IPlanSheetService {
       notes: source.planSheetNotes(),
       partsList: partsList === null ? null : sheetPartsList(planId, partsList),
       verdict: this.verdictOf(planId, unchecked, plans.issues(planId).length - issues.length, [
-        ...sheetProblems(issues, numberOf, sheetNameOf, view.room),
+        ...sheetProblems(issues, numberOf, sheetNameOf, walls),
         ...shortfallProblems(shortfalls),
       ]),
       tableShortfalls: shortfalls,

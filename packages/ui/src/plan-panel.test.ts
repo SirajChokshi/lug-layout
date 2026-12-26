@@ -204,6 +204,74 @@ it("commits a typed table size on Enter or blur, keeps the typed text while the 
   ]);
 });
 
+it("shows and takes a table's distance from the left and back walls by the plan's rooms, so a table dropped past the walls and put back reads as it did, a typed distance reads back as typed with no other table moved; a plan with no rooms reads from its own edges", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 4096,
+    roomDepthMm: 4096,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const hall = { x: 0, z: 0, width: 4096, depth: 4096 };
+  const roomId = plans.addVenueItem(planId, "rooms", { name: "Room 1", rect: hall });
+  const tableId = plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 64, z: 64, width: 1024, depth: 512 },
+    heightMm: 750,
+  });
+  const beside = plans.addTable(planId, {
+    name: "Table 2",
+    rect: { x: 2048, z: 1024, width: 1024, depth: 512 },
+    heightMm: 750,
+  });
+  renderPanel(container);
+  const from = (wall: string, id = tableId) => namedField(`${id}-${wall}-cm`).value;
+  const read = () => [from("x"), from("z"), from("x", beside), from("z", beside)];
+  const inWorld = () => plans.regionView(planId).tables.map(({ surface }) => surface);
+  const [start, besideStart] = inWorld();
+  if (!start) throw new Error("the plan has no table");
+
+  const seen = { drawn: read(), past: [""], putBack: [""], typed: [""], noRooms: [""] };
+  act(() =>
+    plans.placeTable(planId, tableId, {
+      minX: start.minX - 320,
+      minZ: start.minZ - 320,
+      maxX: start.maxX - 320,
+      maxZ: start.maxZ - 320,
+    }),
+  );
+  seen.past = read();
+  act(() => plans.placeTable(planId, tableId, start));
+  seen.putBack = read();
+  expect(inWorld()).toEqual([start, besideStart]);
+  for (const [name, value] of [
+    [`${tableId}-x-cm`, "100"],
+    [`${tableId}-z-studs`, "25"],
+  ] as const) {
+    fireEvent.change(namedField(name), { target: { value } });
+    fireEvent.keyDown(namedField(name), { key: "Enter" });
+  }
+  seen.typed = read();
+  const [typed, besideTyped] = inWorld();
+  act(() => plans.removeVenueItem(planId, "rooms", roomId));
+  seen.noRooms = read();
+
+  expect(seen).toEqual({
+    drawn: ["6.4", "6.4", "204.8", "102.4"],
+    past: ["-6.4", "-6.4", "204.8", "102.4"],
+    putBack: ["6.4", "6.4", "204.8", "102.4"],
+    typed: ["100", "20", "204.8", "102.4"],
+    noRooms: ["125.6", "45.6", "230.4", "128"],
+  });
+  expect([typed?.minX, typed?.minZ, besideTyped]).toEqual([
+    lduFromMm(1000),
+    lduFromMm(200),
+    besideStart,
+  ]);
+});
+
 it("names the field a new table type is refused for, and keeps a library table's size and height to its type while it still moves", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
