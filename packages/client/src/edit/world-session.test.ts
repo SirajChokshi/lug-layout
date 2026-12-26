@@ -4322,6 +4322,84 @@ describe("a reopened world whose unplaced models are still loading", () => {
   });
 });
 
+it("says how many named versions stay in this browser when a world that has some is exported, and nothing when it has none", async () => {
+  const { session, container } = await sessionOnIndexedDb();
+  const outcomes = container.get(OUTCOMES);
+  const saidOnExport = async () => {
+    (await session.exportWorld()).delivered();
+    return latestSaid(outcomes);
+  };
+
+  const withNone = await saidOnExport();
+  await session.saveVersion("Spring show");
+  const withOne = await saidOnExport();
+  await session.saveVersion("Autumn show");
+  const withTwo = await saidOnExport();
+  await session.newWorld("Other");
+  const withNoneAgain = await saidOnExport();
+
+  const headline = 'Exported "World 1" to World-1.brr.zip';
+  expect({ withNone, withOne, withTwo, withNoneAgain }).toEqual({
+    withNone: { status: "applied", headline, detail: null },
+    withOne: {
+      status: "applied",
+      headline,
+      detail: "its named version stays in this browser",
+    },
+    withTwo: {
+      status: "applied",
+      headline,
+      detail: "its 2 named versions stay in this browser",
+    },
+    withNoneAgain: {
+      status: "applied",
+      headline: 'Exported "Other" to Other.brr.zip',
+      detail: null,
+    },
+  });
+});
+
+it("counts the named versions of a listed world, open or not", async () => {
+  const { session } = await sessionOnIndexedDb();
+  const id = session.view().world?.id ?? "";
+  await session.saveVersion("Spring show");
+  await session.saveVersion("Autumn show");
+  const whileOpen = await session.versionCount(id);
+  await session.newWorld("Other");
+
+  expect({
+    whileOpen,
+    whileClosed: await session.versionCount(id),
+    other: await session.versionCount(session.view().world?.id ?? ""),
+  }).toEqual({ whileOpen: 2, whileClosed: 2, other: 0 });
+});
+
+it("reports the stored named versions on export, and still exports when they can't be read", async () => {
+  const { session, repository, container } = await sessionOnIndexedDb();
+  const outcomes = container.get(OUTCOMES);
+  const id = session.view().world?.id ?? "";
+  await repository.saveVersion(id, "Saved in another tab");
+  (await session.exportWorld()).delivered();
+  const stored = latestSaid(outcomes)?.detail;
+
+  const reading = vi.spyOn(repository, "versions").mockRejectedValue(new Error("can't read"));
+  try {
+    const count = await session.versionCount(id);
+    (await session.exportWorld()).delivered();
+    expect({ stored, count, unreadable: latestSaid(outcomes) }).toEqual({
+      stored: "its named version stays in this browser",
+      count: null,
+      unreadable: {
+        status: "applied",
+        headline: 'Exported "World 1" to World-1.brr.zip',
+        detail: "any named versions it has stay in this browser",
+      },
+    });
+  } finally {
+    reading.mockRestore();
+  }
+});
+
 const SHOW: WorldHeader = {
   name: "Show",
   bundleVersion: "test",

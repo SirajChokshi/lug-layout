@@ -357,6 +357,13 @@ function WorldRename({
   );
 }
 
+function deletePrompt(name: string, versions: number | null): string {
+  if (versions === 0) return `Delete "${name}"?`;
+  if (versions === null) return `Delete "${name}" and any named versions it has?`;
+  const going = versions === 1 ? "named version" : `${versions} named versions`;
+  return `Delete "${name}" and its ${going}?`;
+}
+
 function WorldRow({
   editor,
   item,
@@ -373,8 +380,16 @@ function WorldRow({
   readonly onOpened: () => void;
 }) {
   const [renaming, setRenaming] = useState(false);
-  const onDelete = (): void => {
-    if (window.confirm(`Delete "${item.name}"?`)) void editor.deleteWorld(item.id);
+  const deleting = useRef(false);
+  const onDelete = async (): Promise<void> => {
+    if (deleting.current) return;
+    deleting.current = true;
+    try {
+      const versions = await editor.versionCount(item.id);
+      if (window.confirm(deletePrompt(item.name, versions))) await editor.deleteWorld(item.id);
+    } finally {
+      deleting.current = false;
+    }
   };
   return (
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
@@ -419,7 +434,7 @@ function WorldRow({
         >
           Rename
         </button>
-        <button type="button" disabled={disabled} onClick={onDelete}>
+        <button type="button" disabled={disabled} onClick={() => void onDelete()}>
           Delete
         </button>
       </span>
