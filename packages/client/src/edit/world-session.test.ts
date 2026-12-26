@@ -793,14 +793,32 @@ const SAVES_ITSELF =
 
 describe("a save the browser refuses because the site's storage is full", () => {
   it("frees the cached part files and model bakes, which download or bake again, and saves the world on a second try", async () => {
-    const { session, repository, assets, bakes } = await sessionWithFullStorage(1);
+    const offlineDeleted: string[] = [];
+    vi.stubGlobal("caches", {
+      delete: async (name: string) => {
+        offlineDeleted.push(name);
+        return true;
+      },
+    });
+    try {
+      const { session, repository, assets, bakes } = await sessionWithFullStorage(1);
 
-    expect({
-      save: session.view().world?.save,
-      stored: repository.storedPlacements(),
-      cleared: [assets.cleared, bakes.cleared],
-      fileError: session.view().fileError,
-    }).toEqual({ save: "saved", stored: 1, cleared: [1, 1], fileError: null });
+      expect({
+        save: session.view().world?.save,
+        stored: repository.storedPlacements(),
+        cleared: [assets.cleared, bakes.cleared],
+        offlineDeleted,
+        fileError: session.view().fileError,
+      }).toEqual({
+        save: "saved",
+        stored: 1,
+        cleared: [1, 1],
+        offlineDeleted: ["brr-offline-data"],
+        fileError: null,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("says the world is saved once the next change stores the edits a full storage refused, in place of the refusal", async () => {
