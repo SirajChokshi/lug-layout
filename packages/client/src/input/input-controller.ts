@@ -7,6 +7,7 @@ import {
   type TwoFingerGesture,
 } from "../camera/two-finger-touch.ts";
 import type { PlacementKey } from "@brr/domain";
+import { STUD_LDU } from "@brr/math";
 import {
   closesOverlay,
   commandBlocker,
@@ -31,7 +32,7 @@ import {
 } from "../commands/editor-commands.ts";
 import type { IHotbar } from "../commands/hotbar.ts";
 import type { KeyInput } from "../commands/key-chord.ts";
-import type { IEditor, LayoutEditIntent } from "../edit/editor.ts";
+import type { EditorSnapshot, IEditor, LayoutEditIntent } from "../edit/editor.ts";
 import { holdPlacementModeOverride } from "../edit/placement-mode.ts";
 import { tableCursor, type TableCursor } from "../edit/table-tool.ts";
 import type { IOutcomes } from "../outcomes/outcome-channel.ts";
@@ -74,7 +75,10 @@ export interface PointerInput {
   readonly view: ScreenRect;
 }
 
-export type DragKind = "click" | "extend" | "orbit" | "pan" | "tool" | "box" | "move";
+export type DragKind = "click" | "extend" | "orbit" | "pan" | "tool" | "box" | "move" | "preview";
+
+export type TouchPlacement = "preview" | "fill" | null;
+export type TouchDirection = "left" | "right" | "up" | "down";
 
 export type InputMode = "edit" | "play" | "overlay";
 
@@ -95,6 +99,7 @@ export interface InputSnapshot {
   readonly spaceHeld: boolean;
   readonly marquee: Marquee | null;
   readonly tableCursor: TableCursor | null;
+  readonly touchPlacement: TouchPlacement;
 }
 
 export interface InputShell {
@@ -130,6 +135,10 @@ export interface IInputController {
   pinch(scaleRatio: number): void;
   doubleClick(pointer: PointerInput): void;
   run(id: RunnableCommandId, eventTimeMs: number): void;
+  confirmTouchPlacement(eventTimeMs: number): void;
+  cancelTouchPlacement(): void;
+  adjustTouchPlacement(direction: TouchDirection): void;
+  toggleTouchFill(): void;
   pickPlacement(key: PlacementKey): void;
   noteKeyboardActivation(): void;
   forgetKeyboardActivation(): void;
@@ -159,6 +168,23 @@ interface Drag {
   lastNdcX: number;
   lastNdcY: number;
   moved: boolean;
+  readonly touchPlacement: "preview" | "fill" | null;
+  readonly holdSerial: number;
+}
+
+const TOUCH_DIRECTIONS: Readonly<Record<TouchDirection, readonly [number, number]>> = {
+  left: [-1, 0],
+  right: [1, 0],
+  up: [0, -1],
+  down: [0, 1],
+};
+
+export function holdsTouchPlacement(snapshot: EditorSnapshot): boolean {
+  return (
+    !snapshot.readOnly &&
+    snapshot.opening === null &&
+    (holdsPart(snapshot) || (snapshot.mode === "select" && snapshot.gesture?.kind === "paste"))
+  );
 }
 
 function marqueeOf(drag: Drag, clientX: number, clientY: number): Marquee {
@@ -184,7 +210,12 @@ export class InputController implements IInputController {
     spaceHeld: false,
     marquee: null,
     tableCursor: null,
+    touchPlacement: null,
   };
+  private touchHold = -1;
+  private touchMode: EditorSnapshot["mode"] = "select";
+  private touchWorld: string | null = null;
+  private touchCommit: EditorSnapshot | null = null;
   private shell: InputShell | null = null;
   private drag: Drag | null = null;
   private altDown = false;
@@ -208,6 +239,7 @@ export class InputController implements IInputController {
     this.holdSerial = editor.snapshot().holdSerial;
     editor.followKeyboardPicks(() => this.keyboardPick);
     editor.subscribe(() => this.heldChanged());
+    editor.subscribe(() => this.syncTouchPlacement());
     const view: TwoFingerCamera = {
       twoFingerMove: (move) => this.moveFingers(move),
       orbitRequest: (request) => this.camera.orbitRequest(request),
@@ -260,7 +292,8 @@ export class InputController implements IInputController {
       next.drag === state.drag &&
       next.spaceHeld === state.spaceHeld &&
       next.marquee === state.marquee &&
-      next.tableCursor === state.tableCursor
+      next.tableCursor === state.tableCursor &&
+      next.touchPlacement === state.touchPlacement
     ) {
       return;
     }
@@ -514,12 +547,125 @@ export class InputController implements IInputController {
     return "click";
   }
 
+  private touchPlacementFor(pointer: PointerInput): "preview" | "fill" | null {
+    if (
+      !pointer.touch ||
+      this.dragKindFor(pointer) !== "click" ||
+      this.playing() ||
+      this.viewing() ||
+      !holdsTouchPlacement(this.editor.snapshot())
+    ) {
+      return null;
+    }
+    return this.state.touchPlacement === "fill" ? "fill" : "preview";
+  }
+
+  private rememberTouchPlacement(kind: "preview" | "fill"): void {
+    const snapshot = this.editor.snapshot();
+    this.touchHold = snapshot.holdSerial;
+    this.touchMode = snapshot.mode;
+    this.touchWorld = snapshot.world?.id ?? null;
+    this.publish({ touchPlacement: kind });
+  }
+
+  private showTouchPlacement(pointer: PointerInput): void {
+    this.editor.releaseKeyboard();
+    if (this.editor.previewTouchPlacement(pointer.ndcX, pointer.ndcY)) {
+      this.rememberTouchPlacement("preview");
+    } else {
+      this.publish({ touchPlacement: null });
+    }
+  }
+
+  private syncTouchPlacement(): void {
+    const current = this.state.touchPlacement;
+    if (current === null) return;
+    const snapshot = this.editor.snapshot();
+    if (
+      !holdsTouchPlacement(snapshot) ||
+      snapshot.holdSerial !== this.touchHold ||
+      snapshot.mode !== this.touchMode ||
+      (snapshot.world?.id ?? null) !== this.touchWorld ||
+      this.playing() ||
+      this.viewing()
+    ) {
+      this.touchCommit = null;
+      this.publish({ touchPlacement: null });
+      this.editor.clearTouchPlacement();
+      return;
+    }
+    const before = this.touchCommit;
+    if (before !== null && !this.editor.touchPlacementPending()) {
+      this.touchCommit = null;
+      if (
+        snapshot.history !== before.history ||
+        snapshot.placements !== before.placements ||
+        snapshot.lastUse !== before.lastUse
+      ) {
+        this.publish({ touchPlacement: null });
+        this.editor.clearTouchPlacement();
+      }
+    }
+  }
+
+  confirmTouchPlacement(eventTimeMs: number): void {
+    if (
+      this.state.touchPlacement !== "preview" ||
+      this.touchCommit !== null ||
+      this.drag !== null ||
+      this.playing() ||
+      this.viewing()
+    ) {
+      return;
+    }
+    const before = this.editor.snapshot();
+    this.touchCommit = before;
+    const result = this.editor.confirmTouchPlacement(eventTimeMs);
+    if (result === "waiting") {
+      this.touchCommit = before;
+      return;
+    }
+    this.touchCommit = null;
+    if (result === "placed") this.publish({ touchPlacement: null });
+  }
+
+  cancelTouchPlacement(): void {
+    this.touchCommit = null;
+    this.publish({ touchPlacement: null });
+    this.editor.cancelGesture();
+    if (this.editor.snapshot().mode !== "select") this.editor.chooseItem(null);
+    this.editor.clearTouchPlacement();
+  }
+
+  adjustTouchPlacement(direction: TouchDirection): void {
+    if (this.state.touchPlacement !== "preview" || this.touchCommit !== null) return;
+    const [right, down] = TOUCH_DIRECTIONS[direction];
+    const { x, z } = this.camera.groundDirection(right, down);
+    const dx = Math.abs(x) >= Math.abs(z) ? Math.sign(x) * STUD_LDU + 0 : 0;
+    const dz = Math.abs(x) >= Math.abs(z) ? 0 : Math.sign(z) * STUD_LDU + 0;
+    this.editor.adjustTouchPlacement(dx, dz);
+  }
+
+  toggleTouchFill(): void {
+    if (this.drag !== null || this.touchCommit !== null) return;
+    if (this.state.touchPlacement === "fill") {
+      this.publish({ touchPlacement: null });
+      this.editor.clearTouchPlacement();
+      return;
+    }
+    if (this.editor.snapshot().mode !== "place") return;
+    this.editor.clearTouchPlacement();
+    this.rememberTouchPlacement("fill");
+  }
+
   pointerDown(pointer: PointerInput): boolean {
     const { button } = pointer;
     if (button !== LEFT_BUTTON && button !== MIDDLE_BUTTON && button !== RIGHT_BUTTON) return false;
     if (pointer.touch && this.ignoresTouch(pointer.pointerId)) return false;
     if (pointer.touch && this.drag?.touch === true) return this.secondFinger(this.drag, pointer);
+    if (!pointer.touch) this.releaseTouchPlacement();
     const kind = this.dragKindFor(pointer);
+    const touchPlacement = this.touchPlacementFor(pointer);
     const { ndcX, ndcY } = pointer;
     const pending = pointer.touch;
     const toolDrag =
@@ -543,6 +689,8 @@ export class InputController implements IInputController {
       lastNdcX: ndcX,
       lastNdcY: ndcY,
       moved: false,
+      touchPlacement,
+      holdSerial: this.editor.snapshot().holdSerial,
     };
     this.publish({ drag: this.drag.kind });
     return true;
@@ -592,8 +740,19 @@ export class InputController implements IInputController {
     this.publish({ drag: null });
   }
 
+  private releaseTouchPlacement(): void {
+    if (this.state.touchPlacement === null) return;
+    this.touchCommit = null;
+    this.publish({ touchPlacement: null });
+    this.editor.clearTouchPlacement();
+  }
+
   private settleTouch(active: Drag): void {
     active.pending = false;
+    if (active.touchPlacement === "preview") {
+      active.kind = "preview";
+      return;
+    }
     if (active.kind !== "click" || this.playing() || this.viewing()) return;
     this.editor.pointerMove(active.startNdcX, active.startNdcY);
     if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
@@ -651,10 +810,31 @@ export class InputController implements IInputController {
     }
     if (this.ignoredTouches.has(pointer.pointerId)) return;
     const { ndcX, ndcY } = pointer;
+    const active = this.drag?.pointerId === pointer.pointerId ? this.drag : null;
+    if (active?.touchPlacement === "preview") {
+      this.lastNdcX = ndcX;
+      this.lastNdcY = ndcY;
+      if (
+        !active.moved &&
+        Math.hypot(pointer.clientX - active.startX, pointer.clientY - active.startY) > CLICK_SLOP_PX
+      ) {
+        active.moved = true;
+        this.settleTouch(active);
+      }
+      active.lastX = pointer.clientX;
+      active.lastY = pointer.clientY;
+      active.lastNdcX = ndcX;
+      active.lastNdcY = ndcY;
+      if (active.moved && this.touchGestureCurrent(active)) {
+        this.showTouchPlacement(pointer);
+        this.publish({ drag: "preview", marquee: null });
+      }
+      return;
+    }
+    if (!pointer.touch) this.releaseTouchPlacement();
     this.editor.releaseKeyboard();
     this.lastNdcX = ndcX;
     this.lastNdcY = ndcY;
-    const active = this.drag?.pointerId === pointer.pointerId ? this.drag : null;
     if (active) {
       const crossing =
         !active.moved &&
@@ -699,6 +879,23 @@ export class InputController implements IInputController {
       this.abandonDrag(finished.kind);
       return;
     }
+    if (finished.touchPlacement !== null) {
+      if (!this.touchGestureCurrent(finished)) return;
+      if (finished.touchPlacement === "preview" || !finished.moved) {
+        this.showTouchPlacement(pointer);
+        return;
+      }
+      if (finished.kind === "tool") {
+        if (this.editor.endTouchFill(pointer.ndcX, pointer.ndcY, pointer.timeStampMs)) {
+          this.rememberTouchPlacement("preview");
+        } else {
+          this.releaseTouchPlacement();
+        }
+        return;
+      }
+      this.showTouchPlacement(pointer);
+      return;
+    }
     if (finished.pending) this.settleTouch(finished);
     const { ndcX, ndcY, timeStampMs } = pointer;
     if (finished.kind === "tool") {
@@ -719,12 +916,24 @@ export class InputController implements IInputController {
     else this.editor.click(ndcX, ndcY, timeStampMs);
   }
 
+  private touchGestureCurrent(drag: Drag): boolean {
+    const snapshot = this.editor.snapshot();
+    return (
+      holdsTouchPlacement(snapshot) &&
+      snapshot.holdSerial === drag.holdSerial &&
+      this.touchCommit === null &&
+      !this.playing() &&
+      !this.viewing()
+    );
+  }
+
   private abandonDrag(kind: DragKind): void {
     if (kind === "tool") this.editor.dragCancel();
     else if (kind === "box" || kind === "move") this.editor.cancelGesture();
   }
 
   pointerLeave(): void {
+    if (this.state.touchPlacement === "preview") return;
     this.editor.pointerLeave();
   }
 
@@ -744,7 +953,9 @@ export class InputController implements IInputController {
   pinch(scaleRatio: number): void {
     if (this.twoFingers.active) return;
     this.pinchView(scaleRatio, this.lastNdcX, this.lastNdcY);
-    this.editor.pointerMove(this.lastNdcX, this.lastNdcY);
+    if (this.state.touchPlacement !== "preview") {
+      this.editor.pointerMove(this.lastNdcX, this.lastNdcY);
+    }
   }
 
   doubleClick(pointer: PointerInput): void {

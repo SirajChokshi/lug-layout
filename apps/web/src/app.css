@@ -4319,3 +4319,130 @@ footer a {
 .train-rename-form button {
   width: auto;
 }
+
+.touch-placement {
+  --touch-placement-target: 40px;
+  position: fixed;
+  z-index: var(--layer-chip);
+  right: var(--centre-right);
+  bottom: var(--footer-clearance);
+  left: var(--centre-left);
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--space-2);
+  max-width: 600px;
+  margin-inline: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--border-chrome);
+  border-radius: var(--radius-lg);
+  background: var(--surface-panel-solid);
+  box-shadow: var(--elevation-2);
+  color: var(--text-primary);
+  font-size: var(--text-small);
+  touch-action: manipulation;
+}
+
+.touch-placement-status {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  min-width: 0;
+  margin: 0;
+  line-height: var(--leading-body);
+}
+
+.touch-placement-status strong {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.touch-placement-status span {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.touch-placement[data-tone="warn"] .touch-placement-status span {
+  color: var(--status-danger);
+  white-space: normal;
+}
+
+.touch-placement-controls,
+.touch-placement-adjust,
+.touch-placement-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.touch-placement-controls {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.touch-placement-adjust {
+  flex: 1 0 100%;
+}
+
+.touch-placement-actions {
+  flex: 1 1 auto;
+}
+
+.touch-placement button {
+  min-width: var(--touch-placement-target);
+  min-height: var(--touch-placement-target);
+  padding-inline: var(--space-3);
+  white-space: nowrap;
+}
+
+.touch-placement-adjust button {
+  flex: 1 1 0;
+}
+
+.touch-placement-confirm {
+  flex: 1 1 auto;
+}
+
+.editor:has(.touch-placement) .hotbar-dock,
+.editor:has(.touch-placement) .placement-chip,
+.editor[data-layout="narrow"][data-drawer] .touch-placement {
+  display: none;
+}
+
+.editor:has(.touch-placement) .tool-outcome-overlay {
+  bottom: calc(var(--footer-clearance) + var(--touch-placement-block, 0px) + var(--space-2));
+}
+
+@media (max-height: 500px) and (min-width: 701px) {
+  .touch-placement {
+    display: flex;
+    align-items: center;
+    max-width: none;
+  }
+
+  .touch-placement-status {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .touch-placement-status strong,
+  .touch-placement-status span {
+    flex: none;
+    max-width: 100%;
+  }
+
+  .touch-placement-controls {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  .touch-placement-adjust {
+    flex: none;
+  }
+}
