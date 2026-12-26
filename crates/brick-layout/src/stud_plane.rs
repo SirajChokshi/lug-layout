@@ -2,12 +2,15 @@ use std::ops::RangeInclusive;
 
 use rustc_hash::FxHashMap;
 
+use crate::live_keys::entry_reusing_dead;
+
 const TILE_SHIFT: i32 = 6;
 const TILE: i32 = 1 << TILE_SHIFT;
 const TILE_MASK: i32 = TILE - 1;
-const TILE_CELLS: usize = (TILE * TILE) as usize;
+const TILE_ROWS: usize = TILE as usize;
+const TILE_CELLS: usize = TILE_ROWS * TILE_ROWS;
 const WORD_BITS: i32 = 64;
-const MAX_STACKED: u8 = u8::MAX;
+const MAX_STACKED: usize = u8::MAX as usize;
 const GROWTH_MARGIN_TILES: i32 = 2;
 const MAX_GRID_TILES: i64 = 1 << 20;
 const NO_TILE: u32 = u32::MAX;
@@ -51,8 +54,9 @@ pub struct StudPlane {
     slot_of: Vec<u32>,
     outlying: FxHashMap<(i32, i32), u32>,
     rows: Vec<u64>,
-    counts: Vec<u8>,
+    homes: Vec<[i32; 2]>,
     fill: Vec<u32>,
+    empty_tiles: usize,
     owners: Vec<TileOwners>,
     spare_cells: Vec<Box<[i32]>>,
     stacks: FxHashMap<u32, Vec<i32>>,
@@ -75,8 +79,9 @@ impl StudPlane {
             slot_of: Vec::new(),
             outlying: FxHashMap::default(),
             rows: Vec::new(),
-            counts: Vec::new(),
+            homes: Vec::new(),
             fill: Vec::new(),
+            empty_tiles: 0,
             owners: Vec::new(),
             spare_cells: Vec::new(),
             stacks: FxHashMap::default(),
@@ -84,18 +89,19 @@ impl StudPlane {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.empty_tiles == self.fill.len()
+    }
+
     pub fn add(&mut self, cell_x: i32, cell_z: i32, owner: i32) -> Result<(), PlaneError> {
         let slot = self.ensure_tile(cell_x >> TILE_SHIFT, cell_z >> TILE_SHIFT);
         let local = local_cell(cell_x, cell_z);
-        let at = slot as usize * TILE_CELLS + local;
-        let stacked = self.counts[at];
+        let stacked = self.stacked_at(slot, local);
         if stacked == MAX_STACKED {
             return Err(PlaneError::TooManyStacked { cell_x, cell_z });
         }
         self.own(slot, local, stacked, owner);
-        self.counts[at] = stacked + 1;
-        self.rows[slot as usize * TILE as usize + (cell_z & TILE_MASK) as usize] |=
-            1u64 << (cell_x & TILE_MASK);
+        self.rows[row_of(slot, local)] |= bit_of(local);
         self.reach = Some(match self.reach {
             None => Reach {
                 min_x: cell_x,
@@ -119,30 +125,28 @@ impl StudPlane {
         let stacked = if slot == NO_TILE {
             0
         } else {
-            self.counts[slot as usize * TILE_CELLS + local]
+            self.stacked_at(slot, local)
         };
         if stacked == 0 {
             return Err(PlaneError::NothingToRemove { cell_x, cell_z });
         }
         self.disown(slot, local, stacked, owner)?;
-        self.counts[slot as usize * TILE_CELLS + local] = stacked - 1;
         if stacked == 1 {
-            self.rows[slot as usize * TILE as usize + (cell_z & TILE_MASK) as usize] &=
-                !(1u64 << (cell_x & TILE_MASK));
+            self.rows[row_of(slot, local)] &= !bit_of(local);
+        }
+        if self.is_empty() {
+            self.reach = None;
         }
         Ok(())
     }
 
-    pub fn clear(&mut self) {
-        self.rows.fill(0);
-        self.counts.fill(0);
-        self.fill.fill(0);
-        for tile in 0..self.owners.len() {
-            self.vacate(tile);
+    fn stacked_at(&self, slot: u32, local: usize) -> usize {
+        if self.rows[row_of(slot, local)] & bit_of(local) == 0 {
+            return 0;
         }
-        for stack in self.stacks.values_mut() {
-            stack.clear();
-        }
+        self.stacks
+            .get(&stack_key(slot, local))
+            .map_or(1, |stack| stack.len().max(1))
     }
 
     pub fn owner_at(&self, cell_x: i32, cell_z: i32) -> CellOwner {
@@ -150,14 +154,14 @@ impl StudPlane {
         if slot == NO_TILE {
             return CellOwner::Nobody;
         }
-        let row = self.rows[slot as usize * TILE as usize + (cell_z & TILE_MASK) as usize];
-        if (row >> (cell_x & TILE_MASK)) & 1 == 0 {
+        let local = local_cell(cell_x, cell_z);
+        if self.rows[row_of(slot, local)] & bit_of(local) == 0 {
             return CellOwner::Nobody;
         }
         match &self.owners[slot as usize] {
             TileOwners::Empty => CellOwner::Nobody,
             TileOwners::Sole(owner) => CellOwner::Sole(*owner),
-            TileOwners::Mixed(cells) => match cells[local_cell(cell_x, cell_z)] {
+            TileOwners::Mixed(cells) => match cells[local] {
                 NO_OWNER => CellOwner::Nobody,
                 STACKED => CellOwner::Stacked,
                 owner => CellOwner::Sole(owner),
@@ -254,7 +258,7 @@ impl StudPlane {
     fn outlying_window(&self, cell_x: i32, cell_z: i32) -> u64 {
         let word = |tile_x: i32| {
             let slot = self.outlying_slot(tile_x, cell_z >> TILE_SHIFT);
-            u128::from(self.row_of(slot, (cell_z & TILE_MASK) as usize))
+            u128::from(self.slot_word(slot, (cell_z & TILE_MASK) as usize))
         };
         let tile_x = cell_x >> TILE_SHIFT;
         let both = word(tile_x + 1) << WORD_BITS | word(tile_x);
@@ -265,90 +269,98 @@ impl StudPlane {
         if column < 0 || column >= self.tiles_w {
             return 0;
         }
-        self.row_of(self.slot_of[(slot_row + column) as usize], row)
+        self.slot_word(self.slot_of[(slot_row + column) as usize], row)
     }
 
-    fn row_of(&self, slot: u32, row: usize) -> u64 {
+    fn slot_word(&self, slot: u32, row: usize) -> u64 {
         match slot {
             NO_TILE => 0,
-            slot => self.rows[slot as usize * TILE as usize + row],
+            slot => self.rows[slot as usize * TILE_ROWS + row],
         }
     }
 
-    fn own(&mut self, slot: u32, local: usize, stacked: u8, owner: i32) {
+    fn own(&mut self, slot: u32, local: usize, stacked: usize, owner: i32) {
         let s = slot as usize;
         let fill = self.fill[s];
         self.fill[s] = fill + 1;
         if fill == 0 {
+            self.empty_tiles -= 1;
             self.owners[s] = TileOwners::Sole(owner);
             return;
+        }
+        if stacked > 0 {
+            let below = match &self.owners[s] {
+                TileOwners::Mixed(cells) => cells[local],
+                TileOwners::Sole(sole) => *sole,
+                TileOwners::Empty => return,
+            };
+            let stack = entry_reusing_dead(&mut self.stacks, stack_key(slot, local), Vec::new());
+            if stack.is_empty() {
+                stack.push(below);
+            }
+            stack.push(owner);
         }
         if let TileOwners::Sole(sole) = self.owners[s] {
             if sole == owner {
                 return;
             }
-            let first = s * TILE_CELLS;
+            let first = s * TILE_ROWS;
             let mut cells = self
                 .spare_cells
                 .pop()
                 .unwrap_or_else(|| vec![NO_OWNER; TILE_CELLS].into_boxed_slice());
-            for (cell, &count) in cells
+            for (row, &bits) in cells
+                .as_chunks_mut::<TILE_ROWS>()
+                .0
                 .iter_mut()
-                .zip(&self.counts[first..first + TILE_CELLS])
+                .zip(&self.rows[first..first + TILE_ROWS])
             {
-                *cell = if count > 0 { sole } else { NO_OWNER };
+                for (x, cell) in row.iter_mut().enumerate() {
+                    *cell = if (bits >> x) & 1 != 0 { sole } else { NO_OWNER };
+                }
             }
             self.owners[s] = TileOwners::Mixed(cells);
         }
         let TileOwners::Mixed(cells) = &mut self.owners[s] else {
             return;
         };
-        let at = cells[local];
         if stacked == 0 {
             cells[local] = owner;
-            return;
-        }
-        if at == owner {
-            return;
-        }
-        let stack = self.stacks.entry(stack_key(slot, local)).or_default();
-        if at != STACKED {
-            stack.extend(std::iter::repeat_n(at, usize::from(stacked)));
+        } else if cells[local] != owner {
             cells[local] = STACKED;
         }
-        stack.push(owner);
     }
 
     fn disown(
         &mut self,
         slot: u32,
         local: usize,
-        stacked: u8,
+        stacked: usize,
         owner: i32,
     ) -> Result<(), PlaneError> {
         let s = slot as usize;
-        self.fill[s] -= 1;
-        let fill = self.fill[s];
-        match &mut self.owners[s] {
+        match &self.owners[s] {
             TileOwners::Empty => return Err(PlaneError::NotInTile { owner }),
-            TileOwners::Sole(sole) => {
-                if *sole != owner {
-                    return Err(PlaneError::NotInTile { owner });
-                }
+            TileOwners::Sole(sole) if *sole != owner => {
+                return Err(PlaneError::NotInTile { owner });
             }
-            TileOwners::Mixed(cells) => {
-                let at = cells[local];
-                if at == STACKED {
-                    cells[local] = pop_stacked(&mut self.stacks, stack_key(slot, local), owner)?;
-                } else if at != owner {
-                    return Err(PlaneError::NotInCell { owner });
-                } else if stacked == 1 {
-                    cells[local] = NO_OWNER;
-                }
+            TileOwners::Mixed(cells) if cells[local] != STACKED && cells[local] != owner => {
+                return Err(PlaneError::NotInCell { owner });
             }
+            _ => {}
         }
-        if fill == 0 {
+        let left = if stacked == 1 {
+            NO_OWNER
+        } else {
+            pop_stacked(&mut self.stacks, stack_key(slot, local), owner)?
+        };
+        if let TileOwners::Mixed(cells) = &mut self.owners[s] {
+            cells[local] = left;
+        }
+        self.fill[s] -= 1;
+        if self.fill[s] == 0 {
             self.vacate(s);
+            self.empty_tiles += 1;
         }
         Ok(())
     }
@@ -362,12 +374,11 @@ impl StudPlane {
     }
 
     fn slot_at(&self, tile_x: i32, tile_z: i32) -> u32 {
-        let x = tile_x - self.tile_x0;
-        let z = tile_z - self.tile_z0;
-        if x < 0 || z < 0 || x >= self.tiles_w || z >= self.tiles_d {
-            return self.outlying_slot(tile_x, tile_z);
+        if self.in_grid(tile_x, tile_z) {
+            self.slot_of[self.grid_index(tile_x, tile_z)]
+        } else {
+            self.outlying_slot(tile_x, tile_z)
         }
-        self.slot_of[(z * self.tiles_w + x) as usize]
     }
 
     fn outlying_slot(&self, tile_x: i32, tile_z: i32) -> u32 {
@@ -381,8 +392,9 @@ impl StudPlane {
     }
 
     fn in_grid(&self, tile_x: i32, tile_z: i32) -> bool {
-        (self.tile_x0..self.tile_x0 + self.tiles_w).contains(&tile_x)
-            && (self.tile_z0..self.tile_z0 + self.tiles_d).contains(&tile_z)
+        let x = tile_x - self.tile_x0;
+        let z = tile_z - self.tile_z0;
+        x >= 0 && z >= 0 && x < self.tiles_w && z < self.tiles_d
     }
 
     fn ensure_tile(&mut self, tile_x: i32, tile_z: i32) -> u32 {
@@ -390,60 +402,88 @@ impl StudPlane {
         if existing != NO_TILE {
             return existing;
         }
+        let slot = self.empty_slot();
         if !self.in_grid(tile_x, tile_z) {
-            self.grow_grid(tile_x, tile_z);
+            self.lay_grid_around(tile_x, tile_z);
         }
-        let slot = self.fill.len() as u32;
-        self.rows.resize(self.rows.len() + TILE as usize, 0);
-        self.counts.resize(self.counts.len() + TILE_CELLS, 0);
-        self.fill.push(0);
-        self.owners.push(TileOwners::Empty);
+        self.homes[slot as usize] = [tile_x, tile_z];
         self.index_tile(tile_x, tile_z, slot);
         slot
     }
 
     fn index_tile(&mut self, tile_x: i32, tile_z: i32, slot: u32) {
         if self.in_grid(tile_x, tile_z) {
-            let index = (tile_z - self.tile_z0) * self.tiles_w + (tile_x - self.tile_x0);
-            self.slot_of[index as usize] = slot;
+            let index = self.grid_index(tile_x, tile_z);
+            self.slot_of[index] = slot;
         } else {
             self.outlying.insert((tile_x, tile_z), slot);
         }
     }
 
-    fn grow_grid(&mut self, tile_x: i32, tile_z: i32) {
-        let empty = self.tiles_w == 0;
-        let (x0, z0, x1, z1) = if empty {
-            (tile_x, tile_z, tile_x + 1, tile_z + 1)
+    fn empty_slot(&mut self) -> u32 {
+        if self.empty_tiles > 0 {
+            if let Some(slot) = self.fill.iter().position(|&fill| fill == 0) {
+                let [tile_x, tile_z] = self.homes[slot];
+                if self.slot_at(tile_x, tile_z) == slot as u32 {
+                    self.forget_tile(tile_x, tile_z);
+                }
+                return slot as u32;
+            }
+        }
+        self.rows.resize(self.rows.len() + TILE_ROWS, 0);
+        self.homes.push([0, 0]);
+        self.fill.push(0);
+        self.owners.push(TileOwners::Empty);
+        self.empty_tiles += 1;
+        self.fill.len() as u32 - 1
+    }
+
+    fn forget_tile(&mut self, tile_x: i32, tile_z: i32) {
+        if self.in_grid(tile_x, tile_z) {
+            let index = self.grid_index(tile_x, tile_z);
+            self.slot_of[index] = NO_TILE;
         } else {
-            (
-                self.tile_x0,
-                self.tile_z0,
-                self.tile_x0 + self.tiles_w,
-                self.tile_z0 + self.tiles_d,
-            )
-        };
-        let x0 = x0.min(tile_x - GROWTH_MARGIN_TILES);
-        let z0 = z0.min(tile_z - GROWTH_MARGIN_TILES);
-        let x1 = x1.max(tile_x + GROWTH_MARGIN_TILES + 1);
-        let z1 = z1.max(tile_z + GROWTH_MARGIN_TILES + 1);
-        if i64::from(x1 - x0) * i64::from(z1 - z0) > MAX_GRID_TILES {
+            self.outlying.remove(&(tile_x, tile_z));
+        }
+    }
+
+    fn grid_index(&self, tile_x: i32, tile_z: i32) -> usize {
+        ((tile_z - self.tile_z0) * self.tiles_w + (tile_x - self.tile_x0)) as usize
+    }
+
+    fn filled_tiles(&self) -> impl Iterator<Item = (u32, [i32; 2])> + '_ {
+        self.fill
+            .iter()
+            .zip(&self.homes)
+            .zip(0..)
+            .filter_map(|((&fill, &home), slot)| (fill > 0).then_some((slot, home)))
+    }
+
+    fn lay_grid_around(&mut self, tile_x: i32, tile_z: i32) {
+        let around = [
+            tile_x - GROWTH_MARGIN_TILES,
+            tile_z - GROWTH_MARGIN_TILES,
+            tile_x + GROWTH_MARGIN_TILES,
+            tile_z + GROWTH_MARGIN_TILES,
+        ];
+        let [x0, z0, x1, z1] = self
+            .filled_tiles()
+            .filter(|&(_, [x, z])| self.in_grid(x, z))
+            .fold(around, |[x0, z0, x1, z1], (_, [x, z])| {
+                [x0.min(x), z0.min(z), x1.max(x), z1.max(z)]
+            });
+        let (width, depth) = (x1 - x0 + 1, z1 - z0 + 1);
+        if i64::from(width) * i64::from(depth) > MAX_GRID_TILES {
             return;
         }
-        let width = x1 - x0;
-        let mut slot_of = vec![NO_TILE; (width * (z1 - z0)) as usize];
-        for z in 0..self.tiles_d {
-            let to = ((z + self.tile_z0 - z0) * width + (self.tile_x0 - x0)) as usize;
-            let from = (z * self.tiles_w) as usize;
-            let len = self.tiles_w as usize;
-            slot_of[to..to + len].copy_from_slice(&self.slot_of[from..from + len]);
-        }
-        self.slot_of = slot_of;
         self.tile_x0 = x0;
         self.tile_z0 = z0;
         self.tiles_w = width;
-        self.tiles_d = z1 - z0;
-        for ((x, z), slot) in std::mem::take(&mut self.outlying) {
+        self.tiles_d = depth;
+        self.slot_of = vec![NO_TILE; (width * depth) as usize];
+        self.outlying.clear();
+        let filled: Vec<(u32, [i32; 2])> = self.filled_tiles().collect();
+        for (slot, [x, z]) in filled {
             self.index_tile(x, z, slot);
         }
     }
@@ -459,6 +499,14 @@ fn shifted_window(current: u64, next: u64, shift: i32) -> u64 {
 
 fn local_cell(cell_x: i32, cell_z: i32) -> usize {
     ((cell_z & TILE_MASK) * TILE + (cell_x & TILE_MASK)) as usize
+}
+
+fn row_of(slot: u32, local: usize) -> usize {
+    slot as usize * TILE_ROWS + local / TILE_ROWS
+}
+
+fn bit_of(local: usize) -> u64 {
+    1 << (local % TILE_ROWS)
 }
 
 fn stack_key(slot: u32, local: usize) -> u32 {
@@ -484,7 +532,9 @@ fn pop_stacked(
     if stack.iter().any(|&entry| entry != only) {
         return Ok(STACKED);
     }
-    stack.clear();
+    if stack.len() == 1 {
+        stack.clear();
+    }
     Ok(only)
 }
 
@@ -538,7 +588,7 @@ mod tests {
     #[test]
     fn an_outlying_tile_joins_the_grid_that_grows_over_it() {
         let mut plane = StudPlane::new();
-        let far = 1020 * TILE;
+        let far = 1022 * TILE;
         plane.add(0, 0, 0).unwrap();
         plane.add(far, far, 1).unwrap();
         assert_eq!(plane.outlying.len(), 1);
@@ -585,6 +635,67 @@ mod tests {
             plane.remove(1, 2, 5),
             Err(PlaneError::NotInTile { owner: 5 })
         );
+    }
+
+    #[test]
+    fn answers_as_a_plain_list_of_connectors_does_however_they_come_and_go() {
+        const SPAN: u32 = 200;
+        const OWNERS: u32 = 4;
+        const ISLANDS: [i32; 3] = [0, 1019 * TILE, 40_000 * TILE];
+        let mut state = 7u64;
+        let mut random = |below: u32| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((state >> 33) % u64::from(below)) as i32
+        };
+        let mut plane = StudPlane::new();
+        let mut listed: Vec<(i32, i32, i32)> = Vec::new();
+        let mut named = Vec::new();
+        for step in 0..20_000 {
+            let filling = step % 2_000 < 1_100;
+            if listed.is_empty() || (filling && random(8) > 0) {
+                let near = random(SPAN);
+                let island = ISLANDS[random(3) as usize];
+                let (x, z) = (island + near - 100, island + near / 2 + random(3) - 60);
+                let owner = random(OWNERS);
+                plane.add(x, z, owner).unwrap();
+                listed.push((x, z, owner));
+            } else {
+                let (x, z, owner) = listed[random(listed.len() as u32) as usize];
+                let newest = listed.iter().rposition(|&at| at == (x, z, owner));
+                listed.remove(newest.unwrap());
+                plane.remove(x, z, owner).unwrap();
+            }
+            let near = random(SPAN);
+            let island = ISLANDS[random(3) as usize];
+            let (x, z) = (island + near - 100, island + near / 2 + random(3) - 60);
+            let mut expected = Vec::new();
+            for &(_, _, owner) in listed.iter().rev().filter(|at| (at.0, at.1) == (x, z)) {
+                if !expected.contains(&owner) {
+                    expected.push(owner);
+                }
+            }
+            match plane.owner_at(x, z) {
+                CellOwner::Nobody => named.clear(),
+                CellOwner::Sole(owner) => named = vec![owner],
+                CellOwner::Stacked => plane.stacked_owners(x, z, &mut named),
+            }
+            assert_eq!(named, expected, "step {step}");
+            let mut under: Vec<_> = listed
+                .iter()
+                .map(|&(cell_x, cell_z, _)| (cell_x, cell_z))
+                .filter(|&(cell_x, cell_z)| {
+                    (x..x + WORD_BITS).contains(&cell_x) && (z..z + 2).contains(&cell_z)
+                })
+                .collect();
+            under.sort_unstable();
+            under.dedup();
+            assert_eq!(
+                plane.count_under(&[u64::MAX; 2], 2, 1, x, z),
+                under.len() as u32
+            );
+        }
     }
 }
 
