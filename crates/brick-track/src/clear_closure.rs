@@ -477,6 +477,7 @@ struct Search {
     current: Option<u32>,
     next_frame: usize,
     saw_blocked_join: bool,
+    one_per_spot: bool,
 }
 
 enum SearchEnd {
@@ -503,6 +504,7 @@ impl Search {
             current: None,
             next_frame: 0,
             saw_blocked_join: false,
+            one_per_spot: false,
         };
         search.build_table(site);
         let root_key = key_of(&ORIGIN, site.ends.start_heading);
@@ -680,9 +682,7 @@ impl Search {
                         return Ok(Some(SearchEnd::Found(self.run_of(current))));
                     }
                     let key = key_of(&node.coefficients, node.heading);
-                    if self.beaten(&key, node.frame, node.cost)
-                        || self.best_ending_in(&key, node.frame) < node.cost
-                    {
+                    if self.outranked(&key, node.frame, node.cost, false) {
                         self.expanded += 1;
                         continue;
                     }
@@ -697,24 +697,21 @@ impl Search {
         }
     }
 
-    fn beaten(&self, key: &Key, frame: Option<u8>, cost: f64) -> bool {
+    fn outranked(&self, key: &Key, frame: Option<u8>, cost: f64, ties: bool) -> bool {
         self.best.get(key).is_some_and(|reached| {
-            reached
-                .iter()
-                .any(|&(ending, seen)| ending != frame && seen + SEGMENT_COST <= cost)
+            reached.iter().any(|&(ending, seen)| {
+                if self.one_per_spot || ending == frame {
+                    seen < cost || (ties && seen == cost)
+                } else {
+                    seen + SEGMENT_COST <= cost
+                }
+            })
         })
-    }
-
-    fn best_ending_in(&self, key: &Key, frame: Option<u8>) -> f64 {
-        self.best
-            .get(key)
-            .and_then(|reached| reached.iter().find(|&&(ending, _)| ending == frame))
-            .map_or(f64::INFINITY, |&(_, seen)| seen)
     }
 
     fn reached(&mut self, key: Key, frame: Option<u8>, cost: f64) {
         let reached = self.best.entry(key).or_default();
-        reached.retain(|&(ending, _)| ending != frame);
+        reached.retain(|&(ending, _)| !self.one_per_spot && ending != frame);
         reached.push((frame, cost));
     }
 
@@ -738,7 +735,7 @@ impl Search {
             };
             let cost = node.cost + PIECE_COST + piece.length_ldu + segment;
             let key = key_of(&coefficients, heading);
-            if self.beaten(&key, ending, cost) || self.best_ending_in(&key, ending) <= cost {
+            if self.outranked(&key, ending, cost, true) {
                 continue;
             }
             let last = site.is_final(&coefficients, heading);
@@ -983,6 +980,11 @@ fn search_step(
             (Phase::Done(outcome.clone()), Step::Done(outcome))
         }
         Ok(None) => (Phase::Searching(prepared, search), Step::Pending),
+        Ok(Some(SearchEnd::Limit)) if !search.one_per_spot => {
+            let mut fallback = Box::new(Search::new(site, search.lower_bound, search.ceiling));
+            fallback.one_per_spot = true;
+            search_step(site, prepared, fallback, budget, expanded)
+        }
         Ok(Some(end)) => {
             let outcome = finish(prepared, search.saw_blocked_join, end);
             (Phase::Done(outcome.clone()), Step::Done(outcome))

@@ -642,3 +642,70 @@ fn what_blocks_a_piece_is_the_first_outline_it_overlaps_past_the_ones_it_joins()
     }
     assert!(hit > 1_000 && spared > 150, "{hit} {spared}");
 }
+
+#[test]
+fn a_long_detour_still_closes_when_keeping_each_last_piece_reaches_the_search_limit() {
+    let cases = [
+        (
+            vec![1, 2, 2, 2, 0, 0, 2, 2, 2],
+            vec![
+                [
+                    1264.6397208608028,
+                    -178.55726700720584,
+                    1304.6397208608028,
+                    -138.55726700720584,
+                ],
+                [
+                    1189.0302199934101,
+                    -343.9289419368731,
+                    1229.0302199934101,
+                    -303.9289419368731,
+                ],
+            ],
+            vec![1, 1, 1, 2, 2, 2, 2, 2, 0, 0, 2, 2, 2, 2, 2, 1, 1],
+        ),
+        (
+            vec![1, 1, 1, 0, 0, 0, 1, 1, 1],
+            vec![[
+                1148.603251446021,
+                1417.424324750098,
+                1188.603251446021,
+                1457.424324750098,
+            ]],
+            vec![2, 2, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2],
+        ),
+    ];
+    let kit = kit(GENTLE);
+    for (blocked, obstacles, expected) in cases {
+        let start = At {
+            position: [0; 8],
+            heading: 0,
+        };
+        let goal = blocked
+            .iter()
+            .fold(start, |at, &step| after(at, GENTLE[step as usize]));
+        let scene = Scene {
+            moves: GENTLE,
+            start,
+            goal,
+            solids: obstacles
+                .iter()
+                .map(|&[x0, z0, x1, z1]| vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]])
+                .collect(),
+            tops: Vec::new(),
+            start_owner: NO_OBSTACLE,
+            goal_owner: NO_OBSTACLE,
+            supported_every: 1,
+        };
+        let algebraic = Algebraic {
+            run: Some(blocked.clone()),
+            fewest_pieces: blocked.len() as f64,
+            within_turns: vec![blocked],
+            ..Algebraic::default()
+        };
+        let outcome = solve(&scene, &kit, &algebraic, u32::MAX);
+        assert_eq!(outcome, Outcome::Exact(expected.clone()));
+        assert!(scene.lays(&expected));
+        assert_eq!(outcome, solve(&scene, &kit, &algebraic, 1));
+    }
+}
