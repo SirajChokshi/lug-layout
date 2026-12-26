@@ -410,7 +410,7 @@ export interface ITrackEditSession {
   finishLay(lay: TrackLayRequest, change: TrackChange): void;
   refreshLaySupport(): void;
   layOutcome(): number;
-  edited(edit: Pick<AppliedEdit, "step" | "track">): void;
+  edited(edit: Pick<AppliedEdit, "step" | "track" | "kind">): void;
   settleLay(lay: TrackLayRequest): void;
   finishThrow(thrown: SwitchThrowRequest): void;
   piering(): boolean;
@@ -1710,11 +1710,12 @@ export class TrackEditSession implements ITrackEditSession {
     return this.trackWorld.drawing()?.extension.drop() ?? false;
   }
 
-  edited({ step, track }: Pick<AppliedEdit, "step" | "track">): void {
+  edited({ step, track, kind }: Pick<AppliedEdit, "step" | "track" | "kind">): void {
     if (step === "do") {
       this.lastMismatched = NO_MISMATCHES;
       return;
     }
+    if (kind === "replace") return;
     this.clearLayOutcome();
     const redone = step === "redo" ? this.layOutcomes.get(track) : undefined;
     if (redone) Object.assign(this, redone);
