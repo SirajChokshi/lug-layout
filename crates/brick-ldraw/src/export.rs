@@ -736,9 +736,27 @@ fn model_tag(key: &str) -> String {
 
 fn embedded_original(model: &Model, text: &str) -> Result<Embedded, String> {
     let name = flat_name(&model.name);
-    let sections = split(text, &name);
+    let mut sections = split(text, &name);
     if sections.is_empty() {
         return Err(format!("{name} has no LDraw lines"));
+    }
+    let inferred = crate::model::inferred_models(text);
+    for section in &mut sections {
+        if inferred.contains(&crate::ldraw::normalize_file_name(&section.name)) {
+            let end = section
+                .lines
+                .iter()
+                .position(|line| is_end_meta(line))
+                .unwrap_or(section.lines.len());
+            let declaration = "0 !LDRAW_ORG Model".to_owned();
+            match section.lines[..end]
+                .iter()
+                .rposition(|line| line.split_whitespace().take(2).eq(["0", "!LDRAW_ORG"]))
+            {
+                Some(at) => section.lines[at] = declaration,
+                None => section.lines.insert(0, declaration),
+            }
+        }
     }
     Ok(classify(model, sections))
 }
@@ -1261,7 +1279,7 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
 
 #[cfg(test)]
 mod tests {
-    use super::lift_layout_frames;
+    use super::*;
 
     #[test]
     fn a_framed_layer_and_the_framed_models_in_it_become_the_pieces_main_file() {
@@ -1297,5 +1315,63 @@ mod tests {
     fn a_piece_without_frames_is_left_as_it_was() {
         let piece = "0 FILE yard.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr\n0 FILE Upper.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
         assert_eq!(lift_layout_frames(piece).unwrap(), piece);
+    }
+
+    #[test]
+    fn exported_legacy_models_keep_their_submodels_beside_ordinary_custom_parts() {
+        let legacy = "0 preamble\n0 FILE building.dat\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 wing.dat\n1 4 80 0 0 1 0 0 0 1 0 0 0 1 decal.dat\n0 FILE wing.dat\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat\n0 NOFILE\n0 FILE decal.dat\n4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n";
+        let ordinary = "0 FILE ordinary.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 custom.dat\n0 FILE custom.dat\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 4-4cyli.dat\n";
+        let pose = || {
+            Pose::Lattice(LatticePose {
+                x: 0.0,
+                z: 0.0,
+                y_plates: 0.0,
+                turn: 0,
+                shift: [0.0; 3],
+            })
+        };
+        let models: Vec<Model> = [("legacy", legacy), ("ordinary", ordinary)]
+            .into_iter()
+            .map(|(key, text)| Model {
+                key: key.into(),
+                name: format!("{key}.mpd"),
+                body: ModelBody::Original { text: text.into() },
+            })
+            .collect();
+        let layout = LayoutFile {
+            name: "World.ldr".into(),
+            title: "World".into(),
+            notes: vec![],
+            groups: vec![Group {
+                name: "Layer.ldr".into(),
+                notes: vec![],
+                placements: models
+                    .iter()
+                    .map(|model| Placement {
+                        color: 16,
+                        target: Target::Model(model.key.clone()),
+                        pose: pose(),
+                    })
+                    .collect(),
+            }],
+            models,
+            colours: vec![],
+        };
+        let exported = write_layout(&layout, &[]).unwrap();
+        let baked = crate::model::bake_model(&exported).unwrap();
+        let parts: Vec<(&str, bool)> = baked
+            .instances
+            .iter()
+            .map(|instance| (instance.part.as_str(), instance.inline.is_some()))
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("3001.dat", false),
+                ("3003.dat", false),
+                ("decal.dat", true),
+                ("custom.dat", true),
+            ]
+        );
     }
 }
