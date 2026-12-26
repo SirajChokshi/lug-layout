@@ -44852,6 +44852,68 @@ it("judges a user's siding joined to laid track by its parts' real solids the sa
   });
 }, 180_000);
 
+const SHED_CLEARANCE_PLATES = 6;
+
+it("stands a user's shed under a laid ramp high enough to clear it, though the ramps that lead up to that one reach down to the shed's height, and lists nothing about it in the plan once the world is opened again", async () => {
+  const { editor, backend, frame, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      importsInThread(bound);
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    },
+  );
+  const shed = await importUserFile(editor, MY_SHED, new TextEncoder().encode(MY_SHED_TEXT));
+  editor.chooseItem(TRACK_ITEM_ID);
+  editor.setTrackBuildPiers(false);
+  editor.setTrackRampPlates(1);
+  dragTrack(editor, backend, [-1600, 0], [-1280, 0]);
+  editor.raiseTrack(SHED_CLEARANCE_PLATES + 1);
+  dragTrack(editor, backend, [-1280, 0], [1600, 0]);
+  const rampAt = (plates: number) => {
+    const ramp = editor
+      .trackRoutes()
+      .find(
+        ({ from, to }) =>
+          from.yPlates !== to.yPlates && Math.min(from.yPlates, to.yPlates) === plates,
+      );
+    if (!ramp) throw new Error(`the stroke laid no ramp from ${plates} plates`);
+    return halfway(ramp);
+  };
+  const refusedUnder = async (plates: number) => {
+    const { x, z } = rampAt(plates);
+    await chosen(editor, shed);
+    await settledAt(editor, backend, frame, x, z);
+    return editor.snapshot().hover?.refusal ?? null;
+  };
+  const tooLow = await refusedUnder(SHED_CLEARANCE_PLATES - 1);
+  const clear = await refusedUnder(SHED_CLEARANCE_PLATES);
+  editor.click(0, 0, 0);
+  const { reopened } = await reopenedWith(
+    editor,
+    container.get(WORLD_REPOSITORY),
+    (placement) => placement,
+  );
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -1920, minZ: -640, maxX: 1920, maxZ: 640 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const { x, z } = rampAt(SHED_CLEARANCE_PLATES);
+
+  expect({ tooLow, clear }).toEqual({
+    tooLow: "Crosses the Train Track 9V Straight laid there",
+    clear: null,
+  });
+  expect(reopened).toBe(true);
+  expect(posesOf(editor)).toEqual([`${shed} ${x},${z} y0`]);
+  expect(
+    plans
+      .issues(planId)
+      .filter(({ rule, message }) => rule === "overlap" || message.startsWith(MY_SHED)),
+  ).toEqual([]);
+}, 120_000);
+
 it("opens a world saved when the baseplate and the 9V straight had their older LDraw numbers, following the library's own ~Moved to exactly, and says so", async () => {
   const { editor, backend, container } = await startEditor(
     [],
