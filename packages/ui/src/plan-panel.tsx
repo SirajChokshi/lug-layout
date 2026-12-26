@@ -2395,7 +2395,7 @@ export function PlanPanel({
           </PlanEdits>
         </>
       )}
-      <UnderlaySection underlay={underlay} readOnly={readOnly} />
+      <UnderlaySection key={editor.snapshot().world?.id} underlay={underlay} readOnly={readOnly} />
       <PlanEdits readOnly={readOnly}>
         <NewPlanForm
           camera={camera}
