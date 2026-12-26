@@ -2495,7 +2495,9 @@ export class LayoutLink {
       road[c] = answer.next();
       occupied[c] = answer.next();
     }
-    const built = {
+    const patches = new Float64Array(answer.next());
+    for (let k = 0; k < patches.length; k++) patches[k] = answer.next();
+    const built: BuiltRoadSurface = {
       road: {
         minX: parts.minX,
         minZ: parts.minZ,
@@ -2505,6 +2507,7 @@ export class LayoutLink {
         studSixteenths,
         road,
         occupied,
+        ...(patches.length > 0 ? { patches } : {}),
       },
       skippedRoadParts,
     };

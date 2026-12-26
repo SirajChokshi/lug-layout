@@ -2,8 +2,8 @@ use std::rc::Rc;
 
 use lug_engine::roads::{
     CellStatus, CellVolumes, CrossingEdges, CrossingQuery, Footprint, Heights, HeldColumns,
-    LiftVerdict, PlacedPose, Pose, RoadSurface, RoadWorld, Side, StagedParts, SurfaceCells, TopBox,
-    WorldError,
+    LiftVerdict, PlacedPose, Pose, RoadPatch, RoadSurface, RoadWorld, Side, StagedParts,
+    SurfaceCells, TopBox, WorldError,
 };
 use std::collections::BTreeMap;
 
@@ -259,7 +259,27 @@ impl State {
                 u32::from(cells.road[cell]) | u32::from(cells.occupied[cell]) << OCCUPIED_SHIFT,
             ]);
         }
+        for patch in &built.patches {
+            for value in patch.encode() {
+                let bits = value.to_bits();
+                out.extend_from_slice(&[bits as u32, (bits >> 32) as u32]);
+            }
+        }
         out.len().min(i32::MAX as usize) as i32
+    }
+
+    pub fn roads_surface_patches(&mut self, surface: u64, count: usize) -> i32 {
+        let Some(patches) = self.floats.get(..count).and_then(RoadPatch::decode) else {
+            return BAD_ROAD_STAGING;
+        };
+        let Some(stored) = self.roads.surfaces.get_mut(&surface) else {
+            return UNKNOWN_ROAD_SURFACE;
+        };
+        let Some(surface) = Rc::get_mut(stored) else {
+            return BAD_ROAD_STAGING;
+        };
+        surface.set_patches(patches);
+        0
     }
 
     pub fn roads_surface_unload(&mut self, surface: u64) -> i32 {
@@ -962,6 +982,13 @@ pub extern "C" fn brr_layout_roads_surface(
 #[no_mangle]
 pub extern "C" fn brr_layout_roads_parts(floats: u32, words: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.roads_parts(floats as usize, words as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_surface_patches(key_low: u32, key_high: u32, count: u32) -> i32 {
+    let key = road_key(key_low, key_high);
+    STATE.with_borrow_mut(|state| state.roads_surface_patches(key, count as usize))
 }
 
 #[allow(unsafe_code)]

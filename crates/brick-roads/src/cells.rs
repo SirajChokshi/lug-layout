@@ -730,10 +730,119 @@ impl Builder {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct PartsSurface {
     pub cells: Option<SurfaceCells>,
     pub skipped_parts: usize,
+    pub patches: Vec<crate::contact::RoadPatch>,
+}
+
+fn contact_patches(
+    grid: CellGrid,
+    instances: &[PartInstance],
+    parts: &[PartTop],
+) -> Vec<crate::contact::RoadPatch> {
+    use crate::contact::RoadPatch;
+
+    if !instances
+        .iter()
+        .any(|instance| part_plane(instance, &parts[instance.part]).is_some())
+    {
+        return Vec::new();
+    }
+    let mut patches = Vec::new();
+    for instance in instances {
+        let part = &parts[instance.part];
+        let t = &instance.transform;
+        let Some(top) = identified_sixteenths(instance.max_y) else {
+            continue;
+        };
+        let upright = direction(t, 0.0, 1.0, 0.0) == Some(Axis::PosY);
+        if let (true, Some(surface)) = (upright, &part.surface) {
+            let y = f64::from(surface.top) / SIXTEENTHS;
+            if identified_height(t, 0.0, y, 0.0) != Some(top) {
+                continue;
+            }
+            let mut used = vec![false; surface.columns * surface.rows];
+            let present = |column: usize, row: usize| {
+                surface
+                    .cells
+                    .get(row * surface.columns + column)
+                    .is_some_and(|&cell| cell != CELL_NONE)
+            };
+            for row in 0..surface.rows {
+                for column in 0..surface.columns {
+                    if used[row * surface.columns + column] || !present(column, row) {
+                        continue;
+                    }
+                    let mut end_column = column + 1;
+                    while end_column < surface.columns
+                        && !used[row * surface.columns + end_column]
+                        && present(end_column, row)
+                    {
+                        end_column += 1;
+                    }
+                    let mut end_row = row + 1;
+                    while end_row < surface.rows
+                        && (column..end_column)
+                            .all(|c| !used[end_row * surface.columns + c] && present(c, end_row))
+                    {
+                        end_row += 1;
+                    }
+                    for r in row..end_row {
+                        for c in column..end_column {
+                            used[r * surface.columns + c] = true;
+                        }
+                    }
+                    let x = (f64::from(surface.origin[0]) + column as f64 * CELL) / SIXTEENTHS;
+                    let z = (f64::from(surface.origin[1]) + row as f64 * CELL) / SIXTEENTHS;
+                    let width = (end_column - column) as f64 * CELL / SIXTEENTHS;
+                    let depth = (end_row - row) as f64 * CELL / SIXTEENTHS;
+                    patches.push(RoadPatch {
+                        origin: [moved(t, X_COLUMN, x, y, z), moved(t, Z_COLUMN, x, y, z)],
+                        u: [t[0] * width, t[8] * width],
+                        v: [t[2] * depth, t[10] * depth],
+                        top: f64::from(top),
+                    });
+                }
+            }
+        } else if upright {
+            let b = &part.bounds;
+            let width = b.max_x - b.min_x;
+            let depth = b.max_z - b.min_z;
+            patches.push(RoadPatch {
+                origin: [
+                    moved(t, X_COLUMN, b.min_x, b.max_y, b.min_z),
+                    moved(t, Z_COLUMN, b.min_x, b.max_y, b.min_z),
+                ],
+                u: [t[0] * width, t[8] * width],
+                v: [t[2] * depth, t[10] * depth],
+                top: f64::from(top),
+            });
+        } else {
+            patches.push(RoadPatch::rectangle(
+                instance.min_x,
+                instance.min_z,
+                instance.max_x,
+                instance.max_z,
+                f64::from(top),
+            ));
+        }
+    }
+    let region = RoadPatch::rectangle(
+        grid.min_x,
+        grid.min_z,
+        grid.min_x + grid.columns as f64 * CELL / SIXTEENTHS,
+        grid.min_z + grid.rows as f64 * CELL / SIXTEENTHS,
+        0.0,
+    );
+    patches.retain(|patch| {
+        patch.meets_region(&RoadPatch {
+            top: patch.top,
+            ..region
+        })
+    });
+    patches
 }
 
 pub fn surface_of_parts(
@@ -775,9 +884,16 @@ pub fn surface_of_parts(
     for (i, instance) in instances.iter().enumerate() {
         builder.read_studs(i, &instance.transform, &parts[instance.part]);
     }
+    let cells = builder.surface();
+    let patches = if cells.is_some() {
+        contact_patches(grid, instances, parts)
+    } else {
+        Vec::new()
+    };
     Some(PartsSurface {
-        cells: builder.surface(),
+        cells,
         skipped_parts,
+        patches,
     })
 }
 
@@ -1346,6 +1462,65 @@ mod tests {
                     covered.road.iter().filter(|&&r| r == 1).count()
                         < surface.road.iter().filter(|&&r| r == 1).count()
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn angled_roads_join_only_where_their_actual_surfaces_touch() {
+        use std::rc::Rc;
+
+        use crate::network::RoadNetwork;
+        use crate::placed::RoadPlacement;
+        use crate::surface::RoadSurface;
+
+        let slab = tile(&["ffffffffff"; 5]);
+        let t = [0.8, 0.0, 0.6, 0.0, 0.0, 1.0, 0.0, 0.0, -0.6, 0.0, 0.8, 0.0];
+        for t in [t, mirrored_x(t)] {
+            let shapes = [Shape {
+                min: slab.min,
+                max: slab.max,
+                top: slab.top.clone(),
+            }];
+            let built = surface_of_parts(
+                grid(-120.0, -120.0, 12, 12),
+                &[instance(&shapes, 0, t)],
+                std::slice::from_ref(&slab.top),
+            )
+            .unwrap();
+            let mut surface =
+                RoadSurface::new(0, -120, -120, 12, 12, built.cells.unwrap()).unwrap();
+            surface.set_patches(built.patches);
+            let surface = Rc::new(surface);
+            let joined = |x: i32, z: i32, rot: u8| {
+                let rotate = |x: i32, z: i32| match rot {
+                    0 => (x, z),
+                    1 => (z, -x),
+                    2 => (-x, -z),
+                    _ => (-z, x),
+                };
+                let (x, z) = rotate(x, z);
+                let mut network = RoadNetwork::new();
+                for (id, x, z) in [(1, 0, 0), (2, x, z)] {
+                    network
+                        .add(&RoadPlacement {
+                            id,
+                            x,
+                            z,
+                            y_ldu: 0,
+                            rot,
+                            surface: Rc::clone(&surface),
+                        })
+                        .unwrap();
+                }
+                network.report(None).joined_cells
+            };
+            let sign = if t[0] < 0.0 { -1 } else { 1 };
+            for rot in 0..4 {
+                assert!(joined(sign * 160, -120, rot) > 0, "end join, turn {rot}");
+                assert!(joined(60, 80, rot) > 0, "side join, turn {rot}");
+                assert_eq!(joined(0, 140, rot), 0, "gap, turn {rot}");
+                assert_eq!(joined(0, -140, rot), 0, "gap, turn {rot}");
             }
         }
     }
