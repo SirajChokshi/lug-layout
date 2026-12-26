@@ -53954,6 +53954,36 @@ describe("names and owners", () => {
       grouped: planLeavesOut("the name of 1 model, the builders of 2 models and 1 group"),
     });
   }, 240_000);
+
+  it("says a saved plan file leaves out the builders its tables have, and says nothing of them once the tables have none", async () => {
+    const { editor, container, owner, said } = await placedCottages();
+    const plans = container.get(PLAN_SERVICE);
+    const first = plans.drawTable({ minX: -1280, minZ: -1280, maxX: 1280, maxZ: 1280 });
+    const second = plans.drawTable({ minX: 1280, minZ: -1280, maxX: 3840, maxZ: 1280 });
+    const { planId } = first;
+    await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+    const savedPlan = async () => {
+      if (!(await editor.exportPlan(planId))) {
+        throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+      }
+      const { status, detail } = said();
+      return { status, detail };
+    };
+
+    plans.setTableOwner(planId, first.tableId, owner);
+    const one = await savedPlan();
+    plans.setTableOwner(planId, second.tableId, owner);
+    const both = await savedPlan();
+    plans.setTableOwner(planId, first.tableId, null);
+    plans.setTableOwner(planId, second.tableId, null);
+    const none = await savedPlan();
+
+    expect({ one, both, none }).toEqual({
+      one: planLeavesOut("the builder of 1 table"),
+      both: planLeavesOut("the builders of 2 tables"),
+      none: { status: "applied", detail: null },
+    });
+  }, 240_000);
 });
 
 function importedSha256(item: string): string {
