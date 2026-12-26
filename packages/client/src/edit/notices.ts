@@ -22,9 +22,15 @@ import { studsAt } from "./stud-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
-const CAUTIONS: ReadonlySet<string> = new Set([REASON.copyCleared, REASON.realSetUnread]);
+const CAUTIONS: ReadonlySet<string> = new Set([
+  REASON.copyCleared,
+  REASON.realSetUnread,
+  REASON.nothingSnaps,
+  REASON.connectorsUnreadHere,
+]);
 const FAILURES: ReadonlySet<string> = new Set([
   REASON.failed,
+  REASON.connectorsUnread,
   REASON.libraryUnanswered,
   REASON.libraryUnserved,
   REASON.libraryBusy,

@@ -282,7 +282,7 @@ it.each<[Reason, string]>([
   ],
   [
     reason(REASON.notAModelFile, [file("shopping-list.txt")]),
-    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
   ],
 ])(
   "names the file a reason is about once, when one outcome reports several files, for %j",
