@@ -7,7 +7,8 @@ import { encodeObjectPath, sha256Hex, type ObjectStore } from "./r2.ts";
 const IMMUTABLE = "public, max-age=31536000, immutable";
 const JSON_TYPE = "application/json";
 export const RECORD_PACK_TYPE = "application/vnd.brr.record-pack";
-const COMPRESSED_TYPES = /^(?:application\/(?:json|vnd\.brr\.record-pack)$|text\/)/u;
+const COMPRESSED_TYPES =
+  /^(?:application\/(?:json|vnd\.brr\.record-pack)$|model\/gltf-binary$|text\/)/u;
 const SMALLEST_COMPRESSED_BYTES = 2048;
 const HTTP_NOT_FOUND = 404;
 const PROBE = new TextEncoder().encode(
@@ -18,6 +19,29 @@ const gzipped = promisify(gzip);
 
 export type StoredEncoding = "plain" | "gzip";
 
+function shouldCompress(body: Uint8Array, contentType: string, encoding: StoredEncoding): boolean {
+  return (
+    encoding === "gzip" &&
+    body.length >= SMALLEST_COMPRESSED_BYTES &&
+    COMPRESSED_TYPES.test(contentType)
+  );
+}
+
+export async function storeCompressed(
+  store: ObjectStore,
+  key: string,
+  body: Uint8Array,
+  contentType: string,
+): Promise<boolean> {
+  if (!shouldCompress(body, contentType, "gzip")) return false;
+  await store.put(key, await gzipped(body, { level: zlib.Z_BEST_COMPRESSION }), {
+    "Content-Type": contentType,
+    "Cache-Control": IMMUTABLE,
+    "Content-Encoding": "gzip",
+  });
+  return true;
+}
+
 export async function putIfAbsent(
   store: ObjectStore,
   key: string,
@@ -25,22 +49,13 @@ export async function putIfAbsent(
   contentType: string,
   encoding: StoredEncoding,
 ): Promise<boolean> {
-  const headers = { "Content-Type": contentType, "Cache-Control": IMMUTABLE };
-  const compressed =
-    encoding === "gzip" &&
-    body.length >= SMALLEST_COMPRESSED_BYTES &&
-    COMPRESSED_TYPES.test(contentType);
-  if (!compressed) {
+  if (!shouldCompress(body, contentType, encoding)) {
     if (await store.has(key)) return false;
-    await store.put(key, body, headers);
+    await store.put(key, body, { "Content-Type": contentType, "Cache-Control": IMMUTABLE });
     return true;
   }
   if (await store.has(key, "gzip")) return false;
-  await store.put(key, await gzipped(body, { level: zlib.Z_BEST_COMPRESSION }), {
-    ...headers,
-    "Content-Encoding": "gzip",
-  });
-  return true;
+  return storeCompressed(store, key, body, contentType);
 }
 
 export async function servedEncoding(
@@ -60,6 +75,6 @@ export async function servedEncoding(
 
 export function storedEncodingNote(encoding: StoredEncoding): string {
   return encoding === "gzip"
-    ? `the public address serves ${PROBE_KEY} decoded, so JSON and text are stored gzipped\n`
+    ? `the public address serves ${PROBE_KEY} decoded, so JSON, text and GLB are stored gzipped\n`
     : `nothing proved that the public address serves ${PROBE_KEY} decoded, so every file is stored uncompressed\n`;
 }
