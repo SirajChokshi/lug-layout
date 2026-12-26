@@ -634,7 +634,9 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       if (!(await this.listed(id))) return;
       const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
       const written = await this.withExistingWorld(id, async (db) => {
-        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite");
+        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite", {
+          durability: "strict",
+        });
         const done = transactionDone(transaction);
         const sheets = transaction.objectStore(SHEET_SET_STORE);
         const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
