@@ -10,7 +10,7 @@ import {
   textScore,
   weaker,
   withSizeForms,
-  withStems,
+  withSpellingsAndStems,
   type MatchQuality,
   type MatchScores,
   type OwnAndFiledScore,
@@ -260,8 +260,12 @@ export class OmrSetIndex {
       this.numberText.push(spaced(searchWords(set.number)));
       this.nameText.push(spaced(ownName));
       this.tagText.push(spaced(tags));
-      this.nameStems.push(spaced(withStems(withSizeForms([...ownName, ...joinedWords(set.name)]))));
-      this.tagStems.push(spaced(withStems(tags)));
+      this.nameStems.push(
+        spaced(withSpellingsAndStems(withSizeForms([...ownName, ...joinedWords(set.name)]))),
+      );
+      this.tagStems.push(
+        spaced(withSpellingsAndStems([...tags, ...set.theme.flatMap(joinedWords)])),
+      );
       this.nameWords[i] = ownName.length;
       this.words.add(i, this.numberText[i] ?? "");
       this.words.add(i, this.nameStems[i] ?? "");
