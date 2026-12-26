@@ -199,6 +199,24 @@ export function readOwnedPartsCsv(name: string, text: string): OwnedPartsRead {
   };
 }
 
+export function summedOwnedParts(name: string, lists: ReadonlyArray<OwnedParts>): OwnedParts {
+  const totals = new Map<string, OwnedPart>();
+  for (const list of lists) {
+    for (const owned of list.parts) {
+      const key = ownedKey(owned.part, owned.color);
+      const quantity = (totals.get(key)?.quantity ?? 0) + owned.quantity;
+      totals.set(key, { part: owned.part, color: owned.color, quantity });
+    }
+  }
+  const parts = [...totals.values()];
+  return {
+    name,
+    parts,
+    total: parts.reduce((sum, p) => sum + p.quantity, 0),
+    rejected: lists.flatMap((list) => list.rejected),
+  };
+}
+
 function unknownParts(
   crosswalk: Crosswalk,
   owned: OwnedParts,

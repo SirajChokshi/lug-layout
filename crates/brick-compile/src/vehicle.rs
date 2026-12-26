@@ -358,7 +358,7 @@ impl std::fmt::Display for VehicleError {
             ),
             VehicleError::BogieUnderManyBodies { bodies } => write!(
                 f,
-                "a bogie in it carries {bodies} bodies, but a bogie turns under at most two"
+                "a bogie in it carries {bodies} bodies, but a bogie turns under one or two"
             ),
             VehicleError::BodyOnBody => write!(
                 f,
@@ -1430,7 +1430,7 @@ fn component(
             }
         }
     }
-    members.sort_unstable();
+    brick_math::sort(&mut members);
     members
 }
 
@@ -1491,37 +1491,41 @@ fn wheel_sides<'p>(
 ) -> [SideWheels<'p>; 2] {
     let centre = line.centre_ldu();
     let mut sides: [Vec<(usize, &Piece)>; 2] = [Vec::new(), Vec::new()];
+    let mut spanning = Vec::new();
     for (index, piece) in pieces.iter().enumerate() {
         let triangles = y_up_triangles(&piece.triangles);
-        let along = |above: bool| {
-            triangles.iter().all(|triangle| {
-                triangle.points.iter().all(|point| {
-                    if above {
-                        point[line.axis] > centre
-                    } else {
-                        point[line.axis] < centre
-                    }
-                })
-            })
-        };
-        let side = if along(true) {
-            0
-        } else if along(false) {
-            1
-        } else {
-            continue;
-        };
         let surfaces = read_rolling(&triangles, roundness).surfaces;
-        if !surfaces.is_empty() && surfaces.iter().all(|surface| line.holds(surface)) {
-            sides[side].push((index, piece));
+        if surfaces.is_empty() || !surfaces.iter().all(|surface| line.holds(surface)) {
+            continue;
+        }
+        let mut along = triangles
+            .iter()
+            .flat_map(|triangle| triangle.points.map(|point| point[line.axis]));
+        if along.clone().all(|at| at > centre) {
+            sides[0].push((index, piece));
+        } else if along.all(|at| at < centre) {
+            sides[1].push((index, piece));
+        } else {
+            spanning.push((index, piece));
         }
     }
-    sides.map(|found| SideWheels {
-        first: found.first().map_or(usize::MAX, |&(index, _)| index),
-        reference: found.first().map_or([0.0; 3], |(_, first)| {
+    let one_side_bare = sides.iter().any(Vec::is_empty);
+    let in_one = one_side_bare && !spanning.is_empty();
+    let [above, below] = sides;
+    [(above, 1.0), (below, -1.0)].map(|(mut wheels, sign)| {
+        let mut reference = wheels.first().map_or([0.0; 3], |(_, first)| {
             line.onto(ldraw_point_to_y_up(origin(&first.matrix)))
-        }),
-        pieces: found.into_iter().map(|(_, piece)| piece).collect(),
+        });
+        if in_one {
+            reference = line.onto([0.0; 3]);
+            reference[line.axis] = centre + sign;
+            wheels.extend(&spanning);
+        }
+        SideWheels {
+            first: wheels.first().map_or(usize::MAX, |&(index, _)| index),
+            reference,
+            pieces: wheels.into_iter().map(|(_, piece)| piece).collect(),
+        }
     })
 }
 
@@ -1538,7 +1542,7 @@ fn measure_axle<L: Library>(
         Some(pieces) => Rc::new(pieces),
         None => geometry.pieces(&placed.part)?,
     };
-    let sides = wheel_sides(&pieces, line, roundness);
+    let mut sides = wheel_sides(&pieces, line, roundness);
     if sides.iter().any(|side| side.pieces.is_empty()) {
         return Err(VehicleError::UnseparatedWheels {
             part: placed.part.clone(),
@@ -1552,12 +1556,8 @@ fn measure_axle<L: Library>(
             part: placed.part.clone(),
         });
     }
-    let [leading, trailing] = &sides;
-    let (left, right) = if leading.first < trailing.first {
-        (leading, trailing)
-    } else {
-        (trailing, leading)
-    };
+    sides.sort_by_key(|side| side.first);
+    let [left, right] = &sides;
     let (a, b) = (
         placed.matrix.apply(left.reference),
         placed.matrix.apply(right.reference),
@@ -1629,33 +1629,31 @@ fn placed_faces<'f>(placed: &ModelInstance, faces: &'f [PartFace]) -> Vec<Placed
         .collect()
 }
 
+fn pivot_pin<'f>(faces: &[PlacedFace<'f>]) -> Option<&'f PartFace> {
+    let rise = |face: &PartFace| {
+        face.origin[usize::from(face.direction / 2)] * direction_sign(face.direction)
+    };
+    let upward = || {
+        faces
+            .iter()
+            .filter(|face| face.pivots())
+            .map(|face| face.face)
+    };
+    let pin = upward().max_by_key(|face| rise(face))?;
+    upward()
+        .filter(|face| rise(face) == rise(pin))
+        .all(|face| on_pin(face, pin))
+        .then_some(pin)
+}
+
+fn on_pin(face: &PartFace, pin: &PartFace) -> bool {
+    let [p, q] = across(usize::from(pin.direction / 2));
+    [face.origin[p], face.origin[q]] == [pin.origin[p], pin.origin[q]]
+}
+
 fn pivot_of(placed: &ModelInstance, faces: &[PlacedFace]) -> Option<Vec3> {
-    let upward: Vec<&PlacedFace> = faces.iter().filter(|face| face.pivots()).collect();
-    let first = upward.first()?;
-    let along = usize::from(first.face.direction / 2);
-    let [p, q] = across(along);
-    let line = [first.face.origin[p], first.face.origin[q]];
-    if upward
-        .iter()
-        .any(|face| [face.face.origin[p], face.face.origin[q]] != line)
-    {
-        return None;
-    }
-    let sign = direction_sign(first.face.direction);
-    let top = upward.iter().copied().reduce(|top, face| {
-        if face.face.origin[along] * sign > top.face.origin[along] * sign {
-            face
-        } else {
-            top
-        }
-    })?;
-    Some(
-        placed.matrix.apply(
-            top.face
-                .origin
-                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
-        ),
-    )
+    let ldu = |steps: i32| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU);
+    Some(placed.matrix.apply(pivot_pin(faces)?.origin.map(ldu)))
 }
 
 struct Framed {
@@ -1898,7 +1896,7 @@ struct Joint {
 
 fn sorted_parts<'v>(faces: impl Iterator<Item = &'v FaceLine<'v>>) -> Vec<usize> {
     let mut parts: Vec<usize> = faces.map(|face| face.part).collect();
-    parts.sort_unstable();
+    brick_math::sort(&mut parts);
     parts.dedup();
     parts
 }
@@ -1916,9 +1914,12 @@ fn joint_of<L: Library>(
         .filter(|face| face.part == part && face.upward)
         .collect();
     if let Some(pivot) = pivot_of(&poses.instances[part], own) {
+        let pin = pivot_pin(own);
         let turning: Vec<&&FaceLine> = upward
             .iter()
-            .filter(|face| face.face.spins_freely())
+            .filter(|face| {
+                face.face.spins_freely() && pin.is_some_and(|pin| on_pin(face.face, pin))
+            })
             .collect();
         let receivers = sorted_parts(vertical.iter().copied().filter(|other| {
             other.part != part && turning.iter().any(|face| engages(poses, face, other))
@@ -2354,9 +2355,9 @@ fn running<L: Library>(
     }
     take_carried(&mut vehicles, &mut loose, &bounds);
     for members in &mut vehicles {
-        members.sort_unstable();
+        brick_math::sort(members);
     }
-    standing.sort_unstable();
+    brick_math::sort(&mut standing);
     Ok(Running {
         bounds,
         lines,
@@ -2459,7 +2460,7 @@ pub fn measured_members<L: Library>(
                 || couples(&instances[i], &own)
         })
         .collect();
-    measured.sort_unstable();
+    brick_math::sort(&mut measured);
     measured.dedup();
     Ok(measured)
 }
@@ -2771,7 +2772,7 @@ impl<'f> Joins<'f> {
                 }
             }
         }
-        reached.sort_unstable();
+        brick_math::sort(&mut reached);
         reached
     }
 
@@ -2828,7 +2829,7 @@ fn trucks<L: Library>(
                     break;
                 }
                 truck.extend(loose);
-                truck.sort_unstable();
+                brick_math::sort(&mut truck);
             }
         }
         let fixed = joint
@@ -2923,7 +2924,7 @@ fn split_bodies(
         bodies[carrier].extend(load);
     }
     for body in &mut bodies {
-        body.sort_unstable();
+        brick_math::sort(body);
     }
     bodies
 }
@@ -2961,7 +2962,7 @@ fn ride_trucks(
         let truck = &mut trucks[carriers[0]];
         truck.joints.retain(|joint| !turns_on(joint));
         truck.members.extend(body.iter().copied());
-        truck.members.sort_unstable();
+        brick_math::sort(&mut truck.members);
     }
     (kept, trucks)
 }
@@ -3024,7 +3025,7 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
                 return Err(VehicleError::BodyOnBody);
             };
             merged[body].extend(truck.members);
-        } else if on.len() > 2 {
+        } else if !(1..=2).contains(&on.len()) {
             return Err(VehicleError::BogieUnderManyBodies { bodies: on.len() });
         } else {
             kept.push((truck, joints));
@@ -3046,7 +3047,7 @@ fn lay_out(bodies: Vec<Vec<usize>>, trucks: Vec<Truck>) -> Result<Layout, Vehicl
         .into_iter()
         .map(|r| {
             let mut body = std::mem::take(&mut merged[r]);
-            body.sort_unstable();
+            brick_math::sort(&mut body);
             body
         })
         .collect();
@@ -3371,7 +3372,7 @@ fn analyse<L: Library>(
                 drawn.extend(&layout.trucks[t].members);
             }
         }
-        drawn.sort_unstable();
+        brick_math::sort(&mut drawn);
         let bogie_of = |i: usize| {
             under
                 .iter()

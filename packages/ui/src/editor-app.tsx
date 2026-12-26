@@ -22,11 +22,13 @@ import {
   type IEventDetails,
   type IUnderlayService,
   type IHotbar,
+  type IClubLibrary,
   type IContributorRoster,
   type IInputController,
   type ILayerService,
   type InputShell,
   type INotices,
+  type IConfirmations,
   type IOutcomes,
   type ILayoutSize,
   type IOwnedParts,
@@ -61,6 +63,7 @@ import {
   type ReactNode,
 } from "react";
 import { CommandPalette } from "./command-palette.tsx";
+import { ConfirmationsContext, ConfirmHost, useConfirming } from "./confirm-dialog.tsx";
 import { useModelFilePicker } from "./model-file-picker.tsx";
 import { CanvasKey } from "./canvas-key.tsx";
 import { DeferredPanelsFallback, PlayPanelFallback } from "./deferred-fallbacks.tsx";
@@ -68,6 +71,7 @@ import { EditorCanvas } from "./editor-canvas.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { EditorFooter, PlacementToolbar, SelectionPanel } from "./editor-panels.tsx";
 import { KitLibrary } from "./kit-library.tsx";
+import { ClubLibrary } from "./club-library.tsx";
 import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
@@ -80,7 +84,6 @@ import { PlacementChip } from "./placement-chip.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
-import { PLAN_RULES_ID } from "./plan-rules-id.ts";
 import { RoadsPanel } from "./roads-panel.tsx";
 import { PlanScaleBar } from "./plan-scale-bar.tsx";
 import { SceneLabels } from "./scene-labels.tsx";
@@ -100,6 +103,7 @@ import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
 import { useEditorLayout } from "./use-compact-layout.ts";
+import { useReducedMotion } from "./use-reduced-motion.ts";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
 import {
   useEditorSnapshot,
@@ -153,6 +157,7 @@ interface EditorAppProps {
   readonly layoutSize: ILayoutSize;
   readonly bomService: IBomService;
   readonly ownedParts: IOwnedParts;
+  readonly clubLibrary: IClubLibrary;
   readonly play: ITrainPlay;
   readonly switchRoutes: ISwitchRoutes;
   readonly palette: IPalette;
@@ -162,6 +167,7 @@ interface EditorAppProps {
   readonly input: IInputController;
   readonly notices: INotices;
   readonly outcomes: IOutcomes;
+  readonly confirmations: IConfirmations;
   readonly runningGear: IRunningGear;
   readonly starters: IStarterWorlds;
   readonly showcase: IShowcase;
@@ -220,6 +226,7 @@ function EditorState({ editor }: { readonly editor: IEditor }) {
       data-measuring={snapshot.measuring ? "1" : "0"}
       data-held-item={held?.item}
       data-held-tables={held?.tables}
+      data-held-queued={held?.queued ? "1" : "0"}
     />
   );
 }
@@ -372,9 +379,11 @@ export function EditorApp(props: EditorAppProps) {
     [printRequests, requestPrint],
   );
   return (
-    <PrintRequestContext.Provider value={printRequest}>
-      <EditorShell {...props} />
-    </PrintRequestContext.Provider>
+    <ConfirmationsContext.Provider value={props.confirmations}>
+      <PrintRequestContext.Provider value={printRequest}>
+        <EditorShell {...props} />
+      </PrintRequestContext.Provider>
+    </ConfirmationsContext.Provider>
   );
 }
 
@@ -396,6 +405,7 @@ function EditorShell({
   layoutSize,
   bomService,
   ownedParts,
+  clubLibrary,
   play,
   switchRoutes,
   palette,
@@ -405,6 +415,7 @@ function EditorShell({
   input,
   notices,
   outcomes,
+  confirmations,
   runningGear,
   starters,
   showcase,
@@ -436,15 +447,16 @@ function EditorShell({
     return () => window.removeEventListener("online", retry);
   }, [editor]);
   useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
-  const { picker, inputs: fileInputs } = useModelFilePicker(editor);
+  const { picker, inputs: fileInputs } = useModelFilePicker(editor, clubLibrary);
   const files = useFileCommands(editor, snapshot, starters, picker);
   const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
+    if (confirmations.pending() !== null) return;
     if (overlay !== null) setOverlay(null);
     else if (filesDialogOpen) closeFilesDialog();
     else starters.dismiss();
-  }, [overlay, filesDialogOpen, closeFilesDialog, starters]);
+  }, [overlay, filesDialogOpen, closeFilesDialog, starters, confirmations]);
   const chooseMode = useCallback(
     (next: ShellMode) => {
       enterShellMode(next, mode, editor, camera, play);
@@ -452,18 +464,12 @@ function EditorShell({
     },
     [mode, editor, camera, play],
   );
+  const [planReveals, setPlanReveals] = useState(0);
   const showPlan = useCallback(
     (planId: string) => {
       plans.activatePlan(planId);
       chooseMode("plan");
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          const rules = document.getElementById(PLAN_RULES_ID);
-          const panel = rules?.closest("details");
-          if (panel) panel.open = true;
-          rules?.scrollIntoView({ block: "start" });
-        }),
-      );
+      setPlanReveals((count) => count + 1);
     },
     [plans, chooseMode],
   );
@@ -477,6 +483,7 @@ function EditorShell({
   const [layersRevealed, setLayersRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
+      if (confirmations.pending() !== null) return;
       if (isFileCommand(id)) {
         setOverlay(null);
         const block = commandBlocker(id, editor.snapshot(), play.snapshot());
@@ -515,6 +522,7 @@ function EditorShell({
       mode,
       narrow,
       outcomes,
+      confirmations,
       panels,
       play,
       showcase,
@@ -525,7 +533,8 @@ function EditorShell({
     (id: EditorActionId, eventTimeMs: number) => input.run(id, eventTimeMs),
     [input],
   );
-  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen;
+  const confirming = useConfirming();
+  const overlayOpen = overlay !== null || welcome.open || filesDialogOpen || confirming;
   const shell = useMemo<InputShell>(
     () => ({
       runShellCommand,
@@ -543,6 +552,7 @@ function EditorShell({
   );
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   useSafeArea(camera, root);
+  useReducedMotion(camera);
   usePointerAttributes(editor, root);
   useToastReach(root);
   useStatusbarReach(root);
@@ -602,6 +612,7 @@ function EditorShell({
       />
       <EditorCanvas
         editor={editor}
+        club={clubLibrary}
         input={input}
         showcase={showcase}
         paletteDrag={palette.drag}
@@ -704,6 +715,12 @@ function EditorShell({
         >
           <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
         </LibraryBudgetProvider>
+        <ClubLibrary
+          editor={editor}
+          club={clubLibrary}
+          snapshot={snapshot}
+          onOpen={() => picker.pickClubFolder()}
+        />
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
       <SidePanel
@@ -723,7 +740,13 @@ function EditorShell({
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
           />
-          <BuildersPanel roster={roster} colours={builderColours} readOnly={snapshot.readOnly} />
+          <BuildersPanel
+            roster={roster}
+            colours={builderColours}
+            editor={editor}
+            bom={bomService}
+            readOnly={snapshot.readOnly}
+          />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
           <TrackToolSection editor={editor} snapshot={snapshot} />
           {snapshot.mode === "select" && (
@@ -800,6 +823,7 @@ function EditorShell({
               <deferred.panels.EventPanel
                 events={events}
                 size={layoutSize}
+                world={editor.bomWorld()}
                 editable={snapshot.status === "ready" && !snapshot.readOnly}
               />
               <deferred.panels.PlanPanel
@@ -817,6 +841,7 @@ function EditorShell({
                 readOnly={snapshot.readOnly}
                 armedType={snapshot.armedTable?.typeId ?? null}
                 drawingAisles={snapshot.drawingAisles}
+                reveals={planReveals}
               />
             </>
           ) : (
@@ -887,6 +912,7 @@ function EditorShell({
               shellMode={mode}
               toolTips={toolTips}
               welcomeOpen={welcome.open}
+              camera={camera}
               onTryAgain={() => editor.retryStart()}
             />
           )}
@@ -907,6 +933,8 @@ function EditorShell({
               play={play}
               search={palette.commandSearch}
               placer={palette.libraryPlacer}
+              setPlacer={palette.omrSetPlacer}
+              assemblyPlacer={palette.assemblyPlacer}
               snapshot={live}
               showcaseOn={showcaseOn}
               onClose={closeOverlay}
@@ -915,6 +943,7 @@ function EditorShell({
           )}
         </LiveSnapshot>
       )}
+      <ConfirmHost />
     </div>
   );
 }

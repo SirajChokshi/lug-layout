@@ -16,6 +16,7 @@ import {
   CrosswalkFile,
   decodeCatalogPack,
   ElementExistenceFile,
+  PinnedOmrErrataFile,
   LibraryPartsFile,
   OmrSetsFile,
   RealSetInputsFile,
@@ -275,6 +276,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly crosswalkMaps = new Map<BundleLod, Promise<CatalogCrosswalk>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
   private readonly realSetInputFiles = new Map<BundleLod, Promise<RealSetInputsFile | null>>();
+  private readonly omrErrataFiles = new Map<BundleLod, Promise<PinnedOmrErrataFile | null>>();
   private readonly elementExistenceFiles = new Map<
     BundleLod,
     Promise<ElementExistenceFile | null>
@@ -560,25 +562,21 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   }
 
   private flexibleDonorsFile(lod: BundleLod): Promise<CompilerFlexibleDonors | null> {
-    let pinned = this.flexibleDonorTables.get(lod);
-    if (pinned === undefined) {
-      pinned = this.loadIndex(lod).then(async ({ compiler }) => {
-        if (!compiler?.flexibleDonors) return null;
-        const { file, sha256 } = compiler.flexibleDonors;
-        const path = `${lod}/${file}`;
-        const bytes = await this.bytes(path, "structural");
-        const digest = await sha256Hex(bytes);
-        if (digest !== sha256) {
-          throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
-        }
-        return decodedOrThrow(
-          decode(CompilerFlexibleDonors, JSON.parse(new TextDecoder().decode(bytes))),
-          path,
-        );
-      });
-      this.flexibleDonorTables.set(lod, pinned);
-    }
-    return pinned;
+    return this.cached(this.flexibleDonorTables, lod, async () => {
+      const { compiler } = await this.loadIndex(lod);
+      if (!compiler?.flexibleDonors) return null;
+      const { file, sha256 } = compiler.flexibleDonors;
+      const path = `${lod}/${file}`;
+      const bytes = await this.bytes(path, "structural");
+      const digest = await sha256Hex(bytes);
+      if (digest !== sha256) {
+        throw new Error(`${path} has SHA-256 ${digest}, but the manifest references ${sha256}`);
+      }
+      return decodedOrThrow(
+        decode(CompilerFlexibleDonors, JSON.parse(new TextDecoder().decode(bytes))),
+        path,
+      );
+    });
   }
 
   async loadSectionVocabularyAttribution(lod: BundleLod): Promise<PackageAttribution | null> {
@@ -596,7 +594,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   async importContext(lod: BundleLod): Promise<ImportContext> {
     const manifest = await this.loadManifest(lod);
     if (!manifest.compiler) throw new Error(`bundle ${manifest.bundleVersion} ships no compiler`);
-    const sectionVocabulary = await this.pinnedSectionVocabulary(lod);
+    const [sectionVocabulary, omrErrata] = await Promise.all([
+      this.pinnedSectionVocabulary(lod),
+      this.loadOmrErrata(lod),
+    ]);
     const flexibleDonors = await this.flexibleDonorsFile(lod);
     return {
       bundleVersion: manifest.bundleVersion,
@@ -619,6 +620,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,
       libraryFiles: bundleRelative(lod, manifest.compiler.libraryFiles),
+      omrErrata,
     };
   }
 
@@ -753,6 +755,14 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
     });
   }
 
+  private loadOmrErrata(lod: BundleLod): Promise<PinnedOmrErrataFile | null> {
+    return this.cached(this.omrErrataFiles, lod, async () => {
+      const { omrErrata } = await this.loadIndex(lod);
+      if (omrErrata === undefined) return null;
+      return this.hashedJson(PinnedOmrErrataFile, lod, omrErrata);
+    });
+  }
+
   private async hashedJson<const TSchema extends v.GenericSchema>(
     schema: TSchema,
     lod: BundleLod,
@@ -856,7 +866,7 @@ function compiledPartAsset(
 
 interface StudArrays {
   readonly studPrimitiveIndex: Uint8Array;
-  readonly studColors: Uint16Array;
+  readonly studColors: Uint32Array;
   readonly studMatrices: Float32Array;
 }
 
@@ -867,7 +877,7 @@ function studArrays(
 ): StudArrays {
   const studCount = studs.length;
   const studPrimitiveIndex = new Uint8Array(studCount);
-  const studColors = new Uint16Array(studCount);
+  const studColors = new Uint32Array(studCount);
   const studMatrices = new Float32Array(studCount * MATRIX_FLOATS);
   for (let i = 0; i < studCount; i++) {
     const stud = studs[i];

@@ -1,6 +1,6 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
 import type { StagedModelTable } from "@brr/domain";
-import type { UnreadBandDiagnostic } from "@brr/schema/bundle";
+import type { PinnedOmrErrataFile, UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { Reason } from "@brr/schema/outcome";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
 import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
@@ -85,6 +85,8 @@ export interface LayoutPartsRequest {
   readonly kind: "layoutParts";
   readonly fileName: string;
   readonly text: string;
+  readonly omrErrata?: PinnedOmrErrataFile | null;
+  readonly sourceSha256?: string;
   readonly frames?: ReadonlyArray<LayoutFramePiece>;
 }
 

@@ -36,7 +36,7 @@ function part(id: string): PartAsset {
       groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
     },
     studPrimitiveIndex: new Uint8Array(0),
-    studColors: new Uint16Array(0),
+    studColors: new Uint32Array(0),
     studMatrices: new Float32Array(0),
     technic: null,
     rolling: null,

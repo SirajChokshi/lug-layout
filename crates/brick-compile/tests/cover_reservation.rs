@@ -141,7 +141,14 @@ fn parts_placed_beyond_any_stud_cover_fail_the_bake_softly_naming_both_parts() {
     let cells_apart = (apart / STUD_LDU) as i128;
 
     assert_eq!(
-        baker.cover(&drawn, Some(&lattice), CoverShard::WHOLE).err(),
+        baker
+            .cover(
+                &drawn,
+                &shapes.iter().collect::<Vec<_>>(),
+                Some(&lattice),
+                CoverShard::WHOLE,
+            )
+            .err(),
         Some(BakeError::Cover {
             cells: CellsTooLarge {
                 width: cells_apart + 3,
