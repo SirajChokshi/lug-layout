@@ -1,16 +1,6 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows } from "@brr/config/allocation";
-import {
-  RAY_NDC_X,
-  RAY_NDC_Y,
-  SCENE_BACKEND,
-  type BackendInfo,
-  type BufferMemory,
-  type ISceneBackend,
-  type LookSettings,
-  type RebaseEvent,
-  type TrackEndMarker,
-} from "@brr/render";
+import { SCENE_BACKEND, type TrackEndMarker } from "@brr/render";
 import { INDEXED_DB } from "@brr/storage";
 import { IDBFactory } from "fake-indexeddb";
 import { Container } from "inversify";
@@ -19,14 +9,15 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, TRACK_EDIT_SESSION, TRACK_WORLD } from "../tokens.ts";
+import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
+import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 import { trackToolId } from "./track-edit-session.ts";
 import type { ITrackWorld } from "./track-world.ts";
 import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
 const CRANE_YARD_FILE = new URL(`../../../import/test-data/${CRANE_YARD}`, import.meta.url);
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
@@ -39,105 +30,16 @@ const FIRST_ROW_Z = 4_000;
 const ROW_PITCH_LDU = 400;
 const EAST_HEADING = 0;
 const WEST_HEADING = 8;
-const NDC_SPAN_LDU = 4_000;
-const RAY_HEIGHT_LDU = 10_000;
 const WARM_UP_FLIPS = 20_000;
 const NEW_WORLD_SHOWS = 3;
 const WINDOW_FLIPS = 10_000;
 const WINDOWS = 5;
-const NO_LOOK: LookSettings = {
-  plastic: false,
-  gtao: false,
-  outlines: false,
-  bevel: false,
-  shadows: false,
-  oit: false,
-};
 
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
-class AimedBackend implements ISceneBackend {
-  private aimX = 0;
-  private aimZ = 0;
+class MarkedBackend extends AimedBackend {
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
-  async init(): Promise<BackendInfo> {
-    return {
-      requestedApi: "webgl2",
-      activeApi: "webgl2",
-      adapter: "none",
-      backgroundSrgb: 0,
-      look: NO_LOOK,
-      shadows: false,
-    };
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(markers: ReadonlyArray<TrackEndMarker>): void {
+  override setTrackEnds(markers: ReadonlyArray<TrackEndMarker> = []): void {
     this.trackEnds = markers;
   }
-  setShadows(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  aim(x: number, z: number): void {
-    this.aimX = x;
-    this.aimZ = z;
-  }
-  rayThrough(ndcX: number, ndcY: number, out: Float64Array): void {
-    out[0] = this.aimX + ndcX * NDC_SPAN_LDU;
-    out[1] = RAY_HEIGHT_LDU;
-    out[2] = this.aimZ - ndcY * NDC_SPAN_LDU;
-    out[3] = 0;
-    out[4] = -1;
-    out[5] = 0;
-  }
-  rayThroughNdc(ndc: Float64Array, out: Float64Array): void {
-    this.rayThrough(ndc[RAY_NDC_X] ?? 0, ndc[RAY_NDC_Y] ?? 0, out);
-  }
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return true;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
 }
 
 afterEach(() => {
@@ -152,7 +54,7 @@ function collectOrThrow(): () => void {
 
 async function startEditor() {
   vi.stubGlobal("requestAnimationFrame", () => 1);
-  const backend = new AimedBackend();
+  const backend = new MarkedBackend();
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -162,7 +64,7 @@ async function startEditor() {
       engine: await layoutEngine(),
     }),
   );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   container
@@ -193,7 +95,7 @@ async function imported(editor: IEditor, name: string, bytes: Uint8Array): Promi
 
 function dragTrack(
   editor: IEditor,
-  backend: AimedBackend,
+  backend: MarkedBackend,
   from: readonly [number, number],
   to: readonly [number, number],
 ): void {

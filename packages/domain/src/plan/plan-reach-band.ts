@@ -71,6 +71,20 @@ function columnBreaks(
   return [...new Set(breaks)].toSorted((a, b) => a - b);
 }
 
+function stripsOver(table: LduRect, strips: Float64Array): Float64Array {
+  const over: number[] = [];
+  for (let s = 0; s < strips.length; s += RECT_STRIDE) {
+    const minX = strips[s] ?? Number.NaN;
+    const minZ = strips[s + 1] ?? Number.NaN;
+    const maxX = strips[s + 2] ?? Number.NaN;
+    const maxZ = strips[s + 3] ?? Number.NaN;
+    if (minX >= table.maxX || maxX <= table.minX) continue;
+    if (minZ >= table.maxZ || maxZ <= table.minZ) continue;
+    over.push(minX, minZ, maxX, maxZ);
+  }
+  return Float64Array.from(over);
+}
+
 function halfChord(limitLdu: number, dx: number): number {
   const left = limitLdu * limitLdu - dx * dx;
   return left > 0 ? Math.sqrt(left) : 0;
@@ -155,10 +169,11 @@ export function reachBands(reach: ReachContext, tables: ReadonlyArray<LduRect>):
       continue;
     }
     const breaks = columnBreaks(table, reach, near);
+    const over = { ...reach, strips: stripsOver(table, reach.strips) };
     for (let c = 0; c + 1 < breaks.length; c++) {
       const x0 = breaks[c] ?? Number.NaN;
       const x1 = breaks[c + 1] ?? Number.NaN;
-      const covered = coveredIn(table, reach, near, x0, x1);
+      const covered = coveredIn(table, over, near, x0, x1);
       within.add(x0, x1, covered, c > 0);
       beyond.add(x0, x1, uncoveredIn(table, covered), c > 0);
     }

@@ -1,7 +1,12 @@
 import { expect, it } from "vitest";
 import { BomCounter } from "./bom-counter.ts";
 import { resolveLines, toCatalog, type Crosswalk, type PartCrosswalkEntry } from "./catalog-ids.ts";
-import { brickLinkWantedListXml, plainBomCsv, rebrickableCsv } from "./export-formats.ts";
+import {
+  brickLinkWantedListXml,
+  plainBomCsv,
+  rebrickableCsv,
+  type UncountedItem,
+} from "./export-formats.ts";
 
 const DISCLAIMER = "LEGO® is a trademark of the LEGO Group, which does not endorse this project.";
 
@@ -33,6 +38,38 @@ it("carries the trademark disclaimer in the exports that can hold free text", ()
   expect(rows.at(-1)).toBe(`,,,,,,,,"${DISCLAIMER}"`);
 });
 
+it("lists a stickered brick only BrickLink sells whole there, and as the brick and its sticker for Rebrickable", () => {
+  const stickered: Crosswalk = {
+    ...crosswalk,
+    parts: new Map<string, PartCrosswalkEntry>([
+      ...crosswalk.parts,
+      [
+        "ldraw:my-sign",
+        {
+          rebrickable: null,
+          bricklink: "3001pb01",
+          components: [
+            { part: "ldraw:3001", color: 16 },
+            { part: "ldraw:my-sticker", color: 16 },
+          ],
+        },
+      ],
+    ]),
+  };
+  const counter = new BomCounter(["ldraw:my-sign"], [4]);
+  counter.add(0, 4, 3);
+  const [rebrickable, bricklink] = (["rebrickable", "bricklink"] as const).map((system) => {
+    const { lines: sold, unmapped } = toCatalog(counter.lines(), stickered, system);
+    return {
+      sold: sold.map((line) => [line.part, line.quantity]),
+      unmapped: unmapped.map((line) => [line.part, line.quantity]),
+    };
+  });
+
+  expect(rebrickable).toEqual({ sold: [["3001", 3]], unmapped: [["ldraw:my-sticker", 3]] });
+  expect(bricklink).toEqual({ sold: [["3001pb01", 3]], unmapped: [] });
+});
+
 it("refuses text that would end the XML comment early", () => {
   expect(() => brickLinkWantedListXml([], "not -- allowed")).toThrow("XML comment");
 });
@@ -59,6 +96,21 @@ it("keeps a custom part from an imported file out of the buyable and unmapped li
     DISCLAIMER,
   ).split("\r\n");
   expect(rows).toContain(`${custom},4,3,,4,,5,,"custom part from an imported file, not buyable"`);
+});
+
+it("writes a name from an imported file that starts like a formula as text in the spreadsheet", () => {
+  const uncounted: UncountedItem = {
+    source: "model.mpd",
+    item: '=HYPERLINK("https://example.com")',
+    ldrawColor: null,
+    quantity: 1,
+    why: "partNotFound",
+    reason: "missing",
+  };
+  const [, row] = plainBomCsv([], crosswalk, [uncounted], DISCLAIMER).split("\r\n");
+  expect(row).toBe(
+    `"'=HYPERLINK(""https://example.com"")",,1,,,,,,not counted (model.mpd): missing`,
+  );
 });
 
 it("lists a sticker neither catalog sells alone as not sold alone, in both catalogs' unmapped lines and in the plain CSV's note", () => {

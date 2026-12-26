@@ -1,21 +1,11 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { SCENE_BACKEND } from "@brr/render";
-import { INDEXED_DB } from "@brr/storage";
-import { IDBFactory } from "fake-indexeddb";
-import { Container } from "inversify";
-import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import { mainThreadModules } from "../client.module.ts";
-import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
-import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
+import { startEditor } from "../connect/allocation-editor.test-support.ts";
+import type { AimedBackend } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
-import { Editor } from "./editor.ts";
+import type { Editor } from "./editor.ts";
 import { trackToolId } from "./track-edit-session.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const TRACK_ITEM = trackToolId("ldraw:74746");
 const STRAIGHT_LDU = 320;
 const STUD = 20;
@@ -29,49 +19,9 @@ const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 
 type Ground = readonly [number, number];
 
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-
-async function startEditor() {
-  vi.stubGlobal("requestAnimationFrame", () => 1);
-  const backend = new AimedBackend();
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
-  container.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
-  container.rebind(SCENE_BACKEND).toConstantValue(backend);
-  container
-    .rebind(MODEL_IMPORTER)
-    .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
-  const editor = container.get(EDITOR);
-  if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
-  const canvas = {
-    clientWidth: 640,
-    clientHeight: 480,
-    dataset: {},
-  } as unknown as HTMLCanvasElement;
-  await editor.start(canvas, { api: "webgl2", pixelRatio: 1, look: NO_LOOK, tier: null });
-  return { editor, backend };
-}
 
 function usersRun(name: string): Uint8Array {
   return new TextEncoder().encode(

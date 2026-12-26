@@ -35,7 +35,7 @@ function failed(): Error {
 }
 
 it("offers Try again after a failed load, and asks for a reload when Try again fails too", async () => {
-  const { result } = renderHook(() => useDeferredPanels());
+  const { result } = renderHook(() => useDeferredPanels(false));
   (await attempt(1)).reject(failed());
   await vi.waitFor(() => expect(result.current[0].status).toBe("failed"));
 
@@ -47,7 +47,7 @@ it("offers Try again after a failed load, and asks for a reload when Try again f
 
 it("asks for a reload once a load has been pending for LINK_SILENCE_LIMIT_MS, and keeps asking when it fails after that", async () => {
   vi.useFakeTimers();
-  const { result } = renderHook(() => useDeferredPanels());
+  const { result } = renderHook(() => useDeferredPanels(false));
   await act(() => vi.advanceTimersByTimeAsync(LINK_SILENCE_LIMIT_MS - 1));
   expect(result.current[0].status).toBe("loading");
   await act(() => vi.advanceTimersByTimeAsync(1));
@@ -59,9 +59,28 @@ it("asks for a reload once a load has been pending for LINK_SILENCE_LIMIT_MS, an
   expect(result.current[0].status).toBe("reload");
 });
 
+it("requests the panels only once the editor has started, and gives a slow start no part of LINK_SILENCE_LIMIT_MS", async () => {
+  vi.useFakeTimers();
+  const { result, rerender } = renderHook(({ starting }) => useDeferredPanels(starting), {
+    initialProps: { starting: true },
+  });
+  await act(() => vi.advanceTimersByTimeAsync(LINK_SILENCE_LIMIT_MS));
+  expect(result.current[0].status).toBe("loading");
+  expect(chunk.attempts).toHaveLength(0);
+
+  vi.useRealTimers();
+  rerender({ starting: false });
+  (await attempt(1)).reject(failed());
+  await vi.waitFor(() => expect(result.current[0].status).toBe("failed"));
+
+  rerender({ starting: true });
+  expect(result.current[0].status).toBe("failed");
+  expect(chunk.attempts).toHaveLength(1);
+});
+
 it("shows the panels when a load that passed LINK_SILENCE_LIMIT_MS arrives after all", async () => {
   vi.useFakeTimers();
-  const { result } = renderHook(() => useDeferredPanels());
+  const { result } = renderHook(() => useDeferredPanels(false));
   await act(() => vi.advanceTimersByTimeAsync(LINK_SILENCE_LIMIT_MS));
   expect(result.current[0].status).toBe("reload");
 

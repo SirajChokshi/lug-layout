@@ -50,7 +50,7 @@ const ENGINE_DIRECTORY = "packages/engine-wasm/dist";
 
 const READS: Readonly<Record<string, ReadonlyArray<GeneratedInput>>> = {
   "packages/domain": ["engine", "bundle"],
-  "packages/client": ["engine", "bundle", "ldraw", "library-connectors"],
+  "packages/client": ["engine", "bundle", "ldraw", "library-connectors", "shadow-library"],
   "packages/import": ["engine", "bundle", "ldraw", "shadow-library"],
   "packages/workers/import-worker": [
     "engine",

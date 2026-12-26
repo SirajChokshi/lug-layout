@@ -1,3 +1,4 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { describe, expect, it } from "vitest";
 import { withLoopIsolated } from "./isolated-loops.ts";
 import { PlanDelta } from "./plan-delta.ts";
@@ -5,6 +6,9 @@ import { PlanEvaluation } from "./plan-evaluation.ts";
 import type { PieceBox, PlanRegion } from "./plan-region.ts";
 import { LABEL_AT, LABEL_NUMBERED } from "./plan-rows.ts";
 import { TRACK_OPEN_END, TRACK_REVERSING } from "./track-issue-rows.ts";
+
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 
 const BALLOON: PieceBox = [-1240.0482535107421, 0, 640, -439.9517464892578, 56, 1440];
 const SWITCH: PieceBox = [-440, 0, 960, -120, 56, 1120];
@@ -65,7 +69,7 @@ function trackRows(rows: ReadonlyArray<Row>): PlanDelta {
 }
 
 function evaluated(region: PlanRegion, rows: ReadonlyArray<Row>): PlanEvaluation {
-  const evaluation = new PlanEvaluation();
+  const evaluation = new PlanEvaluation(ON_KERNEL);
   evaluation.addRegion(region);
   evaluation.apply(trackRows(rows));
   return evaluation;

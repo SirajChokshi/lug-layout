@@ -1,5 +1,4 @@
 import { cpus } from "node:os";
-import { PerformanceObserver, performance } from "node:perf_hooks";
 import {
   Group,
   InstancedBufferGeometry,
@@ -10,11 +9,10 @@ import {
 } from "three/webgpu";
 import type { TrackEndKind, TrackEndMarker } from "../src/scene-backend.ts";
 import { TrackEndArrows } from "../src/three/track-end-arrows.ts";
+import { CALLS, probe, WARMUP_CALLS } from "./probe.bench.ts";
 
 const ARROW_COUNTS: ReadonlyArray<number> = [1_000, 10_000];
 const SPREAD_LDU = 20_000;
-const CALLS = 1_000;
-const WARMUP_CALLS = 6_000;
 const CAMERAS = 256;
 const ORBIT_STEP_RADIANS = 0.01;
 const EYE_DISTANCE_LDU = 30_000;
@@ -53,25 +51,6 @@ function orbitingCameras(): PerspectiveCamera[] {
     camera.updateMatrixWorld();
     return camera;
   });
-}
-
-let collections = 0;
-const observer = new PerformanceObserver((list) => {
-  collections += list.getEntries().length;
-});
-observer.observe({ entryTypes: ["gc"] });
-
-async function probe(name: string, call: (index: number) => void): Promise<string> {
-  for (let i = 0; i < WARMUP_CALLS; i++) call(i);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const gcBefore = collections;
-  const heapBefore = process.memoryUsage().heapUsed;
-  const start = performance.now();
-  for (let i = 0; i < CALLS; i++) call(i);
-  const elapsedMs = performance.now() - start;
-  const heapGrowth = process.memoryUsage().heapUsed - heapBefore;
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  return `| ${name} | ${((elapsedMs * 1000) / CALLS).toFixed(0)} | ${collections - gcBefore} | ${(heapGrowth / CALLS).toFixed(1)} |`;
 }
 
 function closeCamera(lookAtX: number): PerspectiveCamera {
@@ -114,7 +93,7 @@ for (const count of ARROW_COUNTS) {
   const label = `${count.toLocaleString("en-US")} arrows`;
   for (const [view, viewCameras] of views) {
     rows.push(
-      await probe(`${label}: draw, ${view}`, (index) => {
+      await probe(`${label}: draw, ${view}`, { decimals: 0 }, (index) => {
         const camera = viewCameras[index % viewCameras.length];
         if (camera) {
           mesh.onBeforeRender(
@@ -131,15 +110,14 @@ for (const count of ARROW_COUNTS) {
     );
   }
   rows.push(
-    await probe(`${label}: place after a rebase`, (index) => {
+    await probe(`${label}: place after a rebase`, { decimals: 0 }, (index) => {
       arrows.place((index % 2) * CHUNK_LDU, 0);
     }),
-    await probe(`${label}: set the same markers again`, () => {
+    await probe(`${label}: set the same markers again`, { decimals: 0 }, () => {
       arrows.set(spread, 0, 0);
     }),
   );
 }
-observer.disconnect();
 process.stdout.write(
   [
     `node ${process.version}, ${cpus()[0]?.model ?? "unknown CPU"}, ${CALLS.toLocaleString("en-US")} calls after ${WARMUP_CALLS.toLocaleString("en-US")} warm-up calls; two items (head and post) per arrow`,

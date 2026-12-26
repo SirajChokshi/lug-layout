@@ -23,7 +23,7 @@ const POINT_SPACING_STUDS = 1;
 const FIELD_STUDS = 160;
 const WAYPOINTS = 3;
 
-function studPose(xStuds: number, zStuds: number, heading: number): Pose16 {
+export function studPose(xStuds: number, zStuds: number, heading: number): Pose16 {
   return pose16(zeta16([BigInt(xStuds), 0n, 0n, 0n, BigInt(zStuds), 0n, 0n, 0n]), heading);
 }
 
@@ -73,7 +73,7 @@ export const CORPUS_LAYOUTS: ReadonlyArray<CorpusLayout> = [
   },
 ];
 
-function linePoints(from: StudPoint, to: StudPoint): StudPoint[] {
+export function linePoints(from: StudPoint, to: StudPoint): StudPoint[] {
   const length = planeHypot(to[0] - from[0], to[1] - from[1]);
   const steps = Math.max(1, Math.ceil(length / POINT_SPACING_STUDS));
   return Array.from({ length: steps + 1 }, (_v, i): StudPoint => {
@@ -82,14 +82,14 @@ function linePoints(from: StudPoint, to: StudPoint): StudPoint[] {
   });
 }
 
-function polyline(points: ReadonlyArray<StudPoint>): StudPoint[] {
+export function polyline(points: ReadonlyArray<StudPoint>): StudPoint[] {
   return points.flatMap((point, i) => {
     const previous = points[i - 1];
     return previous ? linePoints(previous, point).slice(1) : [point];
   });
 }
 
-function seeded(seed: number): () => number {
+export function seeded(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -212,7 +212,9 @@ export function drawCorpusStroke(
   );
   for (const [x, z] of rest) drawing.moveDrag(x * STUD_LDU, z * STUD_LDU);
   const view = drawing.dragView();
-  const ghost = drawing.ghost();
+  const shown = drawing.ghost();
+  const runParts = shown === null ? 0 : shown.instances.count - (shown.fitCopy ? 1 : 0);
+  const ghost = shown === null || runParts === 0 ? null : shown;
   const outcome = drawing.endDrag();
   drawing.applyTrack(outcome.change);
   return {
@@ -233,11 +235,10 @@ export function drawCorpusStroke(
       ghost === null
         ? null
         : {
-            count: ghost.instances.count,
-            parts: Array.from(ghost.instances.partIndex.subarray(0, ghost.instances.count)),
-            colorCodes: Array.from(
-              ghost.instances.colorIndex.subarray(0, ghost.instances.count),
-              (index) => colors.codeAt(index),
+            count: runParts,
+            parts: Array.from(ghost.instances.partIndex.subarray(0, runParts)),
+            colorCodes: Array.from(ghost.instances.colorIndex.subarray(0, runParts), (index) =>
+              colors.codeAt(index),
             ),
             overhangs: ghost.overhangs,
           },

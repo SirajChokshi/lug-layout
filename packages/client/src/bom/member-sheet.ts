@@ -1,4 +1,5 @@
 import type { BillOfMaterials } from "./bom-service.ts";
+import { broughtTableCount } from "./brought-tables.ts";
 import { colourLabel, partLabel, UNCOUNTED_WHY_TEXT } from "./part-labels.ts";
 import { SHOPPING_SECTION_LABEL } from "./shopping-list.ts";
 
@@ -79,6 +80,12 @@ function namedRows(bom: BillOfMaterials): ReadonlyArray<string> {
   return bom.brought.map((model) => row(String(model.quantity), model.name, model.model));
 }
 
+function tableRows(bom: BillOfMaterials): ReadonlyArray<string> {
+  return bom.broughtTables.map(({ what, names }) =>
+    row(String(names.length), what, names.join(", ")),
+  );
+}
+
 function partRows(bom: BillOfMaterials): ReadonlyArray<string> {
   return bom.ldraw.map(
     (line) =>
@@ -104,13 +111,17 @@ function sheetHtml({ member, color, bom }: MemberSheet, layout: string): string 
   const bring = bringRows(bom);
   const parts = partRows(bom);
   const missing = uncountedRows(bom);
-  const totals = `${bom.placements} ${bom.placements === 1 ? "model or track piece" : "models and track pieces"} · ${bom.parts} ${bom.parts === 1 ? "part" : "parts"}`;
+  const tables = broughtTableCount(bom.broughtTables);
+  const totals = `${bom.placements} ${bom.placements === 1 ? "model or track piece" : "models and track pieces"} · ${bom.parts} ${bom.parts === 1 ? "part" : "parts"}${tables === 0 ? "" : ` · ${tables} ${tables === 1 ? "table" : "tables"}`}`;
   return [
     `<section class="member-sheet">`,
     `<header class="member-head">${swatch}<div><h1>${escapeHtml(member)}</h1><p class="layout">What you bring for ${escapeHtml(layout)} · ${totals}</p></div></header>`,
-    bring.length === 0
-      ? `<h2>What you bring</h2><p>Nothing in this layout is yours yet.</p>`
-      : table("What you bring", ["Model"], bring),
+    bom.broughtTables.length === 0 ? "" : table("Tables", ["Table"], tableRows(bom)),
+    bring.length === 0 && bom.broughtTables.length > 0
+      ? ""
+      : bring.length === 0
+        ? `<h2>What you bring</h2><p>Nothing in this layout is yours yet.</p>`
+        : table("What you bring", ["Model"], bring),
     bom.brought.length === 0 ? "" : table("Named models", ["Name"], namedRows(bom)),
     parts.length === 0 ? "" : table("Parts", ["Part", "Colour"], parts),
     missing.length === 0 ? "" : table("Not counted", ["Item"], missing),

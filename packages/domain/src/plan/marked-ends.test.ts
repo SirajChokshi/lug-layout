@@ -1,3 +1,4 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { describe, expect, it } from "vitest";
 import { withEndMarked } from "./marked-ends.ts";
 import { PlanDelta } from "./plan-delta.ts";
@@ -5,6 +6,9 @@ import { PlanEvaluation } from "./plan-evaluation.ts";
 import type { MarkedEnd, PlanRegion } from "./plan-region.ts";
 import { LABEL_NUMBERED } from "./plan-rows.ts";
 import { TRACK_OPEN_END, TRACK_SIDING_END } from "./track-issue-rows.ts";
+
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 
 const MODULE_END = { x: 1280, z: 960.2843137254902 };
 const SIDING_END = { x: 640, z: 1503.4314575050762 };
@@ -61,7 +65,7 @@ function trackEnds(ends: ReadonlyArray<End>): PlanDelta {
 }
 
 function evaluated(region: PlanRegion, ends: ReadonlyArray<End>): PlanEvaluation {
-  const evaluation = new PlanEvaluation();
+  const evaluation = new PlanEvaluation(ON_KERNEL);
   evaluation.addRegion(region);
   evaluation.apply(trackEnds(ends));
   return evaluation;
@@ -89,14 +93,14 @@ describe("track ends marked as continuing to the next module or as dead ends by 
       "dead-end",
     );
     expect(state(evaluated(marked, LAID))).toEqual({
-      issues: [["error", "Open end at (760 mm, 160 mm) on Train Track 9V Straight #3"]],
+      issues: [["error", "Open end at stud 95, 20 on Train Track 9V Straight #3"]],
       count: 1,
       marked: { continues: 1, deadEnds: 1 },
     });
     expect(state(evaluated(plan(), LAID)).issues).toEqual([
-      ["error", "Open end at (512 mm, 384 mm) on Train Track 9V Straight #1"],
-      ["warning", "Dead-end siding at (256 mm, 601 mm) on Train Track 9V Straight #2"],
-      ["error", "Open end at (760 mm, 160 mm) on Train Track 9V Straight #3"],
+      ["error", "Open end at stud 64, 48 on Train Track 9V Straight #1"],
+      ["warning", "Dead-end siding at stud 32, 75.2 on Train Track 9V Straight #2"],
+      ["error", "Open end at stud 95, 20 on Train Track 9V Straight #3"],
     ]);
   });
 
@@ -110,7 +114,7 @@ describe("track ends marked as continuing to the next module or as dead ends by 
     expect([before, { ...state(evaluation), version: evaluation.issueVersion(0) }]).toEqual([
       { issues: [], count: 0, marked: { continues: 1, deadEnds: 0 }, version: before.version },
       {
-        issues: [["error", "Open end at (520 mm, 384 mm) on Train Track 9V Straight #1"]],
+        issues: [["error", "Open end at stud 65, 48 on Train Track 9V Straight #1"]],
         count: 1,
         marked: { continues: 0, deadEnds: 0 },
         version: before.version + 1,

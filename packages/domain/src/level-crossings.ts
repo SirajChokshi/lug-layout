@@ -246,11 +246,13 @@ function components(
       const at = stack.pop();
       if (at === undefined) break;
       group.push(at);
-      const square = index.cells[at]?.square;
-      if (!square) continue;
-      for (const next of index.overlapping(touchingReach(square))) {
-        const other = index.cells[next]?.square;
-        if (!members.has(next) || seen.has(next) || !other || !shareAnEdge(square, other)) continue;
+      const cell = index.cells[at];
+      if (!cell) continue;
+      for (const next of index.overlapping(touchingReach(cell.square))) {
+        const other = index.cells[next];
+        if (!members.has(next) || seen.has(next) || !other) continue;
+        if (other.topSixteenths !== cell.topSixteenths) continue;
+        if (!shareAnEdge(cell.square, other.square)) continue;
         seen.add(next);
         stack.push(next);
       }
@@ -322,10 +324,6 @@ function candidatesAlong(track: number, edge: AxisEdge, part: RampPart, rot: Rot
   return out;
 }
 
-function roadwayUnder(rect: LduRect, roadway: SurfaceIndex): number {
-  return roadway.countOverlapping(rect);
-}
-
 function worldAntiStuds(candidate: Candidate): ReadonlyArray<readonly [number, number]> {
   return candidate.part.facts.antiStuds.map(([ax, az]) => {
     const [dx, dz] = rotated(candidate.rot, ax, az);
@@ -343,7 +341,7 @@ function rampCandidates(
   for (const candidate of candidates) {
     const key = `${candidate.part.facts.part}|${candidate.x}|${candidate.z}|${candidate.rot}`;
     if (seen.has(key)) continue;
-    const roadwayCovered = roadwayUnder(candidate.rect, roadway);
+    const roadwayCovered = roadway.countOverlapping(candidate.rect);
     if (roadwayCovered === 0) continue;
     const track = tracks[candidate.track];
     if (!track?.outline.runsAlong(candidate.high[0], candidate.high[1])) continue;
@@ -425,31 +423,12 @@ function recordsNear(
   return crossingsOver(near, tracks, rampParts, everyIndex(tracks.length), null);
 }
 
-class RoadSurfaceCells {
-  private readonly chunks: RoadChunks;
-
-  constructor(roads: ReadonlyArray<RoadPlacement>) {
-    this.chunks = new RoadChunks(roads);
-  }
-
-  get empty(): boolean {
-    return this.chunks.roads.length === 0;
-  }
-
-  crossings(
-    tracks: ReadonlyArray<CrossingTrack>,
-    rampParts: ReadonlyArray<RampPart>,
-  ): ReadonlyArray<LevelCrossing> {
-    return recordsNear(this.chunks, tracks, rampParts).map((record) => record.crossing);
-  }
-}
-
 export function levelCrossings(
   roads: ReadonlyArray<RoadPlacement>,
   tracks: ReadonlyArray<CrossingTrack>,
   rampParts: ReadonlyArray<RampPart>,
 ): ReadonlyArray<LevelCrossing> {
-  return new RoadSurfaceCells(roads).crossings(tracks, rampParts);
+  return recordsNear(new RoadChunks(roads), tracks, rampParts).map((record) => record.crossing);
 }
 
 interface CrossingRecord {
