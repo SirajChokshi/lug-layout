@@ -30,6 +30,7 @@ use brick_ldraw::model::{
     mpd_sections, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
     ModelSource, RecordedIdentification, RecordedRow, UndrawnSections,
 };
+use brick_ldraw::part_files::{assemble_part_files, ChosenFile};
 use brick_ldraw::shape::{model_shape, source_shape};
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
@@ -59,8 +60,9 @@ use brick_ldraw::export::write_layout;
 use crate::frame::{respond, split, Body, Request};
 use crate::layout_file::layout_file;
 use crate::reply::{
-    AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, Unseatable,
+    AssembledFileReply, AuthoredIdentification, BakePhases, Cover, Failure, FileColor,
+    InlineOutcome, InlinePair, Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply,
+    SeatRefusal, Section, Unseatable,
 };
 use crate::request::{
     colour_table, FlexibleDonorsInput, FreeConnector, GlyphInputs, InlineCheck, KeptAuthored,
@@ -247,6 +249,15 @@ impl Session {
             Operation::LiftLayoutFrames {} => {
                 brick_ldraw::export::lift_layout_frames(&request.text(wire::segment::SOURCE)?)
                     .map(|text| Reply::LayoutWritten { text })
+            }
+            Operation::AssemblePartFiles { files } => {
+                let files: Vec<ChosenFile> = files.iter().map(ChosenFile::from).collect();
+                Ok(Reply::PartFilesAssembled {
+                    files: assemble_part_files(&files)
+                        .into_iter()
+                        .map(AssembledFileReply::from)
+                        .collect(),
+                })
             }
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
