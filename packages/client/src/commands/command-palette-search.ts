@@ -1,10 +1,12 @@
 import { inject, injectable } from "inversify";
+import { catalogIndexes, wordSources, type CatalogIndexes } from "../catalog/catalog-words.ts";
 import type { ICatalogSearch } from "../catalog/catalog-search.ts";
 import type { ILibraryPartSearch } from "../catalog/library-part-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
 import type { IOmrSetSearch } from "../catalog/omr-set-search.ts";
 import type { IPaletteCatalog } from "../catalog/palette-catalog.ts";
 import type { IPaletteMemory } from "../catalog/palette-memory.ts";
+import { understoodQuery } from "../catalog/understood-query.ts";
 import type { IEditor } from "../edit/editor.ts";
 import {
   COMMAND_CATALOG_SEARCH,
@@ -14,7 +16,7 @@ import {
   PALETTE_CATALOG,
   PALETTE_MEMORY,
 } from "../tokens.ts";
-import { searchPalette, type PaletteResult } from "./command-search.ts";
+import { namesCommand, searchPalette, type PaletteResult } from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
 type PaletteFind = (
@@ -37,6 +39,9 @@ export interface ICommandPaletteSearch {
 export class CommandPaletteSearch implements ICommandPaletteSearch {
   private readonly listeners = new Set<() => void>();
   private state: CommandPaletteSnapshot;
+  private typed = LibraryQuery.parse("");
+  private query = LibraryQuery.parse("");
+  private searching = false;
 
   constructor(
     @inject(PALETTE_CATALOG)
@@ -70,14 +75,38 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
   }
 
   search(query: string): void {
-    const parsed = LibraryQuery.parse(query);
+    this.searchFor(LibraryQuery.parse(query));
+  }
+
+  private searchFor(typed: LibraryQuery): void {
+    const parsed = this.understood(typed);
+    this.typed = typed;
+    this.query = parsed;
+    this.searching = true;
     this.catalogSearch.search(parsed.remoteText);
     const { offeredParts, itemIds } = this.catalog.snapshot();
     this.library.search(parsed, offeredParts);
     this.omrSets.search(parsed, itemIds);
+    this.searching = false;
+    this.publish();
+  }
+
+  private indexes(): CatalogIndexes {
+    const { findIndex: index, assemblies } = this.catalog.snapshot();
+    return catalogIndexes({ index, assemblies }, this.library, this.omrSets);
+  }
+
+  private understood(typed: LibraryQuery): LibraryQuery {
+    return namesCommand(typed.text) ? typed : understoodQuery(typed, wordSources(this.indexes()));
   }
 
   private update(): void {
+    if (this.searching) return;
+    if (this.understood(this.typed).text === this.query.text) this.publish();
+    else this.searchFor(this.typed);
+  }
+
+  private publish(): void {
     this.state = this.searched();
     for (const listener of this.listeners) listener();
   }
@@ -85,6 +114,8 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
   private searched(): CommandPaletteSnapshot {
     const { catalog, findIndex: index, rowOfPart, assemblies } = this.catalog.snapshot();
     const sources = {
+      understood: (query: LibraryQuery) =>
+        query.text === this.typed.text ? this.query : this.understood(query),
       catalog,
       index,
       rowOfPart,
