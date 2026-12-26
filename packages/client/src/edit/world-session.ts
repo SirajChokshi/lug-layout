@@ -368,10 +368,9 @@ export interface WorldFileView {
   readonly newerStations: boolean;
 }
 
-export interface LdrawExportOutcome {
-  readonly fileName: string;
-  readonly failure: string | null;
-}
+export type LdrawExportOutcome =
+  | { readonly fileName: string; readonly failure: string }
+  | { readonly fileName: string; readonly failure: null; readonly worldName: string };
 
 export interface LdrawExportHeader {
   readonly worldName: string;
@@ -4488,26 +4487,28 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  ldrawExportHeader(): Promise<LdrawExportHeader> {
+  async ldrawExportHeader(): Promise<LdrawExportHeader> {
+    const current = this.current;
+    if (!current) throw new Error("no world is open");
+    const worldName = current.name;
+    const edited = this.editedWorld();
+    const placed = edited.placedCredits();
+    const importedModels = edited.importedCredits([]);
     return this.inFileQueue(async () => {
-      const current = this.current;
-      if (!current) throw new Error("no world is open");
-      const edited = this.editedWorld();
       const loadedCredits = await this.loadCredits();
-      const imported = await this.importedModelCredits(edited.importedCredits([]), loadedCredits);
-      const credits = this.credits.exportText(
-        creditsForExport(loadedCredits, edited.placedCredits(), imported),
-      );
-      return { worldName: current.name, disclaimer: this.disclaimer, credits };
+      const imported = await this.importedModelCredits(importedModels, loadedCredits);
+      const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, imported));
+      return { worldName, disclaimer: this.disclaimer, credits };
     });
   }
 
-  ldrawExported({ fileName, failure }: LdrawExportOutcome): void {
-    if (failure !== null) {
-      reportRefused(this.outcomes, EXPORT_LDRAW, failedBecause(failure), "document");
+  ldrawExported(outcome: LdrawExportOutcome): void {
+    const { fileName } = outcome;
+    if (outcome.failure !== null) {
+      reportRefused(this.outcomes, EXPORT_LDRAW, failedBecause(outcome.failure), "document");
       return;
     }
-    this.reportDone(EXPORT_LDRAW, `${quotedName(this.current?.name ?? "")} to ${fileName}`, [
+    this.reportDone(EXPORT_LDRAW, `${quotedName(outcome.worldName)} to ${fileName}`, [
       { kind: "added", subject: { kind: SUBJECT.file, id: fileName } },
     ]);
   }
