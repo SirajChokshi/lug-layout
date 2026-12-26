@@ -155,7 +155,7 @@ import {
 } from "@brr/schema/outcome";
 import { reportRefused, type IOutcomes } from "../outcomes/outcome-channel.ts";
 import { CHANGE, REASON, REMEDY, SUBJECT, type ReasonCode } from "../outcomes/outcome-codes.ts";
-import { reasonText } from "../outcomes/reason-text.ts";
+import { reasonText, tallied } from "../outcomes/reason-text.ts";
 import { planSubject } from "../outcomes/reason-subjects.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
 import type {
@@ -1077,6 +1077,7 @@ interface MemberFile {
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly imports: ReadonlyArray<ImportedFile>;
   readonly vehicleFiles: ReadonlyArray<ImportedFile>;
+  readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
   readonly trains: ReadonlyArray<ConsistRecordV1>;
   readonly notes: number;
   readonly plans: ReadonlyArray<CarriedPlan>;
@@ -1111,6 +1112,13 @@ function cantLoad(items: UnloadedItems | null, one: string, many: string): Reado
     : [`${countedText(items.count, one, many)} this app can't load (${items.parts})`];
 }
 
+function alreadyLeftOut(pieces: ReadonlyArray<LeftOutPieceV2>): ReadonlyArray<string> {
+  return [...Map.groupBy(pieces, ({ layout }) => layout)].map(([layout, left]) => {
+    const names = tallied(left.map(({ name }) => name));
+    return `${countedText(left.length, "piece", "pieces")} already left out of ${layout} (${names})`;
+  });
+}
+
 function leftBehindText(
   member: MemberFile,
   trains: ReadonlyArray<string>,
@@ -1119,6 +1127,7 @@ function leftBehindText(
   const left = [
     ...cantLoad(unloaded, "placement", "placements"),
     ...cantLoad(unloadedTrack, "track piece", "track pieces"),
+    ...alreadyLeftOut(member.leftOut),
     ...(trains.length === 0
       ? []
       : [`its ${trains.length === 1 ? "train" : `${trains.length} trains`} ${joinedList(trains)}`]),
@@ -1147,6 +1156,7 @@ function memberWorld({ manifest, shards, notes, imports }: WorldFiles): MemberFi
     vehicleFiles: imports.filter(
       (file) => !placed.has(file.sha256) && file.sha256 !== manifest.underlay?.image,
     ),
+    leftOut: manifest.leftOut ?? [],
     trains: manifest.consists ?? [],
     notes: worldNotes(notes).length,
     plans: plans.value.regions.map(({ name, footprint }) => ({
@@ -4329,6 +4339,7 @@ export class WorldSession implements IWorldSession {
         shards: plan.value.shards.map(migrateShardV1),
         imports,
         vehicleFiles: [],
+        leftOut: [],
         trains: [],
         notes: 0,
         plans: [{ name: manifest.plan.name, tables: manifest.plan.footprint.tables.length }],
