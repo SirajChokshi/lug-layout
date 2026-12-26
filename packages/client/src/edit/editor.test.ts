@@ -29799,9 +29799,9 @@ it("places library tables a quarter turn at a time with their corner on the 8-st
     tables: [
       board(1, 0, 0, 4000, 1600),
       board(3, 0, 1600, 1600, 5600),
-      board(2, 3200, 0, 7200, 1600),
+      board(2, 4000, 0, 8000, 1600),
     ],
-    footprint: ['Tables "Table 1" and "Table 2" overlap.'],
+    footprint: [],
   });
   expect(unresized).toEqual(relaid);
   expect(untyped).toEqual(relaid.map(({ typeId: _typeId, ...table }) => table));

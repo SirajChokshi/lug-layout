@@ -6,6 +6,7 @@ import {
   type RebaseEvent,
   type WorldBox,
 } from "@brr/render";
+import { lduFromMm } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
@@ -740,6 +741,94 @@ it("starts a plan's first table clear of a pillar at the room's corner when the 
   const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
 
   expect(tables?.map(({ rect }) => rect)).toEqual([{ x: 1024, z: 0, width: 2400, depth: 1200 }]);
+});
+
+it("adds a plan's first table as the club's own table type, at that type's size and height, and the next one beside it", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Club trestle",
+    widthMm: 1829,
+    depthMm: 762,
+    heightMm: 740,
+    owned: 4,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the club trestle type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 6000,
+    roomDepthMm: 6000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addNextTable(planId);
+  plans.addNextTable(planId);
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
+
+  expect(tables?.map(({ rect, heightMm, typeId }) => ({ ...rect, heightMm, typeId }))).toEqual([
+    { x: 0, z: 0, width: 1829, depth: 762, heightMm: 740, typeId: trestle.value },
+    { x: 1829, z: 0, width: 1829, depth: 762, heightMm: 740, typeId: trestle.value },
+  ]);
+});
+
+it("keeps tables that stand flush flush when their type's size is corrected, an L of them with a drawn table on its end included, and leaves a table standing apart where it was", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Club trestle",
+    widthMm: 1829,
+    depthMm: 762,
+    heightMm: 740,
+    owned: 5,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the club trestle type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 8000,
+    roomDepthMm: 6000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const placed = [
+    { x: 1829, z: 0, width: 1829, depth: 762 },
+    { x: 0, z: 0, width: 1829, depth: 762 },
+    { x: 2896, z: 762, width: 762, depth: 1829 },
+    { x: 0, z: 4000, width: 1829, depth: 762 },
+  ];
+  for (const { x, z, width, depth } of placed) {
+    plans.drawTable(
+      {
+        minX: lduFromMm(x),
+        minZ: lduFromMm(z),
+        maxX: lduFromMm(x + width),
+        maxZ: lduFromMm(z + depth),
+      },
+      trestle.value,
+    );
+  }
+  plans.addTable(planId, {
+    name: "Drawn",
+    rect: { x: 3658, z: 762, width: 600, depth: 800 },
+    heightMm: 740,
+  });
+  const rects = () =>
+    plans
+      .plans()
+      .find((plan) => plan.id === planId)
+      ?.footprint.tables.map(({ rect }) => rect);
+
+  plans.updateTableType(trestle.value, { widthMm: 1800, depthMm: 750 });
+  const narrowed = rects();
+  plans.updateTableType(trestle.value, { widthMm: 1829, depthMm: 762 });
+
+  expect(narrowed).toEqual([
+    { x: 1800, z: 0, width: 1800, depth: 750 },
+    { x: 0, z: 0, width: 1800, depth: 750 },
+    { x: 2850, z: 750, width: 750, depth: 1800 },
+    { x: 0, z: 4000, width: 1800, depth: 750 },
+    { x: 3600, z: 750, width: 600, depth: 800 },
+  ]);
+  expect(rects()).toEqual([...placed, { x: 3658, z: 762, width: 600, depth: 800 }]);
 });
 
 function tableRectAt(x: number) {

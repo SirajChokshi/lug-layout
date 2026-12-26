@@ -1,5 +1,6 @@
 import {
   fillGridText,
+  freeFloorSpot,
   OWN_SIZE_FILL_STUDS,
   type TableFillPlate,
   AISLE_SIDES,
@@ -1028,7 +1029,11 @@ function VenueEditors({
         title="Obstacles"
         noun="Obstacle"
         nouns="obstacles"
-        newItem={(name) => ({ name, rect: DEFAULT_OBSTACLE, kind: UNSTATED_OBSTACLE_KIND })}
+        newItem={(name) => ({
+          name,
+          rect: freeFloorSpot(plan, DEFAULT_OBSTACLE) ?? DEFAULT_OBSTACLE,
+          kind: UNSTATED_OBSTACLE_KIND,
+        })}
         choice={{
           label: "Kind",
           options: OBSTACLE_KINDS,
