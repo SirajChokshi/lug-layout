@@ -6174,11 +6174,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     ) {
       return shown;
     }
+    const derived = this.derivedDragViewOf(view, run);
     this.shownDragFrom = view;
     this.shownDragRun = run;
     this.shownDragGraph = this.graph;
-    this.shownDragView = this.derivedDragViewOf(view, run);
-    return this.shownDragView;
+    this.shownDragView = derived;
+    return derived;
   }
 
   private derivedDragViewOf(view: TrackDragView, run: DragRun): TrackDragView {
