@@ -324,6 +324,12 @@ export type SwitchAttempt =
   | { readonly kind: "refused"; readonly refusal: TrackClickRefusal }
   | { readonly kind: "throw"; readonly thrown: SwitchThrowRequest };
 
+export type HandSwapAttempt =
+  | { readonly kind: "none" }
+  | { readonly kind: "shapes-awaited" }
+  | { readonly kind: "refused"; readonly refusal: TrackClickRefusal }
+  | { readonly kind: "swap"; readonly change: TrackChange };
+
 export interface ITrackEditSession {
   start(): ReadonlyArray<CatalogItemView>;
   view(): TrackEditView;
@@ -379,6 +385,7 @@ export interface ITrackEditSession {
   placeHeld(latticeX: number, latticeZ: number): HeldPlacement;
   throwSwitchAt(hitX: number, hitZ: number): SwitchAttempt;
   throwSwitches(pieces: ReadonlyArray<number>): SwitchAttempt;
+  swapSwitchHand(pieces: ReadonlyArray<number>): HandSwapAttempt;
   switchRefusal(piece: number, x: number, z: number): TrackClickRefusal | null;
   replacePieces(from: string, to: string): TrackReplacement | null;
   finishLay(lay: TrackLayRequest, change: TrackChange): void;
@@ -572,6 +579,7 @@ function pieceToolOf(track: TrackDrawing, catalogIndex: number): string | null {
   return track.systems().some((kit) => kit.system === system) ? system : null;
 }
 const NOTHING: { readonly kind: "none" } = { kind: "none" };
+const SHAPES_AWAITED: { readonly kind: "shapes-awaited" } = { kind: "shapes-awaited" };
 const NO_ENDS: ReadonlyArray<number> = [];
 const NO_MISMATCHES: ReadonlyArray<RailMismatch> = [];
 const JOINABLE_REACH_LDU = Number.POSITIVE_INFINITY;
@@ -1769,6 +1777,36 @@ export class TrackEditSession implements ITrackEditSession {
         },
         sample: first.sample,
         lever: first.lever,
+      },
+    };
+  }
+
+  swapSwitchHand(pieces: ReadonlyArray<number>): HandSwapAttempt {
+    const track = this.trackWorld.drawing();
+    if (!track || worldReadOnly(this.worldSession.view())) return NOTHING;
+    this.trackWorld.setObstacles();
+    const swaps = pieces.flatMap((piece) => {
+      const swap = track.switchSwap(piece);
+      return swap ? [{ piece, swap }] : [];
+    });
+    const [only] = swaps;
+    if (!only || swaps.length > 1) return NOTHING;
+    const { xLdu, zLdu } = track.laidPieceView(only.piece);
+    const refusal = this.switchRefusal(only.piece, xLdu, zLdu);
+    if (refusal) return { kind: "refused", refusal };
+    const { change, label, block } = only.swap;
+    if (block === null) return { kind: "swap", change };
+    if (block.code === TRACK_REASON.runsInto && this.trackWorld.solidsAwaited()) {
+      return SHAPES_AWAITED;
+    }
+    return {
+      kind: "refused",
+      refusal: {
+        item: trackToolId(track.activeTool),
+        x: Math.round(xLdu),
+        z: Math.round(zLdu),
+        cause: block,
+        subject: label,
       },
     };
   }

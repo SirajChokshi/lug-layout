@@ -1118,6 +1118,11 @@ export class EditorPage {
     await this.settle();
   }
 
+  async swapSelectedSwitchHand(): Promise<void> {
+    await this.page.locator('.selection-panel [data-action="flip-switch"]').click();
+    await this.settle();
+  }
+
   async shiftClickAt(target: LatticePoint): Promise<void> {
     const point = await this.screenOf(target);
     await this.page.keyboard.down("Shift");

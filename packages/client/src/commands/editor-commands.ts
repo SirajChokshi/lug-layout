@@ -1387,6 +1387,20 @@ function throwSwitchBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return switchSelected ? null : nothingToDo(REASON.noSwitchSelected);
 }
 
+function flipSwitchBlocker(snapshot: EditorSnapshot): CommandBlock | null {
+  if (snapshot.track?.held?.mirror != null) return null;
+  const hands =
+    snapshot.track?.held == null && snapshot.mode === "select"
+      ? (snapshot.selection?.members.filter(
+          (member) => member.kind === "track" && member.otherHand !== null,
+        ).length ?? 0)
+      : 0;
+  if (hands === 0) return refused(REASON.noHeldSwitch);
+  if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+  if (snapshot.gesture !== null) return refused(REASON.dragging);
+  return hands === 1 ? null : refused(REASON.severalSwitches);
+}
+
 function duplicateBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
   return snapshot.selection === null ? nothingToDo(REASON.nothingSelected) : null;
@@ -1503,7 +1517,7 @@ export function commandBlocker(
     case "rotate-back":
       return rotateBlocker(snapshot);
     case "flip-switch":
-      return snapshot.track?.held?.mirror != null ? null : refused(REASON.noHeldSwitch);
+      return flipSwitchBlocker(snapshot);
     case "next-connector":
       return snapshot.track?.held != null || previewsLibraryPiece(snapshot) || armsAnEnd(snapshot)
         ? null
@@ -1761,7 +1775,7 @@ export function runEditorAction(
       editor.rotate(eventTimeMs, -1);
       return;
     case "flip-switch":
-      editor.mirrorPiece();
+      editor.mirrorPiece(eventTimeMs);
       return;
     case "next-connector":
       editor.cycleConnector();

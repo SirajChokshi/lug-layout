@@ -220,6 +220,12 @@ export function editAction(summary: EditSummary): OutcomeAction {
         done: "Threw",
         object: counted(summary.switches.length, "switch", "switches"),
       };
+    case "swap-switch":
+      return {
+        name: "Swap the hand of",
+        done: "Swapped the hand of",
+        object: counted(summary.switches.length, "switch", "switches"),
+      };
     case "plan":
       return { name: "Edit the plan", done: "Edited the plan", object: "" };
     case "note":

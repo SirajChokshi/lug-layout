@@ -491,10 +491,13 @@ const UNMATCHED: u32 = 0;
 const SWAPPED: u32 = 1;
 const SWAP_WORDS: usize = 1 + POSE_WORDS + 2;
 
+const SWAP_MIRRORED: u32 = 1;
+
 struct SwapInput {
     fresh_ends: Vec<WidePose>,
     laid_ends: Vec<WidePose>,
     laid: Vec<LaidAt>,
+    mirrored: bool,
 }
 
 impl Staged<'_> {
@@ -536,10 +539,16 @@ fn swap_input(words: &[u32]) -> Option<SwapInput> {
     let laid = (0..count)
         .map(|_| staged.laid_at())
         .collect::<Option<Vec<LaidAt>>>()?;
-    (staged.at == words.len()).then_some(SwapInput {
+    let mirrored = match words.get(staged.at..)? {
+        [] => false,
+        [SWAP_MIRRORED] => true,
+        _ => return None,
+    };
+    Some(SwapInput {
         fresh_ends,
         laid_ends,
         laid,
+        mirrored,
     })
 }
 
@@ -640,7 +649,12 @@ impl State {
         };
         self.out.clear();
         for laid in &input.laid {
-            match exchange.swap(laid) {
+            let swapped = if input.mirrored {
+                exchange.mirrored(laid)
+            } else {
+                exchange.swap(laid)
+            };
+            match swapped {
                 Some(swapped) => {
                     if push_laid(&mut self.out, &swapped).is_none() {
                         return BAD_TRACK_STAGING;

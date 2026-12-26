@@ -45,6 +45,7 @@ export type EditKind =
   | "remove"
   | "lay-track"
   | "throw-switch"
+  | "swap-switch"
   | "plan"
   | "note"
   | "open-plan"
@@ -123,7 +124,10 @@ export type EditSummary =
         | "station";
     }
   | { readonly kind: "label"; readonly trainRename: boolean }
-  | { readonly kind: "throw-switch"; readonly switches: ReadonlyArray<number> }
+  | {
+      readonly kind: "throw-switch" | "swap-switch";
+      readonly switches: ReadonlyArray<number>;
+    }
   | { readonly kind: "fill"; readonly placements: number }
   | { readonly kind: "replace"; readonly placements: number; readonly pieces: number }
   | { readonly kind: "lay-track"; readonly pieces: number; readonly lifted: number }
@@ -336,6 +340,7 @@ function summary(edit: Edit): EditSummary {
     case "label":
       return { kind: edit.kind, trainRename: edit.consists.length > 0 };
     case "throw-switch":
+    case "swap-switch":
       return { kind: edit.kind, switches: edit.track.lay.map((piece) => piece.index) };
     case "fill":
       return { kind: edit.kind, placements: edit.changes.length };
