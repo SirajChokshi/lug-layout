@@ -13,7 +13,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openedWorldsDialog(namedVersions: number) {
+async function openedWorldsDialog(namedVersions: number | null) {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   const editor = container.get(EDITOR);
@@ -59,6 +59,7 @@ it.each([
   { versions: 0, prompt: 'Delete "Yard"?' },
   { versions: 1, prompt: 'Delete "Yard" and its named version?' },
   { versions: 3, prompt: 'Delete "Yard" and its 3 named versions?' },
+  { versions: null, prompt: 'Delete "Yard" and any named versions it has?' },
 ])(
   "asks $prompt before it deletes a world whose named versions number $versions, and keeps the world when the builder says no",
   async ({ versions, prompt }) => {
