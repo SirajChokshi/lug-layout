@@ -16,7 +16,7 @@ import {
   type OwnAndFiledScore,
 } from "./search-text.ts";
 import { Vocabulary } from "./spelling.ts";
-import { WordIndex, type WordLookup } from "./word-index.ts";
+import { tallied, WordIndex, type WordLookup } from "./word-index.ts";
 
 export interface OmrModelView {
   readonly item: string;
@@ -332,11 +332,7 @@ export class OmrSetIndex {
   ): OmrSetMatches {
     if (!query.includesAnything) return { hits: [], total: 0, withoutModel: 0 };
     this.indexForSearch(this.sets.length);
-    const asTyped = this.ranked(query.terms, inCatalog, filter);
-    const { ranked, withoutModel } =
-      asTyped.ranked.length + asTyped.withoutModel > 0
-        ? asTyped
-        : this.respelt(query.terms, inCatalog, filter);
+    const { ranked, withoutModel } = this.ranked(query.terms, inCatalog, filter);
     return {
       hits: ranked.slice(0, limit).flatMap(({ set, models, quality, identified, namedInFull }) => {
         const view = this.sets[set];
@@ -395,22 +391,13 @@ export class OmrSetIndex {
     return { ranked, withoutModel };
   }
 
-  private respelt(
-    terms: ReadonlyArray<QueryTerm>,
-    inCatalog: ReadonlySet<string>,
-    filter: OmrSetFilter,
-  ): RankedSets {
+  coverage(words: ReadonlyArray<WordLookup>): ReadonlyMap<number, number> {
+    return tallied(this.words.covered(words));
+  }
+
+  vocabulary(): Vocabulary {
     this.spelling ??= new Vocabulary(this.words.uses());
-    const ranked = new Map<number, Ranked>();
-    let withoutModel = 0;
-    for (const respelling of this.spelling.respelt(terms)) {
-      const found = this.ranked(respelling, inCatalog, filter);
-      withoutModel = Math.max(withoutModel, found.withoutModel);
-      for (const match of found.ranked) {
-        if (!ranked.has(match.set)) ranked.set(match.set, { ...match, quality: "fuzzy" });
-      }
-    }
-    return { ranked: [...ranked.values()], withoutModel };
+    return this.spelling;
   }
 
   private numbered(index: number, typed: ReadonlySet<string>): boolean {

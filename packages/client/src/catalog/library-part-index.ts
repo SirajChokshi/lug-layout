@@ -20,7 +20,7 @@ import {
   type OwnAndFiledScore,
 } from "./search-text.ts";
 import { Vocabulary } from "./spelling.ts";
-import { WordIndex, type WordLookup } from "./word-index.ts";
+import { tallied, widest, WordIndex, type WordLookup } from "./word-index.ts";
 
 export interface LibraryPartView {
   readonly id: string;
@@ -161,6 +161,7 @@ class LibraryPartRows {
   readonly titleWords: Uint16Array;
   readonly colorText = new Map<number, ColorText>();
   readonly byId = new Map<string, number>();
+  readonly producedIn = new Map<number, number[]>();
   private readonly colorViews = new Map<number, CatalogColorView>();
   private readonly unplaceable: ReadonlySet<string>;
   private colorAt = 0;
@@ -196,7 +197,11 @@ class LibraryPartRows {
     const produced: CatalogColorView[] = [];
     for (let at = this.colorAt; at < this.colorAt + count; at++) {
       const view = this.colorViews.get(file.parts.colors[at] ?? -1);
-      if (view !== undefined) produced.push(view);
+      if (view === undefined) continue;
+      produced.push(view);
+      const rows = this.producedIn.get(view.code);
+      if (rows === undefined) this.producedIn.set(view.code, [i]);
+      else rows.push(i);
     }
     this.colorAt += count;
     const groupIndex = group[i];
@@ -259,6 +264,7 @@ export class LibraryPartIndex {
   private readonly titleWords: Uint16Array;
   private readonly colorText: ReadonlyMap<number, ColorText>;
   private readonly byId: ReadonlyMap<string, number>;
+  private readonly producedIn: ReadonlyMap<number, ReadonlyArray<number>>;
   private shelved: ReadonlyArray<LibraryPartShelf> | null = null;
   private spelling: Vocabulary | null = null;
 
@@ -288,6 +294,7 @@ export class LibraryPartIndex {
     this.titleWords = rows.titleWords;
     this.colorText = rows.colorText;
     this.byId = rows.byId;
+    this.producedIn = rows.producedIn;
   }
 
   get size(): number {
@@ -318,12 +325,8 @@ export class LibraryPartIndex {
 
   search(query: LibraryQuery, limit: number, excluded: ReadonlySet<string>): LibraryPartMatches {
     if (!query.includesAnything) return { hits: [], offered: [], total: 0 };
-    const asTyped = this.ranked(query.terms, excluded);
-    const found = this.withCompounds(query, asTyped.ranked, excluded);
-    const { ranked, offered } =
-      found.length + asTyped.offered.length > 0
-        ? { ranked: found, offered: asTyped.offered }
-        : this.respelt(query.terms, excluded);
+    const { ranked: asTyped, offered } = this.ranked(query.terms, excluded);
+    const ranked = this.withCompounds(query, asTyped, excluded);
     return {
       hits: ranked.slice(0, limit).flatMap(({ part, colors, quality }) => {
         const view = this.parts[part];
@@ -334,28 +337,35 @@ export class LibraryPartIndex {
     };
   }
 
-  private vocabulary(): Vocabulary {
-    const colorWords = [...this.colorText.values()].flatMap(({ words }) => words.split(SPACE));
-    this.spelling ??= new Vocabulary([
-      ...this.words.uses(),
-      ...colorWords.map((word): [string, number] => [word, 0]),
-    ]);
-    return this.spelling;
-  }
-
-  private respelt(terms: ReadonlyArray<QueryTerm>, excluded: ReadonlySet<string>): RankedParts {
-    const ranked = new Map<number, Ranked>();
-    const offered = new Map<string, LibraryPartHit>();
-    for (const respelling of this.vocabulary().respelt(terms)) {
-      const found = this.ranked(respelling, excluded);
-      for (const match of found.ranked) {
-        if (!ranked.has(match.part)) ranked.set(match.part, { ...match, quality: "fuzzy" });
+  coverage(words: ReadonlyArray<WordLookup>): ReadonlyMap<number, number> {
+    const covered = this.words.covered(words);
+    const inColor = new Map<number, number>();
+    words.forEach(({ word, whole }, nth) => {
+      const named = this.namedColors({ kind: "word", word, negated: false });
+      for (const code of whole ? named.whole : named.start) {
+        inColor.set(code, (inColor.get(code) ?? 0) | (1 << nth));
       }
-      for (const hit of found.offered) {
-        if (!offered.has(hit.part.id)) offered.set(hit.part.id, { ...hit, quality: "fuzzy" });
+    });
+    const colored = new Map<number, number[]>();
+    for (const [code, terms] of inColor) {
+      for (const row of this.producedIn.get(code) ?? []) {
+        const held = colored.get(row) ?? [];
+        if (held.length === 0) colored.set(row, held);
+        held.push((covered[row] ?? 0) | terms);
       }
     }
-    return { ranked: [...ranked.values()], offered: [...offered.values()] };
+    for (const row of colored.keys()) covered[row] = 0;
+    return tallied(covered, [...colored.values()].flatMap(widest));
+  }
+
+  vocabulary(): Vocabulary {
+    this.spelling ??= new Vocabulary([
+      ...this.words.uses(),
+      ...[...this.colorText.values()].flatMap(({ words }) =>
+        words.split(SPACE).map((word): [string, number] => [word, 0]),
+      ),
+    ]);
+    return this.spelling;
   }
 
   private withCompounds(

@@ -426,15 +426,31 @@ describe("library part search", () => {
     ]);
   });
 
-  it("respells a misspelt word only when the search as typed finds nothing, lists what the respelling finds as fuzzy matches, and leaves short words and numbers as typed", () => {
-    expect(matches("fense", PARTS)).toEqual([["3633", "fuzzy", [15, 4]]]);
-    expect(matches("red brik 2x4", PARTS)).toEqual([["3001", "fuzzy", [4]]]);
-    expect(matches("wihte fence", PARTS)).toEqual([["3633", "fuzzy", [15]]]);
-    expect(ids("flam")).toEqual(["69858"]);
-    expect(ids("fense -lattice")).toEqual([]);
+  it("finds a word by its start and never by a guess at its spelling, which the whole catalog corrects at once", () => {
     expect(ids("fen")).toEqual(["3633"]);
+    expect(ids("flam")).toEqual(["69858"]);
+    expect(ids("fense")).toEqual([]);
     expect(ids("fnc")).toEqual([]);
     expect(ids("3002")).toEqual([]);
+  });
+
+  it("counts the parts by which of several words they hold, a colour word held by every part made in that colour", () => {
+    const lookups = [
+      { word: "brick", whole: true },
+      { word: "red", whole: true },
+      { word: "stri", whole: false },
+      { word: "glass", whole: true },
+    ];
+    const [brick, red, stripes] = [1, 2, 4];
+
+    expect(index().coverage(lookups)).toEqual(
+      new Map([
+        [brick + red, 5],
+        [brick + stripes, 1],
+        [brick, 1],
+        [red, 4],
+      ]),
+    );
   });
 
   it("reads the initials of a colour of three or more words as that colour", () => {

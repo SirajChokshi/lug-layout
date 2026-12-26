@@ -92,6 +92,7 @@ export type PaletteResult =
   | GroupResult;
 
 export interface PaletteSources {
+  readonly understood: (query: LibraryQuery) => LibraryQuery;
   readonly catalog: ReadonlyArray<CatalogItemView>;
   readonly index: PaletteIndex;
   readonly recent: ReadonlyArray<string>;
@@ -368,7 +369,7 @@ interface PlacedMatches {
 }
 
 function placedMatches(
-  query: LibraryQuery,
+  typed: LibraryQuery,
   { catalog, placed }: PaletteSources,
   hits: ReadonlyArray<PaletteHit>,
 ): PlacedMatches {
@@ -381,14 +382,14 @@ function placedMatches(
   const ofItem = new Map<string, PlacedResult[]>();
   const copies = placed(
     new Set(matching.map((view) => view.id)),
-    (name) => nameQuality(query, name) !== null,
+    (name) => nameQuality(typed, name) !== null,
   );
   for (const copy of copies) {
     const view = views.get(copy.item);
     if (view === undefined) continue;
     const item = catalogItemOf(view);
     const result = placedResult(matched.get(item) ?? catalogView(catalog, item) ?? view, copy);
-    const quality = copy.name === null ? null : nameQuality(query, copy.name);
+    const quality = copy.name === null ? null : nameQuality(typed, copy.name);
     if (quality !== null) named.push({ kind: "copy", quality, result });
     else ofItem.set(item, [...(ofItem.get(item) ?? []), result]);
   }
@@ -503,21 +504,33 @@ function libraryRows(
   });
 }
 
+function commandWords(query: string): ReadonlyArray<string> {
+  return normalized(query)
+    .split(/\s+/u)
+    .filter((word) => word !== "");
+}
+
+export function namesCommand(query: string): boolean {
+  const words = commandWords(query);
+  return (
+    words.length > 0 && matchedCommands(words, () => true).some(({ match }) => match !== "inside")
+  );
+}
+
 export function searchPalette(
   query: string,
   sources: PaletteSources,
 ): ReadonlyArray<PaletteResult> {
-  const words = normalized(query)
-    .split(/\s+/u)
-    .filter((word) => word !== "");
+  const words = commandWords(query);
   if (words.length === 0) return browse(sources);
-  const parsed = LibraryQuery.parse(query);
+  const typed = LibraryQuery.parse(query);
+  const parsed = sources.understood(typed);
   const { library, rowOfPart, index } = sources;
   const hits = paletteHits(index, parsed, {
     entryOfPart: rowOfPart,
     hits: library.query === parsed.text ? library.offered : [],
   });
-  const placed = placedMatches(parsed, sources, hits);
+  const placed = placedMatches(typed, sources, hits);
   let rows: ReadonlyArray<FindRow> = libraryRows(parsed, sources, hits, partHits(parsed, sources));
   for (const copy of placed.named) {
     rows = insertedAfter(rows, copy, (row) =>
@@ -526,7 +539,7 @@ export function searchPalette(
         : qualityRank(row.quality) > qualityRank(copy.quality),
     );
   }
-  for (const group of matchedGroups(parsed, sources)) {
+  for (const group of matchedGroups(typed, sources)) {
     rows = insertedAfter(rows, group, (row) =>
       row.kind === "copy" || row.kind === "group"
         ? qualityRank(row.quality) >= qualityRank(group.quality)

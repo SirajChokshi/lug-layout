@@ -26,6 +26,22 @@ export function termWords(term: QueryTerm): ReadonlyArray<string> {
   }
 }
 
+function termText(term: QueryTerm): string {
+  const sign = term.negated ? EXCLUDE : "";
+  switch (term.kind) {
+    case "word":
+      return `${sign}${term.word}`;
+    case "phrase":
+      return `${sign}"${term.words.join(SPACE)}"`;
+    case "number":
+      return `${sign}#${term.number}`;
+    default: {
+      const unhandled: never = term;
+      throw new Error(`unhandled query term ${String(unhandled)}`);
+    }
+  }
+}
+
 function isConstraint(term: QueryTerm): boolean {
   return term.negated || term.kind !== "word";
 }
@@ -64,6 +80,10 @@ function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
   return terms;
 }
 
+function plainWords(terms: ReadonlyArray<QueryTerm>): ReadonlyArray<string> {
+  return terms.flatMap((term) => (term.kind === "word" && !term.negated ? [term.word] : []));
+}
+
 export class LibraryQuery {
   readonly constraints: ReadonlyArray<QueryTerm>;
   readonly remoteText: string;
@@ -73,7 +93,7 @@ export class LibraryQuery {
 
   private constructor(
     readonly text: string,
-    typed: ReadonlyArray<QueryTerm>,
+    private readonly typed: ReadonlyArray<QueryTerm>,
   ) {
     this.terms = typed.map(stemmed);
     this.compounds = compoundsOf(typed).map((terms) => terms.map(stemmed));
@@ -87,6 +107,26 @@ export class LibraryQuery {
   static parse(text: string): LibraryQuery {
     const trimmed = text.trim();
     return new LibraryQuery(trimmed, parsedTerms(trimmed));
+  }
+
+  get words(): ReadonlyArray<string> {
+    return plainWords(this.terms);
+  }
+
+  get joinedWords(): ReadonlyArray<ReadonlyArray<string>> {
+    return this.compounds.map(plainWords);
+  }
+
+  withWords(respelt: ReadonlyArray<ReadonlyArray<string>>): LibraryQuery {
+    let nth = 0;
+    const terms = this.typed.flatMap((term): ReadonlyArray<QueryTerm> => {
+      if (term.kind !== "word" || term.negated) return [term];
+      const words = respelt[nth++] ?? [];
+      return words.length === 1 && words[0] === stem(term.word)
+        ? [term]
+        : words.map((word) => ({ ...term, word }));
+    });
+    return new LibraryQuery(terms.map(termText).join(SPACE), terms);
   }
 
   get isEmpty(): boolean {

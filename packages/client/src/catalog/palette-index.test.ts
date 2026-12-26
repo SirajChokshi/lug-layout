@@ -141,6 +141,10 @@ function keys(query: string, filter: Parameters<PaletteIndex["search"]>[1] = "al
   return index.search(LibraryQuery.parse(query), filter).map((hit) => hit.entry.key);
 }
 
+function nearestWord(typed: string) {
+  return index.vocabulary().near(typed)[0]?.word;
+}
+
 function colorsOf(query: string, key: string) {
   return index
     .search(LibraryQuery.parse(query), "all")
@@ -204,14 +208,14 @@ it("keeps every colour when the words describe the part, not a colour", () => {
   expect(colorsOf("baseplate 32", "ldraw:3811")).toHaveLength(4);
 });
 
-it("forgives typos and abbreviations but ranks exact words first", () => {
+it("finds a word with letters left out but ranks exact words first", () => {
   expect(keys("crosroads")).toEqual(["ldraw:2358p02"]);
   expect(keys("basplate 16")).toEqual(["ldraw:3867"]);
   expect(keys("runwy")).toEqual(["ldraw:44336p03"]);
   expect(keys("passenger")[0]).toBe("omr:7938-1");
 });
 
-it("forgives a misspelt colour, but never reads one real colour word as another", () => {
+it("finds a colour with a letter left out, but never reads one real colour word as another", () => {
   expect(colorsOf("gren 3811", "ldraw:3811")?.[0]).toBe("Green");
   for (const key of ["ldraw:4186", "ldraw:3811", "ldraw:3867"]) {
     expect(colorsOf("baseplate gren", key)?.[0]).toBe("Green");
@@ -219,7 +223,26 @@ it("forgives a misspelt colour, but never reads one real colour word as another"
   expect(colorsOf("green", "ldraw:3867")).toEqual(["Green"]);
 });
 
-it("matches the words for a kind of part as typed or abbreviated, never as a typo", () => {
+it("knows the words of its rows' names, kinds and colours, to correct a misspelt one", () => {
+  expect(nearestWord("crosraods")).toBe("crossroads");
+  expect(nearestWord("grownd")).toBe("ground");
+  expect(nearestWord("graen")).toBe("green");
+});
+
+it("counts a row made in two colours typed for either colour, never for both at once", () => {
+  const [baseplate, tan, green] = [1, 2, 4];
+  const held = index.coverage([
+    { word: "3811", whole: true },
+    { word: "tan", whole: true },
+    { word: "green", whole: true },
+  ]);
+
+  expect(held.get(baseplate + tan)).toBe(1);
+  expect(held.get(baseplate + green)).toBe(1);
+  expect(held.has(baseplate + tan + green)).toBe(false);
+});
+
+it("matches the words for a kind of part as typed or abbreviated, never with a letter wrong", () => {
   expect(keys("ground")).toEqual(["ldraw:4186", "ldraw:3811", "ldraw:3867"]);
   expect(keys("grou")).toEqual(["ldraw:4186", "ldraw:3811", "ldraw:3867"]);
   expect(keys("plan")).toEqual([]);

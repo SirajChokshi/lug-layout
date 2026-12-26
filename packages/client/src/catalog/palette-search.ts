@@ -15,7 +15,14 @@ import {
   PALETTE_MEMORY,
 } from "../tokens.ts";
 import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
-import { rankedRows, type CatalogRow, type RankedItem as PaletteRow } from "./catalog-results.ts";
+import {
+  rankedRows,
+  type CatalogRow,
+  type RankedItem as PaletteRow,
+  type RankedSources,
+} from "./catalog-results.ts";
+import { understoodQuery } from "./understood-query.ts";
+import { catalogIndexes, wordSources } from "./catalog-words.ts";
 import type { ILibraryFilterStore, LibraryFilters } from "./library-filters.ts";
 import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
@@ -183,6 +190,19 @@ function browseRow(
   };
 }
 
+function rankedItems(
+  index: PaletteIndex,
+  color: number | null,
+  names: BrushNames,
+  hits: ReadonlyArray<PaletteHit>,
+): RankedSources["items"] {
+  return hits.map(({ entry, items, quality }) => {
+    const chosen = index.defaultItem(items, color);
+    const trackBrush = brushNameOf(names, items);
+    return { row: { entry, items, chosen, preview: chosen, trackBrush }, quality };
+  });
+}
+
 function trackCategories(
   category: PaletteCategory,
   { trackBrushes, trackCategory }: PaletteCatalogSnapshot,
@@ -306,6 +326,7 @@ export class PaletteSearch implements IPaletteSearch {
   private state: PaletteSearchSnapshot;
   private preparing = false;
   private changing = false;
+  private query: LibraryQuery;
 
   constructor(
     @inject(PALETTE_CATALOG)
@@ -319,13 +340,14 @@ export class PaletteSearch implements IPaletteSearch {
     private readonly partIndex: Pick<ILibraryPartIndexSource, "prepare">,
   ) {
     this.filters = store.load();
+    this.query = LibraryQuery.parse(this.filters.current().query);
     this.state = this.searched();
     this.prepareWhenListed();
     catalog.subscribe(() => this.reindexed());
     catalogSearch.subscribe(() => this.update());
     memory.subscribe(() => this.update());
-    library.subscribe(() => this.update());
-    omrSets.subscribe(() => this.update());
+    library.subscribe(() => this.sourceChanged());
+    omrSets.subscribe(() => this.sourceChanged());
     this.openTabSource();
     if (this.filters.current().query !== "") this.searchSources();
   }
@@ -358,7 +380,7 @@ export class PaletteSearch implements IPaletteSearch {
     this.setFilter = filter;
     this.setFilterOffTheSetsTab =
       filter.theme.length === 0 ? filter : { modelledOnly: filter.modelledOnly, theme: [] };
-    this.updateAfter(() => this.searchLibraries(this.currentQuery()));
+    this.updateAfter(() => this.searchLibraries(this.query));
   }
 
   private omrFilter(): OmrSetFilter {
@@ -382,18 +404,26 @@ export class PaletteSearch implements IPaletteSearch {
     this.store.save(next);
     this.updateAfter(() => {
       if (next.current().query !== queryBefore) this.searchSources();
-      else if (next.tab !== tabBefore) this.searchLibraries(this.currentQuery());
+      else if (next.tab !== tabBefore) this.searchLibraries(this.query);
     });
   }
 
   private currentQuery(): LibraryQuery {
-    return LibraryQuery.parse(this.filters.current().query);
+    const typed = LibraryQuery.parse(this.filters.current().query);
+    const indexes = catalogIndexes(this.catalog.snapshot(), this.library, this.omrSets);
+    return understoodQuery(typed, wordSources(indexes));
   }
 
   private searchSources(): void {
-    const query = this.currentQuery();
-    this.catalogSearch.search(query.remoteText);
-    this.searchLibraries(query);
+    this.query = this.currentQuery();
+    this.catalogSearch.search(this.query.remoteText);
+    this.searchLibraries(this.query);
+  }
+
+  private sourceChanged(): void {
+    if (this.changing) return;
+    if (this.currentQuery().text === this.query.text) this.update();
+    else this.updateAfter(() => this.searchSources());
   }
 
   private searchLibraries(query: LibraryQuery): void {
@@ -404,7 +434,7 @@ export class PaletteSearch implements IPaletteSearch {
 
   private reindexed(): void {
     this.prepareWhenListed();
-    this.updateAfter(() => this.searchLibraries(this.currentQuery()));
+    this.updateAfter(() => this.searchSources());
   }
 
   private prepareWhenListed(): void {
@@ -432,7 +462,7 @@ export class PaletteSearch implements IPaletteSearch {
   private searched(): PaletteSearchSnapshot {
     const { tab } = this.filters;
     const { query, color } = this.filters.current();
-    const parsed = LibraryQuery.parse(query);
+    const parsed = this.query;
     const catalog = this.catalog.snapshot();
     const { index, skipped, unplaceable, assemblies } = catalog;
     const names: BrushNames = new Map(
@@ -477,13 +507,7 @@ export class PaletteSearch implements IPaletteSearch {
     const parts = libraryCount(libraryView, searching);
     if (parts !== null) counts.set("parts", parts);
     if (parts !== null && searching) counts.set("all", (counts.get("all") ?? 0) + parts);
-    const rows = hits.map(({ entry, items, quality }) => {
-      const chosen = index.defaultItem(items, color);
-      return {
-        row: { entry, items, chosen, preview: chosen, trackBrush: brushNameOf(names, items) },
-        quality,
-      };
-    });
+    const rows = rankedItems(index, color, names, hits);
     const themedSets = tab === "sets" && this.setFilter.theme.length > 0;
     const browsingSets = themedSets && !searching;
     const browsedItems = browsingSets
@@ -532,21 +556,12 @@ export class PaletteSearch implements IPaletteSearch {
             .map((option) => ({
               tab: option,
               rows: rankedRows({
-                items: results.allHits
-                  .filter((hit) => hit.entry.category === option)
-                  .map(({ entry, items, quality }) => {
-                    const chosen = index.defaultItem(items, color);
-                    return {
-                      row: {
-                        entry,
-                        items,
-                        chosen,
-                        preview: chosen,
-                        trackBrush: brushNameOf(names, items),
-                      },
-                      quality,
-                    };
-                  }),
+                items: rankedItems(
+                  index,
+                  color,
+                  names,
+                  results.allHits.filter((hit) => hit.entry.category === option),
+                ),
                 unplaceable:
                   option === "parts"
                     ? []

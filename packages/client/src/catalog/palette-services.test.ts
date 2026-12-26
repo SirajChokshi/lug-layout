@@ -2130,7 +2130,7 @@ describe("parts library", () => {
     });
   }, 120_000);
 
-  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once", async () => {
+  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once, a misspelt one included", async () => {
     const { container } = await startEditor();
     const idle = idleOnCue();
     const library = container.get(PALETTE_SEARCH);
@@ -2140,6 +2140,9 @@ describe("parts library", () => {
       await vi.waitUntil(() => idle.waiting() > 0 || index.built() !== null, PARTS_INDEX_WAIT);
       idle.give();
     }
+
+    library.setQuery("windsceren");
+    expect(libraryIds(library)).not.toEqual([]);
 
     library.setQuery("3470");
     find.search("3470");
@@ -2556,6 +2559,45 @@ describe("one search for the library and Find", () => {
       noModel: { library: "set:10219-1", find: "set:10219-1" },
       assembly: "assembly:2150 - station with platform",
     });
+  }, 120_000);
+
+  it("corrects a misspelt search the same way in the library and in Find", async () => {
+    const { container } = await startEditor();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    library.setQuery("emerlad nigth");
+    find.search("emerlad nigth");
+    await vi.waitFor(() => {
+      expect(library.snapshot().ranked[0]?.key).toBe("set:10194-1");
+      expect(foundKeys(find, "emerlad nigth")[0]).toBe("set:10194-1");
+    }, FINISHED);
+  }, 120_000);
+
+  it("corrects a misspelt part in Find from the parts list alone when the set list can't be read, asking for the set list no more than once a search", async () => {
+    let asked = 0;
+    const { container } = await startEditor((bound) => {
+      bound.rebind(ASSET_FETCHER).toConstantValue(
+        new RefusingFetcher((path) => {
+          if (!path.includes("/omr-sets.")) return false;
+          asked++;
+          return true;
+        }),
+      );
+    });
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const sets = container.get(COMMAND_OMR_SET_SEARCH);
+    let published = 0;
+    sets.subscribe(() => published++);
+    find.search("windsceren");
+    await vi.waitFor(() => {
+      expect(foundParts(find, "windsceren")).not.toEqual([]);
+      expect(sets.view().status).toBe("unavailable");
+    }, FINISHED);
+    const settled = { asked, published };
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    expect({ asked, published }).toEqual(settled);
+    expect(asked).toBeLessThanOrEqual(2);
   }, 120_000);
 
   it("loads the parts and the sets as Find opens, before anything is typed, and never lists a set with no model first for a word that isn't its number", async () => {
