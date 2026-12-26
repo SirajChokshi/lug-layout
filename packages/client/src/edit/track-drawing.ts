@@ -2,6 +2,7 @@ import type { RunPieceSource } from "./carried-run-input.ts";
 import type { PartBundle, PartShapeAsset } from "@brr/catalog";
 import type { FootprintItems } from "./version-marks.ts";
 import {
+  isCustomPartId,
   OUTLINE_UNITS_PER_LDU,
   type CompilerVehicles,
   type PieceKind,
@@ -328,7 +329,7 @@ const FITS_TABLES = 0;
 const OVERHANGS = 1;
 const CROSSES_SEAM = 2;
 import { TRACK_REASON, type TrackBlock, type TrackReasonCode } from "./track-reasons.ts";
-import { railHeadWidths, railPartOf, type RailHeadSource } from "./rail-heads.ts";
+import { railHeadWidths, railPartAt, type RailHeadSource } from "./rail-heads.ts";
 import { MixedRails, mixedRailText } from "./mixed-rails.ts";
 import { trackPieceName, trackSystemName } from "./track-names.ts";
 import { RESTS_ON_TABLE_Y_PLATES } from "./cursor-pick.ts";
@@ -2127,7 +2128,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly railHeadWidths: ReadonlyMap<string, string>;
   private readonly railHeads: CompilerVehicles["railHeads"];
   private railMeetings: MixedRails | null = null;
-  private readonly systemNames = new Map<string, string>();
   private readonly layout: TrackLayout;
   private pieces: ReadonlyArray<TrackPiece>;
   private pieceSpecs: ReadonlyArray<TrackPieceSpec>;
@@ -3633,20 +3633,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           const j = set.owner[within] ?? NO_END;
           const other = set.pieces[j];
           const metPiece = other && this.pieces[other.catalogIndex];
+          const metConnector = within - (set.start[j] ?? 0);
           if (
             !other ||
             !metPiece ||
-            !rails.mixed(
-              piece.catalogIndex,
-              e - first,
-              other.catalogIndex,
-              within - (set.start[j] ?? 0),
-            )
+            !rails.mixed(piece.catalogIndex, e - first, other.catalogIndex, metConnector)
           ) {
             continue;
           }
           const swap = named.has(i) ? false : named.has(j) || within < e;
-          const joined = swap ? this.railJoin(metPiece, spec) : this.railJoin(spec, metPiece);
+          const joined = swap
+            ? this.railJoin(metPiece, metConnector, spec, e - first)
+            : this.railJoin(spec, e - first, metPiece, metConnector);
           const at = swap ? j : i;
           const shown = named.has(at)
             ? this.namedJoin(swap ? other.catalogIndex : piece.catalogIndex, joined)
@@ -3681,7 +3679,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
           if (named.size > 0) continue;
           if (!rails.differs(piece.catalogIndex, e - first, met, metEndConnector)) continue;
         }
-        const joined = { ...this.railJoin(spec, metPiece), mixedSystems };
+        const joined = {
+          ...this.railJoin(spec, e - first, metPiece, metEndConnector),
+          mixedSystems,
+        };
         const shown = named.has(i) ? this.namedJoin(piece.catalogIndex, joined) : joined;
         found ??= [];
         if (!found.some((other) => other.piece === shown.piece && other.run === shown.run)) {
@@ -3700,13 +3701,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     };
   }
 
-  private railJoin(piece: TrackPiece, run: TrackPiece): RailMismatch {
-    const pieceRail = railPartOf(piece);
-    const runRail = railPartOf(run);
+  private railJoin(
+    piece: TrackPiece,
+    pieceEnd: number,
+    run: TrackPiece,
+    runEnd: number,
+  ): RailMismatch {
+    const pieceRail = railPartAt(piece, pieceEnd);
+    const runRail = railPartAt(run, runEnd);
     return {
-      piece: this.systemName(piece.system),
+      piece: this.systemName(piece),
       part: "",
-      run: this.systemName(run.system),
+      run: this.systemName(run),
       pieceRailsLdu: pieceRail === null ? null : (this.railHeadWidths.get(pieceRail) ?? null),
       runRailsLdu: runRail === null ? null : (this.railHeadWidths.get(runRail) ?? null),
       mixedSystems: true,
@@ -6343,7 +6349,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const replaced = this.placedAt(laid).part;
       if (!rails.bandOnly(inserted.catalogIndex, replaced.catalogIndex)) continue;
       const note = {
-        ...this.namedJoin(inserted.catalogIndex, this.railJoin(inserted.piece, replaced.piece)),
+        ...this.namedJoin(
+          inserted.catalogIndex,
+          this.railJoin(inserted.piece, 0, replaced.piece, 0),
+        ),
         mixedSystems: false,
       };
       if (!found.some((other) => other.piece === note.piece && other.run === note.run)) {
@@ -6376,16 +6385,19 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     };
   }
 
-  private systemName(system: string): string {
-    const known = this.systemNames.get(system);
-    if (known !== undefined) return known;
+  private systemName({ part, system, title }: TrackPiece): string {
     const kit = this.systemKits.get(system);
-    const titles = kit
-      ? [kit.straight, kit.curve].flatMap((part) => (part ? [part.piece.title] : []))
-      : this.pieces.filter((piece) => piece.system === system).map((piece) => piece.title);
-    const name = trackSystemName(titles);
-    this.systemNames.set(system, name);
-    return name;
+    if (kit) {
+      return trackSystemName(
+        [kit.straight, kit.curve].flatMap((drawn) => (drawn ? [drawn.piece.title] : [])),
+      );
+    }
+    if (isCustomPartId(part)) return trackSystemName([title]);
+    return trackSystemName(
+      this.pieces
+        .filter((piece) => piece.system === system && !isCustomPartId(piece.part))
+        .map((piece) => piece.title),
+    );
   }
 
   private runPlan(
