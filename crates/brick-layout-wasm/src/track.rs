@@ -16,8 +16,8 @@ use lug_engine::track::{
     BranchEnd, ClearClosure, Clearance, ClosureEnds, DescentError, DescentStart, EndAt, EndRail,
     Entry, Exchange, Frame, InsertionEnd, InsertionPlacement, Insertions, KitFrames, LaidAt,
     LaidTrackPiece, ModelAt, Outcome, OuterChoice, OuterLoopKit, OuterLoops, OuterRefusal,
-    PieceMove, Placed, SeamFrame, SeamKit, SeamLine, Step, StraightThrough, SupportQuery, Turnout,
-    WidePose, DESCENT_CANDIDATES, HEADINGS,
+    PieceMove, Placed, RailFit, SeamFrame, SeamKit, SeamLine, Step, StraightThrough, SupportQuery,
+    Turnout, WidePose, DESCENT_CANDIDATES, HEADINGS,
 };
 
 use crate::network::{pose_of, position_of, POSE_WORDS, POSITION_WORDS};
@@ -90,6 +90,7 @@ pub(crate) struct Job {
     pub(crate) clearance: u32,
     pub(crate) studless_tops: u32,
     pub(crate) work: Work,
+    pub(crate) saved: lug_engine::track::ClearanceTail,
 }
 
 pub(crate) enum Work {
@@ -134,6 +135,7 @@ pub(crate) fn taken<T>(
 pub const INSERTIONS_PREPARE: u32 = 0;
 pub const INSERTIONS_QUERY: u32 = 1;
 pub const INSERTIONS_STRAIGHT: u32 = 2;
+pub const INSERTIONS_MODEL_QUERY: u32 = 3;
 const NO_OFF_JOINT: u32 = u32::MAX;
 
 pub(crate) fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
@@ -491,10 +493,13 @@ const UNMATCHED: u32 = 0;
 const SWAPPED: u32 = 1;
 const SWAP_WORDS: usize = 1 + POSE_WORDS + 2;
 
+const SWAP_MIRRORED: u32 = 1;
+
 struct SwapInput {
     fresh_ends: Vec<WidePose>,
     laid_ends: Vec<WidePose>,
     laid: Vec<LaidAt>,
+    mirrored: bool,
 }
 
 impl Staged<'_> {
@@ -536,10 +541,16 @@ fn swap_input(words: &[u32]) -> Option<SwapInput> {
     let laid = (0..count)
         .map(|_| staged.laid_at())
         .collect::<Option<Vec<LaidAt>>>()?;
-    (staged.at == words.len()).then_some(SwapInput {
+    let mirrored = match words.get(staged.at..)? {
+        [] => false,
+        [SWAP_MIRRORED] => true,
+        _ => return None,
+    };
+    Some(SwapInput {
         fresh_ends,
         laid_ends,
         laid,
+        mirrored,
     })
 }
 
@@ -640,7 +651,12 @@ impl State {
         };
         self.out.clear();
         for laid in &input.laid {
-            match exchange.swap(laid) {
+            let swapped = if input.mirrored {
+                exchange.mirrored(laid)
+            } else {
+                exchange.swap(laid)
+            };
+            match swapped {
                 Some(swapped) => {
                     if push_laid(&mut self.out, &swapped).is_none() {
                         return BAD_TRACK_STAGING;
@@ -895,9 +911,11 @@ fn insertion_layout(staged: &mut Staged<'_>) -> Option<Insertions> {
             .map(|_| {
                 let pose = staged.pose()?;
                 let partner = staged.word()? as u32 as i32;
+                let fit = insertion_fit(staged)?;
                 Some(InsertionEnd {
                     pose,
                     partner: i64::from(partner),
+                    fit,
                 })
             })
             .collect::<Option<Vec<_>>>()?;
@@ -920,10 +938,23 @@ fn insertion_layout(staged: &mut Staged<'_>) -> Option<Insertions> {
     Some(Insertions::new(placements))
 }
 
-fn insertion_arrangement(staged: &mut Staged<'_>) -> Option<Arrangement> {
-    let ends = (0..staged.word()?)
-        .map(|_| staged.pose())
-        .collect::<Option<Vec<_>>>()?;
+fn insertion_fit(staged: &mut Staged<'_>) -> Option<RailFit> {
+    Some(RailFit {
+        system: staged.word()? as u32,
+        rail: staged.word()? as u32,
+    })
+}
+
+fn insertion_arrangement(staged: &mut Staged<'_>, model: bool) -> Option<Arrangement> {
+    let count = staged.word()?;
+    let mut ends = Vec::new();
+    let mut fits = Vec::new();
+    for _ in 0..count {
+        ends.push(staged.pose()?);
+        if model {
+            fits.push(insertion_fit(staged)?);
+        }
+    }
     let pieces = (0..staged.word()?)
         .map(|_| {
             Some(ArrangedPiece {
@@ -932,10 +963,51 @@ fn insertion_arrangement(staged: &mut Staged<'_>) -> Option<Arrangement> {
             })
         })
         .collect::<Option<Vec<_>>>()?;
-    Some(Arrangement { ends, pieces })
+    Some(Arrangement {
+        ends,
+        pieces,
+        model_fits: model.then_some(fits),
+    })
 }
 
 impl State {
+    pub fn track_join_targets(&mut self, selected: u32, words: usize) -> i32 {
+        let Some(rest) = self.words.get(..words) else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(curve) = position_of(rest) else {
+            return BAD_TRACK_STAGING;
+        };
+        let rest = &rest[POSITION_WORDS..];
+        if !rest.len().is_multiple_of(POSE_WORDS) {
+            return BAD_TRACK_STAGING;
+        }
+        let Some(ends) = rest
+            .as_chunks::<POSE_WORDS>()
+            .0
+            .iter()
+            .map(|block| pose_of(block).map(|pose| WidePose::of(&pose)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let selected = (selected != u32::MAX).then_some(selected as usize);
+        let Some(found) = lug_engine::track::join_targets::join_targets(&ends, &curve, selected)
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        self.out.clear();
+        for targets in found {
+            self.out.push(targets.len() as u32);
+            for target in targets {
+                let bits = target.distance_ldu.to_bits();
+                self.out
+                    .extend([target.index as u32, bits as u32, (bits >> 32) as u32]);
+            }
+        }
+        i32::try_from(self.out.len()).unwrap_or(CELL_OUT_OF_RANGE)
+    }
+
     pub fn track_straight_run(&mut self, words: usize) -> i32 {
         let Some(found) = self.words.get(..words).and_then(straight_run_of) else {
             return BAD_TRACK_STAGING;
@@ -984,6 +1056,30 @@ impl State {
         self.out.clear();
         self.out.extend(found);
         self.out.len() as i32
+    }
+
+    pub fn curve_outline_crosses_seam(&mut self, words: usize, floats: usize) -> i32 {
+        let (Some(staged), Some(planes)) = (self.words.get(..words), self.floats.get(..floats))
+        else {
+            return BAD_TRACK_STAGING;
+        };
+        let Some(input) = plan_input(staged, planes) else {
+            return BAD_TRACK_STAGING;
+        };
+        let [region] = input.regions.as_slice() else {
+            return BAD_TRACK_STAGING;
+        };
+        if region.seams.len() != 1 {
+            return BAD_TRACK_STAGING;
+        }
+        match lug_engine::track::plan_track::curve_outline_crosses_seam(
+            &input.regions,
+            &input.outlines,
+            &input.pieces,
+        ) {
+            Some(crosses) => i32::from(crosses),
+            None => BAD_TRACK_STAGING,
+        }
     }
 
     pub fn track_beside(&mut self, start: u32, words: usize) -> i32 {
@@ -1127,10 +1223,11 @@ impl State {
             self.out.extend([4, kind, bits as u32, (bits >> 32) as u32]);
             return 0;
         }
-        if mode != INSERTIONS_QUERY {
+        if mode != INSERTIONS_QUERY && mode != INSERTIONS_MODEL_QUERY {
             return BAD_TRACK_STAGING;
         }
-        let Some(arrangement) = insertion_arrangement(&mut staged) else {
+        let Some(arrangement) = insertion_arrangement(&mut staged, mode == INSERTIONS_MODEL_QUERY)
+        else {
             return BAD_TRACK_STAGING;
         };
         let found = insertions.insertions(liftable as usize, through as usize, &arrangement);
@@ -1632,28 +1729,13 @@ impl State {
             clearance: begin.clearance,
             studless_tops: begin.studless_tops,
             work: Work::Closure(closure),
+            saved: Default::default(),
         };
         slot(&mut self.tracks.jobs, job)
     }
 
     pub fn closure_drop(&mut self, handle: u32) {
-        let Tracks {
-            clearances, jobs, ..
-        } = &mut self.tracks;
-        if let Some(entry) = jobs.get_mut(handle as usize) {
-            if let Some(Job {
-                clearance,
-                work: Work::Drag(drag),
-                ..
-            }) = entry
-            {
-                if let Some(held) = clearances
-                    .get_mut(*clearance as usize)
-                    .and_then(Option::as_mut)
-                {
-                    drag.release(held);
-                }
-            }
+        if let Some(entry) = self.tracks.jobs.get_mut(handle as usize) {
             *entry = None;
         }
     }
@@ -1774,6 +1856,12 @@ pub extern "C" fn brr_layout_track_seams_set(floats: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_track_plan(words: usize, floats: usize) -> i32 {
     STATE.with_borrow_mut(|state| state.track_plan(words, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_join_targets(selected: u32, words: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.track_join_targets(selected, words))
 }
 
 #[allow(unsafe_code)]

@@ -2,6 +2,7 @@ import type { BillOfMaterials } from "./bom-service.ts";
 import { broughtTableCount } from "./brought-tables.ts";
 import { colourLabel, partLabel, UNCOUNTED_WHY_TEXT } from "./part-labels.ts";
 import { SHOPPING_SECTION_LABEL } from "./shopping-list.ts";
+import { PRINT_THIS_PAGE } from "../startup-shell.ts";
 
 export interface MemberSheet {
   readonly member: string;
@@ -18,7 +19,7 @@ body { margin: 0; background: #e9e9e6; color: #1d1d1b; font: 14px/1.45 system-ui
 .toolbar button { min-height: 32px; padding: 4px 14px; font: inherit; cursor: pointer; }
 .member-sheet { max-width: 760px; margin: 20px auto; padding: 28px 32px; background: #ffffff; box-sizing: border-box; }
 .member-head { display: flex; align-items: center; gap: 12px; border-bottom: 2px solid #1d1d1b; padding-bottom: 10px; }
-.swatch { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #6b6b66; flex: none; }
+.swatch { width: 18px; height: 18px; border-radius: 50%; border: 1px solid #6b6b66; flex: none; print-color-adjust: exact; }
 h1 { margin: 0; font-size: 24px; }
 .layout { margin: 2px 0 0; color: #55554f; }
 h2 { margin: 22px 0 6px; font-size: 16px; }
@@ -139,7 +140,7 @@ export function memberSheetsHtml(sheets: ReadonlyArray<MemberSheet>, layout: str
   return [
     `<!doctype html>`,
     `<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head>`,
-    `<body><div class="toolbar"><button type="button" onclick="window.print()">Print</button></div>`,
+    `<body><div class="toolbar"><button type="button" onclick="${PRINT_THIS_PAGE}">Print</button></div>`,
     ...sheets.map((sheet) => sheetHtml(sheet, layout)),
     `</body></html>`,
     ``,

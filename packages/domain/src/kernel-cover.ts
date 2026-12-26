@@ -18,8 +18,42 @@ export const HELD_UNSETTLED = 1;
 export const HELD_OFF = 2;
 export const HELD_OVER = 3;
 
+export interface CoverAnswer {
+  status: number;
+}
+
+export interface CoverageRemote {
+  readonly installed: boolean;
+  cover(
+    set: number,
+    edges: Float64Array,
+    op: number,
+    count: number,
+    by: number,
+    subjects: Float64Array,
+    length: number,
+    out: Float64Array,
+    answer: CoverAnswer,
+  ): Float64Array;
+  trackPlan(
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): Int32Array;
+  readonly unsettled: boolean;
+  readonly revision: number;
+  settle(): void;
+  onSettled(listener: () => void): void;
+}
+
 export interface CoverageKernel {
   readonly kernel: LayoutKernel | null;
+  readonly remote?: CoverageRemote;
+}
+
+export function coverageRemoteOf(holder: CoverageKernel): CoverageRemote | null {
+  return holder.remote ?? null;
 }
 
 export const NO_COVERAGE_KERNEL: CoverageKernel = { kernel: null };
@@ -31,12 +65,116 @@ export interface CoverSet {
 interface AttachedCover {
   readonly holder: CoverageKernel;
   bound: BoundCover | undefined;
+  remoteBound: RemoteBound | undefined;
+}
+
+interface RemoteBound {
+  readonly remote: CoverageRemote;
+  readonly staging: RemoteStaging;
+  readonly id: number;
+}
+
+interface RemoteStaging {
+  floats: Float64Array<ArrayBuffer>;
+  bytes: Uint8Array;
+  readonly ids: WeakMap<Float64Array, number>;
+  readonly known: Array<{ readonly edges: Float64Array; readonly id: number }>;
+  next: number;
+  readonly answer: CoverAnswer;
+}
+
+const remoteStagings = new WeakMap<CoverageRemote, RemoteStaging>();
+
+function remoteStagingOf(remote: CoverageRemote): RemoteStaging {
+  const known = remoteStagings.get(remote);
+  if (known !== undefined) return known;
+  const floats = new Float64Array(64);
+  const made: RemoteStaging = {
+    floats,
+    bytes: new Uint8Array(floats.buffer),
+    ids: new WeakMap(),
+    known: [],
+    next: 1,
+    answer: { status: 0 },
+  };
+  remoteStagings.set(remote, made);
+  return made;
+}
+
+function remoteOf(set: CoverSet): RemoteBound | null {
+  const held = attached.get(set);
+  const remote = held?.holder.remote;
+  if (held === undefined || remote === undefined || held.holder.kernel !== null) return null;
+  if (held.remoteBound !== undefined) return held.remoteBound;
+  const staging = remoteStagingOf(remote);
+  let id = staging.ids.get(set.surfaceEdges);
+  if (id === undefined) {
+    const edges = set.surfaceEdges;
+    for (const known of staging.known) {
+      if (known.edges.length !== edges.length) continue;
+      let same = true;
+      for (let i = 0; i < edges.length; i++) {
+        if (!Object.is(known.edges[i], edges[i])) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        id = known.id;
+        break;
+      }
+    }
+    if (id === undefined) {
+      id = staging.next++;
+      staging.known.push({ edges: edges.slice(), id });
+    }
+    staging.ids.set(edges, id);
+  }
+  held.remoteBound = { remote, staging, id };
+  return held.remoteBound;
+}
+
+function reserveRemote(staging: RemoteStaging, length: number): void {
+  if (staging.floats.length >= length) return;
+  const floats = new Float64Array(Math.max(length, staging.floats.length * 2));
+  floats.set(staging.floats);
+  staging.floats = floats;
+  staging.bytes = new Uint8Array(floats.buffer);
+}
+
+function remoteCall(
+  bound: RemoteBound,
+  set: CoverSet,
+  op: number,
+  count: number,
+  by: number,
+): number {
+  const { remote, staging, id } = bound;
+  if (!remote.installed) throw new CoverageEngineMissing();
+  const length = count * (op === BOXES ? BOX_FLOATS : RECT_FLOATS);
+  reserveRemote(staging, Math.max(length, ROOM_FLOATS));
+  const out = remote.cover(
+    id,
+    set.surfaceEdges,
+    op,
+    count,
+    by,
+    staging.floats,
+    length,
+    staging.floats,
+    staging.answer,
+  );
+  if (out !== staging.floats) {
+    reserveRemote(staging, out.length);
+    staging.floats.set(out);
+  }
+  return staging.answer.status;
 }
 
 const attached = new WeakMap<CoverSet, AttachedCover>();
 
 export function attachCoverage<Set extends CoverSet>(set: Set, holder: CoverageKernel): Set {
-  attached.set(set, { holder, bound: undefined });
+  attached.set(set, { holder, bound: undefined, remoteBound: undefined });
   return set;
 }
 
@@ -125,28 +263,40 @@ function stage(kernel: LayoutKernel, count: number): number {
 }
 
 export function stageSubjects(set: CoverSet, count: number): number {
+  const remote = remoteOf(set);
+  if (remote !== null) {
+    if (!remote.remote.installed) throw new CoverageEngineMissing();
+    reserveRemote(remote.staging, Math.max(count * RECT_FLOATS, ROOM_FLOATS));
+    return 0;
+  }
   const { kernel, state, id } = boundOf(set);
   if (!state.loaded.has(id)) load(kernel, state, set, id);
   return stage(kernel, count);
 }
 
 export function coverFloats(set: CoverSet): Float64Array {
-  return boundOf(set).kernel.coverFloats();
+  const remote = remoteOf(set);
+  return remote !== null ? remote.staging.floats : boundOf(set).kernel.coverFloats();
 }
 
 export function coverBytes(set: CoverSet): Uint8Array {
-  return boundOf(set).kernel.coverBytes();
+  const remote = remoteOf(set);
+  return remote !== null ? remote.staging.bytes : boundOf(set).kernel.coverBytes();
 }
 
 export function stagedByteAt(set: CoverSet): number {
-  return boundOf(set).kernel.coverAt() * Float64Array.BYTES_PER_ELEMENT;
+  return remoteOf(set) !== null
+    ? 0
+    : boundOf(set).kernel.coverAt() * Float64Array.BYTES_PER_ELEMENT;
 }
 
 export function stagedAt(set: CoverSet): number {
-  return boundOf(set).kernel.coverAt();
+  return remoteOf(set) !== null ? 0 : boundOf(set).kernel.coverAt();
 }
 
 function call(set: CoverSet, op: number, count: number, by: number, regrow: boolean): number {
+  const remote = remoteOf(set);
+  if (remote !== null) return remoteCall(remote, set, op, count, by);
   const { kernel, state, id } = boundOf(set);
   const status = kernel.cover(op, id, count, by, regrow);
   if (status !== UNKNOWN_COVER_SET) return status;
@@ -170,11 +320,13 @@ function call(set: CoverSet, op: number, count: number, by: number, regrow: bool
 
 export function coverPieces(set: CoverSet, by: number): number {
   const pieces = call(set, PIECES, 1, by, false);
-  if (pieces > 0) boundOf(set).kernel.coverStage(0);
+  if (pieces > 0 && remoteOf(set) === null) boundOf(set).kernel.coverStage(0);
   return pieces;
 }
 
 export function coverOverhangs(set: CoverSet, count: number, by: number): boolean {
+  const remote = remoteOf(set);
+  if (remote !== null) return remoteCall(remote, set, OVERHANGS, count, by) === 1;
   return call(set, OVERHANGS, count, by, false) === 1;
 }
 
@@ -187,6 +339,16 @@ export function coverHeld(set: CoverSet, count: number, by: number, footing: boo
 }
 
 export function coverBoxes(set: CoverSet, boxes: Float64Array, count: number, by: number): void {
+  const remote = remoteOf(set);
+  if (remote !== null) {
+    const length = count * BOX_FLOATS;
+    reserveRemote(remote.staging, Math.max(length, ROOM_FLOATS));
+    const floats = remote.staging.floats;
+    if (length === boxes.length) floats.set(boxes, 0);
+    else for (let i = 0; i < length; i++) floats[i] = boxes[i] ?? Number.NaN;
+    remoteCall(remote, set, BOXES, count, by);
+    return;
+  }
   const { kernel, state, id } = boundOf(set);
   if (!state.loaded.has(id)) load(kernel, state, set, id);
   const length = count * BOX_FLOATS;

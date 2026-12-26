@@ -201,3 +201,23 @@ export function trackLift(track: SimTrack, edge: number, io: Float64Array, at: n
     gx * ((liftPoint[0] ?? 0) - (track.edgeLift[l + LIFT_LOW_X] ?? 0)) +
     gz * ((liftPoint[1] ?? 0) - (track.edgeLift[l + LIFT_LOW_Z] ?? 0));
 }
+
+export function railUnderRay(
+  track: SimTrack,
+  edge: number,
+  ray: Float64Array,
+  railTopY: number,
+): number {
+  const l = edge * LIFT_FLOATS;
+  const gx = track.edgeLift[l + LIFT_GX] ?? 0;
+  const gz = track.edgeLift[l + LIFT_GZ] ?? 0;
+  const closing = gx * (ray[3] ?? 0) + gz * (ray[5] ?? 0) - (ray[4] ?? 0);
+  if (closing <= 0) return Number.POSITIVE_INFINITY;
+  const railY =
+    railTopY +
+    (track.edgeLift[l + LIFT_BASE] ?? 0) +
+    gx * ((ray[0] ?? 0) - (track.edgeLift[l + LIFT_LOW_X] ?? 0)) +
+    gz * ((ray[2] ?? 0) - (track.edgeLift[l + LIFT_LOW_Z] ?? 0));
+  const reach = ((ray[1] ?? 0) - railY) / closing;
+  return reach >= 0 ? reach : Number.POSITIVE_INFINITY;
+}

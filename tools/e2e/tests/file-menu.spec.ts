@@ -1,12 +1,18 @@
-import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, chooseFromFileMenu } from "./editor-page.ts";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { EditorPage, chooseFromFileMenu, newWorldFromFileMenu } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
+const SHORT_WINDOW = { width: 740, height: 360 } as const;
+const WORLDS_PAST_A_SHORT_LIST = 9;
 const PHONE = { width: 393, height: 852 } as const;
 
 function storageNotPersisted(): void {
   Object.defineProperty(navigator.storage, "persisted", { value: () => Promise.resolve(false) });
   Object.defineProperty(navigator.storage, "persist", { value: () => Promise.resolve(false) });
+}
+
+function bottom(control: Locator): Promise<number> {
+  return control.evaluate((element) => element.getBoundingClientRect().bottom);
 }
 
 async function closeWorlds(page: Page, how: "Escape" | "Close"): Promise<void> {
@@ -33,6 +39,26 @@ test("the Worlds dialog gives focus back to the File menu when Esc or Close clos
   await chooseFromFileMenu(page, "open-world");
   await closeWorlds(page, "Close");
   await expect(page.locator("#layout")).toBeFocused();
+});
+
+test("with many saved worlds in a short window, the Worlds dialog keeps the new world's name and Create inside the dialog and on screen, and the last world scrolls into reach", async ({
+  page,
+}) => {
+  await EditorPage.open(page);
+  for (let made = 0; made < WORLDS_PAST_A_SHORT_LIST; made++) {
+    await newWorldFromFileMenu(page, `Show ${made}`);
+    await expect(page.locator(".welcome")).toHaveCount(0);
+  }
+  await page.setViewportSize(SHORT_WINDOW);
+  await chooseFromFileMenu(page, "new-world");
+  const worlds = page.getByRole("dialog", { name: "Worlds" });
+  const create = worlds.getByRole("button", { name: "Create" });
+  await expect(create).toBeInViewport({ ratio: 1 });
+  expect(await bottom(create)).toBeLessThanOrEqual(await bottom(worlds));
+
+  const last = worlds.getByRole("listitem").last().getByRole("button", { name: "Delete" });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
 });
 
 test("the File menu opens from the keyboard and moves by arrows, Home, End and a letter, and Esc closes it back to File", async ({
@@ -76,7 +102,7 @@ test.describe("on a phone", () => {
     await editor.escape();
     await editor.saved();
     const flag = page.getByRole("button", {
-      name: "This browser may clear this world, download a copy",
+      name: "Browser may clear it, download a copy",
     });
     await expect(flag).toBeVisible();
     const name = page.locator(".menubar .world-title-name");
@@ -99,6 +125,52 @@ test.describe("on a phone", () => {
     expect((await download).suggestedFilename()).toMatch(/\.brr\.zip$/u);
     await expect(note).toBeHidden();
   });
+});
+
+test("deleting a saved world asks in the editor's own confirmation, keeps it on Cancel or Esc, and deletes it on Delete", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.saved();
+  const first = await page.locator(".world-title-name").innerText();
+  await newWorldFromFileMenu(page, "Harbor");
+  await expect(page.locator(".welcome")).toHaveCount(0);
+  await chooseFromFileMenu(page, "open-world");
+  const worlds = page.getByRole("dialog", { name: "Worlds" });
+  const row = worlds.locator(".world-row", { hasText: first });
+  const confirmation = page.getByRole("alertdialog", { name: `Delete "${first}"?` });
+  const browserDialogs: string[] = [];
+  page.on("dialog", (dialog) => {
+    browserDialogs.push(dialog.message());
+    void dialog.dismiss();
+  });
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(row).toHaveCount(1);
+  await expect(row.getByRole("button", { name: "Delete" })).toBeFocused();
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await expect(confirmation).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(confirmation.getByRole("button", { name: "Delete" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(confirmation.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirmation).toHaveCount(0);
+  await expect(worlds).toBeVisible();
+  await expect(row).toHaveCount(1);
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await confirmation.getByRole("button", { name: "Delete" }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await expect(worlds).toBeVisible();
+  await expect(worlds).toBeFocused();
+  expect(browserDialogs).toEqual([]);
 });
 
 test("Print sheets is one step away: File opens the print sheet controls for a layout with no plan yet, and Plan mode shows them at the top of the Plan section", async ({

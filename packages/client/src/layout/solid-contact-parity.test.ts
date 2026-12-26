@@ -1,27 +1,23 @@
-import { bindTestLayoutLoader } from "../layout/layout-module.test-support.ts";
-import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
+import { readFile } from "node:fs/promises";
+import { gunzipSync } from "node:zlib";
 import {
   PROBE_RAYS,
   SOLID_BOX_FLOATS,
   SOLID_MATRIX_FLOATS,
   SOLID_TRIANGLE_FLOATS,
   invertAffine,
-  solidsCross,
   type LayoutKernel,
   type PartSolid,
+  type StudSolid,
 } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
-import { Container } from "inversify";
 import { expect, it } from "vitest";
-import type { IPartSolids } from "../catalog/part-solids.ts";
-import { mainThreadModules } from "../client.module.ts";
-import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
-import { PLACEABLE_CATALOG } from "../tokens.ts";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelOf } from "./layout-module.test-support.ts";
 
-const TRACK_PARTS: ReadonlyArray<string> = ["ldraw:74746", "ldraw:53401"];
-const MODEL = "omr:10133-1";
-const MODEL_PARTS = 10;
+const RECORDED = new URL(
+  "../../../test-fixtures/solid-contact/typescript-solid-answers.json.gz",
+  import.meta.url,
+);
 const STUD = 20;
 const PLATE = 8;
 const LATTICE_POSES_PER_PAIR = 24;
@@ -57,6 +53,8 @@ const ASIDE_LO = -5;
 const ASIDE_HI = -4;
 const SHEET_HALF_LDU = 0.5;
 const SEED = 0x5eed_0989;
+const CROSSES = "1";
+const CLEAR = "0";
 
 type Vec3 = readonly [number, number, number];
 type Face = readonly [Vec3, Vec3, Vec3];
@@ -72,31 +70,59 @@ function seeded(seed: number): () => number {
   };
 }
 
-async function realSolids(): Promise<{ solids: IPartSolids; parts: ReadonlyArray<number> }> {
-  const container = new Container();
-  container.load(
-    ...mainThreadModules({
-      bundleBaseUrl: "unused",
-      disclaimer: "unused",
-      startSimWorker: () => new MessageChannel().port1,
-    }),
-  );
-  container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
-  bindTestLayoutLoader(container);
-  const bundle = await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
-  const catalog = container.get(PLACEABLE_CATALOG);
-  await catalog.start(bundle);
-  const model = await catalog.load(catalog.itemRefId(MODEL) ?? -1);
-  const ids = catalog.parts().map((part) => part.id);
-  const track = TRACK_PARTS.map((id) => {
-    const index = ids.indexOf(id);
-    if (index < 0) throw new Error(`the standard bundle has no ${id}`);
-    return index;
-  });
-  const own = [...new Set(Array.from(model.partTransforms.partIndex))].slice(0, MODEL_PARTS);
-  const parts = [...track, ...own];
-  await catalog.loadPartSolids(new Set(parts));
-  return { solids: catalog.partSolids(), parts };
+interface RecordedStud {
+  readonly box: ReadonlyArray<number>;
+  readonly triangles: ReadonlyArray<number>;
+}
+
+interface RecordedPart extends RecordedStud {
+  readonly id: string;
+  readonly bodyTriangles: number;
+  readonly studFrames: ReadonlyArray<number>;
+  readonly studPrimitive: ReadonlyArray<number>;
+}
+
+interface Recorded {
+  readonly primitives: ReadonlyArray<RecordedStud>;
+  readonly parts: ReadonlyArray<RecordedPart>;
+  readonly answers: ReadonlyArray<string>;
+  readonly corrected: ReadonlyArray<number>;
+}
+
+interface RealSolids {
+  readonly names: ReadonlyArray<string>;
+  readonly parts: ReadonlyArray<number>;
+  readonly answers: ReadonlyArray<string>;
+  solid(part: number): PartSolid;
+}
+
+async function recordedSolids(): Promise<RealSolids> {
+  const recorded: Recorded = JSON.parse(gunzipSync(await readFile(RECORDED)).toString("utf8"));
+  const primitives: ReadonlyArray<StudSolid> = recorded.primitives.map((stud) => ({
+    box: Float64Array.from(stud.box),
+    triangles: Float64Array.from(stud.triangles),
+  }));
+  const solids: ReadonlyArray<PartSolid> = recorded.parts.map((part) => ({
+    box: Float64Array.from(part.box),
+    triangles: Float64Array.from(part.triangles),
+    bodyTriangles: part.bodyTriangles,
+    studFrames: Float64Array.from(part.studFrames),
+    studPrimitive: Uint8Array.from(part.studPrimitive),
+    primitives,
+  }));
+  const corrected = new Set(recorded.corrected);
+  return {
+    names: recorded.parts.map((part) => part.id),
+    parts: solids.map((_, part) => part),
+    answers: recorded.answers.map((answer, k) =>
+      corrected.has(k) ? answered(answer.slice(0, answer.indexOf("\t")), false, false) : answer,
+    ),
+    solid: (part) => {
+      const solid = solids[part];
+      if (!solid) throw new Error(`the record holds no part ${part}`);
+      return solid;
+    },
+  };
 }
 
 function latticePose(rot: number, x: number, y: number, z: number): Float64Array {
@@ -372,30 +398,34 @@ interface Case {
   readonly mb: Float64Array;
 }
 
-function judged(kernel: LayoutKernel, cases: ReadonlyArray<Case>) {
+function answered(label: string, crosses: boolean, movedCrosses: boolean): string {
+  return `${label}\t${crosses ? CROSSES : CLEAR}${movedCrosses ? CROSSES : CLEAR}`;
+}
+
+function judged(kernel: LayoutKernel, cases: ReadonlyArray<Case>, answers: ReadonlyArray<string>) {
   const mismatches: string[] = [];
   let crossing = 0;
-  for (const { label, a, solidA, ma, b, solidB, mb } of cases) {
-    const expected = solidsCross(solidA, ma, 0, solidB, mb, 0);
+  cases.forEach(({ label, a, solidA, ma, b, solidB, mb }, k) => {
     const first = kernel.solidsCross(a, solidA, ma, 0, b, solidB, mb, 0);
     const again = kernel.solidsCross(a, solidA, ma, 0, b, solidB, mb, 0);
     const movedA = shiftedBy(ma, RIGID_SHIFT_LDU, -RIGID_SHIFT_LDU);
     const movedB = shiftedBy(mb, RIGID_SHIFT_LDU, -RIGID_SHIFT_LDU);
-    const movedExpected = solidsCross(solidA, movedA, 0, solidB, movedB, 0);
     const moved = kernel.solidsCross(a, solidA, movedA, 0, b, solidB, movedB, 0);
-    if (first !== expected || again !== expected || moved !== movedExpected) {
-      mismatches.push(`${label}: ${expected} ${movedExpected} vs ${first} ${again} ${moved}`);
+    const recorded = answers[k] ?? "no such case";
+    if (answered(label, first, moved) !== recorded || again !== first) {
+      mismatches.push(`${answered(label, first, moved)} and ${again} again, recorded ${recorded}`);
     }
-    if (expected) crossing++;
-  }
+    if (first) crossing++;
+  });
   return { mismatches, crossing, clear: cases.length - crossing };
 }
 
-it("judges real part solids against each other at lattice and turned poses, against themselves coincident, against small boxes in their studs and bounds and along rays through their own vertices and edge midpoints, boxes and triangle soups against each other, and rays through a corner, a fan's vertex, shared and lone edges and along a fin's plane, each pair again from its cache and moved rigidly together, exactly as the TypeScript test does", async () => {
-  const [{ solids, parts }, kernel] = await Promise.all([
-    realSolids(),
+it("judges real part solids against each other at lattice and turned poses, against themselves coincident, against small boxes in their studs and bounds and along rays through their own vertices and edge midpoints, boxes and triangle soups against each other, and rays through a corner, a fan's vertex, shared and lone edges and along a fin's plane, each pair again from its cache and moved rigidly together, exactly as the TypeScript test recorded on main, except the poses it called crossing because a probe ray slipped through a gap in a part's surface", async () => {
+  const [solids, kernel] = await Promise.all([
+    recordedSolids(),
     engineModuleBytes("layout").then((bytes) => layoutKernelOf(new WebAssembly.Module(bytes))),
   ]);
+  const { parts, names, answers } = solids;
   const random = seeded(SEED);
   const cases: Case[] = [];
   for (const a of parts) {
@@ -414,7 +444,15 @@ it("judges real part solids against each other at lattice and turned poses, agai
           Math.round((random() - 0.5) * 8) * PLATE,
           (ma[11] ?? 0) + Math.round((random() - 0.5) * (reach / (STUD / 2))) * (STUD / 2),
         );
-        cases.push({ label: `lattice ${a}/${b} #${k}`, a, solidA, ma, b, solidB, mb });
+        cases.push({
+          label: `lattice ${names[a]}/${names[b]} #${k}`,
+          a,
+          solidA,
+          ma,
+          b,
+          solidB,
+          mb,
+        });
       }
       for (let k = 0; k < TURNED_POSES_PER_PAIR; k++) {
         const mb = turnedPose(
@@ -423,7 +461,7 @@ it("judges real part solids against each other at lattice and turned poses, agai
           (random() - 0.5) * 4 * PLATE,
           (ma[11] ?? 0) + (random() - 0.5) * reach,
         );
-        cases.push({ label: `turned ${a}/${b} #${k}`, a, solidA, ma, b, solidB, mb });
+        cases.push({ label: `turned ${names[a]}/${names[b]} #${k}`, a, solidA, ma, b, solidB, mb });
       }
     }
   }
@@ -433,7 +471,7 @@ it("judges real part solids against each other at lattice and turned poses, agai
   for (const a of parts) {
     const solidA = solids.solid(a);
     cases.push({
-      label: `coincident ${a}`,
+      label: `coincident ${names[a]}`,
       a,
       solidA,
       ma: identity,
@@ -442,7 +480,7 @@ it("judges real part solids against each other at lattice and turned poses, agai
       mb: identity,
     });
     const probes = studCentres(solidA).map((centre, k) => ({
-      label: `in stud ${a} #${k}`,
+      label: `in stud ${names[a]} #${k}`,
       centre,
     }));
     for (let k = 0; k < INNER_PROBES_PER_PART; k++) {
@@ -452,7 +490,7 @@ it("judges real part solids against each other at lattice and turned poses, agai
         return Math.round(lo + random() * (hi - lo));
       });
       const [x = 0, y = 0, z = 0] = centre;
-      probes.push({ label: `inside box ${a} #${k}`, centre: [x, y, z] });
+      probes.push({ label: `inside box ${names[a]} #${k}`, centre: [x, y, z] });
     }
     for (const { label, centre } of probes) {
       const solidB = cuboid(centre, [PROBE_HALF_LDU, PROBE_HALF_LDU, PROBE_HALF_LDU], template);
@@ -526,7 +564,7 @@ it("judges real part solids against each other at lattice and turned poses, agai
         at[2] - ALONG_FIRST_RAY * dz,
       );
       cases.push({
-        label: `ray at ${kind} of ${a}`,
+        label: `ray at ${kind} of ${names[a]}`,
         a,
         solidA,
         ma: identity,
@@ -537,8 +575,9 @@ it("judges real part solids against each other at lattice and turned poses, agai
     }
   }
 
-  const { mismatches, crossing, clear } = judged(kernel, cases);
+  const { mismatches, crossing, clear } = judged(kernel, cases, answers);
 
   expect(mismatches).toEqual([]);
+  expect(cases.length).toBe(answers.length);
   expect(Math.min(crossing, clear)).toBeGreaterThan(cases.length / 10);
 }, 120_000);

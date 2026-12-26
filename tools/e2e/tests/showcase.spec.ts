@@ -12,14 +12,17 @@ import {
   TRACK_ITEM,
   chooseFromFileMenu,
   chooseShellMode,
+  newWorldFromFileMenu,
   serveLdrawLibrary,
 } from "./editor-page.ts";
 
+const PHONE = { width: 390, height: 844 } as const;
 const READY_TIMEOUT_MS = 150_000;
 const SELECTION_RGB = [0x1d, 0x63, 0xc9] as const;
 const SELECTION_TOLERANCE = 10;
 const LOOP_MIDDLE = { x: 0, z: 0 } as const;
 const BASEPLATE = "ldraw:3811@2";
+const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const RUN_FROM = { x: -200, z: -200 } as const;
 const RUN_TO = { x: 200, z: -200 } as const;
 const BASEPLATE_CLEAR_OF_RUN = { x: 160, z: 160 } as const;
@@ -288,6 +291,24 @@ test("Save picture saves the 3D view and the 2D plan at the canvas size, named a
   expect(await canvasSize(page)).toEqual(canvas);
 });
 
+test("in a phone-wide window the showcase bar keeps the saved picture's whole name and both its buttons on screen", async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  await EditorPage.open(page);
+  await newWorldFromFileMenu(page, "Greater Pacific Northwest Winter Exposition");
+  await expect(page.locator(".welcome")).toHaveCount(0);
+  await page.keyboard.press("h");
+  const bar = page.getByRole("toolbar", { name: "Showcase view" });
+  const save = bar.getByRole("button", { name: "Save picture" });
+  await save.click();
+  const status = bar.locator('[data-picture="saved"]');
+  await expect(status).toBeVisible();
+  for (const shown of [status, save, bar.getByRole("button", { name: "Leave" })]) {
+    await expect(shown).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test("Save picture leaves out of the 3D view a selection the editor drew in the same animation frame as the click, at either size", async ({
   page,
 }) => {
@@ -350,16 +371,38 @@ test("while a train runs, Space in the showcase stops it, and after a click on t
   });
 });
 
+test("the showcase takes the route arrows off a laid switch, and leaving it puts them back", async ({
+  page,
+}) => {
+  const built = await EditorPage.open(page);
+  await built.placeAt(RIGHT_SWITCH, LOOP_MIDDLE);
+  await built.escape();
+  const editor = page.locator(".editor");
+  const routes = page.locator(".switch-routes");
+  await expect(routes).toBeVisible();
+
+  await page.keyboard.press("h");
+  await expect(editor).toHaveAttribute("data-showcase", "on");
+  await expect(routes).toBeHidden();
+
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveAttribute("data-showcase", "off");
+  await expect(routes).toBeVisible();
+});
+
 test("the showcase and Play are left one at a time: Esc in the showcase leaves only the showcase, and Shift+P in the showcase leaves only Play", async ({
   page,
 }) => {
   await openTrainLoop(page);
   const editor = page.locator(".editor");
   const cab = page.locator("section.play-panel");
+  const trainNames = page.locator(".train-tags");
   await chooseShellMode(page, "play");
   await expect(cab).toHaveAttribute("data-play-status", "running");
+  await expect(trainNames).toBeVisible();
   await page.keyboard.press("h");
   await expect(editor).toHaveAttribute("data-showcase", "on");
+  await expect(trainNames).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(editor).toHaveAttribute("data-showcase", "off");
   const playAfterEscape = await cab.getAttribute("data-play-status");

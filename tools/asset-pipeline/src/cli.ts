@@ -4,6 +4,7 @@ import {
   BundleManifest,
   LevelCrossingFacts,
   LibraryEndFaces,
+  LibraryPins,
   OmrLibraryPin,
   SectionVocabularyFile,
   TablePlane,
@@ -21,7 +22,7 @@ import {
   type RealSetInputsFile,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { readLibraryFiles } from "./library-files.ts";
+import { libraryFilesFile, readLibraryPaths } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -134,6 +135,7 @@ import {
 import {
   auditClosure,
   bundleClosure,
+  geometryClosure,
   pinnedDirectory,
   RestoredFiles,
   type BundleClosureRoots,
@@ -193,6 +195,7 @@ import {
   attachShadowLibrary,
   attachLibraryFiles,
   attachElementExistence,
+  attachOmrErrata,
   attachLibraryParts,
   attachOmrSets,
   attachRealSetInputs,
@@ -216,6 +219,7 @@ import { writeOrCheckPin } from "./pin-file.ts";
 import { replaceDirectory, withRunDirectory } from "./catalog/run-directory.ts";
 import { writeFileAtomically } from "./write-file-atomically.ts";
 import { attachThumbnails, type RenderedThumbnail } from "./thumbnails/catalog-thumbnails.ts";
+import { servedEncoding, storedEncodingNote } from "./put-if-absent.ts";
 import { isPartBundlePublished, unservedManifests, uploadPartBundle } from "./remote-bundle.ts";
 import {
   derivedTrack,
@@ -353,7 +357,7 @@ async function paletteAndFixtureModels(palette: Palette): Promise<ReadonlyArray<
 async function restoreModels(palette: Palette): Promise<void> {
   const { present, downloaded, pruned } = await restoreFiles(
     palette.omrSource,
-    omrFiles(await paletteAndFixtureModels(palette)),
+    omrFiles(await paletteAndFixtureModels(palette), await readOmrErrata(omrErrataPath)),
     omrRoot,
   );
   process.stdout.write(
@@ -370,8 +374,7 @@ async function libraryListing(
   catalog: CatalogLock,
   source: InputLock["source"],
 ): Promise<ReadonlySet<string>> {
-  const listing = await readLibraryFiles(ldrawArchivePath(catalog, catalogRoot, source), source);
-  return new Set(listing.files);
+  return new Set(await readLibraryPaths(ldrawArchivePath(catalog, catalogRoot, source), source));
 }
 
 async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
@@ -421,6 +424,7 @@ async function closureRoots(
         ...e2e.picks.map(({ part }) => `${part}.dat`),
         ...writtenLibraryReferences(e2e.written, library),
         ...RUST_TEST_LIBRARY_PARTS,
+        ...(await joiningParts()).map((part) => `${part}.dat`),
       ],
     ),
     vocabularySnaps: inferred.vocabularySnaps,
@@ -603,7 +607,12 @@ async function verifyCommand(): Promise<void> {
       lock.files,
     )),
     ...(await verifyModels(await paletteAndFixtureModels(palette), modelRoots)),
-    ...(await verifyOmrErrata(await readOmrErrata(omrErrataPath), palette.models, modelRoots)),
+    ...(await verifyOmrErrata(
+      await readOmrErrata(omrErrataPath),
+      palette.models,
+      modelRoots,
+      await readOmrLibrary(),
+    )),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "crosswalk")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "inventory-check")),
     ...(await verifyCatalogSources(catalogLock(lock), catalogRoot, "categories")),
@@ -1472,6 +1481,12 @@ interface SharedBuild {
   readonly outlines: CatalogOutlines;
 }
 
+async function joiningParts(): Promise<ReadonlyArray<string>> {
+  const path = join(repoRoot, BUNDLE_DATA_FILES.libraryPins);
+  return decodedOrThrow(decode(LibraryPins, JSON.parse(await readFile(path, "utf8"))), path)
+    .joining;
+}
+
 const SEARCH_FILES_LOD: BundleLod = "standard";
 
 async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
@@ -1530,6 +1545,8 @@ async function buildLod(
     join(repoRoot, BUNDLE_DATA_FILES.trackCatalog),
     "--part-roles",
     partRolesPath,
+    "--joining-parts",
+    join(repoRoot, BUNDLE_DATA_FILES.libraryPins),
   ]);
   await attachPierCourseColors(
     join(out, MANIFEST_FILE),
@@ -1548,6 +1565,7 @@ async function buildLod(
   await attachRealSets(out, shared.realSets, new ElementExistence(shared.elementExistence.file));
   await attachCrosswalk(out, shared.crosswalk);
   await attachElementExistence(out, shared.elementExistence.file);
+  await attachOmrErrata(out, await readOmrErrata(omrErrataPath));
   if (offersSearchFiles) {
     await attachLibraryParts(out, shared.libraryParts.file);
     await attachOmrSets(out, shared.omrSets.file);
@@ -1716,11 +1734,19 @@ async function bundleCommand(): Promise<void> {
   process.stdout.write(
     `real-set inputs: ${importSets.sets.number.length} sets, ${importSets.lines.part.length} inventory lines, ${importSets.parts.rebrickable.length} parts, ${importSets.assemblies.part.length} assemblies\n`,
   );
-  const libraryFiles = await readLibraryFiles(
-    ldrawArchivePath(catalog, catalogRoot, lock.source),
+  const libraryArchive = ldrawArchivePath(catalog, catalogRoot, lock.source);
+  const libraryPaths = await readLibraryPaths(libraryArchive, lock.source);
+  const libraryFiles = libraryFilesFile(
     lock.source,
+    libraryPaths,
+    await geometryClosure(
+      studPrimitives(await readPrimitiveTable(primitiveTablePath)),
+      new RestoredFiles(libraryArchive, lock.source.root, pinnedDirectory(ldrawRoot, lock.files)),
+    ),
   );
-  process.stdout.write(`library files: ${libraryFiles.files.length} listed\n`);
+  process.stdout.write(
+    `library files: ${libraryPaths.length} listed, ${Object.keys(libraryFiles.texts).length} shipped\n`,
+  );
   const outlines = await catalogPlanOutlines();
   const shared = {
     inputs,
@@ -1784,6 +1810,15 @@ async function partBundleBucket(): Promise<string> {
   return bucket;
 }
 
+async function partBundlePublicUrl(): Promise<string | undefined> {
+  const fromEnv = process.env["PART_BUNDLE_BASE_URL"];
+  if (fromEnv) return fromEnv;
+  const store = JSON.parse(await readFile(partBundleStorePath, "utf8")) as {
+    readonly public_base_url?: string | null;
+  };
+  return store.public_base_url ?? undefined;
+}
+
 async function partBundleStore(): Promise<R2ObjectStore | undefined> {
   const tokenId = process.env["CLOUDFLARE_API_TOKEN_ID"];
   const token = process.env["CLOUDFLARE_API_TOKEN"];
@@ -1830,11 +1865,14 @@ async function uploadCommand(): Promise<void> {
     throw new Error("set CLOUDFLARE_API_TOKEN and CLOUDFLARE_API_TOKEN_ID");
   }
   const manifestFile = currentManifestFile();
+  const encoding = await servedEncoding(store, await partBundlePublicUrl());
+  process.stdout.write(storedEncodingNote(encoding));
   const { uploaded, present } = await uploadPartBundle(
     store,
     bundleRoot,
     BundleLod.options,
     manifestFile,
+    encoding,
   );
   process.stdout.write(`${manifestFile}: ${uploaded} uploaded, ${present} already present\n`);
 }

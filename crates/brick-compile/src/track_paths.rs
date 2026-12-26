@@ -1,15 +1,17 @@
 use std::cmp::Ordering;
 
 use crate::end_rails::rational_from_f64;
-use crate::rail_scan::{on_rail_head, RailHeads};
+use crate::rail_scan::{lesser, on_rail_head, RailHeads};
 use brick_ldraw::exact_tree::PlanPoint;
 use brick_math::exact::ExactRational;
 use brick_math::trig::{atan2, cos, planar_length, sin};
+use brick_math::zeta16::step_radians;
 
 const SAMPLE_STEP_LDU: f64 = 2.0;
 const ENDPOINT_TOLERANCE_LDU: f64 = 1e-6;
 const DEGENERATE_SEGMENT_LDU: f64 = 1e-6;
 const ANGLE_EPSILON: f64 = 1e-9;
+const DIAGONAL_STEPS: [f64; 3] = [1.0, 2.0, 3.0];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathFamily {
@@ -18,6 +20,7 @@ pub enum PathFamily {
     ArcThenStraight,
     StraightThenArc,
     ReversedArcs,
+    ArcStraightArc,
 }
 
 impl PathFamily {
@@ -28,6 +31,7 @@ impl PathFamily {
             PathFamily::ArcThenStraight => "arc-then-straight",
             PathFamily::StraightThenArc => "straight-then-arc",
             PathFamily::ReversedArcs => "reversed-arcs",
+            PathFamily::ArcStraightArc => "arc-straight-arc",
         }
     }
 }
@@ -152,54 +156,65 @@ fn arc(radius: f64, sweep: f64) -> Segment {
     }
 }
 
+fn diagonal(x: f64, z: f64, steps: f64) -> Candidate {
+    let sweep = (steps * step_radians()).copysign(z);
+    let (sine, cosine) = (sin(sweep), cos(sweep));
+    let radius = (x * sine - z * cosine) / (2.0 * (1.0 - cosine));
+    let length_ldu = x * cosine + z * sine - 2.0 * radius * sine;
+    let between = Segment::Straight { length_ldu };
+    Candidate {
+        family: PathFamily::ArcStraightArc,
+        segments: vec![arc(radius, sweep), between, arc(radius, -sweep)],
+    }
+}
+
 fn candidates(x: f64, z: f64, turn: f64) -> Vec<Candidate> {
     let mut found = Vec::new();
     let sine = sin(turn);
     let cosine = cos(turn);
     if turn.abs() < ANGLE_EPSILON {
-        if x > 0.0 {
+        found.push(Candidate {
+            family: PathFamily::Straight,
+            segments: vec![Segment::Straight { length_ldu: x }],
+        });
+        found.extend(DIAGONAL_STEPS.map(|steps| diagonal(x, z, steps)));
+    } else {
+        let signed_radius = x / sine;
+        if signed_radius * turn > 0.0 {
             found.push(Candidate {
-                family: PathFamily::Straight,
-                segments: vec![Segment::Straight { length_ldu: x }],
+                family: PathFamily::Arc,
+                segments: vec![arc(signed_radius, turn)],
             });
         }
-        return found;
-    }
-    let signed_radius = x / sine;
-    if signed_radius * turn > 0.0 {
-        found.push(Candidate {
-            family: PathFamily::Arc,
-            segments: vec![arc(signed_radius, turn)],
-        });
-    }
-    let determinant = sine * sine - cosine * (1.0 - cosine);
-    if determinant.abs() > ANGLE_EPSILON {
-        let radius = (x * sine - z * cosine) / determinant;
-        let straight = (z * sine - x * (1.0 - cosine)) / determinant;
-        if radius * turn > 0.0 && straight > 0.0 {
+        let determinant = sine * sine - cosine * (1.0 - cosine);
+        if determinant.abs() > ANGLE_EPSILON {
+            let radius = (x * sine - z * cosine) / determinant;
+            let straight = (z * sine - x * (1.0 - cosine)) / determinant;
+            if radius * turn > 0.0 && straight > 0.0 {
+                found.push(Candidate {
+                    family: PathFamily::ArcThenStraight,
+                    segments: vec![
+                        arc(radius, turn),
+                        Segment::Straight {
+                            length_ldu: straight,
+                        },
+                    ],
+                });
+            }
+        }
+        let radius_after = z / (1.0 - cosine);
+        let straight_before = x - radius_after * sine;
+        if radius_after * turn > 0.0 && straight_before > 0.0 {
             found.push(Candidate {
-                family: PathFamily::ArcThenStraight,
+                family: PathFamily::StraightThenArc,
                 segments: vec![
-                    arc(radius, turn),
                     Segment::Straight {
-                        length_ldu: straight,
+                        length_ldu: straight_before,
                     },
+                    arc(radius_after, turn),
                 ],
             });
         }
-    }
-    let radius_after = z / (1.0 - cosine);
-    let straight_before = x - radius_after * sine;
-    if radius_after * turn > 0.0 && straight_before > 0.0 {
-        found.push(Candidate {
-            family: PathFamily::StraightThenArc,
-            segments: vec![
-                Segment::Straight {
-                    length_ldu: straight_before,
-                },
-                arc(radius_after, turn),
-            ],
-        });
     }
     let tail = 1.0 + cosine;
     let a = x * x + z * z;
@@ -256,12 +271,8 @@ fn rail_coverage(
     covered.map(|hits| ExactRational::ratio(hits, count).expect("a path has samples"))
 }
 
-fn worse(coverage: &[ExactRational; 2]) -> ExactRational {
-    if coverage[0].compare(&coverage[1]) != Ordering::Greater {
-        coverage[0].clone()
-    } else {
-        coverage[1].clone()
-    }
+fn worse([left, right]: &[ExactRational; 2]) -> ExactRational {
+    lesser(left, right)
 }
 
 pub fn fit_route_path(
@@ -311,7 +322,7 @@ pub fn fit_route_path(
             (candidate, coverage)
         })
         .collect();
-    scored.sort_by(|p, q| worse(&q.1).compare(&worse(&p.1)));
+    brick_math::sort_by(&mut scored, |p, q| worse(&q.1).compare(&worse(&p.1)));
     let minimum = ExactRational::ratio(4, 5).expect("five is not zero");
     let acceptable = scored
         .first()

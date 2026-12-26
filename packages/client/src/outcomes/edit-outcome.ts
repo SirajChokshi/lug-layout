@@ -154,11 +154,16 @@ function documentChanges(edit: AppliedEdit, out: Change[]): void {
   }
 }
 
-export function editChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
+export function layoutChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
   const changes: Change[] = [];
   placementChanges(edit, names, changes);
   trainChanges(edit, names, changes);
   trackChanges(edit, changes);
+  return changes;
+}
+
+export function editChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
+  const changes = layoutChanges(edit, names);
   documentChanges(edit, changes);
   return changes;
 }
@@ -218,6 +223,12 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return {
         name: "Throw",
         done: "Threw",
+        object: counted(summary.switches.length, "switch", "switches"),
+      };
+    case "swap-switch":
+      return {
+        name: "Swap the hand of",
+        done: "Swapped the hand of",
         object: counted(summary.switches.length, "switch", "switches"),
       };
     case "plan":

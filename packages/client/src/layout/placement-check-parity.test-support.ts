@@ -1,20 +1,18 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
-import type { LatticePose } from "@brr/domain";
+import {
+  placementChoice,
+  type BodyFacts,
+  type CellVolumes,
+  type KernelSearchWorld,
+  type LatticePose,
+  type WorldBody,
+  type PlacementChoice,
+} from "@brr/domain";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { Placeable } from "../edit/placeable.ts";
 import { mainThreadModules } from "../client.module.ts";
-import { FrozenTechnic } from "../connect/frozen-technic.ts";
-import { partBoxes } from "../connect/part-boxes.ts";
-import { FrozenVolumes } from "../connect/placeable-volumes.ts";
-import {
-  placementChoice,
-  type IPlacementSearch,
-  type PlacementBody,
-  type PlacementChoice,
-} from "../connect/placement-search.ts";
-import { StudSolids } from "../connect/stud-solids.ts";
 import { builtBundleFetcher, fixtureBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { PLAIN_NUMBER } from "../edit/numbered-name.ts";
 import {
@@ -24,13 +22,18 @@ import {
 import {
   CONNECTOR_TABLES,
   HOLE_PINS,
-  LAYOUT_KERNEL_LOADER,
+  PLACEMENT_SEARCH,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
-  PLACEMENT_SEARCH,
   TRACK_WORLD,
 } from "../tokens.ts";
-import { installTestLayoutKernel } from "./layout-module.test-support.ts";
+import { flushBeside, type Neighbour } from "./flush-oracle.test-support.ts";
+import {
+  installTestLayoutKernel,
+  layoutConfig,
+  sessionBody,
+  sessionOf,
+} from "./layout-module.test-support.ts";
 
 export const TABLE_Y_PLATES = 0;
 const TURNS = 4;
@@ -43,23 +46,25 @@ const SEARCH_PLATES = 2;
 
 export interface CheckSite {
   readonly held: string;
-  readonly body: PlacementBody;
+  readonly body: WorldBody;
   readonly pose: LatticePose;
   readonly withheld: ReadonlyArray<number>;
 }
 
-export type SiteProbe = (search: IPlacementSearch, site: CheckSite) => unknown;
+export type SiteProbe = (search: KernelSearchWorld, site: CheckSite) => unknown;
 
 export interface CheckAnswers {
   readonly checks: ReadonlyArray<unknown>;
   readonly searches: ReadonlyArray<unknown>;
   readonly overlaps: ReadonlyArray<unknown>;
   readonly probed: ReadonlyArray<unknown>;
+  readonly flush: ReadonlyArray<boolean>;
 }
 
 interface Piece {
-  readonly body: PlacementBody;
+  readonly body: WorldBody;
   readonly item: string;
+  readonly volumes: CellVolumes;
 }
 
 interface Placed {
@@ -331,7 +336,13 @@ const NO_PLACED_MODELS = { models: () => [], version: 0 };
 
 async function sceneContainer(scene: Scene, options: SceneOptions): Promise<Container> {
   const container = new Container();
-  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      ...(await layoutConfig()),
+    }),
+  );
   container.rebind(ASSET_FETCHER).toConstantValue(scene.fetcher);
   const loader = container.get(PART_BUNDLE_LOADER);
   const records = { read: (partId: string) => loader.readPartConnectors("standard", partId) };
@@ -344,54 +355,37 @@ async function sceneContainer(scene: Scene, options: SceneOptions): Promise<Cont
   return container;
 }
 
-async function bodyOf(container: Container, placeable: Placeable): Promise<PlacementBody> {
+async function bodyOf(
+  container: Container,
+  placeable: Placeable,
+): Promise<{ body: WorldBody; volumes: CellVolumes }> {
   const catalog = container.get(PLACEABLE_CATALOG);
-  const { tables, table } = await container.get(CONNECTOR_TABLES).load(placeable);
+  const { tables } = await container.get(CONNECTOR_TABLES).load(placeable);
   const parts = catalog.parts();
-  const kernel = await container.get(LAYOUT_KERNEL_LOADER).load();
-  const boxes = partBoxes(placeable.partBoxes, kernel);
   const track = container.get(TRACK_WORLD).modelTrack(placeable);
-  const model = container
-    .get(PLACEMENT_SEARCH)
-    .model(
-      tables,
-      placeable.partTransforms,
-      track?.openEnds ?? [],
-      track?.modelPieces ?? [],
-      table,
-    );
-  return {
-    model,
-    volumes: FrozenVolumes.ofPlaceable(
-      {
-        ...placeable,
-        cells: {
-          ...placeable.cells,
-          parts: {
-            start: placeable.cells.parts.start,
-            instance: placeable.cells.parts.instance,
-            cellBox: placeable.cells.parts.cellBox,
-            heightBox: placeable.cells.parts.heightBox,
-          },
-        },
+  const facts: BodyFacts = {
+    tables,
+    instances: placeable.partTransforms,
+    trackEnds: track?.openEnds ?? [],
+    trackPieces: track?.modelPieces ?? [],
+    cells: {
+      ...placeable.cells,
+      parts: {
+        start: placeable.cells.parts.start,
+        instance: placeable.cells.parts.instance,
+        cellBox: placeable.cells.parts.cellBox,
+        heightBox: placeable.cells.parts.heightBox,
       },
-      kernel,
-    ),
-    boxes,
-    technic: FrozenTechnic.ofParts(
-      parts.map((part) => part.technic),
-      placeable.partTransforms,
-      boxes,
-    ),
-    studs: StudSolids.of({
-      kernel: kernel,
-      instances: placeable.partTransforms,
-      parts,
-      tables,
-      primitiveBoxes: catalog.studPrimitiveBoxes(),
-      model,
-    }),
+    },
+    slabBoxes: placeable.slabBoxes,
+    road: placeable.road,
+    partBoxes: placeable.partBoxes,
+    technic: parts.map((part) => part.technic),
+    studParts: parts,
+    primitiveBoxes: catalog.studPrimitiveBoxes(),
   };
+  const original = container.get(PLACEMENT_SEARCH).body(placeable.id, facts);
+  return { body: sessionBody(container, placeable.id, facts), volumes: original.volumes };
 }
 
 async function piecesOf(container: Container, scene: Scene): Promise<Map<string, Piece>> {
@@ -401,7 +395,7 @@ async function piecesOf(container: Container, scene: Scene): Promise<Map<string,
     const refId = catalog.itemRefId(item);
     if (refId === null) throw new Error(`no item ${item} for ${name} in ${scene.name}`);
     const placeable = await catalog.load(refId);
-    pieces.set(name, { item, body: await bodyOf(container, placeable) });
+    pieces.set(name, { item, ...(await bodyOf(container, placeable)) });
   };
   for (const [name, item] of scene.items) await loadItem(name, item);
   for (const [name, file, outside] of scene.imports) {
@@ -458,16 +452,16 @@ function sitesOf(
   return sites;
 }
 
-export function atSite<T>(search: IPlacementSearch, site: CheckSite, run: () => T): T {
+export function atSite<T>(search: KernelSearchWorld, site: CheckSite, run: () => T): T {
   return site.withheld.length === 0 ? run() : search.withdrawn(new Set(site.withheld), run);
 }
 
-function checkAt(search: IPlacementSearch, site: CheckSite, choice: PlacementChoice): void {
+function checkAt(search: KernelSearchWorld, site: CheckSite, choice: PlacementChoice): void {
   atSite(search, site, () => search.check(site.body, site.pose, TABLE_Y_PLATES, choice));
 }
 
 export interface PlacedScene {
-  readonly search: IPlacementSearch;
+  readonly search: KernelSearchWorld;
   readonly ids: ReadonlyArray<number>;
   readonly pieces: ReadonlyMap<string, Piece>;
 }
@@ -478,7 +472,7 @@ export async function placedScene(
 ): Promise<PlacedScene> {
   const container = await sceneContainer(scene, options);
   const pieces = await piecesOf(container, scene);
-  const search = container.get(PLACEMENT_SEARCH);
+  const search = sessionOf(container).search;
   const ids = scene.placed.map((_, k) => 1 + k);
   scene.placed.forEach(({ piece, pose }, k) => {
     const { body, item } = pieceOf(pieces, piece);
@@ -487,8 +481,27 @@ export async function placedScene(
   return { search, ids, pieces };
 }
 
-export function bodyNamed(scene: PlacedScene, name: string): PlacementBody {
+export function neighboursOf(
+  scene: Scene,
+  placed: PlacedScene,
+  absent: ReadonlyArray<number | null>,
+): Neighbour[] {
+  return scene.placed.flatMap(({ piece, pose }, k) =>
+    absent.includes(placed.ids[k] ?? 0)
+      ? []
+      : [{ body: { volumes: pieceOf(placed.pieces, piece).volumes }, pose }],
+  );
+}
+
+export function bodyNamed(scene: PlacedScene, name: string): WorldBody {
   return pieceOf(scene.pieces, name).body;
+}
+
+export function flushBodyOf(scene: PlacedScene, body: WorldBody): Neighbour["body"] {
+  for (const piece of scene.pieces.values()) {
+    if (piece.body === body) return piece;
+  }
+  throw new Error("the scene has no such body");
 }
 
 async function sceneAnswers(scene: Scene, probe: SiteProbe | null): Promise<CheckAnswers> {
@@ -504,6 +517,13 @@ async function sceneAnswers(scene: Scene, probe: SiteProbe | null): Promise<Chec
     if (probe) probed.push(probe(search, site));
   }
   const searches: unknown[] = [];
+  const flush: boolean[] = [];
+  const settledFlush = (held: string, found: PlacementChoice, moving: number | null) =>
+    flushBeside(
+      pieceOf(pieces, held),
+      { x: found.x, z: found.z, yPlates: found.yPlates, rot: found.rot },
+      neighboursOf(scene, placed, [moving]),
+    );
   for (const [held, pose] of scene.fixedSearches) {
     const window = {
       ...pose,
@@ -516,6 +536,7 @@ async function sceneAnswers(scene: Scene, probe: SiteProbe | null): Promise<Chec
     const found = placementChoice();
     search.search(pieceOf(pieces, held).body, window, TABLE_Y_PLATES, null, found);
     searches.push([held, window, null, answer(found)]);
+    flush.push(settledFlush(held, found, null));
   }
   for (const held of scene.held) {
     const { body } = pieceOf(pieces, held);
@@ -538,10 +559,11 @@ async function sceneAnswers(scene: Scene, probe: SiteProbe | null): Promise<Chec
       if (moving === null) run();
       else search.withdrawn(new Set([moving]), run);
       searches.push([held, window, moving, answer(found)]);
+      flush.push(settledFlush(held, found, moving));
     }
   }
   const overlaps = ids.map((id) => [id, search.overlapOf(id)]);
-  return { checks, searches, overlaps, probed };
+  return { checks, searches, overlaps, probed, flush };
 }
 
 export async function checkAnswers(probe: SiteProbe | null = null): Promise<CheckAnswers[]> {

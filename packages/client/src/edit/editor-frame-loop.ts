@@ -52,6 +52,10 @@ export interface FrameLoopView {
   readonly coldStartMs: number | null;
 }
 
+export interface FrameScreen {
+  readonly pixelRatio: number;
+}
+
 export interface IEditorFrameLoop {
   view(): FrameLoopView;
   subscribe(listener: () => void): () => void;
@@ -61,15 +65,22 @@ export interface IEditorFrameLoop {
   frameOwed(): boolean;
   forceTier(tier: ChunkTier | null): void;
   cycleTier(): void;
-  start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void;
+  start(
+    canvas: HTMLCanvasElement,
+    screen: FrameScreen,
+    reportFailure: (error: unknown) => void,
+  ): void;
   measureFrames(): void;
   timeNextFrame(onPresented: (frame: FrameTimes) => void): void;
   setFrameWork(work: FrameWork | null): void;
+  setBeforeRender(work: (() => void) | null): void;
+  holdRender(hold: (() => boolean) | null): void;
 }
 
 export type FrameWork = (startMs: number) => void;
 
 const STATS_INTERVAL_MS = 500;
+const RENDER_HOLD_MS = 120;
 const MEASURE_WARMUP_FRAMES = 5;
 const MEASURED_FRAMES = 60;
 const TIER_CYCLE: ReadonlyArray<ChunkTier | null> = [null, "near", "mid", "far"];
@@ -108,11 +119,14 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   private canvas: HTMLCanvasElement | null = null;
   private cssWidth = UNSET_CSS_PX;
   private cssHeight = UNSET_CSS_PX;
+  private screen: FrameScreen | null = null;
+  private pixelRatio = 0;
   private reportFailure: ((error: unknown) => void) | null = null;
   private stopped = false;
   private firstFrame = false;
   private onPresented: ((frame: FrameTimes) => void) | null = null;
   private frameWork: FrameWork | null = null;
+  private beforeRender: (() => void) | null = null;
   private measureIndex = -1;
   private readonly measuredFrameMs = new Float64Array(MEASURED_FRAMES);
   private readonly measuredCpuMs = new Float64Array(MEASURED_FRAMES);
@@ -179,8 +193,13 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     this.forceTier(next);
   }
 
-  start(canvas: HTMLCanvasElement, reportFailure: (error: unknown) => void): void {
+  start(
+    canvas: HTMLCanvasElement,
+    screen: FrameScreen,
+    reportFailure: (error: unknown) => void,
+  ): void {
     this.canvas = canvas;
+    this.screen = screen;
     this.reportFailure = reportFailure;
     this.firstFrame = true;
     this.statsSinceMs = Math.trunc(performance.now());
@@ -203,6 +222,36 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     this.frameWork = work;
   }
 
+  private renderHold: (() => boolean) | null = null;
+  private heldSince = -1;
+
+  holdRender(hold: (() => boolean) | null): void {
+    this.renderHold = hold;
+  }
+
+  private holdingRender(now: number): boolean {
+    if (this.renderHold?.() !== true) {
+      this.heldSince = -1;
+      return false;
+    }
+    if (this.heldSince < 0) this.heldSince = now;
+    return now - this.heldSince < RENDER_HOLD_MS;
+  }
+
+  setBeforeRender(work: (() => void) | null): void {
+    this.beforeRender = work;
+  }
+
+  private runBeforeRender(): void {
+    try {
+      this.beforeRender?.();
+    } catch (error) {
+      queueMicrotask(() => {
+        throw error;
+      });
+    }
+  }
+
   private readonly step = (): void => {
     try {
       this.resizeToCanvas();
@@ -212,9 +261,10 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.trackHeights.refresh();
       this.builderColours.refresh();
       this.session.pollCamera();
+      this.runBeforeRender();
       const onPresented = this.onPresented;
       const awaitsGpu = this.awaitsGpu();
-      if (awaitsGpu || this.backend.needsFrame()) {
+      if (awaitsGpu || (this.backend.needsFrame() && !this.holdingRender(startMs))) {
         this.backend.renderFrame(this.frameStats);
         this.rendered++;
       }
@@ -265,14 +315,18 @@ export class EditorFrameLoop implements IEditorFrameLoop {
   }
 
   private resizeToCanvas(): void {
-    const canvas = this.canvas;
-    if (!canvas) return;
+    const { canvas, screen } = this;
+    if (!canvas || !screen) return;
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    if (width === this.cssWidth && height === this.cssHeight) return;
+    const { pixelRatio } = screen;
+    if (width === this.cssWidth && height === this.cssHeight && pixelRatio === this.pixelRatio) {
+      return;
+    }
     this.cssWidth = width;
     this.cssHeight = height;
-    this.backend.resize(width, height);
+    this.pixelRatio = pixelRatio;
+    this.backend.resize(width, height, pixelRatio);
     this.camera.resize(width, height);
   }
 

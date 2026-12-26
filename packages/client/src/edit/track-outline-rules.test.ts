@@ -1,3 +1,4 @@
+import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -11,6 +12,7 @@ import {
   PlanDelta,
   PLAN_MEETS_TABLE,
   PLAN_PIECE_FLOATS,
+  RUN_SELECTED,
   emptyFacts,
   type PlanIssue,
   type TrackOutline,
@@ -29,12 +31,12 @@ import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing } from "./track-drawing.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, trackSessionKernel } from "../layout/layout-module.test-support.ts";
 
 const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
-const onKernel = () => kernel;
+const onKernel = await trackKernelFor();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const STRAIGHT = "ldraw:74746";
@@ -129,7 +131,7 @@ function piecesLaidIn(
   overhangMm = 0,
 ): LaidPlan {
   const { plans, planId } = planOf(tables, overhangMm);
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const change = {
     lift: [],
     lay: pieces.map(([partId, pose], index) => ({
@@ -173,6 +175,7 @@ const ACROSS_THE_SEAM = 'between tables "A" and "B"; a seam must fall between pl
 const EIGHT_EITHER_WAY = 'Move 8 studs toward "A" or 8 toward "B".';
 const NO_END_FACES_ACROSS =
   "No move puts a joint on the seam: none of its ends faces straight across it.";
+const REDRAW_ON_SEAM = " Redraw the curve so a joint sits on the seam.";
 const ONE_TOP = "If these tables are one fixed top, mark them as one top under Tables.";
 
 function acrossTables(label: string, tables: string, move: string): string {
@@ -212,9 +215,20 @@ describe("track across the seam between two abutting tables, from each piece's o
     expect([outlineRows(straightEnd).length, outlineRows(singleEnd).length]).toEqual([1, 0]);
   });
 
-  it("a 9V curve whose end sits on the seam but faces along it is across it", () => {
+  it("a 9V curve whose end sits on the seam but faces along it is across it, and its row says to redraw the curve so a joint sits on the seam, unless the seam is off the stud grid", () => {
     const plan = laidIn(ABUTTING, studPose(SEAM_STUDS, 20n, NORTH), [CURVE]);
-    expect(outlineRows(plan)).toEqual([across("Train Track 9V Curved #1", NO_END_FACES_ACROSS)]);
+    const offGrid = laidIn(
+      [
+        { ...WEST_TABLE, maxX: SEAM_LDU + 10 },
+        { ...EAST_TABLE, minX: SEAM_LDU + 10 },
+      ],
+      studPose(SEAM_STUDS, 20n, NORTH),
+      [CURVE],
+    );
+    expect([outlineRows(plan), outlineRows(offGrid)]).toEqual([
+      [across("Train Track 9V Curved #1", `${NO_END_FACES_ACROSS}${REDRAW_ON_SEAM}`)],
+      [across("Train Track 9V Curved #1", NO_END_FACES_ACROSS)],
+    ]);
   });
 
   it("a 9V straight joined to a curve exactly on the seam: neither is across it", () => {
@@ -342,6 +356,34 @@ describe("how far track across a seam must move to put a joint on it, from its e
     ]);
   });
 
+  it("two runs side by side across one seam: each row's move is for its own run until both are selected, then one move is for the selected track", () => {
+    const plan = piecesLaidIn(ABUTTING, [
+      [STRAIGHT, studPose(SEAM_STUDS - 8n, 30n, EAST)],
+      [STRAIGHT, studPose(SEAM_STUDS - 3n, 70n, EAST)],
+    ]);
+    const apart = outlineRows(plan);
+    const selected = new PlanDelta();
+    selected.writeTrackRuns(2).set([0, 0]);
+    selected.trackRunScopes.set([RUN_SELECTED, RUN_SELECTED]);
+    plan.plans.apply(selected);
+    expect([apart, outlineRows(plan)]).toEqual([
+      [
+        across("Train Track 9V Straight #1", EIGHT_EITHER_WAY),
+        across("Train Track 9V Straight #2", 'Move 3 studs toward "B" or 13 toward "A".'),
+      ],
+      [
+        across(
+          "Train Track 9V Straight #1",
+          'Move the selected track 8 studs toward "B" or 13 toward "A".',
+        ),
+        across(
+          "Train Track 9V Straight #2",
+          'Move the selected track 8 studs toward "B" or 13 toward "A".',
+        ),
+      ],
+    ]);
+  });
+
   it("a run near a table edge: a move that would take track off the tables is dropped, and with both edges near none is left", () => {
     const run = [STRAIGHT, STRAIGHT, STRAIGHT];
     const narrow = (westLdu: number) =>
@@ -457,7 +499,7 @@ function carriedIn(
   readonly outlines: ReadonlyArray<TrackOutline>;
 } {
   const plan = planOf(tables, overhangMm);
-  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
   const outlines = [model, ...(model.beside ? [model.beside] : [])].flatMap((run) =>
     chainedPoses(bundle, run.start, run.track).map(([partId, pose]) =>
       drawing.outlineAt(bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, partId)), pose),
@@ -535,12 +577,13 @@ describe("the moved laid track's footprint", () => {
     const catalogs = laid.map(([id]) =>
       bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, id)),
     );
-    const run = kernel.trackPlanRun.bind(kernel);
+    const sessionKernel = trackSessionKernel(onKernel[1]);
+    const run = sessionKernel.trackPlanRun.bind(sessionKernel);
     const staged: number[][] = [];
-    kernel.trackPlanRun = () => {
+    sessionKernel.trackPlanRun = () => {
       for (let index = 0; index < laid.length; index++) {
-        const at = kernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
-        staged.push(Array.from(kernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
+        const at = sessionKernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
+        staged.push(Array.from(sessionKernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
       }
       return run();
     };
@@ -554,7 +597,7 @@ describe("the moved laid track's footprint", () => {
         plan.plans.tableRegions(),
       );
     } finally {
-      kernel.trackPlanRun = run;
+      sessionKernel.trackPlanRun = run;
     }
     const rows = laid.map((_, index) => {
       const { box } = plan.drawing.footprintAt(index);

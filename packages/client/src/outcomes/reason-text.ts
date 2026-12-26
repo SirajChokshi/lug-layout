@@ -1,5 +1,6 @@
 import { LABEL_AT, PLAN_TRACK_REASON, PLAN_TRACK_REMEDY, placementLabel } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
+import { isCustomPartId } from "@brr/schema/bundle";
 import {
   CORE_REASON,
   CORE_REMEDY,
@@ -55,6 +56,9 @@ function unverifiedText(subjects: ReadonlyArray<Subject>, count: number): string
   const owners = part === undefined ? subjects : subjects.slice(0, -1);
   if (part !== undefined) {
     const held = `${namesOf(owners)} ${owners.length === 1 ? "holds" : "hold"} ${count} × ${part.name ?? part.id}`;
+    if (isCustomPartId(part.id)) {
+      return `${held}, a custom part whose joins are only as exact as its file draws them`;
+    }
     return `${held}, whose connector poses haven't been verified, so ${count === 1 ? "its" : "their"} joins can't be checked`;
   }
   const its = owners.length === 1 ? "its" : "their";
@@ -87,6 +91,15 @@ function otherName(subject: Subject | undefined, context: ReasonContext): string
   return subject?.name !== undefined && name === context.held ? `another ${name}` : name;
 }
 
+function overlapText([model, piece]: ReadonlyArray<Subject>, context: ReasonContext): string {
+  const other = otherName(model, context);
+  if (piece?.name === undefined) return `overlaps ${other}`;
+  const name = builderName(piece.name);
+  return piece.kind === SUBJECT.held
+    ? `its ${name} overlaps ${other}`
+    : `overlaps the ${name} of ${other}`;
+}
+
 function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
   const names = [...new Set(subjects.map((subject) => nameOf(subject)))];
   if (names.length <= 1) return names[0] ?? SOMETHING;
@@ -95,10 +108,25 @@ function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
 
 const LISTED_NAMES = 3;
 
+type NameCount = readonly [name: string, count: number];
+
+function countsOf(names: ReadonlyArray<string>): ReadonlyArray<NameCount> {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts];
+}
+
+function timesText([name, count]: NameCount): string {
+  return count === 1 ? name : `${name} ×${count}`;
+}
+
 function namesOf(subjects: ReadonlyArray<Subject>): string {
-  const names = subjects.map((subject) => subject.name ?? subject.id);
-  const shown = names.slice(0, LISTED_NAMES);
-  const more = names.length - shown.length;
+  const listed = countsOf(subjects.map((subject) => subject.name ?? subject.id)).slice(
+    0,
+    LISTED_NAMES,
+  );
+  const shown = listed.map(timesText);
+  const more = listed.reduce((left, [, count]) => left - count, subjects.length);
   if (more > 0) return `${shown.join(", ")} and ${more.toLocaleString("en")} more`;
   if (shown.length <= 1) return shown[0] ?? "";
   return `${shown.slice(0, -1).join(", ")} and ${shown.at(-1) ?? ""}`;
@@ -126,15 +154,7 @@ function byCodePoint(a: string, b: string): number {
 }
 
 function tallied(entries: ReadonlyArray<string>): string {
-  const counts = new Map<string, number>();
-  for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
-  return [...counts.keys()]
-    .toSorted(byCodePoint)
-    .map((entry) => {
-      const count = counts.get(entry) ?? 1;
-      return count === 1 ? entry : `${entry} ×${count}`;
-    })
-    .join(", ");
+  return countsOf(entries.toSorted(byCodePoint)).map(timesText).join(", ");
 }
 
 function unloadedSentence(
@@ -201,7 +221,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partSubfileMissing]: ({ subjects, detail }) =>
     `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
   [REASON.partUnofficial]: ({ subjects }) =>
-    `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
+    `${namesOf(subjects)} ${subjects.length === 1 ? "is an unofficial LDraw part that isn't" : "are unofficial LDraw parts that aren't"} on the allowlist`,
   [REASON.partRefused]: ({ subjects, detail }) =>
     `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
   [REASON.unknownColour]: ({ subjects }) =>
@@ -212,7 +232,9 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>
-    `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
+    subjects.length === 1
+      ? `${namesOf(subjects)} no longer stands on a table`
+      : `${counted(subjects.length, "model", "models")} no longer stand on a table: ${namesOf(subjects)}`,
   [REASON.dragToLay]:
     "drag across the table to lay track, or click an open end's arrow to extend it",
   [REASON.alreadyThereMove]: "the selection is already there",
@@ -224,12 +246,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
   [REASON.kitNumbered]: ({ detail }) => detail ?? "there's already a different kit of that name",
-  [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
+  [REASON.storageUnavailable]:
+    "this browser isn't letting the app store worlds; File > Export the world keeps this one",
   [REASON.storageFull]:
-    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
+    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and saving is tried again with the next change, and File > Export the world keeps them now",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
+  [REASON.editorStopped]: "the editor isn't running; reload the page",
   [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
   [REASON.otherTabKeptEditing]:
     "the other tab couldn't save its edits, so it kept editing; try again once it has saved",
@@ -251,14 +275,17 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.selectTwo]: "select two or more items to group them",
   [REASON.noGroupSelected]: "no group is selected",
   [REASON.noSwitchSelected]: "no switch is selected",
+  [REASON.severalSwitches]: "select one switch to swap its hand",
   [REASON.notMovable]: "trains on the rails can't be moved, copied or grouped this way yet",
   [REASON.dragging]: "finish the drag first",
   [REASON.notSelecting]: "it works in Select: press Esc first",
   [REASON.nothingToRotate]: "hold a part or select a model to turn it",
   [REASON.nothingHeld]: "nothing is held: pick a part from the library first",
-  [REASON.noHeldSwitch]: "no switch is held",
+  [REASON.noHeldSwitch]: "no switch is held or selected",
   [REASON.noHeldTrack]: "no track piece is held",
   [REASON.noOpenEnd]: "no open track end is picked: press T and point at an end",
+  [REASON.noTrackToExtend]:
+    "there's no open track end: drag across the table to lay track, or pick a track piece from the library",
   [REASON.noTrackChoice]:
     "there's nothing to choose between: pick an open end or hold a piece that comes in sizes",
   [REASON.notDrawingTrack]: "it works while drawing track: press T first",
@@ -307,14 +334,19 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
   [REASON.replaceLocked]: ({ subjects }) =>
     `${builderName(subjects[0]?.name ?? "the plate under it")} is on locked layer "${subjects[1]?.name ?? SOMETHING}", so it can't be replaced`,
-  [REASON.replaceStrands]: ({ subjects }) =>
-    `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
+  [REASON.replaceStrands]: ({ subjects }) => {
+    const [stranded, plate] = subjects;
+    const track = stranded?.kind === SUBJECT.trackPiece;
+    const under = plate === undefined ? "the plates under it" : `${nameOf(plate)} under it`;
+    const piece = track ? `the ${nameOf(stranded)} laid there` : nameOf(stranded);
+    return `can't replace ${under}: it holds up ${piece}. To place this, move ${track ? "that track" : "that model"} off it first`;
+  },
   [REASON.belowTable]: "would go below the table",
   [REASON.cannotSeatExactly]: ({ subjects }, context) =>
     `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
-  [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
+  [CORE_REASON.collides]: ({ subjects }, context) => overlapText(subjects, context),
   [CORE_REASON.noSupport]: "nothing here to rest on",
   [CORE_REASON.shapesPending]: ({ subjects }) =>
     `waiting for part shapes to check it against ${nameOf(subjects[0])}…`,
@@ -371,6 +403,32 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its right`,
   [TRACK_REASON.endSkewed]: ({ subjects }) =>
     `the end of the ${nameOf(subjects[0], "track")} there is off this track's line`,
+  [TRACK_REASON.strokeAhead]: ({ count }) => `target ${counted(count ?? 0, "stud", "studs")} ahead`,
+  [TRACK_REASON.strokeBehind]: ({ count }) =>
+    `target ${counted(count ?? 0, "stud", "studs")} behind`,
+  [TRACK_REASON.strokeLeft]: ({ count }) =>
+    `target ${counted(count ?? 0, "stud", "studs")} to the left`,
+  [TRACK_REASON.strokeRight]: ({ count }) =>
+    `target ${counted(count ?? 0, "stud", "studs")} to the right`,
+  [TRACK_REASON.strokeApart]: () => "target off this run's line",
+  [TRACK_REASON.strokeHigher]: ({ count }) =>
+    `target ${counted(count ?? 0, "plate", "plates")} higher`,
+  [TRACK_REASON.strokeLower]: ({ count }) =>
+    `target ${counted(count ?? 0, "plate", "plates")} lower`,
+  [TRACK_REASON.strokeTurned]: ({ count }) => `target turned ${turnDegrees(count ?? 0)}°`,
+  [TRACK_REASON.strokeQuarter]: ({ count }) =>
+    `target meets this run ${count === 2 ? "a half turn" : "a quarter turn"} round`,
+  [TRACK_REASON.strokeReach]: () => "this run would join exactly at the ghost's end",
+  [TRACK_REASON.strokeStart]: () => "this run would join exactly only where it starts",
+  [TRACK_REASON.moduleAhead]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} ahead`,
+  [TRACK_REASON.moduleBehind]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} back`,
+  [TRACK_REASON.moduleLeft]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} left`,
+  [TRACK_REASON.moduleRight]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} right`,
+  [TRACK_REASON.moduleHigher]: ({ count }) => `${counted(count ?? 0, "plate", "plates")} up`,
+  [TRACK_REASON.moduleLower]: ({ count }) => `${counted(count ?? 0, "plate", "plates")} down`,
+  [TRACK_REASON.moduleTurned]: ({ count }) =>
+    count === 2 ? "a half turn round" : "a quarter turn round",
+  [TRACK_REASON.moduleUnreachable]: () => "no stud-grid offset joins the module there",
   [TRACK_REASON.endQuarter]: ({ subjects, count }) =>
     `the end of the ${nameOf(subjects[0], "track")} there meets it ${count === 2 ? "a half turn" : "a quarter turn"} round`,
   [RAIL_REASON.offRails]: "not on the rails",
@@ -384,6 +442,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the part library didn't serve ${sectionName(subjects[0])}`,
   [REASON.libraryBusy]: ({ subjects }) =>
     `the part library is busy and didn't send ${sectionName(subjects[0])}`,
+  [REASON.noPlan]: "this world has no plan yet: draw a table or make a plan first",
   [REASON.planClosed]: ({ subjects }) => {
     const plan = subjects[0]?.name;
     return `${plan === undefined ? "the plan" : `"${plan}"`} is no longer open`;
@@ -407,12 +466,16 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.ldrawText]: "it's an LDraw text file, not a Studio file",
   [STUDIO_REASON.notStudio]: "it isn't a Studio .io file",
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
+  [STUDIO_REASON.unsupportedZip]: "it's packed as a kind of ZIP this app can't read",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
+  [STUDIO_REASON.tooLarge]: "the Studio file is too big to read once it's unpacked",
   [WORLD_FILE_REASON.empty]: "the file is empty",
   [WORLD_FILE_REASON.incomplete]: "the file is incomplete: it was cut short",
   [WORLD_FILE_REASON.notSaved]: "it isn't a file Brick Railroad saved",
   [WORLD_FILE_REASON.damaged]: "the file is damaged",
+  [WORLD_FILE_REASON.newer]:
+    "it was saved by a newer version of Brick Railroad; reload the page to get that version",
   [REASON.unsavedEdits]: ({ subjects, detail }) =>
     `"${subjects[0]?.name ?? SOMETHING}" has edits that weren't saved${detail === undefined ? "" : ` (${detail})`}`,
   [REASON.importsNotStored]: ({ detail }) =>
@@ -461,6 +524,7 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
   [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
+  [RAIL_REMEDY.layTrack]: () => "lay track first",
   [CORE_REMEDY.copyAgain]: () => "download or copy it again",
   [STUDIO_REMEDY.resave]: () =>
     "open it in a current Studio, save it again, and import the new file",
@@ -561,8 +625,21 @@ function textOf(reason: Reason, context: ReasonContext): string {
   return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${listedRemedies(remedies)}`;
 }
 
+const NAMED_AS_TYPED: ReadonlySet<string> = new Set([
+  SUBJECT.placement,
+  SUBJECT.held,
+  SUBJECT.file,
+]);
+
+function opensWithItsName(text: string, subjects: ReadonlyArray<Subject>): boolean {
+  return subjects.some((subject) => {
+    const name = subject.name ?? subject.id;
+    return name !== "" && NAMED_AS_TYPED.has(subject.kind) && text.startsWith(name);
+  });
+}
+
 export function reasonLine(reason: Reason, context: ReasonContext = {}): string {
   const text = reasonText(reason, context);
-  if (reason.subjects.some(isLead)) return text;
+  if (reason.subjects.some(isLead) || opensWithItsName(text, reason.subjects)) return text;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }

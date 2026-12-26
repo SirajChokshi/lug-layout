@@ -4,7 +4,9 @@ import {
   IMPORT_DIRECTORY,
   STATIONS_FILE,
   KitIndexEntry,
+  MANIFEST_FILE,
   NoteShardV2,
+  WORLD_FILE_REASON,
   WorldDocumentIndex,
   WorldHeader,
   WorldIndexEntry,
@@ -468,6 +470,22 @@ function checkedForSave<T>(decoded: Decoded<T>, references: (value: T) => Issue[
   return value;
 }
 
+function savedArchive(
+  zip: Decoded<ReadonlyMap<string, Uint8Array>>,
+): Decoded<ReadonlyMap<string, Uint8Array>> {
+  if (!zip.ok || zip.value.has(MANIFEST_FILE)) return zip;
+  return {
+    ok: false,
+    issues: [
+      {
+        path: "archive",
+        message: `is a ZIP file with no ${MANIFEST_FILE}`,
+        code: WORLD_FILE_REASON.notSaved,
+      },
+    ],
+  };
+}
+
 interface StoredTexts {
   readonly manifest: unknown;
   readonly shards: ReadonlyMap<string, unknown>;
@@ -616,7 +634,9 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       if (!(await this.listed(id))) return;
       const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
       const written = await this.withExistingWorld(id, async (db) => {
-        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite");
+        const transaction = db.transaction([MANIFEST_STORE, SHEET_SET_STORE], "readwrite", {
+          durability: "strict",
+        });
         const done = transactionDone(transaction);
         const sheets = transaction.objectStore(SHEET_SET_STORE);
         const manifest = requestResult(transaction.objectStore(MANIFEST_STORE).get(MANIFEST_KEY));
@@ -1297,7 +1317,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   async readArchive(bytes: Uint8Array): Promise<Decoded<WorldArchive>> {
-    const zip = await readZip(bytes);
+    const zip = savedArchive(await readZip(bytes));
     return zip.ok ? this.readFiles(zip.value, readWorldArchive) : zip;
   }
 
@@ -1318,7 +1338,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
   }
 
   async readPlanArchive(bytes: Uint8Array): Promise<Decoded<PlanArchive>> {
-    const zip = await readZip(bytes);
+    const zip = savedArchive(await readZip(bytes));
     return zip.ok ? this.readFiles(zip.value, readPlanFiles) : zip;
   }
 

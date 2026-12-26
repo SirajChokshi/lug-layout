@@ -319,7 +319,10 @@
       },
       "to": {
         "path": "^(packages|apps|tools/asset-pipeline)/",
-        "pathNot": "^packages/(math|schema|catalog|import|client|render|storage|test-fixtures|engine-wasm)/"
+        "pathNot": [
+          "^packages/(math|schema|catalog|import|client|render|storage|test-fixtures|engine-wasm)/",
+          "^packages/workers/layout-worker/src/entry\\.ts$"
+        ]
       }
     },
     {

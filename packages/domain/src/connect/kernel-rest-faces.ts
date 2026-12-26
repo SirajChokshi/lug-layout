@@ -1,13 +1,11 @@
-import { STUD_LDU } from "@brr/math";
 import {
   NO_REST_PLACEMENT,
-  REST_BLOCK_WORDS,
-  REST_TOP_WORDS,
+  stagedRestWords,
   type KernelPose,
   type LayoutKernel,
 } from "../layout-kernel.ts";
-import { NO_STUD, type RoadSurface } from "../road-joins.ts";
-import { CELL_BOX_INTS, HEIGHT_BOX_INTS, type CellVolumes } from "../volume-index.ts";
+import type { RoadSurface } from "../road-joins.ts";
+import type { CellVolumes } from "../volume-index.ts";
 import { checkPose } from "./lattice-frame.ts";
 
 export const REST_UNTOUCHED = 0;
@@ -24,68 +22,16 @@ export interface RestAnswer {
   owners: number[];
 }
 
-const NO_PARTS = -1;
-
 function verdictOf(code: number): RestVerdict {
   if (code === REST_TIPS || code === REST_RESTS) return code;
   return REST_UNTOUCHED;
 }
 
-function flatTopCount(road: RoadSurface | null): number {
-  if (!road) return 0;
-  let count = 0;
-  for (let cell = 0; cell < road.road.length; cell++) {
-    if (road.road[cell] === 1 && road.studSixteenths[cell] === NO_STUD) count++;
-  }
-  return count;
-}
-
-function blockCount(volumes: CellVolumes): number {
-  const { parts } = volumes;
-  let count = 0;
-  for (let c = 0; c < volumes.count; c++) {
-    const at = volumes.partsAt[c] ?? NO_PARTS;
-    if (at === NO_PARTS) continue;
-    count += (parts.start[at + 1] ?? 0) - (parts.start[at] ?? 0);
-  }
-  return count;
-}
-
-export function restWords(model: RestModel): {
+export const restWords: (model: RestModel) => {
   readonly words: Uint32Array;
   readonly tops: number;
   readonly blocks: number;
-} {
-  const { road, parts } = model;
-  const tops = flatTopCount(road);
-  const blocks = blockCount(model);
-  const ints = new Int32Array(tops * REST_TOP_WORDS + blocks * REST_BLOCK_WORDS);
-  let at = 0;
-  if (road) {
-    const cellX0 = road.minX / STUD_LDU;
-    const cellZ0 = road.minZ / STUD_LDU;
-    for (let cell = 0; cell < road.road.length; cell++) {
-      if (road.road[cell] !== 1 || road.studSixteenths[cell] !== NO_STUD) continue;
-      ints[at++] = cellX0 + (cell % road.columns);
-      ints[at++] = cellZ0 + Math.floor(cell / road.columns);
-      ints[at++] = road.topSixteenths[cell] ?? 0;
-    }
-  }
-  for (let c = 0; c < model.count; c++) {
-    const partsAt = model.partsAt[c] ?? NO_PARTS;
-    if (partsAt === NO_PARTS) continue;
-    for (let h = parts.start[partsAt] ?? 0; h < (parts.start[partsAt + 1] ?? 0); h++) {
-      ints[at++] = model.cellX[c] ?? 0;
-      ints[at++] = model.cellZ[c] ?? 0;
-      for (let k = 0; k < CELL_BOX_INTS; k++)
-        ints[at++] = parts.cellBox[h * CELL_BOX_INTS + k] ?? 0;
-      for (let k = 0; k < HEIGHT_BOX_INTS; k++) {
-        ints[at++] = (parts.heightBox[h * HEIGHT_BOX_INTS + k] ?? 0) + model.sixteenthsUp;
-      }
-    }
-  }
-  return { words: new Uint32Array(ints.buffer), tops, blocks };
-}
+} = stagedRestWords;
 
 export class KernelRestFaces {
   readonly index: number;

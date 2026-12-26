@@ -30,7 +30,7 @@ import { bakedVisible, withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable, ModelCredit } from "../scene/viewer-scene.ts";
 import { LatticeSeats } from "./lattice-seats.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
-import { roadSurfaceOf, type RoadSurfaces } from "../layout/kernel-roads.ts";
+import { roadSurfaceOf, type RoadSurfaces } from "../layout/road-index.ts";
 
 type PlaceableKind = "baseplate" | "road-plate" | "model";
 

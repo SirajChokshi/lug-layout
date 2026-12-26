@@ -9,6 +9,7 @@ pub mod clearance;
 mod closed_sides;
 pub mod descent;
 pub mod insertion;
+pub mod join_targets;
 #[cfg(feature = "joints")]
 pub mod joint_replies;
 pub mod kit;
@@ -50,14 +51,14 @@ pub use branch_end::{branch_end, BranchAim, BranchEnd};
 pub use clear_closure::{
     Algebraic, ClearClosure, ClearQuery, ClosureEnds, Outcome, Step, SupportQuery,
 };
-pub use clearance::{Clearance, ClearanceError, Placed, NO_OBSTACLE, RUN_CROSSING};
+pub use clearance::{Clearance, ClearanceError, ClearanceTail, Placed, NO_OBSTACLE, RUN_CROSSING};
 pub use descent::{
     descent_count, plan_descent, DescentCandidate, DescentError, DescentPlan, DescentStart,
     DESCENT_CANDIDATES, DESCENT_LEFT, DESCENT_RIGHT, DESCENT_STRAIGHT,
 };
 pub use insertion::{
-    ArrangedPiece, Arrangement, InsertionEnd, InsertionPlacement, Insertions, StraightThrough,
-    TrackInsertion,
+    ArrangedPiece, Arrangement, InsertionEnd, InsertionPlacement, Insertions, RailFit,
+    StraightThrough, TrackInsertion,
 };
 pub use kit::{Entry, Frame, KitFrames, Placement, HEADINGS};
 pub use ladder::{yard_ladder, LaidPiece, PieceMove, Turnout};

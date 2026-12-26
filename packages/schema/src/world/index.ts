@@ -74,6 +74,7 @@ export {
   CONTRIBUTOR_ID_MAX,
   ContributorId,
   ContributorRecordV2,
+  InventoryLeftOutV2,
   ContributorTableV2,
   DEFAULT_WORLD_DOCUMENT,
   EventRecordV2,

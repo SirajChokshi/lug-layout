@@ -5,11 +5,14 @@ import type {
   LayoutFileInput,
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
+  BundlePartsListener,
+  ImportProgressListener,
   ImportResult,
   LayoutPart,
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
+  PartReach,
 } from "@brr/import";
 import { SCENE_BACKEND } from "@brr/render";
 import type { BundleLod } from "@brr/schema/bundle";
@@ -28,7 +31,7 @@ import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const CANVAS_WIDTH_PX = 64;
@@ -66,8 +69,8 @@ class RestCopyImporter implements IModelImporter {
     private readonly copy: CopyImport,
   ) {}
 
-  warmCompiler(): Promise<void> {
-    return this.inner.warmCompiler();
+  warmCompiler(reach: PartReach): Promise<void> {
+    return this.inner.warmCompiler(reach);
   }
 
   async prefetchRecords(): Promise<void> {}
@@ -77,13 +80,32 @@ class RestCopyImporter implements IModelImporter {
     text: string,
     lod?: BundleLod,
     onPlaced?: PlacementListener,
+    onProgress?: ImportProgressListener,
+    onBundleParts?: BundlePartsListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
     if (!fileName.startsWith(COPY_PREFIX))
-      return this.inner.importText(fileName, text, lod, onPlaced);
+      return this.inner.importText(
+        fileName,
+        text,
+        lod,
+        onPlaced,
+        onProgress,
+        onBundleParts,
+        sourceSha256,
+      );
     this.copyImports++;
     switch (this.copy) {
       case "builds":
-        return this.inner.importText(fileName, text, lod, onPlaced);
+        return this.inner.importText(
+          fileName,
+          text,
+          lod,
+          onPlaced,
+          onProgress,
+          onBundleParts,
+          sourceSha256,
+        );
       case "refused":
         return Promise.reject(new Error(`${fileName}: this test refuses the rest copy`));
       case "neverFinishes":
@@ -119,8 +141,12 @@ class RestCopyImporter implements IModelImporter {
     return this.inner.rollingDiagnostics(partIds, lod);
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.inner.layoutParts(fileName, text);
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.inner.layoutParts(fileName, text, sourceSha256);
   }
 
   layoutFrames(...args: Parameters<IModelImporter["layoutFrames"]>) {
@@ -160,7 +186,7 @@ async function startEditor(copy: CopyImport) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

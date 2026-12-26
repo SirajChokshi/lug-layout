@@ -9,17 +9,17 @@ import {
   type KernelPlanOutline,
   type KernelSeamFrame,
   type KitOutlines,
-  type LayoutKernel,
   type PlanRegionContext,
   type TrackMove,
 } from "@brr/domain";
 import type { Pose16 } from "@brr/math";
+import type { LayoutTrackEngine } from "../layout/layout-link.ts";
 
 export class SeamClearRuns {
   private regions: ReadonlyArray<PlanRegionContext> = [];
   private seams: ReadonlyArray<KernelTableSeam> = [];
   private sent: ReadonlyArray<KernelTableSeam> | null = null;
-  private kernelOf: LayoutKernel | null = null;
+  private engineOf: LayoutTrackEngine | null = null;
   private readonly bound = new WeakMap<KitOutlines, number>();
   private readonly kits = new WeakMap<KitOutlines, number>();
   private readonly indexOf = new WeakMap<KitOutlines, StagedMoves>();
@@ -36,7 +36,7 @@ export class SeamClearRuns {
   };
   private changes = 0;
 
-  constructor(private readonly kernel: () => LayoutKernel) {}
+  constructor(private readonly engine: () => LayoutTrackEngine) {}
 
   get active(): boolean {
     return this.seams.length > 0;
@@ -73,7 +73,7 @@ export class SeamClearRuns {
     bindSeamKit(outlines, (kit) => {
       this.sync();
       if (this.bound.get(outlines) === kit) return;
-      this.kernel().trackSeamKitNew(kit, frames);
+      this.engine().trackSeamKitNew(kit, frames);
       this.bound.set(outlines, kit);
       this.kits.set(outlines, kit);
       this.indexOf.delete(outlines);
@@ -89,7 +89,7 @@ export class SeamClearRuns {
   ): number {
     if (this.seams.length === 0 || moves.length === 0) return moves.length;
     this.sync();
-    const kernel = this.kernel();
+    const engine = this.engine();
     let staged = this.indexOf.get(outlines);
     if (staged === undefined) {
       const index = new Map<TrackMove, number>();
@@ -122,10 +122,10 @@ export class SeamClearRuns {
     if (kit === undefined || extra) {
       const all = staged.moves.map((move) => seamFrame(move, outlineOf(move)));
       if (kit === undefined) {
-        kit = kernel.trackKitNew({ ...outlines, basisX: NO_BASIS, basisZ: NO_BASIS });
+        kit = engine.trackKitNew({ ...outlines, basisX: NO_BASIS, basisZ: NO_BASIS });
         this.kits.set(outlines, kit);
       }
-      kernel.trackSeamKitNew(kit, all);
+      engine.trackSeamKitNew(kit, all);
       this.bound.set(outlines, staged.moves.length > outlines.frames.length ? -1 : kit);
     }
     if (this.lastStart !== start) {
@@ -140,7 +140,7 @@ export class SeamClearRuns {
       this.goalPose.heading = goal.heading;
       this.lastGoal = goal;
     }
-    return kernel.trackSeamRuns(
+    return engine.trackSeamRuns(
       kit,
       this.lastPose,
       goal === null ? null : this.goalPose,
@@ -150,13 +150,13 @@ export class SeamClearRuns {
   }
 
   private sync(): void {
-    const kernel = this.kernel();
-    if (kernel !== this.kernelOf) {
-      this.kernelOf = kernel;
+    const engine = this.engine();
+    if (engine !== this.engineOf) {
+      this.engineOf = engine;
       this.sent = null;
     }
     if (this.sent === this.seams) return;
-    kernel.trackSeamsSet(this.seams);
+    engine.trackSeamsSet(this.seams);
     this.sent = this.seams;
   }
 }

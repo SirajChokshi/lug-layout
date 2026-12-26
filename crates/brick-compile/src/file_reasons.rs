@@ -24,7 +24,9 @@ pub fn model_reason(error: &ModelError) -> Option<Reason> {
             sections_reason(SUBMODEL_TOO_DEEP, std::slice::from_ref(file))
                 .counted(MAX_SUBMODEL_DEPTH as u32)
         }
-        ModelError::StaleIdentification { .. }
+        ModelError::TooManyPlacements
+        | ModelError::TooManyLooseTriangles
+        | ModelError::StaleIdentification { .. }
         | ModelError::UnreachedIdentification { .. }
         | ModelError::CarriedInstanceMissing { .. }
         | ModelError::TranslucentFileColoursExhausted

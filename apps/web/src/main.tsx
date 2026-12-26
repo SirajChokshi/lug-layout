@@ -13,9 +13,11 @@ import {
   LAYER_SERVICE,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   CONTRIBUTOR_ROSTER,
   LAYOUT_SIZE,
   mainThreadModules,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   PALETTE,
   PANEL_LAYOUT,
@@ -38,6 +40,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { TRADEMARK_DISCLAIMER } from "./disclaimer.ts";
 import { scenePixelRatio } from "./scene-pixel-ratio.ts";
+import { keepEditorOffline } from "./offline.ts";
 import { readSitePage } from "./site-page.ts";
 import { readEditorParams } from "./editor-params.ts";
 
@@ -60,10 +63,23 @@ const shadowLibraryBaseUrl =
   import.meta.env.VITE_SHADOW_LIBRARY_BASE_URL ?? new URL("shadow-library/", bundleBucketUrl).href;
 const startSimWorker = (): Worker =>
   new Worker(new URL("@brr/sim-worker/entry", import.meta.url), { type: "module" });
-const startPlanWorker = (): Worker =>
-  new Worker(new URL("@brr/sim-worker/plan-entry", import.meta.url), { type: "module" });
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
+const startLayoutWorker = (): Worker & { onFailure(listener: (reason: string) => void): void } => {
+  const worker = new Worker(new URL("@brr/layout-worker/entry", import.meta.url), {
+    type: "module",
+  }) as Worker & { onFailure(listener: (reason: string) => void): void };
+  worker.onFailure = (listener) => {
+    worker.addEventListener("error", (event) => {
+      event.preventDefault();
+      listener(event.message || "the layout worker's script didn't load");
+    });
+    worker.addEventListener("messageerror", () =>
+      listener("the layout worker sent an unreadable message"),
+    );
+  };
+  return worker;
+};
 const engine = {
   layout: { url: new URL("@brr/engine-wasm/brick-layout.wasm", import.meta.url).href },
   compiler: { url: new URL("@brr/engine-wasm/brick-compile.wasm", import.meta.url).href },
@@ -91,7 +107,7 @@ container.load(
   ...mainThreadModules({
     bundleBaseUrl,
     startSimWorker,
-    startPlanWorker,
+    startLayoutWorker,
     createImportWorker,
     importBakeHelpers,
     ...(import.meta.env.VITE_BUNDLE_MANIFEST_FILE === undefined
@@ -114,6 +130,9 @@ container.load(
 const newAddress = import.meta.env.VITE_MOVED_TO;
 const formerAddress = import.meta.env.VITE_MOVED_FROM;
 const params = readEditorParams(location.search);
+const deferredPanelsFile = import.meta.env.BRR_DEFERRED_PANELS_FILE;
+const deferredPanelsUrl =
+  deferredPanelsFile === undefined ? undefined : new URL(deferredPanelsFile, document.baseURI).href;
 
 let openingDistanceApplied = false;
 
@@ -197,6 +216,7 @@ function root(): ReactNode {
       layoutSize={container.get(LAYOUT_SIZE)}
       bomService={container.get(BOM_SERVICE)}
       ownedParts={container.get(OWNED_PARTS)}
+      clubLibrary={container.get(CLUB_LIBRARY)}
       play={container.get(TRAIN_PLAY)}
       switchRoutes={container.get(SWITCH_ROUTES)}
       palette={container.get(PALETTE)}
@@ -206,18 +226,22 @@ function root(): ReactNode {
       input={container.get(INPUT_CONTROLLER)}
       notices={container.get(NOTICES)}
       outcomes={container.get(OUTCOMES)}
+      confirmations={container.get(CONFIRMATIONS)}
       runningGear={container.get(RUNNING_GEAR)}
       starters={container.get(STARTER_WORLDS)}
       showcase={container.get(SHOWCASE)}
       options={{
         api: params.api,
-        pixelRatio: scenePixelRatio(),
+        get pixelRatio() {
+          return scenePixelRatio();
+        },
         look: params.look,
         tier: params.tier,
       }}
       disclaimer={TRADEMARK_DISCLAIMER}
       showState={params.showEditState}
       devReadouts={params.devReadouts}
+      deferredPanelsUrl={deferredPanelsUrl}
     />
   );
 }
@@ -227,3 +251,4 @@ window.addEventListener("pagehide", (event) => {
 });
 
 createRoot(rootElement).render(<StrictMode>{root()}</StrictMode>);
+keepEditorOffline(container.get(EDITOR), container.get(STARTER_WORLDS));

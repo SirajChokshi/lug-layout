@@ -67,6 +67,7 @@ pub enum Facing {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConnectorFact {
+    pub origin: [i32; 3],
     pub instance: i32,
     pub shape: u16,
     pub gender: Gender,
@@ -183,6 +184,7 @@ fn facts_of(connectors: &[SolverConnector]) -> Vec<ConnectorFact> {
     connectors
         .iter()
         .map(|c| ConnectorFact {
+            origin: c.origin,
             instance: c.instance,
             shape: c.shape,
             gender: c.gender,
@@ -580,6 +582,23 @@ impl ConnectionSolver {
         &self.candidates
     }
 
+    pub fn owners(&self) -> Vec<i32> {
+        self.placed.keys().copied().collect()
+    }
+
+    pub fn owner_pose(&self, owner: i32) -> Option<(PartKey, LatticePose)> {
+        self.placed.get(&owner).copied()
+    }
+
+    pub fn connector_axis(&self, part: PartKey, connector: u32) -> Option<u8> {
+        let fact = self.facts.get(&part)?.get(connector as usize)?;
+        Some(match fact.facing {
+            Facing::Toward(axis) => axis as u8,
+            Facing::LowestDown => Axis::NegY as u8,
+            Facing::Free => FREE_AXIS,
+        })
+    }
+
     pub fn reach(&self) -> i32 {
         self.mates.reach()
     }
@@ -720,8 +739,13 @@ impl ConnectionSolver {
     pub fn insert(&mut self, placed: Placed) -> Result<(), SolverError> {
         self.restore()?;
         self.revision = self.revision.wrapping_add(1);
-        for family in &mut self.families {
-            family.place(placed, true)?;
+        for index in 0..self.families.len() {
+            if let Err(refused) = self.families[index].place(placed, true) {
+                for family in &mut self.families[..index] {
+                    family.place(placed, false)?;
+                }
+                return Err(refused);
+            }
         }
         self.placed.insert(placed.owner, (placed.part, placed.pose));
         self.boxes.insert(placed);

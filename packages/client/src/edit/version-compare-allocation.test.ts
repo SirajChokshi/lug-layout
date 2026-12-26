@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { installTestLayoutNow, layoutConfig } from "../layout/layout-module.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
 import { NO_PLANS } from "../plan/plan-document.ts";
 import { loadCatalogItem } from "../catalog/catalog-item.test-support.ts";
@@ -95,9 +95,10 @@ it(
         bundleBaseUrl: "unused",
         disclaimer: "unused",
         startSimWorker: () => new MessageChannel().port1,
-        engine: await layoutEngine(),
+        ...(await layoutConfig()),
       }),
     );
+    installTestLayoutNow(container);
     container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
     container.rebind(SCENE_BACKEND).toConstantValue(backend);
     container

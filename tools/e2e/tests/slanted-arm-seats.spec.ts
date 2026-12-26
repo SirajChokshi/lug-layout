@@ -214,7 +214,9 @@ test("a user's own arm held half way round keeps that roll and is refused where 
     const joints = hover.placement?.joints ?? 0;
     if (joints > 0) {
       expect(hover.placement?.accepted).toBe(false);
-      await expect(page.locator(".placement-chip")).toContainText(/Overlaps my-standing-torso/u);
+      await expect(page.locator(".placement-chip")).toContainText(
+        /Overlaps (?:my-standing-torso|the .+ of my-standing-torso)/u,
+      );
       refusedSeats++;
     }
   }
@@ -318,7 +320,9 @@ test("a user's own arm is refused beside a brick on the builder's own torso shou
     const joints = hover.placement?.joints ?? 0;
     if (joints > 0) {
       expect(hover.placement?.accepted).toBe(false);
-      await expect(page.locator(".placement-chip")).toContainText(/Overlaps my-standing-torso/u);
+      await expect(page.locator(".placement-chip")).toContainText(
+        /Overlaps (?:my-standing-torso|the .+ of my-standing-torso)/u,
+      );
       refusedSeats++;
     }
   }
@@ -366,7 +370,9 @@ test("a user's own arm is refused where the head of the builder's own minifig to
     const joints = hover.placement?.joints ?? 0;
     if (joints > 0) {
       expect(hover.placement?.accepted).toBe(false);
-      await expect(page.locator(".placement-chip")).toContainText(/Overlaps my-minifig/u);
+      await expect(page.locator(".placement-chip")).toContainText(
+        /Overlaps (?:my-minifig|the .+ of my-minifig)/u,
+      );
       refusedSeats++;
     }
   }
@@ -421,7 +427,9 @@ for (const inside of INSIDE_ARMS) {
       const joints = hover.placement?.joints ?? 0;
       if (joints > 0) {
         expect(hover.placement?.accepted).toBe(false);
-        await expect(page.locator(".placement-chip")).toContainText(/Overlaps my-standing-torso/u);
+        await expect(page.locator(".placement-chip")).toContainText(
+          /Overlaps (?:my-standing-torso|the .+ of my-standing-torso)/u,
+        );
         refusedSeats++;
       }
     }

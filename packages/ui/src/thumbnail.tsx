@@ -1,12 +1,19 @@
 import type { CatalogItemView, IPaletteThumbnails, PaletteThumbnailsView } from "@brr/client";
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 const THUMBNAIL_SLOT_PX = 52;
 const THUMBNAIL_LOOKAHEAD = "200px";
 const NO_THUMBNAILS: PaletteThumbnailsView = { urls: new Map(), failed: new Set() };
 const NOT_DRAWN = "Couldn't draw a preview";
 
-type Thumbnailed = Pick<CatalogItemView, "id" | "thumbnail">;
+type Thumbnailed = Pick<CatalogItemView, "id" | "thumbnail" | "planSketch">;
 
 export const ThumbnailsContext = createContext<IPaletteThumbnails | null>(null);
 
@@ -50,7 +57,32 @@ function RenderedThumbnail({ item }: { readonly item: Thumbnailed | undefined })
       />
     );
   }
+  if (item?.planSketch !== undefined) {
+    return (
+      <img ref={setNode} className="palette-thumb" src={item.planSketch} alt="" data-sketch={id} />
+    );
+  }
   return <span ref={setNode} className="palette-thumb palette-thumb-empty" aria-hidden="true" />;
+}
+
+export function PriorityThumbnail({
+  item,
+  fallback,
+}: {
+  readonly item: Thumbnailed;
+  readonly fallback: ReactNode;
+}) {
+  const thumbnails = useContext(ThumbnailsContext);
+  const drawn = useSyncExternalStore(
+    (listener) => thumbnails?.subscribe(listener) ?? (() => {}),
+    () => thumbnails?.snapshot() ?? NO_THUMBNAILS,
+  );
+  const { id, thumbnail } = item;
+  useEffect(() => {
+    if (!thumbnail) return thumbnails?.request(id, true);
+  }, [thumbnails, id, thumbnail]);
+  const url = thumbnail || drawn.urls.get(id);
+  return url ? <img className="palette-thumb" src={url} alt="" data-thumb={id} /> : fallback;
 }
 
 export function Thumbnail({ item }: { readonly item: Thumbnailed | undefined }) {
