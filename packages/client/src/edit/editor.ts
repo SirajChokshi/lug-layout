@@ -453,13 +453,10 @@ import {
 } from "../connect/connector-snap.ts";
 import {
   FRAME_OFFSET_INTS,
-  FrameSnap,
   addFrameOffsets,
   restFrameOffset,
   sightRay,
   sightThrough,
-  type LinedConnectors,
-  type SeatSight,
 } from "../connect/frame-snap.ts";
 import {
   FrameVariants,
@@ -5914,7 +5911,6 @@ export class Editor implements IEditor, IEditedWorld {
   private shownVersions: ReadonlyArray<WorldVersionEntry> | null = null;
   private versionGuidesHidden = false;
   private versionStale = false;
-  private readonly frameSnap: FrameSnap;
   private readonly heldSides: HeldSides;
   private readonly heldSeam: HeldSeam;
   private readonly carriedConnectors = new WeakMap<ModelTrackEnds, HeldConnectors>();
@@ -6028,7 +6024,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly frameSeat = new Int32Array(FRAME_OFFSET_INTS);
   private readonly fileShiftSixteenths = new Int32Array(FRAME_OFFSET_INTS);
   private readonly sourceOffset = new Int32Array(FRAME_OFFSET_INTS);
-  private readonly frameConnectors: (LinedConnectors | undefined)[] = [];
+  private readonly frameConnectors: (ModelConnectors | undefined)[] = [];
+  private readonly raySeatAnswer = { values: new Float64Array(0) };
   private pinsStarted = false;
   private readonly pinOffersMemo = new Map<string, PinOffers>();
   private readonly pinOfferMemo: {
@@ -6078,9 +6075,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly sight = sightRay();
   private readonly boxHit = new Float64Array(2);
   private readonly partUnderCursorEnd = new Float64Array(1);
-  private readonly seatSight: SeatSight = {
-    seen: (placed, x16, y16, z16) => this.seatSeen(placed, x16, y16, z16),
-  };
   private readonly clearance = new ClearanceEnvelopes({
     kernel: () => (this.layoutModule.status.state === "loaded" ? this.envelopeKernel : null),
     rails: () => this.railYard.rails(),
@@ -6174,7 +6168,6 @@ export class Editor implements IEditor, IEditedWorld {
     this.heldSeam = new HeldSeam(this.layoutLink);
     roster.subscribe(this.buildersChanged);
     builderColours.subscribe(this.builderColoursChanged);
-    this.frameSnap = new FrameSnap(mating);
     this.trackWorld.setTrackOwners(
       (model) => this.searchIds.get(model.id),
       () => this.search.settleWithdrawn(),
@@ -12241,21 +12234,38 @@ export class Editor implements IEditor, IEditedWorld {
     const count = this.connectorsNearRay(this.assistLdu);
     this.measurePartUnderCursor(count);
     const rot = isRot90(this.placeRot) ? this.placeRot : 0;
-    const found = this.frameSnap.nearest(
-      held,
-      rot,
-      this.frameConnectors,
-      this.framePoses,
-      count,
-      this.ray,
-      this.partUnderCursorEnd,
-      this.seatSight,
-      this.assistLdu,
-      RESTS_ON_TABLE_Y_PLATES,
-      this.frameOffset,
-      this.frameSeat,
-      pegsAndHolesOnly ? this.isStudShape : undefined,
-    );
+    let found = false;
+    if (count > 0) {
+      const length = this.layoutLink.raySeats(
+        held,
+        rot,
+        this.frameConnectors,
+        this.framePoses,
+        count,
+        this.ray,
+        this.partUnderCursorEnd[0] ?? Number.POSITIVE_INFINITY,
+        this.assistLdu,
+        RESTS_ON_TABLE_Y_PLATES,
+        pegsAndHolesOnly ? this.studShapeFlags : null,
+        this.raySeatAnswer,
+      );
+      const seats = this.raySeatAnswer.values;
+      for (let at = 0; at < length; at += 11) {
+        if (
+          this.seatSeen(
+            seats[at + 1] ?? 0,
+            seats[at + 2] ?? 0,
+            seats[at + 3] ?? 0,
+            seats[at + 4] ?? 0,
+          )
+        ) {
+          this.frameOffset.set(seats.subarray(at + 5, at + 8));
+          this.frameSeat.set(seats.subarray(at + 8, at + 11));
+          found = true;
+          break;
+        }
+      }
+    }
     this.releaseNearRay(count);
     return found;
   }
@@ -12287,7 +12297,7 @@ export class Editor implements IEditor, IEditedWorld {
       const connected = this.connected.get(model.placeable.id);
       const handle = model.handle;
       if (!connected || !handle.live) continue;
-      this.frameConnectors[count] = connected.studs;
+      this.frameConnectors[count] = connected.studs.model;
       this.framePoses[count] = handle;
       this.framePlaced[count] = model;
       count++;

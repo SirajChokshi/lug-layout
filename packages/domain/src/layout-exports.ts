@@ -165,6 +165,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_volumes_body_unload: take("brr_layout_volumes_body_unload", 3),
     brr_layout_slanted_body: take("brr_layout_slanted_body", 5),
     brr_layout_slanted_seat: take("brr_layout_slanted_seat", 0),
+    brr_layout_ray_seats: take("brr_layout_ray_seats", 1),
     brr_layout_slanted_model: take("brr_layout_slanted_model", 0),
     brr_layout_slanted_joints: take("brr_layout_slanted_joints", 7),
     brr_layout_slanted_settle: take("brr_layout_slanted_settle", 0),

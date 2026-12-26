@@ -18,6 +18,7 @@ mod model_connectors;
 mod model_track;
 #[cfg(feature = "track")]
 mod network;
+mod ray_seats;
 mod rest;
 #[cfg(feature = "roads")]
 mod roads;
@@ -449,6 +450,12 @@ pub extern "C" fn brr_layout_slanted_body(
             staged as usize,
         )
     })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_ray_seats(load: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.ray_seats(load))
 }
 
 #[allow(unsafe_code)]
