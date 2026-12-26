@@ -79,6 +79,7 @@ import {
 import { chunkOf, lduFromMm } from "@brr/math";
 import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import {
+  comparePieceBoxes,
   TABLE_TYPE_ID_MAX,
   TableTypeRecordV2,
   WORLD_NAME_MAX_LENGTH,
@@ -202,6 +203,31 @@ export interface SupportVerdicts {
   readonly unmeasured: ReadonlySet<number>;
 }
 
+export interface MarkMoves {
+  readonly ends: ReadonlyArray<{
+    readonly from: TrackEndPoint;
+    readonly to: TrackEndPoint;
+    readonly kind: EndMark;
+  }>;
+  readonly loops: ReadonlyArray<{
+    readonly from: ReadonlyArray<PieceBox>;
+    readonly to: ReadonlyArray<PieceBox>;
+  }>;
+}
+
+export const NO_MARK_MOVES: MarkMoves = { ends: [], loops: [] };
+
+function withMarksMoved(plan: PlanRegion, { ends, loops }: MarkMoves): PlanRegion {
+  let moved = plan;
+  for (const { from } of ends) moved = withEndMarked(moved, from, null);
+  for (const { to, kind } of ends) moved = withEndMarked(moved, to, kind);
+  for (const { from } of loops) moved = withLoopIsolated(moved, from, false);
+  for (const { to } of loops) {
+    moved = withLoopIsolated(moved, to.toSorted(comparePieceBoxes), true);
+  }
+  return moved;
+}
+
 export type PlanEditScope = (notify: () => void) => void;
 
 export interface IPlanService {
@@ -226,7 +252,8 @@ export interface IPlanService {
   seamTally(planId: string): SeamTally;
   realSets(planId: string): ReadonlyArray<PlanRealSet>;
   contains(planId: string, row: number): boolean;
-  tablesUnder(planId: string, row: number): ReadonlyArray<string>;
+  tablesUnder(planId: string, rows: ReadonlyArray<number>): ReadonlyArray<ReadonlyArray<string>>;
+  settle<T>(compute: () => T): Promise<T>;
   standingOnlyOn(planId: string, tableId: string): ReadonlyArray<PlacementKey> | null;
   containsBox(planId: string, box: WorldBox): boolean;
   issueVersion(planId: string): number;
@@ -271,7 +298,13 @@ export interface IPlanService {
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
   drawAisle(rect: LduRect): string | null;
   placeAisle(planId: string, aisleId: string, rect: LduRect): void;
-  placeTable(planId: string, tableId: string, rect: LduRect, scope?: PlanEditScope): void;
+  placeTable(
+    planId: string,
+    tableId: string,
+    rect: LduRect,
+    marks?: MarkMoves,
+    scope?: PlanEditScope,
+  ): void;
   placeTables(planId: string, placements: ReadonlyArray<TablePlacement>): void;
   turnTable(planId: string, tableId: string): void;
   fittedTable(planId: string, tableId: string): LduRect | null;
@@ -712,7 +745,7 @@ export class PlanService implements IPlanService {
     @inject(LAYOUT_LINK)
     private readonly layout: Pick<
       LayoutLink,
-      "boundsGrow" | "planCoverage" | "start" | "onAnswers" | "waiting"
+      "boundsGrow" | "planCoverage" | "start" | "onAnswers" | "waiting" | "settle"
     >,
   ) {
     void layout.start();
@@ -889,21 +922,26 @@ export class PlanService implements IPlanService {
     return !this.evaluation.unchecked() && this.evaluation.isInside(index, row);
   }
 
-  tablesUnder(planId: string, row: number): ReadonlyArray<string> {
-    return this.evaluation.tablesUnder(this.indexOf(planId), row);
+  settle<T>(compute: () => T): Promise<T> {
+    return this.layout.settle(compute);
+  }
+
+  tablesUnder(planId: string, rows: ReadonlyArray<number>): ReadonlyArray<ReadonlyArray<string>> {
+    return this.evaluation.tablesOfRows(this.indexOf(planId), rows, false);
   }
 
   standingOnlyOn(planId: string, tableId: string): ReadonlyArray<PlacementKey> | null {
     const evaluation = this.evaluation;
     const rows = evaluation.rows;
     const index = this.indexOf(planId);
-    if (evaluation.unchecked() || evaluation.unmeasuredCount(index) > 0) return null;
-    const standing: PlacementKey[] = [];
-    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
-      const [under, other] = evaluation.tablesUnder(index, row);
-      if (under === tableId && other === undefined) standing.push(rows.keyOf(row));
-    }
-    return standing;
+    if (evaluation.unchecked() || evaluation.unloadedOn(index, tableId)) return null;
+    const asked: number[] = [];
+    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) asked.push(row);
+    const tables = evaluation.tablesOfRows(index, asked, true);
+    return asked.flatMap((row, i) => {
+      const [under, other] = tables[i] ?? [];
+      return under === tableId && other === undefined ? [rows.keyOf(row)] : [];
+    });
   }
 
   containsBox(planId: string, box: WorldBox): boolean {
@@ -1657,21 +1695,31 @@ export class PlanService implements IPlanService {
     };
   }
 
-  placeTable(planId: string, tableId: string, rect: LduRect, scope?: PlanEditScope): void {
-    this.placeTables(planId, [{ id: tableId, rect }], scope);
+  placeTable(
+    planId: string,
+    tableId: string,
+    rect: LduRect,
+    marks: MarkMoves = NO_MARK_MOVES,
+    scope?: PlanEditScope,
+  ): void {
+    this.placeTables(planId, [{ id: tableId, rect }], marks, scope);
   }
 
   placeTables(
     planId: string,
     placements: ReadonlyArray<TablePlacement>,
+    marks: MarkMoves = NO_MARK_MOVES,
     scope?: PlanEditScope,
   ): void {
     this.editRegion(
       planId,
       (plan) =>
-        placements.reduce(
-          (placed, { id, rect }) => withPlacedTable(placed, id, rect, this.types, this.grow),
-          plan,
+        withMarksMoved(
+          placements.reduce(
+            (placed, { id, rect }) => withPlacedTable(placed, id, rect, this.types, this.grow),
+            plan,
+          ),
+          marks,
         ),
       true,
       scope,

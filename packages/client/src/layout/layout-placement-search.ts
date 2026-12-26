@@ -106,6 +106,7 @@ export interface IPlacementSearch {
   has(placement: number): boolean;
   holdingMates(placement: number, holders?: Set<number>): number;
   heldBy(asked: Int32Array, count: number, connections: Int32Array): void;
+  carried(payload: Int32Array): Int32Array;
   recheckNeighbours(placement: number): Int32Array;
   matedPartners(placement: number, out: Set<number>): void;
   partnersReaching(placement: number, region: Float64Array, out: Set<number>): void;
@@ -607,6 +608,11 @@ export class LayoutPlacementSearch implements IPlacementSearch {
 
   heldBy(asked: Int32Array, count: number, connections: Int32Array): void {
     this.link.heldBy(asked, count, connections);
+  }
+
+  carried(payload: Int32Array): Int32Array {
+    const answer = this.link.editCheck("carry", payload, payload.length);
+    return answer.slice(0, this.link.editAnswered);
   }
 
   recheckNeighbours(placement: number): Int32Array {

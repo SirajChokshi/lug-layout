@@ -1,4 +1,10 @@
-import type { CoverAnswer, CoverageRemote, EngineCall, EditorAnswer } from "@brr/domain";
+import type {
+  CoverAnswer,
+  CoverageRemote,
+  EngineCall,
+  EditorAnswer,
+  RequiredTrackPlan,
+} from "@brr/domain";
 
 type CoverageCall = Extract<EngineCall, { op: "planCoverage" }>;
 type CoverageAnswer = Extract<EditorAnswer, { op: "planCoverage" }>;
@@ -7,6 +13,7 @@ export interface CoverageLink {
   sendCoverage(call: CoverageCall): void;
   coverageState(): "ready" | "waiting" | "missing";
   coverageAnswersNow(): boolean;
+  trackEngine(): RequiredTrackPlan;
 }
 
 const COVER_HEADER = 5;
@@ -73,6 +80,10 @@ export class LayoutCoverage implements CoverageRemote {
   private outputBytes = new Uint8Array(this.outputs.buffer);
 
   constructor(private readonly link: CoverageLink) {}
+
+  get trackEngine(): RequiredTrackPlan {
+    return this.link.trackEngine();
+  }
 
   get installed(): boolean {
     return this.link.coverageState() !== "missing";

@@ -1,3 +1,4 @@
+use brick_layout::carry::{CarryItem, CarryLayer, CarryLayers, LayerInput};
 #[cfg(not(feature = "track"))]
 use brick_layout::edit_checks::NoJoints;
 use brick_layout::edit_checks::{EditChecks, EditError, EditWorlds, Joints};
@@ -17,6 +18,7 @@ const SUPPORT: u32 = 1;
 const KEEPS: u32 = 2;
 const HOLDERS: u32 = 3;
 const PARTNERS: u32 = 4;
+const CARRY: u32 = 5;
 const HEADER_WORDS: usize = 4;
 
 #[derive(Default)]
@@ -56,6 +58,68 @@ impl Cursor<'_> {
     }
 }
 
+fn carry_input(
+    cursor: &mut Cursor<'_>,
+    plugin: Option<&dyn CarryLayers>,
+) -> Option<(Vec<CarryItem>, Vec<CarryLayer>)> {
+    fn float(cursor: &mut Cursor<'_>) -> Option<f64> {
+        let low = cursor.next()?;
+        let high = cursor.next()?;
+        Some(f64::from_bits(u64::from(low) | (u64::from(high) << 32)))
+    }
+
+    let layer_count = cursor.next()? as usize;
+    let mut layers = Vec::new();
+    for _ in 0..layer_count {
+        let has_owner = cursor.next()?;
+        let owner = cursor.next()? as i32;
+        let connector_owner = match has_owner {
+            0 => None,
+            1 => Some(owner),
+            _ => return None,
+        };
+        let bottom = float(cursor)?;
+        let surface = float(cursor)?;
+        let top = float(cursor)?;
+        let level = float(cursor)?;
+        let ring_count = cursor.next()? as usize;
+        let mut rings = Vec::new();
+        for _ in 0..ring_count {
+            let points = cursor.next()? as usize;
+            let words = points.checked_mul(4)?;
+            if words > cursor.words.len().saturating_sub(cursor.at) {
+                return None;
+            }
+            let mut ring = Vec::with_capacity(points * 2);
+            for _ in 0..points * 2 {
+                ring.push(float(cursor)?);
+            }
+            rings.push(ring);
+        }
+        layers.push(plugin?.layer(LayerInput {
+            connector_owner,
+            rings,
+            bottom,
+            surface,
+            top,
+            level,
+        }));
+    }
+    let count = cursor.next()? as usize;
+    let mut candidates = Vec::new();
+    for _ in 0..count {
+        let kind = cursor.next()?;
+        let id = cursor.next()?;
+        candidates.push(match kind {
+            0 => CarryItem::Model(id as i32),
+            1 if (id as usize) < layers.len() => CarryItem::Layer(id as usize),
+            2 => CarryItem::Free,
+            _ => return None,
+        });
+    }
+    (cursor.at == cursor.words.len()).then_some((candidates, layers))
+}
+
 fn refusal(out: &mut Vec<u32>, error: EditError) -> i32 {
     match error {
         EditError::Solver(error) => crate::solver::report(out, error),
@@ -75,6 +139,7 @@ impl State {
             edits,
             out,
             shapes,
+            layout,
             #[cfg(feature = "track")]
             network,
             ..
@@ -215,6 +280,20 @@ impl State {
                 }
                 checks.partners(&mut worlds, ids, answer).map(|()| {
                     out.extend(answer.iter().map(|&owner| owner as u32));
+                })
+            }
+            CARRY => {
+                let plugin = layout.as_ref().and_then(|layout| {
+                    layout
+                        .plugins()
+                        .iter()
+                        .find_map(|(_, plugin)| plugin.carry_layers())
+                });
+                let Some((candidates, layers)) = carry_input(&mut cursor, plugin) else {
+                    return BAD_EDITS_STAGING;
+                };
+                brick_layout::carry::carried(&mut worlds, &candidates, &layers).map(|answer| {
+                    out.extend(answer);
                 })
             }
             _ => return BAD_EDITS_OP,
