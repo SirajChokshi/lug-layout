@@ -14,6 +14,7 @@ import type {
   UseLayoutModuleRequest,
 } from "@brr/import";
 import type { StagedModelTable } from "@brr/domain";
+import { ImporterUnloaded } from "./importer-unloaded.ts";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { IMPORT_PROTOCOL, type BakeHelperHandoff, type RpcEnvelope } from "@brr/rpc";
 import { Container } from "inversify";
@@ -92,6 +93,10 @@ class FakeWorker extends EventTarget {
 
   crash(message: string): void {
     this.dispatchEvent(Object.assign(new Event("error"), { message }));
+  }
+
+  failToLoad(): void {
+    this.dispatchEvent(new Event("error"));
   }
 }
 
@@ -347,6 +352,19 @@ it("settles the pool's other requests in flight when an import is cancelled, as 
   ]);
 });
 
+it("refuses an import whose worker script didn't load as the importer not loading, and starts a new worker for the next one", async () => {
+  const { pool, primary } = poolOfFakes();
+  const unloaded = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().failToLoad();
+  await expect(unloaded).rejects.toBeInstanceOf(ImporterUnloaded);
+
+  const next = pool.run(run, []);
+  await vi.waitFor(() => expect(primary().imports()).toHaveLength(1));
+  primary().answer(primary().imports()[0] as Sent, imported(0));
+  await expect(next).resolves.toMatchObject({ report: {} });
+});
+
 it("never starts an import cancelled while the app's compiler is still downloading", async () => {
   const { download, asked } = heldDownload();
   const { pool, started } = poolOfFakes({ url: COMPILER_URL });
@@ -490,6 +508,41 @@ it("hands each import only the placement its own worker request announced, befor
     ["first", "a"],
     ["second", "b"],
   ]);
+});
+
+it("cancelling leaves an import that has handed over its placement to finish on its worker, stops the import queued behind it at once, and runs the next import after it on that worker", async () => {
+  const { pool, started, primary } = poolOfFakes();
+  const sent = (): number => started.flatMap((each) => each.imports()).length;
+  const placed = pool.run(run, [], () => undefined).then(() => "finished", described);
+  const queued = pool.run(run, []).then(() => "finished", described);
+  await vi.waitFor(() => expect(sent()).toBe(1));
+  const worker = primary();
+  const [request] = worker.imports();
+  if (request?.body.kind !== "import") throw new Error("no import request");
+  worker.notify({ kind: "placed", ticket: request.body.ticket, placed: placement("a") });
+
+  pool.cancelImports();
+  const next = pool.run(run, []).then(() => "finished", described);
+  const meanwhile = {
+    queued: await Promise.race([queued, settled().then(() => "still queued")]),
+    sent: sent(),
+  };
+  worker.answer(request, imported(0));
+  await vi.waitFor(() => expect(sent()).toBe(2));
+  const nextWorker = primary();
+  nextWorker.answer(nextWorker.imports().at(-1) as Sent, imported(0));
+
+  expect({
+    placed: await placed,
+    meanwhile,
+    next: await next,
+    onSameWorker: nextWorker === worker,
+  }).toEqual({
+    placed: "finished",
+    meanwhile: { queued: "other the import was cancelled", sent: 1 },
+    next: "finished",
+    onSameWorker: true,
+  });
 });
 
 it("tells the primary to write the bakes it holds once no import is waiting, and not between imports queued behind each other", async () => {

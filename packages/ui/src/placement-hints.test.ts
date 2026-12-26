@@ -1,5 +1,6 @@
 import {
   EDITOR,
+  EDITOR_CAMERA,
   HOTBAR,
   OUTCOMES,
   mainThreadModules,
@@ -53,6 +54,7 @@ const REFUSED: PlacementHover = {
     part: "ldraw:3867",
     partLabel: "Baseplate 16 x 16",
     wholeModel: false,
+    inTheWay: null,
     hasCopies: false,
     cellX: -11,
     cellZ: -8,
@@ -97,6 +99,7 @@ function services(held?: Partial<EditorSnapshot>) {
     play: container.get(TRAIN_PLAY).snapshot(),
     hotbar: container.get(HOTBAR),
     outcomes: container.get(OUTCOMES),
+    camera: container.get(EDITOR_CAMERA),
   };
 }
 
@@ -135,7 +138,7 @@ function hintScene(
   first: Partial<PlacementHover> = { settled: false },
   firstWaiting: string | null = null,
 ) {
-  const { editor, play } = services();
+  const { editor, play, camera } = services();
   const view = (
     placement: Partial<PlacementHover>,
     held: Partial<EditorSnapshot> = {},
@@ -156,6 +159,7 @@ function hintScene(
           dismiss: () => undefined,
         },
         welcomeOpen: false,
+        camera,
         onTryAgain: () => editor.retryStart(),
       }),
       createElement(PlacementChip, { snapshot }),
@@ -167,7 +171,7 @@ function hintScene(
     if (!found) throw new Error("the tool hint is not mounted");
     return found;
   };
-  const status = (): Element | null => hud().querySelector(".tool-status");
+  const status = (): Element | null => hud().querySelector(".tool-title");
   const chip = (): HTMLElement | null => container.querySelector(".placement-chip");
   const spoken = (which: "verdict" | "turn"): HTMLElement => {
     const found = container.querySelector<HTMLElement>(`[data-speech="${which}"]`);

@@ -1,0 +1,125 @@
+import type { IUnderlayService, UnderlayView } from "@brr/client";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { UnderlaySection } from "./underlay-section.tsx";
+
+beforeEach(() => {
+  Object.defineProperties(URL, {
+    createObjectURL: { configurable: true, value: ({ name }: File) => `blob:${name}` },
+    revokeObjectURL: { configurable: true, value: () => undefined },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value(this: HTMLDialogElement) {
+      this.open = true;
+    },
+  });
+});
+
+afterEach(cleanup);
+
+const NO_UNDERLAY: IUnderlayService = {
+  subscribe: () => () => undefined,
+  view: () => null,
+  imageIssue: async () => null,
+  edit: async () => [],
+  remove: async () => [],
+};
+
+function show(underlay: IUnderlayService): void {
+  render(createElement(UnderlaySection, { underlay, readOnly: false }));
+}
+
+function choose(name: string, read: Promise<ArrayBuffer>): void {
+  const file = new File([], name);
+  Object.defineProperty(file, "arrayBuffer", { value: () => read });
+  fireEvent.change(screen.getByLabelText("Choose a PNG or JPEG floor plan"), {
+    target: { files: [file] },
+  });
+}
+
+function pictureToScale(): string | null {
+  return screen.queryByAltText("The floor plan")?.getAttribute("src") ?? null;
+}
+
+it("scales the floor plan chosen last, even when an earlier, slower file finishes reading after it", async () => {
+  const slow = Promise.withResolvers<ArrayBuffer>();
+  show(NO_UNDERLAY);
+  choose("slow.png", slow.promise);
+  await act(async () => choose("quick.png", Promise.resolve(new ArrayBuffer(0))));
+  expect(pictureToScale()).toBe("blob:quick.png");
+
+  await act(async () => slow.resolve(new ArrayBuffer(0)));
+  expect(pictureToScale()).toBe("blob:quick.png");
+});
+
+it("names a floor plan whose file can't be read, and takes it once it can", async () => {
+  show(NO_UNDERLAY);
+  await act(async () => choose("moved.png", Promise.reject(new Error("not found"))));
+  expect({
+    named: document.querySelector("[data-underlay-problem]")?.textContent?.includes("moved.png"),
+    picture: pictureToScale(),
+  }).toEqual({ named: true, picture: null });
+
+  await act(async () => choose("moved.png", Promise.resolve(new ArrayBuffer(0))));
+  expect({
+    problem: document.querySelector("[data-underlay-problem]"),
+    picture: pictureToScale(),
+  }).toEqual({ problem: null, picture: "blob:moved.png" });
+});
+
+it("keeps every opacity step made while an earlier one waits to be stored, and goes back when one is refused", async () => {
+  const listeners = new Set<() => void>();
+  const stored: UnderlayView = {
+    record: {
+      image: "0".repeat(64),
+      from: [0, 0],
+      to: [100, 0],
+      distanceMm: 1000,
+      x: 0,
+      z: 0,
+      opacity: 50,
+      locked: false,
+    },
+    name: "hall.png",
+    image: new Blob([]),
+    mmPerPixel: 10,
+    undrawn: null,
+  };
+  let view = stored;
+  let refused = false;
+  let saving = Promise.withResolvers<void>();
+  show({
+    ...NO_UNDERLAY,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    view: () => view,
+    edit: async (patch) => {
+      await saving.promise;
+      if (refused) return [{ path: "underlay", message: "can't be edited" }];
+      view = { ...view, record: { ...view.record, ...patch } };
+      for (const listener of listeners) listener();
+      return [];
+    },
+  });
+  const slider = screen.getByRole("slider");
+  if (!(slider instanceof HTMLInputElement)) throw new Error("opacity isn't an input");
+  const stepUp = () =>
+    fireEvent.change(slider, { target: { value: String(Number(slider.value) + 5) } });
+
+  stepUp();
+  stepUp();
+  stepUp();
+  expect(slider.value).toBe("65");
+  await act(async () => saving.resolve());
+  expect({ shown: slider.value, stored: view.record.opacity }).toEqual({ shown: "65", stored: 65 });
+
+  refused = true;
+  saving = Promise.withResolvers<void>();
+  stepUp();
+  await act(async () => saving.resolve());
+  expect(slider.value).toBe("65");
+});

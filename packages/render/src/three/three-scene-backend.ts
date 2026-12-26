@@ -126,7 +126,7 @@ import { GuideLines } from "./guide-lines.ts";
 import { grownCapacity, slimCapacity } from "./grown-capacity.ts";
 import { NoteShapeLayer } from "./note-shapes.ts";
 import { EnvelopeLines } from "./envelope-lines.ts";
-import { MergedRows, RowShapes } from "./merged-rows.ts";
+import { RowMerge, RowShapes, type MergedRows } from "./merged-rows.ts";
 import { MirroredGeometries } from "./mirrored-geometry.ts";
 import {
   MATRIX4_FLOATS,
@@ -155,12 +155,15 @@ import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-s
 import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
+  HOVER_RENDER_ORDER,
   ISSUE_RENDER_ORDER,
+  PLAN_HOVER_RENDER_ORDER,
   NOTE_FILL_RENDER_ORDER,
   PART_RENDER_ORDER,
   PLAN_TABLE_BODY_RENDER_ORDER,
   PLAN_TABLE_RIM_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
+  PLAN_VEHICLE_GLASS_RENDER_ORDER,
   PLAN_VEHICLE_RENDER_ORDER,
   REPLACED_OUTLINE_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
@@ -186,6 +189,7 @@ import { GHOST_EDGE_SLOT, chunkEdgeSlot, vehicleEdgeSlot, writeEdgeId } from "./
 import { fitInstancedSphere, RowBounds } from "./instance-spheres.ts";
 import {
   MESH_KIND_BODY,
+  MESH_KIND_FIXED,
   MESH_KIND_STUD,
   PooledMeshRows,
   shownStateOf,
@@ -249,8 +253,11 @@ const REBASE_DISTANCE_CHUNKS = 8;
 const SETTLED_EYE_MS = 250;
 const RESTED_ROWS_MS = 300;
 const MERGING_MS_PER_FRAME = 3;
-const MOST_MERGED_ROW_BYTES = 60_000;
-const MOST_MERGED_BYTES = 48_000_000;
+const MOST_MERGED_CHUNK_BYTES = 48_000_000;
+const MOST_MERGED_VEHICLE_BYTES = 24_000_000;
+const MOST_MERGED_ROW_BYTES = 250_000;
+const SMALL_MERGED_ROW_BYTES = 60_000;
+const BIG_MERGED_ROWS_SHARE = 0.75;
 const NO_MERGE_WANTED = Number.POSITIVE_INFINITY;
 const MERGE_WANTED = Number.NEGATIVE_INFINITY;
 const VIEW_EYE_MOVED_AT = VIEW_FLOATS;
@@ -385,6 +392,7 @@ const SELECTION_STROKE: StrokeStyle = {
   corePx: 2.5,
 };
 const BLOCKER_STROKE: StrokeStyle = { ...SELECTION_STROKE, coreSrgb: CUE_REFUSED_SRGB };
+const HOVER_STROKE: StrokeStyle = { coreSrgb: CUE_HOVER_SRGB, corePx: 1.5 };
 const TRACK_END_LEAST_ARROW_PX = 16;
 const HALF_FOV_TANGENT = Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360);
 const FLOOR_COLOR = 0xd8d2c8;
@@ -1084,10 +1092,9 @@ function writePageExtent(extent: ExtentLdu, page: InstancePage, partBounds: Floa
   }
 }
 
-function shadeBy(mesh: Mesh, material: Material): void {
-  const opaque = material.depthWrite;
-  mesh.receiveShadow = opaque;
-  mesh.castShadow = opaque && !(mesh instanceof StudMesh);
+function shadeBy(mesh: Mesh, { depthWrite }: Material): void {
+  mesh.receiveShadow = depthWrite;
+  mesh.castShadow = depthWrite && !(mesh instanceof StudMesh);
 }
 
 function disposeDescendants(root: Object3D): void {
@@ -1267,6 +1274,14 @@ class SwapColumns {
     }
   }
 
+  hasShell(row: number): boolean {
+    return (this.shellCount[row] ?? 0) > 0;
+  }
+
+  isShownFar(row: number): boolean {
+    return this.hasShell(row) && this.shellAtFar[row] === 1;
+  }
+
   holdSpheres(row: number, group: ChunkGroup): void {
     const at = row * MESH_SPHERE_DOUBLES;
     if (this.nearGeometry[row]) group.holdSphere(this.boundingSpheres, at);
@@ -1340,6 +1355,23 @@ class EarlierNeeds {
 
 const EARLIER_NEEDS_KEPT = 3;
 
+class RowMerging {
+  bytes = 0;
+  nextAt = NO_MERGE_WANTED;
+  readonly outOfRoom = new Set<ChunkRecord>();
+
+  constructor(
+    readonly tiers: ReadonlyArray<number>,
+    readonly mostBytes: number,
+  ) {}
+
+  mostBytesWith(rowBytes: number): number {
+    return rowBytes > SMALL_MERGED_ROW_BYTES
+      ? this.mostBytes * BIG_MERGED_ROWS_SHARE
+      : this.mostBytes;
+  }
+}
+
 class ChunkRecord {
   key = 0;
   needsRebuild = false;
@@ -1363,6 +1395,9 @@ class ChunkRecord {
   ownedParts: ReadonlyArray<number> = [];
   maskedMatrices: Float32Array | null = null;
   merged: MergedRows | null = null;
+  merge: RowMerge | null = null;
+  leftOutBytes = 0;
+  biggestLeftOutRowBytes = 0;
   mergeAt = NO_MERGE_WANTED;
   readonly group = new ChunkGroup();
   readonly rows = new PooledMeshRows();
@@ -1373,6 +1408,7 @@ class ChunkRecord {
     readonly storage: PooledInstancePage | null,
     public page: InstancePage,
     public needs: ChunkNeeds,
+    readonly merging: RowMerging,
   ) {
     this.group.matrixAutoUpdate = false;
     this.group.updateMatrix();
@@ -1390,9 +1426,28 @@ class ChunkRecord {
       const mesh = this.meshes[row];
       if (!mesh) continue;
       swaps.show(row, mesh, mesh.boundingSphere, name, studs);
-      if (mesh.visible) writeEdgeId(mesh, ordinal++, this.edgeSlot);
+      const numbered = tier === TIER_NEAR ? mesh.visible : swaps.hasShell(row);
+      if (numbered) writeEdgeId(mesh, ordinal++, this.edgeSlot);
     }
-    this.merged?.show(tier === TIER_MID);
+    this.showMerged();
+  }
+
+  get mergedCovers(): boolean {
+    return this.merged !== null && this.tier >= this.merged.tier;
+  }
+
+  get mergedElsewhere(): boolean {
+    return this.merged !== null && this.tier !== this.merged.tier;
+  }
+
+  leaveOut(rowBytes: number): void {
+    this.leftOutBytes += rowBytes;
+    this.biggestLeftOutRowBytes = Math.max(this.biggestLeftOutRowBytes, rowBytes);
+  }
+
+  private showMerged(): void {
+    if (this.mergedCovers) this.merged?.show(this.tier === TIER_FAR);
+    else this.merged?.hide();
   }
 
   holdMerged(merged: MergedRows): void {
@@ -1401,7 +1456,7 @@ class ChunkRecord {
     mesh.parent = this.group;
     this.group.children.push(mesh);
     this.merged = merged;
-    merged.show(true);
+    this.showMerged();
   }
 
   dropMerged(merged: MergedRows): void {
@@ -1602,6 +1657,10 @@ function orderedPartMesh(
   return mesh;
 }
 
+function isSeeThroughRow(mesh: ColorIndexedMesh | StudMesh): boolean {
+  return mesh instanceof ColorIndexedMesh && mesh.transparentOrder !== null;
+}
+
 function writePartInstances(
   mesh: ColorIndexedMesh,
   page: InstancePage,
@@ -1757,12 +1816,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
   private hoverObjects: Anchored[] = [];
-  private readonly hoverEdges = new EdgesGeometry(new BoxGeometry(1, 1, 1));
-  private readonly hoverMaterial = new LineBasicNodeMaterial({
-    color: CUE_HOVER_SRGB,
-    depthTest: false,
-    transparent: true,
-  });
+  private readonly hoverStrokes = new BoxStrokes(HOVER_STROKE, HOVER_RENDER_ORDER);
   private readonly selectionStrokes = new BoxStrokes(SELECTION_STROKE, SELECTION_RENDER_ORDER);
   private readonly planSelection = new PlanSelection(PLAN_SELECTION_STYLE);
   private readonly ghostHit = new Mesh(
@@ -1926,11 +1980,10 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly dirtyOwners = new Set<number>();
   private readonly ownerChunks = new Map<number, Set<number>>();
   private readonly partOwners = new Map<number, Set<number>>();
-  private readonly missingFarModels = new Set<number>();
   private readonly retieredRecords: ChunkRecord[] = [];
   private readonly rowShapes = new RowShapes();
-  private mergedBytes = 0;
-  private nextMergeAt = NO_MERGE_WANTED;
+  private readonly chunkMerging = new RowMerging([TIER_MID, TIER_FAR], MOST_MERGED_CHUNK_BYTES);
+  private readonly vehicleMerging = new RowMerging([TIER_NEAR], MOST_MERGED_VEHICLE_BYTES);
 
   private pending(part: number, level: PaletteLevel): boolean {
     return (level === "far" ? this.farPending : this.detailedPending).has(part);
@@ -1947,11 +2000,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
   }
 
-  settleMissingFarModel(modelIndex: number): void {
-    this.missingFarModels.add(modelIndex);
-    this.farModelStandInChanged(modelIndex);
-  }
-
   private farModelStandInChanged(modelIndex: number): void {
     for (const [id, placement] of this.farModelPlacements) {
       if (placement.modelIndex === modelIndex) this.dirtyOwners.add(id + 1);
@@ -1961,7 +2009,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private farModelPending(owner: number): boolean {
     const placement = this.farModelPlacements.get(owner - 1);
-    if (!placement || this.missingFarModels.has(placement.modelIndex)) return false;
+    if (!placement) return false;
     return (this.farModelGeometries[placement.modelIndex]?.length ?? 0) === 0;
   }
 
@@ -2056,6 +2104,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (waits === this.waitingOwners.has(owner)) continue;
       if (waits) this.waitingOwners.add(owner);
       else this.waitingOwners.delete(owner);
+      this.staleShadows();
       this.plan.ownerChanged(owner);
       for (const key of this.ownerChunks.get(owner) ?? NO_KEYS) {
         flipped.add(key);
@@ -2201,82 +2250,153 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private mergeOnceRested(record: ChunkRecord): void {
-    const wanted = record.tier === TIER_MID && record.merged === null;
+    const { merge, merging } = record;
+    const wanted = merging.tiers.includes(record.tier) && !record.mergedCovers;
+    if (merge && (!wanted || record.tier < merge.tier)) this.dropMerge(record, merge);
     record.mergeAt = wanted ? MERGE_WANTED : NO_MERGE_WANTED;
-    if (wanted) this.nextMergeAt = MERGE_WANTED;
+    if (wanted) merging.nextAt = MERGE_WANTED;
   }
 
   private mergeDue(): boolean {
-    if (this.nextMergeAt === NO_MERGE_WANTED || this.meshesWait()) return false;
-    return performance.now() >= this.nextMergeAt;
+    const vehicleAt = this.vehicleMerging.nextAt;
+    const at = this.meshesWait() ? vehicleAt : Math.min(vehicleAt, this.chunkMerging.nextAt);
+    return at !== NO_MERGE_WANTED && performance.now() >= at;
   }
 
   private mergeRestedRows(): void {
     if (!this.mergeDue()) return;
     const started = performance.now();
-    let next = NO_MERGE_WANTED;
+    this.vehicleMerging.nextAt = NO_MERGE_WANTED;
+    for (const { body } of this.vehicles.values()) this.mergeIfRested(body, started);
+    if (this.meshesWait()) return;
+    this.chunkMerging.nextAt = NO_MERGE_WANTED;
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
-      if (!record || record.mergeAt === NO_MERGE_WANTED) continue;
-      if (record.mergeAt === MERGE_WANTED) record.mergeAt = started + RESTED_ROWS_MS;
-      if (started >= record.mergeAt && performance.now() - started < MERGING_MS_PER_FRAME) {
-        record.mergeAt = NO_MERGE_WANTED;
-        this.mergeRows(record);
-      } else next = Math.min(next, record.mergeAt);
+      if (record) this.mergeIfRested(record, started);
     }
-    this.nextMergeAt = next;
   }
 
-  private mergeRows(record: ChunkRecord): void {
-    if (record.maskedMatrices !== null) return;
-    const rows = this.mergeableRows(record);
-    if (rows.length < 2) return;
-    const material = this.shellMaterials.mergedRows(OPAQUE_PLASTIC);
-    const merged = new MergedRows(rows, this.rowShapes, material);
-    shadeBy(merged.mesh, material);
-    this.mergedBytes += merged.bytes;
-    record.holdMerged(merged);
+  private mergeIfRested(record: ChunkRecord, started: number): void {
+    const { merging } = record;
+    if (record.mergeAt === MERGE_WANTED) record.mergeAt = started + RESTED_ROWS_MS;
+    const until = started + MERGING_MS_PER_FRAME;
+    if (started >= record.mergeAt && performance.now() < until) this.mergeRows(record, until);
+    merging.nextAt = Math.min(merging.nextAt, record.mergeAt);
+  }
+
+  private mergeRows(record: ChunkRecord, until: number): void {
+    const merge = record.merge ?? this.startMerge(record);
+    const done = merge?.advance(until) ?? true;
+    record.mergeAt = done ? NO_MERGE_WANTED : until;
+    if (!merge || !done) return;
+    const materials = record.storage ? this.shellMaterials : this.vehicleMaterials;
+    record.merge = null;
+    record.holdMerged(merge.finish(materials.mergedRows(OPAQUE_PLASTIC)));
     this.drawnRowsChanged(record);
+    if (record.mergedElsewhere) this.retryOutOfRoom(record.merging);
   }
 
-  private mergeableRows(record: ChunkRecord): ColorIndexedMesh[] {
-    const { kind, lookSlot } = record.rows.meshes;
-    const rows: ColorIndexedMesh[] = [];
-    let bytes = 0;
+  private startMerge(record: ChunkRecord): RowMerge | null {
+    if (record.maskedMatrices !== null) return null;
+    this.giveRowsBack(record);
+    const { far, nearer } = this.mergeableRows(record);
+    if (far.length + nearer.length < 2) return null;
+    const merge = new RowMerge(record.tier, far, nearer, this.rowShapes);
+    this.makeRoom(record.merging, merge.bytes);
+    record.merging.bytes += merge.bytes;
+    record.merge = merge;
+    return merge;
+  }
+
+  private dropMerge(record: ChunkRecord, merge: RowMerge): void {
+    record.merge = null;
+    record.merging.bytes -= merge.bytes;
+  }
+
+  private mergeableRows(record: ChunkRecord) {
+    const { merging, swaps } = record;
+    const far: ColorIndexedMesh[] = [];
+    const nearer: ColorIndexedMesh[] = [];
+    let bytes = this.bytesInUse(merging);
     for (let row = 0; row < record.meshCount; row++) {
       const mesh = record.meshes[row];
       if (!(mesh instanceof ColorIndexedMesh) || !mesh.visible) continue;
-      if (kind[row] !== MESH_KIND_BODY) continue;
-      if (this.slotLookOf(lookSlot[row] ?? 0).key !== OPAQUE_PLASTIC.key) continue;
+      if (!this.isPlainRow(record.rows.meshes, row) || isSeeThroughRow(mesh)) continue;
       const rowBytes = this.rowShapes.mergedBytes(mesh);
       if (rowBytes === 0 || rowBytes > MOST_MERGED_ROW_BYTES) continue;
-      if (!this.roomToMerge(bytes + rowBytes)) break;
+      if (bytes + rowBytes > merging.mostBytesWith(rowBytes)) {
+        record.leaveOut(rowBytes);
+        continue;
+      }
       bytes += rowBytes;
-      rows.push(mesh);
+      (swaps?.isShownFar(row) ? far : nearer).push(mesh);
     }
-    return rows;
+    if (record.leftOutBytes > 0) merging.outOfRoom.add(record);
+    return { far, nearer };
   }
 
-  private roomToMerge(bytes: number): boolean {
+  private isPlainRow({ kind, lookSlot }: MeshPage, row: number): boolean {
+    if (kind[row] === MESH_KIND_FIXED) return true;
+    return (
+      kind[row] === MESH_KIND_BODY && this.slotLookOf(lookSlot[row] ?? 0).key === OPAQUE_PLASTIC.key
+    );
+  }
+
+  private bytesInUse(merging: RowMerging): number {
+    let { bytes } = merging;
     for (let i = 0; i < this.chunkList.length; i++) {
-      if (this.mergedBytes + bytes <= MOST_MERGED_BYTES) return true;
       const record = this.chunkList[i];
-      if (record?.merged && record.tier !== TIER_MID) this.splitRows(record);
+      if (record?.merging === merging && record.mergedElsewhere) bytes -= record.merged?.bytes ?? 0;
     }
-    return this.mergedBytes + bytes <= MOST_MERGED_BYTES;
+    return bytes;
+  }
+
+  private makeRoom(merging: RowMerging, bytes: number): void {
+    for (let i = 0; i < this.chunkList.length; i++) {
+      if (merging.bytes + bytes <= merging.mostBytes) return;
+      const record = this.chunkList[i];
+      if (record?.merging !== merging || !record.mergedElsewhere) continue;
+      this.giveRowsBack(record);
+      this.mergeOnceRested(record);
+    }
   }
 
   private splitRows(record: ChunkRecord): void {
+    const { merging } = record;
+    const before = merging.bytes;
+    this.giveRowsBack(record);
+    if (merging.bytes < before) this.retryOutOfRoom(merging);
+  }
+
+  private giveRowsBack(record: ChunkRecord): void {
+    const { merge, merged, merging } = record;
     record.mergeAt = NO_MERGE_WANTED;
-    const { merged } = record;
+    record.leftOutBytes = 0;
+    record.biggestLeftOutRowBytes = 0;
+    merging.outOfRoom.delete(record);
+    if (merge) this.dropMerge(record, merge);
     if (!merged) return;
-    this.mergedBytes -= merged.bytes;
+    merging.bytes -= merged.bytes;
     record.dropMerged(merged);
     this.drawnRowsChanged(record);
   }
 
+  private retryOutOfRoom(merging: RowMerging): void {
+    const { outOfRoom } = merging;
+    if (outOfRoom.size === 0) return;
+    let bytes = this.bytesInUse(merging);
+    for (const record of outOfRoom) {
+      const partly = record.merge !== null || record.mergedCovers;
+      const wanted = bytes + record.leftOutBytes;
+      if (partly && wanted > merging.mostBytesWith(record.biggestLeftOutRowBytes)) continue;
+      bytes = wanted;
+      this.giveRowsBack(record);
+      this.mergeOnceRested(record);
+    }
+  }
+
   private drawnRowsChanged(record: ChunkRecord): void {
-    if (record.tier === TIER_MID) this.changed = true;
+    if (record.merging.tiers.includes(record.tier)) this.changed = true;
   }
 
   private studWaits(record: ChunkRecord, owner: number): boolean {
@@ -2330,10 +2450,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.watchForFailure(renderer, config.canvas);
     this.watchBuffers(renderer);
     renderer.info.autoReset = false;
-    renderer.setPixelRatio(config.pixelRatio);
-    this.selectionStrokes.setPixelRatio(config.pixelRatio);
-    this.blockerStrokes.setPixelRatio(config.pixelRatio);
-    this.ghostStrokes.setPixelRatio(config.pixelRatio);
+    this.setPixelRatio(renderer, config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
     renderer.drawingPipeline = new ChunkCullingPipeline(this.drawnParts, this.shadowCasters);
     this.renderer = renderer;
@@ -2799,6 +2916,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       (page) => regroupedPage(page, this.linearColors, this.colorLookSlot),
       (page) => this.regroupedGhostPage(page),
     );
+    for (const [key, record] of this.chunks) {
+      if (this.overlaysShown || !isCrossingRampPreviewChunk(key)) {
+        this.plan.setPartPage(key, record.page);
+      }
+    }
   }
 
   private everyPage(test: (page: InstancePage) => boolean): boolean {
@@ -2996,6 +3118,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         new PooledInstancePage(this.pageScratch, CHUNK_STORAGE),
         EMPTY_PAGE,
         NO_NEEDS,
+        this.chunkMerging,
       );
     record.key = key;
     const edgeSlot = chunkEdgeSlot(chunk.originX, chunk.originZ);
@@ -3082,7 +3205,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const replaced = this.vehicles.get(vehicle)?.body;
     const samePage = replaced !== undefined && replaced.page === page && !replaced.tiered;
     this.removeVehicle(vehicle);
-    const body = new ChunkRecord(null, page, samePage ? replaced.needs : pageNeeds(page, false));
+    const needs = samePage ? replaced.needs : pageNeeds(page, false);
+    const body = new ChunkRecord(null, page, needs, this.vehicleMerging);
     body.edgeSlot = vehicleEdgeSlot(vehicle);
     this.fillRecord(body, page, undefined, this.vehicleMaterials, this.vehicleShellMaterials, null);
     body.applyTier(TIER_NEAR, true);
@@ -3095,6 +3219,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.vehicleHolders.add(group, vehicle);
     this.orderVehicle(record);
     this.placeVehicle(record);
+    this.mergeOnceRested(body);
   }
 
   setVehiclePose(
@@ -3175,6 +3300,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const existing = this.vehicles.get(vehicle);
     if (!existing) return;
     this.vehicleHolders.remove(existing.group);
+    this.splitRows(existing.body);
     existing.body.dispose();
     this.vehicles.delete(vehicle);
     this.staleVehicleShadow(existing);
@@ -3993,13 +4119,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void {
     this.liveChanged = true;
-    this.hoverObjects = this.outlineBoxes(
-      this.hoverGroup,
-      this.hoverObjects,
-      boxes,
-      this.hoverEdges,
-      this.hoverMaterial,
-      SELECTION_RENDER_ORDER,
+    this.hoverObjects = this.fitBoxes(this.hoverGroup, this.hoverObjects, boxes, () =>
+      this.hoverStrokes.box(),
     );
   }
 
@@ -4898,9 +5019,22 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     return this.rebases;
   }
 
-  resize(width: number, height: number): void {
+  private setPixelRatio(renderer: WebGPURenderer, pixelRatio: number): void {
+    renderer.setPixelRatio(pixelRatio);
+    this.hoverStrokes.setPixelRatio(pixelRatio);
+    this.selectionStrokes.setPixelRatio(pixelRatio);
+    this.blockerStrokes.setPixelRatio(pixelRatio);
+    this.ghostStrokes.setPixelRatio(pixelRatio);
+    this.pipeline?.setPixelRatio(pixelRatio);
+  }
+
+  resize(width: number, height: number, pixelRatio?: number): void {
     this.changed = true;
-    this.renderer?.setSize(width, height, false);
+    const renderer = this.renderer;
+    if (renderer && pixelRatio !== undefined && pixelRatio !== renderer.getPixelRatio()) {
+      this.setPixelRatio(renderer, pixelRatio);
+    }
+    renderer?.setSize(width, height, false);
     this.aspect = width / Math.max(height, 1);
     this.viewHeightPx = Math.max(height, 1);
     this.perspective.aspect = this.aspect;
@@ -5013,6 +5147,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (record) this.placeChunk(key, record.page);
     }
     this.rebuildKeys.length = 0;
+    if (this.retieredRecords.length > 0) this.retryOutOfRoom(this.chunkMerging);
     for (const record of this.retieredRecords) {
       if (record.maskedMatrices !== null || this.chunkWaits(record)) this.maskStandIns(record);
     }
@@ -5162,6 +5297,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.envelope.show(flat);
     this.replacedOutlines.show(this.shownReplaced !== null && !flat);
     this.selectionGroup.visible = !flat;
+    this.hoverStrokes.reorder(this.hoverGroup, flat ? PLAN_HOVER_RENDER_ORDER : HOVER_RENDER_ORDER);
     this.blockerGroup.visible = !flat;
     this.planSelection.show(flat);
     this.planBlockers.show(flat);
@@ -5191,11 +5327,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private orderVehicle(record: VehicleRecord): void {
-    const order = this.vehiclesInPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
+    const { body } = record;
+    const inPlan = this.vehiclesInPlan;
+    const order = inPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
+    const glassOrder = inPlan ? PLAN_VEHICLE_GLASS_RENDER_ORDER : PART_RENDER_ORDER;
     this.showVehicleOnLevel(record);
-    record.group.traverse((object) => {
-      if (object instanceof Mesh) object.renderOrder = order;
-    });
+    for (let row = 0; row < body.meshCount; row++) {
+      const mesh = body.meshes[row];
+      if (mesh) mesh.renderOrder = isSeeThroughRow(mesh) ? glassOrder : order;
+    }
+    if (body.merged) body.merged.mesh.renderOrder = order;
   }
 
   needsFrame(): boolean {

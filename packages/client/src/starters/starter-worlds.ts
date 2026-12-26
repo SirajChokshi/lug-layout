@@ -88,6 +88,7 @@ export class StarterWorlds implements IStarterWorlds {
   private ready = false;
   private seenWorld = false;
   private worldId: string | null = null;
+  private download: Promise<unknown> | null = null;
 
   constructor(
     @inject(EDITOR)
@@ -113,12 +114,16 @@ export class StarterWorlds implements IStarterWorlds {
 
   show(): void {
     this.offer = "asked";
-    this.publish(this.state.shelf === "failed" ? { shelf: "unread", error: null } : {});
+    this.publish({
+      error: null,
+      blockedByUnsaved: null,
+      shelf: this.state.shelf === "failed" ? "unread" : this.state.shelf,
+    });
   }
 
   dismiss(): void {
     this.offer = "none";
-    this.publish({ error: null, blockedByUnsaved: null });
+    this.publish({ ...this.cancelDownload(), error: null, blockedByUnsaved: null });
   }
 
   prepare(): void {
@@ -126,13 +131,16 @@ export class StarterWorlds implements IStarterWorlds {
   }
 
   async open(id: string): Promise<boolean> {
-    if (this.state.opening !== null || !this.state.starters.some((s) => s.id === id)) return false;
+    const starter = this.state.starters.find((s) => s.id === id);
+    if (this.state.opening !== null || starter === undefined) return false;
     this.publish({ opening: id, error: null, blockedByUnsaved: null });
     this.prepare();
     let outcome: FileActionOutcome = "failed";
     let error: string | null = null;
     try {
-      outcome = await this.session.importWorldFiles(await this.filesOf(id));
+      const files = this.filesOf(id);
+      if (!(await this.stillWanted(files))) return false;
+      outcome = await this.session.importWorldFiles(await files, starter.name);
       if (outcome !== "done") {
         error = this.editor.snapshot().fileError ?? "the starter can't be opened";
       }
@@ -152,7 +160,9 @@ export class StarterWorlds implements IStarterWorlds {
   async discardUnsavedAndOpen(): Promise<boolean> {
     const blocked = this.state.blockedByUnsaved;
     if (blocked === null || this.state.opening !== null) return false;
-    if (!(await this.session.discardUnsavedEdits())) {
+    const discarded = await this.session.discardUnsavedEdits();
+    if (this.state.blockedByUnsaved !== blocked) return false;
+    if (!discarded) {
       this.publish({
         error: this.editor.snapshot().fileError ?? "the unsaved edits can't be discarded",
       });
@@ -161,9 +171,24 @@ export class StarterWorlds implements IStarterWorlds {
     return this.open(blocked.starter);
   }
 
+  private cancelDownload(): Pick<WelcomeView, "opening"> {
+    const opening = this.download === null ? this.state.opening : null;
+    this.download = null;
+    return { opening };
+  }
+
+  private async stillWanted(download: Promise<unknown>): Promise<boolean> {
+    this.download = download;
+    await Promise.allSettled([download]);
+    if (this.download !== download) return false;
+    this.download = null;
+    return true;
+  }
+
   private editorChanged(): void {
     const { status, world, readOnly, placements, track, unloaded } = this.editor.snapshot();
     this.ready = status === "ready" && world !== null;
+    const changed = this.ready && world !== null && (!this.seenWorld || world.id !== this.worldId);
     if (this.ready && world !== null) {
       const empty =
         placements === 0 &&
@@ -171,15 +196,26 @@ export class StarterWorlds implements IStarterWorlds {
         (track?.pieces ?? 0) === 0 &&
         this.plans.plans().length === 0;
       const opening = this.state.opening !== null;
-      if (!this.seenWorld || world.id !== this.worldId) {
+      if (!this.seenWorld) {
         this.seenWorld = true;
         this.worldId = world.id;
         if (!opening) this.offer = empty && !readOnly ? "emptyWorld" : "none";
+      } else if (world.id !== this.worldId) {
+        this.worldId = world.id;
+        if (!opening) this.offer = "none";
       } else if (!opening && this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }
     }
-    if (this.offered() !== this.state.open) this.publish({});
+    if (changed) {
+      if (this.download !== null) this.offer = "none";
+      this.publish({
+        ...this.cancelDownload(),
+        error: null,
+        blockedByUnsaved: null,
+        shelf: this.state.shelf === "failed" ? "unread" : this.state.shelf,
+      });
+    } else if (this.offered() !== this.state.open) this.publish({});
   }
 
   private offered(): boolean {

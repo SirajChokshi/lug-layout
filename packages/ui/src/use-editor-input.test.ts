@@ -8,6 +8,7 @@ import {
   PALETTE,
   PANEL_LAYOUT,
   PLAN_SERVICE,
+  CLUB_LIBRARY,
   SHOWCASE,
   type EditorOptions,
   type InputShell,
@@ -22,6 +23,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
 import { Menu } from "./menu.tsx";
+import { LAYOUT_ID } from "./skip-links.tsx";
 import { useEditorSnapshot } from "./use-editor.ts";
 import { useEditorInput } from "./use-editor-input.ts";
 
@@ -56,14 +58,16 @@ function services() {
     panels: container.get(PANEL_LAYOUT),
     plans: container.get(PLAN_SERVICE),
     outcomes: container.get(OUTCOMES),
+    club: container.get(CLUB_LIBRARY),
   };
 }
 
-function shellFor(onShellCommand: (id: ShellCommandId) => void): InputShell {
+function shellFor(onShellCommand: (id: ShellCommandId) => void, dev = false): InputShell {
   return {
     runShellCommand: onShellCommand,
     savePicture: () => {},
     overlayOpen: () => false,
+    devCommands: () => dev,
     closeOverlay: () => {},
     focusLayout: () => {},
   };
@@ -78,7 +82,7 @@ function Layout({
   readonly children?: ReactNode;
   readonly made?: ReturnType<typeof services>;
 }) {
-  const { editor, input, paletteDrag, thumbnails, showcase, panels, plans } = made;
+  const { editor, input, paletteDrag, thumbnails, showcase, panels, plans, club } = made;
   const shell = shellFor(onShellCommand);
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
@@ -89,6 +93,7 @@ function Layout({
       createElement(EditorCanvas, {
         editor,
         input,
+        club,
         showcase,
         paletteDrag,
         options: CANVAS_OPTIONS,
@@ -189,6 +194,18 @@ describe("editor keys and focused controls", () => {
     expect(opened).toEqual(["show-shortcuts", "open-palette"]);
   });
 
+  it.each([
+    { who: "a developer", dev: true, answers: 1 },
+    { who: "a builder", dev: false, answers: 0 },
+  ])("answers the detail and frame time keys only for a developer: $who", ({ dev, answers }) => {
+    const made = services();
+    render(createElement(Layout, { made }));
+    made.input.setShell(shellFor(() => {}, dev));
+
+    expect(refusalsFrom(made.outcomes, document.body, "l")).toBe(answers);
+    expect(refusalsFrom(made.outcomes, document.body, "m")).toBe(answers);
+  });
+
   it("lets a control reached from the keyboard keep the keys it acts on, and gives the layout every other key", () => {
     render(createElement(Layout, null, CONTROLS));
     const go = byRole("button", "Go");
@@ -237,6 +254,37 @@ describe("editor keys and focused controls", () => {
       checkboxEnter: 0,
       checkboxSpace: 0,
     });
+  });
+
+  it("closes an open menu on Escape or Tab when none of its items can be picked", async () => {
+    const user = userEvent.setup();
+    const item = { action: "undo", label: "Undo", disabled: true, onSelect: () => {} };
+    render(
+      createElement(
+        Layout,
+        null,
+        createElement(Menu, { key: "edit", label: "Edit", items: () => [item] }),
+      ),
+    );
+    await user.click(byRole("button", "Edit"));
+    const opened = screen.queryByRole("menu") !== null;
+    await user.keyboard("{Escape}");
+    expect({ opened, open: screen.queryByRole("menu") !== null }).toEqual({
+      opened: true,
+      open: false,
+    });
+
+    await user.click(byRole("button", "Edit"));
+    expect(screen.queryByRole("menu")).not.toBeNull();
+    await user.tab();
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    await user.click(byRole("button", "Edit"));
+    expect(screen.queryByRole("menu")).not.toBeNull();
+    document.getElementById(LAYOUT_ID)?.focus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(byRole("button", "Edit"));
   });
 
   it("gives Space and Enter back to the layout after a menu item is picked with the mouse, though focus returns to the menu's button", async () => {
@@ -307,6 +355,48 @@ describe("editor keys and focused controls", () => {
       tabbedBack: true,
       spaceAfterTab: false,
     });
+  });
+
+  it("leaves Enter to a focused swatch, track system or switch button instead of placing on the layout", () => {
+    const made = services();
+    render(
+      createElement(
+        Layout,
+        { made },
+        createElement(
+          "button",
+          { key: "red", type: "button", role: "radio", "aria-checked": false },
+          "Red",
+        ),
+        createElement(
+          "button",
+          { key: "follow", type: "button", role: "switch", "aria-checked": false },
+          "Follow the train",
+        ),
+      ),
+    );
+    const enterRefusals = (control: HTMLElement): number => {
+      control.focus();
+      return refusalsFrom(made.outcomes, control, "Enter");
+    };
+
+    expect({
+      layout: enterRefusals(canvas()),
+      radio: enterRefusals(byRole("radio", "Red")),
+      switch: enterRefusals(byRole("switch", "Follow the train")),
+    }).toEqual({ layout: 1, radio: 0, switch: 0 });
+  });
+
+  it("keeps undo and redo with nothing to undo from reaching the browser, which would edit the last text field, but leaves a field its own", () => {
+    render(createElement(Layout, null, CONTROLS));
+    const field = byRole("textbox", "X studs");
+    field.focus();
+
+    expect({
+      undo: press(canvas(), "z", { ctrlKey: true }),
+      redo: press(canvas(), "Z", { ctrlKey: true, shiftKey: true }),
+      undoInField: press(field, "z", { ctrlKey: true }),
+    }).toEqual({ undo: true, redo: true, undoInField: false });
   });
 
   it("leaves Enter to a button reached with Tab after it was clicked, though the page has run no timer since the click", () => {

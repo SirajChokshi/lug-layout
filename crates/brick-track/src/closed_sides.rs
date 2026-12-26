@@ -146,7 +146,7 @@ fn breaks_across(triangles: &[Flat], rectangle: Rectangle) -> Vec<ExactRational>
             keep(crossing(edge, other));
         }
     }
-    breaks.sort_by(ExactRational::compare);
+    brick_math::sort_by(&mut breaks, ExactRational::compare);
     breaks.dedup();
     breaks
 }
@@ -178,7 +178,7 @@ fn covered_at(triangles: &[Flat], u: &ExactRational, rectangle: Rectangle) -> bo
             [first, second]
         });
     }
-    spans.sort_by(|[a, _], [b, _]| a.compare(b));
+    brick_math::sort_by(&mut spans, |[a, _], [b, _]| a.compare(b));
     let mut reached = whole(rectangle.v0);
     let top = whole(rectangle.v1);
     for [from, to] in spans {

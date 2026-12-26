@@ -1,6 +1,7 @@
 import {
   MAIN_COLOR,
   UNCOUNTED_WHY_TEXT,
+  type IContributorRoster,
   colourLabel,
   partLabel,
   type BillOfMaterials,
@@ -8,11 +9,11 @@ import {
   type CatalogBom,
   type StickerFold,
   type IBomService,
-  type IContributorRoster,
   type IBomSource,
   type IPaletteThumbnails,
   type IPlanService,
   type IOwnedParts,
+  leftOutKey,
   type LeftOutLine,
   type PartNames,
   type PlacementRegion,
@@ -42,8 +43,8 @@ const PARTS_LIST_FLAGS: ReadonlyArray<CheckedRule> = ["trackMixedPower"];
 interface BomPanelProps {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
-  readonly source: IBomSource;
   readonly roster: IContributorRoster;
+  readonly source: IBomSource;
   readonly region?: PlacementRegion | null;
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
@@ -330,11 +331,12 @@ function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> 
 
 function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> }) {
   if (lines.length === 0) return null;
-  const one = lines.length === 1;
+  const pieces = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const one = pieces === 1;
   return (
-    <details className="bom-unloaded bom-left-out" data-left-out={lines.length} open>
+    <details className="bom-unloaded bom-left-out" data-left-out={pieces} open>
       <summary className="plan-errors">
-        {integer.format(lines.length)} {one ? "layout piece" : "layout pieces"} left out
+        {integer.format(pieces)} {one ? "layout piece" : "layout pieces"} left out
       </summary>
       <p>
         {one ? "A piece" : "Pieces"} of an imported layout couldn't be placed where the file puts{" "}
@@ -343,8 +345,8 @@ function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> })
       </p>
       <ul>
         {lines.map((line) => (
-          <li key={`${line.layout}-${line.name}-${line.reason}`} data-piece={line.name}>
-            {line.name} from {line.layout}: {line.reason}
+          <li key={leftOutKey(line)} data-piece={line.name}>
+            {integer.format(line.quantity)}× {line.name} from {line.layout}: {line.reason}
           </li>
         ))}
       </ul>
@@ -375,7 +377,10 @@ function UnmappedLines({
       </summary>
       <ul>
         {catalog.unmapped.map((line) => (
-          <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
+          <li
+            key={`${line.part}-${line.ldrawColor}-${line.expandedFrom ?? ""}`}
+            data-part={line.part}
+          >
             {line.quantity}× {partLabel(names, line.part)},{" "}
             {unmappedColourLabel(names, line.ldrawColor)}{" "}
             <span className="bom-meta">
@@ -405,8 +410,8 @@ function glanceText(bom: BillOfMaterials | null, error: string | null, updating:
 export function BomPanel({
   service,
   ownedParts,
-  source,
   roster,
+  source,
   region,
   selectionLabel,
   plans,
@@ -419,7 +424,9 @@ export function BomPanel({
   const offersBuilders = builders.length > 0;
   const [chosenKind, setScopeKind] = useState<PanelScope>(region ? "region" : "world");
   const scopeKind =
-    (chosenKind === "plan" && !plan) || (chosenKind === "builders" && !offersBuilders)
+    (chosenKind === "plan" && !plan) ||
+    (chosenKind === "selection" && selectionLabel === null) ||
+    (chosenKind === "builders" && !offersBuilders)
       ? "world"
       : chosenKind;
   const world = source.bomWorld();
@@ -437,7 +444,7 @@ export function BomPanel({
   const planVersion = usePlanVersion(plans);
   const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel, builder);
   const revision = `${source.bomRevision(byBuilder ? "builder" : scopeKind)} ${byBuilder ? `${planVersion} ${builders.map((found) => `${found.id}:${found.name}`).join(",")}` : ""}`;
-  const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0}`;
+  const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0} ${source.exportName()}`;
   const planId = plan?.id ?? null;
   const scope = useMemo(
     () => scopeOf(scopeKind, draft, planId, builder),
@@ -565,7 +572,7 @@ export function BomPanel({
         )}
         {byBuilder && builder === null && (
           <p className="bom-note">
-            Laid track and trains have no owner yet, so they are listed here with every model and
+            Trains have no owner yet, so they are listed here with every model, laid track piece and
             table nobody owns.
           </p>
         )}
@@ -748,7 +755,13 @@ export function BomPanel({
           </>
         )}
         {!byBuilder && (
-          <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+          <OwnVsBuy
+            service={service}
+            ownedParts={ownedParts}
+            roster={roster}
+            bom={bom}
+            stem={bom?.name ?? ""}
+          />
         )}
       </details>
     </section>

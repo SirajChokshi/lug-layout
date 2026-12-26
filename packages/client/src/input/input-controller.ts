@@ -101,6 +101,7 @@ export interface InputShell {
   runShellCommand(id: ShellCommandId): void;
   savePicture(scale: PictureScale): void;
   overlayOpen(): boolean;
+  devCommands(): boolean;
   closeOverlay(): void;
   focusLayout(focused?: () => void): void;
 }
@@ -354,7 +355,11 @@ export class InputController implements IInputController {
     if (key === ALT) return this.altPressed(press, typing);
     const overlay = this.shell?.overlayOpen() === true;
     const untouched = typing && focus.singleLine && !focus.inDialog && !focus.edited;
-    const match = commandForKey(press, typing, (id) => this.enabled(id), untouched);
+    const bound = commandForKey(press, typing, (id) => this.enabled(id), untouched);
+    const match =
+      bound !== null && (commandSpec(bound.id).dev !== true || this.shell?.devCommands() === true)
+        ? bound
+        : null;
     const spec = match === null ? null : commandSpec(match.id);
     const takes = this.editorTakes(focus, key);
     const panKey = key === SPACE && !typing && !overlay && takes;
@@ -382,7 +387,9 @@ export class InputController implements IInputController {
       if (!press.repeat) reportBlockedCommand(this.outcomes, match.id, block);
       return panKey || this.claims(focus, key, spec) ? "editor" : "native";
     }
-    this.runMatch(match, press.timeStampMs);
+    if (!(match.id === "draw-track" && this.editor.snapshot().mode === "track")) {
+      this.runMatch(match, press.timeStampMs);
+    }
     if (
       drivesHeldPart(match.id) &&
       focus.kind === "control" &&
@@ -595,6 +602,7 @@ export class InputController implements IInputController {
   private settleTouch(active: Drag): void {
     active.pending = false;
     if (active.kind !== "click" || this.playing() || this.viewing()) return;
+    this.editor.pointerMove(active.startNdcX, active.startNdcY);
     if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
   }
 
