@@ -97,7 +97,7 @@ export interface SmartParts {
   turnoutsAlong(placement: number): ReadonlyArray<SmartFit>;
   strokeLines(
     start: number,
-    asked: Omit<KernelStrokeLines, "frame" | "stroke" | "pieces">,
+    asked: Pick<KernelStrokeLines, "kind" | "fromArc" | "blockedArc" | "maxLengthLdu">,
     stroke: StrokePath,
     reachable: (placement: number) => boolean,
   ): KernelStrokeLine | null;
