@@ -3,7 +3,7 @@ import { Container } from "inversify";
 import { describe, expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EDITOR_CAMERA } from "../tokens.ts";
-import { boxInContext, type ScrollChoice, type WheelInput } from "./editor-camera.ts";
+import { boxInContext, type WheelInput } from "./editor-camera.ts";
 import { ViewRecordingBackend } from "./view-recording-backend.test-support.ts";
 
 const WIDTH_PX = 1280;
@@ -11,7 +11,6 @@ const HEIGHT_PX = 800;
 const SLOW_FRAME_MS = 1_000;
 const FLICK_STEPS_PX: ReadonlyArray<number> = [2, 5, 9, 14, 20, 28, 36, 30, 22, 15, 9, 4];
 const MOUSE_NOTCH_PX = 100;
-const DOM_DELTA_LINE = 1;
 const IDLE_FRAMES = 3;
 const GLIDE_FRAMES = 2;
 const DISTANCE_DIGITS = 9;
@@ -116,7 +115,6 @@ function wheel(patch: Partial<WheelInput>): WheelInput {
     deltaMode: 0,
     ctrlKey: false,
     altKey: false,
-    shiftKey: false,
     eventTimeMs: UNKNOWN_EVENT_TIME_MS,
     ndcX: 0,
     ndcY: 0,
@@ -165,29 +163,6 @@ describe("the editor camera's wheel", () => {
       ),
     }).toEqual({ notchTilts: true, zoomingTilts: true, panningTurns: true, distanceKept: true });
   });
-
-  it.each<ScrollChoice>(["auto", "zoom", "pan"])(
-    "pans on Shift and scroll with Scroll set to %s, for a mouse notch sent sideways, up or down, or in lines",
-    (scroll) => {
-      const { camera } = services();
-      camera.setScroll(scroll);
-      for (const notch of [
-        { deltaX: MOUSE_NOTCH_PX },
-        { deltaY: -MOUSE_NOTCH_PX },
-        { deltaX: 3, deltaMode: DOM_DELTA_LINE },
-      ]) {
-        const before = camera.savedView();
-        camera.wheel(wheel({ ...notch, shiftKey: true }), null);
-        settle(camera);
-        const after = camera.savedView();
-        expect({
-          distanceKept: after.distance === before.distance,
-          moved: after.targetX !== before.targetX || after.targetZ !== before.targetZ,
-        }).toEqual({ distanceKept: true, moved: true });
-      }
-      camera.setScroll("auto");
-    },
-  );
 
   it("zooms toward the surface it's given, which stays where it was on screen", () => {
     const { camera, backend } = services();
@@ -281,4 +256,40 @@ it("brings a low 3D view back to the opening pitch on Fit all, keeping its headi
     remembered: 0,
     backIn3d: opening,
   });
+});
+
+it("with reduced motion on, Frame selection and the switch to the 2D plan show their view on the very next frame, the same view the glide ends on", () => {
+  const box = { minX: 1_280, minY: 0, minZ: -6_400, maxX: 9_600, maxY: 480, maxZ: -2_560 };
+  const moves = {
+    frame: (camera: ReturnType<typeof editorCamera>) => camera.focus(box),
+    plan: (camera: ReturnType<typeof editorCamera>) => camera.setMode("plan"),
+  };
+  const shown = (move: keyof typeof moves, reduced: boolean) => {
+    const camera = editorCamera();
+    camera.frame(0);
+    camera.frame(SETTLED_MS);
+    camera.setReducedMotion(reduced);
+    moves[move](camera);
+    camera.frame(SETTLED_MS + FRAME_MS);
+    const nextFrame = camera.savedView();
+    const settledAtOnce = camera.glideSettled();
+    camera.frame(SETTLED_MS * 2);
+    return { nextFrame, settledAtOnce, landed: camera.savedView() };
+  };
+
+  for (const move of ["frame", "plan"] as const) {
+    const glided = shown(move, false);
+    const jumped = shown(move, true);
+
+    expect({ move, settledAtOnce: glided.settledAtOnce, moving: glided.nextFrame }).not.toEqual({
+      move,
+      settledAtOnce: true,
+      moving: glided.landed,
+    });
+    expect({ move, settledAtOnce: jumped.settledAtOnce, nextFrame: jumped.nextFrame }).toEqual({
+      move,
+      settledAtOnce: true,
+      nextFrame: glided.landed,
+    });
+  }
 });

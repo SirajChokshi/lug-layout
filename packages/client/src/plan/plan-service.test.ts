@@ -6,6 +6,7 @@ import {
   type RebaseEvent,
   type WorldBox,
 } from "@brr/render";
+import { lduFromMm } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import {
@@ -14,7 +15,6 @@ import {
   FACT_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
   FLAG_ROAD_PART_SKIPPED,
-  FLAG_TRACK_OFF_GRID,
   LABEL_AT,
   NO_MEETINGS,
   PlanDelta,
@@ -25,6 +25,7 @@ import {
   type RealElements,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { notMadeReach, planCoverage } from "./plan-coverage.ts";
@@ -50,6 +51,7 @@ class IssueBoxBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -67,6 +69,7 @@ class IssueBoxBackend implements ISceneBackend {
     this.issueBoxes = boxes;
   }
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -89,9 +92,12 @@ class IssueBoxBackend implements ISceneBackend {
   setFarModel(): void {}
 }
 
+const useTestEngine = await preloadedLayoutEngine();
+
 function planService() {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const backend = new IssueBoxBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   return { plans: container.get(PLAN_SERVICE), backend };
@@ -174,6 +180,7 @@ function carrier(id: number, x: number, minY: number) {
 it("counts raised track by the pieces the drawing reports raised, whatever the carrying model's box, and holds headroom at not checked there until a train has been measured", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
@@ -267,7 +274,6 @@ it("reads a user's modules on a table as buildable as planned with the aisle wid
 
   expect({
     modules: onATable(modules),
-    offGridTrack: onATable([myModule(1, 0, FLAG_TRACK_OFF_GRID)]),
     skippedRoad: onATable([myModule(1, 0, FLAG_ROAD_PART_SKIPPED)]),
     raisedWithNoTrain: onATable(modules, raiseTrack),
     raisedUnderAMeasuredTrain: onATable(modules, (plans) => {
@@ -286,7 +292,6 @@ it("reads a user's modules on a table as buildable as planned with the aisle wid
     ownTrack: onATable([{ ...myModule(1, 0), carried: { outlines: [], bodyBox: null } }]),
   }).toEqual({
     modules: { buildable: true, notMade: ["aisleWidth"] },
-    offGridTrack: { buildable: false, notMade: ["runFrameTrack", "aisleWidth"] },
     skippedRoad: { buildable: false, notMade: ["skippedRoadParts", "aisleWidth"] },
     raisedWithNoTrain: { buildable: false, notMade: ["headroom", "aisleWidth"] },
     raisedUnderAMeasuredTrain: { buildable: true, notMade: ["aisleWidth"] },
@@ -301,6 +306,7 @@ it("reads a user's modules on a table as buildable as planned with the aisle wid
 it("names a plan drawn with no plan active after the lowest plan number not in use, so deleting a plan never leaves two of one name", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const drawn = [0, 1, 2].map((i) => {
@@ -325,6 +331,26 @@ it("names a drawn aisle with the lowest number no aisle has, after the first of 
   expect(plans.plans()[0]?.footprint.aisles.map((aisle) => aisle.name)).toEqual([
     "Aisle 2",
     "Aisle 1",
+  ]);
+});
+
+it("a plan file added to a world keeps its name unless a plan there has it, and then takes a numbered copy of it", () => {
+  const { plans } = planService();
+  const { planId } = plans.drawTable(tableRectAt(0));
+  const first = plans.plans().find((plan) => plan.id === planId);
+  if (!first) throw new Error("the plan is gone");
+  const hall = { ...planRecord(first), name: "Club hall" };
+  plans.updatePlan(planId, { name: "Club hall" });
+
+  for (const record of [hall, hall, { ...hall, name: "Station yard" }]) {
+    plans.restore(plans.addition(record).after);
+  }
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual([
+    "Club hall",
+    "Club hall (2)",
+    "Club hall (3)",
+    "Station yard",
   ]);
 });
 
@@ -455,6 +481,25 @@ it("never calls my balloon loop's isolated mark stale while the plan can't be ch
       rows: [["trackReversing", "error"]],
     },
   });
+});
+
+it("gives my balloon loop the same reason outside any plan as inside one, without the isolated mark only a plan can hold", () => {
+  const { plans } = planService();
+  plans.apply(rebuiltWithTrackRow([], myBalloonLoop(MY_BALLOON)));
+  const outside = plans.sandboxIssues().map((issue) => issue.message);
+  const planId = plans.createPlan({
+    name: "Spare room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: -4,
+    originChunkZ: 0,
+  });
+  const inside = plans.issues(planId).map((issue) => issue.message);
+  const [reason = "", mark] = inside[0]?.split(" · ") ?? [];
+
+  expect(inside).toHaveLength(1);
+  expect(mark).toBeDefined();
+  expect(outside).toEqual([reason]);
 });
 
 it("measures a new plan's reach at 750 mm, keeps an opened plan file's own limit, shades the back of a 768 mm table beyond reach of a crew aisle, and adds the reach band once it's shown", () => {
@@ -608,7 +653,7 @@ it("adds each new table the size of the last, beside it in the room and clear of
   });
 });
 
-it("keeps a plan as large as its rooms when a smaller width is typed, and adds a table clear of an aisle", () => {
+it("keeps a plan as large as its rooms when a smaller width is typed, as no edit to undo, and adds a table clear of an aisle", () => {
   const { plans } = planService();
   const planId = plans.createPlan({
     name: "Two rooms",
@@ -633,15 +678,20 @@ it("keeps a plan as large as its rooms when a smaller width is typed, and adds a
     rect: { x: 1600, z: 0, width: 800, depth: 1600 },
     side: "crew",
   });
+  let edits = 0;
+  plans.onEdit(() => edits++);
   plans.updatePlan(planId, { roomWidthMm: 3200, roomDepthMm: 800 });
+  const editsTypingSmaller = edits;
   plans.addNextTable(planId);
   const footprint = plans.plans().find((plan) => plan.id === planId)?.footprint;
 
   expect({
     size: [footprint?.roomWidthMm, footprint?.roomDepthMm],
+    editsTypingSmaller,
     added: footprint?.tables.at(-1)?.rect,
   }).toEqual({
     size: [6400, 1600],
+    editsTypingSmaller: 0,
     added: { x: 0, z: 800, width: 1600, depth: 800 },
   });
 });
@@ -737,6 +787,94 @@ it("starts a plan's first table clear of a pillar at the room's corner when the 
   expect(tables?.map(({ rect }) => rect)).toEqual([{ x: 1024, z: 0, width: 2400, depth: 1200 }]);
 });
 
+it("adds a plan's first table as the club's own table type, at that type's size and height, and the next one beside it", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Club trestle",
+    widthMm: 1829,
+    depthMm: 762,
+    heightMm: 740,
+    owned: 4,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the club trestle type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 6000,
+    roomDepthMm: 6000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addNextTable(planId);
+  plans.addNextTable(planId);
+  const tables = plans.plans().find((plan) => plan.id === planId)?.footprint.tables;
+
+  expect(tables?.map(({ rect, heightMm, typeId }) => ({ ...rect, heightMm, typeId }))).toEqual([
+    { x: 0, z: 0, width: 1829, depth: 762, heightMm: 740, typeId: trestle.value },
+    { x: 1829, z: 0, width: 1829, depth: 762, heightMm: 740, typeId: trestle.value },
+  ]);
+});
+
+it("keeps tables that stand flush flush when their type's size is corrected, an L of them with a drawn table on its end included, and leaves a table standing apart where it was", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Club trestle",
+    widthMm: 1829,
+    depthMm: 762,
+    heightMm: 740,
+    owned: 5,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the club trestle type was refused");
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 8000,
+    roomDepthMm: 6000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  const placed = [
+    { x: 1829, z: 0, width: 1829, depth: 762 },
+    { x: 0, z: 0, width: 1829, depth: 762 },
+    { x: 2896, z: 762, width: 762, depth: 1829 },
+    { x: 0, z: 4000, width: 1829, depth: 762 },
+  ];
+  for (const { x, z, width, depth } of placed) {
+    plans.drawTable(
+      {
+        minX: lduFromMm(x),
+        minZ: lduFromMm(z),
+        maxX: lduFromMm(x + width),
+        maxZ: lduFromMm(z + depth),
+      },
+      trestle.value,
+    );
+  }
+  plans.addTable(planId, {
+    name: "Drawn",
+    rect: { x: 3658, z: 762, width: 600, depth: 800 },
+    heightMm: 740,
+  });
+  const rects = () =>
+    plans
+      .plans()
+      .find((plan) => plan.id === planId)
+      ?.footprint.tables.map(({ rect }) => rect);
+
+  plans.updateTableType(trestle.value, { widthMm: 1800, depthMm: 750 });
+  const narrowed = rects();
+  plans.updateTableType(trestle.value, { widthMm: 1829, depthMm: 762 });
+
+  expect(narrowed).toEqual([
+    { x: 1800, z: 0, width: 1800, depth: 750 },
+    { x: 0, z: 0, width: 1800, depth: 750 },
+    { x: 2850, z: 750, width: 750, depth: 1800 },
+    { x: 0, z: 4000, width: 1800, depth: 750 },
+    { x: 3600, z: 750, width: 600, depth: 800 },
+  ]);
+  expect(rects()).toEqual([...placed, { x: 3658, z: 762, width: 600, depth: 800 }]);
+});
+
 function tableRectAt(x: number) {
   return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
 }
@@ -744,6 +882,7 @@ function tableRectAt(x: number) {
 it("a plan file reopened after a table was removed numbers each table by the number in its name, and so does a table drawn next", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(tableRectAt(0));
@@ -771,6 +910,7 @@ it("a plan file reopened after a table was removed numbers each table by the num
 it("a table renamed to another number keeps an id of its own when another table is drawn next", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId, tableId } = plans.drawTable(tableRectAt(0));
@@ -788,6 +928,7 @@ it("a table renamed to another number keeps an id of its own when another table 
 it("a renamed table takes the number its new name carries, a custom name keeps a free number, and joined tables stay joined", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId, tableId: first } = plans.drawTable(tableRectAt(0));
@@ -815,6 +956,7 @@ it("a renamed table takes the number its new name carries, a custom name keeps a
 it("names a placement's never-produced pairs once the plan learns them, though its issues were already built", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(SCENE_BACKEND).toConstantValue(new IssueBoxBackend());
   const plans = container.get(PLAN_SERVICE);
   const { planId } = plans.drawTable(tableRectAt(0));

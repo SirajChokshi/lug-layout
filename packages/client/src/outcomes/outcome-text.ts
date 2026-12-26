@@ -46,7 +46,6 @@ const CHANGE_PHRASES: Readonly<Record<string, string>> = {
   [CHANGE.loopClosed]: "closed the loop",
 };
 
-const PIN_NOUN: readonly [string, string] = ["pin", "pins"];
 const OTHER_NOUN: readonly [string, string] = ["item", "items"];
 
 function counted(count: number, [one, many]: readonly [string, string]): string {
@@ -94,7 +93,6 @@ function changedSubjects(changes: ReadonlyArray<Change>): ChangedSubjects {
         add(removed, change.subject);
         break;
       case "extension":
-        if (change.code === CHANGE.pinned) break;
         for (const subject of change.subjects) add(primary, subject);
         break;
       case "joined":
@@ -130,10 +128,7 @@ function consequences(changes: ReadonlyArray<Change>): string[] {
   const phrases: string[] = [];
   for (const change of changes) {
     if (change.kind !== "extension") continue;
-    const phrase =
-      change.code === CHANGE.pinned
-        ? `joined with ${counted(change.subjects.length, PIN_NOUN)}`
-        : CHANGE_PHRASES[change.code];
+    const phrase = CHANGE_PHRASES[change.code];
     if (phrase !== undefined && !phrases.includes(phrase)) phrases.push(phrase);
   }
   return phrases;

@@ -11,8 +11,8 @@ import {
   OUTCOMES,
   PLAN_SERVICE,
   SHOWCASE,
+  TABLE_GROUND,
   TRAIN_PLAY,
-  VIEW_PREFERENCES_STORE,
 } from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
 
@@ -99,7 +99,6 @@ function wheelOf(deltaY: number): WheelInput {
     deltaMode: 0,
     ctrlKey: false,
     altKey: false,
-    shiftKey: false,
     eventTimeMs: WHEEL_EVENT_TIME_MS,
     ndcX: 0,
     ndcY: 0,
@@ -136,7 +135,7 @@ function zoomRig() {
       originChunkZ: 0,
     });
   }
-  const camera = new EditorCamera(new NoView(), plans, container.get(VIEW_PREFERENCES_STORE));
+  const camera = new EditorCamera(new NoView(), plans, container.get(TABLE_GROUND));
   camera.resize(WIDTH_PX, HEIGHT_PX);
   camera.lookAt(LAYOUT_MIDDLE_X, 0, false);
   const input = new InputController(

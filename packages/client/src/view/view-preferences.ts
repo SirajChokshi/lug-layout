@@ -1,18 +1,29 @@
 import { injectable } from "inversify";
-
-export type ScrollGesture = "zoom" | "pan";
-export type ScrollChoice = "auto" | ScrollGesture;
+import type { DisplayStyle } from "../ground/table-ground.ts";
 
 export interface ViewPreferences {
   readonly shadows: boolean | null;
-  readonly scroll: ScrollChoice | null;
+  readonly display: DisplayStyle | null;
 }
 
-const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null, scroll: null };
+const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null, display: null };
+const MAX_SRGB = 0xffffff;
+
+function readDisplay(raw: unknown): DisplayStyle | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const showStage = "showStage" in raw ? raw.showStage : null;
+  const skirt = "skirtSrgb" in raw ? raw.skirtSrgb : null;
+  if (typeof showStage !== "boolean") return null;
+  if (skirt === null) return { showStage, skirtSrgb: null };
+  if (typeof skirt !== "number" || !Number.isInteger(skirt) || skirt < 0 || skirt > MAX_SRGB) {
+    return null;
+  }
+  return { showStage, skirtSrgb: skirt };
+}
 
 export interface IViewPreferencesStore {
   load(): ViewPreferences;
-  save(changed: Partial<ViewPreferences>): void;
+  save(preferences: ViewPreferences): void;
 }
 
 const STORAGE_KEY = "brr.view";
@@ -26,11 +37,9 @@ function readViewPreferences(raw: string | null): ViewPreferences {
     return NO_VIEW_PREFERENCES;
   }
   if (typeof parsed !== "object" || parsed === null) return NO_VIEW_PREFERENCES;
-  const shadows = "shadows" in parsed ? parsed.shadows : null;
-  const scroll = "scroll" in parsed ? parsed.scroll : null;
   return {
-    shadows: typeof shadows === "boolean" ? shadows : null,
-    scroll: scroll === "auto" || scroll === "zoom" || scroll === "pan" ? scroll : null,
+    shadows: "shadows" in parsed && typeof parsed.shadows === "boolean" ? parsed.shadows : null,
+    display: "display" in parsed ? readDisplay(parsed.display) : null,
   };
 }
 
@@ -48,8 +57,7 @@ export class LocalStorageViewPreferencesStore implements IViewPreferencesStore {
     return readViewPreferences(storedViewPreferences());
   }
 
-  save(changed: Partial<ViewPreferences>): void {
-    const preferences = { ...this.load(), ...changed };
+  save(preferences: ViewPreferences): void {
     try {
       globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(preferences));
     } catch {

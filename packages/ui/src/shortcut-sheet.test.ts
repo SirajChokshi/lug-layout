@@ -26,7 +26,7 @@ it("lists the four directions of a move as one row, and the developer commands o
     farCursor: shown.get("Move the cursor 8 studs"),
     developerOnly: [...forDevelopers.keys()].filter((title) => !shown.has(title)),
   }).toEqual({
-    nudge: [["Nudge (with a selection)", "← → ↑ ↓"]],
+    nudge: [["Nudge", "← → ↑ ↓"]],
     farCursor: "Shift ← → ↑ ↓",
     developerOnly: ["Cycle detail tier", "Measure frame time"],
   });

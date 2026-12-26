@@ -5,7 +5,9 @@ export interface LibraryShelf {
   readonly label: string;
 }
 
-type ShelvedModel = Pick<BundleModelEntry, "set" | "vehicles" | "trackPieces">;
+export interface ShelvedModel extends Pick<BundleModelEntry, "vehicles" | "trackPieces"> {
+  readonly set?: { readonly theme?: ReadonlyArray<string> | undefined } | null | undefined;
+}
 
 const THEME_SHELF = "theme:";
 const STATIONS: LibraryShelf = { id: "stations", label: "Stations" };

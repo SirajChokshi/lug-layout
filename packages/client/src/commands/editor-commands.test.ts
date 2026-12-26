@@ -2,10 +2,14 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import type { EditorSnapshot } from "../edit/editor.ts";
+import type { TrackDragView } from "../edit/track-drag.ts";
+import type { TrackPieceView, TrackView } from "../edit/track-edit-session.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import { EDITOR } from "../tokens.ts";
 import {
   COMMANDS,
+  commandBlocker,
   commandEnabled,
   commandForKey,
   commandsForKey,
@@ -21,6 +25,10 @@ function press(key: string, held: Partial<Omit<KeyInput, "key">> = {}): KeyInput
 }
 
 const anyEnabled = (): boolean => true;
+
+function fromUntouchedField(key: string, held: Parameters<typeof press>[1] = {}): CommandId | null {
+  return commandForKey(press(key, held), true, anyEnabled, true)?.id ?? null;
+}
 const noneEnabled = (): boolean => false;
 const panOnly = (id: CommandId): boolean => id === "pan-left";
 
@@ -54,13 +62,6 @@ describe("shortcut map", () => {
       "]": ["select-next", "throttle-up"],
       "[": ["select-previous", "throttle-down"],
     });
-  });
-
-  it("says where each command on a shared arrow key works, except the cursor moves, which answer by default", () => {
-    const arrows = COMMANDS.filter((spec) => spec.keys.some(({ key }) => key.startsWith("Arrow")));
-    expect(
-      arrows.filter((spec) => spec.where === undefined).every(({ id }) => id.startsWith("cursor-")),
-    ).toBe(true);
   });
 
   it("routes a shared chord to the first command that would act, and to the first bound when none would", () => {
@@ -124,6 +125,21 @@ describe("shortcut map", () => {
     expect(commandForKey(press("/"), true, anyEnabled)).toBeNull();
   });
 
+  it("gives a field nobody has typed in undo and redo, and no other key", () => {
+    expect([
+      fromUntouchedField("z", { ctrlKey: true }),
+      fromUntouchedField("z", { ctrlKey: true, shiftKey: true }),
+      fromUntouchedField("y", { ctrlKey: true }),
+    ]).toEqual(["undo", "redo", "redo"]);
+    expect([
+      fromUntouchedField("a", { ctrlKey: true }),
+      fromUntouchedField("d", { ctrlKey: true }),
+      fromUntouchedField("s", { ctrlKey: true }),
+      fromUntouchedField("Backspace"),
+      fromUntouchedField("3"),
+    ]).toEqual([null, null, null, null, null]);
+  });
+
   it("still opens and closes the palette with Cmd+K or Ctrl+K from a field", () => {
     expect(commandForKey(press("k", { metaKey: true }), true, anyEnabled)?.id).toBe("open-palette");
     expect(commandForKey(press("k", { ctrlKey: true }), true, anyEnabled)?.id).toBe("open-palette");
@@ -162,10 +178,15 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     trainXLdu: 0,
     trainZLdu: 0,
     switches: [],
+    stations: [],
+    markingStations: false,
+    stationsNotice: null,
+    autopilot: "off",
     openEnds: 0,
     derailAtOpenEnds: false,
     camera: "follow",
     tick: 0,
+    routable: false,
     ...patch,
   };
 }
@@ -226,6 +247,7 @@ describe("play commands", () => {
       "lower-track",
       "raise-track-brick",
       "lower-track-brick",
+      "down-to-table",
       "delete",
       "clear-rulers",
       "select-all",
@@ -272,10 +294,13 @@ describe("file commands", () => {
     "show-starters",
     "import-model",
     "import-layout",
+    "open-club-folder",
     "import-bluebrick",
     "add-to-world",
     "import-world",
     "export-world",
+    "world-versions",
+    "open-plan",
   ];
   const ready: EditorSnapshot = {
     ...readyEditor(),
@@ -288,6 +313,7 @@ describe("file commands", () => {
       save: "saved",
       pinnedBundleVersion: "",
       openMs: 0,
+      newerStations: false,
     },
   };
   const live = (snapshot: EditorSnapshot, running?: PlaySnapshot): ReadonlyArray<CommandId> =>
@@ -296,15 +322,32 @@ describe("file commands", () => {
   it("opens no other world under a running train, but still exports the one it runs in", () => {
     expect([live(ready), live(ready, play({}))]).toEqual([
       FILE_COMMANDS,
-      ["import-model", "import-layout", "export-world"],
+      ["import-model", "import-layout", "open-club-folder", "export-world"],
     ]);
+  });
+
+  it("saves a plan file only while a plan is open, in a read-only tab and under a running train too", () => {
+    const planned = { ...ready, activePlan: "plan-1" };
+    expect([
+      commandEnabled("save-plan", ready),
+      commandEnabled("save-plan", planned),
+      commandEnabled("save-plan", { ...planned, readOnly: true }),
+      commandEnabled("save-plan", planned, play({})),
+    ]).toEqual([false, true, true, true]);
   });
 
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
     expect([live({ ...ready, storageError: "full" }), live({ ...ready, readOnly: true })]).toEqual([
-      FILE_COMMANDS.filter((id) => id !== "new-world" && id !== "open-world"),
       FILE_COMMANDS.filter(
-        (id) => id !== "import-model" && id !== "import-layout" && id !== "add-to-world",
+        (id) => id !== "new-world" && id !== "open-world" && id !== "world-versions",
+      ),
+      FILE_COMMANDS.filter(
+        (id) =>
+          id !== "import-model" &&
+          id !== "import-layout" &&
+          id !== "open-club-folder" &&
+          id !== "add-to-world" &&
+          id !== "open-plan",
       ),
     ]);
   });
@@ -339,4 +382,53 @@ describe("showcase view keys", () => {
       expect([acting(input, false), acting(input, true)]).toEqual([editing, showcase]);
     },
   );
+});
+
+const LAYING_ON: ReadonlyArray<CommandId> = [
+  "extend-straight",
+  "extend-right",
+  "extend-preview",
+  "extend-left",
+];
+
+function drawing(track: Partial<TrackView>): EditorSnapshot {
+  return {
+    ...readyEditor(),
+    mode: "track",
+    track: { openEnds: 0, held: null, drag: null, extend: null, ...track } as TrackView,
+  };
+}
+
+function answers(snapshot: EditorSnapshot): ReadonlyArray<string> {
+  return [
+    ...new Set(
+      LAYING_ON.map((id) => {
+        const block = commandBlocker(id, snapshot);
+        return block ? reasonText(block.reason) : "acts";
+      }),
+    ),
+  ];
+}
+
+describe("the keys that lay on from a track end", () => {
+  it("say what to do instead when there is no end to lay on from: start a line on a table with no open end, put a held piece down, finish a drag, and outside the track tool press T", () => {
+    expect({
+      noOpenEnd: answers(drawing({})),
+      holding: answers(drawing({ openEnds: 2, held: {} as TrackPieceView })),
+      dragging: answers(drawing({ openEnds: 2, drag: {} as TrackDragView })),
+      endsToPick: answers(drawing({ openEnds: 2 })),
+      selecting: answers({ ...drawing({ openEnds: 2 }), mode: "select" }),
+    }).toEqual({
+      noOpenEnd: [
+        "there's no open track end: drag across the table to lay track, or pick a track piece from the library",
+      ],
+      holding: ["put the held piece down first: press Esc"],
+      dragging: ["finish the drag first"],
+      endsToPick: [
+        "acts",
+        "drag across the table to lay track, or click an open end's arrow to extend it",
+      ],
+      selecting: ["no open track end is picked: press T and point at an end"],
+    });
+  });
 });

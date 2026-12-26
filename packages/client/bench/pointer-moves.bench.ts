@@ -37,6 +37,9 @@ import {
 import { chainedPoses } from "../src/connect/track-instances.test-support.ts";
 import { pose16, zeta16 } from "@brr/math";
 import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
+import { preloadedLayoutEngine } from "../src/layout/layout-engine.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const startersRoot = new URL("../../../../apps/web/starters/", import.meta.url);
 const FIXTURE_STARTER = "train-loop";
@@ -196,6 +199,7 @@ class AimedBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -209,6 +213,7 @@ class AimedBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -288,6 +293,7 @@ container.load(
     engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
   }),
 );
+useTestEngine(container);
 container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
 if (fixture) {
   const loader = container.get(PART_BUNDLE_LOADER);

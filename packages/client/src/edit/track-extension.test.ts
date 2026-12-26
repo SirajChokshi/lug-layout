@@ -26,6 +26,8 @@ function siteWithAKinkInTheMiddle(): ExtensionSite {
     pieceFit: unused,
     pieceLabel: unused,
     branchEnd: unused,
+    onSeam: unused,
+    descent: unused,
   };
 }
 

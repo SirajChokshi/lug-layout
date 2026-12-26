@@ -1,3 +1,4 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { describe, expect, it } from "vitest";
 import { lduFromMm } from "@brr/math";
 import { AISLE_SIDES, OBSTACLE_KINDS } from "@brr/schema/world";
@@ -17,6 +18,8 @@ import {
 import { MODEL_SEGMENT, PlanRows } from "./plan-rows.ts";
 import { seeded } from "../random.test-support.ts";
 
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 const CLASS_FLOOR = 500;
 const WITNESS_FAMILY = 50;
 const CERTIFIED_MAGNITUDE = 2 ** 1021;
@@ -84,7 +87,7 @@ function frameOf(fit: FitCase): ExactFrame {
 
 function decide(fit: FitCase, scratch: CoverageScratch): number {
   return uncoveredPieces(
-    coverageContext(fit.surfaces.map(rect), fit.reach),
+    coverageContext(fit.surfaces.map(rect), fit.reach, ON_KERNEL),
     boxRow(fit.box),
     0,
     scratch,
@@ -521,6 +524,102 @@ function placementBox(next: () => number, plan: PlanRegion): Rect {
   return [x, z, x + width, z + int(800)];
 }
 
+describe("an evicted cover set", () => {
+  it("is loaded again instead of reading as fitting", () => {
+    const kernel = freshLayoutKernel();
+    const coverage = coverageContext([{ minX: 0, minZ: 0, maxX: 100, maxZ: 100 }], 0, { kernel });
+    const scratch = new CoverageScratch();
+    const inside = Float64Array.of(10, 0, 10, 30, 24, 30);
+    const outside = Float64Array.of(200, 0, 200, 240, 24, 240);
+    expect(uncoveredPieces(coverage, inside, 0, scratch)).toBe(0);
+    for (let id = 1000; id < 1012; id++) {
+      const at = kernel.coverStage(4);
+      kernel.coverFloats().set([0, 0, 1, 1], at);
+      kernel.cover(0, id, 1, 0, false);
+    }
+    expect(uncoveredPieces(coverage, outside, 0, scratch)).toBe(1);
+    expect(uncoveredPieces(coverage, inside, 0, scratch)).toBe(0);
+  });
+});
+
+function footingInsideOverhangingBox(kernel: typeof layoutKernel): {
+  readonly ctx: ReturnType<typeof regionContext>;
+  readonly rows: PlanRows;
+  readonly row: number;
+} {
+  const plan: PlanRegion = {
+    id: "p",
+    name: "room",
+    originChunkX: 0,
+    originChunkZ: 0,
+    footprint: {
+      roomWidthMm: 2000,
+      roomDepthMm: 2000,
+      rooms: [],
+      tables: [
+        {
+          id: "t",
+          number: 1,
+          name: "t",
+          rect: { x: 0, z: 0, width: 1000, depth: 1000 },
+          heightMm: 750,
+        },
+      ],
+      obstacles: [],
+      aisles: [],
+    },
+    maxOverhangMm: 0,
+    maxReachMm: 700,
+  };
+  const ctx = regionContext(plan, { kernel });
+  const surface = ctx.coverage.surfaces[0];
+  if (surface === undefined) throw new Error("the plan has no table");
+  const rows = new PlanRows();
+  const row = rows.add(MODEL_SEGMENT, 0, 0);
+  const anchorX = surface.maxX - 20;
+  const anchorZ = (surface.minZ + surface.maxZ) / 2;
+  rows.box.set(boxRow([anchorX - 40, anchorZ - 20, anchorX + 40, anchorZ + 20]), row * BOX_STRIDE);
+  rows.labelA[row] = anchorX;
+  rows.labelB[row] = anchorZ;
+  rows.shape[row] = rows.shapes.intern({
+    footing: Float64Array.of(-30, -10, 10, 10),
+    occupancy: Float64Array.of(-40, -20, 40, 20),
+  });
+  return { ctx, rows, row };
+}
+
+describe("batched coverage of a model that carries track", () => {
+  it("judges the model's footing, not its bounding box", () => {
+    const { ctx, rows, row } = footingInsideOverhangingBox(layoutKernel);
+    rows.carried[row] = { outlines: [], bodyBox: null };
+    const plain = placementIssueCount(ctx, rows, row, new CoverageScratch());
+    const scratch = new CoverageScratch();
+    scratch.prefetch(ctx, rows);
+    try {
+      expect(placementIssueCount(ctx, rows, row, scratch)).toBe(plain);
+    } finally {
+      scratch.dropPrefetch();
+    }
+  });
+});
+
+describe("a prefetch the engine fails partway", () => {
+  it("leaves no answer behind for the next read of the row", () => {
+    const kernel = freshLayoutKernel();
+    const { ctx, rows, row } = footingInsideOverhangingBox(kernel);
+    const plain = placementIssueCount(ctx, rows, row, new CoverageScratch());
+    const cover = kernel.cover.bind(kernel);
+    kernel.cover = (op, set, count, by, regrow) => {
+      if (op === 8) throw new Error("the footing batch failed");
+      return cover(op, set, count, by, regrow);
+    };
+    const scratch = new CoverageScratch();
+    expect(() => scratch.prefetch(ctx, rows)).toThrow("the footing batch failed");
+    kernel.cover = cover;
+    expect(placementIssueCount(ctx, rows, row, scratch)).toBe(plain);
+  });
+});
+
 describe("placementIssueCount", () => {
   it(
     "counts exactly the issues placementIssues emits, for random regions and boxes",
@@ -530,7 +629,7 @@ describe("placementIssueCount", () => {
       let flagged = 0;
       for (let r = 0; r < 300; r++) {
         const plan = region(next);
-        const ctx = regionContext(plan);
+        const ctx = regionContext(plan, ON_KERNEL);
         for (let b = 0; b < 40; b++) {
           const box = placementBox(next, plan);
           const rows = new PlanRows();

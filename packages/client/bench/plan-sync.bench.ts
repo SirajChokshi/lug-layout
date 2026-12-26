@@ -1,7 +1,10 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
+  attachCoverage,
   CoverageScratch,
   emptyFacts,
+  outlinePlanFindings,
+  PLAN_MEETS_TABLE,
   FACT_OVERLAP_SEGMENT,
   FACT_OVERLAP_SOURCE,
   FACT_ROAD_JOINED,
@@ -28,6 +31,7 @@ import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { getHeapSpaceStatistics } from "node:v8";
 import { fitAllBox } from "../src/camera/editor-camera.ts";
+import { TWO_CHUNKS_SQUARE } from "../src/ground/table-ground.ts";
 import { overviewOf } from "../src/camera/overview.ts";
 import { mainThreadModules } from "../src/client.module.ts";
 import { TrackDrawing } from "../src/edit/track-drawing.ts";
@@ -48,6 +52,7 @@ import { ColorTable } from "../src/scene/viewer-scene.ts";
 import { layoutKernelForTests } from "../src/layout/layout-module.test-support.ts";
 import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
 
+const EMPTY_WORLD = { ...TWO_CHUNKS_SQUARE, minY: 0, maxY: 0 };
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
 
@@ -386,7 +391,7 @@ function build(
   region: NewPlan | null,
   backend: ISceneBackend = new RecordingBackend(),
 ): Built {
-  const plans = new PlanService(backend);
+  const plans = new PlanService(backend, { kernel });
   const delta = new PlanDelta();
   writeFullRebuild(delta, models, track);
   plans.apply(delta);
@@ -880,11 +885,22 @@ function outlineQueries(track: TrackDrawing): ReadonlyArray<OutlineQuery> {
     throw new Error("the loop's second piece isn't a 9V straight at a quarter-turn heading");
   }
   for (const { outline, rect, meets } of queries) {
-    if (outline.meetsOpenRect(rect, 0) !== meets) {
+    if (outlineMeetsTable(outline, rect) !== meets) {
       throw new Error(`an outline query of the bench didn't give ${meets}`);
     }
   }
   return queries;
+}
+
+const ON_KERNEL = { kernel };
+const tableCoverage = new Map<Float64Array, { surfaceEdges: Float64Array; reachLdu: number }>();
+const NO_SEAM_EDGES = new Float64Array(0);
+
+function outlineMeetsTable(outline: OutlineQuery["outline"], rect: Float64Array): boolean {
+  const coverage =
+    tableCoverage.get(rect) ?? attachCoverage({ surfaceEdges: rect, reachLdu: 0 }, ON_KERNEL);
+  tableCoverage.set(rect, coverage);
+  return (outlinePlanFindings(outline, coverage, NO_SEAM_EDGES) & PLAN_MEETS_TABLE) !== 0;
 }
 
 let outlineHits = 0;
@@ -896,7 +912,7 @@ function outlineScenario(name: string, queries: ReadonlyArray<OutlineQuery>): Sc
       for (let q = 0; q < queries.length; q++) {
         const query = queries[q];
         if (!query) continue;
-        if (query.outline.meetsOpenRect(query.rect, 0)) outlineHits++;
+        if (outlineMeetsTable(query.outline, query.rect)) outlineHits++;
       }
     },
     inverse: () => {
@@ -971,7 +987,7 @@ function carriedRunScenario(built: Built, run: BenchModel): Scenario {
 
 function outlineVariant(loaded: LoadedTrack, deltas: TrackDeltas): ProbeVariant {
   const track = loaded.drawing;
-  const plans = new PlanService(new RecordingBackend());
+  const plans = new PlanService(new RecordingBackend(), { kernel });
   const delta = new PlanDelta();
   writeFullRebuild(delta, [], track);
   plans.apply(delta);
@@ -990,11 +1006,11 @@ function outlineVariant(loaded: LoadedTrack, deltas: TrackDeltas): ProbeVariant 
       ...trackScenarios(built, deltas),
       carriedRunScenario(built, carriedRun(loaded)),
       outlineScenario(
-        "TrackOutline.meetsOpenRect, four rectangles against a curve at a 22.5° step: certified floats",
+        "layout engine table contact, four rectangles against a curve at a 22.5° step",
         queries.slice(0, 4),
       ),
       outlineScenario(
-        "TrackOutline.meetsOpenRect, four rectangles flush with or 1 LDU over a straight's edges: exact integers",
+        "layout engine table contact, four rectangles flush with or 1 LDU over a straight's edges",
         queries.slice(4),
       ),
     ],
@@ -1174,7 +1190,7 @@ async function readerCosts(ids: Ids, lines: string[]): Promise<void> {
     );
     lines.push(
       `| ${label} | fitAllBox(plans), the camera's fitAll | ${summary(
-        await measure(COST_WINDOWS, () => void fitAllBox(built.plans)),
+        await measure(COST_WINDOWS, () => void fitAllBox(built.plans, EMPTY_WORLD)),
       )} |`,
     );
   }
@@ -1216,7 +1232,7 @@ async function fallbackCosts(ids: Ids, lines: string[]): Promise<void> {
   const scratch = new CoverageScratch();
   for (const tables of FALLBACK_TABLES) {
     const region = fallbackRegion(tables);
-    const plans = new PlanService(new RecordingBackend());
+    const plans = new PlanService(new RecordingBackend(), { kernel });
     const planId = plans.createPlan({
       name: region.name,
       roomWidthMm: ROOM_MM,
@@ -1251,7 +1267,9 @@ async function fallbackCosts(ids: Ids, lines: string[]): Promise<void> {
       model.box.maxZ,
     );
     const fallbacks =
-      uncoveredPieces(regionContext(region).coverage, box, 0, scratch) === UNDECIDED ? 1 : 0;
+      uncoveredPieces(regionContext(region, { kernel }).coverage, box, 0, scratch) === UNDECIDED
+        ? 1
+        : 0;
     const delta = new PlanDelta();
     const one: PlanModelSource[] = [model];
     const add = (): void => {
@@ -1321,7 +1339,7 @@ async function trackIssueCosts(lines: string[]): Promise<void> {
       lift: [],
       lay: Array.from({ length: count }, (_, slot) => openStraight(straight, slot)),
     });
-    const plans = new PlanService(new RecordingBackend());
+    const plans = new PlanService(new RecordingBackend(), { kernel });
     const rowsOfStraights = Math.ceil((count + 1) / OPEN_STRAIGHTS_PER_ROW) + 1;
     const studMm = 8;
     const widthMm = Number(OPEN_STRAIGHT_PITCH.x) * (OPEN_STRAIGHTS_PER_ROW + 1) * studMm;
@@ -1569,7 +1587,7 @@ async function memoryPerRow(ids: Ids, lines: string[]): Promise<void> {
   const delta = new PlanDelta();
   writeFullRebuild(delta, models, null);
   const withDelta = await footprint();
-  const plans = new PlanService(new RecordingBackend());
+  const plans = new PlanService(new RecordingBackend(), { kernel });
   plans.apply(delta);
   const planId = plans.createPlan(tableRegion(ROOM_MM));
   plans.addTable(planId, fullTable);

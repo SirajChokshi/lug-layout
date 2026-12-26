@@ -1,4 +1,5 @@
 import {
+  LayerTable,
   numberedByName,
   type IsolatedLoop,
   type MarkedEnd,
@@ -277,12 +278,24 @@ function withPlanLayer(layers: ReadonlyArray<LayerRecordV2>): LayerRecordV2[] {
   return [layer, ...layers];
 }
 
+export function planLayerAdded(table: LayerTable): { table: LayerTable; id: number } | null {
+  if (table.layers.some(isPlanLayer)) return null;
+  const layers = withPlanLayer(table.layers);
+  const added = LayerTable.of(layers, "layers");
+  const id = layers[0]?.id;
+  return added.ok && id !== undefined ? { table: added.value, id } : null;
+}
+
 export function withPlanState(document: WorldDocument, state: PlanState): WorldDocument {
   const { plans: stored, activePlan: _storedActive, tableTypes: _storedTypes, ...kept } = document;
   const typed = state.tableTypes.length === 0 ? {} : { tableTypes: [...state.tableTypes] };
   if (state.regions.length === 0) return { ...kept, ...typed };
   const layers = withPlanLayer(document.layers);
-  const layer = stored?.[0]?.layer ?? layers.find(isPlanLayer)?.id ?? BASE_LAYER_ID;
+  const storedLayer = stored?.[0]?.layer;
+  const layer =
+    layers.find((row) => row.id === storedLayer && isPlanLayer(row))?.id ??
+    layers.find(isPlanLayer)?.id ??
+    BASE_LAYER_ID;
   const activePlan = state.regions.findIndex((region) => region.id === state.activePlanId);
   return {
     ...kept,

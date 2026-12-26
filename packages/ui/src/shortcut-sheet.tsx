@@ -31,10 +31,6 @@ function sheetRows(group: CommandGroup, dev: boolean): ReadonlyArray<SheetRow> {
   return rows;
 }
 
-function rowTitle({ rowTitle: title, title: own, where }: CommandSpec): string {
-  return where === undefined ? (title ?? own) : `${title ?? own} (${where})`;
-}
-
 export function ShortcutSheet({
   dev = false,
   onClose,
@@ -70,7 +66,7 @@ export function ShortcutSheet({
               <dl>
                 {sheetRows(group, dev).map(({ spec, more }) => (
                   <div key={spec.id} data-command={spec.id}>
-                    <dt>{rowTitle(spec)}</dt>
+                    <dt>{spec.rowTitle ?? spec.title}</dt>
                     <dd>
                       {more.length > 0 ? (
                         <DirectionKeys specs={[spec, ...more]} />

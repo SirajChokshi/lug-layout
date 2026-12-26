@@ -1,91 +1,16 @@
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
-import {
-  AXIS_FREE,
-  AXIS_NEG_X,
-  AXIS_NEG_Y,
-  AXIS_NEG_Z,
-  AXIS_POS_X,
-  AXIS_POS_Y,
-  AXIS_POS_Z,
-  GENDER_MALE,
-} from "./connector-table.ts";
-import {
-  CAP_FAR,
-  CAP_ROOT,
-  FINGER_RADIUS_UNSTATED,
-  SECTION_AXLE,
-  SECTION_FEMALE_FINGER,
-  SECTION_MALE_FINGER,
-  SECTION_ROUND,
-  SECTION_SQUARE,
-  type SnapShapes,
-} from "./snap-shapes.ts";
+import type { SnapShapes } from "./snap-shapes.ts";
+import { LayoutKernel } from "../layout-kernel.ts";
+import { AXIS_FREE, GENDER_MALE } from "./connector-table.ts";
 
-const MISFIT = 0;
-const LOOSE = 1;
-const TOUCHING = 2;
+const AXIS_SIGN = 1;
 const PAIR_KEY_SPAN = 2 ** 16;
 const NO_OFFSETS = new Int32Array(0);
-
-function inside(inner: number, outer: number): number {
-  if (inner < outer) return LOOSE;
-  return inner === outer ? TOUCHING : MISFIT;
-}
-
-function hasReading(code: number): boolean {
-  return code === SECTION_ROUND || code === SECTION_AXLE || code === SECTION_SQUARE;
-}
-
-function containment(
-  maleCode: number,
-  maleSize: number,
-  femaleCode: number,
-  femaleSize: number,
-): number {
-  const symmetric = hasReading(maleCode);
-  if (femaleCode === SECTION_AXLE) {
-    return maleCode === SECTION_AXLE ? inside(maleSize, femaleSize) : MISFIT;
-  }
-  if (femaleCode === SECTION_SQUARE) return symmetric ? inside(maleSize, femaleSize) : MISFIT;
-  if (femaleCode !== SECTION_ROUND || !symmetric) return MISFIT;
-  return maleCode === SECTION_SQUARE
-    ? inside(2 * maleSize * maleSize, femaleSize * femaleSize)
-    : inside(maleSize, femaleSize);
-}
-
-function interleaves(maleCode: number, femaleCode: number): boolean {
-  return (
-    (maleCode === SECTION_MALE_FINGER && femaleCode === SECTION_FEMALE_FINGER) ||
-    (maleCode === SECTION_FEMALE_FINGER && femaleCode === SECTION_MALE_FINGER)
-  );
-}
-
-function radiiAgree(maleRadius: number, femaleRadius: number): boolean {
-  return (
-    maleRadius === FINGER_RADIUS_UNSTATED ||
-    femaleRadius === FINGER_RADIUS_UNSTATED ||
-    maleRadius === femaleRadius
-  );
-}
-
-function locksRotation(maleCode: number, femaleCode: number): boolean {
-  return maleCode === femaleCode && maleCode !== SECTION_ROUND;
-}
+const SPAN_VALUES = 7;
+const SPAN_WORDS = 2 * SPAN_VALUES;
 
 function axisLine(axis: number): number {
-  switch (axis) {
-    case AXIS_POS_X:
-    case AXIS_NEG_X:
-      return AXIS_POS_X;
-    case AXIS_POS_Y:
-    case AXIS_NEG_Y:
-      return AXIS_POS_Y;
-    case AXIS_POS_Z:
-    case AXIS_NEG_Z:
-      return AXIS_POS_Z;
-    default:
-      return AXIS_FREE;
-  }
+  return axis === AXIS_FREE ? AXIS_FREE : axis & ~AXIS_SIGN;
 }
 
 export const SPAN_FROM = 0;
@@ -93,31 +18,48 @@ export const SPAN_TO = 1;
 export const SPAN_WIDEST = 2;
 export const SPAN_FLOATS = 3;
 
-function addRange(ranges: number[], from: number, to: number): void {
-  const last = ranges.length - 1;
-  if (last > 0 && (ranges[last] ?? 0) + 1 >= from) {
-    ranges[last] = Math.max(ranges[last] ?? 0, to);
-    return;
-  }
-  ranges.push(from, to);
-}
-
 export interface MateFreedom {
   readonly spins: boolean;
   readonly axis: number;
   readonly freeAboutVertical: boolean;
 }
 
+const bits = new Float64Array(1);
+const words = new Uint32Array(bits.buffer);
+
+function floatAt(out: Int32Array, at: number): number {
+  words[0] = out[at] ?? 0;
+  words[1] = out[at + 1] ?? 0;
+  return bits[0] ?? 0;
+}
+
 export class SnapMating {
   private readonly rangeMemo = new Map<number, Int32Array>();
+  private readonly widestMemo = new Map<number, number>();
+  private readonly answer = new Float64Array(SPAN_VALUES);
+  private readonly spanMemo = new Map<number, Float64Array>();
 
   constructor(readonly shapes: SnapShapes) {}
+
+  private ask(maleShape: number, femaleShape: number, offsetSixteenths: number): Int32Array {
+    const kernel = LayoutKernel.ofShapes(this.shapes);
+    kernel.mateShapes(this.shapes);
+    return kernel.modelMate(maleShape, femaleShape, offsetSixteenths);
+  }
+
+  private readSpan(out: Int32Array): number {
+    const at = 1 + 2 * (out[0] ?? 0);
+    for (let k = 0; k < SPAN_VALUES; k++) this.answer[k] = floatAt(out, at + 2 * k);
+    return at + SPAN_WORDS;
+  }
 
   ranges(maleShape: number, femaleShape: number): Int32Array {
     const key = maleShape * PAIR_KEY_SPAN + femaleShape;
     let ranges = this.rangeMemo.get(key);
     if (!ranges) {
-      ranges = this.engagedRanges(maleShape, femaleShape);
+      const out = this.ask(maleShape, femaleShape, 0);
+      const count = out[0] ?? 0;
+      ranges = count === 0 ? NO_OFFSETS : out.slice(1, 1 + 2 * count);
       this.rangeMemo.set(key, ranges);
     }
     return ranges;
@@ -138,13 +80,16 @@ export class SnapMating {
     offsetSixteenths: number,
     out: Float64Array,
   ): void {
-    const shapes = this.shapes;
-    const maleSixteenths = shapes.length(maleShape) * SIXTEENTHS_PER_LDU;
-    const femaleSixteenths = shapes.length(femaleShape) * SIXTEENTHS_PER_LDU;
+    const key = maleShape * PAIR_KEY_SPAN + femaleShape;
+    let limits = this.spanMemo.get(key);
+    if (!limits) {
+      this.readSpan(this.ask(maleShape, femaleShape, 0));
+      limits = Float64Array.of(this.answer[5] ?? 0, this.answer[6] ?? 0, this.answer[2] ?? 0);
+      this.spanMemo.set(key, limits);
+    }
     out[SPAN_FROM] = Math.max(0, offsetSixteenths);
-    out[SPAN_TO] = Math.min(maleSixteenths, offsetSixteenths + femaleSixteenths);
-    out[SPAN_WIDEST] =
-      Math.max(this.widestMale(maleShape), this.widestFemale(femaleShape)) * SIXTEENTHS_PER_LDU;
+    out[SPAN_TO] = Math.min(limits[0] ?? 0, offsetSixteenths + (limits[1] ?? 0));
+    out[SPAN_WIDEST] = limits[2] ?? 0;
   }
 
   freedom(
@@ -158,253 +103,23 @@ export class SnapMating {
         `shapes ${maleShape} and ${femaleShape} don't mate at offset ${offsetSixteenths}/${SIXTEENTHS_PER_LDU} LDU, so they have no freedom to report`,
       );
     }
-    const shapes = this.shapes;
-    let locked = false;
-    let inserted = false;
-    const offset = offsetSixteenths / SIXTEENTHS_PER_LDU;
-    this.overlaps(maleShape, femaleShape, offset, (m, f, shared) => {
-      if (shared === 0) return true;
-      inserted = true;
-      locked ||= locksRotation(shapes.maleCode(m), shapes.femaleCode(f));
-      return true;
-    });
-    return { spins: !locked, axis: axisLine(maleAxis), freeAboutVertical: !inserted };
+    const out = this.ask(maleShape, femaleShape, offsetSixteenths);
+    const at = this.readSpan(out);
+    return {
+      spins: out[at] === 1,
+      axis: axisLine(maleAxis),
+      freeAboutVertical: out[at + 1] === 1,
+    };
   }
 
   widest(shape: number, gender: number): number {
-    return gender === GENDER_MALE ? this.widestMale(shape) : this.widestFemale(shape);
-  }
-
-  private widestMale(shape: number): number {
-    const shapes = this.shapes;
-    const first = shapes.firstSection(shape);
-    let widest = 0;
-    for (let s = first; s < first + shapes.sectionCount(shape); s++) {
-      widest = Math.max(widest, shapes.maleSize(s));
+    const key = shape * 2 + (gender === GENDER_MALE ? 0 : 1);
+    let widest = this.widestMemo.get(key);
+    if (widest === undefined) {
+      this.readSpan(this.ask(shape, shape, 0));
+      widest = this.answer[gender === GENDER_MALE ? 3 : 4] ?? 0;
+      this.widestMemo.set(key, widest);
     }
     return widest;
-  }
-
-  private widestFemale(shape: number): number {
-    const shapes = this.shapes;
-    const first = shapes.firstSection(shape);
-    let widest = 0;
-    for (let s = first; s < first + shapes.sectionCount(shape); s++) {
-      widest = Math.max(widest, shapes.femaleSize(s));
-    }
-    return widest;
-  }
-
-  private engagedRanges(male: number, female: number): Int32Array {
-    const shapes = this.shapes;
-    if (shapes.group(male) !== shapes.group(female)) return NO_OFFSETS;
-    const maleLength = shapes.length(male);
-    const femaleLength = shapes.length(female);
-    const travel = (maleLength - femaleLength) * SIXTEENTHS_PER_LDU;
-    const threadable =
-      (shapes.caps(female) & CAP_FAR) === 0 || (shapes.caps(male) & CAP_ROOT) === 0;
-    const sliding = shapes.slides(male) || shapes.slides(female);
-    let low = 0;
-    let high = 0;
-    if (sliding || threadable) {
-      low = femaleLength <= maleLength ? 0 : Math.ceil(travel);
-      high = femaleLength <= maleLength ? Math.floor(travel) : 0;
-    }
-    const partway = sliding && threadable;
-    const events = this.events(male, female, low, high);
-    const ranges: number[] = [];
-    for (let i = 0; i < events.length; i++) {
-      const at = events[i] ?? 0;
-      if (this.engagedAt(male, female, at, low, high, partway)) addRange(ranges, at, at);
-      const next = events[i + 1];
-      if (next === undefined || next - at < 2) continue;
-      if (this.engagedAt(male, female, at + 1, low, high, partway)) {
-        addRange(ranges, at + 1, next - 1);
-      }
-    }
-    return ranges.length === 0 ? NO_OFFSETS : Int32Array.from(ranges);
-  }
-
-  private engagedAt(
-    male: number,
-    female: number,
-    sixteenths: number,
-    low: number,
-    high: number,
-    partway: boolean,
-  ): boolean {
-    const offset = sixteenths / SIXTEENTHS_PER_LDU;
-    if (!this.stopsAllow(male, female, offset) || !this.contains(male, female, offset))
-      return false;
-    if (partway || (sixteenths >= low && sixteenths <= high)) return true;
-    return this.seated(male, female, offset);
-  }
-
-  private events(male: number, female: number, low: number, high: number): number[] {
-    const shapes = this.shapes;
-    const events: number[] = [low, high];
-    let maleAt = 0;
-    for (let m = 0; m <= shapes.sectionCount(male); m++) {
-      if (m > 0) maleAt += shapes.span(shapes.firstSection(male) + m - 1);
-      let femaleAt = 0;
-      for (let f = 0; f <= shapes.sectionCount(female); f++) {
-        if (f > 0) femaleAt += shapes.span(shapes.firstSection(female) + f - 1);
-        const d = (maleAt - femaleAt) * SIXTEENTHS_PER_LDU;
-        events.push(Math.floor(d), Math.ceil(d));
-      }
-    }
-    events.sort((a, b) => a - b);
-    return events.filter((d, i) => i === 0 || d !== events[i - 1]);
-  }
-
-  private seated(male: number, female: number, offset: number): boolean {
-    const shapes = this.shapes;
-    const femaleFar = offset + shapes.length(female);
-    const maleLength = shapes.length(male);
-    if ((shapes.caps(female) & CAP_FAR) !== 0 && femaleFar <= maleLength) return true;
-    if ((shapes.caps(male) & CAP_FAR) !== 0 && femaleFar >= maleLength) return true;
-    return this.meetsBlockingSection(male, female, offset);
-  }
-
-  private meetsBlockingSection(male: number, female: number, offset: number): boolean {
-    const shapes = this.shapes;
-    let maleFrom = 0;
-    for (
-      let m = shapes.firstSection(male);
-      m < shapes.firstSection(male) + shapes.sectionCount(male);
-      m++
-    ) {
-      const maleTo = maleFrom + shapes.span(m);
-      let femaleFrom = offset;
-      for (
-        let f = shapes.firstSection(female);
-        f < shapes.firstSection(female) + shapes.sectionCount(female);
-        f++
-      ) {
-        const femaleTo = femaleFrom + shapes.span(f);
-        const meeting = maleTo === femaleFrom || femaleTo === maleFrom;
-        if (meeting && this.blocks(m, f, female, offset, maleFrom, maleTo)) return true;
-        femaleFrom = femaleTo;
-      }
-      maleFrom = maleTo;
-    }
-    return false;
-  }
-
-  private blocks(
-    m: number,
-    f: number,
-    female: number,
-    offset: number,
-    maleFrom: number,
-    maleTo: number,
-  ): boolean {
-    const shapes = this.shapes;
-    const code = shapes.maleCode(m);
-    if (!hasReading(code) || !hasReading(shapes.femaleCode(f))) return false;
-    if (
-      containment(code, shapes.maleSize(m), shapes.femaleCode(f), shapes.femaleSize(f)) === MISFIT
-    ) {
-      return true;
-    }
-    const relaxed = shapes.maleRelaxedSize(m);
-    return (
-      containment(code, relaxed, shapes.femaleCode(f), shapes.femaleSize(f)) === MISFIT &&
-      this.relaxedWithin(code, relaxed, female, offset, maleFrom, maleTo)
-    );
-  }
-
-  private relaxedWithin(
-    code: number,
-    relaxed: number,
-    female: number,
-    offset: number,
-    maleFrom: number,
-    maleTo: number,
-  ): boolean {
-    const shapes = this.shapes;
-    let femaleFrom = offset;
-    for (
-      let f = shapes.firstSection(female);
-      f < shapes.firstSection(female) + shapes.sectionCount(female);
-      f++
-    ) {
-      const femaleTo = femaleFrom + shapes.span(f);
-      const overlapping = Math.min(maleTo, femaleTo) - Math.max(maleFrom, femaleFrom) > 0;
-      if (
-        overlapping &&
-        containment(code, relaxed, shapes.femaleCode(f), shapes.femaleSize(f)) === MISFIT
-      ) {
-        return false;
-      }
-      femaleFrom = femaleTo;
-    }
-    return true;
-  }
-
-  private stopsAllow(male: number, female: number, offset: number): boolean {
-    const shapes = this.shapes;
-    const femaleFar = offset + shapes.length(female);
-    const maleLength = shapes.length(male);
-    if ((shapes.caps(male) & CAP_ROOT) !== 0 && offset < 0) return false;
-    if ((shapes.caps(female) & CAP_FAR) !== 0 && femaleFar < maleLength) return false;
-    return (shapes.caps(male) & CAP_FAR) === 0 || femaleFar <= maleLength;
-  }
-
-  private contains(male: number, female: number, offset: number): boolean {
-    let touched = false;
-    const comparesRadii = !this.shapes.grouped(male);
-    const fits = this.overlaps(male, female, offset, (m, f, shared) => {
-      const fit = this.fit(m, f, shared, comparesRadii);
-      touched ||= fit === TOUCHING;
-      return fit !== MISFIT;
-    });
-    return fits && touched;
-  }
-
-  private fit(m: number, f: number, shared: number, comparesRadii: boolean): number {
-    const shapes = this.shapes;
-    const maleCode = shapes.maleCode(m);
-    const femaleCode = shapes.femaleCode(f);
-    const maleSize = shapes.maleSize(m);
-    const femaleSize = shapes.femaleSize(f);
-    if (interleaves(maleCode, femaleCode)) {
-      const exact = shared === shapes.span(m) && shared === shapes.span(f);
-      const radii = !comparesRadii || radiiAgree(maleSize, femaleSize);
-      return exact && radii ? TOUCHING : MISFIT;
-    }
-    return containment(maleCode, maleSize, femaleCode, femaleSize);
-  }
-
-  private overlaps(
-    male: number,
-    female: number,
-    offset: number,
-    visit: (maleSection: number, femaleSection: number, shared: number) => boolean,
-  ): boolean {
-    const shapes = this.shapes;
-    let m = shapes.firstSection(male);
-    const maleEnd = m + shapes.sectionCount(male);
-    let f = shapes.firstSection(female);
-    const femaleEnd = f + shapes.sectionCount(female);
-    let maleFrom = 0;
-    let maleTo = shapes.span(m);
-    let femaleFrom = offset;
-    let femaleTo = offset + shapes.span(f);
-    while (m < maleEnd && f < femaleEnd) {
-      const shared = Math.min(maleTo, femaleTo) - Math.max(maleFrom, femaleFrom);
-      const degenerate = maleTo === maleFrom || femaleTo === femaleFrom;
-      if ((shared > 0 || (shared === 0 && degenerate)) && !visit(m, f, shared)) return false;
-      if (maleTo <= femaleTo) {
-        m++;
-        maleFrom = maleTo;
-        maleTo += shapes.span(m);
-      } else {
-        f++;
-        femaleFrom = femaleTo;
-        femaleTo += shapes.span(f);
-      }
-    }
-    return true;
   }
 }

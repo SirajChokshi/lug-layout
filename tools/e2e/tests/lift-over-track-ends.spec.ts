@@ -147,7 +147,7 @@ test("a model on its own baseplate takes the table plate a laid 9V end tongue re
   const overRoadway = await heldOffer(editor, roadModule.item, at(320), ROAD_ALONG_THE_TRACK);
   expect(overRoadway.lifts).toEqual([]);
   expect(overRoadway.shown).toContain(
-    "Can't replace the plates under it: Train Track 9V Straight would be left without support",
+    "Can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   );
 
   const wallModule = await editor.importModel(wall);

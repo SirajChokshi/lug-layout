@@ -1,5 +1,5 @@
 {
-  "protocol": { "version": 22 },
+  "protocol": { "version": 31 },
   "frame": { "headerLengthBytes": 4 },
   "namespace": { "shadow": "shadow:", "shadowPatch": "shadow-patch:" },
   "segment": { "source": "source", "io": "io", "bbm": "bbm", "drawn": "drawn", "piece": "piece" },
@@ -37,6 +37,12 @@
     "partCell": "partCell",
     "partInstance": "partInstance",
     "partBoxes": "partBoxes",
+    "partSurfaceVertices": "partSurfaceVertices",
+    "partSurfaceIndices": "partSurfaceIndices",
+    "partSurfaceMeshes": "partSurfaceMeshes",
+    "partSurfaceInstanceMesh": "partSurfaceInstanceMesh",
+    "partSurfaceInstanceMatrix": "partSurfaceInstanceMatrix",
+    "partAims": "partAims",
     "vehicleBody": "vehicleBody",
     "bogieInstances": "bogieInstances"
   }

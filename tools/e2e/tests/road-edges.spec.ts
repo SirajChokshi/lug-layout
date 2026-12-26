@@ -66,6 +66,7 @@ test("9V track drawn across a road plate lists a level crossing whose suggested 
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await editor.zoom(500);
   await editor.placeAt(SIX_STUD_STRAIGHT, { x: 0, z: 0 });
   await editor.choose(TRACK_ITEM);

@@ -21,6 +21,7 @@ export function shellModeOffered(mode: ShellMode, play: PlaySnapshot | undefined
 
 export function enterShellMode(
   mode: ShellMode,
+  from: ShellMode,
   editor: IEditor,
   camera: IEditorCamera,
   play: ITrainPlay,
@@ -32,6 +33,7 @@ export function enterShellMode(
   }
   play.stop();
   if (mode === "build") editor.setTableTool(false);
+  if (mode === "plan" && from !== "plan") editor.putDownTrack();
   camera.setMode(mode === "plan" ? "plan" : "orbit");
 }
 

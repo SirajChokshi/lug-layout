@@ -1,11 +1,81 @@
 import { EDITOR, EDITOR_CAMERA, mainThreadModules, type RoadIssueView } from "@brr/client";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
 import { RoadsPanel } from "./roads-panel.tsx";
 
 afterEach(cleanup);
+
+const DECK_STUDS = 32;
+const HALF_DECK_LDU = 320;
+
+function openEnds(item: string, topLdu: number): ReadonlyArray<RoadIssueView> {
+  return (["minZ", "maxZ"] as const).map((side) => ({
+    status: "open",
+    item,
+    side,
+    line: side === "minZ" ? -HALF_DECK_LDU : HALF_DECK_LDU,
+    from: -HALF_DECK_LDU,
+    to: HALF_DECK_LDU,
+    topLdu,
+    cells: DECK_STUDS,
+    frame: {
+      minX: -HALF_DECK_LDU,
+      minY: topLdu,
+      minZ: -HALF_DECK_LDU,
+      maxX: HALF_DECK_LDU,
+      maxY: topLdu + 8,
+      maxZ: HALF_DECK_LDU,
+    },
+  }));
+}
+
+function roadsPanel(): (
+  toLookAt: ReadonlyArray<RoadIssueView>,
+) => ReturnType<typeof createElement> {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const editor = container.get(EDITOR);
+  const camera = container.get(EDITOR_CAMERA);
+  const snapshot = editor.snapshot();
+  return (toLookAt) =>
+    createElement(RoadsPanel, {
+      editor,
+      camera,
+      snapshot: {
+        ...snapshot,
+        roads: { ...snapshot.roads, placements: 1, joinedCells: 1, toLookAt },
+      },
+    });
+}
+
+function listedEnds(): ReadonlyArray<string | null> {
+  return within(screen.getByRole("list", { name: "Open ends", hidden: true }))
+    .getAllByRole("listitem", { hidden: true })
+    .map((row) => row.querySelector("span")?.textContent ?? null);
+}
+
+it("lists only the road ends still on the table after two copies of a user's road deck stacked one above the other are deleted", () => {
+  const panel = roadsPanel();
+  const ground = openEnds("my road", 0);
+  const { rerender } = render(
+    panel([...openEnds("my deck", -80), ...openEnds("my deck", -160), ...ground]),
+  );
+  const stacked = listedEnds().length;
+  rerender(panel(ground));
+
+  expect({ stacked, left: listedEnds() }).toEqual({
+    stacked: 6,
+    left: ["Open end: my road, 32 studs", "Open end: my road, 32 studs"],
+  });
+});
 
 function issue(status: RoadIssueView["status"], line: number): RoadIssueView {
   const frame = { minX: 0, minY: 0, minZ: 0, maxX: 20, maxY: 8, maxZ: 20 };

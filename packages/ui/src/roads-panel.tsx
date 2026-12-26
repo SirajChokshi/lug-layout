@@ -86,11 +86,8 @@ function RoadIssues({
 }) {
   return (
     <ol className="road-issues" aria-label={label}>
-      {issues.map((issue) => (
-        <li
-          key={`${issue.item}-${issue.side}-${issue.line}-${issue.from}`}
-          data-status={issue.status}
-        >
+      {issues.map((issue, index) => (
+        <li key={index} data-status={issue.status}>
           <CueGlyph cue={EDGE_CUES[issue.status]} />
           <span>{issueText(snapshot, issue)}</span>
           <button type="button" onClick={() => camera.focus(issue.frame)}>

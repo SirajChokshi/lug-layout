@@ -5,8 +5,10 @@ import { describe, expect, it } from "vitest";
 import type { WheelInput } from "../camera/editor-camera.ts";
 import { safeInsets, type ScreenRect } from "../camera/safe-insets.ts";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EDITOR_CAMERA, INPUT_CONTROLLER, PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
-import type { PointerInput } from "./input-controller.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const WIDTH_PX = 1280;
 const HEIGHT_PX = 720;
@@ -26,7 +28,7 @@ const WIDE_LAYOUT_PANELS: ReadonlyArray<ScreenRect> = [
   { left: 0, top: 878, right: 1_600, bottom: 900 },
 ];
 const SKIRT_DROP_LDU = 4 * PLATE_LDU;
-const PAST_TABLE_Z = -2 * CHUNK_LDU;
+const PAST_TABLE_Z = -EMPTY_WORLD_TABLE_HALF_LDU - EMPTY_WORLD_TABLE_HALF_LDU / 4;
 const FAR_SAVED_DISTANCE_LDU = 200_000;
 const DRAWN_TABLE_LDU = {
   minX: -8 * CHUNK_LDU,
@@ -41,10 +43,7 @@ const CLUB_TABLE_LDU = {
   maxZ: (5 * CHUNK_LDU) / 2,
 };
 
-function services(
-  viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX },
-  tableTopY: number = TABLE_TOP_Y,
-) {
+function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -53,11 +52,12 @@ function services(
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   const backend = container.get(SCENE_BACKEND);
   backend.resize(viewport.widthPx, viewport.heightPx);
   const camera = container.get(EDITOR_CAMERA);
   camera.resize(viewport.widthPx, viewport.heightPx);
-  container.get(TABLE_GROUND).lay({ depthBelowTopLdu: -tableTopY });
+  container.get(TABLE_GROUND).lay({ depthBelowTopLdu: -TABLE_TOP_Y });
   const input = container.get(INPUT_CONTROLLER);
   let nowMs = 0;
   const settle = () => {
@@ -78,7 +78,6 @@ function services(
       deltaMode: 0,
       ctrlKey: false,
       altKey: false,
-      shiftKey: false,
       eventTimeMs: nowMs,
       ndcX,
       ndcY,
@@ -86,88 +85,53 @@ function services(
     input.wheel(event);
     settle();
   };
-  return { camera, input, ndcOf, scroll, settle, plans: container.get(PLAN_SERVICE) };
+  return {
+    camera,
+    ndcOf,
+    scroll,
+    settle,
+    plans: container.get(PLAN_SERVICE),
+    ground: container.get(TABLE_GROUND),
+  };
 }
 
 function onScreen([ndcX, ndcY]: readonly [number, number]): boolean {
   return Math.abs(ndcX) < 1 && Math.abs(ndcY) < 1;
 }
 
-interface Press {
-  readonly pointerId: number;
-  readonly touch?: boolean;
-  readonly button?: number;
-  readonly shiftKey?: boolean;
-}
-
-function pointerAt([ndcX, ndcY]: readonly [number, number], press: Press): PointerInput {
-  return {
-    touch: false,
-    button: 0,
-    shiftKey: false,
-    ctrlKey: false,
-    metaKey: false,
-    altKey: false,
-    timeStampMs: 0,
-    view: { left: 0, top: 0, right: WIDTH_PX, bottom: HEIGHT_PX },
-    ...press,
-    clientX: ((ndcX + 1) * WIDTH_PX) / 2,
-    clientY: ((1 - ndcY) * HEIGHT_PX) / 2,
-    ndcX,
-    ndcY,
-  };
-}
-
-describe("panning over a table top standing high above the ground", () => {
-  const RAISED_TOP_Y = 480;
-  const GRABBED = [40, RAISED_TOP_Y, 60] as const;
-  const DRAG_NDC = [0.24, -0.18] as const;
-  const DRAG_STEPS = 6;
-
-  it.each<[string, Press]>([
-    ["Shift-drag", { pointerId: 1, shiftKey: true }],
-    ["middle-drag", { pointerId: 1, button: 1 }],
-    ["Shift and right-drag", { pointerId: 1, button: 2, shiftKey: true }],
-  ])("%s keeps the grabbed point under the cursor", (_, press) => {
-    const { input, ndcOf } = services(undefined, RAISED_TOP_Y);
-    const start = ndcOf(...GRABBED);
-    input.pointerDown(pointerAt(start, press));
-    for (let step = 1; step <= DRAG_STEPS; step++) {
-      const share = step / DRAG_STEPS;
-      const at = [start[0] + DRAG_NDC[0] * share, start[1] + DRAG_NDC[1] * share] as const;
-      input.pointerMove(pointerAt(at, press));
-    }
-    const landed = ndcOf(...GRABBED);
-
-    expect(landed[0]).toBeCloseTo(start[0] + DRAG_NDC[0], 5);
-    expect(landed[1]).toBeCloseTo(start[1] + DRAG_NDC[1], 5);
-  });
-
-  it("two fingers keep the point between them there", () => {
-    const { input, ndcOf } = services(undefined, RAISED_TOP_Y);
-    const start = ndcOf(...GRABBED);
-    const fingers = [-0.1, 0.1].map((side, index) => ({
-      side,
-      press: { pointerId: index + 1, touch: true },
-    }));
-    const place = (share: number, send: (pointer: PointerInput) => void): void => {
-      for (const { side, press } of fingers) {
-        const at = [start[0] + side + DRAG_NDC[0] * share, start[1] + DRAG_NDC[1] * share] as const;
-        send(pointerAt(at, press));
-      }
-    };
-    place(0, (pointer) => input.pointerDown(pointer));
-    for (let step = 1; step <= DRAG_STEPS; step++) {
-      place(step / DRAG_STEPS, (pointer) => input.pointerMove(pointer));
-    }
-    const landed = ndcOf(...GRABBED);
-
-    expect(landed[0]).toBeCloseTo(start[0] + DRAG_NDC[0], 2);
-    expect(landed[1]).toBeCloseTo(start[1] + DRAG_NDC[1], 2);
-  });
-});
-
 describe("the wheel over the display table", () => {
+  it.each([
+    { widthPx: WIDTH_PX, heightPx: HEIGHT_PX },
+    { widthPx: 1_024, heightPx: 768 },
+    { widthPx: 393, heightPx: 852 },
+  ])(
+    "opens an empty world with the whole empty table on screen at $widthPx × $heightPx",
+    (viewport) => {
+      const { camera, ndcOf, ground } = services(viewport);
+      camera.restoreView(null);
+      const reach = EMPTY_WORLD_TABLE_HALF_LDU * 3;
+      ground.holdEmpty([{ minX: 0, minZ: 0, maxX: 2 * reach, maxZ: reach }]);
+      const stage = ground.emptyWorldStage();
+      const corners = [stage.minX, stage.maxX].flatMap((x) =>
+        [stage.minZ, stage.maxZ].map((z) => onScreen(ndcOf(x, TABLE_TOP_Y, z))),
+      );
+      const kept = camera.storedView();
+      const reopened = services(
+        viewport.heightPx > viewport.widthPx ? WIDE_LAYOUT : { widthPx: 393, heightPx: 852 },
+      );
+      reopened.ground.holdEmpty([{ minX: 0, minZ: 0, maxX: 2 * reach, maxZ: reach }]);
+      reopened.camera.restoreView(kept);
+      const reopenedCorners = [stage.minX, stage.maxX].flatMap((x) =>
+        [stage.minZ, stage.maxZ].map((z) => onScreen(reopened.ndcOf(x, TABLE_TOP_Y, z))),
+      );
+      expect(stage.maxX).toBeGreaterThan(reach);
+      expect({ corners, reopenedCorners }).toEqual({
+        corners: [true, true, true, true],
+        reopenedCorners: [true, true, true, true],
+      });
+    },
+  );
+
   it("zooms toward the table top under the pointer, which stays where it was on screen, and straight in about the view target over the skirt or the floor past the table", () => {
     const top = services();
     const onTop = [

@@ -115,7 +115,27 @@ struct Found {
     ends: Vec<PlacedEnd>,
     cylinders: Vec<Affine>,
     full_cylinders: Vec<Affine>,
+    cylinder_facings: Vec<Facing>,
+    full_facings: Vec<Facing>,
+    outward_cylinders: Vec<Affine>,
     malformed: Vec<MalformedGeometry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Facing {
+    Inward,
+    Outward,
+    Unknown,
+}
+
+impl Facing {
+    fn inverted(self, invert_next: bool) -> Facing {
+        match (self, invert_next) {
+            (Facing::Inward, true) => Facing::Outward,
+            (Facing::Outward, true) => Facing::Inward,
+            (facing, _) => facing,
+        }
+    }
 }
 
 fn open_cells(found: &Found, pieces: &PieceMap) -> Vec<(Option<Malformation>, Connector)> {
@@ -181,6 +201,45 @@ pub struct PrimitiveConnectors<'a, L: Library + ?Sized> {
     table: PrimitiveTable,
     found: HashMap<String, Rc<Found>>,
     numbering: PieceNumbering<'a, L>,
+}
+
+fn cylinder_facing<L: Library + ?Sized>(library: &L, path: &str) -> Facing {
+    let Some(source) = library.source(path) else {
+        return Facing::Unknown;
+    };
+    let parsed = ldraw::parse(source);
+    let mut certified = false;
+    let mut winding = ldraw::Winding::Ccw;
+    for line in &parsed.lines {
+        match line {
+            Line::Certify(w) => {
+                certified = true;
+                winding = *w;
+            }
+            Line::NoCertify => certified = false,
+            Line::SetWinding(w) => winding = *w,
+            Line::Triangle { .. } | Line::Quad { .. } => {
+                if !certified {
+                    return Facing::Unknown;
+                }
+                return match winding {
+                    ldraw::Winding::Ccw => Facing::Outward,
+                    ldraw::Winding::Cw => Facing::Inward,
+                };
+            }
+            Line::Subfile { .. } => {
+                if !certified {
+                    return Facing::Unknown;
+                }
+                return match winding {
+                    ldraw::Winding::Ccw => Facing::Outward,
+                    ldraw::Winding::Cw => Facing::Inward,
+                };
+            }
+            _ => {}
+        }
+    }
+    Facing::Unknown
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -293,7 +352,7 @@ fn drawn_runs(
             (high > low).then_some((low, high))
         })
         .collect();
-    pieces.sort_by(|p, q| p.0.total_cmp(&q.0));
+    brick_math::sort_by(&mut pieces, |p, q| p.0.total_cmp(&q.0));
     let mut runs: Vec<(f64, f64)> = Vec::new();
     for (low, high) in pieces {
         match runs.last_mut() {
@@ -374,6 +433,7 @@ enum Bore {
 struct Walls<'c> {
     cylinders: &'c [Affine],
     full: &'c [Affine],
+    outward: &'c [Affine],
 }
 
 fn bore(a: &PlacedEnd, b: &PlacedEnd, walls: Walls) -> Bore {
@@ -381,6 +441,9 @@ fn bore(a: &PlacedEnd, b: &PlacedEnd, walls: Walls) -> Bore {
     let span = span(a, b);
     let from = counterbore_depth(a);
     let to = span - counterbore_depth(b);
+    if !drawn_runs(a, walls.outward, a.end.bore_radius * scale, (from, to)).is_empty() {
+        return Bore::Undrawn;
+    }
     let bores = drawn_runs(a, walls.cylinders, a.end.bore_radius * scale, (from, to));
     if let [(low, high)] = bores.as_slice() {
         if *low <= from + COAXIAL_LDU && *high >= to - COAXIAL_LDU {
@@ -399,7 +462,7 @@ fn bore(a: &PlacedEnd, b: &PlacedEnd, walls: Walls) -> Bore {
     let mut runs: Vec<Run> = tagged(bores, a.end.bore_radius)
         .chain(tagged(counterbores, a.end.counterbore_radius))
         .collect();
-    runs.sort_by(|p, q| p.low.total_cmp(&q.low));
+    brick_math::sort_by(&mut runs, |p, q| p.low.total_cmp(&q.low));
     let bored = |sections: &[Section]| sections.iter().any(|s| s.radius == a.end.bore_radius);
     let (mut a_sections, a_reach, a_used) = chained(&runs, from, true);
     if a_reach >= to - COAXIAL_LDU && a_used == runs.len() {
@@ -446,7 +509,7 @@ enum Pairing {
         a_stop: Stop,
         b_stop: Stop,
     },
-    Undrawn(usize),
+    Undrawn(usize, usize),
     Unpaired(usize),
 }
 
@@ -494,7 +557,7 @@ fn pairings(ends: &[PlacedEnd], walls: Walls) -> Vec<Pairing> {
                 a_stop,
                 b_stop,
             },
-            Bore::Undrawn => Pairing::Undrawn(i),
+            Bore::Undrawn => Pairing::Undrawn(i, j),
         });
     }
     out
@@ -511,7 +574,7 @@ fn paired(
         match pairing {
             Pairing::Through(a, b, bore) => out.push(through(&ends[a], &ends[b], bore, pieces)),
             Pairing::Split { .. } => {}
-            Pairing::Undrawn(a) => issues.push(Issue::UndrawnHoleInterior {
+            Pairing::Undrawn(a, _) => issues.push(Issue::UndrawnHoleInterior {
                 primitive: ends[a].primitive.clone(),
                 origin: translation(&ends[a].placement),
             }),
@@ -531,6 +594,12 @@ pub enum InnerEnd {
 }
 
 #[derive(Clone, Debug)]
+pub struct HolePair {
+    pub ends: [SplitHole; 2],
+    pub split: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct SplitHole {
     pub primitive: String,
     pub mouth: Vec3,
@@ -538,6 +607,8 @@ pub struct SplitHole {
     pub into_gap: Vec3,
     pub gap: f64,
     pub bore_radius: f64,
+    pub counterbore: Section,
+    pub far: f64,
     bore: Section,
     sections: Vec<Section>,
     placement: Affine,
@@ -565,6 +636,12 @@ impl SplitHole {
             into_gap: along,
             gap,
             bore_radius: end.end.bore_radius * length(column(&end.placement, 0)),
+            counterbore: Section {
+                shape: SectionShape::Round,
+                radius: end.end.counterbore_radius * length(column(&end.placement, 0)),
+                length: counterbore_depth(end),
+            },
+            far: stop.depth + gap,
             bore: Section {
                 shape: SectionShape::Round,
                 radius: end.end.bore_radius,
@@ -578,6 +655,65 @@ impl SplitHole {
                 ],
             ),
             piece: pieces.piece(&end.trail),
+        }
+    }
+
+    pub fn measured(&self, sections: Vec<Section>, caps: Caps) -> Connector {
+        Connector {
+            source: Source::Inferred,
+            status: Status::Unverified,
+            id: None,
+            group: None,
+            shape: Shape::Cylinder {
+                gender: Gender::Female,
+                sections: merged(sections),
+                caps,
+                center: false,
+                slide: true,
+                scaling: Scaling::Fixed,
+            },
+            placement: self.placement,
+            grid: None,
+            pieces: vec![self.piece],
+        }
+    }
+
+    pub fn measured_through(&self, other: &SplitHole, between: Vec<Section>) -> Connector {
+        let along = self.into_gap;
+        let drawn_back: Vec<Section> = other.sections.iter().skip(1).rev().copied().collect();
+        let total: f64 = between.iter().chain(&drawn_back).map(|s| s.length).sum();
+        let span = self.counterbore.length + total + other.counterbore.length;
+        let middle = [0, 1, 2].map(|k| self.mouth[k] + along[k] * span / 2.0);
+        let mut placement = self.placement;
+        placement.m[3] = middle[0];
+        placement.m[7] = middle[1];
+        placement.m[11] = middle[2];
+        let back = Section {
+            shape: SectionShape::Round,
+            radius: other.counterbore.radius,
+            length: other.counterbore.length,
+        };
+        Connector {
+            source: Source::Inferred,
+            status: Status::Unverified,
+            id: None,
+            group: None,
+            shape: Shape::Cylinder {
+                gender: Gender::Female,
+                sections: merged(
+                    std::iter::once(self.counterbore)
+                        .chain(between)
+                        .chain(drawn_back)
+                        .chain(std::iter::once(back)),
+                ),
+                caps: Caps::None,
+                center: true,
+                slide: true,
+                scaling: Scaling::Fixed,
+            },
+            placement,
+            grid: None,
+            pieces: joined_pieces(&[self.piece], &[other.piece]),
         }
     }
 
@@ -657,10 +793,22 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         let cylinders: Vec<Affine> = found
             .cylinders
             .iter()
-            .filter(|cylinder| kept(unplaceable(&cylinder.m)))
-            .copied()
+            .zip(&found.cylinder_facings)
+            .filter(|(cylinder, facing)| {
+                kept(unplaceable(&cylinder.m)) && **facing != Facing::Outward
+            })
+            .map(|(cylinder, _)| *cylinder)
             .collect();
-        let full = placeable(&found.full_cylinders);
+        let full: Vec<Affine> = found
+            .full_cylinders
+            .iter()
+            .zip(&found.full_facings)
+            .filter(|(cylinder, facing)| {
+                unplaceable(&cylinder.m).is_none() && **facing != Facing::Outward
+            })
+            .map(|(cylinder, _)| *cylinder)
+            .collect();
+        let outward = placeable(&found.outward_cylinders);
         for (finding, _) in open_cells(&found, &pieces) {
             kept(finding);
         }
@@ -668,6 +816,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         let walls = Walls {
             cylinders: &cylinders,
             full: &full,
+            outward: &outward,
         };
         raw.extend(paired(&ends, walls, &pieces, &mut issues));
         let connectors = raw
@@ -679,7 +828,7 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         (connectors, issues)
     }
 
-    pub fn split_holes(&mut self, path: &str) -> Vec<SplitHole> {
+    pub fn unresolved_pairs(&mut self, path: &str) -> Vec<HolePair> {
         let found = self.find(path, 0);
         let pieces = self.numbering.map(path);
         let ends: Vec<PlacedEnd> = found
@@ -688,15 +837,37 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
             .filter(|end| unplaceable(&end.placement.m).is_none())
             .cloned()
             .collect();
-        let cylinders = placeable(&found.cylinders);
-        let full = placeable(&found.full_cylinders);
+        let cylinders: Vec<Affine> = found
+            .cylinders
+            .iter()
+            .zip(&found.cylinder_facings)
+            .filter(|(cylinder, facing)| {
+                unplaceable(&cylinder.m).is_none() && **facing != Facing::Outward
+            })
+            .map(|(cylinder, _)| *cylinder)
+            .collect();
+        let full: Vec<Affine> = found
+            .full_cylinders
+            .iter()
+            .zip(&found.full_facings)
+            .filter(|(cylinder, facing)| {
+                unplaceable(&cylinder.m).is_none() && **facing != Facing::Outward
+            })
+            .map(|(cylinder, _)| *cylinder)
+            .collect();
+        let outward = placeable(&found.outward_cylinders);
         let walls = Walls {
             cylinders: &cylinders,
             full: &full,
+            outward: &outward,
+        };
+        let mouth_only = |end: &PlacedEnd| Stop {
+            sections: Vec::new(),
+            depth: counterbore_depth(end),
         };
         pairings(&ends, walls)
             .into_iter()
-            .flat_map(|pairing| match pairing {
+            .filter_map(|pairing| match pairing {
                 Pairing::Split {
                     a,
                     b,
@@ -704,12 +875,26 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     b_stop,
                 } => {
                     let gap = span(&ends[a], &ends[b]) - a_stop.depth - b_stop.depth;
-                    vec![
-                        SplitHole::of(&ends[a], a_stop, gap, &pieces),
-                        SplitHole::of(&ends[b], b_stop, gap, &pieces),
-                    ]
+                    Some(HolePair {
+                        ends: [
+                            SplitHole::of(&ends[a], a_stop, gap, &pieces),
+                            SplitHole::of(&ends[b], b_stop, gap, &pieces),
+                        ],
+                        split: true,
+                    })
                 }
-                _ => Vec::new(),
+                Pairing::Undrawn(a, b) => {
+                    let (a, b) = (&ends[a], &ends[b]);
+                    let gap = span(a, b) - counterbore_depth(a) - counterbore_depth(b);
+                    Some(HolePair {
+                        ends: [
+                            SplitHole::of(a, mouth_only(a), gap, &pieces),
+                            SplitHole::of(b, mouth_only(b), gap, &pieces),
+                        ],
+                        split: false,
+                    })
+                }
+                _ => None,
             })
             .collect()
     }
@@ -735,13 +920,32 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     record(&mut out.malformed, path, Malformation::Unparsed);
                 }
                 let mut next_ordinal: u32 = 0;
+                let mut certified = false;
+                let mut invert_next = false;
                 for line in parsed.lines {
+                    match line {
+                        Line::Certify(_) => {
+                            certified = true;
+                            continue;
+                        }
+                        Line::NoCertify => {
+                            certified = false;
+                            continue;
+                        }
+                        Line::InvertNext => {
+                            invert_next = true;
+                            continue;
+                        }
+                        _ => {}
+                    }
                     let Line::Subfile {
                         matrix, reference, ..
                     } = line
                     else {
                         continue;
                     };
+                    let inverted = invert_next;
+                    invert_next = false;
                     let ordinal = next_ordinal;
                     next_ordinal += 1;
                     if non_finite(&matrix.m) {
@@ -763,8 +967,18 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     }
                     if is_cylinder_primitive(&child) {
                         out.cylinders.push(matrix);
+                        let facing = if certified && is_full_cylinder_primitive(&child) {
+                            cylinder_facing(self.library, &child).inverted(inverted)
+                        } else {
+                            Facing::Unknown
+                        };
                         if is_full_cylinder_primitive(&child) {
                             out.full_cylinders.push(matrix);
+                            out.full_facings.push(facing);
+                        }
+                        out.cylinder_facings.push(facing);
+                        if facing == Facing::Outward {
+                            out.outward_cylinders.push(matrix);
                         }
                         continue;
                     }
@@ -795,6 +1009,22 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                         .extend(inner.cylinders.iter().map(|c| matrix.then(c)));
                     out.full_cylinders
                         .extend(inner.full_cylinders.iter().map(|c| matrix.then(c)));
+                    let through = |facing: Facing| {
+                        if certified {
+                            facing.inverted(inverted)
+                        } else {
+                            Facing::Unknown
+                        }
+                    };
+                    out.full_facings
+                        .extend(inner.full_facings.iter().map(|&facing| through(facing)));
+                    for (c, facing) in inner.cylinders.iter().zip(&inner.cylinder_facings) {
+                        let facing = through(*facing);
+                        out.cylinder_facings.push(facing);
+                        if facing == Facing::Outward {
+                            out.outward_cylinders.push(matrix.then(c));
+                        }
+                    }
                     for found in &inner.malformed {
                         record(&mut out.malformed, &found.file, found.malformation);
                     }

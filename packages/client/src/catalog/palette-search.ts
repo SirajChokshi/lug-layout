@@ -1,5 +1,9 @@
 import { inject, injectable } from "inversify";
-import type { CatalogItemView, SkippedCatalogModel } from "./placeable-catalog.ts";
+import type {
+  CatalogColorView,
+  CatalogItemView,
+  SkippedCatalogModel,
+} from "./placeable-catalog.ts";
 import { idleTime } from "../edit/idle-time.ts";
 import {
   CATALOG_SEARCH,
@@ -15,6 +19,7 @@ import { rankedRows, type CatalogRow, type RankedItem as PaletteRow } from "./ca
 import type { ILibraryFilterStore, LibraryFilters } from "./library-filters.ts";
 import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
+import type { LibraryPartShelf } from "./library-part-index.ts";
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
 import { ANY_OMR_SET, type OmrSetFilter } from "./omr-set-index.ts";
@@ -54,6 +59,10 @@ export interface PaletteShelf {
   readonly unplaceable: ReadonlyArray<SkippedCatalogModel>;
 }
 
+export interface PalettePartShelf extends LibraryPartShelf {
+  readonly colors: PaletteColors;
+}
+
 export interface PaletteSection {
   readonly category: PaletteCategory;
   readonly colors: PaletteColors;
@@ -82,6 +91,8 @@ export interface PaletteSearchSnapshot {
   readonly hits: ReadonlyArray<PaletteRow>;
   readonly unplaceable: ReadonlyArray<SkippedCatalogModel>;
   readonly ranked: ReadonlyArray<CatalogRow>;
+  readonly colors: PaletteColors;
+  readonly partShelves: ReadonlyArray<PalettePartShelf>;
   readonly elsewhereRows: ReadonlyArray<ElsewhereMatches>;
   readonly counts: ReadonlyMap<PaletteTab, number>;
   readonly elsewhere: ReadonlyArray<PaletteTab>;
@@ -211,6 +222,43 @@ function shelves(
     rows: rows.filter((row) => shelfOf(row.entry.items[0]).id === shelf.id),
     unplaceable: skipped.filter((model) => shelfOf(model.item).id === shelf.id),
   }));
+}
+
+const shelfChoices = new WeakMap<object, ReadonlyArray<PaletteColorChoice>>();
+
+function offeredColors(
+  choices: ReadonlyArray<PaletteColorChoice>,
+  color: number | null,
+): PaletteColors {
+  return { choices, current: choices.some((choice) => choice.color.code === color) ? color : null };
+}
+
+function shelfColorChoices(
+  index: PaletteIndex,
+  shelf: LibraryPartShelf,
+): ReadonlyArray<PaletteColorChoice> {
+  const cached = shelfChoices.get(shelf.parts);
+  if (cached) return cached;
+  const choices = index.colorChoices(shelf.parts.map((part) => part.colors));
+  shelfChoices.set(shelf.parts, choices);
+  return choices;
+}
+
+function rankedColors(row: CatalogRow): ReadonlyArray<Iterable<CatalogColorView | null>> {
+  switch (row.kind) {
+    case "item":
+      return [row.row.items.map((item) => item.color)];
+    case "part":
+      return [row.hit.colors];
+    case "unplaceable":
+    case "assembly":
+    case "set":
+      return [];
+    default: {
+      const unhandled: never = row;
+      throw new Error(`unhandled catalog row ${String(unhandled)}`);
+    }
+  }
 }
 
 function section(
@@ -395,7 +443,7 @@ export class PaletteSearch implements IPaletteSearch {
     const filter = paletteFilter(tab);
     const libraryView = this.library.view();
     const results = paletteResults(index, parsed, filter, this.catalogSearch.view(), {
-      entryOfPart: catalog.laidParts,
+      entryOfPart: catalog.rowOfPart,
       hits: libraryView.query === parsed.text ? libraryView.offered : [],
     });
     const searching = !parsed.isEmpty;
@@ -525,6 +573,20 @@ export class PaletteSearch implements IPaletteSearch {
       hits: rows.map(({ row }) => row),
       unplaceable: unplaceableHere,
       ranked,
+      colors: offeredColors(
+        index.colorChoices(
+          searching || browsingSets
+            ? ranked.flatMap(rankedColors)
+            : rows.map(({ row }) => row.items.map((item) => item.color)),
+        ),
+        color,
+      ),
+      partShelves: listsLibraryParts(tab)
+        ? libraryView.shelves.map((shelf) => ({
+            ...shelf,
+            colors: offeredColors(shelfColorChoices(index, shelf), color),
+          }))
+        : [],
       elsewhereRows,
       counts,
       elsewhere: searching && !listsOwn ? tabsMatching(counts, tab) : [],
