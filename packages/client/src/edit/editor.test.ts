@@ -13629,6 +13629,41 @@ it("exports the layout as it stood when the export began, though a placement is 
   expect(text.split(/\r?\n/u).filter((line) => /^1 .*\b3811\.dat$/u.test(line))).toHaveLength(2);
 }, 120_000);
 
+it("exports the layout under its own name, though another world opens while the export waits", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  expect(await editor.newWorld("Goods yard")).toBe(true);
+  const place = settledPlacer(editor, backend);
+  await place(BASEPLATE, 0, 0);
+  const model = await importUserFile(
+    editor,
+    "my-goods-shed.mpd",
+    userFileWithOwnPart("my-goods-shed.mpd", CC_BY_4),
+  );
+  await place(model, 0, 0);
+  editor.chooseItem(null);
+
+  const opening = editor.newWorld("Empty table");
+  const exported = await editor.exportLdraw();
+  expect(await opening).toBe(true);
+  const text = new TextDecoder().decode(exported.bytes);
+  expect({
+    open: editor.snapshot().world?.name,
+    file: exported.fileName,
+    baseplates: text.split(/\r?\n/u).filter((line) => /^1 .*\b3811\.dat$/u.test(line)).length,
+    credited: text.includes(importedSha256(model)),
+    told: container
+      .get(OUTCOMES)
+      .recent()
+      .flatMap(({ text: { headline } }) => (headline.startsWith("Exported ") ? [headline] : [])),
+  }).toEqual({
+    open: "Empty table",
+    file: "Goods-yard.mpd",
+    baseplates: 1,
+    credited: true,
+    told: ['Exported "Goods yard" to Goods-yard.mpd'],
+  });
+}, 120_000);
+
 it("exports a model whose file opens with a preamble and a frame that seats a part off the grid, on two layers, and reopens both layers with every part where it was", async () => {
   const { editor, backend, catalog, container } = await startImportingEditor();
   const layers = container.get(LAYER_SERVICE);
