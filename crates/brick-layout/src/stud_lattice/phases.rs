@@ -1,5 +1,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use rustc_hash::FxHashMap;
+
 use super::connectors::StudConnectors;
 use crate::turn::QuarterTurn;
 use crate::units::{stud_phase, STUD_SIXTEENTHS};
@@ -52,6 +54,9 @@ pub struct StudPhases {
     raster: Vec<u64>,
 }
 
+type GroupKey = (u8, i32, u32, i32, i32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Entry {
     turn: u8,
     key: i32,
@@ -93,9 +98,7 @@ impl StudPhases {
                 });
             }
         }
-        brick_math::sort_by_key(&mut entries, |e| {
-            (e.turn, e.key, e.class, e.axis_sign, e.y, e.connector)
-        });
+        let entries = grouped(&entries);
         let mut phases = StudPhases {
             key: NEXT_KEY.fetch_add(1, Ordering::Relaxed),
             connectors: connectors.len(),
@@ -215,5 +218,82 @@ impl StudPhases {
     }
 }
 
+impl Entry {
+    fn group(&self) -> GroupKey {
+        (self.turn, self.key, self.class, self.axis_sign, self.y)
+    }
+}
+
+fn grouped(by_turn_and_connector: &[Entry]) -> Vec<Entry> {
+    let mut known: FxHashMap<GroupKey, usize> = FxHashMap::default();
+    let mut groups: Vec<(GroupKey, usize)> = Vec::new();
+    let mut last = None;
+    let group_of: Vec<usize> = by_turn_and_connector
+        .iter()
+        .map(|entry| {
+            let key = entry.group();
+            let group = match last {
+                Some((same, group)) if same == key => group,
+                _ => *known.entry(key).or_insert_with(|| {
+                    groups.push((key, 0));
+                    groups.len() - 1
+                }),
+            };
+            last = Some((key, group));
+            groups[group].1 += 1;
+            group
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..groups.len()).collect();
+    brick_math::sort_by_key(&mut order, |&group| groups[group].0);
+    let mut next = vec![0; groups.len()];
+    let mut from = 0;
+    for group in order {
+        next[group] = from;
+        from += groups[group].1;
+    }
+    let mut sorted = by_turn_and_connector.to_vec();
+    for (entry, group) in by_turn_and_connector.iter().zip(group_of) {
+        sorted[next[group]] = *entry;
+        next[group] += 1;
+    }
+    sorted
+}
+
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_studs_in_the_order_a_full_sort_gives() {
+        let mut seed = 12345u32;
+        let mut next = |bound: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) % bound
+        };
+        for count in [0, 1, 7, 90, 600] {
+            let mut entries = Vec::new();
+            for turn in QuarterTurn::ALL {
+                for connector in 0..count {
+                    entries.push(Entry {
+                        turn: turn.index(),
+                        key: next(3) as i32 * STUD_SIXTEENTHS,
+                        class: next(3),
+                        axis_sign: if next(2) == 0 { -1 } else { 1 },
+                        y: next(4) as i32 * -32,
+                        cell_x: next(50) as i32 - 25,
+                        cell_z: next(50) as i32 - 25,
+                        connector,
+                        provenance: next(3) as u8,
+                    });
+                }
+            }
+            let grouped = grouped(&entries);
+            entries.sort_by_key(|e| (e.group(), e.connector));
+            assert_eq!(grouped, entries);
+        }
+    }
+}
