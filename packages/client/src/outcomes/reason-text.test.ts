@@ -370,6 +370,22 @@ it("words the plan's track rows: a reversing loop on a table or through its firs
   ]);
 });
 
+it("opens a line with a model's or a file's own name as it is spelled, and starts any other line with a capital", () => {
+  const oval = placement("1:0", "my-oval.mpd at stud 0, 0");
+  const fx = { kind: "core:part" as const, id: "fx:FxTrackR56", name: "Fx Bricks Curve R56" };
+  expect([
+    reasonLine(reason(PLAN_TRACK_REASON.posesUnverified, [oval, fx], { count: 4 })),
+    reasonLine(reason(PLAN_TRACK_REASON.posesUnverified, [oval], { count: 1 })),
+    reasonLine(reason(REASON.alreadyImported, [file("my-oval.mpd")])),
+    reasonLine(reason(REASON.noTrain)),
+  ]).toEqual([
+    "my-oval.mpd at stud 0, 0 holds 4 × Fx Bricks Curve R56, whose connector poses haven't been verified, so their joins can't be checked",
+    "my-oval.mpd at stud 0, 0: its connector poses haven't been verified, so its joins can't be checked",
+    "my-oval.mpd is already in Your models, so it isn't added again",
+    "No train is on the rails: hold a train over the track and click to set it down",
+  ]);
+});
+
 it("keeps R6's own phrases, and reads an unknown code by its detail and leaves an unknown remedy out", () => {
   expect([
     reasonText(reason(REASON.noTrain)),

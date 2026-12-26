@@ -563,8 +563,21 @@ function textOf(reason: Reason, context: ReasonContext): string {
   return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${listedRemedies(remedies)}`;
 }
 
+const NAMED_AS_TYPED: ReadonlySet<string> = new Set([
+  SUBJECT.placement,
+  SUBJECT.held,
+  SUBJECT.file,
+]);
+
+function opensWithItsName(text: string, subjects: ReadonlyArray<Subject>): boolean {
+  return subjects.some((subject) => {
+    const name = subject.name ?? subject.id;
+    return name !== "" && NAMED_AS_TYPED.has(subject.kind) && text.startsWith(name);
+  });
+}
+
 export function reasonLine(reason: Reason, context: ReasonContext = {}): string {
   const text = reasonText(reason, context);
-  if (reason.subjects.some(isLead)) return text;
+  if (reason.subjects.some(isLead) || opensWithItsName(text, reason.subjects)) return text;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
