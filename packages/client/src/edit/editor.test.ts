@@ -18403,7 +18403,9 @@ it("hands the scene the same road join markers after an edit that changes no roa
   const { editor, backend } = await startEditor([]);
   const place = placer(editor, backend);
   await place(RECESSED_ROAD_PLATE, 640, 640);
-  const roadAlone = backend.markers;
+  expect(backend.markers).toEqual([]);
+  await place(RECESSED_ROAD_PLATE, 320, 640);
+  const joinedRoads = backend.markers;
 
   await chosen(editor, `${TRACK_PIECE_PREFIX}${TRACK_STRAIGHT}`);
   backend.aim(3200, 640);
@@ -18416,9 +18418,9 @@ it("hands the scene the same road join markers after an edit that changes no roa
   const afterRoad = backend.markers;
 
   expect({
-    shown: roadAlone.length > 0,
-    keptAcrossTheTrackEdit: afterTrack === roadAlone,
-    newAfterTheRoadEdit: afterRoad !== roadAlone && afterRoad.length > roadAlone.length,
+    shown: joinedRoads.length > 0,
+    keptAcrossTheTrackEdit: afterTrack === joinedRoads,
+    newAfterTheRoadEdit: afterRoad !== joinedRoads && afterRoad.length > joinedRoads.length,
   }).toEqual({ shown: true, keptAcrossTheTrackEdit: true, newAfterTheRoadEdit: true });
 }, 120_000);
 
@@ -61629,6 +61631,8 @@ it("keeps the road-edge markers it already drew when an edit leaves every road e
   const { editor, backend } = await startImportingEditor();
   const place = placer(editor, backend);
   await place(ROAD_STRAIGHT, 0, 0);
+  expect(backend.markers).toEqual([]);
+  await place(ROAD_STRAIGHT, 0, -640);
   const drawn = backend.markers;
   await place(BASEPLATE_32, 4000, 4000);
   const afterFarBaseplate = backend.markers;

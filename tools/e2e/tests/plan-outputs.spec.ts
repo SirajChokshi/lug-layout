@@ -108,7 +108,7 @@ test("in a hall of two plans, the parts list always shows the plan it names: swi
   page,
 }) => {
   const { panel } = await hallOfTwoPlans(page);
-  const select = panel.locator("> select");
+  const select = panel.getByRole("combobox", { name: "Active plan" });
   const bom = page.getByRole("region", { name: "Parts list" });
   const shown = async () => {
     await expect(bom).toHaveAttribute("data-parts-list", "current");
@@ -138,7 +138,7 @@ test("the hall's Main plan sheet states, in one title line, the verdict the plan
   page,
 }) => {
   const { panel } = await hallOfTwoPlans(page);
-  await panel.locator("> select").selectOption({ index: 0 });
+  await panel.getByRole("combobox", { name: "Active plan" }).selectOption({ index: 0 });
   const active = await panel.getAttribute("data-active-plan");
   const tally = page.locator(`.layout-checks [data-plan-check="${active}"] [data-plan-errors]`);
   const errors = Number(await tally.getAttribute("data-plan-errors"));
