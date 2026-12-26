@@ -28,6 +28,7 @@ import type { PartSolid, StudSolid } from "../solid-contact.ts";
 import type { TrackEnd } from "../track/end-gaps.ts";
 import type { NetworkMember } from "../track/track-network.ts";
 import type { BodyFacts, TableColumns } from "./kernel-search-world.ts";
+import type { LayoutWords } from "./layout-words.ts";
 import type { KernelVolumesShape } from "../layout-kernel.ts";
 
 export const SOLID_MATRIX_WORDS = 12;
@@ -219,16 +220,16 @@ function pushBig(sink: ValueSink, value: bigint): void {
   pushText(sink, text);
 }
 
-export function writeInts(sink: ValueSink, values: Int32Array | Uint32Array, length: number): void {
-  sink.push(values instanceof Uint32Array ? VALUE.uint32 : VALUE.int32);
-  sink.push(length);
-  for (let k = 0; k < length; k++) sink.push(values[k] ?? 0);
+export function writeInts(
+  sink: LayoutWords,
+  values: Int32Array | Uint32Array,
+  length: number,
+): void {
+  sink.ints(values instanceof Uint32Array ? VALUE.uint32 : VALUE.int32, values, length);
 }
 
-export function writeFloats(sink: ValueSink, values: Float64Array, length: number): void {
-  sink.push(VALUE.float64);
-  sink.push(length);
-  for (let k = 0; k < length; k++) sink.push(values[k] ?? 0);
+export function writeFloats(sink: LayoutWords, values: Float64Array, length: number): void {
+  sink.floats(VALUE.float64, values, length);
 }
 
 export function valueLength(source: ValueSource & { at: number }): number {

@@ -39,7 +39,7 @@ export class LayoutConnectorKernel implements ConnectorKernel, ConnectorSource {
     if (this.words.length < count * CONNECTOR_WORDS) {
       this.words = new Int32Array(count * CONNECTOR_WORDS);
     }
-    return this.words.subarray(0, count * CONNECTOR_WORDS);
+    return this.words;
   }
 
   place(placement: number, count: number): void {

@@ -5185,7 +5185,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         if (turn !== null)
           this.addHeldJoins(field, turn, 0, turn.pieces, held, moving, carriedJoined);
         const joined = seated ? this.withSeatedRamps(field, carriedJoined, seated) : carriedJoined;
-        const { rects, floats } = rectsIn(layer.bottomLdu, layer.topLdu);
+        const solid = rectsIn(layer.bottomLdu, layer.topLdu);
+        const rects = solid.rects;
+        const floats = solid.floats;
         for (let r = 0; r < floats; r += OBSTACLE_RECT_FLOATS) {
           writeRectOutline(rect, rects, r);
           outlineBox(rect, box, 0);

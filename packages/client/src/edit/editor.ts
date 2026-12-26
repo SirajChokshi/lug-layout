@@ -15050,8 +15050,10 @@ export class Editor implements IEditor, IEditedWorld {
     z: number,
     rot: number,
     yPlates: number,
-    [bottom, top]: readonly [number, number],
+    span: readonly [number, number],
   ): number {
+    const bottom = span[0];
+    const top = span[1];
     const localBoxes = placeable.partBoxes;
     if (this.solidBoxes.length < localBoxes.length) {
       this.solidBoxes = new Float64Array(localBoxes.length);

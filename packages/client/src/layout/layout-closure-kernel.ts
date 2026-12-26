@@ -109,20 +109,78 @@ export class LayoutClosureKernel implements ClosureKernel {
     this.track.trackKitDrop(handle);
   }
 
-  trackDrag(...args: Parameters<LayoutTrackEngine["trackDrag"]>): number {
-    return this.track.trackDrag(...args);
+  trackDrag(
+    op: number,
+    kit: number,
+    clearance: number,
+    studlessTops: number,
+    startHeading: number,
+    finalHeading: number,
+    startOwner: number,
+    goalOwner: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    return this.track.trackDrag(
+      op,
+      kit,
+      clearance,
+      studlessTops,
+      startHeading,
+      finalHeading,
+      startOwner,
+      goalOwner,
+      words,
+      wordCount,
+      floats,
+      floatCount,
+    );
   }
 
   trackDragStep(id: number): number {
     return this.track.trackDragStep(id);
   }
 
-  trackDragBlocker(...args: Parameters<LayoutTrackEngine["trackDragBlocker"]>): number {
-    return this.track.trackDragBlocker(...args);
+  trackDragBlocker(
+    clearance: number,
+    joinedIn: number,
+    heading: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    return this.track.trackDragBlocker(
+      clearance,
+      joinedIn,
+      heading,
+      words,
+      wordCount,
+      floats,
+      floatCount,
+    );
   }
 
-  trackDragQuery(...args: Parameters<LayoutTrackEngine["trackDragQuery"]>): number {
-    return this.track.trackDragQuery(...args);
+  trackDragQuery(
+    op: number,
+    clearance: number,
+    studlessTops: number,
+    floatA: number,
+    floatB: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    return this.track.trackDragQuery(
+      op,
+      clearance,
+      studlessTops,
+      floatA,
+      floatB,
+      floats,
+      floatCount,
+    );
   }
 
   trackDragInts(): Int32Array {
@@ -133,8 +191,8 @@ export class LayoutClosureKernel implements ClosureKernel {
     return this.track.trackDragStart();
   }
 
-  trackDescent(...args: Parameters<LayoutTrackEngine["trackDescent"]>) {
-    return this.track.trackDescent(...args);
+  trackDescent(descent: Parameters<LayoutTrackEngine["trackDescent"]>[0]) {
+    return this.track.trackDescent(descent);
   }
 
   closureBegin(begin: KernelClosureBegin): number {

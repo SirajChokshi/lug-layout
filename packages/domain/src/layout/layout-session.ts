@@ -746,6 +746,9 @@ export class LayoutSession {
   };
   private readonly snapScreen = new Float64Array(SCREEN_FLOATS);
   private editPayload = new Int32Array(16);
+  private seatModel = new Uint32Array(16);
+  private readonly seatPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
+  private readonly seatAnswer = new Int32Array(NETWORK_SEAT_WORDS);
   private readonly boxSeatRay = new Float64Array(6);
   private readonly boxSeatAnswer = new Int32Array(BOX_SEAT_ANSWER_WORDS);
   private readonly mainShapeView = new KernelShapesTable();
@@ -1690,16 +1693,18 @@ export class LayoutSession {
         return;
       }
       case LAYOUT_ASK.trackSeat: {
-        const model = readValue(cursor) as Uint32Array;
-        const pose = {
-          x: cursor.next(),
-          z: cursor.next(),
-          yPlates: cursor.next(),
-          rot: cursor.next(),
-        };
+        const length = cursor.peek(1);
+        if (this.seatModel.length < length) this.seatModel = new Uint32Array(length * 2);
+        readIntsInto(cursor, this.seatModel);
+        const model = this.seatModel.subarray(0, length);
+        const pose = this.seatPose;
+        pose.x = cursor.next();
+        pose.z = cursor.next();
+        pose.yPlates = cursor.next();
+        pose.rot = cursor.next();
         const cells = cursor.next();
         const seated = this.kernel.networkSeatModel(model).length;
-        const seat = new Int32Array(NETWORK_SEAT_WORDS);
+        const seat = this.seatAnswer;
         const found = seated > 0 && this.kernel.networkSeat(pose, cells, seat);
         words.push(found ? 1 : 0);
         for (let k = 0; k < seat.length; k++) words.push(seat[k] ?? 0);

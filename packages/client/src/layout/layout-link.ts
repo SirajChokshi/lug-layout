@@ -2297,10 +2297,14 @@ export class LayoutLink {
     const words = this.request();
     writeValue(words, jobs);
     const answer = this.ask(LAYOUT_ASK.modelTrack);
-    const out = new Uint32Array(answer.next());
-    for (let k = 0; k < out.length; k++) out[k] = answer.next();
+    const count = answer.next();
+    if (this.modelTrackOut.length !== count) this.modelTrackOut = new Uint32Array(count);
+    const out = this.modelTrackOut;
+    for (let k = 0; k < count; k++) out[k] = answer.next();
     return out;
   }
+
+  private modelTrackOut = new Uint32Array(0);
 
   trackSeat(
     model: Uint32Array,
@@ -2312,7 +2316,7 @@ export class LayoutLink {
     out: Int32Array,
   ): boolean {
     const words = this.request();
-    writeValue(words, model);
+    writeInts(words, model, model.length);
     words.push(x);
     words.push(z);
     words.push(yPlates);
