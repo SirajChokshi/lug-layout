@@ -1,6 +1,6 @@
 import { PLATE_LDU } from "@brr/math";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   EditorPage,
@@ -10,7 +10,7 @@ import {
   openWorldSection,
   type LatticePoint,
 } from "./editor-page.ts";
-import { fetchOrAbort } from "./served-bake.ts";
+import { fetchOrAbort, unlessClosed } from "./served-bake.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -268,7 +268,7 @@ test("several files a builder picks at once are each reported by name in one out
   });
   await expect(outcome).toContainText("empty.ldr: the file is empty");
   await expect(outcome).toContainText(
-    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
   await expect(page.locator(".toast")).toHaveCount(1);
   const menu = page.locator(".world-menu");
@@ -278,18 +278,18 @@ test("several files a builder picks at once are each reported by name in one out
   await expect(card.locator("strong")).toHaveText("Imported my-red-wall.ldr, skipped 2 files");
   await expect(card.locator("span")).toContainText("empty.ldr: the file is empty");
   await expect(card.locator("span")).toContainText(
-    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
   await page.screenshot({ path: test.info().outputPath("several-files-outcome.png") });
 
   await page.locator("input.model-file-import").setInputFiles([notes]);
   await expect(page.locator('.toast[data-tone="warn"]')).toHaveText(
-    /^Import shopping-list\.txt: it isn't a model file: import LDraw \(\.ldr, \.mpd, \.dat\) or Studio \(\.io\) files×?$/u,
+    /^Import shopping-list\.txt: it isn't a model file: import LDraw \(\.ldr, \.mpd\) or Studio \(\.io\) files×?$/u,
   );
   await expect(card).toHaveCount(1);
   await expect(card.locator("strong")).toHaveText("Import shopping-list.txt");
   await expect(card.locator("span")).toHaveText(
-    "it isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
+    "it isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   );
 });
 
@@ -305,7 +305,7 @@ test("two model files dropped on the table both come in, neither is dropped wher
 
   await dropFiles(page, files, ["dragover"]);
   await expect(page.locator(".file-drop-hint")).toHaveText(
-    "Drop to import LDraw (.ldr, .mpd, .dat), Studio (.io) or BlueBrick (.bbm) files",
+    "Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files",
   );
   await dropFiles(page, files, ["drop"]);
   const outcome = page.locator('.toast[data-tone="note"]');
@@ -368,7 +368,7 @@ test("a builder who doesn't know where import lives finds it on the welcome card
   const editor = await EditorPage.open(page);
   await chooseFromFileMenu(page, "show-starters");
   const welcome = page.locator(".welcome");
-  await expect(welcome).toContainText("Bring in an LDraw (.ldr, .mpd, .dat) or Studio (.io) file");
+  await expect(welcome).toContainText("Bring in an LDraw (.ldr, .mpd) or Studio (.io) file");
 
   const fromWelcome = await fileChooserOpenedBy(page, () =>
     welcome.locator('[data-action="import-model"]').click(),
@@ -413,14 +413,16 @@ test("a custom model imports with the compiler built into the app, and no wasm c
     if (BUNDLE_PATH.test(pathname)) await route.fulfill({ status: HTTP_NOT_FOUND });
     else await route.continue();
   });
-  await page.context().route("**/bundle/*/manifest.*.json", async (route) => {
-    const response = await fetchOrAbort(route);
-    const manifest: { readonly compiler: object } = await response.json();
-    await route.fulfill({
-      response,
-      json: { ...manifest, compiler: { ...manifest.compiler, file: MISSING_BUNDLE_COMPILER } },
-    });
-  });
+  await page.context().route("**/bundle/*/manifest.*.json", (route) =>
+    unlessClosed(async () => {
+      const response = await fetchOrAbort(route);
+      const manifest: { readonly compiler: object } = await response.json();
+      await route.fulfill({
+        response,
+        json: { ...manifest, compiler: { ...manifest.compiler, file: MISSING_BUNDLE_COMPILER } },
+      });
+    }),
+  );
   const file = test.info().outputPath("custom-module.ldr");
   await writeFile(file, customModule());
   const editor = await EditorPage.open(page);
@@ -639,6 +641,44 @@ test("a layout exported layer by layer, imported as a layout, is held as one pla
   ]);
   expect(layoutOrigins[1]).toEqual(layoutOrigins[0]);
   await page.screenshot({ path: test.info().outputPath("layers-export-placed.png") });
+});
+
+const FRACTION_YARD = new URL(
+  "../../../packages/import/test-data/my-fraction-yard.mpd",
+  import.meta.url,
+);
+const FRACTION_YARD_PIECES = 5;
+const FRACTION_YARD_OFFSETS = ["shed.ldr by 0.5 LDU in x", "sign.ldr by 0.4375 LDU in z"];
+
+test("a user's layout pieces authored between whole LDU are all placed and stay placed after the world reopens", async ({
+  page,
+}) => {
+  const file = test.info().outputPath("my-fraction-yard.mpd");
+  await writeFile(file, await readFile(FRACTION_YARD));
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+
+  const held = await editor.importLayout(file);
+  expect(held.status, held.text).toBe("held");
+  expect(held.text).not.toContain("Left out");
+  await openWorldSection(page);
+  for (const offset of FRACTION_YARD_OFFSETS) {
+    await expect(page.locator(".model-import")).toContainText(offset);
+  }
+  await editor.zoom(400);
+  await editor.clickAt(ORIGIN);
+  await editor.escape();
+  await editor.saved();
+  const placed = await editor.poses();
+  expect(placed).toHaveLength(FRACTION_YARD_PIECES);
+
+  await editor.reload();
+  await expect.poll(async () => (await editor.poses()).length).toBe(FRACTION_YARD_PIECES);
+  expect(await editor.poses()).toEqual(placed);
+  await openWorldSection(page);
+  const reopened = page.locator(".model-import");
+  await expect(reopened).toContainText("Kept as authored, off the stud grid");
+  for (const offset of FRACTION_YARD_OFFSETS) await expect(reopened).toContainText(offset);
 });
 
 test("track far from an imported layout's centre is identified from its double-precision transforms, and a piece a tenth of an LDU off, which the identification leaves as authored, is not", async ({

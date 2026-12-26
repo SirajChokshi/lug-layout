@@ -1,7 +1,7 @@
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import type { ConnectorColumns } from "./connector-columns.ts";
-import { NO_GROUP, SECTION_FEMALE_FINGER, type SnapShapes } from "./snap-shapes.ts";
+import { NO_GROUP, type SnapShapes } from "./snap-shapes.ts";
 
 export const GENDER_MALE = COMPILER_WIRE.gender.male;
 export const GENDER_FEMALE = COMPILER_WIRE.gender.female;
@@ -26,10 +26,10 @@ export const AXIS_POS_Z = COMPILER_WIRE.axis.posZ;
 export const AXIS_NEG_Z = COMPILER_WIRE.axis.negZ;
 export const AXIS_CODES = Object.keys(COMPILER_WIRE.axis).length;
 export const VECTOR_FLOATS = 3;
-const LAST_SECTION_CODE = SECTION_FEMALE_FINGER;
+const LAST_SECTION_CODE = COMPILER_WIRE.section.box;
 
 export function axisDimension(code: number): number {
-  return code >> 1;
+  return (code >> 1) % VECTOR_FLOATS;
 }
 
 export function axisSign(code: number): number {

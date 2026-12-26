@@ -3,8 +3,8 @@ import type { LibraryQuery, QueryTerm } from "./library-query.ts";
 import type { CatalogColorView } from "./placeable-catalog.ts";
 import {
   normalizedSearchText,
-  ownOrFiledQuality,
   phraseScore,
+  scoredQuality,
   searchWords,
   spaced,
   textScore,
@@ -13,7 +13,6 @@ import {
   withSpellingsAndStems,
   type MatchQuality,
   type MatchScores,
-  type OwnAndFiledScore,
 } from "./search-text.ts";
 
 export interface LibraryPartView {
@@ -40,7 +39,6 @@ export interface LibraryPartHit {
 
 export interface LibraryPartMatches {
   readonly hits: ReadonlyArray<LibraryPartHit>;
-  readonly offered: ReadonlyArray<LibraryPartHit>;
   readonly total: number;
 }
 
@@ -81,12 +79,6 @@ function keywordNumber(keyword: string): string | null {
 
 function termLength(term: QueryTerm): number {
   return term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
-}
-
-function totalScore({ own, filed }: OwnAndFiledScore, term: QueryTerm): number {
-  return term.kind === "word" && own > 0 && filed >= TAG.exact
-    ? own + NAMED_AND_FILED
-    : Math.max(own, filed);
 }
 
 function byUses(a: LibraryPartView, b: LibraryPartView): number {
@@ -262,17 +254,16 @@ export class LibraryPartIndex {
   }
 
   search(query: LibraryQuery, limit: number, excluded: ReadonlySet<string>): LibraryPartMatches {
-    if (!query.includesAnything) return { hits: [], offered: [], total: 0 };
+    if (!query.includesAnything) return { hits: [], total: 0 };
     const asTyped = this.ranked(query.terms, excluded);
-    const ranked = asTyped.ranked.some(({ quality }) => quality === "exact")
-      ? asTyped.ranked
-      : this.withCompounds(query, asTyped.ranked, excluded);
+    const ranked = asTyped.some(({ quality }) => quality === "exact")
+      ? asTyped
+      : this.withCompounds(query, asTyped, excluded);
     return {
       hits: ranked.slice(0, limit).flatMap(({ part, colors, quality }) => {
         const view = this.parts[part];
         return view ? [{ part: view, colors, quality }] : [];
       }),
-      offered: asTyped.offered,
       total: ranked.length,
     };
   }
@@ -283,7 +274,7 @@ export class LibraryPartIndex {
     excluded: ReadonlySet<string>,
   ): ReadonlyArray<Ranked> {
     const found = new Map<number, Ranked>();
-    const compounded = query.compounds.flatMap((terms) => this.ranked(terms, excluded).ranked);
+    const compounded = query.compounds.flatMap((terms) => this.ranked(terms, excluded));
     for (const match of [...compounded, ...asTyped]) {
       if (!found.has(match.part)) found.set(match.part, match);
     }
@@ -293,23 +284,17 @@ export class LibraryPartIndex {
   private ranked(
     terms: ReadonlyArray<QueryTerm>,
     excluded: ReadonlySet<string>,
-  ): { readonly ranked: ReadonlyArray<Ranked>; readonly offered: ReadonlyArray<LibraryPartHit> } {
+  ): ReadonlyArray<Ranked> {
     const ranked: Ranked[] = [];
-    const offered: LibraryPartHit[] = [];
     for (let i = 0; i < this.parts.length; i++) {
       const part = this.parts[i];
-      if (part === undefined) continue;
+      if (part === undefined || excluded.has(part.id)) continue;
       const match = this.match(i, part, terms);
-      if (match === null) continue;
-      if (excluded.has(part.id)) {
-        offered.push({ part, colors: match.colors, quality: match.quality });
-      } else {
-        ranked.push(match);
-      }
+      if (match !== null) ranked.push(match);
     }
     const unplaceable = ({ part }: Ranked): number =>
       Number(this.parts[part]?.unplaceable === true);
-    ranked.sort(
+    return ranked.toSorted(
       (a, b) =>
         unplaceable(a) - unplaceable(b) ||
         b.score - a.score ||
@@ -317,26 +302,25 @@ export class LibraryPartIndex {
         (this.titleWords[a.part] ?? 0) - (this.titleWords[b.part] ?? 0) ||
         a.part - b.part,
     );
-    return { ranked, offered };
   }
 
-  private termScore(index: number, term: QueryTerm): OwnAndFiledScore {
+  private ownScore(index: number, term: QueryTerm): number {
     switch (term.kind) {
-      case "word":
-        return {
-          own: Math.max(
-            textScore(this.numberText[index] ?? "", term.word, NUMBER),
-            textScore(this.titleText[index] ?? "", term.word, TITLE_WORD),
-          ),
-          filed: textScore(this.tagText[index] ?? "", term.word, TAG),
-        };
+      case "word": {
+        const own = Math.max(
+          textScore(this.numberText[index] ?? "", term.word, NUMBER),
+          textScore(this.titleText[index] ?? "", term.word, TITLE_WORD),
+        );
+        const tag = textScore(this.tagText[index] ?? "", term.word, TAG);
+        return own > 0 && tag >= TAG.exact ? own + NAMED_AND_FILED : Math.max(own, tag);
+      }
       case "number":
-        return { own: textScore(this.numberText[index] ?? "", term.number, NUMBER), filed: 0 };
+        return textScore(this.numberText[index] ?? "", term.number, NUMBER);
       case "phrase":
-        return {
-          own: phraseScore(this.titlePhrase[index] ?? "", term.words, TITLE_WORD),
-          filed: phraseScore(this.tagPhrase[index] ?? "", term.words, TAG),
-        };
+        return Math.max(
+          phraseScore(this.titlePhrase[index] ?? "", term.words, TITLE_WORD),
+          phraseScore(this.tagPhrase[index] ?? "", term.words, TAG),
+        );
       default: {
         const unhandled: never = term;
         throw new Error(`unhandled query term ${String(unhandled)}`);
@@ -369,11 +353,10 @@ export class LibraryPartIndex {
   ): Ranked | null {
     let score = 0;
     let ownMatches = 0;
-    let quality: MatchQuality = "named";
+    let quality: MatchQuality = "exact";
     let colors = part.colors;
     for (const term of terms) {
-      const scores = this.termScore(index, term);
-      const own = totalScore(scores, term);
+      const own = this.ownScore(index, term);
       const named = colors.filter((color) => this.names(color, term, "start"));
       const namedWhole = named.some((color) => this.names(color, term, "whole"));
       if (term.negated) {
@@ -387,12 +370,12 @@ export class LibraryPartIndex {
         if (named.length > 0) colors = named;
         const lead = term.kind === "word" && this.leadWord[index] === term.word;
         score += own + (lead ? LEAD_WORD : 0);
-        quality = weaker(quality, ownOrFiledQuality(scores, termLength(term), TITLE_WORD, TAG));
+        quality = weaker(quality, scoredQuality(own / termLength(term), TAG.exact, TAG.prefix));
         ownMatches++;
       } else if (named.length > 0) {
         colors = named;
         score += PRODUCED_COLOR.prefix;
-        quality = weaker(quality, "named-prefix");
+        quality = weaker(quality, "prefix");
       } else {
         return null;
       }

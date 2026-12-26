@@ -161,31 +161,71 @@ it("draws a thumbnail whose first drawing crashed the import worker when it's as
   });
 });
 
-it("draws a picture asked for ahead of the queue before the library rows still waiting, whether a row had asked for it already or not", async () => {
-  const [depot = ""] = SHOWN_AFTER_EACH_REMOUNT;
-  const drawn: string[] = [];
-  const { thumbnails } = paletteOf([WALL, GATE, SHED, depot], (item) => {
-    drawn.push(item);
-    return null;
-  });
-  for (const item of [WALL, GATE, SHED]) thumbnails.request(item);
-  thumbnails.request(SHED, true);
-  thumbnails.request(depot, true);
-  await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(4));
+it("draws only the rows still showing when their turn comes, and draws a row that left once it shows again", async () => {
+  const { thumbnails, renderer } = paletteOf([WALL, GATE, SHED], () => null);
+  thumbnails.request(WALL)();
+  thumbnails.request(GATE)();
+  thumbnails.request(GATE);
+  thumbnails.request(SHED);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(SHED)).toBe(true));
+  await settled();
+  const whileAway = [...thumbnails.snapshot().urls.keys()];
+  const drawingsWhileAway = renderer.drawings;
 
-  expect(drawn).toEqual([WALL, depot, SHED, GATE]);
+  thumbnails.request(WALL);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(WALL)).toBe(true));
+
+  expect({ whileAway, drawingsWhileAway, drawings: renderer.drawings }).toEqual({
+    whileAway: [GATE, SHED],
+    drawingsWhileAway: 2,
+    drawings: 3,
+  });
 });
 
-it("moves a picture that already waits in the queue behind other rows to the front when it's asked for ahead of the queue", async () => {
-  const drawn: string[] = [];
-  const { thumbnails } = paletteOf([WALL, GATE, SHED], (item) => {
-    drawn.push(item);
-    return null;
+it("draws while the pointer keeps moving", async () => {
+  vi.stubGlobal("addEventListener", (_type: string, moved: () => void) => {
+    moved();
+    setInterval(moved, 50).unref();
   });
-  for (const item of [WALL, GATE, SHED]) thumbnails.request(item);
-  await settled();
-  thumbnails.request(SHED, true);
-  await vi.waitFor(() => expect(thumbnails.snapshot().urls.size).toBe(3));
+  const { thumbnails } = paletteOf([WALL], () => null);
+  thumbnails.request(WALL);
 
-  expect(drawn).toEqual([WALL, SHED, GATE]);
+  await vi.waitFor(() => expect(thumbnails.snapshot().urls.has(WALL)).toBe(true), {
+    timeout: 500,
+  });
+});
+
+it("draws a hotbar slot's picture before library rows still waiting, also when the library asked for it first, and leaves the rest in their order", async () => {
+  const waiting: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (draw: () => void) => {
+    waiting.push(draw);
+    return waiting.length;
+  });
+  const [depot = ""] = SHOWN_AFTER_EACH_REMOUNT;
+  const { thumbnails, renderer } = paletteOf([WALL, GATE, SHED, depot], () => null);
+  thumbnails.request(WALL);
+  thumbnails.request(GATE);
+  thumbnails.request(SHED);
+  await settled();
+  waiting.shift()?.();
+  await settled();
+  const whileWaiting = [...thumbnails.snapshot().urls.keys()];
+
+  thumbnails.request(SHED, true);
+  thumbnails.request(depot, true);
+  await settled();
+  while (waiting.length > 0) {
+    waiting.shift()?.();
+    await settled();
+  }
+
+  expect({
+    whileWaiting,
+    drawn: [...thumbnails.snapshot().urls.keys()],
+    drawings: renderer.drawings,
+  }).toEqual({
+    whileWaiting: [WALL],
+    drawn: [WALL, SHED, depot, GATE],
+    drawings: 4,
+  });
 });

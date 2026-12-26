@@ -491,13 +491,6 @@ pub fn colour_definitions(source: &str) -> Vec<ColourDefinition> {
     definitions
 }
 
-pub(crate) fn subfile_reference(line: &str) -> Option<String> {
-    let tokens: Vec<&str> = line.split_whitespace().collect();
-    let (kind, rest) = tokens.split_first()?;
-    let reference = rest.get(1 + SUBFILE_NUMBER_COUNT..)?.join(" ");
-    (*kind == "1" && !reference.is_empty()).then(|| normalize_reference(&reference))
-}
-
 fn parse_subfile(rest: &[&str]) -> Option<Line> {
     let color = parse_color(rest.first()?)?;
     let numbers = parse_numbers::<SUBFILE_NUMBER_COUNT>(&rest[1..])?;

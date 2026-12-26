@@ -1,3 +1,4 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { lduFromMm, pose16, zeta16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
@@ -22,6 +23,9 @@ import {
 } from "./plan-rules.ts";
 import type { RealElementsDescription } from "./real-element-issues.ts";
 import { OutlineEdges, TrackOutline } from "./track-outline.ts";
+
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 
 const BRICK_FOOTING = [-40, -20, 40, 20];
 
@@ -117,7 +121,7 @@ function rulesOf(issues: ReadonlyArray<PlanIssue>): Array<[string, ReadonlyArray
 }
 
 function seamMoves(plan: PlanRegion, placement: PlanPlacement): ReadonlyArray<string | undefined> {
-  return checkPlan(plan, [placement])
+  return checkPlan(plan, [placement], null, ON_KERNEL)
     .issues.filter((issue) => issue.rule === "seam")
     .map((issue) => /placements\. (.*?\.) (?:Between|If these)/u.exec(issue.message)?.[1]);
 }
@@ -126,7 +130,7 @@ describe("seams between two tables pushed together", () => {
   const sideBySide = region([table("A", 0, 0, 1000, 1000), table("B", 1000, 0, 1000, 1000)]);
 
   it("reports a placement whose footing stands on both tables, naming the pair", () => {
-    const issues = checkPlan(sideBySide, [placed(0, 1000, 500)]).issues;
+    const issues = checkPlan(sideBySide, [placed(0, 1000, 500)], null, ON_KERNEL).issues;
     expect(issues.map((issue) => issue.message)).toEqual([
       'brick 0 stands across the seam between tables "A" and "B"; a seam must fall between placements. Move it 2 studs toward "A" or 2 toward "B". If these tables are one fixed top, mark them as one top under Tables.',
     ]);
@@ -134,12 +138,23 @@ describe("seams between two tables pushed together", () => {
 
   it("accepts a footing flush against the seam from either side", () => {
     const flush = [placed(0, 984, 500), placed(1, 1016, 500)];
-    expect(checkPlan(sideBySide, flush).issues).toEqual([]);
+    expect(checkPlan(sideBySide, flush, null, ON_KERNEL).issues).toEqual([]);
+  });
+
+  it("lets a footing reach past the seam by no more than the plan's allowed overhang, as it may past a table's free edge", () => {
+    const allowing = { ...sideBySide, maxOverhangMm: 8 };
+    const within = placed(0, 992, 500);
+    const beyond = placed(1, 996, 700);
+
+    const allowed = checkPlan(allowing, [within, beyond], null, ON_KERNEL).issues;
+    const strict = checkPlan(sideBySide, [within], null, ON_KERNEL).issues;
+    expect(rulesOf(allowed)).toEqual([["seam", [1]]]);
+    expect(rulesOf(strict)).toEqual([["seam", [0]]]);
   });
 
   it("judges what stands on the table, so an overhang above the seam passes", () => {
     const roof = { footing: BRICK_FOOTING, occupancy: [-80, -20, 80, 20] };
-    expect(checkPlan(sideBySide, [placed(0, 976, 500, roof)]).issues).toEqual([]);
+    expect(checkPlan(sideBySide, [placed(0, 976, 500, roof)], null, ON_KERNEL).issues).toEqual([]);
   });
 
   const aisleRow = region([
@@ -152,7 +167,7 @@ describe("seams between two tables pushed together", () => {
     const longest = { footing: [0, 0, 4400, 640] };
     expect({
       now: seamMoves(aisleRow, placed(0, 2000, 0, longModule)),
-      moved: checkPlan(aisleRow, [placed(0, 800, 0, longModule)]).issues,
+      moved: checkPlan(aisleRow, [placed(0, 800, 0, longModule)], null, ON_KERNEL).issues,
       longest: seamMoves(aisleRow, placed(0, 1000, 0, longest)),
     }).toEqual({
       now: ['Move it 150 studs toward "Station".'],
@@ -163,7 +178,9 @@ describe("seams between two tables pushed together", () => {
 
   it("only counts the seam where the two tables share an edge", () => {
     const short = region([table("A", 0, 0, 1000, 1000), table("B", 1000, 0, 1000, 500)]);
-    expect(rulesOf(checkPlan(short, [placed(0, 1000, 800)]).issues)).toEqual([["fit", [0]]]);
+    expect(rulesOf(checkPlan(short, [placed(0, 1000, 800)], null, ON_KERNEL).issues)).toEqual([
+      ["fit", [0]],
+    ]);
   });
 });
 
@@ -195,7 +212,9 @@ describe("tables butted into one top", () => {
         ] as const,
       },
     };
-    expect(checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint]).issues).toEqual([]);
+    expect(
+      checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint], null, ON_KERNEL).issues,
+    ).toEqual([]);
   });
 
   it("keeps a real seam a seam: a table butted to the joined tables but not joined to them still parts them", () => {
@@ -205,7 +224,9 @@ describe("tables butted into one top", () => {
       footprint: { ...partly.footprint, joinedTables: [[1, 2]] as const },
     };
     expect(
-      checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint]).issues.map((i) => i.message),
+      checkPlan(joined, [acrossTheFirstJoint, acrossTheLastJoint], null, ON_KERNEL).issues.map(
+        (i) => i.message,
+      ),
     ).toEqual([
       `brick 1 stands across the seam between tables "Left arm" and "Right arm"; a seam must fall between placements. Move it 1 stud toward "Left arm" or 1 stud toward "Right arm". ${ONE_TOP_HINT}`,
     ]);
@@ -226,7 +247,9 @@ describe("tables butted into one top", () => {
         ] as const,
       },
     };
-    expect(rulesOf(checkPlan(joined, [acrossTheLastJoint]).issues)).toEqual([["seam", [1]]]);
+    expect(rulesOf(checkPlan(joined, [acrossTheLastJoint], null, ON_KERNEL).issues)).toEqual([
+      ["seam", [1]],
+    ]);
   });
 });
 
@@ -235,18 +258,18 @@ describe("overhang judged by where a model stands on studs", () => {
   const pins = { footing: BRICK_FOOTING, occupancy: [-60, -20, 60, 20] };
 
   it("lets parts that only reach past the table edge, like a module's end pins, hang over it", () => {
-    expect(checkPlan(edge, [placed(0, 984, 500, pins)]).issues).toEqual([]);
+    expect(checkPlan(edge, [placed(0, 984, 500, pins)], null, ON_KERNEL).issues).toEqual([]);
   });
 
   it("reports a footing that really overhangs, naming the plan's Overhang limit, and passes it within that limit", () => {
-    const [fit] = checkPlan(edge, [placed(0, 992, 500, pins)]).issues;
+    const [fit] = checkPlan(edge, [placed(0, 992, 500, pins)], null, ON_KERNEL).issues;
     expect([fit?.rule, fit?.overhangMm, fit?.message]).toEqual([
       "fit",
       8,
       "brick 0 overhangs the tables: where it stands on studs, it reaches 8 mm past the nearest table edge along x or z (Overhang limit 0 mm), with 128 mm² of its footing off the table tops.",
     ]);
     const limited = region([table("A", 0, 0, 1000, 1000)], { maxOverhangMm: 8 });
-    expect(checkPlan(limited, [placed(0, 992, 500, pins)]).issues).toEqual([]);
+    expect(checkPlan(limited, [placed(0, 992, 500, pins)], null, ON_KERNEL).issues).toEqual([]);
   });
 });
 
@@ -254,7 +277,9 @@ describe("reach from the free table edges", () => {
   const square = region([table("A", 500, 500, 2000, 2000)]);
 
   it("reports a part farther than the reach from every edge", () => {
-    expect(checkPlan(square, [placed(0, 1500, 1500)]).issues.map((i) => i.message)).toEqual([
+    expect(
+      checkPlan(square, [placed(0, 1500, 1500)], null, ON_KERNEL).issues.map((i) => i.message),
+    ).toEqual([
       "brick 0 is out of reach: part of it is more than 700 mm from every table edge you can stand at.",
     ]);
   });
@@ -262,9 +287,14 @@ describe("reach from the free table edges", () => {
   it("measures what the placement occupies, not its bounding box", () => {
     const feet = [-2400, -20, -2300, 20, 2300, -20, 2400, 20];
     const across = placed(0, 1500, 1500, { footing: feet, occupancy: feet });
-    expect(checkPlan(square, [across]).issues).toEqual([]);
+    expect(checkPlan(square, [across], null, ON_KERNEL).issues).toEqual([]);
     expect(
-      checkPlan(region([table("A", 500, 500, 2000, 2000)], { maxReachMm: 0 }), [across]),
+      checkPlan(
+        region([table("A", 500, 500, 2000, 2000)], { maxReachMm: 0 }),
+        [across],
+        null,
+        ON_KERNEL,
+      ),
     ).toMatchObject({ issues: [{ rule: "reach" }] });
   });
 
@@ -274,9 +304,9 @@ describe("reach from the free table edges", () => {
     });
     const corner = [-40, -40, 0, 0];
     const nearCorner = placed(0, 990, 990, { footing: corner, occupancy: corner });
-    expect(checkPlan(ell, [nearCorner]).issues).toEqual([]);
+    expect(checkPlan(ell, [nearCorner], null, ON_KERNEL).issues).toEqual([]);
     const pastDisk = placed(1, 700, 700, { footing: corner, occupancy: corner });
-    expect(rulesOf(checkPlan(ell, [pastDisk]).issues)).toEqual([["reach", [1]]]);
+    expect(rulesOf(checkPlan(ell, [pastDisk], null, ON_KERNEL).issues)).toEqual([["reach", [1]]]);
   });
 
   it("treats an edge an obstacle meets as an edge nobody stands at", () => {
@@ -288,8 +318,10 @@ describe("reach from the free table edges", () => {
     };
     const walled = region([table("A", 500, 500, 2000, 2000)], {}, { obstacles: [wall] });
     const nearWall = placed(0, 1100, 1500);
-    expect(checkPlan(square, [nearWall]).issues).toEqual([]);
-    expect(rulesOf(checkPlan(walled, [nearWall]).issues)).toEqual([["reach", [0]]]);
+    expect(checkPlan(square, [nearWall], null, ON_KERNEL).issues).toEqual([]);
+    expect(rulesOf(checkPlan(walled, [nearWall], null, ON_KERNEL).issues)).toEqual([
+      ["reach", [0]],
+    ]);
     const power = region(
       [table("A", 500, 500, 2000, 2000)],
       {},
@@ -297,9 +329,9 @@ describe("reach from the free table edges", () => {
         obstacles: [{ ...wall, kind: "power" }],
       },
     );
-    expect(checkPlan(power, [nearWall, placed(1, 400, 1500)]).issues.map((i) => i.rule)).toEqual([
-      "fit",
-    ]);
+    expect(
+      checkPlan(power, [nearWall, placed(1, 400, 1500)], null, ON_KERNEL).issues.map((i) => i.rule),
+    ).toEqual(["fit"]);
   });
 });
 
@@ -310,11 +342,15 @@ describe("reach from table edges with open floor beyond them", () => {
 
   it("gives no reach from a table edge flush on a room rectangle's wall", () => {
     const walled = region(againstWall, {}, { rooms: [HALL] });
-    expect(rulesOf(checkPlan(walled, [nearBack, nearFront]).issues)).toEqual([["reach", [0]]]);
+    expect(rulesOf(checkPlan(walled, [nearBack, nearFront], null, ON_KERNEL).issues)).toEqual([
+      ["reach", [0]],
+    ]);
   });
 
   it("takes no walls from a plan with no room rectangles, whose bounds only grow to its tables' far edges", () => {
-    expect(checkPlan(region(againstWall), [nearBack, nearFront]).issues).toEqual([]);
+    expect(checkPlan(region(againstWall), [nearBack, nearFront], null, ON_KERNEL).issues).toEqual(
+      [],
+    );
   });
 
   it("counts the line between two room rectangles as open floor, since the next room continues past it", () => {
@@ -323,11 +359,14 @@ describe("reach from table edges with open floor beyond them", () => {
     const between = [table("A", 500, 1000, 2000, 1000)];
     const nearItsBack = placed(0, 1500, 1300);
     expect(
-      rulesOf(checkPlan(region(between, {}, { rooms: [front] }), [nearItsBack]).issues),
+      rulesOf(
+        checkPlan(region(between, {}, { rooms: [front] }), [nearItsBack], null, ON_KERNEL).issues,
+      ),
     ).toEqual([["reach", [0]]]);
-    expect(checkPlan(region(between, {}, { rooms: [front, back] }), [nearItsBack]).issues).toEqual(
-      [],
-    );
+    expect(
+      checkPlan(region(between, {}, { rooms: [front, back] }), [nearItsBack], null, ON_KERNEL)
+        .issues,
+    ).toEqual([]);
   });
 });
 
@@ -349,8 +388,8 @@ describe("a hand-laid venue with no crew aisle", () => {
       {},
       { rooms: [HALL], aisles: [{ ...front, side: "public" }], obstacles: [pillar] },
     );
-    expect(checkPlan(open, [byTheEnd]).issues).toEqual([]);
-    expect(checkPlan(blocked, [byTheEnd]).issues.map((i) => i.message)).toEqual([
+    expect(checkPlan(open, [byTheEnd], null, ON_KERNEL).issues).toEqual([]);
+    expect(checkPlan(blocked, [byTheEnd], null, ON_KERNEL).issues.map((i) => i.message)).toEqual([
       "brick 0 is out of reach: Pillar is in the way.",
     ]);
   });
@@ -364,9 +403,9 @@ describe("reach from crew aisles", () => {
 
   it("measures from crew aisles alone once the plan has one", () => {
     const crew = region(tables, {}, { aisles: [{ ...backAisle, side: "crew" }] });
-    expect(checkPlan(crew, [nearBack, nearFront]).issues.map((i) => i.message)).toEqual([
-      "brick 1 is out of reach: part of it is more than 700 mm from every crew aisle.",
-    ]);
+    expect(
+      checkPlan(crew, [nearBack, nearFront], null, ON_KERNEL).issues.map((i) => i.message),
+    ).toEqual(["brick 1 is out of reach: part of it is more than 700 mm from every crew aisle."]);
   });
 
   it("gives no reach from a table edge facing a public aisle in a plan with no crew aisle, and keeps it across open floor of any width", () => {
@@ -376,10 +415,12 @@ describe("reach from crew aisles", () => {
       {},
       { aisles: [{ ...backAisle, side: "public", rect: { ...backAisle.rect, depth: 499 } }] },
     );
-    expect(checkPlan(viewing, [nearBack, nearFront]).issues.map((i) => i.message)).toEqual([
+    expect(
+      checkPlan(viewing, [nearBack, nearFront], null, ON_KERNEL).issues.map((i) => i.message),
+    ).toEqual([
       "brick 0 is out of reach: part of it is more than 700 mm from every table edge you can stand at.",
     ]);
-    expect(checkPlan(setBack, [nearBack, nearFront]).issues).toEqual([]);
+    expect(checkPlan(setBack, [nearBack, nearFront], null, ON_KERNEL).issues).toEqual([]);
   });
 
   it("reports each part out of reach on its own, naming the table it stands on most", () => {
@@ -398,7 +439,7 @@ describe("reach from crew aisles", () => {
       placed(3, 1990, 2300),
     ];
 
-    const issues = checkPlan(twoTables, parts).issues;
+    const issues = checkPlan(twoTables, parts, null, ON_KERNEL).issues;
 
     expect(issues.map((i) => [i.rule, i.placements.map((key) => key.slot), i.group])).toEqual([
       ["reach", [0], { id: "Table 1", label: "Table 1", order: 1 }],
@@ -416,9 +457,11 @@ describe("reach from crew aisles", () => {
       rect: { ...backAisle.rect, depth: 200 },
     };
     const crew = region(tables, {}, { aisles: [setBack] });
-    expect(rulesOf(checkPlan(crew, [placed(0, 1500, 880), placed(1, 1500, 900)]).issues)).toEqual([
-      ["reach", [1]],
-    ]);
+    expect(
+      rulesOf(
+        checkPlan(crew, [placed(0, 1500, 880), placed(1, 1500, 900)], null, ON_KERNEL).issues,
+      ),
+    ).toEqual([["reach", [1]]]);
   });
 });
 
@@ -457,7 +500,7 @@ function countedAlone(plan: PlanRegion, placement: PlanPlacement): number {
   delta.labelA[entry] = anchor?.x ?? 0;
   delta.labelB[entry] = anchor?.z ?? 0;
   delta.box.set([box.minX, 0, box.minZ, box.maxX, 0, box.maxZ], entry * BOX_STRIDE);
-  const evaluation = new PlanEvaluation();
+  const evaluation = new PlanEvaluation(ON_KERNEL);
   evaluation.addRegion(plan);
   evaluation.apply(delta);
   return evaluation.issueCount(0);
@@ -468,10 +511,10 @@ function pillarAt(x: number, z: number): PlanObstacle {
 }
 
 function verdict(plan: PlanRegion, placement: PlanPlacement) {
-  const issues = checkPlan(plan, [placement]).issues;
+  const issues = checkPlan(plan, [placement], null, ON_KERNEL).issues;
   return {
     listed: issues.filter((issue) => issue.placements.length > 0).map((issue) => issue.rule),
-    counted: countedAlone(plan, placement) - checkPlan(plan, []).issues.length,
+    counted: countedAlone(plan, placement) - checkPlan(plan, [], null, ON_KERNEL).issues.length,
   };
 }
 
@@ -532,7 +575,11 @@ describe("measured facts on a placement", () => {
       },
     });
     expect(
-      checkPlan(plan, [loose, pending]).issues.map((i) => [i.rule, i.severity, i.message]),
+      checkPlan(plan, [loose, pending], null, ON_KERNEL).issues.map((i) => [
+        i.rule,
+        i.severity,
+        i.message,
+      ]),
     ).toEqual([
       ["footprint", "error", "The reach limit must be zero or more whole mm."],
       [
@@ -614,7 +661,7 @@ function editByEdit(plan: PlanRegion, placements: ReadonlyArray<PlanPlacement>) 
     delta.facts[at + FACT_UNVERIFIABLE_ELEMENTS] = facts?.unverifiableElements ?? 0;
   });
   const described = new Map(placements.map(({ ref, realElements }) => [ref, realElements ?? null]));
-  const evaluation = new PlanEvaluation();
+  const evaluation = new PlanEvaluation(ON_KERNEL);
   evaluation.describeElementsWith((ref) => described.get(ref) ?? null);
   evaluation.addRegion(plan);
   evaluation.apply(delta);
@@ -654,32 +701,34 @@ describe("a pinned official set's own file", () => {
   };
 
   it("warns that it is drawn with pairs that were never produced and says to build it from the set, where the same pairs in a builder's own file stay an error, and a pair a set's inventory explains warns in both", () => {
-    expect(elementIssues(checkPlan(plan, [station, buildersCopy]).issues)).toEqual([
+    expect(elementIssues(checkPlan(plan, [station, buildersCopy], null, ON_KERNEL).issues)).toEqual(
       [
-        "realElements",
-        "warning",
-        "4554-1 Metro Station (1991) is drawn with 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1. Set 4554-1 is sold with its own parts, so build it from the set.",
+        [
+          "realElements",
+          "warning",
+          "4554-1 Metro Station (1991) is drawn with 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1. Set 4554-1 is sold with its own parts, so build it from the set.",
+        ],
+        [
+          "realElements",
+          "warning",
+          "4554-1 Metro Station (1991) uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
+        ],
+        [
+          "realElements",
+          "error",
+          "my-metro-station.mpd uses 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1.",
+        ],
+        [
+          "realElements",
+          "warning",
+          "my-metro-station.mpd uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
+        ],
       ],
-      [
-        "realElements",
-        "warning",
-        "4554-1 Metro Station (1991) uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
-      ],
-      [
-        "realElements",
-        "error",
-        "my-metro-station.mpd uses 2 part and colour pairs that were never produced: 2546 in Blue ×1; 92586 in Reddish Brown ×1.",
-      ],
-      [
-        "realElements",
-        "warning",
-        "my-metro-station.mpd uses 1 part and colour pair that was never produced: 3897 in White ×2 (set 4554-1 lists upn0270 in White ×2, which LDraw has no part for).",
-      ],
-    ]);
+    );
   });
 
   it("lists the same rows, and counts as many, when the plan is kept edit by edit as when it is checked whole", () => {
-    const whole = checkPlan(plan, [station, buildersCopy]).issues;
+    const whole = checkPlan(plan, [station, buildersCopy], null, ON_KERNEL).issues;
     expect(editByEdit(plan, [station, buildersCopy])).toEqual({
       issues: elementIssues(whole),
       counted: whole.length,
@@ -688,7 +737,7 @@ describe("a pinned official set's own file", () => {
 
   it("still warns, without the set's number or its pairs, before the plan is told which they are", () => {
     const undescribed = placed(0, 200, 200, { facts: { setDrawnNeverProduced: 1 } });
-    expect(elementIssues(checkPlan(plan, [undescribed]).issues)).toEqual([
+    expect(elementIssues(checkPlan(plan, [undescribed], null, ON_KERNEL).issues)).toEqual([
       [
         "realElements",
         "warning",
@@ -711,7 +760,7 @@ describe("trains clear the models", () => {
     };
     const clear = placed(2, 400, 400);
     const listed = (gap: TrainClearanceGap) =>
-      checkPlan(plan, [platform, signal, clear], gap).issues.map((i) => [
+      checkPlan(plan, [platform, signal, clear], gap, ON_KERNEL).issues.map((i) => [
         i.rule,
         i.severity,
         i.placements.map((key) => key.slot),

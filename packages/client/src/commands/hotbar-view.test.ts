@@ -43,11 +43,10 @@ function catalogItem(
 }
 
 const PLATE = catalogItem("plate", "Baseplate 32 x 32, Green", 32, 32, GREEN);
-const IMPORTED = catalogItem(`import:${"a".repeat(64)}`, "Custom_yard", 16, 8, null);
-const LARGE_SET = catalogItem("omr:large", "Large set", 120, 88, null);
-const LARGE_YARD = catalogItem(`import:${"b".repeat(64)}`, "Large_yard", 120, 88, null);
+const IMPORTED = catalogItem("import:custom", "Custom_yard", 16, 8, null);
+const LARGE_YARD = catalogItem("import:large", "Large_yard", 120, 88, null);
 const EDITED: CatalogItemView = {
-  ...catalogItem(`import:${"c".repeat(64)}`, "Custom_yard (2)", 16, 8, null),
+  ...catalogItem("import:edited", "Custom_yard (2)", 16, 8, null),
   numbered: { name: "Custom_yard", number: 2 },
 };
 const TREE: CatalogItemView = {
@@ -152,7 +151,7 @@ describe("hotbar view", () => {
     ]);
   });
 
-  it("shows a track blueprint's plan sketch in its slot, gives a set's slot the picture its library row shows, and leaves the picture of a slot whose item has none in the bundle to be drawn, keeping the footprint for the wait", () => {
+  it("shows a track blueprint's plan sketch in its slot, gives a set's slot the picture its library row shows, and keeps the footprint for slots whose pictures are still to be drawn", () => {
     const hotbar = [
       { item: BLUEPRINT.id, pick: BLUEPRINT.id },
       { item: PICTURED_SET.id, pick: PICTURED_SET.id },
@@ -182,25 +181,22 @@ describe("hotbar view", () => {
     ]);
   });
 
-  it("scales the footprint shapes that stand in for pictures only against slots that can draw one, so a blueprint, whose slot draws its sketch, leaves a 32 × 32 plate's shape the size it is without it, and a 120 × 88 set or imported model shrinks it to 32/120", () => {
+  it("scales footprint shapes only against slots that draw a shape, so a blueprint, whose slot draws its sketch, leaves a 32 × 32 plate's shape the size it is without it, and a 120 × 88 model of the same size, which draws its shape, shrinks it to 32/120", () => {
     const plateOnly = hotbarWith(EMPTY_HOTBAR, { item: PLATE.id, pick: PLATE.id });
     const withBlueprint = hotbarWith(plateOnly, { item: BLUEPRINT.id, pick: BLUEPRINT.id });
     const withLargeYard = hotbarWith(plateOnly, { item: LARGE_YARD.id, pick: LARGE_YARD.id });
-    const withLargeSet = hotbarWith(plateOnly, { item: LARGE_SET.id, pick: LARGE_SET.id });
     const plateShape = (views: ReadonlyArray<HotbarSlotView>) =>
       views.find(({ item }) => item === PLATE.id)?.footprint;
-    const shrunk = {
+
+    expect(plateShape(hotbarView(withBlueprint, [PLATE, BLUEPRINT]))).toEqual(
+      plateShape(hotbarView(plateOnly, [PLATE])),
+    );
+    expect(plateShape(hotbarView(withLargeYard, [PLATE, LARGE_YARD]))).toEqual({
       studsWide: 32,
       studsDeep: 32,
       sizeLabel: "32×32",
       wideShare: 32 / 120,
       deepShare: 32 / 120,
-    };
-
-    expect(plateShape(hotbarView(withBlueprint, [PLATE, BLUEPRINT]))).toEqual(
-      plateShape(hotbarView(plateOnly, [PLATE])),
-    );
-    expect(plateShape(hotbarView(withLargeYard, [PLATE, LARGE_YARD]))).toEqual(shrunk);
-    expect(plateShape(hotbarView(withLargeSet, [PLATE, LARGE_SET]))).toEqual(shrunk);
+    });
   });
 });

@@ -10,7 +10,6 @@ import {
   hotbarWith,
   hotbarWithPinToggled,
   hotbarWithPresent,
-  hotbarWithSwapped,
   readHotbar,
   writeHotbar,
   type Hotbar,
@@ -61,15 +60,6 @@ describe("hotbar", () => {
     const tried = picks(["a", "b", "c", "d", "e"], pinned);
 
     expect(items(tried)).toEqual(["c", "plate (pinned)", "d", "e", "b"]);
-  });
-
-  it("puts an updated model in its old version's slot, keeping the pin and the other digits, and lists it once when both were there", () => {
-    const pinned = hotbarWithPinToggled(picks(["plate", "old", "tree"]), 1);
-    const both = picks(["new"], pinned);
-    const swapped = hotbarWithSwapped(both, new Set(["old"]), "new");
-
-    expect(items(swapped)).toEqual(["plate", "new (pinned)", "tree"]);
-    expect(hotbarWithSwapped(both, new Set(["elsewhere"]), "new")).toBe(both);
   });
 
   it("pins at most five parts, so the last four placed always fit in the nine digit slots", () => {

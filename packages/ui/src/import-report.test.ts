@@ -13,6 +13,7 @@ const SIGNAL_CABIN = {
   inlineParts: [],
   looseGeometry: [],
   damagedLines: [],
+  flexiblePaths: [],
   fileColors: [],
   unknownColors: [],
   directColors: [],

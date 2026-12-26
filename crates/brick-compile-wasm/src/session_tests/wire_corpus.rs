@@ -666,6 +666,7 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(read.status(), "read", "{}", read.header);
     corpus.record("read-model", &compiler, &read);
+    flexible_paths(corpus, inputs);
     let refused = compiler.call(&json!({ "op": "readModel" }), &[], None);
     assert_eq!(refused.status(), "error", "{}", refused.header);
     corpus.record("read-model-error", &compiler, &refused);
@@ -681,6 +682,72 @@ fn read_model(corpus: &mut Corpus, inputs: &Inputs) {
         "read-model-damaged",
         "0 my part\n1 16 0 0 0 1 0 0 0 1 0 0 0 1\n",
     );
+}
+
+const FLEXIBLE_MODEL: &str = "0 FILE corpus-yard.ldr
+0 Corpus yard with LDCad paths
+1 0 0 0 0 1 0 0 0 1 0 0 0 1 corpus-hose.ldr
+1 0 0 0 80 1 0 0 0 1 0 0 0 1 corpus-cable.ldr
+0 FILE corpus-hose.ldr
+0 Corpus hose
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=40] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=120 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=40] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_SKIN [donCol=16] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcRigid3mmHoseSeg.dat] [donYSize=400%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=0] [segsGrp=0] [segsMaxMerge=10] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 FILE corpus-cable.ldr
+0 Corpus cable drawn by its builder
+0 !LDCAD CONTENT [type=path] [addFallBack=default] [looped=false]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=0 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=25] [nextCPDist=40] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_POINT [type=bezier] [posOri=120 0 0 0 -1 0 1 0 0 0 0 1] [prevCPDist=40] [nextCPDist=25] [cirR=20] [cirDir=xyCW] [prevYRoll=0] [nextYRoll=0]
+0 !LDCAD PATH_SKIN [donCol=16] [donOri=1 0 0 0 1 0 0 0 1] [donPart=ldcTechFlexSysCableSeg.dat] [donYSize=400%] [donCen=absCen] [donCenYOfs=0] [donFinScale=fitDon2Seg] [donPlace=deform] [donYAlign=0] [donInline=false] [segSize=100%] [segSizeTol=5%] [segsCnt=0] [segsGrp=0] [segsMaxMerge=10] [segsMrgAng=0] [segsMrgRollAng=0] [segsEdgeDelKind=keepFirstLeft]
+0 !LDCAD GENERATED [generator=LDCad 1.6c]
+4 16 0 -2 -2 0 -2 2 120 -2 2 120 -2 -2
+";
+
+fn flexible_paths(corpus: &mut Corpus, inputs: &Inputs) {
+    let donors = json_file("crates/brick-compile-cli/flexible-donors.json");
+    let hose = FLEXIBLE_MODEL
+        .split_once("0 FILE corpus-hose.ldr\n")
+        .and_then(|(_, rest)| rest.split_once("0 FILE corpus-cable.ldr\n"))
+        .map(|(hose, _)| hose)
+        .expect("the corpus hose section");
+    let mut compiler = inputs
+        .compiler()
+        .with_file("parts/corpus-hose.ldr", hose)
+        .with_flexible_donors(donors);
+    let read = compiler.call(
+        &json!({ "op": "readModel" }),
+        &[(wire::segment::SOURCE, FLEXIBLE_MODEL.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(read.status(), "read", "{}", read.header);
+    let lsynth = read.header["lsynth"]
+        .as_array()
+        .expect("the read model lists its lsynth elements");
+    assert_eq!(lsynth.len(), 2, "{}", read.header);
+    assert_eq!(lsynth[0]["unverified"], true, "{}", read.header);
+    corpus.record("read-model-flexible-donors", &compiler, &read);
+    let compiled = compiler.served(
+        &json!({
+            "op": "compile",
+            "lod": "standard",
+            "studPrimitives": stud_primitives(),
+            "unofficialAllowlist": ["parts/corpus-hose.ldr"],
+            "connectors": inputs.connectors(&[]),
+            "parts": ["corpus-hose.ldr"],
+            "inlineChecks": [],
+            "records": true,
+        }),
+        &[(wire::segment::SOURCE, FLEXIBLE_MODEL.as_bytes().to_vec())],
+        None,
+    );
+    assert_eq!(compiled.status(), "compiled", "{}", compiled.header);
+    assert_eq!(
+        compiled.header["parts"][0]["status"], "compiled",
+        "{}",
+        compiled.header
+    );
+    corpus.record("compile-flexible-donors", &compiler, &compiled);
 }
 
 fn refused_model(corpus: &mut Corpus, compiler: &mut Compiler, name: &str, source: &str) {
@@ -717,22 +784,127 @@ fn read_studio(corpus: &mut Corpus, inputs: &Inputs) {
     corpus.record("read-studio-rejected", &compiler, &refused);
 }
 
-fn assemble_part_files(corpus: &mut Corpus, inputs: &Inputs) {
-    let mut compiler = inputs.compiler();
-    let assembled = compiler.call(
-        &json!({
-            "op": "assemblePartFiles",
-            "files": [
-                { "name": "hut.ldr", "text": "1 4 0 0 0 1 0 0 0 1 0 0 0 1 my-custom.dat\n", "part": false },
-                { "name": "plain.ldr", "text": "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n", "part": false },
-                { "name": "my-custom.dat", "text": "0 My custom part\n3 16 0 0 0 20 0 0 0 0 20\n", "part": true },
+fn write_layout(corpus: &mut Corpus, inputs: &Inputs) {
+    let zero = ["0", "0", "0", "0", "0", "0", "0", "0"];
+    let layout = json!({
+        "name": "yard.ldr",
+        "title": "Yard",
+        "notes": ["Exported from Brick Railroad."],
+        "groups": [{
+            "name": "Ground.ldr",
+            "notes": [],
+            "placements": [
+                {
+                    "color": 4,
+                    "target": { "kind": "part", "path": "parts/3001.dat" },
+                    "pose": { "kind": "lattice", "x": 0, "z": 0, "yPlates": 0, "turn": 0, "shift": [0, 0, 0] },
+                },
+                {
+                    "color": 16,
+                    "target": { "kind": "model", "key": "mine" },
+                    "pose": { "kind": "lattice", "x": 100, "z": 40, "yPlates": 3, "turn": 1, "shift": [0, 24, 0] },
+                },
+                {
+                    "color": 16,
+                    "target": { "kind": "model", "key": "drawn" },
+                    "pose": { "kind": "lattice", "x": 200, "z": 0, "yPlates": 0, "turn": 2, "shift": [0, 0, 0] },
+                },
+                {
+                    "color": 8,
+                    "target": { "kind": "part", "path": "parts/74746.dat" },
+                    "pose": {
+                        "kind": "field",
+                        "pose": { "position": ["20", "1", "0", "0", "3", "0", "0", "0"], "heading": 1 },
+                        "frame": [0, 0],
+                        "frameHalfSteps": 0,
+                        "y": 8,
+                        "shear": {
+                            "low": { "position": zero, "heading": 0 },
+                            "high": { "position": ["16", "0", "0", "0", "0", "0", "0", "0"], "heading": 0 },
+                            "risePlates": 1,
+                        },
+                    },
+                },
             ],
-        }),
-        &[],
+        }],
+        "models": [
+            {
+                "kind": "original",
+                "key": "mine",
+                "name": "my-yard.ldr",
+                "text": "0 My yard\n0 Name: my-yard.ldr\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat\n",
+            },
+            {
+                "kind": "drawn",
+                "key": "drawn",
+                "name": "drawn.ldr",
+                "notes": ["Modified from LDraw."],
+                "parts": [
+                    {
+                        "color": 1,
+                        "reference": "parts/3023.dat",
+                        "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                    },
+                    {
+                        "color": 150994944,
+                        "reference": "ldraw:s-3001s01",
+                        "matrix": [1, 0, 0, 0, 0, 1, 0, 24, 0, 0, 1, 0],
+                    },
+                    {
+                        "color": 33688074,
+                        "reference": "parts/3023.dat",
+                        "matrix": [1, 0, 0, 0, 0, 1, 0, 48, 0, 0, 1, 0],
+                    },
+                ],
+                "source": null,
+                "inline": [],
+            },
+        ],
+        "colours": [{
+            "code": 150994944,
+            "name": "My Glass",
+            "rgb": [64, 160, 224],
+            "alpha": 96,
+            "edge": [32, 48, 64],
+            "finish": null,
+            "luminance": null,
+            "material": null,
+        }],
+    });
+    let mut compiler = inputs.compiler();
+    let written = compiler.call(
+        &json!({ "op": "writeLayout" }),
+        &[(wire::segment::SOURCE, layout.to_string().into_bytes())],
         None,
     );
-    assert_eq!(assembled.status(), "assembled", "{}", assembled.header);
-    corpus.record("assemble-part-files", &compiler, &assembled);
+    assert_eq!(written.status(), "written", "{}", written.header);
+    corpus.record("write-layout", &compiler, &written);
+    let refused = compiler.call(
+        &json!({ "op": "writeLayout" }),
+        &[(wire::segment::SOURCE, b"{}".to_vec())],
+        None,
+    );
+    assert_eq!(refused.status(), "error", "{}", refused.header);
+    corpus.record("write-layout-error", &compiler, &refused);
+    let piece = [
+        "0 FILE yard.ldr",
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 Upper.ldr",
+        "0 FILE Upper.ldr",
+        "0 !BRR FRAME ORIGIN",
+        "1 16 100 0 -40 0 0 -1 0 1 0 1 0 0 my-frame.ldr",
+        "0 FILE my-frame.ldr",
+        "0 !BRR FRAME ORIGIN",
+        "1 2 0.25 0 0.2 1 0 0 0 1 0 0 0 1 3001.dat",
+        "",
+    ]
+    .join("\n");
+    let lifted = compiler.call(
+        &json!({ "op": "liftLayoutFrames" }),
+        &[(wire::segment::SOURCE, piece.into_bytes())],
+        None,
+    );
+    assert_eq!(lifted.status(), "written", "{}", lifted.header);
+    corpus.record("lift-layout-frames", &compiler, &lifted);
 }
 
 const BLUEBRICK_BLACK: &str = "<IsKnownColor>true</IsKnownColor><Name>Black</Name>";
@@ -1138,6 +1310,55 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(refused.status(), "rejected", "{}", refused.header);
     corpus.record("relay-bluebrick-rejected", &compiler, &refused);
+
+    let shed = "0 FILE shed.ldr\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+    let frame = |parts: u32, shift: [f64; 3]| json!({ "parts": parts, "shift": shift });
+    let layout = compiler.call(
+        &json!({
+            "op": "layoutFrames",
+            "pieces": [
+                {
+                    "name": "base.ldr",
+                    "text": "0 FILE base.ldr\n1 7 0 0 0 1 0 0 0 1 0 0 0 1 3958.dat\n",
+                    "plain": frame(3, [0.0, 8.0, 0.0]),
+                    "plainOffLattice": false,
+                    "framed": null,
+                },
+                {
+                    "name": "shed.ldr",
+                    "text": shed,
+                    "plain": frame(1, [-0.5, 8.0, 0.0]),
+                    "plainOffLattice": false,
+                    "framed": { "frame": frame(1, [0.0, 8.0, 0.0]), "offset": [0.0, 0.0, 0.0] },
+                },
+                {
+                    "name": "post.ldr",
+                    "text": shed,
+                    "plain": null,
+                    "plainOffLattice": true,
+                    "framed": null,
+                },
+                {
+                    "name": "lamp.ldr",
+                    "text": "0 FILE brr-frame-1a-4_0_0.ldr\n0 lamp.ldr, 0.25 0 0 LDU from its own origin\n0 Name: brr-frame-1a-4_0_0.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.25 0 0 1 0 0 0 1 0 0 0 1 lamp.ldr\n0 FILE lamp.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n",
+                    "plain": frame(1, [0.0, 8.0, 0.0]),
+                    "plainOffLattice": false,
+                    "framed": null,
+                },
+                {
+                    "name": "sign.ldr",
+                    "text": "0 FILE sign.ldr\n",
+                    "plain": null,
+                    "plainOffLattice": false,
+                    "framed": null,
+                },
+            ],
+        }),
+        &[],
+        None,
+    );
+    assert_eq!(layout.status(), "framed", "{}", layout.header);
+    corpus.record("layout-frames", &compiler, &layout);
 }
 
 const INLINE_MODEL: &str = "0 FILE corpus-inline.mpd
@@ -1270,6 +1491,16 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     baking["omrAuthoringIdentification"] = json!(true);
     baking["authoredPoseParts"] = json!(["74746"]);
     baking["glyph"] = json!(true);
+    baking["freeConnectors"] = json!([{
+        "part": 0,
+        "male": true,
+        "origin": [0.0, 0.0, 0.0],
+        "axis": [0.0, 0.9659258262890683, 0.25881904510252074],
+        "caps": 1,
+        "slide": false,
+        "group": "peg",
+        "sections": [{ "code": 0, "size": 2.0, "length": 6.0 }],
+    }]);
     let mut compiler = inputs.compiler();
     let needing = compiler.call(&baking, &segments, Some(&offered));
     assert_eq!(needing.status(), "need", "{}", needing.header);
@@ -1277,6 +1508,18 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     let baked = compiler.served(&baking, &segments, Some(&offered));
     assert_eq!(baked.status(), "baked", "{}", baked.header);
     corpus.record("bake", &compiler, &baked);
+
+    let framed_model = format!(
+        "0 FILE brr-frame-2b-8_0_0.ldr\n0 corpus.ldr, 0.5 0 0 LDU from its own origin\n0 Name: brr-frame-2b-8_0_0.ldr\n0 !BRR FRAME ORIGIN\n1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 corpus.ldr\n0 FILE corpus.ldr\n{BAKE_MODEL}"
+    );
+    let framed_faces = ModelFaces::of(inputs, &framed_model);
+    let framed = inputs.compiler().served(
+        &bake_request(inputs, false),
+        &with_faces(&framed_model, &framed_faces),
+        Some(&offered),
+    );
+    assert_eq!(framed.status(), "baked", "{}", framed.header);
+    corpus.record("bake-origin-frame", &compiler, &framed);
 
     let mut visibility = bake_request(inputs, false);
     visibility["shard"] = json!({ "from": 0, "to": 1, "of": 2, "visibilityOnly": true });
@@ -1440,6 +1683,29 @@ fn wheelset_rides(corpus: &mut Corpus, inputs: &Inputs) {
     );
     assert_eq!(rides.status(), "rides", "{}", rides.header);
     corpus.record("wheelset-rides", &compiler, &rides);
+    let mut rounded = surfaces.clone();
+    let tread = rounded
+        .as_array()
+        .expect("the corpus wheelset has surfaces")
+        .iter()
+        .filter_map(|surface| surface["radii"][0].as_i64())
+        .max()
+        .expect("the corpus wheelset has a flange");
+    for surface in rounded.as_array_mut().expect("surfaces") {
+        let radius = surface["radii"][0].as_i64().expect("a grid radius");
+        if radius < tread && radius > tread / 2 {
+            let square = json!({ "root": { "numerator": (radius * radius + 1).to_string(), "denominator": "1" } });
+            surface["radii"] = json!([square.clone(), square]);
+        }
+    }
+    let mut compiler = inputs.compiler();
+    let rides = compiler.call(
+        &json!({ "op": "wheelsetRides", "surfaces": rounded, "heads": heads }),
+        &[],
+        None,
+    );
+    assert_eq!(rides.status(), "rides", "{}", rides.header);
+    corpus.record("wheelset-rides-rounded", &compiler, &rides);
 }
 
 fn track_geometry(corpus: &mut Corpus, inputs: &Inputs) {
@@ -1746,13 +2012,14 @@ const RECOLOURED_RAILS: [(&str, &str); 2] = [
     ("1 494 0 0 -50.5 ", "1 72 0 0 -50.5 "),
     ("1 494 0 0 50.5 ", "1 16 0 0 50.5 "),
 ];
-const USERS_TRACK: [&str; 7] = [
+const USERS_TRACK: [&str; 8] = [
     "my-straight",
     "my-9v-straight",
     "my-two-colour-straight",
     "my-siding",
     "my-tee",
     "my-missing",
+    "my-loose-legacy-rail",
     VENDOR_CURVE,
 ];
 
@@ -1814,6 +2081,14 @@ fn users_own_track(inputs: &Inputs) -> Files {
         .with(
             "parts/my-missing.dat",
             &part("my-missing.dat", "", MY_MISSING),
+        )
+        .with(
+            "parts/my-loose-legacy-rail.dat",
+            &part(
+                "my-loose-legacy-rail.dat",
+                "",
+                &shape_lines(official("parts/3229b.dat")),
+            ),
         );
     files.0.extend(
         Files::under(VENDOR_TRACK, "")
@@ -1883,6 +2158,107 @@ fn import_pieces(corpus: &mut Corpus, inputs: &Inputs) {
     let geometry = compiler.served(&request, &[], None);
     assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
     corpus.record("track-geometry-import-pieces", &compiler, &geometry);
+    let mut pairing = request.clone();
+    pairing["query"]["parts"] = json!(["brr-model-track-1"]);
+    pairing["query"]["catalogCarriers"] = json!(inputs.track_catalog["pieces"]
+        .as_array()
+        .expect("the track catalog lists its pieces")
+        .iter()
+        .filter_map(|piece| {
+            let part = piece["part"].as_str()?.strip_prefix(LDRAW_PART)?;
+            let mut carrier = json!({
+                "part": part,
+                "kind": piece["kind"],
+                "radiusStuds": piece["size"]["radiusStuds"],
+                "turnSteps": piece["size"]["turnSteps"],
+                "straightStuds": piece["size"]["straightStuds"],
+                "railColors": piece["connectors"]
+                    .as_array()?
+                    .iter()
+                    .map(|connector| connector["railColor"].clone())
+                    .collect::<Vec<_>>(),
+            });
+            if piece["railJoint"].as_bool() == Some(true) {
+                carrier["railJoint"] = json!(true);
+            }
+            Some(carrier)
+        })
+        .collect::<Vec<_>>());
+    let mut compiler = compiler.with_file(
+        "parts/brr-model-track-1.dat",
+        "0 Imported instances\n1 16 120 0 -40 0 0 1 0 1 0 -1 0 0 3230b.dat\n1 16 220 0 -40 0 0 1 0 1 0 -1 0 0 3229b.dat\n",
+    );
+    let geometry = compiler.served(&pairing, &[], None);
+    assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
+    corpus.record(
+        "track-geometry-import-pieces-loose-rails",
+        &compiler,
+        &geometry,
+    );
+}
+
+fn pier_courses(corpus: &mut Corpus, inputs: &Inputs) {
+    let brick = inputs
+        .library
+        .source("parts/3001.dat")
+        .expect("the pinned library holds 3001.dat");
+    let request = |parts: Value, known: Value| {
+        json!({
+            "op": "trackGeometry",
+            "query": {
+                "op": "pier-courses",
+                "parts": parts,
+                "known": known,
+                "studPrimitives": stud_primitives(),
+                "unofficialAllowlist": ["my-brick.dat"],
+                "connectors": inputs.connectors(&["my-brick.dat"]),
+            },
+        })
+    };
+    let mut compiler = inputs.compiler().with_file(
+        "parts/my-brick.dat",
+        &part("my-brick.dat", "", &shape_lines(brick)),
+    );
+    compiler.hold_parts(&["parts/my-brick.dat", "parts/3001.dat", "parts/3068a.dat"]);
+    let bundled = compiler.served(
+        &request(
+            json!([
+                {"id": "ldraw:3001", "reference": "3001.dat"},
+                {"id": "ldraw:3068a", "reference": "3068a.dat"},
+            ]),
+            json!({"courses": [], "caps": []}),
+        ),
+        &[],
+        None,
+    );
+    assert_eq!(bundled.status(), "geometry", "{}", bundled.header);
+    let measured = &bundled.header["result"];
+    let request = request(
+        json!([
+            {"id": "custom:my-brick", "reference": "my-brick.dat"},
+            {"id": "ldraw:missing-brick", "reference": "missing-brick.dat"},
+            {
+                "id": "ldraw:screened-pin",
+                "reference": "screened-pin.dat",
+                "screen": {
+                    "unreadable": false,
+                    "faces": [{
+                        "gender": 0,
+                        "origin": [0, 0, 0],
+                        "direction": 0,
+                        "caps": 0,
+                        "slide": false,
+                        "group": null,
+                        "sections": [[0, 8.0, 20.0]],
+                    }],
+                },
+            },
+        ]),
+        json!({"courses": measured["courses"], "caps": measured["caps"]}),
+    );
+    let geometry = compiler.served(&request, &[], None);
+    assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
+    corpus.record("track-geometry-pier-courses", &compiler, &geometry);
 }
 
 fn generated() -> Corpus {
@@ -1890,7 +2266,7 @@ fn generated() -> Corpus {
     let mut corpus = Corpus::default();
     read_model(&mut corpus, &inputs);
     read_studio(&mut corpus, &inputs);
-    assemble_part_files(&mut corpus, &inputs);
+    write_layout(&mut corpus, &inputs);
     read_bluebrick(&mut corpus, &inputs);
     relay_bluebrick(&mut corpus, &inputs);
     let shelved = compile(&mut corpus, &inputs);
@@ -1901,6 +2277,7 @@ fn generated() -> Corpus {
     wheelset_rides(&mut corpus, &inputs);
     track_geometry(&mut corpus, &inputs);
     import_pieces(&mut corpus, &inputs);
+    pier_courses(&mut corpus, &inputs);
     corpus
 }
 

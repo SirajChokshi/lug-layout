@@ -3,7 +3,7 @@ import { HOTBAR_VERSION, StoredHotbar } from "@brr/schema/palette";
 import { inject, injectable } from "inversify";
 import { catalogItemOf, catalogView } from "../catalog/catalog-listing.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import type { IEditor, ItemSwap, ItemUse } from "../edit/editor.ts";
+import type { IEditor, ItemUse } from "../edit/editor.ts";
 import { EDITOR, HOTBAR_STORE } from "../tokens.ts";
 import type { KeyChord } from "./key-chord.ts";
 
@@ -119,26 +119,6 @@ export function hotbarWithPresent(hotbar: Hotbar, use: HotbarUse, present: SlotP
   const hidden = leastRecentUnpinnedWhere(slots, (slot) => !present(slot));
   if (hidden < 0) return { slots, clock };
   return { slots: withoutSlot(slots, hidden), clock };
-}
-
-export function hotbarWithSwapped(hotbar: Hotbar, from: ReadonlySet<string>, to: string): Hotbar {
-  const first = hotbar.slots.findIndex((slot) => from.has(slot.item));
-  if (first < 0) return hotbar;
-  const family = hotbar.slots.flatMap((slot, at) =>
-    slot.item === to || from.has(slot.item) ? [{ slot, at }] : [],
-  );
-  const { at: kept } = family.find(({ slot }) => slot.pinned) ?? { at: first };
-  const swapped: HotbarSlot = {
-    item: to,
-    pick: to,
-    lastUsed: Math.max(...family.map(({ slot }) => slot.lastUsed)),
-    pinned: family.some(({ slot }) => slot.pinned),
-  };
-  let slots: ReadonlyArray<HotbarSlot> = hotbar.slots.map((slot, at) =>
-    at === kept ? swapped : slot,
-  );
-  for (const { at } of family.toReversed()) if (at !== kept) slots = withoutSlot(slots, at);
-  return { slots, clock: hotbar.clock };
 }
 
 function sameHotbar(a: Hotbar, b: Hotbar): boolean {
@@ -290,7 +270,6 @@ export class HotbarService implements IHotbar {
   private readyCatalog: ReadonlyArray<CatalogItemView> | null = null;
   private seenCatalog: ReadonlyArray<CatalogItemView>;
   private lastUse: number;
-  private lastSwap: ItemSwap | null;
 
   constructor(
     @inject(EDITOR) private readonly editor: IEditor,
@@ -300,14 +279,9 @@ export class HotbarService implements IHotbar {
     this.seenCatalog = editor.snapshot().catalog;
     this.shown = hotbarInCatalog(this.hotbar, this.seenCatalog);
     this.lastUse = editor.snapshot().lastUse?.serial ?? 0;
-    this.lastSwap = editor.snapshot().lastSwap;
     this.followCatalog();
     editor.subscribe(() => {
-      const { lastUse, lastSwap } = editor.snapshot();
-      if (lastSwap !== this.lastSwap) {
-        this.lastSwap = lastSwap;
-        if (lastSwap) this.set(hotbarWithSwapped(this.hotbar, new Set(lastSwap.from), lastSwap.to));
-      }
+      const { lastUse } = editor.snapshot();
       if (lastUse) this.noticeUse(lastUse);
       this.followCatalog();
     });

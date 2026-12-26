@@ -90,29 +90,6 @@ async function holdMyMastOverTheStand(
   return held;
 }
 
-function myMastWithALamp(): string {
-  return [
-    "0 My signal mast with a lamp on its end",
-    "0 Name: my-mast-with-a-lamp.ldr",
-    "0 Author: lug-layout e2e (generated at test time)",
-    "1 7 0 0 0 1 0 0 0 1 0 0 0 1 4168.dat",
-    "1 36 150 8 0 1 0 0 0 1 0 0 0 1 6141.dat",
-    "",
-  ].join("\n");
-}
-
-function myTower(): string {
-  return [
-    "0 My tower of bricks",
-    "0 Name: my-tower.ldr",
-    "0 Author: lug-layout e2e (generated at test time)",
-    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3004.dat",
-    "1 4 0 24 0 1 0 0 0 1 0 0 0 1 3004.dat",
-    "1 4 0 48 0 1 0 0 0 1 0 0 0 1 3004.dat",
-    "",
-  ].join("\n");
-}
-
 function byItem(a: Pose, b: Pose): number {
   return a.item < b.item ? -1 : a.item > b.item ? 1 : byPosition(a, b);
 }
@@ -175,7 +152,7 @@ test("a train signal mast from the library, which lies along its length, tips up
     .toEqual(placed);
 });
 
-test("a tip of a builder's own mast file leaves no tipped file of its own in the library or Find after a reopen, whether the mast was only hovered, placed and undone, or placed, and redo brings the placed mast back, and the hotbar lists the mast itself", async ({
+test("a tip of a builder's own mast file leaves no tipped file of its own in the library or Find after a reopen, whether the mast was only hovered, placed and undone, or placed, and redo brings the placed mast back", async ({
   page,
 }) => {
   const { editor, atStand } = await standOnABaseplate(page);
@@ -196,9 +173,6 @@ test("a tip of a builder's own mast file leaves no tipped file of its own in the
   await holdMyMastOverTheStand(editor, page, mast.item, atStand);
   await page.mouse.click(atStand.sx, atStand.sy);
   await editor.escape();
-  const hotbarItems = await page
-    .locator(".hotbar-slot[data-catalog-item]")
-    .evaluateAll((slots) => slots.map((slot) => slot.getAttribute("data-catalog-item")));
   const placed = (await editor.poses()).toSorted(byItem);
   await editor.undo();
   const undone = (await editor.poses()).map((pose) => pose.item).toSorted();
@@ -223,42 +197,8 @@ test("a tip of a builder's own mast file leaves no tipped file of its own in the
     afterUndo: none,
     afterPlace: none,
   });
-  expect(hotbarItems.toSorted()).toEqual([...before, mast.item].toSorted());
   expect(placed).toHaveLength(before.length + 1);
   expect(undone).toEqual(before);
   expect(redone).toEqual(placed);
   expect(reopened).toEqual(placedAgain);
-});
-
-test("a builder's own mast with a lamp built onto it tips upright onto the stand's side studs, while their own brick tower, built studs up, stays upright over the same studs", async ({
-  page,
-}) => {
-  const { editor, atStand } = await standOnABaseplate(page);
-  const mastFile = test.info().outputPath("my-mast-with-a-lamp.ldr");
-  await writeFile(mastFile, myMastWithALamp());
-  const mast = await editor.importModel(mastFile);
-  expect(mast.status, mast.text).toBe("placeable");
-  await holdMyMastOverTheStand(editor, page, mast.item, atStand);
-  expect(await editor.toolHud()).toContain("of custom-signal-base.ldr holds it");
-  await page.mouse.click(atStand.sx, atStand.sy);
-  await editor.escape();
-  expect(await editor.poses()).toHaveLength(3);
-  await editor.undo();
-
-  const towerFile = test.info().outputPath("my-tower.ldr");
-  await writeFile(towerFile, myTower());
-  const tower = await editor.importModel(towerFile);
-  expect(tower.status, tower.text).toBe("placeable");
-  await editor.choose(tower.item);
-  await page.mouse.move(atStand.sx, atStand.sy);
-  await expect
-    .poll(async () => (await editor.hoverPlacement()) !== null, {
-      message: "the held tower has a placement over the stand",
-    })
-    .toBe(true);
-  await page.mouse.move(atStand.sx + 1, atStand.sy);
-  await page.waitForTimeout(1_000);
-  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-item", tower.item);
-  const inWorld = (await editor.catalog()).filter((entry) => entry.label.includes("(tipped)"));
-  expect(inWorld).toEqual([]);
 });

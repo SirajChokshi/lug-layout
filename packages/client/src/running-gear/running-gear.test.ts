@@ -255,6 +255,14 @@ describe("Running gear overrides on 10133-1", () => {
         { vehicle: 0, bogies: [{ ...first, pivot: pivotAt(5000) }, second] },
         [/^bogie 1's pivot lies [\d.]+ LDU outside the footprint of its parts$/],
       ],
+      [
+        "every wheel gathered into one bogie",
+        {
+          vehicle: 0,
+          bogies: [{ ...first, instances: [...first.instances, ...second.instances] }],
+        },
+        [/it has 1 bogie and 0 fixed axles$/],
+      ],
     ];
     for (const [, override, reasons] of refusals) {
       const result = effectiveVehicle(vehicle, override, boxes, corners);
@@ -405,31 +413,6 @@ describe("Running gear editor", () => {
     editor.select("10133-1", 0);
     const face = editor.snapshot().view?.couplers.find((c) => c.instance === front.instance)?.face;
     moved.forEach((value, axis) => expect(face?.[axis]).toBeCloseTo(value, 9));
-  });
-
-  it("moves an end body's outer coupling face on articulated stock without breaking the bogie it shares", async () => {
-    const source = await gearSource("my-articulated-turntable-train", fixtureBundleLoader());
-    const ends = source.vehicles.flatMap((vehicle, index) => {
-      const coupler = vehicle.frontCoupler ?? vehicle.rearCoupler;
-      return coupler ? [{ index, vehicle, coupler }] : [];
-    });
-    expect(ends).toHaveLength(2);
-
-    for (const { index, vehicle, coupler } of ends) {
-      const editor = new RunningGearEditor(new MemoryOverrideStore());
-      await editor.setModels([source]);
-      editor.select(source.name, index);
-      const [x, , z] = coupler.face;
-      editor.setCouplerFace(coupler.instance, x - Math.sign(x), z);
-      await editor.save();
-
-      expect(editor.snapshot().error).toBeNull();
-      const edited = editor.effectiveVehicles(source.name)[index];
-      expect(edited?.guides.map((guide) => guide.articulated)).toEqual(
-        vehicle.guides.map((guide) => guide.articulated),
-      );
-      expect((edited?.frontCoupler ?? edited?.rearCoupler)?.face[0]).toBe(x - Math.sign(x));
-    }
   });
 
   it("resets only the selected vehicle of a model that bakes two", async () => {

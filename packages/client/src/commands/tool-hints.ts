@@ -4,7 +4,6 @@ import type { PieceKind } from "@brr/schema/bundle";
 import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
 import type {
   BoxRule,
-  CouplingView,
   EditorSnapshot,
   FillResult,
   GestureView,
@@ -13,7 +12,13 @@ import type {
   SelectionTally,
   SelectionView,
 } from "../edit/editor.ts";
-import type { TrackPieceView, TrackView } from "../edit/track-edit-session.ts";
+import type { TrackRoom } from "../edit/track-drawing.ts";
+import { trackRoomText, trackRoomWarns } from "../edit/track-room-text.ts";
+import {
+  replacedKindsOf,
+  type TrackPieceView,
+  type TrackView,
+} from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
 import { heldPlanText, type HeldPlanHint } from "../edit/held-plan-hint.ts";
@@ -23,9 +28,12 @@ import {
   itemLabel,
   leftJoins,
   lineText,
+  pickFailureText,
   placementFeedback,
   queuedText,
+  railDetail,
   showsLate,
+  type PickCue,
   type PlacementFeedback,
   type PlacementLine,
   type PlacementTone,
@@ -53,6 +61,7 @@ import type {
 } from "../edit/track-extension.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
 import type { NamedPieceCount, PieceCount, RailMismatch } from "../edit/track-drag.ts";
+import { mixedRailText } from "../edit/mixed-rails.ts";
 import type { ShellMode } from "./shell-mode.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
@@ -92,7 +101,7 @@ const UNSPOKEN: PlaceSpeechView = { busy: false, waiting: null, speech: null };
 
 const DEGREES_PER_QUARTER_TURN = 90;
 const STOPPED_TITLE = "The editor stopped: reload the page to reopen the world from its last save";
-const OPENING_DETAIL = "look around while it opens; editing starts once every model is in";
+const OPENING_DETAIL = "look around while it opens; editing starts once every placed model is in";
 
 function key(command: CommandId, text: string): ToolHint {
   return { kind: "key", command, text };
@@ -100,13 +109,6 @@ function key(command: CommandId, text: string): ToolHint {
 
 function gesture(name: string, text: string): ToolHint {
   return { kind: "gesture", gesture: name, text };
-}
-
-function railDetail(couples: CouplingView | null): string {
-  if (couples === null) return "follows the rails";
-  return couples.end === "rear"
-    ? `couples behind ${couples.train}`
-    : `couples in front of ${couples.train}`;
 }
 
 function holdAlt(text: string, held: boolean): ToolHint {
@@ -177,6 +179,21 @@ export function selectionFilterText(filter: SelectionFilter): string | null {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }
 
+export function checksHeldWarning(snapshot: EditorSnapshot): string | null {
+  const held = snapshot.gesture;
+  const { hover } = snapshot;
+  if (held?.kind === "move" || held?.kind === "paste") {
+    if (held.refusal !== null || held.plan.length === 0) return null;
+    const moved = held.kind === "move" ? "Moved" : "Pasted";
+    const track = held.models === 0 && held.trains === 0 ? "laid track" : tallyText(held);
+    return `${moved} ${track} ${heldPlanText(held.plan)}`;
+  }
+  if (held !== null || hover === null || hover.refusal !== null || hover.plan.length === 0) {
+    return null;
+  }
+  return `Held here, it ${heldPlanText(hover.plan)}`;
+}
+
 function planText(plan: ReadonlyArray<HeldPlanHint>): string {
   return plan.length === 0 ? "" : ` · ${heldPlanText(plan)}`;
 }
@@ -194,8 +211,13 @@ function joinsText(joins: number): string {
   return joins > 0 ? ` · joins ${trackEnds(joins)}` : "";
 }
 
-function pasteDetail(trackJoins: number, plan: ReadonlyArray<HeldPlanHint>): string | null {
+function pasteDetail(
+  trackJoins: number,
+  plan: ReadonlyArray<HeldPlanHint>,
+  mixedRails: RailMismatch | null,
+): string | null {
   const parts = trackJoins > 0 ? [`Joins ${trackEnds(trackJoins)}`] : [];
+  if (mixedRails !== null) parts.push(mixedRailText(mixedRails));
   if (plan.length > 0) parts.push(heldPlanText(plan));
   return parts.length === 0 ? null : parts.join(" · ");
 }
@@ -230,11 +252,11 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       };
     case "move":
       return {
-        tone: hintTone(tone, "select"),
+        tone: hintTone(tone, drag.mixedRails?.mixedSystems ? "caution" : "select"),
         title: `Moving ${tallyText(drag)}`,
         detail:
           drag.refusal ??
-          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}${planText(drag.plan)}`,
+          `by ${drag.dx / STUD_LDU}, ${drag.dz / STUD_LDU} studs${joinsText(drag.trackJoins)}${drag.mixedRails ? ` · ${mixedRailText(drag.mixedRails)}` : ""}${opensText(drag.opensJoins)}${leavesText(drag.leaves)}${planText(drag.plan)}`,
         hints: [
           gesture("Release", drag.refusal === null ? "drop" : "leave it"),
           key("rotate", "rotate"),
@@ -243,9 +265,9 @@ function gestureView(drag: GestureView, tone: PlacementTone | undefined): HintVi
       };
     case "paste":
       return {
-        tone: hintTone(tone, "place"),
+        tone: hintTone(tone, drag.mixedRails?.mixedSystems ? "caution" : "place"),
         title: `Pasting ${tallyText(drag)}`,
-        detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan),
+        detail: drag.refusal ?? pasteDetail(drag.trackJoins, drag.plan, drag.mixedRails),
         hints: [gesture("Click", "drop"), key("rotate", "rotate"), key("cancel", "cancel")],
       };
     case "train": {
@@ -380,15 +402,24 @@ function cautioned(shown: Omit<HintView, "hints">, warning: string): Omit<HintVi
   };
 }
 
-type TableFitCounts = Pick<TrackView, "overhangs" | "seams">;
+type TableFitCounts = Pick<TrackView, "overhangs" | "seams" | "room">;
+
+function withRoom(shown: Omit<HintView, "hints">, room: TrackRoom | null): Omit<HintView, "hints"> {
+  if (room === null) return shown;
+  const text = trackRoomText(room);
+  if (text === null) return shown;
+  return trackRoomWarns(room) ? cautioned(shown, text) : noted(shown, text);
+}
 
 function withTableFit(
   shown: Omit<HintView, "hints">,
-  { overhangs, seams }: TableFitCounts,
+  { overhangs, seams, room }: TableFitCounts,
 ): Omit<HintView, "hints"> {
   const overhanging =
     overhangs === 0 ? shown : cautioned(shown, `${pieces(overhangs)} would overhang the tables`);
-  return seams === 0 ? overhanging : cautioned(overhanging, `${pieces(seams)} would cross a seam`);
+  const seamed =
+    seams === 0 ? overhanging : cautioned(overhanging, `${pieces(seams)} would cross a seam`);
+  return withRoom(seamed, room);
 }
 
 function withHangs(shown: Omit<HintView, "hints">, hangs: number): Omit<HintView, "hints"> {
@@ -461,18 +492,15 @@ function layingTitle({ smart, pieces: count }: TrackDragView): string {
   return `Laying ${listText([...named, ...byKind(smart.leads).map(kindText)])}`;
 }
 
-function railMismatchText({ piece, part, run, pieceRailsLdu, runRailsLdu }: RailMismatch): string {
-  const rails =
-    pieceRailsLdu === null || runRailsLdu === null
-      ? ""
-      : ` (rails ${pieceRailsLdu} vs ${runRailsLdu} LDU wide)`;
-  return `${piece} ${part} in a ${run} run${rails}`;
-}
-
-function replacingText({ smart, replaces }: TrackDragView): string | null {
-  if (smart === null) return replaces > 0 ? replacedText(replaces, 0) : null;
+function replacingText({ smart, replaces, mixedJoins }: TrackDragView): string | null {
+  const mixed = mixedJoins.map(mixedRailText);
+  if (smart === null) {
+    const lifted = replaces > 0 ? [replacedText(replaces, 0)] : [];
+    const notes = [...lifted, ...mixed];
+    return notes.length > 0 ? notes.join("; ") : null;
+  }
   const lifted = `replaces ${listText(byKind(smart.lifted).map(kindText))}`;
-  return [lifted, ...smart.mismatched.map(railMismatchText)].join("; ");
+  return [lifted, ...smart.mismatched.map(mixedRailText), ...mixed].join("; ");
 }
 
 function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hints"> {
@@ -618,8 +646,8 @@ export function unjoinedText(unjoined: UnjoinedEndView): string {
   if (inLine && unjoined.refusal === "impossible") {
     return `end ${counted(inLine.studs, "stud", "studs")} ahead in line: ${inLineText(inLine)}`;
   }
-  const studs = Math.round(unjoined.studs);
-  return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
+  const studs = counted(Math.round(unjoined.studs), "stud", "studs");
+  return `end ${studs} ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
 }
 
 function extendTitle(choice: TrackChoiceView): string {
@@ -634,6 +662,8 @@ function extendTitle(choice: TrackChoiceView): string {
       return `Next piece: ${choice.piece.label}`;
     case "join":
       return `Next: join, ${pieces(choice.straights + choice.curves)}`;
+    case "descent":
+      return `Next: down to the table, ${pieces(choice.straights + choice.curves)}`;
     default: {
       const unhandled: never = choice;
       throw new Error(`unhandled choice ${String(unhandled)}`);
@@ -674,9 +704,17 @@ function extendView(
         track,
       )
     : { tone: "track", title: "Next piece", detail: null };
+  const mixed = track.extendMixedRails.map(mixedRailText);
   const shown = blocked ? offered : withPreview(offered, track);
+  const offer =
+    mixed.length === 0
+      ? shown
+      : {
+          ...shown,
+          detail: shown.detail === null ? mixed.join("; ") : `${shown.detail}; ${mixed.join("; ")}`,
+        };
   return {
-    ...(released ?? shown),
+    ...(released ? withNextMixedRails(released, track.extendMixedRails) : offer),
     hints: [
       gesture("Click", "lay it"),
       key("extend-straight", "lay a straight"),
@@ -690,6 +728,18 @@ function extendView(
       key("select-tool", extend.continuing ? "let go of the end" : "done"),
     ],
   };
+}
+
+function withNextMixedRails<Shown extends Omit<HintView, "hints">>(
+  shown: Shown,
+  mixed: ReadonlyArray<RailMismatch>,
+): Shown {
+  const unsaid = mixed
+    .map(mixedRailText)
+    .filter((text) => !(shown.detail?.includes(text) ?? false));
+  if (unsaid.length === 0) return shown;
+  const next = unsaid.join("; ");
+  return { ...shown, detail: shown.detail === null ? next : `${shown.detail}; ${next}` };
 }
 
 const LAID_HERE = "move off it to lay another";
@@ -725,17 +775,28 @@ function heldFitText(held: TrackPieceView): string | null {
       ? shortfallText(held, shortfall)
       : reasonText(blocked);
   }
-  if (held.replaces > 0) return replacedText(held.replaces, held.newOpenEnds);
+  if (held.replaces > 0) {
+    const replaced = replacedKindsOf(held) ?? [];
+    const named =
+      replaced.length > 0
+        ? `replaces ${listText(byKind(replaced).map(kindText))}`
+        : `replaces ${pieces(held.replaces)}`;
+    return held.newOpenEnds > 0
+      ? `${named} · ${counted(held.newOpenEnds, "end", "ends")} open`
+      : named;
+  }
   return held.snapped ? "attaches exactly" : null;
 }
 
-function heldPieceView(track: TrackView): HintView | null {
+function heldPieceView(track: TrackView, byKeyboard: boolean): HintView | null {
   const held = track.held;
   if (!held) return null;
   const blocked = held.onLaid ? null : held.blocked;
   const fit = held.onLaid ? LAID_HERE : heldFitText(held);
   const outOfStep = held.offJointStuds === null ? null : outOfStepText(held.offJointStuds);
-  const notes = [fit, outOfStep, held.otherBrush].filter((note) => note !== null);
+  const notes = [fit, outOfStep, held.otherBrush, ...held.mixedRails.map(mixedRailText)].filter(
+    (note) => note !== null,
+  );
   const shown = withHangs(
     withTableFit(
       {
@@ -743,14 +804,27 @@ function heldPieceView(track: TrackView): HintView | null {
         title: `${held.onLaid ? "Laid" : "Holding"} ${held.label}`,
         detail: notes.length > 0 ? notes.join("; ") : null,
       },
-      track,
+      held.onLaid ? { overhangs: track.overhangs, seams: track.seams, room: null } : track,
     ),
     blocked || held.onLaid ? 0 : held.hangs,
   );
   return {
     ...shown,
     hints: [
-      gesture("Click", held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it"),
+      ...(byKeyboard
+        ? [
+            key(
+              "cursor-commit",
+              held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it here",
+            ),
+            key("cursor-forward", "move"),
+          ]
+        : [
+            gesture(
+              "Click",
+              held.onLaid ? "lay another off it" : blocked ? "refused here" : "lay it",
+            ),
+          ]),
       ...(held.connectors > 1 ? [key("next-connector", "next end")] : []),
       key("flip-switch", "mirror"),
       key("rotate", "turn"),
@@ -773,6 +847,9 @@ function fillingView(fill: FillView, name: string): Omit<HintView, "hints"> {
   const placing = fill.wanted - fill.refused - fill.alreadyThere;
   const skipped = [
     ...(fill.alreadyThere > 0 ? [`${fill.alreadyThere} already there`] : []),
+    ...(fill.replaces > 0
+      ? [`replaces ${fill.replaces} ${fill.replaces === 1 ? "plate" : "plates"}`]
+      : []),
     ...(fill.refused > 0 ? [`${fill.refused} skipped`] : []),
   ];
   return {
@@ -786,16 +863,33 @@ function filledView(fill: FillResult, name: string): Omit<HintView, "hints"> {
   const why = fill.reason === null ? "" : `: ${fill.reason}`;
   const skipped = fill.refused > 0 ? `${fill.refused} skipped${why}` : null;
   const there = fill.alreadyThere > 0 ? `${fill.alreadyThere} already there` : null;
+  const leftBare =
+    fill.leftovers && fill.leftovers.bareStuds > 0
+      ? `${fill.leftovers.bareStuds} studs left bare`
+      : null;
+  if (fill.placed === 0 && leftBare !== null) {
+    return { tone: "warn", title: "Nothing filled", detail: skipped ?? leftBare };
+  }
   if (fill.placed === 0) {
     if (skipped === null && there !== null) {
       return { tone: "place", title: "Nothing to fill", detail: "all there" };
     }
     return { tone: "warn", title: "Nothing filled", detail: skipped ?? fill.reason };
   }
+  const left = fill.leftovers;
+  const bare = left && left.bareStuds > 0 ? `${left.bareStuds} studs left bare` : null;
+  const notes = [skipped ?? there, bare].filter((note) => note !== null).join(", ") || null;
+  if (left && left.other > 0) {
+    return {
+      tone: skipped === null && bare === null ? "place" : "warn",
+      title: `Filled ${left.held} × ${name} and ${left.other} smaller ${left.other === 1 ? "plate" : "plates"}`,
+      detail: notes,
+    };
+  }
   return {
-    tone: skipped === null ? "place" : "warn",
+    tone: skipped === null && bare === null ? "place" : "warn",
     title: `Filled ${fill.placed} × ${name}`,
-    detail: skipped ?? there,
+    detail: notes,
   };
 }
 
@@ -804,7 +898,7 @@ function withRailMismatches(
   mismatched: ReadonlyArray<RailMismatch>,
 ): Omit<HintView, "hints"> | null {
   if (mismatched.length === 0) return message;
-  const named = mismatched.map(railMismatchText).join("; ");
+  const named = mismatched.map(mixedRailText).join("; ");
   if (message === null) return { tone: "track", title: "Laid", detail: named };
   return { ...message, detail: message.detail === null ? named : `${message.detail}; ${named}` };
 }
@@ -850,6 +944,23 @@ function releaseMessage(
       block,
       track.lastSmartSkip,
     ),
+  };
+}
+
+function pickCueView(cue: PickCue): HintView {
+  if (cue.failed) {
+    return {
+      tone: "warn",
+      title: pickFailureText(cue),
+      detail: null,
+      hints: [key("open-palette", "another part"), key("select-tool", "cancel")],
+    };
+  }
+  return {
+    tone: "place",
+    title: `Loading ${cue.name}`,
+    detail: null,
+    hints: [key("open-palette", "another part")],
   };
 }
 
@@ -1124,11 +1235,13 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
     const { imported, models } = snapshot.opening;
     return {
       tone: "idle",
-      title: `Opening ${snapshot.world?.name ?? "the world"}: ${imported} of ${models} models in`,
+      title: `Opening ${snapshot.world?.name ?? "the world"}${models === 0 ? "" : `: ${imported} of ${counted(models, "model", "models")} in`}`,
       detail: OPENING_DETAIL,
       hints: [],
     };
   }
+  const cue = snapshot.pickCue;
+  if (cue !== null) return pickCueView(cue);
   switch (snapshot.mode) {
     case "place": {
       const held = heldItem(snapshot);
@@ -1168,10 +1281,13 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         const lays = drag.closure === "exact" || drag.closure === null;
         return {
           ...(lays ? withPreview(dragged, track) : dragged),
-          hints: [key("cancel", "cancel stroke")],
+          hints:
+            drag.fromOpenEnd && track.height.drawingPlates > 0
+              ? [key("down-to-table", "down to the table"), key("cancel", "cancel stroke")]
+              : [key("cancel", "cancel stroke")],
         };
       }
-      const holding = track ? heldPieceView(track) : null;
+      const holding = track ? heldPieceView(track, snapshot.keyboardCursor !== null) : null;
       if (holding) return holding;
       const released = track ? releaseView(track) : null;
       if (track?.extend) return extendView(track.extend, released, track, track.smart);

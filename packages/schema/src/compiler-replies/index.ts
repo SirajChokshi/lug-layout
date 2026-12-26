@@ -4,12 +4,14 @@ import {
   CompilerBake,
   CompilerBakeNeeds,
   CompilerCompile,
+  CompilerLayoutFrames,
+  CompilerLayoutWritten,
   CompilerModelRead,
   type CompilerRequest,
   CompilerTrackGeometry,
   CompilerWheelsetRides,
   ImportedTrackParts,
-  PartFilesAssembled,
+  MeasuredPierCourses,
   StudioRead,
   type TrackGeometryQuery,
 } from "../bundle/index.ts";
@@ -17,9 +19,11 @@ import {
 export const CompilerReplies = {
   readModel: CompilerModelRead,
   readStudio: StudioRead,
-  assemblePartFiles: PartFilesAssembled,
   readBlueBrick: BlueBrickRead,
   relayBlueBrick: BlueBrickRelayed,
+  layoutFrames: CompilerLayoutFrames,
+  writeLayout: CompilerLayoutWritten,
+  liftLayoutFrames: CompilerLayoutWritten,
   compile: CompilerCompile,
   bakeNeeds: CompilerBakeNeeds,
   bake: CompilerBake,
@@ -29,4 +33,5 @@ export const CompilerReplies = {
 
 export const TrackGeometryResults = {
   "import-pieces": ImportedTrackParts,
+  "pier-courses": MeasuredPierCourses,
 } as const satisfies Partial<Readonly<Record<TrackGeometryQuery["op"], v.GenericSchema>>>;

@@ -1,5 +1,12 @@
 import type { CatalogItemView, IPaletteThumbnails, PaletteThumbnailsView } from "@brr/client";
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 const THUMBNAIL_SLOT_PX = 52;
 const THUMBNAIL_LOOKAHEAD = "200px";
@@ -10,51 +17,34 @@ type Thumbnailed = Pick<CatalogItemView, "id" | "thumbnail">;
 
 export const ThumbnailsContext = createContext<IPaletteThumbnails | null>(null);
 
-function useScrolledIntoView(node: HTMLElement | null): boolean {
-  const [seen, setSeen] = useState(false);
+function useInView(node: HTMLElement | null): boolean {
+  const [inView, setInView] = useState(false);
   useEffect(() => {
-    if (seen || !node) return;
+    if (!node) return;
     const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        setSeen(true);
-        observer.disconnect();
-      },
+      (entries) => setInView(entries.at(-1)?.isIntersecting ?? false),
       { rootMargin: THUMBNAIL_LOOKAHEAD },
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [seen, node]);
-  return seen;
-}
-
-function useDrawn(thumbnails: IPaletteThumbnails | null): PaletteThumbnailsView {
-  return useSyncExternalStore(
-    (listener) => thumbnails?.subscribe(listener) ?? (() => {}),
-    () => thumbnails?.snapshot() ?? NO_THUMBNAILS,
-  );
-}
-
-export function useThumbnailUrl({ id, thumbnail }: Thumbnailed): string | null {
-  const thumbnails = useContext(ThumbnailsContext);
-  const drawn = useDrawn(thumbnails);
-  useEffect(() => {
-    if (thumbnail === null) thumbnails?.request(id, true);
-  }, [thumbnails, id, thumbnail]);
-  return thumbnail ?? drawn.urls.get(id) ?? null;
+  }, [node]);
+  return inView;
 }
 
 function RenderedThumbnail({ item }: { readonly item: Thumbnailed | undefined }) {
   const thumbnails = useContext(ThumbnailsContext);
   const [node, setNode] = useState<HTMLElement | null>(null);
-  const seen = useScrolledIntoView(node);
-  const drawn = useDrawn(thumbnails);
+  const drawn = useSyncExternalStore(
+    (listener) => thumbnails?.subscribe(listener) ?? (() => {}),
+    () => thumbnails?.snapshot() ?? NO_THUMBNAILS,
+  );
   const id = item?.id;
-  useEffect(() => {
-    if (seen && id !== undefined) thumbnails?.request(id);
-  }, [thumbnails, id, seen]);
   const url = id === undefined ? undefined : drawn.urls.get(id);
-  if (url) return <img ref={setNode} className="palette-thumb" src={url} alt="" data-thumb={id} />;
+  const inView = useInView(node);
+  useEffect(() => {
+    if (inView && id !== undefined) return thumbnails?.request(id);
+  }, [thumbnails, id, inView]);
+  if (url) return <img className="palette-thumb" src={url} alt="" data-thumb={id} />;
   if (id !== undefined && drawn.failed.has(id)) {
     return (
       <span
@@ -68,6 +58,26 @@ function RenderedThumbnail({ item }: { readonly item: Thumbnailed | undefined })
     );
   }
   return <span ref={setNode} className="palette-thumb palette-thumb-empty" aria-hidden="true" />;
+}
+
+export function PriorityThumbnail({
+  item,
+  fallback,
+}: {
+  readonly item: Thumbnailed;
+  readonly fallback: ReactNode;
+}) {
+  const thumbnails = useContext(ThumbnailsContext);
+  const drawn = useSyncExternalStore(
+    (listener) => thumbnails?.subscribe(listener) ?? (() => {}),
+    () => thumbnails?.snapshot() ?? NO_THUMBNAILS,
+  );
+  const { id, thumbnail } = item;
+  useEffect(() => {
+    if (!thumbnail) return thumbnails?.request(id, true);
+  }, [thumbnails, id, thumbnail]);
+  const url = thumbnail || drawn.urls.get(id);
+  return url ? <img className="palette-thumb" src={url} alt="" data-thumb={id} /> : fallback;
 }
 
 export function Thumbnail({ item }: { readonly item: Thumbnailed | undefined }) {

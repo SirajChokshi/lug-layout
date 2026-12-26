@@ -56,6 +56,22 @@ const FLANGED_WHEEL: &str = "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
 const PLAIN_WHEEL: &str = "1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
 ";
 
+const CROWNED_TREAD_WHEEL: &str = "1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
+1 16 3.663 0 0 0 18.7 0 18.7 0 0 0 0 18.7 t04o1250.dat
+1 16 3.663 0 0 0 18.7 0 0 0 -18.7 18.7 0 0 t04o1250.dat
+1 16 3.663 0 0 0 18.7 0 -18.7 0 0 0 0 -18.7 t04o1250.dat
+1 16 3.663 0 0 0 18.7 0 0 0 18.7 -18.7 0 0 t04o1250.dat
+0 BFC INVERTNEXT
+1 16 3.663 0 0 0 -18.7 0 18.7 0 0 0 0 18.7 t04o1250.dat
+0 BFC INVERTNEXT
+1 16 3.663 0 0 0 -18.7 0 0 0 -18.7 18.7 0 0 t04o1250.dat
+0 BFC INVERTNEXT
+1 16 3.663 0 0 0 -18.7 0 -18.7 0 0 0 0 -18.7 t04o1250.dat
+0 BFC INVERTNEXT
+1 16 3.663 0 0 0 -18.7 0 0 0 18.7 -18.7 0 0 t04o1250.dat
+1 16 0 0 0 0 1.525 0 19.3 0 0 0 0 19.3 4-4cyli.dat
+";
+
 const WHEELS_ON_AN_AXLE: &str = "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat
 1 16 -52 0 0 1 0 0 0 1 0 0 0 1 my-wheel.dat
 1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-axle.dat
@@ -454,6 +470,22 @@ fn wheels_from_my_own_parts_ride_the_rails_by_their_flanges_and_plain_rollers_do
         .iter()
         .all(|contact| contact.rail_top_y > axle_height - flange_radius));
     assert_eq!(plain, Vec::new());
+    let crowned = with_my_wheelsets(CROWNED_TREAD_WHEEL)
+        .vehicles(WAGON_ON_MY_WHEELSETS)
+        .expect("the crowned wagon is read");
+    assert_eq!(
+        (crowned.len(), crowned[0].fixed_axles.len()),
+        (1, 2),
+        "a tread drawn off the sixteenth grid still rides the rails"
+    );
+    let crown_radius = 18.7 * 1.125;
+    assert!(!crowned[0].rail_contacts.is_empty());
+    for contact in &crowned[0].rail_contacts {
+        assert!(
+            (contact.rail_top_y - (axle_height - crown_radius)).abs() < 0.01,
+            "{contact:?}"
+        );
+    }
 }
 
 fn running_shape(vehicle: &Vehicle) -> impl PartialEq + std::fmt::Debug {
@@ -1134,38 +1166,5 @@ const MY_FIGURE: &str = "0 FILE my-figure.ldr
 fn a_figure_whose_head_sits_just_past_the_dust_bound_keeps_head_torso_hips_and_legs_together() {
     for (a, b) in [(1, 0), (1, 2), (2, 5), (2, 6)] {
         keeps_the_joint(MY_FIGURE, a, b);
-    }
-}
-
-const PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES: &str =
-    "0 A locomotive on two fixed axles with a pony truck
-1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
-1 0 -200 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 -200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 -200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 0 -40 -71 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 -40 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 -40 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-1 7 200 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat
-1 0 200 -63 0 0 0 1 0 1 0 -1 0 0 3020.dat
-1 0 200 -55 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
-";
-
-#[test]
-fn a_truck_no_body_receives_is_refused_naming_its_offset_instead_of_left_behind() {
-    let whole = refusal(PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES);
-    assert!(matches!(whole, VehicleError::OffTheRails(_)), "{whole:?}");
-    let seated = "1 7 200 -71 0 1";
-    let shifted = PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES.replace(seated, "1 7 200 -71 4 1");
-    assert_ne!(shifted, PONY_TRUCK_AHEAD_OF_TWO_FIXED_AXLES);
-    match refusal(&shifted) {
-        VehicleError::Misjoined { reason, miss } => {
-            assert_eq!(*reason, VehicleError::BogieUnderManyBodies { bodies: 0 });
-            assert_eq!(
-                (miss.part.as_str(), miss.other.as_str(), miss.across),
-                ("3680c01.dat", "4093b.dat", 4.0)
-            );
-        }
-        other => panic!("the truck should be refused, but reads as {other:?}"),
     }
 }

@@ -5,6 +5,7 @@ use crate::play_clearance::PlayClearance;
 
 pub const SIM_TICK_HZ: f64 = 60.0;
 pub const SIM_TICK_SECONDS: f64 = 1.0 / SIM_TICK_HZ;
+pub const PATH_CAPACITY: usize = 64;
 const PATH_MARGIN_EDGES: usize = 2;
 pub const AXLES_PER_VEHICLE: usize = 4;
 const FRONT_LEAD_AXLE: usize = 0;
@@ -105,93 +106,78 @@ impl Track {
 
 #[derive(Clone, Copy)]
 pub struct Trail {
-    first: usize,
-    capacity: usize,
-    top: usize,
-    count: usize,
-    edge: i32,
-    offset: f64,
+    pub edges: [i32; PATH_CAPACITY],
+    pub top: usize,
+    pub count: usize,
+    pub edge: i32,
+    pub offset: f64,
 }
 
 impl Trail {
-    fn push(&mut self, path: &mut [i32], edge: i32) {
-        self.top = (self.top + 1) % self.capacity;
-        path[self.first + self.top] = edge;
-        self.count = (self.count + 1).min(self.capacity);
+    fn new(edge: i32, offset: f64) -> Self {
+        Self {
+            edges: [0; PATH_CAPACITY],
+            top: 0,
+            count: 0,
+            edge,
+            offset,
+        }
     }
 
-    fn back(&self, path: &[i32], behind: usize) -> i32 {
-        path[self.first + (self.top + self.capacity - behind) % self.capacity]
+    fn push(&mut self, edge: i32) {
+        let top = (self.top + 1) % PATH_CAPACITY;
+        self.edges[top] = edge;
+        self.top = top;
+        self.count = (self.count + 1).min(PATH_CAPACITY);
     }
 
-    fn behind(&self, rails: &Rails, distance: f64) -> (usize, f64) {
-        let mut edge = self.back(rails.path, 0);
+    fn behind(&self, track: &Track, distance: f64) -> (usize, f64) {
+        let mut slot = self.top;
+        let mut edge = self.edges[slot];
         let mut offset = self.offset - distance;
         let mut used = 1;
         while offset < 0.0 && used < self.count {
-            edge = self.back(rails.path, used);
-            offset += rails.track.edge_length[edge as usize];
+            slot = (slot + PATH_CAPACITY - 1) % PATH_CAPACITY;
+            edge = self.edges[slot];
+            offset += track.edge_length[edge as usize];
             used += 1;
         }
         (edge as usize, offset.max(0.0))
     }
 }
 
-pub struct Rails<'a> {
-    track: &'a Track,
-    path: &'a [i32],
-}
-
 pub trait TrailOwner {
     fn point_behind(&self, trail: &Trail, distance: f64) -> [f64; 2];
     fn lift_behind(&self, trail: &Trail, distance: f64) -> f64;
+    fn edge_behind(&self, trail: &Trail, distance: f64) -> i32;
 }
 
-impl TrailOwner for Rails<'_> {
+impl TrailOwner for Track {
     fn point_behind(&self, trail: &Trail, distance: f64) -> [f64; 2] {
         let (edge, s) = trail.behind(self, distance);
-        self.track.point(edge, s)
+        self.point(edge, s)
     }
 
     fn lift_behind(&self, trail: &Trail, distance: f64) -> f64 {
         let (edge, s) = trail.behind(self, distance);
-        self.track.lift(edge, s)
+        self.lift(edge, s)
     }
-}
 
-pub const EDGE_ENDS: usize = 2;
-
-#[derive(Clone, Copy, Debug)]
-pub struct SwitchSetting {
-    pub switch: i32,
-    pub leg: i32,
-}
-
-impl SwitchSetting {
-    const NONE: SwitchSetting = SwitchSetting {
-        switch: NO_SWITCH,
-        leg: 0,
-    };
+    fn edge_behind(&self, trail: &Trail, distance: f64) -> i32 {
+        trail.behind(self, distance).0 as i32
+    }
 }
 
 #[derive(Clone, Copy)]
 pub struct HeldEdge {
     pub edge: i32,
-    pub settings: [SwitchSetting; EDGE_ENDS],
-}
-
-impl HeldEdge {
-    fn throw(&self, switch_states: &mut [u8]) {
-        for set in self.settings {
-            if set.switch != NO_SWITCH {
-                switch_states[set.switch as usize] = set.leg as u8;
-            }
-        }
-    }
+    pub switch: i32,
+    pub setting: i32,
 }
 
 pub struct Drive {
     pub clear: f64,
+    pub stop_ahead: f64,
     pub keeper: bool,
     pub runs_off_held_end: bool,
     pub held: Vec<HeldEdge>,
@@ -201,9 +187,10 @@ impl Default for Drive {
     fn default() -> Self {
         Self {
             clear: 0.0,
+            stop_ahead: f64::INFINITY,
             keeper: false,
             runs_off_held_end: false,
-            held: Vec::new(),
+            held: Vec::with_capacity(PATH_CAPACITY),
         }
     }
 }
@@ -242,7 +229,10 @@ pub struct State {
     pub train_blocked_by: Vec<i32>,
 }
 
-pub struct TrackShort;
+pub enum MotionError {
+    TrackShort,
+    PathShort,
+}
 
 pub struct Railway {
     pub track: Track,
@@ -256,9 +246,7 @@ pub struct Railway {
     pub tick: u32,
     pub open_ends_derail: bool,
     pub drive_chain: Drive,
-    shortest_edge: f64,
-    path: Vec<i32>,
-    turned_path: Vec<i32>,
+    max_train_length: f64,
     clearance: Option<PlayClearance>,
     edge_placement: Option<Vec<i32>>,
     placement_train: Vec<i32>,
@@ -267,6 +255,7 @@ pub struct Railway {
     pub pivots: Vec<f64>,
     pub poses: Vec<f64>,
     pub bogies_off: Vec<f64>,
+    pub vehicle_edges: Vec<i32>,
     upcoming: Vec<HeldEdge>,
     switches_before: Vec<u8>,
     switches_after: Vec<u8>,
@@ -303,9 +292,7 @@ impl Railway {
             tick: 0,
             open_ends_derail: derail,
             drive_chain: Drive::default(),
-            shortest_edge: shortest,
-            path: Vec::new(),
-            turned_path: Vec::new(),
+            max_train_length: shortest * (PATH_CAPACITY - PATH_MARGIN_EDGES) as f64,
             clearance: None,
             edge_placement: None,
             placement_train: Vec::new(),
@@ -314,9 +301,10 @@ impl Railway {
             pivots: vec![0.0; vehicles * PIVOT_POINT_FLOATS],
             poses: vec![0.0; vehicles * VEHICLE_POSE_FLOATS],
             bogies_off: vec![0.0; vehicles],
+            vehicle_edges: vec![0; vehicles],
             switches_before: vec![0; track_switches],
             switches_after: vec![0; track_switches],
-            upcoming: Vec::new(),
+            upcoming: Vec::with_capacity(PATH_CAPACITY),
         }
     }
 
@@ -329,8 +317,8 @@ impl Railway {
             && self.axles.len() + vehicles <= self.vehicle_capacity
     }
 
-    fn edges_spanning(&self, length: f64) -> usize {
-        (length / self.shortest_edge).ceil() as usize + PATH_MARGIN_EDGES
+    pub fn max_train_length(&self) -> f64 {
+        self.max_train_length
     }
 
     pub fn place_on(&mut self, edge_placement: Vec<i32>, placements: usize) {
@@ -383,40 +371,31 @@ impl Railway {
         axles: &[[f64; AXLES_PER_VEHICLE]],
         geometry: &[[f64; GEOMETRY_FIELDS]],
         length: f64,
-    ) -> Result<usize, TrackShort> {
-        let crossed_in_a_tick = self.edges_spanning(speeds[0] * SIM_TICK_SECONDS);
-        let mut behind = vec![self.track.reverse_edge[edge as usize]];
+    ) -> Result<usize, MotionError> {
+        let mut behind = [0i32; PATH_CAPACITY];
+        let mut used = 0;
+        let mut current = self.track.reverse_edge[edge as usize];
         let mut remaining = length - offset;
+        behind[used] = current;
+        used += 1;
         while remaining > 0.0 {
             let next = self
                 .track
-                .successor(behind[behind.len() - 1] as usize, &self.state.switch_states);
-            if next == NO_EDGE {
-                return Err(TrackShort);
+                .successor(current as usize, &self.state.switch_states);
+            if next == NO_EDGE || used >= PATH_CAPACITY {
+                return Err(MotionError::TrackShort);
             }
-            behind.push(next);
-            remaining -= self.track.edge_length[next as usize];
+            current = next;
+            behind[used] = current;
+            used += 1;
+            remaining -= self.track.edge_length[current as usize];
         }
-        let used = behind.len();
-        let capacity = used.max(self.edges_spanning(length)) + crossed_in_a_tick;
-        let trail = Trail {
-            first: self.path.len(),
-            capacity,
-            top: used - 1,
-            count: used,
-            edge,
-            offset,
-        };
-        self.path.extend(
-            behind
-                .iter()
-                .rev()
-                .map(|&passed| self.track.reverse_edge[passed as usize]),
-        );
-        self.path.resize(trail.first + capacity, 0);
-        self.turned_path
-            .resize(self.turned_path.len().max(capacity), 0);
-        self.upcoming.reserve(crossed_in_a_tick);
+        let mut trail = Trail::new(edge, offset);
+        for i in 0..used {
+            trail.edges[i] = self.track.reverse_edge[behind[used - 1 - i] as usize];
+        }
+        trail.top = used - 1;
+        trail.count = used;
         let t = self.trains.len();
         let first = self.axles.len();
         self.axles.extend_from_slice(axles);
@@ -477,6 +456,17 @@ impl Railway {
 
     pub fn cancel_turn(&mut self, t: usize) {
         self.trains[t].turn_pending = false;
+    }
+
+    pub fn set_throttle_share(&mut self, t: usize, share: f64) {
+        let speed = self.trains[t].max_speed * share;
+        self.set_throttle(t, speed);
+    }
+
+    pub fn unblock(&mut self, t: usize) {
+        self.sync_in(t);
+        self.trains[t].blocked_by = NOT_BLOCKED;
+        self.sync_out(t);
     }
 
     pub fn turn_pending(&self, t: usize) -> bool {
@@ -563,12 +553,8 @@ impl Railway {
 
     fn pose_train(&mut self, t: usize, pivots: bool, poses: bool) {
         let train = self.trains[t];
-        let rails = Rails {
-            track: &self.track,
-            path: &self.path,
-        };
         let length = self.poser.write_train(
-            &rails,
+            &self.track,
             &train.trail,
             train.reversed,
             &self.geometry,
@@ -581,6 +567,11 @@ impl Railway {
             },
             if poses {
                 Some(&mut self.poses[..])
+            } else {
+                None
+            },
+            if poses {
+                Some(&mut self.vehicle_edges[..])
             } else {
                 None
             },
@@ -601,29 +592,34 @@ impl Railway {
         }
     }
 
-    pub fn reverse(&mut self, t: usize) {
+    pub fn reverse(&mut self, t: usize) -> Result<(), MotionError> {
         self.sync_in(t);
         self.pose_train(t, false, false);
         let train = self.trains[t];
         let length = train.body_length;
+        let mut slot = train.trail.top;
         let mut remaining = length - train.offset;
         let mut used = 1;
         while remaining > 0.0 && used < train.trail.count {
-            let passed = train.trail.back(&self.path, used);
-            remaining -= self.track.edge_length[passed as usize];
+            slot = (slot + PATH_CAPACITY - 1) % PATH_CAPACITY;
+            remaining -= self.track.edge_length[train.trail.edges[slot] as usize];
             used += 1;
         }
-        let tail_edge = train.trail.back(&self.path, used - 1);
-        let tail_offset = -remaining;
-        for behind in 0..used {
-            let passed = train.trail.back(&self.path, behind);
-            self.turned_path[behind] = self.track.reverse_edge[passed as usize];
+        if remaining > 0.0 {
+            return Err(MotionError::PathShort);
         }
-        let first = train.trail.first;
-        self.path[first..first + used].copy_from_slice(&self.turned_path[..used]);
+        let tail_edge = train.trail.edges[slot];
+        let tail_offset = -remaining;
+        let mut reversed_path = [0i32; PATH_CAPACITY];
+        let mut read = train.trail.top;
+        for slot in reversed_path.iter_mut().take(used) {
+            *slot = self.track.reverse_edge[train.trail.edges[read] as usize];
+            read = (read + PATH_CAPACITY - 1) % PATH_CAPACITY;
+        }
         let new_edge = self.track.reverse_edge[tail_edge as usize];
         let new_offset = self.track.edge_length[tail_edge as usize] - tail_offset;
         let train = &mut self.trains[t];
+        train.trail.edges[..used].copy_from_slice(&reversed_path[..used]);
         train.trail.top = used - 1;
         train.trail.count = used;
         train.edge = new_edge;
@@ -633,21 +629,22 @@ impl Railway {
         train.reversed = !train.reversed;
         train.solved_tick = NOT_SOLVED;
         self.sync_out(t);
+        Ok(())
     }
 
-    pub fn complete_turn(&mut self, t: usize) -> bool {
+    pub fn complete_turn(&mut self, t: usize) -> Result<bool, MotionError> {
         self.sync_in(t);
         let train = self.trains[t];
         if train.speed != 0.0 || train.derail_speed > 0.0 {
-            return false;
+            return Ok(false);
         }
-        self.reverse(t);
+        self.reverse(t)?;
         self.sync_in(t);
         let train = &mut self.trains[t];
         train.turn_pending = false;
         train.throttle = train.turn_speed.clamp(0.0, train.max_speed);
         self.sync_out(t);
-        true
+        Ok(true)
     }
 
     fn free_clear_ahead(&self, t: usize, speed: f64, braking: f64) -> f64 {
@@ -681,6 +678,7 @@ impl Railway {
         }
         let mut speed = train.speed;
         let keeper = self.drive_chain.keeper;
+        let stop_ahead = self.drive_chain.stop_ahead;
         let clear = if keeper {
             if self.drive_chain.runs_off_held_end {
                 f64::INFINITY
@@ -689,7 +687,8 @@ impl Railway {
             }
         } else {
             self.free_clear_ahead(t, speed, train.braking)
-        };
+        }
+        .min(stop_ahead);
         let stop_cap = (2.0 * train.braking * clear).sqrt();
         let target = train.throttle.min(stop_cap);
         if speed < target {
@@ -700,7 +699,7 @@ impl Railway {
         let mut edge = train.edge;
         let travel = speed * SIM_TICK_SECONDS;
         let mut offset = train.offset
-            + if keeper && travel > clear {
+            + if (keeper || stop_ahead.is_finite()) && travel > clear {
                 clear
             } else {
                 travel
@@ -714,7 +713,9 @@ impl Railway {
             let next = if keeper {
                 if *crossed < self.drive_chain.held.len() {
                     let held = self.drive_chain.held[*crossed];
-                    held.throw(&mut self.state.switch_states);
+                    if held.switch != NO_SWITCH {
+                        self.state.switch_states[held.switch as usize] = held.setting as u8;
+                    }
                     held.edge
                 } else {
                     NO_EDGE
@@ -735,23 +736,20 @@ impl Railway {
                     }
                     break;
                 }
-                offset = if *crossed == 0 {
-                    train.offset.max(length)
-                } else {
-                    length
-                };
+                offset = length;
                 speed = 0.0;
                 break;
             }
             self.upcoming.push(HeldEdge {
                 edge: next,
-                settings: [SwitchSetting::NONE; EDGE_ENDS],
+                switch: NO_SWITCH,
+                setting: 0,
             });
             *crossed += 1;
             offset -= length;
             edge = next;
             length = self.track.edge_length[edge as usize];
-            trail.push(&mut self.path, edge);
+            trail.push(edge);
         }
         let train = &mut self.trains[t];
         trail.edge = edge;
@@ -776,7 +774,7 @@ impl Railway {
             offset -= self.track.edge_length[edge as usize];
             edge = self.upcoming[k].edge;
             k += 1;
-            trail.push(&mut self.path, edge);
+            trail.push(edge);
         }
         trail.edge = edge;
         trail.offset = offset;
@@ -882,7 +880,9 @@ impl Railway {
         while offset > self.track.edge_length[edge as usize] && k < self.drive_chain.held.len() {
             offset -= self.track.edge_length[edge as usize];
             let held = self.drive_chain.held[k];
-            held.throw(&mut self.state.switch_states);
+            if held.switch != NO_SWITCH {
+                self.state.switch_states[held.switch as usize] = held.setting as u8;
+            }
             edge = held.edge;
             k += 1;
         }
@@ -924,12 +924,13 @@ impl Railway {
         let mut shared = false;
         for t in 0..self.trains.len() {
             let train = self.trains[t];
+            let mut slot = train.trail.top;
             let mut covered = train.offset;
             let mut used = 1;
-            let front = train.trail.back(&self.path, 0) as usize;
-            shared |= self.mark_piece(edges[front], t as i32, tick);
+            shared |= self.mark_piece(edges[train.trail.edges[slot] as usize], t as i32, tick);
             while covered < train.body_length && used < train.trail.count {
-                let edge = train.trail.back(&self.path, used) as usize;
+                slot = (slot + PATH_CAPACITY - 1) % PATH_CAPACITY;
+                let edge = train.trail.edges[slot] as usize;
                 shared |= self.mark_piece(edges[edge], t as i32, tick);
                 covered += self.track.edge_length[edge];
                 used += 1;
@@ -988,8 +989,10 @@ impl Railway {
             hash = mix_float(hash, train.turn_speed);
             hash = mix_float(hash, train.derail_speed);
             hash = mix(hash, train.trail.count as u32);
-            for behind in 0..train.trail.count {
-                hash = mix(hash, train.trail.back(&self.path, behind) as u32);
+            let mut slot = train.trail.top;
+            for _ in 0..train.trail.count {
+                hash = mix(hash, train.trail.edges[slot] as u32);
+                slot = (slot + PATH_CAPACITY - 1) % PATH_CAPACITY;
             }
         }
         for &s in &self.state.switch_states {

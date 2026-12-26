@@ -14,6 +14,7 @@ fn a_pair_engages_at_exactly_the_offsets_in_its_ranges() {
         pair_range_start: vec![0, RANGES as u32],
         range_low: bounds.iter().map(|range| range[0]).collect(),
         range_high: bounds.iter().map(|range| range[1]).collect(),
+        ball: vec![kani::any()],
     };
     let offset: i32 = kani::any();
     let within = bounds

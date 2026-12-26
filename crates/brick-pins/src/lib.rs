@@ -120,20 +120,6 @@ impl Pins {
         Self::default()
     }
 
-    pub fn joining_parts(&self) -> Vec<PartKey> {
-        self.candidates
-            .iter()
-            .filter(|(_, candidate)| {
-                self.holes.iter().any(|&first| {
-                    self.holes
-                        .iter()
-                        .any(|&second| self.fit(candidate, first, second).is_some())
-                })
-            })
-            .map(|(&part, _)| part)
-            .collect()
-    }
-
     fn learn_hole(&mut self, hole: Snap) {
         if !self.holes.insert(hole) {
             return;

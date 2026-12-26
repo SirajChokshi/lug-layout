@@ -9,6 +9,7 @@ import {
   laidExactPose,
   latticeExactPose,
   PLATE_SIXTEENTHS,
+  STUD_LDU,
   pose16,
   SIXTEENTHS_PER_LDU,
   zeta16FloorStuds,
@@ -20,6 +21,7 @@ import { decodeZeta16, encodeZeta16 } from "../bundle/index.ts";
 import { decode, type Decoded } from "../decode/index.ts";
 import {
   Coefficient,
+  FiniteNumber,
   SHARD_FORMAT,
   SafeInteger,
   SuperChunk,
@@ -142,8 +144,22 @@ export const TrackPoseV3 = v.pipe(
   ),
 );
 
+const StudPhase = v.pipe(
+  FiniteNumber,
+  v.minValue(-STUD_LDU / 2),
+  v.maxValue(STUD_LDU / 2),
+  v.description(
+    "the signed offset in LDU of the model's content from the stud grid in its own frame, kept from the compiler",
+  ),
+);
+const OffGrid = v.pipe(v.tuple([StudPhase, StudPhase]), v.readonly());
+
 export const PlacementRecordV3 = v.strictObject(
-  { ...v.omit(PlacementRecordV2, LATTICE_FIELDS).entries, pose: ModelPoseV3 },
+  {
+    ...v.omit(PlacementRecordV2, LATTICE_FIELDS).entries,
+    pose: ModelPoseV3,
+    offGrid: v.exactOptional(OffGrid),
+  },
   strictMessage,
 );
 export type PlacementRecordV3 = v.InferOutput<typeof PlacementRecordV3>;

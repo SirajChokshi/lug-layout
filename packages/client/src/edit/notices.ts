@@ -22,15 +22,9 @@ import { studsAt } from "./stud-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
-const CAUTIONS: ReadonlySet<string> = new Set([
-  REASON.copyCleared,
-  REASON.realSetUnread,
-  REASON.nothingSnaps,
-  REASON.connectorsUnreadHere,
-]);
+const CAUTIONS: ReadonlySet<string> = new Set([REASON.copyCleared, REASON.realSetUnread]);
 const FAILURES: ReadonlySet<string> = new Set([
   REASON.failed,
-  REASON.connectorsUnread,
   REASON.libraryUnanswered,
   REASON.libraryUnserved,
   REASON.libraryBusy,
@@ -67,7 +61,9 @@ export interface INotices {
   dismiss(id: number): void;
 }
 
-function addedText({ file, numbered }: ModelImportView): string {
+function addedText({ file, numbered, recognisedAs }: ModelImportView): string {
+  if (recognisedAs !== undefined && recognisedAs !== file)
+    return `${file} added as ${recognisedAs}`;
   return numbered === undefined ? `${file} added` : `${file} added as ${numberedText(numbered)}`;
 }
 
@@ -378,6 +374,10 @@ export class NoticeService implements INotices {
     }
     this.smartTrack = smartTrack;
     if (openingFile !== this.openingFile) {
+      if (openingFile !== null && this.openingFile === null) {
+        this.errorBeforeImport = false;
+        this.show("outcome", null);
+      }
       this.openingFile = openingFile;
       this.show(
         "world-open",
@@ -429,12 +429,6 @@ export class NoticeService implements INotices {
     this.moduleUpdate = update;
     this.readOnly = readOnly;
     const { editor } = this;
-    if (
-      update?.replaced?.kept.length === 0 &&
-      this.shownOutcome === editor.snapshot().modelImport?.outcome?.serial
-    ) {
-      this.show("outcome", null);
-    }
     this.show(
       "module-update",
       moduleUpdateShown(update) && !readOnly

@@ -19,7 +19,6 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
-import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
 type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -62,6 +61,7 @@ export type EditorActionId =
   | "lower-track"
   | "raise-track-brick"
   | "lower-track-brick"
+  | "down-to-table"
   | "delete"
   | "select-all"
   | "pick-track-only"
@@ -114,6 +114,8 @@ const WORLD_COMMANDS = [
   "add-to-world",
   "import-world",
   "export-world",
+  "world-versions",
+  "export-ldraw",
 ] as const;
 
 export type WorldCommandId = (typeof WORLD_COMMANDS)[number];
@@ -152,6 +154,7 @@ export interface CommandSpec {
   readonly keys: ReadonlyArray<KeyChord>;
   readonly keywords?: string;
   readonly whileTyping?: boolean;
+  readonly inUntouchedField?: boolean;
   readonly repeats?: boolean;
   readonly claimsKey?: boolean;
 }
@@ -342,6 +345,20 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "File",
     keys: [],
     keywords: "brr zip archive download backup share save copy file",
+  },
+  {
+    id: "world-versions",
+    title: "Versions…",
+    group: "File",
+    keys: [],
+    keywords: "version snapshot compare diff changes history backup revision",
+  },
+  {
+    id: "export-ldraw",
+    title: "Export the layout as LDraw (.mpd)",
+    group: "File",
+    keys: [],
+    keywords: "ldraw ldr mpd studio ldcad export download share layout file",
   },
   {
     id: "cancel",
@@ -550,6 +567,13 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     repeats: true,
   },
   {
+    id: "down-to-table",
+    title: "Down to the table",
+    group: "Edit",
+    keys: [{ key: "End" }],
+    keywords: "descend downhill ramp down lower ground descent viaduct bridge",
+  },
+  {
     id: "delete",
     title: "Delete the selection",
     group: "Edit",
@@ -641,6 +665,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "z", mod: true }],
     keywords: "back revert",
+    inUntouchedField: true,
     repeats: true,
   },
   {
@@ -659,6 +684,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
       { key: "y", mod: true },
     ],
     keywords: "again forward",
+    inUntouchedField: true,
     repeats: true,
   },
   {
@@ -971,10 +997,14 @@ export function commandSpec(id: CommandId): CommandSpec {
   return spec;
 }
 
-export function commandsForKey(input: KeyInput, typing: boolean): ReadonlyArray<CommandMatch> {
+export function commandsForKey(
+  input: KeyInput,
+  typing: boolean,
+  untouchedField = false,
+): ReadonlyArray<CommandMatch> {
   const bound: CommandMatch[] = [];
   for (const spec of COMMANDS) {
-    if (typing && !spec.whileTyping) continue;
+    if (typing && !spec.whileTyping && !(untouchedField && spec.inUntouchedField)) continue;
     const keyIndex = spec.keys.findIndex(
       (chord) => (!typing || chord.mod === true) && chordMatches(chord, input),
     );
@@ -989,8 +1019,9 @@ export function commandForKey(
   input: KeyInput,
   typing: boolean,
   enabled: (id: CommandId) => boolean,
+  untouchedField = false,
 ): CommandMatch | null {
-  const bound = commandsForKey(input, typing);
+  const bound = commandsForKey(input, typing, untouchedField);
   return bound.find((match) => enabled(match.id)) ?? bound[0] ?? null;
 }
 
@@ -1060,11 +1091,12 @@ function worldBlocker(
   if (snapshot.status !== "ready" || snapshot.world === null) {
     return refused(REASON.editorLoading);
   }
-  if (id === "export-world") return null;
+  if (id === "export-world" || id === "export-ldraw") return null;
   if (play !== undefined && playing(play.status)) return refused(REASON.playing);
   switch (id) {
     case "new-world":
     case "open-world":
+    case "world-versions":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
       return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
@@ -1270,10 +1302,6 @@ function armsAnEnd(snapshot: EditorSnapshot): boolean {
   );
 }
 
-function noEndPicked(snapshot: EditorSnapshot): CommandBlock {
-  return refused(snapshot.track?.openEnds === 0 ? REASON.noOpenEndsLaid : REASON.noOpenEnd);
-}
-
 function previewsLibraryPiece(snapshot: EditorSnapshot): boolean {
   const extend = snapshot.track?.extend;
   return !snapshot.readOnly && extend?.choices[extend.index]?.kind === "piece";
@@ -1448,18 +1476,6 @@ function selectModeBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   return snapshot.mode === "select" ? null : refused(REASON.notSelecting);
 }
 
-function unfinished(snapshot: EditorSnapshot): boolean {
-  const { gesture, fillDraft, noteTool, queuedPlacement, rulerDraft, tableDrag } = snapshot;
-  return (
-    gesture !== null ||
-    fillDraft !== null ||
-    queuedPlacement !== null ||
-    rulerDraft ||
-    tableDrag ||
-    (noteTool?.draft ?? null) !== null
-  );
-}
-
 export function commandBlocker(
   id: CommandId,
   snapshot: EditorSnapshot,
@@ -1494,12 +1510,14 @@ export function commandBlocker(
         : refused(REASON.noHeldTrack);
     case "extend-left":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.track?.extend != null ? null : noEndPicked(snapshot);
+      return snapshot.track?.extend != null ? null : refused(REASON.noOpenEnd);
     case "extend-straight":
     case "extend-right":
     case "extend-preview":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.track?.extend != null || armsAnEnd(snapshot) ? null : noEndPicked(snapshot);
+      return snapshot.track?.extend != null || armsAnEnd(snapshot)
+        ? null
+        : refused(REASON.noOpenEnd);
     case "next-track-choice":
     case "previous-track-choice":
       return trackChoiceBlocker(snapshot);
@@ -1553,11 +1571,9 @@ export function commandBlocker(
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      if (unfinished(snapshot)) return null;
-      return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
+      return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
     case "redo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      if (unfinished(snapshot)) return null;
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
     case "draw-tables":
       return editBlocker(snapshot);
@@ -1583,6 +1599,8 @@ export function commandBlocker(
     case "lower-track":
     case "lower-track-brick":
       return lowerTrackBlocker(snapshot);
+    case "down-to-table":
+      return trackDrawingBlocker(snapshot, REASON.heightWhileDrawing);
     case "select-tool":
     case "fit-all":
     case "toggle-plan-view":
@@ -1783,6 +1801,9 @@ export function runEditorAction(
       return;
     case "lower-track-brick":
       editor.raiseTrack(-PLATES_PER_BRICK);
+      return;
+    case "down-to-table":
+      editor.downToTable(eventTimeMs);
       return;
     case "delete":
       editor.deleteSelection(eventTimeMs);

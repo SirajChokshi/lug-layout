@@ -362,7 +362,7 @@ describe("modelTrackEnds", () => {
     expect(ends.uncertified).toEqual([{ partId: CURVE_PART, reason: "noAnchor" }]);
   });
 
-  it("identifies a 22.5°-turned circle written at three decimals in one run frame with its exact relative poses", () => {
+  it("identifies a 22.5°-turned circle written at three decimals in one run frame with its exact relative poses, in a window that holds its true origin", () => {
     const circle = turnedCircle();
     const ends = modelTrackEnds(
       kernel,
@@ -387,6 +387,13 @@ describe("modelTrackEnds", () => {
     const rootStuds = zeta16ToStuds(root.position);
     expect(Math.abs(run.originStuds.x - rootStuds.x)).toBeLessThanOrEqual(RESIDUAL_LIMIT_STUDS);
     expect(Math.abs(run.originStuds.z - rootStuds.z)).toBeLessThanOrEqual(RESIDUAL_LIMIT_STUDS);
+    const { lowX, highX, lowZ, highZ } = run.originStuds;
+    expect([
+      lowX <= rootStuds.x,
+      rootStuds.x <= highX,
+      lowZ <= rootStuds.z,
+      rootStuds.z <= highZ,
+    ]).toEqual([true, true, true, true]);
     const drawing = inRunFrames(ends);
     expect([drawing.joinedPairs(), drawing.openEnds().length]).toEqual([CIRCLE_CURVES, 0]);
   });
@@ -495,11 +502,16 @@ describe("modelTrackEnds", () => {
     const none = { count: 0, partIndex: [], matrices: new Float64Array(0) };
     const RUN = 1;
     solver.insert(
-      ModelConnectors.fromParts([], none, mating, run.openEnds),
+      ModelConnectors.fromParts([], none, { kernel, shapes: mating.shapes }, run.openEnds),
       { x: 0, z: 0, yPlates: 0, rot: 0 },
       RUN,
     );
-    const held = ModelConnectors.fromParts([], none, mating, next.openEnds);
+    const held = ModelConnectors.fromParts(
+      [],
+      none,
+      { kernel, shapes: mating.shapes },
+      next.openEnds,
+    );
     const report = new MateReport();
     solver.evaluate(held, { x: 0, z: 0, yPlates: 0, rot: 0 }, report);
     expect({

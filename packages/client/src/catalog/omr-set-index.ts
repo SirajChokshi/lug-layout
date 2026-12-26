@@ -1,9 +1,9 @@
 import type { BundleLod, OmrSetsFile } from "@brr/schema/bundle";
 import { importRef } from "@brr/schema/world";
-import { termWords, type LibraryQuery, type QueryTerm } from "./library-query.ts";
+import type { LibraryQuery, QueryTerm } from "./library-query.ts";
 import {
-  ownOrFiledQuality,
   phraseScore,
+  scoredQuality,
   searchWords,
   spaced,
   textScore,
@@ -11,7 +11,6 @@ import {
   withStems,
   type MatchQuality,
   type MatchScores,
-  type OwnAndFiledScore,
 } from "./search-text.ts";
 
 export interface OmrModelView {
@@ -34,7 +33,6 @@ export interface OmrSetView {
 
 export interface OmrSetHit extends OmrSetView {
   readonly quality: MatchQuality;
-  readonly identified?: true;
 }
 
 export interface OmrSetMatches {
@@ -93,13 +91,6 @@ const NUMBER: MatchScores = { exact: 12, prefix: 6, longerNumber: LONGER_NUMBER 
 const NAME_WORD: MatchScores = { exact: 10, prefix: 4, longerNumber: LONGER_NUMBER };
 const TAG: MatchScores = { exact: 8, prefix: 2, longerNumber: LONGER_NUMBER };
 const NAMED_AND_FILED = 3;
-const DIGIT = /\d/u;
-
-function totalScore({ own, filed }: OwnAndFiledScore, term: QueryTerm): number {
-  return term.kind === "word" && own > 0 && filed >= TAG.exact
-    ? own + NAMED_AND_FILED
-    : Math.max(own, filed);
-}
 
 function modelView(file: OmrSetsFile, index: number): OmrModelView {
   const modelFile = file.models.file[index] ?? "";
@@ -130,6 +121,66 @@ export function pinnedOmrModel(file: OmrSetsFile, sha256: string): PinnedOmrMode
   if (index < 0) return null;
   const model = modelView(file, index);
   return { set: setView(file, file.models.set[index] ?? 0, [model]), model };
+}
+
+function paletteModel(file: OmrSetsFile, index: number): PinnedOmrModel {
+  const palette = file.palette;
+  const modelFile = palette.file[index] ?? "";
+  const sha256 = palette.sha256[index] ?? "";
+  const model: OmrModelView = {
+    item: importRef(sha256),
+    file: modelFile,
+    variant: palette.variant[index] || null,
+    sha256,
+    bytes: 0,
+    url: `${file.baseUrl}${encodeURIComponent(modelFile)}`,
+  };
+  return {
+    set: {
+      number: palette.set[index] ?? "",
+      name: palette.name[index] ?? "",
+      year: palette.year[index] ?? 0,
+      theme: file.themes[palette.theme[index] ?? 0] ?? [],
+      parts: 0,
+      models: [model],
+    },
+    model,
+  };
+}
+
+export interface ShapeIndex {
+  readonly bySha256: (sha256: string) => PinnedOmrModel | null;
+  readonly byShape: (shape: string | null) => PinnedOmrModel | null;
+}
+
+const shapeIndexes = new WeakMap<OmrSetsFile, ShapeIndex>();
+
+export function shapeIndex(file: OmrSetsFile): ShapeIndex {
+  const cached = shapeIndexes.get(file);
+  if (cached !== undefined) return cached;
+  const palette = file.palette.file.map((_, index) => ({
+    shape: file.palette.shape[index] ?? null,
+    pinned: paletteModel(file, index),
+  }));
+  const offered = file.models.sha256.flatMap((sha256, index) => {
+    const pinned = pinnedOmrModel(file, sha256);
+    return pinned === null ? [] : [{ shape: file.models.shape[index] ?? null, pinned }];
+  });
+  const bySha = new Map<string, PinnedOmrModel>();
+  const byShape = new Map<string, PinnedOmrModel | null>();
+  for (const { shape, pinned } of [...palette, ...offered]) {
+    bySha.set(pinned.model.sha256, pinned);
+    if (shape === null) continue;
+    const seen = byShape.get(shape);
+    if (seen === undefined) byShape.set(shape, pinned);
+    else if (seen !== null && seen.set.number !== pinned.set.number) byShape.set(shape, null);
+  }
+  const index: ShapeIndex = {
+    bySha256: (sha256) => bySha.get(sha256) ?? null,
+    byShape: (shape) => (shape === null ? null : (byShape.get(shape) ?? null)),
+  };
+  shapeIndexes.set(file, index);
+  return index;
 }
 
 export function omrModelTitle(set: OmrSetView, model: OmrModelView): string {
@@ -274,44 +325,33 @@ export class OmrSetIndex {
     return {
       hits: ranked.slice(0, limit).flatMap(({ set, models, quality }) => {
         const view = this.sets[set];
-        if (view === undefined) return [];
-        const identified = quality === "named" && this.identifies(set, query.terms);
-        return [{ ...view, models, quality, ...(identified ? { identified } : {}) }];
+        return view ? [{ ...view, models, quality }] : [];
       }),
       total: ranked.length,
       withoutModel,
     };
   }
 
-  private identifies(index: number, terms: ReadonlyArray<QueryTerm>): boolean {
-    const typed = terms.filter((term) => !term.negated).flatMap(termWords);
-    const number = this.numberText[index] ?? "";
-    return (
-      typed.some((word) => DIGIT.test(word) && number.startsWith(spaced([word]))) ||
-      (typed.length > 1 && typed.length === this.nameWords[index])
-    );
-  }
-
-  private termScore(index: number, term: QueryTerm): OwnAndFiledScore {
+  private termScore(index: number, term: QueryTerm): number {
     const numbers = this.numberText[index] ?? "";
     const name = this.nameText[index] ?? "";
     const tags = this.tagText[index] ?? "";
     switch (term.kind) {
-      case "word":
-        return {
-          own: Math.max(
-            textScore(numbers, term.word, NUMBER),
-            textScore(this.nameStems[index] ?? "", term.word, NAME_WORD),
-          ),
-          filed: textScore(this.tagStems[index] ?? "", term.word, TAG),
-        };
+      case "word": {
+        const own = Math.max(
+          textScore(numbers, term.word, NUMBER),
+          textScore(this.nameStems[index] ?? "", term.word, NAME_WORD),
+        );
+        const tag = textScore(this.tagStems[index] ?? "", term.word, TAG);
+        return own > 0 && tag >= TAG.exact ? own + NAMED_AND_FILED : Math.max(own, tag);
+      }
       case "number":
-        return { own: textScore(numbers, term.number, NUMBER), filed: 0 };
+        return textScore(numbers, term.number, NUMBER);
       case "phrase":
-        return {
-          own: phraseScore(name, term.words, NAME_WORD),
-          filed: phraseScore(tags, term.words, TAG),
-        };
+        return Math.max(
+          phraseScore(name, term.words, NAME_WORD),
+          phraseScore(tags, term.words, TAG),
+        );
       default: {
         const unhandled: never = term;
         throw new Error(`unhandled query term ${String(unhandled)}`);
@@ -321,15 +361,14 @@ export class OmrSetIndex {
 
   private score(index: number, terms: ReadonlyArray<QueryTerm>): Scored | null {
     let score = 0;
-    let quality: MatchQuality = "named";
+    let quality: MatchQuality = "exact";
     for (const term of terms) {
-      const scores = this.termScore(index, term);
-      const own = totalScore(scores, term);
+      const own = this.termScore(index, term);
       if (term.negated ? own > 0 : own === 0) return null;
       if (term.negated) continue;
       score += own;
       const words = term.kind === "phrase" ? Math.max(term.words.length, 1) : 1;
-      quality = weaker(quality, ownOrFiledQuality(scores, words, NAME_WORD, TAG));
+      quality = weaker(quality, scoredQuality(own / words, TAG.exact, TAG.prefix));
     }
     return score > 0 ? { score, quality } : null;
   }

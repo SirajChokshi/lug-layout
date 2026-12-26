@@ -284,8 +284,8 @@ describe("library part search", () => {
         { ...redBrick, uses: 200 },
       ]),
     ).toEqual([
-      ["3001", "named-prefix", [4]],
-      ["3002", "named-prefix", [10]],
+      ["3001", "prefix", [4]],
+      ["3002", "prefix", [10]],
     ]);
     expect(
       matches("bri", [
@@ -293,10 +293,10 @@ describe("library part search", () => {
         { ...redBrick, uses: 100 },
       ]),
     ).toEqual([
-      ["3002", "named-prefix", [10]],
-      ["3001", "named-prefix", [4]],
+      ["3002", "prefix", [10]],
+      ["3001", "prefix", [4]],
     ]);
-    expect(matches("bright brick", [brightBrick, redBrick])).toEqual([["3002", "named", [10]]]);
+    expect(matches("bright brick", [brightBrick, redBrick])).toEqual([["3002", "exact", [10]]]);
   });
 
   it("counts a word that only starts a colour name as a prefix match scored like a title word it only starts, and a whole colour word still narrows exactly", () => {
@@ -319,8 +319,8 @@ describe("library part search", () => {
         { ...bridgeTile, uses: 200 },
       ]),
     ).toEqual([
-      ["3068bp01", "named-prefix", [4]],
-      ["3470", "named-prefix", [10]],
+      ["3068bp01", "prefix", [4]],
+      ["3470", "prefix", [10]],
     ]);
     expect(
       matches("tree bri", [
@@ -328,10 +328,10 @@ describe("library part search", () => {
         { ...bridgeTile, uses: 100 },
       ]),
     ).toEqual([
-      ["3470", "named-prefix", [10]],
-      ["3068bp01", "named-prefix", [4]],
+      ["3470", "prefix", [10]],
+      ["3068bp01", "prefix", [4]],
     ]);
-    expect(matches("tree bright", [tree, bridgeTile])).toEqual([["3470", "named", [10]]]);
+    expect(matches("tree bright", [tree, bridgeTile])).toEqual([["3470", "exact", [10]]]);
   });
 
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {
@@ -373,10 +373,10 @@ describe("library part search", () => {
     ];
 
     expect(matches("lamp post", parts)).toEqual([
-      ["2039", "named", [4, 15]],
-      ["9001", "named-prefix", [4]],
+      ["2039", "exact", [4, 15]],
+      ["9001", "prefix", [4]],
     ]);
-    expect(matches("red lamp post", parts)[0]).toEqual(["2039", "named", [4]]);
+    expect(matches("red lamp post", parts)[0]).toEqual(["2039", "exact", [4]]);
     expect(matches('"lamp post"', parts)).toEqual([]);
     expect(matches("lamp -post", parts).map(([id]) => id)).toEqual(["2039"]);
   });

@@ -1,8 +1,19 @@
 export { BakeCache, type CachedBake, type FreshBake } from "./bake-cache.ts";
+export type {
+  LayoutColourInput,
+  LayoutFieldPose,
+  LayoutFileInput,
+  LayoutGroupInput,
+  LayoutModelInput,
+  LayoutPlacementInput,
+  LayoutPoseInput,
+  LayoutTargetInput,
+} from "./layout-file.ts";
 export { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 export {
   BrickCompiler,
   type BakedModel,
+  type OriginFrame,
   type BakeOutcome,
   type BakeInputs,
   type BakePhases,
@@ -68,6 +79,12 @@ export {
   type LibraryFilesSource,
   type ListedFiles,
 } from "./library-listing.ts";
+export { framedLayoutParts } from "./layout-frame-lift.ts";
+export {
+  type LayoutFrameMember,
+  type LayoutFramePiece,
+  type LayoutFrames,
+} from "./layout-frames.ts";
 export {
   layoutParts,
   type AuthoredPlacement,
@@ -125,7 +142,12 @@ export {
   type LibraryConnectorOptions,
 } from "./library-connector-store.ts";
 export { RecordPrefetch, type PrefetchJob } from "./record-prefetch.ts";
-export { NO_BYTE_CACHE, type IByteCache, type RecordStats } from "./verified-files.ts";
+export {
+  NO_BYTE_CACHE,
+  VerifiedFiles,
+  type IByteCache,
+  type RecordStats,
+} from "./verified-files.ts";
 export {
   NO_IMPORTED_TRACK,
   type ImportedTrack,
@@ -134,7 +156,9 @@ export {
   type TrackPartOutcome,
   type TrackPartReport,
 } from "./import-track.ts";
+export type { EmbeddedFile, ImportedPierCourse, ImportedPierCourses } from "./import-piers.ts";
 export { PlanGlyphCache } from "./plan-glyph-cache.ts";
+export { LayoutModuleTables } from "./layout-module-tables.ts";
 export {
   bakeTransferables,
   transferablesOf,
@@ -149,12 +173,15 @@ export {
   type BlueBrickLayoutRequest,
   type BlueBrickPartsRequest,
   type LayoutPartsRequest,
-  type AssemblePartFilesRequest,
+  type WriteLayoutRequest,
+  type ModelTableRequest,
+  type ModelTableResponse,
   type StudioSourceRequest,
   type PostedCompiler,
   type PrefetchRecordsRequest,
   type ThumbnailRequest,
   type UseCompilerRequest,
+  type UseLayoutModuleRequest,
   type LdrawTextInput,
   type LibraryBakeSource,
   type LibraryConnectorsSource,

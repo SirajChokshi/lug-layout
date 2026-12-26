@@ -3,13 +3,10 @@ import type { ItemSize } from "../edit/size-labels.ts";
 import { describe, expect, it } from "vitest";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
-import type { OmrSetHit } from "../catalog/omr-set-index.ts";
 import { PaletteIndex } from "../catalog/palette-index.ts";
-import type { MatchQuality } from "../catalog/search-text.ts";
-import { AssemblyIndex } from "../catalog/set-assemblies.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import type { PlacedCopy } from "../edit/editor.ts";
-import { searchPalette, type PaletteResult, type PaletteSources } from "./command-search.ts";
+import { searchPalette, type PaletteResult } from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
 function studField(wide: number, deep: number): ItemSize {
@@ -113,18 +110,7 @@ const catalog: ReadonlyArray<CatalogItemView> = [
 
 const index = new PaletteIndex(catalog);
 const SERVER_OFF: CatalogSearchView = { query: "", status: "off", hits: [] };
-interface LibraryMatches {
-  readonly query: string;
-  readonly hits: ReadonlyArray<LibraryPartHit>;
-  readonly offered: ReadonlyArray<LibraryPartHit>;
-}
-
-const NO_PARTS: LibraryMatches = { query: "", hits: [], offered: [] };
-const NO_SETS = {
-  laidParts: new Map<string, string>(),
-  assemblies: new AssemblyIndex([]),
-  sets: { query: "", hits: [] },
-};
+const NO_PARTS = { query: "", hits: [] };
 const LIBRARY_GREEN = { code: 2, name: "Green", rgb: "#00852B" };
 const TREE: LibraryPartHit = {
   part: {
@@ -158,9 +144,8 @@ function search(
   query: string,
   recent: ReadonlyArray<string> = [],
   remote: CatalogSearchView = SERVER_OFF,
-  library: LibraryMatches = NO_PARTS,
+  library: { readonly query: string; readonly hits: ReadonlyArray<LibraryPartHit> } = NO_PARTS,
   placed: ReadonlyArray<PlacedCopy> = [],
-  sets: Pick<PaletteSources, "laidParts" | "assemblies" | "sets"> = NO_SETS,
 ) {
   return searchPalette(query, {
     catalog,
@@ -168,10 +153,8 @@ function search(
     recent,
     remote,
     library,
-    ...sets,
     enabled: (id: CommandId) => id !== "delete",
-    placed: (items, named) =>
-      placed.filter((copy) => items.has(copy.item) || (copy.name !== null && named(copy.name))),
+    placed: (items) => placed.filter((copy) => items.has(copy.item)),
   });
 }
 
@@ -186,10 +169,6 @@ function name(result: PaletteResult | undefined): string {
       return result.spec.id;
     case "placed":
       return result.label;
-    case "assembly":
-      return `assembly:${result.assembly.title}`;
-    case "set":
-      return `set:${result.set.number}`;
     default: {
       const unhandled: never = result;
       throw new Error(`unhandled palette result ${String(unhandled)}`);
@@ -205,9 +184,7 @@ function kindOf(result: PaletteResult): string {
     case "part":
       return "part";
     case "command":
-    case "assembly":
-    case "set":
-      return result.kind;
+      return "command";
     default: {
       const unhandled: never = result;
       throw new Error(`unhandled palette result ${String(unhandled)}`);
@@ -215,34 +192,8 @@ function kindOf(result: PaletteResult): string {
   }
 }
 
-function modelledSet(number: string, title: string, quality: MatchQuality): OmrSetHit {
-  const model = {
-    item: `import:${number}`,
-    file: `${number}.mpd`,
-    variant: null,
-    sha256: "0".repeat(64),
-    bytes: 1,
-    url: `https://mirror.test/${number}.mpd`,
-  };
-  return {
-    number,
-    name: title,
-    year: 2009,
-    theme: ["Creator"],
-    parts: 1,
-    models: [model],
-    quality,
-  };
-}
-
-function copyOf(
-  item: string,
-  slot: number,
-  x: number,
-  z: number,
-  given: string | null = null,
-): PlacedCopy {
-  return { item, name: given, key: { chunkKey: 0, slot }, x, z };
+function copyOf(item: string, slot: number, x: number, z: number): PlacedCopy {
+  return { item, key: { chunkKey: 0, slot }, x, z };
 }
 
 describe("palette search", () => {
@@ -327,7 +278,7 @@ describe("palette search", () => {
   });
 
   it("lists the parts library's matches for the query typed after every word match and before anything matched only by a typo, and marks one placed recently", () => {
-    const trees = { query: "tree", hits: [TREE], offered: [] };
+    const trees = { query: "tree", hits: [TREE] };
     const results = search("tree", ["ldraw:3470@2"], SERVER_OFF, trees);
     const typos = search("tree").map(name);
 
@@ -375,7 +326,6 @@ describe("palette search", () => {
     const withTree = [...catalog, tree, variant];
     const placed = [copyOf("import:tree", 1, 0, 0), copyOf("import:tree-variant", 2, 160, 0)];
     const sources = {
-      ...NO_SETS,
       catalog: withTree,
       index: new PaletteIndex([...catalog, tree]),
       recent: [],
@@ -383,14 +333,17 @@ describe("palette search", () => {
       enabled: () => true,
       placed: (items: ReadonlySet<string>) => placed.filter((copy) => items.has(copy.item)),
     };
-    const treeRows = (library: LibraryMatches) =>
+    const treeRows = (library: {
+      readonly query: string;
+      readonly hits: ReadonlyArray<LibraryPartHit>;
+    }) =>
       searchPalette("tree", { ...sources, library })
         .map((result) => `${name(result)} (${kindOf(result)})`)
         .filter((found) => found.includes("tree") || found.includes("3470"));
 
     expect({
       picked: treeRows(NO_PARTS),
-      inTheLibrary: treeRows({ query: "tree", hits: [TREE], offered: [] }),
+      inTheLibrary: treeRows({ query: "tree", hits: [TREE] }),
     }).toEqual({
       picked: [
         "import:tree (part)",
@@ -402,52 +355,6 @@ describe("palette search", () => {
         "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 0, 0 (part)",
         "3470 Plant Tree Oval 4 x 4 x 6, Green at stud 8, 0 (part)",
       ],
-    });
-  });
-
-  it("lists sets and their named models beside the parts, a set or model named by the query above a part that only mentions it", () => {
-    const mentions: LibraryPartHit = { ...TREE, quality: "exact" };
-    const assemblies = new AssemblyIndex([
-      {
-        item: "omr:2150-1/station with platform.ldr",
-        set: "omr:2150-1",
-        setLabel: "2150-1 Train Station (1996)",
-        name: "station with platform.ldr",
-        title: "station with platform",
-        parts: 40,
-      },
-    ]);
-    const found = (query: string) =>
-      search(query, [], SERVER_OFF, { query, hits: [mentions], offered: [] }, [], {
-        laidParts: new Map(),
-        assemblies,
-        sets: { query, hits: [modelledSet("10194-1", "Emerald Night", "named")] },
-      }).map(name);
-
-    expect({ set: found("emerald night"), assembly: found("station platform")[0] }).toEqual({
-      set: ["set:10194-1", "part:3470"],
-      assembly: "assembly:station with platform",
-    });
-  });
-
-  it("finds a placed model by the name its builder gave it, first and under that name, and still by its own title", () => {
-    const placed = [
-      copyOf("ldraw:3811@2", 1, 0, 0, "Main Street"),
-      copyOf("ldraw:3867@2", 2, 320, 0),
-    ];
-    const found = (query: string) =>
-      search(query, [], SERVER_OFF, NO_PARTS, placed).filter((result) => result.kind === "placed");
-
-    expect({
-      byName: search("main street", [], SERVER_OFF, NO_PARTS, placed).map(name)[0],
-      typing: found("main str").map(name),
-      byTitle: found("3811 green").map(name),
-      excluded: found("main -street").map(name),
-    }).toEqual({
-      byName: "Main Street at stud 0, 0",
-      typing: ["Main Street at stud 0, 0"],
-      byTitle: ["Main Street at stud 0, 0"],
-      excluded: [],
     });
   });
 

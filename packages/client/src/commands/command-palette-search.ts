@@ -2,14 +2,12 @@ import { inject, injectable } from "inversify";
 import type { ICatalogSearch } from "../catalog/catalog-search.ts";
 import type { ILibraryPartSearch } from "../catalog/library-part-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
-import type { IOmrSetSearch } from "../catalog/omr-set-search.ts";
 import type { IPaletteCatalog } from "../catalog/palette-catalog.ts";
 import type { IPaletteMemory } from "../catalog/palette-memory.ts";
 import type { IEditor } from "../edit/editor.ts";
 import {
   COMMAND_CATALOG_SEARCH,
   COMMAND_LIBRARY_PART_SEARCH,
-  COMMAND_OMR_SET_SEARCH,
   EDITOR,
   PALETTE_CATALOG,
   PALETTE_MEMORY,
@@ -29,7 +27,6 @@ export interface CommandPaletteSnapshot {
 export interface ICommandPaletteSearch {
   subscribe(listener: () => void): () => void;
   snapshot(): CommandPaletteSnapshot;
-  open(): void;
   search(query: string): void;
 }
 
@@ -44,7 +41,6 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
     @inject(COMMAND_CATALOG_SEARCH) private readonly catalogSearch: ICatalogSearch,
     @inject(PALETTE_MEMORY) private readonly memory: Pick<IPaletteMemory, "snapshot" | "subscribe">,
     @inject(COMMAND_LIBRARY_PART_SEARCH) private readonly library: ILibraryPartSearch,
-    @inject(COMMAND_OMR_SET_SEARCH) private readonly omrSets: IOmrSetSearch,
     @inject(EDITOR) private readonly editor: Pick<IEditor, "placedCopies">,
   ) {
     this.state = this.searched();
@@ -52,7 +48,6 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
     catalogSearch.subscribe(() => this.update());
     memory.subscribe(() => this.update());
     library.subscribe(() => this.update());
-    omrSets.subscribe(() => this.update());
   }
 
   subscribe(listener: () => void): () => void {
@@ -64,17 +59,10 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
     return this.state;
   }
 
-  open(): void {
-    this.library.open();
-    this.omrSets.open();
-  }
-
   search(query: string): void {
     const parsed = LibraryQuery.parse(query);
     this.catalogSearch.search(parsed.remoteText);
-    const { offeredParts, itemIds } = this.catalog.snapshot();
-    this.library.search(parsed, offeredParts);
-    this.omrSets.search(parsed, itemIds);
+    this.library.search(parsed, this.catalog.snapshot().offeredParts);
   }
 
   private update(): void {
@@ -83,18 +71,14 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
   }
 
   private searched(): CommandPaletteSnapshot {
-    const { catalog, findIndex: index, laidParts, assemblies } = this.catalog.snapshot();
-    const sources = {
-      catalog,
-      index,
-      laidParts,
-      assemblies,
-      recent: this.memory.snapshot().recents,
-      remote: this.catalogSearch.view(),
-      library: this.library.view(),
-      sets: this.omrSets.view(),
-      placed: this.editor.placedCopies.bind(this.editor),
+    const { catalog, findIndex: index } = this.catalog.snapshot();
+    const recent = this.memory.snapshot().recents;
+    const remote = this.catalogSearch.view();
+    const library = this.library.view();
+    const placed = (items: ReadonlySet<string>) => this.editor.placedCopies(items);
+    return {
+      find: (query, enabled) =>
+        searchPalette(query, { catalog, index, recent, remote, library, enabled, placed }),
     };
-    return { find: (query, enabled) => searchPalette(query, { ...sources, enabled }) };
   }
 }

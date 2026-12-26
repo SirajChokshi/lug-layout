@@ -16,7 +16,6 @@ export interface LibrarySearchView {
   readonly query: string;
   readonly status: LibrarySearchStatus;
   readonly hits: ReadonlyArray<LibraryPartHit>;
-  readonly offered: ReadonlyArray<LibraryPartHit>;
   readonly total: number;
   readonly parts: number;
   readonly shelves: ReadonlyArray<LibraryPartShelf>;
@@ -48,7 +47,6 @@ export class LibraryPartSearch implements ILibraryPartSearch {
     query: "",
     status: "idle",
     hits: [],
-    offered: [],
     total: 0,
     parts: 0,
     shelves: NO_SHELVES,
@@ -89,11 +87,11 @@ export class LibraryPartSearch implements ILibraryPartSearch {
     this.excluded = excluded;
     this.query = query;
     if (this.absent) {
-      this.set({ ...this.state, query: trimmed, status: "off", hits: [], offered: [], total: 0 });
+      this.set({ ...this.state, query: trimmed, status: "off", hits: [], total: 0 });
       return;
     }
     if (trimmed.length < MIN_QUERY_LENGTH) {
-      this.set({ ...this.state, query: trimmed, status: "idle", hits: [], offered: [], total: 0 });
+      this.set({ ...this.state, query: trimmed, status: "idle", hits: [], total: 0 });
       return;
     }
     if (this.index !== null) {
@@ -105,15 +103,7 @@ export class LibraryPartSearch implements ILibraryPartSearch {
       this.set(this.adopted(built));
       return;
     }
-    this.set({
-      ...this.state,
-      query: trimmed,
-      status: "loading",
-      hits: [],
-      offered: [],
-      total: 0,
-      error: null,
-    });
+    this.set({ ...this.state, query: trimmed, status: "loading", hits: [], total: 0, error: null });
     void this.load();
   }
 
@@ -128,7 +118,7 @@ export class LibraryPartSearch implements ILibraryPartSearch {
         this.loading = null;
         if (index === null) {
           this.absent = true;
-          this.set({ ...this.state, status: "off", hits: [], offered: [], total: 0 });
+          this.set({ ...this.state, status: "off", hits: [], total: 0 });
           return;
         }
         this.set(this.adopted(index));
@@ -139,7 +129,6 @@ export class LibraryPartSearch implements ILibraryPartSearch {
           ...this.state,
           status: "unavailable",
           hits: [],
-          offered: [],
           total: 0,
           error: errorText(error),
         });
@@ -156,24 +145,14 @@ export class LibraryPartSearch implements ILibraryPartSearch {
         query: text,
         status: "idle",
         hits: [],
-        offered: [],
         total: 0,
         parts: index.size,
         shelves,
         error: null,
       };
     }
-    const { hits, offered, total } = index.search(query, LIBRARY_RESULT_LIMIT, this.excluded);
-    return {
-      query: text,
-      status: "ready",
-      hits,
-      offered,
-      total,
-      parts: index.size,
-      shelves,
-      error: null,
-    };
+    const { hits, total } = index.search(query, LIBRARY_RESULT_LIMIT, this.excluded);
+    return { query: text, status: "ready", hits, total, parts: index.size, shelves, error: null };
   }
 
   private set(next: LibrarySearchView): void {

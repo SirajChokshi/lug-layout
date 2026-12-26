@@ -1,3 +1,4 @@
+import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
 import { expect, it } from "vitest";
 import type { LduRect, PlanObstacle, PlanRegion, PlanTable } from "./plan-region.ts";
 import {
@@ -10,6 +11,9 @@ import {
   type PlanIssue,
 } from "./plan-rules.ts";
 import type { PlanShape } from "./plan-shape.ts";
+
+const layoutKernel = freshLayoutKernel();
+const ON_KERNEL = { kernel: layoutKernel };
 
 const CASES = 4000;
 const STUD = 20;
@@ -201,7 +205,7 @@ it("says what the plan's own issues say about a held box standing on its whole f
   let decided = 0;
   for (let c = 0; c < CASES; c++) {
     const region = regionOf(next);
-    const ctx = regionContext(region);
+    const ctx = regionContext(region, ON_KERNEL);
     const rect = boxOf(next, region);
     const x = Math.round((rect.minX + rect.maxX) / 2);
     const z = Math.round((rect.minZ + rect.maxZ) / 2);

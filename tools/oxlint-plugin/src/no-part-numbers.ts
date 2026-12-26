@@ -1,12 +1,10 @@
 import { defineRule } from "@oxlint/plugins";
 
-const PART_STEM = String.raw`(?:u|s|ms)?\d{3,7}(?:[a-z][a-z0-9]{0,15})?(?:-f\d+)?`;
 const PART_OR_SET_NUMBER = [
-  /\bldraw:(?:u|s|ms)?\d/i,
-  new RegExp(String.raw`(?<![\w-])${PART_STEM}\.dat\b`, "i"),
+  /\bldraw:\d/,
+  /\b\d{3,7}(?:[a-z]{1,3}\d{0,3})*\.dat\b/i,
   /^\d{4,7}-\d{1,2}$/,
-  /^\d{4,6}(?:[a-z]\d{0,3}|[a-z]{2,3}\d{1,4})?$/i,
-  /^\d{3}p[a-z]{0,2}\d{2,4}$/i,
+  /^\d{4,6}(?:[a-z]\d{0,3}|[a-z]{2,3}\d{1,3})?$/i,
 ];
 
 function namesPart(text: string): boolean {
