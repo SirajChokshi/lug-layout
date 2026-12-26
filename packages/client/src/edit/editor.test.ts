@@ -27390,7 +27390,8 @@ it.each([
     stand: async ({ place }: ModuleTable) => {
       await place(HELD_BRICK, 480, 320);
     },
-    refusal: "Can't replace the plates under it: brick-2x4 would be left without support",
+    refusal:
+      "Can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up brick-2x4. To place this, move that model off it first",
   },
   {
     what: "a 9V straight the module wouldn't seat once the plate is lifted stands on one of them",
@@ -27399,7 +27400,7 @@ it.each([
       dragTrack(editor, backend, [320, 480], [640, 480]);
     },
     refusal:
-      "Can't replace the plates under it: Train Track 9V Straight would be left without support",
+      "Can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   },
   {
     what: "a brick stands on one of them where the module's own bricks would go",
@@ -27489,7 +27490,7 @@ it("my own capped brick held over the end of my own track-container module's tra
 }, 120_000);
 
 const MODULE_STRANDS_THE_BRICK =
-  "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace the plates under it: brick-2x4 would be left without support";
+  "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up brick-2x4. To place this, move that model off it first";
 
 it("my own module dragged onto the plates while a brick stands only on one of them, outside the module's footprint, is refused naming the brick the lift would strand, as placing it there is", async () => {
   const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
@@ -27980,6 +27981,82 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
       "Precise · 0° · Crosses the Train Track 9V Curved laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Curved there is turned 22.5° to it, and a model turns only a quarter turn at a time",
   });
 }, 240_000);
+
+const MY_GAP_SET = moduleFile("my-gap-set.ldr", [
+  "1 16 -320 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 320 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 2 -320 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 320 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+]);
+const GAP_SET_ROW_Z = 320;
+const GAP_SET_AWAY_Z = 1600;
+const GAP_SET_MIDDLE = 1440;
+
+it.each([
+  {
+    what: "refused",
+    laid: [
+      [0, 960],
+      [1920, 2560],
+    ],
+    refusal: expect.stringContaining(
+      "can't replace 3811 Baseplate 32 × 32, Green at stud 112, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
+    ),
+    hint: expect.stringContaining(
+      "can't replace 3811 Baseplate 32 × 32, Green at stud 112, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first · track joins at 2 of 2 ends",
+    ),
+  },
+  {
+    what: "accepted",
+    laid: [],
+    refusal: null,
+    hint: expect.stringContaining("track joins at 0 of 2 ends"),
+  },
+])(
+  "dragging my own placed track set over a gap in laid track where the lift is $what says how many of its track ends join",
+  async ({ laid, refusal, hint: shown }) => {
+    const { editor, backend, frame } = await startMilsEditor();
+    const set = await importUserFile(editor, "my-gap-set.ldr", MY_GAP_SET);
+    const place = placer(editor, backend);
+    for (const z of [GAP_SET_ROW_Z, GAP_SET_AWAY_Z]) {
+      for (const x of [320, 960, 1600, 2240]) await place(BASEPLATE, x, z);
+    }
+    editor.chooseItem(TRACK_ITEM_ID);
+    for (const [from, to] of laid) {
+      dragTrack(editor, backend, [from ?? 0, GAP_SET_ROW_Z], [to ?? 0, GAP_SET_ROW_Z]);
+    }
+    editor.chooseItem(null);
+    await place(set, GAP_SET_MIDDLE, GAP_SET_AWAY_Z);
+    await queueSettled(editor);
+    editor.setPlacementMode("precise");
+    selectAt(editor, backend, GAP_SET_MIDDLE, GAP_SET_AWAY_Z);
+    backend.aim(GAP_SET_MIDDLE, GAP_SET_AWAY_Z);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(GAP_SET_MIDDLE, GAP_SET_ROW_Z);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = await settledGesture(editor, frame);
+    const placement = gesture?.kind === "move" ? gesture.placement : null;
+    const hint = shownHint(editor.snapshot()).detail;
+    editor.selectDragMove(0, 0);
+    const again = await settledGesture(editor, frame);
+    editor.selectDragEnd(0, 0, 0);
+
+    expect({
+      refusal: gesture?.kind === "move" ? gesture.refusal : undefined,
+      counts: placement && { trackEnds: placement.trackEnds, trackJoins: placement.trackJoins },
+      hint,
+      reused: again?.kind === "move" && again.placement === placement,
+    }).toEqual({
+      refusal,
+      counts: { trackEnds: 2, trackJoins: laid.length === 0 ? 0 : 2 },
+      hint: shown,
+      reused: true,
+    });
+  },
+  120_000,
+);
 
 it("my own track module chained from a laid 9V end on a row of table plates, a second copy after the first, each takes only the plate its own baseplate replaces, though the first one's end tongue reaches into the second's plate", async () => {
   const { editor, backend, frame } = await startMilsEditor();
@@ -36489,7 +36566,7 @@ it.each([
       await place(brick, 320, 160);
       return brick;
     },
-    reason: "my-seam-brick would be left without support",
+    reason: "it holds up my-seam-brick. To place this, move that model off it first",
   },
   {
     rider: "a builder's own track-set file",
@@ -36505,7 +36582,7 @@ it.each([
       await place(set, 320, 0);
       return set;
     },
-    reason: "my-track-set would be left without support",
+    reason: "it holds up my-track-set. To place this, move that model off it first",
   },
   {
     rider: "laid 9V track",
@@ -36514,7 +36591,8 @@ it.each([
       dragTrack(editor, backend, [320, -160], [320, 480]);
       return "track";
     },
-    reason: "Train Track 9V Straight would be left without support",
+    reason:
+      "it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   },
 ])(
   "a drag fill of a builder's own road plates with $rider straddling the seam between its first two tiles places three tiles and refuses the one whose lift strands it",
@@ -36592,7 +36670,9 @@ it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier ti
     near: 1,
     placed: 1,
     refused: 1,
-    reason: expect.stringContaining("my-seam-brick would be left without support"),
+    reason: expect.stringContaining(
+      "it holds up my-seam-brick. To place this, move that model off it first",
+    ),
   });
 }, 240_000);
 
@@ -57700,7 +57780,8 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     nothingHangs: { lifts: ["my-pinned-brick.ldr"], refusal: null },
     brickHangs: {
       lifts: [],
-      refusal: "Can't replace the plates under it: my-technic-brick would be left without support",
+      refusal:
+        "Can't replace my-pinned-brick at stud 32, 16 under it: it holds up my-technic-brick. To place this, move that model off it first",
     },
   });
 }, 180_000);
