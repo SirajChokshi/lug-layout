@@ -7,24 +7,25 @@ import {
   STARTER_WORLDS,
   type EditorSnapshot,
 } from "@brr/client";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { Container } from "inversify";
 import { createElement, Fragment } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConfirmationsContext, ConfirmHost } from "./confirm-dialog.tsx";
 import { useFileCommands } from "./file-menu.tsx";
-import { useModelFilePicker } from "./model-file-picker.tsx";
+import { useModelFilePicker, type ModelFilePicker } from "./model-file-picker.tsx";
 import { WorldTitle } from "./world-title.tsx";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 const TRACK_ONLY = { placements: 0, track: 20 } as const;
 
-it("counts a track-only world's track in the Worlds list and the delete question, names each row's buttons after its world, and warns that the browser may clear it", () => {
+it("counts a track-only world's track in the Worlds list and the delete question, names each row's buttons after its world, and warns that the browser may clear it", async () => {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -78,7 +79,9 @@ it("counts a track-only world's track in the Worlds list and the delete question
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: "Worlds" }));
+  vi.spyOn(editor, "versionCount").mockResolvedValue(0);
   fireEvent.click(screen.getByRole("button", { name: "Delete Oval" }));
+  await screen.findByRole("alertdialog");
 
   expect({
     contents: screen
@@ -166,3 +169,90 @@ it("imports over an empty world this browser can't store without asking", async 
   await vi.waitFor(() => expect(importWorld).toHaveBeenCalledOnce());
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
+
+async function openedWorldsDialog(namedVersions: number | null) {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const editor = container.get(EDITOR);
+  const starters = container.get(STARTER_WORLDS);
+  const snapshot: EditorSnapshot = {
+    ...editor.snapshot(),
+    status: "ready",
+    world: {
+      id: "club",
+      name: "Club loop",
+      placements: 0,
+      track: 0,
+      shards: 0,
+      save: "saved",
+      pinnedBundleVersion: "test",
+      openMs: 0,
+      newerStations: false,
+    },
+    worlds: [{ id: "yard", name: "Yard", placements: 4, track: 0, shards: 1, savedAt: 0 }],
+  };
+  vi.spyOn(editor, "keepStoredWorld").mockResolvedValue(undefined);
+  vi.spyOn(editor, "versionCount").mockResolvedValue(namedVersions);
+  const deleteWorld = vi.spyOn(editor, "deleteWorld").mockResolvedValue(true);
+  const picker: ModelFilePicker = {
+    pickModels: vi.fn<ModelFilePicker["pickModels"]>(),
+    pickLayout: vi.fn<ModelFilePicker["pickLayout"]>(),
+    pickBlueBrick: vi.fn<ModelFilePicker["pickBlueBrick"]>(),
+    pickClubFolder: vi.fn<ModelFilePicker["pickClubFolder"]>(),
+  };
+  function FileMenu() {
+    const files = useFileCommands(editor, snapshot, starters, picker);
+    return createElement(
+      "div",
+      null,
+      createElement("button", { onClick: () => files.run("open-world") }, "Worlds"),
+      files.elements,
+    );
+  }
+  render(
+    createElement(
+      ConfirmationsContext.Provider,
+      { value: container.get(CONFIRMATIONS) },
+      createElement(FileMenu),
+      createElement(ConfirmHost),
+    ),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Worlds" }));
+  return { deleteWorld };
+}
+
+it.each([
+  { versions: 0, prompt: 'Delete "Yard"?' },
+  { versions: 1, prompt: 'Delete "Yard" and its named version?' },
+  { versions: 3, prompt: 'Delete "Yard" and its 3 named versions?' },
+  { versions: null, prompt: 'Delete "Yard" and any named versions it has?' },
+])(
+  "asks $prompt before it deletes a world whose named versions number $versions, and keeps the world when the builder says no",
+  async ({ versions, prompt }) => {
+    const { deleteWorld } = await openedWorldsDialog(versions);
+    const remove = screen.getByRole("button", { name: "Delete Yard" });
+
+    await userEvent.click(remove);
+    const first = await screen.findByRole("alertdialog");
+    const askedFirst = within(first).getByRole("heading").textContent;
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    const deletedAfterNo = deleteWorld.mock.calls.length;
+
+    await userEvent.click(remove);
+    const second = await screen.findByRole("alertdialog");
+    const askedSecond = within(second).getByRole("heading").textContent;
+    fireEvent.click(within(second).getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() => expect(deleteWorld).toHaveBeenCalledOnce());
+
+    expect({
+      asked: [askedFirst, askedSecond],
+      deletedAfterNo,
+      deleted: deleteWorld.mock.calls,
+    }).toEqual({
+      asked: [prompt, prompt],
+      deletedAfterNo: 0,
+      deleted: [["yard"]],
+    });
+  },
+);

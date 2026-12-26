@@ -432,6 +432,13 @@ function WorldRename({
   );
 }
 
+function deletePrompt(name: string, versions: number | null): string {
+  if (versions === 0) return `Delete "${name}"?`;
+  if (versions === null) return `Delete "${name}" and any named versions it has?`;
+  const going = versions === 1 ? "named version" : `${versions} named versions`;
+  return `Delete "${name}" and its ${going}?`;
+}
+
 function WorldRow({
   editor,
   item,
@@ -451,18 +458,23 @@ function WorldRow({
 }) {
   const [renaming, setRenaming] = useState(false);
   const confirmations = useConfirmations();
-  const onDelete = (): void => {
-    const contents =
-      item.placements === 0 && item.track === 0 ? "It is empty" : `It has ${contentsText(item)}`;
-    void confirmations
-      .ask({
-        title: `Delete "${item.name}"?`,
+  const deleting = useRef(false);
+  const onDelete = async (): Promise<void> => {
+    if (deleting.current) return;
+    deleting.current = true;
+    try {
+      const versions = await editor.versionCount(item.id);
+      const contents =
+        item.placements === 0 && item.track === 0 ? "It is empty" : `It has ${contentsText(item)}`;
+      const confirmed = await confirmations.ask({
+        title: deletePrompt(item.name, versions),
         detail: `${contents}. This can't be undone.`,
         action: "Delete",
-      })
-      .then((confirmed) => {
-        if (confirmed) void editor.deleteWorld(item.id).then(onDeleted);
       });
+      if (confirmed) await editor.deleteWorld(item.id).then(onDeleted);
+    } finally {
+      deleting.current = false;
+    }
   };
   return (
     <li className="world-row" data-world-row={item.id} data-current={current || undefined}>
@@ -512,7 +524,7 @@ function WorldRow({
           type="button"
           aria-label={`Delete ${item.name}`}
           disabled={disabled}
-          onClick={onDelete}
+          onClick={() => void onDelete()}
         >
           Delete
         </button>
