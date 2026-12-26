@@ -397,6 +397,68 @@ describe("the track under a train", () => {
   });
 });
 
+describe("two trains on one line", () => {
+  it("lets a train drive right up to one that has stopped with its rear just past a joint", () => {
+    const short: number[] = [];
+    for (let offsetLdu = 0; offsetLdu < STRAIGHT_LDU; offsetLdu += 10) {
+      const both = session(straights(ORIGIN, 24), [
+        { cars: 1, edge: 24, offsetLdu },
+        { cars: 1, edge: 4, offsetLdu: 0 },
+      ]);
+      const sim = both.simulation;
+      both.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 100 });
+      advance(sim, 3);
+      both.apply({ kind: "drive", train: 0, signedSpeedLduPerS: 0 });
+      advance(sim, 1);
+      both.apply({ kind: "drive", train: 1, signedSpeedLduPerS: TOP_SPEED });
+      advance(sim, 20);
+      const gapLdu = alongStraights(sim, 0) - CAR.lengthLdu - alongStraights(sim, 1);
+      if (gapLdu > 1) short.push(gapLdu);
+    }
+    expect(short).toEqual([]);
+  });
+
+  it("brakes both trains in time when they meet head-on, instead of stopping one dead", () => {
+    const pieceLdu = 2 * STRAIGHT_LDU;
+    const pieces = run(
+      ORIGIN,
+      Array.from({ length: 20 }, () => straight(pieceLdu)),
+    );
+    const hardest = [0, 0];
+    for (let offsetLdu = 0; offsetLdu < pieceLdu; offsetLdu += 40) {
+      const both = session(pieces, [
+        { cars: 1, edge: 2, offsetLdu: 0 },
+        { cars: 1, edge: 2 * (pieces.length - 3) + 1, offsetLdu },
+      ]);
+      const sim = both.simulation;
+      const along = [0, 0];
+      const speed = [0, 0];
+      const step = (train: number): void => {
+        const edge = sim.trainEdge[train] ?? 0;
+        const passed = train === 0 ? edge >> 1 : pieces.length - 1 - (edge >> 1);
+        const now = passed * pieceLdu + (sim.trainOffset[train] ?? 0);
+        const moved = (now - (along[train] ?? 0)) * SIM_TICK_HZ;
+        hardest[train] = Math.max(hardest[train] ?? 0, (speed[train] ?? 0) - moved);
+        along[train] = now;
+        speed[train] = moved;
+      };
+      both.apply({ kind: "drive", train: 0, signedSpeedLduPerS: TOP_SPEED });
+      both.apply({ kind: "drive", train: 1, signedSpeedLduPerS: TOP_SPEED });
+      sim.step();
+      step(0);
+      step(1);
+      speed.fill(0);
+      for (let tick = 0; tick < 25 * SIM_TICK_HZ; tick++) {
+        sim.step();
+        step(0);
+        step(1);
+      }
+      expect([sim.trainSpeed[0], sim.trainSpeed[1]]).toEqual([0, 0]);
+    }
+    expect(Math.max(...hardest)).toBeLessThan(TOP_SPEED / 6);
+  });
+});
+
 describe("a train over an open end", () => {
   it("backs away along the track when it stopped with its front overhanging", () => {
     const end = session(straights(ORIGIN, 6), [{ cars: 1, edge: 10, offsetLdu: 100 }], "derail");
