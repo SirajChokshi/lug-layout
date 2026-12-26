@@ -416,7 +416,7 @@ The import worker reads records from a base URL:
 
 It keeps verified files in the asset cache it shares with the main thread (`brr-assets`, *Browser cache* above), and verifies every cached file again when it reads it.
 
-**Packs first.** A lookup reads a pack in one request when it wants at least a quarter of the pack's parts, or when the pack is already loading. It reads the rest from buckets, and all of it when no pack fits or the pack can't be read. `RecordPrefetch` looks up the parts of waiting files together, 256 KB of files at a time and before the first import asks, so a starter's 85 buckets, 98 records and 28 GLBs are one file.
+**Packs first.** A lookup first reuses any pack already loading or kept in the on-device asset cache that holds a wanted part, so a reopened world reads the same pack offline whichever other parts it asks for. Otherwise it reads a pack in one request when it wants at least a quarter of the pack's parts. It reads the rest from buckets, and all of it when no pack fits or the pack can't be read. `RecordPrefetch` looks up the parts of waiting files together, 256 KB of files at a time and before the first import asks, so a starter's 85 buckets, 98 records and 28 GLBs are one file.
 
 **What comes from records.** For every official reference the index lists:
 - **GLB:** the standard GLB, and its header, come from the GLB's `extras` instead of the compile op. That's at the standard LOD only.
