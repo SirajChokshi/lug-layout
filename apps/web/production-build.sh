@@ -20,5 +20,5 @@ if [ -z "${VITE_MOVED_TO:-}" ]; then
 fi
 rustup install
 (cd ../.. && pnpm turbo run build --filter="@brr/web^...")
-(cd ../.. && pnpm turbo run build --filter=@brr/web --only)
+pnpm run build
 cp _headers dist/_headers
