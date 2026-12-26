@@ -11,33 +11,37 @@ import { trackDragOf, type TrackDrag } from "../kernel-track-drag.ts";
 import type { AlgebraicClosure, ClearClosureResult, ClosureSite } from "./clear-closure.ts";
 import type { ClearClosureJob, ResumableClearClosure } from "./closure.ts";
 import type { DrawingKit } from "./drawing-kit.ts";
-import { BASIS_X, BASIS_Z, coefficientNumbers, type KitOutlines } from "./kit-outlines.ts";
+import { BASIS_X, BASIS_Z, coefficientNumbers } from "./kit-outlines.ts";
 import { ObstacleSkips, poseLdu, type TrackClearance } from "./track-clearance.ts";
 import { runMoves, runOfMoves, type TrackRun } from "./track-solver.ts";
 
 const MIRRORED_OUTLINES_PER_WORK = 8;
 
-interface MirrorTarget {
+type MirrorTarget = {
   readonly clearance: TrackClearance;
-  readonly handle: number;
-  readonly count: number;
+  handle: number;
+  count: number;
   paced: number;
-}
+};
 
 class ClearanceMirrors {
   private readonly paced = new WeakMap<TrackClearance, number>();
+  private readonly targets = new WeakMap<TrackClearance, MirrorTarget>();
 
   constructor(private readonly engine: TrackDrag) {}
 
-  target(clearance: TrackClearance): MirrorTarget {
+  target(clearance: TrackClearance, fresh = false): MirrorTarget {
     clearance.bind(this.engine);
     const paced = Math.min(this.paced.get(clearance) ?? 0, clearance.count);
-    return {
-      clearance,
-      handle: clearance.mirror.handle(paced),
-      count: clearance.count,
-      paced,
-    };
+    let target = fresh ? undefined : this.targets.get(clearance);
+    if (target === undefined) {
+      target = { clearance, handle: 0, count: 0, paced: 0 };
+      if (!fresh) this.targets.set(clearance, target);
+    }
+    target.handle = clearance.mirror.handle(paced);
+    target.count = clearance.count;
+    target.paced = paced;
+    return target;
   }
 
   copy(target: MirrorTarget, work: number): number {
@@ -178,10 +182,10 @@ export class KernelClearClosure implements ResumableClearClosure {
     const runFrames = (run: TrackRun) =>
       runMoves(kit, run).map((move) => outlines.frames.indexOf(outlines.frameFor(move)));
     const origin = poseLdu(start);
-    const clearance = this.mirrors.target(site.clearance);
-    const studlessTops = this.mirrors.target(site.support.studlessTops);
+    const clearance = this.mirrors.target(site.clearance, true);
+    const studlessTops = this.mirrors.target(site.support.studlessTops, true);
     const begin: KernelClosureBegin = {
-      kit: this.kitHandle(outlines),
+      kit: this.engine.kit(outlines, () => ({ ...outlines, basisX: BASIS_X, basisZ: BASIS_Z })),
       clearance: clearance.handle,
       studlessTops: studlessTops.handle,
       startHeading: start.heading,
@@ -191,15 +195,11 @@ export class KernelClearClosure implements ResumableClearClosure {
       finalHeading: normalizeHeading16(goal.heading + HALF_TURN_16),
       startOwner: site.startOwner,
       goalOwner: site.goalOwner,
+      ...algebraic,
       run: algebraic.run ? runFrames(algebraic.run) : null,
-      fewestPieces: algebraic.fewestPieces,
       withinTurns: algebraic.withinTurns.map(runFrames),
       asksClearing: Boolean(site.support.clears),
     };
     return new KernelClosureJob(this, [clearance, studlessTops], begin, kit, start, site);
-  }
-
-  kitHandle(outlines: KitOutlines): number {
-    return this.engine.kit(outlines, () => ({ ...outlines, basisX: BASIS_X, basisZ: BASIS_Z }));
   }
 }

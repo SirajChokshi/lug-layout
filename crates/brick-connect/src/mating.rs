@@ -1,6 +1,7 @@
 use crate::faces::{
-    FaceSection, MatingFace, AXLE, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SPHERE, SQUARE,
+    box_roll, box_roll_code, turned_box_sections, FaceSection, MatingFace, AXLE, BOX, CAP_FAR,
+    CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS,
+    MALE_FINGER, ROUND, SPHERE, SQUARE,
 };
 use crate::model::Gender;
 use brick_math::units::{REACH_SIXTEENTHS, SIXTEENTHS_PER_LDU};
@@ -146,6 +147,21 @@ impl SnapShape {
         })
     }
 
+    pub fn turned(
+        caps: u8,
+        slide: bool,
+        group: Option<&str>,
+        sections: &[FaceSection],
+        turn: Option<[i32; 9]>,
+    ) -> Option<SnapShape> {
+        match turn {
+            Some(turn) => SnapShape::new(caps, slide, group, &turned_box_sections(sections, turn)),
+            None if box_roll(sections.iter().copied()).is_some() => return None,
+            None => SnapShape::new(caps, slide, group, sections),
+        }
+        .ok()
+    }
+
     pub fn of_face(face: &MatingFace) -> Result<SnapShape, ShapeError> {
         SnapShape::new(face.caps, face.slide, face.group.as_deref(), &face.sections)
     }
@@ -208,12 +224,14 @@ impl SnapShape {
     pub fn widest_male(&self) -> f64 {
         self.sections
             .iter()
+            .filter(|section| section.male.code != BOX)
             .fold(0.0, |widest, section| widest.max(section.male.size))
     }
 
     pub fn widest_female(&self) -> f64 {
         self.sections
             .iter()
+            .filter(|section| section.female.code != BOX)
             .fold(0.0, |widest, section| widest.max(section.female.size))
     }
 
@@ -365,11 +383,51 @@ pub fn engaged_offset(a: PosedFace<'_>, b: PosedFace<'_>) -> Option<i64> {
 pub struct Mate<'s> {
     male: &'s SnapShape,
     female: &'s SnapShape,
+    any_roll: bool,
 }
 
 impl<'s> Mate<'s> {
     pub fn new(male: &'s SnapShape, female: &'s SnapShape) -> Mate<'s> {
-        Mate { male, female }
+        Mate {
+            male,
+            female,
+            any_roll: false,
+        }
+    }
+
+    pub fn offsets_at_any_roll(mut self) -> EngagedOffsets {
+        self.any_roll = true;
+        self.offsets()
+    }
+
+    fn box_offsets(&self) -> Option<EngagedOffsets> {
+        let (males, females) = (&self.male.sections, &self.female.sections);
+        let boxed = |sections: &[SnapSection]| sections.iter().any(|s| s.code == BOX);
+        if !boxed(males) && !boxed(females) {
+            return None;
+        }
+        let mut engaged = EngagedOffsets::default();
+        let (Some(male), Some(female)) = (males.first(), females.first()) else {
+            return Some(engaged);
+        };
+        let rolls = male.code == BOX
+            && female.code == BOX
+            && match (box_roll_code(male.size), box_roll_code(female.size)) {
+                (Some(m), Some(f)) => self.any_roll || m == f,
+                _ => false,
+            };
+        let (male_extents, female_extents) = (&males[1..], &females[1..]);
+        let extents = male_extents.is_empty()
+            || female_extents.is_empty()
+            || (male_extents.len() == female_extents.len()
+                && male_extents
+                    .iter()
+                    .zip(female_extents)
+                    .all(|(m, f)| m.code == BOX && f.code == BOX && m.size == f.size));
+        if rolls && extents {
+            engaged.add(0, 0);
+        }
+        Some(engaged)
     }
 
     pub fn offsets(&self) -> EngagedOffsets {
@@ -382,6 +440,9 @@ impl<'s> Mate<'s> {
                 engaged.add(0, 0);
             }
             return engaged;
+        }
+        if let Some(boxed) = self.box_offsets() {
+            return boxed;
         }
         let travel = (self.male.length - self.female.length) * f64::from(SIXTEENTHS_PER_LDU);
         let threadable = !self.female.capped(CAP_FAR) || !self.male.capped(CAP_ROOT);
@@ -421,6 +482,21 @@ impl<'s> Mate<'s> {
             && self.male.ball() == self.female.ball()
             && (male.male.size == female.female.size
                 || (self.male.group_only() && self.female.group_only()))
+    }
+
+    pub fn freedom(&self, offset_sixteenths: i32) -> (bool, bool) {
+        let offset = f64::from(offset_sixteenths) / f64::from(SIXTEENTHS_PER_LDU);
+        let mut locked = false;
+        let mut inserted = false;
+        self.overlaps(offset, |male, female, shared| {
+            if shared == 0.0 {
+                return true;
+            }
+            inserted = true;
+            locked |= male.male.code == female.female.code && male.male.code != ROUND;
+            true
+        });
+        (!locked, !inserted)
     }
 
     fn events(&self, low: i64, high: i64) -> Vec<i64> {

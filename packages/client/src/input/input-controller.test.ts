@@ -30,7 +30,7 @@ const WIDE_LAYOUT_PANELS: ReadonlyArray<ScreenRect> = [
 const FRAMES_PER_KEY_REPEAT = 2;
 const HELD_KEY_REPEATS = 200;
 const SKIRT_DROP_LDU = 4 * PLATE_LDU;
-const PAST_TABLE_Z = -2 * CHUNK_LDU;
+const PAST_TABLE_Z = -EMPTY_WORLD_TABLE_HALF_LDU - EMPTY_WORLD_TABLE_HALF_LDU / 4;
 const FAR_SAVED_DISTANCE_LDU = 200_000;
 const DRAWN_TABLE_LDU = {
   minX: -8 * CHUNK_LDU,
@@ -102,6 +102,7 @@ function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
     holdKey,
     settle,
     plans: container.get(PLAN_SERVICE),
+    ground: container.get(TABLE_GROUND),
   };
 }
 
@@ -121,6 +122,38 @@ it("keeps the keyboard cursor on screen all the while its arrow key is held", ()
 });
 
 describe("the wheel over the display table", () => {
+  it.each([
+    { widthPx: WIDTH_PX, heightPx: HEIGHT_PX },
+    { widthPx: 1_024, heightPx: 768 },
+    { widthPx: 393, heightPx: 852 },
+  ])(
+    "opens an empty world with the whole empty table on screen at $widthPx × $heightPx",
+    (viewport) => {
+      const { camera, ndcOf, ground } = services(viewport);
+      camera.restoreView(null);
+      const reach = EMPTY_WORLD_TABLE_HALF_LDU * 3;
+      ground.holdEmpty([{ minX: 0, minZ: 0, maxX: 2 * reach, maxZ: reach }]);
+      const stage = ground.emptyWorldStage();
+      const corners = [stage.minX, stage.maxX].flatMap((x) =>
+        [stage.minZ, stage.maxZ].map((z) => onScreen(ndcOf(x, TABLE_TOP_Y, z))),
+      );
+      const kept = camera.storedView();
+      const reopened = services(
+        viewport.heightPx > viewport.widthPx ? WIDE_LAYOUT : { widthPx: 393, heightPx: 852 },
+      );
+      reopened.ground.holdEmpty([{ minX: 0, minZ: 0, maxX: 2 * reach, maxZ: reach }]);
+      reopened.camera.restoreView(kept);
+      const reopenedCorners = [stage.minX, stage.maxX].flatMap((x) =>
+        [stage.minZ, stage.maxZ].map((z) => onScreen(reopened.ndcOf(x, TABLE_TOP_Y, z))),
+      );
+      expect(stage.maxX).toBeGreaterThan(reach);
+      expect({ corners, reopenedCorners }).toEqual({
+        corners: [true, true, true, true],
+        reopenedCorners: [true, true, true, true],
+      });
+    },
+  );
+
   it("zooms toward the table top under the pointer, which stays where it was on screen, and straight in about the view target over the skirt or the floor past the table", () => {
     const top = services();
     const onTop = [

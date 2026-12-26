@@ -6,6 +6,7 @@ import { layoutKernelOf } from "./layout-kernel-instance.ts";
 
 export interface ILayoutKernelLoader {
   load(): Promise<LayoutKernel | null>;
+  separate(): Promise<LayoutKernel | null>;
 }
 
 @injectable()
@@ -22,6 +23,10 @@ export class LayoutKernelLoader implements ILayoutKernelLoader {
       if (this.loading === loading) this.loading = null;
     });
     return loading;
+  }
+
+  separate(): Promise<LayoutKernel | null> {
+    return this.instantiate();
   }
 
   private async instantiate(): Promise<LayoutKernel | null> {

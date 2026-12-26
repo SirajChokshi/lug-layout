@@ -786,3 +786,36 @@ it.each<ViewMode>(["orbit", "plan"])(
     expect(camera.savedView().pitch).toBeCloseTo(expected.savedView().pitch, 9);
   },
 );
+
+it("places a chased train's nose at the centre of the uncovered view, and leaves a plain placed view centred on the whole canvas", () => {
+  const chase = {
+    targetX: 120,
+    targetY: 24,
+    targetZ: -80,
+    distance: 900,
+    yaw: 0.6,
+    pitch: 0.32,
+  };
+  const safe = { left: 40, top: 70, right: 320, bottom: 30 };
+  const centreX = (safe.left - safe.right) / WIDTH_PX;
+  const centreY = (safe.bottom - safe.top) / HEIGHT_PX;
+  const noseAt = (camera: ViewCamera): readonly [number, number] => {
+    const out = new Float64Array(2);
+    camera.ndcOf(chase.targetX, chase.targetY, chase.targetZ, out);
+    return [out[0] ?? Number.NaN, out[1] ?? Number.NaN];
+  };
+  const chased = settledCamera("orbit");
+  chased.setSafeArea(safe.left, safe.top, safe.right, safe.bottom);
+  chased.placeInSafeArea(chase);
+  const plain = settledCamera("orbit");
+  plain.setSafeArea(safe.left, safe.top, safe.right, safe.bottom);
+  plain.place(chase);
+  const [chasedX, chasedY] = noseAt(chased);
+  const [plainX, plainY] = noseAt(plain);
+
+  expect(chasedX).toBeCloseTo(centreX, LDU_TOLERANCE_DIGITS);
+  expect(chasedY).toBeCloseTo(centreY, LDU_TOLERANCE_DIGITS);
+  expect(plainX).toBeCloseTo(0, LDU_TOLERANCE_DIGITS);
+  expect(plainY).toBeCloseTo(0, LDU_TOLERANCE_DIGITS);
+  expect(chased.savedView().distance).toBeCloseTo(chase.distance, LDU_TOLERANCE_DIGITS);
+});
