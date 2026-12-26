@@ -1,0 +1,11 @@
+{
+  "reply": {
+    "status": "written",
+    "text": "0 FILE yard.ldr\r\n0 Yard\r\n0 Name: yard.ldr\r\n0 !BRR FRAME ORIGIN\r\n0 // Exported from Brick Railroad.\r\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 Ground.ldr\r\n0 FILE Ground.ldr\r\n0 Ground.ldr\r\n0 Name: Ground.ldr\r\n0 !BRR FRAME ORIGIN\r\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\r\n1 16 100 -48 -40 0 0 -1 0 1 0 1 0 0 my-yard.ldr\r\n1 16 200 0 0 -1 0 0 0 1 0 0 0 -1 drawn.ldr\r\n1 8 418.4775906502257 -8 -67.6536686473018 0.9238795325112867 0 0.3826834323650898 -0.025 1 0 -0.3826834323650898 0 0.9238795325112867 74746.dat\r\n0 FILE drawn.ldr\r\n0 drawn.ldr\r\n0 Name: drawn.ldr\r\n0 !BRR FRAME ORIGIN\r\n0 // Modified from LDraw.\r\n0 !COLOUR My_Glass CODE 5000 VALUE #40A0E0 EDGE #203040 ALPHA 96\r\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 3023.dat\r\n1 5000 0 -24 0 1 0 0 0 1 0 0 0 1 s\\3001s01.dat\r\n1 0x2020A0A 0 -48 0 1 0 0 0 1 0 0 0 1 3023.dat\r\n0 FILE my-yard.ldr\r\n0 My yard\r\n0 Name: my-yard.ldr\r\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3024.dat\r\n"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"op":"writeLayout"},
+    "segments": {"source":[0,1535]}
+  }
+}

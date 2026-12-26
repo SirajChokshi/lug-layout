@@ -1,7 +1,6 @@
-import { type PinnedLibrary } from "./pinned-library.ts";
-import { BrickCompiler } from "@brr/import";
+import { batchesOf } from "./batch-lanes.ts";
+import type { BatchCompiler } from "./compile-threads.ts";
 import type { Vec3 } from "../assembly.ts";
-import type { Bundle } from "../bundle.ts";
 
 export interface PrimitiveFrame {
   readonly primitive: string;
@@ -22,7 +21,6 @@ export interface PartReading {
   readonly triangles: Float32Array;
 }
 
-const PINNED_LIBRARY_KEY = "held-out-pinned";
 const GLB_HEADER_BYTES = 12;
 const CHUNK_HEADER_BYTES = 8;
 const COMPONENT_FLOAT = 5126;
@@ -31,7 +29,6 @@ const MODE_TRIANGLES = 4;
 const VEC3 = 3;
 const TRIANGLE_FLOATS = 9;
 const BATCH = 150;
-const MAX_COMPILE_ROUNDS = 8;
 
 interface GltfJson {
   readonly meshes: ReadonlyArray<{
@@ -131,73 +128,34 @@ function vec3(values: ReadonlyArray<number>): Vec3 {
 export class PartReader {
   private readonly cache = new Map<string, PartReading | null>();
   private readonly framed = new Map<string, ReadonlyArray<PrimitiveFrame> | null>();
+  private readonly compiler: BatchCompiler;
+  private readonly frameVocabulary: ReadonlyArray<string>;
+  private readonly studVocabulary: ReadonlyArray<string>;
 
   constructor(
-    private readonly bundle: Bundle,
-    private readonly library: PinnedLibrary,
-    private readonly frameVocabulary: ReadonlyArray<string>,
-  ) {}
-
-  private async compile(
-    references: ReadonlyArray<string>,
-    vocabulary: ReadonlyArray<string>,
-  ): Promise<Map<string, Glb>> {
-    const closure = await this.library.files(references);
-    const files = new Map(Object.entries(closure.files));
-    const absent = new Set(closure.absent);
-    const compiler = new BrickCompiler(this.bundle.compiler);
-    for (let round = 0; round < MAX_COMPILE_ROUNDS; round++) {
-      const output = compiler.compile(
-        {
-          lod: this.bundle.job.lod,
-          studPrimitives: vocabulary,
-          unofficialAllowlist: this.bundle.job.unofficialAllowlist,
-          connectors: {
-            primitives: this.bundle.job.primitives,
-            sectionVocabulary: this.bundle.job.sectionVocabulary,
-            cavityProbe: this.bundle.job.cavityProbe,
-            infer: [],
-            shadowPatchManifest: null,
-          },
-          parts: references,
-          model: "",
-          inlineChecks: [],
-        },
-        { key: PINNED_LIBRARY_KEY, files, absent },
-      );
-      const needed = output.parts.flatMap((outcome) =>
-        outcome.status === "need" ? outcome.paths : [],
-      );
-      if (needed.length === 0) {
-        const out = new Map<string, Glb>();
-        for (const outcome of output.parts) {
-          if (outcome.status === "compiled") out.set(outcome.reference, readGlb(outcome.glb));
-        }
-        return out;
-      }
-      for (const path of new Set(needed)) {
-        const text = await this.library.text(path);
-        if (text === null) absent.add(path);
-        else files.set(path, text);
-      }
-    }
-    throw new Error(
-      `compiling ${references.length} parts still needs files after ${MAX_COMPILE_ROUNDS} rounds`,
-    );
+    compiler: BatchCompiler,
+    frameVocabulary: ReadonlyArray<string>,
+    studVocabulary: ReadonlyArray<string>,
+  ) {
+    this.compiler = compiler;
+    this.frameVocabulary = frameVocabulary;
+    this.studVocabulary = studVocabulary;
   }
 
   async frames(
     references: ReadonlyArray<string>,
   ): Promise<ReadonlyMap<string, ReadonlyArray<PrimitiveFrame>>> {
     const missing = [...new Set(references)].filter((reference) => !this.framed.has(reference));
-    for (let start = 0; start < missing.length; start += BATCH) {
-      const batch = missing.slice(start, start + BATCH);
-      const compiled = await this.compile(batch, this.frameVocabulary);
-      for (const reference of batch) {
-        const glb = compiled.get(reference);
-        this.framed.set(reference, glb ? glb.json.extras.studs.map(frameOf) : null);
-      }
-    }
+    const framedBatches = await this.compiler.each(
+      batchesOf(missing, BATCH),
+      this.frameVocabulary,
+      (batch, compiled) =>
+        batch.map((reference) => {
+          const glb = compiled.get(reference);
+          return [reference, glb ? readGlb(glb).json.extras.studs.map(frameOf) : null] as const;
+        }),
+    );
+    for (const [reference, frames] of framedBatches.flat()) this.framed.set(reference, frames);
     const out = new Map<string, ReadonlyArray<PrimitiveFrame>>();
     for (const reference of references) {
       const frames = this.framed.get(reference);
@@ -211,28 +169,31 @@ export class PartReader {
     const missing = [...new Set(references)].filter(
       (reference) => !this.cache.has(reference) && framed.has(reference),
     );
-    for (let start = 0; start < missing.length; start += BATCH) {
-      const batch = missing.slice(start, start + BATCH);
-      const plain = await this.compile(batch, this.bundle.job.studPrimitives);
-      for (const reference of batch) {
-        const frames = framed.get(reference);
-        const meshed = plain.get(reference);
-        if (!frames || !meshed) {
-          this.cache.set(reference, null);
-          continue;
-        }
-        this.cache.set(reference, {
-          reference,
-          bounds: {
-            min: vec3(meshed.json.extras.bounds.min),
-            max: vec3(meshed.json.extras.bounds.max),
-          },
-          frames,
-          studs: meshed.json.extras.studs.map(frameOf),
-          triangles: triangles(meshed),
-        });
-      }
-    }
+    const readBatches = await this.compiler.each(
+      batchesOf(missing, BATCH),
+      this.studVocabulary,
+      (batch, compiled) =>
+        batch.map((reference): readonly [string, PartReading | null] => {
+          const frames = framed.get(reference);
+          const glb = compiled.get(reference);
+          if (!frames || !glb) return [reference, null];
+          const meshed = readGlb(glb);
+          return [
+            reference,
+            {
+              reference,
+              bounds: {
+                min: vec3(meshed.json.extras.bounds.min),
+                max: vec3(meshed.json.extras.bounds.max),
+              },
+              frames,
+              studs: meshed.json.extras.studs.map(frameOf),
+              triangles: triangles(meshed),
+            },
+          ];
+        }),
+    );
+    for (const [reference, reading] of readBatches.flat()) this.cache.set(reference, reading);
     const out = new Map<string, PartReading>();
     for (const reference of references) {
       const reading = this.cache.get(reference);

@@ -365,6 +365,22 @@ describe("library part search", () => {
     expect(ids("bricks 1 x", NOTHING, GROUPED)).toEqual(["3004", "3010", "4066bp2i"]);
   });
 
+  it("finds a compound word typed as two words, ahead of parts the two words only start to match, and still narrows by colour", () => {
+    const parts: ReadonlyArray<Part> = [
+      { id: "2039", title: "Support Lamppost", category: "Support", colors: [4, 15] },
+      { id: "9001", title: "Lampshade Poster", category: "Tile", uses: 500, colors: [4] },
+      { id: "9002", title: "Brick", category: "Brick", colors: [4] },
+    ];
+
+    expect(matches("lamp post", parts)).toEqual([
+      ["2039", "exact", [4, 15]],
+      ["9001", "prefix", [4]],
+    ]);
+    expect(matches("red lamp post", parts)[0]).toEqual(["2039", "exact", [4]]);
+    expect(matches('"lamp post"', parts)).toEqual([]);
+    expect(matches("lamp -post", parts).map(([id]) => id)).toEqual(["2039"]);
+  });
+
   it("ranks a part whose title and category both name the word above a more used part whose title only mentions it", () => {
     const treeTile: Part = {
       id: "98138p0n",

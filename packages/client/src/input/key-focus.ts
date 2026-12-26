@@ -4,7 +4,12 @@ export type ControlRole = "button" | "link" | "toggle" | "radio" | "slider" | "t
 
 export type KeyFocus =
   | { readonly kind: "layout" }
-  | { readonly kind: "text"; readonly singleLine: boolean; readonly inDialog: boolean }
+  | {
+      readonly kind: "text";
+      readonly singleLine: boolean;
+      readonly inDialog: boolean;
+      readonly edited: boolean;
+    }
   | {
       readonly kind: "control";
       readonly role: ControlRole;

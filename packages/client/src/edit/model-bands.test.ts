@@ -1,14 +1,19 @@
-import { NO_TRACK_CHANGE, type PlacementHandle } from "@brr/domain";
+import { NO_TRACK_CHANGE } from "@brr/domain";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
-import type { BufferMemory, ISceneBackend, RebaseEvent } from "@brr/render";
 import type { TrackCatalog } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
 import { modelTrackEnds } from "../connect/model-track-ends.ts";
-import { ColorTable } from "../scene/viewer-scene.ts";
-import { fixtureBundleLoader } from "./fixture-model.test-support.ts";
+import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
+import { fixtureModelChecks } from "./fixture-model.test-support.ts";
+import {
+  ROAD_PLATES,
+  fixtureBaseplate,
+  liveHandle,
+  type LiveHandle,
+} from "./live-placements.test-support.ts";
 import { BOX_FLOATS } from "./local-box.ts";
 import { ModelBands } from "./model-bands.ts";
-import { modelPlaceable, partPlaceable, type Placeable } from "./placeable.ts";
+import type { Placeable } from "./placeable.ts";
 import { PlacedChunks, type PlacedModel } from "./placed-chunks.ts";
 import { PlanReach } from "./plan-reach.ts";
 import type { SupportBand } from "./track-bands.ts";
@@ -20,7 +25,7 @@ import {
   type StudSeats,
 } from "./track-obstacles.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
-import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 
@@ -32,8 +37,6 @@ const TILE_LDU = 640;
 const HALF_TILE_LDU = TILE_LDU / 2;
 const COVER_GRID_LDU = 80;
 const MOST_PLATES_UP = 4;
-const BASEPLATE = "ldraw:3811";
-const ROAD_PLATES = "road-plates";
 const USER_BRICK = "brick-2x4";
 const USER_BASEPLATE = "baseplate-3811";
 const USER_TRACK = "switch-then-reversed-curve";
@@ -64,56 +67,6 @@ const EVERYTHING_REACHED = PlanReach.of(
   ),
 );
 
-class NoSceneBackend implements ISceneBackend {
-  async init(): Promise<never> {
-    throw new Error("not used");
-  }
-  setPalette(): void {}
-  addParts(): void {}
-  setPartMeshes(): void {}
-  setFarStuds(): void {}
-  setFarModelMesh(): void {}
-  setColors(): void {}
-  setChunk(): void {}
-  deleteChunk(): void {}
-  setNeededMeshListener(): void {}
-  setGhost(): void {}
-  placeGhost(): void {}
-  setGhostVerdict(): void {}
-  setSelectionBoxes(): void {}
-  setHoverBoxes(): void {}
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
-  setTrackEnds(): void {}
-  setShadows(): void {}
-  setGround(): void {}
-  setVehicle(): void {}
-  setVehiclePose(): void {}
-  deleteVehicle(): void {}
-  setIssueBoxes(): void {}
-  setGuides(): void {}
-  setNoteShapes(): void {}
-  setEnvelope(): void {}
-  projectToNdc(): void {}
-  rayThrough(): void {}
-  rayThroughNdc(): void {}
-  setView(): void {}
-  resize(): void {}
-  renderFrame(): void {}
-  needsFrame(): boolean {
-    return false;
-  }
-  async waitForGpu(): Promise<void> {}
-  rebaseLog(): ReadonlyArray<RebaseEvent> {
-    return [];
-  }
-  bufferMemory(): BufferMemory {
-    return { vertexIndexBytes: 0, otherBytes: 0 };
-  }
-  forceTier(): void {}
-  setFarModel(): void {}
-}
-
 function seeded(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -130,88 +83,21 @@ interface ModelPair {
 }
 
 async function modelPair(name: string): Promise<ModelPair> {
-  const { bundle, model, entry } = await fixtureBundleLoader().loadModel("standard", name);
-  const placeable = (studCover: typeof model.studCover | null): Placeable =>
-    modelPlaceable(
-      testRoads,
-      `${entry.origin}:${name}`,
-      name,
-      name,
-      { ...model, studCover },
-      { name, source: entry.source, sections: model.sections },
-      bundle.parts,
-      new ColorTable(bundle),
-      null,
-    );
-  const checked = placeable(model.studCover);
+  const { pending, checked, bundle } = await fixtureModelChecks(name);
   const track = modelTrackEnds(kernel, checked.partTransforms, bundle.parts, bundle.trackCatalog);
   const carried = new Set(
     [...track.pieces, ...track.runs.flatMap((run) => run.pieces)].map((piece) => piece.instance),
   );
-  return { pending: placeable(null), checked, carried, trackCatalog: bundle.trackCatalog };
-}
-
-async function baseplate(): Promise<Placeable> {
-  const loader = fixtureBundleLoader();
-  const index = await loader.loadIndex("standard");
-  const part = index.catalogParts.find((catalogPart) => catalogPart.id === BASEPLATE);
-  if (!part) throw new Error(`the fixture bundle has no ${BASEPLATE}`);
-  const [shape] = await loader.loadPartShapes("standard", [part]);
-  if (!shape) throw new Error(`the fixture bundle has no shape for ${BASEPLATE}`);
-  const { bundle } = await loader.loadModel("standard", ROAD_PLATES);
-  return partPlaceable(
-    testRoads,
-    shape,
-    0,
-    shape.producedColors?.colors[0]?.ldraw ?? 0,
-    "baseplate",
-    [shape],
-    new ColorTable(bundle),
-    bundle.tablePlane.depthBelowTopLdu,
-  );
-}
-
-interface LiveHandle extends PlacementHandle {
-  kill(): void;
-}
-
-function liveHandle(
-  slot: number,
-  refId: number,
-  x: number,
-  z: number,
-  yPlates: number,
-  rot: number,
-): LiveHandle {
-  let live = true;
-  return {
-    chunkKey: 0,
-    slot,
-    generation: 0,
-    get live() {
-      return live;
-    },
-    refId,
-    colorId: 0,
-    x,
-    z,
-    get yPlates() {
-      if (!live) throw new Error(`placement handle (slot ${slot}) is stale`);
-      return yPlates;
-    },
-    rot,
-    layer: 0,
-    group: null,
-    owner: null,
-    name: null,
-    kill() {
-      live = false;
-    },
-  };
+  return { pending, checked, carried, trackCatalog: bundle.trackCatalog };
 }
 
 class GeneratedWorld {
-  readonly chunks = new PlacedChunks(new NoSceneBackend(), new RecordingPlanScene());
+  readonly chunks = new PlacedChunks(
+    new RecordingBackend(),
+    new RecordingPlanScene(),
+    undefined,
+    kernel,
+  );
   readonly live: LiveHandle[] = [];
 
   constructor(private readonly placeableOf: (refId: number) => Placeable) {}
@@ -353,7 +239,7 @@ it("answers every band and every reach exactly as a fresh build over the same mo
     carriedBy.set(pair.pending, pair.carried);
     carriedBy.set(pair.checked, pair.carried);
   }
-  const plate = await baseplate();
+  const plate = await fixtureBaseplate();
   expect(carrier.carried.size).toBeGreaterThan(0);
   const seen = { pending: 0, carriedLeftOut: 0, reaching: 0, whole: 0 };
 

@@ -82,6 +82,7 @@ let bundleHost: Server;
 const bundleRequests: string[] = [];
 
 const QUERIES_PER_MINUTE = 100;
+const UNKNOWN_IDS_ASKED = 300;
 
 async function buildRelease(name: string, extra: ReadonlyArray<string>): Promise<string> {
   const path = join(scratch, name);
@@ -117,11 +118,22 @@ async function loadRelease(env: TestEnv, path: string, promote: boolean): Promis
   return { id, sha256 };
 }
 
-async function get(path: string, headers: Record<string, string> = {}): Promise<Response> {
+async function get(
+  path: string,
+  headers: Record<string, string> = {},
+  method: "GET" | "HEAD" = "GET",
+): Promise<Response> {
   return server.fetch(`http://catalog.test${path}`, {
+    method,
     headers: { "cf-connecting-ip": "192.0.2.10", ...headers },
     redirect: "manual",
   });
+}
+
+async function releaseStatus(release: string, client: string): Promise<number> {
+  const response = await get(`/v1/catalogs/${release}`, { "cf-connecting-ip": client });
+  await response.arrayBuffer();
+  return response.status;
 }
 
 function fireSetSearch(release: string): string {
@@ -317,7 +329,11 @@ describe("catalog API over a loaded release", () => {
     expect(beyond.headers.get("content-range")).toBe(`bytes */${size}`);
     const mismatch = await get(path, { "if-match": '"not-this-file"' });
     expect(mismatch.status).toBe(412);
+    const uncached = await get(path, {}, "HEAD");
+    expect(uncached.status).toBe(200);
+    expect(uncached.headers.get("content-length")).toBe(String(size));
     const full = await get(path);
+    expect(Object.fromEntries(uncached.headers)).toEqual(Object.fromEntries(full.headers));
     expect(
       createHash("sha256")
         .update(Buffer.from(await full.arrayBuffer()))
@@ -327,7 +343,29 @@ describe("catalog API over a loaded release", () => {
     const again = await get(path);
     await again.arrayBuffer();
     expect(again.headers.get("x-cache")).toBe("HIT");
+    const cached = await get(path, {}, "HEAD");
+    expect(cached.status).toBe(200);
+    for (const name of ["x-cache", "etag", "content-length", "cache-control"]) {
+      expect([name, cached.headers.get(name)]).toEqual([name, again.headers.get(name)]);
+    }
   });
+
+  it("remembers an unknown release id briefly, and only among the latest ones asked for", async () => {
+    const path = await buildRelease("late.sqlite", [laterSet, "DELETE FROM minifigs"]);
+    const id = createHash("sha256")
+      .update(await readFile(path))
+      .digest("hex")
+      .slice(0, RELEASE_ID_HEX_DIGITS);
+    expect(await releaseStatus(id, "198.51.100.1")).toBe(404);
+    await loadRelease(bindings, path, false);
+    expect(await releaseStatus(id, "198.51.100.1")).toBe(404);
+    for (let index = 0; index < UNKNOWN_IDS_ASKED; index += 1) {
+      const unknown = index.toString(16).padStart(RELEASE_ID_HEX_DIGITS, "f");
+      const client = `203.0.113.${Math.floor(index / (QUERIES_PER_MINUTE / 2))}`;
+      expect(await releaseStatus(unknown, client)).toBe(404);
+    }
+    expect(await releaseStatus(id, "198.51.100.1")).toBe(200);
+  }, 60_000);
 
   it("keeps the current pointer when the current release is reloaded without promotion", async () => {
     await loadRelease(bindings, currentPath, false);

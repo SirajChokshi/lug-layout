@@ -159,7 +159,8 @@ export function venueOf(
 
 function planRegionRecord(region: PlanRegion, layer: number): PlanRegionRecordV2 {
   const record = planRecord(region);
-  const { joinedTables: _byPosition, ...footprint } = record.footprint;
+  const { joinedTables: _byPosition, aisles: _unowned, ...footprint } = record.footprint;
+  const { aisles } = region.footprint;
   return {
     ...record,
     footprint: {
@@ -168,6 +169,7 @@ function planRegionRecord(region: PlanRegion, layer: number): PlanRegionRecordV2
         ...table,
         ...(typeId === undefined ? {} : { type: typeId }),
       })),
+      ...(aisles.length === 0 ? {} : { aisles: aisles.map(({ id: _id, ...aisle }) => aisle) }),
       ...marksRecord(
         region.footprint.joinedTables ?? [],
         region.footprint.markedEnds ?? [],
@@ -280,7 +282,11 @@ export function withPlanState(document: WorldDocument, state: PlanState): WorldD
   const typed = state.tableTypes.length === 0 ? {} : { tableTypes: [...state.tableTypes] };
   if (state.regions.length === 0) return { ...kept, ...typed };
   const layers = withPlanLayer(document.layers);
-  const layer = stored?.[0]?.layer ?? layers.find(isPlanLayer)?.id ?? BASE_LAYER_ID;
+  const storedLayer = stored?.[0]?.layer;
+  const layer =
+    layers.find((row) => row.id === storedLayer && isPlanLayer(row))?.id ??
+    layers.find(isPlanLayer)?.id ??
+    BASE_LAYER_ID;
   const activePlan = state.regions.findIndex((region) => region.id === state.activePlanId);
   return {
     ...kept,

@@ -41,18 +41,13 @@ function along(orientation: Orientation, x: number): number {
 }
 
 function couplerAt(orientation: Orientation, end: "front" | "rear"): ModelCoupler | null {
-  const { vehicle, sign } = orientation;
-  const leading = sign > 0 ? vehicle.frontCoupler : vehicle.rearCoupler;
-  const trailing = sign > 0 ? vehicle.rearCoupler : vehicle.frontCoupler;
-  return end === "front" ? leading : trailing;
+  const { frontCoupler, rearCoupler } = orientation.vehicle;
+  return (end === "front") === orientation.sign > 0 ? frontCoupler : rearCoupler;
 }
 
 function endAt(orientation: Orientation, end: "front" | "rear"): number {
-  const { vehicle, sign } = orientation;
-  const [front, rear] = vehicle.ends;
-  const leading = sign > 0 ? front : rear;
-  const trailing = sign > 0 ? rear : front;
-  return along(orientation, end === "front" ? leading : trailing);
+  const [front, rear] = orientation.vehicle.ends;
+  return along(orientation, (end === "front") === orientation.sign > 0 ? front : rear);
 }
 
 function couplersOf(orientation: Orientation): VehicleCouplers {
@@ -90,7 +85,7 @@ function guideGeometry(orientation: Orientation, end: "front" | "rear"): GuideGe
       pivotZLdu: along(orientation, bogie.pivot[2]),
       leadAxleXLdu: Math.max(...xs),
       trailAxleXLdu: Math.min(...xs),
-      axleZLdu: zs.reduce((sum, z) => sum + z, 0) / zs.length,
+      axleZLdu: mean(zs),
       pivots: true,
     };
   }
@@ -295,6 +290,23 @@ function railTopFor(vehicle: PartVehicle, railPart: string): number {
   return contact.railTopY;
 }
 
+export function memberVehicles(
+  model: Omit<PartModel, "studCover">,
+  name: string,
+  reversed: boolean,
+  railPart: string,
+  gear: ReadonlyArray<PartVehicle>,
+  only: ReadonlyArray<number> | undefined,
+): ConsistVehicle[] {
+  if (!only) return consistVehicles(model, name, reversed, railPart, gear);
+  const kept = only.filter((index) => gear[index] !== undefined);
+  const subset = kept.flatMap((index) => gear[index] ?? []);
+  return consistVehicles(model, name, reversed, railPart, subset).map((vehicle) => ({
+    ...vehicle,
+    vehicle: kept[vehicle.vehicle] ?? vehicle.vehicle,
+  }));
+}
+
 export function consistVehicles(
   model: Omit<PartModel, "studCover">,
   name: string,
@@ -318,8 +330,7 @@ export function consistVehicles(
     const sign = reversed ? -1 : 1;
     const orientation: Orientation = { vehicle, sign };
     const bogieBody = (end: "front" | "rear"): RigidBodyInstances | null => {
-      const b = bogieAt(orientation, end);
-      const bogie = b === null ? undefined : vehicle.bogies[b];
+      const bogie = guideBogie(orientation, end);
       if (!bogie) return null;
       return rigidBody(
         model,

@@ -28,11 +28,7 @@ import {
 
 export { CLOSURE_BUDGET, UNLIMITED_BUDGET, type SearchBudget } from "./search-budget.ts";
 
-export type ClosureResult =
-  | { readonly kind: "exact"; readonly run: TrackRun }
-  | { readonly kind: "impossible" }
-  | { readonly kind: "blocked"; readonly blocker: number }
-  | { readonly kind: "limit" };
+export type ClosureResult = ClearClosureResult | { readonly kind: "impossible" };
 
 const BASIS = ZETA16_COEFFICIENT_COUNT;
 const EDGES = ZETA16_ORDER;
@@ -551,10 +547,12 @@ export function solveClosure(
   return settled(beginClosure(kit, start, goal, budget, site, clear));
 }
 
-export interface ClearClosureJob {
-  advance(work: number): ClearClosureResult | null;
+export interface ResumableJob<Result> {
+  advance(work: number): Result | null;
   drop(): void;
 }
+
+export type ClearClosureJob = ResumableJob<ClearClosureResult>;
 
 export interface ResumableClearClosure {
   prepare(clearance: TrackClearance, studlessTops: TrackClearance, work: number): boolean;
@@ -569,15 +567,9 @@ export interface ResumableClearClosure {
 
 export type ClosureEngine = () => ResumableClearClosure;
 
-export interface ClosureJob {
-  advance(work: number): ClosureResult | null;
-  drop(): void;
-}
+export type ClosureJob = ResumableJob<ClosureResult>;
 
-function answered<Result>(result: Result): {
-  advance(work: number): Result;
-  drop(): void;
-} {
+function answered<Result>(result: Result): ResumableJob<Result> {
   return { advance: () => result, drop: () => undefined };
 }
 

@@ -61,6 +61,7 @@ interface Analysis {
 }
 
 const CHAR_LITERAL = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'])'/su;
+const ESCAPE = /\\(?:\r?\n[ \t\r\n]*|x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]+)\}|(.))/gu;
 const TEST_ATTRIBUTE = /#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]/gu;
 const CFG_OPEN = /#\s*\[\s*cfg\s*\(/gu;
 const CFG_ALL = /^\s*all\s*\((.*)\)\s*$/su;
@@ -89,8 +90,13 @@ const TEST_DIRECTORIES = ["tests", "benches", "examples"];
 const EXPRESSION_PREVIEW = 80;
 
 function decode(body: string): string {
-  return body.replace(/\\(.)/gu, (_, escaped: string) =>
-    escaped === "n" ? "\n" : escaped === "t" ? "\t" : escaped,
+  return body.replace(
+    ESCAPE,
+    (_, hex: string | undefined, unicode: string | undefined, escaped: string | undefined) => {
+      const digits = hex ?? unicode?.replaceAll("_", "");
+      if (digits !== undefined) return String.fromCodePoint(Number.parseInt(digits, 16));
+      return escaped === "n" ? "\n" : escaped === "t" ? "\t" : (escaped ?? "");
+    },
   );
 }
 

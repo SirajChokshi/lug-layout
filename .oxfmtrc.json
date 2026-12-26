@@ -16,6 +16,7 @@
     "tools/asset-pipeline/omr-errata.json",
     "tools/asset-pipeline/omr-library.json",
     "tools/asset-pipeline/section-vocabulary.json",
+    "crates/brick-compile-cli/flexible-donors.json",
     "tools/asset-pipeline/shadow-library.json",
     "tools/asset-pipeline/shadow-patches/**",
     "target/**"

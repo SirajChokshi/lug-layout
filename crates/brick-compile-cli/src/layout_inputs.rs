@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use brick_connect::{Gender as SnapGender, MatingFace, ShapeError, SnapShape};
+use brick_connect::{turn_box_roll, Gender as SnapGender, MatingFace, ShapeError, SnapShape};
 use brick_extract::{
     published_faces, ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors,
     PrimitiveTable, ShadowPatches, ShadowSnaps,
@@ -113,6 +113,7 @@ fn moved_face(face: &MatingFace, rotation: [i32; 9], translation: [i32; 3]) -> M
         let [tx, ty, tz] = turn([x, y, z]);
         Axis::from_unit((tx, ty, tz)).map(Axis::code)
     });
+    turn_box_roll(&mut moved, rotation);
     moved
 }
 
