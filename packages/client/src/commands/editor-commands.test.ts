@@ -6,6 +6,7 @@ import type { TrackDragView } from "../edit/track-drag.ts";
 import type { TrackPieceView, TrackView } from "../edit/track-edit-session.ts";
 import { reasonText } from "../outcomes/reason-text.ts";
 import type { PlaySnapshot } from "../play/train-play.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import { EDITOR } from "../tokens.ts";
 import {
   COMMANDS,
@@ -363,6 +364,14 @@ describe("file commands", () => {
           id !== "add-to-world" &&
           id !== "open-plan",
       ),
+    ]);
+  });
+
+  it("refuses to add a second member's file while one is still being read, saying an import is still running", () => {
+    const reading = { ...ready, openingFile: { file: "adas-shed.brr.zip", model: null } };
+    expect([live(reading), commandBlocker("add-to-world", reading)?.reason.code]).toEqual([
+      FILE_COMMANDS.filter((id) => id !== "add-to-world"),
+      REASON.importRunning,
     ]);
   });
 });

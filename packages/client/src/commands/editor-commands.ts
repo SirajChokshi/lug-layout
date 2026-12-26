@@ -1191,6 +1191,8 @@ function worldBlocker(
     case "world-versions":
       return snapshot.storageError === null ? null : refused(REASON.storageUnavailable);
     case "add-to-world":
+      if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
+      return snapshot.openingFile === null ? null : refused(REASON.importRunning);
     case "open-plan":
       return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
     case "import-bluebrick":
