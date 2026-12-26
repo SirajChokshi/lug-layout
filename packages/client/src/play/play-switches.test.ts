@@ -55,7 +55,14 @@ it(
 
     expect(play.snapshot()).toMatchObject({
       status: "running",
-      switches: [{ leg: 1, lock: { hold: sim.frameLayout().switchHoldOn } }],
+      switches: [
+        {
+          leg: 1,
+          lock: {
+            why: `Locked: 1 · ${play.snapshot().trains[0]?.label ?? ""} is on it`,
+          },
+        },
+      ],
     });
     const { vehiclePoseStart, vehiclePoseFloats } = sim.frameLayout();
     const stands = sim.latestFrame()?.data.subarray(vehiclePoseStart) ?? new Float64Array();
