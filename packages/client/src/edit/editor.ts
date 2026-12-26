@@ -3881,6 +3881,7 @@ function counted(count: number, one: string, many: string): string {
 
 const FILL: OutcomeAction = { name: "Fill", done: "Filled" };
 const LAY_TRACK: OutcomeAction = { name: "Lay track", done: "Laid" };
+const PLACE_RAMPS: OutcomeAction = { name: "Place ramps", done: "Placed" };
 const DRAW_TRACK: OutcomeAction = { name: "Draw track", done: "Drew track" };
 const THROW_SWITCH: OutcomeAction = { name: "Throw the switch", done: "Threw the switch" };
 const DELETE: OutcomeAction = { name: "Delete", done: "Deleted" };
@@ -7943,8 +7944,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   async placeCrossingRamps(crossing: number, eventTimeMs: number): Promise<number> {
     const suggested = this.trackWorld.crossings()[crossing];
-    if (!suggested || suggested.ramps.length === 0 || this.state.readOnly) return 0;
-    if (this.layers.activeLayerReason() !== null) return 0;
+    const [first] = suggested?.ramps ?? [];
+    if (!suggested || !first || this.state.readOnly) return 0;
+    const layerReason = this.layers.activeLayerReason();
+    if (layerReason !== null) {
+      this.refuse(this.refusedFor(first.part, first, layerReason), null, PLACE_RAMPS);
+      return 0;
+    }
     const refs = new Map<string, number | null>();
     for (const { part } of suggested.ramps) {
       if (!refs.has(part)) refs.set(part, await this.rampRef(part));
