@@ -558,7 +558,7 @@ impl TrackNetwork {
     pub fn open_ends(&self, out: &mut Vec<EndRef>) {
         out.clear();
         let mut members: Vec<(&Member, &Box<[u32]>)> = self.members.iter().collect();
-        members.sort_unstable_by_key(|(member, _)| **member);
+        brick_math::sort_by_key(&mut members, |(member, _)| **member);
         for (member, slots) in members {
             for (end, &slot) in slots.iter().enumerate() {
                 if self.is_open(slot, None) {
