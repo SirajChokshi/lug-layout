@@ -67,8 +67,6 @@ const UNREAD: WelcomeView = {
   blockedByUnsaved: null,
 };
 
-const NO_REFUSAL: Partial<WelcomeView> = { error: null, blockedByUnsaved: null };
-
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 function sameView(a: WelcomeView, b: WelcomeView): boolean {
@@ -116,13 +114,16 @@ export class StarterWorlds implements IStarterWorlds {
 
   show(): void {
     this.offer = "asked";
-    this.startAfresh();
+    this.publish({
+      error: null,
+      blockedByUnsaved: null,
+      shelf: this.state.shelf === "failed" ? "unread" : this.state.shelf,
+    });
   }
 
   dismiss(): void {
     this.offer = "none";
-    this.abandonDownload();
-    this.publish(NO_REFUSAL);
+    this.publish({ ...this.cancelDownload(), error: null, blockedByUnsaved: null });
   }
 
   prepare(): void {
@@ -169,8 +170,10 @@ export class StarterWorlds implements IStarterWorlds {
     return this.open(blocked.starter);
   }
 
-  private startAfresh(): void {
-    this.publish(this.state.shelf === "failed" ? { ...NO_REFUSAL, shelf: "unread" } : NO_REFUSAL);
+  private cancelDownload(): Pick<WelcomeView, "opening"> {
+    const opening = this.download === null ? this.state.opening : null;
+    this.download = null;
+    return { opening };
   }
 
   private async stillWanted(download: Promise<unknown>): Promise<boolean> {
@@ -181,31 +184,31 @@ export class StarterWorlds implements IStarterWorlds {
     return true;
   }
 
-  private abandonDownload(): void {
-    if (this.download === null) return;
-    this.download = null;
-    this.publish({ opening: null });
-  }
-
   private editorChanged(): void {
     const { status, world, readOnly, placements, track } = this.editor.snapshot();
     this.ready = status === "ready" && world !== null;
+    const changed = this.ready && world !== null && (!this.seenWorld || world.id !== this.worldId);
     if (this.ready && world !== null) {
       const empty =
         placements === 0 && (track?.pieces ?? 0) === 0 && this.plans.plans().length === 0;
       const opening = this.state.opening !== null;
-      const importing = opening && this.download === null;
       if (!this.seenWorld || world.id !== this.worldId) {
         this.seenWorld = true;
         this.worldId = world.id;
-        if (!importing) this.offer = empty && !readOnly ? "emptyWorld" : "none";
-        this.abandonDownload();
-        this.startAfresh();
+        if (!opening) this.offer = empty && !readOnly ? "emptyWorld" : "none";
       } else if (!opening && this.offer === "emptyWorld" && (!empty || readOnly)) {
         this.offer = "none";
       }
     }
-    if (this.offered() !== this.state.open) this.publish({});
+    if (changed) {
+      if (this.download !== null) this.offer = "none";
+      this.publish({
+        ...this.cancelDownload(),
+        error: null,
+        blockedByUnsaved: null,
+        shelf: this.state.shelf === "failed" ? "unread" : this.state.shelf,
+      });
+    } else if (this.offered() !== this.state.open) this.publish({});
   }
 
   private offered(): boolean {

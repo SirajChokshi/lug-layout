@@ -785,17 +785,25 @@ it("forgets the starter that unsaved edits refused once the starters are asked f
   const refusedAgain = said();
   repository.failSaves = false;
   expect(await editor.newWorld("Blank")).toBe(true);
-  const otherWorld = said();
+  const otherWorld = {
+    error: starters.view().error,
+    discard: starters.view().blockedByUnsaved,
+  };
+  starters.show();
+  const otherWorldAsked = said();
 
   const refusal = { open: true, error: true, discard: { starter: LOOP, world: "World 1" } };
   const nothing = { open: true, error: false, discard: null };
-  expect({ refused, closedByModel, askedAgain, refusedAgain, otherWorld }).toEqual({
-    refused: refusal,
-    closedByModel: false,
-    askedAgain: nothing,
-    refusedAgain: refusal,
-    otherWorld: nothing,
-  });
+  expect({ refused, closedByModel, askedAgain, refusedAgain, otherWorld, otherWorldAsked }).toEqual(
+    {
+      refused: refusal,
+      closedByModel: false,
+      askedAgain: nothing,
+      refusedAgain: refusal,
+      otherWorld: { error: null, discard: null },
+      otherWorldAsked: nothing,
+    },
+  );
 }, 120_000);
 
 it("reads the starter list again for the next empty world after its first read failed", async () => {
@@ -806,6 +814,9 @@ it("reads the starter list again for the next empty world after its first read f
   unreachable.clear();
 
   expect(await editor.newWorld("Blank")).toBe(true);
+  expect(starters.view().error).toBeNull();
+  expect(starters.view().shelf).not.toBe("failed");
+  starters.show();
 
   await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
   expect({ open: starters.view().open, error: starters.view().error }).toEqual({
