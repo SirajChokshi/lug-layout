@@ -4440,6 +4440,13 @@ describe("layers", () => {
     layers.setLocked(NOTES_LAYER.id, true);
     const lockedRefusal = editor.snapshot().noteTool?.refusal;
     noteDrag(editor, backend, [400, 0], [600, 200]);
+    layers.setLocked(NOTES_LAYER.id, false);
+    layers.setLocked(labels, false);
+    const notesBeforeClearing = annotations.notes().length;
+    for (const { id } of annotations.notes()) annotations.remove(id);
+    const removedChosen = layers.remove(labels);
+    const reused = layers.create("Stations", "notes");
+    const afterReuse = editor.snapshot().noteTool?.layer;
     const label = (layer: number) =>
       annotations.add({
         kind: "text",
@@ -4457,7 +4464,10 @@ describe("layers", () => {
       drawn,
       fallback,
       lockedRefusal,
-      afterLocking: annotations.notes().length,
+      afterLocking: notesBeforeClearing,
+      removedChosen,
+      reusedId: reused.ok && reused.value === labels,
+      afterReuse,
       onParts: label(BASE_LAYER_ID),
     }).toEqual({
       offered: ["Notes", "Labels"],
@@ -4465,6 +4475,9 @@ describe("layers", () => {
       fallback: NOTES_LAYER.id,
       lockedRefusal: "Notes layers hidden or locked",
       afterLocking: 1,
+      removedChosen: [],
+      reusedId: true,
+      afterReuse: NOTES_LAYER.id,
       onParts: false,
     });
   }, 120_000);
@@ -4587,6 +4600,242 @@ describe("layers", () => {
       poses: layeredPoses(reopened.editor),
       layers: reopened.container.get(LAYER_SERVICE).table().layers,
     }).toEqual({ poses, layers: layers.table().layers });
+  }, 240_000);
+
+  it("moves the selection, a user's own models and laid track, onto another layer in one undo step without moving them, refuses a locked layer, and removes a layer only once it's empty", async () => {
+    const repository = new MemoryRepository();
+    const { editor, backend, container } = await startImportingEditor(() => repository);
+    const layers = container.get(LAYER_SERVICE);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    await place(BASEPLATE, 0, 0);
+    await place(cottage, 0, 0);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 12 * STUD], [24 * STUD, 12 * STUD]);
+    editor.chooseItem(null);
+    const scenery = createdLayer(layers, "Scenery");
+    const positions = () =>
+      layeredPoses(editor)
+        .map((pose) => pose.replace(/ on \d+$/u, ""))
+        .toSorted();
+    const trackPoses = () =>
+      editor.dump().laidTrack.map(({ layer: _layer, ...piece }) => JSON.stringify(piece));
+    const trackLayers = () =>
+      new Set(editor.dump().laidTrack.map((piece) => piece.layer ?? BASE_LAYER_ID));
+    const before = { positions: positions(), track: trackPoses() };
+    const pieces = editor.dump().laidTrack.length;
+
+    layers.setLocked(scenery, true);
+    selectAt(editor, backend, 0, 0);
+    const selectedLayer = editor.snapshot().selection?.layer;
+    editor.moveSelectionToLayer(scenery, 0);
+    const lockedMove = editor.snapshot().selectionRefusal;
+    layers.setLocked(scenery, false);
+
+    layers.setVisible(scenery, false);
+    editor.setSelectionFilter({ kinds: "models", layer: BASE_LAYER_ID, shape: "box" });
+    selectAt(editor, backend, 0, 0);
+    editor.moveSelectionToLayer(scenery, 0);
+    const ontoHidden = {
+      said: saidLast(container.get(OUTCOMES)),
+      selected: editor.snapshot().selection,
+    };
+    editor.undo(0);
+    layers.setVisible(scenery, true);
+
+    editor.setSelectionFilter({ kinds: "models", layer: BASE_LAYER_ID, shape: "box" });
+    selectAt(editor, backend, 0, 0);
+    editor.moveSelectionToLayer(scenery, 0);
+    const afterCottage = {
+      layers: itemsOnLayers(editor),
+      selected: editor.snapshot().selection?.layer,
+      undo: editor.snapshot().history.undoLabel,
+    };
+    editor.setSelectionFilter({ kinds: "track", layer: BASE_LAYER_ID, shape: "box" });
+    pathSelected(editor, backend, [0, 12 * STUD], "run");
+    editor.moveSelectionToLayer(scenery, 0);
+    const moved = {
+      positions: positions(),
+      track: trackPoses(),
+      trackLayers: trackLayers(),
+      selectedTrack: editor.snapshot().selection?.tally.pieces,
+    };
+    const heldRemoval = editor.removeLayer(scenery);
+
+    editor.setSelectionFilter({ kinds: "everything", layer: null, shape: "box" });
+    selectAt(editor, backend, -300, -300);
+    const baseplateOnly = editor.snapshot().selection?.primary.item ?? null;
+    editor.undo(0);
+    const trackUndone = trackLayers();
+    const keptSelection = editor.snapshot().selection?.primary.item ?? null;
+    editor.redo(0);
+    const trackRedone = trackLayers();
+
+    editor.setSelectionFilter({ kinds: "everything", layer: scenery, shape: "box" });
+    editor.selectAll();
+    editor.moveSelectionToLayer(BASE_LAYER_ID, 0);
+    const emptied = editor.removeLayer(scenery);
+    const removed = {
+      layer: layers.table().layer(scenery),
+      filter: editor.snapshot().selectionFilter.layer,
+      undo: editor.snapshot().history.undoLabel,
+    };
+    const storedLayers = async () => {
+      const [entry] = await repository.list();
+      const stored = entry ? await repository.read(entry.id) : null;
+      return stored?.ok ? stored.value.manifest.layers.map(({ id }) => id) : null;
+    };
+    await vi.waitFor(async () => expect(await storedLayers()).not.toContain(scenery));
+    const reopened = await startImportingEditor(() => repository);
+    editor.undo(0);
+    const restoredLayer = layers.table().layer(scenery)?.name;
+    editor.undo(0);
+    editor.setSelectionFilter({ kinds: "models", layer: null, shape: "box" });
+    editor.selectAll();
+    editor.moveSelectionToLayer(BASE_LAYER_ID, 0);
+    editor.setSelectionFilter({ kinds: "everything", layer: null, shape: "box" });
+    editor.selectAll();
+    pathSelected(editor, backend, [0, 12 * STUD], "network");
+    const primaryBefore = editor.snapshot().selection?.primary.kind;
+    editor.moveSelectionToLayer(scenery, 0);
+    const primaryKept = [primaryBefore, editor.snapshot().selection?.primary.kind];
+
+    const labels = createdLayer(layers, "Labels", "notes");
+    container.get(ANNOTATION_SERVICE).add({
+      kind: "text",
+      layer: labels,
+      text: "Depot",
+      x: 0,
+      z: 0,
+      rot: 0,
+      heightStuds: 2,
+      color: "#000000",
+    });
+
+    const archived = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+    });
+    await placer(archived.editor, archived.backend)(BASEPLATE, 0, 0);
+    await placer(archived.editor, archived.backend)(BASEPLATE, 640, 0);
+    archived.editor.chooseItem(null);
+    archived.editor.selectAll();
+    archived.editor.groupSelection(0);
+    const archivedLayers = archived.container.get(LAYER_SERVICE);
+    const lost = archivedLayers.create("Lost", "parts");
+    if (!lost.ok) throw new Error("the layer wasn't made");
+    archived.container.get(PLAN_SERVICE).createPlan({
+      name: "Room",
+      roomWidthMm: 4000,
+      roomDepthMm: 4000,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+    const archiveStore = archived.container.get(WORLD_REPOSITORY);
+    const archive = await archiveStore.readArchive((await archived.editor.exportWorld()).bytes);
+    if (!archive.ok) throw new Error(issueText(archive.issues));
+    const lostPlacement = archive.value.shards.flatMap((shard) => shard.placements)[1];
+    const damaged = await archived.editor.importWorld(
+      archiveStore.packArchive({
+        ...archive.value,
+        shards: archive.value.shards.map((shard) => ({
+          ...shard,
+          placements: shard.placements.map((placement) =>
+            placement === lostPlacement
+              ? { ...placement, ref: "ldraw:3811m", color: 2, layer: lost.value }
+              : placement,
+          ),
+        })),
+      }),
+    );
+    const planLayer =
+      archivedLayers.table().layers.find((layer) => layer.kind === "plan")?.id ?? -1;
+    archived.editor.chooseItem(null);
+    archived.editor.setSelectionFilter({ kinds: "models", layer: null, shape: "box" });
+    archived.editor.selectAll();
+    const spare = archivedLayers.create("Spare", "parts");
+    if (!spare.ok) throw new Error("the layer wasn't made");
+    archived.editor.moveSelectionToLayer(spare.value, 0);
+    const unloadedGroup = saidLast(archived.container.get(OUTCOMES))?.detail;
+    const refusals = {
+      unloadedGroup,
+      notes: editor.removeLayer(labels).map(({ message }) => message),
+      plans: archived.editor.removeLayer(planLayer).map(({ message }) => message),
+      unloaded: archived.editor.removeLayer(lost.value).map(({ message }) => message),
+      damaged,
+    };
+    expect({
+      selectedLayer,
+      lockedMove,
+      ontoHidden,
+      afterCottage,
+      moved: { ...moved, track: moved.track.length },
+      heldRemoval,
+      baseplateOnly,
+      trackUndone,
+      keptSelection,
+      trackRedone,
+      emptied,
+      removed,
+      restoredLayer,
+      primaryKept,
+      refusals,
+      backOnScenery: itemsOnLayers(editor).includes(`${cottage} on ${scenery}`),
+      reopened: reopened.container.get(LAYER_SERVICE).table().layer(scenery),
+    }).toEqual({
+      selectedLayer: { kind: "one", layer: BASE_LAYER_ID },
+      lockedMove: 'Layer "Scenery" is locked, so nothing can be moved onto it.',
+      ontoHidden: {
+        said: {
+          status: "applied",
+          headline: "Moved to another layer my-cottage.mpd",
+          detail: "\"Scenery\" is hidden, so its parts can't be picked until it's shown",
+        },
+        selected: null,
+      },
+      afterCottage: {
+        layers: [`${cottage} on ${scenery}`, `${BASEPLATE} on 0`],
+        selected: { kind: "one", layer: scenery },
+        undo: "move 1 item to another layer",
+      },
+      moved: {
+        positions: before.positions,
+        track: before.track.length,
+        trackLayers: new Set([scenery]),
+        selectedTrack: pieces,
+      },
+      heldRemoval: [
+        {
+          path: '"Scenery"',
+          message: `holds 1 model and ${pieces} track ${pieces === 1 ? "piece" : "pieces"}; move them to another layer or delete them first`,
+        },
+      ],
+      baseplateOnly: BASEPLATE,
+      trackUndone: new Set([BASE_LAYER_ID]),
+      keptSelection: BASEPLATE,
+      trackRedone: new Set([scenery]),
+      emptied: [],
+      removed: { layer: undefined, filter: null, undo: 'remove layer "Scenery"' },
+      restoredLayer: "Scenery",
+      primaryKept: ["track", "track"],
+      refusals: {
+        unloadedGroup:
+          "Part of this group didn't load, so the group can't move to another layer until all of it does.",
+        notes: ["holds 1 note; remove them first"],
+        plans: ["holds 1 table plan; remove them first"],
+        unloaded: ["holds 1 model; move them to another layer or delete them first"],
+        damaged: true,
+      },
+      backOnScenery: true,
+      reopened: undefined,
+    });
+    expect(moved.track).toEqual(before.track);
   }, 240_000);
 
   it("lays track on the active layer, picks a laid piece only while its layer is shown, refuses to select it or throw its switch while the layer is locked, and saves each piece's layer", async () => {
@@ -26557,6 +26806,133 @@ function equalRankRuns(choices: ReadonlyArray<PinChoice>): ReadonlyArray<Readonl
   });
   return runs.filter((run) => run.length > 1);
 }
+
+it("moving my own pinned group to another layer takes the hole-pin bridges its drop seated with it, though they also join a module left on Base, as one undo step, so the group's old layer can then be removed", async () => {
+  const { editor, backend, frame, container } = await startPinEditor();
+  const layers = container.get(LAYER_SERVICE);
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const gripFile = "my-grip-brick.ldr";
+  const grip = await importUserFile(
+    editor,
+    gripFile,
+    usersBricks(gripFile, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const place = placer(editor, backend);
+  await place(module, 0, 0);
+  const scenery = createdLayer(layers, "Scenery");
+  await place(module, 2000, 0);
+  await place(grip, 2000, 600);
+  const detail = createdLayer(layers, "Detail");
+  layers.setActiveLayer(BASE_LAYER_ID);
+  selectAt(editor, backend, 2000, 0);
+  toggleAt(editor, backend, [2000, 600]);
+  backend.aim(2000, 600);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(660, 600);
+  editor.selectDragMove(0, 0);
+  await vi.waitFor(
+    async () => {
+      await frame();
+      expect(shownHint(editor.snapshot()).detail ?? "").toMatch(/Adds 6 × .+ to join /u);
+    },
+    { timeout: 30_000 },
+  );
+  editor.selectDragEnd(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  const dropped = layeredPoses(editor);
+  const reopened = await editor.importWorld((await editor.exportWorld()).bytes);
+  selectAt(editor, backend, 640, 0);
+  toggleAt(editor, backend, [640, 600]);
+  const depth = editor.snapshot().history.undoDepth;
+
+  editor.moveSelectionToLayer(detail, 0);
+  const moved = {
+    poses: layeredPoses(editor),
+    selected: selectedItems(editor),
+    depth: editor.snapshot().history.undoDepth,
+  };
+  const removal = editor.removeLayer(scenery);
+  const removed = layers.table().layer(scenery) ?? null;
+  editor.undo(0);
+  const restoredLayer = layers.table().layer(scenery)?.name;
+  editor.undo(0);
+  const undone = layeredPoses(editor);
+
+  const pin = dropped
+    .find((line) => !line.startsWith(module) && !line.startsWith(grip))
+    ?.split(" ")[0];
+  const onLayer = (layer: number) => [
+    `${module} 640,0 y0 on ${layer}`,
+    `${grip} 640,600 y0 on ${layer}`,
+    ...PIN_COLUMNS.map((z) => `${pin} 320,${z} y0 on ${layer}`),
+  ];
+  expect({ dropped, reopened, moved, removal, removed, restoredLayer, undone }).toEqual({
+    dropped: [`${module} 0,0 y0 on ${BASE_LAYER_ID}`, ...onLayer(scenery)].toSorted(),
+    reopened: true,
+    moved: {
+      poses: [`${module} 0,0 y0 on ${BASE_LAYER_ID}`, ...onLayer(detail)].toSorted(),
+      selected: [grip, module].toSorted(),
+      depth: depth + 1,
+    },
+    removal: [],
+    removed: null,
+    restoredLayer: "Scenery",
+    undone: dropped,
+  });
+}, 180_000);
+
+it("dragging my own pin-hole module alone onto two table plates beside a placed copy lifts them, lays the refill plates and seats the 6 pins in one step, and selects the module with its refill plates but none of the pins, after undo and redo too", async () => {
+  const { editor, backend, frame } = await startPinEditor();
+  const module = await importUserFile(
+    editor,
+    PIN_HOLE_MODULE,
+    new TextEncoder().encode(PIN_HOLE_MODULE_TEXT),
+  );
+  const place = placer(editor, backend);
+  await place(module, 640, 0);
+  for (const z of [-320, 320]) await place(BASEPLATE, -320, z);
+  await place(module, -2000, 0);
+  selectAt(editor, backend, -2000, 0);
+  backend.aim(-2000, 0);
+  editor.selectDragStart(0, 0, false);
+  backend.aim(0, 0);
+  editor.selectDragMove(0, 0);
+  const hint = await vi.waitFor(
+    async () => {
+      await frame();
+      const shown = shownHint(editor.snapshot()).detail ?? "";
+      expect(shown).toMatch(/lays 4 plates around it .+Adds 6 × /u);
+      return shown;
+    },
+    { timeout: 30_000 },
+  );
+  editor.selectDragEnd(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().gesture).toBeNull(), { timeout: 30_000 });
+  const dropped = posesOf(editor);
+  const afterDrop = selectedItems(editor);
+  editor.undo(0);
+  editor.redo(0);
+  const afterRedo = selectedItems(editor);
+
+  const pin = dropped
+    .find((line) => line.startsWith("import:") && !line.startsWith(module))
+    ?.split(" ")[0];
+  const refills = dropped.filter((line) => line.startsWith("ldraw:"));
+  const moduleWithRefills = [module, ...refills.map((line) => line.split(" ")[0] ?? "")].toSorted();
+  expect({ hint, pins: dropped.filter((line) => pin && line.startsWith(pin)).length }).toEqual({
+    hint: expect.stringContaining("Click replaces 2 plates"),
+    pins: PIN_COLUMNS.length,
+  });
+  expect({ refills: refills.length, afterDrop, afterRedo }).toEqual({
+    refills: 4,
+    afterDrop: moduleWithRefills,
+    afterRedo: moduleWithRefills,
+  });
+}, 180_000);
 
 it("a group drop that waits for a laid track's shape replays with the pins its lined-up holes take, in the same undo step as the move", async () => {
   const straight = await straightMeshPath();

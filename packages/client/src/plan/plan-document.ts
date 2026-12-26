@@ -282,7 +282,11 @@ export function withPlanState(document: WorldDocument, state: PlanState): WorldD
   const typed = state.tableTypes.length === 0 ? {} : { tableTypes: [...state.tableTypes] };
   if (state.regions.length === 0) return { ...kept, ...typed };
   const layers = withPlanLayer(document.layers);
-  const layer = stored?.[0]?.layer ?? layers.find(isPlanLayer)?.id ?? BASE_LAYER_ID;
+  const storedLayer = stored?.[0]?.layer;
+  const layer =
+    layers.find((row) => row.id === storedLayer && isPlanLayer(row))?.id ??
+    layers.find(isPlanLayer)?.id ??
+    BASE_LAYER_ID;
   const activePlan = state.regions.findIndex((region) => region.id === state.activePlanId);
   return {
     ...kept,

@@ -714,6 +714,7 @@ function EditorShell({
         <ShellSection mode={mode} modes={EDITING}>
           <WorldMenu editor={editor} snapshot={snapshot} outcomes={outcomes} />
           <LayersPanel
+            editor={editor}
             layers={layers}
             readOnly={snapshot.readOnly}
             opening={snapshot.opening !== null}
@@ -734,6 +735,7 @@ function EditorShell({
                 snapshot={live}
                 play={playSnapshot}
                 roster={roster}
+                layers={layers}
                 onEditorAction={runAction}
               />
             )}
