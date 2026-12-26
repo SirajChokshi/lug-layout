@@ -660,6 +660,28 @@ describe("world schema v2", () => {
       }),
       "$.notes.0.outline.1.0",
     ],
+    [
+      "a zone corner at a fraction of an LDU",
+      noteWith(0, {
+        outline: [
+          [0, 0],
+          [20.5, 0],
+          [20, 20],
+        ],
+      }),
+      "$.notes.0.outline.1.0",
+    ],
+    [
+      "a zone corner too large for a number",
+      noteWith(0, {
+        outline: [
+          [0, 0],
+          [20, 0],
+          [20, Number.POSITIVE_INFINITY],
+        ],
+      }),
+      "$.notes.0.outline.2.1",
+    ],
     ["a text zero studs high", noteWith(1, { heightStuds: 0 }), "$.notes.1.heightStuds"],
     ["a text off the stud lattice", noteWith(1, { x: 210 }), "$.notes.1.x"],
     [

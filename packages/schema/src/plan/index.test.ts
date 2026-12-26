@@ -4,6 +4,7 @@ import {
   MANIFEST_FILE,
   canonicalJson,
   importRef,
+  readWorldArchive,
   shardEntry,
   worldShardsV1,
   type EventRecordV2,
@@ -178,6 +179,18 @@ describe("plan archive files", () => {
     }).toEqual({
       show: [PLAN_SCHEMA_VERSION, EVENT, SHEETS],
       older: [PLAN_SCHEMA_VERSION, undefined, undefined],
+    });
+  });
+
+  it("opened as a world, are refused as not a world file instead of as a world from a newer version of the app", () => {
+    expect(readWorldArchive(planFiles())).toEqual({
+      ok: false,
+      issues: [
+        {
+          path: `${MANIFEST_FILE}.format`,
+          message: `is "brr.plan", not "brr.world": this isn't a Brick Railroad world file this app reads`,
+        },
+      ],
     });
   });
 

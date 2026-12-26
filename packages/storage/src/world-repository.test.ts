@@ -2,6 +2,7 @@ import { planManifest, type PlanArchive } from "@brr/schema/plan";
 import {
   BASE_LAYER,
   DEFAULT_WORLD_DOCUMENT,
+  WORLD_FILE_REASON,
   canonicalJson,
   importRef,
   noteShards,
@@ -36,6 +37,7 @@ import {
   worldDatabaseName,
 } from "./world-repository.ts";
 import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
+import { writeStoredZip } from "./zip.ts";
 
 const utf8 = new TextEncoder();
 
@@ -225,6 +227,28 @@ it("carries every model file a plan places in the same bytes whichever order the
   expect(missing.ok ? [] : missing.issues.map((issue) => issue.message)).toEqual([
     "is used by a placement but missing",
   ]);
+});
+
+it("says a ZIP file from another program isn't a file this app saved, opened as a world or as a plan, instead of faulting the first picture in it", async () => {
+  const repository = new IndexedDbWorldRepository(NO_DATABASE, null);
+  const fromAnotherProgram = writeStoredZip([
+    { name: "model.ldr", bytes: utf8.encode("0 Untitled\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n") },
+    { name: "thumbnail.png", bytes: Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a) },
+  ]);
+  const notSaved = {
+    ok: false,
+    issues: [
+      {
+        path: "archive",
+        message: "is a ZIP file with no manifest.json",
+        code: WORLD_FILE_REASON.notSaved,
+      },
+    ],
+  };
+
+  expect(await repository.readArchive(fromAnotherProgram)).toEqual(notSaved);
+  expect(await repository.readPlanArchive(fromAnotherProgram)).toEqual(notSaved);
+  expect(await repository.readArchive(writeStoredZip([]))).toEqual(notSaved);
 });
 
 class RecordingStorage implements PersistentStorage {

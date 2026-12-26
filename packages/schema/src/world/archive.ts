@@ -6,10 +6,12 @@ import {
   IMPORT_REF_PREFIX,
   MANIFEST_FILE,
   STATIONS_FILE,
+  WORLD_FORMAT,
   canonicalJson,
   compareSuperChunks,
   decodeWorldSchemaVersion,
   noteShardPath,
+  otherFormatStated,
   parseJsonText,
   shardPath,
   unexpectedFiles,
@@ -403,13 +405,23 @@ function readWorldFilesV2(
   };
 }
 
+function notAWorld(format: string): Issue {
+  return {
+    path: `${MANIFEST_FILE}.format`,
+    message: `is "${format}", not "${WORLD_FORMAT}": this isn't a Brick Railroad world file this app reads`,
+  };
+}
+
 export function readWorldFiles(
   files: ReadonlyMap<string, string>,
 ): Decoded<Omit<WorldFiles, "imports">> {
   const json = manifestJson(files);
   if (!json.ok) return json;
   const version = decodeWorldSchemaVersion(json.value, MANIFEST_FILE);
-  if (!version.ok) return version;
+  if (!version.ok) {
+    const format = otherFormatStated(json.value);
+    return format === null ? version : { ok: false, issues: [notAWorld(format)] };
+  }
   switch (version.value) {
     case 1:
       return readWorldFilesV1(files, json.value);
