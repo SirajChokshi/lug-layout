@@ -629,11 +629,6 @@ const ADD_TABLE_HINT =
 const ADD_TABLE_FLOOR_FULL =
   "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).";
 
-interface FloorFull {
-  readonly planId: string;
-  readonly tables: number;
-}
-
 function TablesEditor({
   editor,
   drawing,
@@ -653,13 +648,12 @@ function TablesEditor({
   readonly plans: IPlanService;
   readonly roster: IContributorRoster;
 }) {
-  const [floorFull, setFloorFull] = useState<FloorFull | null>(null);
-  const tables = plan.footprint.tables.length;
+  const [fullFootprint, setFullFootprint] = useState<PlanRegion["footprint"] | null>(null);
   const walls = mmRectFromWorld(plan, wallBounds(plan));
-  const refused = floorFull?.planId === plan.id && floorFull.tables === tables;
+  const refused = fullFootprint === plan.footprint;
   const addTable = () => {
     const added = plans.addNextTable(plan.id);
-    setFloorFull(added === null ? { planId: plan.id, tables } : null);
+    setFullFootprint(added === null ? plan.footprint : null);
   };
   return (
     <section className="plan-section">

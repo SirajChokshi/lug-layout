@@ -548,6 +548,10 @@ function addTableHint(): string | null | undefined {
   return document.querySelector("[data-add-table-hint]")?.textContent;
 }
 
+function addTableRefused(): string | null | undefined {
+  return document.querySelector("[data-add-table-hint]")?.getAttribute("data-refused");
+}
+
 it("says the room's floor has no free spot when Add table can't place a table inside its walls, and goes back to its usual line once the plan's tables change", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
@@ -614,6 +618,51 @@ it("puts each new obstacle on the first free floor from the back wall, clear of 
       [2304, 0, 400],
     ],
     crowded: [0, 0, 400],
+  });
+});
+
+it("drops the note that the room's floor has no free spot once a room is added, as it asks, or a table is made smaller, though the number of tables is the same", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 512, depth: 256 },
+  });
+  renderPanel(container);
+  const pressedThen = (edit: () => void) => {
+    fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+    const pressed = addTableRefused();
+    act(edit);
+    return {
+      pressed,
+      edited: addTableRefused(),
+      tables: plans.plans()[0]?.footprint.tables.length,
+    };
+  };
+
+  const smallerTable = pressedThen(() =>
+    plans.updateTable(planId, tableId, { rect: { x: 0, z: 0, width: 256, depth: 256 } }),
+  );
+  act(() => plans.updateTable(planId, tableId, { rect: { x: 0, z: 0, width: 512, depth: 256 } }));
+  const roomAdded = pressedThen(() =>
+    plans.addVenueItem(planId, "rooms", {
+      name: "Room 2",
+      rect: { x: 512, z: 0, width: 4000, depth: 3000 },
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add table" }));
+
+  expect({
+    smallerTable,
+    roomAdded,
+    hint: addTableHint(),
+    tables: plans.plans()[0]?.footprint.tables.length,
+  }).toEqual({
+    smallerTable: { pressed: "true", edited: "false", tables: 1 },
+    roomAdded: { pressed: "true", edited: "false", tables: 1 },
+    hint: "Adds one the size of the last, beside it in the room. Or draw tables on the plan (B).",
+    tables: 2,
   });
 });
 
