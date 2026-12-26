@@ -27,7 +27,7 @@ import { catalogIndexes, wordSources, stillLoading } from "./catalog-words.ts";
 import type { ILibraryFilterStore, LibraryFilters } from "./library-filters.ts";
 import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
-import type { LibraryPartShelf } from "./library-part-index.ts";
+import type { LibraryPartIndex, LibraryPartShelf } from "./library-part-index.ts";
 import { OTHER_SETS, compareShelves, type LibraryShelf } from "./library-shelves.ts";
 import { LibraryQuery } from "./library-query.ts";
 import { ANY_OMR_SET, type OmrSetFilter } from "./omr-set-index.ts";
@@ -46,7 +46,7 @@ import {
   type PaletteIndex,
   type PaletteTab,
 } from "./palette-index.ts";
-import { paletteResults } from "./palette-results.ts";
+import { paletteResults, withoutExcludedParts } from "./palette-results.ts";
 
 export type { RankedItem as PaletteRow } from "./catalog-results.ts";
 
@@ -329,8 +329,9 @@ function hiddenMatches(
   { thirdParty }: PaletteCatalogSnapshot,
   query: LibraryQuery,
   filter: PaletteFilter,
+  parts: LibraryPartIndex | null,
 ): HiddenThirdPartyMatches | null {
-  const hits = thirdParty.search(query, filter);
+  const hits = withoutExcludedParts(thirdParty.search(query, filter), query, parts);
   if (hits.length === 0) return null;
   const vendors = hits.flatMap(({ items }) => items.flatMap((item) => item.thirdPartyVendor ?? []));
   return { count: hits.length, vendors: [...new Set(vendors)] };
@@ -498,16 +499,19 @@ export class PaletteSearch implements IPaletteSearch {
     const results = paletteResults(index, parsed, filter, this.catalogSearch.view(), {
       entryOfPart: catalog.rowOfPart,
       hits: libraryView.query === parsed.text ? libraryView.offered : [],
+      parts: this.library.loaded(),
     });
+    const libraryParts = this.library.loaded();
     const searching = !parsed.isEmpty;
     const listed = <T extends PaletteHit>(found: ReadonlyArray<T>): ReadonlyArray<T> => {
       if (tab === "favorites") return found.filter(isFavorite);
       return searching && tab !== "parts" ? found : [];
     };
     const hits = listed(results.hits);
-    const unplaceableHits = listed(unplaceable.search(parsed, filter)).flatMap(
-      ({ entry, quality }) =>
-        skipped.filter((model) => model.item.id === entry.key).map((model) => ({ model, quality })),
+    const unplaceableHits = listed(
+      withoutExcludedParts(unplaceable.search(parsed, filter), parsed, libraryParts),
+    ).flatMap(({ entry, quality }) =>
+      skipped.filter((model) => model.item.id === entry.key).map((model) => ({ model, quality })),
     );
     const unplaceableHere = unplaceableHits.map(({ model }) => model);
     const onDemandSets = this.omrSets.view();
@@ -524,7 +528,11 @@ export class PaletteSearch implements IPaletteSearch {
       ),
       [
         "favorites",
-        favorites.size === 0 ? 0 : index.search(parsed, "all").filter(isFavorite).length,
+        favorites.size === 0
+          ? 0
+          : withoutExcludedParts(index.search(parsed, "all"), parsed, libraryParts).filter(
+              isFavorite,
+            ).length,
       ],
     ]);
     const parts = libraryCount(libraryView, searching);
@@ -588,13 +596,15 @@ export class PaletteSearch implements IPaletteSearch {
                 unplaceable:
                   option === "parts"
                     ? []
-                    : unplaceable
-                        .search(parsed, paletteFilter(option))
-                        .flatMap(({ entry, quality }) =>
-                          skipped
-                            .filter((model) => model.item.id === entry.key)
-                            .map((model) => ({ model, quality })),
-                        ),
+                    : withoutExcludedParts(
+                        unplaceable.search(parsed, paletteFilter(option)),
+                        parsed,
+                        libraryParts,
+                      ).flatMap(({ entry, quality }) =>
+                        skipped
+                          .filter((model) => model.item.id === entry.key)
+                          .map((model) => ({ model, quality })),
+                      ),
                 parts: option === "parts" ? libraryView.hits : [],
                 assemblies: option === "sets" ? assemblyHits : [],
                 sets: option === "sets" ? onDemandSets.hits : [],
@@ -657,7 +667,9 @@ export class PaletteSearch implements IPaletteSearch {
       setFilter: this.setFilter,
       browsingSets,
       hiddenThirdParty:
-        searching && !catalog.allowThirdParty ? hiddenMatches(catalog, parsed, filter) : null,
+        searching && !catalog.allowThirdParty
+          ? hiddenMatches(catalog, parsed, filter, libraryParts)
+          : null,
     };
   }
 }

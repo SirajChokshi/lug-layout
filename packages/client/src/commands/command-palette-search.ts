@@ -180,6 +180,7 @@ export class CommandPaletteSearch implements ICommandPaletteSearch {
       recent: this.memory.snapshot().recents,
       remote: this.catalogSearch.view(),
       library: this.library.view(),
+      libraryParts: this.library.loaded(),
       sets: this.omrSets.view(),
       placed: this.editor.placedCopies.bind(this.editor),
       groups: this.editor.namedGroups.bind(this.editor),
