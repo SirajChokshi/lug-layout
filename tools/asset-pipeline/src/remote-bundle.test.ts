@@ -39,7 +39,7 @@ it("publishes each LOD's manifest under the input key it was built from, and ref
   }
   const store = new MemoryStore();
 
-  await uploadPartBundle(store, bundleRoot, LODS, built);
+  await uploadPartBundle(store, bundleRoot, LODS, built, "gzip");
 
   expect(Object.fromEntries(store.objects)).toEqual({
     [`standard/${MODEL_FILE}`]: MODEL,
@@ -48,7 +48,7 @@ it("publishes each LOD's manifest under the input key it was built from, and ref
     [`far/${built}`]: '{"far":1}',
   });
   const other = remoteManifestFile("fedcba9876543210");
-  await expect(uploadPartBundle(new MemoryStore(), bundleRoot, LODS, other)).rejects.toThrow(
-    `${join(bundleRoot, "standard", other)} is missing`,
-  );
+  await expect(
+    uploadPartBundle(new MemoryStore(), bundleRoot, LODS, other, "gzip"),
+  ).rejects.toThrow(`${join(bundleRoot, "standard", other)} is missing`);
 });
