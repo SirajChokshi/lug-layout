@@ -107,6 +107,7 @@ const NO_LOOK: LookSettings = {
 };
 const RAY_HEIGHT_LDU = 10_000;
 const PARTS_INDEX_WAIT = { timeout: 30_000 };
+const PART_LOAD_WAIT = { timeout: 30_000 };
 const STRAIGHT_9V = "74746";
 const BASEPLATE_32 = "3811";
 const GREEN_BASEPLATE = "ldraw:3811@2";
@@ -1810,6 +1811,43 @@ describe("palette drag", () => {
       kept: { pending: GREEN_BASEPLATE, mode: "track" },
       putDown: { pending: GREEN_BASEPLATE, mode: "select" },
       modelKept: { pending: GREEN_BASEPLATE, mode: "place" },
+    });
+  }, 120_000);
+
+  it("places a library part dragged out by its row where it is dropped, though it is dropped before the part has loaded, and gives back the item picked before; a drag that ends off the layout places nothing", async () => {
+    const { container, editor, backend } = await startEditor((loading) =>
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER))),
+    );
+    const search = container.get(PALETTE_SEARCH);
+    const placer = container.get(LIBRARY_PART_PLACER);
+    const drag = container.get(PALETTE_DRAG);
+    await chosen(editor, CROSSROADS);
+    search.setQuery("brick 2 x 4");
+    await untilNotified(search, () => search.snapshot().library?.status !== "loading");
+    const [hit] = search.snapshot().library?.hits ?? [];
+    const red = hit?.colors.find((color) => color.code === RED);
+    const other = hit?.colors.find((color) => color.code !== RED);
+    if (!hit || !red || !other) throw new Error("the library offers no 2 x 4 brick in two colours");
+
+    backend.aim(0, 0);
+    drag.startPick(() => placer.place(hit.part, red));
+    drag.drop(0, 0, 0);
+    drag.end();
+    const beforeLoad = placedItems(editor);
+    await vi.waitFor(() => expect(placedItems(editor)).toHaveLength(1), PART_LOAD_WAIT);
+    await vi.waitFor(() => expect(editor.snapshot().activeItem).toBe(CROSSROADS), PART_LOAD_WAIT);
+
+    drag.startPick(() => placer.place(hit.part, other));
+    drag.end();
+    await vi.waitFor(() => expect(placer.view().pending).toBeNull(), PART_LOAD_WAIT);
+    const offLayout = { held: editor.snapshot().activeItem, placed: placedItems(editor) };
+
+    expect(await placer.place(hit.part, red)).toBe(true);
+    expect({ beforeLoad, offLayout }).toEqual({
+      beforeLoad: [],
+      offLayout: { held: CROSSROADS, placed: [editor.snapshot().activeItem] },
     });
   }, 120_000);
 });
