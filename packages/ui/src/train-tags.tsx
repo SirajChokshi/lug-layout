@@ -9,6 +9,7 @@ import {
   type PlayTrainView,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { passNavigationToCanvas } from "./canvas-navigation.ts";
 import { placedLabel, type PlacedLabel } from "./scene-labels.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
 
@@ -208,7 +209,11 @@ export function TrainTags({ play }: { readonly play: ITrainPlay }) {
       frame = requestAnimationFrame(tick);
     };
     tick();
-    return () => cancelAnimationFrame(frame);
+    const releaseNavigation = passNavigationToCanvas(layer);
+    return () => {
+      cancelAnimationFrame(frame);
+      releaseNavigation();
+    };
   }, [play, count]);
   if (count === 0) return null;
   return (
