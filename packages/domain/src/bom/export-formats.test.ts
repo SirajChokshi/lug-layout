@@ -98,6 +98,41 @@ it("keeps a custom part from an imported file out of the buyable and unmapped li
   expect(rows).toContain(`${custom},4,3,,4,,5,,"custom part from an imported file, not buyable"`);
 });
 
+it("writes a colour my model's own file defines by the code and name the file gives it, in a part's row and in a not-counted row, and leaves LDraw's own colours as they are", () => {
+  const madeUpHere = 0x9000000;
+  const counter = new BomCounter(
+    ["ldraw:3001", "custom:0123456789ab/my-sign.dat"],
+    [4, madeUpHere],
+  );
+  counter.add(0, 4, 2);
+  counter.add(0, madeUpHere, 1);
+  counter.add(1, madeUpHere, 3);
+  const notCounted: UncountedItem = {
+    source: "world file",
+    item: "ldraw:3002",
+    ldrawColor: madeUpHere,
+    quantity: 1,
+    why: "notLoaded",
+    reason: "missing",
+  };
+  const rows = plainBomCsv(
+    resolveLines(counter.lines(), crosswalk),
+    crosswalk,
+    [notCounted],
+    DISCLAIMER,
+    (ldrawColor) => (ldrawColor === madeUpHere ? { code: 9000, name: "My_Pearl" } : null),
+  )
+    .trimEnd()
+    .split("\r\n")
+    .slice(1, -1);
+  expect(rows).toEqual([
+    'custom:0123456789ab/my-sign.dat,9000,3,,,,,,"custom part from an imported file, not buyable; colour My_Pearl is defined by the model\'s own file"',
+    "ldraw:3001,4,2,3001,4,3001,5,,",
+    "ldraw:3001,9000,1,3001,,3001,,,colour My_Pearl is defined by the model's own file",
+    "ldraw:3002,9000,1,,,,,,not counted (world file): missing",
+  ]);
+});
+
 it("writes a name from an imported file that starts like a formula as text in the spreadsheet", () => {
   const uncounted: UncountedItem = {
     source: "model.mpd",
