@@ -216,7 +216,7 @@ impl BodyConnectors {
                 ))
             })
             .collect();
-        lines.sort();
+        brick_math::sort(&mut lines);
         Self { connectors, lines }
     }
 

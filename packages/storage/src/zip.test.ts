@@ -65,4 +65,33 @@ describe("zip", () => {
       [WORLD_FILE_REASON.damaged],
     ]);
   });
+
+  it("refuses an archive whose directory lists one megabyte of data a thousand times over", async () => {
+    const megabyte = new Uint8Array(2 ** 20).fill(0x20);
+    const copies = 1100;
+    const named = Array.from({ length: copies }, (_, i) => ({
+      name: `shards/${String(i).padStart(4, "0")}_0.json`,
+      bytes: i === 0 ? megabyte : new Uint8Array(),
+    }));
+    const archive = writeStoredZip(named);
+    const view = new DataView(archive.buffer);
+    const directory = view.getUint32(archive.length - 6, true);
+    const entryBytes = 46 + "shards/0000_0.json".length;
+    for (let i = 1; i < copies; i++) {
+      const at = directory + i * entryBytes;
+      view.setUint32(at + 16, view.getUint32(directory + 16, true), true);
+      view.setUint32(at + 20, megabyte.length, true);
+      view.setUint32(at + 24, megabyte.length, true);
+      view.setUint32(at + 42, 0, true);
+    }
+
+    const read = await readZip(archive);
+
+    expect(read.ok ? [] : read.issues).toEqual([
+      {
+        path: "archive",
+        message: "unpacks to 1100 MB, more than the 1024 MB this app unpacks from one file",
+      },
+    ]);
+  });
 });

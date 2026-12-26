@@ -6,16 +6,19 @@ import {
   type RealElements,
 } from "@brr/domain";
 import { ElementExistence, type BundleLod } from "@brr/schema/bundle";
+import { colorDisplayName } from "../catalog/palette-index.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { errorText } from "./error-text.ts";
 import type { Placeable } from "./placeable.ts";
 import { placeableLines } from "./placeable-lines.ts";
+import { partName } from "../bom/part-labels.ts";
 
 export type RealElementsView =
   | {
       readonly kind: "checked";
       readonly result: RealElements;
       readonly colorNames: Readonly<Record<number, string>>;
+      readonly customPartNames: Readonly<Record<string, string>>;
     }
   | { readonly kind: "unchecked"; readonly reason: string };
 
@@ -59,7 +62,12 @@ export class RealElementsCheck {
     }
     if (tables === null) return { kind: "unchecked", reason: NO_EXISTENCE_TABLE };
     const result = this.resultOf(placeable, tables);
-    return { kind: "checked", result, colorNames: this.colorNamesOf(result) };
+    return {
+      kind: "checked",
+      result,
+      colorNames: this.colorNamesOf(result),
+      customPartNames: this.customPartNamesOf(result),
+    };
   }
 
   async load(): Promise<boolean> {
@@ -75,7 +83,9 @@ export class RealElementsCheck {
   }
 
   colorName(code: number): string | null {
-    return this.catalog.colors().nameOfCode(code);
+    const colors = this.catalog.colors();
+    const name = colors.nameOfCode(code);
+    return name === null ? colors.fileColorName(code) : colorDisplayName(name);
   }
 
   private resultOf(placeable: Placeable, tables: CheckTables): RealElements {
@@ -96,7 +106,21 @@ export class RealElementsCheck {
       ...result.unverifiable,
     ]) {
       const name = colors.nameOfCode(ldrawColor);
-      if (name !== null) names[ldrawColor] = name;
+      const shown =
+        name === null
+          ? colors.fileColorName(ldrawColor)
+          : `${colorDisplayName(name)} (${ldrawColor})`;
+      if (shown !== null) names[ldrawColor] = shown;
+    }
+    return names;
+  }
+
+  private customPartNamesOf(result: RealElements): Readonly<Record<string, string>> {
+    const parts = this.catalog.parts();
+    const names: Record<string, string> = {};
+    for (const { part, reason } of result.unverifiable) {
+      if (reason !== "custom") continue;
+      names[part] = partName(part, parts.find(({ id }) => id === part)?.title ?? null);
     }
     return names;
   }

@@ -1,5 +1,4 @@
 import {
-  isDirectColor,
   ldrawColorText,
   MAIN_COLOR,
   type ImportReport,
@@ -318,7 +317,7 @@ function TrackParts({ parts }: { readonly parts: ImportReport["track"] }) {
 const OPAQUE_ALPHA = 255;
 
 function edgeText(color: FileColor): string {
-  return color.edge === null && !isDirectColor(color.drawnAs)
+  return color.edge === null
     ? "; its EDGE isn't given as an #RRGGBB value, so its edges are drawn uncoloured"
     : "";
 }
@@ -505,10 +504,36 @@ export function ImportReportDetails({
             ].join(", ")}
           </dd>
         </div>
+        {report.flexiblePaths.length > 0 && (
+          <div data-kind="flexiblePaths">
+            <dt>Flexible paths</dt>
+            <dd>
+              {report.flexiblePaths.map((path, index) => (
+                <div key={`${path.label}-${index}`}>
+                  {path.label || "Flexible path"}
+                  {path.unverified ? ": rebuilt from unverified donor shapes" : ""}
+                  {path.provenance.length > 0 ? ` (${path.provenance.join("; ")})` : ""}
+                </div>
+              ))}
+            </dd>
+          </div>
+        )}
         {report.fileColors.length > 0 && <FileColors colors={report.fileColors} />}
         {report.mainColorParts.length > 0 && <MainColorParts parts={report.mainColorParts} />}
         {restTie && <RestTieRow tie={restTie} />}
         {offLattice.length > 0 && <OffLatticeParts parts={offLattice} />}
+        {(report.omrErrata?.length ?? 0) > 0 && (
+          <div data-kind="omrErrata">
+            <dt>Modified from OMR</dt>
+            <dd>
+              {[...new Set((report.omrErrata ?? []).map((erratum) => erratum.summary))].map(
+                (summary) => (
+                  <div key={summary}>{summary}</div>
+                ),
+              )}
+            </dd>
+          </div>
+        )}
         {report.vehicleIssue !== null && (
           <div data-kind="vehicleIssue">
             <dt>Train</dt>

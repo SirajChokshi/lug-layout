@@ -18,6 +18,9 @@ import { mainThreadModules } from "../client.module.ts";
 import { typedArraysConstructedDuring } from "../connect/typed-arrays.test-support.ts";
 import { builtBundleFetcher } from "../edit/fixture-model.test-support.ts";
 import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelForTests } from "./layout-module.test-support.ts";
+
+const tableKernel = await layoutKernelForTests();
 
 const CONSTRUCTION_CALLS = 1_000;
 const MEASURED = { windowCalls: 10_000, warmWindows: 2, windows: 5 };
@@ -79,7 +82,7 @@ async function officialModel(part: string, mating: SnapMating): Promise<ModelCon
   return ModelConnectors.fromParts(
     [ConnectorTable.fromColumns(connectors, mating.shapes, part)],
     { count: 1, partIndex: [0], matrices: Float64Array.from(IDENTITY) },
-    mating,
+    { kernel: tableKernel, shapes: mating.shapes },
   );
 }
 

@@ -1,6 +1,7 @@
 import { Container } from "inversify";
 import { expect, it, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { planEditOutcome } from "../outcomes/plan-outcome.ts";
 import { decode } from "@brr/schema/decode";
 import { BASE_LAYER, SheetSetRecordV2 } from "@brr/schema/world";
@@ -9,6 +10,8 @@ import { PLAN_SERVICE, SHEET_SETS } from "../tokens.ts";
 import type { PlanChange } from "@brr/domain";
 import { DEFAULT_OVERLAP_MM } from "./sheet-document.ts";
 import type { StoredSheetSets } from "./sheet-sets.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function container(): Container {
   const services = new Container();
@@ -19,6 +22,7 @@ function container(): Container {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(services);
   return services;
 }
 
@@ -178,6 +182,34 @@ it("brings a world's stored sheet sets back with the area each one prints, and g
       { name: "Main plan", area: { kind: "tables" } },
       { name: "Table plan", area: { kind: "room" } },
     ],
+  });
+});
+
+it("opens a plan whose sheets were all deleted with no sheets, and one whose stored sheets can't be read with the three it starts with", async () => {
+  const saved: StoredSheetSets[] = [];
+  const first = sheetSets();
+  first.showWorld({
+    load: () => Promise.resolve(null),
+    save: (record) => saved.push(record),
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(first.loading()).toBe(false));
+  for (const set of first.sets("plan-0")) first.remove("plan-0", set.id);
+  const stored = saved.at(-1);
+  if (!stored) throw new Error("the deletes were stored");
+  const second = sheetSets();
+  second.showWorld({
+    load: () =>
+      Promise.resolve({ ...stored, plans: { ...stored.plans, "plan-1": [{ name: "Torn" }] } }),
+    save: () => undefined,
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(second.loading()).toBe(false));
+  const names = (planId: string) => second.sets(planId).map((set) => set.name);
+
+  expect({ allDeleted: names("plan-0"), unreadable: names("plan-1") }).toEqual({
+    allDeleted: [],
+    unreadable: ["Main plan", "Table setup sheets", "Table plan"],
   });
 });
 

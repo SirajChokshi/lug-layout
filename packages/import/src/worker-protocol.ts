@@ -1,5 +1,6 @@
 import type { BricklinkPartCandidates } from "@brr/catalog";
-import type { AssembledFileText, ChosenFileText, UnreadBandDiagnostic } from "@brr/schema/bundle";
+import type { StagedModelTable } from "@brr/domain";
+import type { PinnedOmrErrataFile, UnreadBandDiagnostic } from "@brr/schema/bundle";
 import type { Reason } from "@brr/schema/outcome";
 import type { ConnectorIndexPaths, PartConnectors } from "@brr/catalog/connector-records";
 import type { ThumbnailColor, ThumbnailScene } from "@brr/catalog/thumbnail";
@@ -10,6 +11,8 @@ import type {
   BlueBrickPartPlacements,
   BlueBrickPartTarget,
 } from "./bluebrick-layout.ts";
+import type { LayoutFileInput } from "./layout-file.ts";
+import type { LayoutFramePiece, LayoutFrames } from "./layout-frames.ts";
 import type { LayoutPart } from "./layout-parts.ts";
 import type { LibraryFilesSource } from "./library-listing.ts";
 import type { StudioSource } from "./studio-import.ts";
@@ -82,11 +85,9 @@ export interface LayoutPartsRequest {
   readonly kind: "layoutParts";
   readonly fileName: string;
   readonly text: string;
-}
-
-export interface AssemblePartFilesRequest {
-  readonly kind: "assemblePartFiles";
-  readonly files: ReadonlyArray<ChosenFileText>;
+  readonly omrErrata?: PinnedOmrErrataFile | null;
+  readonly sourceSha256?: string;
+  readonly frames?: ReadonlyArray<LayoutFramePiece>;
 }
 
 export interface BlueBrickLayoutRequest {
@@ -95,6 +96,11 @@ export interface BlueBrickLayoutRequest {
   readonly libraryFiles?: LibraryFilesSource;
   readonly bytes: Uint8Array;
   readonly bundle: BlueBrickBundle;
+}
+
+export interface WriteLayoutRequest {
+  readonly kind: "writeLayout";
+  readonly layout: LayoutFileInput;
 }
 
 export interface BlueBrickPartsRequest {
@@ -119,6 +125,20 @@ export interface UseCompilerRequest extends PostedCompiler {
   readonly kind: "useCompiler";
 }
 
+export interface UseLayoutModuleRequest {
+  readonly kind: "useLayoutModule";
+  readonly module: WebAssembly.Module;
+}
+
+export interface ModelTableRequest {
+  readonly kind: "modelTable";
+  readonly staged: StagedModelTable;
+}
+
+export type ModelTableResponse =
+  | { readonly kind: "modelTable"; readonly out: Uint32Array }
+  | { readonly kind: "failed"; readonly message: string };
+
 export interface FlushBakesRequest {
   readonly kind: "flushBakes";
 }
@@ -132,10 +152,14 @@ export interface ThumbnailRequest {
 export type ImportWorkerResponse =
   | { readonly kind: "imported"; readonly model: ImportResult }
   | { readonly kind: "rollingDiagnostics"; readonly rows: RollingDiagnosticsRows }
-  | { readonly kind: "layoutParts"; readonly parts: ReadonlyArray<LayoutPart> }
-  | { readonly kind: "assemblePartFiles"; readonly files: ReadonlyArray<AssembledFileText> }
+  | {
+      readonly kind: "layoutParts";
+      readonly parts: ReadonlyArray<LayoutPart>;
+      readonly frames?: LayoutFrames;
+    }
   | { readonly kind: "blueBrickLayout"; readonly layout: BlueBrickLayout }
   | { readonly kind: "blueBrickParts"; readonly placements: BlueBrickPartPlacements }
+  | { readonly kind: "writeLayout"; readonly text: string }
   | { readonly kind: "studioSource"; readonly source: StudioSource }
   | { readonly kind: "thumbnail"; readonly url: string }
   | {
@@ -188,6 +212,14 @@ export function bakeTransferables(bake: ModelBake): Transferable[] {
                 bake.cells.partCells.instance.buffer,
                 bake.cells.partCells.cellBox.buffer,
                 bake.cells.partCells.heightBox.buffer,
+                ...[
+                  bake.cells.partCells.surfaces?.vertices.buffer,
+                  bake.cells.partCells.surfaces?.indices.buffer,
+                  bake.cells.partCells.surfaces?.meshes.buffer,
+                  bake.cells.partCells.surfaces?.instanceMesh.buffer,
+                  bake.cells.partCells.surfaces?.instanceMatrix.buffer,
+                  bake.cells.partCells.aims?.buffer,
+                ].filter((buffer): buffer is ArrayBuffer => buffer !== undefined),
               ]
             : []),
         ]

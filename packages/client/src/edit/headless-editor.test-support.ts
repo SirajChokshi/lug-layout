@@ -1,6 +1,7 @@
 import type { IAssetFetcher, PartAsset, PartMesh } from "@brr/catalog";
 import type {
   BackendInfo,
+  EdgeMarker,
   BufferMemory,
   ChunkInstances,
   EnvelopeShape,
@@ -133,6 +134,7 @@ export class HeadlessBackend implements ISceneBackend {
   ghostColors: ReadonlyArray<number> = [];
   ghostParts: ReadonlyArray<string> = [];
   ghostMarks: ReadonlyArray<number> = [];
+  ghostReplacedOutline: ReadonlyArray<number> = [];
   ghostStudMarks: ReadonlyArray<number> = [];
   ghostStudColors: ReadonlyArray<number> = [];
   ghost: { readonly x: number; readonly z: number; readonly rot: number } | null = null;
@@ -157,11 +159,16 @@ export class HeadlessBackend implements ISceneBackend {
     this.ghostMarks = glyphs?.parts
       ? Array.from(model ? glyphs.parts.subarray(0, model.count) : glyphs.parts)
       : [];
+    this.ghostReplacedOutline = glyphs?.replaced ? Array.from(glyphs.replaced.segments) : [];
     this.ghost = null;
   }
   placeGhost(x: number, yLdu: number, z: number, rot: number): void {
     this.ghost = { x, z, rot };
     this.ghostPose.splice(0, this.ghostPose.length, x, yLdu, z, rot);
+  }
+  fitGhost: { x: number; yLdu: number; z: number; rot: number } | null = null;
+  placeFitGhost(fit: { x: number; yLdu: number; z: number; rot: number } | null): void {
+    this.fitGhost = fit ? { ...fit } : null;
   }
   selectionBoxes = 0;
   setSelectionBoxes(boxes: ReadonlyArray<unknown>): void {
@@ -177,8 +184,14 @@ export class HeadlessBackend implements ISceneBackend {
   setGhostVerdict(verdict: GhostVerdict | null): void {
     this.verdict = verdict;
   }
-  setPlanOverlays(): void {}
-  setMarkers(): void {}
+  planOverlays = 0;
+  setPlanOverlays(overlays: ReadonlyArray<unknown>): void {
+    this.planOverlays = overlays.length;
+  }
+  markers: ReadonlyArray<EdgeMarker> = [];
+  setMarkers(markers: ReadonlyArray<EdgeMarker>): void {
+    this.markers = markers;
+  }
   trackEnds: ReadonlyArray<TrackEndMarker> = [];
   private heldTrackEnds: ReadonlyArray<TrackEndMarker> | null = null;
   trackJoins: ReadonlyArray<TrackJoinMarker> = [];
@@ -209,8 +222,15 @@ export class HeadlessBackend implements ISceneBackend {
     this.vehicles.delete(vehicle);
     this.vehicleModels.delete(vehicle);
   }
-  setIssueBoxes(): void {}
-  setGuides(): void {}
+  issueBoxes = 0;
+  setIssueBoxes(boxes: ReadonlyArray<unknown>): void {
+    this.issueBoxes = boxes.length;
+  }
+  guides = 0;
+  setGuides(guides: ReadonlyArray<unknown>): void {
+    this.guides = guides.length;
+  }
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   envelope: EnvelopeShape | null = null;
   setEnvelope(shape: EnvelopeShape | null): void {

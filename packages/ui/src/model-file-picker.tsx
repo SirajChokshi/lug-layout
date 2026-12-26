@@ -1,4 +1,4 @@
-import type { IEditor } from "@brr/client";
+import type { IClubLibrary, IEditor } from "@brr/client";
 import { useMemo, useRef, type ChangeEvent, type ReactNode } from "react";
 import {
   BLUEBRICK_FILE_ACCEPT,
@@ -6,19 +6,25 @@ import {
   LAYOUT_FILE_ACCEPT,
   MODEL_FILE_ACCEPT,
   openBlueBrickFile,
+  openClubFiles,
 } from "./model-files.ts";
 
 export interface ModelFilePicker {
   pickModels(): void;
   pickLayout(): void;
   pickBlueBrick(): void;
+  pickClubFolder(): void;
 }
 
-export function useModelFilePicker(editor: IEditor): {
+export function useModelFilePicker(
+  editor: IEditor,
+  club: IClubLibrary,
+): {
   readonly picker: ModelFilePicker;
   readonly inputs: ReactNode;
 } {
   const modelInput = useRef<HTMLInputElement>(null);
+  const clubInput = useRef<HTMLInputElement>(null);
   const layoutInput = useRef<HTMLInputElement>(null);
   const blueBrickInput = useRef<HTMLInputElement>(null);
   const picker = useMemo<ModelFilePicker>(
@@ -26,9 +32,21 @@ export function useModelFilePicker(editor: IEditor): {
       pickModels: () => modelInput.current?.click(),
       pickLayout: () => layoutInput.current?.click(),
       pickBlueBrick: () => blueBrickInput.current?.click(),
+      pickClubFolder: () => clubInput.current?.click(),
     }),
     [],
   );
+
+  const onOpenClub = (event: ChangeEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget;
+    const files = [...(input.files ?? [])];
+    input.value = "";
+    if (editor.snapshot().readOnly) {
+      club.refuse("This world is read-only, so the club folder wasn't opened");
+      return;
+    }
+    void openClubFiles(club, files);
+  };
 
   const onImportModel = (event: ChangeEvent<HTMLInputElement>): void => {
     const input = event.currentTarget;
@@ -66,8 +84,19 @@ export function useModelFilePicker(editor: IEditor): {
         type="file"
         accept={MODEL_FILE_ACCEPT}
         multiple
-        aria-label="Import a model file (.io, .ldr, .mpd, .dat)"
+        aria-label="Import a model file (.io, .ldr, .mpd)"
         onChange={onImportModel}
+      />
+      <input
+        ref={(input) => {
+          clubInput.current = input;
+          input?.setAttribute("webkitdirectory", "");
+        }}
+        className="world-import club-folder-import"
+        type="file"
+        multiple
+        aria-label="Open a club folder"
+        onChange={onOpenClub}
       />
       <input
         ref={layoutInput}

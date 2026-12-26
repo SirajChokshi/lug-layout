@@ -58,6 +58,15 @@ function pixelSpan(from: PixelPoint, to: PixelPoint): number {
   return Math.hypot(to[0] - from[0], to[1] - from[1]);
 }
 
+function rescaledInPlace(before: UnderlayRecordV2, after: UnderlayRecordV2): UnderlayRecordV2 {
+  const lduPerPixel = lduFromMm(after.distanceMm / pixelSpan(after.from, after.to));
+  return {
+    ...after,
+    x: before.x + Math.round((after.from[0] - before.from[0]) * lduPerPixel),
+    z: before.z + Math.round((after.from[1] - before.from[1]) * lduPerPixel),
+  };
+}
+
 function underlayView(
   { record, file }: WorldUnderlay,
   image: Blob,
@@ -162,11 +171,19 @@ export class UnderlayService implements IUnderlayService {
     const image =
       file && bytes ? { sha256: await contentSha256(bytes), name: file.name, bytes } : before?.file;
     if (image === undefined) return { held: before, issues: refusal(`${PATH}.image`, NO_IMAGE) };
-    const record = decode(
+    const scaled = decode(
       UnderlayRecordV2,
       { ...(before?.record ?? this.newRecord()), ...patch, image: image.sha256 },
       PATH,
     );
+    const record =
+      scaled.ok && before && !file && patch.from
+        ? decode(
+            UnderlayRecordV2,
+            { ...rescaledInPlace(before.record, scaled.value), ...patch },
+            PATH,
+          )
+        : scaled;
     return record.ok
       ? { held: { record: record.value, file: image }, issues: [] }
       : { held: before, issues: record.issues };

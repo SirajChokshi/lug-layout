@@ -14,8 +14,6 @@ export const FACT_EXPLAINED_NEVER_PRODUCED = 11;
 export const FACT_SET_DRAWN_NEVER_PRODUCED = 12;
 export const FLAG_UNMEASURED = 1;
 export const FLAG_ROAD_PART_SKIPPED = 2;
-export const FLAG_TRACK_OFF_GRID = 4;
-export const FLAG_HOLD_UNKNOWN = 8;
 export const NO_OVERLAP_PARTNER = -1;
 
 export interface PlacementFacts {

@@ -383,8 +383,9 @@ impl LiftRefill {
     }
 
     pub(crate) fn search(&mut self, steps: &[(i64, i64)]) -> Option<usize> {
-        self.laid
-            .sort_by_key(|laid| std::cmp::Reverse(laid.size.width * laid.size.depth));
+        brick_math::sort_by_key(&mut self.laid, |laid| {
+            std::cmp::Reverse(laid.size.width * laid.size.depth)
+        });
         self.budget = REFILL_BUDGET;
         steps.iter().position(|&(dx, dz)| self.tiles_at(dx, dz))
     }
@@ -425,6 +426,7 @@ impl LiftRefill {
             let mut open = OpenCells {
                 open: &mut self.open,
                 width,
+                excluded: &[],
             };
             if !tile_exactly(&mut open, &self.sizes, &mut self.placed, &mut self.budget) {
                 return false;

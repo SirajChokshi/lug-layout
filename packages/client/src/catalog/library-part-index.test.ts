@@ -241,6 +241,33 @@ describe("library part search", () => {
     },
   );
 
+  it("finds a part by a size with its height, typed joined, spaced or with the footprint turned, and still by the footprint alone", () => {
+    expect(ids("fence 1x4x1")).toEqual(["3633"]);
+    expect(ids("fence 1 x 4 x 1")).toEqual(["3633"]);
+    expect(ids("fence 4x1x1")).toEqual(["3633"]);
+    expect(ids("fence 1x4x")).toEqual(["3633"]);
+    expect(ids("fence 1x4")).toEqual(["3633"]);
+    expect(ids("fence 4x1")).toEqual(["3633"]);
+    expect(ids("fence 1x4x2")).toEqual([]);
+    expect(ids("fence 1x1x4")).toEqual([]);
+    expect(ids("tree 4x4")).toEqual(["3471"]);
+    expect(ids("tree 4x4x6.667")).toEqual(["3471"]);
+    expect(ids("tree 4 x 4 x 6.667")).toEqual(["3471"]);
+    expect(ids("tree 6.667")).toEqual(["3471"]);
+  });
+
+  it("finds a hyphenated word of a title typed as one word, as it is spelt, or as two words", () => {
+    const clip: Part = {
+      id: "2555",
+      title: "Tile  1 x  1 with Clip-On Base",
+      category: "Tile",
+      colors: [15],
+    };
+    expect(matches("clipon", [clip])).toEqual([["2555", "named", [15]]]);
+    expect(matches("clip-on", [clip])).toEqual([["2555", "named", [15]]]);
+    expect(matches("clip on", [clip])).toEqual([["2555", "named", [15]]]);
+  });
+
   it("matches part numbers, Rebrickable and BrickLink numbers and keywords, exactly or as a prefix", () => {
     expect(ids("3001")).toEqual(["3001", "3001p11"]);
     expect(ids("6141")).toEqual(["4073"]);
@@ -308,7 +335,7 @@ describe("library part search", () => {
     };
     const bridgeTile: Part = {
       id: "3068bp01",
-      title: "Tile 2 x 2 with Tree and Bridge Pattern",
+      title: "Tile 2 x 2 Tree Bridge",
       category: "Tile",
       colors: [4],
     };
@@ -332,6 +359,101 @@ describe("library part search", () => {
       ["3068bp01", "named-prefix", [4]],
     ]);
     expect(matches("tree bright", [tree, bridgeTile])).toEqual([["3470", "named", [10]]]);
+  });
+
+  it('reads the words after "with" in a title that ends in "Pattern" as printed on the part: they still find it, and a part named by the word leads however often the printed one is used', () => {
+    const printed: Part = {
+      id: "3004pf1",
+      title: "Brick  1 x  2 with Fence and Gate Pattern",
+      category: "Brick",
+      uses: 900,
+      colors: [15],
+    };
+    const fence: Part = {
+      id: "30055",
+      title: "Fence Spindled  1 x  4 x  2",
+      category: "Bar",
+      uses: 10,
+      colors: [15],
+    };
+
+    expect(matches("fence", [printed, fence])).toEqual([
+      ["30055", "named", [15]],
+      ["3004pf1", "exact", [15]],
+    ]);
+    expect(matches("gate", [printed, fence])).toEqual([["3004pf1", "exact", [15]]]);
+    expect(matches("brick fence", [printed, fence])).toEqual([["3004pf1", "exact", [15]]]);
+    expect(matches("street", PARTS)).toEqual([["44343", "named", [71]]]);
+  });
+
+  it("lifts a named part that is also filed under the word by its category or group, and not one whose keyword or printed pattern repeats its name", () => {
+    const filed: Part = {
+      id: "2878",
+      title: "Train Wheel RC",
+      category: "Wheel",
+      uses: 10,
+      colors: [15],
+    };
+    const grouped: Part = {
+      id: "4180",
+      title: "Train Wheel Holder",
+      category: "Train",
+      group: "Wheels",
+      uses: 5,
+      colors: [15],
+    };
+    const keyworded: Part = {
+      id: "2926",
+      title: "Plate  1 x  4 with Wheel Holders",
+      category: "Plate",
+      keywords: ["Wheel"],
+      uses: 900,
+      colors: [15],
+    };
+    const printed: Part = {
+      id: "3068p1",
+      title: "Tile  2 x  2 Wheel Cover with Wheel Pattern",
+      category: "Tile",
+      uses: 800,
+      colors: [15],
+    };
+
+    expect(ids("wheel", NOTHING, [keyworded, printed, grouped, filed])).toEqual([
+      "2878",
+      "4180",
+      "2926",
+      "3068p1",
+    ]);
+  });
+
+  it("respells a misspelt word only when the search as typed finds nothing, lists what the respelling finds as fuzzy matches, and leaves short words and numbers as typed", () => {
+    expect(matches("fense", PARTS)).toEqual([["3633", "fuzzy", [15, 4]]]);
+    expect(matches("red brik 2x4", PARTS)).toEqual([["3001", "fuzzy", [4]]]);
+    expect(matches("wihte fence", PARTS)).toEqual([["3633", "fuzzy", [15]]]);
+    expect(ids("flam")).toEqual(["69858"]);
+    expect(ids("fense -lattice")).toEqual([]);
+    expect(ids("fen")).toEqual(["3633"]);
+    expect(ids("fnc")).toEqual([]);
+    expect(ids("3002")).toEqual([]);
+  });
+
+  it("reads the initials of a colour of three or more words as that colour", () => {
+    expect(matches("lbg brick 2x4", PARTS)).toEqual([["3001", "named", [71]]]);
+    expect(matches("brick 2x4 lbg", PARTS)).toEqual([["3001", "named", [71]]]);
+    expect(ids("lbg fence")).toEqual([]);
+    expect(ids("bg brick")).toEqual([]);
+  });
+
+  it("finds a part by its number without the letter that marks its version, ahead of longer numbers, and not by the number of its print", () => {
+    const jumpers: ReadonlyArray<Part> = [
+      { id: "37940", title: "Bracket", category: "Bracket", uses: 900, colors: [15] },
+      { id: "3794a", title: "Plate  1 x  2 Jumper", category: "Plate", uses: 10, colors: [15] },
+      { id: "3794b", title: "Plate  1 x  2 Jumper", category: "Plate", uses: 500, colors: [15] },
+      { id: "3794ap01", title: "Plate Printed", category: "Plate", uses: 700, colors: [15] },
+    ];
+    expect(ids("3794", NOTHING, jumpers)).toEqual(["3794b", "3794a", "3794ap01", "37940"]);
+    expect(ids("#3794", NOTHING, jumpers)).toEqual(["3794b", "3794a", "3794ap01", "37940"]);
+    expect(ids("3794a", NOTHING, jumpers)).toEqual(["3794a", "3794ap01"]);
   });
 
   it("lists a part for a colour word alone only when its own title says it, and keeps every produced colour when no colour is named", () => {
@@ -379,6 +501,21 @@ describe("library part search", () => {
     expect(matches("red lamp post", parts)[0]).toEqual(["2039", "named", [4]]);
     expect(matches('"lamp post"', parts)).toEqual([]);
     expect(matches("lamp -post", parts).map(([id]) => id)).toEqual(["2039"]);
+  });
+
+  it("lists a part titled by the two words as typed ahead of a more used part that joins them into one word, and still lists the joined one ahead of parts the words only start to match", () => {
+    const parts: ReadonlyArray<Part> = [
+      { id: "2039", title: "Support Lamppost", category: "Support", uses: 900, colors: [4] },
+      { id: "9003", title: "Lamp Post Base", category: "Support", uses: 10, colors: [4] },
+      { id: "9001", title: "Lampshade Poster", category: "Tile", uses: 500, colors: [4] },
+    ];
+
+    expect(matches("lamp post", parts)).toEqual([
+      ["9003", "named", [4]],
+      ["2039", "named", [4]],
+      ["9001", "named-prefix", [4]],
+    ]);
+    expect(matches("lamppost", parts)).toEqual([["2039", "named", [4]]]);
   });
 
   it("ranks a part whose title and category both name the word above a more used part whose title only mentions it", () => {

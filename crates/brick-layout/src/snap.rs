@@ -8,11 +8,12 @@ use crate::connector::Connector;
 use crate::exact_pose::{Pose, COEFFICIENTS, HEADINGS};
 use crate::ids::PlacementId;
 use crate::mating::{Mates, PoseLattice};
-use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU};
+use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 
 pub const CANDIDATES: usize = 16;
 const CELL_SIXTEENTHS: f64 = (CHUNK_LDU * SIXTEENTHS_PER_LDU) as f64;
 const HALF_TURN: u8 = HEADINGS / 2;
+const FARTHEST_SCREEN_BOUND: f64 = 4096.0 * STUD_SIXTEENTHS as f64;
 
 type Point = (i64, [i64; COEFFICIENTS]);
 type Cell = (i64, i64);
@@ -25,13 +26,40 @@ pub struct SnapQuery {
     pub reach_behind: f64,
     pub rise: i64,
     pub target: Option<(PlacementId, u32)>,
+    pub screen: Option<ScreenReach>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OverQuery {
-    pub cursor: Pose,
-    pub anchor: Option<usize>,
-    pub reach: f64,
+pub struct ScreenReach {
+    pub x_to_x: f64,
+    pub z_to_x: f64,
+    pub x_to_y: f64,
+    pub z_to_y: f64,
+    pub px: f64,
+}
+
+impl ScreenReach {
+    fn px_of(&self, dx: f64, dz: f64) -> f64 {
+        planar_length(
+            self.x_to_x * dx + self.z_to_x * dz,
+            self.x_to_y * dx + self.z_to_y * dz,
+        )
+    }
+
+    fn ground_bound(&self) -> f64 {
+        let (a, b, c, d) = (self.x_to_x, self.z_to_x, self.x_to_y, self.z_to_y);
+        let xx = a * a + c * c;
+        let zz = b * b + d * d;
+        let xz = a * b + c * d;
+        let half = (xx + zz) / 2.0;
+        let spread = planar_length((xx - zz) / 2.0, xz);
+        let least = (half - spread).max(0.0).sqrt();
+        if least > 0.0 {
+            (self.px / least).min(FARTHEST_SCREEN_BOUND)
+        } else {
+            FARTHEST_SCREEN_BOUND
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,17 +93,6 @@ fn rank(a: &Candidate, b: &Candidate) -> Ordering {
         .then(a.pose.heading().cmp(&b.pose.heading()))
 }
 
-fn rank_over(free: &Pose, anchor: Option<usize>, a: &Candidate, b: &Candidate) -> Ordering {
-    let off_level = |row: &Candidate| (row.pose.height() - free.height()).abs();
-    let off_anchor = |row: &Candidate| anchor != Some(row.held as usize);
-    off_level(a)
-        .cmp(&off_level(b))
-        .then(b.joins.cmp(&a.joins))
-        .then(off_anchor(a).cmp(&off_anchor(b)))
-        .then(a.turned.cmp(&b.turned))
-        .then(rank(a, b))
-}
-
 pub(crate) struct Candidates {
     rows: [Candidate; CANDIDATES],
     len: usize,
@@ -103,7 +120,7 @@ impl Candidates {
         self.len == CANDIDATES && gap > self.rows[CANDIDATES - 1].gap
     }
 
-    fn offer(&mut self, candidate: Candidate, rank: impl Fn(&Candidate, &Candidate) -> Ordering) {
+    fn offer(&mut self, candidate: Candidate) {
         if let Some(same) = self.rows[..self.len]
             .iter()
             .position(|row| row.pose == candidate.pose)
@@ -368,7 +385,10 @@ impl Snapper<'_> {
     pub(crate) fn solve(&self, query: &SnapQuery, out: &mut Candidates) {
         out.clear();
         let free = free_pose(&query.cursor, query.anchor.and_then(|a| self.held.get(a)));
-        let reach = query.reach.max(query.reach_behind);
+        let reach = match query.screen {
+            Some(screen) => query.reach_behind.max(screen.ground_bound()),
+            None => query.reach.max(query.reach_behind),
+        };
         for (held, connector) in self.held.iter().enumerate() {
             let reaching = Reaching {
                 held: held as u32,
@@ -394,68 +414,6 @@ impl Snapper<'_> {
         let len = out.len;
         for candidate in &mut out.rows[..len] {
             candidate.joins = self.world.joins(self.mates, &candidate.pose, self.held);
-        }
-    }
-
-    pub(crate) fn solve_over(
-        &self,
-        query: &OverQuery,
-        covers: impl Fn([f64; 2]) -> bool,
-        out: &mut Candidates,
-    ) {
-        out.clear();
-        let free = free_pose(&query.cursor, query.anchor.and_then(|a| self.held.get(a)));
-        let cursor = plan(&query.cursor.position());
-        for (held, connector) in self.held.iter().enumerate() {
-            self.visit_cells(cursor, query.reach, |row| {
-                let slot = row as usize;
-                let Some(placed) = self.world.connector[slot] else {
-                    return;
-                };
-                let target = self.world.plan[slot];
-                let gap = planar_length(cursor[0] - target[0], cursor[1] - target[1]);
-                if gap > query.reach {
-                    return;
-                }
-                self.visit_poses(connector, &placed, |pose| {
-                    if !covers(self.point_in(&pose, cursor)) {
-                        return;
-                    }
-                    let candidate = Candidate {
-                        pose,
-                        held: held as u32,
-                        placement: self.world.placement[slot],
-                        target: self.world.index[slot],
-                        joins: self.world.joins(self.mates, &pose, self.held),
-                        gap,
-                        turned: turned_by(free.heading(), pose.heading()),
-                    };
-                    out.offer(candidate, |a, b| rank_over(&free, query.anchor, a, b));
-                });
-            });
-        }
-    }
-
-    fn point_in(&self, pose: &Pose, at: [f64; 2]) -> [f64; 2] {
-        let origin = plan(&pose.position());
-        let (dx, dz) = (at[0] - origin[0], at[1] - origin[1]);
-        let [along, across] = self.directions[usize::from(pose.heading())];
-        [dx * along + dz * across, dz * along - dx * across]
-    }
-
-    fn visit_poses(&self, held: &Connector, placed: &Connector, mut visit: impl FnMut(Pose)) {
-        if placed.group != held.group {
-            return;
-        }
-        let turns = self.mates.turns(held.kind, placed.kind);
-        for turn in 0..HEADINGS {
-            if !turns.contains(turn) {
-                continue;
-            }
-            let pose = placed.frame.carrying(held.frame, i64::from(turn));
-            if self.lattice.admits(&pose) {
-                visit(pose);
-            }
         }
     }
 
@@ -504,7 +462,8 @@ impl Snapper<'_> {
         if world.mated[slot] > 0 || placed.group != connector.group {
             return;
         }
-        if self.mates.turns(connector.kind, placed.kind).is_empty() {
+        let turns = self.mates.turns(connector.kind, placed.kind);
+        if turns.is_empty() {
             return;
         }
         let height = placed.frame.height() - connector.frame.height();
@@ -515,28 +474,42 @@ impl Snapper<'_> {
         let (dx, dz) = (at[0] - target[0], at[1] - target[1]);
         let gap = planar_length(dx, dz);
         let outward = self.directions[usize::from(placed.frame.heading())];
-        let limit = if dx * outward[0] + dz * outward[1] >= 0.0 {
-            query.reach
-        } else {
-            query.reach_behind
+        let ahead = dx * outward[0] + dz * outward[1] >= 0.0;
+        let (within, order) = match query.screen {
+            Some(screen) => {
+                let px = screen.px_of(dx, dz);
+                (gap <= query.reach_behind || (ahead && px <= screen.px), px)
+            }
+            None => (
+                gap <= if ahead {
+                    query.reach
+                } else {
+                    query.reach_behind
+                },
+                gap,
+            ),
         };
-        if (query.target.is_none() && gap > limit) || out.ranks_below_every_slot(gap) {
+        if (query.target.is_none() && !within) || out.ranks_below_every_slot(order) {
             return;
         }
-        self.visit_poses(connector, &placed, |pose| {
-            out.offer(
-                Candidate {
-                    pose,
-                    held,
-                    placement: world.placement[slot],
-                    target: world.index[slot],
-                    joins: 0,
-                    gap,
-                    turned: turned_by(free.heading(), pose.heading()),
-                },
-                rank,
-            );
-        });
+        for turn in 0..HEADINGS {
+            if !turns.contains(turn) {
+                continue;
+            }
+            let pose = placed.frame.carrying(connector.frame, i64::from(turn));
+            if !self.lattice.admits(&pose) {
+                continue;
+            }
+            out.offer(Candidate {
+                pose,
+                held,
+                placement: world.placement[slot],
+                target: world.index[slot],
+                joins: 0,
+                gap: order,
+                turned: turned_by(free.heading(), pose.heading()),
+            });
+        }
     }
 }
 
@@ -572,7 +545,7 @@ mod tests {
             let mut best: HashMap<Pose, Candidate> = HashMap::new();
             for offer in 0..OFFERS {
                 let candidate = offered(stream * OFFERS + offer);
-                kept.offer(candidate, rank);
+                kept.offer(candidate);
                 let known = best.entry(candidate.pose).or_insert(candidate);
                 if rank(&candidate, known).is_lt() {
                     *known = candidate;

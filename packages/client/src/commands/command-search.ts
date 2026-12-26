@@ -23,6 +23,7 @@ import {
   spaced,
   stem,
   textScore,
+  withSizeForms,
   withStems,
   type MatchQuality,
   type MatchScores,
@@ -86,7 +87,7 @@ export interface PaletteSources {
   readonly index: PaletteIndex;
   readonly recent: ReadonlyArray<string>;
   readonly remote: CatalogSearchView;
-  readonly laidParts: ReadonlyMap<string, string>;
+  readonly rowOfPart: ReadonlyMap<string, string>;
   readonly library: Pick<LibrarySearchView, "query" | "hits" | "offered">;
   readonly assemblies: Pick<AssemblyIndex, "search">;
   readonly sets: Pick<OmrSetSearchView, "query" | "hits">;
@@ -249,7 +250,7 @@ function nameQuality(query: LibraryQuery, name: string): MatchQuality | null {
   if (!query.includesAnything) return null;
   const words = searchWords(name);
   const typed = spaced(words);
-  const stemmed = spaced(withStems(words));
+  const stemmed = spaced(withStems(withSizeForms(words)));
   let quality: MatchQuality = "filed";
   for (const term of query.terms) {
     const score =
@@ -482,9 +483,9 @@ export function searchPalette(
     .filter((word) => word !== "");
   if (words.length === 0) return browse(sources);
   const parsed = LibraryQuery.parse(query);
-  const { library, laidParts, index } = sources;
+  const { library, rowOfPart, index } = sources;
   const hits = paletteHits(index, parsed, {
-    entryOfPart: laidParts,
+    entryOfPart: rowOfPart,
     hits: library.query === parsed.text ? library.offered : [],
   });
   const placed = placedMatches(parsed, sources, hits);

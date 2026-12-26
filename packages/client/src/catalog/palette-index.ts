@@ -5,12 +5,15 @@ import { sizeText } from "../edit/size-labels.ts";
 import {
   asNamed,
   continuesNumber,
+  initials,
+  joinedWords,
   normalizedSearchText,
   qualityRank,
   scoredQuality,
   searchWords,
   stem,
   weaker,
+  withSizeForms,
   withSpellings,
   withSpellingsAndStems,
   withStems,
@@ -192,6 +195,8 @@ function colorRanks(items: ReadonlyArray<CatalogItemView>): ReadonlyMap<number, 
   return new Map([...keys.values()].toSorted(byColorKey).map((key, rank) => [key.code, rank]));
 }
 
+type ProducedColors = Iterable<Iterable<CatalogColorView | null>>;
+
 export function itemInColor(entry: PaletteEntry, code: number): CatalogItemView | undefined {
   return entry.items.find((item) => item.color?.code === code);
 }
@@ -372,7 +377,7 @@ function strictScore(token: string, words: ReadonlyArray<string>): number {
 }
 
 function isLatticeSize(word: string): boolean {
-  return /^\d+x\d+$/u.test(word);
+  return /^\d+x\d+(?:x\d+)?$/u.test(word);
 }
 
 function termQuality(indexed: IndexedEntry, term: QueryTerm, matched: TokenMatch): MatchQuality {
@@ -413,7 +418,12 @@ export class PaletteIndex {
         ...(extra.get(entry.key) ?? []),
       ].map(searchWords);
       const spelt = named.map(withSpellings);
-      const ownWords = [...withStems(spelt.flat()), ...(first ? sizeWords(first) : [])];
+      const joined = joinedWords(entry.title);
+      const title = withSpellingsAndStems(withSizeForms([...searchWords(entry.title), ...joined]));
+      const ownWords = [
+        ...withStems(withSizeForms([...spelt.flat(), ...joined])),
+        ...(first ? sizeWords(first) : []),
+      ];
       const filed = [shelf, ...(first?.theme ?? []).map(searchWords)].map(withSpellings);
       const phrases = [...named, ...spelt, ...filed];
       const aliases = withStems((first?.aliases ?? []).map(normalizedSearchText));
@@ -431,17 +441,19 @@ export class PaletteIndex {
           (word) => entry.partNumber === null || word !== normalizedSearchText(entry.partNumber),
         ),
         ownWords: [
-          ...withSpellingsAndStems(searchWords(entry.title)),
+          ...title,
           ...(first ? sizeWords(first) : []),
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
           ...aliases,
         ],
-        colorWords: entry.items.map((item) =>
-          item.color ? [...withSpellings(searchWords(item.color.name)), ...item.elements] : [],
-        ),
+        colorWords: entry.items.map((item) => {
+          if (item.color === null) return [];
+          const color = searchWords(item.color.name);
+          return [...withSpellings(color), ...initials(color), ...item.elements];
+        }),
         kindWords: searchWords(KIND_WORDS[entry.category]),
         shelf,
-        titleWords: withSpellingsAndStems(searchWords(entry.title)),
+        titleWords: title,
         shelfWords: withSpellingsAndStems(shelf),
       };
     });
@@ -504,24 +516,31 @@ export class PaletteIndex {
     return best ? best.color.code : null;
   }
 
-  colorChoices(filter: PaletteFilter): ReadonlyArray<PaletteColorChoice> {
-    const cached = this.choiceCache.get(filter);
+  colorChoices(source: PaletteFilter | ProducedColors): ReadonlyArray<PaletteColorChoice> {
+    if (typeof source !== "string") return this.choicesOf(source);
+    const cached = this.choiceCache.get(source);
     if (cached) return cached;
+    const choices = this.choicesOf(
+      this.entries(source).map((entry) => entry.items.map((item) => item.color)),
+    );
+    this.choiceCache.set(source, choices);
+    return choices;
+  }
+
+  private choicesOf(parts: ProducedColors): ReadonlyArray<PaletteColorChoice> {
     const counts = new Map<number, { color: CatalogColorView; parts: number }>();
-    for (const entry of this.entries(filter)) {
-      for (const { color } of entry.items) {
+    for (const colors of parts) {
+      for (const color of colors) {
         if (!color) continue;
         const choice = counts.get(color.code);
         if (choice) choice.parts++;
         else counts.set(color.code, { color, parts: 1 });
       }
     }
-    const rank = (code: number): number => this.ranks.get(code) ?? 0;
-    const choices = [...counts.values()].toSorted(
-      (a, b) => rank(a.color.code) - rank(b.color.code),
-    );
-    this.choiceCache.set(filter, choices);
-    return choices;
+    return [...counts.values()]
+      .map((choice) => ({ choice, key: colorKey(choice.color) }))
+      .toSorted((a, b) => byColorKey(a.key, b.key))
+      .map(({ choice }) => choice);
   }
 
   admits(itemId: string, query: LibraryQuery): boolean {

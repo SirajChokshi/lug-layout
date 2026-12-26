@@ -75,7 +75,7 @@ export function packedConnectorJson(readJson: ReadJson, packs: ConnectorIndexPat
 export type ConnectorLoad =
   | { readonly kind: "loaded"; readonly connectors: PartConnectors }
   | { readonly kind: "unlisted" }
-  | { readonly kind: "refused"; readonly reason: string; readonly unread?: true };
+  | { readonly kind: "refused"; readonly reason: string };
 
 const VECTOR_FLOATS = 3;
 

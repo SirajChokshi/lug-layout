@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { forwardedTo } from "../decode/index.ts";
 import {
   Count,
   FiniteNumber,
@@ -197,8 +198,39 @@ export const GroupTableV2 = v.pipe(
   v.check((groups) => noGroupInsideItself(groups), "must not nest a group inside itself"),
 );
 
+export const INVENTORY_CSV_MAX_LENGTH = 1_000_000;
+
+export const InventoryLeftOutV2 = v.strictObject(
+  {
+    part: nonBlankText(LABEL_MAX_LENGTH),
+    color: v.exactOptional(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
+    quantity: v.pipe(v.number(), v.safeInteger(), v.minValue(1)),
+    kind: v.picklist(["custom", "unmatched", "third-party", "unloaded"]),
+  },
+  strictMessage,
+);
+export type InventoryLeftOutV2 = v.InferOutput<typeof InventoryLeftOutV2>;
+
+export const ContributorInventoryV2 = v.strictObject(
+  {
+    name: nonBlankText(LABEL_MAX_LENGTH),
+    csv: v.pipe(
+      v.string(),
+      v.maxLength(INVENTORY_CSV_MAX_LENGTH, "is longer than 1,000,000 characters"),
+    ),
+    leftOut: v.exactOptional(v.array(InventoryLeftOutV2)),
+  },
+  strictMessage,
+);
+export type ContributorInventoryV2 = v.InferOutput<typeof ContributorInventoryV2>;
+
 export const ContributorRecordV2 = v.strictObject(
-  { id: ContributorId, name: Label, color: Rgb },
+  {
+    id: ContributorId,
+    name: Label,
+    color: Rgb,
+    inventory: v.exactOptional(ContributorInventoryV2),
+  },
   strictMessage,
 );
 export type ContributorRecordV2 = v.InferOutput<typeof ContributorRecordV2>;
@@ -224,15 +256,15 @@ export const EventRecordV2 = v.pipe(
     strictMessage,
   ),
   v.check((event) => Object.keys(event).length > 0, "is empty: leave it out instead"),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["startDate"], ["endDate"]],
       (event) => event.endDate === undefined || event.startDate !== undefined,
       "needs a start date",
     ),
-    ["endDate"],
+    "endDate",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["startDate"], ["endDate"]],
       (event) =>
@@ -241,7 +273,7 @@ export const EventRecordV2 = v.pipe(
         event.startDate <= event.endDate,
       "comes before the start date",
     ),
-    ["endDate"],
+    "endDate",
   ),
 );
 export type EventRecordV2 = v.InferOutput<typeof EventRecordV2>;
@@ -486,14 +518,14 @@ export const PlanFootprintV2 = v.pipe(
     },
     strictMessage,
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["tables"], ["joinedTables"]],
       (footprint) =>
         pairsAmong(footprint.joinedTables, new Set(footprint.tables.map((t) => t.number))),
       UNLISTED_JOINED_TABLE,
     ),
-    ["joinedTables"],
+    "joinedTables",
   ),
 );
 
@@ -505,14 +537,14 @@ export const PlanRecordV2 = v.strictObject(
         { ...PlanFootprintV1.entries, ...PlanVenueEntries, ...PlanMarkEntries },
         strictMessage,
       ),
-      v.forward(
+      forwardedTo(
         v.partialCheck(
           [["tables"], ["joinedTables"]],
           (footprint) =>
             pairsAmong(footprint.joinedTables, tablePositions(footprint.tables.length)),
           UNLISTED_JOINED_TABLE,
         ),
-        ["joinedTables"],
+        "joinedTables",
       ),
     ),
   },
@@ -568,13 +600,13 @@ export const UnderlayRecordV2 = v.pipe(
     },
     strictMessage,
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["from"], ["to"]],
       ({ from, to }) => from[0] !== to[0] || from[1] !== to[1],
       "is the same pixel as from: two points must differ to set a scale",
     ),
-    ["to"],
+    "to",
   ),
 );
 export type UnderlayRecordV2 = v.InferOutput<typeof UnderlayRecordV2>;

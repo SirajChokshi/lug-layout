@@ -54,7 +54,11 @@ it.each<[Reason, string]>([
   [reason(CORE_REASON.noSupport), "Nothing here to rest on"],
   [
     reason(REASON.replaceStrands, [curve]),
-    "Can't replace the plates under it: Train Track 9V Curved would be left without support",
+    "Can't replace the plates under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
+  ],
+  [
+    reason(REASON.replaceStrands, [curve, garage]),
+    "Can't replace 10264-1 Corner Garage under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
   ],
   [
     reason(CORE_REASON.shapesPending, [train]),
@@ -262,7 +266,7 @@ it.each<[Reason, string]>([
   ],
   [
     reason(REASON.notAModelFile, [file("shopping-list.txt")]),
-    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
   ],
 ])(
   "names the file a reason is about once, when one outcome reports several files, for %j",
@@ -270,6 +274,29 @@ it.each<[Reason, string]>([
     expect(reasonText(said)).toBe(line);
   },
 );
+
+function leftOffTables(names: ReadonlyArray<string>): Reason {
+  return {
+    code: REASON.leftOffTables,
+    subjects: names.map((name, at) => ({ kind: SUBJECT.placement, id: `${at}`, name })),
+  };
+}
+
+it("says how many models no longer stand on a table before it names them, each name once with its count, and counts the models it leaves unnamed", () => {
+  const plates = Array.from({ length: 16 }, () => "Baseplate 32 x 32, Green");
+
+  expect(reasonText(leftOffTables(plates))).toBe(
+    "16 models no longer stand on a table: Baseplate 32 x 32, Green ×16",
+  );
+  expect(reasonText(leftOffTables(["my-shed.ldr"]))).toBe(
+    "my-shed.ldr no longer stands on a table",
+  );
+  expect(
+    reasonText(leftOffTables([...plates, "my-shed.ldr", "my-crane.ldr", "my-crane.ldr", "a", "a"])),
+  ).toBe(
+    "21 models no longer stand on a table: Baseplate 32 x 32, Green ×16, my-shed.ldr, my-crane.ldr ×2 and 2 more",
+  );
+});
 
 it("words the moved and unloaded parts of a world it opened from their subjects, tallying repeated parts in a colour, and the track pieces and trains it kept by part", () => {
   const baseplate = partSubject("ldraw:3811", "3811");
@@ -367,6 +394,22 @@ it("words the plan's track rows: a reversing loop on a table or through its firs
     "Reversing loop through Train Track 9V Switch Right #19 (21 pieces): it turns a train round, which shorts two-rail powered track · mark it isolated if it has an insulated section or auto-reverser",
     "Fx Bricks Curve R56 #43: its connector poses haven't been verified, so its joins can't be checked",
     "My wide run at stud 0, 64 holds 2 × Fx Bricks Curve R56, whose connector poses haven't been verified, so their joins can't be checked",
+  ]);
+});
+
+it("opens a line with a model's or a file's own name as it is spelled, and starts any other line with a capital", () => {
+  const oval = placement("1:0", "my-oval.mpd at stud 0, 0");
+  const fx = { kind: "core:part" as const, id: "fx:FxTrackR56", name: "Fx Bricks Curve R56" };
+  expect([
+    reasonLine(reason(PLAN_TRACK_REASON.posesUnverified, [oval, fx], { count: 4 })),
+    reasonLine(reason(PLAN_TRACK_REASON.posesUnverified, [oval], { count: 1 })),
+    reasonLine(reason(REASON.alreadyImported, [file("my-oval.mpd")])),
+    reasonLine(reason(REASON.noTrain)),
+  ]).toEqual([
+    "my-oval.mpd at stud 0, 0 holds 4 × Fx Bricks Curve R56, whose connector poses haven't been verified, so their joins can't be checked",
+    "my-oval.mpd at stud 0, 0: its connector poses haven't been verified, so its joins can't be checked",
+    "my-oval.mpd is already in Your models, so it isn't added again",
+    "No train is on the rails: hold a train over the track and click to set it down",
   ]);
 });
 
