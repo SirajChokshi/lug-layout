@@ -65,6 +65,7 @@ export function searchedCatalog({ parts = {}, sets = {} }: CatalogContent): Cata
         parts: {
           id: partNumbers,
           title: Object.values(parts),
+          otherWords: partNumbers.map(() => ""),
           category: partNumbers.map(() => 0),
           keywords: partNumbers.map(() => []),
           rebrickable: partNumbers,

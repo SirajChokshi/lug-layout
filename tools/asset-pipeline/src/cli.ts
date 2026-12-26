@@ -65,6 +65,7 @@ import {
   readInventoryTables,
   readPartCategories,
   readPartGroups,
+  readPartNames,
   readRebrickableParts,
   readSetCatalog,
 } from "./catalog/inputs.ts";
@@ -1675,6 +1676,7 @@ async function bundleCommand(): Promise<void> {
       inventoryColors,
       ldrawColors: new Set(crosswalkInputs.ldrawColors.map((color) => color.code)),
       partGroups: await readPartGroups(catalog, catalogRoot),
+      partNames: await readPartNames(catalog, catalogRoot),
       unseated: await readLibrarySeats(join(repoRoot, BUNDLE_DATA_FILES.librarySeats)),
     },
     catalogSources(catalog, LIBRARY_PART_SOURCES),
