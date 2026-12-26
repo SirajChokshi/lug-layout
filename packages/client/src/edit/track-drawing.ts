@@ -1342,6 +1342,12 @@ export interface SwitchThrow {
   readonly lever: Lever;
 }
 
+export interface SwitchSwap {
+  readonly change: TrackChange;
+  readonly label: string;
+  readonly block: TrackBlock | null;
+}
+
 export interface TrackPieceHit {
   placement: number;
   distance: number;
@@ -1357,6 +1363,7 @@ export interface LaidPieceView {
   readonly chunkKey: number;
   readonly box: WorldBox;
   readonly lever: Lever | null;
+  readonly otherHand: string | null;
   readonly size: ItemSize;
 }
 
@@ -8698,6 +8705,33 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return { change: { lift: [lifted], lay: [{ ...lifted, piece: thrown }] }, lever };
   }
 
+  switchSwap(placement: number): SwitchSwap | null {
+    const mirror = this.pieceSet.mirrored(this.layout.piece(placement));
+    if (mirror === null) return null;
+    const lifted = this.laidPiece(placement);
+    const [at] = this.kernel().trackSwap({
+      freshEnds: this.pieces[mirror]?.connectors.map((connector) => connector.pose) ?? [],
+      laidEnds: this.pieces[lifted.piece]?.connectors.map((connector) => connector.pose) ?? [],
+      laid: [lifted],
+      mirrored: true,
+    });
+    if (!at) return null;
+    const pose = pose16(zeta16(at.pose.position), at.pose.heading);
+    return {
+      change: { lift: [lifted], lay: [{ ...lifted, piece: mirror, pose }] },
+      label: this.pieceSet.label(mirror),
+      block: this.pieceBlock(
+        mirror,
+        pose,
+        lifted.yPlates,
+        lifted.rise,
+        new Set([placement]),
+        NO_OWNERS,
+        lifted.frame ?? WORLD_TRACK_FRAME,
+      ),
+    };
+  }
+
   removal(placement: number): TrackChange {
     return { lift: [this.laidPiece(placement)], lay: [] };
   }
@@ -8824,8 +8858,14 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       chunkKey: this.chunkOfPlaced(placed),
       box: partBox(placed),
       lever: this.pieceSet.lever(this.layout.piece(placement)),
+      otherHand: this.otherHand(placement),
       size: trackPieceSize(placed.part),
     };
+  }
+
+  private otherHand(placement: number): string | null {
+    const mirror = this.pieceSet.mirrored(this.layout.piece(placement));
+    return mirror === null ? null : this.pieceSet.element(mirror).title;
   }
 
   switchLevers(): ReadonlyArray<SwitchLeverView> {
