@@ -229,6 +229,40 @@ function PositionField({
   );
 }
 
+function OpacityField({
+  opacity,
+  onChange,
+}: {
+  readonly opacity: number;
+  readonly onChange: (opacity: number) => Promise<void>;
+}) {
+  const latestChange = useRef(0);
+  const [unsettled, setUnsettled] = useState<number | null>(null);
+  const shown = unsettled ?? opacity;
+  return (
+    <label className="underlay-opacity">
+      Opacity
+      <input
+        type="range"
+        name="underlay-opacity"
+        min="0"
+        max="100"
+        step="5"
+        value={shown}
+        onChange={(event) => {
+          const change = ++latestChange.current;
+          const next = Number(event.target.value);
+          setUnsettled(next);
+          void onChange(next).finally(() => {
+            if (change === latestChange.current) setUnsettled(null);
+          });
+        }}
+      />
+      {shown}%
+    </label>
+  );
+}
+
 function UnderlayFields({
   view,
   readOnly,
@@ -236,7 +270,7 @@ function UnderlayFields({
 }: {
   readonly view: UnderlayView;
   readonly readOnly: boolean;
-  readonly edit: (patch: UnderlayPatch) => void;
+  readonly edit: (patch: UnderlayPatch) => Promise<void>;
 }) {
   const { record } = view;
   return (
@@ -250,34 +284,22 @@ function UnderlayFields({
           label="First point x"
           name="underlay-x"
           ldu={record.x}
-          onCommit={(x) => edit({ x })}
+          onCommit={(x) => void edit({ x })}
         />
         <PositionField
           label="First point z"
           name="underlay-z"
           ldu={record.z}
-          onCommit={(z) => edit({ z })}
+          onCommit={(z) => void edit({ z })}
         />
       </fieldset>
-      <label className="underlay-opacity">
-        Opacity
-        <input
-          type="range"
-          name="underlay-opacity"
-          min="0"
-          max="100"
-          step="5"
-          value={record.opacity}
-          onChange={(event) => edit({ opacity: Number(event.target.value) })}
-        />
-        {record.opacity}%
-      </label>
+      <OpacityField opacity={record.opacity} onChange={(opacity) => edit({ opacity })} />
       <label className="underlay-lock">
         <input
           type="checkbox"
           name="underlay-locked"
           checked={record.locked}
-          onChange={(event) => edit({ locked: event.target.checked })}
+          onChange={(event) => void edit({ locked: event.target.checked })}
         />
         Locked: it can't be moved, rescaled, replaced or removed
       </label>
@@ -304,9 +326,8 @@ export function UnderlaySection({
   const [problem, setProblem] = useState<string | null>(null);
   const report = (issues: ReadonlyArray<Issue>): void =>
     setProblem(issues.length === 0 ? null : issues.map((issue) => issue.message).join("; "));
-  const edit = (patch: UnderlayPatch, file?: PickedImage["file"]): void => {
-    void underlay.edit(patch, file).then(report);
-  };
+  const edit = (patch: UnderlayPatch, file?: PickedImage["file"]): Promise<void> =>
+    underlay.edit(patch, file).then(report);
   const close = (): void => {
     if (picked) URL.revokeObjectURL(picked.imageUrl);
     setPicked(null);
@@ -403,7 +424,7 @@ export function UnderlaySection({
           initial={picked.file || !view ? null : view.record}
           onApply={({ from, to, distanceMm }) => {
             close();
-            edit({ from, to, distanceMm }, picked.file);
+            void edit({ from, to, distanceMm }, picked.file);
           }}
           onCancel={close}
           onUnreadable={() => {
