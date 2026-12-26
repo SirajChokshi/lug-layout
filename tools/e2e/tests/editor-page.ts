@@ -1650,8 +1650,10 @@ export class EditorPage {
   }
 
   async addVenueItem(list: VenueList, rect: Partial<PlanRect>, choice?: string): Promise<void> {
+    const items = this.page.locator(`[data-venue="${list}"]`);
+    const added = await items.count();
     await this.page.locator(`[data-action="add-${list}"]`).click();
-    const added = (await this.page.locator(`[data-venue="${list}"]`).count()) - 1;
+    await expect(items).toHaveCount(added + 1);
     await this.editVenueItem(list, added, rect, choice);
   }
 

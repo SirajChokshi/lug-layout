@@ -236,7 +236,9 @@ test.describe("high contrast", () => {
     await EditorPage.open(page);
     const build = page.locator('.mode-switch [data-action="build-mode"]');
     const plan = page.locator('.mode-switch [data-action="plan-mode"]');
+    await page.getByRole("button", { name: /^baseplates colour:/u }).click();
     const red = page.locator('[data-section="baseplates"] .palette-color').first();
+    await expect(red).toBeVisible();
 
     expect({
       build: await ringOf(build),
