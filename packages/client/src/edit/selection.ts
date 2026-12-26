@@ -119,6 +119,20 @@ export interface SelectionGrouping {
 
 type LabelTarget = "model" | "models" | "group";
 
+export interface GroupMemberOwners {
+  readonly owner: number | null;
+  readonly inherits: boolean;
+  readonly nestedGroup: string | null;
+  readonly models: ReadonlyArray<{ readonly name: string; readonly count: number }>;
+  readonly track: number;
+}
+
+export interface GroupOwnership {
+  readonly owner: number | null;
+  readonly mixed: boolean;
+  readonly members: ReadonlyArray<GroupMemberOwners>;
+}
+
 export interface SelectionLabels {
   readonly target: LabelTarget;
   readonly name: string | null;
@@ -126,6 +140,7 @@ export interface SelectionLabels {
   readonly owner: number | null;
   readonly mixedOwners: boolean;
   readonly fromGroup?: true;
+  readonly groupMembers?: GroupOwnership;
 }
 
 export interface SelectionLabelPatch {
