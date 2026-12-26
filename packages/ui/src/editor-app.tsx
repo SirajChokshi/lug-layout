@@ -888,6 +888,7 @@ function EditorShell({
               shellMode={mode}
               toolTips={toolTips}
               welcomeOpen={welcome.open}
+              camera={camera}
               onTryAgain={() => editor.retryStart()}
             />
           )}
