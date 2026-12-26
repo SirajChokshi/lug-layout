@@ -4172,6 +4172,11 @@ function studText(ldu: number): number {
   return ldu / STUD_LDU;
 }
 
+function trackRecordSpot({ position }: TrackRecordV2): Pick<UnloadedPlace, "x" | "z"> {
+  const studs = zeta16FloorStuds(decodeTrackPosition(position));
+  return { x: Number(studs.x) * STUD_LDU, z: Number(studs.z) * STUD_LDU };
+}
+
 type StoredRecords = Pick<StoredContents, "shards" | "consists">;
 type StoredItem = Pick<PlacementRecordV2, "ref" | "color">;
 type ResolveItem = (ref: string, color: number) => PlacementTarget | null;
@@ -17673,6 +17678,11 @@ export class Editor implements IEditor, IEditedWorld {
 
   private unloadedLines(scope: BomScope): ReadonlyArray<UnloadedLine> {
     const lines = new Map<string, UnloadedLine>();
+    const count = (line: Omit<UnloadedLine, "quantity">): void => {
+      const key = `${line.ref} ${line.ldrawColor}`;
+      const known = lines.get(key);
+      lines.set(key, { ...(known ?? line), quantity: (known?.quantity ?? 0) + 1 });
+    };
     for (const record of this.unresolved) {
       if (!this.scopeHolds(scope, record.x, record.z)) continue;
       if (
@@ -17680,13 +17690,16 @@ export class Editor implements IEditor, IEditedWorld {
         builderOf(record.owner, record.group, this.groupTable) !== scope.builder
       )
         continue;
-      const key = `${record.ref} ${record.color}`;
-      const known = lines.get(key);
-      lines.set(key, {
+      count({ ref: record.ref, ldrawColor: record.color, label: this.unloadedWhat(record) });
+    }
+    const holdsLaidTrack = scope.kind !== "builder" || scope.builder === null;
+    for (const record of holdsLaidTrack ? this.unresolvedTrack : []) {
+      const { x, z } = trackRecordSpot(record);
+      if (!this.scopeHolds(scope, x, z)) continue;
+      count({
         ref: record.ref,
-        ldrawColor: record.color,
-        label: this.unloadedWhat(record),
-        quantity: (known?.quantity ?? 0) + 1,
+        ldrawColor: record.color ?? null,
+        label: `track piece ${this.unloadedPieceName(record)}`,
       });
     }
     return [...lines.values()].toSorted((a, b) =>
@@ -17725,6 +17738,11 @@ export class Editor implements IEditor, IEditedWorld {
     return `${this.unloadedPartName(ref)} in ${this.colorName(color)}`;
   }
 
+  private unloadedPieceName({ ref, color }: TrackRecordV2): string {
+    const piece = partNumber(ref);
+    return color === undefined ? piece : `${piece} in ${this.colorName(color)}`;
+  }
+
   private setLeftOut(leftOut: ReadonlyArray<LeftOutPieceV2>): void {
     this.leftOut = leftOut;
     this.plans.setLeftOut(
@@ -17744,11 +17762,17 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private unloadedPoints(): ReadonlyArray<UnloadedPoint> {
-    return this.unresolved.map((record) => ({
+    const placed = this.unresolved.map((record) => ({
       x: record.x,
       z: record.z,
       label: `${this.unloadedWhat(record)} at stud ${record.x / STUD_LDU}, ${record.z / STUD_LDU}`,
     }));
+    const laid = this.unresolvedTrack.map((record) => {
+      const { x, z } = trackRecordSpot(record);
+      const piece = this.unloadedPieceName(record);
+      return { x, z, label: `Track piece ${piece} at stud ${studText(x)}, ${studText(z)}` };
+    });
+    return [...placed, ...laid];
   }
 
   private countTrain(handle: ConsistHandle, counter: BomCounter, contents: BomContents): number {
@@ -23119,10 +23143,8 @@ export class Editor implements IEditor, IEditedWorld {
       };
     });
     const laid = this.unresolvedTrack.map((record, i): UnloadedView => {
-      const studs = zeta16FloorStuds(decodeTrackPosition(record.position));
-      const x = Number(studs.x) * STUD_LDU;
-      const z = Number(studs.z) * STUD_LDU;
-      const what = `track piece ${partNumber(record.ref)}`;
+      const { x, z } = trackRecordSpot(record);
+      const what = `track piece ${this.unloadedPieceName(record)}`;
       return {
         id: `track ${i}`,
         what,
