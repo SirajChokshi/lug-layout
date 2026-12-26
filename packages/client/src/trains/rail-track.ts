@@ -28,9 +28,6 @@ import {
 import type { PlayTrack } from "../edit/track-drawing.ts";
 import { routeLifts, routeSegments } from "../sim/sim-track-input.ts";
 
-const DIVERGING = 1;
-const DIVERGING_PIECE = /-f2$/u;
-
 export interface SwitchChoice {
   readonly control: number;
   readonly choice: number;
@@ -184,9 +181,7 @@ export class RailTrack {
         z += graph.endZLdu[end] ?? 0;
         ends++;
       }
-      this.switchStates[s] = DIVERGING_PIECE.test(piece?.id ?? "")
-        ? DIVERGING
-        : this.straightLeg(s);
+      this.switchStates[s] = this.setLeg(s, piece?.form?.setRoute) ?? this.straightLeg(s);
       sites.push({
         label: `Switch ${s + 1} (${piece?.title ?? "switch"})`,
         x: x / ends,
@@ -265,6 +260,14 @@ export class RailTrack {
     const first = backwards ? arcs.at(-1) : arcs[0];
     if (!first) return null;
     return first.sweepRadians > 0 === backwards ? "left" : "right";
+  }
+
+  private setLeg(switchIndex: number, route: number | undefined): number | null {
+    const first = this.graph.outStart[this.graph.switchEnd[switchIndex] ?? 0] ?? 0;
+    for (let leg = 0; leg < this.legCount(switchIndex); leg++) {
+      if (this.graph.edgeRoute[this.graph.outEdges[first + leg] ?? 0] === route) return leg;
+    }
+    return null;
   }
 
   private straightLeg(switchIndex: number): number {
