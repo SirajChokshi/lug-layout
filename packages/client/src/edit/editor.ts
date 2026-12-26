@@ -1020,6 +1020,13 @@ export interface PlacedCopy {
   readonly z: number;
 }
 
+export interface NamedGroup {
+  readonly id: number;
+  readonly name: string;
+  readonly pieces: number;
+  readonly key: PlacementKey;
+}
+
 export interface ItemUse {
   readonly item: string;
   readonly serial: number;
@@ -1644,6 +1651,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
     named?: (name: string) => boolean,
   ): ReadonlyArray<PlacedCopy>;
   layoutEditIntent(ndcX: number, ndcY: number): LayoutEditIntent;
+  namedGroups(named: (name: string) => boolean): ReadonlyArray<NamedGroup>;
   selectDragStart(ndcX: number, ndcY: number, additive: boolean): SelectDragKind | null;
   selectDragMove(ndcX: number, ndcY: number): void;
   selectDragEnd(ndcX: number, ndcY: number, eventTimeMs: number): void;
@@ -14584,6 +14592,32 @@ export class Editor implements IEditor, IEditedWorld {
   private onHiddenLayer(member: SelectionMember): boolean {
     const layer = this.memberLayer(member);
     return layer !== null && this.layers.table().isHidden(layer);
+  }
+
+  namedGroups(named: (name: string) => boolean): ReadonlyArray<NamedGroup> {
+    const matching = this.groupTable.groups.filter(
+      ({ name, parent }) =>
+        parent === undefined && !/^Group [1-9][0-9]*$/u.test(name) && named(name),
+    );
+    if (matching.length === 0) return [];
+    const members = this.grouping.membersByGroup(new Set(matching.map(({ id }) => id)));
+    return matching.flatMap(({ id, name }): NamedGroup[] => {
+      const held = members.get(id) ?? [];
+      const [first] = held;
+      const key = first === undefined ? null : this.placementKeyOf(first);
+      if (key === null || !held.every((member) => this.selectable(member))) return [];
+      return [{ id, name, pieces: held.length, key }];
+    });
+  }
+
+  private placementKeyOf(member: SelectionMember): PlacementKey | null {
+    if (member.kind === "model") {
+      const { chunkKey, slot } = member.model.handle;
+      return { chunkKey, slot };
+    }
+    const track = this.trackWorld.drawing();
+    if (member.kind !== "track" || track === null) return null;
+    return { chunkKey: track.laidPieceView(member.placement).chunkKey, slot: member.placement };
   }
 
   private onShownLockedLayer(member: SelectionMember): boolean {
