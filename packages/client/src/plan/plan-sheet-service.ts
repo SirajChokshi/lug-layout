@@ -169,7 +169,7 @@ function onSheetNames(
 
 function sheetProblems(
   issues: ReadonlyArray<PlanIssue>,
-  numberOf: ReadonlyMap<string, number>,
+  placementOf: ReadonlyMap<string, SheetPlacement>,
   sheetNameOf: ReadonlyMap<string, SheetName>,
   room: LduRect,
 ): ReadonlyArray<SheetProblem> {
@@ -178,9 +178,7 @@ function sheetProblems(
     .map((issue) => ({
       severity: issue.severity,
       message: onSheetNames(issue, sheetNameOf, room),
-      numbers: [
-        ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
-      ],
+      placements: issue.placements.flatMap((key) => placementOf.get(placementKeyText(key)) ?? []),
     }));
 }
 
@@ -188,7 +186,7 @@ function shortfallProblems(shortfalls: ReadonlyArray<string>): ReadonlyArray<She
   return shortfalls.map((shortfall) => ({
     severity: "warning",
     message: `Tables owned: ${shortfall}`,
-    numbers: [],
+    placements: [],
   }));
 }
 
@@ -395,21 +393,20 @@ export class PlanSheetService implements IPlanSheetService {
         };
       }),
     );
-    const numberOf = new Map<string, number>();
+    const placementOf = new Map<string, SheetPlacement>();
     const sheetNameOf = new Map<string, SheetName>();
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
       const name = nameOf(shapes, rows, row);
-      numberOf.set(placementKeyText(rows.keyOf(row)), number);
       sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
         label: rows.labelOf(row),
         onSheet: `${number} · ${name}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
       const tablesUnder = plans.tablesUnder(planId, row);
-      placements.push({
+      const placement: SheetPlacement = {
         number,
         name,
         label: rows.labelOf(row),
@@ -420,7 +417,9 @@ export class PlanSheetService implements IPlanSheetService {
         colours,
         issue: marked.get(placementKeyText(rows.keyOf(row))) ?? null,
         ...(tablesUnder.length > 1 ? { acrossTables: tablesUnder } : {}),
-      });
+      };
+      placements.push(placement);
+      placementOf.set(placementKeyText(rows.keyOf(row)), placement);
       if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
     const shortfalls = shortTableTypes(region, plans.tableTypes()).map(tableShortText);
@@ -448,7 +447,7 @@ export class PlanSheetService implements IPlanSheetService {
       notes: source.planSheetNotes(),
       partsList: partsList === null ? null : sheetPartsList(planId, partsList),
       verdict: this.verdictOf(planId, unchecked, plans.issues(planId).length - issues.length, [
-        ...sheetProblems(issues, numberOf, sheetNameOf, walls),
+        ...sheetProblems(issues, placementOf, sheetNameOf, walls),
         ...shortfallProblems(shortfalls),
       ]),
       tableShortfalls: shortfalls,
