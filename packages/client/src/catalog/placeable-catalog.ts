@@ -46,6 +46,7 @@ import type {
   ModelBake,
   OriginFrame,
   PartResolution,
+  PartReach,
   PlacedImport,
   PlacementBake,
   ImportProgressListener,
@@ -387,7 +388,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   onUndrawnFailure(listener: (message: string) => void): () => void;
   itemThumbnail(itemId: string, retry: boolean): Promise<ItemThumbnail | null>;
   instancesThumbnail(model: ChunkInstances, retry: boolean): Promise<ItemThumbnail>;
-  warmImports(): void;
+  warmImports(reach: PartReach): void;
   prepareImport(file: ImportedFile): void;
   prefetchImports(files: ReadonlyArray<ImportedFile>): void;
   detachedPlaceable(name: string, bytes: Uint8Array): Promise<Placeable | null>;
@@ -1217,7 +1218,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importing = new Set<string>();
   private readonly failedChecks = new Map<string, UncheckedImport>();
   private preparing: Promise<unknown> | null = null;
-  private warmed = false;
+  private readonly warmed = new Set<PartReach>();
   private nextPrepared: ImportedFile | null = null;
   private farReady = false;
   private farModelNames: ReadonlySet<string> = new Set();
@@ -1917,11 +1918,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return this.learnedPierCourses;
   }
 
-  warmImports(): void {
-    if (this.warmed) return;
-    this.warmed = true;
-    this.importer.warmCompiler().catch(() => {
-      this.warmed = false;
+  warmImports(reach: PartReach): void {
+    if (this.warmed.has(reach)) return;
+    this.warmed.add(reach);
+    this.importer.warmCompiler(reach).catch(() => {
+      this.warmed.delete(reach);
     });
   }
 
