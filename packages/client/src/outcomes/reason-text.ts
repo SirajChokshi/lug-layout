@@ -318,8 +318,13 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
   [REASON.replaceLocked]: ({ subjects }) =>
     `${builderName(subjects[0]?.name ?? "the plate under it")} is on locked layer "${subjects[1]?.name ?? SOMETHING}", so it can't be replaced`,
-  [REASON.replaceStrands]: ({ subjects }) =>
-    `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
+  [REASON.replaceStrands]: ({ subjects }) => {
+    const [stranded, plate] = subjects;
+    const track = stranded?.kind === SUBJECT.trackPiece;
+    const under = plate === undefined ? "the plates under it" : `${nameOf(plate)} under it`;
+    const piece = track ? `the ${nameOf(stranded)} laid there` : nameOf(stranded);
+    return `can't replace ${under}: it holds up ${piece}. To place this, move ${track ? "that track" : "that model"} off it first`;
+  },
   [REASON.belowTable]: "would go below the table",
   [REASON.cannotSeatExactly]: ({ subjects }, context) =>
     `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
