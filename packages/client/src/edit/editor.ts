@@ -21655,8 +21655,8 @@ export class Editor implements IEditor, IEditedWorld {
     const placements = models.map(({ handle }) => {
       const ref = refs[handle.refId];
       if (ref === undefined) throw new Error(`placement refId ${handle.refId} has no catalog id`);
-      const { colorId, x, z, yPlates, rot } = handle;
-      return { ref, color: colorId, x, z, yPlates, rot };
+      const { colorId, x, z, yPlates, rot, name } = handle;
+      return { ref, color: colorId, x, z, yPlates, rot, ...(name === null ? {} : { name }) };
     });
     const laid = this.trackWorld.records();
     const track = pieces.map((piece, index): TrackRecordV2 => {
