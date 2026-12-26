@@ -52731,6 +52731,23 @@ describe("names and owners", () => {
       reopened: byBuilder,
     };
     expect(seen).toEqual({ world: each, kit: each, paste: each });
+
+    expect(await editor.newWorld("group owners")).toBe(true);
+    expect(roster.add("Cleo").ok).toBe(true);
+    editor.pasteClipboard();
+    clickGround(editor, backend, 0, 0);
+    const pasted = await repository.readArchive((await editor.exportWorld()).bytes);
+    if (!pasted.ok) throw new Error(issueText(pasted.issues));
+    expect(
+      (pasted.value.manifest.groups ?? []).map(({ owner }) =>
+        owner === undefined ? null : roster.contributor(owner)?.name,
+      ),
+    ).toEqual(["Zoe"]);
+    expect(roster.contributors().map(({ name, color }) => [name, color])).toEqual([
+      ["Cleo", CONTRIBUTOR_COLORS[0]],
+      ["Bob", CONTRIBUTOR_COLORS[2]],
+      ["Zoe", CONTRIBUTOR_COLORS[1]],
+    ]);
   }, 240_000);
 
   it("splits a user's imported models into one parts list per builder, by each model's own owner or else its group's, leaves the rest unowned, and writes each builder's own BrickLink wanted list and member sheet", async () => {
