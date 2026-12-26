@@ -106,6 +106,16 @@ function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? SOMETHING}`;
 }
 
+function standingText(subjects: ReadonlyArray<Subject>): string {
+  if (subjects.length === 1) return nameOf(subjects[0], "a track piece");
+  const pieces = subjects.filter(({ kind }) => kind === SUBJECT.trackPiece).length;
+  const models = subjects.length - pieces;
+  return [
+    ...(models > 0 ? [counted(models, "model", "models")] : []),
+    ...(pieces > 0 ? [counted(pieces, "track piece", "track pieces")] : []),
+  ].join(" and ");
+}
+
 const LISTED_NAMES = 3;
 
 type NameCount = readonly [name: string, count: number];
@@ -237,6 +247,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `nothing can snap to ${namesOf(subjects)} yet, because the part library didn't answer when this world opened: reload the page to try again`,
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
+  [REASON.leftStanding]: ({ subjects }) =>
+    `${standingText(subjects)} ${subjects.length === 1 ? "was" : "were"} left standing there`,
   [REASON.leftOffTables]: ({ subjects }) =>
     subjects.length === 1
       ? `${namesOf(subjects)} no longer stands on a table`
