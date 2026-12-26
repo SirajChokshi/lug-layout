@@ -81,6 +81,7 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
       throw new Error("a sheet counts no placed parts");
     },
     worldName: () => "Show",
+    exportName: () => "Show",
     planSheetNotes: () => notes,
     planSheetShapes: () => ({
       partsOf: () => 1,

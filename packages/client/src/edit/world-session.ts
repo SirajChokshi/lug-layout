@@ -170,7 +170,7 @@ import { variantSourceTag } from "../catalog/catalog-listing.ts";
 import { NOT_AN_UNDERLAY_IMAGE, underlayImageType } from "../underlay/underlay-image.ts";
 import { errorText, storageIsFull } from "./error-text.ts";
 import { idleSlices, idleTime } from "./idle-time.ts";
-import { exportFileName } from "./export-file-name.ts";
+import { exportFileName, exportOwnerName } from "./export-file-name.ts";
 import { tippedVariantFile } from "./tipped-variant.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
 import { turnedFrameVariantFile, type FrameTurn } from "./turned-frame-file.ts";
@@ -4045,7 +4045,11 @@ export class WorldSession implements IWorldSession {
       });
       const worldId = current.id;
       return {
-        fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
+        fileName: exportFileName(
+          exportOwnerName(current.name, manifest.event?.title),
+          [],
+          WORLD_ARCHIVE_EXTENSION,
+        ),
         bytes,
         delivered: () => {
           if (worldId !== null) this.modelsExported(worldId, imports);
@@ -4245,7 +4249,7 @@ export class WorldSession implements IWorldSession {
       shards.map(shardEntry),
     );
     const fileName = exportFileName(
-      this.current?.name ?? "",
+      exportOwnerName(this.current?.name ?? "", event?.title),
       [region.name],
       PLAN_ARCHIVE_EXTENSION,
     );

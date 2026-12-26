@@ -239,6 +239,7 @@ export interface IBomSource {
   placedParts(): PlacedParts;
   itemParts(itemId: string): Promise<ItemParts | null>;
   bomWorld(): number;
+  exportName(): string;
 }
 
 export interface BudgetedItem {
