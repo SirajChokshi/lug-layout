@@ -49,12 +49,12 @@ export class TrackDrag {
   private readonly clearancesReleased: FinalizationRegistry<number>;
 
   constructor(readonly kernel: ClosureKernel | LayoutKernel) {
-    this.kitsReleased = new FinalizationRegistry<number>((handle) =>
-      this.kernel.trackKitDrop(handle),
-    );
-    this.clearancesReleased = new FinalizationRegistry<number>((handle) =>
-      this.kernel.clearanceDrop(handle),
-    );
+    this.kitsReleased = new FinalizationRegistry<number>((handle) => {
+      if (!("answers" in this.kernel) || this.kernel.answers()) this.kernel.trackKitDrop(handle);
+    });
+    this.clearancesReleased = new FinalizationRegistry<number>((handle) => {
+      if (!("answers" in this.kernel) || this.kernel.answers()) this.kernel.clearanceDrop(handle);
+    });
   }
 
   private get layout(): LayoutKernel {
