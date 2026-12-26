@@ -145,6 +145,7 @@ export const TRACK_ENGINE = {
   dragCall: 30,
   descent: 31,
   reset: 32,
+  dragBlockers: 33,
 } as const;
 
 const VALUE = {

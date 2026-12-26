@@ -668,10 +668,12 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     cells.next();
     const asked = cells.list(this.asked);
     const coverage = this.coverage;
-    coverage.length = 0;
-    for (let k = 0; k < asked.length; k += 2) {
-      coverage.push(covered(asked[k] ?? 0, asked[k + 1] ?? 0) ? 1 : 0);
-    }
+    this.link.trackEngine().withBatchedBlockers(() => {
+      coverage.length = 0;
+      for (let k = 0; k < asked.length; k += 2) {
+        coverage.push(covered(asked[k] ?? 0, asked[k + 1] ?? 0) ? 1 : 0);
+      }
+    });
     words = this.link.request();
     words.push(placement);
     words.push(tableYPlates);

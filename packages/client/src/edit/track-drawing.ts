@@ -5140,7 +5140,9 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     seated: StudSeatProbe,
     meets: HeldMeets | null = null,
   ): number {
-    const block = this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true, null, meets);
+    const block = this.engine().withBatchedBlockers(() =>
+      this.firstModelBlock(rectsIn, held, moving, NO_OWNERS, seated, true, null, meets),
+    );
     return block.field?.placementOf(block.id) ?? NO_OBSTACLE;
   }
 

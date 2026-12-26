@@ -3394,6 +3394,140 @@ export class LayoutTrackEngine {
     parked.length = 0;
   }
 
+  private blockerBatching = false;
+  private blockerMissing = false;
+  private readonly blockerInput = new LayoutWords();
+  private readonly blockerStarts: number[] = [];
+  private readonly blockerIndex = new Map<number, number[]>();
+  private blockerAnswers = new Int32Array(64);
+  private blockerAnswered = 0;
+  private blockerCursor = 0;
+  private readonly blockerHashValue = new Float64Array(1);
+  private readonly blockerHashBits = new Uint32Array(this.blockerHashValue.buffer);
+
+  withBatchedBlockers<T>(run: () => T): T {
+    if (this.blockerBatching) return run();
+    this.sync();
+    this.blockerBatching = true;
+    this.blockerInput.reset();
+    this.blockerStarts.length = 0;
+    this.blockerIndex.clear();
+    this.blockerAnswered = 0;
+    const revision = this.revision;
+    const generation = this.link.generation;
+    const generationB = this.link.generationB;
+    try {
+      for (;;) {
+        this.blockerMissing = false;
+        this.blockerCursor = 0;
+        let result: T | undefined;
+        let pending = false;
+        try {
+          result = run();
+        } catch (error) {
+          if (!isLayoutPending(error)) throw error;
+          pending = true;
+        }
+        if (
+          revision !== this.revision ||
+          generation !== this.link.generation ||
+          generationB !== this.link.generationB
+        ) {
+          this.blockerBatching = false;
+          return run();
+        }
+        if (!this.blockerMissing) {
+          if (pending) throw LAYOUT_PENDING;
+          return result as T;
+        }
+        this.fetchBlockers();
+      }
+    } finally {
+      this.blockerBatching = false;
+    }
+  }
+
+  private fetchBlockers(): void {
+    const out = this.begin(TRACK_ENGINE.dragBlockers);
+    const count = this.blockerStarts.length;
+    out.push(count);
+    out.copy(this.blockerInput.words, 0, this.blockerInput.count);
+    const answer = this.finish();
+    const answered = answer.next();
+    if (answered !== count)
+      throw new RangeError(`the layout worker answered ${answered} of ${count} track queries`);
+    if (this.blockerAnswers.length < count) this.blockerAnswers = new Int32Array(count * 2);
+    answer.copyInto(this.blockerAnswers, count);
+    this.blockerAnswered = count;
+  }
+
+  private sameBlocker(index: number, start: number, end: number): boolean {
+    const starts = this.blockerStarts;
+    const from = starts[index] ?? 0;
+    const to = index + 1 < starts.length ? (starts[index + 1] ?? 0) : start;
+    if (to - from !== end - start) return false;
+    const data = this.blockerInput.words;
+    for (let k = 0; k < end - start; k++) {
+      if (!Object.is(data[from + k], data[start + k])) return false;
+    }
+    return true;
+  }
+
+  private batchedBlocker(
+    clearance: number,
+    joinedIn: number,
+    heading: number,
+    words: Uint32Array,
+    wordCount: number,
+    floats: Float64Array,
+    floatCount: number,
+  ): number {
+    this.sync();
+    const input = this.blockerInput;
+    const start = input.count;
+    input.push(clearance);
+    input.push(joinedIn);
+    input.push(heading);
+    writeInts(input, words, wordCount);
+    writeFloats(input, floats, floatCount);
+    const end = input.count;
+    const cursor = this.blockerCursor;
+    let found = -1;
+    if (cursor < this.blockerStarts.length && this.sameBlocker(cursor, start, end)) {
+      found = cursor;
+    } else {
+      let hash = 2166136261;
+      const data = input.words;
+      for (let k = start; k < end; k++) {
+        this.blockerHashValue[0] = data[k] ?? 0;
+        hash = Math.imul(hash ^ (this.blockerHashBits[0] ?? 0), 16777619);
+        hash = Math.imul(hash ^ (this.blockerHashBits[1] ?? 0), 16777619);
+      }
+      const bucket = this.blockerIndex.get(hash);
+      if (bucket) {
+        for (const index of bucket) {
+          if (this.sameBlocker(index, start, end)) {
+            found = index;
+            break;
+          }
+        }
+      }
+      if (found === -1) {
+        found = this.blockerStarts.length;
+        this.blockerStarts.push(start);
+        if (bucket) bucket.push(found);
+        else this.blockerIndex.set(hash, [found]);
+      }
+    }
+    if (found < this.blockerStarts.length && this.blockerStarts[found] !== start) {
+      input.count = start;
+    }
+    this.blockerCursor = found + 1;
+    if (found < this.blockerAnswered) return this.blockerAnswers[found] ?? -1;
+    this.blockerMissing = true;
+    return -1;
+  }
+
   trackDragBlocker(
     clearance: number,
     joinedIn: number,
@@ -3403,6 +3537,17 @@ export class LayoutTrackEngine {
     floats: Float64Array,
     floatCount: number,
   ): number {
+    if (this.blockerBatching) {
+      return this.batchedBlocker(
+        clearance,
+        joinedIn,
+        heading,
+        words,
+        wordCount,
+        floats,
+        floatCount,
+      );
+    }
     const out = this.begin(TRACK_ENGINE.dragBlocker);
     out.push(clearance);
     out.push(joinedIn);

@@ -625,6 +625,29 @@ class TrackEngineHost {
         this.writeOut(words, status, this.dragOut(status));
         return;
       }
+      case TRACK_ENGINE.dragBlockers: {
+        const count = cursor.next();
+        words.push(count);
+        for (let k = 0; k < count; k++) {
+          const clearance = this.clearance(cursor.next());
+          const joined = this.clearance(cursor.next());
+          const heading = cursor.next();
+          const wordCount = this.readScratchWords(cursor);
+          const floatCount = this.readScratchFloats(cursor);
+          words.push(
+            kernel.trackDragBlocker(
+              clearance,
+              joined,
+              heading,
+              this.scratchWords,
+              wordCount,
+              this.scratchFloats,
+              floatCount,
+            ),
+          );
+        }
+        return;
+      }
       case TRACK_ENGINE.dragQuery: {
         const queryOp = cursor.next();
         const clearance = this.clearance(cursor.next());
