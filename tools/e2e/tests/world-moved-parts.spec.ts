@@ -51,6 +51,22 @@ function withOlderNumbers(
   ];
 }
 
+function noticesWhenOpeningShows(page: Page): Promise<ReadonlyArray<string>> {
+  return page.evaluate(
+    () =>
+      new Promise<ReadonlyArray<string>>((resolve) => {
+        new MutationObserver((_records, observer) => {
+          const notices = [...document.querySelectorAll(".toast p")].map(
+            (p) => p.textContent ?? "",
+          );
+          if (!notices.some((text) => text.startsWith("Opening"))) return;
+          observer.disconnect();
+          resolve(notices);
+        }).observe(document.body, { subtree: true, childList: true, characterData: true });
+      }),
+  );
+}
+
 test("a world file saved when the baseplate and the 9V straight had their older LDraw numbers opens with both, following the library's own ~Moved to, and says so", async ({
   page,
 }) => {
@@ -69,13 +85,15 @@ test("a world file saved when the baseplate and the 9V straight had their older 
   const root = page.locator(".editor");
   const open = (await root.getAttribute("data-world")) ?? "";
 
+  const noticesWhenOpening = noticesWhenOpeningShows(page);
   await page.locator('input[aria-label="Import a .brr.zip world"]').setInputFiles(file);
 
+  expect((await noticesWhenOpening).filter((text) => text.startsWith("Exported"))).toEqual([]);
   await expect(root).not.toHaveAttribute("data-world", open);
   const imported = await page.locator(".world-title-name").textContent();
-  await expect(page.locator(".toast p")).toHaveText(
-    `Imported world "${imported}": undo history starts again in each world you open; your changes there are saved; Updated from older part numbers (262 is now 3811, 2865 is now 74746).`,
-  );
+  await expect(page.locator(".toast p")).toHaveText([
+    `Imported world "${imported}": Updated from older part numbers (262 is now 3811, 2865 is now 74746).`,
+  ]);
   expect(await editor.poses()).toEqual(placed);
   expect(await editor.laidTrack()).toEqual(laid);
 });

@@ -123,6 +123,7 @@ export class ViewCamera {
   private readonly pose = new Pose();
   private readonly from = new Pose();
   private readonly to = new Pose();
+  private readonly placeholder = new Pose();
   private readonly orbitAngles = new Pose();
   private readonly reach = new Pose();
   private readonly reachKey = new Float64Array(REACH_KEY_FLOATS).fill(Number.NaN);
@@ -391,6 +392,7 @@ export class ViewCamera {
     this.glideY = anchor[1] ?? 0;
     this.glideZ = anchor[2] ?? 0;
     this.glideLog += request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.tellGlideStarted();
   }
 
   zoomAtTargetRequest(request: Float64Array): void {
@@ -421,6 +423,7 @@ export class ViewCamera {
     this.glideY = pose.targetY;
     this.glideZ = pose.targetZ;
     this.glideLog += request[ZOOM_REQUEST_LOG_SCALE] ?? 0;
+    this.tellGlideStarted();
   }
 
   limitZoomOut(layout: Float64Array): void {
@@ -463,6 +466,10 @@ export class ViewCamera {
       this.glideZ = this.pose.targetZ;
     }
     this.glideLog += this.zoom[ZOOM_LOG_SCALE] ?? 0;
+    this.tellGlideStarted();
+  }
+
+  private tellGlideStarted(): void {
     if (this.glideLog !== 0) this.glideStarted?.();
   }
 
@@ -506,6 +513,30 @@ export class ViewCamera {
       pose.distance === view.distance &&
       pose.yaw === view.yaw &&
       pose.pitch === view.pitch
+    );
+  }
+
+  placeholderView(): SavedViewV1 {
+    const placeholder = this.placeholder;
+    return {
+      targetX: placeholder.targetX,
+      targetY: placeholder.targetY,
+      targetZ: placeholder.targetZ,
+      distance: placeholder.distance,
+      yaw: placeholder.yaw,
+      pitch: placeholder.pitch,
+    };
+  }
+
+  isPlaceholderView(view: SavedViewV1): boolean {
+    const placeholder = this.placeholder;
+    return (
+      placeholder.targetX === view.targetX &&
+      placeholder.targetY === view.targetY &&
+      placeholder.targetZ === view.targetZ &&
+      placeholder.distance === view.distance &&
+      placeholder.yaw === view.yaw &&
+      placeholder.pitch === view.pitch
     );
   }
 
@@ -587,6 +618,11 @@ export class ViewCamera {
     this.pose.pitch = view.pitch;
   }
 
+  placeInSafeArea(view: SavedViewV1): void {
+    this.place(view);
+    this.offsetToSafeCentre(this.pose);
+  }
+
   ndcOf(x: number, y: number, z: number, out: Float64Array): boolean {
     const { pose } = this;
     const cosPitch = Math.cos(pose.pitch);
@@ -649,6 +685,23 @@ export class ViewCamera {
     this.frameBoxes(boxFloats(box));
   }
 
+  setDistance(distanceLdu: number): void {
+    this.tweening = false;
+    this.framing = null;
+    this.glideLog = 0;
+    this.pose.copy(this.placeholder);
+    this.pose.distance = clamp(distanceLdu, MIN_DISTANCE_LDU, MAX_DISTANCE_LDU);
+    this.to.copy(this.pose);
+  }
+
+  frameAtOnce(box: WorldBox): void {
+    this.tweening = false;
+    this.framing = null;
+    this.glideLog = 0;
+    this.aimAt(boxFloats(box), this.pose);
+    this.to.copy(this.pose);
+  }
+
   fitAll(boxes: Float64Array): void {
     if (boxes.length < BOX_FLOATS) return;
     if (!this.tweening) this.to.copy(this.pose);
@@ -658,6 +711,12 @@ export class ViewCamera {
     this.aimAt(boxes, this.to);
     this.startTween();
     this.framing = boxes;
+  }
+
+  fitAllAtOnce(boxes: Float64Array): void {
+    if (boxes.length < BOX_FLOATS) return;
+    this.fitAll(boxes);
+    this.land();
   }
 
   frameBoxes(boxes: Float64Array): void {
@@ -808,9 +867,13 @@ export class ViewCamera {
     pose.yaw = from.yaw + (to.yaw - from.yaw) * k;
     pose.pitch = from.pitch + (to.pitch - from.pitch) * k;
     if (t < 1) return;
+    this.land();
+  }
+
+  private land(): void {
     this.tweening = false;
-    pose.copy(to);
-    if (!Number.isNaN(this.landingYaw)) pose.yaw = this.landingYaw;
+    this.pose.copy(this.to);
+    if (!Number.isNaN(this.landingYaw)) this.pose.yaw = this.landingYaw;
     this.landingYaw = Number.NaN;
     if (this.mode === "plan") this.orthographic = true;
   }

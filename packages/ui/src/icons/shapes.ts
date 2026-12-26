@@ -1,8 +1,8 @@
 export const MASTER_GRID = 16;
 
-export type IconSize = 16 | 20 | 24;
+export type IconSize = 16 | 20;
 
-export const ICON_SIZES: ReadonlyArray<IconSize> = [16, 20, 24];
+export const ICON_SIZES: ReadonlyArray<IconSize> = [16, 20];
 
 export type IconTone =
   | "ink"
@@ -145,20 +145,15 @@ export function arcBand(
   fromDegrees: number,
   toDegrees: number,
   tone: IconTone,
-  options: StyleOptions = {},
 ): Shape {
   const large = toDegrees - fromDegrees > DEGREES_PER_HALF_TURN;
-  return path(
-    tone,
-    [
-      { op: "M", to: polar(center, outer, fromDegrees) },
-      { op: "A", radius: outer, large, sweep: true, to: polar(center, outer, toDegrees) },
-      { op: "L", to: polar(center, inner, toDegrees) },
-      { op: "A", radius: inner, large, sweep: false, to: polar(center, inner, fromDegrees) },
-      { op: "Z" },
-    ],
-    options,
-  );
+  return path(tone, [
+    { op: "M", to: polar(center, outer, fromDegrees) },
+    { op: "A", radius: outer, large, sweep: true, to: polar(center, outer, toDegrees) },
+    { op: "L", to: polar(center, inner, toDegrees) },
+    { op: "A", radius: inner, large, sweep: false, to: polar(center, inner, fromDegrees) },
+    { op: "Z" },
+  ]);
 }
 
 export function radialBar(
@@ -180,33 +175,22 @@ export function arrowHead(
   halfWidth: number,
   length: number,
   tone: IconTone,
-  options: StyleOptions = {},
 ): Shape {
   const radians = (degrees * Math.PI) / DEGREES_PER_HALF_TURN;
   const base = polar(center, radius, degrees);
   const forward: Point = [-Math.sin(radians), Math.cos(radians)];
-  return poly(
-    tone,
-    [
-      polar(center, radius - halfWidth, degrees),
-      [base[0] + forward[0] * length, base[1] + forward[1] * length],
-      polar(center, radius + halfWidth, degrees),
-    ],
-    options,
-  );
+  return poly(tone, [
+    polar(center, radius - halfWidth, degrees),
+    [base[0] + forward[0] * length, base[1] + forward[1] * length],
+    polar(center, radius + halfWidth, degrees),
+  ]);
 }
 
-export function star(
-  center: Point,
-  outer: number,
-  inner: number,
-  tone: IconTone,
-  options: StyleOptions = {},
-): Shape {
+export function star(center: Point, outer: number, inner: number, tone: IconTone): Shape {
   const points = Array.from({ length: 10 }, (_, index) =>
     polar(center, index % 2 === 0 ? outer : inner, -90 + index * 36),
   );
-  return poly(tone, points, options);
+  return poly(tone, points);
 }
 
 function mirrorPoint([x, y]: Point): Point {

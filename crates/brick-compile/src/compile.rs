@@ -2,7 +2,7 @@ use rustc_hash::FxHashSet;
 use serde_json::{json, Value};
 
 use crate::glb;
-use crate::rolling::{read_rolling, PartRolling, Roundness};
+use crate::rolling::{read_printed_rolling, PartRolling, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_extract::technic::{self, TechnicPart, TechnicPrimitives};
 use brick_ldraw::flatten::{
@@ -233,7 +233,11 @@ pub fn standard_rolling<L: Library>(
     roundness: Roundness,
 ) -> Result<PartRolling, CompileError> {
     let standard = standard_geometry(library, path, stud_primitives)?;
-    Ok(read_rolling(&standard.triangles, roundness))
+    Ok(read_printed_rolling(
+        &standard.triangles,
+        &standard.exact,
+        roundness,
+    ))
 }
 
 pub const NO_STUD_RING: &str =
@@ -323,13 +327,9 @@ pub fn compile_part<L: Library>(
         Lod::Standard => None,
         Lod::Low | Lod::Far => Some(standard_geometry(library, &path, &options.stud_primitives)?),
     };
-    let rolling = roundness.map(|roundness| {
-        read_rolling(
-            standard
-                .as_ref()
-                .map_or(&flattened.triangles, |standard| &standard.triangles),
-            roundness,
-        )
+    let rolling = roundness.map(|roundness| match standard.as_ref() {
+        Some(standard) => read_printed_rolling(&standard.triangles, &standard.exact, roundness),
+        None => read_printed_rolling(&flattened.triangles, &flattened.exact, roundness),
     });
     if options.lod == Lod::Far {
         occlusion::drop_hidden_from_above(&mut flattened.triangles);

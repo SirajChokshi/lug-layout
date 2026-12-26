@@ -1,5 +1,7 @@
 import {
   emptyFacts,
+  FACT_NEVER_PRODUCED,
+  FACT_UNVERIFIABLE_ELEMENTS,
   NO_MEETINGS,
   OutlineEdges,
   PlanDelta,
@@ -13,6 +15,7 @@ import { Container } from "inversify";
 import { expect, it } from "vitest";
 import type { BillOfMaterials } from "../bom/bom-service.ts";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, type SheetArea } from "../sheets/sheet-areas.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
 import { BOM_SERVICE, PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
@@ -24,10 +27,13 @@ function countedNothing(planId: string): Partial<BillOfMaterials> {
   return {
     scope: { kind: "plan", planId },
     placements: 0,
+    vehicles: 0,
     listed: { parts: 0, lines: 0 },
     notCounted: [],
   };
 }
+
+const useTestEngine = await preloadedLayoutEngine();
 
 function hall(widthMm: number, depthMm: number) {
   const container = new Container();
@@ -38,6 +44,7 @@ function hall(widthMm: number, depthMm: number) {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
+  useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
     name: "Hall",
@@ -50,6 +57,9 @@ function hall(widthMm: number, depthMm: number) {
     billOfMaterials: async () => countedNothing(planId) as BillOfMaterials,
     ownVsBuy: async () => {
       throw new Error("a sheet compares no parts list");
+    },
+    libraryBudget: () => {
+      throw new Error("a sheet keeps no library budget");
     },
   });
   return { plans, planId, sheets: container.get(PLAN_SHEET_SERVICE) };
@@ -64,6 +74,11 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
     },
     bomRevision: () => "0",
     bomWorld: () => 0,
+    itemParts: async () => null,
+    placedPartsRevision: () => 0,
+    placedParts: () => {
+      throw new Error("a sheet counts no placed parts");
+    },
     worldName: () => "Show",
     planSheetNotes: () => notes,
     planSheetShapes: () => ({
@@ -71,6 +86,7 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
       roadwayOf: () => [],
       coloursOf: () => [],
       trackOutlineOf: () => [],
+      trackNameOf: () => "",
       trackRuns: (pieces) => Int32Array.from(pieces),
       crossingRamps: [],
     }),
@@ -239,5 +255,110 @@ it("lists a user's model standing across two tables on both tables' setup sheets
   expect(listed).toEqual([
     ["my-bridge, my-canopy, my-yard, my-spur", "my-bridge, my-spur"],
     ["my-bridge, my-canopy, my-yard, my-spur", "my-bridge, my-spur"],
+  ]);
+});
+
+function textsIn(svg: string): string[] {
+  return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) => match[1] ?? "");
+}
+
+function standingAt(
+  order: number,
+  id: string,
+  xMm: number,
+  zMm: number,
+  fact: readonly [number, number] | null = null,
+): PlanModelSource {
+  const facts = emptyFacts();
+  if (fact !== null) facts[fact[0]] = fact[1];
+  const x = lduFromMm(xMm);
+  const z = lduFromMm(zMm);
+  return {
+    id: order,
+    order,
+    handle: { chunkKey: 5, slot: order, x, z, name: null },
+    placeable: { id, label: id },
+    box: { minX: x, minY: 0, minZ: z, maxX: x + 320, maxY: 100, maxZ: z + 320 },
+    shape: null,
+    carried: null,
+    facts,
+    meetings: NO_MEETINGS,
+  };
+}
+
+function printedWithRailVehicles(railVehicles: number): string[] {
+  const { plans, planId, sheets } = hall(4000, 3000);
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 400, z: 400, width: 2400, depth: 1200 },
+    heightMm: 730,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      standingAt(1, "my-station.ldr", 600, 600),
+      standingAt(2, "my-signal-box.ldr", 1200, 600),
+      standingAt(3, "my-goods-shed.ldr", 1800, 600),
+    ],
+    null,
+  );
+  plans.apply(delta);
+  const partsList: Partial<BillOfMaterials> = {
+    scope: { kind: "plan", planId },
+    placements: 3 + railVehicles,
+    vehicles: railVehicles,
+    listed: { parts: 40 + 300 * railVehicles, lines: 6 },
+    notCounted: [],
+  };
+  return textsIn(sheets.printable(sourceWith(), planId, partsList as BillOfMaterials)).filter(
+    (text) => /^Parts list:|^Total:|rail vehicle/u.test(text),
+  );
+}
+
+it("counts the rail vehicles in a plan's parts list apart from its placements on a printed sheet, so the key's total agrees with the parts list line, and says under the key that they aren't drawn on the plan", () => {
+  expect({
+    withATrain: printedWithRailVehicles(2),
+    without: printedWithRailVehicles(0),
+  }).toEqual({
+    withATrain: [
+      "Parts list: 640 parts in 6 part and colour lines, from 3 placements and 2 rail vehicles",
+      "Total: 3 placements",
+      "Not drawn on the plan: 2 rail vehicles, counted in the parts list",
+    ],
+    without: [
+      "Parts list: 40 parts in 6 part and colour lines, from 3 placements",
+      "Total: 3 placements",
+    ],
+  });
+});
+
+it("says in a printed key how many part and colour pairs of a model were never produced or can't be checked, as the plan's rows do, not that the model was never made in a colour", () => {
+  const { plans, planId, sheets } = hall(4000, 3000);
+  plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 400, z: 400, width: 2400, depth: 1200 },
+    heightMm: 730,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      standingAt(1, "my-corner-garage.ldr", 600, 600, [FACT_NEVER_PRODUCED, 4]),
+      standingAt(2, "my-kiosk.ldr", 1200, 600, [FACT_NEVER_PRODUCED, 1]),
+      standingAt(3, "my-goods-shed.ldr", 1800, 600, [FACT_UNVERIFIABLE_ELEMENTS, 3]),
+    ],
+    null,
+  );
+  plans.apply(delta);
+
+  const key = textsIn(
+    sheets.printable(sourceWith(), planId, countedNothing(planId) as BillOfMaterials),
+  ).filter((text) => text.startsWith("my-"));
+
+  expect(key).toEqual([
+    "my-corner-garage.ldr · error: 4 part and colour pairs never produced",
+    "my-kiosk.ldr · error: 1 part and colour pair never produced",
+    "my-goods-shed.ldr · warning: 3 part and colour pairs can't be checked",
   ]);
 });

@@ -1,6 +1,7 @@
-import { PerformanceObserver, performance } from "node:perf_hooks";
+import { performance } from "node:perf_hooks";
 import { cpus } from "node:os";
 import { boxesCross, solidsCross, type PartSolid, type StudSolid } from "../src/solid-contact.ts";
+import { collectionsSoFar, settle, stopCounting } from "./collections.test-support.ts";
 
 type Vec = readonly [number, number, number];
 
@@ -95,18 +96,6 @@ const beside = at(STUDS_ACROSS * 20, 0, 0);
 const sunk = at(10, 20, 10);
 const box = brick.box;
 
-let collections = 0;
-const observer = new PerformanceObserver((list) => {
-  collections += list.getEntries().length;
-});
-observer.observe({ entryTypes: ["gc"] });
-const collectGarbage = (globalThis as { gc?: () => void }).gc;
-
-function settle(): Promise<void> {
-  collectGarbage?.();
-  return new Promise((resolve) => setTimeout(resolve, 50));
-}
-
 interface Measured {
   readonly ms: number;
   readonly gcs: number;
@@ -117,14 +106,19 @@ interface Measured {
 async function measured(run: () => number): Promise<Measured> {
   run();
   await settle();
-  const gcBefore = collections;
+  const gcBefore = collectionsSoFar();
   const heapBefore = process.memoryUsage().heapUsed;
   const start = performance.now();
   const result = run();
   const ms = performance.now() - start;
   const heapAfter = process.memoryUsage().heapUsed;
   await new Promise((resolve) => setTimeout(resolve, 50));
-  return { ms, gcs: collections - gcBefore, heapGrowthBytes: heapAfter - heapBefore, result };
+  return {
+    ms,
+    gcs: collectionsSoFar() - gcBefore,
+    heapGrowthBytes: heapAfter - heapBefore,
+    result,
+  };
 }
 
 function boxes(calls: number): number {
@@ -147,7 +141,7 @@ const boxed = await measured(() => boxes(BOX_CALLS));
 const resting = await measured(() => solids(SOLID_CALLS, onTop));
 const touching = await measured(() => solids(SOLID_CALLS, beside));
 const crossing = await measured(() => solids(SOLID_CALLS, sunk));
-observer.disconnect();
+stopCounting();
 
 const ns = (m: Measured, count: number): string => ((m.ms * 1e6) / count).toFixed(1);
 const row = (work: string, m: Measured, count: number): string =>

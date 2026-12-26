@@ -3,14 +3,7 @@ import { describe, expect, it } from "vitest";
 import { World, type PlacementHandle } from "../world.ts";
 import { BomCounter } from "./bom-counter.ts";
 import { PlacedCounts, countPlacements } from "./count-placements.ts";
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
+import { seeded } from "../random.test-support.ts";
 
 function below(random: () => number, limit: number): number {
   return Math.floor(random() * limit);

@@ -1,0 +1,8 @@
+0 LDCad shadow info for "Technic Steering Constant Velocity 8mm Joint Female with 3L Axle"
+
+0 Author: Brick Railroad project additions
+0 !LICENSE CC BY-SA 4.0, see LICENSE.md
+
+0 !HISTORY 2026-12-22 {Brick Railroad} Measured from kulits/ldraw-parts@c70360d1 geometry
+
+0 !LDCAD SNAP_GEN [group=nudge2] [gender=F] [bounding=sph 10] [pos=0 0 0] [ori=1 0 0 0 1 0 0 0 1]

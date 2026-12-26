@@ -82,7 +82,10 @@ describe("track gate candidates", () => {
 });
 
 function gated(part: string, riders: ReadonlyArray<string>): GatedPart {
-  return { part, ends: [{ bands: 2, riders: [...riders], reason: "" }] };
+  return {
+    part,
+    ends: [{ bands: 2, riders: [...riders], libraryRiders: [...riders], reason: "" }],
+  };
 }
 
 function gate(parts: ReadonlyArray<GatedPart>): TrackGate {

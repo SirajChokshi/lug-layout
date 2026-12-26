@@ -15,6 +15,7 @@ import {
   type RoadSide,
   type RoadSurface,
 } from "./road-joins.ts";
+import { pick, seeded } from "./random.test-support.ts";
 import { RoadFit } from "./road-fit.ts";
 import { RoadMeeting } from "./road-meeting.ts";
 import {
@@ -628,20 +629,6 @@ describe("seam runs", () => {
     expect(clean).toEqual(fit);
   });
 });
-
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
-
-function pick<T>(random: () => number, choices: ReadonlyArray<T>): T {
-  const choice = choices[Math.floor(random() * choices.length)];
-  if (choice === undefined) throw new Error("nothing to pick from");
-  return choice;
-}
 
 function randomSurface(random: () => number): RoadSurface {
   const columns = 1 + Math.floor(random() * 4);
