@@ -74,20 +74,51 @@ it("starts the shipped layout module on its own thread, says which protocol it s
             op: answer.op,
             generation: answer.generation,
             words: answer.answerCount,
-            sentArgs: Array.from(answer.args),
-            sentAnswerWords: answer.answer.length,
             error: answer.error,
           }
         : answer.kind,
   }).toEqual({
     started: LAYOUT_PROTOCOL,
-    answer: {
-      op: LAYOUT_ASK.trackFitMiss,
-      generation: 7,
-      words: 4,
-      sentArgs: args,
-      sentAnswerWords: 4,
-      error: null,
-    },
+    answer: { op: LAYOUT_ASK.trackFitMiss, generation: 7, words: 4, error: null },
   });
+}, 60_000);
+
+it("returns only the arguments and answer of each question after a large track query", async () => {
+  const endpoint = startedWorker();
+  const ready = nextReply(endpoint);
+  endpoint.post({
+    kind: "start",
+    module: new WebAssembly.Module(await engineModuleBytes("layout")),
+  });
+  await ready;
+
+  const ask = async (op: number, generation: number, args: ReadonlyArray<number>) => {
+    const words = Float64Array.from([LAYOUT_BATCH.ask, op, generation, args.length, ...args]);
+    const answered = nextReply(endpoint);
+    endpoint.post({ kind: "batch", words, count: words.length });
+    const answer = await answered;
+    if (answer.kind !== "answer") throw new Error(`unexpected reply ${answer.kind}`);
+    return answer;
+  };
+
+  const ends = 200;
+  const large = [0, 0, ends];
+  for (let end = 0; end < ends; end++) {
+    large.push(end * 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  }
+  const first = await ask(LAYOUT_ASK.networkAmong, 1, large);
+  const small = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+  const second = await ask(LAYOUT_ASK.trackFitMiss, 2, small);
+
+  expect(first.error).toBeNull();
+  expect(second.error).toBeNull();
+  expect(Array.from(first.args.subarray(0, first.argCount))).toEqual(large);
+  expect(Array.from(second.args.subarray(0, second.argCount))).toEqual(small);
+  expect(Array.from(second.answer.subarray(0, second.answerCount))).toHaveLength(4);
+  for (const reply of [first, second]) {
+    const buffers = new Set([reply.args.buffer, reply.answer.buffer]);
+    let bytes = 0;
+    for (const buffer of buffers) bytes += buffer.byteLength;
+    expect(bytes).toBe((reply.argCount + reply.answerCount) * Float64Array.BYTES_PER_ELEMENT);
+  }
 }, 60_000);
