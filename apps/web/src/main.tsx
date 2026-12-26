@@ -13,6 +13,7 @@ import {
   LAYER_SERVICE,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   CONTRIBUTOR_ROSTER,
   LAYOUT_SIZE,
   mainThreadModules,
@@ -206,6 +207,7 @@ function root(): ReactNode {
       input={container.get(INPUT_CONTROLLER)}
       notices={container.get(NOTICES)}
       outcomes={container.get(OUTCOMES)}
+      confirmations={container.get(CONFIRMATIONS)}
       runningGear={container.get(RUNNING_GEAR)}
       starters={container.get(STARTER_WORLDS)}
       showcase={container.get(SHOWCASE)}
