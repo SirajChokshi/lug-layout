@@ -462,7 +462,10 @@ it("routes the CLI's served command to the committed pin's index under library-b
       },
     );
     const indexPath = `/library-bake/library-bake.${committed.index.sha256.slice(0, 16)}.json`;
-    expect(requested).toEqual([`HEAD ${indexPath}`]);
+    expect(requested).toEqual([
+      `HEAD ${indexPath}`,
+      `HEAD /probe/library-bake-glb-gzip.${committed.index.sha256.slice(0, 16)}.json`,
+    ]);
     expect(stdout).toBe(`http://127.0.0.1:${port}${indexPath}: served\n`);
   } finally {
     await new Promise((resolve) => server.close(resolve));
