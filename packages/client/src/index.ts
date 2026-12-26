@@ -200,6 +200,7 @@ export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm, mmFromLdu } from "@brr/math";
 export type { IUnderlayService, UnderlayPatch, UnderlayView } from "./underlay/underlay-service.ts";
+export { errorText } from "./edit/error-text.ts";
 export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,

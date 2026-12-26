@@ -36,9 +36,10 @@ import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-li
 import { ReasonError } from "@brr/schema/outcome";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
 import { inject, injectable } from "inversify";
-import type { IEngineModules } from "../engine/engine-modules.ts";
+import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, IMPORT_BAKE_HELPERS, IMPORT_WORKER_FACTORY } from "../tokens.ts";
 import { ImportCancelled } from "./import-cancelled.ts";
+import { ImporterUnloaded } from "./importer-unloaded.ts";
 
 export type ImportWorkerFactory = () => Worker;
 
@@ -570,7 +571,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
     const [module, key] = await Promise.all([
       this.engineModules.module("compiler"),
       this.engineModules.digest("compiler"),
-    ]);
+    ]).catch((error: unknown) => {
+      throw error instanceof EngineModuleUnreachable ? new ImporterUnloaded(error) : error;
+    });
     if (module === null || key === null) throw new Error(NO_COMPILER);
     return { module, key };
   }
@@ -618,7 +621,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
       lose,
       compilerKey: null,
     };
-    worker.addEventListener("error", (event) => onCrash(new Error(event.message)));
+    worker.addEventListener("error", (event) =>
+      onCrash(event.message ? new Error(event.message) : new ImporterUnloaded()),
+    );
     started.endpoint.listen((message) => this.notified(message));
     return started;
   }
