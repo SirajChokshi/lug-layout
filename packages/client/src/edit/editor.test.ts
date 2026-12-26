@@ -30897,7 +30897,9 @@ it("offers no seam move that would pull a pinned model's pins out: my MILS corne
   }
 
   const move = cornerAcrossTheSeam('Move 16 studs toward "Table 2".');
-  const none = cornerAcrossTheSeam("No move of the model alone keeps its connections.");
+  const none = cornerAcrossTheSeam(
+    "No move of the model alone keeps its connections. Replace the model or change its file so a joint sits on the seam.",
+  );
   expect({ alone, pinned }).toEqual({
     alone: [move],
     pinned: [
