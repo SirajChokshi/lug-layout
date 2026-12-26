@@ -35,6 +35,7 @@ import {
   noteShards,
   shardEntry,
   shardName,
+  worldHeader,
   worldManifest,
   worldNotes,
   worldShards,
@@ -5412,6 +5413,77 @@ async function versionedWorld(options: IndexedDbTab = {}) {
 }
 
 describe("saved versions", () => {
+  it("open as a new world named after both, and leave the open world and its versions as they were", async () => {
+    const { session, edited, repository, id, versionNames } = await versionedWorld();
+    session.placementsEdited(edited.place(2));
+
+    expect(await session.openVersion(1)).toBe(true);
+
+    const opened = session.view().world;
+    expect({ name: opened?.name, placements: edited.placements }).toEqual({
+      name: "World 1, Before the show",
+      placements: 2,
+    });
+    session.placementsEdited(edited.place(4));
+    session.placementsEdited(edited.place(5));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    expect(await placementsStoredIn(repository, opened?.id ?? "")).toBe(4);
+    expect(await placementsStoredIn(repository, id)).toBe(3);
+    expect(await versionNames()).toEqual(["Before the show"]);
+    expect(session.versions).toEqual([]);
+
+    expect(await session.openWorld(id)).toBe(true);
+    expect(await session.openVersion(1)).toBe(true);
+    expect(session.view().world?.name).toBe("World 1, Before the show (2)");
+  });
+
+  it("keep the stations they were saved with when opened as a new world or used to bring a lost world back", async () => {
+    const origin = new IDBFactory();
+    const { session, repository, id } = await versionedWorld({ origin });
+    const stations: StoredStations = {
+      format: "brr.stations",
+      schemaVersion: 1,
+      nextId: 2,
+      stations: [],
+    };
+    const stored = await repository.read(id);
+    if (!stored.ok) throw new Error("the world can't be read");
+    await repository.save(id, {
+      header: worldHeader(stored.value.manifest),
+      put: [],
+      drop: [],
+      putNotes: [],
+      dropNotes: [],
+      stations,
+    });
+    expect(await session.saveVersion("With stations")).toBe(true);
+
+    expect(await session.openVersion(2)).toBe(true);
+    const opened = await repository.read(session.view().world?.id ?? "");
+    expect(opened.ok && opened.value.stations).toEqual(stations);
+
+    await deletedDatabase(origin, worldDatabaseName(id));
+    expect(await session.openWorld(id)).toBe(true);
+    const recovered = await repository.read(id);
+    expect(recovered.ok && recovered.value.stations).toEqual(stations);
+  });
+
+  it("don't open, and keep the open world, when the version's copy can't be read", async () => {
+    const { session, edited, repository } = await versionedWorld();
+    vi.spyOn(repository, "readVersion").mockResolvedValue({
+      ok: false,
+      issues: [{ path: "manifest", message: "is damaged" }],
+    });
+
+    expect(await session.openVersion(1)).toBe(false);
+
+    expect({ said: session.view().fileError, placements: edited.placements }).toEqual({
+      said: "opening the version failed: manifest: is damaged",
+      placements: 2,
+    });
+    expect(worldNames(session)).toEqual(["World 1"]);
+  });
+
   it("keep an emptied World 1 when an archive opens in a fresh profile, which would otherwise replace it, versions and all", async () => {
     const { session, edited, repository, id, versionNames } = await versionedWorld();
     session.placementsEdited(edited.undo());
