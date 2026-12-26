@@ -77,6 +77,18 @@ const WHEELS_ON_AN_AXLE: &str = "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat
 1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-axle.dat
 ";
 
+const WHEELSET_IN_ONE_FILE: &str = "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
+1 16 -52 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
+1 16 -46 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
+1 16 52 0 0 0 -6 0 21 0 0 0 0 -21 4-4cyli.dat
+1 16 46 0 0 0 -2 0 29 0 0 0 0 -29 4-4cyli.dat
+";
+
+const AXLE_WITH_ONE_WHEEL_MOULDED_ON: &str = "1 16 -44 0 0 0 88 0 2.5 0 0 0 0 2.5 4-4cyli.dat
+1 16 -52 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
+1 16 -46 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
+";
+
 const WAGON_ON_MY_WHEELSETS: &str = "0 A wagon on my own wheelsets
 1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat
 1 0 120 -46 0 0 0 1 0 1 0 -1 0 0 my-wheelset.dat
@@ -542,6 +554,75 @@ fn wheels_from_my_own_parts_ride_the_rails_by_their_flanges_and_plain_rollers_do
             (contact.rail_top_y - (axle_height - crown_radius)).abs() < 0.01,
             "{contact:?}"
         );
+    }
+}
+
+#[test]
+fn my_wheelset_rides_the_same_whether_its_wheels_and_axle_are_drawn_apart_or_run_together_in_one_piece(
+) {
+    let drawn_apart = with_my_wheelsets(FLANGED_WHEEL)
+        .vehicles(WAGON_ON_MY_WHEELSETS)
+        .expect("the wheels drawn apart are read");
+    let in_one_file = Pipeline::new().with_part(
+        "parts/my-wheelset.dat",
+        &part("my-wheelset.dat", WHEELSET_IN_ONE_FILE),
+    );
+    let without_part_headers = [
+        ("parts/my-wheel.dat", FLANGED_WHEEL),
+        ("parts/my-axle.dat", AXLE),
+        ("parts/my-wheelset.dat", WHEELS_ON_AN_AXLE),
+    ]
+    .into_iter()
+    .fold(Pipeline::new(), |pipeline, (path, body)| {
+        pipeline.with_part(
+            path,
+            &format!("0 My printed part\n0 BFC CERTIFY CCW\n{body}"),
+        )
+    });
+    let one_wheel_moulded_on = with_my_wheelsets(FLANGED_WHEEL).with_part(
+        "parts/my-axle.dat",
+        &part("my-axle.dat", AXLE_WITH_ONE_WHEEL_MOULDED_ON),
+    );
+    let pressed_together = [120, -120].iter().fold(
+        "0 A wagon on my own axles, each with one wheel moulded on\n1 0 0 -79 0 1 0 0 0 1 0 0 0 1 4093b.dat\n"
+            .to_string(),
+        |text, x| {
+            format!(
+                "{text}1 0 {x} -46 0 0 0 1 0 1 0 -1 0 0 my-axle.dat\n\
+                 1 0 {x} -46 -52 0 0 -1 0 1 0 1 0 0 my-wheel.dat\n"
+            )
+        },
+    );
+    let ride = |vehicles: &[Vehicle]| {
+        vehicles
+            .iter()
+            .map(|vehicle| {
+                (
+                    vehicle.fixed_axles.len(),
+                    vehicle
+                        .rail_contacts
+                        .iter()
+                        .map(|contact| {
+                            (
+                                contact.rail_part.clone(),
+                                (contact.rail_top_y * 1e9).round(),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+
+    for (pipeline, wagon) in [
+        (in_one_file, WAGON_ON_MY_WHEELSETS),
+        (without_part_headers, WAGON_ON_MY_WHEELSETS),
+        (one_wheel_moulded_on, pressed_together.as_str()),
+    ] {
+        let read = pipeline
+            .vehicles(wagon)
+            .expect("the wheelset run together is read");
+        assert_eq!(ride(&read), ride(&drawn_apart));
     }
 }
 
