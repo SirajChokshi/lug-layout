@@ -1684,6 +1684,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly sun = new DirectionalLight(0xffffff, SUN_INTENSITY);
   private readonly shadowFit = new ShadowFit();
   private shadowStale = true;
+  private tierShadowsStale = false;
   private shadowFitStale = true;
   private shadowFitSettled = false;
   private viewMoved = false;
@@ -2285,12 +2286,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.shadowStale = true;
   }
 
+  private staleTierShadows(left: number): void {
+    if (left === TIER_FAR) this.staleShadows();
+    else this.tierShadowsStale = true;
+  }
+
   private refreshShadows(): void {
     this.fitShadows();
     this.placeSun();
+    if (this.tierShadowsStale && !this.viewMoved) this.staleShadows();
     if (!this.shadowStale || !this.sun.castShadow) return;
     this.sun.shadow.needsUpdate = true;
     this.shadowStale = false;
+    this.tierShadowsStale = false;
   }
 
   private fitShadows(): void {
@@ -2325,7 +2333,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private shadowsAtRest(): boolean {
     return (
-      this.shadowFitSettled ||
+      (this.shadowFitSettled && !this.tierShadowsStale) ||
       !this.sun.castShadow ||
       this.chunkList.length === 0 ||
       this.camera === this.orthographic
@@ -4812,7 +4820,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (tier === record.tier && studs === record.studsShown) continue;
       this.changed = true;
       if (tier !== record.tier) {
-        this.staleShadows();
+        this.staleTierShadows(record.tier);
         this.chunkTiersChanged(record);
         this.retieredRecords.push(record);
         if (record.needsRebuild) {
