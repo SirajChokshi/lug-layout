@@ -24,6 +24,7 @@ import {
 import { GROUND_CENTRELINE_SRGB, trackLevelTone, trackRampFootTone } from "../plan-track-levels.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
 import {
+  GHOST_PART_PLAIN,
   STUD_OF_UNOWNED_PART,
   VIEW_FLOATS,
   VIEW_PLAN_HALF_HEIGHT,
@@ -995,6 +996,27 @@ describe("the plan scene", () => {
       missingOne: { drawsHeld: false, visible: false },
       allDrawn: { drawsHeld: true, visible: true },
     });
+  });
+
+  it("draws a held laid part in the colour its instance has, as the plan draws it once laid", () => {
+    const backend = backendWithPalette();
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), Float32Array.of(0, 0, 20, 0));
+    const inBlue = { ...chunkWithStuds(0, []), colorIndex: Uint16Array.of(BLUE_PALETTE_INDEX) };
+    backend.plan.holdGlyphs(inBlue, {
+      parts: Uint8Array.of(GHOST_PART_PLAIN),
+      studs: null,
+    });
+    backend.plan.placeHeld(0, 0, 0, 0);
+    backend.plan.prepare(planScale(1, 1));
+
+    const held = renderablesUnder(backend.plan["held"].group).find(
+      (draw): draw is Mesh => draw instanceof Mesh && draw.geometry.hasAttribute("ghostRect"),
+    );
+    const [texelX = 0, texelY = 0] = held ? instanceVec4(held, "ghostRect", 0) : [];
+    const page = backend.plan["atlas"].pages[0];
+    const at = (texelY * (page?.texture.image.width ?? 0) + texelX) * 4;
+    expect(Array.from(page?.data.slice(at, at + 4) ?? [])).toEqual(premultiplied(BLUE_SRGB, 1));
   });
 
   it("draws the faded track of a level below the chosen one under the chosen level, and the faded track of a level above it over the chosen level", () => {
