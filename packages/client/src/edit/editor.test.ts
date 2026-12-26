@@ -3466,6 +3466,55 @@ it("names the train that holds another at a switch: the held train's readout and
 }, 240_000);
 
 const TO_THE_END_TICKS = 60 * 30;
+const TO_THE_SPUR_TICKS = 60 * 90;
+
+it("tells a builder to rerail a train that ran off a switch's open branch before driving it clear, and drops that advice once it is rerailed", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  drawOval(editor, backend);
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`);
+  backend.aim(SWITCH_IN_OVAL_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
+  const lever = editor.snapshot().track?.switches[0];
+  if (!lever) throw new Error("the switch wasn't dropped into the oval");
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const curve = curveFarthestFrom(editor, [{ x: lever.xLdu, z: lever.zLdu }]);
+  await placer(editor, backend)(LOCOMOTIVE, curve.x, curve.z);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const lock = () => {
+    play.chooseDriven(0);
+    const { switches, trains } = play.snapshot();
+    return [(trains[0]?.derailSpeedLduPerS ?? 0) > 0, switches[0]?.lock?.unlock ?? null];
+  };
+
+  await play.start();
+  play.setDerailAtOpenEnds(true);
+  play.throwSwitch(0);
+  play.drive(TRAIN_SPEED_LDU_PER_S);
+  sim.advance(TO_THE_SPUR_TICKS);
+  const ranOff = lock();
+  play.rerail();
+  sim.advance(1);
+  const rerailed = lock();
+  play.stop();
+
+  expect({ ranOff, rerailed }).toEqual({
+    ranOff: [
+      true,
+      `Rerail 1 · ${LOCOMOTIVE_NAME}, then drive it clear of this switch to unlock it`,
+    ],
+    rerailed: [false, `Drive 1 · ${LOCOMOTIVE_NAME} off this switch to unlock it`],
+  });
+}, 120_000);
+
 it("stops a train driven at an open end short of it, as at a buffer stop, saying the line ends ahead, and runs it off only once Run off open ends is on", async () => {
   const sim = new InThreadSim();
   const { editor, backend, container, catalog } = await startEditor(
