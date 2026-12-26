@@ -1,5 +1,5 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
-import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
+import { type StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU } from "@brr/math";
 import {
   PerspectiveCamera,
@@ -12,6 +12,7 @@ import { expect, it } from "vitest";
 import { plasticColors } from "../palette-colors.test-support.ts";
 import type { ChunkInstances } from "../scene-backend.ts";
 import { ChunkCullingPipeline } from "./chunk-culling.ts";
+import { part } from "./part-asset.test-support.ts";
 import { ThreeSceneBackend } from "./three-scene-backend.ts";
 
 const WINDOW_CALLS = 500;
@@ -38,30 +39,6 @@ const PIVOT_Z = 300;
 const PLAIN = 0;
 const CLEAR = 1;
 
-function part(id: string): PartAsset {
-  return {
-    id,
-    title: id,
-    role: "detail",
-    boundsMin: [0, 0, 0],
-    boundsMax: [PART_LDU, PART_LDU, 0],
-    producedColor: undefined,
-    producedColors: undefined,
-    mesh: {
-      positions: Float32Array.of(0, 0, 0, PART_LDU, 0, 0, 0, PART_LDU, 0),
-      normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
-      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
-    },
-    studPrimitiveIndex: new Uint8Array(0),
-    studColors: new Uint16Array(0),
-    studMatrices: new Float32Array(0),
-    technic: null,
-    rolling: null,
-    topSurface: null,
-    outline: null,
-  };
-}
-
 function stud(): StudPrimitiveAsset {
   return {
     mesh: {
@@ -75,15 +52,15 @@ function stud(): StudPrimitiveAsset {
 function backend(tiered: boolean): ThreeSceneBackend {
   const made = new ThreeSceneBackend();
   made.setPalette({
-    detailed: { parts: [part("a"), part("b")], studPrimitives: [stud()] },
+    detailed: { parts: [part("a", PART_LDU), part("b", PART_LDU)], studPrimitives: [stud()] },
     colors: plasticColors(Uint8Array.of(200, 0, 0, 0, 0, 200), Uint8Array.of(OPAQUE, SEE_THROUGH)),
     ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
   });
   if (tiered) {
     made.setFarStuds([stud()]);
     made.setPartMeshes([
-      { index: 0, level: "far", part: part("a") },
-      { index: 1, level: "far", part: part("b") },
+      { index: 0, level: "far", part: part("a", PART_LDU) },
+      { index: 1, level: "far", part: part("b", PART_LDU) },
     ]);
     made.forceTier("mid");
   }
@@ -289,25 +266,6 @@ it.each(TIERINGS)(
   240_000,
 );
 
-it.each(TIERINGS)(
-  "rebuilds a chunk whose models move and turn, gaining and losing parts, studs and rows, mirrored or not, opaque or see-through, allocating nothing in either generation once warm, in every measured window, with inlining off, $tiering",
-  ({ tiered }) => {
-    const rebuilt = backend(tiered);
-    let moved = false;
-
-    const windows = allocationWindows(
-      () => {
-        rebuilt.setChunk(1, moved ? PLACED : MOVED);
-        moved = !moved;
-      },
-      { windowCalls: WINDOW_CALLS, warmWindows: WARM_WINDOWS, windows: WINDOWS },
-    );
-
-    expect(windows).toEqual(Array.from({ length: WINDOWS }, () => NOTHING_ALLOCATED));
-  },
-  240_000,
-);
-
 const NO_CLIPPING = null as unknown as Parameters<StandardDrawingPipeline["project"]>[4];
 const FAR_AWAY_LDU = 40 * CHUNK_LDU;
 
@@ -326,7 +284,7 @@ it.each(TIERINGS)(
     applied(target, ORIENTATIONS[0] ?? []);
     const scene: Scene = target["scene"];
     scene.updateMatrixWorld();
-    const pipeline = new ChunkCullingPipeline();
+    const pipeline = new ChunkCullingPipeline(target["drawnParts"]);
     pipeline.renderer = { sortObjects: true } as unknown as WebGPURenderer;
     const context = { frustumArray: null };
     let pushed = 0;

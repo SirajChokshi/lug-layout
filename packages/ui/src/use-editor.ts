@@ -32,29 +32,42 @@ function sameChrome(shown: EditorSnapshot, next: EditorSnapshot): boolean {
 }
 
 function useKeptSnapshot(
-  editor: Pick<IEditor, "subscribe" | "snapshot">,
+  editor: Pick<IEditor, "subscribe" | "snapshot" | "versions" | "comparison">,
   same: (shown: EditorSnapshot, next: EditorSnapshot) => boolean,
 ): EditorSnapshot {
   const shown = useRef<EditorSnapshot | null>(null);
+  const shownVersions = useRef<IEditor["versions"] | null>(null);
+  const shownComparison = useRef<IEditor["comparison"]>(null);
   return useSyncExternalStore(
     (listener) => editor.subscribe(listener),
     () => {
       const next = editor.snapshot();
       const current = shown.current;
-      if (current !== null && (current === next || same(current, next))) {
+      if (
+        current !== null &&
+        shownVersions.current === editor.versions &&
+        shownComparison.current === editor.comparison &&
+        (current === next || same(current, next))
+      ) {
         return current;
       }
       shown.current = next;
+      shownVersions.current = editor.versions;
+      shownComparison.current = editor.comparison;
       return next;
     },
   );
 }
 
-export function useShellSnapshot(editor: Pick<IEditor, "subscribe" | "snapshot">): ShellSnapshot {
+export function useShellSnapshot(
+  editor: Pick<IEditor, "subscribe" | "snapshot" | "versions" | "comparison">,
+): ShellSnapshot {
   return useKeptSnapshot(editor, sameBesidesPointer);
 }
 
-export function useChromeSnapshot(editor: Pick<IEditor, "subscribe" | "snapshot">): EditorSnapshot {
+export function useChromeSnapshot(
+  editor: Pick<IEditor, "subscribe" | "snapshot" | "versions" | "comparison">,
+): EditorSnapshot {
   return useKeptSnapshot(editor, sameChrome);
 }
 

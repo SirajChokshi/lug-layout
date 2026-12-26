@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import {
   HALF_TURN_16,
@@ -6,7 +5,6 @@ import {
   ZETA16_ORDER,
   ZETA16_ZERO,
   addZeta16,
-  conjugateZeta16,
   normalizeHeading16,
   pose16,
   posesJoin16,
@@ -20,14 +18,8 @@ import {
   type Zeta16,
 } from "@brr/math";
 import { describe, expect, it } from "vitest";
-import { drawingKit, MAX_TURN_CURVES, type DrawingKit, type TurnSign } from "./drawing-kit.ts";
-import {
-  advance,
-  connectorPose,
-  layMoves,
-  type TrackMove,
-  type TrackPieceDef,
-} from "./track-pose.ts";
+import { MAX_TURN_CURVES, type DrawingKit, type TurnSign } from "./drawing-kit.ts";
+import { advance, connectorPose, layMoves, type TrackMove } from "./track-pose.ts";
 import {
   CLOSURE_BUDGET,
   solveClosure,
@@ -42,47 +34,9 @@ import {
   runOfMoves,
   type TrackRun,
 } from "./track-solver.ts";
+import { nineVolt } from "./nine-volt-kit.test-support.ts";
 
-interface GeometryEnd {
-  readonly fieldCertified: boolean;
-  readonly coefficients: ReadonlyArray<string> | null;
-  readonly headingSteps: number;
-}
-
-interface GeometryTrack {
-  readonly part: string;
-  readonly relative: ReadonlyArray<GeometryEnd>;
-}
-
-const GEOMETRY = new URL("../../../../docs/verified-facts/geometry.json", import.meta.url);
-const NINE_VOLT_STRAIGHT_AND_CURVE = ["74746", "74747"];
-
-function yUpPiece(track: GeometryTrack): TrackPieceDef {
-  return {
-    id: `ldraw:${track.part}`,
-    connectors: track.relative.map((end) => {
-      if (!end.fieldCertified || !end.coefficients) {
-        throw new Error(`${track.part} end is not certified`);
-      }
-      const ldrawFrame = zeta16(end.coefficients.map((c) => BigInt(c)));
-      return pose16(conjugateZeta16(ldrawFrame), -end.headingSteps);
-    }),
-  };
-}
-
-function nineVoltKit(): DrawingKit {
-  const geometry = JSON.parse(readFileSync(GEOMETRY, "utf8")) as {
-    readonly trackEnds: ReadonlyArray<GeometryTrack>;
-  };
-  const pieces = geometry.trackEnds
-    .filter((t) => NINE_VOLT_STRAIGHT_AND_CURVE.includes(t.part))
-    .map(yUpPiece);
-  const result = drawingKit(pieces);
-  if (result.kind !== "kit") throw new Error(result.reason);
-  return result.kit;
-}
-
-const kit = nineVoltKit();
+const { kit } = nineVolt();
 const PROPERTY_TIMEOUT_MS = 30_000;
 
 function seeded(seed: number): () => number {

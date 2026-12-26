@@ -6,18 +6,26 @@ import {
   EXACT_PARTS_ONLY,
   RealSetInputs,
   ownVsBuy,
+  partsLedger,
   plainBomCsv,
   rebrickableCsv,
   resolveLines,
+  sheetCopies,
+  withSheetCopies,
   type BomCounter,
+  type BudgetCost,
+  type PartsLedger,
   type BomLine,
   type CatalogBom,
+  type CatalogSystem,
   type Crosswalk,
   type OwnBuyLine,
   type OwnedEquivalents,
   type OwnedParts,
   type PlacementRegion,
+  type RepeatedModel,
   type ResolvedLine,
+  type SheetCopies,
   type StickerFold,
   type TableNeeds,
   type UncountedItem,
@@ -45,6 +53,7 @@ export interface LsynthInput {
   readonly colorName: string;
   readonly quantity: number;
   readonly segments: ReadonlyArray<BomLine>;
+  readonly unverified?: boolean;
 }
 
 export interface LsynthLine {
@@ -56,6 +65,7 @@ export interface LsynthLine {
   readonly colorName: string;
   readonly quantity: number;
   readonly segmentsNotCounted: number;
+  readonly unverified?: boolean;
 }
 
 export interface LsynthModel {
@@ -78,6 +88,7 @@ export function lsynthInputs(
     ldrawColor: line.ldrawColor,
     colorName: colorName(line.ldrawColor),
     quantity: line.count * placements,
+    ...(line.unverified ? { unverified: true } : {}),
     segments: line.segments.map((segment) => ({
       part: segment.partId,
       ldrawColor: segment.ldrawColor,
@@ -105,14 +116,21 @@ export interface BroughtModel {
   readonly quantity: number;
 }
 
+export interface BroughtTables {
+  readonly what: string;
+  readonly names: ReadonlyArray<string>;
+}
+
 export interface BomInput {
   readonly name: string;
+  readonly broughtTables?: ReadonlyArray<BroughtTables>;
   readonly brought?: ReadonlyArray<BroughtModel>;
   readonly layout?: string;
   readonly lod: BundleLod;
   readonly placements: number;
   readonly vehicles: number;
   readonly counter: BomCounter;
+  readonly repeated?: ReadonlyArray<RepeatedModel>;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly lsynth: ReadonlyArray<LsynthInput>;
   readonly unloaded: ReadonlyArray<UnloadedLine>;
@@ -201,10 +219,41 @@ export function notDrawnItems(
   });
 }
 
+export interface ItemParts {
+  readonly lines: ReadonlyArray<BomLine>;
+  readonly lsynth: ReadonlyArray<LsynthInput>;
+  readonly unresolved: number;
+  readonly singlePart: boolean;
+}
+
+export interface PlacedParts {
+  readonly lod: BundleLod;
+  readonly counts: ReadonlyMap<string, number>;
+  partsOf(holder: string): ItemParts;
+}
+
 export interface IBomSource {
   bomInput(scope: BomScope): BomInput;
   bomRevision(kind: BomScope["kind"]): string;
+  placedPartsRevision(): number;
+  placedParts(): PlacedParts;
+  itemParts(itemId: string): Promise<ItemParts | null>;
   bomWorld(): number;
+}
+
+export interface BudgetedItem {
+  readonly lines: ReadonlyArray<BomLine>;
+  readonly unresolved: number;
+  readonly singlePart: boolean;
+}
+
+export interface LibraryBudget {
+  itemParts(itemId: string): Promise<BudgetedItem | null>;
+  costOf(item: BudgetedItem): BudgetCost | null;
+}
+
+export interface LibraryBudgetLedger {
+  current(): Promise<LibraryBudget>;
 }
 
 export interface BomFiles {
@@ -218,10 +267,16 @@ export interface BomTotals {
   readonly lines: number;
 }
 
+interface ShopSheetCopies {
+  readonly rebrickable: SheetCopies;
+  readonly bricklink: SheetCopies;
+}
+
 export interface BillOfMaterials {
   readonly name: string;
   readonly scope: BomScope;
   readonly brought: ReadonlyArray<BroughtModel>;
+  readonly broughtTables: ReadonlyArray<BroughtTables>;
   readonly layout: string;
   readonly disclaimer: string;
   readonly lod: BundleLod;
@@ -230,7 +285,9 @@ export interface BillOfMaterials {
   readonly parts: number;
   readonly splitAssemblies: number;
   readonly splitParts: number;
+  readonly soldWhole: number;
   readonly ldraw: ReadonlyArray<BomLine>;
+  readonly sheetCopies: ShopSheetCopies;
   readonly listed: BomTotals;
   readonly uncounted: ReadonlyArray<UncountedItem>;
   readonly notCounted: ReadonlyArray<UncountedItem>;
@@ -272,20 +329,25 @@ export interface OwnVsBuyReport {
   readonly inFiles: ToBuyCounts;
   readonly leftOut: ToBuyLeftOut;
   readonly folded: ToBuyFolds;
+  readonly soldWhole: number;
   readonly plainParts: number;
   readonly unmatched: number;
   readonly custom: number;
   readonly unknown: ReadonlyArray<UnknownOwnedPart>;
+  readonly equivalentsRead: boolean;
   readonly shortfall: BomFiles;
 }
 
 export interface IBomService {
   billOfMaterials(source: IBomSource, scope: BomScope): Promise<BillOfMaterials>;
   ownVsBuy(bom: BillOfMaterials, owned: OwnedParts): Promise<OwnVsBuyReport>;
+  libraryBudget(source: IBomSource, owned: OwnedParts): LibraryBudgetLedger;
 }
 
 const NOTHING_UNCOUNTED: ReadonlyArray<UncountedItem> = [];
 const NOTHING_BROUGHT: ReadonlyArray<BroughtModel> = [];
+const NO_TABLES_BROUGHT: ReadonlyArray<BroughtTables> = [];
+const NOTHING_REPEATED: ReadonlyArray<RepeatedModel> = [];
 
 function lineKey(part: string, ldrawColor: number): string {
   return `${part}\u0000${ldrawColor}`;
@@ -391,13 +453,15 @@ function totalsOf(lines: ReadonlyArray<BomLine>): BomTotals {
 }
 
 function lsynthUncounted(line: LsynthLine): UncountedItem {
+  const left = line.segmentsNotCounted;
+  const segments = left === 1 ? "1 segment isn't" : `${left} segments aren't`;
   return {
     source: line.source,
     item: line.label,
     ldrawColor: line.ldrawColor,
     quantity: line.quantity,
     why: "lsynth",
-    reason: `LSynth hose or string, listed once rather than per segment: its ${line.segmentsNotCounted} segments aren't counted`,
+    reason: `LSynth hose or string, listed once rather than per segment: its ${segments} counted`,
   };
 }
 
@@ -427,21 +491,44 @@ function splitAssemblies(ldraw: ReadonlyArray<BomLine>, crosswalk: Crosswalk): n
   return assemblies;
 }
 
+interface ShopLines {
+  readonly rebrickable: ReadonlyArray<ResolvedLine>;
+  readonly bricklink: ReadonlyArray<ResolvedLine>;
+}
+
+function foldedAway({ folded }: CatalogBom): number {
+  return folded.stickers - folded.sheets;
+}
+
+function soldWholeOnBrickLink(rebrickable: CatalogBom, bricklink: CatalogBom): number {
+  const foldDifference =
+    bricklink.folded.stickers === 0 ? 0 : foldedAway(bricklink) - foldedAway(rebrickable);
+  return (
+    buyable(rebrickable) +
+    quantityOf(rebrickable.custom) -
+    (buyable(bricklink) + quantityOf(bricklink.custom)) -
+    foldDifference
+  );
+}
+
 function catalogViews(
-  resolved: ReadonlyArray<ResolvedLine>,
+  lines: ShopLines,
+  copies: ShopSheetCopies,
   uncounted: ReadonlyArray<UncountedItem>,
   crosswalk: Crosswalk,
   disclaimer: string,
 ): Pick<BillOfMaterials, "rebrickable" | "bricklink" | "files"> {
-  const rebrickable = catalogOf(resolved, crosswalk, "rebrickable");
-  const bricklink = catalogOf(resolved, crosswalk, "bricklink");
+  const viewFor = (system: CatalogSystem) =>
+    withSheetCopies(catalogOf(lines[system], crosswalk, system), copies[system], crosswalk);
+  const rebrickable = viewFor("rebrickable");
+  const bricklink = viewFor("bricklink");
   return {
     rebrickable,
     bricklink,
     files: {
       rebrickableCsv: rebrickableCsv(rebrickable.lines),
       brickLinkXml: brickLinkWantedListXml(bricklink.lines, disclaimer),
-      plainCsv: plainBomCsv(resolved, crosswalk, uncounted, disclaimer),
+      plainCsv: plainBomCsv(lines.rebrickable, crosswalk, uncounted, disclaimer),
     },
   };
 }
@@ -488,11 +575,21 @@ export class BomService implements IBomService {
       ...leftOutItems(input.leftOut),
     ];
     const listed = totalsOf(ldraw);
-    const resolved = resolveLines(ldraw, crosswalk);
+    const resolved: ShopLines = {
+      rebrickable: resolveLines(ldraw, crosswalk, "rebrickable"),
+      bricklink: resolveLines(ldraw, crosswalk, "bricklink"),
+    };
+    const repeated = input.repeated ?? NOTHING_REPEATED;
+    const copies: ShopSheetCopies = {
+      rebrickable: sheetCopies(repeated, crosswalk, "rebrickable"),
+      bricklink: sheetCopies(repeated, crosswalk, "bricklink"),
+    };
+    const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer);
     return {
       name: input.name,
       scope,
       brought: input.brought ?? NOTHING_BROUGHT,
+      broughtTables: input.broughtTables ?? NO_TABLES_BROUGHT,
       layout: input.layout ?? input.name,
       disclaimer,
       lod: input.lod,
@@ -500,8 +597,10 @@ export class BomService implements IBomService {
       vehicles: input.vehicles,
       parts: listed.parts,
       splitAssemblies: splitAssemblies(ldraw, crosswalk),
-      splitParts: quantityOf(resolved) - listed.parts,
+      splitParts: quantityOf(resolved.rebrickable) - listed.parts,
+      soldWhole: soldWholeOnBrickLink(views.rebrickable, views.bricklink),
       ldraw,
+      sheetCopies: copies,
       listed,
       uncounted: input.uncounted,
       notCounted,
@@ -511,15 +610,101 @@ export class BomService implements IBomService {
       shopping: shoppingWithoutSegments(input.shopping, lsynth, removed),
       tables: input.tables,
       names: input.names,
-      ...catalogViews(resolved, notCounted, crosswalk, disclaimer),
+      ...views,
+    };
+  }
+
+  libraryBudget(source: IBomSource, owned: OwnedParts): LibraryBudgetLedger {
+    const counted = new Map<
+      string,
+      { readonly count: number; readonly lines: ReadonlyArray<ResolvedLine> }
+    >();
+    const holderLines = new WeakMap<ItemParts, ReadonlyArray<ResolvedLine>>();
+    let loaded: Promise<{
+      readonly crosswalk: Crosswalk;
+      readonly ledger: PartsLedger;
+    }> | null = null;
+    const start = (lod: BundleLod) =>
+      (loaded ??= this.crosswalkOf(lod).then(async ({ crosswalk }) => {
+        const equivalents = await this.equivalentsOf(lod, crosswalk).catch(() => EXACT_PARTS_ONLY);
+        return { crosswalk, ledger: partsLedger(crosswalk, owned, equivalents) };
+      }));
+    const itemParts = async (itemId: string): Promise<BudgetedItem | null> => {
+      const item = await source.itemParts(itemId);
+      if (!item || !loaded) return null;
+      const { crosswalk } = await loaded;
+      return {
+        lines: withoutLsynthSegments(item.lines, item.lsynth, crosswalk).lines,
+        unresolved: item.unresolved,
+        singlePart: item.singlePart,
+      };
+    };
+    return {
+      current: async () => {
+        const placed = source.placedParts();
+        const { crosswalk, ledger } = await start(placed.lod);
+        const holdersOf = (holder: string): ReadonlyArray<ResolvedLine> => {
+          const parts = placed.partsOf(holder);
+          const known = holderLines.get(parts);
+          if (known) return known;
+          const { lines, lsynth } = parts;
+          const resolved = resolveLines(
+            withoutLsynthSegments(lines, lsynth, crosswalk).lines,
+            crosswalk,
+          );
+          holderLines.set(parts, resolved);
+          return resolved;
+        };
+        for (const [holder, count] of placed.counts) {
+          const before = counted.get(holder);
+          const lines = holdersOf(holder);
+          if (before?.lines === lines) {
+            if (before.count !== count) {
+              ledger.use(lines, count - before.count);
+              counted.set(holder, { count, lines });
+            }
+            continue;
+          }
+          if (before) ledger.use(before.lines, -before.count);
+          ledger.use(lines, count);
+          counted.set(holder, { count, lines });
+        }
+        for (const [holder, before] of counted) {
+          if (placed.counts.has(holder)) continue;
+          ledger.use(before.lines, -before.count);
+          counted.delete(holder);
+        }
+        const budget = ledger.budget();
+        return {
+          itemParts,
+          costOf: (item) =>
+            budget.costOf(resolveLines(item.lines, crosswalk), item.unresolved, item.singlePart),
+        };
+      },
     };
   }
 
   async ownVsBuy(bom: BillOfMaterials, owned: OwnedParts): Promise<OwnVsBuyReport> {
     const { crosswalk, disclaimer } = await this.crosswalkOf(bom.lod);
-    const equivalents = await this.equivalentsOf(bom.lod, crosswalk);
-    const compared = ownVsBuy(resolveLines(bom.ldraw, crosswalk), crosswalk, owned, equivalents);
-    const shortfall = catalogViews(compared.shortfall, NOTHING_UNCOUNTED, crosswalk, disclaimer);
+    const read = await this.equivalentsOf(bom.lod, crosswalk).catch(() => null);
+    const equivalents = read ?? EXACT_PARTS_ONLY;
+    const comparedFor = (system: CatalogSystem) =>
+      ownVsBuy(
+        resolveLines(bom.ldraw, crosswalk, system),
+        crosswalk,
+        owned,
+        equivalents,
+        bom.sheetCopies[system],
+      );
+    const compared = comparedFor("rebrickable");
+    const onBrickLink = comparedFor("bricklink");
+    const shortfall = catalogViews(
+      { rebrickable: compared.shortfall, bricklink: onBrickLink.shortfall },
+      { rebrickable: compared.sheetsShort, bricklink: onBrickLink.sheetsShort },
+      NOTHING_UNCOUNTED,
+      crosswalk,
+      disclaimer,
+    );
     const buy = buyable(shortfall.rebrickable);
     return {
       lines: compared.lines,
@@ -537,10 +722,12 @@ export class BomService implements IBomService {
         rebrickable: shortfall.rebrickable.folded,
         bricklink: shortfall.bricklink.folded,
       },
+      soldWhole: soldWholeOnBrickLink(shortfall.rebrickable, shortfall.bricklink),
       plainParts: compared.buy,
       unmatched: compared.unmatched,
       custom: compared.custom,
       unknown: compared.unknown,
+      equivalentsRead: read !== null,
       shortfall: shortfall.files,
     };
   }

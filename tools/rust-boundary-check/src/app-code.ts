@@ -76,12 +76,12 @@ const APP_WORDS: ReadonlySet<string> = new Set([
   "planglyph",
   "planglyphs",
 ]);
-const VERB_OBJECT = /ed$/u;
+const TRACK_VERB_OBJECT = "visited";
 const IDENTIFIER = /[A-Za-z0-9_]+/gu;
 const WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/gu;
 const TRACK_IDIOM = /\b(?:keeps?|keeping|kept|lose|loses|losing|lost)\s+track\b|\btrack\s+of\b/giu;
 const ATTRIBUTE_OPEN = /#!?\s*\[/gu;
-const INCLUDE_DATA = /\binclude_(?:str|bytes)\s*!\s*\(\s*/gu;
+const INCLUDE_DATA = /\binclude_(?:str|bytes)\s*!\s*[([{]\s*/gu;
 
 const LDRAW_ID = /\bldraw:[A-Za-z0-9][^\s"',;)\]}]*/gu;
 const DAT_NAME = /[A-Za-z0-9_#\-./\\]*[A-Za-z0-9_#-]\.dat\b/giu;
@@ -109,7 +109,7 @@ function appWordsIn(text: string): ReadonlyArray<string> {
     words.forEach((word, i) => {
       const next = words[i + 1];
       if (next !== undefined && APP_WORDS.has(`${word}${next}`)) found.add(`${word}${next}`);
-      const verb = word === "track" && next !== undefined && VERB_OBJECT.test(next);
+      const verb = word === "track" && next === TRACK_VERB_OBJECT;
       if (APP_WORDS.has(word) && !verb) found.add(word);
     });
   }

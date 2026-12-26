@@ -7,6 +7,7 @@ import {
   type NoteEntry,
   type NoteState,
 } from "./note-state.ts";
+import { lcg } from "../random.test-support.ts";
 
 const COTTAGE: PlacementRecordV1 = {
   ref: "import:aa",
@@ -29,14 +30,6 @@ const ZONE: NoteRecordV2 = {
     [200, 200],
   ],
 };
-
-function lcg(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state;
-  };
-}
 
 function ruler(index: number, from: RulerNoteV2["from"], to: RulerNoteV2["to"]): RulerNoteV2 {
   return { kind: "ruler", index, layer: 1, from, to, color: "#ff0000" };

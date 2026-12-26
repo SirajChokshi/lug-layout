@@ -1,11 +1,18 @@
-import type { IssueSeverity, PlanIssue, PlanRuleId } from "@brr/domain";
+import { realElementPairs, type IssueSeverity, type PlanIssue } from "@brr/domain";
 
 export interface PlacementIssue {
   readonly severity: IssueSeverity;
   readonly rules: ReadonlyArray<string>;
 }
 
-export function issueLabel(rule: PlanRuleId, severity: IssueSeverity): string {
+function pairsText(issue: PlanIssue): string {
+  const pairs = realElementPairs(issue);
+  if (pairs === null) return "part and colour pairs";
+  return pairs === 1 ? "1 part and colour pair" : `${pairs} part and colour pairs`;
+}
+
+function issueLabel(issue: PlanIssue): string {
+  const { rule, severity } = issue;
   switch (rule) {
     case "footprint":
       return "room and tables";
@@ -32,9 +39,9 @@ export function issueLabel(rule: PlanRuleId, severity: IssueSeverity): string {
     case "bomMapping":
       return "no catalog id";
     case "realElements":
-      return "never made in that colour";
+      return `${pairsText(issue)} never produced`;
     case "realElementsUnverifiable":
-      return "colour can't be checked";
+      return `${pairsText(issue)} can't be checked`;
     case "unchecked":
       return "not checked";
     case "unloaded":
@@ -81,7 +88,7 @@ export function placementIssues(
   for (const issue of issues) {
     const mark: PlacementIssue = {
       severity: issue.severity,
-      rules: [issueLabel(issue.rule, issue.severity)],
+      rules: [issueLabel(issue)],
     };
     for (const placement of issue.placements) {
       const key = keyOf(placement);

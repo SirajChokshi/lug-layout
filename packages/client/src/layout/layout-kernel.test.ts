@@ -1,4 +1,12 @@
-import { LAYOUT_IMPORTS, LAYOUT_PROTOCOL, LayoutKernel, SnapShapes } from "@brr/domain";
+import {
+  FOOTPRINT_SEGMENT_FLOATS,
+  FootprintColumns,
+  KernelChanges,
+  LAYOUT_IMPORTS,
+  LAYOUT_PROTOCOL,
+  LayoutKernel,
+  SnapShapes,
+} from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
@@ -170,6 +178,7 @@ describe("the brick-layout module through its driver", () => {
         }
         return loaded;
       },
+      separate: kernel,
     });
     const engine = container.get(LAYOUT_KERNEL_INSTALLER);
     const states = [];
@@ -180,5 +189,44 @@ describe("the brick-layout module through its driver", () => {
       loads: 2,
       kernel: true,
     });
+  });
+
+  it("compares a held layout with the current one, marking a turned and moved model, a removed field piece and an added model", async () => {
+    const layout = await kernel();
+    const side = new FootprintColumns();
+    side.reset();
+    side.lattice(1, 0, 0, 0, 0, -10, -20, 10, 20);
+    side.field(9, [4n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], 4, 0, 0, 1_000_000, [
+      [
+        [-60_000_000, 0],
+        [60_000_000, 0],
+        [60_000_000, 320_000_000],
+      ],
+    ]);
+    layout.holdFootprints(side);
+    side.reset();
+    side.lattice(1, 120, 0, 0, 1, -10, -20, 10, 20);
+    side.lattice(2, 0, 200, 0, 0, -10, -20, 10, 20);
+    const changes = new KernelChanges();
+    layout.compareFootprints(side, -4, changes);
+    expect([changes.added, changes.removed, changes.moved]).toEqual([1, 1, 1]);
+    const segments = Array.from({ length: changes.segmentCount }, (_, k) =>
+      Array.from(
+        changes.segments.slice(FOOTPRINT_SEGMENT_FLOATS * k, FOOTPRINT_SEGMENT_FLOATS * (k + 1)),
+      ).map((value) => Math.round(value)),
+    );
+    expect(segments.filter(([kind]) => kind === 1)).toEqual([
+      [1, 80, -4, -60, 80, -4, 60],
+      [1, 80, -4, 60, -240, -4, 60],
+      [1, -240, -4, 60, 80, -4, -60],
+    ]);
+    expect(segments.filter(([kind]) => kind === 2).at(-1)).toEqual([2, 0, -4, 0, 120, -4, 0]);
+    side.reset();
+    side.lattice(1, 120, 0, 0, 1, -10, -20, 10, 20);
+    side.lattice(1, 140, 0, 0, 0, -10, -20, 10, 20);
+    const twins = new KernelChanges();
+    layout.compareFootprints(side, -4, twins);
+    expect([twins.added, twins.removed, twins.moved]).toEqual([2, 2, 0]);
+    layout.releaseFootprints();
   });
 });

@@ -1,0 +1,9 @@
+0 My track across a seam with a turned spur
+0 Name: my-seam-run-and-turned-spur.ldr
+0 Author: Brick Railroad tests
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 15 -700 -8 0 1 0 0 0 1 0 0 0 1 3022.dat
+1 0 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 0 320 0 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 0 -1512.345 0 287.654 0.924 0 0.383 0 1 0 -0.383 0 0.924 74746.dat
+1 0 -1216.704 0 165.195 0.924 0 0.383 0 1 0 -0.383 0 0.924 74746.dat

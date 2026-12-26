@@ -1,6 +1,8 @@
+import { outlineLiesOn } from "../kernel-track-plan.ts";
+import { addRunIssues, runScene, type CarriedRuns } from "./carried-runs.ts";
+import { NO_COVERAGE_KERNEL, type CoverageKernel } from "../kernel-cover.ts";
 import { rectsOverlap, type LduRect, type PlanRegion } from "./plan-region.ts";
 import { RECT_FLOATS } from "./plan-shape.ts";
-import { tableEdgesOf } from "./plan-table-edges.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import {
   FACT_CUSTOM_PARTS,
@@ -15,8 +17,8 @@ import {
   FACT_UNMAPPED_REBRICKABLE,
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
+  FACT_SET_DRAWN_NEVER_PRODUCED,
   FLAG_ROAD_PART_SKIPPED,
-  FLAG_TRACK_OFF_GRID,
   FLAG_UNMEASURED,
   copyFacts,
   type PlacementFacts,
@@ -98,7 +100,6 @@ export interface PlanContents {
   readonly seams: number;
   readonly roadCells: number;
   readonly roadPartSkippedModels: number;
-  readonly offGridTrackModels: number;
   readonly trackOverRoad: number;
   readonly unmeasured: number;
   readonly reachMeasured: boolean;
@@ -108,7 +109,7 @@ export interface PlanContents {
 }
 
 const BOM_SUMS = 2;
-const SANDBOX = regionContext(SANDBOX_REGION);
+const SANDBOX = regionContext(SANDBOX_REGION, NO_COVERAGE_KERNEL);
 const NO_ISSUES: ReadonlyArray<PlanIssue> = [];
 
 function asWarning(issue: PlanIssue): PlanIssue {
@@ -198,7 +199,6 @@ class RegionState {
   trackCarriers = 0;
   raisedTrack = 0;
   roadPartSkippedModels = 0;
-  offGridTrackModels = 0;
   readonly seams = new Int32Array(SEAM_TALLY_INTS);
   ctx: PlanRegionContext;
   private cached: ReadonlyArray<PlanIssue> = [];
@@ -236,7 +236,6 @@ class RegionState {
     this.trackCarriers = 0;
     this.raisedTrack = 0;
     this.roadPartSkippedModels = 0;
-    this.offGridTrackModels = 0;
     this.seams.fill(0);
   }
 
@@ -255,8 +254,6 @@ class RegionState {
     this.raisedTrack += sign * (rows.raisedPieces[row] ?? 0);
     if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_ROAD_PART_SKIPPED) !== 0)
       this.roadPartSkippedModels += sign;
-    if (((facts[at + FACT_FLAGS] ?? 0) & FLAG_TRACK_OFF_GRID) !== 0)
-      this.offGridTrackModels += sign;
   }
 
   contents(): Omit<
@@ -274,7 +271,6 @@ class RegionState {
       seams: this.ctx.seams.pairs.length,
       roadCells: this.roadJoined + this.roadMismatched,
       roadPartSkippedModels: this.roadPartSkippedModels,
-      offGridTrackModels: this.offGridTrackModels,
       unmeasured: this.unmeasured,
       reachMeasured: this.ctx.reach !== null,
     };
@@ -323,7 +319,10 @@ class RegionState {
         continue;
       }
       const before = issues.length;
-      placementIssues(this.ctx, placementOf(rows, row, runOf(row), connections, describe), issues);
+      const placement = placementOf(rows, row, runOf(row), connections, describe);
+      runScene(this.ctx);
+      placementIssues(this.ctx, placement, issues);
+      addRunIssues(this.ctx, placement, issues);
       if (rows.segment[row] !== TRACK_SEGMENT || (rows.outline[row] ?? null) === null) continue;
       for (let k = before; k < issues.length; k++) {
         if (issues[k]?.rule !== "trackSeam") continue;
@@ -372,7 +371,10 @@ class RegionState {
     const known = this.rowIssues.get(row);
     if (known?.written === written) return known;
     const issues: PlanIssue[] = [];
-    placementIssues(this.ctx, placementOf(rows, row, null, connections, describe), issues);
+    const placement = placementOf(rows, row, null, connections, describe);
+    runScene(this.ctx);
+    placementIssues(this.ctx, placement, issues);
+    addRunIssues(this.ctx, placement, issues);
     return { issues, written };
   }
 }
@@ -399,6 +401,7 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
     unmappedRebrickable: facts[at + FACT_UNMAPPED_REBRICKABLE] ?? 0,
     unmappedBrickLink: facts[at + FACT_UNMAPPED_BRICKLINK] ?? 0,
     neverProduced: facts[at + FACT_NEVER_PRODUCED] ?? 0,
+    setDrawnNeverProduced: facts[at + FACT_SET_DRAWN_NEVER_PRODUCED] ?? 0,
     explainedNeverProduced: facts[at + FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
     unverifiableElements: facts[at + FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
   };
@@ -508,13 +511,18 @@ function sameMatches(a: Uint8Array, b: Uint8Array, count: number): boolean {
   return true;
 }
 
-function trackLiesOn(outline: TrackOutline, surface: LduRect): boolean {
-  const table = Float64Array.of(surface.minX, surface.minZ, surface.maxX, surface.maxZ);
-  if (!outline.meetsOpenRect(table, 0)) return false;
-  return !tableEdgesOf(surface).some(({ axis, line, from, to, outward }) => {
-    const facing = outline.endFacingOff(Float64Array.of(axis, line, from, to), 0);
-    return facing !== 0 && facing !== outward;
-  });
+const liesOnTable = new Float64Array(RECT_FLOATS);
+
+function trackLiesOn(
+  engine: PlanRegionContext["coverage"],
+  outline: TrackOutline,
+  surface: LduRect,
+): boolean {
+  liesOnTable[0] = surface.minX;
+  liesOnTable[1] = surface.minZ;
+  liesOnTable[2] = surface.maxX;
+  liesOnTable[3] = surface.maxZ;
+  return outlineLiesOn(engine, outline, liesOnTable);
 }
 
 export class PlanEvaluation {
@@ -564,7 +572,10 @@ export class PlanEvaluation {
   private unloaded: ReadonlyArray<UnloadedPoint> = [];
   private leftOut: ReadonlyArray<UnloadedPoint> = [];
 
-  constructor() {
+  private kernel: CoverageKernel;
+
+  constructor(kernel: CoverageKernel) {
+    this.kernel = kernel;
     this.fit();
   }
 
@@ -601,7 +612,7 @@ export class PlanEvaluation {
       .tables.filter(
         ({ surface }) =>
           footing.some((rect) => rectsOverlap(rect, surface)) ||
-          tracks.some((track) => trackLiesOn(track, surface)),
+          tracks.some((track) => trackLiesOn(this.context(region).coverage, track, surface)),
       )
       .map((table) => table.id);
   }
@@ -859,11 +870,18 @@ export class PlanEvaluation {
       if (row === NO_ROW) throw new Error("plan delta removes a row that isn't there");
       this.removeRow(row);
     }
-    for (let e = 0; e < delta.writeCount; e++) {
-      if (delta.writeKind[e] === WRITE_ADD) this.addRow(delta, e);
-    }
-    for (let e = 0; e < delta.writeCount; e++) {
-      if (delta.writeKind[e] === WRITE_UPDATE) this.updateRow(delta, e);
+    const batched = delta.writeCount > 1 && this.regions.length > 0;
+    if (!batched) this.scratch.dropPrefetch();
+    try {
+      if (batched) this.scratch.prefetchDelta(this.regions, this.rows, delta);
+      for (let e = 0; e < delta.writeCount; e++) {
+        if (delta.writeKind[e] === WRITE_ADD) this.addRow(delta, e);
+      }
+      for (let e = 0; e < delta.writeCount; e++) {
+        if (delta.writeKind[e] === WRITE_UPDATE) this.updateRow(delta, e);
+      }
+    } finally {
+      if (batched) this.scratch.dropPrefetch();
     }
     this.bumpChangedBomSums();
     if (delta.trackIssuesWritten) this.replaceTrackIssues(delta.trackIssues);
@@ -1141,7 +1159,7 @@ export class PlanEvaluation {
   }
 
   addRegion(region: PlanRegion): void {
-    const state = new RegionState(regionContext(region), this.capacity);
+    const state = new RegionState(regionContext(region, this.kernel), this.capacity);
     this.regions.push(state);
     if (this.before.length < this.regions.length)
       this.before = new Uint32Array(this.before.length * 2);
@@ -1156,7 +1174,7 @@ export class PlanEvaluation {
     const state = this.state(index);
     this.withdrawRegion(state);
     this.withdrawTrack(state);
-    state.ctx = regionContext(region);
+    state.ctx = regionContext(region, this.kernel);
     this.evaluateRegion(state);
     this.evaluateTrack(state);
     this.rebuildLists(state);
@@ -1166,7 +1184,7 @@ export class PlanEvaluation {
 
   renameRegion(index: number, region: PlanRegion): void {
     const state = this.state(index);
-    state.ctx = regionContext(region);
+    state.ctx = regionContext(region, this.kernel);
     state.issueVersion++;
     this.version++;
   }
@@ -1375,6 +1393,7 @@ export class PlanEvaluation {
     const row = this.rows.add(segment, source, delta.writeRank[entry] ?? source);
     this.fit();
     this.copyRow(delta, entry, row);
+    this.scratch.deltaEntryOf(row, entry, this.rows.box);
     const held = this.unsupportedOf(segment, source);
     if (held !== HELD) {
       this.rows.unsupported[row] = held;
@@ -1448,6 +1467,7 @@ export class PlanEvaluation {
     if (row === NO_ROW) throw new Error("plan delta updates a row that isn't there");
     const wasUnreadable = this.beginRewrite(row);
     this.copyRow(delta, entry, row);
+    this.scratch.deltaEntryOf(row, entry, this.rows.box);
     this.endRewrite(row, wasUnreadable);
   }
 
@@ -1517,8 +1537,41 @@ export class PlanEvaluation {
     if (regionsIn === 0) this.sandboxCount++;
   }
 
+  recountRuns(): boolean {
+    let changed = false;
+    for (let row = this.rows.first(); row !== NO_ROW; row = this.rows.after(row)) {
+      if ((this.rows.carried[row] ?? null)?.runs == null) continue;
+      const wasUnreadable = this.beginRewrite(row);
+      this.endRewrite(row, wasUnreadable);
+      changed = true;
+    }
+    if (changed) this.version++;
+    return changed;
+  }
+
+  pendingRuns(): number {
+    let pending = 0;
+    for (let row = this.rows.first(); row !== NO_ROW; row = this.rows.after(row)) {
+      const runs = (this.rows.carried[row] ?? null)?.runs as CarriedRuns | null | undefined;
+      if (!runs) continue;
+      for (const state of this.regions) {
+        if (state.inside[row] !== 1) continue;
+        if (runs.lookup === null || runs.lookup.verdict(runScene(state.ctx), []) === null)
+          pending++;
+      }
+    }
+    return pending;
+  }
+
   private issueCountOf(state: RegionState, row: number): number {
-    return placementIssueCount(state.ctx, this.rows, row, this.scratch);
+    const count = placementIssueCount(state.ctx, this.rows, row, this.scratch);
+    if ((this.rows.carried[row] ?? null)?.runs == null) return count;
+    const placement = placementOf(this.rows, row, null, null, null);
+    const issues: PlanIssue[] = [];
+    placementIssues(state.ctx, placement, issues);
+    const exact = issues.length;
+    addRunIssues(state.ctx, placement, issues);
+    return count + issues.length - exact;
   }
 
   private withdraw(row: number): void {
@@ -1544,21 +1597,26 @@ export class PlanEvaluation {
   private evaluateRegion(state: RegionState): void {
     const rows = this.rows;
     const box = rows.box;
-    for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
-      if (rows.boxState[row] === BOX_PLAN_UNREADABLE) continue;
-      const at = row * BOX_STRIDE;
-      if (!placementInside(state.ctx, box, at)) continue;
-      state.inside[row] = 1;
-      state.insideCount++;
-      state.addSums(rows, row, 1);
-      const regionsIn = this.regionsIn[row] ?? 0;
-      if (regionsIn === 0) this.sandboxCount--;
-      this.regionsIn[row] = regionsIn + 1;
-      const count = this.issueCountOf(state, row);
-      if (count === 0) continue;
-      state.issues[row] = count;
-      state.rowIssueCount += count;
-      this.flagged[row] = (this.flagged[row] ?? 0) + count;
+    try {
+      this.scratch.prefetch(state.ctx, rows);
+      for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
+        if (rows.boxState[row] === BOX_PLAN_UNREADABLE) continue;
+        const at = row * BOX_STRIDE;
+        if (!placementInside(state.ctx, box, at)) continue;
+        state.inside[row] = 1;
+        state.insideCount++;
+        state.addSums(rows, row, 1);
+        const regionsIn = this.regionsIn[row] ?? 0;
+        if (regionsIn === 0) this.sandboxCount--;
+        this.regionsIn[row] = regionsIn + 1;
+        const count = this.issueCountOf(state, row);
+        if (count === 0) continue;
+        state.issues[row] = count;
+        state.rowIssueCount += count;
+        this.flagged[row] = (this.flagged[row] ?? 0) + count;
+      }
+    } finally {
+      this.scratch.dropPrefetch();
     }
   }
 

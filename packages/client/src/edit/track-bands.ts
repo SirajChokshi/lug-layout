@@ -50,6 +50,8 @@ interface LayerOutlines {
   readonly outlines: Array<Float64Array | null>;
 }
 
+export type FieldClearing = (field: DragField, yPlates: number) => void;
+
 export interface LayingBand {
   readonly field: DragField;
   readonly obstacles: TrackObstacles;
@@ -136,7 +138,14 @@ export class TrackBands {
     private readonly pieces: BandPieces,
     private readonly range: readonly [number, number],
     private readonly supportedOn: (seats: StudSeats) => SupportedPiece,
+    private readonly adopt: (field: DragField) => void = () => undefined,
   ) {}
+
+  private adopted(field: DragField): DragField {
+    field.adopt = this.adopt;
+    this.adopt(field);
+    return field;
+  }
 
   private readonly pieceName = (placement: number): string | null => this.pieces.name(placement);
 
@@ -176,7 +185,9 @@ export class TrackBands {
         this.pieces,
         [this.range[0], this.range[1] + headLdu],
         this.supportedOn,
+        this.adopt,
       );
+      bands.clearing = (field, yPlates) => this.clearing?.(field, yPlates);
       bands.source = (lowPlates, highPlates, reach) =>
         this.source(lowPlates, highPlates, reach, headLdu);
       this.taller.set(headLdu, bands);
@@ -192,6 +203,8 @@ export class TrackBands {
     return this.range[1] + highPlates * PLATE_LDU;
   }
 
+  clearing: FieldClearing | null = null;
+
   laying(lowPlates: number, highPlates: number): LayingBand {
     const slots = this.layingBands.get(lowPlates, highPlates);
     if (slots && slots.last.cachedAt === this.changes) return slots.last.band;
@@ -202,7 +215,7 @@ export class TrackBands {
       if (kept) return kept.band;
     }
     const built: BuiltBand = {
-      band: this.bandOf(support, outlines),
+      band: this.clearedBand(support, outlines, lowPlates),
       support,
       outlines,
       cachedAt: this.changes,
@@ -234,9 +247,10 @@ export class TrackBands {
     const known = this.reachedBands.get(lowPlates, highPlates);
     if (known?.reach.covers(planBoxes)) return known.band;
     const reach = known ? known.reach.with(planBoxes) : PlanReach.of(planBoxes);
-    const band = this.bandOf(
+    const band = this.clearedBand(
       this.source(lowPlates, highPlates, reach),
       this.sharingHeight(lowPlates, highPlates),
+      lowPlates,
     );
     this.reachedBands.set(lowPlates, highPlates, { reach, band });
     return band;
@@ -246,6 +260,16 @@ export class TrackBands {
     return this.bandOf(support, NO_SHARED_OUTLINES);
   }
 
+  private clearedBand(
+    support: SupportBand,
+    outlines: SharingOutlines,
+    yPlates: number,
+  ): LayingBand {
+    const band = this.bandOf(support, outlines);
+    this.clearing?.(band.field, yPlates);
+    return band;
+  }
+
   private bandOf({ obstacles, pending }: SupportBand, outlines: SharingOutlines): LayingBand {
     const field = new DragField(
       outlines,
@@ -253,6 +277,8 @@ export class TrackBands {
       this.supportedOn(obstacles.seats),
       this.pieceName,
     );
+    field.adopt = this.adopt;
+    this.adopt(field);
     return { field, obstacles, seats: obstacles.seats, pending };
   }
 
@@ -260,7 +286,9 @@ export class TrackBands {
     const known = this.solidBands.get(lowPlates, highPlates);
     if (known) return known;
     const outlines = this.sharingHeight(lowPlates, highPlates);
-    const field = new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName);
+    const field = this.adopted(
+      new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
+    );
     this.solidBands.set(lowPlates, highPlates, field);
     return field;
   }
@@ -305,7 +333,9 @@ export class TrackBands {
     }
     const layers = [...groups.values()].map(
       ({ bottomLdu, topLdu, exact, outlines }): SolidLayer => ({
-        field: new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
+        field: this.adopted(
+          new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
+        ),
         bottomLdu,
         topLdu,
         exact,
