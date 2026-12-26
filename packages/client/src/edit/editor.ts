@@ -7435,35 +7435,40 @@ export class Editor implements IEditor, IEditedWorld {
     const drawing = this.trackWorld.drawing();
     const revision = drawing?.laidSetsRevision ?? NO_LAID_DRAWING_REVISION;
     if (drawing === this.syncedLaidDrawing && revision === this.syncedLaidRevision) return;
+    const sets = drawing?.laidConnectorSets() ?? NO_LAID_SETS;
+    if (sets !== this.syncedLaidSets) {
+      const wanted = new Set(sets.map((set) => set.key));
+      let supportChanged = false;
+      try {
+        for (const [key, fixed] of this.laidSets) {
+          if (wanted.has(key)) continue;
+          this.search.removeFixed(fixed.owner);
+          this.releaseLaidOwner(fixed.owner);
+          this.laidSets.delete(key);
+          if (fixed.supports) {
+            this.facts.noteSupportChanged(fixed.supports);
+            supportChanged = true;
+          }
+        }
+        for (const set of sets) {
+          if (this.laidSets.has(set.key)) continue;
+          const model = this.studSetModel(set.table);
+          const owner = this.takeLaidOwner();
+          this.search.insertFixed(owner, model);
+          const supports = set.box;
+          this.laidSets.set(set.key, { owner, supports });
+          if (supports) {
+            this.facts.noteSupportChanged(supports);
+            supportChanged = true;
+          }
+        }
+      } finally {
+        if (supportChanged) this.queueFactFlush();
+      }
+      this.syncedLaidSets = sets;
+    }
     this.syncedLaidDrawing = drawing;
     this.syncedLaidRevision = revision;
-    const sets = drawing?.laidConnectorSets() ?? NO_LAID_SETS;
-    if (sets === this.syncedLaidSets) return;
-    this.syncedLaidSets = sets;
-    const wanted = new Set(sets.map((set) => set.key));
-    let supportChanged = false;
-    for (const [key, fixed] of this.laidSets) {
-      if (wanted.has(key)) continue;
-      this.search.removeFixed(fixed.owner);
-      this.releaseLaidOwner(fixed.owner);
-      this.laidSets.delete(key);
-      if (fixed.supports) {
-        this.facts.noteSupportChanged(fixed.supports);
-        supportChanged = true;
-      }
-    }
-    for (const set of sets) {
-      if (this.laidSets.has(set.key)) continue;
-      const owner = this.takeLaidOwner();
-      this.search.insertFixed(owner, this.studSetModel(set.table));
-      const supports = set.box;
-      this.laidSets.set(set.key, { owner, supports });
-      if (supports) {
-        this.facts.noteSupportChanged(supports);
-        supportChanged = true;
-      }
-    }
-    if (supportChanged) this.queueFactFlush();
   }
 
   private takeLaidOwner(): number {
@@ -7481,8 +7486,8 @@ export class Editor implements IEditor, IEditedWorld {
   private syncTrackBridges(): void {
     const pieces = this.trackWorld.drawing()?.seatPieces() ?? NO_SEAT_PIECES;
     if (pieces === this.syncedSeatPieces) return;
-    this.syncedSeatPieces = pieces;
     const wanted = seatSignatures(pieces);
+    this.syncedSeatPieces = pieces;
     let changed = false;
     for (const [signature, box] of this.bridgedPieces) {
       if (wanted.has(signature)) continue;
@@ -7507,13 +7512,13 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.trackWorld.drawing() !== null && this.trackWorld.support() === null) {
       this.loadTrackSupport();
     }
-    this.syncLaidTrack();
-    this.syncTrackBridges();
     this.clearanceDirty = true;
     this.settleOr("layout checks", this.checkLayoutNow);
   }
 
   private readonly checkLayoutNow = (): void => {
+    this.syncLaidTrack();
+    this.syncTrackBridges();
     this.trackWorld.measureSupport();
     this.pushUnsupported();
     this.reportClearance();
