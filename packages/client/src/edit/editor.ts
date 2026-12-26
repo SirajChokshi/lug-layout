@@ -1010,6 +1010,7 @@ export type GestureView =
       readonly trackJoins: number;
       readonly mixedRails: RailMismatch | null;
       readonly placement: PlacementHover | null;
+      readonly heldByOwnTrack?: boolean;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan: ReadonlyArray<HeldPlanHint>;
     } & SelectionTally)
@@ -21891,6 +21892,12 @@ export class Editor implements IEditor, IEditedWorld {
     const queried = placement !== null && placement === this.query.group;
     const shown = queried ? this.query.placement : null;
     const trackEnds = this.groupTrack?.ends.length ?? 0;
+    const frame = held.frameModel === null ? undefined : held.models[held.frameModel];
+    const heldByOwnTrack =
+      shown !== null &&
+      frame !== undefined &&
+      held.pieces.length > 0 &&
+      this.heldByOwnTrack(held).has(frame.component);
     return {
       kind: held.kind,
       models: held.models.length,
@@ -21903,6 +21910,7 @@ export class Editor implements IEditor, IEditedWorld {
       trackJoins,
       mixedRails: placement === null ? null : this.groupMixedRails(held, placement),
       placement: shown && this.groupPlacementView(shown, trackEnds, trackJoins),
+      heldByOwnTrack,
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
     };
