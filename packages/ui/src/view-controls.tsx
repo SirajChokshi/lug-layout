@@ -29,6 +29,7 @@ const SCROLL_CHOICES: ReadonlyArray<{ readonly choice: ScrollChoice; readonly la
   { choice: "pan", label: "Scroll: Pan" },
 ];
 
+const RIDING_TITLE = "The Chase and Cab cameras keep the view on the train";
 const ORBIT_KEY_PX = 52;
 
 const ORBIT_KEYS: Readonly<Record<string, readonly [number, number]>> = {
@@ -41,10 +42,12 @@ const ORBIT_KEYS: Readonly<Record<string, readonly [number, number]>> = {
 function OrbitHandle({
   camera,
   disabled,
+  title,
   compact,
 }: {
   readonly camera: IEditorCamera;
   readonly disabled: boolean;
+  readonly title: string;
   readonly compact: boolean;
 }) {
   const last = useRef<{ readonly x: number; readonly y: number } | null>(null);
@@ -77,7 +80,7 @@ function OrbitHandle({
       data-action="orbit"
       disabled={disabled}
       aria-label="Orbit the view: drag this, or use the arrow keys"
-      title="Drag to orbit. On the table: right-drag, or Alt and scroll."
+      title={title}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -183,6 +186,14 @@ export function ViewControls({
   const view = useCameraSnapshot(camera);
   const selection = snapshot.selection;
   const plan = view.mode === "plan";
+  const riding = useSyncExternalStore(
+    (listener) => play.subscribe(listener),
+    () => {
+      const { status, camera: playCamera } = play.snapshot();
+      return status === "running" && (playCamera === "chase" || playCamera === "cab");
+    },
+  );
+  const held = riding && !plan;
   return (
     <div className="view-controls" role="toolbar" aria-label="View" data-view={view.mode}>
       <div className="view-segment" role="group" aria-label="Projection">
@@ -207,12 +218,18 @@ export function ViewControls({
           {compact ? "2D" : "2D plan"}
         </button>
       </div>
-      <OrbitHandle camera={camera} disabled={plan} compact={compact} />
+      <OrbitHandle
+        camera={camera}
+        disabled={plan || held}
+        title={held ? RIDING_TITLE : "Drag to orbit. On the table: right-drag, or Alt and scroll."}
+        compact={compact}
+      />
       {plan && <LevelFilterMenu heights={trackHeights} compact={compact} />}
       <button
         type="button"
         data-action="fit-all"
-        title={`Fit all (${shortcutText("fit-all")})`}
+        disabled={held}
+        title={held ? RIDING_TITLE : `Fit all (${shortcutText("fit-all")})`}
         onClick={() => camera.fitAll()}
       >
         <Icon name="fit" />
@@ -254,9 +271,9 @@ export function ViewControls({
           ),
         }}
         items={() => [
-          zoomItem("zoom-in", () => camera.zoomStep(1)),
-          zoomItem("zoom-out", () => camera.zoomStep(-1)),
-          zoomItem("fit-all", () => camera.fitAll(), { separatorBefore: true }),
+          zoomItem("zoom-in", () => camera.zoomStep(1), { disabled: held }),
+          zoomItem("zoom-out", () => camera.zoomStep(-1), { disabled: held }),
+          zoomItem("fit-all", () => camera.fitAll(), { separatorBefore: true, disabled: held }),
           zoomItem(
             "focus",
             () => {
