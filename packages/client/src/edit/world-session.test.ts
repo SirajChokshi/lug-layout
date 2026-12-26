@@ -5810,6 +5810,25 @@ describe("floor-plan underlay", () => {
     });
   });
 
+  it("keeps the old first point where it lies in the world when the plan is rescaled from other points", async () => {
+    const { underlay, backend } = await sessionOnIndexedDb();
+    const worldAt = ([px, py]: readonly [number, number]) => {
+      const drawn = backend.ground?.underlay;
+      if (!drawn) throw new Error("no underlay is drawn");
+      return [drawn.cornerX + px * drawn.lduPerPixel, drawn.cornerZ + py * drawn.lduPerPixel];
+    };
+    expect(await underlay.edit(SCALED, HALL)).toEqual([]);
+    expect(worldAt(SCALED.from)).toEqual([640, 0]);
+
+    expect(await underlay.edit({ from: [300, 200], to: [300, 700], distanceMm: 4000 })).toEqual([]);
+    expect({ corner: worldAt([0, 0]), wall: worldAt(SCALED.from) }).toEqual({
+      corner: [-1360, -1000],
+      wall: [640, 0],
+    });
+    expect(await underlay.edit({ from: [500, 50], to: [600, 50], distanceMm: 1600 })).toEqual([]);
+    expect(worldAt([300, 200])).toEqual([4640, 3000]);
+  });
+
   it("places a kit file that also carries a floor-plan underlay, leaving the open world's underlay alone", async () => {
     const { session, repository, underlay } = await sessionOnIndexedDb();
     const shards = worldShards([PLATE], []);
