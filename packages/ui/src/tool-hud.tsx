@@ -8,6 +8,7 @@ import {
   toolTipId,
   type EditorMode,
   type EditorSnapshot,
+  type IEditorCamera,
   type HotbarSlotView,
   type IEditor,
   type IHotbar,
@@ -35,6 +36,7 @@ import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
 import { VersionLegend } from "./version-legend.tsx";
 import { useKeptHotbar } from "./use-hotbar.ts";
+import { useCameraSnapshot } from "./view-controls.tsx";
 
 interface ToolStatusProps {
   readonly snapshot: EditorSnapshot;
@@ -42,6 +44,7 @@ interface ToolStatusProps {
   readonly shellMode: ShellMode;
   readonly toolTips: IToolTips;
   readonly welcomeOpen: boolean;
+  readonly camera: IEditorCamera;
   readonly onTryAgain: () => void;
 }
 
@@ -306,9 +309,11 @@ export function ToolStatus({
   shellMode,
   toolTips,
   welcomeOpen,
+  camera,
   onTryAgain,
 }: ToolStatusProps) {
-  const view = toolHints(snapshot, play, shellMode);
+  const { mode: viewMode } = useCameraSnapshot(camera);
+  const view = toolHints(snapshot, play, shellMode, viewMode);
   const cued = useLateCue(view.waiting === null ? null : pendingSearch(snapshot));
   const detail = shownDetail(view, cued);
   const title = detail === null ? view.title : `${view.title} · ${detail}`;

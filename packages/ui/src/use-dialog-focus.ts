@@ -17,14 +17,41 @@ function tabStops(root: HTMLElement): ReadonlyArray<HTMLElement> {
   );
 }
 
-function returnFocus(opener: Element | null): void {
-  if (
-    opener instanceof HTMLElement &&
-    opener.isConnected &&
-    opener !== document.body &&
-    !focusedByPointer(opener)
-  ) {
+function topmostDialog(): Element | undefined {
+  return [...document.querySelectorAll('[aria-modal="true"]')].at(-1);
+}
+
+function keepFocusIn(dialog: HTMLElement, opener: HTMLElement): void {
+  const stop = (): void => {
+    observer.disconnect();
+    document.removeEventListener("focusin", stop, true);
+  };
+  const observer = new MutationObserver(() => {
+    if (!dialog.isConnected) {
+      stop();
+      return;
+    }
+    if (opener.isConnected) return;
+    stop();
+    const active = document.activeElement;
+    if (active === null || active === document.body) dialog.focus({ preventScroll: true });
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("focusin", stop, true);
+}
+
+function returnFocus(opener: Element | null, closed: HTMLElement): void {
+  const under = [...document.querySelectorAll('[aria-modal="true"]')]
+    .filter((open) => open !== closed)
+    .at(-1);
+  const usable = opener instanceof HTMLElement && opener.isConnected && opener !== document.body;
+  if (usable && (!focusedByPointer(opener) || under?.contains(opener) === true)) {
     opener.focus({ preventScroll: true });
+    if (under instanceof HTMLElement && under.contains(opener)) keepFocusIn(under, opener);
+    return;
+  }
+  if (under instanceof HTMLElement) {
+    under.focus({ preventScroll: true });
     return;
   }
   focusLayout();
@@ -40,7 +67,7 @@ export function useDialogFocus(
     if (!root) return;
     if (!root.contains(document.activeElement)) (initial?.current ?? root).focus();
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Tab" || event.defaultPrevented) return;
+      if (event.key !== "Tab" || event.defaultPrevented || topmostDialog() !== root) return;
       const stops = tabStops(root);
       const first = stops[0];
       const last = stops.at(-1);
@@ -62,7 +89,7 @@ export function useDialogFocus(
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
-      returnFocus(opener);
+      returnFocus(opener, root);
     };
   }, [dialog, initial, opener]);
 }

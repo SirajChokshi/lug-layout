@@ -185,6 +185,34 @@ it("brings a world's stored sheet sets back with the area each one prints, and g
   });
 });
 
+it("opens a plan whose sheets were all deleted with no sheets, and one whose stored sheets can't be read with the three it starts with", async () => {
+  const saved: StoredSheetSets[] = [];
+  const first = sheetSets();
+  first.showWorld({
+    load: () => Promise.resolve(null),
+    save: (record) => saved.push(record),
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(first.loading()).toBe(false));
+  for (const set of first.sets("plan-0")) first.remove("plan-0", set.id);
+  const stored = saved.at(-1);
+  if (!stored) throw new Error("the deletes were stored");
+  const second = sheetSets();
+  second.showWorld({
+    load: () =>
+      Promise.resolve({ ...stored, plans: { ...stored.plans, "plan-1": [{ name: "Torn" }] } }),
+    save: () => undefined,
+    refused: () => undefined,
+  });
+  await vi.waitFor(() => expect(second.loading()).toBe(false));
+  const names = (planId: string) => second.sets(planId).map((set) => set.name);
+
+  expect({ allDeleted: names("plan-0"), unreadable: names("plan-1") }).toEqual({
+    allDeleted: [],
+    unreadable: ["Main plan", "Table setup sheets", "Table plan"],
+  });
+});
+
 it("keeps a world's sheets in view, each with its own id, while another tab's save reloads that world, and then shows the sheets it saved", async () => {
   const services = container();
   const plans = services.get(PLAN_SERVICE);

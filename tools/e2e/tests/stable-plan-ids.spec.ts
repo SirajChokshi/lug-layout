@@ -44,12 +44,14 @@ async function shownPlan(page: Page): Promise<ShownPlan> {
     .getByRole("region", { name: "Print sheets" })
     .locator("select[name=sheet-set]");
   const name = await panel.locator("> select option:checked").textContent();
+  const active = await panel.getAttribute("data-active-plan");
   return {
-    active: `${name} · ${await panel.getAttribute("data-active-plan")}`,
+    active: `${name} · ${active}`,
     sheets: await choice.locator("option").allTextContents(),
     sheet: (await choice.locator("option:checked").textContent()) ?? "",
-    issues: await panel
-      .getByRole("region", { name: "Plan issues" })
+    issues: await page
+      .locator(`.layout-checks [data-plan-check="${active}"]`)
+      .getByRole("region", { name: / checks$/u })
       .locator(".plan-issue")
       .allTextContents(),
     partsList: await currentPartsList(page),

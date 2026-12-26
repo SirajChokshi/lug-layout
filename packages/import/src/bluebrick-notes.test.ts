@@ -16,14 +16,20 @@ const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.
 const STUD = 20;
 const SEED = 0x5a0e;
 const LONGER_THAN_A_LABEL = "x".repeat(201);
+const COMB_TEETH = 25_000;
+const STACK_SLOTS_IN_USE = 108_000;
 
 type Cell = readonly [number, number, number];
 
-async function readFixture(file: string): Promise<BlueBrickMap> {
+async function readBytes(file: string, bytes: Uint8Array): Promise<BlueBrickMap> {
   const compiler = new BrickCompiler(new WebAssembly.Module(await engineModuleBytes("compiler")));
-  const read = compiler.readBlueBrick(await readFile(new URL(file, blueBrickFixtures)));
+  const read = compiler.readBlueBrick(bytes);
   if (read.status !== "read") throw new Error(`${file}: ${read.message}`);
   return read.map;
+}
+
+async function readFixture(file: string): Promise<BlueBrickMap> {
+  return readBytes(file, await readFile(new URL(file, blueBrickFixtures)));
 }
 
 function layerOf<K extends BlueBrickLayer["kind"]>(
@@ -298,6 +304,30 @@ it("area cells become hole-free zones that cover exactly the painted cells", asy
   expect(lShape.notes.map((note) => note.kind === "zone" && note.outline.length)).toEqual([6]);
 });
 
+function withMostOfTheStackInUse<T>(run: () => T): T {
+  const held = (..._slots: ReadonlyArray<number>): T => run();
+  return held(...Array.from({ length: STACK_SLOTS_IN_USE }, () => 0));
+}
+
+it("an area that falls into more pieces where it's cut than the stack has room for becomes a zone for each piece", async () => {
+  const yard = await readFixture("synthetic-yard.bbm");
+  const spineWithATooth = [
+    { x: 0, y: 0, rgb: 1 },
+    { x: 1, y: 0, rgb: 1 },
+    { x: 0, y: 1, rgb: 1 },
+  ];
+  const comb = Array.from({ length: COMB_TEETH }, (_, tooth) =>
+    spineWithATooth.map((cell) => ({ ...cell, y: cell.y + 2 * tooth })),
+  ).flat();
+  const map = withLayers(yard, [{ ...layerOf(yard, "area"), cellSize: 1, cells: comb }]);
+
+  const notes = withMostOfTheStackInUse(() => blueBrickNotes(map));
+
+  expect(notes.issues).toEqual([]);
+  expect(notes.notes.length).toBe(COMB_TEETH + 1);
+  expect(notes.notes.filter((note) => note.kind === "zone" && note.outline.length > 4)).toEqual([]);
+});
+
 it("what can't come over is reported: unknown colours, empty labels, rulers measuring nothing, odd turns", async () => {
   const yard = await readFixture("synthetic-yard.bbm");
   const texts = layerOf(yard, "text");
@@ -387,5 +417,19 @@ it("map properties and layer names the world can't hold are reported and the res
       reason: expect.stringContaining("event.author: must be 1 to 200 characters"),
     },
     { kind: "eventField", field: "startDate", reason: "event.startDate: is not a calendar date" },
+  ]);
+});
+
+it("a layer of a type the reader doesn't know is reported as skipped, with its place in the file", async () => {
+  const yard = await readFile(new URL("synthetic-yard.bbm", blueBrickFixtures), "utf8");
+  const sketched = yard.replace('<Layer type="text"', '<Layer type="sketch"');
+  const notes = blueBrickNotes(
+    await readBytes("synthetic-yard.bbm", new TextEncoder().encode(sketched)),
+  );
+  expect(sketched).not.toBe(yard);
+  expect(notes.layers.map((layer) => layer.kind)).toEqual(["parts", "parts", "notes", "notes"]);
+  expect(notes.notes.filter((note) => note.kind === "text")).toEqual([]);
+  expect(notes.issues.filter((issue) => issue.kind === "skippedLayer")).toEqual([
+    { kind: "skippedLayer", position: 4, layerType: "sketch" },
   ]);
 });
