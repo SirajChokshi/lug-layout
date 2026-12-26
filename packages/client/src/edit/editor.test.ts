@@ -24522,6 +24522,34 @@ it("commits a suitcase clicked before its rest copy is built as that rest copy, 
   }).toEqual({ committedAtTheClick: 0, underside: 0, refusedClicks: 0 });
 }, 180_000);
 
+it("buys a suitcase with a sticker drawn straight in its file as the official suitcase when its rest copy is placed for it, and lists the sticker as the loose shape it is", async () => {
+  const { editor, backend, container } = await startServedConnectorsEditor();
+  const suitcase = await importUserFile(
+    editor,
+    "my-stickered-suitcase.ldr",
+    new TextEncoder().encode(
+      `${MY_SUITCASE_LINE}4 0 -10 -20 -8.1 10 -20 -8.1 10 -8 -8.1 -10 -8 -8.1\n`,
+    ),
+  );
+  await chosen(editor, suitcase);
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(1), { timeout: 60_000 });
+  const { refs, placements } = editor.dump();
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect({
+    placedAsImported: refs[placements.refId[0] ?? -1] === suitcase,
+    rebrickable: bought(bom.rebrickable.lines),
+    notCounted: bom.notCounted.map(({ why }) => why),
+  }).toEqual({
+    placedAsImported: false,
+    rebrickable: ["1× 4449"],
+    notCounted: ["looseGeometry"],
+  });
+}, 180_000);
+
 it("keeps the turn given to a suitcase's rest copy when the suitcase is picked again", async () => {
   const { editor, backend } = await startServedConnectorsEditor();
   const suitcase = await importUserFile(
