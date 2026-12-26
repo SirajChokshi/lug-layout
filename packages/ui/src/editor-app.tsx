@@ -70,6 +70,7 @@ import { EditorFooter, PlacementToolbar, SelectionPanel } from "./editor-panels.
 import { KitLibrary } from "./kit-library.tsx";
 import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
+import { LayoutObjectsPanel } from "./layout-objects-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
 import { LibraryColumn } from "./library-column.tsx";
 import { DisplaySection } from "./display-section.tsx";
@@ -477,6 +478,8 @@ function EditorShell({
   const [drawer, setDrawer] = useState<Drawer | null>(null);
   const [layersOpen, setLayersOpen] = useState(false);
   const [layersRevealed, setLayersRevealed] = useState(0);
+  const [objectsOpen, setObjectsOpen] = useState(false);
+  const [objectsRevealed, setObjectsRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
       if (isFileCommand(id)) {
@@ -484,6 +487,16 @@ function EditorShell({
         const block = commandBlocker(id, editor.snapshot(), play.snapshot());
         if (block !== null) reportBlockedCommand(outcomes, id, block);
         else runFileCommand(id);
+        return;
+      }
+      if (id === "show-layout-objects") {
+        setOverlay(null);
+        showcase.setOn(false);
+        if (mode === "play") chooseMode("build");
+        panels.setOpen("side", true);
+        if (narrow) setDrawer("side");
+        setObjectsOpen(true);
+        setObjectsRevealed((count) => count + 1);
         return;
       }
       if (id === "show-layers") {
@@ -602,6 +615,7 @@ function EditorShell({
       <SkipLinks
         libraryShown={libraryShown && !showcaseOn && (!narrow || shownDrawer === "library")}
         sidePanelShown={!showcaseOn && (!narrow || shownDrawer === "side")}
+        onShowObjects={() => runShellCommand("show-layout-objects")}
       />
       <EditorCanvas
         editor={editor}
@@ -725,6 +739,17 @@ function EditorShell({
             open={layersOpen}
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
+          />
+          <LayoutObjectsPanel
+            key={snapshot.world?.id ?? ""}
+            editor={editor}
+            camera={camera}
+            plans={plans}
+            layers={layers}
+            outcomes={outcomes}
+            open={objectsOpen}
+            onOpenChange={setObjectsOpen}
+            revealed={objectsRevealed}
           />
           <BuildersPanel roster={roster} colours={builderColours} readOnly={snapshot.readOnly} />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
