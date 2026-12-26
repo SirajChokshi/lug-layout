@@ -437,6 +437,7 @@ function withLibraryParts(colors: ReadonlyArray<number>) {
     const parts = {
       id: ["3001"],
       title: ["Brick 2 x 4"],
+      otherWords: [""],
       category: [0],
       keywords: [[]],
       rebrickable: ["3001"],
