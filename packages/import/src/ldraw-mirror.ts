@@ -85,6 +85,11 @@ export class LdrawMirror {
     }
   }
 
+  async exists(path: string): Promise<boolean> {
+    if (this.listing !== null) return this.lists(this.listing, path);
+    return (await this.file(path)) !== undefined;
+  }
+
   private async fetched(path: string): Promise<string | undefined> {
     if (this.listing !== null && !(await this.lists(this.listing, path))) return undefined;
     const cacheKey = `ldraw-file/${this.pinnedPath(path)}`;
