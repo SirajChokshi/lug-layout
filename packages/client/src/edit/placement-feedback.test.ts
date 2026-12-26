@@ -547,6 +547,32 @@ const MISMATCHED_ROAD = {
   stepPlates: null,
 };
 
+const STUD_KIND = { ...FRICTION_PIN, stud: true };
+
+it("keeps a pinned join's verdict over a road that ends against or doesn't line up with its neighbour, says so on its own line, and still warns where only studs hold", () => {
+  const snap = { partners: [{ ...MISMATCHED_ROAD, mismatched: 0, ends: 3 }, MISMATCHED_ROAD] };
+  const bridges = [{ pin: "Technic Pin", holes: 2, partners: [HOLED], waiting: false }];
+  const shown = (placement: Parameters<typeof hover>[0]) => {
+    const feedback = placementFeedback(hover(placement, { snap }));
+    return {
+      tone: feedback?.tone,
+      remarks: feedback?.lines.filter((line) => line.kind === "road-issue").length,
+    };
+  };
+
+  expect({
+    pinned: shown({ mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 2, [PINNED])] }),
+    bridged: shown({ bridges }),
+    studded: shown({ mates: [mate(TECHNIC_HOLE, [STUD_KIND], 2, [PINNED])] }),
+    beside: shown({}),
+  }).toEqual({
+    pinned: { tone: "mates", remarks: 2 },
+    bridged: { tone: "mates", remarks: 2 },
+    studded: { tone: "warns", remarks: 2 },
+    beside: { tone: "warns", remarks: 2 },
+  });
+});
+
 function pastStage(view: PlacementView): PlacementView {
   return { ...view, hover: view.hover && { ...view.hover, pastStage: true } };
 }

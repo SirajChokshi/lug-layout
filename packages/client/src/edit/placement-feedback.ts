@@ -790,7 +790,19 @@ function needsAttention(view: PlacementView, hover: PlacementHoverInput): boolea
     planWarns ||
     hover.placement?.mixedRails?.mixedSystems === true ||
     seamShort(hover.placement) ||
-    roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS)
+    (!joinsBeyondStuds(hover.placement) && roadNeedsAttention(view.snap?.partners ?? NO_PARTNERS))
+  );
+}
+
+function heldByStuds({ kind, partnerKinds }: HoverMateCount): boolean {
+  return kind.stud || partnerKinds.some((partner) => partner.stud);
+}
+
+function joinsBeyondStuds(placement: PlacementHover | null): boolean {
+  if (placement === null) return false;
+  return (
+    fittedBridges(placement.bridges) > 0 ||
+    joined(placement.mates).some((mate) => !heldByStuds(mate))
   );
 }
 

@@ -31270,9 +31270,9 @@ it.each([
     name: "the 44336 road plate",
     hold: () => Promise.resolve(GREY_ROAD),
     hint: {
-      tone: "caution",
+      tone: "place",
       detail:
-        "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it",
+        "Magnetic · 0° · Click replaces 1 plate · Flush with 3811 32×32 along 128 studs, level with it",
     },
   },
   {
@@ -31298,9 +31298,9 @@ it.each([
         ]),
       ),
     hint: {
-      tone: "caution",
+      tone: "place",
       detail:
-        "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it",
+        "Magnetic · 0° · Click replaces 1 plate · Flush with 3811 32×32 along 128 studs, level with it",
     },
   },
 ])(
@@ -33195,7 +33195,7 @@ it("reads my own model held, moved or pasted over a table's back edge as a place
   });
 }, 120_000);
 
-it("reads a road plate that dead-ends against a table's plates and would overhang the plan's table in amber caution, since it still places", async () => {
+it("reads a road plate that lies flush among a table's plates and would overhang the plan's table in amber caution, since it still places", async () => {
   const { editor, backend, container, frame } = await startImportingEditor();
   const place = placer(editor, backend);
   for (const [x, z] of FILLED_TABLE) await place(BASEPLATE, x, z);
@@ -33209,7 +33209,7 @@ it("reads a road plate that dead-ends against a table's plates and would overhan
   expect({ tone, detail }).toEqual({
     tone: "caution",
     detail:
-      "Magnetic · 0° · Click replaces 1 plate · Road or sidewalk dead-ends against 3811 32×32 on 40 studs · Flush with 3811 32×32 along 64 studs, level with it · would overhang the tables by 128 mm",
+      "Magnetic · 0° · Click replaces 1 plate · Flush with 3811 32×32 along 128 studs, level with it · would overhang the tables by 128 mm",
   });
 }, 120_000);
 
