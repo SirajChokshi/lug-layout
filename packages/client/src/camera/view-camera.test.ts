@@ -292,6 +292,25 @@ it("leaving the 2D plan returns to the 3D angle and target height it was entered
   expect(camera.savedView().targetY).toBeCloseTo(entered.targetY, LDU_TOLERANCE_DIGITS);
 });
 
+it("lands on the 3D angle when a scroll cuts short the turn out of the 2D plan", () => {
+  const camera = settledCamera("orbit");
+  camera.orbit(140, -60);
+  const { yaw, pitch } = camera.savedView();
+  camera.setMode("plan");
+  camera.step(SETTLED_MS + 1);
+  camera.step(SETTLED_MS * 2);
+
+  camera.setMode("orbit");
+  camera.step(SETTLED_MS * 2 + 1);
+  camera.step(SETTLED_MS * 2 + 50);
+  camera.zoomAt(0, 0, -0.1);
+  camera.step(SETTLED_MS * 3);
+
+  const landed = camera.savedView();
+  expect(landed.pitch).toBeCloseTo(pitch, 9);
+  expect(Math.cos(landed.yaw - yaw)).toBeCloseTo(1, 9);
+});
+
 describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
   it("comes back exactly, the very same pose, after zooming, panning, orbiting more than a turn and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
     const camera = settledCamera("orbit");
