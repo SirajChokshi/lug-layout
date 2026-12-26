@@ -138,6 +138,7 @@ export class AimedBackend implements ISceneBackend {
   placeGhost(): void {
     this.clock.published();
   }
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBox(): void {}
   setSelectionBoxes(): void {}
@@ -423,6 +424,12 @@ class MemoryWorldRepository implements IWorldRepository {
   }
 
   async putSheetSets(): Promise<void> {}
+
+  async picture(): Promise<unknown> {
+    return undefined;
+  }
+
+  async putPicture(): Promise<void> {}
 }
 
 class InProcessImportPool implements IImportWorkerPool {
@@ -509,7 +516,14 @@ class InProcessImportPool implements IImportWorkerPool {
     throw new Error("the held-out harness draws no thumbnails");
   }
 
+  async modelTable(): Promise<Uint32Array> {
+    throw new Error("the held-out harness builds model tables on its own layout module");
+  }
+
   warmCompiler(): void {}
+  compilerIdentity(): Promise<string | null> {
+    return Promise.resolve(null);
+  }
 
   async prefetchRecords(): Promise<void> {}
 }

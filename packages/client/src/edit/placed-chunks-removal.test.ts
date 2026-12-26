@@ -1,4 +1,4 @@
-import { testRoads } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testRoads } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
 import { EditHistory, World } from "@brr/domain";
 import { CHUNK_LDU, chunkOf } from "@brr/math";
@@ -11,6 +11,8 @@ import { HeadlessBackend } from "./headless-editor.test-support.ts";
 import { modelPlaceable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene } from "./plan-scene.test-support.ts";
+
+const planTestKernel = await layoutKernelForTests();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const GREEN_GROCER = "10185-1";
@@ -45,7 +47,7 @@ it("draws a placed set's parts from one chunk, so each part type is drawn once, 
     null,
   );
   const backend = new HeadlessBackend();
-  const placed = new PlacedChunks(backend, new RecordingPlanScene());
+  const placed = new PlacedChunks(backend, new RecordingPlanScene(), undefined, planTestKernel);
   const history = new EditHistory(new World());
   placed.apply(
     history.place({

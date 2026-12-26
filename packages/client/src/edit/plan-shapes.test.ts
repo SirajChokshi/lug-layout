@@ -3,6 +3,14 @@ import { STUD_LDU } from "@brr/math";
 import { describe, expect, it } from "vitest";
 import type { PlaceableCells } from "./placeable.ts";
 import { PlanShapes, type ShapeSource } from "./plan-shapes.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const planKernel = await layoutKernelForTests();
+function planShapes(): PlanShapes {
+  const shapes = new PlanShapes();
+  shapes.useKernel(planKernel);
+  return shapes;
+}
 
 const _ = EMPTY_COLUMN;
 
@@ -60,7 +68,7 @@ describe("PlanShapes", () => {
         [1, 2, 1],
       ],
     );
-    const shape = new PlanShapes().of(arch, 0);
+    const shape = planShapes().of(arch, 0);
     expect({ footing: studs(shape?.footing), occupancy: studs(shape?.occupancy) }).toEqual({
       footing: [-1, 0, 0, 2, 1, 0, 2, 2],
       occupancy: [-1, 0, 2, 1, -1, 1, 0, 2, 1, 1, 2, 2],
@@ -81,7 +89,7 @@ describe("PlanShapes", () => {
         [2, 3, 0],
       ],
     );
-    const shapes = new PlanShapes();
+    const shapes = planShapes();
     const track = new Set([0, 1]);
     expect(studs(shapes.of(run, 0)?.footing)).toEqual([-1, 0, 3, 1]);
     expect(studs(shapes.of(run, 0, track)?.footing)).toEqual([2, 0, 3, 1]);
@@ -99,7 +107,7 @@ describe("PlanShapes", () => {
         [0, 1, 0],
       ],
     );
-    const shapes = new PlanShapes();
+    const shapes = planShapes();
     const none = new Set<number>();
     expect(studs(shapes.of(bar, 1)?.occupancy)).toEqual([0, -1, 1, 1]);
     expect(shapes.of(bar, 1)).toBe(shapes.of(bar, 1));

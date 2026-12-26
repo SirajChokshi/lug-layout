@@ -159,6 +159,7 @@ function play(patch: Partial<PlaySnapshot>): PlaySnapshot {
     derailAtOpenEnds: false,
     camera: "follow",
     tick: 0,
+    routable: false,
     ...patch,
   };
 }
@@ -219,6 +220,7 @@ describe("play commands", () => {
       "lower-track",
       "raise-track-brick",
       "lower-track-brick",
+      "down-to-table",
       "delete",
       "clear-rulers",
       "select-all",

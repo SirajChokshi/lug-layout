@@ -99,7 +99,7 @@ export function WorldTitle({
 }) {
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = pictureStatusText(picture);
-  const { world, storageError, readOnly, opening } = snapshot;
+  const { world, storageError, readOnly, opening, savedElsewhere } = snapshot;
   if (world === null) return null;
   return (
     <div className="world-title" data-world-id={world.id ?? ""} data-save={world.save}>
@@ -114,18 +114,48 @@ export function WorldTitle({
         </span>
       ) : (
         <span className="world-save" data-opening="1">
-          {`Opening, ${opening.imported} of ${opening.models} models`}
+          {opening.models === 0
+            ? "Opening"
+            : `Opening, ${opening.imported} of ${opening.models} models`}
         </span>
       )}
-      {world.save === "failed" && (
+      {world.save === "failed" && !savedElsewhere && (
         <button type="button" className="world-retry" onClick={() => void editor.retrySave()}>
           Retry
         </button>
       )}
       {mayBeCleared(snapshot) && <BackupFlag editor={editor} narrow={narrow} />}
+      {savedElsewhere && (
+        <button
+          type="button"
+          className="world-retry"
+          data-action="open-newer-save"
+          title="Another tab saved a newer copy of this world"
+          onClick={() => {
+            if (
+              !snapshot.unsavedEdits ||
+              window.confirm(
+                `Open the newer copy of "${world.name}"? The edits this tab couldn't save will be dropped.`,
+              )
+            ) {
+              void editor.discardUnsavedEdits();
+            }
+          }}
+        >
+          Open newer save
+        </button>
+      )}
       {readOnly && opening === null && (
-        <span className="world-flag" data-read-only="1">
-          Read-only: open in another tab
+        <span
+          className="world-flag"
+          data-read-only="1"
+          title={
+            savedElsewhere
+              ? undefined
+              : "Pick something to place or change something here to edit in this tab"
+          }
+        >
+          {savedElsewhere ? "Not saved: another tab saved newer work" : "Following another tab"}
         </span>
       )}
       {storageError !== null && (

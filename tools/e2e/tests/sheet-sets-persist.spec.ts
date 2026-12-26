@@ -200,7 +200,7 @@ test("a read-only second tab on a world with a user's own model shows a sheet se
   await owner.saved();
   const readerTab = await page.context().newPage();
   await EditorPage.open(readerTab);
-  await expect(readerTab.getByText("Read-only: open in another tab")).toHaveCount(1);
+  await expect(readerTab.getByText("Following another tab")).toHaveCount(1);
   await chooseShellMode(readerTab, "plan");
   const readerSets = readerTab
     .getByRole("region", { name: "Print sheets" })

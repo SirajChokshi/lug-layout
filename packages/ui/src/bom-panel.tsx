@@ -281,12 +281,22 @@ function useLiveList(
   useEffect(() => {
     if (typeof scope === "string") return;
     let current = true;
-    service.billOfMaterials(source, scope).then(
-      (bom) => current && setList({ scopeKey, key, bom, error: null }),
-      (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
-    );
+    let frame = 0;
+    let timer = 0;
+    const refresh = (): void => {
+      if (!current) return;
+      service.billOfMaterials(source, scope).then(
+        (bom) => current && setList({ scopeKey, key, bom, error: null }),
+        (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
+      );
+    };
+    frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(refresh, 0);
+    });
     return () => {
       current = false;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
     };
   }, [service, source, scope, scopeKey, key]);
   if (typeof scope === "string") return { bom: null, error: scope, updating: false };

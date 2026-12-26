@@ -6,11 +6,13 @@ export const LINK_PROGRESS_MIN_SHARE_GAP_MS = 1000;
 export interface ILinkProgressShare {
   share(): void;
   listen(listener: () => void): void;
+  close?(): void;
 }
 
 export interface ILinkProgress {
   markProgress(): void;
   silenceMs(): number;
+  close?(): void;
 }
 
 @injectable()
@@ -22,6 +24,10 @@ export class LinkProgress implements ILinkProgress {
     peers.listen(() => {
       this.lastProgressAt = performance.now();
     });
+  }
+
+  close(): void {
+    this.peers.close?.();
   }
 
   markProgress(): void {
