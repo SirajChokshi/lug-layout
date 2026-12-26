@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { bundleInputKey, remoteManifestFile } from "../bundle-key.ts";
 import { httpReader } from "../library/ldraw-library.ts";
 import {
+  runPartBundleCompressionCommand,
   runPointerCommand,
   verifyServedManifest,
   type ServedScope,
@@ -79,8 +80,19 @@ async function verifyLiveCommand(): Promise<void> {
   );
 }
 
+const pointerCommands = {
+  storeConfigPath,
+  pointer,
+  readPin: async () => pinnedManifestFile(),
+  manifestOf: (manifestFile: string) => manifestFile,
+};
+
 const command = process.argv[2];
 switch (command) {
+  case "compress":
+  case "compressed":
+    await runPartBundleCompressionCommand(pointerCommands, process.argv.slice(2));
+    break;
   case "verify-served":
     await verifyServedCommand(process.argv.slice(3));
     break;
@@ -91,19 +103,11 @@ switch (command) {
   case "current":
   case "verify-pointer":
   case "prune":
-    await runPointerCommand(
-      {
-        storeConfigPath,
-        pointer,
-        readPin: async () => pinnedManifestFile(),
-        manifestOf: (manifestFile: string) => manifestFile,
-      },
-      process.argv.slice(2),
-    );
+    await runPointerCommand(pointerCommands, process.argv.slice(2));
     break;
   default:
     process.stderr.write(
-      "usage: pointer/cli.ts verify-served [--all] [--wait] | verify-live | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
+      "usage: pointer/cli.ts verify-served [--all] [--wait] | verify-live | compress | compressed | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]\n",
     );
     process.exitCode = 2;
 }
