@@ -60869,6 +60869,7 @@ it("replaces every laid 9V straight with a plastic straight whose ends land exac
   const unmatchedSaid = saidLast(outcomes);
 
   expect(offered).toContain(PLASTIC_STRAIGHT_PIECE);
+  expect(offered.filter((id) => !id.startsWith("track-piece:"))).toEqual([]);
   expect(new Set(laid.refs)).toEqual(new Set([NINE_VOLT_STRAIGHT]));
   expect(standing.length).toBeGreaterThan(0);
   expect(swapped).toBeGreaterThan(0);
