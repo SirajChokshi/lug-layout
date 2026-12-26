@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { tarGz } from "./catalog/tar-gz.test-support.ts";
-import { readLibraryFiles } from "./library-files.ts";
+import { readLibraryPaths } from "./library-files.ts";
 
 const SOURCE = {
   kind: "github-mirror" as const,
@@ -37,9 +37,10 @@ it("lists every .dat file under parts/ and p/ of the library's root, sorted and 
     }),
   );
 
-  expect(await readLibraryFiles(archive, SOURCE)).toEqual({
-    format: 1,
-    source: SOURCE,
-    files: ["p/8/stud.dat", "p/stud.dat", "parts/3001.dat", "parts/s/3001s01.dat"],
-  });
+  expect(await readLibraryPaths(archive, SOURCE)).toEqual([
+    "p/8/stud.dat",
+    "p/stud.dat",
+    "parts/3001.dat",
+    "parts/s/3001s01.dat",
+  ]);
 });

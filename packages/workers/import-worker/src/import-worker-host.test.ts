@@ -114,7 +114,7 @@ async function blueBrickBundle(manifest: Manifest): Promise<BlueBrickBundle> {
 async function listingWithout(manifest: Manifest, left: string): Promise<PublishedListing> {
   const files = (await pinnedPaths()).filter((path) => path !== left).toSorted();
   const bytes = new TextEncoder().encode(
-    JSON.stringify({ format: LIBRARY_FILES_FORMAT, source: manifest.source, files }),
+    JSON.stringify({ format: LIBRARY_FILES_FORMAT, source: manifest.source, files, texts: {} }),
   );
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   return { file: contentAddressedFile("library-files.json", sha256), sha256, bytes };

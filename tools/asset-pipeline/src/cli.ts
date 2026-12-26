@@ -22,7 +22,7 @@ import {
   type RealSetInputsFile,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
-import { readLibraryFiles } from "./library-files.ts";
+import { libraryFilesFile, readLibraryPaths } from "./library-files.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -135,6 +135,7 @@ import {
 import {
   auditClosure,
   bundleClosure,
+  geometryClosure,
   pinnedDirectory,
   RestoredFiles,
   type BundleClosureRoots,
@@ -372,8 +373,7 @@ async function libraryListing(
   catalog: CatalogLock,
   source: InputLock["source"],
 ): Promise<ReadonlySet<string>> {
-  const listing = await readLibraryFiles(ldrawArchivePath(catalog, catalogRoot, source), source);
-  return new Set(listing.files);
+  return new Set(await readLibraryPaths(ldrawArchivePath(catalog, catalogRoot, source), source));
 }
 
 async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
@@ -1733,11 +1733,18 @@ async function bundleCommand(): Promise<void> {
   process.stdout.write(
     `real-set inputs: ${importSets.sets.number.length} sets, ${importSets.lines.part.length} inventory lines, ${importSets.parts.rebrickable.length} parts, ${importSets.assemblies.part.length} assemblies\n`,
   );
-  const libraryFiles = await readLibraryFiles(
-    ldrawArchivePath(catalog, catalogRoot, lock.source),
+  const libraryArchive = ldrawArchivePath(catalog, catalogRoot, lock.source);
+  const libraryFiles = libraryFilesFile(
     lock.source,
+    await readLibraryPaths(libraryArchive, lock.source),
+    await geometryClosure(
+      studPrimitives(await readPrimitiveTable(primitiveTablePath)),
+      new RestoredFiles(libraryArchive, lock.source.root, pinnedDirectory(ldrawRoot, lock.files)),
+    ),
   );
-  process.stdout.write(`library files: ${libraryFiles.files.length} listed\n`);
+  process.stdout.write(
+    `library files: ${libraryFiles.files.length} listed, ${Object.keys(libraryFiles.texts).length} shipped\n`,
+  );
   const outlines = await catalogPlanOutlines();
   const shared = {
     inputs,
