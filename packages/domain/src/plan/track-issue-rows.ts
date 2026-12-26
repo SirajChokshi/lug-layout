@@ -1,4 +1,5 @@
 import { mmFromLdu, STUD_LDU, ZETA16_ORDER } from "@brr/math";
+import { isCustomPartId } from "@brr/schema/bundle";
 import { PART_SUBJECT, type Reason, type Subject } from "@brr/schema/outcome";
 import { comparePieceBoxes } from "@brr/schema/world";
 import type { TrackEndPoint } from "./marked-ends.ts";
@@ -390,7 +391,7 @@ export function trackIssue(
     case TRACK_UNVERIFIED:
       return {
         rule: "trackUnverified",
-        severity: "error",
+        severity: isCustomPartId(rows.part[issue] ?? "") ? "warning" : "error",
         placements,
         message: `${heldParts(names, rows, issue)}, ${UNVERIFIED_POSES}`,
         reason: unverifiedReason(owners, rows, issue, true),
