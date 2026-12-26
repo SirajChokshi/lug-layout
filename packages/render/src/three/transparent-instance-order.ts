@@ -1,6 +1,5 @@
 import {
   InstancedBufferAttribute,
-  Matrix4,
   Sphere,
   type BufferGeometry,
   type Camera,
@@ -22,11 +21,8 @@ export class TransparentInstanceOrder {
   readonly colors: InstancedBufferAttribute | undefined;
   readonly colorIndices: InstancedBufferAttribute;
   private readonly projection = new ProjectedTransparentOrder();
-  private readonly instanceMatrix = new Matrix4();
-  private readonly worldMatrix = new Matrix4();
-  private readonly partSpheres: readonly [Sphere] = [new Sphere()];
+  private readonly partSphere = new Sphere();
   private readonly drawn: Uint8Array;
-  private readonly worlds: Float64Array;
   private readonly slotItems: Int32Array;
   private readonly viewKey = new Float64Array(VIEW_KEY_FLOATS);
   private sourceMatrices: Float32Array = NO_FLOATS;
@@ -36,6 +32,7 @@ export class TransparentInstanceOrder {
   private orderedGeometry: BufferGeometry | null = null;
   private orderedCount = -1;
   private changed = false;
+  private cacheInvalid = true;
 
   constructor(
     readonly capacity: number,
@@ -51,7 +48,6 @@ export class TransparentInstanceOrder {
     this.colorIndices = new InstancedBufferAttribute(new Uint32Array(capacity), 1);
     this.drawn = new Uint8Array(capacity);
     this.slotItems = new Int32Array(capacity).fill(NO_ITEM);
-    this.worlds = new Float64Array(capacity * MATRIX4_FLOATS);
     this.projection.reserve(capacity);
   }
 
@@ -71,6 +67,7 @@ export class TransparentInstanceOrder {
     this.sourceFrom = from;
     this.orderedGeometry = null;
     this.orderedCount = -1;
+    this.cacheInvalid = true;
     this.viewKey.fill(Number.NaN);
     for (let item = 0; item < count; item++) this.copyInstance(item, item);
     this.slotItems.fill(NO_ITEM);
@@ -87,14 +84,26 @@ export class TransparentInstanceOrder {
     const viewChanged = this.viewChanged(camera, mesh);
     const reshaped = geometry !== this.orderedGeometry || count !== this.orderedCount;
     if (!viewChanged && !reshaped) return;
-    if (reshaped) this.slotItems.fill(NO_ITEM);
+    if (reshaped) {
+      this.slotItems.fill(NO_ITEM);
+      this.cacheInvalid = true;
+    }
     this.orderedGeometry = geometry;
     this.orderedCount = count;
     const sphere = geometry.boundingSphere;
     if (!sphere) throw new Error("a transparent part geometry has no bounding sphere");
-    this.partSpheres[0].copy(sphere);
-    this.writeWorlds(mesh, count);
-    const visible = this.projection.project(camera, this.worlds, this.partSpheres, count);
+    this.partSphere.copy(sphere);
+    if (this.cacheInvalid) {
+      this.projection.cacheInstances(
+        this.sourceMatrices,
+        this.sourceFrom,
+        mesh.matrixWorld,
+        this.partSphere,
+        count,
+      );
+      this.cacheInvalid = false;
+    }
+    const visible = this.projection.projectCached(camera, count);
     this.drawn.fill(0, 0, count);
     const order = this.projection.visibleItems;
     this.changed = false;
@@ -137,22 +146,12 @@ export class TransparentInstanceOrder {
       ) {
         changed = true;
       }
+      if (key[PARENT_KEY_OFFSET + f] !== w) this.cacheInvalid = true;
       key[f] = v;
       key[PROJECTION_KEY_OFFSET + f] = p;
       key[PARENT_KEY_OFFSET + f] = w;
     }
     return changed;
-  }
-
-  private writeWorlds(mesh: InstancedMesh, count: number): void {
-    for (let item = 0; item < count; item++) {
-      this.instanceMatrix.fromArray(this.sourceMatrices, (this.sourceFrom + item) * MATRIX4_FLOATS);
-      this.worldMatrix.multiplyMatrices(mesh.matrixWorld, this.instanceMatrix);
-      const elements = this.worldMatrix.elements;
-      for (let f = 0; f < MATRIX4_FLOATS; f++) {
-        this.worlds[item * MATRIX4_FLOATS + f] = elements[f] ?? 0;
-      }
-    }
   }
 
   private copyInstance(item: number, to: number): void {
