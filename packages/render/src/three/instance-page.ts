@@ -110,8 +110,7 @@ function sameHandedness(a: number, b: number): boolean {
   return (a & CLASS_MIRRORED) === (b & CLASS_MIRRORED);
 }
 
-function isMirroredMatrix4(matrices: Float32Array, i: number): boolean {
-  const o = i * MATRIX4_FLOATS;
+function isMirroredAt(matrices: Float32Array, o: number): boolean {
   const xx = matrices[o] ?? 0;
   const xy = matrices[o + 4] ?? 0;
   const xz = matrices[o + 8] ?? 0;
@@ -120,20 +119,6 @@ function isMirroredMatrix4(matrices: Float32Array, i: number): boolean {
   const yz = matrices[o + 9] ?? 0;
   const zx = matrices[o + 2] ?? 0;
   const zy = matrices[o + 6] ?? 0;
-  const zz = matrices[o + 10] ?? 0;
-  return xx * (yy * zz - yz * zy) - xy * (yx * zz - yz * zx) + xz * (yx * zy - yy * zx) < 0;
-}
-
-function isMirroredRows(matrices: Float32Array, i: number): boolean {
-  const o = i * INSTANCE_MATRIX_FLOATS;
-  const xx = matrices[o] ?? 0;
-  const xy = matrices[o + 1] ?? 0;
-  const xz = matrices[o + 2] ?? 0;
-  const yx = matrices[o + 4] ?? 0;
-  const yy = matrices[o + 5] ?? 0;
-  const yz = matrices[o + 6] ?? 0;
-  const zx = matrices[o + 8] ?? 0;
-  const zy = matrices[o + 9] ?? 0;
   const zz = matrices[o + 10] ?? 0;
   return xx * (yy * zz - yz * zy) - xy * (yx * zz - yz * zx) + xz * (yx * zy - yy * zx) < 0;
 }
@@ -160,7 +145,7 @@ function isUpright(matrices: Float32Array, i: number): boolean {
 function writePartClasses(parts: PartSource, classes: Uint8Array): void {
   for (let i = 0; i < parts.count; i++) {
     const voxelized = (parts.voxelized[i] ?? 0) !== 0 ? CLASS_VOXELIZED : 0;
-    const mirrored = isMirroredMatrix4(parts.matrices, i) ? CLASS_MIRRORED : 0;
+    const mirrored = isMirroredAt(parts.matrices, i * MATRIX4_FLOATS) ? CLASS_MIRRORED : 0;
     classes[i] = voxelized | mirrored | (isUpright(parts.matrices, i) ? 0 : CLASS_NOT_UPRIGHT);
   }
 }
@@ -578,7 +563,7 @@ function writeStudSource(
     const color = studs.colorIndex[i] ?? 0;
     basisAndColorIndex[i] =
       ((color << STUD_COLOR_INDEX_SHIFT) | studBases.indexOf(studs.matrices, i)) >>> 0;
-    mirrored[i] = isMirroredRows(studs.matrices, i) ? 1 : 0;
+    mirrored[i] = isMirroredAt(studs.matrices, s) ? 1 : 0;
   }
 }
 
@@ -610,10 +595,7 @@ export function pageOf(
   linearColors: Float32Array,
   colorLookSlot: Uint8Array,
   studBases: StudBasisTable,
-  marks: InstanceMarks | null = null,
-  marksOut: Uint8Array | null = null,
 ): InstancePage {
-  const studCount = instances.studs.count;
   const matrices = new Float32Array(instances.count * MATRIX4_FLOATS);
   writeMatrices4(instances.matrices, instances.count, matrices);
   return build(
@@ -630,10 +612,10 @@ export function pageOf(
     studSourceOf(instances, studBases),
     linearColors,
     colorLookSlot,
-    checkedMarks(marks?.parts ?? null, instances.count, "parts"),
-    checkedMarks(marks?.studs ?? null, studCount, "studs"),
+    null,
+    null,
     0,
-    checkedMarks(marksOut, instances.count + studCount, "instances"),
+    null,
   );
 }
 
@@ -1093,31 +1075,4 @@ export function usesAnyShape(runs: InstanceRuns, shapes: ReadonlySet<number>): b
     if (shapes.has(runs.shape[run] ?? 0)) return true;
   }
   return false;
-}
-
-export function matricesOf(page: InstancePage, start: number, end: number): Float32Array {
-  return page.matrices.subarray(start * MATRIX4_FLOATS, end * MATRIX4_FLOATS);
-}
-
-export function linearColorsOf(page: InstancePage, start: number, end: number): Float32Array {
-  return page.linearColors.subarray(start * COLOR_CHANNELS, end * COLOR_CHANNELS);
-}
-
-export function colorIndicesOf(page: InstancePage, start: number, end: number): Uint32Array {
-  return page.colorIndex.subarray(start, end);
-}
-
-export function studTranslationsOf(page: InstancePage, start: number, end: number): Float32Array {
-  return page.studTranslations.subarray(
-    (start - page.partCount) * TRANSLATION_FLOATS,
-    (end - page.partCount) * TRANSLATION_FLOATS,
-  );
-}
-
-export function studBasisAndColorIndexOf(
-  page: InstancePage,
-  start: number,
-  end: number,
-): Uint32Array {
-  return page.studBasisAndColorIndex.subarray(start - page.partCount, end - page.partCount);
 }

@@ -13,14 +13,13 @@ import { readFile } from "node:fs/promises";
 import { Session } from "node:inspector/promises";
 import { performance } from "node:perf_hooks";
 import { mainThreadModules } from "../src/client.module.ts";
-import { EDITOR, ENGINE_MODULE_SOURCES, MODEL_IMPORTER } from "../src/tokens.ts";
+import { EDITOR, MODEL_IMPORTER } from "../src/tokens.ts";
 import { InThreadModelImporter } from "../src/import/in-thread-importer.test-support.ts";
 import { trackToolId } from "../src/edit/track-edit-session.ts";
 import type { IEditor } from "../src/edit/editor.ts";
 import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const layoutModule = new URL("../../../engine-wasm/dist/brick-layout.wasm", import.meta.url);
 const TRACK_ITEM = trackToolId("ldraw:74746");
 const CABOOSE = "omr:10014-1";
 const POST_FILE = "my-post.ldr";
@@ -112,6 +111,7 @@ class Backend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -124,6 +124,7 @@ class Backend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   setShadows(): void {}
@@ -228,19 +229,6 @@ container.rebind(SCENE_BACKEND).toConstantValue(backend);
 container
   .rebind(MODEL_IMPORTER)
   .toConstantValue(new InThreadModelImporter(container.get(PART_BUNDLE_LOADER)));
-const layoutBytes = await readFile(layoutModule);
-container.rebind(ENGINE_MODULE_SOURCES).toConstantValue({
-  layout: {
-    bytes: new Uint8Array(
-      layoutBytes.buffer.slice(
-        layoutBytes.byteOffset,
-        layoutBytes.byteOffset + layoutBytes.byteLength,
-      ),
-    ),
-  },
-  compiler: null,
-  sim: null,
-});
 const editor: IEditor = container.get(EDITOR);
 await editor.start(
   { clientWidth: 640, clientHeight: 480, dataset: {} } as unknown as HTMLCanvasElement,

@@ -12,11 +12,11 @@ use brick_layout::solid_contact::{
 use brick_layout::{
     Candidate, Connector, ConnectorKind, Held, HoldError, LatticeId, LatticePose, Layout,
     LayoutPlugins, PartKey, PartSolid, PlaceError, PlacedFace, PlacementId, PluginLoadError, Pose,
-    Probes, Proposals, QuarterTurn, RecordFace, Region, SnapQuery, SolidTable, StudSolid, World,
-    WorldError, CANDIDATES,
+    Probes, Proposals, QuarterTurn, RecordFace, Region, ScreenReach, SnapQuery, SolidTable,
+    StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 31;
+pub const PROTOCOL: u32 = 71;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -51,34 +51,43 @@ const UNMET_WORDS: usize = 4;
 pub struct State {
     pub(crate) layout: Option<Layout>,
     pub(crate) words: Vec<u32>,
+    pub(crate) staged_words: usize,
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
+    pub(crate) changes: Vec<f64>,
+    pub(crate) held_changes: Vec<brick_layout::changes::Footprint>,
     pub(crate) solvers: crate::solver::Solvers,
     pub(crate) seam: crate::seam::Seam,
     #[cfg(feature = "track")]
     pub(crate) tracks: Tracks,
     #[cfg(feature = "rolling")]
     pub(crate) envelopes: Envelopes,
+    #[cfg(feature = "rolling")]
+    pub(crate) routes: crate::routes::Routes,
     #[cfg(feature = "track")]
     pub(crate) network: Network,
     pub(crate) rests: crate::rest::Rests,
     pub(crate) support: brick_layout::support::SupportChains,
+    pub(crate) covers: crate::cover::Covers,
     #[cfg(feature = "roads")]
     pub(crate) roads: crate::roads::Roads,
     pub(crate) volumes: crate::volumes::VolumeWorlds,
-    detail: u32,
+    pub(crate) detail: u32,
     pub(crate) shapes: Shapes,
     pub(crate) world: World,
     pub(crate) proposals: Proposals,
     pub(crate) probes: Probes,
     tip_faces: Vec<PlacedFace>,
     pub(crate) checker: brick_layout::check::Checker,
+    pub(crate) edits: crate::edits::Edits,
     pub(crate) check_mates: Vec<brick_layout::check::PluginMate>,
+    pub(crate) unseatable_staging: crate::check::UnseatableStaging,
     pub(crate) walkers: crate::walk::Walkers,
     connectors: Vec<Connector>,
     candidates: Vec<i32>,
-    solids: Option<SolidTable>,
+    pub(crate) solids: Option<std::rc::Rc<std::cell::RefCell<SolidTable>>>,
+    pub(crate) models: crate::model::Models,
 }
 
 fn bounds_at(floats: &[f64]) -> Option<Bounds> {
@@ -195,19 +204,25 @@ impl State {
         Self {
             layout,
             words: Vec::new(),
+            staged_words: 0,
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
+            changes: Vec::new(),
+            held_changes: Vec::new(),
             solvers: crate::solver::Solvers::default(),
             seam: crate::seam::Seam::default(),
             #[cfg(feature = "track")]
             tracks: Tracks::default(),
             #[cfg(feature = "rolling")]
             envelopes: Envelopes::default(),
+            #[cfg(feature = "rolling")]
+            routes: crate::routes::Routes::default(),
             #[cfg(feature = "track")]
             network: Network::default(),
             rests: crate::rest::Rests::default(),
             support: brick_layout::support::SupportChains::default(),
+            covers: crate::cover::Covers::default(),
             #[cfg(feature = "roads")]
             roads: crate::roads::Roads::default(),
             volumes: crate::volumes::VolumeWorlds::default(),
@@ -218,11 +233,14 @@ impl State {
             probes: Probes::default(),
             tip_faces: Vec::new(),
             checker: brick_layout::check::Checker::default(),
+            edits: crate::edits::Edits::default(),
             check_mates: Vec::new(),
+            unseatable_staging: Default::default(),
             walkers: crate::walk::Walkers::default(),
             connectors: Vec::new(),
             candidates: vec![0; CANDIDATES * CANDIDATE_WORDS],
             solids: None,
+            models: crate::model::Models::default(),
         }
     }
 
@@ -253,7 +271,11 @@ impl State {
             solids.push(solid);
             at += length;
         }
-        self.solids = Some(SolidTable::new(rays, solids));
+        let table = std::rc::Rc::new(std::cell::RefCell::new(SolidTable::new(rays, solids)));
+        for world in self.volumes.worlds.iter_mut().flatten() {
+            world.share_solids(table.clone());
+        }
+        self.solids = Some(table);
         LOADED
     }
 
@@ -264,9 +286,10 @@ impl State {
         body_triangles: usize,
         studs: usize,
     ) -> i32 {
-        let Some(table) = &mut self.solids else {
+        let Some(shared) = &self.solids else {
             return NOT_LOADED;
         };
+        let mut table = shared.borrow_mut();
         let triangle_floats = triangles.checked_mul(TRIANGLE_FLOATS);
         let frame_floats = studs.checked_mul(MATRIX_FLOATS);
         let length = triangle_floats
@@ -301,9 +324,10 @@ impl State {
     }
 
     pub fn solids_cross(&mut self, a: u32, b: u32) -> i32 {
-        let Some(table) = &mut self.solids else {
+        let Some(shared) = &self.solids else {
             return NOT_LOADED;
         };
+        let mut table = shared.borrow_mut();
         let Some((ma, mb)) = self
             .floats
             .get(..2 * MATRIX_FLOATS)
@@ -358,7 +382,10 @@ impl State {
             group_units,
         };
         match self.shapes.extend(&staged) {
-            Ok(()) => i32::try_from(self.shapes.len()).unwrap_or(i32::MAX),
+            Ok(()) => {
+                crate::faces::twin_profiles(&self.shapes.all()[held..], &mut self.out);
+                i32::try_from(self.shapes.len()).unwrap_or(i32::MAX)
+            }
             Err(error) => staging_refusal(&mut self.detail, error),
         }
     }
@@ -535,10 +562,32 @@ impl State {
     }
 
     pub fn words(&mut self, length: usize) -> usize {
+        self.staged_words = length;
         if self.words.len() < length {
             self.words.resize(length, 0);
         }
         self.words.as_mut_ptr() as usize
+    }
+
+    #[cfg(feature = "track")]
+    pub fn run_frame(&mut self, length: usize) -> i32 {
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        let Some(answer) = lug_engine::track::run_frame::judge(input) else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn run_frame(&mut self, length: usize) -> i32 {
+        if self.floats.get(..length).is_none() {
+            return REFUSED;
+        }
+        NO_SUCH_PLUGIN
     }
 
     pub fn floats(&mut self, length: usize) -> usize {
@@ -676,7 +725,29 @@ impl State {
         LOADED
     }
 
+    fn staged_screen(&self) -> Option<ScreenReach> {
+        const SCREEN_FLOATS: usize = 5;
+        let &[x_to_x, z_to_x, x_to_y, z_to_y, px] = self.floats.get(..SCREEN_FLOATS)? else {
+            return None;
+        };
+        let finite = [x_to_x, z_to_x, x_to_y, z_to_y, px]
+            .iter()
+            .all(|v| v.is_finite());
+        (finite && px > 0.0).then_some(ScreenReach {
+            x_to_x,
+            z_to_x,
+            x_to_y,
+            z_to_y,
+            px,
+        })
+    }
+
     pub fn snap(&mut self, aim: &Aim) -> i32 {
+        let screen = if aim.reach < 0.0 {
+            self.staged_screen()
+        } else {
+            None
+        };
         let Some(layout) = &mut self.layout else {
             return REGISTRY_BROKEN;
         };
@@ -686,13 +757,14 @@ impl State {
         let query = SnapQuery {
             cursor: Pose::new(position, i64::from(aim.heading), i64::from(aim.height)),
             anchor: usize::try_from(aim.anchor).ok(),
-            reach: aim.reach,
+            reach: aim.reach.abs(),
             reach_behind: aim.reach_behind,
             rise: i64::from(aim.rise),
             target: u32::try_from(aim.target_placement)
                 .ok()
                 .zip(u32::try_from(aim.target).ok())
                 .map(|(placement, target)| (PlacementId(placement), target)),
+            screen,
         };
         let mut written = 0;
         for candidate in layout.snap(&query) {
@@ -720,7 +792,7 @@ impl State {
         self.candidates.as_mut_ptr() as usize
     }
 
-    fn staged_text(&self, length: usize) -> Option<&str> {
+    pub(crate) fn staged_text(&self, length: usize) -> Option<&str> {
         self.text
             .get(..length)
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
@@ -768,7 +840,8 @@ pub(crate) mod tests {
     use crate::network::{Insert, BAD_NETWORK_STAGING, POSE_WORDS as NETWORK_POSE_WORDS};
     #[cfg(feature = "track")]
     use crate::track::{
-        Begin, BAD_TRACK_STAGING, ENDS_FLOATS, FRAME_FLOATS, FRAME_NOT_IN_KIT, KIT_HEADER_FLOATS,
+        Begin, BAD_TRACK_STAGING, CLOSURE_BLOCKED, CLOSURE_EXACT, ENDS_FLOATS, ENTRY_FLOATS,
+        FRAME_FLOATS, FRAME_NOT_IN_KIT, INSERTIONS_PREPARE, INSERTIONS_STRAIGHT, KIT_HEADER_FLOATS,
         NO_RUN, ODD_OUTLINE,
     };
     use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
@@ -1345,8 +1418,8 @@ pub(crate) mod tests {
         let refused = |code: StagingError| (FACES_REFUSED, code.code(), 0);
         for (what, edit, expected) in [
             (
-                "caps past root and far",
-                Edit::Word(second_shape, 4),
+                "caps past the known bits",
+                Edit::Word(second_shape, 16),
                 refused(StagingError::Caps { shape: 1 }),
             ),
             (
@@ -1356,7 +1429,7 @@ pub(crate) mod tests {
             ),
             (
                 "a section code past the vocabulary",
-                Edit::Word(second_code, 7),
+                Edit::Word(second_code, brick_connect::BOX as u32 + 1),
                 refused(StagingError::SectionCode { section: 1 }),
             ),
             (
@@ -1423,9 +1496,9 @@ pub(crate) mod tests {
                 StagingError::Gender { face: 1 },
             ),
             (
-                "an axis past negative z",
+                "an axis past the directionless axes",
                 second + 3,
-                6,
+                8,
                 StagingError::Axis { face: 1 },
             ),
             (
@@ -1821,6 +1894,177 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_volume_load_without_surfaces_ignores_the_surfaces_an_earlier_load_staged() {
+        let mut state = State::new(None);
+        let world = state.volumes_new() as u32;
+        let payload = [0, 0, 0, 24, 0, 0];
+        let mark = 0x5355_5246;
+        let broken_tail = [mark, 1, 1, 5, 0];
+        state.words(payload.len() + broken_tail.len());
+        state.words[..payload.len()].copy_from_slice(&payload);
+        state.words[payload.len()..payload.len() + broken_tail.len()].copy_from_slice(&broken_tail);
+        let load = |key| crate::volumes::LoadVolumes {
+            key,
+            cells: 1,
+            groups: 0,
+            entries: 0,
+            turn: 0,
+            sixteenths_up: 0,
+        };
+        assert_eq!(
+            state.volumes_load(world, load(3)),
+            crate::lattice::BAD_STAGING
+        );
+        state.words[..payload.len()].copy_from_slice(&payload);
+        assert_eq!(state.volumes_load(world, load(4)), 0);
+    }
+
+    fn slanted_meshes(instances: usize) -> brick_layout::surface_contact::SharedMeshes {
+        let mut shared = brick_layout::surface_contact::SharedMeshes::default();
+        for k in 0..40 {
+            let a = k as f32 * 0.5;
+            let quad = [
+                [a, 0.0, 0.0],
+                [a + 10.0, 8.0, 0.0],
+                [a + 10.0, 8.0, 10.0],
+                [a, 0.0, 10.0],
+            ];
+            let base = (shared.vertices.len() / 3) as u32;
+            for p in quad {
+                shared.vertices.extend(p);
+            }
+            shared
+                .indices
+                .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        shared.meshes.extend([
+            0,
+            (shared.vertices.len() / 3) as u32,
+            0,
+            shared.indices.len() as u32,
+        ]);
+        for _ in 0..instances {
+            shared.instance_mesh.push(0);
+            shared
+                .instance_matrix
+                .extend([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        }
+        shared
+    }
+
+    #[test]
+    fn surface_checks_while_the_pointer_moves_allocate_nothing() {
+        use brick_layout::surface_contact::{box_meets_part, parts_cross, Frame, Surfaces};
+        let a = std::rc::Rc::new(Surfaces::shared(slanted_meshes(2)).unwrap());
+        let b = std::rc::Rc::new(Surfaces::shared(slanted_meshes(2)).unwrap());
+        let frame = |x: f64| Frame {
+            cos: 1.0,
+            sin: 0.0,
+            x,
+            y: 0.0,
+            z: 0.0,
+        };
+        let ident = frame(0.0);
+        let hover = |from: f64| {
+            let mut crosses = 0;
+            for k in 0..200 {
+                let x = from + f64::from(k) * 0.125;
+                if parts_cross(&a, &ident, 0, &b, &frame(x), 1) == Some(true) {
+                    crosses += 1;
+                }
+                if box_meets_part([x, 1.0, 1.0], [x + 3.0, 4.0, 4.0], &a, &ident, 0) == Some(true) {
+                    crosses += 1;
+                }
+            }
+            crosses
+        };
+        hover(1.0);
+        let (crosses, bytes) = bytes_allocated_by(|| hover(1.0) + hover(5.0) + hover(-3.0));
+        assert!(crosses > 0);
+        assert_eq!(bytes, 0);
+    }
+
+    #[test]
+    fn shared_surface_meshes_are_kept_once_however_many_instances_place_them() {
+        use brick_layout::surface_contact::Surfaces;
+        let one = Surfaces::shared(slanted_meshes(1)).unwrap();
+        let many = Surfaces::shared(slanted_meshes(101)).unwrap();
+        let per_instance = 4 * 13 + 48;
+        assert_eq!(many.stored_bytes() - one.stored_bytes(), 100 * per_instance);
+    }
+
+    #[test]
+    fn finds_slanted_joints_without_allocating_once_warm() {
+        let mut state = State::new(None);
+        stage_pin_and_holes(&mut state);
+        let world = state.volumes_new() as u32;
+        let floor = [0, 0, 0, 24, 0, 1, 0, 8, 24, 0, 0, 0];
+        state.words(floor.len());
+        state.words[..floor.len()].copy_from_slice(&floor);
+        for key in [3u64, 4] {
+            assert_eq!(
+                state.volumes_load(
+                    world,
+                    crate::volumes::LoadVolumes {
+                        key,
+                        cells: 2,
+                        groups: 1,
+                        entries: 0,
+                        turn: 0,
+                        sixteenths_up: 0,
+                    },
+                ),
+                0
+            );
+        }
+        state.words(10);
+        state.words[..10].copy_from_slice(&[0; 10]);
+        assert_eq!(state.volumes_body(world, 3, 3, 10), 0);
+        assert_eq!(state.volumes_body(world, 4, 4, 10), 0);
+        let count = 64usize;
+        for (key, gender, shape, sign) in [(3u64, 0.0, 0.0, 1.0), (4u64, 1.0, 1.0, -1.0)] {
+            state.floats(count * 11);
+            for i in 0..count {
+                let at = i * 11;
+                let connector = [
+                    (i as f64) * 20.0,
+                    0.0,
+                    0.0,
+                    0.6 * sign * if key == 4 { 2.0 } else { 1.0 },
+                    0.8 * sign * if key == 4 { 2.0 } else { 1.0 },
+                    0.0,
+                    shape,
+                    gender,
+                    i as f64,
+                    0.0,
+                    1.0,
+                ];
+                state.floats[at..at + 11].copy_from_slice(&connector);
+            }
+            assert_eq!(state.slanted_body(world, key, count, count * 11), 0);
+        }
+        state.words[0] = 97;
+        assert_eq!(state.volumes_item(world, 0, 1), 0);
+        let placed = crate::volumes::volume_pose(0, 0, 0, 0)
+            .map(|pose| crate::volumes::Held { key: 4, pose });
+        assert!(state.volumes_add(world, 1, placed, 0) >= 0);
+        let mut warm = Vec::new();
+        for k in 0..4 {
+            warm.push(state.slanted_joints(world, 3, k, 0, 0, 0));
+        }
+        assert!(warm.iter().any(|&found| found > 0), "{warm:?}");
+        let (found, bytes) = bytes_allocated_by(|| {
+            let mut total = 0;
+            for k in 0..20 {
+                total += state.slanted_joints(world, 3, k % 4, 0, 0, 0);
+            }
+            total
+        });
+        assert_eq!(found, warm.iter().sum::<i32>() * 5);
+        assert_eq!(bytes, 0);
+    }
+
+    #[test]
     fn names_the_first_cell_from_a_start_that_stands_on_the_table_and_none_past_the_last() {
         let mut state = State::new(None);
         let world = state.volumes_new() as u32;
@@ -2008,6 +2252,7 @@ pub(crate) mod tests {
             start_owner: -1,
             goal_owner: -1,
             words,
+            arc_left_ldu: f64::INFINITY,
         }
     }
 
@@ -2042,6 +2287,65 @@ pub(crate) mod tests {
         let no_runs = [NO_RUN, 0];
         state.words[..no_runs.len()].copy_from_slice(&no_runs);
         assert!(state.closure_begin(begin_on(kit, clearance, studless_tops, no_runs.len())) >= 0);
+    }
+
+    #[cfg(feature = "track")]
+    fn insertion_pose(words: &mut Vec<u32>, x: i64, heading: u32) {
+        for coefficient in [x, 0, 0, 0, 0, 0, 0, 0] {
+            let bits = coefficient.cast_unsigned();
+            words.extend([(bits & 0xffff_ffff) as u32, (bits >> 32) as u32]);
+        }
+        words.push(heading);
+    }
+
+    #[cfg(feature = "track")]
+    fn two_joined_straights(far_partner: u32) -> Vec<u32> {
+        let west = HEADINGS as u32 / 2;
+        let mut words = vec![2];
+        for (k, partners) in [[u32::MAX, 2], [1, far_partner]].into_iter().enumerate() {
+            let near = 16 * k as i64;
+            words.extend([0, 0, 0]);
+            insertion_pose(&mut words, near, 0);
+            words.push(2);
+            insertion_pose(&mut words, near, west);
+            words.push(partners[0]);
+            insertion_pose(&mut words, near + 16, 0);
+            words.push(partners[1]);
+        }
+        words
+    }
+
+    #[cfg(feature = "track")]
+    #[test]
+    fn refuses_an_insertion_layout_joined_past_its_ends_and_measures_the_straight_through_a_prepared_run(
+    ) {
+        let mut state = State::new(None);
+        let stage = |state: &mut State, words: &[u32]| {
+            state.words(words.len());
+            state.words[..words.len()].copy_from_slice(words);
+            words.len()
+        };
+        let past = two_joined_straights(4);
+        let length = stage(&mut state, &past);
+        assert_eq!(
+            state.track_insertions(INSERTIONS_PREPARE, 0, 0, length),
+            BAD_TRACK_STAGING
+        );
+        assert_eq!(
+            state.track_insertions(INSERTIONS_STRAIGHT, 0, 2, 0),
+            BAD_TRACK_STAGING
+        );
+        let joined = two_joined_straights(u32::MAX);
+        let length = stage(&mut state, &joined);
+        assert_eq!(state.track_insertions(INSERTIONS_PREPARE, 0, 0, length), 0);
+        assert_eq!(state.track_insertions(INSERTIONS_STRAIGHT, 1, 2, 0), 0);
+        let studs = (f64::from(32_u32)).to_bits();
+        assert_eq!(
+            state.out,
+            [4, 1, (studs & 0xffff_ffff) as u32, (studs >> 32) as u32]
+        );
+        assert_eq!(state.track_insertions(INSERTIONS_STRAIGHT, 1, 0, 0), 0);
+        assert_eq!(state.out[1], 0);
     }
 
     #[cfg(feature = "track")]
@@ -2148,7 +2452,7 @@ pub(crate) mod tests {
         state.words(lengths);
         state.words[..lengths].fill(0);
         state.words[0] = first_outline as u32;
-        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * FRAME_FLOATS + first_outline;
+        let floats = KIT_HEADER_FLOATS + KIT_FRAMES * (FRAME_FLOATS + ENTRY_FLOATS) + first_outline;
         state.floats(floats);
         state.floats[..floats].fill(0.0);
         floats
@@ -2183,6 +2487,91 @@ pub(crate) mod tests {
                 )
             );
         }
+    }
+
+    #[cfg(feature = "track")]
+    const STRAIGHT_STUDS: f64 = 16.0;
+    #[cfg(feature = "track")]
+    const STRAIGHT_LDU: f64 = 320.0;
+    #[cfg(feature = "track")]
+    const STRAIGHT_OUTLINE: [f64; 8] = [
+        0.0,
+        -10.0,
+        STRAIGHT_LDU,
+        -10.0,
+        STRAIGHT_LDU,
+        10.0,
+        0.0,
+        10.0,
+    ];
+    #[cfg(feature = "track")]
+    const STRAIGHT_BOX: [f64; 4] = [0.0, -10.0, STRAIGHT_LDU, 10.0];
+
+    #[cfg(feature = "track")]
+    fn straight_kit(state: &mut State) -> i32 {
+        state.words(HEADINGS);
+        state.words[..HEADINGS].fill(STRAIGHT_OUTLINE.len() as u32);
+        let floats =
+            KIT_HEADER_FLOATS + FRAME_FLOATS + HEADINGS * STRAIGHT_OUTLINE.len() + ENTRY_FLOATS;
+        state.floats(floats);
+        state.floats[..floats].fill(0.0);
+        state.floats[0] = STRAIGHT_LDU;
+        state.floats[1] = STRAIGHT_LDU;
+        state.floats[2] = 1.0;
+        state.floats[2 + COEFFICIENTS + 4] = 1.0;
+        state.floats[KIT_HEADER_FLOATS] = STRAIGHT_STUDS;
+        state.floats[KIT_HEADER_FLOATS + COEFFICIENTS + 1] = STRAIGHT_LDU;
+        for heading in 0..HEADINGS {
+            let at = KIT_HEADER_FLOATS + COEFFICIENTS + 2 + heading * 4;
+            state.floats[at..at + 4].copy_from_slice(&STRAIGHT_BOX);
+            let outline = KIT_HEADER_FLOATS + FRAME_FLOATS + heading * STRAIGHT_OUTLINE.len();
+            state.floats[outline..outline + STRAIGHT_OUTLINE.len()]
+                .copy_from_slice(&STRAIGHT_OUTLINE);
+        }
+        state.track_kit_new(1, floats)
+    }
+
+    #[cfg(feature = "track")]
+    fn closed_straights(straights: f64, fewest_pieces: f64, arc_left_ldu: f64) -> (i32, u32) {
+        let mut state = State::new(None);
+        let kit = straight_kit(&mut state);
+        let clearance = state.clearance_new();
+        let studless_tops = state.clearance_new();
+        assert!(kit >= 0 && clearance >= 0 && studless_tops >= 0);
+        state.floats(ENDS_FLOATS);
+        state.floats[..ENDS_FLOATS].fill(0.0);
+        state.floats[2] = STRAIGHT_STUDS * straights;
+        state.floats[2 + COEFFICIENTS] = fewest_pieces;
+        let staged = [NO_RUN, 0];
+        state.words(staged.len());
+        state.words[..staged.len()].copy_from_slice(&staged);
+        let job = state.closure_begin(Begin {
+            arc_left_ldu,
+            ..begin_on(kit, clearance, studless_tops, staged.len())
+        });
+        assert!(job >= 0);
+        let status = state.closure_advance(job as u32, u32::MAX);
+        (status, state.out[0])
+    }
+
+    #[cfg(feature = "track")]
+    #[test]
+    fn a_closure_begun_with_a_minimum_of_five_and_ten_pieces_of_budget_lays_ten_and_refuses_eleven()
+    {
+        let minimum = 5.0;
+        let eight_pieces_of_arc = 8.0 * STRAIGHT_LDU;
+        assert_eq!(
+            closed_straights(10.0, minimum, eight_pieces_of_arc),
+            (CLOSURE_EXACT, 10)
+        );
+        assert_eq!(
+            closed_straights(11.0, minimum, eight_pieces_of_arc).0,
+            CLOSURE_BLOCKED
+        );
+        assert_eq!(
+            closed_straights(11.0, minimum, f64::INFINITY),
+            (CLOSURE_EXACT, 11)
+        );
     }
 
     #[cfg(feature = "track")]

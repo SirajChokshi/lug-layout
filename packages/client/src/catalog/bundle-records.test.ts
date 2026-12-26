@@ -67,13 +67,22 @@ async function glbOf(lod: string, part: ManifestPart) {
   return parseGlb(await fetcher.bytes(`${lod}/${part.file}`), part.file);
 }
 
+type BundleReader = (file: string) => Promise<string>;
+
+const fixtureFile: BundleReader = (file) => readFile(new URL(file, fixtureBundleRoot), "utf8");
+
+function filesOf(lod: string): BundleReader {
+  return (file) => fetcher.text(`${lod}/${file}`);
+}
+
+async function readShape(read: BundleReader, file: string): Promise<PartShape> {
+  return decodedOrThrow(decode(PartShape, JSON.parse(await read(file))), file);
+}
+
 async function catalogOutlines(lod: string): Promise<ReadonlyMap<string, PlanOutline>> {
   const outlines = new Map<string, PlanOutline>();
   for (const part of manifestOf(lod).catalogParts) {
-    const shape = decodedOrThrow(
-      decode(PartShape, JSON.parse(await fetcher.text(`${lod}/${part.shape.file}`))),
-      part.shape.file,
-    );
+    const shape = await readShape(filesOf(lod), part.shape.file);
     if (shape.outline) outlines.set(part.id, shape.outline);
   }
   return outlines;
@@ -84,10 +93,7 @@ const STUD_UP = { x: 1, y: 5, z: 9, base: 7 } as const;
 async function catalogUpwardStudBases(lod: string): Promise<ReadonlyMap<string, number[]>> {
   const bases = new Map<string, number[]>();
   for (const part of manifestOf(lod).catalogParts) {
-    const shape = decodedOrThrow(
-      decode(PartShape, JSON.parse(await fetcher.text(`${lod}/${part.shape.file}`))),
-      part.shape.file,
-    );
+    const shape = await readShape(filesOf(lod), part.shape.file);
     bases.set(
       part.id,
       shape.studs.flatMap(({ matrix }) =>
@@ -158,8 +164,18 @@ function degenerateProblems(outline: PlanOutline): ReadonlyArray<string> {
   ]);
 }
 
+const SOUND_OUTLINES = { shipped: true, problems: [] };
+
+async function outlineProblems(read: BundleReader) {
+  const outlines = await shippedOutlines(read);
+  const problems = outlines.flatMap(([where, outline]) =>
+    degenerateProblems(outline).map((problem) => `${where}: ${problem}`),
+  );
+  return { shipped: outlines.length > 0, problems };
+}
+
 async function shippedOutlines(
-  read: (file: string) => Promise<string>,
+  read: BundleReader,
 ): Promise<ReadonlyArray<readonly [string, PlanOutline]>> {
   const index = decodedOrThrow(
     decode(BundleIndex, JSON.parse(await read("manifest.json"))),
@@ -170,10 +186,7 @@ async function shippedOutlines(
     shape.outline,
   ]);
   for (const part of index.catalogParts) {
-    const shape = decodedOrThrow(
-      decode(PartShape, JSON.parse(await read(part.shape.file))),
-      part.shape.file,
-    );
+    const shape = await readShape(read, part.shape.file);
     if (shape.outline) shipped.push([`shape file ${part.shape.file}`, shape.outline]);
   }
   for (const entry of index.models) {
@@ -402,10 +415,7 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
         .toSorted(),
     );
     for (const part of manifest.catalogParts) {
-      const { outline, cells, ...shape } = decodedOrThrow(
-        decode(PartShape, JSON.parse(await fetcher.text(`${lod}/${part.shape.file}`))),
-        part.shape.file,
-      );
+      const { outline, cells, ...shape } = await readShape(filesOf(lod), part.shape.file);
       expect(shape).toEqual(await shapeInBundle(lod, part, undefined));
       expect({
         part: part.id,
@@ -483,26 +493,12 @@ describe.each(BUNDLE_LODS)("the %s bundle's records", (lod) => {
   );
 
   it("ship no outline with a repeated point, a spike or a ring of fewer than three points", async () => {
-    const shipped = await shippedOutlines((file) => fetcher.text(`${lod}/${file}`));
-    expect(shipped.length).toBeGreaterThan(0);
-    expect(
-      shipped.flatMap(([where, outline]) =>
-        degenerateProblems(outline).map((problem) => `${where}: ${problem}`),
-      ),
-    ).toEqual([]);
+    expect(await outlineProblems(filesOf(lod))).toEqual(SOUND_OUTLINES);
   });
 });
 
 describe("the fixture bundle's records", () => {
   it("ship no outline with a repeated point, a spike or a ring of fewer than three points", async () => {
-    const shipped = await shippedOutlines((file) =>
-      readFile(new URL(file, fixtureBundleRoot), "utf8"),
-    );
-    expect(shipped.length).toBeGreaterThan(0);
-    expect(
-      shipped.flatMap(([where, outline]) =>
-        degenerateProblems(outline).map((problem) => `${where}: ${problem}`),
-      ),
-    ).toEqual([]);
+    expect(await outlineProblems(fixtureFile)).toEqual(SOUND_OUTLINES);
   });
 });

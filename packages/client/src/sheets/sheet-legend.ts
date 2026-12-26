@@ -147,26 +147,13 @@ const LAYER_ENTRIES: Readonly<Record<Exclude<SheetLayerId, VenueLayer>, LegendEn
   },
   "table-numbers": {
     label: "Table number (see schedule)",
-    swatch: (box) => {
-      const center: Point = [box.x + box.height / 2, box.y + box.height / 2];
-      return [
-        {
-          kind: "circle",
-          role: "swatch",
-          paint: PAINTS.tableNumber,
-          center,
-          radius: box.height / 2,
-        },
-        {
-          kind: "text",
-          role: "swatch",
-          style: textStyle(box.height * SWATCH_DIGIT, { anchor: "middle", bold: true }),
-          at: [center[0], center[1] + box.height * SWATCH_DIGIT_DROP],
-          text: "1",
-          turn: "none",
-        },
-      ];
-    },
+    swatch: (box) =>
+      numberMark(
+        [box.x + box.height / 2, box.y + box.height / 2],
+        box.height / 2,
+        PAINTS.tableNumber,
+        false,
+      ),
   },
   numbers: {
     label: "Placement number (see key)",

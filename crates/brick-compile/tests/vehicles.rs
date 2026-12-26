@@ -56,6 +56,22 @@ const FLANGED_WHEEL: &str = "1 16 0 0 0 0 6 0 21 0 0 0 0 21 4-4cyli.dat
 const PLAIN_WHEEL: &str = "1 16 0 0 0 0 8 0 21 0 0 0 0 21 4-4cyli.dat
 ";
 
+const CROWNED_TREAD_WHEEL: &str = "1 16 6 0 0 0 2 0 29 0 0 0 0 29 4-4cyli.dat
+1 16 3.663 0 0 0 18.7 0 18.7 0 0 0 0 18.7 t04o1250.dat
+1 16 3.663 0 0 0 18.7 0 0 0 -18.7 18.7 0 0 t04o1250.dat
+1 16 3.663 0 0 0 18.7 0 -18.7 0 0 0 0 -18.7 t04o1250.dat
+1 16 3.663 0 0 0 18.7 0 0 0 18.7 -18.7 0 0 t04o1250.dat
+0 BFC INVERTNEXT
+1 16 3.663 0 0 0 -18.7 0 18.7 0 0 0 0 18.7 t04o1250.dat
+0 BFC INVERTNEXT
+1 16 3.663 0 0 0 -18.7 0 0 0 -18.7 18.7 0 0 t04o1250.dat
+0 BFC INVERTNEXT
+1 16 3.663 0 0 0 -18.7 0 -18.7 0 0 0 0 -18.7 t04o1250.dat
+0 BFC INVERTNEXT
+1 16 3.663 0 0 0 -18.7 0 0 0 18.7 -18.7 0 0 t04o1250.dat
+1 16 0 0 0 0 1.525 0 19.3 0 0 0 0 19.3 4-4cyli.dat
+";
+
 const WHEELS_ON_AN_AXLE: &str = "1 16 52 0 0 -1 0 0 0 1 0 0 0 -1 my-wheel.dat
 1 16 -52 0 0 1 0 0 0 1 0 0 0 1 my-wheel.dat
 1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-axle.dat
@@ -454,6 +470,22 @@ fn wheels_from_my_own_parts_ride_the_rails_by_their_flanges_and_plain_rollers_do
         .iter()
         .all(|contact| contact.rail_top_y > axle_height - flange_radius));
     assert_eq!(plain, Vec::new());
+    let crowned = with_my_wheelsets(CROWNED_TREAD_WHEEL)
+        .vehicles(WAGON_ON_MY_WHEELSETS)
+        .expect("the crowned wagon is read");
+    assert_eq!(
+        (crowned.len(), crowned[0].fixed_axles.len()),
+        (1, 2),
+        "a tread drawn off the sixteenth grid still rides the rails"
+    );
+    let crown_radius = 18.7 * 1.125;
+    assert!(!crowned[0].rail_contacts.is_empty());
+    for contact in &crowned[0].rail_contacts {
+        assert!(
+            (contact.rail_top_y - (axle_height - crown_radius)).abs() < 0.01,
+            "{contact:?}"
+        );
+    }
 }
 
 fn running_shape(vehicle: &Vehicle) -> impl PartialEq + std::fmt::Debug {

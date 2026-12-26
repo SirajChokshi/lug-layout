@@ -1,5 +1,5 @@
 import type { LduRect } from "@brr/domain";
-import { CHUNK_LDU, STUD_LDU, lduFromMm } from "@brr/math";
+import { CHUNK_LDU, STUD_LDU } from "@brr/math";
 import type { GuideSegment, WorldBox } from "@brr/render";
 import { describe, expect, it } from "vitest";
 import {
@@ -219,8 +219,6 @@ describe("filling tables", () => {
     { minX: 3200, minZ: 0, maxX: 3360, maxZ: 3200 },
   ];
 
-  const separateTops = tables.map((table) => [table]);
-
   it.each(FOOTPRINTS)(
     "packs %s whole inside each table from its first stud, in every turn and spacing",
     (_, footprint) => {
@@ -228,7 +226,7 @@ describe("filling tables", () => {
       for (const rot of QUARTER_TURNS) {
         for (const gridStuds of GRIDS_STUDS) {
           const fill = new FillTool(GUIDE_Y);
-          fill.layTables(footprint, rot, gridStuds * STUD_LDU, separateTops, 0);
+          fill.layTables(footprint, rot, gridStuds * STUD_LDU, tables);
           if (fill.wanted > MAX_FILL_TILES) {
             overflowing.push({ overLimit: fill.overLimit, requests: fill.requests(0, 0, 0, 0) });
             continue;
@@ -250,7 +248,7 @@ describe("filling tables", () => {
 
   it("starts 32 × 32 plates at a table's back-left corner, the first stud inside it, and takes only whole ones", () => {
     const fill = new FillTool(GUIDE_Y);
-    fill.layTables(PLATE_32, 0, OWN_SIZE_FILL_STUDS * STUD_LDU, separateTops, 0);
+    fill.layTables(PLATE_32, 0, OWN_SIZE_FILL_STUDS * STUD_LDU, tables);
 
     expect(pivots(fill)).toEqual([
       [160, 660],
@@ -262,61 +260,6 @@ describe("filling tables", () => {
       [1440, 1300],
       [2080, 1300],
     ]);
-  });
-});
-
-describe("filling club tables of 1829 × 762 mm with 32 × 32 baseplates", () => {
-  const WIDE = lduFromMm(1829);
-  const DEEP = lduFromMm(762);
-  const PLATE = 32 * STUD_LDU;
-  const back: LduRect = { minX: 0, minZ: 0, maxX: WIDE, maxZ: DEEP };
-  const front: LduRect = { minX: 0, minZ: DEEP, maxX: WIDE, maxZ: 2 * DEEP };
-  const rowsOf = (tops: ReadonlyArray<ReadonlyArray<LduRect>>, overhangMm: number) => {
-    const fill = new FillTool(GUIDE_Y);
-    fill.layTables(PLATE_32, 0, OWN_SIZE_FILL_STUDS * STUD_LDU, tops, lduFromMm(overhangMm));
-    const starts = pivots(fill).map(([x, z]) => [x - PLATE / 2, z - PLATE / 2] as const);
-    const rows = [...new Set(starts.map(([, z]) => z / PLATE))].toSorted((a, b) => a - b);
-    return { plates: fill.laid, wanted: fill.wanted, rows };
-  };
-
-  it("lays the third row, which stands 6 mm over the front edge, only when the plan allows that much overhang", () => {
-    expect({
-      none: rowsOf([[back]], 0),
-      tooLittle: rowsOf([[back]], 5),
-      enough: rowsOf([[back]], 6),
-    }).toEqual({
-      none: { plates: 14, wanted: 14, rows: [0, 1] },
-      tooLittle: { plates: 14, wanted: 14, rows: [0, 1] },
-      enough: { plates: 21, wanted: 21, rows: [0, 1, 2] },
-    });
-  });
-
-  it("keeps plates off a neighbouring table with its own top, and lays them across the joint of two tables made one top", () => {
-    expect({
-      separate: rowsOf([[back], [front]], 15),
-      oneTop: rowsOf([[back, front]], 15),
-      oneTopNoOverhang: rowsOf([[back, front]], 0),
-    }).toEqual({
-      separate: { plates: 35, wanted: 35, rows: [0, 1, 3, 4, 5] },
-      oneTop: { plates: 42, wanted: 42, rows: [0, 1, 2, 3, 4, 5] },
-      oneTopNoOverhang: { plates: 35, wanted: 35, rows: [0, 1, 2, 3, 4] },
-    });
-  });
-
-  it("leaves the open corner of an L-shaped top bare", () => {
-    const leg: LduRect = { minX: 0, minZ: DEEP, maxX: DEEP, maxZ: DEEP + WIDE };
-    const fill = new FillTool(GUIDE_Y);
-    fill.layTables(PLATE_32, 0, OWN_SIZE_FILL_STUDS * STUD_LDU, [[back, leg]], lduFromMm(15));
-    const boxes = boxesAt(fill, PLATE_32, 0);
-    const inTheOpenCorner = boxes.filter(
-      (box) => (box.minX + box.maxX) / 2 > leg.maxX && (box.minZ + box.maxZ) / 2 > back.maxZ,
-    );
-
-    expect({ plates: fill.laid, inTheOpenCorner, overlapping: overlappingPairs(boxes) }).toEqual({
-      plates: 7 * 3 + 3 * 7,
-      inTheOpenCorner: [],
-      overlapping: [],
-    });
   });
 });
 
@@ -334,7 +277,13 @@ describe("a settled fill", () => {
       { kind: "refused", ax: 640, ay: GUIDE_Y, az: 0, bx: 1280, by: GUIDE_Y, bz: 640 },
       { kind: "refused", ax: 1280, ay: GUIDE_Y, az: 0, bx: 640, by: GUIDE_Y, bz: 640 },
     ]);
-    expect(fill.view()).toEqual({ wanted: 3, refused: 1, alreadyThere: 1, overLimit: false });
+    expect(fill.view()).toEqual({
+      wanted: 3,
+      refused: 1,
+      alreadyThere: 1,
+      replaces: 0,
+      overLimit: false,
+    });
     expect(fill.requests(7, 15, 1, 4).map((request) => request.to)).toEqual([
       { refId: 7, colorId: 15, x: 320, z: 320, yPlates: 3, rot: 1, layer: 4, group: null },
     ]);

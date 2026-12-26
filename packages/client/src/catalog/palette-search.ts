@@ -11,7 +11,7 @@ import {
   PALETTE_MEMORY,
 } from "../tokens.ts";
 import type { CatalogSearchStatus, ICatalogSearch } from "./catalog-search.ts";
-import { rankedRows, type CatalogRow } from "./catalog-results.ts";
+import { rankedRows, type CatalogRow, type RankedItem as PaletteRow } from "./catalog-results.ts";
 import type { ILibraryFilterStore, LibraryFilters } from "./library-filters.ts";
 import type { ILibraryPartIndexSource } from "./library-part-index-source.ts";
 import type { ILibraryPartSearch, LibrarySearchView } from "./library-part-search.ts";
@@ -35,13 +35,7 @@ import {
 } from "./palette-index.ts";
 import { paletteResults } from "./palette-results.ts";
 
-export interface PaletteRow {
-  readonly entry: PaletteEntry;
-  readonly items: ReadonlyArray<CatalogItemView>;
-  readonly chosen: CatalogItemView | undefined;
-  readonly preview: CatalogItemView | undefined;
-  readonly trackBrush: string | null;
-}
+export type { RankedItem as PaletteRow } from "./catalog-results.ts";
 
 export interface PaletteTrackCategories {
   readonly brushes: ReadonlyArray<TrackBrushChoice>;
@@ -263,6 +257,7 @@ export class PaletteSearch implements IPaletteSearch {
   private setFilterOffTheSetsTab: OmrSetFilter = ANY_OMR_SET;
   private state: PaletteSearchSnapshot;
   private preparing = false;
+  private changing = false;
 
   constructor(
     @inject(PALETTE_CATALOG)
@@ -315,8 +310,7 @@ export class PaletteSearch implements IPaletteSearch {
     this.setFilter = filter;
     this.setFilterOffTheSetsTab =
       filter.theme.length === 0 ? filter : { modelledOnly: filter.modelledOnly, theme: [] };
-    this.searchLibraries(this.currentQuery());
-    this.update();
+    this.updateAfter(() => this.searchLibraries(this.currentQuery()));
   }
 
   private omrFilter(): OmrSetFilter {
@@ -338,9 +332,10 @@ export class PaletteSearch implements IPaletteSearch {
     const tabBefore = this.filters.tab;
     this.filters = next;
     this.store.save(next);
-    if (next.current().query !== queryBefore) this.searchSources();
-    else if (next.tab !== tabBefore) this.searchLibraries(this.currentQuery());
-    this.update();
+    this.updateAfter(() => {
+      if (next.current().query !== queryBefore) this.searchSources();
+      else if (next.tab !== tabBefore) this.searchLibraries(this.currentQuery());
+    });
   }
 
   private currentQuery(): LibraryQuery {
@@ -361,8 +356,7 @@ export class PaletteSearch implements IPaletteSearch {
 
   private reindexed(): void {
     this.prepareWhenListed();
-    this.searchLibraries(this.currentQuery());
-    this.update();
+    this.updateAfter(() => this.searchLibraries(this.currentQuery()));
   }
 
   private prepareWhenListed(): void {
@@ -371,7 +365,18 @@ export class PaletteSearch implements IPaletteSearch {
     void idleTime().then(() => this.partIndex.prepare());
   }
 
+  private updateAfter(change: () => void): void {
+    this.changing = true;
+    try {
+      change();
+    } finally {
+      this.changing = false;
+    }
+    this.update();
+  }
+
   private update(): void {
+    if (this.changing) return;
     this.state = this.searched();
     for (const listener of this.listeners) listener();
   }
@@ -413,7 +418,10 @@ export class PaletteSearch implements IPaletteSearch {
               : count,
           ] as const,
       ),
-      ["favorites", index.search(parsed, "all").filter(isFavorite).length],
+      [
+        "favorites",
+        favorites.size === 0 ? 0 : index.search(parsed, "all").filter(isFavorite).length,
+      ],
     ]);
     const parts = libraryCount(libraryView, searching);
     if (parts !== null) counts.set("parts", parts);

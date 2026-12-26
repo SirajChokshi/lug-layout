@@ -10,9 +10,10 @@ import {
   type RoadSurface,
 } from "@brr/domain";
 import { describe, expect, it } from "vitest";
-import measured from "../../../../docs/verified-facts/geometry.json" with { type: "json" };
 import { ANY_TURN, PlacedRoads } from "./kernel-roads.ts";
 import { layoutKernelForTests } from "./layout-module.test-support.ts";
+import { roadBaseplate } from "./road-surfaces.test-support.ts";
+import { lcg as seeded } from "../plan/plan-sync.test-support.ts";
 
 const kernel = await layoutKernelForTests();
 
@@ -50,33 +51,6 @@ function cellExtent(placement: RoadPlacement): CellExtent {
     maxX: Math.max(...corners.map(([x = 0]) => x)) + half,
     minZ: Math.min(...corners.map(([, z = 0]) => z)) - half,
     maxZ: Math.max(...corners.map(([, z = 0]) => z)) + half,
-  };
-}
-
-function roadBaseplate(part: string): RoadSurface {
-  const zones = measured.roadStudZones.find((entry) => entry.part === part);
-  if (!zones) throw new Error(`${part} is not measured`);
-  const rows = zones.map.length;
-  const columns = zones.map[0]?.length ?? 0;
-  const top = new Int32Array(rows * columns);
-  const stud = new Int32Array(rows * columns).fill(NO_STUD);
-  const road = new Uint8Array(rows * columns).fill(1);
-  zones.map.forEach((line, row) => {
-    for (let column = 0; column < columns; column++) {
-      if (line[column] !== "o") continue;
-      stud[row * columns + column] = 0;
-      road[row * columns + column] = 0;
-    }
-  });
-  return {
-    minX: (-columns * STUD) / 2,
-    minZ: (-rows * STUD) / 2,
-    columns,
-    rows,
-    topSixteenths: top,
-    studSixteenths: stud,
-    road,
-    occupied: new Uint8Array(top.length).fill(1),
   };
 }
 
@@ -425,21 +399,17 @@ describe("road-edge snap", () => {
   });
 });
 
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 2 ** 32;
-  };
-}
-
 function pick<T>(random: () => number, choices: ReadonlyArray<T>): T {
   const choice = choices[Math.floor(random() * choices.length)];
   if (choice === undefined) throw new Error("nothing to pick from");
   return choice;
 }
 
-type Ask = (view: number, roads: KernelRoadWorld, at: RoadPlacement) => RoadFitCounts | null;
+interface RoadQuery {
+  readonly roads: KernelRoadWorld;
+  readonly view: number;
+}
+type Ask = (query: RoadQuery, at: RoadPlacement) => RoadFitCounts | null;
 
 const FAR_EXEMPT_LDU = 1_000_000;
 const EXEMPT_ID = -7;
@@ -463,20 +433,12 @@ function whole(recorded: ReadonlyArray<RoadPlacement>) {
 }
 
 const ASKS: ReadonlyArray<Ask> = [
-  (view, roads, at) => roads.fit(view, at, new RoadFit()),
-  (view, roads, at) => roads.cleanFit(view, at, new RoadFit()),
-  (view, roads, at) => roads.cleanContact(view, at, new RoadFit()),
+  ({ roads, view }, at) => roads.fit(view, at, new RoadFit()),
+  ({ roads, view }, at) => roads.cleanFit(view, at, new RoadFit()),
+  ({ roads, view }, at) => roads.cleanContact(view, at, new RoadFit()),
 ];
 
-function asked(
-  ask: Ask,
-  { roads, view }: { roads: KernelRoadWorld; view: number },
-  at: RoadPlacement,
-) {
-  return ask(view, roads, at);
-}
-
-function fitIn({ roads, view }: { roads: KernelRoadWorld; view: number }, at: RoadPlacement) {
+function fitIn({ roads, view }: RoadQuery, at: RoadPlacement) {
   return roads.fit(view, at, new RoadFit());
 }
 
@@ -519,7 +481,7 @@ describe("the road network without the moved models", () => {
             surface: pick(random, recorded).surface,
           };
           const ask = pick(random, ASKS);
-          expect(asked(ask, regional, at)).toEqual(asked(ask, all, at));
+          expect(ask(regional, at)).toEqual(ask(all, at));
         }
       }
     },

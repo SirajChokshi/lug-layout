@@ -47,11 +47,19 @@ import type { IconName } from "./icons/glyphs.ts";
 import { Icon } from "./icons/icon.tsx";
 import { FirstChord } from "./keys.tsx";
 import {
+  BudgetBadge,
+  RowBudgetBadge,
+  costLabel,
+  useBudgetCost,
+  useBudgetShown,
+} from "./library-budget.tsx";
+import {
   LibraryPartRow,
   PartShelves,
   defaultColor,
   useLibraryPlacement,
 } from "./library-part-results.tsx";
+import { useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { AssemblyRow, useAssemblyPlacement } from "./assembly-results.tsx";
 import { OmrSetRow, useOmrPlacement } from "./omr-set-results.tsx";
@@ -77,6 +85,7 @@ const PALETTE_FIELDS = [
   "allowThirdParty",
   "thirdPartyVendors",
   "thirdPartyRefusal",
+  "loadingLibrary",
 ] as const satisfies ReadonlyArray<keyof EditorSnapshot>;
 
 type PaletteSnapshot = Pick<EditorSnapshot, (typeof PALETTE_FIELDS)[number]>;
@@ -223,10 +232,13 @@ function PaintedRow({
   const { entry, chosen } = row;
   const shown = row.items.find((item) => item.id === snapshot.activeItem) ?? row.preview;
   const colors = showsColors && entry.items.length > 1 ? `${entry.items.length} colours` : null;
+  const [label, setLabel] = useState<HTMLElement | null>(null);
+  const cost = useBudgetCost(chosen?.id, useBudgetShown(label));
   const name = [
     [entry.size, entry.title].filter((part) => part !== "").join(" "),
     chosen?.color ? colorDisplayName(chosen.color.name) : null,
     colors,
+    cost === null ? null : costLabel(cost),
   ]
     .filter((part) => part !== null)
     .join(", ");
@@ -235,6 +247,7 @@ function PaintedRow({
       <Thumbnail item={shown} />
       <div className="palette-row-head">
         <button
+          ref={setLabel}
           type="button"
           className="palette-row-label"
           data-item={chosen?.id}
@@ -249,6 +262,7 @@ function PaintedRow({
           <span className="palette-size">{entry.size}</span>
           <span className="palette-title">{entry.title}</span>
           {colors !== null && <span className="palette-row-colors">{colors}</span>}
+          <RowBudgetBadge itemId={chosen?.id} cost={cost} />
         </button>
         <FavoriteStar entryKey={entry.key} title={entry.title} />
       </div>
@@ -376,6 +390,7 @@ function ItemButton({
             : placed > 0
               ? `${meta} · ${integer.format(placed)} placed`
               : meta}
+          <BudgetBadge itemId={item.id} />
         </span>
       </button>
       <FavoriteStar entryKey={item.group} title={item.label} />
@@ -515,7 +530,10 @@ function TrackSection({
                 >
                   <Thumbnail item={item} />
                   <span className="catalog-name">{item.shortLabel}</span>
-                  <span className="catalog-meta">{blueprintMeta(item)}</span>
+                  <span className="catalog-meta">
+                    {blueprintMeta(item)}
+                    <BudgetBadge itemId={item.id} />
+                  </span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>
@@ -542,7 +560,10 @@ function TrackSection({
                   <span className="catalog-name">
                     {item.label} <ThirdPartyBadge item={item} />
                   </span>
-                  <span className="catalog-meta">{sizeText(item.size, "short")}</span>
+                  <span className="catalog-meta">
+                    {sizeText(item.size, "short")}
+                    <BudgetBadge itemId={item.id} />
+                  </span>
                 </button>
                 <FavoriteStar entryKey={item.id} title={item.label} />
               </li>
@@ -726,6 +747,43 @@ function rowOfHit(row: PaletteRow | undefined): CatalogRow | undefined {
     : { kind: "item", key: `item:${row.entry.key}`, quality: "exact", row };
 }
 
+function rowName(row: CatalogRow): string {
+  switch (row.kind) {
+    case "item":
+      return row.row.entry.title;
+    case "part":
+      return `${row.hit.part.id} ${row.hit.part.title}`;
+    case "assembly":
+      return row.assembly.title;
+    case "set":
+      return `${row.set.number} ${row.set.name}`;
+    case "unplaceable":
+      return row.model.item.label;
+    default: {
+      const unhandled: never = row;
+      throw new Error(`unhandled catalog row ${String(unhandled)}`);
+    }
+  }
+}
+
+function SearchSpeech({
+  matches,
+  next,
+}: {
+  readonly matches: number | null;
+  readonly next: CatalogRow | undefined;
+}) {
+  const found = matches === null ? null : matchesText(matches);
+  const spoken = useSteadySpeech(
+    found !== null && next !== undefined ? `${found}. Enter picks ${rowName(next)}` : found,
+  );
+  return (
+    <p className="visually-hidden" role="status" data-search-speech>
+      {spoken}
+    </p>
+  );
+}
+
 function hitItemsText(row: PaletteRow): string {
   const colored = row.items.filter((item) => item.color !== null);
   if (colored.length === 0) return row.items[0] ? itemMeta(row.items[0]) : "";
@@ -760,8 +818,6 @@ function ResultRow({
       className="palette-result"
       data-group={entry.key}
       data-highlighted={highlighted}
-      aria-selected={highlighted}
-      role="option"
     >
       <Thumbnail item={row.preview} />
       <button
@@ -791,6 +847,7 @@ function ResultRow({
           ))}
           {entry.size !== "" && entry.category !== "track" && <span>{entry.size}</span>}
           <span>{hitItemsText(row)}</span>
+          <BudgetBadge itemId={chosen?.id} />
         </span>
       </button>
       <FavoriteStar entryKey={entry.key} title={entry.title} />
@@ -1087,6 +1144,10 @@ export const PalettePanel = memo(function PalettePanel({
   useEffect(() => {
     if (!snapshot.readOnly && offersParts) libraryPlacer.warm();
   }, [libraryPlacer, snapshot.readOnly, offersParts]);
+  const offersSets = ranked.some((row) => row.kind === "set" && row.set.models.length > 0);
+  useEffect(() => {
+    if (!snapshot.readOnly && offersSets) palette.omrSetPlacer.warm();
+  }, [palette.omrSetPlacer, snapshot.readOnly, offersSets]);
 
   const runRow = (row: CatalogRow | undefined): boolean => {
     if (row === undefined) return false;
@@ -1144,6 +1205,7 @@ export const PalettePanel = memo(function PalettePanel({
             key={row.key}
             hit={row.hit}
             placer={libraryPlacer}
+            drag={palette.drag}
             placement={partPlacement}
             preferredColor={color}
             held={held}
@@ -1157,6 +1219,7 @@ export const PalettePanel = memo(function PalettePanel({
             key={row.key}
             assembly={row.assembly}
             placer={palette.assemblyPlacer}
+            drag={palette.drag}
             placement={assemblyPlacement}
             held={held === row.assembly.item}
             readOnly={snapshot.readOnly}
@@ -1169,6 +1232,7 @@ export const PalettePanel = memo(function PalettePanel({
             key={row.key}
             set={row.set}
             placer={palette.omrSetPlacer}
+            drag={palette.drag}
             placement={setPlacement}
             editor={editor}
             readOnly={snapshot.readOnly}
@@ -1199,7 +1263,7 @@ export const PalettePanel = memo(function PalettePanel({
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>): void => {
     switch (event.key) {
       case "ArrowDown":
-        setHighlight(Math.min(shownHighlight + 1, highlightable - 1));
+        setHighlight(Math.min(shownHighlight + 1, Math.max(highlightable - 1, 0)));
         break;
       case "ArrowUp":
         setHighlight(Math.max(shownHighlight - 1, 0));
@@ -1255,6 +1319,10 @@ export const PalettePanel = memo(function PalettePanel({
                 </button>
               )}
             </div>
+            <SearchSpeech
+              matches={searching && !stillSearching ? (counts.get(tab) ?? ranked.length) : null}
+              next={navigableRows[shownHighlight]}
+            />
             <div className="palette-tabs" role="tablist" aria-label="Categories">
               {tabs.map((option) => {
                 const count = counts.get(option);
@@ -1302,6 +1370,11 @@ export const PalettePanel = memo(function PalettePanel({
             />
           </div>
           <div id={PALETTE_LIST_ID} className="palette-list" ref={listRef}>
+            {snapshot.loadingLibrary !== null && (
+              <p className="palette-hint" data-loading-library="">
+                {`Loading Your models, ${snapshot.loadingLibrary.imported} of ${snapshot.loadingLibrary.models}`}
+              </p>
+            )}
             {tab === "sets" && !ranking && (omrSets?.sets ?? 0) > 0 && (
               <p className="palette-hint" data-browse-sets>
                 Pick a theme or search to browse {integer.format(omrSets?.sets ?? 0)} more sets,{" "}
@@ -1317,14 +1390,6 @@ export const PalettePanel = memo(function PalettePanel({
                 data-omr-status={omrSets?.status ?? "off"}
                 data-omr-total={omrSets?.total ?? 0}
               >
-                {hiddenThirdParty !== null && (
-                  <HiddenThirdParty
-                    matches={hiddenThirdParty}
-                    query={query}
-                    editor={editor}
-                    snapshot={snapshot}
-                  />
-                )}
                 {nothingFound && tab !== "all" && (
                   <NothingOnTab
                     tab={tab}
@@ -1351,7 +1416,6 @@ export const PalettePanel = memo(function PalettePanel({
                 )}
                 <ul
                   className="palette-results"
-                  role="listbox"
                   aria-label="Search results"
                   data-results={ranked.length}
                 >
@@ -1370,7 +1434,6 @@ export const PalettePanel = memo(function PalettePanel({
                           </h3>
                           <ul
                             className="palette-results"
-                            role="listbox"
                             aria-label={`Matches on the ${tabName(group.tab)} tab`}
                           >
                             {group.rows.map((row, i) => catalogRow(row, group.offset + i, false))}
@@ -1416,23 +1479,26 @@ export const PalettePanel = memo(function PalettePanel({
                     No matches
                   </p>
                 )}
+                {hiddenThirdParty !== null && (
+                  <HiddenThirdParty
+                    matches={hiddenThirdParty}
+                    query={query}
+                    editor={editor}
+                    snapshot={snapshot}
+                  />
+                )}
               </section>
             ) : listing ? (
               <>
-                <ul
-                  className="palette-results"
-                  role="listbox"
-                  aria-label="Favourites"
-                  data-results={hits.length}
-                >
-                  {hits.map((row) => (
+                <ul className="palette-results" aria-label="Favourites" data-results={hits.length}>
+                  {hits.map((row, i) => (
                     <ResultRow
                       key={row.entry.key}
                       {...props}
                       row={row}
                       color={color}
                       showsCategory
-                      highlighted={false}
+                      highlighted={i === shownHighlight}
                     />
                   ))}
                 </ul>
@@ -1453,6 +1519,7 @@ export const PalettePanel = memo(function PalettePanel({
               <PartShelves
                 library={library}
                 placer={libraryPlacer}
+                drag={palette.drag}
                 preferredColor={color}
                 held={held}
                 readOnly={snapshot.readOnly}
