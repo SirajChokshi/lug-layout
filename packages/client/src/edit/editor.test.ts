@@ -20628,7 +20628,7 @@ function turnOutcome(editor: IEditor, direction: 1 | -1) {
   };
 }
 
-it("refuses to turn a module while a set lifted onto it rests on it, turns the set itself, and turns the module once the set is gone", async () => {
+it("turns a module together with the set lifted onto it, turns the set itself, and turns the module once the set is gone", async () => {
   const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
   await loadCatalogItem(catalog, PLAIN_MODULE);
   await loadCatalogItem(catalog, SET);
@@ -20638,8 +20638,14 @@ it("refuses to turn a module while a set lifted onto it rests on it, turns the s
   const corner = 20;
 
   expect(selectAt(editor, backend, corner, corner)?.item).toBe(PLAIN_MODULE);
-  const moduleUnderSet = turnOutcome(editor, 1);
-  const moduleUnderSetBack = turnOutcome(editor, -1);
+  const setRot = () => {
+    const { refs, placements } = editor.dump();
+    return placements.rot[placements.refId.findIndex((ref) => refs[ref] === SET)];
+  };
+  const withSet = turnOutcome(editor, 1);
+  const setTurned = setRot();
+  const turnedBack = turnOutcome(editor, -1);
+  const setBack = setRot();
   const setSelection = selectAt(editor, backend, 320, 320);
   expect(setSelection?.item).toBe(SET);
   const setYPlates = setSelection?.kind === "model" ? setSelection.yPlates : null;
@@ -20648,18 +20654,16 @@ it("refuses to turn a module while a set lifted onto it rests on it, turns the s
   expect(selectAt(editor, backend, corner, corner)?.item).toBe(PLAIN_MODULE);
   const bareModule = turnOutcome(editor, -1);
 
-  const refused = {
-    rot: 0,
-    yPlates: 0,
-    refusal: expect.stringContaining(`${PLACEABLE_SET} Level Crossing (2010) rests on it`),
-    roadCells: 0,
-  };
   expect(setYPlates).toBeGreaterThan(0);
-  expect({ moduleUnderSet, moduleUnderSetBack, setOnModule, bareModule }).toEqual({
-    moduleUnderSet: refused,
-    moduleUnderSetBack: refused,
-    setOnModule: { rot: 3, yPlates: setYPlates, refusal: null, roadCells: 0 },
-    bareModule: { rot: 3, yPlates: 0, refusal: null, roadCells: 0 },
+  expect({ withSet, setTurned, turnedBack, setBack }).toEqual({
+    withSet: { rot: 1, yPlates: 0, refusal: null, roadCells: null },
+    setTurned: 1,
+    turnedBack: { rot: 0, yPlates: 0, refusal: null, roadCells: null },
+    setBack: 0,
+  });
+  expect({ setOnModule, bareModule }).toEqual({
+    setOnModule: { rot: 3, yPlates: setYPlates, refusal: null, roadCells: null },
+    bareModule: { rot: 3, yPlates: 0, refusal: null, roadCells: null },
   });
 }, 120_000);
 
@@ -36582,9 +36586,15 @@ function ndcOf([x, z]: Ground): Ground {
   return [x / NDC_SPAN_LDU, -z / NDC_SPAN_LDU];
 }
 
-function dragGroup(editor: IEditor, backend: HeadlessBackend, from: Ground, to: Ground) {
+function dragGroup(
+  editor: IEditor,
+  backend: HeadlessBackend,
+  from: Ground,
+  to: Ground,
+  selectionOnly = false,
+) {
   backend.aim(...from);
-  const kind = editor.selectDragStart(0, 0, false);
+  const kind = editor.selectDragStart(0, 0, selectionOnly);
   backend.aim(...to);
   editor.pointerMove(0, 0);
   editor.selectDragMove(0, 0);
@@ -37013,7 +37023,7 @@ describe("selection groups", () => {
     ]).toEqual([false, true]);
   }, 120_000);
 
-  it("box-selects whole models, Shift toggles one, and a group drag carries a set riding a selected module but won't leave it behind", async () => {
+  it("box-selects whole models, Shift toggles one, and a group drag carries a set riding a selected module, selected or not, but a Ctrl-drag won't leave it behind", async () => {
     const { editor, backend, catalog } = await startEditor([PLAIN_MODULE_MODEL, PLACEABLE_SET]);
     await loadCatalogItem(catalog, PLAIN_MODULE);
     await loadCatalogItem(catalog, SET);
@@ -37026,18 +37036,32 @@ describe("selection groups", () => {
 
     const boxed = boxSelect(editor, backend, [-700, -700], [1340, 1340]);
     const setOut = toggleAt(editor, backend, [320, 320]);
-    const alone = dragGroup(editor, backend, [20, 20], [20, 1300]);
+    const alone = dragGroup(editor, backend, [20, 20], [20, 1300], true);
     const leftBehind = editOutcome(editor);
+    dragGroup(editor, backend, [20, 20], [20, 1300]);
+    const takenAlong = editOutcome(editor);
+    editor.undo(0);
     const setBackIn = toggleAt(editor, backend, [320, 320]);
     dragGroup(editor, backend, [20, 20], [20, 1300]);
     const carried = editOutcome(editor);
     editor.undo(0);
+
+    const moved = {
+      poses: [
+        `${BASEPLATE} -1280,320 y0`,
+        `${PLAIN_MODULE} 320,1600 y0`,
+        `${SET} 320,1600 y${setHeight}`,
+      ].toSorted(),
+      refusal: null,
+      undoDepth: 4,
+    };
 
     expect({
       boxed,
       setOut,
       alone,
       leftBehind,
+      takenAlong,
       setBackIn,
       carried,
       undone: posesOf(editor),
@@ -37058,22 +37082,15 @@ describe("selection groups", () => {
         refusal: expect.stringMatching(/^Can't move it there\. .*rests on it/u),
         undoDepth: 3,
       },
+      takenAlong: moved,
       setBackIn: [PLAIN_MODULE, SET].toSorted(),
-      carried: {
-        poses: [
-          `${BASEPLATE} -1280,320 y0`,
-          `${PLAIN_MODULE} 320,1600 y0`,
-          `${SET} 320,1600 y${setHeight}`,
-        ].toSorted(),
-        refusal: null,
-        undoDepth: 4,
-      },
+      carried: moved,
       undone: raised,
     });
     expect(setHeight).not.toBe("0");
   }, 120_000);
 
-  it("won't delete or move a group out from under a user's brick stacked on it, until the brick is selected too, then deletes all of it in one undo step", async () => {
+  it("won't delete a group or Ctrl-drag it out from under a user's brick stacked on it, until the brick is selected too, then deletes all of it in one undo step", async () => {
     const { editor, backend, catalog } = await startEditor(
       [USER_BRICK],
       new BundleDirectoryFetcher(),
@@ -37091,7 +37108,7 @@ describe("selection groups", () => {
     const underneath = toggleAt(editor, backend, [0, 0]).length;
     editor.deleteSelection(0);
     const deleteRefused = { ...editOutcome(editor), tone: toolHints(editor.snapshot()).tone };
-    const moveRefused = dragGroup(editor, backend, [400, 0], [400, 400]).gesture;
+    const moveRefused = dragGroup(editor, backend, [400, 0], [400, 400], true).gesture;
     const withRider = toggleAt(editor, backend, [0, 0]).length;
     editor.deleteSelection(0);
     const deleted = editOutcome(editor);
@@ -37120,7 +37137,7 @@ describe("selection groups", () => {
     });
   }, 120_000);
 
-  it("turns a group of user's bricks about its lattice centre and back exactly, each turn one undo step, and won't turn one out from under a brick stacked on it", async () => {
+  it("turns a group of user's bricks about its lattice centre and back exactly, each turn one undo step, and turns a brick stacked on one along with it", async () => {
     const { editor, backend, catalog } = await startEditor(
       [USER_BRICK],
       new BundleDirectoryFetcher(),
@@ -37145,6 +37162,7 @@ describe("selection groups", () => {
     await place(HELD_BRICK, 100, 0);
     boxSelect(editor, backend, [-300, -300], [400, 300]);
     toggleAt(editor, backend, [100, 0]);
+    const pivotUnderRider = selectionPivot(editor);
     editor.rotate(0, 1);
     const underRider = editOutcome(editor);
 
@@ -37158,9 +37176,11 @@ describe("selection groups", () => {
       back: { poses: laid.poses, refusal: null, undoDepth: 4, turns: laid.turns },
       undone: laid.poses,
       underRider: {
-        poses: [...laid.poses, `${HELD_BRICK} 100,0 y3`].toSorted(),
-        refusal: expect.stringMatching(/^Can't turn the group\. .*rests on it/u),
-        undoDepth: 3,
+        poses: [...laid.poses, `${HELD_BRICK} 100,0 y3`]
+          .map((pose) => turnedPose(pose, pivotUnderRider))
+          .toSorted(),
+        refusal: null,
+        undoDepth: 4,
       },
     });
   }, 120_000);
@@ -55468,7 +55488,7 @@ it("keeps the road report, the road placements and the level crossings after eve
   await place(BASEPLATE_32, 640, 0);
   await place(street, 320, 1600);
   await supportChecked(session.editor);
-  const random = seededSession(0x5e55);
+  const random = seededSession(0x5e56);
   const free = [...FREE_SPOTS];
   const roadAt = (): PlanPoint | null => {
     const roads = session.editor.dump().roadPlacements;
@@ -58264,7 +58284,7 @@ it("refuses to delete laid track a user's platform is seated on, as it refuses t
   });
 }, 240_000);
 
-it("moves laid track together with a user's platform seated on its studs, the platform still held by the moved studs, and refuses to move the track alone out from under it", async () => {
+it("moves laid track together with a user's platform seated on its studs, the platform still held by the moved studs, whether the platform is selected too or the track alone", async () => {
   const { editor, backend, frame, container } = await startEditor(
     [],
     new BundleDirectoryFetcher(),
@@ -58315,33 +58335,27 @@ it("moves laid track together with a user's platform seated on its studs, the pl
   selectAt(editor, backend, 8 * STUD, 0);
   editor.moveSelectionBy(0, 32 * STUD, 0);
   const alone = await outcome();
+  const selectedAlone = selectedItems(editor);
+  editor.undo(0);
   selectAt(editor, backend, 8 * STUD, 0);
   const selected = toggleAt(editor, backend, PLATFORM_PAST_THE_SLEEPER_ENDS);
   editor.moveSelectionBy(0, 32 * STUD, 0);
   const together = await outcome();
 
-  expect({ accepted: hover?.placement?.accepted, selected }).toEqual({
+  const carried = {
+    refusal: null,
+    undo: "move",
+    placed: [`${platform} 80,720 y1`],
+    ends: ["-320,0", "0,0", "0,640", "320,640"].toSorted(),
+    unsupported: [],
+  };
+
+  expect({ accepted: hover?.placement?.accepted, selectedAlone, selected }).toEqual({
     accepted: true,
+    selectedAlone: [STRAIGHT_PIECE],
     selected: [platform, STRAIGHT_PIECE].toSorted(),
   });
-  expect({ alone, together }).toEqual({
-    alone: {
-      refusal: expect.stringContaining(
-        "my-platform.ldr rests on it, so moving it would leave my-platform.ldr floating. Select my-platform.ldr too to take it along.",
-      ),
-      undo: "place",
-      placed: [`${platform} 80,80 y1`],
-      ends: ["-320,0", "320,0"],
-      unsupported: [],
-    },
-    together: {
-      refusal: null,
-      undo: "move",
-      placed: [`${platform} 80,720 y1`],
-      ends: ["-320,0", "0,0", "0,640", "320,640"].toSorted(),
-      unsupported: [],
-    },
-  });
+  expect({ alone, together }).toEqual({ alone: carried, together: carried });
 }, 240_000);
 
 function startHalt() {
@@ -58464,12 +58478,6 @@ it("leaves the placement search unchanged while laid track with no model on it i
   dragTrack(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
   editor.dropTrackEnd();
   await supportChecked(editor);
-  await chosen(editor, platform);
-  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
-  editor.pointerMove(0, 0);
-  await settledHover(editor, frame);
-  editor.click(0, 0, 0);
-  editor.chooseItem(null);
   const search = container.get(PLACEMENT_SEARCH);
   const searchEditsPerMove = () => {
     backend.aim(8 * STUD, 0);
@@ -58488,6 +58496,12 @@ it("leaves the placement search unchanged while laid track with no model on it i
   selectAt(editor, backend, -8 * STUD, 0);
   const bothStraights = toggleAt(editor, backend, [8 * STUD, 0]);
   const trackAlone = searchEditsPerMove();
+  await chosen(editor, platform);
+  backend.aim(...PLATFORM_ON_THE_OUTER_STUDS);
+  editor.pointerMove(0, 0);
+  await settledHover(editor, frame);
+  editor.click(0, 0, 0);
+  editor.chooseItem(null);
   selectAt(editor, backend, 8 * STUD, 0);
   const platformAndItsStraight = toggleAt(editor, backend, PLATFORM_PAST_THE_SLEEPER_ENDS);
   const underThePlatform = searchEditsPerMove();
