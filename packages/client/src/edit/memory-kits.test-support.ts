@@ -63,6 +63,16 @@ export abstract class MemoryKits {
     this.pictures.set(id, picture);
   }
 
+  private readonly histories = new Map<string, unknown>();
+
+  async undoHistory(id: string): Promise<unknown> {
+    return this.histories.get(id);
+  }
+
+  async putUndoHistory(id: string, history: unknown): Promise<void> {
+    this.histories.set(id, structuredClone(history));
+  }
+
   async kits(): Promise<ReadonlyArray<KitIndexEntry>> {
     return [...this.stored.values()].map(({ kit }) => kit);
   }

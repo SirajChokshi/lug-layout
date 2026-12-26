@@ -467,6 +467,22 @@ export class World {
     return (slot) => chunk.nameAt(slot);
   }
 
+  handlesAt(x: number, z: number): PlacementHandle[] {
+    const chunk = this.byKey.get(chunkKey(chunkOf(x), chunkOf(z)));
+    const handles: PlacementHandle[] = [];
+    if (!chunk) return handles;
+    for (let slot = 0; slot < chunk.count; slot++) {
+      if (
+        ((chunk.flags[slot] ?? 0) & SLOT_LIVE) !== 0 &&
+        chunk.x[slot] === x &&
+        chunk.z[slot] === z
+      ) {
+        handles.push(new SlotHandle(chunk, slot, chunk.generation[slot] ?? 0));
+      }
+    }
+    return handles;
+  }
+
   offGridIn(view: Pick<ChunkView, "key">): (slot: number) => OffGrid | null {
     const chunk = this.byKey.get(view.key);
     if (!chunk) throw new Error(`chunk ${view.key} isn't in this world`);
