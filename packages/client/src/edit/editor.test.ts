@@ -49641,6 +49641,56 @@ it("stops a train driven again into the user's own low tunnel it already stands 
   });
 }, 240_000);
 
+const CAMERA_SETTLES_MS = 10_000;
+
+it("keeps the zoom a builder took in Play when they click the train they already drive, and frames another train they click", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, frame, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [48 * STUD, 0]);
+  dragTrack(editor, backend, [-48 * STUD, SECOND_RUN_Z], [48 * STUD, SECOND_RUN_Z]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const place = placer(editor, backend);
+  await place(LOCOMOTIVE, 0, 0);
+  await place(LOCOMOTIVE, 0, SECOND_RUN_Z);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const camera = container.get(EDITOR_CAMERA);
+  let now = performance.now();
+  const restingDistance = async () => {
+    await frame();
+    for (let glide = 0; glide < 2; glide++) camera.frame((now += CAMERA_SETTLES_MS));
+    return Math.round(camera.savedView().distance);
+  };
+  const clickTrain = (index: number) => {
+    const train = play.snapshot().trains[index];
+    if (!train) throw new Error(`train ${index} isn't running`);
+    backend.aim(train.xLdu, train.zLdu);
+    play.click(0, 0);
+    return play.snapshot().driven;
+  };
+
+  await play.start();
+  const framed = await restingDistance();
+  camera.zoomBy(2);
+  const zoomedIn = await restingDistance();
+  const same = { driven: clickTrain(0), distance: await restingDistance() };
+  const other = { driven: clickTrain(1), distance: await restingDistance() };
+  play.stop();
+
+  expect(zoomedIn).toBeLessThan(framed);
+  expect({ same, other }).toEqual({
+    same: { driven: 0, distance: zoomedIn },
+    other: { driven: 1, distance: framed },
+  });
+}, 240_000);
+
 const CANTILEVER_COLUMN_BRICKS = 3;
 const CANTILEVER_ARM_PLATES = 13;
 const CANTILEVER_ARM_STEP_LDU = 240;

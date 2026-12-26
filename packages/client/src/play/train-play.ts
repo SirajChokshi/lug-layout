@@ -753,8 +753,10 @@ export class TrainPlay implements ITrainPlay {
   chooseDriven(train: number): void {
     const chosen = this.running[train];
     if (this.state.status !== "running" || !chosen) return;
+    const another = train !== this.state.driven;
     this.update({ driven: train, targetLduPerS: chosen.targetLduPerS, notice: null });
     this.publishStatus();
+    if (!another) return;
     this.riding.reset();
     this.frameWhenReady = this.state.camera === "follow";
   }
