@@ -779,6 +779,7 @@ import {
 } from "../ground/table-ground.ts";
 import type { IAnnotationService } from "../notes/annotation-service.ts";
 import type { INoteEditSession, NoteEditView, NoteToolView } from "../notes/note-edit-session.ts";
+import { bottomLayerFirst } from "../notes/note-order.ts";
 import {
   noteToolOf,
   type NoteModelView,
@@ -18161,7 +18162,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   planSheetNotes(): ReadonlyArray<SheetNote> {
     const layers = this.layers.table();
-    return this.annotations.records().flatMap((note): SheetNote[] => {
+    const notes = bottomLayerFirst(this.annotations.records(), (note) => note.layer, layers);
+    return notes.flatMap((note): SheetNote[] => {
       if (layers.isHidden(note.layer)) return [];
       switch (note.kind) {
         case "zone":
