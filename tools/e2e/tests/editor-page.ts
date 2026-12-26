@@ -8,14 +8,17 @@ import {
   type Locator,
   type Page,
 } from "@playwright/test";
-import { access, readFile } from "node:fs/promises";
-import { basename } from "node:path";
+import { spawnSync } from "node:child_process";
+import { access, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
 import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
 
 export const STUD = 20;
+const WORKING_VIEW_DISTANCE_LDU = 2_600;
 export const TRACK_ITEM = "track:ldraw:74746";
 export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
@@ -38,6 +41,7 @@ const GITHUB_RAW = "https://raw.githubusercontent.com/**";
 const PINNED_LDRAW: ReadonlyArray<URL> = [
   new URL("../../../.cache/ldraw/", import.meta.url),
   new URL("../../../.cache/ldraw-audit/", import.meta.url),
+  new URL("../../../.cache/ldraw-library/", import.meta.url),
   new URL("../../../.cache/ldraw-starters/", import.meta.url),
 ];
 const HTTP_NOT_FOUND = 404;
@@ -53,12 +57,38 @@ function pinnedLdrawPath(url: string): string | undefined {
   return LDRAW_PATH.exec(decodeURIComponent(new URL(url).pathname))?.groups?.["path"];
 }
 
+const CATALOG = fileURLToPath(new URL("../../../.cache/catalog/ldraw-library/", import.meta.url));
+const FULL_LIBRARY = join(CATALOG, "..", "..", "e2e-ldraw-library");
+let fullLibrary: Promise<URL> | undefined;
+
+async function extractFullLibrary(): Promise<URL> {
+  const present = await access(join(FULL_LIBRARY, "parts")).then(
+    () => true,
+    () => false,
+  );
+  if (!present) {
+    await mkdir(join(FULL_LIBRARY, ".."), { recursive: true });
+    const scratch = await mkdtemp(`${FULL_LIBRARY}-`);
+    const unpacked = spawnSync(
+      "tar",
+      ["-xzf", join(CATALOG, "ldraw-parts.tar.gz"), "-C", scratch, "--strip-components=2"],
+      { encoding: "utf8" },
+    );
+    if (unpacked.status !== 0)
+      throw new Error(`the pinned LDraw library didn't unpack: ${unpacked.stderr}`);
+    await rename(scratch, FULL_LIBRARY).catch(() => rm(scratch, { recursive: true, force: true }));
+  }
+  return pathToFileURL(`${FULL_LIBRARY}/`);
+}
+
 async function pinnedFile(path: string): Promise<Buffer<ArrayBuffer> | null> {
   for (const root of PINNED_LDRAW) {
     const bytes = await readFile(new URL(path, root)).catch(() => null);
     if (bytes !== null) return bytes;
   }
-  return null;
+  fullLibrary ??= extractFullLibrary();
+  const root = await fullLibrary.catch(() => null);
+  return root === null ? null : readFile(new URL(path, root)).catch(() => null);
 }
 
 interface EditStateElement extends HTMLElement {
@@ -120,6 +150,7 @@ export interface PlanFootprint {
 
 export interface TrackEnd {
   readonly xLdu: number;
+  readonly yPlates: number;
   readonly zLdu: number;
   readonly heading: number;
 }
@@ -499,7 +530,9 @@ export class EditorPage {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
-    await page.goto(`/?api=${api}&state=1&dev=1${query}`);
+    await page.goto(
+      `/?api=${api}&state=1&dev=1&openingDistance=${WORKING_VIEW_DISTANCE_LDU}${query}`,
+    );
     const editor = new EditorPage(page, bake);
     await expect(editor.root).toHaveAttribute("data-status", SETTLED_STATUS, {
       timeout: READY_TIMEOUT_MS,
@@ -509,6 +542,9 @@ export class EditorPage {
       "ready",
     );
     await editor.worldOpened();
+    await expect(page.locator("html")).toHaveAttribute("data-opening-distance", "applied", {
+      timeout: READY_TIMEOUT_MS,
+    });
     return editor;
   }
 
@@ -1026,7 +1062,7 @@ export class EditorPage {
       await this.page.mouse.move(a.sx + (b.sx - a.sx) * t, a.sy + (b.sy - a.sy) * t);
     }
     await this.page.mouse.up();
-    await this.settle();
+    await this.piersPlaced();
     return this.trackCounts();
   }
 
@@ -1043,7 +1079,7 @@ export class EditorPage {
       await this.page.mouse.move(at.sx, at.sy);
     }
     await this.page.mouse.up();
-    await this.settle();
+    await this.piersPlaced();
     return this.trackCounts();
   }
 
@@ -1118,6 +1154,13 @@ export class EditorPage {
 
   async selectionCount(): Promise<number> {
     return Number(await this.root.getAttribute("data-selection-count"));
+  }
+
+  private async piersPlaced(): Promise<void> {
+    await this.settle();
+    await expect(this.page.locator('[data-placing-piers="true"]')).toHaveCount(0, {
+      timeout: MODEL_IMPORT_TIMEOUT_MS,
+    });
   }
 
   async trackCounts(): Promise<TrackCounts> {

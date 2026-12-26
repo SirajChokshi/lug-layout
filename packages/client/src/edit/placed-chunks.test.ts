@@ -1,3 +1,4 @@
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { NO_TRACK_CHANGE } from "@brr/domain";
 import { PLAN_POSE_FLOATS, STUD_OF_UNOWNED_PART, type ChunkInstances } from "@brr/render";
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
@@ -60,7 +61,7 @@ it("keeps every chunk equal to a fresh build of the same placements, whatever wa
     const current = [...placeables];
     const placeableOf = (refId: number) => current[refId] as Placeable;
     const recorder = new ChunkRecorder();
-    const chunks = new PlacedChunks(recorder, new RecordingPlanScene());
+    const chunks = placedChunks(recorder, new RecordingPlanScene());
     const live: LiveHandle[] = [];
     let slot = 0;
     for (let step = 0; step < STEPS; step++) {
@@ -145,7 +146,7 @@ it("keeps every chunk equal to a fresh build of the same placements, whatever wa
         );
       }
       const freshRecorder = new ChunkRecorder();
-      const fresh = new PlacedChunks(freshRecorder, new RecordingPlanScene());
+      const fresh = placedChunks(freshRecorder, new RecordingPlanScene());
       fresh.addAll(
         live.map((handle) => ({
           placement: { handle },
@@ -171,7 +172,7 @@ it("finds the parts meeting a plan rectangle and the models over a box exactly a
     await fixtureModel("switch-then-reversed-curve"),
     await fixtureModel(ROAD_PLATES),
   ];
-  const chunks = new PlacedChunks(new ChunkRecorder(), new RecordingPlanScene());
+  const chunks = placedChunks(new ChunkRecorder(), new RecordingPlanScene());
   const handles = placeables.flatMap((_, refId) =>
     [0, 1, 2, 3].map((rot) =>
       liveHandle(refId * 4 + rot, refId, 700 * rot - 1020, 900 * refId + 340, rot, rot),
@@ -283,12 +284,12 @@ it("draws exactly what a fresh build of the shown placements draws while a layer
   const freshBuild = (handles: ReadonlyArray<LiveHandle>) => {
     const recorder = new ChunkRecorder();
     const plan = new RecordingPlanScene();
-    new PlacedChunks(recorder, plan).addAll(sources(handles));
+    placedChunks(recorder, plan).addAll(sources(handles));
     return { chunks: recorder.chunks, plan: planPoses(plan) };
   };
   const recorder = new ChunkRecorder();
   const plan = new RecordingPlanScene();
-  const chunks = new PlacedChunks(recorder, plan);
+  const chunks = placedChunks(recorder, plan);
   chunks.addAll(sources(placed));
   const drawn = () => ({ chunks: new Map(recorder.chunks), plan: planPoses(plan) });
 
@@ -339,12 +340,19 @@ it("draws exactly what a fresh build of the shown placements draws while a layer
   });
 }, 120_000);
 
+const chunkKernel = await layoutKernelForTests();
+function placedChunks(...args: ConstructorParameters<typeof PlacedChunks>): PlacedChunks {
+  const chunks = new PlacedChunks(...args);
+  chunks.useLayoutKernel(chunkKernel);
+  return chunks;
+}
+
 it("ties each stud of a placement without a model glyph to the part that carries it", async () => {
   const [baseplate] = await baseplateAndCovers();
   if (!baseplate) throw new Error("no baseplate");
   const glyphless = { ...baseplate, glyph: null };
   const recorder = new ChunkRecorder();
-  const chunks = new PlacedChunks(recorder, new RecordingPlanScene());
+  const chunks = placedChunks(recorder, new RecordingPlanScene());
   const handle = liveHandle(0, 0, HALF_TILE_LDU, HALF_TILE_LDU, 0, 0);
   chunks.apply(
     {

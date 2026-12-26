@@ -128,8 +128,11 @@ function documentChanges(edit: AppliedEdit, out: Change[]): void {
   if (edit.plan) out.push({ kind: "extension", code: CHANGE.planEdited, subjects: [] });
   if (edit.notes) out.push({ kind: "extension", code: CHANGE.notesEdited, subjects: [] });
   if (edit.event) out.push({ kind: "extension", code: CHANGE.eventEdited, subjects: [] });
+  if (edit.stations) out.push({ kind: "extension", code: CHANGE.stationsEdited, subjects: [] });
   if (edit.layers) {
-    const name = edit.layers.after.layer(edit.layers.layer)?.name;
+    const name = (
+      edit.layers.after.layer(edit.layers.layer) ?? edit.layers.before.layer(edit.layers.layer)
+    )?.name;
     const layer: Subject = {
       kind: SUBJECT.layer,
       id: String(edit.layers.layer),
@@ -173,6 +176,7 @@ const LAYER_ACTIONS: Readonly<Record<LayerAction, readonly [string, string]>> = 
   lock: ["Lock layer", "Locked layer"],
   unlock: ["Unlock layer", "Unlocked layer"],
   opacity: ["Set the opacity of layer", "Set the opacity of layer"],
+  remove: ["Remove layer", "Removed layer"],
 };
 
 const GROUP_ACTIONS: Readonly<Record<GroupAction, readonly [string, string]>> = {
@@ -228,6 +232,8 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return { name: "Edit notes", done: "Edited notes", object: "" };
     case "event":
       return { name: "Edit event details", done: "Edited event details", object: "" };
+    case "station":
+      return { name: "Edit stations", done: "Edited stations", object: "" };
     case "label":
       return summary.trainRename
         ? { name: "Rename", done: "Renamed" }
@@ -242,6 +248,8 @@ export function editAction(summary: EditSummary): OutcomeAction {
       const [name, done] = LAYER_ACTIONS[summary.action];
       return { name, done, object: quoted([summary.name]) };
     }
+    case "move-to-layer":
+      return { name: "Move to another layer", done: "Moved to another layer" };
     case "group": {
       const [name, done] = GROUP_ACTIONS[summary.action];
       return { name, done, object: quoted(summary.names) };

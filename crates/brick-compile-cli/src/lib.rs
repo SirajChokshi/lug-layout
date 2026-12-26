@@ -2,10 +2,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use brick_extract::SectionVocabulary;
 pub use brick_extract::{patch_path, verified_patch_paths};
+use brick_ldraw::ldcad_path::{DonorPiece, FlexibleDonor, FlexibleDonors};
 use brick_ldraw::library::Library;
+use brick_math::affine::Affine;
 
 pub mod errata;
 pub mod layout_inputs;
@@ -258,4 +261,81 @@ pub fn read_section_vocabulary(path: &Path) -> Result<SectionVocabulary, String>
 
 pub fn stem(reference: &str) -> String {
     reference.trim_end_matches(".dat").replace('/', "-")
+}
+
+const FLEXIBLE_DONORS: &str = include_str!("../flexible-donors.json");
+const MALFORMED_DONOR: &str = "flexible-donors.json donor is malformed";
+const VERIFIED: &str = "verified";
+
+pub fn flexible_donors() -> &'static FlexibleDonors {
+    static TABLE: OnceLock<FlexibleDonors> = OnceLock::new();
+    TABLE.get_or_init(|| read_flexible_donors(FLEXIBLE_DONORS))
+}
+
+fn read_flexible_donors(text: &str) -> FlexibleDonors {
+    let table: serde_json::Value =
+        serde_json::from_str(text).expect("flexible-donors.json is JSON");
+    let strings = |key: &str| -> Vec<String> {
+        table[key]
+            .as_array()
+            .expect("flexible-donors.json lists names")
+            .iter()
+            .map(|v| {
+                v.as_str()
+                    .expect("flexible-donors.json names are strings")
+                    .to_string()
+            })
+            .collect()
+    };
+    let matrix = |value: &serde_json::Value| -> [f64; 12] {
+        value
+            .as_array()
+            .expect(MALFORMED_DONOR)
+            .iter()
+            .map(|v| v.as_f64().expect(MALFORMED_DONOR))
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect(MALFORMED_DONOR)
+    };
+    let donors = table["donors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let donor_y = entry["donorY"].as_array().expect(MALFORMED_DONOR);
+            FlexibleDonor {
+                donor: entry["donor"].as_str().expect(MALFORMED_DONOR).to_string(),
+                pieces: entry["pieces"]
+                    .as_array()
+                    .expect(MALFORMED_DONOR)
+                    .iter()
+                    .map(|piece| DonorPiece {
+                        part: piece["part"].as_str().expect(MALFORMED_DONOR).to_string(),
+                        placement: Affine {
+                            m: matrix(&piece["placement"]),
+                        },
+                        inverted: piece["inverted"].as_bool().expect(MALFORMED_DONOR),
+                    })
+                    .collect(),
+                donor_from: donor_y
+                    .first()
+                    .and_then(|v| v.as_f64())
+                    .expect(MALFORMED_DONOR),
+                donor_to: donor_y
+                    .get(1)
+                    .and_then(|v| v.as_f64())
+                    .expect(MALFORMED_DONOR),
+                provenance: entry["provenance"]
+                    .as_str()
+                    .expect(MALFORMED_DONOR)
+                    .to_string(),
+                unverified: entry["status"].as_str() != Some(VERIFIED),
+            }
+        })
+        .collect();
+    FlexibleDonors {
+        donors,
+        fallback_primitives: strings("fallbackPrimitives"),
+        private_donor_prefixes: strings("privateDonorPrefixes"),
+    }
 }

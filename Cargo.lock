@@ -26,6 +26,7 @@ version = "0.1.0"
 dependencies = [
  "brick-connect",
  "brick-extract",
+ "brick-geom",
  "brick-ldraw",
  "brick-math",
  "brick-outcome",
@@ -70,6 +71,7 @@ dependencies = [
  "brick-solid",
  "brick-studio",
  "brick-tablegen",
+ "lug-engine",
  "serde",
  "serde_json",
  "wasmparser",
@@ -188,8 +190,10 @@ dependencies = [
 name = "brick-rolling"
 version = "0.1.0"
 dependencies = [
+ "brick-connect",
  "brick-layout",
  "brick-math",
+ "brick-solid",
  "libm",
 ]
 
@@ -210,6 +214,7 @@ dependencies = [
  "brick-geom",
  "brick-ldraw",
  "brick-math",
+ "brick-plugin",
  "num-bigint",
  "rustc-hash",
  "serde_json",
@@ -237,11 +242,15 @@ dependencies = [
 name = "brick-track"
 version = "0.1.0"
 dependencies = [
+ "brick-connect",
+ "brick-extract",
  "brick-geom",
  "brick-layout",
+ "brick-ldraw",
  "brick-math",
  "brick-plugin",
  "brick-rolling",
+ "brick-solid",
  "libm",
  "num-bigint",
  "rustc-hash",
@@ -297,6 +306,7 @@ dependencies = [
  "brick-plugin",
  "brick-roads",
  "brick-rolling",
+ "brick-solid",
  "brick-track",
 ]
 

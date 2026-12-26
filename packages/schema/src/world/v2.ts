@@ -33,6 +33,7 @@ import {
   trackInside,
 } from "./fields.ts";
 import { NoteShardListV2, type NoteShardEntryV2, type NoteShardV2 } from "./notes.ts";
+import type { StoredStations } from "./stations.ts";
 import {
   PlanSheetsListV2,
   SHEETS_OF_UNLISTED_TABLES,
@@ -68,7 +69,17 @@ const RecordTags = {
 };
 
 export const PlacementRecordV2 = v.strictObject(
-  { ...PlacementRecordV1.entries, ...RecordTags, name: v.exactOptional(Label) },
+  {
+    ...PlacementRecordV1.entries,
+    ...RecordTags,
+    name: v.exactOptional(Label),
+    offGrid: v.exactOptional(
+      v.pipe(
+        v.tuple([v.pipe(v.number(), v.finite()), v.pipe(v.number(), v.finite())]),
+        v.readonly(),
+      ),
+    ),
+  },
   strictMessage,
 );
 export type PlacementRecordV2 = v.InferOutput<typeof PlacementRecordV2>;
@@ -77,6 +88,14 @@ export const TrackRecordV2 = v.strictObject(
   {
     ...TrackRecordV1.entries,
     ...RecordTags,
+    runFrame: v.exactOptional(
+      v.pipe(
+        v.strictObject({ xLdu: v.number(), zLdu: v.number() }),
+        v.description(
+          "the offset of the model run frame the piece was laid in, written only for track laid beside a model's off-grid run",
+        ),
+      ),
+    ),
     color: v.exactOptional(
       v.pipe(
         Count,
@@ -470,6 +489,7 @@ export interface WorldContentsV2 {
   readonly manifest: WorldManifestV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly notes: ReadonlyArray<NoteShardV2>;
+  readonly stations?: StoredStations;
   readonly ungrouped?: ReadonlyArray<SuperChunk>;
 }
 

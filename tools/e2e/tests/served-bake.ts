@@ -6,13 +6,28 @@ const LIBRARY_BAKE_INDEX = /^library-bake\.[0-9a-f]{16}\.json$/u;
 const HTTP_NOT_FOUND = 404;
 const FETCH_RETRIES = 3;
 const BAKE_REQUIRED = (process.env["CI"] ?? "") !== "";
+const CLOSED_CONTEXT =
+  /Fetch response has been disposed|Target page, context or browser has been closed/u;
+
+function closedContext(error: unknown): boolean {
+  return CLOSED_CONTEXT.test(error instanceof Error ? error.message : String(error));
+}
+
+export async function unlessClosed(act: () => Promise<void>): Promise<void> {
+  try {
+    await act();
+  } catch (error) {
+    if (!closedContext(error)) throw error;
+  }
+}
 
 export async function fetchOrAbort(route: Route): Promise<APIResponse> {
   try {
     return await route.fetch({ maxRetries: FETCH_RETRIES });
   } catch (error) {
     const reason = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
-    await route.abort("failed");
+    await unlessClosed(() => route.abort("failed"));
+    if (closedContext(error)) throw error;
     throw new Error(
       `the proxy couldn't fetch ${new URL(route.request().url()).pathname} from the preview server (${reason}), so it aborted it`,
       { cause: error },
@@ -56,10 +71,14 @@ export class ServedBake {
       await route.fulfill({ status: HTTP_NOT_FOUND });
       return;
     }
-    const response = await fetchOrAbort(route);
-    const file = LIBRARY_BAKE_FILE.exec(new URL(route.request().url()).pathname)?.groups?.["file"];
-    if (file !== undefined) this.saw(file, response.status(), response.ok());
-    await route.fulfill({ response });
+    await unlessClosed(async () => {
+      const response = await fetchOrAbort(route);
+      const file = LIBRARY_BAKE_FILE.exec(new URL(route.request().url()).pathname)?.groups?.[
+        "file"
+      ];
+      if (file !== undefined) this.saw(file, response.status(), response.ok());
+      await route.fulfill({ response });
+    });
   }
 
   private saw(file: string, status: number, ok: boolean): void {

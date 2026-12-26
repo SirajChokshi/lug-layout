@@ -12,9 +12,12 @@ export const SLOT_GROUPED = 2;
 const SLOT_OWNED = 4;
 const SLOT_NAMED = 8;
 
+export type OffGrid = readonly [number, number];
+
 export interface PlacementLabels {
   readonly owner?: number;
   readonly name?: string;
+  readonly offGrid?: OffGrid;
 }
 
 const NO_LABELS: PlacementLabels = {};
@@ -106,6 +109,7 @@ export interface PlacementHandle {
   readonly group: number | null;
   readonly owner: number | null;
   readonly name: string | null;
+  readonly offGrid?: OffGrid | null;
 }
 
 function grown<T extends Uint32Array | Uint16Array | Int32Array | Int16Array | Uint8Array>(
@@ -141,6 +145,7 @@ class Chunk {
   group = new Uint32Array(INITIAL_CHUNK_CAPACITY);
   owner = new Uint16Array(INITIAL_CHUNK_CAPACITY);
   nameId = new Uint32Array(INITIAL_CHUNK_CAPACITY);
+  private readonly offGrids = new Map<number, OffGrid>();
   private freeSlots = new Uint32Array(INITIAL_CHUNK_CAPACITY);
   private freeCount = 0;
 
@@ -224,6 +229,8 @@ class Chunk {
     this.group[slot] = group ?? 0;
     this.owner[slot] = labels.owner ?? 0;
     this.nameId[slot] = labels.name === undefined ? 0 : this.names.idOf(labels.name);
+    if (labels.offGrid === undefined) this.offGrids.delete(slot);
+    else this.offGrids.set(slot, labels.offGrid);
     this.liveCount++;
     this.revision++;
     return slot;
@@ -242,6 +249,10 @@ class Chunk {
       : this.names.name(this.nameId[slot] ?? 0);
   }
 
+  offGridAt(slot: number): OffGrid | null {
+    return this.offGrids.get(slot) ?? null;
+  }
+
   isLive(slot: number, generation: number): boolean {
     return (
       slot < this.count &&
@@ -251,6 +262,7 @@ class Chunk {
   }
 
   release(slot: number): void {
+    this.offGrids.delete(slot);
     this.flags[slot] = 0;
     this.generation[slot] = ((this.generation[slot] ?? 0) + 1) >>> 0;
     this.freeSlots[this.freeCount++] = slot;
@@ -363,6 +375,10 @@ class SlotHandle implements PlacementHandle {
     return this.chunk.nameAt(this.liveSlot());
   }
 
+  get offGrid(): OffGrid | null {
+    return this.chunk.offGridAt(this.liveSlot());
+  }
+
   belongsTo(chunk: Chunk): boolean {
     return chunk === this.chunk;
   }
@@ -449,6 +465,28 @@ export class World {
     const chunk = this.byKey.get(view.key);
     if (!chunk) throw new Error(`chunk ${view.key} isn't in this world`);
     return (slot) => chunk.nameAt(slot);
+  }
+
+  handlesAt(x: number, z: number): PlacementHandle[] {
+    const chunk = this.byKey.get(chunkKey(chunkOf(x), chunkOf(z)));
+    const handles: PlacementHandle[] = [];
+    if (!chunk) return handles;
+    for (let slot = 0; slot < chunk.count; slot++) {
+      if (
+        ((chunk.flags[slot] ?? 0) & SLOT_LIVE) !== 0 &&
+        chunk.x[slot] === x &&
+        chunk.z[slot] === z
+      ) {
+        handles.push(new SlotHandle(chunk, slot, chunk.generation[slot] ?? 0));
+      }
+    }
+    return handles;
+  }
+
+  offGridIn(view: Pick<ChunkView, "key">): (slot: number) => OffGrid | null {
+    const chunk = this.byKey.get(view.key);
+    if (!chunk) throw new Error(`chunk ${view.key} isn't in this world`);
+    return (slot) => chunk.offGridAt(slot);
   }
 
   has(refId: number, colorId: number, x: number, z: number, yPlates: number, rot: number): boolean {

@@ -542,9 +542,9 @@ fn surfaces_json(surfaces: &[RollingSurface]) -> Value {
         .map(|surface| json!({
             "axis": surface.axis,
             "at": surface.at,
-            "from": surface.from,
-            "to": surface.to,
-            "radii": surface.radii,
+            "from": brick_compile::rolling::step_json(&surface.from),
+            "to": brick_compile::rolling::step_json(&surface.to),
+            "radii": surface.radii.each_ref().map(brick_compile::rolling::step_json),
         }))
         .collect::<Vec<_>>())
 }
