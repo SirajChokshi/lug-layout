@@ -5,15 +5,19 @@ import {
   mainThreadModules,
   OWNED_PARTS,
   PLAN_SERVICE,
+  type BillOfMaterials,
 } from "@brr/client";
 import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { BomPanel } from "./bom-panel.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const useTestEngine = await preloadedLayoutEngine();
 
@@ -85,4 +89,79 @@ it("groups the parts list's scope choices under one name", () => {
       .getAllByRole("radio")
       .map((radio) => radio.getAttribute("value")),
   ).toEqual(["world", "plan"]);
+});
+
+const NO_FOLD = { stickers: 0, sheets: 0 };
+const EMPTY_CATALOG = {
+  lines: [],
+  unmapped: [],
+  custom: [],
+  thirdParty: [],
+  folded: NO_FOLD,
+};
+
+function partsList(changes: object = {}): BillOfMaterials {
+  return {
+    scope: { kind: "world" },
+    name: "World 1",
+    placements: 0,
+    vehicles: 0,
+    parts: 0,
+    brought: [],
+    ldraw: [],
+    listed: { parts: 0, lines: 0 },
+    uncounted: [],
+    notCounted: [],
+    unloaded: [],
+    leftOut: [],
+    rebrickable: EMPTY_CATALOG,
+    bricklink: EMPTY_CATALOG,
+    files: {},
+    lsynth: [],
+    shopping: null,
+    tables: null,
+    names: { part: () => null, color: () => null },
+    ...changes,
+  } as unknown as BillOfMaterials;
+}
+
+function panelIn(container: Container) {
+  const service = container.get(BOM_SERVICE);
+  const source = container.get(EDITOR);
+  const props = {
+    service,
+    ownedParts: container.get(OWNED_PARTS),
+    source,
+    roster: container.get(CONTRIBUTOR_ROSTER),
+    selectionLabel: null,
+    plans: container.get(PLAN_SERVICE),
+    thumbnails: null,
+  };
+  const listed = vi.spyOn(service, "billOfMaterials");
+  const { rerender } = render(createElement("div"));
+  let edits = 0;
+  return {
+    service,
+    ownedParts: props.ownedParts,
+    listed,
+    show: (bom: BillOfMaterials, selectionLabel: string | null = null) => {
+      edits++;
+      listed.mockImplementation(async (_source, scope) => ({ ...bom, scope }));
+      vi.spyOn(source, "bomRevision").mockReturnValue(`edit ${edits}`);
+      rerender(createElement(BomPanel, { ...props, selectionLabel }));
+    },
+  };
+}
+
+it("counts the world while nothing is selected, and the selection again once something is", async () => {
+  const panel = panelIn(clientContainer());
+  panel.show(partsList(), "Straight");
+  fireEvent.click(screen.getByRole("radio", { name: "Selection (Straight)" }));
+
+  panel.show(partsList());
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "World" }).checked).toBe(true);
+  await waitFor(() => expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "world" }));
+
+  panel.show(partsList(), "Curve");
+  await waitFor(() => expect(panel.listed.mock.lastCall?.[1]).toEqual({ kind: "selection" }));
 });
