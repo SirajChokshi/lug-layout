@@ -198,6 +198,7 @@ export interface GhostGlyphs {
   readonly parts: Uint8Array | null;
   readonly studs: Uint8Array | null;
   readonly replaced?: EnvelopeShape;
+  readonly partColors?: Uint16Array;
 }
 
 export const SIDE_MARK_PIN = 0;

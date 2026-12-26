@@ -1167,13 +1167,16 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   private addPartMembers(model: ChunkInstances, parts: Uint8Array): void {
     const { matrices } = model;
+    const colors = this.heldGlyphs?.partColors ?? model.colorIndex;
     const affines = this.memberAffines;
     for (let i = 0; i < model.count; i++) {
       const mark = parts[i] ?? GHOST_PART_HIDDEN;
       if (mark === GHOST_PART_HIDDEN) continue;
       const part = model.partIndex[i] ?? 0;
       const held = !this.levelGlyphs.has(part);
-      const slot = held ? this.partSlots[part] : null;
+      const plain =
+        held && mark === GHOST_PART_PLAIN ? this.laidGlyphSlot(part, colors[i] ?? 0) : null;
+      const slot = held ? (plain ?? this.partSlots[part]) : null;
       const outline = held ? this.partOutlines[part] : undefined;
       if (!slot || !outline) {
         this.membersComplete = false;
