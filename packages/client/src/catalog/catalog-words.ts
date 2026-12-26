@@ -13,8 +13,13 @@ export interface CatalogIndexes {
   readonly sets: OmrSetIndex | null;
 }
 
-type PartSource = Pick<ILibraryPartSearch, "loaded">;
-type SetSource = Pick<IOmrSetSearch, "loaded">;
+type PartSource = Pick<ILibraryPartSearch, "loaded" | "view">;
+type SetSource = Pick<IOmrSetSearch, "loaded" | "view">;
+
+export function stillLoading(source: PartSource | SetSource): boolean {
+  const { status } = source.view();
+  return source.loaded() === null && status !== "off" && status !== "unavailable";
+}
 
 export function catalogIndexes(
   { index, assemblies }: Pick<CatalogIndexes, "index" | "assemblies">,
