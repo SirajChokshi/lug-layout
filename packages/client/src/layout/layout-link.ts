@@ -51,7 +51,6 @@ import {
   type BoundsGrowth,
   type KernelRiding,
   type KernelPose,
-  instanceRotations,
   type RoadCall,
   type CellVolumes,
   type LayoutAskOp,
@@ -156,7 +155,7 @@ function stagedBody(body: PlacementBody): BodyDefinition["staged"] {
   };
 }
 
-function stagedModel(model: ModelConnectors): ModelDefinition["staged"] {
+function stagedModel(model: ModelConnectors, matrices: Float64Array): ModelDefinition["staged"] {
   const pieces = model.trackPieces;
   return {
     count: model.count,
@@ -183,7 +182,7 @@ function stagedModel(model: ModelConnectors): ModelDefinition["staged"] {
       endYPlates: model.trackYPlates,
       endInstance: model.trackInstance,
     },
-    matrices: instanceRotations(model),
+    matrices,
   };
 }
 
@@ -1368,7 +1367,7 @@ export class LayoutLink {
       item,
       facts,
       staged: stagedBody(body),
-      stagedModel: stagedModel(body.model),
+      stagedModel: stagedModel(body.model, facts.instances.matrices),
     });
   }
 
@@ -1378,7 +1377,11 @@ export class LayoutLink {
   ): void {
     const id = this.nextId++;
     this.modelIds.set(model, id);
-    this.models.push({ ...definition, model: id, staged: stagedModel(model) });
+    this.models.push({
+      ...definition,
+      model: id,
+      staged: stagedModel(model, definition.instances.matrices),
+    });
   }
 
   private sendSolid(part: number, solid: PartSolid): void {
