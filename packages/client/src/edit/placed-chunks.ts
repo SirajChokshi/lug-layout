@@ -1619,9 +1619,22 @@ export class PlacedChunks {
 
   useFarModel(placeable: Placeable, farModel: number): RebuildReport {
     this.farModels.set(placeable, farModel);
+    return this.redrawFarModels(new Set([placeable]));
+  }
+
+  dropFarModel(farModel: number): RebuildReport {
+    const dropped = new Set<Placeable>();
+    for (const [placeable, used] of this.farModels) {
+      if (used === farModel) dropped.add(placeable);
+    }
+    for (const placeable of dropped) this.farModels.delete(placeable);
+    return this.redrawFarModels(dropped);
+  }
+
+  private redrawFarModels(placeables: ReadonlySet<Placeable>): RebuildReport {
     const keys = new Set<number>();
     for (const entry of this.entries) {
-      if (entry.placeable !== placeable) continue;
+      if (!placeables.has(entry.placeable)) continue;
       if (entry.drawn) this.showFarModel(entry);
       const { chunks } = entry;
       for (let row = 0; row < chunks.length; row++) {
