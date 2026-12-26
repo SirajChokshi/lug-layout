@@ -7,6 +7,7 @@ use brick_math::zeta16;
 
 use crate::colors::{parse_colour_definition, Finish, Material, MaterialKind};
 use crate::ldraw::{normalize_reference, parse, parse_color, rereferenced_subfile_line, Line};
+use crate::model::declared_as_model;
 
 const DIRECT_COLOURS: std::ops::RangeInclusive<u32> = 0x0200_0000..=0x02ff_ffff;
 const FIRST_HEX_COLOUR: u32 = 0x0100_0000;
@@ -736,7 +737,7 @@ fn model_tag(key: &str) -> String {
 
 fn embedded_original(model: &Model, text: &str) -> Result<Embedded, String> {
     let name = flat_name(&model.name);
-    let sections = split(text, &name);
+    let sections = split(&declared_as_model(text, &name), &name);
     if sections.is_empty() {
         return Err(format!("{name} has no LDraw lines"));
     }
@@ -1261,7 +1262,73 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
 
 #[cfg(test)]
 mod tests {
-    use super::lift_layout_frames;
+    use super::{
+        lift_layout_frames, write_layout, Group, LatticePose, LayoutFile, Model, ModelBody,
+        Placement, Pose, Target, INHERITED_COLOR,
+    };
+    use crate::model::bake_model;
+
+    fn exported(name: &str, text: &str) -> String {
+        let layout = LayoutFile {
+            name: "world".to_owned(),
+            title: "World".to_owned(),
+            notes: Vec::new(),
+            groups: vec![Group {
+                name: "Layer".to_owned(),
+                notes: Vec::new(),
+                placements: vec![Placement {
+                    color: INHERITED_COLOR,
+                    target: Target::Model("file:0".to_owned()),
+                    pose: Pose::Lattice(LatticePose {
+                        x: 0.0,
+                        z: 0.0,
+                        y_plates: 0.0,
+                        turn: 0,
+                        shift: [0.0; 3],
+                    }),
+                }],
+            }],
+            models: vec![Model {
+                key: "file:0".to_owned(),
+                name: name.to_owned(),
+                body: ModelBody::Original {
+                    text: text.to_owned(),
+                },
+            }],
+            colours: Vec::new(),
+        };
+        write_layout(&layout, &["parts/3001.dat".to_owned()]).unwrap()
+    }
+
+    #[test]
+    fn an_exported_model_that_draws_shapes_or_is_named_as_a_part_keeps_its_parts() {
+        let brick = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        let decal = "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n";
+        for (name, text) in [
+            ("shed.ldr", format!("0 Shed\n{brick}{decal}")),
+            ("shed.dat", format!("0 FILE shed.dat\n0 Shed\n{brick}")),
+            (
+                "shed.mpd",
+                format!("0 FILE shed.ldr\n0 !LDRAW_ORG Unofficial_Part\n{brick}{decal}"),
+            ),
+        ] {
+            let file = exported(name, &text);
+            let parts: Vec<_> = bake_model(&file)
+                .unwrap()
+                .instances
+                .into_iter()
+                .map(|instance| (instance.part, instance.inline))
+                .collect();
+            assert_eq!(parts, [("3001.dat".to_owned(), None)], "{file}");
+        }
+    }
+
+    #[test]
+    fn an_exported_model_already_read_as_one_keeps_every_line_as_written() {
+        let text = "0 Shed\n0 !LDRAW_ORG Unofficial_Model\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n";
+        let file = exported("shed.ldr", text);
+        assert!(file.ends_with(&text.replace('\n', "\r\n")), "{file}");
+    }
 
     #[test]
     fn a_framed_layer_and_the_framed_models_in_it_become_the_pieces_main_file() {

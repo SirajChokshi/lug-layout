@@ -1,4 +1,4 @@
-use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, BakedModel};
+use brick_ldraw::model::{bake_model, bake_model_with, declared_as_model, BakeOptions, BakedModel};
 use brick_math::identify::{sixteenth, IDENTIFY_ACCEPTED_LDU, IDENTIFY_REPRESENTATION_GUARD_LDU};
 use brick_math::units::{PLATE_LDU, STUD_LDU};
 use serde::{Deserialize, Serialize};
@@ -332,7 +332,7 @@ pub fn origin_frame(name: &str, text: &str, offset: Vec3) -> String {
     if wrapped_file.is_none() {
         lines.push(format!("0 FILE {inner}"));
     }
-    lines.push(body.to_owned());
+    lines.push(declared_as_model(body, &inner).into_owned());
     lines.push(String::new());
     lines.join("\n")
 }
@@ -728,6 +728,33 @@ mod tests {
             preamble.lines().nth(4),
             Some("1 16 0.5 0 0 1 0 0 0 1 0 0 0 1 shed.ldr")
         );
+    }
+
+    #[test]
+    fn an_origin_frame_keeps_the_parts_of_a_model_that_draws_shapes_or_is_named_as_a_part() {
+        let decal = "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n";
+        let lid = "0 FILE lid.dat\n0 !LDRAW_ORG Unofficial_Part\n";
+        let brick_on_lid = BRICK.replace("3001", "lid");
+        for source in [
+            format!("{BRICK}{decal}"),
+            format!("0 FILE shed.ldr\r\n{BRICK}{decal}"),
+            format!("0 FILE shed.dat\n0 Shed\n{BRICK}"),
+            format!(
+                "0 FILE shed.ldr\n0 !LDRAW_ORG Unofficial_Part\n{BRICK}{brick_on_lid}{lid}{decal}"
+            ),
+        ] {
+            let parts = |text: &str| {
+                bake_model(text)
+                    .expect("bakes")
+                    .instances
+                    .into_iter()
+                    .map(|instance| (instance.part, instance.inline))
+                    .collect::<Vec<_>>()
+            };
+            let framed = origin_frame("shed.ldr", &source, [0.5, 0.0, 0.0]);
+            assert_eq!(parts(&framed), parts(&source), "{framed}");
+            assert_eq!(parts(&framed)[0], ("3001.dat".to_owned(), None));
+        }
     }
 
     #[test]

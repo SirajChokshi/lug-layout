@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::authored::{identified_quarter_turn, identify_authored, Authored, Rational};
@@ -25,6 +26,7 @@ pub const MODEL_ROOT: i64 = -1;
 const MODEL_ORG: &str = "model";
 const UNOFFICIAL_PREFIX: &str = "unofficial_";
 const PART_FILE_EXTENSION: &str = ".dat";
+const MODEL_LINE: &str = "0 !LDRAW_ORG Model\n";
 const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
 const EXACT_PRINT_DECIMALS: u32 = 2;
@@ -618,6 +620,32 @@ fn main_section(sections: &[Section]) -> usize {
         [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws_anything() => 1,
         _ => 0,
     }
+}
+
+fn declares_kind(line: &str) -> bool {
+    let mut tokens = line.split_whitespace();
+    tokens.next() == Some("0") && tokens.next() == Some("!LDRAW_ORG")
+}
+
+pub fn declared_as_model<'a>(source: &'a str, unnamed: &str) -> Cow<'a, str> {
+    let (_, mut sections) = parsed_sections(source);
+    let main = main_section(&sections);
+    let after = sections.get(main + 1).map(|next| next.first_line - 1);
+    let Some(section) = sections.get_mut(main) else {
+        return Cow::Borrowed(source);
+    };
+    if section.name.is_empty() {
+        section.name = ldraw::normalize_file_name(unnamed);
+    }
+    if !section.is_part() {
+        return Cow::Borrowed(source);
+    }
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let (before, rest) = lines.split_at(section.first_line);
+    let (own, others) = rest.split_at(after.map_or(rest.len(), |end| end - section.first_line));
+    let kept = own.iter().copied().filter(|line| !declares_kind(line));
+    let declared = before.iter().copied().chain([MODEL_LINE]).chain(kept);
+    Cow::Owned(declared.chain(others.iter().copied()).collect())
 }
 
 fn is_omr_set_number(prefix: &str) -> bool {
