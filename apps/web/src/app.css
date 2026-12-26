@@ -3055,11 +3055,13 @@ footer a {
   margin-bottom: var(--space-1);
 }
 
-.module-report dl > div[data-kind="offLattice"] {
+.module-report dl > div[data-kind="offLattice"],
+.module-report dl > div[data-kind="omrErrata"] {
   display: block;
 }
 
-.module-report dl > div[data-kind="offLattice"] dd {
+.module-report dl > div[data-kind="offLattice"] dd,
+.module-report dl > div[data-kind="omrErrata"] dd {
   text-align: left;
 }
 

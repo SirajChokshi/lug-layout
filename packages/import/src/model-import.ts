@@ -51,7 +51,9 @@ import {
   type KeptAuthored,
   type LibraryBakePart,
   type MalformedFinding,
+  type ModelErratum,
   type PierScreen,
+  type PinnedOmrErrataFile,
   type PrimitiveConnectorTable,
   type RecordedIdentification,
   type SectionVocabulary,
@@ -91,6 +93,7 @@ import {
   type ImportedPierCourses,
   type PierCandidate,
 } from "./import-piers.ts";
+import { correctedPinnedOmr, withoutByteOrderMark } from "./omr-errata.ts";
 
 export interface ImportJob {
   readonly fileName: string;
@@ -111,6 +114,8 @@ export interface ImportJob {
   readonly track: ImportTrackInputs | null;
   readonly piece?: ModelPiece;
   readonly recordedIdentification?: RecordedIdentification;
+  readonly omrErrata?: PinnedOmrErrataFile | null;
+  readonly sourceSha256?: string;
 }
 
 function recordedOf({ recordedIdentification }: Pick<ImportJob, "recordedIdentification">): {
@@ -256,6 +261,7 @@ export interface ImportReport {
   readonly bakeRounds: number;
   readonly bakeIssue: Reason | null;
   readonly vehicleIssue: string | null;
+  readonly omrErrata?: ReadonlyArray<ModelErratum>;
   readonly bakeHelpersFailed: number;
   readonly bakeShards: number;
   readonly bakeShardsFromCache: number;
@@ -910,11 +916,17 @@ export class ModelImportEngine {
   ) {}
 
   async importText(
-    job: ImportJob,
+    source: ImportJob,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     customFiles: ReadonlyArray<CustomSource> = [],
     onBundleParts: BundlePartsListener = IGNORE_BUNDLE_PARTS,
   ): Promise<ImportResult> {
+    const corrected = await correctedPinnedOmr(
+      source.text,
+      source.omrErrata ?? null,
+      source.sourceSha256,
+    );
+    const job = { ...source, text: corrected?.text ?? withoutByteOrderMark(source.text) };
     const started = this.now();
     const spent = new TimeSpent(this.now);
     const donors = job.flexibleDonors ?? null;
@@ -1063,6 +1075,7 @@ export class ModelImportEngine {
         bakeRounds: baked.rounds,
         bakeIssue: baked.issue,
         vehicleIssue: baked.bake?.vehicleIssue ?? null,
+        ...(corrected === null ? {} : { omrErrata: corrected.errata }),
         bakeHelpersFailed: baked.helpersFailed,
         bakeShards: baked.shards,
         bakeShardsFromCache: baked.shardsFromCache,
