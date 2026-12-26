@@ -380,6 +380,20 @@ describe.each<ViewMode>(["orbit", "plan"])("in the %s view, a point's screen pos
     expect(out[0]).toBeCloseTo(-320 / WIDTH_PX, 6);
     expect(out[1]).toBeCloseTo(0, 6);
   });
+
+  it("centres a point high above the ground where it is, not where it stands over the ground", () => {
+    const camera = settledCamera(mode);
+    const height = 480;
+    const out = new Float64Array(2);
+    const [x, z] = ground(camera, 0.9, 0.85);
+    camera.keepInView(x, height, z, 0.6);
+    camera.step(SETTLED_MS * 2 + 1);
+    camera.step(SETTLED_MS * 3);
+    camera.ndcOf(x, height, z, out);
+
+    expect(out[0]).toBeCloseTo(0, 5);
+    expect(out[1]).toBeCloseTo(0, 5);
+  });
 });
 
 it("framing a layout in the 2D plan shows all of it, filling the tighter axis", () => {

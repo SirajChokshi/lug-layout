@@ -1062,13 +1062,16 @@ export class TrainPlay implements ITrainPlay {
     this.frameWhenReady = false;
     const x = this.trainX(frame.data, layout, train);
     const z = this.trainZ(frame.data, layout, train);
+    const railY =
+      this.railHead(frame.data, layout, train, train.firstVehicle) +
+      this.trainLift(frame.data, layout, train);
     const half = Math.max(train.lengthLdu * FRAME_TRAIN_LENGTHS, MIN_FRAME_HALF_LDU);
     this.editorCamera.frameFollowed({
       minX: x - half,
-      minY: this.railHead(frame.data, layout, train, train.firstVehicle),
+      minY: railY,
       minZ: z - half,
       maxX: x + half,
-      maxY: this.railHead(frame.data, layout, train, train.firstVehicle),
+      maxY: railY,
       maxZ: z + half,
     });
   }
@@ -1085,7 +1088,8 @@ export class TrainPlay implements ITrainPlay {
     if (mode === "follow" || this.editorCamera.snapshot().mode === "plan") {
       this.editorCamera.keepInView(
         this.trainX(frame.data, layout, train),
-        this.railHead(frame.data, layout, train, train.firstVehicle),
+        this.railHead(frame.data, layout, train, train.firstVehicle) +
+          this.trainLift(frame.data, layout, train),
         this.trainZ(frame.data, layout, train),
         FOLLOW_VIEW_SHARE,
       );
@@ -1138,6 +1142,12 @@ export class TrainPlay implements ITrainPlay {
     return this.trainCentre(data, layout, train, 1);
   }
 
+  private trainLift(data: Float64Array, layout: SimFrameLayout, train: RunningTrain): number {
+    const first = layout.vehiclePoseStart + train.firstVehicle * layout.vehiclePoseFloats;
+    const last = first + (train.bodies.consist.vehicles.length - 1) * layout.vehiclePoseFloats;
+    return (rigidLift(data, first, BODY) + rigidLift(data, last, BODY)) / 2;
+  }
+
   private trainCentre(
     data: Float64Array,
     layout: SimFrameLayout,
@@ -1185,7 +1195,7 @@ export class TrainPlay implements ITrainPlay {
       this.backend.projectToNdc(
         partly ? (frame.data[at] ?? 0) : this.trainX(frame.data, layout, train),
         this.railHead(frame.data, layout, train, train.firstVehicle) +
-          rigidLift(frame.data, at, BODY),
+          (partly ? rigidLift(frame.data, at, BODY) : this.trainLift(frame.data, layout, train)),
         partly ? (frame.data[at + 1] ?? 0) : this.trainZ(frame.data, layout, train),
         out,
         t * PROJECTION_FLOATS,
