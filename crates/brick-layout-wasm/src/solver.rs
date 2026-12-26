@@ -10,6 +10,9 @@ use crate::lattice::{BAD_POSE, BAD_STAGING};
 use crate::mate::{gender, partner, unknown_shape};
 use crate::state::{lattice_pose, part_key, State};
 
+const ROTATION_FLOATS: usize = 9;
+const BOX_SEAT_FLOATS: usize = 7;
+
 pub const UNKNOWN: i32 = -130;
 pub const ALREADY_WITHDRAWN: i32 = -131;
 pub const UNKNOWN_FAMILY_KIND: i32 = -132;
@@ -195,6 +198,29 @@ impl State {
         instances: usize,
         transient: bool,
     ) -> i32 {
+        self.solver_load_with(handle, part, count, instances, transient, false)
+    }
+
+    pub fn solver_load_rotated(
+        &mut self,
+        handle: u32,
+        part: PartKey,
+        count: usize,
+        instances: usize,
+        transient: bool,
+    ) -> i32 {
+        self.solver_load_with(handle, part, count, instances, transient, true)
+    }
+
+    fn solver_load_with(
+        &mut self,
+        handle: u32,
+        part: PartKey,
+        count: usize,
+        instances: usize,
+        transient: bool,
+        rotated: bool,
+    ) -> i32 {
         let Some(connector_words) = count.checked_mul(CONNECTOR_WORDS) else {
             return BAD_STAGING;
         };
@@ -221,10 +247,22 @@ impl State {
                 Err(code) => return code,
             }
         }
-        match solver.load(
+        let rotations = if !rotated {
+            &[]
+        } else {
+            let Some(rotations) = instances
+                .checked_mul(ROTATION_FLOATS)
+                .and_then(|end| self.floats.get(..end))
+            else {
+                return BAD_STAGING;
+            };
+            rotations
+        };
+        match solver.load_rotated(
             part,
             connectors,
             instance_start,
+            rotations,
             transient,
             self.shapes.all(),
         ) {
@@ -345,6 +383,42 @@ impl State {
         match self.solvers.get(handle) {
             None => UNKNOWN,
             Some(solver) => (solver.revision() & REVISION_BITS) as i32,
+        }
+    }
+
+    pub fn solver_box_seat(
+        &mut self,
+        handle: u32,
+        part: PartKey,
+        rot: u8,
+        skip_owner: Option<i32>,
+    ) -> i32 {
+        let Some(&[x, y, z, dx, dy, dz, reach]) = self.floats.get(..BOX_SEAT_FLOATS) else {
+            return BAD_STAGING;
+        };
+        let ray = [x, y, z, dx, dy, dz];
+        let Some(solver) = self.solvers.get(handle) else {
+            return UNKNOWN;
+        };
+        match solver.box_seat(part, rot, ray, reach, skip_owner) {
+            Ok(None) => 0,
+            Ok(Some(seat)) => {
+                self.out.clear();
+                self.out.extend(
+                    [
+                        seat.offset[0],
+                        seat.offset[1],
+                        seat.offset[2],
+                        seat.pose.x,
+                        seat.pose.y_plates,
+                        seat.pose.z,
+                        i32::from(seat.pose.rot),
+                    ]
+                    .map(|v| v as u32),
+                );
+                1
+            }
+            Err(error) => report(&mut self.out, error),
         }
     }
 

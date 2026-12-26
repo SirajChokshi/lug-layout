@@ -239,6 +239,74 @@ pub fn encode(value: &Zeta16) -> Vec<String> {
     value.iter().map(ToString::to_string).collect()
 }
 
+fn integer_sign(value: &num_bigint::BigInt) -> i8 {
+    match value.sign() {
+        num_bigint::Sign::Minus => -1,
+        num_bigint::Sign::NoSign => 0,
+        num_bigint::Sign::Plus => 1,
+    }
+}
+
+fn quadratic_sign(rational: &num_bigint::BigInt, root_two: &num_bigint::BigInt) -> i8 {
+    let rational_sign = integer_sign(rational);
+    let root_two_sign = integer_sign(root_two);
+    if rational_sign == 0 {
+        return root_two_sign;
+    }
+    if root_two_sign == 0 || rational_sign == root_two_sign {
+        return rational_sign;
+    }
+    let difference = rational * rational - 2 * root_two * root_two;
+    match integer_sign(&difference) {
+        0 => 0,
+        1 => rational_sign,
+        _ => root_two_sign,
+    }
+}
+
+fn basis_sign(whole: i128, cos_eighth: i128, half_root_two: i128, cos_three_eighths: i128) -> i8 {
+    use num_bigint::BigInt;
+    let a0 = BigInt::from(2 * whole);
+    let a1 = BigInt::from(half_root_two);
+    let b0 = BigInt::from(cos_eighth - cos_three_eighths);
+    let b1 = BigInt::from(cos_three_eighths);
+    let a_sign = quadratic_sign(&a0, &a1);
+    let b_sign = quadratic_sign(&b0, &b1);
+    if a_sign == 0 {
+        return b_sign;
+    }
+    if b_sign == 0 || a_sign == b_sign {
+        return a_sign;
+    }
+    let a_square0 = &a0 * &a0 + 2 * &a1 * &a1;
+    let a_square1 = 2 * &a0 * &a1;
+    let b_square0 = &b0 * &b0 + 2 * &b1 * &b1;
+    let b_square1 = 2 * &b0 * &b1;
+    let difference0 = a_square0 - (2 * &b_square0 + 2 * &b_square1);
+    let difference1 = a_square1 - (&b_square0 + 2 * &b_square1);
+    match quadratic_sign(&difference0, &difference1) {
+        0 => 0,
+        1 => a_sign,
+        _ => b_sign,
+    }
+}
+
+pub fn real_sign(value: &Zeta16) -> i8 {
+    let [c0, c1, c2, c3, _, c5, c6, c7] = value.map(i128::from);
+    if c0 == 0 && c1 == c7 && c2 == c6 && c3 == c5 {
+        return 0;
+    }
+    basis_sign(c0, c1 - c7, c2 - c6, c3 - c5)
+}
+
+pub fn imaginary_sign(value: &Zeta16) -> i8 {
+    let [_, c1, c2, c3, c4, c5, c6, c7] = value.map(i128::from);
+    if c4 == 0 && c3 == -c5 && c2 == -c6 && c1 == -c7 {
+        return 0;
+    }
+    basis_sign(c4, c3 + c5, c2 + c6, c1 + c7)
+}
+
 #[derive(Clone, Debug)]
 pub struct FieldRepresentation {
     pub coefficients: Zeta16,
@@ -482,6 +550,109 @@ pub fn find_representation(x: f64, y: f64, tolerance: f64) -> Option<FieldRepres
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SIGN_CASES: [(Zeta16, i8, i8); 28] = [
+        ([0, 0, 0, 0, 0, 0, 0, 0], 0, 0),
+        ([1, 0, 0, 0, 0, 0, 0, 0], 1, 0),
+        ([-1, 0, 0, 0, 0, 0, 0, 0], -1, 0),
+        ([0, 0, 0, 0, 1, 0, 0, 0], 0, 1),
+        ([0, 0, 0, 0, -1, 0, 0, 0], 0, -1),
+        ([0, 5, 7, 3, 0, 3, 7, 5], 0, 1),
+        ([0, 5, 7, 3, 0, -3, -7, -5], 1, 0),
+        ([1, 1, 0, 0, 0, 0, 0, 0], 1, 1),
+        ([1, 0, 0, 0, 0, 0, 0, -1], 1, -1),
+        ([-1, 1, 0, 0, 0, 0, 0, 0], -1, 1),
+        ([1, -1, 0, 0, 0, 0, 0, 0], 1, -1),
+        ([0, 8, 28, 56, 70, 56, 28, 8], 0, 1),
+        ([0, -8, -28, -56, -70, -56, -28, -8], 0, -1),
+        ([-68, 0, -48, 0, 0, 0, 48, 0], -1, 0),
+        (
+            [
+                2_682_904, 2_451_616, 1_826_384, 961_376, 0, -961_376, -1_826_384, -2_451_616,
+            ],
+            1,
+            0,
+        ),
+        (
+            [
+                -2_682_904, -2_451_616, -1_826_384, -961_376, 0, 961_376, 1_826_384, 2_451_616,
+            ],
+            -1,
+            0,
+        ),
+        ([3_880_899, 0, -5_488_420, 0, 0, 0, 0, 0], 1, -1),
+        ([-3_880_899, 0, 5_488_420, 0, 0, 0, 0, 0], -1, 1),
+        ([0, 0, 0, 0, 3_880_899, 0, -5_488_420, 0], 1, 1),
+        ([0, 0, 0, 0, -3_880_899, 0, 5_488_420, 0], -1, -1),
+        ([-494, -208, 0, 208, 494, 792, 924, 792], -1, 1),
+        ([-494, -792, -924, -792, -494, -208, 0, 208], -1, -1),
+        ([-494, -208, 924, -208, -494, 792, 0, -792], 1, 1),
+        ([-494, 792, 0, -792, 494, 208, -924, 208], 1, -1),
+        ([0, 0, -560, 0, -792, 0, -560, 0], 0, -1),
+        ([0, 0, 560, 0, 792, 0, 560, 0], 0, 1),
+        (
+            [
+                4_611_686_018_427_387_904,
+                4_611_686_018_427_387_904,
+                4_611_686_018_427_387_904,
+                4_611_686_018_427_387_904,
+                -4_611_686_018_427_387_904,
+                -4_611_686_018_427_387_904,
+                -4_611_686_018_427_387_904,
+                4_611_686_018_427_387_904,
+            ],
+            1,
+            -1,
+        ),
+        (
+            [
+                -4_611_686_018_427_387_904,
+                -4_611_686_018_427_387_904,
+                4_611_686_018_427_387_904,
+                -4_611_686_018_427_387_904,
+                4_611_686_018_427_387_904,
+                4_611_686_018_427_387_904,
+                4_611_686_018_427_387_904,
+                -4_611_686_018_427_387_904,
+            ],
+            -1,
+            1,
+        ),
+    ];
+
+    #[test]
+    fn the_real_sign_is_exact_where_floats_lose_it() {
+        assert_eq!(real_sign(&[-1, 0, 1, 0, 0, 0, -1, 0]), 1);
+        assert_eq!(real_sign(&[1, 0, -1, 0, 0, 0, 1, 0]), -1);
+        assert_eq!(real_sign(&[i64::MAX / 4, 0, 0, 0, 0, 0, 0, 0]), 1);
+        assert_eq!(real_sign(&[-(i64::MAX / 4), 1, 0, 0, 0, 0, 0, -1]), -1);
+        assert_eq!(
+            real_sign(&[
+                -1_414_213_562_373_098,
+                0,
+                1_000_000_000_000_002,
+                0,
+                0,
+                0,
+                -1_000_000_000_000_002,
+                0,
+            ]),
+            -1
+        );
+        assert_eq!(real_sign(&[0, 1, 0, -1, 0, 1, 0, -1]), 1);
+        assert_eq!(real_sign(&[0, -1, 0, 1, 0, -1, 0, 1]), -1);
+    }
+
+    #[test]
+    fn real_and_imaginary_signs_match_the_exact_rule() {
+        for (value, real, imaginary) in SIGN_CASES {
+            assert_eq!(
+                (real_sign(&value), imaginary_sign(&value)),
+                (real, imaginary),
+                "{value:?}"
+            );
+        }
+    }
     use crate::identify::JOIN_REPRESENTATION_EPSILON_LDU;
     use crate::units::STUD_LDU;
 
