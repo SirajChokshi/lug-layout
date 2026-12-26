@@ -43,6 +43,7 @@ fn region_of(seams: &[SeamLine]) -> PlanRegion {
     };
     PlanRegion {
         room: everywhere,
+        walls: Vec::new(),
         tables: vec![everywhere],
         obstacles: Vec::new(),
         seams: seams
