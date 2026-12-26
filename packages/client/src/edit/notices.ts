@@ -457,6 +457,12 @@ export class NoticeService implements INotices {
     this.moduleUpdate = update;
     this.readOnly = readOnly;
     const { editor } = this;
+    if (
+      update?.replaced?.kept.length === 0 &&
+      this.shownOutcome === editor.snapshot().modelImport?.outcome?.serial
+    ) {
+      this.show("outcome", null);
+    }
     this.show(
       "module-update",
       moduleUpdateShown(update) && !readOnly
