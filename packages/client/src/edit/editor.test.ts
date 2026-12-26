@@ -7274,17 +7274,70 @@ describe("a reopened world whose own models are still importing", () => {
     });
   }, 240_000);
 
-  it("reports a world that can't finish opening, because a model's stored file can't be read while it opens, as the reopen's outcome", async () => {
+  it("opens a world for editing while the browser can't read one of its model files, naming that model as not loaded, and draws it again once the file can be read", async () => {
     const factory = new IDBFactory();
-    await authoredWorld(factory);
-    const read = Promise.withResolvers<undefined>();
+    const { cottage, authored } = await authoredWorld(factory);
+    const { editor, backend, container } = await heldEditor(
+      factory,
+      Promise.resolve(),
+      undefined,
+      undefined,
+      (bound) => {
+        vi.spyOn(bound.get(WORLD_REPOSITORY), "importedFile").mockRejectedValue(
+          new Error("Failed to read large IndexedDB value"),
+        );
+      },
+    );
+    await modelsIn(editor);
+    const { readOnly, unloaded, fileError, storageWarnings } = editor.snapshot();
+    await placer(editor, backend)(BASEPLATE, 1280, 1280);
+    await vi.waitFor(() =>
+      expect(editor.snapshot()).toMatchObject({
+        unsavedEdits: false,
+        world: { save: "saved", placements: 3 },
+      }),
+    );
+    const [world] = await container.get(WORLD_REPOSITORY).list();
+    const stored = await container.get(WORLD_REPOSITORY).read(world?.id ?? "");
+    const later = await heldEditor(factory, Promise.resolve());
+    await modelsIn(later.editor);
+    const model = `imported model ${cottage.slice("import:".length, "import:".length + 8)}`;
+
+    expect({
+      readOnly,
+      unloaded: unloaded.map(({ what }) => what),
+      fileError,
+      storageWarnings,
+      models: stored.ok && stored.value.manifest.models,
+      drawnLater: layeredPoses(later.editor),
+    }).toEqual({
+      readOnly: false,
+      unloaded: [expect.stringContaining(model)],
+      fileError: `"World 1" opened without some of its models: the file of ${model} can't be read here: Failed to read large IndexedDB value (tried again the next time it opens). They stay in the world, and what they place is listed as not loaded in the World section.`,
+      storageWarnings: [
+        `"World 1" opened without 1 model that couldn't be loaded this time (the file of ${model} can't be read here: Failed to read large IndexedDB value). It stays in the world, listed as not loaded. Reload the page to try again.`,
+      ],
+      models: [cottage.slice("import:".length)],
+      drawnLater: expect.arrayContaining([...authored]),
+    });
+  }, 240_000);
+
+  it("reports a world that can't finish opening, because its models' numbers can't be read while it opens, as the reopen's outcome", async () => {
+    const factory = new IDBFactory();
+    const { cottage, container: authoring } = await authoredWorld(factory);
+    const files = authoring.get(WORLD_REPOSITORY);
+    const stored = await files.importedFile(cottage.slice("import:".length));
+    if (!stored) throw new Error("the cottage's file wasn't stored");
+    const { number: _unnumbered, ...asOlderVersionsStored } = stored;
+    await files.putImportedFiles([asOlderVersionsStored]);
+    const read = Promise.withResolvers<never>();
     const { editor, container } = await heldEditor(
       factory,
       Promise.resolve(),
       undefined,
       undefined,
       (bound) => {
-        vi.spyOn(bound.get(WORLD_REPOSITORY), "importedFile").mockReturnValue(read.promise);
+        vi.spyOn(bound.get(WORLD_REPOSITORY), "importNames").mockReturnValue(read.promise);
       },
     );
     const outcomes = container.get(OUTCOMES);

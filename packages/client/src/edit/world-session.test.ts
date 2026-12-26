@@ -6061,6 +6061,51 @@ describe("worlds and models left unreachable", () => {
     },
   );
 
+  it("opens a world for editing when the file of a model it keeps but doesn't place can't be read, says so, and still keeps the model", async () => {
+    const shed = await customModel("my-shed.ldr", 4);
+    const edited = new ModelYard();
+    const { session, repository } = await sessionOnIndexedDb({
+      edited,
+      storage: (stored) =>
+        new Proxy(stored, {
+          get: (target, key, receiver) =>
+            key === "importedFile"
+              ? () => Promise.reject(new Error("Failed to read large IndexedDB value"))
+              : Reflect.get(target, key, receiver),
+        }),
+    });
+    await repository.putImportedFiles([{ ...shed, number: 1 }]);
+    const { layers: _layers, contributors: _contributors, event: _event, ...header } = SHOW;
+    const { id } = await repository.create(
+      { ...header, ...DEFAULT_WORLD_DOCUMENT, models: [shed.sha256] },
+      [],
+      [],
+    );
+
+    await session.openWorld(id);
+    await vi.waitFor(() => expect(session.view().storageWarnings).not.toEqual([]));
+    const { opening, storageWarnings, fileError } = session.view();
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const stored = await repository.read(id);
+
+    expect({
+      opening,
+      fileError,
+      storageWarnings,
+      placements: stored.ok && stored.value.manifest.placements,
+      models: stored.ok && stored.value.manifest.models,
+    }).toEqual({
+      opening: null,
+      fileError: null,
+      storageWarnings: [
+        `"${SHOW.name}" keeps 1 model it doesn't place that Your models opened without: the file of imported model ${shed.sha256.slice(0, 8)} can't be read here: Failed to read large IndexedDB value. The world still keeps it. Reload the page to try again.`,
+      ],
+      placements: 1,
+      models: [shed.sha256],
+    });
+  });
+
   it("imports a world with a model this app can't place any more, and keeps the model's file", async () => {
     const edited = new ModelYard();
     const { session, repository } = await sessionOnIndexedDb({ edited });
