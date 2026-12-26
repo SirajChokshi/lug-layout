@@ -19,7 +19,7 @@ pub fn repository_file(relative: &str) -> PathBuf {
         .join(relative)
 }
 
-pub fn repository_json(relative: &str) -> Value {
+fn repository_json(relative: &str) -> Value {
     let path = repository_file(relative);
     serde_json::from_slice(&fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -38,67 +38,32 @@ pub fn table_depth() -> f64 {
         .expect("geometry facts record the table plane depth")
 }
 
-pub fn compile_request(parts: &[&str]) -> Value {
-    json!({
-        "op": "compile",
-        "lod": "standard",
-        "studPrimitives": stud_primitives(),
-        "unofficialAllowlist": [],
-        "connectors": {
-            "primitives": null,
-            "sectionVocabulary": { "sizes": [], "lengths": [] },
-            "cavityProbe": "stud.dat",
-            "infer": [],
-            "shadowPatchManifest": null,
-        },
-        "parts": parts,
-        "inlineChecks": [],
-    })
-}
-
-pub fn bake_request() -> Value {
-    json!({
-        "op": "bake",
-        "studPrimitives": stud_primitives(),
-        "unofficialAllowlist": [],
-        "colors": [],
-        "tableDepthLdu": table_depth(),
-        "vehicles": null,
-        "shard": null,
-    })
-}
-
-pub fn files_under(root: &str) -> HashMap<String, PathBuf> {
-    let root = repository_file(root);
-    let mut files = HashMap::new();
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir).unwrap_or_else(|e| {
-            panic!(
-                "{}: {e}; run `pnpm --filter @brr/asset-pipeline restore-ldraw`",
-                dir.display()
-            )
-        }) {
-            let path = entry.expect("a readable entry").path();
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            let key = path
-                .strip_prefix(&root)
-                .expect("under its root")
-                .to_string_lossy()
-                .replace('\\', "/")
-                .to_lowercase();
-            files.insert(key, path);
-        }
-    }
-    files
-}
-
 fn pinned_library() -> &'static HashMap<String, PathBuf> {
     static INDEX: OnceLock<HashMap<String, PathBuf>> = OnceLock::new();
-    INDEX.get_or_init(|| files_under(".cache/ldraw"))
+    INDEX.get_or_init(|| {
+        let root = repository_file(".cache/ldraw");
+        let mut files = HashMap::new();
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).expect(
+                "pinned LDraw inputs are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`",
+            ) {
+                let path = entry.expect("library entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let key = path
+                    .strip_prefix(&root)
+                    .expect("library file under its root")
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_lowercase();
+                files.insert(key, path);
+            }
+        }
+        files
+    })
 }
 
 pub struct Face {
@@ -400,6 +365,11 @@ impl Compiler {
         self.absent.clear();
     }
 
+    pub fn hold_parts(&mut self, paths: &[&str]) {
+        let paths: Vec<String> = paths.iter().map(|path| (*path).to_string()).collect();
+        self.hold(&paths);
+    }
+
     fn hold(&mut self, paths: &[String]) {
         for path in paths {
             if let Some(text) = self.custom.get(path) {
@@ -460,13 +430,4 @@ impl Compiler {
         }
         panic!("the compiler still needed files after {MAX_ROUNDS} rounds");
     }
-}
-
-pub fn refused(reply: &Reply, case: &str, expected: &str) {
-    assert_eq!(reply.status(), "error", "{case}: {}", reply.header);
-    assert!(
-        reply.message().contains(expected),
-        "{case}: {}",
-        reply.message()
-    );
 }

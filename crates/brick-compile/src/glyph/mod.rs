@@ -32,6 +32,12 @@ pub struct Glyph {
     pub outline: Vec<Vec<[u16; 2]>>,
 }
 
+impl Glyph {
+    pub fn empty() -> Self {
+        Glyph::default()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GlyphError {
     Unplaceable,

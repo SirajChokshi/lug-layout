@@ -108,7 +108,9 @@ impl LsynthWalk {
     fn assign(&mut self, element: usize, reference: &str) {
         self.instance_element
             .push(i32::try_from(element).unwrap_or(NO_ELEMENT));
-        let uses = &mut self.uses[element];
+        let Some(uses) = self.uses.get_mut(element) else {
+            return;
+        };
         match uses.iter_mut().find(|(name, _)| name == reference) {
             Some((_, count)) => *count += 1,
             None => uses.push((reference.to_string(), 1)),

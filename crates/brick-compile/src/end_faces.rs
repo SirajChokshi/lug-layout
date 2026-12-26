@@ -3,8 +3,8 @@ use std::collections::HashMap;
 
 use crate::end_rails::{midpoint_of, residual_limit, EndFaceLine};
 use crate::rail_scan::{
-    crosses_scan, greater, lesser, level_scans_from_top, merged_intervals, run_heads,
-    running_rails, scan_intervals, scan_line_along, top_rail_pair, Interval, LevelScan, ScanLine,
+    crosses_scan, greater, lesser, level_scans_from_top, merged_intervals, running_rails,
+    scan_intervals, scan_line_along, top_rail_pair, Interval, LevelScan, ScanLine,
 };
 use brick_ldraw::exact_tree::{
     apply, compose, exact_identity, plan_point, rational_to_f64, top_polygons_of, ExactMatrix,
@@ -363,7 +363,10 @@ impl FlatIndex {
     fn near(&self, line: &ScanLine) -> Vec<&FlatPolygon> {
         let ends: Vec<PlanPoint> = [&line.face_span.from, &line.face_span.to]
             .iter()
-            .map(|offset| point_at(line, offset))
+            .map(|offset| PlanPoint {
+                x: line.centre.x.add(&line.normal.x.mul(offset)),
+                z: line.centre.z.add(&line.normal.z.mul(offset)),
+            })
             .collect();
         let segment = box_of(&ends);
         let mut found: Vec<usize> = Vec::new();
@@ -394,12 +397,26 @@ fn rail_scan(index: &FlatIndex, line: ScanLine) -> RailScan {
     let top_heads = levels
         .first()
         .map_or(0, |level| merged_intervals(&level.intervals).len());
-    let pair = top_rail_pair(&levels).map(|(pair, floor_y)| RailPair {
-        top_y: pair.top_y,
-        floor_y,
-        heads: pair.heads,
-        line,
-    });
+    let floor = (1..=levels.len())
+        .find(|&length| {
+            merged_intervals(
+                &levels[..length]
+                    .iter()
+                    .flat_map(|level| level.intervals.iter().cloned())
+                    .collect::<Vec<_>>(),
+            )
+            .len()
+                == PAIR_HEADS
+        })
+        .map(|length| levels[length - 1].y.clone());
+    let pair = top_rail_pair(&levels)
+        .zip(floor)
+        .map(|(pair, floor_y)| RailPair {
+            top_y: pair.top_y,
+            floor_y,
+            heads: pair.heads,
+            line,
+        });
     RailScan {
         pair,
         top_heads,
@@ -510,7 +527,13 @@ fn covers_midline(face: &Face, normal: &PlanPoint, rails: &RailPair) -> bool {
         .add(&far.from.add(&far.to))
         .div(&rational(4))
         .expect("four is not zero");
-    let at = across(normal, &point_at(&rails.line, &offset));
+    let at = across(
+        normal,
+        &PlanPoint {
+            x: rails.line.centre.x.add(&rails.line.normal.x.mul(&offset)),
+            z: rails.line.centre.z.add(&rails.line.normal.z.mul(&offset)),
+        },
+    );
     face.polygons.iter().any(|polygon| {
         polygon.least.across.compare(&at) == Ordering::Less
             && at.compare(&polygon.greatest.across) == Ordering::Less
@@ -892,7 +915,11 @@ fn tolerance_of(tree: &PlacementTree, holder: usize, face: &Face) -> f64 {
 }
 
 fn rail_body(levels: &[LevelScan], head: &Interval) -> Option<Interval> {
-    run_heads(levels).into_iter().find(|body| {
+    let all: Vec<Interval> = levels
+        .iter()
+        .flat_map(|level| level.intervals.iter().cloned())
+        .collect();
+    merged_intervals(&all).into_iter().find(|body| {
         body.from.compare(&head.to) != Ordering::Greater
             && head.from.compare(&body.to) != Ordering::Greater
     })
@@ -1194,7 +1221,14 @@ pub fn end_faces_of(tree: &PlacementTree) -> Vec<FaceEnd> {
         .iter()
         .map(|candidate| end_of(&index, tree, &planes, candidate))
         .collect();
-    ends.sort_by(|p, q| p.x.total_cmp(&q.x).then(p.z.total_cmp(&q.z)));
+    ends.sort_by(|p, q| {
+        let dx = p.x - q.x;
+        if dx != 0.0 {
+            dx.partial_cmp(&0.0).unwrap_or(Ordering::Equal)
+        } else {
+            (p.z - q.z).partial_cmp(&0.0).unwrap_or(Ordering::Equal)
+        }
+    });
     ends
 }
 

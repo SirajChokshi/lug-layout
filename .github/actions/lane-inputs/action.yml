@@ -20,7 +20,7 @@ runs:
         node-version: 22
     - id: key
       shell: bash
-      run: echo "turbo=turbo-outputs-v2-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'packages/config/**', 'tools/asset-pipeline/**', 'crates/**') }}" >> "$GITHUB_OUTPUT"
+      run: echo "turbo=turbo-outputs-v2-$(node tools/asset-pipeline/src/input-key-cli.ts)-${{ hashFiles('pnpm-lock.yaml', 'turbo.json', 'package.json', 'packages/engine-wasm/**', 'packages/config/**', 'tools/oxlint-plugin/**', 'tools/asset-pipeline/**', 'crates/**') }}" >> "$GITHUB_OUTPUT"
     - id: cache
       uses: actions/cache/restore@v4
       with:
@@ -43,20 +43,8 @@ runs:
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       uses: ./.github/actions/asset-pipeline-tools
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
-      name: Start from the newest outputs of earlier inputs, so turbo rebuilds only what changed
-      uses: actions/cache/restore@v4
-      with:
-        path: .turbo/cache
-        key: ${{ steps.key.outputs.turbo }}
-        restore-keys: turbo-outputs-v2-
-    - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       shell: bash
-      run: |
-        pnpm install --frozen-lockfile
-        tasks=(build shadow-library:check library-connectors:records library-connectors:extractor)
-        pnpm turbo run "${tasks[@]}" --filter=@brr/asset-pipeline
-        pnpm --silent exec turbo run "${tasks[@]}" --filter=@brr/asset-pipeline --dry=json > "$RUNNER_TEMP/turbo-dry-run.json"
-        node tools/verify/src/prune-turbo-cache.ts .turbo/cache "$RUNNER_TEMP/turbo-dry-run.json"
+      run: pnpm install --frozen-lockfile && pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline
     - if: ${{ inputs.look-only != 'true' && steps.cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:

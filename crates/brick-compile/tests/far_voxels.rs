@@ -1,6 +1,7 @@
 mod common;
-#[path = "support/geometry.rs"]
-mod geometry;
+
+use std::fs;
+use std::path::Path;
 
 use brick_compile::bake::{FarVoxels, ModelBaker};
 use brick_ldraw::colors::ColourTable;
@@ -8,12 +9,22 @@ use brick_ldraw::model::ModelInstance;
 use brick_math::affine::Affine;
 use brick_solid::voxel::VoxelError;
 use common::fixture_library;
-use geometry::table_depth;
 
 const BRICK_2X4: &str = "3001.dat";
 const RED: u32 = 4;
 const THIRD_LDU: f64 = 1.0 / 3.0;
 const BRICK_2X4_CELLS: [usize; 3] = [4, 3, 2];
+
+fn table_depth() -> f64 {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/verified-facts/geometry.json");
+    let geometry: serde_json::Value =
+        serde_json::from_slice(&fs::read(path).expect("geometry facts are readable"))
+            .expect("geometry facts are JSON");
+    geometry["tablePlane"]["depthBelowTopLdu"]
+        .as_f64()
+        .expect("geometry facts record the table plane depth")
+}
 
 fn far_voxels_of_a_brick_raised_by(height: f64) -> FarVoxels {
     let library = fixture_library();

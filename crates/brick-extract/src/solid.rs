@@ -1,4 +1,4 @@
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::{FRAC_PI_2, SQRT_2, TAU};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -8,9 +8,9 @@ use super::depth_bands::DepthBands;
 use super::profile::Point;
 use brick_geom::circle::{
     approximate_span, certainly_uncovered, contains as arc_contains,
-    covers_circle as covers_exactly, covers_circle_filtered, inner_complete, inner_turns,
-    outer_turns, span, wraps as arc_wraps, Approximate, ApproximateSpan, ArcSpan, Bearing,
-    Direction, Junction, ATAN2_SLACK, TURNS,
+    covers_circle as covers_exactly, covers_circle_filtered, inner_complete, inner_turns, span,
+    wraps as arc_wraps, Approximate, ApproximateSpan, ArcSpan, Bearing, Direction, Junction,
+    ATAN2_SLACK, TURNS,
 };
 use brick_geom::homogeneous::{clip_between, ray_crosses, touches_origin, Homogeneous};
 use brick_ldraw::flatten::{ExactTriangle, Triangle};
@@ -33,7 +33,7 @@ const CELL_HASH_ROTATION: u32 = 26;
 const CELL_HASH_MULTIPLIER: u64 = 0x9e37_79b9_7f4a_7c15;
 
 #[derive(Default)]
-pub(super) struct CellHasher(u64);
+struct CellHasher(u64);
 
 impl Hasher for CellHasher {
     fn finish(&self) -> u64 {
@@ -60,7 +60,7 @@ impl Hasher for CellHasher {
     }
 }
 
-pub(super) type Cells<K, V> = HashMap<K, V, BuildHasherDefault<CellHasher>>;
+type Cells<K, V> = HashMap<K, V, BuildHasherDefault<CellHasher>>;
 
 pub const HALF_GRID_LDU: f64 = STUD_LDU / 2.0;
 const TRAVEL_PRECISION_LDU: f64 = IDENTIFY_LDU / 64.0;
@@ -349,7 +349,7 @@ pub struct UnanchoredBoundary {
 
 pub struct Slab {
     pub unanchored_boundary: Option<UnanchoredBoundary>,
-    visits: RefCell<Visits>,
+    visits: RefCell<(u32, Vec<u32>)>,
     axis: usize,
     inward: f64,
     at: f64,
@@ -452,8 +452,6 @@ enum LineUse {
     Within,
 }
 
-type CoaxialKey = (usize, [u64; 2], u64);
-
 type LineKey = (LineUse, usize, [u64; 2], [u64; 2]);
 
 type PlanBox = [[f64; 2]; 2];
@@ -485,49 +483,10 @@ struct Around<'a> {
     exact_center: &'a Direction,
 }
 
-const RECENT_BLOCKERS: usize = 4;
-
-struct FacetBox {
-    low: Vec3,
-    high: Vec3,
-}
-
-struct Rising {
-    facets: Vec<u32>,
-    ranks: Vec<u32>,
-}
-
-#[derive(Default)]
-struct Visits {
-    generation: u32,
-    marks: Vec<u32>,
-}
-
-impl Visits {
-    fn begin(&mut self, items: usize) {
-        if self.marks.len() != items || self.generation == u32::MAX {
-            self.marks.clear();
-            self.marks.resize(items, 0);
-            self.generation = 0;
-        }
-        self.generation += 1;
-    }
-
-    fn is_first(&mut self, item: u32) -> bool {
-        let mark = &mut self.marks[item as usize];
-        std::mem::replace(mark, self.generation) != self.generation
-    }
-}
-
 pub struct Solid {
     cell: CellSize,
     facets: Vec<Facet>,
     world: Vec<OnceCell<[ExactVec3; 3]>>,
-    visits: RefCell<Visits>,
-    blockers: [Cell<[u32; RECENT_BLOCKERS]>; 3],
-    boxes: Vec<FacetBox>,
-    coaxials: RefCell<Cells<CoaxialKey, Rc<[usize]>>>,
-    rising: [OnceCell<Rising>; 3],
     depths: [OnceCell<DepthBands>; 3],
     lines: RefCell<Cells<LineKey, Rc<DepthBands>>>,
     no_line: Rc<DepthBands>,
@@ -540,18 +499,8 @@ pub struct Solid {
     oversized_walls: [Vec<usize>; 3],
 }
 
-fn total_order(value: f64) -> i64 {
-    let bits = value.to_bits() as i64;
-    bits ^ (((bits >> 63) as u64) >> 1) as i64
-}
-
-fn floored(value: f64) -> i64 {
-    let whole = value as i64;
-    whole.saturating_sub(i64::from(whole as f64 > value))
-}
-
 fn axis_key(value: f64) -> i64 {
-    floored(value / IDENTIFY_LDU)
+    (value / IDENTIFY_LDU).floor() as i64
 }
 
 fn sub(a: Vec3, b: Vec3) -> Vec3 {
@@ -571,7 +520,7 @@ const PLAN_BUDGET: f64 = 65_536.0;
 type SquareSet = HashSet<(i64, i64), BuildHasherDefault<CellHasher>>;
 
 fn square(value: f64) -> i64 {
-    floored(value / HALF_GRID_LDU)
+    (value / HALF_GRID_LDU).floor() as i64
 }
 
 fn squares_across(low: [f64; 2], high: [f64; 2]) -> f64 {
@@ -594,7 +543,7 @@ impl CellSize {
     const CANONICAL: CellSize = CellSize(HALF_GRID_LDU);
 
     fn key(self, value: f64) -> i64 {
-        floored(value / self.0)
+        (value / self.0).floor() as i64
     }
 
     fn window(self, center: [f64; 2], reach: f64) -> [[i64; 2]; 2] {
@@ -725,9 +674,6 @@ impl std::ops::Deref for Ring {
 
 fn clip(polygon: Ring, at: f64, keep_above: bool) -> Ring {
     let inside = |p: &Local| if keep_above { p[2] >= at } else { p[2] <= at };
-    if polygon.iter().all(inside) {
-        return polygon;
-    }
     let mut out = Ring::empty();
     for (k, p) in polygon.iter().enumerate() {
         let q = polygon[(k + 1) % polygon.len()];
@@ -1024,9 +970,6 @@ fn float_box_turns(center: [f64; 2], bounds: PlanBounds) -> Option<(f64, f64)> {
 fn inner_covers_turns(inner: &[(f64, f64)], (low, high): (f64, f64)) -> bool {
     let half = f64::from(TURNS / 2);
     let slack = ATAN2_SLACK * f64::from(TURNS) / TAU;
-    if inner.is_empty() {
-        return false;
-    }
     let covers = |from: f64, to: f64| {
         let at = inner.partition_point(|&(_, end)| end < to);
         inner.get(at).is_some_and(|&(start, _)| start <= from)
@@ -1232,25 +1175,13 @@ impl Solid {
                 )
             },
         );
-        let boxes = facets
-            .iter()
-            .map(|facet| FacetBox {
-                low: facet.low,
-                high: facet.high,
-            })
-            .collect();
         let mut solid = Solid {
             cell,
             world: facets.iter().map(|_| OnceCell::new()).collect(),
             facets,
-            visits: RefCell::default(),
-            blockers: Default::default(),
-            boxes,
-            coaxials: RefCell::default(),
-            rising: Default::default(),
             depths: Default::default(),
             lines: RefCell::default(),
-            no_line: Rc::new(DepthBands::rising(Vec::new(), |_| 0.0, |_| 0.0)),
+            no_line: Rc::new(DepthBands::new(Vec::new(), |_| 0.0, |_| 0.0)),
             bounds,
             columns: Default::default(),
             occupied: Default::default(),
@@ -1314,33 +1245,12 @@ impl Solid {
         self.bounds
     }
 
-    fn rising(&self, axis: usize) -> &Rising {
-        self.rising[axis].get_or_init(|| {
-            let mut keys: Vec<(i64, u32)> = (0..self.facets.len() as u32)
-                .map(|index| (total_order(self.boxes[index as usize].low[axis]), index))
-                .collect();
-            keys.sort_unstable();
-            let facets: Vec<u32> = keys.into_iter().map(|(_, index)| index).collect();
-            let mut ranks = vec![0; facets.len()];
-            for (rank, &index) in facets.iter().enumerate() {
-                ranks[index as usize] = rank as u32;
-            }
-            Rising { facets, ranks }
-        })
-    }
-
-    fn rising_bands(&self, axis: usize, facets: Vec<u32>) -> DepthBands {
-        DepthBands::rising(
+    fn bands(&self, axis: usize, facets: Vec<u32>) -> DepthBands {
+        DepthBands::new(
             facets,
-            |index| self.boxes[index as usize].low[axis],
-            |index| self.boxes[index as usize].high[axis],
+            |index| self.facets[index as usize].low[axis],
+            |index| self.facets[index as usize].high[axis],
         )
-    }
-
-    fn bands(&self, axis: usize, mut facets: Vec<u32>) -> DepthBands {
-        let ranks = &self.rising(axis).ranks;
-        facets.sort_unstable_by_key(|&index| ranks[index as usize]);
-        self.rising_bands(axis, facets)
     }
 
     fn plan_box(&self, facet: &Facet, axis: usize) -> ([f64; 2], [f64; 2]) {
@@ -1390,25 +1300,24 @@ impl Solid {
             let (i, j) = plan_axes(axis);
             let mut cells: Cells<(i64, i64), Vec<u32>> = Cells::default();
             let mut oversized = Vec::new();
-            for &index in &self.rising(axis).facets {
-                let facet = &self.facets[index as usize];
+            for (index, facet) in self.facets.iter().enumerate() {
                 if self.oversized_on(facet, axis) {
-                    oversized.push(index);
+                    oversized.push(index as u32);
                     continue;
                 }
                 for x in self.cell.key(facet.low[i])..=self.cell.key(facet.high[i]) {
                     for y in self.cell.key(facet.low[j])..=self.cell.key(facet.high[j]) {
-                        cells.entry((x, y)).or_default().push(index);
+                        cells.entry((x, y)).or_default().push(index as u32);
                     }
                 }
             }
             Column {
                 cells: cells
                     .into_iter()
-                    .map(|(key, facets)| (key, self.rising_bands(axis, facets)))
+                    .map(|(key, facets)| (key, self.bands(axis, facets)))
                     .collect(),
                 has_oversized: !oversized.is_empty(),
-                oversized: self.rising_bands(axis, oversized),
+                oversized: self.bands(axis, oversized),
             }
         })
     }
@@ -1447,7 +1356,7 @@ impl Solid {
     }
 
     fn depth_index(&self, axis: usize) -> &DepthBands {
-        self.depths[axis].get_or_init(|| self.rising_bands(axis, self.rising(axis).facets.clone()))
+        self.depths[axis].get_or_init(|| self.bands(axis, (0..self.facets.len() as u32).collect()))
     }
 
     fn near(&self, probe: &Probe, reach: f64, depths: (f64, f64)) -> Vec<u32> {
@@ -1455,16 +1364,30 @@ impl Solid {
     }
 
     fn around(&self, probe: &Probe, reach: f64, depths: (f64, f64), distance: f64) -> Vec<u32> {
-        self.gather(
-            probe,
-            reach,
-            depths,
-            Some(&Self::plan_around(probe, distance)),
-        )
+        let mut out = Vec::new();
+        self.each_around(probe, (reach, distance), depths, |index| {
+            out.push(index);
+            true
+        });
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
-    fn plan_around(probe: &Probe, distance: f64) -> PlanBox {
-        reach_box(probe.center(), distance + IDENTIFY_LDU)
+    fn each_around(
+        &self,
+        probe: &Probe,
+        (reach, distance): (f64, f64),
+        depths: (f64, f64),
+        found: impl FnMut(u32) -> bool,
+    ) -> bool {
+        let (i, j) = plan_axes(probe.axis);
+        let margin = distance + IDENTIFY_LDU;
+        let plan = [
+            [probe.entrance[i] - margin, probe.entrance[j] - margin],
+            [probe.entrance[i] + margin, probe.entrance[j] + margin],
+        ];
+        self.each(probe, reach, depths, Some(&plan), found)
     }
 
     fn gather(
@@ -1475,14 +1398,12 @@ impl Solid {
         plan: Option<&PlanBox>,
     ) -> Vec<u32> {
         let mut out = Vec::new();
-        let mut visits = self.visits.borrow_mut();
-        visits.begin(self.facets.len());
         self.each(probe, reach, depths, plan, |index| {
-            if visits.is_first(index) {
-                out.push(index);
-            }
+            out.push(index);
             true
         });
+        out.sort_unstable();
+        out.dedup();
         out
     }
 
@@ -1502,7 +1423,18 @@ impl Solid {
         if let Some(found) = self.lines.borrow().get(&key) {
             return Rc::clone(found);
         }
-        let indices = self.around(probe, reach, ANY_DEPTH, distance);
+        let mut indices = Vec::new();
+        self.each_around(
+            probe,
+            (reach, distance),
+            (f64::NEG_INFINITY, f64::INFINITY),
+            |index| {
+                indices.push(index);
+                true
+            },
+        );
+        indices.sort_unstable();
+        indices.dedup();
         if indices.is_empty() {
             return Rc::clone(&self.no_line);
         }
@@ -1527,12 +1459,12 @@ impl Solid {
         plan: Option<&PlanBox>,
         found: &mut impl FnMut(u32) -> bool,
     ) -> bool {
-        let low_of = |index: u32| self.boxes[index as usize].low[axis];
-        let (i, j) = plan_axes(axis);
+        let low_of = |index: u32| self.facets[index as usize].low[axis];
         bands.starting_before((from, to), low_of, &mut |index| {
-            let FacetBox { low, high } = &self.boxes[index as usize];
-            let meets_plan = |plan: &PlanBox| meets([low[i], low[j]], [high[i], high[j]], plan);
-            !(high[axis] >= from && plan.is_none_or(meets_plan)) || found(index)
+            let facet = &self.facets[index as usize];
+            let (low, high) = self.plan_box(facet, axis);
+            !(facet.high[axis] >= from && plan.is_none_or(|plan| meets(low, high, plan)))
+                || found(index)
         })
     }
 
@@ -1583,7 +1515,7 @@ impl Solid {
         probe: &Probe,
         line: &DepthBands,
         (mut best, limit): (f64, f64),
-        mut visit: impl FnMut(u32, &Facet) -> Option<f64>,
+        mut visit: impl FnMut(&Facet) -> Option<f64>,
     ) -> f64 {
         if self.facets.is_empty() || best < limit {
             return best;
@@ -1599,10 +1531,10 @@ impl Solid {
             let finished = self.meeting(line, probe.axis, window, None, &mut |index| {
                 let facet = &self.facets[index as usize];
                 let (low, high) = self.depth_range(probe, facet);
-                if high < -IDENTIFY_LDU || low > to || low <= swept || beyond_attaining(best, low) {
+                if high < -IDENTIFY_LDU || low > to || low <= swept {
                     return true;
                 }
-                if let Some(d) = visit(index, facet) {
+                if let Some(d) = visit(facet) {
                     best = best.min(d);
                 }
                 best >= limit
@@ -1679,21 +1611,7 @@ impl Solid {
         out
     }
 
-    fn exact(&self, probe: &Probe, reach: f64) -> Rc<[usize]> {
-        let key = (
-            probe.axis,
-            probe.center().map(f64::to_bits),
-            reach.to_bits(),
-        );
-        if let Some(found) = self.coaxials.borrow().get(&key) {
-            return Rc::clone(found);
-        }
-        let found: Rc<[usize]> = self.surfaces_near(probe, reach).into();
-        self.coaxials.borrow_mut().insert(key, Rc::clone(&found));
-        found
-    }
-
-    fn surfaces_near(&self, probe: &Probe, reach: f64) -> Vec<usize> {
+    fn exact(&self, probe: &Probe, reach: f64) -> Vec<usize> {
         let center = probe.center();
         let mut out = self.coaxial(probe);
         let query = reach_box(center, reach);
@@ -1747,7 +1665,7 @@ impl Solid {
                 pieces.push(facet.piece);
             }
         }
-        for &index in coaxial.iter() {
+        for &index in &coaxial {
             let surface = &self.surfaces[index];
             let (low, high) = surface.depths(probe);
             if high >= walls.0 && low <= walls.1 && surface.nearest_from(probe.center()) <= reach {
@@ -1786,7 +1704,7 @@ impl Solid {
                 rim_only.push(facet.piece);
             }
         }
-        for &index in coaxial.iter() {
+        for &index in &coaxial {
             let surface = &self.surfaces[index];
             let (low, high) = surface.depths(probe);
             if surface.nearest_from(probe.center()) < inside
@@ -1808,49 +1726,14 @@ impl Solid {
     }
 
     pub fn floor_beyond(&self, probe: &Probe, contact: f64, limit: f64) -> Option<Floor> {
-        if self.blocked_again(probe, contact, limit) {
-            return None;
-        }
         Some(self.floor_until(probe, contact, limit)).filter(|floor| floor.depth >= limit)
-    }
-
-    fn blocked_again(&self, probe: &Probe, contact: f64, limit: f64) -> bool {
-        let inside = contact - IDENTIFICATION_REACH_LDU;
-        self.blockers[probe.axis]
-            .get()
-            .into_iter()
-            .filter_map(|index| self.facets.get(index as usize))
-            .any(|facet| {
-                facet.owner.is_none()
-                    && self.depth_range(probe, facet).1 >= -IDENTIFY_LDU
-                    && self
-                        .floor_reading(probe, facet, inside)
-                        .is_some_and(|(_, inner)| inner < limit)
-                    && !self.apart(probe, facet, inside)
-            })
-    }
-
-    fn note_blocker(&self, axis: usize, facet: u32) {
-        let mut recent = self.blockers[axis].get();
-        recent.rotate_right(1);
-        recent[0] = facet;
-        self.blockers[axis].set(recent);
-    }
-
-    fn floor_reading(&self, probe: &Probe, facet: &Facet, inside: f64) -> Option<(Ring, f64)> {
-        let polygon = clip(self.polygon(probe, facet), -IDENTIFY_LDU, true);
-        if polygon.is_empty() {
-            return None;
-        }
-        let inner = first_depth(&polygon, inside)?;
-        Some((polygon, inner))
     }
 
     fn floor_until(&self, probe: &Probe, contact: f64, limit: f64) -> Floor {
         let inside = contact - IDENTIFICATION_REACH_LDU;
         let coaxial = self.exact(probe, inside + IDENTIFY_LDU);
         let mut attaining: Vec<Attainer> = Vec::new();
-        for &index in coaxial.iter() {
+        for &index in &coaxial {
             let surface = &self.surfaces[index];
             let (low, high) = surface.depths(probe);
             if surface.nearest_from(probe.center()) >= inside || high < -IDENTIFY_LDU {
@@ -1876,11 +1759,12 @@ impl Solid {
         let line = self.line(probe, LineUse::Floor, window, |index, facet| {
             !self.apart(probe, facet, inside) && !self.owned_by(index, &coaxial)
         });
-        let band = self.sweep(probe, &line, (analytic, limit), |index, facet| {
-            let (polygon, inner) = self.floor_reading(probe, facet, inside)?;
-            if inner < limit {
-                self.note_blocker(probe.axis, index);
+        let band = self.sweep(probe, &line, (analytic, limit), |facet| {
+            let polygon = clip(self.polygon(probe, facet), -IDENTIFY_LDU, true);
+            if polygon.is_empty() {
+                return None;
             }
+            let inner = first_depth(&polygon, inside)?;
             let rim = first_depth(&polygon, contact).unwrap_or(inner);
             let wall_foot = (rim < inner && newell(&polygon)[2] == 0.0).then_some(polygon);
             attaining.push(Attainer {
@@ -1926,9 +1810,8 @@ impl Solid {
     }
 
     pub fn cross_section(&self, probe: &Probe, range: (f64, f64), reach: f64) -> Vec<Vec<Point>> {
-        let mut near = self.near(probe, reach, range);
-        near.sort_unstable();
-        near.into_iter()
+        self.near(probe, reach, range)
+            .into_iter()
             .filter_map(|index| {
                 let facet = &self.facets[index as usize];
                 let (low, high) = self.depth_range(probe, facet);
@@ -1971,26 +1854,20 @@ impl Solid {
         let line = self.line(probe, LineUse::Profile, (reach, extent), |_, facet| {
             !self.apart(probe, facet, extent)
         });
-        let depth = self.sweep(
-            probe,
-            &line,
-            (f64::INFINITY, f64::NEG_INFINITY),
-            |_, facet| {
-                let polygon = clip(self.polygon(probe, facet), -IDENTIFY_LDU, true);
-                let (low, high) = depth_span(&polygon);
-                let mut shallowest: Option<f64> = None;
-                for piece in pieces {
-                    let inside = prism_clip(&polygon, piece);
-                    if let Some(d) = inside.iter().map(|p| p[2]).reduce(f64::min) {
-                        let d = d.clamp(low, high);
-                        shallowest = Some(shallowest.map_or(d, |s| s.min(d)));
-                        attaining
-                            .push((d, facet.front.map(|front| front[probe.axis] * probe.inward)));
-                    }
+        let depth = self.sweep(probe, &line, (f64::INFINITY, f64::NEG_INFINITY), |facet| {
+            let polygon = clip(self.polygon(probe, facet), -IDENTIFY_LDU, true);
+            let (low, high) = depth_span(&polygon);
+            let mut shallowest: Option<f64> = None;
+            for piece in pieces {
+                let inside = prism_clip(&polygon, piece);
+                if let Some(d) = inside.iter().map(|p| p[2]).reduce(f64::min) {
+                    let d = d.clamp(low, high);
+                    shallowest = Some(shallowest.map_or(d, |s| s.min(d)));
+                    attaining.push((d, facet.front.map(|front| front[probe.axis] * probe.inward)));
                 }
-                shallowest
-            },
-        );
+            }
+            shallowest
+        });
         let mut faces_probe = None;
         for (d, along) in attaining {
             if d > depth + IDENTIFY_LDU {
@@ -2030,7 +1907,7 @@ impl Solid {
             },
         );
         meeting.sort_unstable();
-        let mut polygons = Vec::with_capacity(meeting.len());
+        let mut polygons = Vec::new();
         for index in meeting {
             let facet = &self.facets[index];
             let margin = float_margin(&facet.points);
@@ -2113,7 +1990,7 @@ impl Solid {
             self.unanchored_boundary(&probe, range, axis, &planes, &polygons)
         };
         Slab {
-            visits: RefCell::default(),
+            visits: RefCell::new((0, vec![0; polygons.len()])),
             unanchored_boundary,
             axis,
             inward,
@@ -2145,11 +2022,6 @@ impl Solid {
             let (low, high) = self.depth_range(probe, facet);
             let touches = |end: f64| low <= end + margin && high >= end - margin;
             if !touches(range.0) && !touches(range.1) {
-                continue;
-            }
-            let (near, far) = (range.0.min(range.1), range.0.max(range.1));
-            let runs_past_both = high > near + margin && low < far - margin;
-            if runs_past_both && far - near > 2.0 * margin {
                 continue;
             }
             let clipped = clip_between(
@@ -2278,12 +2150,7 @@ impl Solid {
         let coaxial = self.exact(probe, reach);
         let mut best = self.analytic_nearest(probe, range, &coaxial);
         let mut candidates: Vec<(f64, u32)> = self
-            .around(
-                probe,
-                best.min(reach) + IDENTIFY_LDU,
-                range,
-                best.min(reach),
-            )
+            .near(probe, reach, range)
             .into_iter()
             .filter(|&index| !self.owned_by(index as usize, &coaxial))
             .map(|index| (self.plan_gap(probe, &self.facets[index as usize]), index))
@@ -2659,9 +2526,6 @@ impl Solid {
              keys: (ArcEnd, ArcEnd),
              inner: &mut Vec<(f64, f64)>,
              junctions: &mut Vec<(Junction<ArcEnd>, Junction<ArcEnd>)>| {
-                if outer_turns(&span).is_some_and(|outer| inner_covers_turns(inner, outer)) {
-                    return false;
-                }
                 if let Some(pieces) = inner_turns(&span) {
                     for (from, to) in pieces {
                         merge_interval(inner, from, to);
@@ -2693,7 +2557,13 @@ impl Solid {
             }
         }
         let mut visits = slab.visits.borrow_mut();
-        visits.begin(slab.polygons.len());
+        let (generation, marks) = &mut *visits;
+        if *generation == u32::MAX {
+            marks.fill(0);
+            *generation = 0;
+        }
+        *generation += 1;
+        let visit = *generation;
         let mut uncertified: Vec<usize> = Vec::new();
         let mut cell_skipped: Option<((i64, i64), bool)> = None;
         for (index, cell) in self.nearest_first(slab, around.center) {
@@ -2711,7 +2581,7 @@ impl Solid {
                     continue;
                 }
             }
-            if !visits.is_first(index as u32) {
+            if std::mem::replace(&mut marks[index], visit) == visit {
                 continue;
             }
             let polygon = &slab.polygons[index];
@@ -2745,17 +2615,11 @@ impl Solid {
                     if contains(&shifted, [0.0, 0.0]) {
                         return Some(Err(()));
                     }
-                    let mut ends = [Approximate::Turn(0); RING_CAPACITY];
-                    for (k, p) in shifted.iter().enumerate() {
-                        let same = shifted[..k]
-                            .iter()
-                            .position(|q| q[0] == p[0] && q[1] == p[1]);
-                        ends[k] = match same {
-                            Some(earlier) => ends[earlier],
-                            None => Approximate::of(p[0], p[1], uncertainty)?,
-                        };
-                    }
-                    approximate_span(&mut ends[..shifted.len()]).map(Ok)
+                    let ends: Option<Vec<Approximate>> = shifted
+                        .iter()
+                        .map(|p| Approximate::of(p[0], p[1], uncertainty))
+                        .collect();
+                    approximate_span(ends?).map(Ok)
                 })
             };
             match certified {
@@ -2963,13 +2827,12 @@ impl Solid {
                 || high[across] < center[across] - CERTAIN_LDU
                 || behind
         };
-        let mut visits = slab.visits.borrow_mut();
-        visits.begin(slab.polygons.len());
+        let mut seen = vec![false; slab.polygons.len()];
         let mut stops = |index: u32| {
-            if !visits.is_first(index) {
+            let index = index as usize;
+            if std::mem::replace(&mut seen[index], true) {
                 return false;
             }
-            let index = index as usize;
             let polygon = &slab.polygons[index];
             if !blocks(polygon) || clears(polygon) {
                 return false;
@@ -3090,7 +2953,8 @@ impl Solid {
     }
 
     pub fn planes(&self) -> Vec<Plane> {
-        let mut found: Cells<(usize, i64, i64), (Plane, Vec<usize>)> = Cells::default();
+        let mut found: HashMap<(usize, i8, i64), Plane> = HashMap::new();
+        let mut members: HashMap<(usize, i8, i64), Vec<usize>> = HashMap::new();
         for (index, facet) in self.facets.iter().enumerate() {
             let [a, b, c] = facet.points;
             let Some(axis) = (0..3).find(|&k| {
@@ -3107,19 +2971,16 @@ impl Solid {
             };
             let (i, j) = plan_axes(axis);
             for &outward in outwards {
-                let key = (axis, outward as i64, plane_key(at));
-                let (plane, members) = found.entry(key).or_insert_with(|| {
-                    let plane = Plane {
-                        axis,
-                        outward,
-                        at,
-                        exact_at: None,
-                        min: [f64::INFINITY; 2],
-                        max: [f64::NEG_INFINITY; 2],
-                    };
-                    (plane, Vec::new())
+                let key = (axis, outward as i8, plane_key(at));
+                members.entry(key).or_default().push(index);
+                let plane = found.entry(key).or_insert(Plane {
+                    axis,
+                    outward,
+                    at,
+                    exact_at: None,
+                    min: [f64::INFINITY; 2],
+                    max: [f64::NEG_INFINITY; 2],
                 });
-                members.push(index);
                 plane.min = [
                     plane.min[0].min(facet.low[i]),
                     plane.min[1].min(facet.low[j]),
@@ -3130,13 +2991,13 @@ impl Solid {
                 ];
             }
         }
-        for (plane, members) in found.values_mut() {
+        for (key, plane) in found.iter_mut() {
             plane.exact_at = match sixteenths(plane.at) {
                 Some(_) => Some(Exact::from_f64(plane.at)),
-                None => self.shared_coordinate(plane.axis, members),
+                None => self.shared_coordinate(plane.axis, &members[key]),
             };
         }
-        let mut planes: Vec<Plane> = found.into_values().map(|(plane, _)| plane).collect();
+        let mut planes: Vec<Plane> = found.into_values().collect();
         planes.sort_by(|p, q| {
             (p.axis, p.outward as i8, p.at)
                 .partial_cmp(&(q.axis, q.outward as i8, q.at))
@@ -3262,7 +3123,7 @@ mod tests {
     #[test]
     fn an_oversized_wall_is_still_found_by_queries_whose_window_meets_it() {
         let solid = Solid::unpieced(&[], vec![huge_ring()]);
-        assert_eq!(*solid.exact(&vertical_probe(1495.0), 20.0), [0]);
+        assert_eq!(solid.exact(&vertical_probe(1495.0), 20.0), vec![0]);
         assert!(solid.exact(&vertical_probe(5000.0), 20.0).is_empty());
     }
 
@@ -3508,8 +3369,8 @@ mod tests {
             let walls = |reach: f64| -> Vec<[f64; 2]> {
                 solid
                     .exact(&vertical_probe(0.0), reach)
-                    .iter()
-                    .map(|&index| solid.surfaces[index].center)
+                    .into_iter()
+                    .map(|index| solid.surfaces[index].center)
                     .collect()
             };
             assert!(walls(6.0).is_empty(), "cell size {size}");

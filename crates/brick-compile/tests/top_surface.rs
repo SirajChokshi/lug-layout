@@ -1,18 +1,16 @@
 mod common;
-#[path = "support/primitive_table.rs"]
-mod primitive_table;
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use brick_compile::compile::CompiledPart;
+use brick_compile::compile::{stud_primitives_from_table, CompiledPart};
 use brick_compile::{compile_part, CompileOptions};
 use brick_ldraw::Library;
 use brick_math::identify::sixteenths;
 use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_solid::top_surface::{TopCell, TopSurface};
 use common::{fixture_library, restored_library, MemoryLibrary};
-use primitive_table::table_studs;
 
 fn repository_json(path: &str) -> serde_json::Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -23,8 +21,9 @@ fn repository_json(path: &str) -> serde_json::Value {
 }
 
 fn compiled<L: Library>(library: &L, part: &str) -> CompiledPart {
+    let table = repository_json("tools/asset-pipeline/primitive-connectors.json");
     let options = CompileOptions {
-        stud_primitives: table_studs(),
+        stud_primitives: stud_primitives_from_table(&table).expect("the table lists studs"),
         ..CompileOptions::default()
     };
     compile_part(library, part, &options).expect("the part compiles")
@@ -226,9 +225,11 @@ fn a_plate_whose_clip_reaches_past_its_studs_has_no_whole_stud_plan() {
 
 fn custom_library(parts: &[(&str, &str)]) -> MemoryLibrary {
     let MemoryLibrary(mut files) = fixture_library();
-    for (name, source) in parts {
-        files.insert(format!("parts/{name}"), (*source).to_string());
-    }
+    let custom: HashMap<String, String> = parts
+        .iter()
+        .map(|(name, source)| (format!("parts/{name}"), (*source).to_string()))
+        .collect();
+    files.extend(custom);
     MemoryLibrary(files)
 }
 

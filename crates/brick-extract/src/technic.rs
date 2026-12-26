@@ -3,7 +3,6 @@ use std::ops::Range;
 
 use serde_json::{json, Value};
 
-use brick_geom::segment::segment_distance;
 use brick_ldraw::flatten::{ReferenceSpan, Triangle, VisitedFile};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths, IDENTIFY_LDU};
@@ -409,6 +408,17 @@ fn slab(triangle: &Triangle, axis: usize, bin: i32) -> Option<Vec<Vec3>> {
             (a.min(p[axis]), b.max(p[axis]))
         });
     (piece.len() >= 3 && max - min > DEGENERATE_LDU).then_some(piece)
+}
+
+fn segment_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let span = d[0] * d[0] + d[1] * d[1];
+    let t = if span == 0.0 {
+        0.0
+    } else {
+        (-(a[0] * d[0] + a[1] * d[1]) / span).clamp(0.0, 1.0)
+    };
+    planar_length(a[0] + d[0] * t, a[1] + d[1] * t)
 }
 
 fn polygon_distance(points: &[Vec3], line: Line) -> f64 {

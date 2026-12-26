@@ -1,4 +1,21 @@
 mod clock;
+#[cfg(feature = "plugins")]
+mod facts;
+#[cfg(not(feature = "plugins"))]
+mod facts {
+    pub fn handles(_: &serde_json::Value) -> bool {
+        false
+    }
+
+    pub fn measure(
+        _: &serde_json::Value,
+        _: &crate::tracking::TrackingLibrary,
+        _: &brick_compile::bake::RecordShelf,
+        _: Option<&brick_compile::bake::KeptParts>,
+    ) -> Result<serde_json::Value, String> {
+        Err("this compiler ships no part facts".to_string())
+    }
+}
 mod connectors;
 mod faces;
 mod frame;
@@ -16,6 +33,8 @@ pub mod wire {
 use std::cell::RefCell;
 
 use session::Session;
+
+const PROTOCOL: u32 = wire::protocol::VERSION;
 
 thread_local! {
     static REQUEST: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -49,7 +68,7 @@ mod host {
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn brr_protocol() -> u32 {
-    wire::protocol::VERSION
+    PROTOCOL
 }
 
 #[allow(unsafe_code)]

@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::vehicle::wheelset_rides;
-use crate::wheelset::{Wheel, WheelsetProfile};
+use crate::wheelset::{wheelsets, Wheel, WheelsetProfile};
 use brick_math::exact::ExactRational;
 use brick_solid::coaxial::{BandStep, RadicalSum, RollingSurface};
 
@@ -155,6 +155,13 @@ pub fn is_railway_wheelset(surfaces: &[RollingSurface], set: &WheelsetProfile) -
     set.wheels
         .iter()
         .all(|wheel| railway_wheel(set.centre_halves, wheel, &line))
+}
+
+pub fn railway_wheelsets(surfaces: &[RollingSurface]) -> Vec<WheelsetProfile> {
+    wheelsets(surfaces)
+        .into_iter()
+        .filter(|set| is_railway_wheelset(surfaces, set))
+        .collect()
 }
 
 pub type HeadBand = (ExactRational, ExactRational);

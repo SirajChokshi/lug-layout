@@ -1,24 +1,42 @@
 mod common;
-#[path = "support/extraction.rs"]
-mod extraction;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::path::{Path, PathBuf};
 
-use brick_connect::{mating_faces, Caps, Gender, MatingFace, SectionShape, Shape, Source, Status};
-use brick_extract::{ConnectorExtractor, GeometryCopy, ShadowPatches, ShadowSnaps};
+use brick_connect::{
+    mating_faces, Caps, Gender, Mate, MatingFace, SectionShape, Shape, SnapShape, Source, Status,
+};
+use brick_extract::{
+    ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
+    SectionVocabulary, ShadowPatches, ShadowSnaps,
+};
 use brick_ldraw::library::{resolve_reference, Lod};
 use brick_ldraw::model::bake_model;
-use brick_math::identify::identifies;
+use brick_math::affine::Affine;
+use brick_math::identify::{identifies, sixteenths};
 use common::{fixture_library, library_at, restored_library, MemoryLibrary};
-use extraction::{inferred, pipeline_json, primitives, repo, seated_pairs};
+use serde_json::Value;
 
 const ROCK: &str = "parts/70880.dat";
+const SEATED: i32 = 0;
 const DOWN: [f64; 3] = [0.0, -1.0, 0.0];
 const ROCK_UNDERSIDE_Y: f64 = -48.0;
 const ROCK_STUD_X: f64 = 30.0;
 const INNER_WALL_AT_THE_MOUTH_X: f64 = -24.057;
 const INNER_WALL_INNERMOST_X: f64 = -24.4305;
+
+fn repo(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path)
+}
+
+fn pipeline_json(file: &str) -> Value {
+    let path = repo("tools/asset-pipeline").join(file);
+    serde_json::from_slice(&fs::read(&path).expect("pipeline input is readable"))
+        .expect("pipeline input is JSON")
+}
 
 struct Inputs {
     library: MemoryLibrary,
@@ -48,14 +66,28 @@ impl Inputs {
     }
 
     fn extractor(&self) -> ConnectorExtractor<'_, MemoryLibrary, MemoryLibrary> {
+        let probe = pipeline_json("inferred-connectors.json")["cavityProbe"]
+            .as_str()
+            .expect("a cavity probe")
+            .to_string();
         ConnectorExtractor::new(
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
                 verified: &self.verified,
                 copies: &self.copies,
             }),
-            primitives(&self.library),
-            inferred(&self.library),
+            PrimitiveConnectors::new(
+                &self.library,
+                PrimitiveTable::from_json(&pipeline_json("primitive-connectors.json"))
+                    .expect("the primitive table parses"),
+            ),
+            InferredFeatures::new(
+                &self.library,
+                SectionVocabulary::from_json(&pipeline_json("section-vocabulary.json"))
+                    .expect("the vocabulary parses"),
+                &probe,
+            )
+            .expect("the probe measures"),
         )
     }
 
@@ -105,14 +137,60 @@ fn the_rock_receives_a_stud_under_each_of_its_open_studs() {
     );
 }
 
-fn seated_on_committed(source: &str) -> BTreeSet<(usize, usize)> {
+fn world(matrix: &Affine, face: &MatingFace) -> ([Option<i64>; 3], [f64; 3]) {
+    (
+        matrix.apply(face.origin).map(sixteenths),
+        matrix.rotate(face.axis),
+    )
+}
+
+fn seated_pairs(source: &str) -> BTreeSet<(usize, usize, [Option<i64>; 3])> {
     let inputs = Inputs::committed();
-    seated_pairs(source, &inputs.library, |path| inputs.faces(path))
+    let model = bake_model(source).expect("the user's model bakes");
+    let mut by_part: HashMap<String, Vec<MatingFace>> = HashMap::new();
+    let placed: Vec<Vec<MatingFace>> = model
+        .instances
+        .iter()
+        .map(|instance| {
+            let path = resolve_reference(&inputs.library, Lod::Standard, &instance.part)
+                .expect("the part is pinned");
+            by_part
+                .entry(path.clone())
+                .or_insert_with(|| inputs.faces(&path))
+                .clone()
+        })
+        .collect();
+    let mut pairs = BTreeSet::new();
+    for (m, males) in placed.iter().enumerate() {
+        for (f, females) in placed.iter().enumerate().filter(|(f, _)| *f != m) {
+            for male in males.iter().filter(|face| face.gender == Gender::Male) {
+                for female in females.iter().filter(|face| face.gender == Gender::Female) {
+                    let (male_at, male_axis) = world(&model.instances[m].matrix, male);
+                    let (female_at, female_axis) = world(&model.instances[f].matrix, female);
+                    let opposed = (0..3).all(|k| identifies(male_axis[k] + female_axis[k]));
+                    let fits = || {
+                        let male = SnapShape::of_face(male).expect("the stud reads");
+                        let female = SnapShape::of_face(female).expect("the receptor reads");
+                        Mate::new(&male, &female).offsets().contains(SEATED)
+                    };
+                    if male_at == female_at && opposed && fits() {
+                        pairs.insert((m, f, male_at));
+                    }
+                }
+            }
+        }
+    }
+    pairs
 }
 
 #[test]
 fn a_users_rock_bridge_seats_both_rocks_on_both_bricks_and_both_plates_on_both_rocks() {
-    let joined = seated_on_committed(&user_file("my-rock-bridge.ldr"));
+    let source = fs::read_to_string(repo("packages/test-fixtures/user-files/my-rock-bridge.ldr"))
+        .expect("the user's file is readable");
+    let joined: BTreeSet<(usize, usize)> = seated_pairs(&source)
+        .into_iter()
+        .map(|(male, female, _)| (male, female))
+        .collect();
     let rock = 0;
     let turned_rock = 5;
     let expected: BTreeSet<(usize, usize)> = [
@@ -135,7 +213,7 @@ fn a_brick_one_stud_off_the_rocks_end_seats_nothing() {
                1 72 0 0 0 1 0 0 0 1 0 0 0 1 70880.dat\n\
                1 4 -10 48 0 1 0 0 0 1 0 0 0 1 3005.dat\n\
                1 4 30 49 0 1 0 0 0 1 0 0 0 1 3005.dat\n";
-    assert!(seated_on_committed(off).is_empty());
+    assert!(seated_pairs(off).is_empty());
 }
 
 #[test]
@@ -480,7 +558,10 @@ fn a_users_garden_seats_every_reviewed_part_on_the_plates_under_its_stud_holes()
         ("54562 flywheel housing tube", 18, &[19]),
         ("54802 flywheel, through 54562", 20, &[21]),
     ];
-    let joined = seated_on_committed(&user_file("my-friends-garden.ldr"));
+    let joined: BTreeSet<(usize, usize)> = seated_pairs(&user_file("my-friends-garden.ldr"))
+        .into_iter()
+        .map(|(male, female, _)| (male, female))
+        .collect();
     for (part, on, plates) in seated_on {
         let under: Vec<usize> = joined
             .iter()
@@ -494,7 +575,10 @@ fn a_users_garden_seats_every_reviewed_part_on_the_plates_under_its_stud_holes()
 
 #[test]
 fn a_users_slope_dome_holds_each_half_at_its_tube_interior_on_a_jumper() {
-    let joined = seated_on_committed(&user_file("my-slope-dome.ldr"));
+    let joined: BTreeSet<(usize, usize)> = seated_pairs(&user_file("my-slope-dome.ldr"))
+        .into_iter()
+        .map(|(male, female, _)| (male, female))
+        .collect();
     let (right, right_jumper, left, left_jumper, plate) = (0, 1, 2, 3, 4);
     let expected: BTreeSet<(usize, usize)> = [
         (right_jumper, right),

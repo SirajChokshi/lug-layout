@@ -1,5 +1,4 @@
-mod common;
-
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,9 +6,10 @@ use brick_compile::compile::stud_primitives_from_table;
 #[cfg(not(target_os = "wasi"))]
 use brick_connect::SPHERE;
 use brick_connect::{
-    mating_faces, Caps, Connector, FaceSection, Gender, Grid, MatingFace, Section, SectionShape,
-    Shape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    engaged_offset, mating_faces, Caps, Connector, FacePose, FaceSection, Gender, Grid, MatingFace,
+    PosedFace, Section, SectionShape, Shape, SnapShape, Source, Status, Unreadable, BOX, CAP_FAR,
+    CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS,
+    MALE_FINGER, ROUND, SQUARE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
@@ -32,14 +32,19 @@ use brick_math::identify::IDENTIFY_LDU;
 use brick_math::trig::planar_length;
 use brick_math::trig::{cos, sin};
 use brick_math::units;
-#[cfg(not(target_os = "wasi"))]
-use common::library_at;
-use common::{fixture_library, restored_library, MemoryLibrary};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
 const SIXTEENTHS_PER_LDU: f64 = units::SIXTEENTHS_PER_LDU as f64;
+
+struct MemoryLibrary(HashMap<String, String>);
+
+impl Library for MemoryLibrary {
+    fn source(&self, path: &str) -> Option<&str> {
+        self.0.get(path).map(String::as_str)
+    }
+}
 
 fn memory(files: &[(&str, &str)]) -> MemoryLibrary {
     MemoryLibrary(
@@ -48,6 +53,36 @@ fn memory(files: &[(&str, &str)]) -> MemoryLibrary {
             .map(|(path, source)| (path.to_string(), source.to_string()))
             .collect(),
     )
+}
+
+fn pinned(folder: &str) -> MemoryLibrary {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.cache")
+        .join(folder);
+    let mut files = HashMap::new();
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect(
+            "pinned inputs are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`",
+        ) {
+            let path = entry.expect("readable entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let key = path
+                .strip_prefix(&root)
+                .expect("under root")
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase();
+            files.insert(
+                key,
+                String::from_utf8_lossy(&fs::read(&path).expect("readable file")).into_owned(),
+            );
+        }
+    }
+    MemoryLibrary(files)
 }
 
 #[cfg(not(target_os = "wasi"))]
@@ -551,14 +586,16 @@ fn a_partly_held_connector_keeps_a_free_face_only_where_shadow_and_mesh_leave_it
         .map(|(part, at_free_end, _, _)| (*part, peghole_pair(at_free_end)))
         .collect();
     files.push(("parts/s/zz-slab.dat", SLAB_WITHOUT_BFC.to_string()));
-    let library = with_parts(fixture_library(), &files);
+    let library = with_parts(pinned("ldraw"), &files);
     let shadow = memory(&cases.map(|(part, _, snap, _)| (part, snap)));
+    let table: Value =
+        serde_json::from_str(&fs::read_to_string(table_path()).expect("table")).expect("json");
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow),
-        PrimitiveConnectors::new(&library, primitive_table()),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
         InferredFeatures::new(
             &library,
-            shadow_vocabulary(&restored_library("ldcad-shadow")),
+            shadow_vocabulary(&pinned("ldcad-shadow")),
             "p/stud.dat",
         )
         .expect("the pinned stud measures"),
@@ -640,8 +677,8 @@ fn a_shadow_grid_steps_along_the_snaps_own_axes_after_its_orientation() {
 
 #[test]
 fn plate_two_by_four_bakes_studs_up_and_receptors_up_into_the_body() {
-    let library = fixture_library();
-    let shadow = restored_library("ldcad-shadow-bundle");
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow-bundle");
     let extraction = ShadowSnaps::new(&library, &shadow).snaps("parts/3020.dat");
     assert!(extraction.curated);
     assert!(extraction.issues.is_empty(), "{:?}", extraction.issues);
@@ -737,8 +774,8 @@ fn male_studs(connectors: Vec<Connector>) -> Vec<(Vec<Section>, [f64; 12])> {
 
 #[test]
 fn every_pinned_primitive_the_shadow_library_makes_a_table_stud_is_a_table_stud() {
-    let library = fixture_library();
-    let shadow = restored_library("ldcad-shadow-bundle");
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow-bundle");
     let studs = table_stud_files();
     let mut snaps = ShadowSnaps::new(&library, &shadow);
     let stud_snaps: Vec<_> = studs
@@ -768,21 +805,10 @@ fn every_pinned_primitive_the_shadow_library_makes_a_table_stud_is_a_table_stud(
     );
 }
 
-fn drawn_snap(file: &str, snap: &Value) -> Connector {
-    let line = format!("0 !LDCAD {}", snap.as_str().expect("snap text"));
-    match brick_extract::parse_metas(&line).swap_remove(0) {
-        Ok(brick_extract::ParsedMeta {
-            meta: brick_extract::Meta::Snap(connector),
-            ..
-        }) => connector,
-        _ => panic!("{file}: snap descriptor"),
-    }
-}
-
 #[cfg(not(target_os = "wasi"))]
 #[test]
 fn the_primitive_table_matches_the_pinned_primitive_geometry() {
-    let library = fixture_library();
+    let library = pinned("ldraw");
     let mirror = pinned_mirror();
     let table: Value =
         serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
@@ -836,7 +862,15 @@ fn the_primitive_table_matches_the_pinned_primitive_geometry() {
         };
         if let Some(snaps) = entry["snaps"].as_array() {
             for snap in snaps {
-                let connector = drawn_snap(file, snap);
+                let line = format!("0 !LDCAD {}", snap.as_str().expect("snap text"));
+                let parsed = brick_extract::parse_metas(&line);
+                let Ok(brick_extract::ParsedMeta {
+                    meta: brick_extract::Meta::Snap(connector),
+                    ..
+                }) = &parsed[0]
+                else {
+                    panic!("{file}: snap descriptor");
+                };
                 let Shape::Cylinder { sections, caps, .. } = &connector.shape else {
                     panic!("{file}: cylinder descriptor");
                 };
@@ -865,7 +899,15 @@ fn the_primitive_table_matches_the_pinned_primitive_geometry() {
         }
         if let Some(snaps) = entry["whereOpen"].as_array() {
             for snap in snaps {
-                let connector = drawn_snap(file, snap);
+                let line = format!("0 !LDCAD {}", snap.as_str().expect("snap text"));
+                let parsed = brick_extract::parse_metas(&line);
+                let Ok(brick_extract::ParsedMeta {
+                    meta: brick_extract::Meta::Snap(connector),
+                    ..
+                }) = &parsed[0]
+                else {
+                    panic!("{file}: snap descriptor");
+                };
                 let Shape::Cylinder { sections, .. } = &connector.shape else {
                     panic!("{file}: cylinder descriptor");
                 };
@@ -925,8 +967,8 @@ fn faces_of(connectors: &[Connector]) -> Vec<MatingFace> {
 
 #[test]
 fn a_stud_is_attached_only_at_its_root_so_a_deep_blind_receptor_takes_it() {
-    let library = fixture_library();
-    let shadow = restored_library("ldcad-shadow-bundle");
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow-bundle");
     let mut snaps = ShadowSnaps::new(&library, &shadow);
     let plate = faces_of(&snaps.snaps("parts/3020.dat").connectors);
     let brick = faces_of(&snaps.snaps("parts/3003.dat").connectors);
@@ -1172,17 +1214,6 @@ fn with_parts(base: MemoryLibrary, parts: &[(&str, String)]) -> MemoryLibrary {
     MemoryLibrary(files)
 }
 
-fn stud_inference(library: &MemoryLibrary) -> InferredFeatures<'_, MemoryLibrary> {
-    let vocabulary = shadow_vocabulary(&restored_library("ldcad-shadow"));
-    InferredFeatures::new(library, vocabulary, "p/stud.dat").expect("the pinned stud measures")
-}
-
-fn stud_and_axle_inference(library: &MemoryLibrary) -> InferredFeatures<'_, MemoryLibrary> {
-    stud_inference(library)
-        .with_axle_probe("p/axleend.dat")
-        .expect("the pinned axle end measures")
-}
-
 fn shadow_vocabulary(shadow: &MemoryLibrary) -> SectionVocabulary {
     SectionVocabulary::from_metas(shadow.0.values().map(String::as_str))
 }
@@ -1231,8 +1262,10 @@ fn unanchored_boundaries(second_facet_height: &str) -> Vec<f64> {
          3 16 -20 {second_facet_height} -20 20 {second_facet_height} 20 -20 {second_facet_height} 20\n\
          3 16 5 0.0305 5 8 0.0305 5 5 0.0305 8\n"
     );
-    let library = with_parts(fixture_library(), &[("parts/boundary.dat", part)]);
-    let mut inferred = stud_inference(&library);
+    let library = with_parts(pinned("ldraw"), &[("parts/boundary.dat", part)]);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     inferred
         .infer("parts/boundary.dat")
         .issues
@@ -1248,8 +1281,10 @@ fn unanchored_boundaries(second_facet_height: &str) -> Vec<f64> {
 }
 
 fn female_lengths_at(part: &str, origin: [f64; 3]) -> Vec<f64> {
-    let library = fixture_library();
-    let mut inferred = stud_inference(&library);
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     faces_of(&inferred.infer(part).connectors)
         .into_iter()
         .filter(|f| f.gender == Gender::Female && f.origin == origin)
@@ -1293,10 +1328,12 @@ fn a_custom_plate_gets_its_studs_tube_interiors_and_hollow_stud_bore_and_reports
 {
     let hollow = (-30, -30);
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[("parts/custom.dat", custom_plate(4, 4, &[hollow]))],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let inference = inferred.infer("parts/custom.dat");
     assert!(inference.off_lattice.is_empty());
     assert!(inference
@@ -1387,8 +1424,10 @@ fn a_stud_tube_whose_entrance_lies_inside_a_deeper_skirt_is_its_receptor_sleeve_
     for (x, z) in [(-10, -10), (-10, 10), (10, -10), (10, 10)] {
         plate += &format!("1 16 {x} 0 {z} 1 0 0 0 1 0 0 0 1 stud.dat\n");
     }
-    let library = with_parts(fixture_library(), &[("parts/custom.dat", plate)]);
-    let mut inferred = stud_inference(&library);
+    let library = with_parts(pinned("ldraw"), &[("parts/custom.dat", plate)]);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let inference = inferred.infer("parts/custom.dat");
     assert!(inference.off_lattice.is_empty());
     let males: Vec<FaceKey> = face_keys(&inference.connectors)
@@ -1431,8 +1470,10 @@ fn a_collar_round_a_through_stud_hole_stays_a_male() {
         "1 16 0 -8 0 -2 0 0 0 1 0 0 0 2 4-4ring3.dat",
     ]
     .join("\n");
-    let library = with_parts(fixture_library(), &[("parts/custom.dat", collar)]);
-    let mut inferred = stud_inference(&library);
+    let library = with_parts(pinned("ldraw"), &[("parts/custom.dat", collar)]);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let inference = inferred.infer("parts/custom.dat");
     let mut found = inference.connectors.clone();
     found.extend(inference.off_lattice.iter().cloned());
@@ -1460,14 +1501,14 @@ fn inferred_connectors_fill_only_empty_slots_and_never_a_slot_a_clear_wiped() {
     let mut plate = custom_plate(3, 1, &[]);
     plate += "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s/marker.dat\n";
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/custom.dat", plate),
             ("parts/s/marker.dat", "0 Marker\n".to_string()),
         ],
     );
     let shadow = with_parts(
-        restored_library("ldcad-shadow"),
+        pinned("ldcad-shadow"),
         &[
             (
                 "parts/s/marker.dat",
@@ -1527,14 +1568,14 @@ fn an_inferred_face_a_verified_face_covers_exactly_is_dropped_and_reported() {
     let mut plate = custom_plate(5, 1, &[]);
     plate += "1 16 0 0 0 1 0 0 0 1 0 0 0 1 s/unverified.dat\n";
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/custom.dat", plate),
             ("parts/s/unverified.dat", "0 Unverified\n".to_string()),
         ],
     );
     let shadow = with_parts(
-        restored_library("ldcad-shadow"),
+        pinned("ldcad-shadow"),
         &[(
             "parts/custom.dat",
             "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 6] [pos=-40 10 0]\n\
@@ -1624,7 +1665,7 @@ fn an_inferred_face_a_verified_face_covers_exactly_is_dropped_and_reported() {
 fn inferred_origins_identify_to_sixteenths_or_stay_off_lattice_and_reported() {
     let plate = custom_plate(1, 1, &[]);
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/custom.dat", plate),
             (
@@ -1639,7 +1680,9 @@ fn inferred_origins_identify_to_sixteenths_or_stay_off_lattice_and_reported() {
             ),
         ],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let on_grid = inferred.infer("parts/sixteenth.dat");
     let males: Vec<[f64; 3]> = faces_of(&on_grid.connectors)
         .into_iter()
@@ -1669,14 +1712,16 @@ fn inferred_origins_identify_to_sixteenths_or_stay_off_lattice_and_reported() {
 #[test]
 fn walls_identified_with_the_probe_circle_do_not_stop_it_so_a_nudged_part_keeps_its_receptors() {
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[(
             "parts/nudged.dat",
             "0 Nudged\n0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt\n0 BFC CERTIFY CCW\n1 16 0.0005 0.000014 0 1 0 0 0 1 0 0 0 1 3700.dat\n"
                 .to_string(),
         )],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let females = |connectors: &[Connector]| -> Vec<MatingFace> {
         faces_of(connectors)
             .into_iter()
@@ -1685,31 +1730,26 @@ fn walls_identified_with_the_probe_circle_do_not_stop_it_so_a_nudged_part_keeps_
             .collect()
     };
     let printed = females(&inferred.infer("parts/3700.dat").connectors);
-    let nudged = inferred.infer("parts/nudged.dat");
     assert!(printed.iter().any(|f| f.caps != 0));
-    assert!(printed.iter().any(|f| f.caps == 0));
-    assert_eq!(females(&nudged.connectors), printed);
-    assert!(nudged.off_lattice.is_empty());
-    assert!(!nudged.issues.iter().any(|issue| matches!(
-        issue,
-        Issue::Uninferred {
-            reason: Uninferred::MergedIntoRejectedProbe { .. },
-            ..
-        }
-    )));
+    assert_eq!(
+        females(&inferred.infer("parts/nudged.dat").connectors),
+        printed
+    );
 }
 
 #[test]
 fn a_through_hole_printed_beyond_the_limit_stays_off_the_lattice_though_within_the_guard() {
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[(
             "parts/beyond.dat",
             "0 Beyond\n0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt\n0 BFC CERTIFY CCW\n1 16 0 0.0005000001 0 1 0 0 0 1 0 0 0 1 3700.dat\n"
                 .to_string(),
         )],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let through = |connectors: &[Connector]| -> usize {
         faces_of(connectors)
             .iter()
@@ -1731,10 +1771,47 @@ fn a_through_hole_printed_beyond_the_limit_stays_off_the_lattice_though_within_t
 }
 
 #[test]
+fn a_through_hole_printed_within_the_limit_of_the_lattice_lands_on_it() {
+    let library = with_parts(
+        pinned("ldraw"),
+        &[(
+            "parts/nudged.dat",
+            "0 Nudged\n0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt\n0 BFC CERTIFY CCW\n1 16 0.0005 0.000014 0 1 0 0 0 1 0 0 0 1 3700.dat\n"
+                .to_string(),
+        )],
+    );
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
+    let through_holes = |connectors: &[Connector]| -> Vec<MatingFace> {
+        faces_of(connectors)
+            .into_iter()
+            .filter(|f| f.gender == Gender::Female && f.caps == 0)
+            .map(|f| MatingFace { piece: 0, ..f })
+            .collect()
+    };
+    let printed = inferred.infer("parts/3700.dat");
+    let nudged = inferred.infer("parts/nudged.dat");
+    assert!(!through_holes(&printed.connectors).is_empty());
+    assert_eq!(
+        through_holes(&nudged.connectors),
+        through_holes(&printed.connectors)
+    );
+    assert!(nudged.off_lattice.is_empty());
+    assert!(!nudged.issues.iter().any(|issue| matches!(
+        issue,
+        Issue::Uninferred {
+            reason: Uninferred::MergedIntoRejectedProbe { .. },
+            ..
+        }
+    )));
+}
+
+#[test]
 fn a_cavity_is_placed_only_where_its_free_travel_centres_the_stud_on_the_grid_point() {
     let shift = 0.0625;
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/pockets.dat", custom_pockets(3, 6.2)),
             (
@@ -1745,7 +1822,9 @@ fn a_cavity_is_placed_only_where_its_free_travel_centres_the_stud_on_the_grid_po
             ),
         ],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let receptors = |connectors: &[Connector]| -> Vec<[f64; 3]> {
         let mut found: Vec<[f64; 3]> = faces_of(connectors)
             .into_iter()
@@ -1808,13 +1887,15 @@ fn custom_slot(half_length: i32, wall_lines: &[i32]) -> String {
 #[test]
 fn a_wall_off_to_the_side_does_not_stop_a_stud_sliding_toward_its_line() {
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/slot.dat", custom_slot(16, &[])),
             ("parts/walled.dat", custom_slot(16, &[-10, 10])),
         ],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let mut at_mouth = |path: &str| -> (Vec<Uninferred>, usize) {
         let inference = inferred.infer(path);
         let reasons = inference
@@ -1864,13 +1945,15 @@ fn slit_pocket(far_brick: bool) -> String {
 #[test]
 fn a_pocket_with_a_slit_takes_a_receptor_only_when_a_far_brick_closes_the_slit() {
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/slit.dat", slit_pocket(false)),
             ("parts/slit-closed.dat", slit_pocket(true)),
         ],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let mut centred = |path: &str| -> usize {
         faces_of(&inferred.infer(path).connectors)
             .iter()
@@ -1890,7 +1973,7 @@ fn female_faces(connectors: &[Connector]) -> Vec<MatingFace> {
     found
 }
 
-fn primitive_table() -> PrimitiveTable {
+fn tube_table() -> PrimitiveTable {
     let table: Value =
         serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
     PrimitiveTable::from_json(&table).expect("table")
@@ -1904,14 +1987,14 @@ fn a_stud_tube_supplies_its_four_diagonal_receptors_only_where_they_are_open() {
         "1 16 10 4 10 1 0 0 0 -1 0 0 0 1 stud4.dat",
     );
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/custom.dat", custom_plate(4, 4, &[])),
             ("parts/offcentre.dat", off_centre),
         ],
     );
-    let shadow = restored_library("ldcad-shadow");
-    let mut primitives = PrimitiveConnectors::new(&library, primitive_table());
+    let shadow = pinned("ldcad-shadow");
+    let mut primitives = PrimitiveConnectors::new(&library, tube_table());
     let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
         .expect("the pinned stud measures");
     let mut gated = |path: &str| {
@@ -1933,7 +2016,7 @@ fn a_stud_tube_supplies_its_four_diagonal_receptors_only_where_they_are_open() {
     assert_eq!(origins, vec![[0.0, -8.0, 0.0]]);
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow),
-        PrimitiveConnectors::new(&library, primitive_table()),
+        PrimitiveConnectors::new(&library, tube_table()),
         InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
             .expect("the pinned stud measures"),
     );
@@ -2146,7 +2229,7 @@ fn a_face_already_held_gets_no_second_receptor() {
         "1 16 0 4.001 0 1 0 0 0 -1 0 0 0 1 stud4.dat",
     );
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/curated.dat", custom_plate(2, 2, &[])),
             ("parts/uneven.dat", uneven),
@@ -2154,7 +2237,7 @@ fn a_face_already_held_gets_no_second_receptor() {
         ],
     );
     let shadow = with_parts(
-        restored_library("ldcad-shadow"),
+        pinned("ldcad-shadow"),
         &[
             (
                 "parts/curated.dat",
@@ -2170,7 +2253,7 @@ fn a_face_already_held_gets_no_second_receptor() {
     );
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow),
-        PrimitiveConnectors::new(&library, primitive_table()),
+        PrimitiveConnectors::new(&library, tube_table()),
         InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
             .expect("the pinned stud measures"),
     );
@@ -2227,14 +2310,16 @@ fn a_declared_square_receptor_is_open_only_while_no_material_fills_any_of_its_po
     let plugged = format!("{hollow}1 16 10 20 0 6 0 0 0 4 0 0 0 6 box5.dat\n");
     let aside = format!("{hollow}1 16 10 20 40 6 0 0 0 4 0 0 0 6 box5.dat\n");
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/hollow.dat", hollow),
             ("parts/plugged.dat", plugged),
             ("parts/aside.dat", aside),
         ],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let mut open_at = |path: &str| {
         let declared = memory(&[(path, receptor)]);
         let candidates = ShadowSnaps::new(&library, &declared).snaps(path).connectors;
@@ -2266,14 +2351,16 @@ fn a_declared_square_receptor_is_open_only_while_no_material_fills_any_of_its_po
 fn a_receptor_whose_probe_starts_inside_solid_reads_not_open() {
     let receptor = "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=S 6 4] [pos=0 24 0]";
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[(
             "parts/block.dat",
             "0 Custom Block Open At Its Base\n0 BFC CERTIFY CCW\n1 16 0 24 0 6 0 0 0 -6 0 0 0 6 box5.dat\n"
                 .to_string(),
         )],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let declared = memory(&[("parts/block.dat", receptor)]);
     let readings: Vec<Openness> = ShadowSnaps::new(&library, &declared)
         .snaps("parts/block.dat")
@@ -2293,7 +2380,7 @@ fn a_receptor_reads_unmeasurable_without_a_solid_a_floor_an_aligned_axis_or_read
         "[pos=0 24 0] [ori=0.6 -0.8 0 0.8 0.6 0 0 0 1]",
     );
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/empty.dat", "0 Custom Part Without Geometry\n".to_string()),
             (
@@ -2307,7 +2394,9 @@ fn a_receptor_reads_unmeasurable_without_a_solid_a_floor_an_aligned_axis_or_read
             ),
         ],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let mut reading = |path: &str, line: &str| {
         let declared = memory(&[(path, line)]);
         ShadowSnaps::new(&library, &declared)
@@ -2396,8 +2485,8 @@ fn project_patches_add_curated_snaps_with_their_status_and_clear_by_id() {
 #[test]
 fn inheritance_includes_let_a_clearing_patch_keep_what_a_part_inherits() {
     let plate = "0 Custom Plate\n1 16 0 0 0 0 0 1 0 1 0 -1 0 0 stug-2x1.dat\n1 16 0 8 0 20 0 0 0 -4 0 0 0 10 box5.dat\n1 16 0 3 0 0 0 1 0 -1.25 0 1 0 0 stud3.dat\n";
-    let library = with_parts(fixture_library(), &[("parts/plate.dat", plate.to_string())]);
-    let shadow = restored_library("ldcad-shadow");
+    let library = with_parts(pinned("ldraw"), &[("parts/plate.dat", plate.to_string())]);
+    let shadow = pinned("ldcad-shadow");
     let mut snaps = ShadowSnaps::new(&library, &shadow);
     let inherited = snaps.snaps("parts/plate.dat").connectors;
     let includes = snaps
@@ -2542,7 +2631,7 @@ fn an_included_clear_scoped_to_an_id_flags_only_faces_with_that_id() {
 #[cfg(not(target_os = "wasi"))]
 #[test]
 fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_grouped_spheres_read_directed() {
-    let library = fixture_library();
+    let library = pinned("ldraw");
     let custom = "0 My Hitch\n0 BFC CERTIFY CCW\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 joint8ball.dat\n1 16 0 0 -40 1 0 0 0 1 0 0 0 1 joint8socket3.dat\n";
     let mirror = pinned_mirror();
     let joint =
@@ -2576,7 +2665,7 @@ fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_grouped_spheres_rea
         "parts/part.dat",
         "0 !LDCAD SNAP_GEN [group=pair] [gender=M] [bounding=sph 20] [pos=0 0 8]\n0 !LDCAD SNAP_GEN [group=pair] [gender=F] [bounding=sph 20] [pos=0 0 8] [ori=1 0 0 0 -1 0 0 0 -1]\n0 !LDCAD SNAP_GEN [gender=F] [bounding=sph 8] [pos=0 4 -22]\n0 !LDCAD SNAP_GEN [group=coupler] [gender=M] [bounding=sph 8] [pos=0 40 0]\n",
     )]);
-    let extraction = ShadowSnaps::new(&fixture_library(), &shadow).snaps("parts/part.dat");
+    let extraction = ShadowSnaps::new(&pinned("ldraw"), &shadow).snaps("parts/part.dat");
     let records = PartRecords::of(&extraction);
     assert!(records.connectivity.unreadable.is_empty());
     assert_eq!(records.connectivity.faces.len(), 4);
@@ -2595,9 +2684,36 @@ fn a_custom_parts_towball_and_socket_read_as_ball_joints_and_grouped_spheres_rea
 }
 
 #[cfg(not(target_os = "wasi"))]
+fn mirror_library() -> MemoryLibrary {
+    let mirror = pinned_mirror();
+    let mut files = HashMap::new();
+    let mut stack = vec![mirror.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("mirror folder") {
+            let path = entry.expect("readable entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let key = path
+                .strip_prefix(&mirror)
+                .expect("under mirror")
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase();
+            files.insert(
+                key,
+                String::from_utf8_lossy(&fs::read(&path).expect("readable file")).into_owned(),
+            );
+        }
+    }
+    MemoryLibrary(files)
+}
+
+#[cfg(not(target_os = "wasi"))]
 fn full_shadow(parts: &[&str]) -> MemoryLibrary {
     let shadow_root = pinned_shadow_library();
-    let mut shadow_files = restored_library("ldcad-shadow-bundle").0;
+    let mut shadow_files = pinned("ldcad-shadow-bundle").0;
     for part in parts {
         let text = fs::read_to_string(shadow_root.join(part)).expect("shadow snap");
         shadow_files.insert((*part).to_string(), text);
@@ -2662,7 +2778,7 @@ fn meet(a: &MatingFace, b: &MatingFace, turned: bool) -> bool {
 #[cfg(not(target_os = "wasi"))]
 #[test]
 fn grouped_spheres_read_from_their_geometry_as_balls_or_directed_snaps_and_mate() {
-    let library = library_at(&pinned_mirror());
+    let library = mirror_library();
     let shadow = full_shadow(&GROUPED_SPHERE_PARTS);
     let table: Value =
         serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
@@ -2728,7 +2844,7 @@ fn grouped_spheres_read_from_their_geometry_as_balls_or_directed_snaps_and_mate(
 #[cfg(not(target_os = "wasi"))]
 #[test]
 fn a_builders_own_model_of_grouped_ball_parts_mates_its_cv_joint_and_ankle() {
-    let library = library_at(&pinned_mirror());
+    let library = mirror_library();
     let shadow = full_shadow(&GROUPED_SPHERE_PARTS);
     let table: Value =
         serde_json::from_slice(&fs::read(table_path()).expect("table file")).expect("table json");
@@ -2772,7 +2888,7 @@ fn a_builders_own_model_of_grouped_ball_parts_mates_its_cv_joint_and_ankle() {
 #[cfg(not(target_os = "wasi"))]
 #[test]
 fn a_builders_own_grouped_sphere_in_an_unlisted_group_reads_from_its_geometry() {
-    let library = library_at(&pinned_mirror());
+    let library = mirror_library();
     let ball = "0 My Ball\n0 !LDCAD SNAP_GEN [group=myOwnJoint] [gender=M] [bounding=sph 6]\n0 BFC CERTIFY CCW\n1 16 0 0 0 6 0 0 0 6 0 0 0 6 8-8sphe.dat\n";
     let socket = "0 My Socket\n0 !LDCAD SNAP_GEN [group=myOwnJoint] [gender=F] [bounding=sph 6]\n0 BFC CERTIFY CCW\n1 16 0 0 0 6 0 0 0 6 0 0 0 6 8-8sphe.dat\n";
     let library = with_parts(
@@ -2790,7 +2906,7 @@ fn a_builders_own_grouped_sphere_in_an_unlisted_group_reads_from_its_geometry() 
         PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
         InferredFeatures::new(
             &library,
-            shadow_vocabulary(&restored_library("ldcad-shadow-bundle")),
+            shadow_vocabulary(&pinned("ldcad-shadow-bundle")),
             "p/stud.dat",
         )
         .expect("the probe measures"),
@@ -2806,8 +2922,8 @@ fn a_builders_own_grouped_sphere_in_an_unlisted_group_reads_from_its_geometry() 
 #[test]
 fn inheritance_includes_refuse_a_part_whose_inherited_snaps_belong_to_numbered_pieces() {
     let pair = "0 Custom Pair\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n1 16 20 0 0 1 0 0 0 1 0 0 0 1 3005.dat\n";
-    let library = with_parts(fixture_library(), &[("parts/pair.dat", pair.to_string())]);
-    let shadow = restored_library("ldcad-shadow");
+    let library = with_parts(pinned("ldraw"), &[("parts/pair.dat", pair.to_string())]);
+    let shadow = pinned("ldcad-shadow");
     assert_eq!(
         ShadowSnaps::new(&library, &shadow).inheritance_includes("parts/pair.dat"),
         Err(IncludeRefusal::PiecesWouldBeLost)
@@ -2855,6 +2971,230 @@ fn a_group_matched_disc_generic_reads_as_one_contact_face_per_gender() {
             );
         }
     }
+}
+
+fn box_faces_of(library: &MemoryLibrary, shadow: &MemoryLibrary, part: &str) -> Vec<MatingFace> {
+    ShadowSnaps::new(library, shadow)
+        .snaps(part)
+        .connectors
+        .iter()
+        .flat_map(|connector| mating_faces(connector).unwrap_or_default())
+        .filter(|face| face.sections.iter().any(|section| section.code == BOX))
+        .collect()
+}
+
+#[test]
+fn a_grouped_box_generic_seats_train_door_glass_and_corrects_the_mirrored_right_door() {
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow-bundle");
+    let seat = |part: &str| {
+        box_faces_of(&library, &shadow, part)
+            .into_iter()
+            .map(|face| {
+                (
+                    face.gender,
+                    face.sixteenths,
+                    face.direction,
+                    brick_connect::box_roll_code(face.sections[0].size).map(f64::from),
+                    face.group,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let group = Some("winTrain".to_string());
+    assert_eq!(
+        seat("parts/4183.dat"),
+        vec![(
+            Gender::Male,
+            Some([64, -576, -480]),
+            Some(3),
+            Some(0.0),
+            group.clone()
+        )]
+    );
+    assert_eq!(
+        seat("parts/4181.dat"),
+        vec![(
+            Gender::Female,
+            Some([64, -576, -480]),
+            Some(2),
+            Some(0.0),
+            group.clone()
+        )]
+    );
+    assert_eq!(
+        seat("parts/4182.dat"),
+        vec![(
+            Gender::Female,
+            Some([-64, -576, -480]),
+            Some(2),
+            Some(1.0),
+            group
+        )]
+    );
+
+    let glass = box_faces_of(&library, &shadow, "parts/4183.dat");
+    let left = box_faces_of(&library, &shadow, "parts/4181.dat");
+    let right = box_faces_of(&library, &shadow, "parts/4182.dat");
+    let mate = |a: &MatingFace, b: &MatingFace| {
+        let (Ok(sa), Ok(sb)) = (SnapShape::of_face(a), SnapShape::of_face(b)) else {
+            return false;
+        };
+        engaged_offset(
+            PosedFace {
+                gender: a.gender,
+                pose: FacePose {
+                    sixteenths: a.sixteenths.unwrap_or_default(),
+                    direction: a.direction.unwrap_or_default(),
+                },
+                shape: &sa,
+            },
+            PosedFace {
+                gender: b.gender,
+                pose: FacePose {
+                    sixteenths: [0; 3],
+                    direction: b.direction.unwrap_or_default(),
+                },
+                shape: &sb,
+            },
+        )
+        .is_some()
+    };
+    let aligned = MatingFace {
+        sixteenths: Some([0; 3]),
+        ..left[0].clone()
+    };
+    let glass_at_origin = MatingFace {
+        sixteenths: Some([0; 3]),
+        ..glass[0].clone()
+    };
+    assert!(mate(&glass_at_origin, &aligned));
+    let turned_seat = MatingFace {
+        sixteenths: Some([0; 3]),
+        ..right[0].clone()
+    };
+    assert!(!mate(&glass_at_origin, &turned_seat));
+
+    let sized = |gender: &str, size: &str, matching: &str| {
+        let text = format!(
+            "0 !LDCAD SNAP_GEN [group=seat] [gender={gender}] [bounding=box {size}] {matching}\n"
+        );
+        let library = memory(&[("parts/seat.dat", "0 Seat\n")]);
+        let shadow = memory(&[("parts/seat.dat", text.as_str())]);
+        let mut face = box_faces_of(&library, &shadow, "parts/seat.dat").remove(0);
+        face.sixteenths = Some([0; 3]);
+        face
+    };
+    for matching in ["", "[match=shape]"] {
+        let plug = sized("M", "12.5 5 7", matching);
+        assert_eq!(
+            plug.sections
+                .iter()
+                .map(|s| s.size)
+                .skip(1)
+                .collect::<Vec<_>>(),
+            vec![12.5, 5.0, 7.0]
+        );
+        assert!(mate(&plug, &sized("F", "12.5 5 7", matching)));
+        assert!(!mate(&plug, &sized("F", "12.5 5 7.5", matching)));
+        assert!(!mate(&plug, &sized("F", "12 5 7", matching)));
+        assert!(mate(&plug, &sized("F", "30 30 30", "[match=group]")));
+    }
+    let quarter = [0, 0, 1, 0, 1, 0, -1, 0, 0];
+    let plug = sized("M", "12.5 5 7", "[match=group]");
+    let socket = sized("F", "12.5 5 7", "[match=group]");
+    let turned_socket = MatingFace {
+        sections: brick_connect::turned_box_sections(&socket.sections, quarter),
+        ..socket.clone()
+    };
+    assert_eq!(turned_socket.sections[0].size, 5.0);
+    assert!(!mate(&plug, &turned_socket));
+    let turned_plug = MatingFace {
+        sections: brick_connect::turned_box_sections(&plug.sections, quarter),
+        ..plug.clone()
+    };
+    assert!(mate(&turned_plug, &turned_socket));
+    let mirror = [-1, 0, 0, 0, 1, 0, 0, 0, 1];
+    assert_eq!(
+        brick_connect::turned_box_sections(&socket.sections, mirror)[0].size,
+        brick_connect::REFUSED_BOX_ROLL
+    );
+    let correcting = sized("F", "12.5 5 7", "[match=group] [mirror=corZ]");
+    assert_eq!(
+        brick_connect::box_roll_code(
+            brick_connect::turned_box_sections(&correcting.sections, mirror)[0].size
+        ),
+        Some(1)
+    );
+
+    let grouped = sized("M", "12.5 5 7", "[match=group]");
+    assert_eq!(grouped.sections.len(), 1);
+    assert!(mate(&grouped, &sized("F", "30 30 30", "[match=group]")));
+
+    let mirrored_holder = "0 Mirrored\n1 16 0 0 0 -1 0 0 0 1 0 0 0 1 seat.dat\n";
+    let casing = |mirror: &str| {
+        format!("0 !LDCAD SNAP_GEN [group=seat] [gender=F] [bounding=box 4 4 4] {mirror}\n")
+    };
+    let library = memory(&[
+        ("parts/holder.dat", mirrored_holder),
+        ("parts/seat.dat", "0 Seat\n"),
+    ]);
+    let seats = |mirror: &str| {
+        let shadow = memory(&[("parts/seat.dat", &casing(mirror))]);
+        ShadowSnaps::new(&library, &shadow)
+            .snaps("parts/holder.dat")
+            .connectors
+            .iter()
+            .map(|connector| {
+                mating_faces(connector).map(|faces| {
+                    faces
+                        .iter()
+                        .map(|face| {
+                            brick_connect::box_roll_code(face.sections[0].size).map(f64::from)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(seats(""), vec![Err(Unreadable::Generic)]);
+    assert_eq!(seats("[mirror=corZ]"), vec![Ok(vec![Some(1.0)])]);
+    assert_eq!(seats("[mirror=cor]"), vec![Err(Unreadable::Generic)]);
+
+    for unreadable in [
+        "0 !LDCAD SNAP_GEN [gender=F] [bounding=box 4 4 4]\n",
+        "0 !LDCAD SNAP_GEN [group=seat] [gender=F] [bounding=box 4 4 4] [match=size]\n",
+        "0 !LDCAD SNAP_GEN [group=seat] [gender=F] [bounding=box 4 4 4] [placement=free]\n",
+    ] {
+        let library = memory(&[("parts/seat.dat", "0 Seat\n")]);
+        let shadow = memory(&[("parts/seat.dat", unreadable)]);
+        for connector in ShadowSnaps::new(&library, &shadow)
+            .snaps("parts/seat.dat")
+            .connectors
+        {
+            assert_eq!(
+                mating_faces(&connector),
+                Err(Unreadable::Generic),
+                "{unreadable}"
+            );
+        }
+    }
+
+    let own_part = format!("0 My seat\n{}\n", casing(""));
+    let library = memory(&[("parts/my-seat.dat", own_part.as_str())]);
+    let no_shadow = memory(&[]);
+    let own = ShadowSnaps::new(&library, &no_shadow)
+        .snaps("parts/my-seat.dat")
+        .connectors
+        .iter()
+        .map(|connector| {
+            (
+                connector.status,
+                mating_faces(connector).map(|faces| faces.len()),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(own, vec![(Status::Unverified, Ok(1))]);
 }
 
 fn hub_ring(y: i32, outer: i32, inner: i32) -> String {
@@ -2922,13 +3262,17 @@ fn custom_cross_stub(notch_depth: f64) -> String {
 #[test]
 fn a_stub_notched_along_one_arm_side_is_not_taken_for_an_axle() {
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/whole.dat", custom_cross_stub(0.0)),
             ("parts/notched.dat", custom_cross_stub(0.5)),
         ],
     );
-    let mut inferred = stud_and_axle_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures")
+        .with_axle_probe("p/axleend.dat")
+        .expect("the pinned axle end measures");
     let mut male_axles = |path: &str| {
         inferred
             .infer(path)
@@ -2950,7 +3294,7 @@ const CUSTOM_AXLE_STUB: &str = "0 Custom Stub\n0 BFC CERTIFY CCW\n1 16 0 8 0 20 
 fn custom_parts_get_axle_holes_and_axles_from_their_geometry() {
     let turn = 0.5f64.sqrt();
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             (
                 "parts/hub.dat",
@@ -2970,7 +3314,11 @@ fn custom_parts_get_axle_holes_and_axles_from_their_geometry() {
             ("parts/stub.dat", CUSTOM_AXLE_STUB.to_string()),
         ],
     );
-    let mut inferred = stud_and_axle_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures")
+        .with_axle_probe("p/axleend.dat")
+        .expect("the pinned axle end measures");
     let axles = |connectors: &[Connector]| -> Vec<Connector> {
         connectors
             .iter()
@@ -3017,7 +3365,7 @@ fn custom_parts_get_axle_holes_and_axles_from_their_geometry() {
 #[test]
 fn an_axle_end_flush_with_a_plate_that_never_reaches_it_is_still_an_axle_end() {
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/stub.dat", CUSTOM_AXLE_STUB.to_string()),
             (
@@ -3027,7 +3375,11 @@ fn an_axle_end_flush_with_a_plate_that_never_reaches_it_is_still_an_axle_end() {
             ),
         ],
     );
-    let mut inferred = stud_and_axle_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures")
+        .with_axle_probe("p/axleend.dat")
+        .expect("the pinned axle end measures");
     let mut male_axles = |path: &str| {
         let connectors: Vec<Connector> = inferred
             .infer(path)
@@ -3079,10 +3431,12 @@ fn a_wall_half_a_stud_from_the_stud_probe_within_identification_bounds_its_loose
     let stud_radius = 6.0;
     let wall = stud_radius + STUD_LDU / 2.0 + 0.0003;
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[("parts/pocket.dat", custom_pocket(wall))],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let at_the_centre: Vec<f64> = inferred
         .infer("parts/pocket.dat")
         .issues
@@ -3111,7 +3465,7 @@ fn sorted_debug<T: std::fmt::Debug>(items: impl IntoIterator<Item = T>) -> Vec<S
 fn geometry_far_from_the_origin_extracts_exactly_like_the_same_geometry_near_it() {
     let far = 10_000_000;
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/plate.dat", custom_plate(4, 4, &[(-30, -30)])),
             (
@@ -3122,7 +3476,11 @@ fn geometry_far_from_the_origin_extracts_exactly_like_the_same_geometry_near_it(
             ),
         ],
     );
-    let mut inferred = stud_and_axle_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures")
+        .with_axle_probe("p/axleend.dat")
+        .expect("the pinned axle end measures");
     let plate = inferred.infer("parts/plate.dat");
     let twin = inferred.infer("parts/twin.dat");
     assert!(!plate.connectors.is_empty());
@@ -3166,7 +3524,7 @@ fn tier_4_reports_malformed_geometry_and_infers_nothing_from_that_part() {
     };
     let with = |extra: &str| format!("{}{extra}\n", custom_hub(ROUND_HOLE));
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/hub.dat", custom_hub(ROUND_HOLE)),
             ("parts/infinite.dat", with("3 16 0 20 0 1e400 20 0 0 20 1")),
@@ -3202,7 +3560,9 @@ fn tier_4_reports_malformed_geometry_and_infers_nothing_from_that_part() {
             ),
         ],
     );
-    let mut inferred = stud_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let hub = inferred.infer("parts/hub.dat");
     assert_eq!(
         face_keys(&hub.connectors),
@@ -3259,7 +3619,7 @@ fn tier_4_reports_malformed_geometry_and_infers_nothing_from_that_part() {
 
 #[test]
 fn outward_round_bands_skip_inverted_surfaces_and_end_faces_sit_at_the_extremes() {
-    let mut files = fixture_library().0;
+    let mut files = pinned("ldraw").0;
     files.insert(
         "parts/casing.dat".to_string(),
         "0 Casing\n0 BFC CERTIFY CCW\n\
@@ -3272,8 +3632,9 @@ fn outward_round_bands_skip_inverted_surfaces_and_end_faces_sit_at_the_extremes(
             .to_string(),
     );
     let library = MemoryLibrary(files);
+    let records = |reference: &str| is_circular_primitive(reference);
     let flattened = Flattener::new(&library, Lod::Standard, &[])
-        .recording_spans(&is_circular_primitive)
+        .recording_spans(&records)
         .flatten("parts/casing.dat")
         .expect("the casing flattens");
     let bands = outward_round_bands(&flattened.spans, &flattened.triangles);
@@ -3295,12 +3656,15 @@ const STUD_RECEPTOR_META: &str = "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=
 
 #[test]
 fn connectors_half_an_ldu_apart_keep_their_own_slots_on_the_sixteenth_grid() {
+    let table: Value =
+        serde_json::from_slice(&fs::read(table_path()).expect("the primitive table"))
+            .expect("json");
     let shadow = memory(&[(
         "parts/pair.dat",
         "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 4 4] [pos=0 -8 0]\n",
     )]);
     let extract = |tier_two_y: &str| {
-        let mut files = fixture_library().0;
+        let mut files = pinned("ldraw").0;
         files.insert(
             "parts/pair.dat".to_string(),
             format!("0 Pair\n1 16 0 {tier_two_y} 0 1 0 0 0 1 0 0 0 1 stud3a.dat\n"),
@@ -3308,7 +3672,7 @@ fn connectors_half_an_ldu_apart_keep_their_own_slots_on_the_sixteenth_grid() {
         let library = MemoryLibrary(files);
         let mut extractor = ConnectorExtractor::new(
             ShadowSnaps::new(&library, &shadow),
-            PrimitiveConnectors::new(&library, primitive_table()),
+            PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
             InferredFeatures::new(
                 &library,
                 SectionVocabulary::from_metas([STUD_RECEPTOR_META]),
@@ -3339,9 +3703,10 @@ fn connectors_half_an_ldu_apart_keep_their_own_slots_on_the_sixteenth_grid() {
 
 #[test]
 fn the_48723_bore_measures_as_round_sections_then_axle_lobes() {
-    let library = fixture_library();
+    let library = pinned("ldraw");
+    let records = |reference: &str| is_circular_primitive(reference);
     let flattened = Flattener::new(&library, Lod::Standard, &[])
-        .recording_spans(&is_circular_primitive)
+        .recording_spans(&records)
         .flatten("parts/48723.dat")
         .expect("48723 flattens");
     let bore = BoreAxis {
@@ -3370,9 +3735,10 @@ fn the_48723_bore_measures_as_round_sections_then_axle_lobes() {
 
 #[test]
 fn a_bore_through_a_cone_flange_measures_its_cylinder_wall_only() {
-    let library = fixture_library();
+    let library = pinned("ldraw");
+    let records = |reference: &str| is_circular_primitive(reference);
     let wheel = Flattener::new(&library, Lod::Standard, &[])
-        .recording_spans(&is_circular_primitive)
+        .recording_spans(&records)
         .flatten("parts/50254.dat")
         .expect("50254 flattens");
     let hole = BoreAxis {
@@ -3422,7 +3788,7 @@ fn an_end_is_closed_only_by_geometry_between_its_radius_and_a_female_reach() {
 
 #[test]
 fn the_wand_handle_is_free_at_both_ends_and_the_sextant_handle_only_at_its_tip() {
-    let library = fixture_library();
+    let library = pinned("ldraw");
     let manifest: Value = serde_json::from_str(
         &fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -3506,8 +3872,9 @@ fn the_wand_handle_is_free_at_both_ends_and_the_sextant_handle_only_at_its_tip()
         .expect("the wand handle");
     let (start, first) = grip;
     let section_end = [0, 1, 2].map(|k| start.point[k] - start.outward[k] * first.length);
+    let records = |reference: &str| is_circular_primitive(reference);
     let flat = Flattener::new(&library, Lod::Standard, &[])
-        .recording_spans(&is_circular_primitive)
+        .recording_spans(&records)
         .flatten("parts/36752a.dat")
         .expect("36752a flattens");
     let band = outward_round_bands(&flat.spans, &flat.triangles)
@@ -3622,8 +3989,8 @@ fn a_finger_snap_is_a_male_and_a_female_at_each_end_of_its_fingers() {
 
 #[test]
 fn finger_snaps_without_a_center_flag_are_centred_on_their_position_as_their_parts_are_drawn() {
-    let library = fixture_library();
-    let shadow = restored_library("ldcad-shadow-bundle");
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow-bundle");
     for part in ["parts/4593.dat", "parts/3854.dat"] {
         let line = shadow
             .source(part)
@@ -3633,7 +4000,7 @@ fn finger_snaps_without_a_center_flag_are_centred_on_their_position_as_their_par
             .expect("a finger snap");
         assert!(!line.to_ascii_lowercase().contains("center"), "{line}");
         let flattened = Flattener::new(&library, Lod::Standard, &[])
-            .recording_spans(&is_circular_primitive)
+            .recording_spans(&|reference: &str| is_circular_primitive(reference))
             .flatten(part)
             .expect("part flattens");
         let bands = outward_round_bands(&flattened.spans, &flattened.triangles);
@@ -3707,36 +4074,32 @@ fn a_section_vocabulary_writes_ldcad_section_codes_and_reads_back_unchanged() {
     assert_eq!(SectionVocabulary::from_json(&written), Ok(vocabulary));
 }
 
-fn reference_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<(String, Affine)> {
+fn file_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<String> {
     let mut file = part.to_string();
-    let mut matrix = Affine::IDENTITY;
     for &ordinal in trail {
-        let (step, reference) = parse(library.source(&file)?)
+        let reference = parse(library.source(&file)?)
             .lines
             .into_iter()
             .filter_map(|line| match line {
-                Line::Subfile {
-                    matrix, reference, ..
-                } => Some((matrix, reference)),
+                Line::Subfile { reference, .. } => Some(reference),
                 _ => None,
             })
             .nth(ordinal as usize)?;
-        matrix = matrix.then(&step);
         file = brick_ldraw::library::resolve_reference(library, Lod::Standard, &reference)?;
     }
-    Some((file, matrix))
+    Some(file)
 }
 
-fn numbered_pieces(library: &MemoryLibrary, part: &str) -> Vec<(u16, String, Affine)> {
+fn numbered_files(library: &MemoryLibrary, part: &str) -> Vec<String> {
     let pieces = PieceNumbering::new(library).map(part);
-    let mut found: Vec<(u16, String, Affine)> = Vec::new();
+    let mut found: Vec<(u16, String)> = Vec::new();
     let mut trails: Vec<Vec<u32>> = vec![Vec::new()];
     while let Some(trail) = trails.pop() {
-        let Some((file, at)) = reference_at(library, part, &trail) else {
+        let Some(file) = file_at(library, part, &trail) else {
             continue;
         };
         if let Some(piece) = pieces.numbered(&trail) {
-            found.push((piece, file, at));
+            found.push((piece, file));
             continue;
         }
         let references = parse(library.source(&file).unwrap_or_default())
@@ -3750,23 +4113,18 @@ fn numbered_pieces(library: &MemoryLibrary, part: &str) -> Vec<(u16, String, Aff
             child
         }));
     }
-    found.sort_by_key(|(piece, _, _)| *piece);
-    found
-}
-
-fn numbered_files(library: &MemoryLibrary, part: &str) -> Vec<String> {
-    let found = numbered_pieces(library, part);
+    found.sort();
     assert_eq!(
-        found.iter().map(|(piece, _, _)| *piece).collect::<Vec<_>>(),
+        found.iter().map(|(piece, _)| *piece).collect::<Vec<_>>(),
         (1..=found.len() as u16).collect::<Vec<_>>()
     );
-    found.into_iter().map(|(_, file, _)| file).collect()
+    found.into_iter().map(|(_, file)| file).collect()
 }
 
 #[test]
 fn composite_parts_number_leaf_mouldings_in_walk_order_descending_shortcuts_and_parts_that_hold_pieces(
 ) {
-    let library = fixture_library();
+    let library = pinned("ldraw");
     for (part, pieces) in [
         (
             "parts/2878c01.dat",
@@ -3799,6 +4157,26 @@ fn composite_parts_number_leaf_mouldings_in_walk_order_descending_shortcuts_and_
     }
 }
 
+fn reference_at(library: &MemoryLibrary, part: &str, trail: &[u32]) -> Option<(String, Affine)> {
+    let mut file = part.to_string();
+    let mut matrix = Affine::IDENTITY;
+    for &ordinal in trail {
+        let (step, reference) = parse(library.source(&file)?)
+            .lines
+            .into_iter()
+            .filter_map(|line| match line {
+                Line::Subfile {
+                    matrix, reference, ..
+                } => Some((matrix, reference)),
+                _ => None,
+            })
+            .nth(ordinal as usize)?;
+        matrix = matrix.then(&step);
+        file = brick_ldraw::library::resolve_reference(library, Lod::Standard, &reference)?;
+    }
+    Some((file, matrix))
+}
+
 fn flipped(p: Vec3) -> Vec3 {
     [p[0], -p[1], -p[2]]
 }
@@ -3826,12 +4204,14 @@ fn same_face(a: &MatingFace, b: &MatingFace) -> bool {
 #[test]
 fn every_shadow_and_primitive_face_of_a_composite_takes_the_lowest_piece_whose_own_part_produces_it(
 ) {
-    let mut files = fixture_library().0;
-    for (path, text) in restored_library("ldraw-audit").0 {
+    let mut files = pinned("ldraw").0;
+    for (path, text) in pinned("ldraw-audit").0 {
         files.entry(path).or_insert(text);
     }
     let library = MemoryLibrary(files);
-    let shadow = restored_library("ldcad-shadow-bundle");
+    let shadow = pinned("ldcad-shadow-bundle");
+    let table: Value =
+        serde_json::from_str(&fs::read_to_string(table_path()).expect("table")).expect("json");
     let vocabulary: Value = serde_json::from_str(
         &fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -3842,7 +4222,7 @@ fn every_shadow_and_primitive_face_of_a_composite_takes_the_lowest_piece_whose_o
     .expect("json");
     let mut extractor = ConnectorExtractor::new(
         ShadowSnaps::new(&library, &shadow),
-        PrimitiveConnectors::new(&library, primitive_table()),
+        PrimitiveConnectors::new(&library, PrimitiveTable::from_json(&table).expect("table")),
         InferredFeatures::new(
             &library,
             SectionVocabulary::from_json(&vocabulary).expect("vocabulary"),
@@ -3857,9 +4237,14 @@ fn every_shadow_and_primitive_face_of_a_composite_takes_the_lowest_piece_whose_o
         "parts/2861c00.dat",
         "parts/2865.dat",
     ] {
-        let own: Vec<(u16, Vec<MatingFace>)> = numbered_pieces(&library, part)
-            .into_iter()
-            .map(|(piece, file, at)| {
+        let pieces = PieceNumbering::new(&library).map(part);
+        let mut own: Vec<(u16, Vec<MatingFace>)> = Vec::new();
+        let mut trails: Vec<Vec<u32>> = vec![Vec::new()];
+        while let Some(trail) = trails.pop() {
+            let Some((file, at)) = reference_at(&library, part, &trail) else {
+                continue;
+            };
+            if let Some(piece) = pieces.numbered(&trail) {
                 let faces = extractor
                     .extract(&file)
                     .connectors
@@ -3867,9 +4252,21 @@ fn every_shadow_and_primitive_face_of_a_composite_takes_the_lowest_piece_whose_o
                     .flat_map(|c| mating_faces(c).unwrap_or_default())
                     .map(|face| placed_face(face, &at))
                     .collect();
-                (piece, faces)
-            })
-            .collect();
+                own.push((piece, faces));
+                continue;
+            }
+            let references = parse(library.source(&file).unwrap_or_default())
+                .lines
+                .iter()
+                .filter(|line| matches!(line, Line::Subfile { .. }))
+                .count();
+            trails.extend((0..references as u32).map(|ordinal| {
+                let mut child = trail.clone();
+                child.push(ordinal);
+                child
+            }));
+        }
+        own.sort_by_key(|(piece, _)| *piece);
         let faces: Vec<MatingFace> = extractor
             .extract(part)
             .connectors
@@ -3890,7 +4287,9 @@ fn every_shadow_and_primitive_face_of_a_composite_takes_the_lowest_piece_whose_o
 }
 
 fn inferred_segments(library: &MemoryLibrary, part: &str) -> Vec<(Gender, u8, [[i64; 3]; 2])> {
-    let mut inferred = stud_inference(library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures");
     let sixteenths = |p: Vec3| p.map(|c| (c * SIXTEENTHS_PER_LDU).round() as i64);
     let inference = inferred.infer(part);
     let mut out: Vec<(Gender, u8, [[i64; 3]; 2])> = inference
@@ -3927,7 +4326,7 @@ fn mapped(
 }
 
 fn with_compositions(files: &[(&str, &str)]) -> MemoryLibrary {
-    let mut library = fixture_library();
+    let mut library = pinned("ldraw");
     for (path, reference) in files {
         library.0.insert(
             path.to_string(),
@@ -4006,7 +4405,7 @@ fn tiers_one_and_two_drop_and_report_references_they_cannot_place_and_keep_the_r
         1 16 0 0 0 NaN 0 0 0 1 0 0 0 1 stud.dat\n\
         1 16 0 0 0 NaN 0 0 0 1 0 0 0 1 stud3a.dat\n";
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/studs.dat", part.to_string()),
             ("parts/s/bad-studs.dat", bad_studs.to_string()),
@@ -4066,7 +4465,7 @@ fn tiers_one_and_two_drop_and_report_references_they_cannot_place_and_keep_the_r
         ],
     );
     let shadow = with_parts(
-        restored_library("ldcad-shadow"),
+        pinned("ldcad-shadow"),
         &[
             (
                 "parts/snap-grid.dat",
@@ -4347,7 +4746,7 @@ fn geometry_over_the_square_budget_is_reported_once_and_probed_where_it_matters(
         format!("{through_block}3 16 -{reach} 20 -{reach} {reach} 20 -{reach} 0 20 {reach}\n")
     };
     let library = with_parts(
-        fixture_library(),
+        pinned("ldraw"),
         &[
             ("parts/hub.dat", custom_hub(ROUND_HOLE)),
             (
@@ -4369,7 +4768,11 @@ fn geometry_over_the_square_budget_is_reported_once_and_probed_where_it_matters(
             ("parts/closed-by-a-huge-facet.dat", closed_by(1_000_000)),
         ],
     );
-    let mut inferred = stud_and_axle_inference(&library);
+    let shadow = pinned("ldcad-shadow");
+    let mut inferred = InferredFeatures::new(&library, shadow_vocabulary(&shadow), "p/stud.dat")
+        .expect("the pinned stud measures")
+        .with_axle_probe("p/axleend.dat")
+        .expect("the pinned axle end measures");
     let oversized = |inference: &brick_extract::Inference| -> Vec<(Vec3, f64)> {
         inference
             .issues

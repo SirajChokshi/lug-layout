@@ -150,7 +150,7 @@ pub struct SurfaceMatch {
 }
 
 impl SurfaceMatch {
-    pub fn and(self, other: SurfaceMatch) -> SurfaceMatch {
+    fn and(self, other: SurfaceMatch) -> SurfaceMatch {
         SurfaceMatch {
             within: self.within && other.within,
             max_measured: self.max_measured.max(other.max_measured),

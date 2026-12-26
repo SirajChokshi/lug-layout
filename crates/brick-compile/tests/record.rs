@@ -1,33 +1,60 @@
 mod common;
-#[path = "support/geometry.rs"]
-mod geometry;
-#[path = "support/head_band.rs"]
-mod head_band;
-#[path = "support/primitive_table.rs"]
-mod primitive_table;
 
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, RecordShelf};
-use brick_compile::compile::rolling_mode_from_studs;
+use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table};
 use brick_compile::record::{BakeRecord, RecordError};
-use brick_compile::vehicle::part_bounds;
+use brick_compile::vehicle::{part_bounds, RailHeadBand};
 use brick_compile::{compile_part, CompileOptions};
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::model::bake_model;
 use brick_ldraw::Lod;
 use brick_solid::cover::{tree_order, CoverShard, PartSolid};
-use geometry::{geometry_facts, table_depth};
-use head_band::head_band;
-use primitive_table::table_studs;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
 const PART_FOLDER: &str = "parts/";
 const PART_EXTENSION: &str = ".dat";
 const MIN_RECORDED_PARTS: usize = 100;
+
+fn geometry_facts() -> Value {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/verified-facts/geometry.json");
+    serde_json::from_slice(&fs::read(path).expect("geometry facts are readable"))
+        .expect("geometry facts are JSON")
+}
+
+fn table_depth() -> f64 {
+    geometry_facts()["tablePlane"]["depthBelowTopLdu"]
+        .as_f64()
+        .expect("geometry facts record the table plane depth")
+}
+
+fn measured_rails() -> Vec<RailHeadBand> {
+    geometry_facts()["rails"]
+        .as_array()
+        .expect("geometry facts list the rails")
+        .iter()
+        .map(|rail| {
+            let part = rail["part"].as_str().expect("a rail part");
+            let head = rail["railHeads"]
+                .as_array()
+                .expect("rail heads")
+                .iter()
+                .find(|head| !head["from"].as_str().unwrap_or("-").starts_with('-'))
+                .expect("a rail head on the positive side");
+            RailHeadBand::from_decimals(
+                &format!("ldraw:{part}"),
+                head["from"].as_str().expect("a decimal"),
+                head["to"].as_str().expect("a decimal"),
+            )
+            .expect("the rail head reads")
+        })
+        .collect()
+}
 
 fn palette_list(palette: &Value, key: &str) -> Vec<String> {
     palette[key]
@@ -38,6 +65,18 @@ fn palette_list(palette: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
+fn table_studs() -> Vec<String> {
+    let table: Value = serde_json::from_slice(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tools/asset-pipeline/primitive-connectors.json"),
+        )
+        .expect("the primitive table is readable"),
+    )
+    .expect("the primitive table is JSON");
+    stud_primitives_from_table(&table).expect("the table names stud primitives")
+}
+
 fn bits(values: &[f32]) -> Vec<u32> {
     values.iter().map(|value| value.to_bits()).collect()
 }
@@ -45,7 +84,13 @@ fn bits(values: &[f32]) -> Vec<u32> {
 #[test]
 fn every_fixture_part_decodes_to_its_compiled_mesh_studs_bounds_and_the_same_solid() {
     let library = common::fixture_library();
-    let palette = palette();
+    let palette: Value = serde_json::from_slice(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/asset-pipeline/palette.json"),
+        )
+        .expect("palette"),
+    )
+    .expect("palette json");
     let options = CompileOptions {
         lod: Lod::Standard,
         stud_primitives: table_studs(),
@@ -147,12 +192,7 @@ fn a_model_baked_from_records_equals_the_model_baked_from_compiled_parts() {
     let palette = palette();
     let stud_primitives = table_studs();
     let allowlist = palette_list(&palette, "unofficialAllowlist");
-    let rails = geometry_facts()["rails"]
-        .as_array()
-        .expect("geometry facts list the rails")
-        .iter()
-        .map(head_band)
-        .collect::<Vec<_>>();
+    let rails = measured_rails();
     let source = fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.cache/omr")

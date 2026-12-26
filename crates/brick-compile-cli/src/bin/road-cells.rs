@@ -7,7 +7,7 @@ use brick_compile::compile::{stud_primitives_from_table, RollingMode};
 use brick_compile::road_cells::lone_part_road_cells;
 use brick_compile::{compile_part, CompileOptions};
 use brick_compile_cli::shipped::{collect, FsLibrary};
-use brick_compile_cli::{read_json, strings, Flags};
+use brick_compile_cli::{read_json, strings};
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::Lod;
 use serde_json::{json, Value};
@@ -22,12 +22,23 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let flags = Flags::read()?;
+    let mut values: HashMap<String, String> = HashMap::new();
+    let mut raw = std::env::args().skip(1);
+    while let Some(flag) = raw.next() {
+        let value = raw.next().ok_or(format!("missing value for {flag}"))?;
+        values.insert(flag, value);
+    }
+    let take = |key: &str| {
+        values
+            .get(key)
+            .map(PathBuf::from)
+            .ok_or(format!("missing {key}"))
+    };
     Ok(Args {
-        ldraw: flags.path("--ldraw")?,
-        palette: flags.path("--palette")?,
-        primitives: flags.path("--primitives")?,
-        out: flags.path("--out")?,
+        ldraw: take("--ldraw")?,
+        palette: take("--palette")?,
+        primitives: take("--primitives")?,
+        out: take("--out")?,
     })
 }
 

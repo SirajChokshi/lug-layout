@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
-use brick_ldraw::ldraw::Line;
+use brick_ldraw::ldraw::{self, Line};
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::malformed::{non_finite, record, unplaceable, Malformation, MalformedGeometry};
 use brick_ldraw::pieces::{PieceMap, PieceNumbering};
@@ -761,12 +761,13 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         }
         let mut out = Found::default();
         if depth <= MAX_DEPTH {
-            if let Some(parsed) = self.library.parsed(path) {
+            if let Some(source) = self.library.source(path) {
+                let parsed = ldraw::parse(source);
                 if !parsed.unparsed.is_empty() {
                     record(&mut out.malformed, path, Malformation::Unparsed);
                 }
                 let mut next_ordinal: u32 = 0;
-                for line in &parsed.lines {
+                for line in parsed.lines {
                     let Line::Subfile {
                         matrix, reference, ..
                     } = line
@@ -779,12 +780,12 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                         record(&mut out.malformed, path, Malformation::NonFinite);
                         continue;
                     }
-                    let Some(child) = resolve_reference(self.library, Lod::Standard, reference)
+                    let Some(child) = resolve_reference(self.library, Lod::Standard, &reference)
                     else {
                         continue;
                     };
                     let template =
-                        |c: &Connector| Traced::declared(c.clone()).through(ordinal, matrix);
+                        |c: &Connector| Traced::declared(c.clone()).through(ordinal, &matrix);
                     if let Some(templates) = self.table.connectors.get(&child) {
                         out.connectors.extend(templates.iter().map(template));
                         continue;
@@ -793,9 +794,9 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                         out.where_open.extend(templates.iter().map(template));
                     }
                     if is_cylinder_primitive(&child) {
-                        out.cylinders.push(*matrix);
+                        out.cylinders.push(matrix);
                         if is_full_cylinder_primitive(&child) {
-                            out.full_cylinders.push(*matrix);
+                            out.full_cylinders.push(matrix);
                         }
                         continue;
                     }
@@ -803,16 +804,16 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                         out.ends.push(PlacedEnd {
                             primitive: child.clone(),
                             end: *end,
-                            placement: *matrix,
+                            placement: matrix,
                             trail: vec![ordinal],
                         });
                         continue;
                     }
                     let inner = self.find(&child, depth + 1);
                     out.connectors
-                        .extend(inner.connectors.iter().map(|c| c.through(ordinal, matrix)));
+                        .extend(inner.connectors.iter().map(|c| c.through(ordinal, &matrix)));
                     out.where_open
-                        .extend(inner.where_open.iter().map(|c| c.through(ordinal, matrix)));
+                        .extend(inner.where_open.iter().map(|c| c.through(ordinal, &matrix)));
                     out.ends.extend(inner.ends.iter().map(|e| {
                         PlacedEnd {
                             placement: matrix.then(&e.placement),

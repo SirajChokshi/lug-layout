@@ -1,6 +1,7 @@
 mod common;
-#[path = "support/geometry.rs"]
-mod geometry;
+
+use std::fs;
+use std::path::Path;
 
 use brick_compile::{compile_part, CompileOptions};
 use brick_math::affine::Affine;
@@ -9,13 +10,23 @@ use brick_solid::cover::{
 };
 use brick_solid::stud_fit::StudShape;
 use common::fixture_library;
-use geometry::table_depth;
 
 const STUD: StudShape = StudShape {
     height: 4.0,
     radius: 6.0,
     inscribed_radius: 6.0,
 };
+fn table_depth() -> f64 {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/verified-facts/geometry.json");
+    let geometry: serde_json::Value =
+        serde_json::from_slice(&fs::read(path).expect("geometry facts are readable"))
+            .expect("geometry facts are JSON");
+    geometry["tablePlane"]["depthBelowTopLdu"]
+        .as_f64()
+        .expect("geometry facts record the table plane depth")
+}
+
 fn cells_of(part: &str) -> ModelCells {
     let options = CompileOptions {
         stud_primitives: vec!["stud.dat".to_string(), "stud2.dat".to_string()],

@@ -4,12 +4,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use brick_compile::compile::stud_primitives_from_table;
+use brick_compile_cli::errata::{apply_omr_errata, PinnedModel};
 use brick_compile_cli::shipped::{
-    acknowledged_not_drawn, collect, palette_model, read_errata, third_party_parts, FsLibrary,
-    ThirdPartyInputs,
+    acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
 };
 use brick_compile_cli::{
-    read_json, read_section_vocabulary, stem, verified_patch_paths, Flags, LazyLibrary,
+    read_json, read_section_vocabulary, stem, verified_patch_paths, LazyLibrary,
 };
 use brick_extract::{
     ConnectorExtractor, GeometryCopy, InferredFeatures, PrimitiveConnectors, PrimitiveTable,
@@ -17,7 +17,7 @@ use brick_extract::{
 };
 use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::resolve_reference;
-use brick_ldraw::model::bake_model_with;
+use brick_ldraw::model::{bake_model_with, BakeOptions};
 use brick_ldraw::Lod;
 use brick_math::exact::Exact;
 use brick_solid::lattice::lattice_receptors;
@@ -39,29 +39,40 @@ struct Args {
     omr: PathBuf,
     omr_errata: PathBuf,
     fixtures: PathBuf,
-    third_party: PathBuf,
-    third_party_root: PathBuf,
-    track_catalog: PathBuf,
+    third_party: Option<PathBuf>,
+    third_party_root: Option<PathBuf>,
+    track_catalog: Option<PathBuf>,
     out: PathBuf,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let flags = Flags::read()?;
+    let mut values: HashMap<String, String> = HashMap::new();
+    let mut raw = std::env::args().skip(1);
+    while let Some(flag) = raw.next() {
+        let value = raw.next().ok_or(format!("missing value for {flag}"))?;
+        values.insert(flag, value);
+    }
+    let take = |key: &str| {
+        values
+            .get(key)
+            .map(PathBuf::from)
+            .ok_or(format!("missing {key}"))
+    };
     Ok(Args {
-        ldraw: flags.path("--ldraw")?,
-        palette: flags.path("--palette")?,
-        primitives: flags.path("--primitives")?,
-        inferred: flags.path("--inferred")?,
-        vocabulary: flags.path("--vocabulary")?,
-        shadow: flags.path("--shadow")?,
-        patches: flags.path("--patches")?,
-        omr: flags.path("--omr")?,
-        omr_errata: flags.path("--omr-errata")?,
-        fixtures: flags.path("--fixtures")?,
-        third_party: flags.path("--third-party")?,
-        third_party_root: flags.path("--third-party-root")?,
-        track_catalog: flags.path("--track-catalog")?,
-        out: flags.path("--out")?,
+        ldraw: take("--ldraw")?,
+        palette: take("--palette")?,
+        primitives: take("--primitives")?,
+        inferred: take("--inferred")?,
+        vocabulary: take("--vocabulary")?,
+        shadow: take("--shadow")?,
+        patches: take("--patches")?,
+        omr: take("--omr")?,
+        omr_errata: take("--omr-errata")?,
+        fixtures: take("--fixtures")?,
+        third_party: values.get("--third-party").map(PathBuf::from),
+        third_party_root: values.get("--third-party-root").map(PathBuf::from),
+        track_catalog: values.get("--track-catalog").map(PathBuf::from),
+        out: take("--out")?,
     })
 }
 
@@ -72,10 +83,40 @@ fn model_parts(
 ) -> Result<(), String> {
     let errata = read_errata(&args.omr_errata)?;
     for entry in palette["models"].as_array().cloned().unwrap_or_default() {
-        let model = palette_model(&entry, &args.omr, &args.fixtures, &errata)?;
-        let file = model.file;
-        let baked =
-            bake_model_with(&model.text, model.options).map_err(|e| format!("{file}: {e}"))?;
+        let name = entry["name"]
+            .as_str()
+            .ok_or("model name must be a string")?;
+        let file = entry["file"]
+            .as_str()
+            .ok_or("model file must be a string")?;
+        let (root, options) = match entry["origin"].as_str() {
+            Some("omr") => (
+                &args.omr,
+                BakeOptions {
+                    omr_authoring_identification: true,
+                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
+                    ..BakeOptions::default()
+                },
+            ),
+            Some("generated") => (
+                &args.fixtures,
+                BakeOptions {
+                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
+                    ..BakeOptions::default()
+                },
+            ),
+            other => return Err(format!("{file}: unknown model origin {other:?}")),
+        };
+        let path = root.join(file);
+        let source = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let pinned = PinnedModel {
+            name,
+            file,
+            sha256: entry["sha256"].as_str().unwrap_or_default(),
+        };
+        let (text, _) = apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
+            .map_err(|e| format!("{name}: {e}"))?;
+        let baked = bake_model_with(&text, options).map_err(|e| format!("{file}: {e}"))?;
         let acknowledged = acknowledged_not_drawn(&entry, file)?;
         for instance in &baked.instances {
             let drawn = instance
@@ -102,10 +143,17 @@ fn run(args: &Args) -> Result<Value, String> {
     let mut files = HashMap::new();
     collect(&args.ldraw, &args.ldraw, &mut files).map_err(|e| e.to_string())?;
     let third_party = third_party_parts(
-        ThirdPartyInputs {
-            config: &args.third_party,
-            root: &args.third_party_root,
-            catalog: &args.track_catalog,
+        match (
+            &args.third_party,
+            &args.third_party_root,
+            &args.track_catalog,
+        ) {
+            (Some(config), Some(root), Some(catalog)) => Some(ThirdPartyInputs {
+                config,
+                root,
+                catalog,
+            }),
+            _ => None,
         },
         &mut files,
     )?;

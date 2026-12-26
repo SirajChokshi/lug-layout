@@ -20,6 +20,7 @@ export type SupportModel = Pick<
 export interface StudSeats {
   has(cellKey: number): boolean;
   hasTop?(cellKey: number): boolean;
+  readonly seatInputs?: readonly [number, ReadonlyArray<SupportModel>, ReadonlyArray<number>];
 }
 
 type ObstacleKind = "solid" | "unseated";
@@ -85,20 +86,6 @@ export function sameObstacles(a: TrackObstacles, b: TrackObstacles): boolean {
   );
 }
 
-function withOutlines(
-  obstacles: TrackObstacles,
-  solids: ReadonlyArray<SolidOutline>,
-): TrackObstacles {
-  if (solids.length === 0) return obstacles;
-  const base = obstacles.blockers.length;
-  return {
-    ...obstacles,
-    outlines: [...obstacles.outlines, ...solids.map((solid) => solid.outline)],
-    outlineOwners: Int32Array.from([...obstacles.outlineOwners, ...solids.map((_, k) => base + k)]),
-    blockers: [...obstacles.blockers, ...solids.map((solid) => trainSubject(solid.label))],
-  };
-}
-
 export function cellKey(cellX: number, cellZ: number): number {
   return (cellX + CELL_KEY_OFFSET) * CELL_KEY_STRIDE + (cellZ + CELL_KEY_OFFSET);
 }
@@ -113,17 +100,20 @@ const NO_SEATING: ReadonlyArray<SeatingModel> = [];
 class LayoutSeats implements StudSeats {
   private readonly byChunk = new Map<number, SeatingModel[]>();
   private readonly models: SupportModel[] = [];
+  readonly seatInputs: [number, SupportModel[], number[]] = [0, this.models, []];
 
   constructor(
     models: ReadonlyArray<SupportModel>,
     private readonly baseLdu: number,
     owners: ReadonlyArray<number> | null,
   ) {
+    this.seatInputs[0] = baseLdu;
     models.forEach((model, index) => {
       const { box } = model;
       if (box.minY > baseLdu || box.maxY < baseLdu) return;
       this.models.push(model);
       const seating = { model, owner: owners?.[index] ?? index };
+      this.seatInputs[2].push(seating.owner);
       for (let cz = chunkOf(box.minZ); cz <= chunkOf(box.maxZ); cz++) {
         for (let cx = chunkOf(box.minX); cx <= chunkOf(box.maxX); cx++) {
           const key = chunkKey(cx, cz);
@@ -171,10 +161,6 @@ export function studSeats(
   owners: ReadonlyArray<number> | null = null,
 ): StudSeats {
   return new LayoutSeats(models, baseLdu, owners);
-}
-
-export function seatOwner(seats: StudSeats, key: number): number {
-  return seats instanceof LayoutSeats ? seats.ownerAt(key) : NO_SEAT_OWNER;
 }
 
 export function sameSeats(a: StudSeats, b: StudSeats): boolean {
@@ -373,7 +359,21 @@ export function withStanding(
   standing: ReadonlyArray<StandingOutline>,
 ): { readonly obstacles: TrackObstacles; readonly pending: boolean } {
   const trains = standing.filter((vehicle) => vehicle.railTopLdu < top && bottom < vehicle.topLdu);
-  return { obstacles: withOutlines(band.obstacles, trains), pending: band.pending };
+  const obstacles = band.obstacles;
+  if (trains.length === 0) return band;
+  const base = obstacles.blockers.length;
+  return {
+    obstacles: {
+      ...obstacles,
+      outlines: [...obstacles.outlines, ...trains.map((solid) => solid.outline)],
+      outlineOwners: Int32Array.from([
+        ...obstacles.outlineOwners,
+        ...trains.map((_, k) => base + k),
+      ]),
+      blockers: [...obstacles.blockers, ...trains.map((solid) => trainSubject(solid.label))],
+    },
+    pending: band.pending,
+  };
 }
 
 export function solidRectsIn(

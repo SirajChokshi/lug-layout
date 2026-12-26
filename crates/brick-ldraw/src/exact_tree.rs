@@ -5,7 +5,7 @@ use std::rc::Rc;
 use num_bigint::BigInt;
 
 use crate::flatten::INHERIT_COLOR;
-use crate::ldraw::{normalize_reference, parse_color};
+use crate::ldraw::parse_color;
 use crate::library::Library;
 use brick_math::exact::{Decimal, Exact, ExactRational};
 
@@ -97,6 +97,10 @@ struct SubfileLine {
     float: FloatMatrix,
 }
 
+pub fn normalized_reference(reference: &str) -> String {
+    reference.trim().replace('\\', "/").to_lowercase()
+}
+
 pub fn is_stud_primitive(reference: &str) -> bool {
     let Some(rest) = reference
         .strip_prefix(STUD_PREFIX)
@@ -171,7 +175,7 @@ fn subfile_line(rest: &[&str]) -> Result<TreeLine, TreeError> {
     let float: FloatMatrix = std::array::from_fn(|k| float_token(numbers[reorder(k)]));
     Ok(TreeLine::Subfile(Box::new(SubfileLine {
         color: rest.first().and_then(|token| parse_color(token)),
-        reference: normalize_reference(&rest[SUBFILE_HEADER_TOKENS..].join(" ")),
+        reference: normalized_reference(&rest[SUBFILE_HEADER_TOKENS..].join(" ")),
         local,
         units,
         float,
@@ -208,7 +212,7 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
         }
     }
 
-    fn source(&self, reference: &str) -> Option<&'a str> {
+    pub fn source(&self, reference: &str) -> Option<&'a str> {
         SEARCH_FOLDERS
             .iter()
             .map(|folder| format!("{folder}/{reference}"))

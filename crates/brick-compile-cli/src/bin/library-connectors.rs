@@ -2,19 +2,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use brick_compile_cli::{
-    library_parts, read_json, read_section_vocabulary, verified_patch_paths, DirectoryLibrary,
-    Flags, LazyLibrary, PART_EXTENSION, PART_FOLDER,
-};
+use brick_compile_cli::{read_section_vocabulary, verified_patch_paths, LazyLibrary};
 use brick_extract::{
     is_connectivity, published_faces, record_json, source_code, ConnectorExtractor, Extraction,
     GeometryCopy, InferredFeatures, PartRecords, PrimitiveConnectors, PrimitiveTable,
     ShadowPatches, ShadowSnaps, TierRecord, CONNECTIVITY_LICENSE,
 };
+use brick_ldraw::ldraw::parse;
 use brick_ldraw::Library;
 use serde_json::{json, Value};
 
 const PATCH_MANIFEST: &str = "manifest.json";
+const PART_FOLDER: &str = "parts";
+const PART_EXTENSION: &str = ".dat";
 const PART_ID_PREFIX: &str = "ldraw:";
 const PACKAGES: [&str; 2] = ["connectivity", "connectors"];
 
@@ -31,19 +31,59 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let flags = Flags::read()?;
-    let (shard, shards) = flags.shard()?;
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let take = |flag: &str| -> Result<String, String> {
+        argv.iter()
+            .position(|a| a == flag)
+            .and_then(|i| argv.get(i + 1))
+            .cloned()
+            .ok_or(format!("missing {flag}"))
+    };
+    let (shard, shards) = match take("--shard") {
+        Ok(spec) => {
+            let (k, n) = spec
+                .split_once('/')
+                .ok_or(format!("--shard {spec} is not k/n"))?;
+            let k: usize = k.parse().map_err(|e| format!("--shard {spec}: {e}"))?;
+            let n: usize = n.parse().map_err(|e| format!("--shard {spec}: {e}"))?;
+            if n == 0 || k >= n {
+                return Err(format!("--shard {spec} needs 0 <= k < n"));
+            }
+            (k, n)
+        }
+        Err(_) => (0, 1),
+    };
     Ok(Args {
-        ldraw: flags.path("--ldraw")?,
-        shadow: flags.path("--shadow")?,
-        patches: flags.path("--patches")?,
-        primitives: flags.path("--primitives")?,
-        inferred: flags.path("--inferred")?,
-        vocabulary: flags.path("--vocabulary")?,
-        out: flags.path("--out")?,
+        ldraw: take("--ldraw")?.into(),
+        shadow: take("--shadow")?.into(),
+        patches: take("--patches")?.into(),
+        primitives: take("--primitives")?.into(),
+        inferred: take("--inferred")?.into(),
+        vocabulary: take("--vocabulary")?.into(),
+        out: take("--out")?.into(),
         shard,
         shards,
     })
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    serde_json::from_slice(&fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn library_parts(root: &Path) -> Result<Vec<String>, String> {
+    let folder = root.join(PART_FOLDER);
+    let mut parts: Vec<String> = fs::read_dir(&folder)
+        .map_err(|e| format!("{}: {e}", folder.display()))?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .map(|name| name.to_lowercase())
+        .filter(|name| name.ends_with(PART_EXTENSION))
+        .map(|name| format!("{PART_FOLDER}/{name}"))
+        .collect();
+    parts.sort();
+    Ok(parts)
 }
 
 fn write_record(
@@ -113,23 +153,24 @@ fn run(args: &Args) -> Result<usize, String> {
     for package in PACKAGES {
         fs::create_dir_all(args.out.join(package)).map_err(|e| e.to_string())?;
     }
-    let parts = library_parts(&DirectoryLibrary::new(&args.ldraw)?);
+    let parts = library_parts(&args.ldraw)?;
     let mut summary = String::new();
     let mut written = 0;
-    for name in parts
+    for path in parts
         .iter()
         .enumerate()
         .filter(|(index, _)| index % args.shards == args.shard)
-        .map(|(_, name)| name)
+        .map(|(_, path)| path)
     {
-        let path = format!("{PART_FOLDER}/{name}");
-        let stem = name.trim_end_matches(PART_EXTENSION);
+        let stem = path
+            .trim_start_matches(&format!("{PART_FOLDER}/"))
+            .trim_end_matches(PART_EXTENSION);
         let part = format!("{PART_ID_PREFIX}{stem}");
         let license = library
-            .parsed(&path)
-            .and_then(|file| file.header.license.clone())
+            .source(path)
+            .and_then(|source| parse(source).header.license)
             .unwrap_or_default();
-        let extraction = extractor.extract(&path);
+        let extraction = extractor.extract(path);
         let records = PartRecords::of(&extraction);
         let connectivity = write_record(
             &args.out,

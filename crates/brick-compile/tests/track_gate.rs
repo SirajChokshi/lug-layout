@@ -1,7 +1,9 @@
 #[path = "support/wheel_profiles.rs"]
 mod wheel_profiles;
 
-use brick_compile::track_gate::{outward_heads, railway_rides, EndRefusal, HeadBand};
+use brick_compile::track_gate::{
+    outward_heads, railway_rides, railway_wheelsets, EndRefusal, HeadBand,
+};
 use brick_compile::vehicle::wheelset_rides;
 use brick_compile::wheelset::wheelsets;
 use brick_math::exact::ExactRational;
@@ -19,14 +21,14 @@ const TECHNIC_RIM: [(i32, i32, [i32; 2]); 4] = [
 fn a_train_wheelset_whose_flange_rises_straight_from_its_tread_is_a_railway_wheelset() {
     let surfaces = mirrored(0, [-544, 0], &TRAIN_WHEELSET);
     assert_eq!(wheelsets(&surfaces).len(), 1);
-    assert_eq!(railway_rides(&surfaces, &[]).len(), 1);
+    assert_eq!(railway_wheelsets(&surfaces).len(), 1);
 }
 
 #[test]
 fn a_rim_whose_tyre_seat_dips_below_both_lips_is_a_wheelset_but_no_railway_wheelset() {
     let surfaces = mirrored(2, [0, 0], &TECHNIC_RIM);
     assert_eq!(wheelsets(&surfaces).len(), 1);
-    assert!(railway_rides(&surfaces, &[]).is_empty());
+    assert!(railway_wheelsets(&surfaces).is_empty());
 }
 
 const HAND_MADE_WHEEL: [(i32, i32, [i32; 2]); 4] = [
@@ -110,7 +112,7 @@ fn a_hand_made_wheel_keeps_its_railway_profile_until_a_lip_rises_outboard_of_its
     let mut with_lip = HAND_MADE_WHEEL.to_vec();
     with_lip.push((480, 496, [352, 352]));
     let lipped = mirrored(1, [0, 0], &with_lip);
-    assert_eq!(railway_rides(&plain, &[]).len(), 1);
+    assert_eq!(railway_wheelsets(&plain).len(), 1);
     assert_eq!(wheelsets(&lipped).len(), 1);
-    assert!(railway_rides(&lipped, &[]).is_empty());
+    assert!(railway_wheelsets(&lipped).is_empty());
 }

@@ -5,7 +5,6 @@ use crate::mesh::{Mesh, WELD_EPSILON_LDU};
 use crate::seat::{SeatProbe, StudIntrusion};
 use crate::stud_fit::ReceptorSeats;
 use brick_geom::clip::{clip_to_box, polygon_area, Polygon, MAX_CLIPPED_VERTICES};
-use brick_geom::segment::segment_distance;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::planar_length;
 use brick_math::units;
@@ -285,6 +284,17 @@ fn surrounds_axis(plan: &[[f64; 2]]) -> bool {
         }
     }
     turning != 0.0
+}
+
+fn segment_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let along = [b[0] - a[0], b[1] - a[1]];
+    let length = along[0] * along[0] + along[1] * along[1];
+    let t = if length == 0.0 {
+        0.0
+    } else {
+        (-(a[0] * along[0] + a[1] * along[1]) / length).clamp(0.0, 1.0)
+    };
+    planar_length(a[0] + along[0] * t, a[1] + along[1] * t)
 }
 
 #[cfg(test)]

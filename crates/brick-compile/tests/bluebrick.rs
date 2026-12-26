@@ -68,6 +68,10 @@ fn named(name: &str) -> Color {
     }
 }
 
+fn decimal(text: &DecimalText) -> &str {
+    text.as_str()
+}
+
 struct Expected {
     file: &'static str,
     layers: &'static [&'static str],
@@ -192,7 +196,7 @@ fn real_maps_keep_what_their_authors_wrote() {
             &first.area.width,
             &first.area.height
         ]
-        .map(DecimalText::as_str),
+        .map(decimal),
         ["255.4999", "96.00031", "17", "8"]
     );
     assert_eq!(link(&track, at(1, 0, 0)), Some(at(1, 24, 1)));
@@ -205,7 +209,7 @@ fn real_maps_keep_what_their_authors_wrote() {
         .find(|brick| brick.id.map(|id| id.value()) == Some(11))
         .expect("brick 11");
     assert_eq!(third_party.part, "TB CT R104BC.8");
-    assert_eq!(third_party.orientation.as_str(), "1012.5");
+    assert_eq!(decimal(&third_party.orientation), "1012.5");
 
     let corner = fixture("tight-corner.bbm");
     let tracks = bricks(&corner, 4);
@@ -242,11 +246,11 @@ fn real_maps_keep_what_their_authors_wrote() {
         panic!("the first Fordyce ruler is linear");
     };
     assert_eq!(
-        [&from.x, &from.y, &to.x, &to.y].map(DecimalText::as_str),
+        [&from.x, &from.y, &to.x, &to.y].map(decimal),
         ["1440", "64", "64", "64"]
     );
     assert_eq!((from_attachment, to_attachment), (&None, &None));
-    assert_eq!(offset.as_str(), "4");
+    assert_eq!(decimal(offset), "4");
 }
 
 #[test]
@@ -316,9 +320,9 @@ fn the_synthetic_yard_reads_every_kind_of_layer() {
     assert_eq!(groups, [Some(0), Some(0), Some(1)]);
     let curve: &Brick = &track.bricks[2];
     assert_eq!(curve.part, "53400.72");
-    assert_eq!(curve.orientation.as_str(), "-22.5");
-    assert_eq!(curve.altitude.as_str(), "9.6");
-    assert_eq!(curve.area.x.as_str(), "39.31371");
+    assert_eq!(decimal(&curve.orientation), "-22.5");
+    assert_eq!(decimal(&curve.altitude), "9.6");
+    assert_eq!(decimal(&curve.area.x), "39.31371");
     assert_eq!(curve.active_connection, 1);
     assert_eq!(link(&map, at(2, 0, 0)), None);
     assert_eq!(link(&map, at(2, 0, 1)), Some(at(2, 1, 0)));
@@ -355,7 +359,7 @@ fn the_synthetic_yard_reads_every_kind_of_layer() {
 
     let label = &texts(&map, 4).texts[0];
     assert_eq!(label.text, "Yard lead\n<siding>");
-    assert_eq!(label.orientation.as_str(), "-90");
+    assert_eq!(decimal(&label.orientation), "-90");
     assert_eq!(label.alignment, TextAlignment::Far);
     assert_eq!(label.color, Color::Argb { argb: 0xff12_3456 });
     assert_eq!(
@@ -401,7 +405,7 @@ fn the_synthetic_yard_reads_every_kind_of_layer() {
     else {
         panic!("the second ruler is circular");
     };
-    assert_eq!(radius.as_str(), "12");
+    assert_eq!(decimal(radius), "12");
     assert_eq!(*attachment, Some(BrickRef { layer: 1, brick: 1 }));
 }
 
@@ -500,7 +504,7 @@ fn older_formats_read_through_their_version_gates() {
         header(2, "Show")
     );
     let map = read(&v2).expect("a version 2 map reads");
-    assert_eq!(bricks(&map, 0).bricks[0].altitude.as_str(), "0");
+    assert_eq!(decimal(&bricks(&map, 0).bricks[0].altitude), "0");
 
     let v0 = format!("<Map>{}<Layers /></Map>", header(0, "Show"));
     assert_eq!(
@@ -538,7 +542,7 @@ fn older_formats_read_through_their_version_gates() {
 fn files_that_are_not_readable_maps_are_rejected_with_the_reason() {
     let plain = map_of(9, "");
     assert!(read(&plain).is_ok());
-    let cases: [(String, &str); 8] = [
+    let cases: [(String, &str); 9] = [
         ("<Map><Version>9</Version>".to_string(), "notXml"),
         (
             "<Layout><Version>9</Version></Layout>".to_string(),
@@ -551,6 +555,13 @@ fn files_that_are_not_readable_maps_are_rejected_with_the_reason() {
         ),
         (plain.replace("<Day>1</Day>", "<Day>30</Day>"), "malformed"),
         (plain.replace("<Layers></Layers>", ""), "malformed"),
+        (
+            map_of(9, &v9_brick_layer(1, &[v9_brick(2, None, &[])], "")).replace(
+                "<Orientation>0</Orientation>",
+                "<Orientation>NaN</Orientation>",
+            ),
+            "malformed",
+        ),
         (
             map_of(9, &v9_brick_layer(1, &[], "")).replace(
                 "<Transparency>100</Transparency>",

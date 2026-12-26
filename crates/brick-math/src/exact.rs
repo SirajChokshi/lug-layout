@@ -17,15 +17,6 @@ fn all_digits(text: &str) -> bool {
     text.bytes().all(|b| b.is_ascii_digit())
 }
 
-impl Default for Decimal {
-    fn default() -> Decimal {
-        Decimal {
-            coefficient: Coefficient::Small(0),
-            places: 0,
-        }
-    }
-}
-
 impl Decimal {
     pub fn parse(text: &str) -> Option<Decimal> {
         Decimal::parse_plain(text).or_else(|| Decimal::parse_general(text))
@@ -94,8 +85,12 @@ impl Decimal {
             return None;
         }
         let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-        if (whole.is_empty() && fraction.is_empty()) || !all_digits(whole) || !all_digits(fraction)
-        {
+        let shaped = if whole.is_empty() {
+            !fraction.is_empty()
+        } else {
+            true
+        };
+        if !shaped || !all_digits(whole) || !all_digits(fraction) {
             return None;
         }
         let digits = format!("{whole}{fraction}");
@@ -107,7 +102,14 @@ impl Decimal {
         if places < 0 && significant as i64 - places > MAX_DIGITS as i64 {
             return None;
         }
-        let magnitude = BigInt::parse_bytes(digits.as_bytes(), 10)?;
+        let magnitude = BigInt::parse_bytes(
+            if digits.is_empty() {
+                b"0"
+            } else {
+                digits.as_bytes()
+            },
+            10,
+        )?;
         let signed = if negative { -magnitude } else { magnitude };
         let (coefficient, places) = if places < 0 {
             (
@@ -372,25 +374,6 @@ impl Exact {
             .unwrap_or(f64::NAN)
     }
 
-    fn from_small_binary(value: f64, mantissa: u64, exponent: i64) -> Option<Exact> {
-        let (power, places) = match u32::try_from(exponent) {
-            Ok(shift) => (2i128.checked_pow(shift)?, 0),
-            Err(_) => {
-                let places = u32::try_from(-exponent).ok()?;
-                (5i128.checked_pow(places)?, places)
-            }
-        };
-        let magnitude = i128::from(mantissa).checked_mul(power)?;
-        Some(Exact {
-            coefficient: Coefficient::Small(if value.is_sign_negative() {
-                -magnitude
-            } else {
-                magnitude
-            }),
-            places,
-        })
-    }
-
     pub fn from_f64(value: f64) -> Exact {
         const MANTISSA_BITS: u32 = 52;
         const EXPONENT_MASK: u64 = 0x7ff;
@@ -408,9 +391,6 @@ impl Exact {
         }
         let twos = mantissa.trailing_zeros();
         let (mantissa, exponent) = (mantissa >> twos, exponent + i64::from(twos));
-        if let Some(exact) = Exact::from_small_binary(value, mantissa, exponent) {
-            return exact;
-        }
         let magnitude = BigInt::from(mantissa);
         let signed = if value.is_sign_negative() {
             -magnitude
@@ -445,7 +425,7 @@ pub struct ExactRational {
     denominator: BigInt,
 }
 
-pub fn greatest_common_divisor(a: &BigInt, b: &BigInt) -> BigInt {
+fn greatest_common_divisor(a: &BigInt, b: &BigInt) -> BigInt {
     let (mut a, mut b) = (a.magnitude().clone(), b.magnitude().clone());
     while b != num_bigint::BigUint::from(0u32) {
         let remainder = &a % &b;

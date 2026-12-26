@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use brick_compile_cli::shipped::{palette_model, read_errata};
-use brick_compile_cli::{read_json, Flags};
-use serde_json::json;
+use brick_compile_cli::errata::{apply_omr_errata, PinnedModel};
+use brick_compile_cli::read_json;
+use brick_compile_cli::shipped::read_errata;
+use serde_json::{json, Value};
 
 const LISTING: &str = "models.json";
 const MODEL_EXTENSION: &str = ".ldr";
@@ -18,14 +20,31 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args, String> {
-    let flags = Flags::read()?;
+    let mut values: HashMap<String, String> = HashMap::new();
+    let mut raw = std::env::args().skip(1);
+    while let Some(flag) = raw.next() {
+        let value = raw.next().ok_or(format!("missing value for {flag}"))?;
+        values.insert(flag, value);
+    }
+    let take = |key: &str| {
+        values
+            .get(key)
+            .map(PathBuf::from)
+            .ok_or(format!("missing {key}"))
+    };
     Ok(Args {
-        palette: flags.path("--palette")?,
-        omr_errata: flags.path("--omr-errata")?,
-        omr: flags.path("--omr")?,
-        fixtures: flags.path("--fixtures")?,
-        out: flags.path("--out")?,
+        palette: take("--palette")?,
+        omr_errata: take("--omr-errata")?,
+        omr: take("--omr")?,
+        fixtures: take("--fixtures")?,
+        out: take("--out")?,
     })
+}
+
+fn text_field<'a>(entry: &'a Value, field: &str) -> Result<&'a str, String> {
+    entry[field]
+        .as_str()
+        .ok_or(format!("palette model {field} must be a string"))
 }
 
 fn run(args: &Args) -> Result<usize, String> {
@@ -39,15 +58,29 @@ fn run(args: &Args) -> Result<usize, String> {
         .iter()
         .enumerate()
     {
-        let model = palette_model(entry, &args.omr, &args.fixtures, &errata)?;
+        let name = text_field(entry, "name")?;
+        let file = text_field(entry, "file")?;
+        let root = match entry["origin"].as_str() {
+            Some("omr") => &args.omr,
+            Some("generated") => &args.fixtures,
+            other => return Err(format!("{file}: unknown model origin {other:?}")),
+        };
+        let path = root.join(file);
+        let source = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let pinned = PinnedModel {
+            name,
+            file,
+            sha256: entry["sha256"].as_str().unwrap_or_default(),
+        };
+        let (text, applied) = apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
+            .map_err(|e| format!("{name}: {e}"))?;
         let written = format!("{index}{MODEL_EXTENSION}");
         let target = args.out.join(&written);
-        fs::write(&target, model.text).map_err(|e| format!("{}: {e}", target.display()))?;
+        fs::write(&target, text).map_err(|e| format!("{}: {e}", target.display()))?;
         listing.push(json!({
-            "name": model.name,
+            "name": name,
             "file": written,
-            "errata": model
-                .errata
+            "errata": applied
                 .iter()
                 .map(|erratum| json!({ "line": erratum.line, "summary": erratum.summary }))
                 .collect::<Vec<_>>(),

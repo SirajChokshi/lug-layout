@@ -181,7 +181,7 @@ export async function customClosure(
     );
     const renamed = renameReferences(text, new Map(paths));
     const hex = await digestHex(renamed);
-    const path = `${CUSTOM_LIBRARY_DIRECTORY}${hex}/${file}`;
+    const path = `${CUSTOM_LIBRARY_DIRECTORY}${hex}/${withoutReservedPaths(file)}`;
     files.set(path, renamed);
     return { path, hex };
   };
@@ -195,7 +195,7 @@ export async function customClosure(
     kind: "closure",
     reference: name,
     path: root.path,
-    partId: `${CUSTOM_PART_NAMESPACE}${root.hex}/${name}`,
+    partId: `${CUSTOM_PART_NAMESPACE}${root.hex}/${withoutReservedPaths(name)}`,
     files,
   };
 }

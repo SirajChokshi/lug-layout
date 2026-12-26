@@ -204,7 +204,8 @@ fn walk<L: Library>(
                 let local = [
                     n[3], n[4], n[5], n[6], n[7], n[8], n[9], n[10], n[11], n[0], n[1], n[2],
                 ];
-                let reference = brick_ldraw::ldraw::normalize_reference(&rest[13..].join(" "));
+                let reference =
+                    brick_ldraw::exact_tree::normalized_reference(&rest[13..].join(" "));
                 walk(
                     library,
                     &reference,
@@ -285,7 +286,11 @@ fn part_geometry<L: Library>(library: &L, part: &str) -> Result<PartGeometry, St
 
 fn median(values: &[f64]) -> f64 {
     let mut sorted = values.to_vec();
-    sorted.sort_by(f64::total_cmp);
+    sorted.sort_by(|a, b| {
+        (a - b)
+            .partial_cmp(&0.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     sorted.get(sorted.len() / 2).copied().unwrap_or(f64::NAN)
 }
 
@@ -391,7 +396,11 @@ fn clean_rings(geometry: &PartGeometry, centre: Point) -> Rings {
     let angle = relative_angles(geometry, centre);
     let span = max_of(&angle) - min_of(&angle);
     let mut order: Vec<usize> = (0..radius.len()).collect();
-    order.sort_by(|&a, &b| radius[a].total_cmp(&radius[b]));
+    order.sort_by(|&a, &b| {
+        (radius[a] - radius[b])
+            .partial_cmp(&0.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     let mut members: Vec<Vec<usize>> = Vec::new();
     let mut run: Vec<usize> = Vec::new();
     let close = |run: &mut Vec<usize>, members: &mut Vec<Vec<usize>>| {
@@ -461,7 +470,11 @@ fn mirrored_radius(radii: &[f64]) -> (f64, usize) {
             midpoints.push((a + b) / 2.0);
         }
     }
-    midpoints.sort_by(f64::total_cmp);
+    midpoints.sort_by(|a, b| {
+        (a - b)
+            .partial_cmp(&0.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     let (mut best_from, mut best_to) = (0usize, 0usize);
     let mut from = 0usize;
     for to in 0..midpoints.len() {
@@ -473,10 +486,12 @@ fn mirrored_radius(radii: &[f64]) -> (f64, usize) {
             best_to = to;
         }
     }
-    (
-        median(&midpoints[best_from..=best_to]),
-        best_to - best_from + 1,
-    )
+    let window = if midpoints.is_empty() {
+        Vec::new()
+    } else {
+        midpoints[best_from..=best_to].to_vec()
+    };
+    (median(&window), best_to - best_from + 1)
 }
 
 struct RadialFace {

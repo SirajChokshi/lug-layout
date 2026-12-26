@@ -1,8 +1,3 @@
-#[path = "../common/mod.rs"]
-mod common;
-#[path = "head_band.rs"]
-mod head_band;
-
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -19,9 +14,16 @@ use brick_extract::{
 };
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, BakedModel, ModelInstance};
-use common::{fixture_library, library_at, restored_library, MemoryLibrary};
-use head_band::head_band;
+use brick_ldraw::Library;
 use serde_json::Value;
+
+pub struct Files(HashMap<String, String>);
+
+impl Library for Files {
+    fn source(&self, path: &str) -> Option<&str> {
+        self.0.get(path).map(String::as_str)
+    }
+}
 
 fn repo(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -29,14 +31,63 @@ fn repo(path: &str) -> PathBuf {
         .join(path)
 }
 
+fn files_under(root: &Path) -> Files {
+    let mut files = HashMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect(
+            "pinned inputs are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`",
+        ) {
+            let path = entry.expect("readable entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let key = path
+                .strip_prefix(root)
+                .expect("under root")
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase();
+            let bytes = fs::read(&path).expect("readable file");
+            files.insert(key, String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    Files(files)
+}
+
 fn json(path: &str) -> Value {
     serde_json::from_slice(&fs::read(repo(path)).expect("readable repo file")).expect("JSON")
 }
 
+fn measured_rails() -> Vec<RailHeadBand> {
+    json("docs/verified-facts/geometry.json")["rails"]
+        .as_array()
+        .expect("geometry facts list the rails")
+        .iter()
+        .map(|rail| {
+            let part = rail["part"].as_str().expect("a rail part");
+            let head = rail["railHeads"]
+                .as_array()
+                .expect("rail heads")
+                .iter()
+                .find(|head| !head["from"].as_str().unwrap_or("-").starts_with('-'))
+                .expect("a rail head on the positive side");
+            RailHeadBand::from_decimals(
+                &format!("ldraw:{part}"),
+                head["from"].as_str().expect("a decimal"),
+                head["to"].as_str().expect("a decimal"),
+            )
+            .and_then(|band| band.with_tightest_curve(rail["tightestCurveLdu"].as_f64()))
+            .expect("the rail head reads")
+        })
+        .collect()
+}
+
 pub struct Pipeline {
-    library: MemoryLibrary,
-    shadow: MemoryLibrary,
-    patches: MemoryLibrary,
+    library: Files,
+    shadow: Files,
+    patches: Files,
     verified: HashSet<String>,
     table: Value,
     vocabulary: SectionVocabulary,
@@ -49,11 +100,10 @@ pub struct Pipeline {
 impl Pipeline {
     pub fn new() -> Pipeline {
         let inferred = json("tools/asset-pipeline/inferred-connectors.json");
-        let geometry = json("docs/verified-facts/geometry.json");
         Pipeline {
-            library: fixture_library(),
-            shadow: restored_library("ldcad-shadow-bundle"),
-            patches: library_at(&repo("tools/asset-pipeline/shadow-patches")),
+            library: files_under(&repo(".cache/ldraw")),
+            shadow: files_under(&repo(".cache/ldcad-shadow-bundle")),
+            patches: files_under(&repo("tools/asset-pipeline/shadow-patches")),
             verified: verified_patch_paths(&json(
                 "tools/asset-pipeline/shadow-patches/manifest.json",
             )),
@@ -66,19 +116,11 @@ impl Pipeline {
                 .as_str()
                 .expect("a cavity probe")
                 .to_string(),
-            table_depth: geometry["tablePlane"]["depthBelowTopLdu"]
+            table_depth: json("docs/verified-facts/geometry.json")["tablePlane"]
+                ["depthBelowTopLdu"]
                 .as_f64()
                 .expect("the table plane depth"),
-            rails: geometry["rails"]
-                .as_array()
-                .expect("geometry facts list the rails")
-                .iter()
-                .map(|rail| {
-                    head_band(rail)
-                        .with_tightest_curve(rail["tightestCurveLdu"].as_f64())
-                        .expect("the rail's tightest curve reads")
-                })
-                .collect(),
+            rails: measured_rails(),
             faces_by_part: RefCell::default(),
         }
     }
@@ -140,7 +182,7 @@ impl Pipeline {
             .collect()
     }
 
-    fn baker(&self) -> ModelBaker<'_, MemoryLibrary> {
+    fn baker(&self) -> ModelBaker<'_, Files> {
         ModelBaker::new(
             &self.library,
             self.stud_primitives(),

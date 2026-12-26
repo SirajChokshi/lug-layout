@@ -880,7 +880,7 @@ impl Profile {
                 return None;
             }
             let ring = Ring::in_angular_order(level.to_vec());
-            let circle = ring.circle()?;
+            let (circle, _) = ring.circle()?;
             let around = ring.around(circle.centre);
             let goes_around = (0..around.len()).all(|i| {
                 let (a, b) = (around[i], around[(i + 1) % around.len()]);
@@ -1172,19 +1172,22 @@ impl Ring {
             .fold(0.0, f64::max)
     }
 
-    fn circle(&self) -> Option<Circle> {
+    fn circle(&self) -> Option<(Circle, bool)> {
         let (centre, extents_radius) = self.extents();
         let circumradius = self.circumradius(centre);
         let by_extents = Circle::about(&self.points, &self.chords, centre, circumradius)
             .filter(|c| (extents_radius - c.radius).abs() < c.sagitta);
         if let Some(circle) = by_extents {
-            return Some(Circle {
-                radius: extents_radius,
-                ..circle
-            });
+            return Some((
+                Circle {
+                    radius: extents_radius,
+                    ..circle
+                },
+                true,
+            ));
         }
         let fitted = fitted_centre(&self.points)?;
-        Circle::fitted(&self.points, &self.chords, fitted)
+        Circle::fitted(&self.points, &self.chords, fitted).map(|c| (c, false))
     }
 
     fn around(&self, centre: [f64; 2]) -> Vec<[f64; 2]> {
@@ -1420,7 +1423,11 @@ impl<'a> Strip<'a> {
         let denser_ring = usize::from(self.rings[1].points.len() > self.rings[0].points.len());
         [denser_ring, 1 - denser_ring]
             .into_iter()
-            .find_map(|index| self.rings[index].circle().map(|circle| (index, circle)))
+            .find_map(|index| {
+                self.rings[index]
+                    .circle()
+                    .map(|(circle, _)| (index, circle))
+            })
     }
 
     fn ring_circles(&self) -> RingCircles {
@@ -1440,7 +1447,7 @@ impl<'a> Strip<'a> {
                 planar_distance(other.points[0], circle.centre) < circle.sagitta,
             )
         } else {
-            let Some(own) = other.circle() else {
+            let Some((own, _)) = other.circle() else {
                 return RingCircles::ReferenceOnly {
                     centre: circle.centre,
                     radii,
