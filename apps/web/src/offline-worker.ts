@@ -377,9 +377,22 @@ addEventListener("fetch", (raw) => {
   if (isData(url.href)) event.respondWith(cacheFirst(request, DATA_CACHE, event));
 });
 
+function preparedUrls(data: unknown): readonly string[] | null {
+  if (typeof data !== "object" || data === null || !("prepareOffline" in data)) return null;
+  return seenList(data.prepareOffline).filter(isData);
+}
+
 addEventListener("message", (raw) => {
   const event = raw as unknown as WorkerMessageEvent;
   const [reply] = event.ports;
+  const prepared = preparedUrls(event.data);
+  if (prepared !== null && reply !== undefined) {
+    const noted = prepared.length === 0 ? Promise.resolve() : noteReads(prepared);
+    event.waitUntil(
+      noted.then(() => reply.postMessage({ cache: SHELL_CACHE, shell: [...shellUrls] }, [])),
+    );
+    return;
+  }
   if (isOpenedMessage(event.data)) {
     openEditor();
     event.waitUntil(resumedPictures().catch(() => undefined));

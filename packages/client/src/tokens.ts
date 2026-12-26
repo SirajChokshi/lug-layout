@@ -2,6 +2,7 @@ import type { ClosureKernel, RoadWorld, SnapMating, SnapShapes } from "@brr/doma
 import type { ConnectorSource } from "./layout/layout-connector-kernel.ts";
 import type { EnvelopeKernel } from "./layout/layout-envelope-kernel.ts";
 import type { ServiceIdentifier } from "inversify";
+import type { IOfflinePreparation } from "./catalog/offline-preparation.ts";
 import type { IEditorCamera } from "./camera/editor-camera.ts";
 import type { IScaleBar } from "./camera/scale-bar.ts";
 import type { IPlanTrackHeights } from "./edit/plan-track-heights.ts";
@@ -343,5 +344,8 @@ export const STARTER_FILES: ServiceIdentifier<IStarterFiles> =
   Symbol.for("brr.client.StarterFiles");
 export const STARTER_WORLDS: ServiceIdentifier<IStarterWorlds> = Symbol.for(
   "brr.client.StarterWorlds",
+);
+export const OFFLINE_PREPARATION: ServiceIdentifier<IOfflinePreparation> = Symbol.for(
+  "brr.client.OfflinePreparation",
 );
 export const SHOWCASE: ServiceIdentifier<IShowcase> = Symbol.for("brr.client.Showcase");

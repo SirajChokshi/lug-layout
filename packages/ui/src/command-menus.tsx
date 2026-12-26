@@ -13,7 +13,7 @@ import { shortcutText } from "./keys.tsx";
 import { Menu } from "./menu.tsx";
 
 const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
-  ["new-world", "open-world", "world-versions", "show-starters"],
+  ["new-world", "open-world", "world-versions", "prepare-offline", "show-starters"],
   [
     "import-model",
     "import-layout",

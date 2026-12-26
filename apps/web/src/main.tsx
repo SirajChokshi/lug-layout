@@ -18,6 +18,7 @@ import {
   LAYOUT_SIZE,
   mainThreadModules,
   CLUB_LIBRARY,
+  OFFLINE_PREPARATION,
   OWNED_PARTS,
   PALETTE,
   PANEL_LAYOUT,
@@ -40,7 +41,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { TRADEMARK_DISCLAIMER } from "./disclaimer.ts";
 import { scenePixelRatio } from "./scene-pixel-ratio.ts";
-import { keepEditorOffline } from "./offline.ts";
+import { keepEditorOffline, registerOfflineWorker } from "./offline.ts";
 import { readSitePage } from "./site-page.ts";
 import { readEditorParams } from "./editor-params.ts";
 
@@ -106,6 +107,7 @@ const starterFileUrls = new Map(
 container.load(
   ...mainThreadModules({
     bundleBaseUrl,
+    ...(import.meta.env.PROD ? { registerOfflineWorker } : {}),
     startSimWorker,
     startLayoutWorker,
     createImportWorker,
@@ -242,6 +244,7 @@ function root(): ReactNode {
       showState={params.showEditState}
       devReadouts={params.devReadouts}
       deferredPanelsUrl={deferredPanelsUrl}
+      offlinePreparation={container.get(OFFLINE_PREPARATION)}
     />
   );
 }

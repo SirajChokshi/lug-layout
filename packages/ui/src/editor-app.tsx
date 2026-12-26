@@ -18,6 +18,7 @@ import {
   type IBomService,
   type INoteEditSession,
   type IEditor,
+  type IOfflinePreparation,
   type IEditorCamera,
   type IEventDetails,
   type IUnderlayService,
@@ -193,6 +194,7 @@ interface EditorAppProps {
   readonly showState: boolean;
   readonly devReadouts: boolean;
   readonly deferredPanelsUrl: string | undefined;
+  readonly offlinePreparation?: IOfflinePreparation;
 }
 
 function setsAsArrays(_key: string, value: unknown): unknown {
@@ -453,6 +455,7 @@ function EditorShell({
   showState,
   devReadouts,
   deferredPanelsUrl,
+  offlinePreparation,
 }: EditorAppProps) {
   const snapshot = useShellSnapshot(editor);
   const refusedClicks = useRefusedClicks(editor);
@@ -481,7 +484,7 @@ function EditorShell({
   }, [editor]);
   useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
   const { picker, inputs: fileInputs } = useModelFilePicker(editor, clubLibrary);
-  const files = useFileCommands(editor, snapshot, starters, picker);
+  const files = useFileCommands(editor, snapshot, starters, picker, offlinePreparation);
   const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {

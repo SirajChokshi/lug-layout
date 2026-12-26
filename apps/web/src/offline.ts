@@ -38,13 +38,17 @@ function keepLaterResources(): void {
   }).observe({ type: "resource" });
 }
 
-async function register(): Promise<void> {
-  navigator.serviceWorker.addEventListener("controllerchange", keepSeenResources);
-  await navigator.serviceWorker.register(new URL("./offline-worker.ts", import.meta.url), {
+export function registerOfflineWorker(): Promise<ServiceWorkerRegistration> {
+  return navigator.serviceWorker.register(new URL("./offline-worker.ts", import.meta.url), {
     type: "module",
     scope: "/",
     updateViaCache: "none",
   });
+}
+
+async function register(): Promise<void> {
+  navigator.serviceWorker.addEventListener("controllerchange", keepSeenResources);
+  await registerOfflineWorker();
   (await navigator.serviceWorker.ready).active?.postMessage(OPENED, []);
   keepSeenResources();
 }

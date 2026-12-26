@@ -4,6 +4,7 @@ import {
   type FileCommandId,
   type IConfirmations,
   type IEditor,
+  type IOfflinePreparation,
   type IStarterWorlds,
   type ReportedWorldExport,
 } from "@brr/client";
@@ -28,6 +29,7 @@ import {
   openBlueBrickFile,
   openChosenFile,
 } from "./model-files.ts";
+import { OfflinePreparationDialog } from "./offline-preparation-dialog.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 import type { ShellSnapshot } from "./use-editor.ts";
 
@@ -137,6 +139,7 @@ export function useFileCommands(
   snapshot: ShellSnapshot,
   starters: IStarterWorlds,
   picker: ModelFilePicker,
+  offlinePreparation?: IOfflinePreparation,
 ): FileCommands {
   const confirmations = useConfirmations();
   const worldInput = useRef<HTMLInputElement>(null);
@@ -144,11 +147,13 @@ export function useFileCommands(
   const planInput = useRef<HTMLInputElement>(null);
   const [worlds, setWorlds] = useState<WorldsFocus | null>(null);
   const [versions, setVersions] = useState(false);
+  const [offline, setOffline] = useState(false);
   useUnloadGuard(snapshot.unsavedEdits);
   useStoredWorldCheck(editor);
   const closeDialog = useCallback(() => {
     setWorlds(null);
     setVersions(false);
+    setOffline(false);
   }, []);
 
   const run = useCallback(
@@ -165,6 +170,9 @@ export function useFileCommands(
         case "world-versions":
           void editor.keepStoredWorld();
           setVersions(true);
+          return;
+        case "prepare-offline":
+          setOffline(true);
           return;
         case "show-starters":
           starters.show();
@@ -293,10 +301,17 @@ export function useFileCommands(
         <WorldsDialog editor={editor} snapshot={snapshot} focus={worlds} onClose={closeDialog} />
       )}
       {versions && <VersionsDialog editor={editor} snapshot={snapshot} onClose={closeDialog} />}
+      {offline && offlinePreparation !== undefined && (
+        <OfflinePreparationDialog
+          editor={editor}
+          preparation={offlinePreparation}
+          onClose={closeDialog}
+        />
+      )}
     </>
   );
 
-  return { run, dialogOpen: worlds !== null || versions, closeDialog, elements };
+  return { run, dialogOpen: worlds !== null || versions || offline, closeDialog, elements };
 }
 
 const MINUTE_MS = 60_000;

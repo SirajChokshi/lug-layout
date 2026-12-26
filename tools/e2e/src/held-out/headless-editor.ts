@@ -303,6 +303,10 @@ class MemoryWorldRepository implements IWorldRepository {
     });
   }
 
+  peek(id: string): Promise<Decoded<StoredWorld>> {
+    return this.read(id);
+  }
+
   async read(id: string): Promise<Decoded<StoredWorld>> {
     const world = this.worlds.get(id);
     if (!world) return { ok: false, issues: [{ path: id, message: "is not stored" }] };
