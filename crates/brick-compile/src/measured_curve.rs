@@ -286,7 +286,7 @@ fn part_geometry<L: Library>(library: &L, part: &str) -> Result<PartGeometry, St
 
 fn median(values: &[f64]) -> f64 {
     let mut sorted = values.to_vec();
-    sorted.sort_by(|a, b| {
+    brick_math::sort_by(&mut sorted, |a, b| {
         (a - b)
             .partial_cmp(&0.0)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -396,7 +396,7 @@ fn clean_rings(geometry: &PartGeometry, centre: Point) -> Rings {
     let angle = relative_angles(geometry, centre);
     let span = max_of(&angle) - min_of(&angle);
     let mut order: Vec<usize> = (0..radius.len()).collect();
-    order.sort_by(|&a, &b| {
+    brick_math::sort_by(&mut order, |&a, &b| {
         (radius[a] - radius[b])
             .partial_cmp(&0.0)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -470,7 +470,7 @@ fn mirrored_radius(radii: &[f64]) -> (f64, usize) {
             midpoints.push((a + b) / 2.0);
         }
     }
-    midpoints.sort_by(|a, b| {
+    brick_math::sort_by(&mut midpoints, |a, b| {
         (a - b)
             .partial_cmp(&0.0)
             .unwrap_or(std::cmp::Ordering::Equal)

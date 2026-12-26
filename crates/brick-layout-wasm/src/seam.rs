@@ -4,7 +4,7 @@ use brick_layout::units::STUD_LDU;
 #[cfg(feature = "track")]
 use brick_layout::LatticePose;
 #[cfg(feature = "track")]
-use lug_engine::track::{EndGap, SeamEnd};
+use lug_engine::track::{EndGap, MissSource, SeamEnd};
 
 use crate::solver::{report, Aim, UNKNOWN};
 use crate::state::{State, BAD_POSE};
@@ -23,12 +23,18 @@ const ALONG: usize = 5;
 const ASIDE: usize = 6;
 #[cfg(feature = "track")]
 const PLATES: usize = 7;
+#[cfg(feature = "track")]
+const PINNED_MISS: u32 = 1 << 31;
+#[cfg(feature = "track")]
+const MISSED_COUNT: u32 = !PINNED_MISS;
 
 #[derive(Default)]
 pub struct Seam {
     joins: Vec<SeamJoins>,
     #[cfg(feature = "track")]
     ends: Vec<SeamEnd>,
+    #[cfg(feature = "track")]
+    pinned: Vec<u32>,
     #[cfg(feature = "track")]
     nearest: Vec<EndGap>,
     rows: Vec<[u32; SEAM_WORDS]>,
@@ -97,10 +103,21 @@ impl State {
             return;
         };
         let seam = &mut self.seam;
-        self.network.index.seam(held, pose, except, &mut seam.ends);
+        seam.pinned.clear();
+        seam.pinned.extend(
+            seam.joins
+                .iter()
+                .filter(|joins| joins.met > 0)
+                .map(|joins| joins.owner as u32),
+        );
+        self.network
+            .index
+            .seam(held, pose, except, &seam.pinned, &mut seam.ends);
         seam.nearest.clear();
         for k in 0..seam.ends.len() {
-            let SeamEnd { owner, gap, .. } = seam.ends[k];
+            let SeamEnd {
+                owner, gap, source, ..
+            } = seam.ends[k];
             let at = seam.row_of(owner);
             seam.nearest.resize(seam.rows.len(), EndGap::default());
             let row = &mut seam.rows[at];
@@ -108,9 +125,14 @@ impl State {
                 row[JOINED] += 1;
                 continue;
             };
-            row[MISSED] += 1;
-            if row[MISSED] == 1 || gap.nearer_than(seam.nearest[at]) {
+            let missed = (row[MISSED] & MISSED_COUNT) + 1;
+            row[MISSED] = (row[MISSED] & PINNED_MISS) | missed;
+            if missed == 1 || gap.nearer_than(seam.nearest[at]) {
                 seam.nearest[at] = gap;
+                row[MISSED] = match source {
+                    MissSource::Near => missed,
+                    MissSource::Pinned => missed | PINNED_MISS,
+                };
                 row[ALONG] = ldu(gap.along);
                 row[ASIDE] = ldu(gap.aside);
                 row[PLATES] = gap.plates as u32;

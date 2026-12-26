@@ -165,6 +165,8 @@ jobs:
         run: pnpm --filter @brr/asset-pipeline inventory-errata --check
       - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline assembly-compositions --check
+      - if: ${{ matrix.part == 'pipeline' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false') }}
+        run: pnpm --filter @brr/asset-pipeline omr-shapes --check
       - if: ${{ matrix.part == 'code' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false') }}
         run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
       - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}
@@ -382,7 +384,7 @@ jobs:
           - part: end-faces
             phases: end-faces,moves
           - part: seats
-            phases: seats
+            phases: seats,pins
             glyph-parity: true
     steps:
       - uses: actions/checkout@v4
@@ -413,7 +415,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.shadow-patches }}
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') }}
-        name: Restore the pinned records the seats phase reads, which it computes and checks against the pin itself on a miss
+        name: Restore the pinned records the seats and pins phases read, which the run computes and checks against the pin itself on a miss
         uses: actions/cache/restore@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors

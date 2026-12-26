@@ -1,5 +1,5 @@
 use crate::technic_fit::{
-    first_other_axis, items_overlap, second_other_axis, PosedItem, TechnicSet, Waiver, BOX_INTS,
+    first_other_axis, items_fit, second_other_axis, Fit, PosedItem, TechnicSet, Waiver, BOX_INTS,
 };
 use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 use crate::volume::{VolumePose, ZoneCover};
@@ -23,6 +23,7 @@ pub struct Engagement {
     pub from: f64,
     pub to: f64,
     pub radius: f64,
+    pub whole_parts: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,6 +35,21 @@ pub struct MateRow {
     pub male: bool,
     pub engaged: Option<Engagement>,
     pub whole: bool,
+    pub slanted: Option<SlantedJoint>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlantedJoint {
+    pub at: [f64; AXES],
+    pub axis: [f64; AXES],
+    pub held_shape: u32,
+    pub held_gender: u8,
+    pub shape: u32,
+    pub gender: u8,
+    pub radius: f64,
+    pub reach: f64,
+    pub held_local: [f64; AXES],
+    pub placed_local: [f64; AXES],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -130,6 +146,7 @@ struct Zone {
     region: [f64; BOX_INTS],
     rising: Rising,
     whole: bool,
+    slanted: bool,
 }
 
 impl Zone {
@@ -182,6 +199,9 @@ fn cut_to_engagement(engaged: &Engagement, region: &mut [f64; BOX_INTS]) -> bool
 }
 
 fn waiver_of(engaged: &Engagement) -> Option<Waiver> {
+    if engaged.whole_parts {
+        return None;
+    }
     let on_whole_line = engaged.u % SIXTEENTHS == 0.0 && engaged.v % SIXTEENTHS == 0.0;
     on_whole_line.then(|| Waiver {
         axis: engaged.along as u8,
@@ -193,7 +213,10 @@ fn waiver_of(engaged: &Engagement) -> Option<Waiver> {
 }
 
 fn rising_of(row: &MateRow) -> Rising {
-    let Some(engaged) = row.engaged.filter(|engaged| engaged.along == Y) else {
+    let Some(engaged) = row
+        .engaged
+        .filter(|engaged| engaged.along == Y && !engaged.whole_parts)
+    else {
         return Rising::No;
     };
     let r = engaged.radius;
@@ -217,6 +240,15 @@ pub struct MateZones {
     zones: Vec<Zone>,
     zone_of_joint: Vec<i32>,
     waivers: Vec<Waiver>,
+    solid_verdicts: Vec<(i32, i32, i32, bool)>,
+    solid_scene: Option<crate::slanted_solids::SolidScene>,
+}
+
+fn padded(region: &mut [f64; BOX_INTS]) {
+    for k in 0..AXES {
+        region[k] -= CELL_SIXTEENTHS;
+        region[AXES + k] += CELL_SIXTEENTHS;
+    }
 }
 
 impl MateZones {
@@ -228,6 +260,7 @@ impl MateZones {
         placed: impl Fn(i32) -> Option<PosedParts<'a>>,
     ) -> usize {
         self.zones.clear();
+        self.solid_verdicts.clear();
         self.zone_of_joint.clear();
         self.zone_of_joint.resize(joints, NO_ZONE);
         let mut region = [0.0; BOX_INTS];
@@ -258,6 +291,17 @@ impl MateZones {
         self.zones.len()
     }
 
+    pub fn settle_solids(&mut self, scene: Option<crate::slanted_solids::SolidScene>) {
+        self.solid_verdicts.clear();
+        self.solid_scene = scene;
+    }
+
+    fn solid_clear(&mut self, owner: i32, own: i32, theirs: i32) -> bool {
+        self.solid_scene
+            .as_mut()
+            .is_some_and(|scene| scene.clear(owner, own, theirs))
+    }
+
     fn zone_of(
         &mut self,
         row: &MateRow,
@@ -267,9 +311,37 @@ impl MateZones {
     ) {
         let own_box = held.posed_box(row.instance);
         if !intersect(&own_box, &other.posed_box(row.partner_instance), region) {
-            return;
+            if row.slanted.is_none() {
+                return;
+            }
+            *region = own_box;
         }
-        if let Some(engaged) = &row.engaged {
+        if row.slanted.is_some() {
+            padded(region);
+            for mine in 0..held.boxes.len() as i32 {
+                let mine_box = held.posed_box(mine);
+                for theirs in 0..other.boxes.len() as i32 {
+                    if mine == row.instance && theirs == row.partner_instance {
+                        continue;
+                    }
+                    let theirs_box = other.posed_box(theirs);
+                    let mut shared = [0.0; BOX_INTS];
+                    if !intersect(&mine_box, &theirs_box, &mut shared) {
+                        continue;
+                    }
+                    padded(&mut shared);
+                    self.add_zone(
+                        &MateRow {
+                            instance: mine,
+                            partner_instance: theirs,
+                            ..*row
+                        },
+                        shared,
+                    );
+                }
+            }
+        }
+        if let Some(engaged) = row.engaged.as_ref().filter(|engaged| !engaged.whole_parts) {
             if !cut_to_engagement(engaged, region) {
                 return;
             }
@@ -299,6 +371,7 @@ impl MateZones {
             region,
             rising: rising_of(row),
             whole: row.whole,
+            slanted: row.slanted.is_some(),
         };
         zone.cover_cells();
         self.zones.push(zone);
@@ -359,6 +432,11 @@ impl MateZones {
         if !mated {
             return self.beside_rising_peg(owner, own, theirs, &region);
         }
+        if self.zones.iter().any(|zone| {
+            zone.slanted && zone.partner == owner && zone.own == own && zone.theirs == theirs
+        }) {
+            return self.solid_clear(owner, own, theirs);
+        }
         let (Some(own_item), Some(their_item)) =
             (held.technic.item_of(own), other.technic.item_of(theirs))
         else {
@@ -367,11 +445,16 @@ impl MateZones {
         if whole {
             return contained;
         }
-        !items_overlap(
+        let fit = items_fit(
             &PosedItem::new(held.technic, own_item, held.pose),
             &PosedItem::new(other.technic, their_item, other.pose),
             &self.waivers,
-        )
+        );
+        match fit {
+            Fit::Clear => true,
+            Fit::Overlaps => false,
+            Fit::NoBoreOnTheShaftsLine => contained,
+        }
     }
 
     fn beside_rising_peg(
@@ -403,6 +486,7 @@ impl MateZones {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::technic_fit::{Feature, TechnicKind};
 
     const LDU: i32 = SIXTEENTHS_PER_LDU;
     const NONE: TechnicSet = TechnicSet {
@@ -441,8 +525,10 @@ mod tests {
                 from: f64::from(-4 * LDU),
                 to: 0.0,
                 radius: f64::from(6 * LDU),
+                whole_parts: false,
             }),
             whole: false,
+            slanted: None,
         }
     }
 
@@ -538,5 +624,67 @@ mod tests {
         assert!(zones.excused(7, 1, 0, &beside, held, below));
         assert!(!zones.excused(7, 1, 0, &on_peg, held, below));
         assert!(!zones.excused(7, 0, 1, &beside, held, below));
+    }
+
+    fn beam_with_one_recorded_bore_at(at_v: i32) -> TechnicSet {
+        TechnicSet {
+            item_of_instance: vec![0],
+            kind: vec![TechnicKind::Hole],
+            boxes: vec![brick()],
+            feature_start: vec![0, 1],
+            features: vec![Feature {
+                axis: 1,
+                at_u: 10,
+                at_v,
+                from: 0,
+                bins: 24,
+                radius_start: 0,
+            }],
+            radii: vec![4 * LDU; 24],
+        }
+    }
+
+    fn axle_down_the_mate() -> TechnicSet {
+        TechnicSet {
+            kind: vec![TechnicKind::Shaft],
+            features: vec![Feature {
+                axis: 1,
+                at_u: 10,
+                at_v: 10,
+                from: -24,
+                bins: 48,
+                radius_start: 0,
+            }],
+            radii: vec![6 * LDU; 48],
+            ..beam_with_one_recorded_bore_at(10)
+        }
+    }
+
+    #[test]
+    fn a_mated_shaft_off_every_recorded_bore_is_judged_by_its_mate_zone_and_one_in_a_bore_by_the_bore(
+    ) {
+        let boxes = [brick()];
+        let axle = axle_down_the_mate();
+        let held = PosedParts {
+            boxes: &boxes,
+            technic: &axle,
+            pose: at(0, 0, 0),
+        };
+        let inside = [0, -4 * LDU, 0, 20 * LDU, 0, 20 * LDU];
+        let above = [0, -4 * LDU, 0, 20 * LDU, 2 * LDU, 20 * LDU];
+        let excused = |bore_at: i32, region: &[i32; BOX_INTS]| {
+            let beam = beam_with_one_recorded_bore_at(bore_at);
+            let below = PosedParts {
+                boxes: &boxes,
+                technic: &beam,
+                pose: at(0, 0, -3),
+            };
+            let mut zones = MateZones::default();
+            zones.collect(&[stud_row(7, 0, 10, false)], 1, held, |_| Some(below));
+            zones.excused(7, 0, 0, region, held, below)
+        };
+        assert!(excused(15, &inside));
+        assert!(!excused(15, &above));
+        assert!(!excused(10, &inside));
     }
 }

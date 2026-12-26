@@ -33,7 +33,7 @@ class RecordingBackend implements ISceneBackend {
   failure: Error | null = null;
   holdGpu = false;
   gpuMs: (wait: number) => number = () => 0;
-  readonly resizes: Array<readonly [number, number]> = [];
+  readonly resizes: Array<readonly [number, number, number | undefined]> = [];
   readonly forcedTiers: Array<ChunkTier | null> = [];
   private gpuWaits = 0;
   private readonly heldGpu: Array<() => void> = [];
@@ -52,6 +52,7 @@ class RecordingBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -72,8 +73,8 @@ class RecordingBackend implements ISceneBackend {
   rayThrough(): void {}
   rayThroughNdc(): void {}
   setView(): void {}
-  resize(width: number, height: number): void {
-    this.resizes.push([width, height]);
+  resize(width: number, height: number, pixelRatio?: number): void {
+    this.resizes.push([width, height, pixelRatio]);
   }
   renderFrame(out: FrameStats): void {
     if (this.failure) throw this.failure;
@@ -131,9 +132,10 @@ function preparedLoop() {
   const publishedStats: Array<EditorStats | null> = [];
   loop.subscribeStats(() => publishedStats.push(loop.stats()));
   const canvas: Canvas = { clientWidth: START_WIDTH_PX, clientHeight: START_HEIGHT_PX };
+  const screen = { pixelRatio: 1 };
   const failures: unknown[] = [];
   const start = (): void =>
-    loop.start(canvas as unknown as HTMLCanvasElement, (error) => failures.push(error));
+    loop.start(canvas as unknown as HTMLCanvasElement, screen, (error) => failures.push(error));
   const isScheduled = (): boolean => scheduled !== null;
   const frame = (): void => {
     const callback = scheduled;
@@ -149,6 +151,7 @@ function preparedLoop() {
     loop,
     backend,
     canvas,
+    screen,
     published,
     publishedStats,
     failures,
@@ -369,8 +372,8 @@ describe("editor frame loop", () => {
     });
   });
 
-  it("resizes the backend at start, then only when the canvas's CSS size changes", async () => {
-    const { backend, canvas, start, settledFrame } = preparedLoop();
+  it("resizes the backend at start, then only when the canvas's CSS size or the screen's pixel ratio changes", async () => {
+    const { backend, canvas, screen, start, settledFrame } = preparedLoop();
     canvas.clientWidth = 0;
     canvas.clientHeight = 0;
     start();
@@ -382,9 +385,14 @@ describe("editor frame loop", () => {
     await settledFrame();
     await settledFrame();
 
+    screen.pixelRatio = 2;
+    await settledFrame();
+    await settledFrame();
+
     expect(backend.resizes).toEqual([
-      [0, 0],
-      [800, 600],
+      [0, 0, 1],
+      [800, 600, 1],
+      [800, 600, 2],
     ]);
   });
 

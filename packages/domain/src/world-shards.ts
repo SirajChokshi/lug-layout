@@ -67,8 +67,13 @@ export interface ShardChange {
   readonly drop: ReadonlyArray<SuperChunk>;
 }
 
+const NOT_CONFIRMED: ReadonlyMap<string, string> = new Map();
+
 export class DirtyShards {
   private readonly dirty = new Map<string, SuperChunk>();
+  private readonly forced = new Set<string>();
+  private readonly stored = new Map<string, string>();
+  private readonly saving = new Map<ShardChange, ReadonlyMap<string, string>>();
 
   get size(): number {
     return this.dirty.size;
@@ -76,20 +81,44 @@ export class DirtyShards {
 
   clear(): void {
     this.dirty.clear();
+    this.forced.clear();
+    this.forgetStored();
+  }
+
+  forgetStored(): void {
+    this.stored.clear();
+    this.distrustSaves();
+  }
+
+  private distrustSaves(): void {
+    for (const change of this.saving.keys()) this.saving.set(change, NOT_CONFIRMED);
+  }
+
+  accept(change: ShardChange): void {
+    for (const [name, text] of this.saving.get(change) ?? NOT_CONFIRMED) {
+      this.stored.set(name, text);
+    }
+    this.saving.delete(change);
   }
 
   restore(change: ShardChange): void {
-    for (const shard of change.put) this.dirty.set(shardName(shard.superChunk), shard.superChunk);
-    for (const superChunk of change.drop) this.dirty.set(shardName(superChunk), superChunk);
+    this.saving.delete(change);
+    this.touchShards(change.put.map((shard) => shard.superChunk));
+    this.touchShards(change.drop);
   }
 
   touch(x: number, z: number): void {
-    const superChunk = superChunkOf(x, z);
-    this.dirty.set(shardName(superChunk), superChunk);
+    this.force(superChunkOf(x, z));
   }
 
   touchShards(superChunks: Iterable<SuperChunk>): void {
-    for (const superChunk of superChunks) this.dirty.set(shardName(superChunk), superChunk);
+    for (const superChunk of superChunks) this.force(superChunk);
+  }
+
+  private force(superChunk: SuperChunk): void {
+    const name = shardName(superChunk);
+    this.dirty.set(name, superChunk);
+    this.forced.add(name);
   }
 
   touchTrack(track: ReadonlyArray<TrackRecordV2>): void {
@@ -113,7 +142,7 @@ export class DirtyShards {
     unresolved: ReadonlyArray<PlacementRecordV2> = [],
   ): ShardChange {
     const names = new Set(this.dirty.keys());
-    const put = worldShards(
+    const held = worldShards(
       [
         ...worldPlacements(world, refs, names),
         ...unresolved.filter((placement) =>
@@ -122,13 +151,26 @@ export class DirtyShards {
       ],
       track.filter((piece) => names.has(shardName(superChunkOfTrack(piece.position)))),
     );
-    for (const shard of put) names.delete(shardName(shard.superChunk));
-    const drop = [...names].flatMap((name) => {
-      const superChunk = this.dirty.get(name);
-      return superChunk ? [superChunk] : [];
+    const texts = new Map<string, string>();
+    const put = held.filter((shard) => {
+      const name = shardName(shard.superChunk);
+      const text = JSON.stringify(shard);
+      names.delete(name);
+      if (!this.forced.has(name) && this.stored.get(name) === text) return false;
+      texts.set(name, text);
+      return true;
     });
+    const drop = [...this.dirty].flatMap(([name, superChunk]) =>
+      names.has(name) ? [superChunk] : [],
+    );
+    for (const name of [...texts.keys(), ...names]) this.stored.delete(name);
     this.dirty.clear();
-    return { put, drop };
+    this.forced.clear();
+    const change = { put, drop };
+    const overlaps = this.saving.size > 0;
+    if (overlaps) this.distrustSaves();
+    this.saving.set(change, overlaps ? NOT_CONFIRMED : texts);
+    return change;
   }
 }
 

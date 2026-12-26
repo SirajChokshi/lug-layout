@@ -229,6 +229,40 @@ function PositionField({
   );
 }
 
+function OpacityField({
+  opacity,
+  onChange,
+}: {
+  readonly opacity: number;
+  readonly onChange: (opacity: number) => Promise<void>;
+}) {
+  const latestChange = useRef(0);
+  const [unsettled, setUnsettled] = useState<number | null>(null);
+  const shown = unsettled ?? opacity;
+  return (
+    <label className="underlay-opacity">
+      Opacity
+      <input
+        type="range"
+        name="underlay-opacity"
+        min="0"
+        max="100"
+        step="5"
+        value={shown}
+        onChange={(event) => {
+          const change = ++latestChange.current;
+          const next = Number(event.target.value);
+          setUnsettled(next);
+          void onChange(next).finally(() => {
+            if (change === latestChange.current) setUnsettled(null);
+          });
+        }}
+      />
+      {shown}%
+    </label>
+  );
+}
+
 function UnderlayFields({
   view,
   readOnly,
@@ -236,7 +270,7 @@ function UnderlayFields({
 }: {
   readonly view: UnderlayView;
   readonly readOnly: boolean;
-  readonly edit: (patch: UnderlayPatch) => void;
+  readonly edit: (patch: UnderlayPatch) => Promise<void>;
 }) {
   const { record } = view;
   return (
@@ -250,34 +284,22 @@ function UnderlayFields({
           label="First point x"
           name="underlay-x"
           ldu={record.x}
-          onCommit={(x) => edit({ x })}
+          onCommit={(x) => void edit({ x })}
         />
         <PositionField
           label="First point z"
           name="underlay-z"
           ldu={record.z}
-          onCommit={(z) => edit({ z })}
+          onCommit={(z) => void edit({ z })}
         />
       </fieldset>
-      <label className="underlay-opacity">
-        Opacity
-        <input
-          type="range"
-          name="underlay-opacity"
-          min="0"
-          max="100"
-          step="5"
-          value={record.opacity}
-          onChange={(event) => edit({ opacity: Number(event.target.value) })}
-        />
-        {record.opacity}%
-      </label>
+      <OpacityField opacity={record.opacity} onChange={(opacity) => edit({ opacity })} />
       <label className="underlay-lock">
         <input
           type="checkbox"
           name="underlay-locked"
           checked={record.locked}
-          onChange={(event) => edit({ locked: event.target.checked })}
+          onChange={(event) => void edit({ locked: event.target.checked })}
         />
         Locked: it can't be moved, rescaled, replaced or removed
       </label>
@@ -299,13 +321,13 @@ export function UnderlaySection({
 }) {
   const view = useUnderlayView(underlay);
   const input = useRef<HTMLInputElement>(null);
+  const latestPick = useRef(0);
   const [picked, setPicked] = useState<PickedImage | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const report = (issues: ReadonlyArray<Issue>): void =>
     setProblem(issues.length === 0 ? null : issues.map((issue) => issue.message).join("; "));
-  const edit = (patch: UnderlayPatch, file?: PickedImage["file"]): void => {
-    void underlay.edit(patch, file).then(report);
-  };
+  const edit = (patch: UnderlayPatch, file?: PickedImage["file"]): Promise<void> =>
+    underlay.edit(patch, file).then(report);
   const close = (): void => {
     if (picked) URL.revokeObjectURL(picked.imageUrl);
     setPicked(null);
@@ -314,13 +336,21 @@ export function UnderlaySection({
     const field = event.currentTarget;
     const file = field.files?.[0];
     if (!file) return;
+    const pick = ++latestPick.current;
     void file
       .arrayBuffer()
       .then(async (buffer) => {
         const chosen = { name: file.name, bytes: new Uint8Array(buffer) };
         const issue = await underlay.imageIssue(chosen);
+        if (pick !== latestPick.current) return;
         setProblem(issue);
         if (issue === null) setPicked({ imageUrl: URL.createObjectURL(file), file: chosen });
+      })
+      .catch(() => {
+        if (pick !== latestPick.current) return;
+        setProblem(
+          `${file.name} couldn't be read: check it's still on this device, then try again`,
+        );
       })
       .finally(() => {
         field.value = "";
@@ -356,7 +386,10 @@ export function UnderlaySection({
             type="button"
             data-action="rescale-underlay"
             disabled={locked}
-            onClick={() => setPicked({ imageUrl: URL.createObjectURL(view.image) })}
+            onClick={() => {
+              latestPick.current++;
+              setPicked({ imageUrl: URL.createObjectURL(view.image) });
+            }}
           >
             Rescale
           </button>
@@ -391,7 +424,7 @@ export function UnderlaySection({
           initial={picked.file || !view ? null : view.record}
           onApply={({ from, to, distanceMm }) => {
             close();
-            edit({ from, to, distanceMm }, picked.file);
+            void edit({ from, to, distanceMm }, picked.file);
           }}
           onCancel={close}
           onUnreadable={() => {

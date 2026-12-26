@@ -38,6 +38,7 @@ export class SwitchRoutes implements ISwitchRoutes {
   private detach: (() => void) | null = null;
   private rails: RailTrack | null = null;
   private states = new Uint8Array(0);
+  private layers = 0;
   private current: SwitchRoutesView = NO_ROUTES;
 
   constructor(
@@ -103,15 +104,19 @@ export class SwitchRoutes implements ISwitchRoutes {
     if (play.status !== "running" || play.switches.length !== rails.switchStates.length) {
       return rails.switchStates;
     }
-    return play.switches.map((view) => (view.diverging ? 1 : 0));
+    return play.switches.map((view) => view.leg);
   }
 
   private compute(): boolean {
     const rails = this.yard.rails();
     const states = rails ? this.liveStates(rails) : [];
-    if (rails === this.rails && sameStates(this.states, states)) return false;
+    const layers = rails ? rails.layersRevision() : 0;
+    if (rails === this.rails && sameStates(this.states, states) && layers === this.layers) {
+      return false;
+    }
     this.rails = rails;
     this.states = Uint8Array.from(states);
+    this.layers = layers;
     if (!rails) {
       this.current = NO_ROUTES;
       return true;
@@ -119,12 +124,14 @@ export class SwitchRoutes implements ISwitchRoutes {
     const { spans, points } = rails.switchLegs();
     this.current = {
       points: points.length / SWITCH_LEG_POINT_FLOATS,
-      legs: spans.map((span) => ({
-        ...span,
-        set:
-          span.leg ===
-          setLegOf(this.states[span.switchIndex] ?? 0, rails.legCount(span.switchIndex)),
-      })),
+      legs: spans
+        .filter((span) => !rails.switchHidden(span.switchIndex))
+        .map((span) => ({
+          ...span,
+          set:
+            span.leg ===
+            setLegOf(this.states[span.switchIndex] ?? 0, rails.legCount(span.switchIndex)),
+        })),
     };
     return true;
   }

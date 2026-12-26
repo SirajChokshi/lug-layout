@@ -11,6 +11,7 @@ import {
   CompilerTrackGeometry,
   CompilerWheelsetRides,
   ImportedTrackParts,
+  MeasuredPierCourses,
   StudioRead,
   type TrackGeometryQuery,
 } from "../bundle/index.ts";
@@ -32,4 +33,5 @@ export const CompilerReplies = {
 
 export const TrackGeometryResults = {
   "import-pieces": ImportedTrackParts,
+  "pier-courses": MeasuredPierCourses,
 } as const satisfies Partial<Readonly<Record<TrackGeometryQuery["op"], v.GenericSchema>>>;

@@ -12,6 +12,7 @@ import {
   type ImportedFile,
   type KitIndexEntry,
   type PlacementRecordV1,
+  type StationsFileV1,
   type WorldArchive,
   type WorldHeader,
 } from "@brr/schema/world";
@@ -31,6 +32,7 @@ import {
   IndexedDbWorldRepository,
   WORLD_DATABASE_VERSION,
   WorldNotStored,
+  WorldSavedElsewhere,
   worldDatabaseName,
 } from "./world-repository.ts";
 import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
@@ -298,6 +300,40 @@ function repositoryOn(factory: IDBFactory) {
   return container.get(WORLD_REPOSITORY);
 }
 
+it("lets a world be saved again after a delete stopped before removing it, and finishes one that was already recorded as deleted", async () => {
+  const factory = new IDBFactory();
+  const deleting = repositoryOn(factory);
+  const unmarked = await deleting.create(HEADER, [], []);
+  const world = await openDatabase(
+    factory,
+    worldDatabaseName(unmarked.id),
+    [{ name: "manifest" }, { name: "shards" }, { name: "sheet-sets" }],
+    WORLD_DATABASE_VERSION,
+  );
+  const transaction = world.transaction("manifest", "readwrite");
+  transaction.objectStore("manifest").put(true, "removing");
+  await transactionDone(transaction);
+  world.close();
+  const later = repositoryOn(factory);
+  const reopened = await later.read(unmarked.id);
+  await later.save(unmarked.id, {
+    header: { ...HEADER, name: "kept" },
+    put: [],
+    drop: [],
+    ...NO_NOTES,
+  });
+  const recorded = await deleting.create(HEADER, [], []);
+  await deleting.tombstone(recorded.id);
+  const afterRemoval = await repositoryOn(factory).read(recorded.id);
+  const saved = await later.read(unmarked.id);
+  expect({
+    reopened: reopened.ok,
+    saved: saved.ok ? saved.value.manifest.name : null,
+    afterRemoval: afterRemoval.ok,
+    listed: (await later.list()).map((entry) => entry.id),
+  }).toEqual({ reopened: true, saved: "kept", afterRemoval: false, listed: [unmarked.id] });
+});
+
 it("refuses a change to a world whose stored copy is gone, writing nothing and creating no database, and restores the whole world under its id only while nothing is stored there", async () => {
   const factory = new IDBFactory();
   const worlds = repositoryOn(factory);
@@ -328,7 +364,7 @@ it("refuses a change to a world whose stored copy is gone, writing nothing and c
     afterRefusal,
     restored: restored.ok ? restored.value.shards.length : restored.issues,
   }).toEqual({ createdOnRefusal: false, afterRefusal: [], restored: 2 });
-  await expect(overwrite).rejects.toThrow(`world ${id} is stored already`);
+  await expect(overwrite).rejects.toBeInstanceOf(WorldSavedElsewhere);
   const kept = await worlds.read(id);
   expect(kept.ok ? kept.value.shards.length : kept.issues).toBe(2);
 });
@@ -844,6 +880,74 @@ it("lists the world saved last first when saves share a millisecond, as New worl
   });
 });
 
+it("keeps a newer stations file's stored text byte for byte when the world is saved", async () => {
+  const factory = new IDBFactory();
+  const worlds = repositoryOn(factory);
+  const newerText = '{\n  "format": "brr.stations",\n  "schemaVersion": 2,\n  "stations": []\n}';
+  const newer = { keptStations: newerText, schemaVersion: 2 };
+  const { id } = await worlds.create(HEADER, [], [], newer);
+  const read = await worlds.read(id);
+  await worlds.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES, stations: null });
+  const afterSave = await storedShardTexts(factory, id);
+  const reread = await worlds.read(id);
+
+  expect(read.ok && read.value.stations).toEqual(newer);
+  expect(afterSave.filter((text) => text.includes("brr.stations"))).toEqual([newerText]);
+  expect(reread.ok && reread.value.stations).toEqual(newer);
+});
+
+it("refuses to save a tab's stations over stations another tab saved since it read the world, and keeps them through that tab's other saves", async () => {
+  const factory = new IDBFactory();
+  const tab = repositoryOn(factory);
+  const otherTab = repositoryOn(factory);
+  const { id } = await tab.create(HEADER, [], []);
+  await tab.read(id);
+  await otherTab.read(id);
+  const saved: StationsFileV1 = {
+    format: "brr.stations",
+    schemaVersion: 1,
+    nextId: 2,
+    stations: [],
+  };
+  await otherTab.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES, stations: saved });
+
+  const overwrite = tab.save(id, {
+    header: HEADER,
+    put: [],
+    drop: [],
+    ...NO_NOTES,
+    stations: { ...saved, nextId: 5 },
+  });
+  await expect(overwrite).rejects.toBeInstanceOf(WorldSavedElsewhere);
+  await tab.save(id, { header: HEADER, put: [], drop: [], ...NO_NOTES });
+  const kept = await tab.read(id);
+
+  expect(kept.ok && kept.value.stations).toEqual(saved);
+});
+
+it("restores a world over its stored copy only when that copy holds the same stations, refusing rather than dropping them", async () => {
+  const worlds = repositoryOn(new IDBFactory());
+  const stations: StationsFileV1 = {
+    format: "brr.stations",
+    schemaVersion: 1,
+    nextId: 2,
+    stations: [],
+  };
+  const withoutStations = await worlds.create(HEADER, [], []);
+  const withStations = await worlds.create(HEADER, [], [], stations);
+
+  const overStationless = worlds.restore(withoutStations.id, HEADER, [], [], stations);
+  await expect(overStationless).rejects.toBeInstanceOf(WorldSavedElsewhere);
+  await worlds.restore(withStations.id, HEADER, [], [], stations);
+  const stationless = await worlds.read(withoutStations.id);
+  const kept = await worlds.read(withStations.id);
+
+  expect({
+    stationless: stationless.ok && stationless.value.stations,
+    kept: kept.ok && kept.value.stations,
+  }).toEqual({ stationless: undefined, kept: stations });
+});
+
 it("keeps each named version of a world as it was saved through later edits, deletes one on request, and drops them with their world", async () => {
   const factory = new IDBFactory();
   const worlds = repositoryOn(factory);
@@ -902,4 +1006,38 @@ it("refuses a version past the most a world keeps until one is deleted", async (
   expect(await worlds.versions(id)).toHaveLength(20);
   await worlds.removeVersion(id, 7);
   expect((await worlds.saveVersion(id, "One more")).name).toBe("One more");
+});
+
+it("keeps a world's named versions when deleting its database fails and the delete is rolled back", async () => {
+  const real = new IDBFactory();
+  let refused: string | null = null;
+  const factory = new Proxy(real, {
+    get(target, key) {
+      if (key === "deleteDatabase") {
+        return (name: string) => {
+          if (name === refused) throw new Error("the disk refused the delete");
+          return target.deleteDatabase(name);
+        };
+      }
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  await worlds.saveVersion(id, "before the refit");
+
+  refused = worldDatabaseName(id);
+  await worlds.tombstone(id);
+  const removal = worlds.remove(id);
+  await expect(removal).rejects.toThrow("the disk refused the delete");
+  await worlds.untombstone(id);
+  refused = null;
+
+  const kept = await worlds.read(id);
+  expect({
+    kept: kept.ok,
+    listed: (await worlds.list()).map((entry) => entry.id),
+    versions: (await worlds.versions(id)).map((version) => version.name),
+  }).toEqual({ kept: true, listed: [id], versions: ["before the refit"] });
 });

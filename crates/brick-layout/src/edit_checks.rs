@@ -1,3 +1,4 @@
+use brick_connect::SnapShape;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bodies::BodyWorld;
@@ -240,6 +241,7 @@ pub struct EditChecks {
     holders: Vec<u32>,
     stud_rest: StudRest,
     stud_holders: Vec<i32>,
+    slanted_holders: Vec<i32>,
     nodes: Vec<u32>,
     partners: Vec<i32>,
 }
@@ -249,6 +251,7 @@ pub struct EditWorlds<'a> {
     pub rests: &'a mut RestFaces,
     pub bodies: &'a BodyWorld,
     pub joints: &'a mut dyn Joints,
+    pub shapes: &'a [SnapShape],
 }
 
 #[derive(Default, Clone, Copy)]
@@ -379,6 +382,14 @@ impl EditChecks {
             if seen.count == 0 && rest != Rest::Rests {
                 continue;
             }
+            self.stud_top_holders(worlds, other);
+            if self
+                .stud_holders
+                .iter()
+                .any(|holder| !self.removed.contains(holder))
+            {
+                continue;
+            }
             rests_on_removed |= rest == Rest::Rests;
             self.kept.push(other);
         }
@@ -465,6 +476,21 @@ impl EditChecks {
         Ok(seen.holding)
     }
 
+    fn stud_top_holders(&mut self, worlds: &EditWorlds<'_>, owner: i32) {
+        self.stud_holders.clear();
+        if let (Some(volumes), Some((surface, pose))) = (
+            worlds.bodies.local_volumes(owner),
+            worlds.solver.stud_surface(owner),
+        ) {
+            self.stud_rest.holders(
+                &*worlds.solver,
+                owner,
+                (surface, volumes, pose),
+                &mut self.stud_holders,
+            );
+        }
+    }
+
     pub fn support(
         &mut self,
         worlds: &mut EditWorlds<'_>,
@@ -496,22 +522,22 @@ impl EditChecks {
                         self.nodes.push(holder);
                     }
                 }
-                if let (Some(volumes), Some((surface, pose))) = (
-                    worlds.bodies.local_volumes(owner),
-                    worlds.solver.stud_surface(owner),
-                ) {
-                    self.stud_rest.holders(
-                        &*worlds.solver,
-                        owner,
-                        (surface, volumes, pose),
-                        &mut self.stud_holders,
-                    );
-                    for &holder in &self.stud_holders {
-                        if !worlds.bodies.holds(holder) {
-                            rooted = true;
-                        } else {
-                            self.nodes.push(holder as u32);
-                        }
+                self.stud_top_holders(worlds, owner);
+                for &holder in &self.stud_holders {
+                    if !worlds.bodies.holds(holder) {
+                        rooted = true;
+                    } else {
+                        self.nodes.push(holder as u32);
+                    }
+                }
+                worlds
+                    .bodies
+                    .slanted_holders_into(owner, worlds.shapes, &mut self.slanted_holders);
+                for &holder in &self.slanted_holders {
+                    if !worlds.bodies.holds(holder) {
+                        rooted = true;
+                    } else if !self.nodes.contains(&(holder as u32)) {
+                        self.nodes.push(holder as u32);
                     }
                 }
             }

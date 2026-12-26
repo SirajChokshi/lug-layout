@@ -10,6 +10,7 @@ import {
   LibraryConnectorStore,
   UNCOUNTED_FILES,
   PartFileCount,
+  VerifiedFiles,
   LibraryListing,
   RecordPrefetch,
   PlanGlyphCache,
@@ -47,6 +48,7 @@ import { inject, injectable } from "inversify";
 import type { IBakeHelperRegistry } from "./bake-helper-registry.ts";
 import type { IHeldWrites } from "./held-writes.ts";
 import type { ICompilerLoader } from "./compiler-loader.ts";
+import { BUNDLE_CONNECTORS_KEY, keptFetch } from "./kept-library-fetch.ts";
 import {
   BAKE_HELPER_REGISTRY,
   BAKE_WRITES,
@@ -55,6 +57,8 @@ import {
   LDRAW_MIRROR_FACTORY,
   MODEL_IMPORT_ENGINE_FACTORY,
 } from "./tokens.ts";
+
+const utf8 = new TextDecoder();
 
 export interface IImportWorkerService {
   run(
@@ -122,12 +126,13 @@ export class ImportWorkerService implements IImportWorkerService {
     ]);
     let records = this.connectorStores.get(key);
     if (records === undefined) {
-      const read = async (path: string): Promise<unknown> => {
-        const url = new URL(path, base);
-        const response = await this.countedFetch(url.href);
-        if (!response.ok) throw new Error(`GET ${url.href} failed with ${response.status}`);
-        return response.json();
-      };
+      const files = new VerifiedFiles(
+        base.href,
+        keptFetch(this.countedFetch, this.assetCache, BUNDLE_CONNECTORS_KEY),
+        this.assetCache,
+      );
+      const read = async (path: string): Promise<unknown> =>
+        JSON.parse(utf8.decode(await files.kept(path)));
       records = new ConnectorRecords(
         connectorPacks === undefined ? read : packedConnectorJson(read, connectorPacks),
         request.connectorIndexes,
