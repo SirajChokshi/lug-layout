@@ -24,6 +24,7 @@ import {
 import {
   CONNECTOR_TABLES,
   HOLE_PINS,
+  LAYOUT_KERNEL_LOADER,
   MODEL_IMPORTER,
   PLACEABLE_CATALOG,
   PLACEMENT_SEARCH,
@@ -345,16 +346,37 @@ async function sceneContainer(scene: Scene, options: SceneOptions): Promise<Cont
 
 async function bodyOf(container: Container, placeable: Placeable): Promise<PlacementBody> {
   const catalog = container.get(PLACEABLE_CATALOG);
-  const { tables } = await container.get(CONNECTOR_TABLES).load(placeable);
+  const { tables, table } = await container.get(CONNECTOR_TABLES).load(placeable);
   const parts = catalog.parts();
-  const boxes = partBoxes(placeable.partBoxes);
+  const kernel = await container.get(LAYOUT_KERNEL_LOADER).load();
+  const boxes = partBoxes(placeable.partBoxes, kernel);
   const track = container.get(TRACK_WORLD).modelTrack(placeable);
   const model = container
     .get(PLACEMENT_SEARCH)
-    .model(tables, placeable.partTransforms, track?.openEnds ?? [], track?.modelPieces ?? []);
+    .model(
+      tables,
+      placeable.partTransforms,
+      track?.openEnds ?? [],
+      track?.modelPieces ?? [],
+      table,
+    );
   return {
     model,
-    volumes: FrozenVolumes.ofPlaceable(placeable),
+    volumes: FrozenVolumes.ofPlaceable(
+      {
+        ...placeable,
+        cells: {
+          ...placeable.cells,
+          parts: {
+            start: placeable.cells.parts.start,
+            instance: placeable.cells.parts.instance,
+            cellBox: placeable.cells.parts.cellBox,
+            heightBox: placeable.cells.parts.heightBox,
+          },
+        },
+      },
+      kernel,
+    ),
     boxes,
     technic: FrozenTechnic.ofParts(
       parts.map((part) => part.technic),
@@ -362,6 +384,7 @@ async function bodyOf(container: Container, placeable: Placeable): Promise<Place
       boxes,
     ),
     studs: StudSolids.of({
+      kernel: kernel,
       instances: placeable.partTransforms,
       parts,
       tables,

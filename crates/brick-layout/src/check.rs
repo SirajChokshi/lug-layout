@@ -1,4 +1,4 @@
-use brick_connect::SnapShape;
+use brick_connect::{SnapShape, BOX};
 use rustc_hash::FxHashMap;
 
 use crate::axis::Axis;
@@ -268,6 +268,9 @@ fn engagement(fact: &ConnectorFact, spanned: &Spanned, shapes: &[SnapShape]) -> 
         from: start.min(end),
         to: start.max(end),
         radius: widest,
+        whole_parts: shapes
+            .get(own as usize)
+            .is_some_and(|shape| shape.sections().any(|section| section.code == BOX)),
     }
 }
 
@@ -306,6 +309,7 @@ pub struct Checker {
     rows: Vec<MateRow>,
     joints: Joints,
     owners: Vec<PlacementId>,
+    slanted: Vec<(PluginMate, crate::mate_zones::SlantedJoint)>,
 }
 
 impl Default for Checker {
@@ -319,6 +323,7 @@ impl Default for Checker {
             rows: Vec::new(),
             joints: Joints::default(),
             owners: Vec::new(),
+            slanted: Vec::new(),
         }
     }
 }
@@ -344,6 +349,9 @@ impl Checker {
             joints: 0,
             hit: OverlapHit::default(),
         };
+        worlds
+            .bodies
+            .slanted_joints_into(held, query.moving, worlds.shapes, &mut self.slanted);
         let mut votes = None;
         match op {
             CheckOp::Cursor { support } => {
@@ -411,7 +419,8 @@ impl Checker {
         let mut counted = worlds
             .solver
             .votes(query.solver_part, query.pose, Votes::All)?
-            + query.plugin_votes;
+            + query.plugin_votes
+            + self.slanted.len() as u32;
         if bridges {
             counted += self.bridged(worlds, query)?;
         }
@@ -544,11 +553,15 @@ impl Checker {
         )? {
             return Ok(true);
         }
-        Ok(query.plugin_mates.iter().any(|mate| {
-            mate.held_instance == instance
-                && mate.owner == hit.owner as u32
-                && mate.instance == hit.instance as u32
-        }))
+        Ok(query
+            .plugin_mates
+            .iter()
+            .chain(self.slanted.iter().map(|(mate, _)| mate))
+            .any(|mate| {
+                mate.held_instance == instance
+                    && mate.owner == hit.owner as u32
+                    && mate.instance == hit.instance as u32
+            }))
     }
 
     fn gather(
@@ -634,6 +647,7 @@ impl Checker {
                 whole: mate
                     .spanned
                     .is_some_and(|spanned| sphere_mate(&fact, &spanned, worlds.shapes)),
+                slanted: None,
             });
         }
         for mate in query.plugin_mates {
@@ -646,6 +660,20 @@ impl Checker {
                 male: true,
                 engaged: None,
                 whole: false,
+                slanted: None,
+            });
+        }
+        for (mate, slanted) in &self.slanted {
+            let joint = self.joints.fresh();
+            self.rows.push(MateRow {
+                partner: mate.owner as i32,
+                instance: mate.held_instance as i32,
+                partner_instance: mate.instance as i32,
+                joint,
+                male: true,
+                engaged: None,
+                whole: false,
+                slanted: Some(*slanted),
             });
         }
         let joints = self.joints.total as usize;
@@ -660,7 +688,7 @@ impl Checker {
         self.gather(worlds.solver, query, Mates::All)?;
         let part = query.solver_part;
         let facts = worlds.solver.facts(part).unwrap_or_default();
-        let mut carried = query.pose.y_plates == query.table_y_plates;
+        let mut carried = query.pose.y_plates == query.table_y_plates || !self.slanted.is_empty();
         let mut presses_up = false;
         self.joints.restart();
         for mate in &self.mates {
@@ -682,7 +710,7 @@ impl Checker {
                 Facing::Toward(_) | Facing::Free => {}
             }
         }
-        for _ in query.plugin_mates {
+        for _ in 0..query.plugin_mates.len() + self.slanted.len() {
             self.joints.fresh();
         }
         let support = if !carried {

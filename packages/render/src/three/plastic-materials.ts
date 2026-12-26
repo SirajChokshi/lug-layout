@@ -100,6 +100,10 @@ export class ColorIndexedMesh extends InstancedMesh {
     this[INSTANCE_COLOR_INDEX] = colorIndices;
   }
 
+  recolor(colorIndices: InstancedBufferAttribute): void {
+    this[INSTANCE_COLOR_INDEX] = colorIndices;
+  }
+
   override dispose(): void {
     super.dispose();
     this[INSTANCE_COLOR_INDEX].dispose();

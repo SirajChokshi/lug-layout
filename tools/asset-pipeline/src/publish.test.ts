@@ -473,6 +473,17 @@ function withOmrSets(modelSet: number) {
         sha256: ["a".repeat(64)],
         bytes: [1],
         set: [modelSet],
+        shape: [null],
+      },
+      palette: {
+        file: [],
+        variant: [],
+        set: [],
+        sha256: [],
+        shape: [],
+        name: [],
+        year: [],
+        theme: [],
       },
     };
     files.set(OMR_SETS, Buffer.from(JSON.stringify(file)));

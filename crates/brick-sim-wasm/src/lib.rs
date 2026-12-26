@@ -8,7 +8,7 @@ use lug_engine::rolling::gear::GEOMETRY_FIELDS;
 use lug_engine::rolling::motion::{HeldEdge, MotionError, Railway, Track, AXLES_PER_VEHICLE};
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 3;
 const LIFT_FLOATS: usize = 5;
 const REFUSED: i32 = -1;
 const PATH_SHORT: i32 = -2;
@@ -26,6 +26,7 @@ const VIEW_PIVOTS: u32 = 9;
 const VIEW_POSES: u32 = 10;
 const VIEW_BOGIES_OFF: u32 = 11;
 const VIEW_SEPARATION: u32 = 12;
+const VIEW_VEHICLE_EDGES: u32 = 13;
 
 struct Cursor<'a> {
     ints: &'a [i32],
@@ -272,6 +273,7 @@ impl Host {
             VIEW_POSES => r.poses.as_mut_ptr() as usize,
             VIEW_BOGIES_OFF => r.bogies_off.as_mut_ptr() as usize,
             VIEW_SEPARATION => r.separation.as_mut_ptr() as usize,
+            VIEW_VEHICLE_EDGES => r.vehicle_edges.as_mut_ptr() as usize,
             _ => 0,
         }
     }
@@ -377,6 +379,18 @@ pub extern "C" fn brr_sim_top_speed(train: usize) {
 #[no_mangle]
 pub extern "C" fn brr_sim_cancel_turn(train: usize) {
     with(|h| h.railway().cancel_turn(train));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_throttle_share(train: usize, share: f64) {
+    with(|h| h.railway().set_throttle_share(train, share));
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_unblock(train: usize) {
+    with(|h| h.railway().unblock(train));
 }
 
 #[allow(unsafe_code)]
