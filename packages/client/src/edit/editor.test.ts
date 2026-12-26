@@ -36147,12 +36147,11 @@ it("fills joined club tables across their joint and out to the allowed overhang 
   const wide = lduFromMm(1829);
   const deep = lduFromMm(762);
   const plate = 32 * STUD_LDU;
-  const tables = [
-    { minX: 0, minZ: 0, maxX: wide, maxZ: deep },
-    { minX: 0, minZ: deep, maxX: wide, maxZ: 2 * deep },
-  ];
-  const { planId } = plans.drawTable(tables[0]!);
-  plans.drawTable(tables[1]!);
+  const back = { minX: 0, minZ: 0, maxX: wide, maxZ: deep };
+  const front = { minX: 0, minZ: deep, maxX: wide, maxZ: 2 * deep };
+  const tables = [back, front];
+  const { planId } = plans.drawTable(back);
+  plans.drawTable(front);
   await editor.importModelFile({ name: "my-baseplate.ldr", bytes: usersBaseplate() });
   const own = editor.snapshot().modelImport?.item ?? "";
   await chosen(editor, own);

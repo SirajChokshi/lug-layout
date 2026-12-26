@@ -1,5 +1,7 @@
 use super::*;
 
+type ScoredFill = (Vec<CoverTile>, (i64, usize, std::cmp::Reverse<usize>));
+
 const HALF_LDU: i32 = 2;
 const UNIT: i32 = CELL_LDU * HALF_LDU;
 
@@ -282,7 +284,7 @@ impl TilingCover {
                 continue;
             }
 
-            let mut chosen: Option<(Vec<CoverTile>, (i64, usize, std::cmp::Reverse<usize>))> = None;
+            let mut chosen: Option<ScoredFill> = None;
             let attempts: &[i32] = if reach > 0 { &[0, reach] } else { &[0] };
             for &by in attempts {
                 let area: Vec<BoxLdu> = own.iter().map(|&r| grown(r, by)).collect();
