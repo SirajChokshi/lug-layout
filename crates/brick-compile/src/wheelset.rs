@@ -151,7 +151,7 @@ fn mirror_centres(bands: &[RollingSurface]) -> BTreeSet<i64> {
 }
 
 fn merged(mut spans: Vec<[BandStep; 2]>) -> Vec<[BandStep; 2]> {
-    spans.sort_unstable();
+    brick_math::sort(&mut spans);
     let mut runs: Vec<[BandStep; 2]> = Vec::with_capacity(spans.len());
     for [from, to] in spans {
         match runs.last_mut() {
@@ -178,7 +178,7 @@ fn tread_of(
         })
         .cloned()
         .collect();
-    outboard.sort_unstable();
+    brick_math::sort(&mut outboard);
     let mut chains: Vec<SideBand> = Vec::new();
     for band in outboard {
         match chains.last_mut() {
@@ -288,7 +288,7 @@ fn side_wheel(bands: &[RollingSurface], centre: i64, side: Side) -> Option<SideW
             axle_radius = axle_radius.max(band.radii[0].clone().max(band.radii[1].clone()));
         }
     }
-    members.sort_unstable();
+    brick_math::sort(&mut members);
     members.dedup();
     let wheels: Vec<SideWheel> = merged(spans)
         .into_iter()
