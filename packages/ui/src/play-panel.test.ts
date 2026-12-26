@@ -7,11 +7,11 @@ import {
   type PlaySnapshot,
   type PlayTrainView,
 } from "@brr/client";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
-import { PlayPanel } from "./play-panel.tsx";
+import { PlayConsole, PlayPanel } from "./play-panel.tsx";
 
 afterEach(cleanup);
 
@@ -82,4 +82,48 @@ function heldRowText(holder: PlayTrainView): string {
 it("says which train holds another by its own name when it has one, and by its number when it hasn't", () => {
   expect(heldRowText(train(1, "Ore Runner", true))).toBe("held by Ore Runner");
   expect(heldRowText(train(1, "my-container-and-tank-wagons.ldr", false))).toBe("held by train 2");
+});
+
+it("keeps Stop and the throttle focusable at their limits, speaks the throttle in the speedometer's units and never announces the changing speed", () => {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const real = container.get(TRAIN_PLAY);
+  const at = (targetLduPerS: number, speedLduPerS: number) => {
+    const snapshot: PlaySnapshot = {
+      ...real.snapshot(),
+      status: "running",
+      trains: [{ ...train(0, "my-log-train.ldr", false), speedLduPerS }],
+      driven: 0,
+      maxSpeedLduPerS: 400,
+      targetLduPerS,
+      speedLduPerS,
+      direction: 1,
+    };
+    const play: ITrainPlay = Object.create(real);
+    play.snapshot = () => snapshot;
+    const { container: shown } = render(createElement(PlayConsole, { play }));
+    const offButStaying = screen
+      .getAllByRole<HTMLButtonElement>("button")
+      .filter((button) => button.getAttribute("aria-disabled") === "true" && !button.disabled)
+      .map((button) => button.getAttribute("aria-label") ?? button.textContent);
+    const spoken = [...shown.querySelectorAll("[aria-live]")].map((region) => region.textContent);
+    const throttle = screen.getByRole("slider").getAttribute("aria-valuetext");
+    cleanup();
+    return { offButStaying, spoken, throttle };
+  };
+
+  expect({ stopped: at(0, 0), flatOut: at(400, 212) }).toEqual({
+    stopped: { offButStaying: ["Stop (Space)"], spoken: ["stopped"], throttle: "stopped" },
+    flatOut: {
+      offButStaying: ["Throttle forward"],
+      spoken: ["forward"],
+      throttle: "20.0 studs/s forward",
+    },
+  });
 });

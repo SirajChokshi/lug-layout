@@ -201,7 +201,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partSubfileMissing]: ({ subjects, detail }) =>
     `${namesOf(subjects)} needs ${detail ?? "a sub-file"}, which isn't in the LDraw library`,
   [REASON.partUnofficial]: ({ subjects }) =>
-    `${namesOf(subjects)} ${isAre(subjects)} unofficial LDraw parts that aren't on the allowlist`,
+    `${namesOf(subjects)} ${subjects.length === 1 ? "is an unofficial LDraw part that isn't" : "are unofficial LDraw parts that aren't"} on the allowlist`,
   [REASON.partRefused]: ({ subjects, detail }) =>
     `${namesOf(subjects)} wasn't drawn: ${detail ?? "it couldn't be read"}`,
   [REASON.unknownColour]: ({ subjects }) =>
@@ -224,12 +224,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
   [REASON.kitNumbered]: ({ detail }) => detail ?? "there's already a different kit of that name",
-  [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
+  [REASON.storageUnavailable]:
+    "this browser isn't letting the app store worlds; File > Export the world keeps this one",
   [REASON.storageFull]:
-    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
+    "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and saving is tried again with the next change, and File > Export the world keeps them now",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
+  [REASON.editorStopped]: "the editor isn't running; reload the page",
   [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
   [REASON.otherTabKeptEditing]:
     "the other tab couldn't save its edits, so it kept editing; try again once it has saved",
@@ -413,6 +415,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [WORLD_FILE_REASON.incomplete]: "the file is incomplete: it was cut short",
   [WORLD_FILE_REASON.notSaved]: "it isn't a file Brick Railroad saved",
   [WORLD_FILE_REASON.damaged]: "the file is damaged",
+  [WORLD_FILE_REASON.newer]:
+    "it was saved by a newer version of Brick Railroad; reload the page to get that version",
   [REASON.unsavedEdits]: ({ subjects, detail }) =>
     `"${subjects[0]?.name ?? SOMETHING}" has edits that weren't saved${detail === undefined ? "" : ` (${detail})`}`,
   [REASON.importsNotStored]: ({ detail }) =>
@@ -461,6 +465,7 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
   [CORE_REMEDY.turn]: ({ turn }) => turnText(turn),
   [CORE_REMEDY.clear]: ({ subjects }) => `move or delete ${builderNamesOf(subjects)} first`,
   [RAIL_REMEDY.ontoRails]: () => "move it onto the track",
+  [RAIL_REMEDY.layTrack]: () => "lay track first",
   [CORE_REMEDY.copyAgain]: () => "download or copy it again",
   [STUDIO_REMEDY.resave]: () =>
     "open it in a current Studio, save it again, and import the new file",

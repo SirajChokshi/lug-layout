@@ -167,7 +167,7 @@ function hintScene(
     if (!found) throw new Error("the tool hint is not mounted");
     return found;
   };
-  const status = (): Element | null => hud().querySelector(".tool-status");
+  const status = (): Element | null => hud().querySelector(".tool-title");
   const chip = (): HTMLElement | null => container.querySelector(".placement-chip");
   const spoken = (which: "verdict" | "turn"): HTMLElement => {
     const found = container.querySelector<HTMLElement>(`[data-speech="${which}"]`);

@@ -267,7 +267,7 @@ function UnreachableBundle({
   );
 }
 
-function MissingLayoutEngine({ error }: { readonly error: string | null }) {
+function FailedStart({ error }: { readonly error: string | null }) {
   return (
     <div className="tool-start-failure">
       <button type="button" data-action="reload" onClick={() => window.location.reload()}>
@@ -321,20 +321,22 @@ export function ToolStatus({
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
-        <div
-          className="tool-status"
-          role="status"
-          aria-live={view.speech === null ? "polite" : "off"}
-        >
-          <span className="tool-title" title={title}>
+        <div className="tool-status">
+          <span
+            className="tool-title"
+            role="status"
+            aria-live={view.speech === null ? "polite" : "off"}
+            title={title}
+          >
             {view.title}
             {detail !== null && <span className="tool-detail">{detail}</span>}
+            {view.spot !== undefined && <span className="visually-hidden"> {view.spot}</span>}
           </span>
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
             <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
           )}
-          {snapshot.status === "error" && snapshot.startNotice === "engine" && (
-            <MissingLayoutEngine error={snapshot.error} />
+          {snapshot.status === "error" && snapshot.startNotice !== "unreachable" && (
+            <FailedStart error={snapshot.error} />
           )}
         </div>
         {tip !== null && (

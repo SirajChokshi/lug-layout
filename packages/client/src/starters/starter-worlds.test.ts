@@ -80,6 +80,7 @@ import {
   EDITOR_CAMERA,
   HOLE_PINS,
   MODEL_IMPORTER,
+  NOTICES,
   STARTER_FILES,
   STARTER_WORLDS,
   WORLD_SESSION,
@@ -739,6 +740,212 @@ it("opens a starter that places a part the bundle doesn't carry without that pla
   });
 }, 120_000);
 
+it("says only that a starter is opening and then that it opened, by the starter's name", async () => {
+  const { container, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const notices = container.get(NOTICES);
+  const said = new Map<number, string>();
+  notices.subscribe(() => {
+    for (const { id, text } of notices.notices()) said.set(id, text);
+  });
+
+  const opened = await starters.open(LOOP);
+
+  expect({ opened, said: [...said.values()] }).toEqual({
+    opened: true,
+    said: ['Opening "Loop and brick"…', 'Opened starter world "Loop and brick"'],
+  });
+}, 120_000);
+
+function holdDownloads(container: Container): () => void {
+  const files = container.get(STARTER_FILES);
+  const read = files.read.bind(files);
+  const held = Promise.withResolvers<void>();
+  vi.spyOn(files, "read").mockImplementation(async (path) => {
+    await held.promise;
+    return read(path);
+  });
+  return held.resolve;
+}
+
+type Started = Awaited<ReturnType<typeof startEditor>>;
+
+type LeaveCard = (starters: Started["starters"], editor: IEditor) => Promise<unknown>;
+
+const closeCard: LeaveCard = async (starters) => starters.dismiss();
+
+it.each<[string, LeaveCard, boolean, string]>([
+  ["the card is closed before its download arrives", closeCard, false, "World 1"],
+  ["the card is closed before its download fails", closeCard, true, "World 1"],
+  [
+    "another world is made before its download arrives",
+    (_starters, editor) => editor.newWorld("Blank"),
+    false,
+    "Blank",
+  ],
+])(
+  "opens no starter and reports nothing when %s, and no longer shows it as opening",
+  async (_left, leave, fails, world) => {
+    const unreachable = new Set<string>();
+    const { editor, starters, container } = await startEditor(starterFiles, unreachable);
+    await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    const release = holdDownloads(container);
+    if (fails) unreachable.add(starterFilePath(LOOP, MANIFEST_FILE));
+
+    const opening = starters.open(LOOP);
+    const whileDownloading = starters.view().opening;
+    await leave(starters, editor);
+    starters.show();
+    const askedAgain = starters.view().opening;
+    release();
+    const opened = await opening;
+    const card = starters.view();
+
+    expect({
+      opening: [whileDownloading, askedAgain, card.opening],
+      opened,
+      card: { open: card.open, error: card.error },
+      world: editor.snapshot().world?.name,
+      placed: placed(editor),
+    }).toEqual({
+      opening: [LOOP, null, null],
+      opened: false,
+      card: { open: true, error: null },
+      world,
+      placed: [],
+    });
+  },
+  120_000,
+);
+
+it("opens a starter once when it's picked again while the download a closed card left behind still runs", async () => {
+  const { editor, repository, starters, container } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const release = holdDownloads(container);
+
+  const first = starters.open(LOOP);
+  starters.dismiss();
+  starters.show();
+  const second = starters.open(LOOP);
+  release();
+
+  expect({
+    opened: [await first, await second],
+    opening: starters.view().opening,
+    world: editor.snapshot().world?.name,
+    stored: (await repository.list()).map((entry) => entry.name),
+  }).toEqual({
+    opened: [false, true],
+    opening: null,
+    world: "Loop and brick",
+    stored: ["Loop and brick"],
+  });
+}, 120_000);
+
+it("forgets the starter that unsaved edits refused once the starters are asked for again or another world opens", async () => {
+  const { editor, backend, repository, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  repository.failSaves = true;
+  editor.setAllowThirdParty(true);
+  await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+  const said = () => {
+    const { open, error, blockedByUnsaved } = starters.view();
+    return { open, error: error !== null, discard: blockedByUnsaved };
+  };
+
+  await starters.open(LOOP);
+  const refused = said();
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  const closedByModel = starters.view().open;
+  starters.show();
+  const askedAgain = said();
+  await starters.open(LOOP);
+  const refusedAgain = said();
+  repository.failSaves = false;
+  expect(await editor.newWorld("Blank")).toBe(true);
+  const otherWorld = {
+    error: starters.view().error,
+    discard: starters.view().blockedByUnsaved,
+  };
+  starters.show();
+  const otherWorldAsked = said();
+
+  const refusal = { open: true, error: true, discard: { starter: LOOP, world: "World 1" } };
+  const nothing = { open: true, error: false, discard: null };
+  expect({ refused, closedByModel, askedAgain, refusedAgain, otherWorld, otherWorldAsked }).toEqual(
+    {
+      refused: refusal,
+      closedByModel: false,
+      askedAgain: nothing,
+      refusedAgain: refusal,
+      otherWorld: { error: null, discard: null },
+      otherWorldAsked: nothing,
+    },
+  );
+}, 120_000);
+
+it("reads the starter list again for the next empty world after its first read failed", async () => {
+  const unreachable = new Set([STARTER_SHELF_FILE]);
+  const { editor, starters } = await startEditor(starterFiles, unreachable);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("failed"));
+  starters.dismiss();
+  unreachable.clear();
+
+  expect(await editor.newWorld("Blank")).toBe(true);
+  expect(starters.view().error).toBeNull();
+  expect(starters.view().shelf).not.toBe("failed");
+  starters.show();
+
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  expect({ open: starters.view().open, error: starters.view().error }).toEqual({
+    open: true,
+    error: null,
+  });
+  expect(starters.view().starters.map(({ id }) => id)).toContain(LOOP);
+}, 120_000);
+
+it.each<[string, boolean, { opened: boolean; world: string }]>([
+  ["opens the starter they refused", false, { opened: true, world: "Loop and brick" }],
+  [
+    "opens no starter when the card is closed before they're discarded",
+    true,
+    { opened: false, world: "World 1" },
+  ],
+])(
+  "discards the unsaved edits and %s",
+  async (_then, closes, outcome) => {
+    const { editor, repository, starters } = await startEditor(starterFiles);
+    await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+    repository.failSaves = true;
+    editor.setAllowThirdParty(true);
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"));
+    await starters.open(LOOP);
+    const refused = starters.view().blockedByUnsaved;
+    repository.failSaves = false;
+
+    const discarding = starters.discardUnsavedAndOpen();
+    if (closes) starters.dismiss();
+    const opened = await discarding;
+
+    expect({
+      refused,
+      card: starters.view().open,
+      unsaved: editor.snapshot().unsavedEdits,
+      opened,
+      world: editor.snapshot().world?.name,
+    }).toEqual({
+      refused: { starter: LOOP, world: "World 1" },
+      card: false,
+      unsaved: false,
+      ...outcome,
+    });
+  },
+  120_000,
+);
+
 type WorldOneEdit = (editor: IEditor, backend: HeadlessBackend) => Promise<void>;
 
 it.each<[string, WorldOneEdit, (stored: StoredWorld) => unknown, unknown]>([
@@ -849,7 +1056,7 @@ it("doesn't offer the starters over a world whose only model couldn't be loaded"
   await chosen(editor, null);
   const files = withMissingPart(await exportedFiles(editor, repository));
 
-  const opened = await container.get(WORLD_SESSION).importWorldFiles(files);
+  const opened = await container.get(WORLD_SESSION).importWorldFiles(files, "Loop and brick");
   const { placements, readOnly, unloaded } = editor.snapshot();
 
   expect({
@@ -906,7 +1113,11 @@ it("offers to discard unsaved edits and open only for a starter the unsaved edit
     downloaded,
     error: afterDownload.error,
     discard: afterDownload.blockedByUnsaved,
-  }).toEqual({ downloaded: false, error: "Failed to fetch", discard: null });
+  }).toEqual({
+    downloaded: false,
+    error: "the connection failed; check it and try again",
+    discard: null,
+  });
   expect({ opened, discard: afterRefusal.blockedByUnsaved }).toEqual({
     opened: false,
     discard: { starter: LOOP, world: "World 1" },

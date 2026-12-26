@@ -8,4 +8,5 @@ export type RailReasonCode = (typeof RAIL_REASON)[keyof typeof RAIL_REASON];
 
 export const RAIL_REMEDY = {
   ontoRails: "brick-rolling:onto-rails",
+  layTrack: "brick-rolling:lay-track",
 } as const;

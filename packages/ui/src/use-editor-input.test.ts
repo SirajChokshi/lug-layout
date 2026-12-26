@@ -309,6 +309,48 @@ describe("editor keys and focused controls", () => {
     });
   });
 
+  it("leaves Enter to a focused swatch, track system or switch button instead of placing on the layout", () => {
+    const made = services();
+    render(
+      createElement(
+        Layout,
+        { made },
+        createElement(
+          "button",
+          { key: "red", type: "button", role: "radio", "aria-checked": false },
+          "Red",
+        ),
+        createElement(
+          "button",
+          { key: "follow", type: "button", role: "switch", "aria-checked": false },
+          "Follow the train",
+        ),
+      ),
+    );
+    const enterRefusals = (control: HTMLElement): number => {
+      control.focus();
+      return refusalsFrom(made.outcomes, control, "Enter");
+    };
+
+    expect({
+      layout: enterRefusals(canvas()),
+      radio: enterRefusals(byRole("radio", "Red")),
+      switch: enterRefusals(byRole("switch", "Follow the train")),
+    }).toEqual({ layout: 1, radio: 0, switch: 0 });
+  });
+
+  it("keeps undo and redo with nothing to undo from reaching the browser, which would edit the last text field, but leaves a field its own", () => {
+    render(createElement(Layout, null, CONTROLS));
+    const field = byRole("textbox", "X studs");
+    field.focus();
+
+    expect({
+      undo: press(canvas(), "z", { ctrlKey: true }),
+      redo: press(canvas(), "Z", { ctrlKey: true, shiftKey: true }),
+      undoInField: press(field, "z", { ctrlKey: true }),
+    }).toEqual({ undo: true, redo: true, undoInField: false });
+  });
+
   it("leaves Enter to a button reached with Tab after it was clicked, though the page has run no timer since the click", () => {
     let clicks = 0;
     render(

@@ -506,7 +506,7 @@ export function EditorHud({
           </span>
         )}
       </summary>
-      {snapshot.status === "loading" && <p>Loading the bundle and the 10 sets…</p>}
+      {snapshot.status === "loading" && <p>Loading the bundle…</p>}
       {snapshot.error !== null && <p className="error">{snapshot.error}</p>}
       <dl>
         {rows.map(([label, value]) => (

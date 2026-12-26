@@ -1,5 +1,6 @@
 import type { INotices, Notice } from "@brr/client";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { keepFocusNear } from "./use-editor-input.ts";
 
 const NOTE_SHOWN_MS = 8000;
 const ELAPSED_SHOWN_AFTER_S = 3;
@@ -20,8 +21,10 @@ function useElapsedSeconds(counting: boolean): number {
 }
 
 function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly notices: INotices }) {
-  const { id, tone, action } = notice;
-  const elapsed = useElapsedSeconds(tone === "progress");
+  const { id, text, tone, action } = notice;
+  const inProgress = tone === "progress";
+  const [announced] = useState(text);
+  const elapsed = useElapsedSeconds(inProgress);
   const offered = action !== undefined;
   useEffect(() => {
     if (tone !== "note" || offered) return undefined;
@@ -32,10 +35,15 @@ function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly no
     <div
       className="toast"
       data-tone={tone}
-      role={tone === "warn" || tone === "error" ? "alert" : "status"}
+      role={inProgress ? undefined : tone === "warn" || tone === "error" ? "alert" : "status"}
     >
       <p>
-        {notice.text}
+        {inProgress && (
+          <span role="status" className={text === announced ? undefined : "visually-hidden"}>
+            {announced}
+          </span>
+        )}
+        {(!inProgress || text !== announced) && text}
         {elapsed >= ELAPSED_SHOWN_AFTER_S && <span className="toast-elapsed"> {elapsed} s</span>}
       </p>
       {action && (
@@ -53,7 +61,10 @@ function NoticeToast({ notice, notices }: { readonly notice: Notice; readonly no
         className="toast-dismiss"
         aria-label="Dismiss"
         title="Dismiss"
-        onClick={() => notices.dismiss(id)}
+        onClick={(event) => {
+          keepFocusNear(event.currentTarget, ".toasts");
+          notices.dismiss(id);
+        }}
       >
         ×
       </button>

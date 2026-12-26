@@ -342,8 +342,8 @@ function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> })
         Rebrickable and BrickLink files. The spreadsheet lists {one ? "it" : "them"}.
       </p>
       <ul>
-        {lines.map((line) => (
-          <li key={`${line.layout}-${line.name}-${line.reason}`} data-piece={line.name}>
+        {lines.map((line, i) => (
+          <li key={i} data-piece={line.name}>
             {line.name} from {line.layout}: {line.reason}
           </li>
         ))}

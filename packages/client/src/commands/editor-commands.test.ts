@@ -6,6 +6,7 @@ import type { PlaySnapshot } from "../play/train-play.ts";
 import { EDITOR } from "../tokens.ts";
 import {
   COMMANDS,
+  commandBlocker,
   commandEnabled,
   commandForKey,
   commandsForKey,
@@ -15,6 +16,7 @@ import {
   type PlayCommandId,
 } from "./editor-commands.ts";
 import { chordText, type KeyInput } from "./key-chord.ts";
+import { reasonText } from "../outcomes/reason-text.ts";
 
 function press(key: string, held: Partial<Omit<KeyInput, "key">> = {}): KeyInput {
   return { key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...held };
@@ -146,6 +148,8 @@ describe("shortcut map", () => {
     [{ key: "Escape" }, "Esc", "Esc"],
     [{ key: "?" }, "?", "?"],
     [{ key: "ArrowUp", shift: true }, "⇧↑", "Shift+↑"],
+    [{ key: "PageUp", shift: true }, "⇧Page Up", "Shift+Page Up"],
+    [{ key: "Home" }, "Home", "Home"],
   ])("labels %o per platform", (chord, mac, other) => {
     expect(chordText(chord, "mac")).toBe(mac);
     expect(chordText(chord, "other")).toBe(other);
@@ -330,6 +334,21 @@ describe("file commands", () => {
       ),
     ]);
   });
+});
+
+it.each<[EditorSnapshot["status"], string]>([
+  ["loading", "the editor is still loading"],
+  ["stopped", "the editor isn't running; reload the page"],
+  ["error", "the editor isn't running; reload the page"],
+])("a command refused while the editor is %s says %s", (status, said) => {
+  const snapshot: EditorSnapshot = { ...readyEditor(), status };
+  const blocks = (["import-model", "new-world", "save-picture", "undo"] as const).map((id) =>
+    commandBlocker(id, snapshot),
+  );
+
+  expect(blocks.map((block) => (block === null ? null : reasonText(block.reason)))).toEqual(
+    blocks.map(() => said),
+  );
 });
 
 describe("showcase view keys", () => {

@@ -340,6 +340,7 @@ export interface ICatalogAssets {
   meshProgress(): MeshProgress;
   subscribe(listener: () => void): () => void;
   requestMeshes(partIndices: Iterable<number>): void;
+  retryMeshes(): void;
   startFarTier(): Promise<void>;
   claimFarModel(placeable: Placeable): Promise<number | null>;
 }
@@ -1136,6 +1137,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     farPartMeshes: NO_MESHES,
     farModelMeshes: NO_MESHES,
     undrawnParts: [],
+    requestedMeshFailed: false,
   };
   private slots: CatalogSlot[] = [];
   private refsOf: CatalogSlot[] | null = null;
@@ -2871,6 +2873,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   requestMeshes(partIndices: Iterable<number>): void {
     this.meshes?.request(partIndices);
+  }
+
+  retryMeshes(): void {
+    this.meshes?.retryRequested();
   }
 
   async startFarTier(): Promise<void> {

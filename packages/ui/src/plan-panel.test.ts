@@ -78,6 +78,13 @@ function shownAndHeardVerdict(): { shown: string | null; heard: string | null } 
   };
 }
 
+async function focusAfterPressing(button: HTMLElement): Promise<string | null | undefined> {
+  button.focus();
+  fireEvent.click(button);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  return document.activeElement?.textContent;
+}
+
 function renderPanel(
   container: Container,
   held: HeldItemView | null = null,
@@ -762,6 +769,89 @@ it("keeps a plan's verdict amber while placements are still to be measured, so w
   });
 });
 
+it.each([
+  { action: "add-rooms", list: "rooms", names: ["Room 2", "Room 1"] },
+  { action: "add-obstacles", list: "obstacles", names: ["Obstacle 2", "Obstacle 1"] },
+] as const)(
+  "names a new item in the plan's $list after the lowest number not in use, so removing one never leaves two of one name",
+  ({ action, list, names }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    renderPanel(container);
+    const add = () => {
+      const button = document.querySelector(`[data-action="${action}"]`);
+      if (!button) throw new Error(`no ${action} button`);
+      fireEvent.click(button);
+    };
+    add();
+    add();
+    act(() => plans.removeVenueItem(planId, list, plans.plans()[0]?.footprint[list][0]?.id ?? ""));
+    add();
+
+    expect(plans.plans()[0]?.footprint[list].map((item) => item.name)).toEqual(names);
+  },
+);
+
+function cannotPress(button: HTMLButtonElement): boolean {
+  return button.disabled || button.closest("fieldset")?.disabled === true;
+}
+
+const ON_TABLES = {
+  overhangMm: 0,
+  overhangShownMm: 0,
+  nearestTableMm: 0,
+  entirelyOffTables: false,
+  offTableMm2: 0,
+} as const;
+const OPEN_END: PlanIssue = {
+  ...ON_TABLES,
+  rule: "trackOpenEnd",
+  severity: "error",
+  placements: [{ chunkKey: 0, slot: 0 }],
+  message: "Open track end",
+  end: { x: 100, z: 100 },
+};
+const REVERSING_LOOP: PlanIssue = {
+  ...ON_TABLES,
+  rule: "trackReversing",
+  severity: "warning",
+  placements: [{ chunkKey: 0, slot: 1 }],
+  message: "Reversing loop",
+  loop: { pieces: [[0, 0, 0, 20, 8, 20]], isolated: false },
+};
+
+it.each([{ readOnly: false }, { readOnly: true }])(
+  "lets a plan's track ends and loops be marked and unmarked only when the world can be edited, and its issues always be shown: read-only $readOnly",
+  ({ readOnly }) => {
+    const container = clientContainer();
+    const plans = container.get(PLAN_SERVICE);
+    const { planId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+    plans.markEnd(planId, { x: 0, z: 0 }, "dead-end");
+    vi.spyOn(plans, "issues").mockReturnValue([OPEN_END, REVERSING_LOOP]);
+    vi.spyOn(plans, "isolatedLoops").mockReturnValue([
+      { pieces: [[40, 0, 0, 60, 8, 20]], stale: true },
+    ]);
+    renderPanel(container, null, readOnly);
+
+    const buttons = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        ".plan-checks .plan-end-actions button, .plan-checks button.plan-issue",
+      ),
+    ];
+    expect(buttons.map((button) => [button.textContent, cannotPress(button)])).toEqual([
+      ["Continues to the next module", readOnly],
+      ["Unmark", readOnly],
+      ["Error Open track end", false],
+      ["Continues to the next module", readOnly],
+      ["Dead end by design", readOnly],
+      ["Unmark", readOnly],
+      ["Warning Reversing loop", false],
+      ["Mark as isolated (insulated section or auto-reverser)", readOnly],
+    ]);
+  },
+);
+
 function PrintRequests({ children }: { readonly children: ReactNode }) {
   const [count, setCount] = useState(0);
   return createElement(
@@ -1091,4 +1181,46 @@ it("folds the placements standing entirely off the tables into one row that sele
     ],
     shown: [],
   });
+});
+
+it("moves focus to what is left of the Plan section when a pressed Remove or Delete plan goes, instead of dropping it", async () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  plans.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 640 });
+  renderPanel(container);
+  fireEvent.click(screen.getByRole("button", { name: "Add room" }));
+  const room = await focusAfterPressing(
+    within(screen.getByRole("group", { name: "Room 1" })).getByRole("button", { name: "Remove" }),
+  );
+  const table = await focusAfterPressing(
+    within(screen.getByRole("group", { name: /Table 1$/u })).getByRole("button", {
+      name: "Remove",
+    }),
+  );
+  const plan = await focusAfterPressing(screen.getByRole("button", { name: "Delete plan" }));
+
+  expect({ room, table, plan }).toEqual({
+    room: "Add room",
+    table: "Draw tables (B)",
+    plan: "PlanNo plan yet",
+  });
+});
+
+it("adds an aisle inside the room without drawing it", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  renderPanel(container);
+  fireEvent.click(screen.getByRole("button", { name: "New plan here" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add aisle" }));
+
+  expect(
+    plans.plans()[0]?.footprint.aisles.map(({ name, side, rect }) => ({ name, side, rect })),
+  ).toEqual([
+    {
+      name: "Aisle 1",
+      side: "crew",
+      rect: { x: 0, z: 2000, width: 4000, depth: 1000 },
+    },
+  ]);
+  expect(screen.getByRole("button", { name: "Draw aisles" })).toBeTruthy();
 });

@@ -68,12 +68,21 @@ const SchemaVersionOnly = v.looseObject(
   "must be an object",
 );
 
+const NewerSchemaVersion = v.looseObject({
+  schemaVersion: v.pipe(v.number(), v.gtValue(WORLD_SCHEMA_VERSION)),
+});
+
 export function decodeWorldSchemaVersion(
   value: unknown,
   path: string,
 ): Decoded<WorldSchemaVersion> {
   const read = decode(SchemaVersionOnly, value, path);
-  return read.ok ? { ok: true, value: read.value.schemaVersion } : read;
+  if (read.ok) return { ok: true, value: read.value.schemaVersion };
+  if (!v.is(NewerSchemaVersion, value)) return read;
+  return {
+    ok: false,
+    issues: read.issues.map((issue) => ({ ...issue, code: WORLD_FILE_REASON.newer })),
+  };
 }
 
 export const Ldu = v.config(
