@@ -4938,13 +4938,14 @@ describe("saved versions", () => {
     };
     const stored = await repository.read(id);
     if (!stored.ok) throw new Error("the world can't be read");
-    await repository.restore(
-      id,
-      worldHeader(stored.value.manifest),
-      stored.value.shards,
-      stored.value.notes,
+    await repository.save(id, {
+      header: worldHeader(stored.value.manifest),
+      put: [],
+      drop: [],
+      putNotes: [],
+      dropNotes: [],
       stations,
-    );
+    });
     expect(await session.saveVersion("With stations")).toBe(true);
 
     expect(await session.openVersion(2)).toBe(true);
