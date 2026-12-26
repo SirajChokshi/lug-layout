@@ -16,7 +16,7 @@ import type { LayoutFramePiece, LayoutFrames } from "./layout-frames.ts";
 import type { LayoutPart } from "./layout-parts.ts";
 import type { LibraryFilesSource } from "./library-listing.ts";
 import type { StudioSource } from "./studio-import.ts";
-import type { PrefetchJob } from "./record-prefetch.ts";
+import type { PartReach, PrefetchJob } from "./record-prefetch.ts";
 import type { PinnedRecords } from "./library-bake-store.ts";
 import type { ImportResult, ImportJob, ModelBake, PlacedImport } from "./model-import.ts";
 
@@ -65,6 +65,12 @@ export interface ImportWorkerRequest extends ImportSources {
   readonly kind: "import";
   readonly ticket: number;
   readonly input: ImportInput;
+}
+
+export interface OpenRecordsRequest extends ImportSources {
+  readonly kind: "openRecords";
+  readonly job: PrefetchJob;
+  readonly reach: PartReach;
 }
 
 export interface PrefetchRecordsRequest extends ImportSources {

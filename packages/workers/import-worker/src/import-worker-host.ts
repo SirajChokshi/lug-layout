@@ -18,6 +18,7 @@ import {
   type LayoutPartsRequest,
   type ModelTableRequest,
   type ModelTableResponse,
+  type OpenRecordsRequest,
   type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
@@ -93,6 +94,7 @@ export class ImportWorkerHost {
     | UseLayoutModuleRequest
     | ModelTableRequest
     | FlushBakesRequest
+    | OpenRecordsRequest
     | PrefetchRecordsRequest
     | BakeHelperHandoff
   >;
@@ -242,6 +244,9 @@ export class ImportWorkerHost {
           return;
         case "serveBakes":
           serveBakes(message.port, () => this.compilers.load(), this.bakeWrites);
+          return;
+        case "openRecords":
+          this.service.openRecords(message).catch(() => undefined);
           return;
         case "prefetchRecords":
           this.service.prefetchRecords(message).catch(() => undefined);
