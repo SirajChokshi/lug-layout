@@ -3,10 +3,15 @@ import { CandidatePoses, ModelConnectors, type LatticePose, type PlacementPose }
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { installTestLayoutKernel } from "../layout/layout-module.test-support.ts";
+import {
+  installTestLayoutKernel,
+  layoutKernelForTests,
+} from "../layout/layout-module.test-support.ts";
 import { relativePose } from "../edit/group-transform.ts";
 import { CONNECTION_SOLVER, PLACEMENT_SEARCH, SNAP_MATING } from "../tokens.ts";
 import { PlacementSearch } from "./placement-search.ts";
+
+const tableKernel = await layoutKernelForTests();
 
 const WINDOW_CALLS = 100;
 const WARM_WINDOWS = 400;
@@ -38,7 +43,7 @@ async function placementPathShapes(): Promise<{
   const model = ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    container.get(SNAP_MATING),
+    { kernel: tableKernel, shapes: container.get(SNAP_MATING).shapes },
   );
 
   const member = relativePose(HELD_MEMBER, HALF_TURNED_FRAME);

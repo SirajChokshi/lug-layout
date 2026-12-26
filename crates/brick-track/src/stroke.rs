@@ -5,6 +5,10 @@ use crate::clearance::{
 };
 use crate::kit::{add_rotated, normalize_heading, KitFrames, COEFFICIENTS};
 use crate::polygon::{plane_hypot, HEADING_RADIANS};
+use crate::ramp_rest::{piece_heights, ramp_rises, RampBands, RampDrag, RampPose, RampScene};
+use crate::seams::SeamLine;
+use crate::seams::{exit_of, scene_key, SeamKit};
+use brick_math::zeta16::Pose16;
 
 pub const LOOKAHEAD_PIECES: usize = 3;
 pub const MAX_FOLLOWED_PIECES: usize = 512;
@@ -56,6 +60,10 @@ impl StrokePath {
 
     pub fn length(&self) -> f64 {
         self.points[self.count() - 1][2]
+    }
+
+    pub fn origin(&self) -> [f64; 2] {
+        [self.points[0][0], self.points[0][1]]
     }
 
     fn segment_at(&self, arc: f64) -> usize {
@@ -190,10 +198,32 @@ fn studs(kit: &KitFrames, c: &[f64; COEFFICIENTS]) -> [f64; 2] {
     ]
 }
 
+#[derive(Clone, Copy)]
+struct Branch<'a> {
+    at: [f64; 2],
+    heading: usize,
+    progress: f64,
+    depth: usize,
+    seams: Option<(&'a SeamScene<'a>, Pose16)>,
+}
+
+pub struct SeamScene<'a> {
+    pub kit: &'a SeamKit,
+    pub seams: &'a [SeamLine],
+}
+
 pub struct StrokeSite<'a> {
     pub kit: &'a KitFrames,
     pub clearance: &'a mut Clearance,
     pub studless_tops: &'a Clearance,
+    pub seams: Option<SeamScene<'a>>,
+    pub ramps: Option<RampSite<'a>>,
+}
+
+pub struct RampSite<'a> {
+    pub scene: &'a RampScene,
+    pub clearances: &'a [Option<Clearance>],
+    pub drag: RampDrag,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -268,7 +298,12 @@ pub struct Follow {
     chosen: Vec<usize>,
     chosen_progress: Vec<f64>,
     skips: Vec<i32>,
+    plan: Vec<usize>,
+    plan_straights: Vec<bool>,
+    plan_rises: Vec<i32>,
+    covering: Vec<i32>,
     phase: Phase,
+    travel: Pose16,
 }
 
 pub struct FollowStart {
@@ -314,7 +349,12 @@ impl Follow {
             chosen: Vec::new(),
             chosen_progress: Vec::new(),
             skips: Vec::new(),
+            plan: Vec::with_capacity(MAX_FOLLOWED_PIECES),
+            plan_straights: Vec::with_capacity(MAX_FOLLOWED_PIECES),
+            plan_rises: Vec::with_capacity(MAX_FOLLOWED_PIECES),
+            covering: Vec::with_capacity(8),
             phase: Phase::Choose,
+            travel: Pose16::new(from.start.map(|c| c as i64), from.heading as i64),
         };
         follow.progress = follow.progress_of(origin, from.from_arc);
         follow.chosen_progress.push(follow.progress);
@@ -334,15 +374,26 @@ impl Follow {
         from.max(self.projection(at, from).arc)
     }
 
-    fn branch_cost(
-        &self,
-        kit: &KitFrames,
-        frame: usize,
-        at: [f64; 2],
-        heading: usize,
-        progress: f64,
-        depth: usize,
-    ) -> f64 {
+    fn branch_cost(&self, kit: &KitFrames, frame: usize, from: Branch<'_>) -> f64 {
+        let Branch {
+            at,
+            heading,
+            progress,
+            depth,
+            seams,
+        } = from;
+        let mut next_seams = seams;
+        if let Some((scene, travel)) = seams {
+            if let Some(piece) = scene.kit.frames.get(frame) {
+                if !scene
+                    .kit
+                    .clear(frame, &travel, scene.seams, scene_key(scene.seams))
+                {
+                    return f64::INFINITY;
+                }
+                next_seams = Some((scene, exit_of(piece, &travel)));
+            }
+        }
         let (ex, ez) = exit_ldu(kit, frame, heading);
         let exit = [at[0] + ex, at[1] + ez];
         let exit_heading = normalize_heading(heading as i32 + kit.frames[frame].turn);
@@ -354,7 +405,17 @@ impl Follow {
         }
         let mut best_child = f64::INFINITY;
         for g in 0..kit.frames.len() {
-            let child = self.branch_cost(kit, g, exit, exit_heading, arc, depth - 1);
+            let child = self.branch_cost(
+                kit,
+                g,
+                Branch {
+                    at: exit,
+                    heading: exit_heading,
+                    progress: arc,
+                    depth: depth - 1,
+                    seams: next_seams,
+                },
+            );
             if child < best_child {
                 best_child = child;
             }
@@ -362,21 +423,49 @@ impl Follow {
         cost + best_child
     }
 
-    fn choose(&self, kit: &KitFrames) -> usize {
-        let mut best = 0;
+    fn branch_from<'s>(&self, seams: Option<(&'s SeamScene<'s>, Pose16)>) -> Branch<'s> {
+        Branch {
+            at: self.at,
+            heading: self.heading,
+            progress: self.progress,
+            depth: LOOKAHEAD_PIECES,
+            seams,
+        }
+    }
+
+    fn seam_clear(&self, site: &StrokeSite<'_>, frame: usize) -> bool {
+        let Some(scene) = &site.seams else {
+            return true;
+        };
+        frame >= scene.kit.frames.len()
+            || scene
+                .kit
+                .clear(frame, &self.travel, scene.seams, scene_key(scene.seams))
+    }
+
+    fn choose(&self, site: &StrokeSite<'_>) -> Option<usize> {
+        let kit = site.kit;
+        let seams = site.seams.as_ref().map(|scene| (scene, self.travel));
+        let mut best = None;
         let mut best_cost = f64::INFINITY;
         for f in 0..kit.frames.len() {
-            let cost = self.branch_cost(
-                kit,
-                f,
-                self.at,
-                self.heading,
-                self.progress,
-                LOOKAHEAD_PIECES,
-            );
+            let cost = self.branch_cost(kit, f, self.branch_from(seams));
             if cost < best_cost {
                 best_cost = cost;
-                best = f;
+                best = Some(f);
+            }
+        }
+        if best.is_some() || seams.is_none() {
+            return best.or((!kit.frames.is_empty()).then_some(0));
+        }
+        for f in 0..kit.frames.len() {
+            if !self.seam_clear(site, f) {
+                continue;
+            }
+            let cost = self.branch_cost(kit, f, self.branch_from(None));
+            if cost < best_cost {
+                best_cost = cost;
+                best = Some(f);
             }
         }
         best
@@ -396,6 +485,130 @@ impl Follow {
             heading,
             studs: studs(kit, &sum),
         }
+    }
+
+    fn placement_pose(&self, frame: usize) -> RampPose {
+        let entry = self.entries[frame];
+        let heading = normalize_heading(self.heading as i32 + HALF_TURN - entry.heading);
+        let mut position = self.start;
+        for k in 0..COEFFICIENTS {
+            position[k] += self.coefficients[k];
+        }
+        add_rotated(&entry.connector, heading as i32, &mut position, -1.0);
+        RampPose {
+            position,
+            heading: heading as i32,
+        }
+    }
+
+    fn step_cursor(&mut self, kit: &KitFrames, frame: usize) {
+        let piece = &kit.frames[frame];
+        add_rotated(
+            &piece.delta,
+            self.heading as i32,
+            &mut self.coefficients,
+            1.0,
+        );
+        self.heading = normalize_heading(self.heading as i32 + piece.turn);
+        let (sx, sz) = kit.coefficients_ldu(&self.coefficients);
+        self.at = [self.origin[0] + sx, self.origin[1] + sz];
+        self.progress = self.progress_of(self.at, self.progress);
+        self.laid += piece.length_ldu;
+    }
+
+    fn plan_along(&mut self, site: &StrokeSite<'_>, frame: usize) {
+        let kit = site.kit;
+        let saved = (
+            self.coefficients,
+            self.heading,
+            self.at,
+            self.progress,
+            self.laid,
+        );
+        self.plan.clear();
+        self.plan.extend_from_slice(&self.chosen);
+        self.plan.push(frame);
+        self.step_cursor(kit, frame);
+        while self.plan.len() < MAX_FOLLOWED_PIECES {
+            if let Some(goal) = &self.goal {
+                if self.heading == goal.heading && self.coefficients == goal.coefficients {
+                    break;
+                }
+            }
+            let Some(next) = self.choose(site) else {
+                break;
+            };
+            let piece_length = kit.frames[next].length_ldu;
+            let length = self.stroke.length();
+            if length - self.progress < piece_length / 2.0
+                || self.laid + piece_length > length + self.max_length
+            {
+                break;
+            }
+            self.plan.push(next);
+            self.step_cursor(kit, next);
+        }
+        (
+            self.coefficients,
+            self.heading,
+            self.at,
+            self.progress,
+            self.laid,
+        ) = saved;
+    }
+
+    fn rests_on(&mut self, site: &StrokeSite<'_>, frame: usize, hit: i32) -> bool {
+        let Some(ramps) = &site.ramps else {
+            return false;
+        };
+        let scene = ramps.scene;
+        let bands = RampBands {
+            scene,
+            kit: site.kit,
+            clearances: ramps.clearances,
+            here_handle: ramps.drag.clearance,
+            here: &*site.clearance,
+        };
+        let owner = bands.owner_of(ramps.drag.clearance, hit);
+        if owner == NO_OBSTACLE {
+            return false;
+        }
+        let Some(&piece) = scene.frame_pieces.get(frame) else {
+            return false;
+        };
+        let pose = self.placement_pose(frame);
+        let at = self.chosen.len();
+        self.plan_along(site, frame);
+        self.plan_straights.clear();
+        self.plan_straights
+            .extend(self.plan.iter().map(|&f| site.kit.frames[f].turn == 0));
+        ramp_rises(
+            ramps.drag.from,
+            ramps.drag.toward,
+            ramps.drag.rise_per_piece,
+            &self.plan_straights,
+            &mut self.plan_rises,
+        );
+        let plan = &self.plan;
+        let (y_plates, rise) = piece_heights(
+            ramps.drag.from,
+            &self.plan_rises,
+            |i| scene.frame_enters_low.get(plan[i]).copied().unwrap_or(true),
+            at,
+        );
+        let carried = if rise == 0 && y_plates > ramps.drag.from {
+            bands.level_rests_on(piece, pose, y_plates, owner, &mut self.covering)
+        } else {
+            bands.rests_on(piece, pose, y_plates, rise, owner, &mut self.covering)
+        };
+        if !carried {
+            return false;
+        }
+        if !self.skips.contains(&hit) {
+            self.skips.push(hit);
+        }
+        bands.owner_ids(ramps.drag.clearance, owner, &mut self.skips);
+        true
     }
 
     fn blocker(
@@ -437,7 +650,10 @@ impl Follow {
                         self.finish(site, NO_FRAME, NO_OBSTACLE, false);
                         return Ok(None);
                     }
-                    let frame = self.choose(site.kit);
+                    let Some(frame) = self.choose(site) else {
+                        self.finish(site, 0, NO_OBSTACLE, false);
+                        return Ok(None);
+                    };
                     let piece_length = site.kit.frames[frame].length_ldu;
                     let length = self.stroke.length();
                     if length - self.progress < piece_length / 2.0
@@ -462,6 +678,15 @@ impl Follow {
                     (frame, except, hit)
                 }
             };
+            if hit != NO_OBSTACLE && (hit as usize) < self.mark && self.rests_on(site, frame, hit) {
+                let next = self.blocker(site, frame, except)?;
+                self.phase = Phase::Retry {
+                    frame,
+                    except,
+                    hit: next,
+                };
+                continue;
+            }
             if hit != NO_OBSTACLE && (hit as usize) < self.mark && self.clears {
                 self.phase = Phase::Retry { frame, except, hit };
                 return Ok(Some(Asked::Clear {
@@ -480,6 +705,13 @@ impl Follow {
             }
             lay(site, frame, self.heading, self.at)?;
             self.chosen.push(frame);
+            if let Some(piece) = site
+                .seams
+                .as_ref()
+                .and_then(|scene| scene.kit.frames.get(frame))
+            {
+                self.travel = exit_of(piece, &self.travel);
+            }
             let piece = &site.kit.frames[frame];
             add_rotated(
                 &piece.delta,
@@ -825,9 +1057,11 @@ mod tests {
         let mut clearance = Clearance::default();
         let tops = Clearance::default();
         let mut site = StrokeSite {
+            seams: None,
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut goal = [0.0; COEFFICIENTS];
         goal[0] = 2.0 * LENGTH / 20.0;
@@ -860,9 +1094,11 @@ mod tests {
         clearance.add(&rect(1.5 * LENGTH, 1.7 * LENGTH)).unwrap();
         let tops = Clearance::default();
         let mut site = StrokeSite {
+            seams: None,
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
         let mut asked = Vec::new();
@@ -885,9 +1121,11 @@ mod tests {
         clearance.add(&rect(1.5 * LENGTH, 1.7 * LENGTH)).unwrap();
         let tops = Clearance::default();
         let mut site = StrokeSite {
+            seams: None,
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
         let mut asked = Vec::new();
@@ -910,9 +1148,11 @@ mod tests {
         clearance.add(&rect(1.5 * LENGTH, 1.7 * LENGTH)).unwrap();
         let tops = Clearance::default();
         let mut site = StrokeSite {
+            seams: None,
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
         let mut asked = Vec::new();
@@ -934,9 +1174,11 @@ mod tests {
         clearance.add(&rect(1.2 * LENGTH, 1.4 * LENGTH)).unwrap();
         let tops = Clearance::default();
         let mut site = StrokeSite {
+            seams: None,
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut follow = Follow::new(&mut site, start(true, None)).unwrap();
         assert!(follow.advance(&mut site).unwrap().is_some());
@@ -957,9 +1199,11 @@ mod tests {
         let mut tops = Clearance::default();
         tops.add(&rect(2.2 * LENGTH, 2.4 * LENGTH)).unwrap();
         let mut site = StrokeSite {
+            seams: None,
             kit: &kit,
             clearance: &mut clearance,
             studless_tops: &tops,
+            ramps: None,
         };
         let mut scan = StudlessScan::new(
             &site,
@@ -1014,5 +1258,121 @@ mod tests {
         assert_eq!(arc, 50.0);
         assert_eq!(tangent, 0.0);
         assert!(StrokePath::of(&[0.0, 0.0]).is_none());
+    }
+
+    fn seam_pose(x: i64, z: i64, heading: i64) -> Pose16 {
+        let mut position = [0; COEFFICIENTS];
+        position[0] = x;
+        position[4] = z;
+        Pose16::new(position, heading)
+    }
+
+    fn seam_frame(
+        exit: Pose16,
+        min_x: i64,
+        min_z: i64,
+        max_x: i64,
+        max_z: i64,
+    ) -> crate::seams::SeamFrame {
+        use crate::plan_track::{Outline, OutlineEdge};
+        let units = 1_000_000;
+        crate::seams::SeamFrame {
+            entry: seam_pose(0, 0, 8),
+            exit,
+            outline: Outline {
+                units_per_ldu: units,
+                points: vec![
+                    [min_x * units, min_z * units],
+                    [max_x * units, min_z * units],
+                    [max_x * units, max_z * units],
+                    [min_x * units, max_z * units],
+                ],
+                edges: (0..4)
+                    .map(|k| OutlineEdge {
+                        from: k,
+                        to: (k + 1) % 4,
+                        weight: 1,
+                    })
+                    .collect(),
+                ends: vec![seam_pose(0, 0, 8), exit],
+            },
+        }
+    }
+
+    fn turning_kit() -> KitFrames {
+        let mut kit = straight_kit();
+        let mut delta = [0.0; COEFFICIENTS];
+        delta[4] = LENGTH / 20.0;
+        let outlines: Vec<Vec<f64>> = (0..16)
+            .map(|heading| {
+                let (c, s) = basis(heading);
+                [
+                    [-HALF_WIDTH, 0.0],
+                    [HALF_WIDTH, 0.0],
+                    [HALF_WIDTH, LENGTH],
+                    [-HALF_WIDTH, LENGTH],
+                ]
+                .iter()
+                .flat_map(|&[x, z]| [c * x - s * z, s * x + c * z])
+                .collect()
+            })
+            .collect();
+        let mut boxes = [[0.0; 4]; 16];
+        for (heading, bounds) in boxes.iter_mut().enumerate() {
+            *bounds = crate::polygon::outline_box(&outlines[heading]);
+        }
+        kit.frames
+            .push(crate::kit::Frame::new(delta, 4, LENGTH, boxes, outlines));
+        kit
+    }
+
+    #[test]
+    fn lays_a_seam_clear_piece_when_nothing_can_continue_past_the_seam() {
+        let kit = turning_kit();
+        let seams = SeamKit::new(vec![
+            seam_frame(seam_pose(8, 0, 0), 0, -40, 160, 40),
+            seam_frame(seam_pose(0, 8, 4), -40, 0, 40, 160),
+        ]);
+        let lines = [
+            SeamLine {
+                along_x: false,
+                line: 80.0,
+                from: -2000.0,
+                to: 2000.0,
+            },
+            SeamLine {
+                along_x: true,
+                line: 240.0,
+                from: -2000.0,
+                to: 2000.0,
+            },
+            SeamLine {
+                along_x: false,
+                line: -80.0,
+                from: -2000.0,
+                to: 2000.0,
+            },
+        ];
+        let mut clearance = Clearance::default();
+        let tops = Clearance::default();
+        let mut site = StrokeSite {
+            seams: Some(SeamScene {
+                kit: &seams,
+                seams: &lines,
+            }),
+            kit: &kit,
+            clearance: &mut clearance,
+            studless_tops: &tops,
+            ramps: None,
+        };
+        let mut from = start(false, None);
+        from.entries.push(Entry {
+            connector: [0.0; COEFFICIENTS],
+            heading: 8,
+        });
+        let mut follow = Follow::new(&mut site, from).unwrap();
+        assert_eq!(follow.advance(&mut site).unwrap(), None);
+        let followed = follow.followed().unwrap();
+        assert_eq!(followed.frames, vec![1]);
     }
 }
