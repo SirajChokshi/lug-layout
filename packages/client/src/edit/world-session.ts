@@ -332,10 +332,9 @@ export interface WorldFileView {
   readonly newerStations: boolean;
 }
 
-export interface LdrawExportOutcome {
-  readonly fileName: string;
-  readonly failure: string | null;
-}
+export type LdrawExportOutcome =
+  | { readonly fileName: string; readonly failure: string }
+  | { readonly fileName: string; readonly failure: null; readonly worldName: string };
 
 export interface LdrawExportHeader {
   readonly worldName: string;
@@ -985,6 +984,18 @@ export function newWorldName(
 ): string {
   const trimmed = typed.trim();
   return trimmed === "" ? firstFreeWorldName(worlds) : unusedWorldName(trimmed, worlds);
+}
+
+export function newVersionName(
+  typed: string,
+  versions: ReadonlyArray<Pick<WorldVersionEntry, "name">>,
+): string {
+  const trimmed = typed.trim();
+  if (trimmed !== "") return trimmed;
+  const taken = new Set(versions.map((version) => version.name));
+  let number = versions.length + 1;
+  while (taken.has(`Version ${number}`)) number++;
+  return `Version ${number}`;
 }
 
 function groupTable(document: WorldDocument): GroupTable {
@@ -3868,11 +3879,7 @@ export class WorldSession implements IWorldSession {
       }
       const issue = this.worldNameIssue(name);
       if (issue !== null) throw new Error(`the name ${issue}`);
-      const trimmed = name.trim();
-      const taken = new Set(this.savedVersions.map((saved) => saved.name));
-      let number = this.savedVersions.length + 1;
-      while (taken.has(`Version ${number}`)) number++;
-      await this.repository.saveVersion(id, trimmed === "" ? `Version ${number}` : trimmed);
+      await this.repository.saveVersion(id, newVersionName(name, this.savedVersions));
       await this.listVersions(id);
     });
   }
@@ -3962,25 +3969,26 @@ export class WorldSession implements IWorldSession {
     }
   }
 
-  ldrawExportHeader(): Promise<LdrawExportHeader> {
-    return this.inFileQueue(async () => {
-      const current = this.current;
-      if (!current) throw new Error("no world is open");
-      const edited = this.editedWorld();
-      const imported = this.importedModelCredits(edited.importedCredits());
-      const credits = this.credits.exportText(
-        creditsForExport(await this.loadCredits(), edited.placedCredits(), imported),
-      );
-      return { worldName: current.name, disclaimer: this.disclaimer, credits };
-    });
+  async ldrawExportHeader(): Promise<LdrawExportHeader> {
+    const current = this.current;
+    if (!current) throw new Error("no world is open");
+    const worldName = current.name;
+    const edited = this.editedWorld();
+    const placed = edited.placedCredits();
+    const imported = this.importedModelCredits(edited.importedCredits());
+    const credits = this.credits.exportText(
+      creditsForExport(await this.loadCredits(), placed, imported),
+    );
+    return { worldName, disclaimer: this.disclaimer, credits };
   }
 
-  ldrawExported({ fileName, failure }: LdrawExportOutcome): void {
-    if (failure !== null) {
-      reportRefused(this.outcomes, EXPORT_LDRAW, failedBecause(failure), "document");
+  ldrawExported(outcome: LdrawExportOutcome): void {
+    const { fileName } = outcome;
+    if (outcome.failure !== null) {
+      reportRefused(this.outcomes, EXPORT_LDRAW, failedBecause(outcome.failure), "document");
       return;
     }
-    this.reportDone(EXPORT_LDRAW, `${quotedName(this.current?.name ?? "")} to ${fileName}`, [
+    this.reportDone(EXPORT_LDRAW, `${quotedName(outcome.worldName)} to ${fileName}`, [
       { kind: "added", subject: { kind: SUBJECT.file, id: fileName } },
     ]);
   }

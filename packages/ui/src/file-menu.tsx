@@ -1,4 +1,10 @@
-import { newWorldName, type FileCommandId, type IEditor, type IStarterWorlds } from "@brr/client";
+import {
+  newVersionName,
+  newWorldName,
+  type FileCommandId,
+  type IEditor,
+  type IStarterWorlds,
+} from "@brr/client";
 import type { WorldIndexEntry, WorldVersionEntry } from "@brr/schema/world";
 import {
   useCallback,
@@ -628,7 +634,7 @@ function VersionsDialog({
             type="text"
             value={name}
             maxLength={editor.worldNameMaxLength}
-            placeholder={`Version ${versions.length + 1}`}
+            placeholder={newVersionName("", versions)}
             aria-invalid={issue !== null}
             disabled={!writable}
             onChange={(event) => setName(event.currentTarget.value)}

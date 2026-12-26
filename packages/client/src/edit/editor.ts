@@ -23416,8 +23416,8 @@ export class Editor implements IEditor, IEditedWorld {
 
   async exportLdraw(): Promise<ExportedWorld> {
     try {
-      const exported = await this.writeLdrawLayout();
-      this.session.ldrawExported({ fileName: exported.fileName, failure: null });
+      const { worldName, exported } = await this.writeLdrawLayout();
+      this.session.ldrawExported({ fileName: exported.fileName, failure: null, worldName });
       return exported;
     } catch (error) {
       this.session.ldrawExported({ fileName: "", failure: errorText(error) });
@@ -23425,7 +23425,10 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private async writeLdrawLayout(): Promise<ExportedWorld> {
+  private async writeLdrawLayout(): Promise<{
+    readonly worldName: string;
+    readonly exported: ExportedWorld;
+  }> {
     const source = snapshotLayoutLdrawSource({
       models: this.placed.models(),
       track: this.trackWorld.laidPoses(),
@@ -23447,7 +23450,10 @@ export class Editor implements IEditor, IEditedWorld {
       stem,
     );
     const text = await this.catalog.writeLayout(input);
-    return { fileName: `${stem}.mpd`, bytes: new TextEncoder().encode(text) };
+    return {
+      worldName: header.worldName,
+      exported: { fileName: `${stem}.mpd`, bytes: new TextEncoder().encode(text) },
+    };
   }
 
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean> {
