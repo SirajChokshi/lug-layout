@@ -1,10 +1,12 @@
 use rustc_hash::FxHashMap;
 
+use super::ray::cross;
 use super::{CoverInstance, PartSolid, PLATE_LDU};
 use crate::mesh::WELD_EPSILON_LDU;
 use brick_geom::clip::{clip_to_box, polygon_area};
 use brick_math::affine::Vec3;
 use brick_math::units::{self, SIXTEENTHS_PER_LDU};
+use brick_math::vec3::{dot, sub};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
 
@@ -116,12 +118,61 @@ impl PartCells {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Facing {
+    up: bool,
+    down: bool,
+}
+
+impl Facing {
+    const UNKNOWN: Facing = Facing {
+        up: false,
+        down: false,
+    };
+    const UP: Facing = Facing {
+        up: true,
+        down: false,
+    };
+    const DOWN: Facing = Facing {
+        up: false,
+        down: true,
+    };
+
+    fn of(triangle: &[Vec3; 3], mirrored: bool) -> Facing {
+        let normal = cross(sub(triangle[1], triangle[0]), sub(triangle[2], triangle[0]));
+        let rise = if mirrored { -normal[1] } else { normal[1] };
+        Facing {
+            up: rise > 0.0,
+            down: rise < 0.0,
+        }
+    }
+
+    fn and(self, other: Facing) -> Facing {
+        Facing {
+            up: self.up || other.up,
+            down: self.down || other.down,
+        }
+    }
+}
+
+fn outermost(own: Facing, other: Facing, other_is_further_by: f64) -> Facing {
+    if other_is_further_by > WELD_EPSILON_LDU {
+        other
+    } else if other_is_further_by < -WELD_EPSILON_LDU {
+        own
+    } else {
+        own.and(other)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Extent {
     low: Vec3,
     high: Vec3,
     cut_low: [bool; 2],
     cut_high: [bool; 2],
+    underside: Facing,
+    topside: Facing,
 }
 
 impl Extent {
@@ -130,7 +181,15 @@ impl Extent {
         high: [f64::NEG_INFINITY; 3],
         cut_low: [false; 2],
         cut_high: [false; 2],
+        underside: Facing::UNKNOWN,
+        topside: Facing::UNKNOWN,
     };
+
+    fn opens_below(&self, above: &Extent) -> bool {
+        above.low[1] - self.high[1] > WELD_EPSILON_LDU
+            && self.topside == Facing::UP
+            && above.underside == Facing::DOWN
+    }
 
     fn grow(&mut self, point: Vec3) {
         for axis in 0..3 {
@@ -173,6 +232,8 @@ impl Extent {
     }
 
     fn merge(&mut self, other: &Extent) {
+        self.underside = outermost(self.underside, other.underside, self.low[1] - other.low[1]);
+        self.topside = outermost(self.topside, other.topside, other.high[1] - self.high[1]);
         for axis in 0..3 {
             self.low[axis] = self.low[axis].min(other.low[axis]);
             self.high[axis] = self.high[axis].max(other.high[axis]);
@@ -311,7 +372,7 @@ fn reach_edges(cells: &mut FxHashMap<(i64, i64, i64), Extent>, touches: &[EdgeTo
 }
 
 fn merged_slabs(mut slabs: Vec<(i64, i64, i64, Extent)>, plate_phase: f64) -> CellExtents {
-    slabs.sort_by_key(|&(i, j, slab, _)| (j, i, slab));
+    brick_math::sort_by_key(&mut slabs, |&(i, j, slab, _)| (j, i, slab));
     let mut extents: CellExtents = Vec::with_capacity(slabs.len());
     let mut previous: Option<(i64, i64, i64)> = None;
     for (i, j, slab, extent) in slabs {
@@ -319,10 +380,8 @@ fn merged_slabs(mut slabs: Vec<(i64, i64, i64, Extent)>, plate_phase: f64) -> Ce
         previous = Some((i, j, slab));
         if let (Some((_, _, below_slab)), Some((_, _, below))) = (column, extents.last_mut()) {
             let next_plate_alike = below_slab + 1 == slab && below.plan() == extent.plan();
-            if next_plate_alike
-                || below.boxes_nothing(plate_phase)
-                || extent.boxes_nothing(plate_phase)
-            {
+            let too_thin = below.boxes_nothing(plate_phase) || extent.boxes_nothing(plate_phase);
+            if next_plate_alike || (too_thin && !below.opens_below(&extent)) {
                 below.merge(&extent);
                 continue;
             }
@@ -345,10 +404,18 @@ fn local_extents(
             linear[6] * p[0] + linear[7] * p[1] + linear[8] * p[2] + phase[1],
         ]
     };
+    let mirrored = dot(
+        [linear[0], linear[1], linear[2]],
+        cross(
+            [linear[3], linear[4], linear[5]],
+            [linear[6], linear[7], linear[8]],
+        ),
+    ) < 0.0;
     let mut cells: FxHashMap<(i64, i64, i64), Extent> = FxHashMap::default();
     let mut on_edges: Vec<EdgeTouch> = Vec::new();
     for triangle in &solid.triangles {
         let placed = triangle.map(|p| place(&p));
+        let facing = Facing::of(&placed, mirrored);
         let span = |axis: usize| {
             placed
                 .iter()
@@ -420,11 +487,19 @@ fn local_extents(
                     if polygon_area(&inside) <= 0.0 {
                         continue;
                     }
-                    let extent = cells.entry((i, j, slab)).or_insert(Extent::EMPTY);
+                    let mut piece = Extent {
+                        underside: facing,
+                        topside: facing,
+                        ..Extent::EMPTY
+                    };
                     let (points, len) = inside;
-                    let piece = &points[..len];
+                    for point in &points[..len] {
+                        piece.grow([point[0] - edge_x, point[1], point[2] - edge_z]);
+                    }
+                    let extent = cells.entry((i, j, slab)).or_insert(Extent::EMPTY);
+                    let clipped = &points[..len];
                     let reaches = |axis: usize, edge: f64, low_side: bool| {
-                        piece.iter().any(|p| {
+                        clipped.iter().any(|p| {
                             if low_side {
                                 p[axis] <= edge + WELD_EPSILON_LDU
                             } else {
@@ -432,6 +507,7 @@ fn local_extents(
                             }
                         })
                     };
+                    extent.merge(&piece);
                     extent.cut_low[0] |= lo_x < edge_x + WELD_EPSILON_LDU
                         && reaches(0, edge_x + WELD_EPSILON_LDU, true);
                     extent.cut_high[0] |= hi_x > edge_x + STUD_LDU - WELD_EPSILON_LDU
@@ -440,9 +516,6 @@ fn local_extents(
                         && reaches(2, edge_z + WELD_EPSILON_LDU, true);
                     extent.cut_high[1] |= hi_z > edge_z + STUD_LDU - WELD_EPSILON_LDU
                         && reaches(2, edge_z + STUD_LDU - WELD_EPSILON_LDU, false);
-                    for point in &points[..len] {
-                        extent.grow([point[0] - edge_x, point[1], point[2] - edge_z]);
-                    }
                 }
             }
         }
@@ -842,7 +915,7 @@ pub fn part_cells(
             entries.push((cell as u32, index as u32, part_box));
         }
     }
-    entries.sort_by_key(|&(cell, instance, _)| (cell, instance));
+    brick_math::sort_by_key(&mut entries, |&(cell, instance, _)| (cell, instance));
     let mut cells = PartCells {
         cell: Vec::with_capacity(entries.len()),
         instance: Vec::with_capacity(entries.len()),

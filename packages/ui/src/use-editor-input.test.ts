@@ -8,6 +8,7 @@ import {
   PALETTE,
   PANEL_LAYOUT,
   PLAN_SERVICE,
+  CLUB_LIBRARY,
   SHOWCASE,
   type EditorOptions,
   type InputShell,
@@ -56,6 +57,7 @@ function services() {
     panels: container.get(PANEL_LAYOUT),
     plans: container.get(PLAN_SERVICE),
     outcomes: container.get(OUTCOMES),
+    club: container.get(CLUB_LIBRARY),
   };
 }
 
@@ -78,7 +80,7 @@ function Layout({
   readonly children?: ReactNode;
   readonly made?: ReturnType<typeof services>;
 }) {
-  const { editor, input, paletteDrag, thumbnails, showcase, panels, plans } = made;
+  const { editor, input, paletteDrag, thumbnails, showcase, panels, plans, club } = made;
   const shell = shellFor(onShellCommand);
   function Panel() {
     const snapshot = useEditorSnapshot(editor);
@@ -89,6 +91,7 @@ function Layout({
       createElement(EditorCanvas, {
         editor,
         input,
+        club,
         showcase,
         paletteDrag,
         options: CANVAS_OPTIONS,

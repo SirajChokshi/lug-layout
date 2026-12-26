@@ -112,6 +112,12 @@ export interface CapturedView {
   readonly orbitTargetY: number;
 }
 
+export function storedPose(view: CapturedView): SavedViewV1 {
+  const { mode, pose, orbitYaw, orbitPitch, orbitTargetY } = view;
+  if (mode !== "plan") return pose;
+  return { ...pose, targetY: orbitTargetY, yaw: orbitYaw, pitch: orbitPitch };
+}
+
 function requireFiniteTarget(x: number, z: number): void {
   if (!Number.isFinite(x) || !Number.isFinite(z)) {
     throw new RangeError(`the view can't centre on ${x}, ${z}: it isn't a point on the ground`);
@@ -134,6 +140,7 @@ export class ViewCamera {
   private navs = 0;
   private orthographic = false;
   private tweening = false;
+  private motionReduced = false;
   private framing: Float64Array | null = null;
   private tweenStartMs = Number.NaN;
   private landingYaw = Number.NaN;
@@ -659,7 +666,7 @@ export class ViewCamera {
       this.ndcOf(x, y, z, this.ndc) &&
       Math.abs((this.ndc[0] ?? 0) - (left + right) / 2) <= ((right - left) / 2) * share &&
       Math.abs((this.ndc[1] ?? 0) - (bottom + top) / 2) <= ((top - bottom) / 2) * share;
-    if (!inView) this.centreOn(x, z);
+    if (!inView) this.glideTo(x, this.mode === "plan" ? GROUND_Y_LDU : y, z);
   }
 
   jumpTo(x: number, z: number): void {
@@ -728,10 +735,14 @@ export class ViewCamera {
   }
 
   centreOn(x: number, z: number): void {
+    this.glideTo(x, GROUND_Y_LDU, z);
+  }
+
+  private glideTo(x: number, y: number, z: number): void {
     requireFiniteTarget(x, z);
     if (!this.tweening) this.to.copy(this.pose);
     this.to.targetX = x;
-    this.to.targetY = GROUND_Y_LDU;
+    this.to.targetY = y;
     this.to.targetZ = z;
     this.offsetToSafeCentre(this.to);
     this.startTween();
@@ -833,11 +844,9 @@ export class ViewCamera {
     if (!this.tweening) return;
     this.tweening = false;
     this.landingYaw = Number.NaN;
-    if (this.mode === "plan") {
-      this.pose.yaw = this.to.yaw;
-      this.pose.pitch = this.to.pitch;
-      this.orthographic = true;
-    }
+    this.pose.yaw = this.to.yaw;
+    this.pose.pitch = this.to.pitch;
+    if (this.mode === "plan") this.orthographic = true;
   }
 
   step(nowMs: number): void {
@@ -851,13 +860,17 @@ export class ViewCamera {
     return !this.tweening && this.glideLog === 0;
   }
 
+  reduceMotion(reduced: boolean): void {
+    this.motionReduced = reduced;
+  }
+
   onGlideStart(listener: (() => void) | null): void {
     this.glideStarted = listener;
   }
 
   private stepTween(nowMs: number): void {
     if (Number.isNaN(this.tweenStartMs)) this.tweenStartMs = nowMs;
-    const t = clamp((nowMs - this.tweenStartMs) / TWEEN_MS, 0, 1);
+    const t = this.motionReduced ? 1 : clamp((nowMs - this.tweenStartMs) / TWEEN_MS, 0, 1);
     const k = easeInOutCubic(t);
     const { from, to, pose } = this;
     pose.targetX = from.targetX + (to.targetX - from.targetX) * k;

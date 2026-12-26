@@ -16,7 +16,7 @@ import { shortcutText } from "./keys.tsx";
 import { Menu, type MenuItem } from "./menu.tsx";
 import { SoundToggle } from "./sound-toggle.tsx";
 
-function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
+export function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   return useSyncExternalStore(
     (listener) => camera.subscribe(listener),
     () => camera.snapshot(),

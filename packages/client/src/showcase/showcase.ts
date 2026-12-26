@@ -109,7 +109,7 @@ export class Showcase implements IShowcase {
   async savePicture(scale: PictureScale): Promise<SavedPicture | null> {
     if (this.state.picture.kind === "saving") return null;
     const fileName = exportFileName(
-      this.editor.snapshot().world?.name ?? "",
+      this.editor.exportName(),
       [
         this.camera.snapshot().mode === "plan" ? PLAN_VIEW : ORBIT_VIEW,
         scale === 2 ? DOUBLE_SCALE : "",

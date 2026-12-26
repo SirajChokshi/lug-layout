@@ -2,6 +2,7 @@ import { OMR_SETS_FORMAT, type OmrSetsFile } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import { LibraryQuery } from "./library-query.ts";
 import { OmrSetIndex, omrModelLabel, pinnedOmrModel, type OmrSetFilter } from "./omr-set-index.ts";
+import { OmrSetIndexSource } from "./omr-set-index-source.ts";
 import { OmrSetSearch, type OmrSetSearchView } from "./omr-set-search.ts";
 
 const BASE_URL = "https://mirror.test/models/";
@@ -46,6 +47,16 @@ function numbers(index: OmrSetIndex, text: string): ReadonlyArray<string> {
   return index
     .search(LibraryQuery.parse(text), 10, NOTHING_IN_CATALOG)
     .hits.map((set) => set.number);
+}
+
+function found(index: OmrSetIndex, text: string, filter?: OmrSetFilter) {
+  const { hits, withoutModel } = index.search(
+    LibraryQuery.parse(text),
+    10,
+    NOTHING_IN_CATALOG,
+    filter,
+  );
+  return { sets: hits.map((set) => [set.number, set.quality]), withoutModel };
 }
 
 function counts({ hits, sets, modelled }: OmrSetSearchView) {
@@ -184,6 +195,85 @@ describe("OmrSetIndex", () => {
     expect(numbers(numbered, "4565")).toEqual(["4565-1", "45652-1"]);
   });
 
+  it("respells a misspelt word only when the search as typed finds no set, lists what the respelling finds as fuzzy matches, and still counts the sets without a model that a filter leaves out", () => {
+    expect(found(index, "crocodlie")).toEqual({ sets: [["4551-1", "fuzzy"]], withoutModel: 0 });
+    expect(found(index, "pasenger trian")).toEqual({
+      sets: [
+        ["7740-1", "fuzzy"],
+        ["60197-1", "fuzzy"],
+      ],
+      withoutModel: 0,
+    });
+    expect(found(index, "pasenger", { theme: [], modelledOnly: true })).toEqual({
+      sets: [["7740-1", "fuzzy"]],
+      withoutModel: 1,
+    });
+    expect(found(index, "crocodile").sets).toEqual([["4551-1", "named"]]);
+    expect(found(index, "cars").sets).toEqual([["10022-1", "named"]]);
+    expect(found(index, "carz").sets).toEqual([["10022-1", "fuzzy"]]);
+    expect(found(index, "caz").sets).toEqual([]);
+    expect(found(index, "60198").sets).toEqual([]);
+  });
+
+  it("finds a set of parts by the size with a height in its name, whole, turned or by the footprint alone", () => {
+    const windows = new OmrSetIndex({
+      ...FILE,
+      sets: {
+        number: ["453-1", "454-1"],
+        name: ["1 x 6 x 3 Window with Frame", "1 x 4 x 2 Window in Frame"],
+        year: [1970, 1970],
+        theme: [2, 2],
+        parts: [4, 4],
+      },
+      models: { file: [], variant: [], sha256: [], bytes: [], set: [], shape: [] },
+    });
+    expect(found(windows, "1x6x3").sets).toEqual([["453-1", "named"]]);
+    expect(found(windows, "window 6x1x3").sets).toEqual([["453-1", "named"]]);
+    expect(found(windows, "window 1x6").sets).toEqual([["453-1", "named"]]);
+  });
+
+  it("finds a hyphenated name typed as one word, as it is spelt, or as two words", () => {
+    expect(found(index, "intercity").sets).toEqual([["7740-1", "named"]]);
+    expect(found(index, "inter-city").sets).toEqual([["7740-1", "named"]]);
+    expect(found(index, "inter city").sets).toEqual([["7740-1", "named"]]);
+  });
+
+  it("lists a set whose whole name was typed ahead of a longer name its theme repeats, and marks it as named in full by its name only, never by its number, a word it starts or a word typed twice", () => {
+    const stations = new OmrSetIndex({
+      ...FILE,
+      themes: [["Station"], ["City"]],
+      sets: {
+        number: ["7822-1", "2150-1", "4554-1"],
+        name: ["Station Platform", "Station", "Metro Station"],
+        year: [1980, 1996, 1991],
+        theme: [0, 1, 1],
+        parts: [400, 615, 592],
+      },
+      models: {
+        file: ["7822-1.mpd", "2150-1.mpd", "4554-1.mpd"],
+        variant: ["", "", ""],
+        sha256: [sha("a"), sha("b"), sha("c")],
+        bytes: [100, 100, 100],
+        set: [0, 1, 2],
+        shape: [null, null, null],
+      },
+    });
+    const full = (text: string) =>
+      stations
+        .search(LibraryQuery.parse(text), 10, NOTHING_IN_CATALOG)
+        .hits.filter((set) => set.namedInFull)
+        .map((set) => set.number);
+
+    expect(numbers(stations, "station")).toEqual(["2150-1", "7822-1", "4554-1"]);
+    expect(full("station")).toEqual(["2150-1"]);
+    expect(full("metro station")).toEqual(["4554-1"]);
+    expect(full('"metro station"')).toEqual(["4554-1"]);
+    expect(full("metro sta")).toEqual([]);
+    expect(full("station station")).toEqual([]);
+    expect(full("2150")).toEqual([]);
+    expect(full("station 2150")).toEqual([]);
+  });
+
   it("matches theme and year words, and drops sets an excluded word matches", () => {
     expect(numbers(index, "12v")).toEqual(["7740-1"]);
     expect(numbers(index, "train -passenger")).toEqual(["4551-1", "10022-1"]);
@@ -199,7 +289,9 @@ describe("OmrSetIndex", () => {
   });
 
   it("counts the sets with a model across the whole index, whatever a search or theme lists, in the view the Sets tab's hint reads", async () => {
-    const search = new OmrSetSearch({ loadOmrSets: () => Promise.resolve(FILE) });
+    const search = new OmrSetSearch(
+      new OmrSetIndexSource({ loadOmrSets: () => Promise.resolve(FILE) }),
+    );
     const settled = (text: string, filter?: OmrSetFilter) =>
       new Promise<OmrSetSearchView>((resolve) => {
         const unsubscribe = search.subscribe(() => {
