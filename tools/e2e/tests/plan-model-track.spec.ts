@@ -289,3 +289,39 @@ test("a user's own corner run whose curve stands across the seam from the front 
     `trackSeam: Track carried by my-corner-run.ldr at stud 50, 35 stands across the seam between tables "Table 2" and "Table 3"; a seam must fall between placements. No move that lands a joint on the seam keeps track on the tables. Replace the model or change its file so a joint sits on the seam. ${ONE_TOP}`,
   ]);
 });
+
+test("undoing and redoing a move of a user's own track module across a table seam keeps its two track pieces joined", async ({
+  page,
+}) => {
+  const editor = await twoTables(page);
+  await editor.chooseMode("plan");
+  await editor.chooseMode("build");
+  const module = await imported(
+    editor,
+    "my-track-module.ldr",
+    userFile("my-track-module.ldr", twoStraights("74746.dat")),
+  );
+  await editor.placeAt(module, { x: SEAM_LDU / 2, z: 0 });
+  await editor.escape();
+
+  const expectJoined = async (x: number) => {
+    expect((await editor.poses()).map((pose) => pose.x)).toEqual([x]);
+    expect((await editor.trackEnds()).map((end) => end.xLdu)).toEqual([x - SEAM_LDU, x + SEAM_LDU]);
+  };
+
+  await expectJoined(SEAM_LDU / 2);
+  await editor.select({ x: 0, z: 0 });
+  await editor.press("ArrowRight");
+  await editor.escape();
+  await expectJoined(SEAM_LDU / 2 + STUD_LDU);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    await editor.undo();
+    await expectJoined(SEAM_LDU / 2);
+    await editor.redo();
+    await expectJoined(SEAM_LDU / 2 + STUD_LDU);
+  }
+  await editor.undo();
+  await editor.undo();
+  await expect.poll(async () => (await editor.poses()).length).toBe(0);
+  expect(await editor.trackEnds()).toEqual([]);
+});
