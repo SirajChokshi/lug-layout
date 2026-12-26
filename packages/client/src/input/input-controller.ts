@@ -595,6 +595,7 @@ export class InputController implements IInputController {
   private settleTouch(active: Drag): void {
     active.pending = false;
     if (active.kind !== "click" || this.playing() || this.viewing()) return;
+    this.editor.pointerMove(active.startNdcX, active.startNdcY);
     if (this.editor.dragStart(active.startNdcX, active.startNdcY)) active.kind = "tool";
   }
 
