@@ -395,6 +395,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the part library didn't serve ${sectionName(subjects[0])}`,
   [REASON.libraryBusy]: ({ subjects }) =>
     `the part library is busy and didn't send ${sectionName(subjects[0])}`,
+  [REASON.noPlan]: "this world has no plan yet: draw a table or make a plan first",
   [REASON.planClosed]: ({ subjects }) => {
     const plan = subjects[0]?.name;
     return `${plan === undefined ? "the plan" : `"${plan}"`} is no longer open`;
