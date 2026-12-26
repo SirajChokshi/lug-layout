@@ -36414,6 +36414,27 @@ it("fills a user's own plates around a user's raised model, and fills the raised
   });
   expect(raised.length).toBe(2);
   expect(raised.every(([, , y]) => y === 4)).toBe(true);
+
+  editor.undo(0);
+  await placer(editor, backend)(platform, 680, 0);
+  await chosen(editor, tile);
+  dragFill(editor, backend, [280, 20], [900, 20]);
+  expect(placedPoses(editor, tileRef)).toEqual([
+    [320, 0, 0],
+    [400, 0, 0],
+    [480, 0, 0],
+    [560, 0, 0],
+    [800, 0, 0],
+    [880, 0, 0],
+  ]);
+  expect(editor.snapshot().lastFill?.refused).toBe(2);
+  editor.undo(0);
+
+  await chosen(editor, tile);
+  dragFill(editor, backend, [280, 20], [-160, 20]);
+  const across = placedPoses(editor, tileRef);
+  expect(across.length).toBeGreaterThan(0);
+  expect(across.every(([, , y]) => y === 0)).toBe(true);
 }, 120_000);
 
 it("fills a dragged row with a user's model at its own size, or rounded up to the 8-, 16- or 32-stud grid, from the pose a click at the press would take, skipping a model already in the row", async () => {

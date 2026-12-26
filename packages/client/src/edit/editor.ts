@@ -16304,7 +16304,15 @@ export class Editor implements IEditor, IEditedWorld {
     input.neighbours = beside;
     input.count = kept;
     kernel.tileAlign(input, this.fillAligned);
-    return fill.align(this.fillAligned[0] ?? 0, this.fillAligned[1] ?? 0);
+    const neighbour = this.fillAligned[2] ?? -1;
+    const level =
+      neighbour >= 0
+        ? Math.min(this.fillBaseYPlates, beside[neighbour * 6 + 4] ?? this.fillBaseYPlates)
+        : this.fillBaseYPlates;
+    const changed = level !== this.fillBaseYPlates;
+    this.fillBaseYPlates = level;
+    const moved = fill.align(this.fillAligned[0] ?? 0, this.fillAligned[1] ?? 0);
+    return moved || changed;
   }
 
   private fillAnchor(placeable: Placeable): FillAnchor {
