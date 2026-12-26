@@ -6294,6 +6294,7 @@ describe("a reopened world whose own models are still importing", () => {
     const whileImporting = {
       status: editor.snapshot().status,
       opening: editor.snapshot().opening,
+      hint: toolHints(editor.snapshot()).title,
       readOnly: editor.snapshot().readOnly,
       shown: layeredPoses(editor),
       warned: warned(),
@@ -6320,6 +6321,7 @@ describe("a reopened world whose own models are still importing", () => {
     expect(whileImporting).toEqual({
       status: "ready",
       opening: { models: 1, imported: 0 },
+      hint: expect.stringMatching(/: 0 of 1 model in$/u),
       readOnly: true,
       shown: authored.filter((pose) => pose.startsWith(BASEPLATE)),
       warned: 0,
@@ -13197,6 +13199,25 @@ it("lists a user's own LSynth hose once, rather than counting its segments as pa
   });
 }, 240_000);
 
+it("says a user's own LSynth hose drawn with one segment leaves out 1 segment", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const file = await readFile(USER_MODEL_WITH_LSYNTH_HOSE, "utf8");
+  let segments = 0;
+  const oneSegment = file
+    .split(/\r?\n/u)
+    .filter((row) => !/ 75[56]\.dat$/u.test(row) || ++segments === 1);
+  const pump = await importUserFile(
+    editor,
+    "my-short-hose.ldr",
+    new TextEncoder().encode(oneSegment.join("\n")),
+  );
+  await placer(editor, backend)(pump, 3200, 0);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(segments).toBeGreaterThan(1);
+  expect(bom.files.plainCsv).toContain("its 1 segment isn't counted");
+}, 240_000);
+
 it("lists a user's own LSynth hose once, never its segments, in a parts list built while the model it was placed from is still being checked", async () => {
   const importer = new GatedModelImporter();
   const { editor, backend, container } = await startEditor(
@@ -19549,6 +19570,20 @@ it("keeps the plain gap wording for an end that isn't in line ahead", async () =
   editor.pointerMove(0, 0);
 
   expect(toolHints(editor.snapshot()).detail).toMatch(/^end \d+ studs ahead: /u);
+}, 120_000);
+
+it("says an end one stud off to the side that can't be joined is 1 stud ahead", async () => {
+  const { editor, backend } = await startEditor([]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-16 * STUD, 0], [0, 0]);
+  dragTrack(editor, backend, [STUD, 40 * STUD], [17 * STUD, 40 * STUD]);
+  selectAt(editor, backend, 9 * STUD, 40 * STUD);
+  editor.moveSelectionBy(0, -39 * STUD, 0);
+  editor.chooseItem(TRACK_ITEM_ID);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+
+  expect(toolHints(editor.snapshot()).detail).toMatch(/^end 1 stud ahead: /u);
 }, 120_000);
 
 it("keeps the end pointed at while a choice is picked off the canvas, and lays the choice picked", async () => {
@@ -46193,7 +46228,7 @@ it("ramps down from a user's hand-built deck on generated piers whose courses ar
     [-16 * STUD, "Track pier 2 x 4, 4 plates"],
     [0, "Track pier 2 x 4, 3 plates"],
     [16 * STUD, "Track pier 2 x 4, 2 plates"],
-    [32 * STUD, "Track pier 2 x 4, 1 plates"],
+    [32 * STUD, "Track pier 2 x 4, 1 plate"],
   ]);
   expect(piers.map((pier) => pierCourseShapes(catalog, pier.ref))).toEqual([
     stack([1, 3]),
