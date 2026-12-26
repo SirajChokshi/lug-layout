@@ -316,7 +316,7 @@ function savedText(savedMs: number, now: number): string {
 
 export function contentsText(item: Pick<WorldIndexEntry, "placements" | "track">): string {
   if (item.placements === 0 && item.track === 0) return "Empty";
-  const parts = [plural(item.placements, "placement", "placements")];
+  const parts = [plural(item.placements, "piece", "pieces")];
   if (item.track > 0) parts.push(plural(item.track, "track piece", "track pieces"));
   return parts.join(" · ");
 }

@@ -18,6 +18,7 @@ import type { OutcomeAction } from "./outcome-text.ts";
 
 export interface EditSubjectNames {
   placement(refId: number): string;
+  isLoosePart(refId: number): boolean;
   train(pose: ConsistPose): string;
   trainId(handle: ConsistHandle): string;
 }
@@ -30,6 +31,15 @@ export function placementSubjectId(handle: PlacementHandle): string {
 
 export function placementSubject(handle: PlacementHandle, name: string): Subject {
   return { kind: SUBJECT.placement, id: placementSubjectId(handle), name };
+}
+
+function placedSubject(
+  handle: PlacementHandle,
+  pose: TaggedPose,
+  names: EditSubjectNames,
+): Subject {
+  const subject = placementSubject(handle, placementName(pose, names));
+  return names.isLoosePart(pose.refId) ? { ...subject, kind: SUBJECT.loosePart } : subject;
 }
 
 function pieceSubject({ index }: TrackPieceAt): Subject {
@@ -73,8 +83,8 @@ function placementChanges(
 ): void {
   for (const { from, to, added, removed } of edit.changes) {
     if (!from && added && pins.has(placementSubjectId(added))) continue;
-    const before = from && removed ? placementSubject(removed, placementName(from, names)) : null;
-    const after = to && added ? placementSubject(added, placementName(to, names)) : null;
+    const before = from && removed ? placedSubject(removed, from, names) : null;
+    const after = to && added ? placedSubject(added, to, names) : null;
     if (before && after) {
       out.push(
         from?.refId === to?.refId

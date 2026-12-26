@@ -209,7 +209,7 @@ test("Fill tables with nothing held names a library baseplate that covers an emp
   await editor.chooseMode("plan");
   const fill = page.locator('[data-action="fill-tables"]');
   await expect(fill).toBeEnabled();
-  await expect(fill).toHaveText(/^Fill tables with \S+ Baseplate 32 x 32, \S+/u);
+  await expect(fill).toHaveText(/^Fill tables with \S+ Baseplate 32 × 32, \S+/u);
   const named = await fill.textContent();
   await fill.click();
   await expect.poll(async () => (await editor.poses()).length).toBe(2);

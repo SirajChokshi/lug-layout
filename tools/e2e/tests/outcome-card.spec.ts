@@ -19,6 +19,7 @@ interface Viewport {
 interface CardReading {
   readonly text: string;
   readonly rows: number;
+  readonly cut: boolean;
   readonly painted: boolean;
   readonly coveredProbes: number;
 }
@@ -86,11 +87,15 @@ async function framedCard(page: Page, editor: EditorPage, item: string): Promise
   await editor.restingView();
   const card = await outcome.boundingBox();
   if (!card) throw new Error("the outcome card has no box");
-  const { text, rows } = await outcome.evaluate((element) => {
+  const { text, rows, cut } = await outcome.evaluate((element) => {
     const range = document.createRange();
     range.selectNodeContents(element);
     const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
-    return { text: element.textContent ?? "", rows: tops.size };
+    return {
+      text: element.textContent ?? "",
+      rows: tops.size,
+      cut: element.scrollHeight > element.clientHeight,
+    };
   });
   const painted = await outcome.evaluate(paintedWhole);
   await editor.escape();
@@ -104,7 +109,7 @@ async function framedCard(page: Page, editor: EditorPage, item: string): Promise
       await editor.escape();
     }
   }
-  return { text, rows, painted, coveredProbes };
+  return { text, rows, cut, painted, coveredProbes };
 }
 
 test("Frame keeps a user's own model clear of the outcome card at 852 × 393", async ({ page }) => {
@@ -124,7 +129,7 @@ test("Frame keeps a user's own model clear of the outcome card at 852 × 393", a
   });
 });
 
-test("an outcome too long for one row stays on one row with its full text, and Frame keeps the model clear of it", async ({
+test("an outcome too long for one row wraps to a second with none of it cut off, and Frame keeps the model clear of it", async ({
   page,
 }) => {
   const { editor, item } = await selectedColumn(page, LONG_NAME, LAPTOP);
@@ -134,9 +139,10 @@ test("an outcome too long for one row stays on one row with its full text, and F
   expect({
     fullName: reading.text.includes(LONG_NAME),
     rows: reading.rows,
+    cut: reading.cut,
     painted: reading.painted,
     coveredProbes: reading.coveredProbes,
-  }).toEqual({ fullName: true, rows: 1, painted: true, coveredProbes: 0 });
+  }).toEqual({ fullName: true, rows: 2, cut: false, painted: true, coveredProbes: 0 });
 });
 
 test("a refusal too long for an upright phone wraps, so all of it can be read", async ({
