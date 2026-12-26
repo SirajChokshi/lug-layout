@@ -159,9 +159,28 @@ function payLayoutFocus(): void {
   focused();
 }
 
+function commitFocusedField(): void {
+  const field = document.activeElement;
+  if (
+    (!(field instanceof HTMLInputElement) && !(field instanceof HTMLTextAreaElement)) ||
+    !isTyping(field)
+  )
+    return;
+  const start = field.selectionStart;
+  const end = field.selectionEnd;
+  const direction = field.selectionDirection;
+  field.blur();
+  if (field.isConnected && document.activeElement === document.body) {
+    field.focus({ preventScroll: true });
+    if (start !== null && end !== null) {
+      field.setSelectionRange(start, end, direction ?? "none");
+    }
+  }
+}
+
 export function useEditorInput(input: IInputController, shell: InputShell): void {
   useEffect(() => {
-    input.setShell(shell);
+    input.setShell({ ...shell, commitFocusedField });
     return () => input.setShell(null);
   }, [input, shell]);
   useEffect(() => {
