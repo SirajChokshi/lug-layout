@@ -49031,7 +49031,7 @@ async function placementsInPlan(editor: IEditor, container: Container, planId: s
     .placements;
 }
 
-async function setupSheetsByTable(editor: IEditor, container: Container, planId: string) {
+async function setupSheetSvgs(editor: IEditor, container: Container, planId: string) {
   const setup = container
     .get(SHEET_SETS)
     .sets(planId)
@@ -49044,14 +49044,18 @@ async function setupSheetsByTable(editor: IEditor, container: Container, planId:
       .download(editor, planId, { selection, layout, format: "svg" }),
   );
   const zip = await readZip(file.bytes);
-  const pages = [...(zip.ok ? zip.value.values() : [])].map((bytes) => {
+  return [...(zip.ok ? zip.value.values() : [])].map((bytes) => {
     const svg = new TextDecoder().decode(bytes);
-    return {
-      table: /· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "",
-      key: setupSheetKey(svg),
-      total: sheetTexts(svg).find((text) => text.startsWith("Total:")) ?? null,
-    };
+    return { table: /· (Table \d+) · [^·<]+<\/title>/u.exec(svg)?.[1] ?? "", svg };
   });
+}
+
+async function setupSheetsByTable(editor: IEditor, container: Container, planId: string) {
+  const pages = (await setupSheetSvgs(editor, container, planId)).map(({ table, svg }) => ({
+    table,
+    key: setupSheetKey(svg),
+    total: sheetTexts(svg).find((text) => text.startsWith("Total:")) ?? null,
+  }));
   return ["Table 1", "Table 2"].map((table) => {
     const own = pages.filter((page) => page.table === table);
     const key = own.map((page) => page.key).join(" ");
@@ -49146,6 +49150,39 @@ it("lists a placement the seam check passes as standing between placements on on
     },
   });
 }, 240_000);
+
+it("lists an open end only on the setup sheet of the table its piece stands on, though the joined run it ends crosses to another table under one number", async () => {
+  const { editor, backend, container } = await startEditor([], new BundleDirectoryFetcher());
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable(SEAM_TABLES[0]);
+  plans.drawTable(SEAM_TABLES[1]);
+  trackDrawer(editor, backend)([-640, 480], [2560, 480]);
+  editor.chooseItem(null);
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const openEnds = () => plans.issues(planId).flatMap(({ end }) => end ?? []);
+  const intoTheNextRoom = openEnds().find(({ x }) => x < SEAM_TABLES[0].maxX);
+  if (!intoTheNextRoom) throw new Error("table 1 has no open end");
+  plans.markEnd(planId, intoTheNextRoom, "continues");
+
+  const pages = await setupSheetSvgs(editor, container, planId);
+  const listedOn = (table: string) =>
+    pages.flatMap((page) => {
+      const texts = page.table === table ? sheetTexts(page.svg) : [];
+      const from = texts.indexOf("Issues on this table");
+      return from < 0 ? [] : texts.slice(from + 1).filter((text) => text.includes("Error:"));
+    });
+
+  expect({
+    endsBeyondTheSeam: openEnds().map(({ x }) => x > SEAM_TABLES[1].minX),
+    table1: listedOn("Table 1"),
+    table2: listedOn("Table 2"),
+  }).toEqual({
+    endsBeyondTheSeam: [true],
+    table1: [],
+    table2: [expect.stringMatching(/^· Error: Open end\b/u)],
+  });
+}, 120_000);
 
 it("marks two copies of a user's own model laid edge to edge once on a plan sheet, as it does any identical placements side by side", async () => {
   const { editor, backend, container } = await startEditor(
