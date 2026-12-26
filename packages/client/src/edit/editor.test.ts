@@ -13250,7 +13250,7 @@ const UNBUILT_YARD_EMPTY = "it has only comments, no parts";
 const UNBUILT_YARD_NOT_COUNTED = "left out of its layout, so its parts aren't counted";
 
 function unbuiltYardPiece(name: string, reason: string) {
-  return { layout: "my-unbuilt-yard.mpd", name, reason };
+  return { layout: "my-unbuilt-yard.mpd", name, reason, quantity: 1 };
 }
 
 function unbuiltYardPlanRow(name: string, reason: string): ReadonlyArray<string> {
@@ -53402,6 +53402,31 @@ async function blueBrickMap(name: string): Promise<ModelFileInput> {
 }
 
 const BLUEBRICK_TOWN_BRICK: Ground = [760, 100];
+async function blueBrickRefusal(name: string, edited: string) {
+  const { editor, container } = await openedBlueBrickSquare();
+  const before = editor.snapshot().world?.id;
+  const worlds = editor.snapshot().worlds.length;
+  const undo = editor.snapshot().history.undoDepth;
+  const outcomes = container.get(OUTCOMES);
+  const reported = outcomes.recent().length;
+  const opened = await editor.openBlueBrickFile({ name, bytes: new TextEncoder().encode(edited) });
+  const { modelImport, world, history } = editor.snapshot();
+  const switches = outcomes
+    .recent()
+    .slice(reported)
+    .map((entry) => entry.text.headline)
+    .filter((headline) => /^(Opened|Deleted world|Reopened)/u.test(headline));
+  return {
+    opened,
+    status: modelImport?.status,
+    reason: modelImport?.reason,
+    world: before !== undefined && before !== null && world?.id === before,
+    worlds: editor.snapshot().worlds.length - worlds,
+    undoKept: undo > 0 && history.undoDepth === undo,
+    switches,
+  };
+}
+
 async function openedBlueBrickSquare() {
   return openedBlueBrickMap(await blueBrickMap("club-square.bbm"));
 }
@@ -53411,6 +53436,21 @@ async function openedBlueBrickMap(map: ModelFileInput) {
   const opened = await started.editor.openBlueBrickFile(map);
   if (!opened) throw new Error(`${map.name} didn't open`);
   return { ...started, notice: started.editor.snapshot().modelImport };
+}
+
+async function leftOutListed({
+  editor,
+  container,
+}: Pick<Awaited<ReturnType<typeof startImportingEditor>>, "editor" | "container">) {
+  return (await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" })).leftOut;
+}
+
+function leftOutLine(layout: string, name: string, reason: string, quantity = 1) {
+  return { layout, name, reason, quantity };
+}
+
+function byName(a: { readonly name: string }, b: { readonly name: string }): number {
+  return a.name.localeCompare(b.name);
 }
 
 function laidTrackColors(editor: IEditor) {
@@ -53490,7 +53530,7 @@ const CLUB_SQUARE_AS_DRAWN = {
 };
 
 describe("BlueBrick maps", () => {
-  it("lay a map's track in the colour the map draws it: club-square's two 2865.8 straights are laid and bought as 74746 in Dark Grey, element 4190054, and a straight in a colour no track brush offers is reported and left out", async () => {
+  it("lay a map's track in the colour the map draws it: club-square's two 2865.8 straights are laid and bought as 74746 in Dark Grey, element 4190054, and every piece the map leaves out, for its colour, an unknown part or a turn, is listed as left out in the parts list", async () => {
     const square = await openedBlueBrickSquare();
     const bom = await square.container
       .get(BOM_SERVICE)
@@ -53503,6 +53543,46 @@ describe("BlueBrick maps", () => {
       name: "club-square-red-straight.bbm",
       bytes: new TextEncoder().encode(recoloured),
     });
+    const gapped = await openedBlueBrickMap({
+      name: "club-square-gaps.bbm",
+      bytes: new TextEncoder().encode(
+        recoloured
+          .replace("<PartNumber>3001.4</PartNumber>", "<PartNumber>my-missing-shed.4</PartNumber>")
+          .replace(
+            "<PartNumber>3811.2</PartNumber>\n          <Orientation>0</Orientation>",
+            "<PartNumber>3811.2</PartNumber>\n          <Orientation>45</Orientation>",
+          ),
+      ),
+    });
+    const twin = await openedBlueBrickMap({
+      name: "club-square-two-red-straights.bbm",
+      bytes: new TextEncoder().encode(
+        new TextDecoder()
+          .decode(drawn.bytes)
+          .replaceAll("<PartNumber>2865.8</PartNumber>", "<PartNumber>2865.4</PartNumber>"),
+      ),
+    });
+    const blankStorage = new IDBFactory();
+    const blank = await startServedEditor(blankStorage);
+    await blank.editor.openBlueBrickFile({
+      name: "club-square-blank-id.bbm",
+      bytes: new TextEncoder().encode(
+        new TextDecoder()
+          .decode(drawn.bytes)
+          .replace("<PartNumber>3001.4</PartNumber>", "<PartNumber> </PartNumber>"),
+      ),
+    });
+    const blankNotice = blank.editor.snapshot().modelImport?.reason;
+    await vi.waitFor(() => expect(blank.editor.snapshot().world?.save).toBe("saved"), {
+      timeout: 60_000,
+    });
+    const blankRepository = blank.container.get(WORLD_REPOSITORY);
+    const [blankStored] = await blankRepository.list();
+    const blankRead = await blankRepository.read(blankStored?.id ?? "");
+    if (!blankRead.ok) throw new Error(issueText(blankRead.issues));
+    const twinBom = await twin.container
+      .get(BOM_SERVICE)
+      .billOfMaterials(twin.editor, { kind: "world" });
 
     expect({
       laid: laidTrackColors(square.editor),
@@ -53511,6 +53591,19 @@ describe("BlueBrick maps", () => {
         .map(({ part, ldrawColor, quantity }) => ({ part, ldrawColor, quantity })),
       redLaid: laidTrackColors(red.editor),
       redReport: red.notice?.reason,
+      squareLeftOut: await leftOutListed(square),
+      redLeftOut: (await leftOutListed(red)).toSorted(byName),
+      gappedLeftOut: (await leftOutListed(gapped)).toSorted(byName),
+      twinLeftOut: twinBom.leftOut.toSorted(byName),
+      blankLeftOut: (await leftOutListed(blank)).toSorted(byName),
+      blankStored: blankRead.value.manifest.leftOut
+        ?.map(({ name, reason }) => ({ name, reason }))
+        .toSorted(byName),
+      blankNotice,
+      twinNotCounted: twinBom.notCounted
+        .filter(({ why }) => why === "leftOut")
+        .map(({ item, quantity }) => ({ item, quantity }))
+        .toSorted((a, b) => a.item.localeCompare(b.item)),
     }).toEqual({
       laid: [
         { ref: "ldraw:74746", color: DARK_GREY },
@@ -53520,6 +53613,117 @@ describe("BlueBrick maps", () => {
       redLaid: [{ ref: "ldraw:74746", color: DARK_GREY }],
       redReport:
         "Left out: 3811.14 (1): colour not offered (Yellow); 2865.4 (1): colour not offered (Red).",
+      squareLeftOut: [leftOutLine("club-square.bbm", "3811.14", "colour not offered (Yellow)")],
+      redLeftOut: [
+        leftOutLine("club-square-red-straight.bbm", "2865.4", "colour not offered (Red)"),
+        leftOutLine("club-square-red-straight.bbm", "3811.14", "colour not offered (Yellow)"),
+      ],
+      gappedLeftOut: [
+        leftOutLine("club-square-gaps.bbm", "2865.4", "colour not offered (Red)"),
+        leftOutLine("club-square-gaps.bbm", "3811.14", "colour not offered (Yellow)"),
+        leftOutLine("club-square-gaps.bbm", "3811.2", "not at a quarter turn"),
+        leftOutLine("club-square-gaps.bbm", "my-missing-shed.4", "not in the LDraw library"),
+      ],
+      twinLeftOut: [
+        leftOutLine("club-square-two-red-straights.bbm", "2865.4", "colour not offered (Red)", 2),
+        leftOutLine("club-square-two-red-straights.bbm", "3811.14", "colour not offered (Yellow)"),
+      ],
+      blankLeftOut: [
+        leftOutLine("club-square-blank-id.bbm", "3811.14", "colour not offered (Yellow)"),
+        leftOutLine("club-square-blank-id.bbm", "unnamed piece", "not a part"),
+      ],
+      blankStored: [
+        { name: "3811.14", reason: "colour not offered (Yellow)" },
+        { name: "unnamed piece", reason: "not a part" },
+      ],
+      blankNotice:
+        "Left out: unnamed piece (1): not a part; 3811.14 (1): colour not offered (Yellow). 1 ruler end left where drawn: the part it was attached to wasn't placed.",
+      twinNotCounted: [
+        { item: "2865.4", quantity: 2 },
+        { item: "3811.14", quantity: 1 },
+      ],
+    });
+  }, 240_000);
+
+  it("refuse a map that draws a brick too far out for the world to hold, placed or left out, and keep the open world, its undo history and its notices as they were", async () => {
+    const drawn = await blueBrickMap("club-square.bbm");
+    const text = new TextDecoder().decode(drawn.bytes);
+    const beyond = `1${"0".repeat(400)}`;
+    const refused = {
+      opened: false,
+      status: "refused",
+      reason: 'brick 1 on layer "Town" is drawn too far out to place',
+      world: true,
+      worlds: 0,
+      undoKept: true,
+      switches: [],
+    };
+
+    const straight = "<PartNumber>2865.8</PartNumber>\n          <Orientation>0</Orientation>";
+    const kept = (x: string) =>
+      blueBrickRefusal(`club-square-at-${x}.bbm`, text.replace("<X>36</X>", `<X>${x}</X>`));
+    const farShed = await openedBlueBrickMap({
+      name: "club-square-far-shed.bbm",
+      bytes: new TextEncoder().encode(
+        text
+          .replace("<X>36</X>", "<X>110000000</X>")
+          .replace("<PartNumber>3001.4</PartNumber>", "<PartNumber>my-missing-shed.4</PartNumber>"),
+      ),
+    });
+    const farShedListed = (await leftOutListed(farShed)).map(({ name }) => name).toSorted();
+    expect({
+      farShedListed,
+      nothingDrawn: await blueBrickRefusal(
+        "club-square-all-lost.bbm",
+        text.replaceAll(
+          /<PartNumber>[^<]*<\/PartNumber>/g,
+          "<PartNumber>my-missing-shed.4</PartNumber>",
+        ),
+      ),
+      nothingLaid: await blueBrickRefusal(
+        "club-square-unlayable.bbm",
+        text
+          .replaceAll("<PartNumber>2865.8</PartNumber>", "<PartNumber>2865.4</PartNumber>")
+          .replaceAll(
+            /<PartNumber>(?:3001\.4|3811\.2)<\/PartNumber>/g,
+            "<PartNumber>3811.14</PartNumber>",
+          ),
+      ),
+      atHundredMillion: await kept("100000000"),
+      crossingReach: await kept("3355442"),
+      crossingNegativeReach: await kept("-3355446"),
+      atHundredTenMillion: await kept("110000000"),
+      atTrillion: await kept("1000000000000"),
+
+      leftOut: await blueBrickRefusal(
+        "club-square-lost-shed.bbm",
+        text
+          .replace("<X>36</X>", `<X>${beyond}</X>`)
+          .replace("<PartNumber>3001.4</PartNumber>", "<PartNumber>my-missing-shed.4</PartNumber>"),
+      ),
+      placed: await blueBrickRefusal(
+        "club-square-far-brick.bbm",
+        text.replace("<X>36</X>", `<X>-${"9".repeat(309)}</X>`),
+      ),
+      turned: await blueBrickRefusal(
+        "club-square-spun-track.bbm",
+        text.replace(
+          straight,
+          `<PartNumber>2865.8</PartNumber>\n          <Orientation>${beyond}</Orientation>`,
+        ),
+      ),
+    }).toEqual({
+      farShedListed: ["3811.14", "my-missing-shed.4"],
+      nothingDrawn: { ...refused, reason: "nothing in the file is drawn" },
+      nothingLaid: { ...refused, reason: "nothing in the file is drawn" },
+      atHundredMillion: refused,
+      crossingReach: refused,
+      crossingNegativeReach: refused,
+      atHundredTenMillion: refused,
+      atTrillion: refused,
+      leftOut: refused,
+      placed: refused,
+      turned: { ...refused, reason: 'brick 1 on layer "Track" is drawn too far out to place' },
     });
   }, 240_000);
 
