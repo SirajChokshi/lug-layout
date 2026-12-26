@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::{acos, atan2, cos, sin};
 
@@ -65,9 +67,14 @@ impl FlexibleDonors {
             .find(|donor| donor_key(&donor.donor) == key)
     }
 
-    pub fn extent(&self, reference: &str) -> Option<(f64, f64)> {
-        self.find(reference)
-            .map(|donor| (donor.donor_from, donor.donor_to))
+    pub(crate) fn extents(&self) -> HashMap<String, (f64, f64)> {
+        let mut extents = HashMap::with_capacity(self.donors.len());
+        for donor in &self.donors {
+            extents
+                .entry(donor_key(&donor.donor))
+                .or_insert((donor.donor_from, donor.donor_to));
+        }
+        extents
     }
 
     fn is_private_donor(&self, reference: &str) -> bool {
