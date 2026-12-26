@@ -1,3 +1,4 @@
+import { InspectorSection } from "./inspector-section.tsx";
 import {
   EVENT_COMMENT_MAX_LENGTH,
   EVENT_FIELDS,
@@ -279,16 +280,13 @@ export function EventPanel({
     requestAnimationFrame(() => opener.current?.focus());
   };
   return (
-    <details
+    <InspectorSection
+      title="Event"
       className="event-panel"
-      aria-label="Event"
+      glance={<span className="event-glance">{glance(stored)}</span>}
       open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
+      onOpenChange={setOpen}
     >
-      <summary>
-        <h2>Event</h2>
-        <span className="event-glance">{glance(stored)}</span>
-      </summary>
       {editing ? (
         <EventForm events={events} world={world} editable={editable} onClose={closeForm} />
       ) : (
@@ -315,6 +313,6 @@ export function EventPanel({
           <LayoutSizeTable meter={size} />
         </>
       )}
-    </details>
+    </InspectorSection>
   );
 }

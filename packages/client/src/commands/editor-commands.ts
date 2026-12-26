@@ -153,6 +153,7 @@ export type CommandGroup = "File" | "Tools" | "Edit" | "View" | "Play" | "Help";
 export interface CommandSpec {
   readonly id: CommandId;
   readonly title: string;
+  readonly rowTitle?: string;
   readonly dev?: boolean;
   readonly group: CommandGroup;
   readonly keys: ReadonlyArray<KeyChord>;
@@ -562,6 +563,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "raise-track",
     title: "Raise track a plate",
+    rowTitle: "Raise or lower track a plate",
     group: "Edit",
     keys: [{ key: "PageUp" }],
     keywords: "height elevation raise bridge viaduct ramp up",
@@ -570,6 +572,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "lower-track",
     title: "Lower track a plate",
+    rowTitle: "Raise or lower track a plate",
     group: "Edit",
     keys: [{ key: "PageDown" }],
     keywords: "height elevation lower ramp down",
@@ -578,6 +581,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "raise-track-brick",
     title: "Raise track a brick",
+    rowTitle: "Raise or lower track a brick",
     group: "Edit",
     keys: [{ key: "PageUp", shift: true }],
     keywords: "height elevation raise bridge viaduct",
@@ -586,6 +590,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "lower-track-brick",
     title: "Lower track a brick",
+    rowTitle: "Raise or lower track a brick",
     group: "Edit",
     keys: [{ key: "PageDown", shift: true }],
     keywords: "height elevation lower",
@@ -719,6 +724,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "nudge-left",
     title: "Nudge left",
+    rowTitle: "Nudge",
     group: "Edit",
     keys: [{ key: "ArrowLeft" }],
     keywords: "nudge step shift arrow",
@@ -727,6 +733,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "nudge-right",
     title: "Nudge right",
+    rowTitle: "Nudge",
     group: "Edit",
     keys: [{ key: "ArrowRight" }],
     keywords: "nudge step shift arrow",
@@ -735,6 +742,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "nudge-forward",
     title: "Nudge up",
+    rowTitle: "Nudge",
     group: "Edit",
     keys: [{ key: "ArrowUp" }],
     keywords: "nudge step shift arrow",
@@ -743,14 +751,16 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "nudge-back",
     title: "Nudge down",
+    rowTitle: "Nudge",
     group: "Edit",
     keys: [{ key: "ArrowDown" }],
     keywords: "nudge step shift arrow",
     repeats: true,
   },
-  ...CURSOR_MOVES.map(({ id, title, key, shift }): CommandSpec => ({
+  ...CURSOR_MOVES.map(({ id, title, key, shift, studs }): CommandSpec => ({
     id,
     title,
+    rowTitle: studs === 1 ? "Move the cursor" : `Move the cursor ${studs} studs`,
     group: "Edit",
     keys: [shift ? { key, shift } : { key }],
     keywords: "keyboard cursor move aim lattice stud ghost arrow",
@@ -828,10 +838,18 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     keys: [{ key: "c" }],
     keywords: "center look at",
   },
-  { id: "pan-left", title: "Pan left", group: "View", keys: [{ key: "ArrowLeft" }], repeats: true },
+  {
+    id: "pan-left",
+    title: "Pan left",
+    rowTitle: "Pan",
+    group: "View",
+    keys: [{ key: "ArrowLeft" }],
+    repeats: true,
+  },
   {
     id: "pan-right",
     title: "Pan right",
+    rowTitle: "Pan",
     group: "View",
     keys: [{ key: "ArrowRight" }],
     repeats: true,
@@ -839,14 +857,23 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "pan-forward",
     title: "Pan forward",
+    rowTitle: "Pan",
     group: "View",
     keys: [{ key: "ArrowUp" }],
     repeats: true,
   },
-  { id: "pan-back", title: "Pan back", group: "View", keys: [{ key: "ArrowDown" }], repeats: true },
+  {
+    id: "pan-back",
+    title: "Pan back",
+    rowTitle: "Pan",
+    group: "View",
+    keys: [{ key: "ArrowDown" }],
+    repeats: true,
+  },
   {
     id: "orbit-left",
     title: "Orbit left",
+    rowTitle: "Orbit",
     group: "View",
     keys: [{ key: "ArrowLeft", shift: true }],
     repeats: true,
@@ -854,6 +881,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "orbit-right",
     title: "Orbit right",
+    rowTitle: "Orbit",
     group: "View",
     keys: [{ key: "ArrowRight", shift: true }],
     repeats: true,
@@ -861,6 +889,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "tilt-down",
     title: "Tilt down",
+    rowTitle: "Orbit",
     group: "View",
     keys: [{ key: "ArrowUp", shift: true }],
     repeats: true,
@@ -868,6 +897,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "tilt-up",
     title: "Tilt up",
+    rowTitle: "Orbit",
     group: "View",
     keys: [{ key: "ArrowDown", shift: true }],
     repeats: true,
@@ -989,8 +1019,20 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Play",
     keys: [{ key: "p", shift: true }],
   },
-  { id: "throttle-up", title: "Throttle forward", group: "Play", keys: [{ key: "]" }] },
-  { id: "throttle-down", title: "Throttle back", group: "Play", keys: [{ key: "[" }] },
+  {
+    id: "throttle-up",
+    title: "Throttle forward",
+    rowTitle: "Throttle forward or back",
+    group: "Play",
+    keys: [{ key: "]" }],
+  },
+  {
+    id: "throttle-down",
+    title: "Throttle back",
+    rowTitle: "Throttle forward or back",
+    group: "Play",
+    keys: [{ key: "[" }],
+  },
   { id: "stop-train", title: "Stop or start the train", group: "Play", keys: [{ key: " " }] },
   { id: "rerail", title: "Rerail", group: "Play", keys: [{ key: "e" }] },
 ];
