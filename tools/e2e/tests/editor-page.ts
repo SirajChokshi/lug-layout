@@ -22,6 +22,13 @@ const WORKING_VIEW_DISTANCE_LDU = 2_600;
 export const TRACK_ITEM = "track:ldraw:74746";
 export const NINE_VOLT_TRACK = "rebrickable-theme:236";
 const TRACK_ITEM_PREFIX = "track";
+const TRACK_TOOL_BRUSHES: Readonly<Record<string, string>> = {
+  "track:ldraw:74746": NINE_VOLT_TRACK,
+  "track:ldraw:74746@8": "rebrickable-theme:236@8",
+  "track:ldraw:53401": "rebrickable-theme:66",
+  "track:ldraw:3240bc01": "rebrickable-theme:234",
+  "track:ldraw:3228bc01": "rebrickable-theme:235",
+};
 
 const READY_TIMEOUT_MS = 150_000;
 const STATS_SETTLE_MS = 1_500;
@@ -881,7 +888,12 @@ export class EditorPage {
   async pick(item: string): Promise<void> {
     if (item.startsWith("track:")) {
       await this.openTrackInspector();
-      const choice = this.page.locator(`.track-tool-section [data-track-tool="${item}"]`);
+      const brush = TRACK_TOOL_BRUSHES[item] ?? item;
+      const mapped = this.page.locator(`.track-tool-section [data-brush="${brush}"]`);
+      const choice =
+        (await mapped.count()) > 0
+          ? mapped
+          : this.page.locator(`.track-tool-section [data-brush="${item}"]`);
       await choice.click();
       await expect(choice).toHaveAttribute("aria-checked", "true");
       await expect(this.root).toHaveAttribute("data-mode", "track");

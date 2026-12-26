@@ -467,7 +467,6 @@ function TrackBrushRow({
                     role="radio"
                     className="track-brush"
                     data-brush={tool.item}
-                    data-track-tool={tool.item}
                     aria-checked={tool.active}
                     disabled={snapshot.readOnly}
                     title={item?.label}
@@ -496,7 +495,6 @@ function TrackBrushRow({
                 role="radio"
                 className="track-brush"
                 data-brush={choice.brush}
-                data-track-tool={choice.tool ?? undefined}
                 aria-checked={active?.brush === choice.brush}
                 disabled={snapshot.readOnly}
                 title={brushTitle(choice)}
