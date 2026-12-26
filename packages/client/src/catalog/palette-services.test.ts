@@ -1060,14 +1060,16 @@ describe("palette search over the editor's catalog", () => {
     ]);
   }, 120_000);
 
-  it("finds the Draw track entry by the part number of a piece it lays, and not by an unrelated part", async () => {
+  it("finds the Draw track entry in Find by the part number of a piece it lays, and not by an unrelated part, while the library finds the piece itself", async () => {
     const { container } = await startEditor();
     const search = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
 
     search.setQuery(STRAIGHT_9V);
-    expect(hitKeys(search.snapshot())).toContain(TRACK_ITEM_ID);
-    search.setQuery(BASEPLATE_32);
+    expect(foundItems(find, STRAIGHT_9V)).toContain(TRACK_ITEM_ID);
+    expect(hitKeys(search.snapshot())).toContain(`${TRACK_PIECE_PREFIX}ldraw:${STRAIGHT_9V}`);
     expect(hitKeys(search.snapshot())).not.toContain(TRACK_ITEM_ID);
+    expect(foundItems(find, BASEPLATE_32)).not.toContain(TRACK_ITEM_ID);
   }, 120_000);
 });
 
