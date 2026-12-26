@@ -11292,10 +11292,16 @@ export class Editor implements IEditor, IEditedWorld {
     if (view) this.update(view);
   }
 
+  private loopScanUpdateOwed = false;
+
   private loopScanFrame(startMs: number): void {
     if (this.state.mode !== "track") return;
     const view = this.tracks.scanLoops(startMs + LOOP_SCAN_FRAME_BUDGET_MS);
-    if (view) this.update(view);
+    if (view || this.loopScanUpdateOwed) {
+      this.loopScanUpdateOwed = true;
+      this.update(view ?? this.tracks.view());
+      this.loopScanUpdateOwed = false;
+    }
   }
 
   private assistFrame(startMs: number): void {

@@ -6988,9 +6988,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (this.loopsView && closer.version === this.loopsViewAt && seams === this.loopsViewSeams) {
       return this.loopsView;
     }
-    this.loopsViewAt = closer.version;
-    this.loopsViewSeams = seams;
-    this.loopsView = {
+    const version = closer.version;
+    const view: TrackLoopsView = {
       closures: closer
         .closures()
         .filter((closure) => !this.loopOnSeam(closure))
@@ -7000,7 +6999,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       waiting: closer.waiting,
       previewed: closer.previewed()?.key ?? null,
     };
-    return this.loopsView;
+    this.loopsView = view;
+    this.loopsViewAt = version;
+    this.loopsViewSeams = seams;
+    return view;
   }
 
   private loopMixedRails(closure: LoopClosure): string | null {

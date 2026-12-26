@@ -1684,14 +1684,19 @@ export class TrackEditSession implements ITrackEditSession {
       redone === null ? NO_MISMATCHES : (this.layMismatches.get(redone) ?? NO_MISMATCHES);
   }
 
+  private loopScanUnpublished = false;
+
   scanLoops(deadlineMs: number): TrackEditView | null {
     const track = this.trackWorld.drawing();
-    if (!track?.closer.scanning || track.isDragging() || worldReadOnly(this.worldSession.view())) {
-      return null;
+    if (!track) return null;
+    if (track.closer.scanning && !track.isDragging() && !worldReadOnly(this.worldSession.view())) {
+      this.trackWorld.ensureObstacles();
+      if (track.closer.advance(deadlineMs)) this.loopScanUnpublished = true;
     }
-    this.trackWorld.ensureObstacles();
-    if (!track.closer.advance(deadlineMs)) return null;
-    return this.paint(track) ?? this.view();
+    if (!this.loopScanUnpublished) return null;
+    const view = this.paint(track) ?? this.view();
+    this.loopScanUnpublished = false;
+    return view;
   }
 
   previewLoop(key: string | null): TrackEditView | null {
@@ -2321,13 +2326,17 @@ export class TrackEditSession implements ITrackEditSession {
     ) {
       return null;
     }
-    this.previewVersion = extension.version;
-    this.loopsVersion = closer.version;
-    this.previewTables = track.tablesVersion;
+    const previewVersion = extension.version;
+    const loopsVersion = closer.version;
+    const previewTables = track.tablesVersion;
     const loop = closer.previewed();
     this.showGhost(track.ghost(), loop === null);
     this.targetTrackEnds(loop ? [loop.from, loop.to] : extension.highlighted());
-    return this.view();
+    const view = this.view();
+    this.previewVersion = previewVersion;
+    this.loopsVersion = loopsVersion;
+    this.previewTables = previewTables;
+    return view;
   }
 
   private aimTables(track: TrackDrawing): void {
