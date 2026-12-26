@@ -3270,7 +3270,11 @@ it("runs a palette train and the builder's own imported trains each on a route o
 
 const CC_BY_4 = "Licensed under CC BY 4.0 : see CAreadme.txt";
 
-function userFileWithOwnPart(name: string, partLicense: string | null): Uint8Array {
+function userFileWithOwnPart(
+  name: string,
+  partLicense: string | null,
+  libraryParts: ReadonlyArray<string> = [],
+): Uint8Array {
   return new TextEncoder().encode(
     [
       `0 FILE ${name}`,
@@ -3280,6 +3284,7 @@ function userFileWithOwnPart(name: string, partLicense: string | null): Uint8Arr
       `0 !LICENSE ${CC_BY_4}`,
       "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 1 0 -24 0 1 0 0 0 1 0 0 0 1 my-brick.dat",
+      ...libraryParts,
       "0 NOFILE",
       "0 FILE my-brick.dat",
       "0 My brick, the user's own part",
@@ -3646,7 +3651,7 @@ async function realElementsIssuesOfPlaced(name: string, bytes: Uint8Array) {
   };
 }
 
-it("checks real elements of a user's own models placed in a plan: a brick in a colour it was never produced in fails the plan by name, the user's own part only warns, and an all-real wall passes", async () => {
+it("checks real elements of a user's own models placed in a plan: a brick in a colour it was never produced in fails the plan by name, a library part Rebrickable doesn't list only warns, the user's own part is no pair to check and raises nothing, alone or beside that library part, and an all-real wall passes", async () => {
   const allReal = await realElementsIssuesOfPlaced(
     "my-red-and-white-wall.ldr",
     usersBricks("my-red-and-white-wall.ldr", [
@@ -3666,6 +3671,12 @@ it("checks real elements of a user's own models placed in a plan: a brick in a c
     "my-own-brick.mpd",
     userFileWithOwnPart("my-own-brick.mpd", CC_BY_4),
   );
+  const ownPartUnderATallBrick = await realElementsIssuesOfPlaced(
+    "my-own-brick-under-a-tall-brick.mpd",
+    userFileWithOwnPart("my-own-brick-under-a-tall-brick.mpd", CC_BY_4, [
+      "1 4 0 -48 0 1 0 0 0 1 0 0 0 1 2454.dat",
+    ]),
+  );
 
   expect(allReal).toEqual({ issues: [], blocking: 0 });
   expect(glowing).toEqual({
@@ -3678,14 +3689,18 @@ it("checks real elements of a user's own models placed in a plan: a brick in a c
     ],
     blocking: 1,
   });
-  expect(ownPart).toEqual({
+  expect(ownPartUnderATallBrick).toEqual({
     issues: [
       [
         "realElementsUnverifiable",
         "warning",
-        "my-own-brick.mpd at stud 20, 20 has 1 part and colour pair that can't be checked against real elements: my-brick.dat in Blue ×1 (a custom part).",
+        "my-own-brick-under-a-tall-brick.mpd at stud 20, 20 has 1 part and colour pair that can't be checked against real elements: 2454 in Red ×1 (no Rebrickable part).",
       ],
     ],
+    blocking: 0,
+  });
+  expect(ownPart).toEqual({
+    issues: [],
     blocking: 0,
   });
 }, 120_000);

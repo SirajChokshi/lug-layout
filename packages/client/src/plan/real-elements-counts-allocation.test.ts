@@ -31,6 +31,13 @@ const usersStation: RealElements = {
       expandedFrom: null,
       reason: "custom",
     },
+    {
+      part: "ldraw:2454",
+      ldrawColor: WHITE,
+      quantity: 3,
+      expandedFrom: null,
+      reason: "part",
+    },
   ],
 };
 
