@@ -55,6 +55,7 @@ import {
   TRACK_DRAG_COVERING,
   TRACK_DRAG_DONE,
   TRACK_DRAG_PROJECT,
+  TRACK_DRAG_SHORT_CROSSING_APPROACH,
   TRACK_DRAG_STUDLESS,
   TRACK_DRAG_SUPPORT,
 } from "../kernel-track-drag.ts";
@@ -275,6 +276,7 @@ interface DragJob {
 
 const DRAG_OUT_FLOOR = 64;
 const TRACK_DRAG_PROJECT_WORDS = 6;
+const TRACK_DRAG_SHORT_CROSSING_APPROACH_WORDS = 6;
 
 class TrackEngineHost {
   private readonly kits = new Map<number, number>();
@@ -777,9 +779,11 @@ class TrackEngineHost {
             ? 0
             : queryOp === TRACK_DRAG_PROJECT
               ? TRACK_DRAG_PROJECT_WORDS
-              : queryOp === TRACK_DRAG_COVERING
-                ? status
-                : 1;
+              : queryOp === TRACK_DRAG_SHORT_CROSSING_APPROACH
+                ? TRACK_DRAG_SHORT_CROSSING_APPROACH_WORDS
+                : queryOp === TRACK_DRAG_COVERING
+                  ? status
+                  : 1;
         this.writeOut(words, status, this.dragOut(length));
         return;
       }
