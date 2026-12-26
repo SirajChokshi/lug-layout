@@ -312,8 +312,8 @@ impl TilingCover {
                 }
                 let saved = std::mem::take(&mut self.tiles);
                 let saved_bare = self.bare;
-                let mut budget = COVER_BUDGET;
-                self.cover_components(index, width, &mut budget);
+                let budget = COVER_BUDGET;
+                self.cover_components(index, width, budget);
                 self.bare = saved_bare;
                 let mut tiles = std::mem::replace(&mut self.tiles, saved);
                 if by > 0 {
