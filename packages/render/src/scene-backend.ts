@@ -391,7 +391,6 @@ export interface ISceneBackend {
   expectMesh?(index: number, level: PaletteLevel): void;
   setFarStuds(studPrimitives: ReadonlyArray<StudPrimitiveAsset>): void;
   setFarModelMesh(modelIndex: number, mesh: PartMesh): void;
-  settleMissingFarModel?(modelIndex: number): void;
   setColors(colors: PaletteColors, ldrawColors: ReadonlyMap<number, LdrawColor>): void;
   setChunk(key: number, chunk: ChunkInstances): void;
   deleteChunk(key: number): void;
