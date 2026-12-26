@@ -1778,7 +1778,7 @@ function cursorStart(editor: IEditor, camera: IEditorCamera): LatticeCell {
 }
 
 function follow(camera: IEditorCamera, x: number, z: number): void {
-  if (!camera.showsGround(x, z)) camera.lookAt(x, z, true);
+  if (!camera.showsGround(x, z)) camera.follow(x, z);
 }
 
 function moveCursor(editor: IEditor, camera: IEditorCamera, id: CursorMoveId): void {
