@@ -1418,6 +1418,9 @@ fn compile(corpus: &mut Corpus, inputs: &Inputs) -> BTreeMap<String, Vec<u8>> {
         needing.header
     );
     corpus.record("compile-need", &compiler, &needing);
+    compiler.supply(&needing);
+    let supplied = compiler.call(&request, &segments, None);
+    corpus.record("compile-need-supplied", &compiler, &supplied);
     let compiled = compiler.served(&request, &segments, None);
     assert_eq!(compiled.status(), "compiled", "{}", compiled.header);
     corpus.record("compile", &compiler, &compiled);

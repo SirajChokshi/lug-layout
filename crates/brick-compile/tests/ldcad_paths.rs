@@ -1,5 +1,5 @@
 use brick_ldraw::ldcad_path::{DonorPiece, FlexibleDonor, FlexibleDonors};
-use brick_ldraw::model::{bake_model_with, path_sources, BakeOptions, BakedModel, PATH_PART_META};
+use brick_ldraw::model::{path_sources, BakeOptions, BakedModel, ModelSource, PATH_PART_META};
 use brick_math::affine::Affine;
 
 const MY_HOSE_YARD: &str = include_str!("../../../packages/import/test-data/my-hose-yard.mpd");
@@ -39,14 +39,9 @@ fn donors() -> FlexibleDonors {
 }
 
 fn bake(text: &str, donors: &FlexibleDonors) -> BakedModel {
-    bake_model_with(
-        text,
-        BakeOptions {
-            flexible_donors: Some(donors),
-            ..BakeOptions::default()
-        },
-    )
-    .expect("the model reads")
+    ModelSource::read(text, Some(donors))
+        .bake(BakeOptions::default())
+        .expect("the model reads")
 }
 
 struct Piece {

@@ -30,14 +30,13 @@ const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
 const EXACT_PRINT_DECIMALS: u32 = 2;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BakeOptions<'a> {
     pub omr_authoring_identification: bool,
     pub authored_pose_parts: BTreeSet<String>,
     pub kept_authored: BTreeSet<AuthoredCoordinate>,
     pub carried: Vec<Carry>,
     pub recorded: Option<&'a RecordedIdentification>,
-    pub flexible_donors: Option<&'a FlexibleDonors>,
 }
 
 pub type RecordedKey = (AuthoredLineKind, usize, u8);
@@ -1152,28 +1151,47 @@ pub fn bake_model(source: &str) -> Result<BakedModel, ModelError> {
 }
 
 pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel, ModelError> {
-    let recorded = options.recorded;
-    let flexible_donors = options.flexible_donors;
-    let authoring_carried = options.carried.clone();
-    let (mut baked, published_walk) = bake_identified(source, options)?;
-    let carried = match recorded {
-        Some(recorded) => recorded.carried_in_walk(&published_walk)?,
-        None => authoring_carried,
-    };
-    if !carried.is_empty() {
-        let (unidentified, _) = bake_identified(
-            source,
-            BakeOptions {
-                flexible_donors,
-                ..BakeOptions::default()
-            },
-        )?;
-        carry(&mut baked.instances, &unidentified.instances, &carried)?;
-        if let Some(authored) = baked.authored_identification.as_mut() {
-            authored.carried = carried;
+    ModelSource::read(source, None).bake(options)
+}
+
+pub struct ModelSource {
+    names: Vec<String>,
+    sections: Vec<Section>,
+    blank: bool,
+}
+
+impl ModelSource {
+    pub fn read(source: &str, flexible_donors: Option<&FlexibleDonors>) -> Self {
+        let (names, mut sections) = parsed_sections(source);
+        rebuild_paths(
+            &names,
+            &mut sections,
+            flexible_donors.unwrap_or(&NO_FLEXIBLE_DONORS),
+        );
+        ModelSource {
+            names,
+            sections,
+            blank: source.trim().is_empty(),
         }
     }
-    Ok(baked)
+
+    pub fn bake(&self, options: BakeOptions) -> Result<BakedModel, ModelError> {
+        let recorded = options.recorded;
+        let authoring_carried = options.carried.clone();
+        let (mut baked, published_walk) = bake_identified(self, options)?;
+        let carried = match recorded {
+            Some(recorded) => recorded.carried_in_walk(&published_walk)?,
+            None => authoring_carried,
+        };
+        if !carried.is_empty() {
+            let (unidentified, _) = bake_identified(self, BakeOptions::default())?;
+            carry(&mut baked.instances, &unidentified.instances, &carried)?;
+            if let Some(authored) = baked.authored_identification.as_mut() {
+                authored.carried = carried;
+            }
+        }
+        Ok(baked)
+    }
 }
 
 fn carry(
@@ -1223,18 +1241,17 @@ fn damaged_lines(sections: &[Section], reached: &BTreeSet<usize>) -> Vec<usize> 
 }
 
 fn bake_identified(
-    source: &str,
+    source: &ModelSource,
     options: BakeOptions,
 ) -> Result<(BakedModel, Vec<usize>), ModelError> {
-    let (names, mut sections) = parsed_sections(source);
+    let ModelSource {
+        names,
+        sections,
+        blank,
+    } = source;
     if names.is_empty() {
         return Err(ModelError::Empty);
     }
-    rebuild_paths(
-        &names,
-        &mut sections,
-        options.flexible_donors.unwrap_or(&NO_FLEXIBLE_DONORS),
-    );
     let draws_nothing = |sections: &[Section]| {
         let damaged: usize = sections.iter().map(|section| section.damaged.len()).sum();
         let foreign: usize = sections.iter().map(|section| section.foreign).sum();
@@ -1242,21 +1259,21 @@ fn bake_identified(
             ModelError::DamagedLines { count: damaged }
         } else if foreign > 0 {
             ModelError::NotLdraw { count: foreign }
-        } else if source.trim().is_empty() {
+        } else if *blank {
             ModelError::Empty
         } else {
             ModelError::NoParts
         }
     };
     if !sections.iter().any(Section::draws) {
-        return Err(draws_nothing(&sections));
+        return Err(draws_nothing(sections));
     }
-    let index = section_index(&names);
-    let main = main_section(&sections);
+    let index = section_index(names);
+    let main = main_section(sections);
     let placed = Walk {
-        sections: &sections,
+        sections,
         index: &index,
-        names: &names,
+        names,
     }
     .placements(main, 0, &mut vec![None; sections.len()]);
     if placed.0 > MAX_PLACEMENTS {
@@ -1280,9 +1297,9 @@ fn bake_identified(
     };
     walk(
         &Walk {
-            sections: &sections,
+            sections,
             index: &index,
-            names: &names,
+            names,
         },
         main,
         &Affine::IDENTITY,
@@ -1308,7 +1325,7 @@ fn bake_identified(
         ..
     } = out;
     if instances.is_empty() && loose.is_empty() {
-        return Err(draws_nothing(&sections));
+        return Err(draws_nothing(sections));
     }
     if let Some(recorded) = options.recorded {
         if let Some(&(kind, line, axis)) = recorded.rows.keys().find(|key| !applied.contains(key)) {
@@ -1322,9 +1339,9 @@ fn bake_identified(
     }
     let file_colours = drawn_file_colours(
         &Walk {
-            sections: &sections,
+            sections,
             index: &index,
-            names: &names,
+            names,
         },
         &colour_uses,
         &session_paints,
@@ -1364,7 +1381,7 @@ fn bake_identified(
             .into_iter()
             .map(|(inline, official)| InlinePart { inline, official })
             .collect(),
-        damaged_lines: damaged_lines(&sections, &reached),
+        damaged_lines: damaged_lines(sections, &reached),
         loose_geometry: loose
             .into_iter()
             .map(|(index, occurrences)| {
@@ -2412,7 +2429,6 @@ mod tests {
         kept_authored: BTreeSet::new(),
         carried: Vec::new(),
         recorded: None,
-        flexible_donors: None,
     };
 
     fn part_line(x: &str, rotation: &str) -> String {

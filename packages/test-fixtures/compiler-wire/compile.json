@@ -248,35 +248,8 @@
   },
   "request": {
     "library": {
-      "absent": [
-        "p/p/axleend.dat",
-        "p/p/stud.dat",
-        "parts/p/axleend.dat",
-        "parts/p/stud.dat",
-        "shadow-patch:p/4-4cyli.dat",
-        "shadow-patch:p/4-4disc.dat",
-        "shadow-patch:p/4-4edge.dat",
-        "shadow-patch:p/4-4ring3.dat",
-        "shadow-patch:p/box3u2p.dat",
-        "shadow-patch:p/box5.dat",
-        "shadow-patch:p/stud.dat",
-        "shadow-patch:p/stud4.dat",
-        "shadow-patch:parts/3001.dat",
-        "shadow-patch:parts/s/3001s01.dat",
-        "shadow:p/4-4cyli.dat",
-        "shadow:p/4-4disc.dat",
-        "shadow:p/4-4edge.dat",
-        "shadow:p/4-4ring3.dat",
-        "shadow:p/box3u2p.dat",
-        "shadow:p/box5.dat",
-        "shadow:parts/3001.dat"
-      ],
-      "files": [
-        {"bytes":[681,926],"path":"p/axleend.dat"},
-        {"bytes":[1607,234],"path":"shadow:p/stud.dat"},
-        {"bytes":[1841,483],"path":"shadow:p/stud4.dat"},
-        {"bytes":[2324,324],"path":"shadow:parts/s/3001s01.dat"}
-      ],
+      "absent": ["shadow-patch:p/4-4ring3.dat","shadow:p/4-4ring3.dat"],
+      "files": [],
       "key": "compiler-wire-corpus"
     },
     "request": {

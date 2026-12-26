@@ -26,7 +26,10 @@
         "paths": [
           "3001.dat",
           "p/3001.dat",
+          "p/p/stud.dat",
+          "p/stud.dat",
           "parts/3001.dat",
+          "parts/p/stud.dat",
           "p/8/stud.dat",
           "p/8/stud10.dat",
           "p/8/stud15.dat",

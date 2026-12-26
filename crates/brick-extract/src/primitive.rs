@@ -204,10 +204,9 @@ pub struct PrimitiveConnectors<'a, L: Library + ?Sized> {
 }
 
 fn cylinder_facing<L: Library + ?Sized>(library: &L, path: &str) -> Facing {
-    let Some(source) = library.source(path) else {
+    let Some(parsed) = library.parsed(path) else {
         return Facing::Unknown;
     };
-    let parsed = ldraw::parse(source);
     let mut certified = false;
     let mut winding = ldraw::Winding::Ccw;
     for line in &parsed.lines {
@@ -941,15 +940,14 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
         }
         let mut out = Found::default();
         if depth <= MAX_DEPTH {
-            if let Some(source) = self.library.source(path) {
-                let parsed = ldraw::parse(source);
+            if let Some(parsed) = self.library.parsed(path) {
                 if !parsed.unparsed.is_empty() {
                     record(&mut out.malformed, path, Malformation::Unparsed);
                 }
                 let mut next_ordinal: u32 = 0;
                 let mut certified = false;
                 let mut invert_next = false;
-                for line in parsed.lines {
+                for line in &parsed.lines {
                     match line {
                         Line::Certify(_) => {
                             certified = true;
@@ -973,13 +971,14 @@ impl<'a, L: Library + ?Sized> PrimitiveConnectors<'a, L> {
                     };
                     let inverted = invert_next;
                     invert_next = false;
+                    let matrix = *matrix;
                     let ordinal = next_ordinal;
                     next_ordinal += 1;
                     if non_finite(&matrix.m) {
                         record(&mut out.malformed, path, Malformation::NonFinite);
                         continue;
                     }
-                    let Some(child) = resolve_reference(self.library, Lod::Standard, &reference)
+                    let Some(child) = resolve_reference(self.library, Lod::Standard, reference)
                     else {
                         continue;
                     };
