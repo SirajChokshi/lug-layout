@@ -4408,6 +4408,36 @@ describe("note tools", () => {
     });
   }, 240_000);
 
+  it("shows the selected note's own layer and moves that note to the layer picked, in one undo step", async () => {
+    const { editor, backend, container } = await startEditor();
+    backend.viewHalfWidthLdu = NOTE_VIEW_HALF_WIDTH_LDU;
+    const annotations = container.get(ANNOTATION_SERVICE);
+    const created = container.get(LAYER_SERVICE).create("Labels", "notes");
+    if (!created.ok) throw new Error("the layer wasn't created");
+    const shownLayer = () => editor.snapshot().noteTool?.layer;
+    const zoneLayers = () => zones(annotations).map((zone) => zone.layer);
+    editor.setNoteTool("zone");
+    noteDrag(editor, backend, [0, 0], [200, 200]);
+    const depth = editor.snapshot().history.undoDepth;
+
+    container.get(NOTE_EDIT_SESSION).setLayer(created.value);
+    const moved = { shown: shownLayer(), zones: zoneLayers() };
+    const steps = editor.snapshot().history.undoDepth - depth;
+    editor.cancelGesture();
+    const unselected = shownLayer();
+    noteClick(editor, backend, [100, 100]);
+    const reselected = shownLayer();
+    editor.undo(0);
+
+    expect({ moved, steps, unselected, reselected, undone: zoneLayers() }).toEqual({
+      moved: { shown: created.value, zones: [created.value] },
+      steps: 1,
+      unselected: NOTES_LAYER.id,
+      reselected: created.value,
+      undone: [NOTES_LAYER.id],
+    });
+  }, 120_000);
+
   it("draw zones on whole studs as rectangles and polygons, then move, reshape and delete them, one undo step each", async () => {
     const { editor, backend, annotations } = await noteToolEditor();
     const depth = editor.snapshot().history.undoDepth;
