@@ -1,6 +1,7 @@
 import {
   HOVER_FOLLOW,
   HOVER_REPLY,
+  EDIT_CHECK_CODES,
   LAYOUT_ASK,
   LAYOUT_BATCH,
   LAYOUT_EDIT,
@@ -1767,17 +1768,23 @@ export class LayoutLink {
     });
   }
 
+  private editAnswer = new Int32Array(16);
+
   editCheck(check: EditCheckOp, payload: Int32Array, length: number): Int32Array {
-    const sent = payload.slice(0, length);
-    const answer = this.editorQuery(`editCheck:${check}:${sent.join(",")}`, (ticket) => ({
-      op: "editCheck",
-      ticket,
-      check,
-      payload: sent,
-    }));
-    if (answer.op !== "editCheck") throw LAYOUT_PENDING;
-    return answer.answer;
+    const words = this.request();
+    words.push(EDIT_CHECK_CODES[check]);
+    words.push(length);
+    for (let k = 0; k < length; k++) words.push(payload[k] ?? 0);
+    const answer = this.ask(LAYOUT_ASK.editCheck);
+    const count = answer.next();
+    if (this.editAnswer.length < count) this.editAnswer = new Int32Array(count * 2);
+    const out = this.editAnswer;
+    for (let k = 0; k < count; k++) out[k] = answer.next();
+    this.editAnswered = count;
+    return out;
   }
+
+  editAnswered = 0;
 
   bodyBuild(facts: BodyFacts): Extract<EditorAnswer, { op: "bodyBuild" }> {
     const known = this.bodyBuilds.get(facts);

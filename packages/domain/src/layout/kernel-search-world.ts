@@ -798,7 +798,6 @@ export class KernelSearchWorld {
   private readonly checker: KernelPlacementCheck;
   private readonly engaged = new Float64Array(ENGAGEMENT_FLOATS);
   private readonly restOwners: number[] = [];
-  readonly strandEvaluated: number[] = [];
   private readonly strandedResults: Array<Stranding | undefined> = [];
 
   private strandedResult(placement: number): Stranding {
@@ -1592,19 +1591,23 @@ export class KernelSearchWorld {
     if (this.withheld.size > 0) throw new Error("placements are already withdrawn");
     const payload = this.payload(placements.size + 1);
     payload[0] = placements.size;
-    let at = 1;
-    for (const placement of placements) payload[at++] = placement;
-    const stranded = this.editCheck("strand", payload, at);
+    this.strandPayload = payload;
+    this.strandAt = 1;
+    placements.forEach(this.stageStrand);
+    const stranded = this.editCheck("strand", payload, this.strandAt);
     const count = this.editChecks.answered;
-    const seen = this.strandEvaluated;
-    seen.length = count;
-    for (let k = 0; k < count; k++) seen[k] = stranded[k] ?? NO_PLACEMENT;
     for (let k = 0; k < count; k++) {
       const other = stranded[k] ?? NO_PLACEMENT;
       if (!restsOnTable(other)) return this.strandedResult(other);
     }
     return NOT_STRANDED;
   }
+
+  private strandPayload = new Int32Array(1);
+  private strandAt = 1;
+  private readonly stageStrand = (placement: number): void => {
+    this.strandPayload[this.strandAt++] = placement;
+  };
 
   private readonly withdrawEntries: Array<[number, Placed]> = [];
   private withdrawOwners = new Uint32Array(16);

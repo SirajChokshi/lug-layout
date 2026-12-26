@@ -4,7 +4,6 @@ import {
   ConnectorTable,
   type KernelHoleWorld,
   ModelConnectors,
-  SnapMating,
   type LatticePose,
   type LayoutKernel,
   type SnapWindow,
@@ -22,14 +21,11 @@ import {
 import {
   installTestLayoutKernel,
   layoutConfig,
-  layoutKernelForTests,
   sessionKernel,
   sessionOf,
 } from "../layout/layout-module.test-support.ts";
-import { HOLE_PINS, SNAP_SHAPES } from "../tokens.ts";
+import { HOLE_PINS, PLACEMENT_SEARCH, SNAP_SHAPES } from "../tokens.ts";
 import type { IHolePins } from "./hole-pins.ts";
-
-const tableKernel = await layoutKernelForTests();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
@@ -105,8 +101,9 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
   );
   const session = sessionOf(container);
   const shapes = container.get(SNAP_SHAPES);
+  const search = container.get(PLACEMENT_SEARCH);
   const builtAgain = (): ModelConnectors =>
-    ModelConnectors.fromParts(
+    search.model(
       imported.partIds.map((part, index) => {
         const connectors = imported.connectors[index];
         return connectors ? ConnectorTable.fromColumns(connectors, shapes, part) : null;
@@ -116,7 +113,7 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
         partIndex: imported.partIndex,
         matrices: imported.partTransforms,
       },
-      { kernel: tableKernel, shapes: new SnapMating(shapes).shapes },
+      [],
     );
   const model = builtAgain();
   const pins = container.get(HOLE_PINS);

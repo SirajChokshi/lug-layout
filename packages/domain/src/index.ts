@@ -990,6 +990,7 @@ export { PosedCells } from "./connect/posed-cells.ts";
 export { placementBefore } from "./connect/placement-order.ts";
 export {
   CONNECTOR_KIND_NAMES,
+  EDIT_CHECK_CODES,
   LAYOUT_ASK,
   LAYOUT_BATCH,
   LAYOUT_EDIT,

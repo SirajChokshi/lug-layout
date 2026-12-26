@@ -71,6 +71,7 @@ export const LAYOUT_ASK = {
   trackEndPropose: 18,
   networkAmong: 19,
   networkRefs: 20,
+  editCheck: 21,
   trackFitMiss: 22,
   solidsCross: 23,
   roadFit: 24,
@@ -92,6 +93,22 @@ export const LAYOUT_ASK = {
   modelTrack: 40,
   trackSeat: 41,
 } as const;
+
+export const EDIT_CHECK_CODES: Readonly<Record<EditCheckOp, number>> = {
+  strand: 0,
+  support: 1,
+  keeps: 2,
+  holders: 3,
+  partners: 4,
+};
+
+export const EDIT_CHECK_OPS: ReadonlyArray<EditCheckOp> = [
+  "strand",
+  "support",
+  "keeps",
+  "holders",
+  "partners",
+];
 
 export const TRACK_ENGINE = {
   kitNew: 1,
@@ -745,12 +762,6 @@ export type EngineCall =
       readonly female: number;
       readonly offset: number;
     }
-  | {
-      readonly op: "editCheck";
-      readonly ticket: number;
-      readonly check: EditCheckOp;
-      readonly payload: Int32Array;
-    }
   | { readonly op: "boundsGrow"; readonly ticket: number; readonly bounds: Float64Array }
   | {
       readonly op: "guidewayRiding";
@@ -819,7 +830,6 @@ export type EditorAnswer =
       readonly trackStarts: Uint32Array;
     }
   | { readonly op: "runFrameJudge"; readonly output: Float64Array }
-  | { readonly op: "editCheck"; readonly answer: Int32Array }
   | { readonly op: "shapeMate"; readonly out: Int32Array }
   | {
       readonly op: "bodyBuild";

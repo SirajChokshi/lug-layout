@@ -601,21 +601,6 @@ function sizedByRooms(before: PlanRegion, edited: PlanRegion): PlanRegion {
 export class PlanService implements IPlanService {
   private readonly grow: BoundsGrower = (room, wanted, step) => {
     const layout = this.layout;
-    if (!("boundsGrow" in layout)) {
-      const kernel = layout.kernel;
-      if (!kernel) throw new Error("the layout module isn't loaded");
-      return kernel.boundsGrow(
-        room.minX,
-        room.maxX,
-        wanted.minX,
-        wanted.maxX,
-        room.minZ,
-        room.maxZ,
-        wanted.minZ,
-        wanted.maxZ,
-        step,
-      );
-    }
     return layout.boundsGrow(
       Float64Array.of(
         room.minX,
@@ -667,12 +652,10 @@ export class PlanService implements IPlanService {
   constructor(
     @inject(SCENE_BACKEND) private readonly backend: ISceneBackend,
     @inject(LAYOUT_LINK)
-    private readonly layout:
-      | Pick<LayoutLink, "boundsGrow" | "planCoverage" | "start">
-      | CoverageKernel,
+    private readonly layout: Pick<LayoutLink, "boundsGrow" | "planCoverage" | "start">,
   ) {
-    if ("start" in layout) void layout.start();
-    const coverage: CoverageKernel = "planCoverage" in layout ? layout.planCoverage : layout;
+    void layout.start();
+    const coverage: CoverageKernel = layout.planCoverage;
     this.evaluation = new PlanEvaluation(coverage);
     runJudge.subscribe(this, PlanService.runsJudged);
     coverage.remote?.onSettled(() => {

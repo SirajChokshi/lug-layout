@@ -73,6 +73,7 @@ import {
   LAYOUT_ASK,
   LAYOUT_BATCH,
   LAYOUT_EDIT,
+  EDIT_CHECK_OPS,
   TRACK_ENGINE,
   readValue,
   writeValue,
@@ -628,6 +629,7 @@ export class LayoutSession {
     screen: null,
   };
   private readonly snapScreen = new Float64Array(SCREEN_FLOATS);
+  private editPayload = new Int32Array(16);
   private readonly mainShapeView = new KernelShapesTable();
   private readonly clearances = new Map<number, number>();
   private readonly kits = new Map<number, number>();
@@ -1542,6 +1544,18 @@ export class LayoutSession {
         this.kernel.modelResult();
         words.push(out.length);
         for (let k = 0; k < out.length; k++) words.push(out[k] ?? 0);
+        return;
+      }
+      case LAYOUT_ASK.editCheck: {
+        const check = EDIT_CHECK_OPS[cursor.next()] ?? "strand";
+        const length = cursor.next();
+        if (this.editPayload.length < length) this.editPayload = new Int32Array(length * 2);
+        const payload = this.editPayload;
+        for (let k = 0; k < length; k++) payload[k] = cursor.next();
+        const answer = this.search.editCheck(check, payload, length);
+        const count = this.search.editChecks.answered;
+        words.push(count);
+        for (let k = 0; k < count; k++) words.push(answer[k] ?? 0);
         return;
       }
       case LAYOUT_ASK.trackSeat: {
@@ -2975,14 +2989,6 @@ export class LayoutSession {
           removed: changes.removed,
           moved: changes.moved,
           segments: changes.segments.slice(0, changes.segmentCount * FOOTPRINT_SEGMENT_FLOATS),
-        });
-        return;
-      }
-      case "editCheck": {
-        const answer = this.search.editCheck(call.check, call.payload, call.payload.length);
-        this.editorReply(call.ticket, {
-          op: "editCheck",
-          answer: answer.slice(0, this.search.editChecks.answered),
         });
         return;
       }

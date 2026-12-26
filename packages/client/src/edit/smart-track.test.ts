@@ -1,4 +1,5 @@
 import {
+  installTestLayoutNow,
   layoutConfig,
   workerTrackKernel,
   layoutLinkForTests,
@@ -178,6 +179,7 @@ function clientContainer(): Container {
     ...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused", ...layoutWorker }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
+  installTestLayoutNow(container);
   return container;
 }
 
