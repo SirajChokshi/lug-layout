@@ -276,7 +276,7 @@ export function WorldMenu({ editor, snapshot, outcomes }: WorldMenuProps) {
           onRetry={retriesWorld ? () => void editor.retryWorldImport() : null}
         />
       )}
-      {!modelImport && snapshot.importRetry !== null && (
+      {!importCurrent && snapshot.importRetry !== null && (
         <p className="world-note">
           {snapshot.importRetry.join(", ")} didn&apos;t finish importing.{" "}
           <button
