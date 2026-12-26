@@ -259,6 +259,7 @@ function planScopeKey(planId: string): string {
 
 interface LiveList {
   readonly scopeKey: string;
+  readonly world: number;
   readonly key: string;
   readonly bom: BillOfMaterials | null;
   readonly error: string | null;
@@ -266,6 +267,7 @@ interface LiveList {
 
 interface LiveView {
   readonly bom: BillOfMaterials | null;
+  readonly context: string;
   readonly error: string | null;
   readonly updating: boolean;
 }
@@ -276,6 +278,7 @@ function useLiveList(
   scope: BomScope | string,
   scopeKey: string,
   key: string,
+  world: number,
 ): LiveView {
   const [list, setList] = useState<LiveList | null>(null);
   useEffect(() => {
@@ -286,8 +289,9 @@ function useLiveList(
     const refresh = (): void => {
       if (!current) return;
       service.billOfMaterials(source, scope).then(
-        (bom) => current && setList({ scopeKey, key, bom, error: null }),
-        (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
+        (bom) => current && setList({ scopeKey, world, key, bom, error: null }),
+        (error: unknown) =>
+          current && setList({ scopeKey, world, key, bom: null, error: String(error) }),
       );
     };
     frame = requestAnimationFrame(() => {
@@ -298,10 +302,15 @@ function useLiveList(
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
     };
-  }, [service, source, scope, scopeKey, key]);
-  if (typeof scope === "string") return { bom: null, error: scope, updating: false };
+  }, [service, source, scope, scopeKey, key, world]);
+  if (typeof scope === "string") return { bom: null, context: "", error: scope, updating: false };
   const shown = list?.scopeKey === scopeKey ? list : null;
-  return { bom: shown?.bom ?? null, error: shown?.error ?? null, updating: shown?.key !== key };
+  return {
+    bom: shown?.bom ?? null,
+    context: shown ? `${shown.world} ${shown.scopeKey}` : "",
+    error: shown?.error ?? null,
+    updating: shown?.key !== key,
+  };
 }
 
 function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> }) {
@@ -375,7 +384,10 @@ function UnmappedLines({
       </summary>
       <ul>
         {catalog.unmapped.map((line) => (
-          <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
+          <li
+            key={`${line.part}-${line.ldrawColor}-${line.expandedFrom ?? ""}`}
+            data-part={line.part}
+          >
             {line.quantity}× {partLabel(names, line.part)},{" "}
             {unmappedColourLabel(names, line.ldrawColor)}{" "}
             <span className="bom-meta">
@@ -419,7 +431,9 @@ export function BomPanel({
   const offersBuilders = builders.length > 0;
   const [chosenKind, setScopeKind] = useState<PanelScope>(region ? "region" : "world");
   const scopeKind =
-    (chosenKind === "plan" && !plan) || (chosenKind === "builders" && !offersBuilders)
+    (chosenKind === "plan" && !plan) ||
+    (chosenKind === "selection" && selectionLabel === null) ||
+    (chosenKind === "builders" && !offersBuilders)
       ? "world"
       : chosenKind;
   const world = source.bomWorld();
@@ -443,7 +457,14 @@ export function BomPanel({
     () => scopeOf(scopeKind, draft, planId, builder),
     [scopeKind, draft, planId, builder],
   );
-  const { bom, error, updating } = useLiveList(service, source, scope, scopeKey, key);
+  const { bom, context, error, updating } = useLiveList(
+    service,
+    source,
+    scope,
+    scopeKey,
+    key,
+    world,
+  );
   const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
   const open = chosenOpen ?? defaultOpen;
 
@@ -748,7 +769,13 @@ export function BomPanel({
           </>
         )}
         {!byBuilder && (
-          <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+          <OwnVsBuy
+            service={service}
+            ownedParts={ownedParts}
+            bom={bom}
+            context={context}
+            stem={bom?.name ?? ""}
+          />
         )}
       </details>
     </section>
