@@ -2,6 +2,7 @@ import {
   PLAY_CAMERA_MODES,
   PLAY_THROTTLE_STEP_LDU_PER_S,
   STUD_LDU,
+  trainName,
   type IEditor,
   type IRunningGear,
   type ITrainPlay,
@@ -18,7 +19,6 @@ import { PlayLeaveButton } from "./play-leave-button.tsx";
 import { consoleSwitchPointer, usePointedSwitch } from "./pointed-switch.ts";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
 import { TrainRename } from "./train-rename.tsx";
-import { trainName } from "./train-tags.tsx";
 import { useShellSnapshot, type ShellSnapshot } from "./use-editor.ts";
 import { usePlaySnapshot } from "./use-play.ts";
 import { switchWay } from "./switch-way.ts";

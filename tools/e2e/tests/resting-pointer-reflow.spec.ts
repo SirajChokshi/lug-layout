@@ -17,7 +17,6 @@ const RIGHT_SWITCH = "track-piece:ldraw:75541-f1";
 const HEADINGS = 16;
 const EAST = 0;
 const WEST = HEADINGS / 2;
-const CALLOUT_GAP_PX = 18;
 const OLD_CALLOUT_WIDTH_PX = 220;
 const PAST_TEXT_PX = 8;
 const INSIDE_TEXT_PX = 6;
@@ -136,15 +135,14 @@ async function refusedCallout(page: Page, trainFile: string) {
   await lever.locator(".switch-lever-base").click();
   const callout = lever.locator(".switch-lever-callout");
   await expect(callout).toHaveCount(1);
-  const base = await lever.locator(".switch-lever-base").boundingBox();
   const text = await callout.boundingBox();
-  if (!base || !text) throw new Error("the lever has no box");
+  if (!text) throw new Error("the lever callout has no box");
   return {
     lever,
     button: page.locator(".play-console .play-switch"),
     headY: text.y + text.height / 2,
     textEnd: text.x + text.width,
-    oldBoxEnd: base.x + base.width / 2 + CALLOUT_GAP_PX + OLD_CALLOUT_WIDTH_PX,
+    textWidth: text.width,
   };
 }
 
@@ -165,8 +163,13 @@ test("a short lock callout pairs its lever over its drawn text and not over the 
 });
 
 test("a long lock callout pairs its lever over the end of its drawn text", async ({ page }) => {
-  const { lever, button, headY, textEnd, oldBoxEnd } = await refusedCallout(page, MY_WAGONS);
-  expect(textEnd - INSIDE_TEXT_PX).toBeGreaterThan(oldBoxEnd);
+  const { lever, button, headY, textEnd, textWidth } = await refusedCallout(page, MY_WAGONS);
+  expect(textWidth - INSIDE_TEXT_PX).toBeGreaterThan(OLD_CALLOUT_WIDTH_PX);
+  const callout = await lever.locator(".switch-lever-callout").boundingBox();
+  const panel = await page.locator(".side-panel").boundingBox();
+  if (!callout || !panel) throw new Error("the callout or side panel has no box");
+  expect(callout.x).toBeGreaterThanOrEqual(0);
+  expect(callout.x + callout.width).toBeLessThanOrEqual(panel.x);
 
   await page.mouse.move(textEnd - INSIDE_TEXT_PX, headY);
   await expect(lever).toHaveAttribute("data-paired", "true");

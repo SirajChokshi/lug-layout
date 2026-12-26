@@ -3387,6 +3387,7 @@ it("names the train that holds another at a switch: the held train's readout and
   await vi.waitFor(() => expect(play.snapshot().notice).not.toBeNull());
   const { notice, switches } = play.snapshot();
   const onTheSwitch = labels.indexOf("my-container-and-tank-wagons.ldr");
+  const wagonsName = `${onTheSwitch + 1} · my-container-and-tank-wagons.ldr`;
   play.drive(0);
   const waiting = play.snapshot().trains[approaching];
   const points = held.switches[0];
@@ -3414,7 +3415,7 @@ it("names the train that holds another at a switch: the held train's readout and
     sim.advance(1);
     play.chooseDriven(onTheSwitch);
     const lock = play.snapshot().switches[0]?.lock ?? null;
-    if (lock?.hold === sim.frameLayout().switchHoldBehind) justLeft = lock;
+    if (lock?.why.endsWith("has only just left it")) justLeft = lock;
   }
   sim.advance(HOLD_TICKS);
   play.chooseDriven(onTheSwitch);
@@ -3432,12 +3433,9 @@ it("names the train that holds another at a switch: the held train's readout and
   expect([switches[0], left].map((view) => [view?.lock, view?.refused])).toEqual([
     [
       {
-        holder: onTheSwitch + 1,
-        hold: sim.frameLayout().switchHoldOn,
-        reversed: false,
-        why: "Locked: my-container-and-tank-wagons.ldr is on it",
-        unlock: "Drive my-container-and-tank-wagons.ldr off this switch to unlock it",
-        notice: `${switches[0]?.label ?? ""} is locked: my-container-and-tank-wagons.ldr is on it. Drive my-container-and-tank-wagons.ldr off this switch to unlock it.`,
+        why: `Locked: ${wagonsName} is on it`,
+        unlock: `Drive ${wagonsName} off this switch to unlock it`,
+        notice: `${switches[0]?.label ?? ""} is locked: ${wagonsName} is on it. Drive ${wagonsName} off this switch to unlock it.`,
       },
       true,
     ],
@@ -3449,12 +3447,9 @@ it("names the train that holds another at a switch: the held train's readout and
     clickedClear: true,
   });
   expect(justLeft).toEqual({
-    holder: onTheSwitch + 1,
-    hold: sim.frameLayout().switchHoldBehind,
-    reversed: false,
-    why: "Locked: my-container-and-tank-wagons.ldr has only just left it",
-    unlock: "Use Forward to move my-container-and-tank-wagons.ldr a little further and unlock it",
-    notice: `${switches[0]?.label ?? ""} is locked: my-container-and-tank-wagons.ldr has only just left it. Use Forward to move my-container-and-tank-wagons.ldr a little further and unlock it.`,
+    why: `Locked: ${wagonsName} has only just left it`,
+    unlock: `Use Forward to move ${wagonsName} a little further and unlock it`,
+    notice: `${switches[0]?.label ?? ""} is locked: ${wagonsName} has only just left it. Use Forward to move ${wagonsName} a little further and unlock it.`,
   });
   expect({
     readout: [held.speedLduPerS, held.targetLduPerS, held.heldBy],
@@ -3466,12 +3461,11 @@ it("names the train that holds another at a switch: the held train's readout and
       [LOCOMOTIVE_NAME, 0, "my-container-and-tank-wagons.ldr"],
       ["my-container-and-tank-wagons.ldr", 0, null],
     ]),
-    notice: `${switches[0]?.label ?? ""} is locked: my-container-and-tank-wagons.ldr is on it. Drive my-container-and-tank-wagons.ldr off this switch to unlock it.`,
+    notice: `${switches[0]?.label ?? ""} is locked: ${wagonsName} is on it. Drive ${wagonsName} off this switch to unlock it.`,
   });
 }, 240_000);
 
 const TO_THE_END_TICKS = 60 * 30;
-
 it("stops a train driven at an open end short of it, as at a buffer stop, saying the line ends ahead, and runs it off only once Run off open ends is on", async () => {
   const sim = new InThreadSim();
   const { editor, backend, container, catalog } = await startEditor(

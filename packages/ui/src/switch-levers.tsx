@@ -36,7 +36,8 @@ const CALLOUT_LINE_PX = 18;
 const CALLOUT_DROP_PX = 24;
 const PAIRED_RADIUS_PX = 17;
 const STEM_HIT_RADIUS_PX = 4;
-const CALLOUT_FLOATS = 4;
+const CALLOUT_FLOATS = 5;
+const CALLOUT_EDGE_PX = 8;
 const RING_STROKE_HALF_PX = 1.5;
 const RING_OUTER_PX = LEVER_LOCK_RADIUS_PX + RING_STROKE_HALF_PX;
 
@@ -46,6 +47,32 @@ interface LayerBox {
   width: number;
   height: number;
   hitRadius: number;
+  sidePanel: Element | null;
+  library: Element | null;
+  panelLeft: number;
+  panelTop: number;
+  panelBottom: number;
+  libraryRight: number;
+  libraryTop: number;
+  libraryBottom: number;
+}
+
+function layerBox(): LayerBox {
+  return {
+    left: 0,
+    top: 0,
+    width: 0,
+    height: 0,
+    hitRadius: LEVER_HIT_RADIUS_PX,
+    sidePanel: null,
+    library: null,
+    panelLeft: 0,
+    panelTop: 0,
+    panelBottom: 0,
+    libraryRight: 0,
+    libraryTop: 0,
+    libraryBottom: 0,
+  };
 }
 
 function measureLayer(layer: SVGSVGElement, box: LayerBox): void {
@@ -57,6 +84,50 @@ function measureLayer(layer: SVGSVGElement, box: LayerBox): void {
   const hit = layer.querySelector(".switch-lever-hit");
   const radius = hit ? Number.parseFloat(getComputedStyle(hit).r) : NaN;
   box.hitRadius = Number.isFinite(radius) && radius > 0 ? radius : LEVER_HIT_RADIUS_PX;
+  const panel = box.sidePanel?.getBoundingClientRect();
+  const panelShown = panel !== undefined && panel.width > 0 && panel.height > 0;
+  box.panelLeft = panelShown ? panel.left - rect.left : rect.width;
+  box.panelTop = panelShown ? panel.top - rect.top : 0;
+  box.panelBottom = panelShown ? panel.bottom - rect.top : 0;
+  const library = box.library?.getBoundingClientRect();
+  const libraryShown = library !== undefined && library.width > 0 && library.height > 0;
+  box.libraryRight = libraryShown ? library.right - rect.left : 0;
+  box.libraryTop = libraryShown ? library.top - rect.top : 0;
+  box.libraryBottom = libraryShown ? library.bottom - rect.top : 0;
+}
+
+function placeCallout(
+  lever: SVGGElement,
+  x: number,
+  y: number,
+  box: LayerBox,
+  callouts: Float64Array,
+  c: number,
+): void {
+  const width = callouts[c + 2] ?? 0;
+  if (width <= 0) return;
+  const left = callouts[c] ?? 0;
+  const top = y + (callouts[c + 1] ?? 0);
+  const bottom = top + (callouts[c + 3] ?? 0);
+  const right =
+    top < box.panelBottom && bottom > box.panelTop ? Math.min(box.width, box.panelLeft) : box.width;
+  let offset = 0;
+  if (x + left + width > right - CALLOUT_EDGE_PX) {
+    const start =
+      (top < box.libraryBottom && bottom > box.libraryTop ? box.libraryRight : 0) + CALLOUT_EDGE_PX;
+    const flipped = x - CALLOUT_GAP_PX - width;
+    const target = flipped >= start ? flipped : Math.max(start, right - CALLOUT_EDGE_PX - width);
+    offset = target - (x + left);
+  }
+  callouts[c + 4] = offset;
+  const callout = lever.lastElementChild;
+  if (callout instanceof SVGTextElement && callout.classList.contains("switch-lever-callout")) {
+    const transforms = callout.transform.baseVal;
+    if (transforms.numberOfItems > 0) {
+      const transform = transforms.getItem(0);
+      if (transform.matrix.e !== offset) transform.setTranslate(offset, 0);
+    }
+  }
 }
 
 function placeLevers(
@@ -94,6 +165,7 @@ function placeLevers(
     const x = (((points[o + PROJECTED_NDC_X] ?? 0) + 1) / 2) * width;
     const y = ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height;
     lever.translate.setTranslate(x, y);
+    placeCallout(lever.node, x, y, box, callouts, i * CALLOUT_FLOATS);
     if (
       seen &&
       !pointerCovered() &&
@@ -158,7 +230,7 @@ function onLever(
   if (nearSegment(dx, dy, 0, -LEVER_RISE_PX, knobX, knobY, LEVER_KNOB_RADIUS_PX + 2)) return true;
   const calloutWidth = callouts[c + 2] ?? 0;
   if (calloutWidth > 0) {
-    const left = callouts[c] ?? 0;
+    const left = (callouts[c] ?? 0) + (callouts[c + 4] ?? 0);
     const top = callouts[c + 1] ?? 0;
     if (dx >= left && dx <= left + calloutWidth && dy >= top && dy <= top + (callouts[c + 3] ?? 0))
       return true;
@@ -242,7 +314,12 @@ function Lever({
         <circle className="switch-lever-lock" cy={-LEVER_RISE_PX} r={LEVER_LOCK_RADIUS_PX} />
       )}
       {view.refused && view.lock !== null && (
-        <text className="switch-lever-callout" x={CALLOUT_GAP_PX} y={CALLOUT_DROP_PX}>
+        <text
+          className="switch-lever-callout"
+          x={CALLOUT_GAP_PX}
+          y={CALLOUT_DROP_PX}
+          transform="translate(0 0)"
+        >
           <tspan x={CALLOUT_GAP_PX}>{view.lock.why}</tspan>
           <tspan x={CALLOUT_GAP_PX} dy={CALLOUT_LINE_PX}>
             {view.lock.unlock}
@@ -338,7 +415,7 @@ export function StationMarks({ play }: { readonly play: ITrainPlay }) {
     if (!layer || count === 0) return;
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const placed: Array<PlacedLabel | null> = [];
-    const box: LayerBox = { left: 0, top: 0, width: 0, height: 0, hitRadius: LEVER_HIT_RADIUS_PX };
+    const box = layerBox();
     measureLayer(layer, box);
     const resized = new ResizeObserver(() => measureLayer(layer, box));
     resized.observe(layer);
@@ -374,6 +451,7 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
   const count = status === "running" ? switches.length : 0;
   const switchesRef = useRef(switches);
   const calloutsRef = useRef(new Float64Array(0));
+  const boxRef = useRef<LayerBox | null>(null);
   useEffect(() => {
     switchesRef.current = switches;
   }, [switches]);
@@ -384,7 +462,24 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
     if (calloutsRef.current.length !== shown * CALLOUT_FLOATS)
       calloutsRef.current = new Float64Array(shown * CALLOUT_FLOATS);
     const callouts = calloutsRef.current;
-    const measure = (): void => measureCallouts(layer, shown, callouts);
+    const measure = (): void => {
+      measureCallouts(layer, shown, callouts);
+      const box = boxRef.current;
+      if (!box) return;
+      measureLayer(layer, box);
+      for (let i = 0; i < shown; i++) {
+        const lever = placedLabel(layer.children[i]);
+        if (lever)
+          placeCallout(
+            lever.node,
+            lever.translate.matrix.e,
+            lever.translate.matrix.f,
+            box,
+            callouts,
+            i * CALLOUT_FLOATS,
+          );
+      }
+    };
     measure();
     document.fonts.addEventListener("loadingdone", measure);
     return () => document.fonts.removeEventListener("loadingdone", measure);
@@ -395,10 +490,16 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
     const points = new Float64Array(count * PROJECTION_FLOATS);
     const placed: Array<PlacedLabel | null> = [];
     const callouts = calloutsRef.current;
-    const box: LayerBox = { left: 0, top: 0, width: 0, height: 0, hitRadius: LEVER_HIT_RADIUS_PX };
+    const box = layerBox();
+    boxRef.current = box;
+    const editor = layer.closest(".editor");
+    box.sidePanel = editor?.querySelector(".side-panel") ?? null;
+    box.library = editor?.querySelector(".library") ?? null;
     measureLayer(layer, box);
     const resized = new ResizeObserver(() => measureLayer(layer, box));
     resized.observe(layer);
+    if (box.sidePanel) resized.observe(box.sidePanel);
+    if (box.library) resized.observe(box.library);
     const remeasure = (): void => measureLayer(layer, box);
     window.addEventListener("resize", remeasure);
     let frame = 0;
@@ -410,6 +511,7 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
     };
     tick();
     return () => {
+      boxRef.current = null;
       cancelAnimationFrame(frame);
       resized.disconnect();
       window.removeEventListener("resize", remeasure);
