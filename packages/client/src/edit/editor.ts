@@ -3342,6 +3342,18 @@ function withArrivedBuilder(
   return owner === undefined ? unowned : { ...unowned, owner };
 }
 
+function namedRefusal(refusal: RefusedClick, models: ReadonlyArray<ModelMember>): string {
+  const lead = refusal.cause?.subjects[0];
+  const split = refusal.reason.indexOf(": ");
+  if (!lead || lead.kind !== SUBJECT.member || split < 0) return refusal.reason;
+  const model = models.find(
+    ({ placeable, pose }) =>
+      placeable.label === lead.id && pose.x === refusal.x && pose.z === refusal.z,
+  );
+  const name = model?.pose.name;
+  return name === undefined ? refusal.reason : `${name}${refusal.reason.slice(split)}`;
+}
+
 function coordinateText(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
@@ -19362,14 +19374,7 @@ export class Editor implements IEditor, IEditedWorld {
           if (placedModels.has(placementKey(model.pose))) {
             individual.set(id, "Already in this world at the same saved position");
           } else if (refusal && !refusal.unsupported) {
-            const prefix = `${model.placeable.label}: `;
-            const name = model.pose.name;
-            individual.set(
-              id,
-              name !== undefined && refusal.reason.startsWith(prefix)
-                ? `${name}: ${refusal.reason.slice(prefix.length)}`
-                : refusal.reason,
-            );
+            individual.set(id, namedRefusal(refusal, [model]));
           }
         }
         for (const [id, piece] of pieces) {
@@ -19389,22 +19394,12 @@ export class Editor implements IEditor, IEditedWorld {
       const items = new Map([...individual].filter(([id]) => chosen.has(id)));
       const groupRefusal =
         chosenModels.length + chosenPieces.length === 0 ? null : this.groupRefusal(base, targets);
-      const named = chosenModels.find(
-        (model) =>
-          model.pose.name !== undefined &&
-          groupRefusal !== null &&
-          groupRefusal.reason.startsWith(`${model.placeable.label}: `) &&
-          model.pose.x === groupRefusal.x &&
-          model.pose.z === groupRefusal.z,
-      );
       const refusal =
         loaded !== this.worldsLoaded
           ? "Another world is now open. Close this preview and add the file again."
           : groupRefusal === null
             ? null
-            : named?.pose.name !== undefined
-              ? `${named.pose.name}: ${groupRefusal.reason.slice(named.placeable.label.length + 2)}`
-              : groupRefusal.reason;
+            : namedRefusal(groupRefusal, chosenModels);
 
       const used = new Set(chosenModels.map(({ pose }) => pose.owner));
       const arriving = builders.filter(({ id }) => used.has(id));
