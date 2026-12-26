@@ -426,6 +426,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
+  standingModel(placeable: Placeable): PlayModel | null;
   vehicleIssue(placeable: Placeable): string | null;
   placeableSize(placeable: Placeable): ItemSize;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
@@ -932,6 +933,7 @@ const NO_REAL_SET_INPUTS: RealSetLoad = { kind: "loaded", inputs: null };
 
 type ImportedParts = Pick<ImportResult, "partIds" | "compiled" | "fileColors" | "shape"> & {
   readonly fileInstanceCount: number;
+  readonly vehicleIssue?: string | null;
 };
 
 type PlacedSource = Pick<
@@ -1235,6 +1237,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private learnedPierCourses: LearnedPierCourses = NO_LEARNED_PIERS;
   private readonly playModels = new Map<string, PlayModel>();
+  private readonly standingModels = new Map<string, PlayModel>();
   private readonly vehicleIssues = new Map<string, string>();
   private readonly sizes = new WeakMap<Placeable, ItemSize>();
   private readonly bakes = new Map<string, BakedStructure>();
@@ -1676,12 +1679,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (model.lsynth !== undefined && model.lsynth.length > 0) {
       this.lsynthById.set(placeable.id, bundleLsynth(model, record.parts));
     }
-    if (model.vehicles.length > 0) {
+    if (model.vehicles.length > 0 || model.vehicleIssue !== undefined) {
       const identity = { name: entry.name, label: modelLabel(entry), sha256: entry.sha256 };
-      this.playModels.set(
-        placeable.id,
-        playModel(identity, model, { parts }, palette, colors, this.studBoxes),
-      );
+      const rolling = playModel(identity, model, { parts }, palette, colors, this.studBoxes);
+      if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
+      else this.standingModels.set(placeable.id, rolling);
     }
     this.installMerged(palette);
     this.modelNames.set(placeable, entry.name);
@@ -2161,7 +2163,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const added = await this.addPlaceable(
       file,
       placedModel(first),
-      first,
+      { ...first, vehicleIssue: first.bake.vehicleIssue },
       await adoption.until(sets),
       adoption,
     );
@@ -2239,7 +2241,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
-    const parts = { ...result, fileInstanceCount: result.report.instanceCount };
+    const parts = {
+      ...result,
+      fileInstanceCount: result.report.instanceCount,
+      vehicleIssue: bake.vehicleIssue,
+    };
     const added = await this.addPlaceable(file, model, parts, sets, adoption);
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
@@ -2322,13 +2328,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const listed = numbered === null ? listing.label : numberedText(numbered);
     const id = importRef(file.sha256);
     const placeable = this.importedPlaceable(id, listed, remapped, credit);
-    if (model.vehicles.length > 0) {
-      const identity = { name: file.name, label: listed, sha256: file.sha256 };
-      this.playModels.set(
-        placeable.id,
-        playModel(identity, model, set, palette, this.colors(), this.studBoxes),
-      );
-    }
+    const identity = { name: file.name, label: listed, sha256: file.sha256 };
+    const rolling = playModel(identity, model, set, palette, this.colors(), this.studBoxes);
+    if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
+    else if (parts.vehicleIssue != null || model.vehicleIssue !== undefined)
+      this.standingModels.set(placeable.id, rolling);
     this.installMerged(palette);
     this.bakes.set(placeable.id, remapped);
     this.importPartsById.set(placeable.id, null);
@@ -2624,6 +2628,10 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   playModel(placeable: Placeable): PlayModel | null {
     return this.playModels.get(placeable.id) ?? null;
+  }
+
+  standingModel(placeable: Placeable): PlayModel | null {
+    return this.standingModels.get(placeable.id) ?? null;
   }
 
   placeableSize(placeable: Placeable): ItemSize {
@@ -3006,13 +3014,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ),
       model,
     );
-    if (model.vehicles.length > 0) {
-      const identity = { name: source.name, label, sha256 };
-      this.playModels.set(
-        placeable.id,
-        playModel(identity, model, set, palette, this.colors(), this.studBoxes),
-      );
-    }
+    const identity = { name: source.name, label, sha256 };
+    const rolling = playModel(identity, model, set, palette, this.colors(), this.studBoxes);
+    if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
+    else if (bake.vehicleIssue != null || model.vehicleIssue !== undefined)
+      this.standingModels.set(placeable.id, rolling);
     this.noteVehicleIssue(placeable, bake);
     this.installMerged(palette);
     this.bakes.set(placeable.id, remapped);
