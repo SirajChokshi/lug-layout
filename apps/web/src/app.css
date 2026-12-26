@@ -4046,6 +4046,9 @@ footer a {
 
 .play-train-state {
   flex-shrink: 0;
+  max-width: 60%;
+  overflow-wrap: anywhere;
+  text-align: right;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
