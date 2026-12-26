@@ -27,7 +27,6 @@ import {
   type LayoutKernel,
   type KernelKit,
   type KernelSeamFrame,
-  type KernelSeamPose,
   type KernelTableSeam,
   type KernelOuterLoop,
   type KernelLaidEnds,

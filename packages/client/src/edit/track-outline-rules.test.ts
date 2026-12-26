@@ -536,13 +536,13 @@ describe("the moved laid track's footprint", () => {
     const catalogs = laid.map(([id]) =>
       bundle.trackCatalog.pieces.indexOf(catalogPieceOf(bundle, id)),
     );
-    const kernel = trackSessionKernel(onKernel[1]);
-    const run = kernel.trackPlanRun.bind(kernel);
+    const sessionKernel = trackSessionKernel(onKernel[1]);
+    const run = sessionKernel.trackPlanRun.bind(sessionKernel);
     const staged: number[][] = [];
-    kernel.trackPlanRun = () => {
+    sessionKernel.trackPlanRun = () => {
       for (let index = 0; index < laid.length; index++) {
-        const at = kernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
-        staged.push(Array.from(kernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
+        const at = sessionKernel.trackPlanPieceFloat + index * PLAN_PIECE_FLOATS;
+        staged.push(Array.from(sessionKernel.trackPlanFloats.subarray(at, at + PLAN_PIECE_FLOATS)));
       }
       return run();
     };
@@ -556,7 +556,7 @@ describe("the moved laid track's footprint", () => {
         plan.plans.tableRegions(),
       );
     } finally {
-      kernel.trackPlanRun = run;
+      sessionKernel.trackPlanRun = run;
     }
     const rows = laid.map((_, index) => {
       const { box } = plan.drawing.footprintAt(index);
