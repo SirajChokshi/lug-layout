@@ -1,5 +1,5 @@
-import { UNCOLOURED_EDGE_SRGB } from "@brr/catalog";
-import type { FileColor, PlanGlyph } from "@brr/schema/bundle";
+import { UNCOLOURED_EDGE_SRGB, type PartAsset } from "@brr/catalog";
+import { isCustomPartId, type FileColor, type PlanGlyph } from "@brr/schema/bundle";
 import type { ColorTable } from "./viewer-scene.ts";
 
 export type FileColorCodes = ReadonlyMap<number, number>;
@@ -49,6 +49,25 @@ export function recolored(ldrawColor: Uint32Array, codes: FileColorCodes): Uint3
     drawn[i] = codes.get(code) ?? code;
   }
   return drawn;
+}
+
+export function recoloredParts(
+  parts: ReadonlyArray<PartAsset>,
+  { fileColorCodes: codes }: FileColored,
+): ReadonlyArray<PartAsset> {
+  if (codes === undefined) return parts;
+  return parts.map((part) => {
+    if (!isCustomPartId(part.id)) return part;
+    const groups = part.mesh.groups.map((group) => ({
+      ...group,
+      ldrawColor: codes.get(group.ldrawColor) ?? group.ldrawColor,
+    }));
+    return {
+      ...part,
+      mesh: { ...part.mesh, groups },
+      studColors: recolored(part.studColors, codes),
+    };
+  });
 }
 
 export function withFileColorCodes<T extends object>(

@@ -36,6 +36,14 @@ import {
   type CustomCycle,
   type CustomSource,
 } from "./custom-parts.ts";
+import {
+  definedCodes,
+  definitionText,
+  ownColors,
+  ownSections,
+  placingOwnColors,
+  type OwnColors,
+} from "./own-part-colors.ts";
 import { isDirectColor, MAIN_COLOR } from "@brr/catalog/colors";
 import { parseGlb } from "@brr/catalog/glb";
 import {
@@ -177,6 +185,7 @@ export type PartResolution =
       readonly sourceFiles: number;
       readonly connectors: CustomConnectorCounts | null;
       readonly difference: InlineDifference | null;
+      readonly unknownColors: ReadonlyArray<number>;
     })
   | (Counted & {
       readonly kind: "customRefused";
@@ -727,6 +736,7 @@ interface CustomPass {
   readonly bakeSource: string;
   readonly renames: ReadonlyMap<string, string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
+  readonly fileColors: ReadonlyArray<FileColor>;
   readonly rounds: number;
 }
 
@@ -978,7 +988,7 @@ export class ModelImportEngine {
         ? officialResolution({ reference: key, official: key, instances }, bundleIds, outcomes)
         : inlineResolution({ reference: key, official, instances }, bundleIds, outcomes);
     });
-    const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
+    const custom = await this.compileCustom(job, library, listed, resolved, customFiles, spent);
     const track = await this.deriveTrack(job, library, custom, spent);
     const ownTrack = ownTrackReferences(track, custom);
     const authoredPoseParts = [...catalogTrack, ...ownTrack];
@@ -1414,6 +1424,7 @@ export class ModelImportEngine {
   private async compileCustom(
     job: ImportJob,
     library: ImportLibrary,
+    read: ModelRead,
     parts: ReadonlyArray<PartResolution>,
     customFiles: ReadonlyArray<CustomSource>,
     spent: TimeSpent,
@@ -1431,15 +1442,22 @@ export class ModelImportEngine {
         bakeSource: job.text,
         renames: new Map(),
         unofficialAllowlist: job.unofficialAllowlist,
+        fileColors: [],
         rounds: 0,
       };
     }
-    const sources = new Map(
+    const written = new Map(
       [...mpdSections(job.text), ...studioFiles].map(([name, text]) => [
         name,
         withPathPartLines(text),
       ]),
     );
+    const own = ownSections(
+      written,
+      await this.ownColors(job, read, written),
+      new Set(job.ldconfigCodes),
+    );
+    const sources = new Map([...own].map(([name, { text }]) => [name, text] as const));
     const closures = await Promise.all(
       parts.map((part, index) => {
         const origin = origins[index] ?? null;
@@ -1491,6 +1509,7 @@ export class ModelImportEngine {
     const paths = new Map<string, string>();
     const closuresByPart = new Map<string, CustomClosure>();
     const renames = new Map<string, string>();
+    const fileColors = new Map<FileColor, number>();
     for (const { index, origin, closure: custom } of candidates) {
       const part = parts[index];
       const outcome = outcomes.parts.get(custom.path);
@@ -1520,6 +1539,12 @@ export class ModelImportEngine {
       paths.set(custom.partId, custom.path);
       closuresByPart.set(custom.partId, custom);
       renames.set(part.reference, custom.path);
+      const sections = [...custom.files.keys()].flatMap(
+        (path) => own.get(withoutReservedPaths(path)) ?? [],
+      );
+      for (const color of new Set(sections.flatMap((section) => [...section.fileColors]))) {
+        fileColors.set(color, (fileColors.get(color) ?? 0) + part.instances);
+      }
       resolved[index] = {
         kind: "custom",
         ...counted,
@@ -1530,6 +1555,7 @@ export class ModelImportEngine {
         sourceFiles: outcome.files,
         connectors: connectorCounts(connectors),
         difference: inlineDifference(part),
+        unknownColors: [...new Set(sections.flatMap((section) => [...section.unknownColors]))],
       };
     }
     return {
@@ -1540,8 +1566,23 @@ export class ModelImportEngine {
       bakeSource: withoutPathPartLines(renameReferences(withPathPartLines(job.text), renames)),
       renames,
       unofficialAllowlist,
+      fileColors: [...fileColors].map(([color, instances]) => ({ ...color, instances })),
       rounds: outcomes.rounds,
     };
+  }
+
+  private async ownColors(
+    job: ImportJob,
+    read: ModelRead,
+    sources: ReadonlyMap<string, string>,
+  ): Promise<OwnColors> {
+    const codes = new Set(definedCodes([job.text, ...sources.values()]));
+    for (const contact of job.track?.contactColors ?? []) codes.delete(contact);
+    if (codes.size === 0) return new Map();
+    const closures = await Promise.all(read.parts.map((name) => customClosure(name, sources)));
+    const looping = closures.flatMap((own) => (own?.kind === "cycle" ? [own.reference] : []));
+    const placed = placingOwnColors(job.text, sources, new Set(looping), codes);
+    return ownColors(this.compiler.readModel(placed), read.instanceColor);
   }
 
   private async pinnedParts(
@@ -1606,8 +1647,9 @@ export class ModelImportEngine {
       bakeSource,
       renames,
       unofficialAllowlist,
+      fileColors,
       authoredPoseParts,
-    }: Pick<CustomPass, "bakeSource" | "renames" | "unofficialAllowlist"> & {
+    }: Pick<CustomPass, "bakeSource" | "renames" | "unofficialAllowlist" | "fileColors"> & {
       readonly authoredPoseParts: ReadonlyArray<string>;
     },
     spent: TimeSpent,
@@ -1636,7 +1678,12 @@ export class ModelImportEngine {
       ...recordedInBakeSource(job, renames),
       studPrimitives: job.studPrimitives,
       unofficialAllowlist,
-      colors: job.colors,
+      colors: [
+        ...job.colors,
+        ...fileColors
+          .filter(({ drawnAs }) => !isDirectColor(drawnAs))
+          .map(({ drawnAs, value, alpha }) => ({ code: drawnAs, rgb: value, alpha })),
+      ],
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
       omrAuthoringIdentification: true,
@@ -2219,6 +2266,14 @@ function drawnPartId(
     : null;
 }
 
+function listedFileColors(
+  onInstances: ReadonlyArray<FileColor>,
+  inOwnParts: ReadonlyArray<FileColor>,
+): ReadonlyArray<FileColor> {
+  const listed = new Set(onInstances.map(definitionText));
+  return [...onInstances, ...inOwnParts.filter((color) => !listed.has(definitionText(color)))];
+}
+
 function assemble(
   job: ImportJob,
   read: ModelRead,
@@ -2328,7 +2383,7 @@ function assemble(
           const provenance = read.lsynth.provenance[at] ?? [];
           return unverified || provenance.length > 0 ? [{ label, unverified, provenance }] : [];
         }),
-        fileColors: read.fileColors,
+        fileColors: listedFileColors(read.fileColors, custom.fileColors),
         unknownColors: [...unknownColors].map(([code, instances]) => ({ code, instances })),
         directColors: [...directColors],
         mainColorParts: [...mainColorParts].map(([reference, instances]) => ({
@@ -2342,7 +2397,7 @@ function assemble(
       partIndex: partIndex.slice(0, drawn),
       instanceReference: instanceReference.slice(0, drawn),
       ldrawColor: ldrawColor.slice(0, drawn),
-      fileColors: read.fileColors,
+      fileColors: [...read.fileColors, ...custom.fileColors],
       matrices: matrices.slice(0, drawn * MATRIX_FLOATS),
       partTransforms: partTransforms.slice(0, drawn * MATRIX_FLOATS),
       shape: job.piece === undefined ? read.shape : null,

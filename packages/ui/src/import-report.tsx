@@ -352,6 +352,25 @@ function FileColors({ colors }: { readonly colors: ReadonlyArray<FileColor> }) {
   );
 }
 
+function UnknownPartColors({ parts }: { readonly parts: ReadonlyArray<CustomPart> }) {
+  return (
+    <div data-kind="unknownPartColors">
+      <dt>Unknown colours in custom parts</dt>
+      <dd>
+        {parts.flatMap((part) =>
+          part.unknownColors.map((code) => (
+            <div key={`${part.partId}-${code}`} data-code={code}>
+              <code>{ldrawColorText(code)}</code> in <code>{part.reference}</code> ×
+              {integer.format(part.instances)}: not in LDConfig and not defined in the file, so
+              it&apos;s drawn in the part&apos;s own colour
+            </div>
+          )),
+        )}
+      </dd>
+    </div>
+  );
+}
+
 function mainColorText(instances: number): string {
   const one = instances === 1;
   return `${one ? "this line uses" : "these lines use"} the main colour (${MAIN_COLOR}), which nothing in the file sets, so ${one ? "it's" : "they're"} drawn in LDraw's default main colour and can't be listed in a real colour. Give ${one ? "it" : "them"} a colour in the file.`;
@@ -519,6 +538,9 @@ export function ImportReportDetails({
           </div>
         )}
         {report.fileColors.length > 0 && <FileColors colors={report.fileColors} />}
+        {custom.some((part) => part.unknownColors.length > 0) && (
+          <UnknownPartColors parts={custom} />
+        )}
         {report.mainColorParts.length > 0 && <MainColorParts parts={report.mainColorParts} />}
         {restTie && <RestTieRow tie={restTie} />}
         {offLattice.length > 0 && <OffLatticeParts parts={offLattice} />}

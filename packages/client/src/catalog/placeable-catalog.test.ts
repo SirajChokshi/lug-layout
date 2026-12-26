@@ -5,15 +5,18 @@ import {
   AssetStalledError,
   PART_BUNDLE_LOADER,
   type IAssetFetcher,
+  type PartAsset,
 } from "@brr/catalog";
-import { SCENE_BACKEND } from "@brr/render";
+import { SCENE_BACKEND, type ISceneBackend } from "@brr/render";
 import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { HeadlessBackend } from "../edit/headless-editor.test-support.ts";
+import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
-import { PLACEABLE_CATALOG } from "../tokens.ts";
-import { loadCatalogItem } from "./catalog-item.test-support.ts";
+import { MODEL_IMPORTER, PLACEABLE_CATALOG } from "../tokens.ts";
+import { importedFile, loadCatalogItem } from "./catalog-item.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const LOD = "standard";
@@ -102,20 +105,26 @@ class HeldRecordFetcher implements IAssetFetcher {
   }
 }
 
-async function catalogOverHeldRecords(ids: ReadonlyArray<string>) {
+async function catalogOnBackend(backend: ISceneBackend) {
   const fetcher = new HeldRecordFetcher();
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   bindTestLayoutLoader(container);
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
-  container.rebind(SCENE_BACKEND).toConstantValue(new RecordingBackend());
-  const index = await container.get(PART_BUNDLE_LOADER).loadIndex(LOD);
+  container.rebind(SCENE_BACKEND).toConstantValue(backend);
+  const loader = container.get(PART_BUNDLE_LOADER);
+  container.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader));
+  const index = await loader.loadIndex(LOD);
+  return { fetcher, index, catalog: container.get(PLACEABLE_CATALOG) };
+}
+
+async function catalogOverHeldRecords(ids: ReadonlyArray<string>) {
+  const { fetcher, index, catalog } = await catalogOnBackend(new RecordingBackend());
   const records = ids.map((id) => {
     const entry = index.models.find((model) => `${model.origin}:${model.name}` === id);
     if (!entry) throw new Error(`${id} isn't in the bundle`);
     return `${LOD}/${entry.file}`;
   });
-  const catalog = container.get(PLACEABLE_CATALOG);
   await catalog.start(index);
   return { fetcher, records, catalog };
 }
@@ -184,3 +193,41 @@ it("lets the models asked for after a stalled record adopt once the stall is rep
   expect(stalled.firstFailure).toBe(stall);
   expect({ ...stalled, firstFailure: null }).toEqual({ ...refused, firstFailure: null });
 }, 10_000);
+
+const FLAT_FACE = "4 16 -10 0 -10 -10 0 10 10 0 10 10 0 -10";
+
+function brickWithOwnPart(own: string) {
+  return importedFile(`my-brick-with-${own}.mpd`, [
+    "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    `1 4 80 0 0 1 0 0 0 1 0 0 0 1 ${own}.dat`,
+    `0 FILE ${own}.dat`,
+    `0 My ${own}`,
+    FLAT_FACE,
+  ]);
+}
+
+class BackendWithoutSigns extends HeadlessBackend {
+  override addParts(parts: ReadonlyArray<PartAsset>): void {
+    if (parts.some(({ id }) => id.endsWith("/sign.dat"))) throw new Error("can't draw sign.dat");
+    super.addParts(parts);
+  }
+}
+
+it("refuses a file with a part that can't be drawn the same way on every try, and draws the next file from its own parts", async () => {
+  const backend = new BackendWithoutSigns();
+  const { catalog, index } = await catalogOnBackend(backend);
+  await catalog.start(index);
+  const undrawable = brickWithOwnPart("sign");
+
+  await expect(catalog.addImported(undrawable)).rejects.toThrow("can't draw sign.dat");
+  await expect(catalog.addImported(undrawable)).rejects.toThrow("can't draw sign.dat");
+  const outcome = await catalog.addImported(brickWithOwnPart("post"));
+  if (outcome.kind === "checking") await outcome.checked;
+  else if (outcome.kind !== "placeable") throw new Error(`the post was ${outcome.kind}`);
+  const { partIndex } = (await loadCatalogItem(catalog, outcome.item.id)).parts;
+
+  expect(Array.from(partIndex, (part) => backend.partIds[part])).toEqual([
+    "ldraw:3001",
+    expect.stringMatching(/^custom:.*\/post\.dat$/u),
+  ]);
+}, 60_000);

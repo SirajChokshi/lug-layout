@@ -59,6 +59,7 @@ export class ColorTable {
     }
     const code = FIRST_DEFINED_COLOR + this.defined.size;
     this.defined.set(code, color);
+    this.codes.push(code);
     return code;
   }
 

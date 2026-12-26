@@ -3054,12 +3054,16 @@ footer a {
 }
 
 .module-report dl > div[data-kind="offLattice"],
-.module-report dl > div[data-kind="omrErrata"] {
+.module-report dl > div[data-kind="omrErrata"],
+.module-report dl > div[data-kind="fileColors"],
+.module-report dl > div[data-kind="unknownPartColors"] {
   display: block;
 }
 
 .module-report dl > div[data-kind="offLattice"] dd,
-.module-report dl > div[data-kind="omrErrata"] dd {
+.module-report dl > div[data-kind="omrErrata"] dd,
+.module-report dl > div[data-kind="fileColors"] dd,
+.module-report dl > div[data-kind="unknownPartColors"] dd {
   text-align: left;
 }
 
