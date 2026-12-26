@@ -378,6 +378,8 @@ interface RunningTrain {
   resumeLduPerS: number;
   blockedBy: number;
   readonly routes: ReadonlyArray<PlayRouteView>;
+  drivesInFlight: number;
+  driveSettledAt: number;
 }
 
 const IDLE: PlaySnapshot = {
@@ -663,6 +665,8 @@ export class TrainPlay implements ITrainPlay {
           lengthLdu: route.lengthLdu,
           edges: route.edges,
         })),
+        drivesInFlight: 0,
+        driveSettledAt: 0,
       };
     });
     this.thrownTo = new Int8Array(rails.switchStates.length).fill(NOT_THROWN);
@@ -892,7 +896,13 @@ export class TrainPlay implements ITrainPlay {
     train.targetLduPerS = target;
     if (target !== 0) train.resumeLduPerS = target;
     this.update({ targetLduPerS: target, notice: null, autopilot: "off" });
-    void this.sim.command({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target });
+    train.drivesInFlight++;
+    void this.sim
+      .command({ kind: "drive", train: this.state.driven, signedSpeedLduPerS: target })
+      .then(() => {
+        train.drivesInFlight--;
+        train.driveSettledAt = this.sim.latestFrame()?.tick ?? 0;
+      });
   }
 
   route(train: number, route: number): void {
@@ -1301,7 +1311,7 @@ export class TrainPlay implements ITrainPlay {
     const layout = this.layout;
     if (!frame || !layout) return;
     const data = frame.data;
-    const notice = this.newlyBlocked(data, layout);
+    const notice = this.newlyBlocked(data, layout, frame.tick);
     const trains = this.running.map((train, t) => {
       let off = 0;
       const end = train.firstVehicle + train.bodies.consist.vehicles.length;
@@ -1370,13 +1380,18 @@ export class TrainPlay implements ITrainPlay {
     });
   }
 
-  private newlyBlocked(data: Float64Array, layout: SimFrameLayout): string | null {
+  private newlyBlocked(data: Float64Array, layout: SimFrameLayout, tick: number): string | null {
     let notice: string | null = null;
     for (let t = 0; t < this.running.length; t++) {
       const train = this.running[t];
       if (!train) continue;
       const blockedBy = data[layout.trainBlockedStart + t] ?? NOT_BLOCKED;
-      if (blockedBy === train.blockedBy) continue;
+      const stoppedAgain =
+        train.targetLduPerS !== 0 &&
+        train.drivesInFlight === 0 &&
+        tick > train.driveSettledAt &&
+        data[layout.trainThrottleStart + t] === 0;
+      if (blockedBy === train.blockedBy && !stoppedAgain) continue;
       train.blockedBy = blockedBy;
       if (blockedBy === NOT_BLOCKED) continue;
       train.targetLduPerS = 0;
