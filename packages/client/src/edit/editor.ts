@@ -1644,6 +1644,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
     files: ReadonlyArray<ChosenFile>,
     fromKeyboard?: boolean,
   ): Promise<ImportedFiles>;
+  reportUnreadFile(file: string, error: unknown): void;
   cancelImport(): boolean;
   retryImport(): Promise<ImportedFiles>;
   pickLibraryModel(file: ModelFileInput): Promise<ModelFileOutcome>;
@@ -3200,8 +3201,14 @@ interface StartedImport {
   readonly result: Promise<ImportedFileResult | null>;
 }
 
-interface UnreadFile {
-  readonly unread: string;
+function unreadFile(file: string, error: unknown): ImportedFileResult {
+  return {
+    kind: "refused",
+    file,
+    reason: `the file couldn't be read: ${errorText(error)}`,
+    retry: false,
+    skips: NO_SKIPS,
+  };
 }
 
 const MODEL_FILE_EXTENSION = /\.(?:io|ldr|mpd)$/iu;
@@ -3210,11 +3217,11 @@ function pickName(file: string): string {
   return file.replace(MODEL_FILE_EXTENSION, "").replaceAll("_", " ");
 }
 
-async function readChosen(file: ChosenFile): Promise<Uint8Array | UnreadFile> {
+async function readChosen(file: ChosenFile): Promise<Uint8Array | ImportedFileResult> {
   try {
     return await file.read();
   } catch (error) {
-    return { unread: `the file couldn't be read: ${errorText(error)}` };
+    return unreadFile(file.name, error);
   }
 }
 
@@ -8087,6 +8094,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.update({ modelImport: { ...current, outcome: told } });
   }
 
+  reportUnreadFile(file: string, error: unknown): void {
+    this.reportImports([unreadFile(file, error)], null);
+  }
+
   cancelImport(): boolean {
     if (this.importBatches.size === 0 || this.state.modelImport?.status !== "importing") {
       return false;
@@ -8129,14 +8140,7 @@ export class Editor implements IEditor, IEditedWorld {
     const bytes = await readChosen(file);
     if (!(bytes instanceof Uint8Array)) {
       batch.uncancelled = true;
-      const result = {
-        kind: "refused",
-        file: file.name,
-        reason: bytes.unread,
-        retry: false,
-        skips: NO_SKIPS,
-      } as const;
-      return { chosen: null, offered: false, result: Promise.resolve(result) };
+      return { chosen: null, offered: false, result: Promise.resolve(bytes) };
     }
     const added = await this.session.addModelFile({ name: file.name, bytes }, "announce");
     if (added.kind === "refused") {

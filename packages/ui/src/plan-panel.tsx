@@ -80,6 +80,7 @@ import {
 } from "react";
 import { OwnerField } from "./builders.tsx";
 import { downloadBlob } from "./download.ts";
+import { openChosenFile } from "./model-files.ts";
 import { checkWords, tallyClass, type CheckWords } from "./plan-checks.tsx";
 import { PrintSheets } from "./print-sheets.tsx";
 import { PLAN_RULES_ID } from "./plan-rules-id.ts";
@@ -2002,12 +2003,9 @@ function PlanFiles({
     const field = event.currentTarget;
     const file = field.files?.[0];
     if (!file) return;
-    void file
-      .arrayBuffer()
-      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
-      .finally(() => {
-        field.value = "";
-      });
+    void openChosenFile(editor, file, (chosen) => editor.openPlan(chosen)).finally(() => {
+      field.value = "";
+    });
   };
   return (
     <>

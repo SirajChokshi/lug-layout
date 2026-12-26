@@ -1,4 +1,10 @@
-import { BLUEBRICK_MAP_FILE, type ChosenFile, type IEditor, type ImportedFiles } from "@brr/client";
+import {
+  BLUEBRICK_MAP_FILE,
+  type ChosenFile,
+  type IEditor,
+  type ImportedFiles,
+  type ModelFileInput,
+} from "@brr/client";
 
 export { LAYOUT_FILE_ACCEPT, MODEL_FILE_ACCEPT } from "@brr/client";
 
@@ -41,11 +47,23 @@ export function blueBrickFile(files: Iterable<File>): File | null {
   return [...files].find((file) => BLUEBRICK_MAP_FILE.test(file.name)) ?? null;
 }
 
-export async function openBlueBrickFile(editor: IEditor, file: File): Promise<boolean> {
-  return editor.openBlueBrickFile({
-    name: file.name,
-    bytes: new Uint8Array(await file.arrayBuffer()),
-  });
+export async function openChosenFile(
+  editor: IEditor,
+  file: File,
+  open: (chosen: ModelFileInput) => Promise<boolean>,
+): Promise<boolean> {
+  let buffer: ArrayBuffer;
+  try {
+    buffer = await file.arrayBuffer();
+  } catch (error) {
+    editor.reportUnreadFile(file.name, error);
+    return false;
+  }
+  return open({ name: file.name, bytes: new Uint8Array(buffer) });
+}
+
+export function openBlueBrickFile(editor: IEditor, file: File): Promise<boolean> {
+  return openChosenFile(editor, file, (map) => editor.openBlueBrickFile(map));
 }
 
 export function carriesFiles(event: globalThis.DragEvent): boolean {
