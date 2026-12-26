@@ -5,7 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { storageModule } from "./storage.module.ts";
 import type { StoredDataSource, StoredPage } from "./stored-data.ts";
 import { INDEXED_DB, PERSISTENT_STORAGE, STORED_DATA, WORLD_REPOSITORY } from "./tokens.ts";
-import { contentSha256, type IWorldRepository, type StoredImport } from "./world-repository.ts";
+import {
+  contentSha256,
+  versionsDatabaseName,
+  type IWorldRepository,
+  type StoredImport,
+} from "./world-repository.ts";
 
 const LARGE_FILE_BYTES = 3_000_000;
 
@@ -154,4 +159,31 @@ it("moving again brings only what's missing: it keeps edits and settings made at
     "Edited",
     "Made later",
   ]);
+});
+
+it("brings a layout's saved versions, and every layout even when some versions can't be read, saying so", async () => {
+  const old = address();
+  const fresh = address();
+  const id = await newLayout(old.worlds, "Club show");
+  await newLayout(old.worlds, "Other show");
+  await old.worlds.saveVersion(id, "Before the show");
+  let readable = false;
+  const failing: StoredDataSource = {
+    databases: () => old.stored.databases(),
+    page: async (database, after) => {
+      if (!readable && database === versionsDatabaseName(id)) throw new Error("the disk failed");
+      return old.stored.page(database, after);
+    },
+    settings: () => old.stored.settings(),
+  };
+
+  await expect(move(old, fresh, failing)).rejects.toThrow(
+    "every layout moved, but some of their saved versions didn't (the disk failed).",
+  );
+  expect(await layoutNames(fresh.worlds)).toEqual(["Club show", "Other show"]);
+
+  readable = true;
+  expect(await move(old, fresh, failing)).toEqual({ brought: 0, alreadyHere: 2 });
+  expect(await fresh.worlds.readVersion(id, 1)).toEqual(await old.worlds.readVersion(id, 1));
+  expect((await fresh.worlds.versions(id)).map(({ name }) => name)).toEqual(["Before the show"]);
 });
