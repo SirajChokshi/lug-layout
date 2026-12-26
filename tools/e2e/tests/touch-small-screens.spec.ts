@@ -117,10 +117,33 @@ test.describe("a 320 px phone", () => {
     await page.evaluate(() => {
       const reach = { px: 0, saving: false };
       Object.assign(window, { flagReach: reach });
-      const watch = (): void => {
+      const record = (): void => {
         const flag = document.querySelector(".world-not-kept .icon");
         if (flag) reach.px = Math.max(reach.px, flag.getBoundingClientRect().right);
         reach.saving ||= document.querySelector('.world-title[data-save="saving"]') !== null;
+      };
+      const menubar = document.querySelector(".menubar");
+      if (!menubar) throw new Error("the editor has no menubar");
+      new MutationObserver((changes) => {
+        record();
+        for (const change of changes) {
+          if (
+            change.oldValue === "saving" &&
+            change.target instanceof Element &&
+            change.target.matches(".world-title")
+          ) {
+            reach.saving = true;
+          }
+        }
+      }).observe(menubar, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["data-save"],
+        attributeOldValue: true,
+      });
+      const watch = (): void => {
+        record();
         requestAnimationFrame(watch);
       };
       watch();
@@ -140,7 +163,9 @@ test.describe("a 320 px phone", () => {
 
     await page.keyboard.press("Escape");
     await expect(slot).toHaveAttribute("aria-pressed", "false");
-    const picture = await slot.locator(".hotbar-shape, .hotbar-sketch").boundingBox();
+    const picture = await slot
+      .locator(".hotbar-shape, .hotbar-sketch, img.palette-thumb")
+      .boundingBox();
     if (!picture) throw new Error("the slot has no picture");
     await page.touchscreen.tap(picture.x + picture.width / 2, picture.y + picture.height / 2);
     await expect(slot).toHaveAttribute("aria-pressed", "true");
