@@ -44,7 +44,7 @@ function ImportOwnFile({
         className="world-import"
         type="file"
         accept={MODEL_FILE_ACCEPT}
-        aria-label="Import your own file of this set (.io, .ldr, .mpd)"
+        aria-label="Import your own file of this set (.io, .ldr, .mpd, .dat)"
         onChange={(event) => {
           const files = [...(event.currentTarget.files ?? [])];
           event.currentTarget.value = "";

@@ -175,6 +175,7 @@ import {
   type NetworkMember,
   type GraphMembers,
   type TrackNetworkIndex,
+  type HeldBody,
   type KernelEndFit,
   type KernelModelAt,
   type LatticePose,
@@ -2334,6 +2335,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly studSkipped = new OwnerList();
   private readonly studJoinOwners = new OwnerList();
   private heightPlates = GROUND_PLATES;
+  private heightChosen = false;
   private risePerPiece = DEFAULT_RAMP_PLATES;
   private dragPlates = GROUND_PLATES;
   private dragRunComputed = false;
@@ -2872,6 +2874,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       throw new RangeError(`track can't be drawn ${plates} plates up`);
     }
     if (plates === this.heightPlates) return;
+    this.heightChosen = true;
     this.heightPlates = plates;
     if (this.drag && this.drag.fromEnd === null) this.reseatDrag(plates);
     this.extension.endsChanged();
@@ -6209,10 +6212,18 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private pieceHeights(from: number, move: TrackMove): RunHeights {
-    const plan = this.runPlan(this.endHeight(from), [move], null);
+    const plan = this.runPlan(this.endHeight(from), [move], this.levelJoinPlates(from, move));
     if (plan.kind === "too-steep")
-      throw new Error("a run without a goal height is never too steep");
+      throw new Error("a run that ends level or without a goal height is never too steep");
     return plan.heights;
+  }
+
+  private levelJoinPlates(from: number, move: TrackMove): number | null {
+    const start = this.ends[from];
+    if (this.heightChosen || !start) return null;
+    const plates = this.endHeight(from);
+    const joins = this.openEndJoining(layMoves(start, [move]).end, plates);
+    return joins === null ? null : plates;
   }
 
   onSeam(from: number, moves: ReadonlyArray<TrackMove>): boolean {
@@ -7836,6 +7847,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   get endCount(): number {
     return this.ends.length;
+  }
+
+  bodyOf({ pieces }: TrackArrangement): HeldBody {
+    const outlines = pieces.map(({ piece, placement }) =>
+      placedOutline(this.pieceByIndex(piece).outline, placement),
+    );
+    return {
+      points: Float64Array.from(outlines.flatMap((outline) => [...outline])),
+      lengths: Uint32Array.from(outlines, (outline) => outline.length),
+    };
   }
 
   private buildSnap(

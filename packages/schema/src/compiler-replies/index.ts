@@ -12,6 +12,7 @@ import {
   CompilerWheelsetRides,
   ImportedTrackParts,
   MeasuredPierCourses,
+  PartFilesAssembled,
   StudioRead,
   type TrackGeometryQuery,
 } from "../bundle/index.ts";
@@ -19,6 +20,7 @@ import {
 export const CompilerReplies = {
   readModel: CompilerModelRead,
   readStudio: StudioRead,
+  assemblePartFiles: PartFilesAssembled,
   readBlueBrick: BlueBrickRead,
   relayBlueBrick: BlueBrickRelayed,
   layoutFrames: CompilerLayoutFrames,
