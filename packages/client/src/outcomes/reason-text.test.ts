@@ -172,6 +172,17 @@ it.each<[Reason, string]>([
     }),
     "the Studio file has no model in it · open it in a current Studio, save it again, and import the new file",
   ],
+  [
+    reason(REASON.partUnofficial, [partSubject("u9001.dat", "u9001.dat")]),
+    "u9001.dat is an unofficial LDraw part that isn't on the allowlist",
+  ],
+  [
+    reason(REASON.partUnofficial, [
+      partSubject("u9001.dat", "u9001.dat"),
+      partSubject("u9002.dat", "u9002.dat"),
+    ]),
+    "u9001.dat and u9002.dat are unofficial LDraw parts that aren't on the allowlist",
+  ],
   [reason(CORE_REASON.nothingDrawn), "nothing in it could be drawn"],
   [
     reason(REASON.studioLayout, [], { remedies: [{ code: REMEDY.exportAsLdraw, subjects: [] }] }),

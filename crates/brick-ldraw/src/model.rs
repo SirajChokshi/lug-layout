@@ -233,6 +233,7 @@ pub struct AuthoredIdentification {
     pub rows: Vec<AuthoredRow>,
     pub excluded_rotated: Vec<(AuthoredLineKind, usize)>,
     pub excluded_kept_pose: Vec<(AuthoredLineKind, usize)>,
+    pub levelled: Vec<AuthoredCoordinate>,
     pub carried: Vec<Carry>,
 }
 
@@ -1463,20 +1464,21 @@ impl WalkOutput<'_> {
         exact_frame: bool,
     ) -> Result<Affine, ModelError> {
         if let Some(recorded) = self.recorded {
-            return self.recorded_line(recorded, line_matrix, printed, kind, line);
+            return self.recorded_line(recorded, line_matrix, printed, (kind, line), exact_frame);
         }
         let Some(authored) = self.authored.as_mut() else {
             return Ok(*line_matrix);
         };
-        if !is_quarter_turn(line_matrix) {
+        let Some(turn) = quarter_turn(line_matrix) else {
             authored.excluded_rotated.push((kind, line));
             return Ok(*line_matrix);
-        }
+        };
         if keeps_pose {
             authored.excluded_kept_pose.push((kind, line));
             return Ok(*line_matrix);
         }
         let mut identified = *line_matrix;
+        let mut every_axis = !exact_frame;
         for (axis, (&entry, &decimal)) in TRANSLATION_ENTRIES.iter().zip(printed).enumerate() {
             let authored_value = line_matrix.m[entry];
             let outcome = if self.kept_authored.contains(&AuthoredCoordinate {
@@ -1497,8 +1499,9 @@ impl WalkOutput<'_> {
             } else {
                 outcome
             };
-            if let Some(value) = outcome.value() {
-                identified.m[entry] = value.to_f64();
+            match outcome.value() {
+                Some(value) => identified.m[entry] = value.to_f64(),
+                None => every_axis = false,
             }
             if !matches!(outcome, Authored::SixteenthStep(_)) {
                 authored.rows.push(AuthoredRow {
@@ -1513,6 +1516,19 @@ impl WalkOutput<'_> {
                 });
             }
         }
+        if every_axis && turned(&identified, turn) != identified {
+            identified = turned(&identified, turn);
+            let unmoved = TRANSLATION_ENTRIES
+                .iter()
+                .position(|&entry| identified.m[entry] == line_matrix.m[entry]);
+            authored
+                .levelled
+                .extend(unmoved.map(|axis| AuthoredCoordinate {
+                    kind,
+                    line,
+                    axis: axis as u8,
+                }));
+        }
         Ok(identified)
     }
 
@@ -1521,16 +1537,17 @@ impl WalkOutput<'_> {
         recorded: &RecordedIdentification,
         line_matrix: &Affine,
         printed: &[Option<PrintedDecimal>; 3],
-        kind: AuthoredLineKind,
-        line: usize,
+        (kind, line): (AuthoredLineKind, usize),
+        exact_frame: bool,
     ) -> Result<Affine, ModelError> {
-        let rotated = !is_quarter_turn(line_matrix);
+        let turn = quarter_turn(line_matrix);
         let mut identified = *line_matrix;
+        let mut every_axis = !exact_frame;
         for (axis, (&entry, &decimal)) in (0u8..).zip(TRANSLATION_ENTRIES.iter().zip(printed)) {
             let Some(row) = recorded.rows.get(&(kind, line, axis)) else {
                 continue;
             };
-            let found = if rotated {
+            let found = if turn.is_none() {
                 ROTATED_LINE.to_string()
             } else {
                 decimal
@@ -1550,17 +1567,29 @@ impl WalkOutput<'_> {
                     found,
                 });
             }
-            if let Some(value) = row.identified {
-                identified.m[entry] = value.to_f64();
+            match row.identified {
+                Some(value) => identified.m[entry] = value.to_f64(),
+                None => every_axis = false,
             }
             self.applied.insert((kind, line, axis));
+        }
+        if let Some(turn) = turn.filter(|_| every_axis) {
+            identified = turned(&identified, turn);
         }
         Ok(identified)
     }
 }
 
-fn is_quarter_turn(line_matrix: &Affine) -> bool {
-    identified_quarter_turn(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry])).is_some()
+fn quarter_turn(line_matrix: &Affine) -> Option<[f64; 9]> {
+    identified_quarter_turn(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry]))
+}
+
+fn turned(line_matrix: &Affine, turn: [f64; 9]) -> Affine {
+    let mut turned = *line_matrix;
+    for (entry, value) in ROTATION_ENTRIES.into_iter().zip(turn) {
+        turned.m[entry] = value;
+    }
+    turned
 }
 
 const ROTATED_LINE: &str = "a rotated line";
@@ -2329,6 +2358,46 @@ mod tests {
         let baked = bake_model_with(source, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
         let across: Vec<f64> = baked.instances.iter().map(|i| i.matrix.m[3]).collect();
         assert_eq!(across, [90.0, 90.0, 90.00052]);
+        let turns: Vec<[f64; 9]> = baked
+            .instances
+            .iter()
+            .map(|instance| ROTATION_ENTRIES.map(|entry| instance.matrix.m[entry]))
+            .collect();
+        assert_eq!(
+            turns,
+            [
+                [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+                [1.0, 0.0, -0.0006, 0.0, 1.0, 0.0, 0.0006, 0.0, 1.0],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_with_a_coordinate_kept_as_authored_keeps_its_printed_turn_too() {
+        let source = "1 15 90 -24 50 1.000005 0 0 0 1 0 0 0 1.000005 3024.dat\n";
+        let options = BakeOptions {
+            kept_authored: BTreeSet::from([AuthoredCoordinate {
+                kind: AuthoredLineKind::Instance,
+                line: 0,
+                axis: 0,
+            }]),
+            ..OMR
+        };
+        let kept = bake_model_with(source, options).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let levelled = bake_model_with(source, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        assert_eq!(kept.instances[0].matrix.m[0], 1.000005);
+        assert_eq!(levelled.instances[0].matrix.m[0], 1.0);
+        assert_eq!(
+            levelled
+                .authored_identification
+                .map(|authored| authored.levelled),
+            Some(vec![AuthoredCoordinate {
+                kind: AuthoredLineKind::Instance,
+                line: 0,
+                axis: 0,
+            }])
+        );
     }
 
     #[test]
