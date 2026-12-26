@@ -109,7 +109,15 @@ export class LibraryBakeStore implements IPartRecords {
     }
     const wanted = new Set(partIds);
     const found = new Map<string, LibraryBakePart>();
-    for (const parts of await Promise.all(this.packsFor(index.packs ?? [], wanted))) {
+    const packs = index.packs ?? [];
+    await Promise.all(
+      packs
+        .filter((ref) => !this.packs.has(ref.file) && ref.parts.some((id) => wanted.has(id)))
+        .map(async (ref) => {
+          if (await this.files.restore(ref.file)) await this.pack(ref.file);
+        }),
+    );
+    for (const parts of await Promise.all(this.packsFor(packs, wanted))) {
       for (const [id, part] of parts ?? []) if (wanted.delete(id)) found.set(id, part);
     }
     const buckets = [...new Set([...wanted].map(libraryBakeBucket))];
