@@ -4,6 +4,7 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import * as v from "valibot";
 import { byCodePoints } from "../code-point-order.ts";
+import type { RecordPackGroups } from "../library-bake/record-packs.ts";
 import { modelStructure, parseLdraw, subfileReferences } from "../ldraw/parse.ts";
 
 export const STARTER_INPUTS_PIN = "tools/asset-pipeline/starter-inputs.json";
@@ -89,6 +90,30 @@ export function starterOutsideParts(
     if (parts.length > 0) outside[path] = [...new Set(parts)].toSorted(byCodePoints);
   }
   return outside;
+}
+
+export function starterRecordPacks(
+  imports: ReadonlyArray<StarterImport>,
+  libraryFiles: ReadonlySet<string>,
+  bundleParts: ReadonlySet<string>,
+): RecordPackGroups {
+  const placed = new Map<string, Set<string>>();
+  for (const { path, text } of imports) {
+    const starter = path.slice(0, path.indexOf("/"));
+    const parts = placed.get(starter) ?? new Set();
+    placed.set(starter, parts);
+    const { parts: references, inlinePartReferences } = modelStructure(text);
+    for (const reference of [...references, ...inlinePartReferences]) {
+      if (reference.includes("/") || !libraryFiles.has(PART_DIRECTORY + reference)) continue;
+      parts.add(LDRAW_NAMESPACE + reference.replace(DAT_SUFFIX, ""));
+    }
+  }
+  return Object.fromEntries(
+    [...placed].map(([starter, found]) => {
+      const parts = [...found].toSorted(byCodePoints);
+      return [starter, { parts, outsideBundle: parts.filter((part) => !bundleParts.has(part)) }];
+    }),
+  );
 }
 
 interface Closure {

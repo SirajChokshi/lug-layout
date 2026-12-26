@@ -20,11 +20,49 @@ export interface SeamSides {
   readonly high: string;
 }
 
+export type RectsCrossSeam = (
+  seam: Float64Array,
+  seamAt: number,
+  rects: Float64Array,
+  count: number,
+  slackLdu: number,
+) => boolean;
+
 export interface TableSeams {
   readonly edges: Float64Array;
   readonly pairs: ReadonlyArray<string>;
   readonly sides: ReadonlyArray<SeamSides>;
   readonly slackLdu: number;
+}
+
+export type BoundsMeetSeam = (seams: Float64Array, bounds: Float64Array, offset: number) => boolean;
+
+let seamEngine: RectsCrossSeam | null = null;
+let boundsEngine: BoundsMeetSeam | null = null;
+
+export function useSeamEngine(engine: RectsCrossSeam, bounds: BoundsMeetSeam): void {
+  seamEngine = engine;
+  boundsEngine = bounds;
+}
+
+export function engineBoundsMeetSeam(
+  seams: Float64Array,
+  bounds: Float64Array,
+  offset: number,
+): boolean {
+  if (boundsEngine === null) throw new Error("the layout module is not loaded");
+  return boundsEngine(seams, bounds, offset);
+}
+
+export function rectsCrossSeam(
+  seam: Float64Array,
+  seamAt: number,
+  rects: Float64Array,
+  count: number,
+  slackLdu: number,
+): boolean {
+  if (seamEngine === null) throw new Error("the layout module is not loaded");
+  return seamEngine(seam, seamAt, rects, count, slackLdu);
 }
 
 type Interval = readonly [number, number];

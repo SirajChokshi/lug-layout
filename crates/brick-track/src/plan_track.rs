@@ -459,7 +459,7 @@ fn interior_point(outline: &Outline) -> Option<[i64; 2]> {
             })
         })
         .collect();
-    crossings.sort_by(|a, b| b.0.total_cmp(&a.0));
+    brick_math::sort_by(&mut crossings, |a, b| b.0.total_cmp(&a.0));
     let mut winding = 0;
     let mut widest: Option<(f64, f64)> = None;
     for pair in crossings.windows(2) {
@@ -2269,6 +2269,39 @@ pub fn laid_seams(
     Some(out)
 }
 
+fn ends_turn(ends: &[Pose16]) -> bool {
+    let [from, to] = ends else {
+        return false;
+    };
+    let opposed = normalize_heading(to.heading - from.heading) == HALF_ORDER;
+    let along = wide_rotate(
+        &wide_subtract(&wide(&to.position), &wide(&from.position)),
+        -from.heading,
+    );
+    let [_, c1, c2, c3, c4, c5, c6, c7] = along;
+    let zero = BigInt::from(0);
+    let on_axis = c4 == zero && c3 + c5 == zero && c2 + c6 == zero && c1 + c7 == zero;
+    !(opposed && on_axis)
+}
+
+pub fn curve_outline_crosses_seam(
+    regions: &[PlanRegion],
+    outlines: &[Outline],
+    pieces: &[LaidPiece],
+) -> Option<bool> {
+    let found = laid_seams(regions, outlines, pieces)?;
+    if found.len() != pieces.len() {
+        return None;
+    }
+    for (piece, flags) in pieces.iter().zip(found) {
+        let outline = outlines.get(piece.outline)?;
+        if flags & SEAM_CROSSED != 0 && ends_turn(&outline.ends) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 pub fn laid_outline_reach(
     regions: &[PlanRegion],
     outlines: &[Outline],
@@ -2428,6 +2461,34 @@ mod tests {
                 (studs_z * 20) as f64 + 400.0,
             ),
         }
+    }
+
+    #[test]
+    fn a_piece_whose_end_poses_turn_is_a_curve_across_a_seam() {
+        let straight_ends = straight(320, 60, 0);
+        let mut turned_ends = straight_ends.clone();
+        turned_ends.ends[1] = Pose16::new([0, 0, 0, 0, 40, -40, 0, 0], 1);
+        let mut offset_ends = straight_ends.clone();
+        offset_ends.ends[1] = Pose16::new([16, 0, 0, 0, 2, 0, 0, 0], 0);
+        let mut switched = turned_ends.clone();
+        switched
+            .ends
+            .push(Pose16::new([16, 0, 0, 0, 0, 0, 0, 0], 0));
+        let region = two_tables(0.0);
+        let across = at(92, 100, 0);
+        let clear = at(60, 100, 0);
+        let ask = |outline: &Outline, piece: LaidPiece| {
+            curve_outline_crosses_seam(
+                std::slice::from_ref(&region),
+                std::slice::from_ref(outline),
+                std::slice::from_ref(&piece),
+            )
+        };
+        assert_eq!(ask(&turned_ends, across), Some(true));
+        assert_eq!(ask(&offset_ends, across), Some(true));
+        assert_eq!(ask(&straight_ends, across), Some(false));
+        assert_eq!(ask(&switched, across), Some(false));
+        assert_eq!(ask(&turned_ends, clear), Some(false));
     }
 
     #[test]

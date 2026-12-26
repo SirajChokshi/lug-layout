@@ -51,7 +51,9 @@ import {
   type KeptAuthored,
   type LibraryBakePart,
   type MalformedFinding,
+  type ModelErratum,
   type PierScreen,
+  type PinnedOmrErrataFile,
   type PrimitiveConnectorTable,
   type RecordedIdentification,
   type SectionVocabulary,
@@ -91,6 +93,7 @@ import {
   type ImportedPierCourses,
   type PierCandidate,
 } from "./import-piers.ts";
+import { correctedPinnedOmr, withoutByteOrderMark } from "./omr-errata.ts";
 
 export interface ImportJob {
   readonly fileName: string;
@@ -111,6 +114,8 @@ export interface ImportJob {
   readonly track: ImportTrackInputs | null;
   readonly piece?: ModelPiece;
   readonly recordedIdentification?: RecordedIdentification;
+  readonly omrErrata?: PinnedOmrErrataFile | null;
+  readonly sourceSha256?: string;
 }
 
 function recordedOf({ recordedIdentification }: Pick<ImportJob, "recordedIdentification">): {
@@ -256,6 +261,7 @@ export interface ImportReport {
   readonly bakeRounds: number;
   readonly bakeIssue: Reason | null;
   readonly vehicleIssue: string | null;
+  readonly omrErrata?: ReadonlyArray<ModelErratum>;
   readonly bakeHelpersFailed: number;
   readonly bakeShards: number;
   readonly bakeShardsFromCache: number;
@@ -491,6 +497,11 @@ function joinedShards(
   };
 }
 
+function withPartsByFileName(outcome: BakeOutcome): BakeOutcome {
+  if (outcome.status !== "baked" || outcome.vehicleIssue === null) return outcome;
+  return { ...outcome, vehicleIssue: withoutReservedPaths(outcome.vehicleIssue) };
+}
+
 function placementBake(baked: BakedModel): PlacementBake {
   return {
     lattice: baked.lattice,
@@ -513,6 +524,18 @@ function trackPoseParts(track: ImportTrackInputs | null): ReadonlyArray<string> 
       ...track.placedBy.map(({ part }) => libraryReference(part)),
     ]),
   ];
+}
+
+function ownTrackReferences(track: ImportedTrack, custom: CustomPass): ReadonlyArray<string> {
+  const tracked = new Set([
+    ...track.pieces.map(({ part }) => part),
+    ...track.placed.map(({ partId }) => partId),
+  ]);
+  return custom.parts.flatMap((part) =>
+    "partId" in part && tracked.has(part.partId)
+      ? [part.reference, custom.renames.get(part.reference) ?? part.reference]
+      : [],
+  );
 }
 
 export function bundlePartId(reference: string): string {
@@ -898,22 +921,29 @@ export class ModelImportEngine {
   ) {}
 
   async importText(
-    job: ImportJob,
+    source: ImportJob,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     customFiles: ReadonlyArray<CustomSource> = [],
     onBundleParts: BundlePartsListener = IGNORE_BUNDLE_PARTS,
   ): Promise<ImportResult> {
+    const corrected = await correctedPinnedOmr(
+      source.text,
+      source.omrErrata ?? null,
+      source.sourceSha256,
+    );
+    const job = { ...source, text: corrected?.text ?? withoutByteOrderMark(source.text) };
     const started = this.now();
     const spent = new TimeSpent(this.now);
     const donors = job.flexibleDonors ?? null;
     this.compiler.useFlexibleDonors(donors);
     for (const helper of this.helpers) helper.useFlexibleDonors?.(donors);
-    const identification = {
+    const catalogTrack = trackPoseParts(job.track);
+    const identifying = (authoredPoseParts: ReadonlyArray<string>) => ({
       omrAuthoringIdentification: true,
-      authoredPoseParts: trackPoseParts(job.track),
+      authoredPoseParts,
       ...recordedOf(job),
-    };
-    const read = this.compiler.readModel(job.text, identification);
+    });
+    const listed = this.compiler.readModel(job.text, identifying(catalogTrack));
     const readAt = this.now();
     const library: ImportLibrary = {
       key: libraryKey(job.source),
@@ -921,8 +951,8 @@ export class ModelImportEngine {
       absent: new Set(),
     };
     const bundleIds = new Set(job.bundlePartIds);
-    const officialOf = new Map(read.inlineParts.map((part) => [part.inline, part.official]));
-    const officials = new Set(read.parts.map((key) => officialOf.get(key) ?? key));
+    const officialOf = new Map(listed.inlineParts.map((part) => [part.inline, part.official]));
+    const officials = new Set(listed.parts.map((key) => officialOf.get(key) ?? key));
     const officialIds = [...officials].map(bundlePartId);
     for (const id of officialIds) this.connectors.read(id).catch(() => undefined);
     const pinned = await spent.during("recordFetchMs", () => this.pinnedParts(job, officials));
@@ -932,13 +962,13 @@ export class ModelImportEngine {
       job,
       library,
       outside,
-      read.inlineParts,
+      listed.inlineParts,
       pinned,
       spent,
     );
     const resolvedAt = this.now();
-    const counts = instanceCounts(read);
-    const resolved = read.parts.map((key, index) => {
+    const counts = instanceCounts(listed);
+    const resolved = listed.parts.map((key, index) => {
       const official = officialOf.get(key);
       const instances = counts[index] ?? 0;
       return official === undefined
@@ -946,6 +976,11 @@ export class ModelImportEngine {
         : inlineResolution({ reference: key, official, instances }, bundleIds, outcomes);
     });
     const custom = await this.compileCustom(job, library, resolved, customFiles, spent);
+    const track = await this.deriveTrack(job, library, custom, spent);
+    const ownTrack = ownTrackReferences(track, custom);
+    const authoredPoseParts = [...catalogTrack, ...ownTrack];
+    const identification = identifying(authoredPoseParts);
+    const read = ownTrack.length === 0 ? listed : this.compiler.readModel(job.text, identification);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
     const piece = pieceMask(job, assembled.result.instanceCount);
     const baking = pieceBake(job, assembled.drawn, assembled.result.partIndex, piece);
@@ -1007,13 +1042,12 @@ export class ModelImportEngine {
       library,
       { mask: baking.mask, piece: baking.piece, faces },
       recordFiles,
-      custom,
+      { ...custom, authoredPoseParts },
       spent,
       announce,
     );
     const loads = await loading;
     const connectors = loadedConnectors(loads);
-    const track = await this.deriveTrack(job, library, custom, spent);
     const pierCourses = await pierPromise();
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
@@ -1046,6 +1080,7 @@ export class ModelImportEngine {
         bakeRounds: baked.rounds,
         bakeIssue: baked.issue,
         vehicleIssue: baked.bake?.vehicleIssue ?? null,
+        ...(corrected === null ? {} : { omrErrata: corrected.errata }),
         bakeHelpersFailed: baked.helpersFailed,
         bakeShards: baked.shards,
         bakeShardsFromCache: baked.shardsFromCache,
@@ -1568,7 +1603,10 @@ export class ModelImportEngine {
       bakeSource,
       renames,
       unofficialAllowlist,
-    }: Pick<CustomPass, "bakeSource" | "renames" | "unofficialAllowlist">,
+      authoredPoseParts,
+    }: Pick<CustomPass, "bakeSource" | "renames" | "unofficialAllowlist"> & {
+      readonly authoredPoseParts: ReadonlyArray<string>;
+    },
     spent: TimeSpent,
     announce: (placement: BakedModel) => Promise<void>,
   ): Promise<BakeRounds> {
@@ -1599,7 +1637,7 @@ export class ModelImportEngine {
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
       omrAuthoringIdentification: true,
-      authoredPoseParts: trackPoseParts(job.track),
+      authoredPoseParts,
     };
     let cached = UNCACHED_GLYPH;
     const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;
@@ -1749,10 +1787,11 @@ export class ModelImportEngine {
     library: LibraryFiles,
     records: RecordFiles | null,
   ): Promise<CachedBake> {
-    if (this.bakes === null) {
-      return { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null };
-    }
-    return this.bakes.bake(this.compiler, request, library, records);
+    const baked =
+      this.bakes === null
+        ? { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null }
+        : await this.bakes.bake(this.compiler, request, library, records);
+    return { ...baked, outcome: withPartsByFileName(baked.outcome) };
   }
 
   private async fromRecords(

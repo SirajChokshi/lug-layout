@@ -1,4 +1,5 @@
 import { LABEL_AT, placementLabel, type PlacementKey } from "@brr/domain";
+import { rankedRows, type CatalogRow } from "../catalog/catalog-results.ts";
 import {
   catalogItemOf,
   catalogKind,
@@ -10,10 +11,25 @@ import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { libraryPartItem } from "../catalog/library-part-placer.ts";
 import type { LibrarySearchView } from "../catalog/library-part-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
-import type { PaletteIndex } from "../catalog/palette-index.ts";
-import { workerHitsFor } from "../catalog/palette-results.ts";
+import type { OmrSetHit } from "../catalog/omr-set-index.ts";
+import type { OmrSetSearchView } from "../catalog/omr-set-search.ts";
+import type { PaletteHit, PaletteIndex } from "../catalog/palette-index.ts";
+import { paletteHits, workerHitsFor } from "../catalog/palette-results.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import type { PlacedCopy } from "../edit/editor.ts";
+import {
+  phraseScore,
+  qualityRank,
+  searchWords,
+  spaced,
+  stem,
+  textScore,
+  withSizeForms,
+  withStems,
+  type MatchQuality,
+  type MatchScores,
+} from "../catalog/search-text.ts";
+import type { AssemblyIndex, SetAssemblyView } from "../catalog/set-assemblies.ts";
+import type { NamedGroup, PlacedCopy } from "../edit/editor.ts";
 import { COMMANDS, isHotbarCommand, type CommandId, type CommandSpec } from "./editor-commands.ts";
 
 interface PaletteCommandSpec extends CommandSpec {
@@ -39,33 +55,63 @@ interface PartResult {
   readonly recent: boolean;
 }
 
+interface AssemblyResult {
+  readonly kind: "assembly";
+  readonly assembly: SetAssemblyView;
+}
+
+interface SetResult {
+  readonly kind: "set";
+  readonly set: OmrSetHit;
+}
+
 export interface PlacedResult {
   readonly kind: "placed";
+  readonly named: boolean;
   readonly item: CatalogItemView;
   readonly catalogKind: CatalogKind;
   readonly key: PlacementKey;
   readonly label: string;
 }
 
-export type PaletteResult = CommandResult | ItemResult | PartResult | PlacedResult;
+export interface GroupResult {
+  readonly kind: "group";
+  readonly id: number;
+  readonly name: string;
+  readonly pieces: number;
+  readonly key: PlacementKey;
+}
+
+export type PaletteResult =
+  | CommandResult
+  | ItemResult
+  | PartResult
+  | AssemblyResult
+  | SetResult
+  | PlacedResult
+  | GroupResult;
 
 export interface PaletteSources {
   readonly catalog: ReadonlyArray<CatalogItemView>;
   readonly index: PaletteIndex;
   readonly recent: ReadonlyArray<string>;
   readonly remote: CatalogSearchView;
-  readonly library: Pick<LibrarySearchView, "query" | "hits">;
+  readonly rowOfPart: ReadonlyMap<string, string>;
+  readonly library: Pick<LibrarySearchView, "query" | "hits" | "offered">;
+  readonly assemblies: Pick<AssemblyIndex, "search">;
+  readonly sets: Pick<OmrSetSearchView, "query" | "hits">;
   readonly enabled: (id: CommandId) => boolean;
-  readonly placed: (items: ReadonlySet<string>) => ReadonlyArray<PlacedCopy>;
+  readonly placed: (
+    items: ReadonlySet<string>,
+    named: (name: string) => boolean,
+  ) => ReadonlyArray<PlacedCopy>;
+  readonly groups: (named: (name: string) => boolean) => ReadonlyArray<NamedGroup>;
 }
 
 const TITLE_START_SCORE = 110;
 const TITLE_WORD_SCORE = 100;
 const WORD_SCORE = 80;
 const INSIDE_SCORE = 50;
-const RECENT_BONUS = 20;
-const DISABLED_PENALTY = 30;
-const OTHER_COLOR_PENALTY = 5;
 const RESULT_LIMIT = 60;
 const PART_RESULT_LIMIT = 30;
 const LISTED = COMMANDS.filter((spec): spec is PaletteCommandSpec => !isHotbarCommand(spec.id));
@@ -111,27 +157,138 @@ function commandExtra(spec: CommandSpec): string {
   return `${spec.group} ${spec.keywords ?? ""}`;
 }
 
-interface Matched {
-  readonly item: CatalogItemView;
+type CommandMatch = "title" | "word" | "title-start" | "start" | "inside";
+
+interface MatchedCommand {
+  readonly kind: "command";
+  readonly result: CommandResult;
+  readonly match: CommandMatch;
   readonly score: number;
-  readonly fuzzy: boolean;
 }
 
-interface Scored {
-  readonly result: PaletteResult;
-  readonly score: number;
-  readonly order: number;
-  readonly fuzzy: boolean;
+interface NamedCopy {
+  readonly kind: "copy";
+  readonly quality: MatchQuality;
+  readonly result: PlacedResult;
 }
 
-function titleLength(scored: Scored): number {
-  return scored.result.kind === "command"
-    ? scored.result.spec.title.length
-    : Number.MAX_SAFE_INTEGER;
+interface MatchedGroup {
+  readonly kind: "group";
+  readonly quality: MatchQuality;
+  readonly result: GroupResult;
 }
 
-function byScore(a: Scored, b: Scored): number {
-  return b.score - a.score || titleLength(a) - titleLength(b) || a.order - b.order;
+type FindRow = CatalogRow | NamedCopy | MatchedGroup | MatchedCommand;
+type RankedRow = Exclude<FindRow, MatchedCommand>;
+
+interface ListedItem {
+  readonly result: ItemResult;
+  readonly copies: ReadonlyArray<PlacedResult>;
+}
+
+const COMMAND_ORDER: ReadonlyArray<CommandMatch> = [
+  "title",
+  "word",
+  "title-start",
+  "start",
+  "inside",
+];
+const LISTED_ABOVE_COMMAND: Readonly<
+  Record<CommandMatch, { readonly items: MatchQuality; readonly others: MatchQuality }>
+> = {
+  title: { items: "filed", others: "filed" },
+  word: { items: "exact", others: "filed" },
+  "title-start": { items: "exact", others: "exact" },
+  start: { items: "prefix", others: "exact" },
+  inside: { items: "prefix", others: "prefix" },
+};
+const NAME_WORD: MatchScores = { exact: 2, prefix: 1, longerNumber: 0 };
+
+function commandMatch(
+  words: ReadonlyArray<string>,
+  spec: CommandSpec,
+  enabled: boolean,
+): CommandMatch {
+  const typed = words.map(stem);
+  const title = withStems(searchWords(spec.title));
+  if (enabled && typed.every((word) => title.includes(word))) return "title";
+  const all = [...title, ...withStems(searchWords(commandExtra(spec)))];
+  if (typed.every((word) => all.includes(word))) return "word";
+  const starts = (text: string) => {
+    const searched = normalized(text);
+    return words.every((word) => wordScore(word, "", searched) === WORD_SCORE);
+  };
+  if (enabled && starts(spec.title)) return "title-start";
+  return starts(`${spec.title} ${commandExtra(spec)}`) ? "start" : "inside";
+}
+
+function matchedCommands(
+  words: ReadonlyArray<string>,
+  enabled: (id: CommandId) => boolean,
+): ReadonlyArray<MatchedCommand> {
+  return LISTED.flatMap((spec): MatchedCommand[] => {
+    const score = matchScore(words, spec.title, commandExtra(spec));
+    if (score === 0) return [];
+    const result = { kind: "command", spec, enabled: enabled(spec.id) } as const;
+    const match = commandMatch(words, spec, result.enabled);
+    return [{ kind: "command", result, match, score }];
+  }).toSorted(
+    (a, b) =>
+      COMMAND_ORDER.indexOf(a.match) - COMMAND_ORDER.indexOf(b.match) ||
+      Number(b.result.enabled) - Number(a.result.enabled) ||
+      b.score - a.score ||
+      a.result.spec.title.length - b.result.spec.title.length,
+  );
+}
+
+function insertedAfter(
+  rows: ReadonlyArray<FindRow>,
+  added: FindRow,
+  comesFirst: (row: RankedRow) => boolean,
+): ReadonlyArray<FindRow> {
+  const at = rows.findIndex((row) => row.kind !== "command" && !comesFirst(row));
+  return at < 0 ? [...rows, added] : rows.toSpliced(at, 0, added);
+}
+
+function withCommand(
+  rows: ReadonlyArray<FindRow>,
+  command: MatchedCommand,
+): ReadonlyArray<FindRow> {
+  const { items, others } = LISTED_ABOVE_COMMAND[command.match];
+  return insertedAfter(
+    rows,
+    command,
+    (row) => qualityRank(row.quality) >= qualityRank(row.kind === "item" ? items : others),
+  );
+}
+
+function nameQuality(query: LibraryQuery, name: string): MatchQuality | null {
+  if (!query.includesAnything) return null;
+  const words = searchWords(name);
+  const typed = spaced(words);
+  const stemmed = spaced(withStems(withSizeForms(words)));
+  let quality: MatchQuality = "filed";
+  for (const term of query.terms) {
+    const score =
+      term.kind === "phrase"
+        ? phraseScore(typed, term.words, NAME_WORD) / term.words.length
+        : textScore(stemmed, term.kind === "word" ? term.word : term.number, NAME_WORD);
+    if (term.negated ? score > 0 : score === 0) return null;
+    if (!term.negated && score < NAME_WORD.exact) quality = "named-prefix";
+  }
+  return quality;
+}
+
+function matchedGroups(
+  query: LibraryQuery,
+  { groups }: PaletteSources,
+): ReadonlyArray<MatchedGroup> {
+  return groups((name) => nameQuality(query, name) !== null).flatMap((group): MatchedGroup[] => {
+    const quality = nameQuality(query, group.name);
+    return quality === null
+      ? []
+      : [{ kind: "group", quality, result: { kind: "group", ...group } }];
+  });
 }
 
 function itemsInHitOrder(
@@ -150,10 +307,11 @@ function itemResult(item: CatalogItemView, recent: boolean): ItemResult {
 function placedResult(item: CatalogItemView, copy: PlacedCopy): PlacedResult {
   return {
     kind: "placed",
+    named: copy.name !== null,
     item,
     catalogKind: catalogKind(item),
     key: copy.key,
-    label: placementLabel(LABEL_AT, item.label, copy.x, copy.z),
+    label: placementLabel(LABEL_AT, copy.name ?? item.label, copy.x, copy.z),
   };
 }
 
@@ -192,6 +350,159 @@ function serverItems(
   });
 }
 
+function partHits(query: LibraryQuery, { library }: PaletteSources): ReadonlyArray<LibraryPartHit> {
+  return library.query === query.text ? library.hits.slice(0, PART_RESULT_LIMIT) : [];
+}
+
+function partItems(parts: ReadonlyArray<LibraryPartHit>): ReadonlyMap<string, string> {
+  return new Map(
+    parts.flatMap(({ part, colors }) =>
+      colors.map((color) => [libraryPartItem(part.id, color.code), part.id] as const),
+    ),
+  );
+}
+
+interface PlacedMatches {
+  readonly named: ReadonlyArray<NamedCopy>;
+  readonly ofItem: ReadonlyMap<string, ReadonlyArray<PlacedResult>>;
+}
+
+function placedMatches(
+  query: LibraryQuery,
+  { catalog, placed }: PaletteSources,
+  hits: ReadonlyArray<PaletteHit>,
+): PlacedMatches {
+  const matched = new Map(
+    hits.flatMap((hit) => hit.items.map((item) => [catalogItemOf(item), item] as const)),
+  );
+  const views = new Map(catalog.map((view) => [view.id, view]));
+  const matching = catalog.filter((view) => matched.has(catalogItemOf(view)));
+  const named: NamedCopy[] = [];
+  const ofItem = new Map<string, PlacedResult[]>();
+  const copies = placed(
+    new Set(matching.map((view) => view.id)),
+    (name) => nameQuality(query, name) !== null,
+  );
+  for (const copy of copies) {
+    const view = views.get(copy.item);
+    if (view === undefined) continue;
+    const item = catalogItemOf(view);
+    const result = placedResult(matched.get(item) ?? catalogView(catalog, item) ?? view, copy);
+    const quality = copy.name === null ? null : nameQuality(query, copy.name);
+    if (quality !== null) named.push({ kind: "copy", quality, result });
+    else ofItem.set(item, [...(ofItem.get(item) ?? []), result]);
+  }
+  return { named, ofItem };
+}
+
+function itemResults(
+  rows: ReadonlyArray<CatalogRow & { readonly kind: "item" }>,
+  { index, recent }: PaletteSources,
+  { ofItem }: PlacedMatches,
+): ReadonlyArray<PaletteResult> {
+  const variants = rows.map(({ row }) => {
+    const narrowed = row.items.length < row.entry.items.length;
+    return itemsInHitOrder(index, row.items, narrowed);
+  });
+  const items = [
+    ...variants.flatMap(([first]) => first ?? []),
+    ...variants.flatMap(([, ...others]) => others),
+  ];
+  const listed = items.map((item): ListedItem => ({
+    result: itemResult(item, recent.includes(catalogItemOf(item))),
+    copies: ofItem.get(catalogItemOf(item)) ?? [],
+  }));
+  return listed
+    .toSorted((a, b) => Number(b.result.recent) - Number(a.result.recent))
+    .flatMap(({ result, copies }) => [result, ...copies]);
+}
+
+function partResult(
+  hit: LibraryPartHit,
+  { recent }: PaletteSources,
+  { ofItem }: PlacedMatches,
+): ReadonlyArray<PaletteResult> {
+  const items = hit.colors.map((color) => libraryPartItem(hit.part.id, color.code));
+  return [
+    { kind: "part", hit, recent: items.some((item) => recent.includes(item)) },
+    ...items.flatMap((item) => ofItem.get(item) ?? []),
+  ];
+}
+
+function sameQualityItems(
+  rows: ReadonlyArray<FindRow>,
+  from: number,
+): ReadonlyArray<CatalogRow & { readonly kind: "item" }> {
+  const run: Array<CatalogRow & { readonly kind: "item" }> = [];
+  for (const row of rows.slice(from)) {
+    if (row.kind !== "item" || row.quality !== (run[0]?.quality ?? row.quality)) break;
+    run.push(row);
+  }
+  return run;
+}
+
+function resultsOf(
+  rows: ReadonlyArray<FindRow>,
+  sources: PaletteSources,
+  placed: PlacedMatches,
+): ReadonlyArray<PaletteResult> {
+  const results: PaletteResult[] = [];
+  for (let at = 0; at < rows.length; at++) {
+    const row = rows[at];
+    if (row === undefined) break;
+    switch (row.kind) {
+      case "item": {
+        const run = sameQualityItems(rows, at);
+        results.push(...itemResults(run, sources, placed));
+        at += run.length - 1;
+        break;
+      }
+      case "part":
+        results.push(...partResult(row.hit, sources, placed));
+        break;
+      case "assembly":
+        results.push({ kind: "assembly", assembly: row.assembly });
+        break;
+      case "set":
+        results.push({ kind: "set", set: row.set });
+        break;
+      case "copy":
+      case "group":
+      case "command":
+        results.push(row.result);
+        break;
+      case "unplaceable":
+        break;
+      default: {
+        const unhandled: never = row;
+        throw new Error(`unhandled find row ${String(unhandled)}`);
+      }
+    }
+  }
+  return results;
+}
+
+function libraryRows(
+  query: LibraryQuery,
+  { index, assemblies, sets }: PaletteSources,
+  hits: ReadonlyArray<PaletteHit>,
+  parts: ReadonlyArray<LibraryPartHit>,
+): ReadonlyArray<CatalogRow> {
+  const listedAsParts = partItems(parts);
+  return rankedRows({
+    items: hits.flatMap(({ entry, items: matched, quality }) => {
+      const items = matched.filter((item) => !listedAsParts.has(catalogItemOf(item)));
+      if (items.length === 0) return [];
+      const chosen = index.defaultItem(items, null);
+      return [{ row: { entry, items, chosen, preview: chosen, trackBrush: null }, quality }];
+    }),
+    parts,
+    assemblies: assemblies.search(query),
+    sets: sets.query === query.text ? sets.hits : [],
+    unplaceable: [],
+  });
+}
+
 export function searchPalette(
   query: string,
   sources: PaletteSources,
@@ -200,77 +511,29 @@ export function searchPalette(
     .split(/\s+/u)
     .filter((word) => word !== "");
   if (words.length === 0) return browse(sources);
-  const scored: Scored[] = [];
-  for (const spec of LISTED) {
-    const score = matchScore(words, spec.title, commandExtra(spec));
-    if (score === 0) continue;
-    const enabled = sources.enabled(spec.id);
-    scored.push({
-      result: { kind: "command", spec, enabled },
-      score: enabled ? score : score - DISABLED_PENALTY,
-      order: scored.length,
-      fuzzy: false,
-    });
-  }
   const parsed = LibraryQuery.parse(query);
-  const parts = partResults(parsed, sources);
-  const partOf = new Map(
-    parts.flatMap(({ hit }) =>
-      hit.colors.map((color) => [libraryPartItem(hit.part.id, color.code), hit.part.id] as const),
-    ),
-  );
-  const matched = new Map<string, Matched>();
-  for (const hit of sources.index.search(parsed, "all")) {
-    const narrowed = hit.items.length < hit.entry.items.length;
-    itemsInHitOrder(sources.index, hit.items, narrowed).forEach((item, variant) => {
-      const recent = sources.recent.includes(catalogItemOf(item));
-      const score = variant === 0 ? hit.score : hit.score - OTHER_COLOR_PENALTY;
-      const fuzzy = hit.quality === "fuzzy";
-      matched.set(catalogItemOf(item), { item, score, fuzzy });
-      if (partOf.has(catalogItemOf(item))) return;
-      scored.push({
-        result: itemResult(item, recent),
-        score: recent ? score + RECENT_BONUS : score,
-        order: scored.length,
-        fuzzy,
-      });
-    });
+  const { library, rowOfPart, index } = sources;
+  const hits = paletteHits(index, parsed, {
+    entryOfPart: rowOfPart,
+    hits: library.query === parsed.text ? library.offered : [],
+  });
+  const placed = placedMatches(parsed, sources, hits);
+  let rows: ReadonlyArray<FindRow> = libraryRows(parsed, sources, hits, partHits(parsed, sources));
+  for (const copy of placed.named) {
+    rows = insertedAfter(rows, copy, (row) =>
+      row.kind === "copy"
+        ? qualityRank(row.quality) >= qualityRank(copy.quality)
+        : qualityRank(row.quality) > qualityRank(copy.quality),
+    );
   }
-  const standingFor = new Map(
-    sources.catalog.flatMap((view) => {
-      const item = catalogItemOf(view);
-      return matched.has(item) ? [[view.id, item] as const] : [];
-    }),
-  );
-  const copiesOfPart = new Map<string, PlacedResult[]>();
-  for (const copy of sources.placed(new Set(standingFor.keys()))) {
-    const item = standingFor.get(copy.item) ?? "";
-    const match = matched.get(item);
-    if (!match) continue;
-    const part = partOf.get(item);
-    const placed = placedResult(match.item, copy);
-    if (part !== undefined) {
-      copiesOfPart.set(part, [...(copiesOfPart.get(part) ?? []), placed]);
-      continue;
-    }
-    scored.push({ result: placed, score: match.score, order: scored.length, fuzzy: match.fuzzy });
+  for (const group of matchedGroups(parsed, sources)) {
+    rows = insertedAfter(rows, group, (row) =>
+      row.kind === "copy" || row.kind === "group"
+        ? qualityRank(row.quality) >= qualityRank(group.quality)
+        : qualityRank(row.quality) > qualityRank(group.quality),
+    );
   }
-  const sorted = scored.toSorted(byScore);
-  const strong = sorted.filter((entry) => !entry.fuzzy).map((entry) => entry.result);
-  const fuzzy = sorted.filter((entry) => entry.fuzzy).map((entry) => entry.result);
-  const partRows = parts.flatMap((row) => [row, ...(copiesOfPart.get(row.hit.part.id) ?? [])]);
-  const ranked = [...strong, ...partRows, ...fuzzy];
-  return [...ranked, ...serverItems(parsed, sources, ranked)].slice(0, RESULT_LIMIT);
-}
-
-function partResults(
-  query: LibraryQuery,
-  { library, recent }: PaletteSources,
-): ReadonlyArray<PartResult> {
-  if (library.query !== query.text) return [];
-  return library.hits.slice(0, PART_RESULT_LIMIT).map((hit) => ({
-    kind: "part",
-    hit,
-    recent: hit.colors.some((color) => recent.includes(libraryPartItem(hit.part.id, color.code))),
-  }));
+  for (const command of matchedCommands(words, sources.enabled)) rows = withCommand(rows, command);
+  const results = resultsOf(rows, sources, placed);
+  return [...results, ...serverItems(parsed, sources, results)].slice(0, RESULT_LIMIT);
 }

@@ -823,7 +823,7 @@ impl<'a> Mesh<'a> {
             .iter()
             .map(|&p| (dot(sub(p, middle), direction), projected(p)))
             .collect();
-        points.sort_by(|a, b| {
+        brick_math::sort_by(&mut points, |a, b| {
             a.0.total_cmp(&b.0)
                 .then(a.1[0].total_cmp(&b.1[0]))
                 .then(a.1[1].total_cmp(&b.1[1]))
@@ -1192,7 +1192,7 @@ impl Ring {
 
     fn around(&self, centre: [f64; 2]) -> Vec<[f64; 2]> {
         let mut around: Vec<[f64; 2]> = self.points.iter().map(|p| offset(*p, centre)).collect();
-        around.sort_by(|a, b| by_angle(*a, *b));
+        brick_math::sort_by(&mut around, |a, b| by_angle(*a, *b));
         around
     }
 }

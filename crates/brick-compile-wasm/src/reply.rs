@@ -452,7 +452,9 @@ impl From<&CompileError> for Failure {
                 from: Some(from.clone()),
                 ..failure("unresolved")
             },
-            CompileError::Flatten(FlattenError::TooDeep { .. }) => failure("tooDeep"),
+            CompileError::Flatten(
+                FlattenError::TooDeep { .. } | FlattenError::TooManyShapes { .. },
+            ) => failure("tooDeep"),
             CompileError::NoStudRing => failure("noStudRing"),
             CompileError::TooLarge { path, cells, .. } => Failure {
                 path: Some(path.clone()),
@@ -704,7 +706,7 @@ impl From<StudioError> for Reply {
                 StudioError::Empty => "empty",
                 StudioError::Incomplete => "incomplete",
                 StudioError::LdrawText => "ldrawText",
-                StudioError::NotZip(_) => "notZip",
+                StudioError::NotZip(_) | StudioError::TooLong => "notZip",
                 StudioError::Encrypted => "encrypted",
                 StudioError::NoModel { .. } => "noModel",
             },

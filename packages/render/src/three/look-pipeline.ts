@@ -127,6 +127,8 @@ export class LookPipeline {
   private readonly projectionInverse = uniform(new Matrix4());
   private readonly sunView = uniform(new Vector3(0, 1, 0));
   private readonly sunWorld = new Vector3();
+  private ambientOcclusion: ReturnType<typeof ao> | undefined;
+  private ambientOcclusionScale = 1;
 
   constructor(
     renderer: WebGPURenderer,
@@ -134,10 +136,11 @@ export class LookPipeline {
     private readonly camera: PerspectiveCamera,
     look: LookSettings,
     sunDirection: Vector3,
-    private readonly pixelRatio: number,
+    pixelRatio: number,
     parts: DrawnParts,
   ) {
     this.sunWorld.copy(sunDirection).normalize();
+    this.setPixelRatio(pixelRatio);
     this.stillPass = look.oit ? null : new StillScenePass(scene, camera, SINGLE_SAMPLE, parts);
     const scenePass: PassNode = this.stillPass ?? oitPass(scene, camera, SINGLE_SAMPLE);
     let color: Node<"vec4"> = scenePass;
@@ -191,7 +194,8 @@ export class LookPipeline {
     );
     aoNode.radius.value = AO_RADIUS_LDU;
     aoNode.thickness.value = AO_THICKNESS_LDU;
-    aoNode.resolutionScale = 1 / Math.max(this.pixelRatio, 1);
+    aoNode.resolutionScale = this.ambientOcclusionScale;
+    this.ambientOcclusion = aoNode;
     const occlusion = aoNode.getTextureNode().sample(screenUV).r;
     return vec4(color.rgb.mul(mix(float(1), occlusion, AO_STRENGTH)), color.a);
   }
@@ -278,6 +282,11 @@ export class LookPipeline {
     }
     const untouched = isBackgroundDepth(centre.depth).or(isOverlay(centre.depth, idTexelC));
     return select(untouched, color, vec4(rgb, color.a));
+  }
+
+  setPixelRatio(pixelRatio: number): void {
+    this.ambientOcclusionScale = 1 / Math.max(pixelRatio, 1);
+    if (this.ambientOcclusion) this.ambientOcclusion.resolutionScale = this.ambientOcclusionScale;
   }
 
   resize(bufferWidth: number, bufferHeight: number, focalLengthPx: number): void {

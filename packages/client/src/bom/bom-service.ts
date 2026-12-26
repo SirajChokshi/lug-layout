@@ -19,6 +19,7 @@ import {
   type CatalogBom,
   type CatalogSystem,
   type Crosswalk,
+  type FileColorRef,
   type OwnBuyLine,
   type OwnedEquivalents,
   type OwnedParts,
@@ -99,15 +100,32 @@ export function lsynthInputs(
 
 export interface UnloadedLine {
   readonly ref: string;
-  readonly ldrawColor: number;
+  readonly ldrawColor?: number;
   readonly label: string;
   readonly quantity: number;
 }
+
+export type LeftOutPiece = Omit<LeftOutLine, "quantity">;
 
 export interface LeftOutLine {
   readonly layout: string;
   readonly name: string;
   readonly reason: string;
+  readonly quantity: number;
+}
+
+export function leftOutKey({ layout, name, reason }: LeftOutPiece): string {
+  return JSON.stringify([layout, name, reason]);
+}
+
+export function groupedLeftOut(pieces: Iterable<LeftOutPiece>): ReadonlyArray<LeftOutLine> {
+  const lines = new Map<string, LeftOutLine>();
+  for (const { layout, name, reason } of pieces) {
+    const key = leftOutKey({ layout, name, reason });
+    const known = lines.get(key);
+    lines.set(key, { layout, name, reason, quantity: (known?.quantity ?? 0) + 1 });
+  }
+  return [...lines.values()];
 }
 
 export interface BroughtModel {
@@ -148,21 +166,19 @@ function unloadedItems(unloaded: ReadonlyArray<UnloadedLine>): ReadonlyArray<Unc
   return unloaded.map((line) => ({
     source: UNLOADED_SOURCE,
     item: line.ref,
-    ldrawColor: line.ldrawColor,
+    ldrawColor: line.ldrawColor ?? null,
     quantity: line.quantity,
     why: "notLoaded" as const,
     reason: UNLOADED_REASON,
   }));
 }
 
-const LEFT_OUT_QUANTITY = 1;
-
 function leftOutItems(leftOut: ReadonlyArray<LeftOutLine>): ReadonlyArray<UncountedItem> {
   return leftOut.map((line) => ({
     source: line.layout,
     item: line.name,
     ldrawColor: null,
-    quantity: LEFT_OUT_QUANTITY,
+    quantity: line.quantity,
     why: "leftOut" as const,
     reason: `left out of its layout, so its parts aren't counted: ${line.reason}`,
   }));
@@ -191,9 +207,14 @@ const NOT_DRAWN_WHY: Readonly<Record<NotDrawnSection["kind"], UncountedWhy>> = {
 export interface PartNames {
   part(partId: string): string | null;
   color(ldrawColor: number): string | null;
+  fileColor(ldrawColor: number): FileColorRef | null;
 }
 
-export const NO_PART_NAMES: PartNames = { part: () => null, color: () => null };
+export const NO_PART_NAMES: PartNames = {
+  part: () => null,
+  color: () => null,
+  fileColor: () => null,
+};
 
 export function notDrawnItems(
   source: string,
@@ -239,6 +260,7 @@ export interface IBomSource {
   placedParts(): PlacedParts;
   itemParts(itemId: string): Promise<ItemParts | null>;
   bomWorld(): number;
+  exportName(): string;
 }
 
 export interface BudgetedItem {
@@ -517,6 +539,7 @@ function catalogViews(
   uncounted: ReadonlyArray<UncountedItem>,
   crosswalk: Crosswalk,
   disclaimer: string,
+  names: PartNames,
 ): Pick<BillOfMaterials, "rebrickable" | "bricklink" | "files"> {
   const viewFor = (system: CatalogSystem) =>
     withSheetCopies(catalogOf(lines[system], crosswalk, system), copies[system], crosswalk);
@@ -526,9 +549,17 @@ function catalogViews(
     rebrickable,
     bricklink,
     files: {
-      rebrickableCsv: rebrickableCsv(rebrickable.lines),
-      brickLinkXml: brickLinkWantedListXml(bricklink.lines, disclaimer),
-      plainCsv: plainBomCsv(lines.rebrickable, crosswalk, uncounted, disclaimer),
+      get rebrickableCsv() {
+        return rebrickableCsv(rebrickable.lines);
+      },
+      get brickLinkXml() {
+        return brickLinkWantedListXml(bricklink.lines, disclaimer);
+      },
+      get plainCsv() {
+        return plainBomCsv(lines.rebrickable, crosswalk, uncounted, disclaimer, (ldrawColor) =>
+          names.fileColor(ldrawColor),
+        );
+      },
     },
   };
 }
@@ -584,7 +615,7 @@ export class BomService implements IBomService {
       rebrickable: sheetCopies(repeated, crosswalk, "rebrickable"),
       bricklink: sheetCopies(repeated, crosswalk, "bricklink"),
     };
-    const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer);
+    const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer, input.names);
     return {
       name: input.name,
       scope,
@@ -704,6 +735,7 @@ export class BomService implements IBomService {
       NOTHING_UNCOUNTED,
       crosswalk,
       disclaimer,
+      bom.names,
     );
     const buy = buyable(shortfall.rebrickable);
     return {

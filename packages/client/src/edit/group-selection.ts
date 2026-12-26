@@ -1,6 +1,11 @@
 import type { GroupMembers, GroupTable, GroupTagged, PlacementRef } from "@brr/domain";
 import type { PlacedModel } from "./placed-chunks.ts";
-import { sameMember, type SelectionGrouping, type SelectionMember } from "./selection.ts";
+import {
+  membersWithout,
+  sameMember,
+  type SelectionGrouping,
+  type SelectionMember,
+} from "./selection.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 
 export interface GroupSelectionHost {
@@ -42,10 +47,22 @@ export class GroupSelection {
       if (group !== null) outermost.add(group);
     }
     if (outermost.size === 0) return chosen;
-    const mates = this.membersOf(outermost).filter(
-      (member) => !chosen.some((picked) => sameMember(picked, member)),
-    );
+    const mates = membersWithout(this.membersOf(outermost), chosen);
     return [...mates, ...chosen];
+  }
+
+  membersByGroup(
+    outermost: ReadonlySet<number>,
+  ): ReadonlyMap<number, ReadonlyArray<SelectionMember>> {
+    const held = new Map<number, SelectionMember[]>();
+    for (const member of this.membersOf(outermost)) {
+      const group = this.outermostOf(member);
+      if (group === null) continue;
+      const members = held.get(group);
+      if (members) members.push(member);
+      else held.set(group, [member]);
+    }
+    return held;
   }
 
   tagged(members: ReadonlyArray<SelectionMember>): GroupMembers<PlacementRef> {
@@ -80,6 +97,16 @@ export class GroupSelection {
     const groupIds = [...outermost].toSorted((a, b) => a - b);
     const groups = groupIds.map((id) => table.group(id)?.name ?? "");
     return { groups, groupIds, loose };
+  }
+
+  whollySelected(members: ReadonlyArray<SelectionMember>): ReadonlySet<number> {
+    const chosen = new Set(this.summary(members).groupIds);
+    for (const inside of this.membersOf(chosen)) {
+      if (members.some((picked) => sameMember(picked, inside))) continue;
+      const group = this.outermostOf(inside);
+      if (group !== null) chosen.delete(group);
+    }
+    return chosen;
   }
 
   private outermost(group: number): number {

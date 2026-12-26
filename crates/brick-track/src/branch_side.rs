@@ -104,7 +104,7 @@ pub fn same_side_branches(choices: &[BranchChoice], stroke: &StrokeSide) -> Vec<
             choice.clear && !choice.cost.is_nan() && leaves_toward(choice, stroke)
         })
         .collect();
-    kept.sort_by(|&a, &b| {
+    brick_math::sort_by(&mut kept, |&a, &b| {
         trails(&choices[a], stroke)
             .cmp(&trails(&choices[b], stroke))
             .then(choices[a].cost.total_cmp(&choices[b].cost))
