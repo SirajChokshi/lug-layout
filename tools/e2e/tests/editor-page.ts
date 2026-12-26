@@ -394,6 +394,7 @@ export async function newWorldFromFileMenu(page: Page, name: string): Promise<vo
   await page.locator(".worlds-dialog").getByLabel("New world").fill(name);
   await page.locator(".worlds-dialog .world-new button[type=submit]").click();
   await expect(page.locator(".world-title-name")).toHaveText(name);
+  await expect(page.locator(".worlds-dialog")).toHaveCount(0);
 }
 
 export async function openWorldSection(page: Page): Promise<Locator> {
