@@ -26,6 +26,7 @@ import { memberVehicles as membersVehicles, type ConsistVehicle } from "../sim/c
 import type { ISimClient } from "../sim/sim-client.ts";
 import { routeLifts, routeSegments, simTopology } from "../sim/sim-track-input.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
+import { catalogPartTitle } from "../bom/part-labels.ts";
 import {
   EDITOR,
   EDITOR_CAMERA,
@@ -605,7 +606,12 @@ export class TrainPlay implements ITrainPlay {
           models: obstacleModels,
           solids: this.catalog.partSolids(),
           loadSolids: (parts) => this.catalog.loadPartSolids(parts),
-          partTitle: (part) => this.catalog.parts()[part]?.title ?? `palette part ${part}`,
+          partTitle: (index) => {
+            const part = this.catalog.parts()[index];
+            return part
+              ? catalogPartTitle(part, () => this.catalog.parts())
+              : `palette part ${index}`;
+          },
         })
       : null;
     const layout = await this.engine.module("layout");

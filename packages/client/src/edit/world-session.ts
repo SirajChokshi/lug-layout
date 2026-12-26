@@ -121,6 +121,7 @@ import type {
   ImportedModelCredit,
 } from "../credits/credits-view.ts";
 import type { IBomService } from "../bom/bom-service.ts";
+import { partDisplayTitle } from "../bom/part-labels.ts";
 import { eventDraft, type IEventDetails } from "../event/event-details.ts";
 import { NO_PLANS, planRecord, planStateOf, withPlanState } from "../plan/plan-document.ts";
 import { followedPlanId, type IPlanService } from "../plan/plan-service.ts";
@@ -699,7 +700,10 @@ function importRetry(error: unknown): { readonly retry?: ImportRetry } {
 
 function importCause(error: unknown): { readonly cause?: Reason } {
   if (error instanceof BundlePartUnloaded) {
-    const part = { kind: SUBJECT.part, id: error.part, name: error.label };
+    const title = partDisplayTitle(error.part, error.title);
+    const name =
+      title === error.title ? error.label : `${error.part.replace(/^ldraw:/u, "")} ${title}`;
+    const part = { kind: SUBJECT.part, id: error.part, name };
     return { cause: { code: REASON.partMeshUnloaded, subjects: [part] } };
   }
   const carried = reasonOfError(error);

@@ -465,6 +465,7 @@ import {
   NO_BRIDGES,
   type HoverBridgeCount,
   fittedBridges,
+  type HitPiece,
   type HoverRefusalHit,
   type LeftJoinView,
   type HoverMateCount,
@@ -644,7 +645,7 @@ import {
   PlaceableElementCounts,
   type ElementCounts,
 } from "../plan/real-elements-text.ts";
-import { partName, partTitles } from "../bom/part-labels.ts";
+import { catalogPartTitle, partName, partTitles } from "../bom/part-labels.ts";
 import {
   OBSTACLE_RECT_FLOATS,
   REACHES,
@@ -684,7 +685,15 @@ import {
   type LatticePoint,
 } from "./group-transform.ts";
 import { ghostMember, groupGhost, type GhostMember } from "./group-ghost.ts";
-import { assemblyBox, assemblyLabel, assemblyView } from "./assembly-labels.ts";
+import {
+  assemblyBox,
+  assemblyLabel,
+  assemblyView,
+  pastBase,
+  pieceBox,
+  pieceSubmodel,
+  standsApart,
+} from "./assembly-labels.ts";
 import {
   Selection,
   boxesOf,
@@ -5010,6 +5019,7 @@ export class Editor implements IEditor, IEditedWorld {
   private liftCheckedAt: LatticePose | null = null;
   private liftPlanModel: PlacedModel | null = null;
   private readonly placedViews = new Map<number, KeptPlacedView>();
+  private readonly overlappedPartBoxes = new WeakMap<PlacedModel, Float64Array>();
   private readonly checkLiftedPose = (): void => {
     const connected = this.liftChecked;
     const pose = this.liftCheckedAt;
@@ -10405,7 +10415,7 @@ export class Editor implements IEditor, IEditedWorld {
     check.yPlates = pose.yPlates;
     if (!choice.accepted) {
       check.refusal = hitReason(
-        this.refusalHit(choice.overlap),
+        this.refusalHit(choice.overlap, placeable),
         pose.yPlates,
         this.unsupportedOf(choice),
       );
@@ -11185,7 +11195,7 @@ export class Editor implements IEditor, IEditedWorld {
         );
       },
       bridgeCounts: (connected, pose) => this.pinOffers(this.active, connected, pose).counts,
-      refusalHit: (overlap) => this.refusalHit(overlap),
+      refusalHit: (overlap, held) => this.refusalHit(overlap, held),
       liftable: (overlap) => this.refusalHitAsset(overlap) !== null,
       heldPoseRefusal: (placeable, pose) => this.heldPoseRefusal(placeable, pose),
       unseatableRefusal: (placeable, pose) => this.unseatableReason(placeable, pose, NO_MODELS),
@@ -11798,7 +11808,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): LiftUnder {
     if (lifted.size === 0) return NO_LIFT;
     const reason = blocker
-      ? hitReason(this.refusalHit(this.liftChoice.overlap), pose.yPlates)
+      ? hitReason(this.refusalHit(this.liftChoice.overlap, placeable), pose.yPlates)
       : this.heldPoseRefusal(placeable, pose, lifted);
     return reason === null ? NO_LIFT : withheldLift(reason);
   }
@@ -12273,7 +12283,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private partTitle(partIndex: number): string {
     const part = this.catalog.parts()[partIndex];
-    return part ? partName(part.id, part.title) : `palette part ${partIndex}`;
+    return part
+      ? partName(
+          part.id,
+          catalogPartTitle(part, () => this.catalog.parts()),
+        )
+      : `palette part ${partIndex}`;
   }
 
   private partClashes(): PartClash {
@@ -12487,13 +12502,53 @@ export class Editor implements IEditor, IEditedWorld {
     return asset;
   }
 
-  private refusalHit(overlap: OverlapHit): HoverRefusalHit | null {
+  private pieceInTheWay(
+    placed: PlacedModel,
+    overlap: OverlapHit,
+    held: Placeable | null,
+  ): HitPiece | null {
+    const { placeable } = placed;
+    const assembly = this.catalog.assembly(placeable);
+    const boxes = this.partBoxesOfOverlapped(placed);
+    const x = (overlap.cellX + 0.5) * STUD_LDU;
+    const z = (overlap.cellZ + 0.5) * STUD_LDU;
+    if (
+      standsApart(assembly, overlap.instance, boxes) ||
+      pastBase(assembly, overlap.instance, boxes, x, z)
+    ) {
+      const label = this.modelPieceLabel(placeable, overlap.instance);
+      if (label !== null) return { of: "placed", label, instance: overlap.instance };
+    }
+    if (held === null) return null;
+    const heldInstance = overlap.candidateInstance;
+    if (!standsApart(this.catalog.assembly(held), heldInstance, held.partBoxes)) return null;
+    const label = this.modelPieceLabel(held, heldInstance);
+    return label === null ? null : { of: "held", label, instance: heldInstance };
+  }
+
+  private modelPieceLabel(placeable: Placeable, instance: number): string | null {
+    const submodel = pieceSubmodel(this.catalog.assembly(placeable), instance, placeable.label);
+    if (submodel !== null) return submodel;
+    const part = this.catalog.parts()[placeable.partTransforms.partIndex[instance] ?? -1];
+    return part ? catalogPartTitle(part, () => this.catalog.parts()) : null;
+  }
+
+  private partBoxesOfOverlapped(placed: PlacedModel): Float64Array {
+    const known = this.overlappedPartBoxes.get(placed);
+    if (known) return known;
+    const boxes = placed.worldPartBoxes();
+    this.overlappedPartBoxes.set(placed, boxes);
+    return boxes;
+  }
+
+  private refusalHit(overlap: OverlapHit, held: Placeable | null = null): HoverRefusalHit | null {
     const model = this.searchModels.get(overlap.owner);
     const asset = this.refusalHitAsset(overlap);
     const placed = this.placedViewOf(overlap.owner);
     if (!model || !asset || !placed) return null;
     return {
       placed,
+      inTheWay: this.pieceInTheWay(model, overlap, held),
       part: asset.id,
       partLabel: asset.title,
       wholeModel: model.placeable.partTransforms.count === 1,
@@ -14809,12 +14864,23 @@ export class Editor implements IEditor, IEditedWorld {
       case SUBJECT.train:
         return this.standingTrainBox(cause);
       case PLACEMENT_SUBJECT:
-        return this.blockerModels.get(subject.id)?.box ?? null;
+        return (
+          this.pieceInTheWayBox(cause, subject) ?? this.blockerModels.get(subject.id)?.box ?? null
+        );
       case SUBJECT.trackPiece:
         return this.trackWorld.drawing()?.blockerPiece(Number(subject.id))?.box ?? null;
       default:
         return null;
     }
+  }
+
+  private pieceInTheWayBox(cause: Reason, placed: Subject): WorldBox | null {
+    const piece = cause.subjects[cause.subjects.indexOf(placed) + 1];
+    if (cause.code !== CORE_REASON.collides || piece?.kind !== SUBJECT.part) return null;
+    const model = this.blockerModels.get(placed.id);
+    if (!model) return null;
+    const assembly = this.catalog.assembly(model.placeable);
+    return pieceBox(assembly, Number(piece.id), this.partBoxesOfOverlapped(model));
   }
 
   private pieceSubject(index: number): Subject {
@@ -14824,7 +14890,10 @@ export class Editor implements IEditor, IEditedWorld {
   private partSubjectAt(partIndex: number): Subject {
     const part = this.catalog.parts()[partIndex];
     return part
-      ? partSubject(part.id, part.title)
+      ? partSubject(
+          part.id,
+          catalogPartTitle(part, () => this.catalog.parts()),
+        )
       : partSubject(`palette part ${partIndex}`, "a part");
   }
 
@@ -18211,7 +18280,8 @@ export class Editor implements IEditor, IEditedWorld {
       trackOutlineOf: (piece) => trackOf().laidOutline(piece).lduRings(),
       trackNameOf: (piece) => {
         const laid = trackOf();
-        return laid.pieceSet.element(laid.laidPiece(piece).piece).title;
+        const { element, title } = laid.pieceSet.element(laid.laidPiece(piece).piece);
+        return catalogPartTitle({ id: element, title }, () => this.catalog.parts());
       },
       trackRuns: (pieces) =>
         track ? trackRuns(track.trackGraph, pieces) : Int32Array.from(pieces, (_, i) => i),
@@ -22329,7 +22399,7 @@ export class Editor implements IEditor, IEditedWorld {
       const connected = this.connectedOf(placeable);
       const choice = this.groupChoice;
       this.search.check(connected, pose, RESTS_ON_TABLE_Y_PLATES, choice);
-      const hit = choice.accepted ? null : this.refusalHit(choice.overlap);
+      const hit = choice.accepted ? null : this.refusalHit(choice.overlap, placeable);
       if (hit) {
         const refused = this.refusedFor(
           placeable.id,
@@ -22396,9 +22466,9 @@ export class Editor implements IEditor, IEditedWorld {
   private pieceLabel(member: PieceMember): string {
     const track = this.trackWorld.drawing();
     if (!track) return "";
-    return member.index === null
-      ? track.pieceByIndex(member.piece).piece.title
-      : track.footprintAt(member.index).label;
+    if (member.index !== null) return track.footprintAt(member.index).label;
+    const { piece } = track.pieceByIndex(member.piece);
+    return catalogPartTitle({ id: piece.part, title: piece.title }, () => this.catalog.parts());
   }
 
   private pieceItem(piece: number): string {
