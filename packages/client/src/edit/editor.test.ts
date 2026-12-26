@@ -41839,6 +41839,55 @@ it("lays a third-party wide curve only while the world allows third-party parts:
   expect(editor.dump().laidTrack).toEqual([expect.objectContaining({ ref: WIDE_CURVE })]);
 }, 120_000);
 
+it("refuses a kit, a member's world and a plan file that lay third-party track with one count of the pieces, not one sentence for each", async () => {
+  const { editor, backend, container } = await storingEditor(new IDBFactory());
+  editor.setAllowThirdParty(true);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  holdAndClick(editor, backend, WIDE_CURVE, [-1600, 1600]);
+  boxSelect(editor, backend, [-3000, 800], [3000, 2400]);
+  const single = await editor.saveKit("Fx curve", "club");
+  holdAndClick(editor, backend, WIDE_CURVE, [0, 1600]);
+  holdAndClick(editor, backend, "fxbricks:FxTrackR72", [1600, 1600]);
+  boxSelect(editor, backend, [-3000, 800], [3000, 2400]);
+  const kit = await editor.saveKit("Fx curves", "club");
+  const world = await editor.exportWorld();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -3000, minZ: -400, maxX: 3000, maxZ: 2800 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const plan = await editor.exportPlan(planId);
+  if (!single || !kit || !plan) throw new Error(`not saved: ${editor.snapshot().fileError}`);
+
+  const other = (await storingEditor(new IDBFactory())).editor;
+  expect(await other.addKitFiles(oneKitFile(single.bytes))).toBe(true);
+  expect(await other.addKitFiles(oneKitFile(kit.bytes))).toBe(true);
+  const kitId = (name: string) =>
+    other.snapshot().kits.find((saved) => saved.name === name)?.id ?? "";
+  const refused = async (placed: Promise<boolean>) => ({
+    placed: await placed,
+    error: other.snapshot().fileError,
+  });
+  const told = [
+    await refused(other.placeKit(kitId("Fx curve"))),
+    await refused(other.placeKit(kitId("Fx curves"))),
+    await refused(other.addToWorld({ name: world.fileName, bytes: world.bytes })),
+    await refused(other.openPlan({ name: plan.fileName, bytes: plan.bytes })),
+  ];
+
+  const reason =
+    "track: 3 pieces are third-party parts from Fx Bricks (Fx Bricks Curve R56 and Fx Bricks Curve R72): turn on third-party parts in this world to lay them";
+  expect(told).toEqual([
+    {
+      placed: false,
+      error:
+        "placing the kit failed: track: 1 piece is a third-party part from Fx Bricks (Fx Bricks Curve R56): turn on third-party parts in this world to lay it",
+    },
+    { placed: false, error: `placing the kit failed: ${reason}` },
+    { placed: false, error: `adding to this world failed: ${reason}` },
+    { placed: false, error: `opening the plan failed: ${reason}` },
+  ]);
+}, 120_000);
+
 it("turns third-party parts back on when undo brings back a third-party curve lifted before they were turned off, so the world still reopens", async () => {
   const { editor, backend, container } = await storingEditor(new IDBFactory());
   const repository = container.get(WORLD_REPOSITORY);
