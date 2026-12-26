@@ -4,7 +4,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
 import { BomCounter, type OwnedParts } from "@brr/domain";
 import { BOM_SERVICE } from "../tokens.ts";
-import type { BillOfMaterials, BomInput } from "./bom-service.ts";
+import { NO_PART_NAMES, type BillOfMaterials, type BomInput } from "./bom-service.ts";
 
 it("still compares exact part numbers when the list of assemblies and moulds can't load, says so, and asks for it again next time", async () => {
   const container = new Container();
@@ -26,6 +26,7 @@ it("still compares exact part numbers when the list of assemblies and moulds can
     ldraw: [{ part: "ldraw:my-part", ldrawColor: 4, quantity: 5 }],
     sheetCopies: { rebrickable: new Map(), bricklink: new Map() },
     rebrickable: { lines: [{ quantity: 5 }], unmapped: [], thirdParty: [] },
+    names: NO_PART_NAMES,
   } as unknown as BillOfMaterials;
   const owned = {
     name: "mine.csv",
@@ -94,7 +95,7 @@ function threeVansAndTwoShops(): BomInput {
     leftOut: [],
     shopping: null,
     tables: null,
-    names: new Map() as unknown as BomInput["names"],
+    names: NO_PART_NAMES,
   };
 }
 
