@@ -160,8 +160,8 @@ function roadsOf(kernel: LayoutKernel): KernelRoads {
   let roads = kernelRoads.get(kernel);
   if (roads === undefined) {
     roads = {
-      worldDrops: new FinalizationRegistry((handle) => kernel.roadsDrop(handle)),
-      surfaceDrops: new FinalizationRegistry((key) => kernel.roadsSurfaceUnload(key)),
+      worldDrops: kernel.finalizer<number>((handle) => kernel.roadsDrop(handle)),
+      surfaceDrops: kernel.finalizer<number>((key) => kernel.roadsSurfaceUnload(key)),
       surfaces: new WeakMap(),
       nextSurface: FIRST_KEY,
     };
@@ -251,12 +251,12 @@ export class KernelRoadWorld implements RoadWorld {
     this.handle = handle;
     this.roads = roadsOf(kernel);
     this.roads.worldDrops.register(this, handle, this);
-    this.dropCells = new FinalizationRegistry((key) => kernel.roadsCellsUnload(handle, key));
+    this.dropCells = kernel.finalizer<number>((key) => kernel.roadsCellsUnload(handle, key));
   }
 
   dispose(): void {
     this.roads.worldDrops.unregister(this);
-    this.kernel.roadsDrop(this.handle);
+    if (this.kernel.answers()) this.kernel.roadsDrop(this.handle);
   }
 
   surfaceKey(surface: RoadSurface): number {

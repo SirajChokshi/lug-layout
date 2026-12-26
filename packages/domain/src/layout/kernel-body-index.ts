@@ -28,8 +28,8 @@ export class KernelBodyIndex implements IBodyIndex {
     private readonly mating: SnapMating,
   ) {
     this.world = kernel.volumesNew();
-    this.releasedVolumes = new FinalizationRegistry((key) => kernel.volumesUnload(this.world, key));
-    this.releasedBodies = new FinalizationRegistry((key) =>
+    this.releasedVolumes = kernel.finalizer<number>((key) => kernel.volumesUnload(this.world, key));
+    this.releasedBodies = kernel.finalizer<number>((key) =>
       kernel.volumesBodyUnload(this.world, key),
     );
   }
