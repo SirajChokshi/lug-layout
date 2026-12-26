@@ -3185,11 +3185,25 @@ export class LayoutTrackEngine {
     return this.decoded(TRACK_ENGINE.beside, this.finish()) as Out<"trackBeside">;
   }
 
+  private readonly outerLoopWords = new LayoutWords();
+  private readonly nextOuterLoopWords = new LayoutWords();
+
   trackOuterLoop(loop: Arg<"trackOuterLoop", 0>): Out<"trackOuterLoop"> {
+    const next = this.nextOuterLoopWords.reset();
+    writeValue(next, loop);
+    const previous = this.outerLoopWords;
+    let same = this.outerLoop !== null && previous.count === next.count;
+    for (let k = 0; same && k < next.count; k++) {
+      same = Object.is(previous.words[k], next.words[k]);
+    }
     this.outerLoop = loop;
-    writeValue(this.mutate(TRACK_ENGINE.outerLoop), loop);
-    this.sent();
-    writeValue(this.begin(TRACK_ENGINE.outerLoop), loop);
+    if (!same) {
+      const words = this.mutate(TRACK_ENGINE.outerLoop);
+      words.copy(next.words, 0, next.count);
+      this.sent();
+      previous.reset().copy(next.words, 0, next.count);
+    }
+    this.begin(TRACK_ENGINE.outerLoop).copy(next.words, 0, next.count);
     return this.decoded(TRACK_ENGINE.outerLoop, this.finish()) as Out<"trackOuterLoop">;
   }
 
