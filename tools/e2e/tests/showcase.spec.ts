@@ -297,7 +297,7 @@ test("in a phone-wide window the showcase bar keeps the saved picture's whole na
   await page.setViewportSize(PHONE);
   await EditorPage.open(page);
   await newWorldFromFileMenu(page, "Greater Pacific Northwest Winter Exposition");
-  await page.locator('.welcome [data-action="start-empty"]').click();
+  await expect(page.locator(".welcome")).toHaveCount(0);
   await page.keyboard.press("h");
   const bar = page.getByRole("toolbar", { name: "Showcase view" });
   const save = bar.getByRole("button", { name: "Save picture" });

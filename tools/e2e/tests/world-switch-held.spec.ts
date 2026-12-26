@@ -5,7 +5,6 @@ import {
   serveLdrawLibrary,
   chooseFromFileMenu,
   newWorldFromFileMenu,
-  startEmpty,
 } from "./editor-page.ts";
 import { showStarters } from "./starter-walk.ts";
 
@@ -15,7 +14,7 @@ const CUSTOM_PILE = fileURLToPath(
 
 async function newWorld(page: Page, name: string): Promise<string> {
   await newWorldFromFileMenu(page, name);
-  await dismissWelcome(page);
+  await expect(page.locator(".welcome")).toHaveCount(0);
   return (await page.locator(".world-title").getAttribute("data-world-id")) ?? "";
 }
 
@@ -26,15 +25,7 @@ async function openWorld(page: Page, id: string): Promise<void> {
     .getByRole("button", { name: "Open" })
     .click();
   await expect(page.locator(".world-title")).toHaveAttribute("data-world-id", id);
-  await dismissWelcome(page);
-}
-
-async function dismissWelcome(page: Page): Promise<void> {
-  await page
-    .locator(".welcome")
-    .waitFor({ state: "visible", timeout: 3_000 })
-    .catch(() => undefined);
-  await startEmpty(page);
+  await expect(page.locator(".welcome")).toHaveCount(0);
 }
 
 async function heldState(page: Page) {
