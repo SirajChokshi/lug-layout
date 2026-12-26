@@ -229,6 +229,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.partsUnloaded]: unloadedText,
   [REASON.looseGeometry]: ({ subjects }) =>
     `${namesOf(subjects)} draws shapes outside any part, which aren't drawn`,
+  [REASON.connectorsUnreadHere]: ({ subjects }) =>
+    `nothing can snap to ${namesOf(subjects)} yet, because the part library didn't answer when this world opened: reload the page to try again`,
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>

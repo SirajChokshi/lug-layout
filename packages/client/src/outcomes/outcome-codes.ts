@@ -56,6 +56,7 @@ export const REASON = {
   partMeshUnloaded: "lug:part-mesh-unloaded",
   unknownColour: "lug:unknown-colour",
   looseGeometry: "lug:loose-geometry",
+  connectorsUnreadHere: "lug:connectors-unread-here",
   alreadyImported: "lug:already-imported",
   numberedName: "lug:numbered-name",
   leftOffTables: "lug:left-off-tables",

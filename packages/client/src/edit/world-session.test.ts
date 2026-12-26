@@ -349,6 +349,10 @@ class BaseplateWorld implements IEditedWorld {
     return { kind: "refused", reason: "this test imports no models" };
   }
 
+  async connectorsUnreadIn(): Promise<ReadonlyArray<never>> {
+    return [];
+  }
+
   prepareImportedModel(): void {}
 
   async frameSource(): Promise<FrameSource> {

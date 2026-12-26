@@ -8723,6 +8723,21 @@ export class Editor implements IEditor, IEditedWorld {
     this.catalog.prefetchImports(files);
   }
 
+  async connectorsUnreadIn(models: Iterable<string>): Promise<ReadonlyArray<Subject>> {
+    const items = [...models].map(importRef);
+    await Promise.all(items.map((item) => this.studsLanding.get(item)));
+    const unread = new Map<string, Subject>();
+    for (const item of items) {
+      for (const record of this.state.importReports.get(item)?.report?.refusedConnectorRecords ??
+        []) {
+        if (record.unread !== true) continue;
+        const name = record.partId.slice(record.partId.lastIndexOf("/") + 1);
+        if (!unread.has(name)) unread.set(name, { kind: SUBJECT.part, id: record.partId, name });
+      }
+    }
+    return [...unread.values()];
+  }
+
   prepareImportedModel(file: ImportedFile): void {
     this.catalog.prepareImport(file);
   }
