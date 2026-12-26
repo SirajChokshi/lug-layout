@@ -667,6 +667,7 @@ import {
   type ProbedRoad,
 } from "../layout/kernel-roads.ts";
 import { readsAlike, type ShownRoadReadout } from "./road-readout.ts";
+import { roadsMeet } from "../commands/canvas-key.ts";
 import { LiveRoads, roadPlacementOf } from "./live-roads.ts";
 import { quarterTurned, shortestTurns, type TurnDirection } from "./turn.ts";
 import {
@@ -2199,7 +2200,7 @@ function placementRefusal(check: PlacementCheck, seat: SeatOnRails): Reason | st
 const MARKER_WIDTH_LDU = 6;
 const MARKER_LIFT_LDU = 1;
 const MARKER_HEIGHT_LDU = 2;
-const LISTED_ROAD_ISSUES = 12;
+export const LISTED_ROAD_ISSUES = 12;
 const EMPTY_ROADS: RoadJoinView = {
   checkMs: 0,
   placements: 0,
@@ -16414,7 +16415,11 @@ export class Editor implements IEditor, IEditedWorld {
   private showMarkers(): void {
     const layers = this.layers.table();
     const segments =
-      this.state.showJoins && !this.playView ? this.liveRoads.report.segments : NO_ROAD_SEGMENTS;
+      this.state.showJoins &&
+      !this.playView &&
+      roadsMeet(this.liveRoads.report, this.trackWorld.crossings())
+        ? this.liveRoads.report.segments
+        : NO_ROAD_SEGMENTS;
     this.showRampPreview(layers);
     const ramps = this.rampTicks;
     const shown = this.shownMarkers;

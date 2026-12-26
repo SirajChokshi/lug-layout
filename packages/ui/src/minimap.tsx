@@ -14,6 +14,7 @@ import {
   type TrackRouteView,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
+import { InspectorSection } from "./inspector-section.tsx";
 import { usePanelLayout } from "./use-panel-layout.ts";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
@@ -443,27 +444,18 @@ export function Minimap({ editor, camera, plans, panels, mode, snapshot }: Minim
   const placed = usePlacedCount(plans);
   const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
   return (
-    <details
+    <InspectorSection
+      title="Minimap"
       className="minimap"
-      aria-label="Minimap"
+      glance={<span className="minimap-legend">{placed + rollingStock} placed</span>}
       open={open}
-      onToggle={(event) => {
-        const opened = event.currentTarget.open;
+      onOpenChange={(opened) => {
         if (opened !== open) panels.setOpen("minimap", opened);
       }}
     >
-      <summary
-        onClick={(event) => {
-          event.preventDefault();
-          panels.setOpen("minimap", !open);
-        }}
-      >
-        <h2>Minimap</h2>
-        <span className="minimap-legend">{placed + rollingStock} placed</span>
-      </summary>
       {open ? (
         <MinimapCanvas editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
       ) : null}
-    </details>
+    </InspectorSection>
   );
 }

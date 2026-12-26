@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, startEmpty } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, startEmpty } from "./editor-page.ts";
 
+const ROAD_PLATE = "ldraw:44336p04@72";
 const COMPACT = { width: 1024, height: 768 } as const;
 const FOLDING_SECTIONS = [".layers-panel", ".select-filter", ".minimap"] as const;
 const FOLDED_HEADING = "details:not([open]), section:has(> details:only-child:not([open]))";
@@ -54,6 +55,41 @@ async function setSectionOpen(page: Page, selector: string, open: boolean): Prom
   }
   await expect(section).toHaveJSProperty("open", open);
 }
+
+async function sectionTops(page: Page): Promise<Readonly<Record<string, number>>> {
+  return page.evaluate((contextual) => {
+    const heads = [
+      ...document.querySelectorAll(".side-panel .shell-section:not([hidden]) summary:has(> h2)"),
+    ].filter((head) => !head.closest(contextual));
+    return Object.fromEntries(
+      heads.map((head) => [
+        head.querySelector("h2")?.textContent ?? "",
+        head.getBoundingClientRect().top,
+      ]),
+    );
+  }, ".selection-panel, .track-tool-section");
+}
+
+test("no section of the right column moves when a builder picks up a part or a track piece, puts it down, or selects what's placed", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.placeAt(ROAD_PLATE, { x: 0, z: 0 });
+  await editor.escape();
+  const before = await sectionTops(page);
+  expect(Object.keys(before)).toContain("Select");
+
+  await editor.choose(ROAD_PLATE);
+  expect(await sectionTops(page)).toEqual(before);
+  await editor.escape();
+  expect(await sectionTops(page)).toEqual(before);
+  await page.keyboard.press("Control+a");
+  await expect(page.locator(".selection-panel")).toBeInViewport();
+  expect(await sectionTops(page)).toEqual(before);
+  await editor.choose(TRACK_ITEM);
+  await expect(page.locator(".track-tool-section")).toBeInViewport();
+  expect(await sectionTops(page)).toEqual(before);
+});
 
 test.describe("in the compact layout", () => {
   test.use({ viewport: COMPACT });
