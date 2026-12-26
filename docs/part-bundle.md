@@ -17,7 +17,7 @@ The `bundle` command records what it built from in `dist/bundle/build-key.json`:
 
 Every object except the two pointers is stored with `Cache-Control: public, max-age=31536000, immutable`. The pointers are stored with `public, max-age=60`.
 
-r2.dev never compresses what it serves, JSON included (measured 2026-12-25 with every `Accept-Encoding`). So an upload stores a JSON or text object of 2 KB or more already gzipped, with `Content-Encoding: gzip` (`putIfAbsent` in `tools/asset-pipeline/src/put-if-absent.ts`), and browsers and `fetch` unpack it by themselves. The names still hash the unpacked bytes. An object an earlier release stored plain is uploaded again, compressed, the next time a bundle or library publication names it.
+r2.dev never compresses what it serves, JSON included (measured 2026-12-25 with every `Accept-Encoding`). So an upload stores a JSON, text or GLB object of 2 KB or more already gzipped, with `Content-Encoding: gzip` (`putIfAbsent` in `tools/asset-pipeline/src/put-if-absent.ts`), and browsers and `fetch` unpack it by themselves. A GLB's extras and float buffers are plain inside the file, so it stores at about a quarter of its size. Mesh packs and the catalog pack are gzipped inside already and are stored as they are. The names still hash the unpacked bytes. An object an earlier release stored plain is uploaded again, compressed, the next time a bundle or library publication names it.
 
 That only works while the public address sends the stored `Content-Encoding` back, so every upload proves it first (`servedEncoding`): it stores one small compressed object at `probe/gzip.<16 hex>.json`, reads it through the bucket's public address, and compresses this run's files only if the probe's own bytes come back. If they don't, or the bucket has no public address yet, it stores every file as it is and replaces nothing that is already stored, and says so in its first line of output. No app reads the probe, and pruning never lists its prefix, so the one object stays.
 
@@ -439,7 +439,7 @@ The records publish to `brr-part-bundles` under `library-bake/`, through `src/pu
 - every record and glyph (`application/octet-stream`), standard GLB (`model/gltf-binary`) and bucket (`application/json`) under its own content-addressed name;
 - then the top index as `library-bake/library-bake.<first 16 hex of its pinned SHA-256>.json`.
 
-Uploading puts the index last, so a served index always has its files behind it. The upload skips any object the bucket already has, so an unchanged library uploads nothing new.
+Uploading puts the index last, so a served index always has its files behind it. The upload skips any object the bucket already has in the encoding it would store, so an unchanged library uploads nothing new.
 
 **Keeping only the libraries a site can need.** `library-bake/latest.json` is the pointer: `{ "current": …, "previous": … }`, each naming a top index and its SHA-256. One PUT writes it, so both change together. Pointing at a new index makes the old current the previous; pointing at the current again changes nothing. After the pointer moves, `prune` deletes every object under `library-bake/` that neither the current nor the previous manifest references, nor any index a live bundle names (below). A manifest references its top index, its 256 buckets, and every record, GLB, glyph and rolling diagnostics file its buckets list. Keeping the previous library means a site rolled back to the earlier build still finds every file. `prune` refuses, deleting nothing, if:
 - the pointer, any kept manifest (current, previous or retained, below) or any bucket can't be read and verified against its pin or content address;
@@ -461,14 +461,15 @@ Sharing a group across two differently triggered workflows has a catch: a newer 
 - **`library-bake`** is the first adapter. `pinnedIndexPointer` serves any publication pinned by an index's SHA-256.
 
 The records publish from `.github/workflows/deploy.yml`, the bundle's workflow, in two jobs of their own. They share its concurrency group because `library-bake` retains what the live bundles name, and two differently triggered workflows sharing a group would cancel each other's pending runs:
-- **`library-bake-status`** runs on every push to `main`, with no environment and no secrets. It asks whether the public URL already serves the pinned index, and whether `library-bake/latest.json` names it as current.
-- **`library-bake-publish`** runs when the index isn't served or isn't current, and on *Run workflow*. It uses the `production` environment, with the same Cloudflare token and secret handling as the part bundle's `publish`, in this order:
+- **`library-bake-status`** runs on every push to `main`, with no environment and no secrets. It asks whether the public URL already serves the pinned index, whether `library-bake/latest.json` names it as current, and whether `probe/library-bake-glb-gzip.<16 hex>.json` records that the pinned index's GLBs are compressed.
+- **`library-bake-publish`** runs when the index isn't served or isn't current, when that compression record is missing, and on *Run workflow*. It uses the `production` environment, with the same Cloudflare token and secret handling as the part bundle's `publish`, in this order:
   1. unless the bucket already holds the pinned index, it rebuilds the records, checks them against the pin (`library-bake --check`), and uploads them;
-  2. it checks every served file of the new manifest against its content address (`verify-served --all --wait`). It skips this only when the bucket already held the pinned index and `library-bake-status` found it served and named as current by the pointer;
-  3. it moves the pointer (`point`), after checking that the bucket holds the manifest and its buckets;
-  4. it checks the current and previous manifests' index files, and those the live bundles name, through the served pointer (`verify-pointer --wait`; `--all` would also read every file);
-  5. it lists what pruning would delete (`prune --dry-run`);
-  6. it prunes (`prune`).
+  2. if the compression record is missing, `library-bake compress` reads the pinned index and its GLBs from the bucket and stores the GLBs gzipped under the same names, without rebuilding the library. It writes the record after the last GLB, and only when the public address serves compressed files. An upload that stored the GLBs compressed writes the same record;
+  3. it checks every served file of the new manifest against its content address (`verify-served --all --wait`). It skips this only when the bucket already held the pinned index and `library-bake-status` found it served and named as current by the pointer;
+  4. it moves the pointer (`point`), after checking that the bucket holds the manifest and its buckets;
+  5. it checks the current and previous manifests' index files, and those the live bundles name, through the served pointer (`verify-pointer --wait`; `--all` would also read every file);
+  6. it lists what pruning would delete (`prune --dry-run`);
+  7. it prunes (`prune`).
 
   Every step is idempotent, so any later run that asks for `library-bake-publish`, and *Run workflow* always does, finishes a publish or prune that an earlier run left unfinished. `--wait` polls the public URL for the index or the pointer for up to 20 minutes, then checks the files once.
 - **It runs before `app`.** `ldraw.lock.json` and `library-bake.json` are bundle inputs, so a new pin brings a new bundle naming the new index; publishing the records first means a live app's bundle never names an index that isn't uploaded yet. Meanwhile the live app keeps its own bundle and records. Pruning before the new app deploys loses nothing: the new bundle names the index just made current, and the bundles live apps pin were kept.
@@ -478,7 +479,7 @@ The records publish from `.github/workflows/deploy.yml`, the bundle's workflow, 
 
 **Between publishes the bucket holds the current and previous libraries, and any other a live bundle still names.** Each new library adds only its changed files: 1,813 objects (85.6 MB) for three LDraw syncs, and 2.58 GB only if every part changes. During a publish it briefly holds the new upload as well, until `prune` deletes what no kept index references: about 7.75 GB for three full libraries sharing nothing, against 5.17 GB for two. The first `prune` after #432's held period also deletes every library published meanwhile that no kept index references.
 
-The same commands run by hand: `pnpm --filter @brr/asset-pipeline library-bake published | upload | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]`. `upload` reads `.cache/library-bake`, so run `library-bake` first. Readers find the records at the bucket's public URL (`public_base_url` in `infra/cloudflare/part-bundles.json`, or `PART_BUNDLE_BASE_URL`) plus `library-bake/`.
+The same commands run by hand: `pnpm --filter @brr/asset-pipeline library-bake published | upload | compress | served | verify-served [--all] [--wait] | point | current | verify-pointer [--all] [--wait] | prune [--dry-run]`. `upload` reads `.cache/library-bake`, so run `library-bake` first. Readers find the records at the bucket's public URL (`public_base_url` in `infra/cloudflare/part-bundles.json`, or `PART_BUNDLE_BASE_URL`) plus `library-bake/`.
 
 **A preview can lose its records.** A preview imports with the index its own bundle names. Once neither live app's bundle names that index, its records are pruned, and the preview's imports compile those parts instead. Deployed sites read the records under the bundle bucket's `library-bake/` unless `VITE_LIBRARY_BAKE_BASE_URL` names another base.
 
@@ -603,7 +604,7 @@ While the palette lists sets in an editable world, it warms the importer as it d
 
 ## Mesh packs
 
-A part's GLB carries its glTF extras (stud records, attribution, rolling bands) beside its mesh, uncompressed, and r2.dev serves it that way over HTTP/1.1. The 48×48 baseplate's GLB is 108,712 bytes, of which its gzipped mesh is 807. So `publishBundle` also writes the meshes alone, in the catalog pack's format, as `mesh-pack-<name>.<sha>.bin` (`tools/asset-pipeline/src/mesh-packs.ts`):
+A part's GLB carries its glTF extras (stud records, attribution, rolling bands) beside its mesh, uncompressed inside the file, so even stored gzipped it is one request per part over r2.dev's HTTP/1.1 and several times its mesh. The 48×48 baseplate's GLB is 108,712 bytes, of which its gzipped mesh is 807. So `publishBundle` also writes the meshes alone, in the catalog pack's format, as `mesh-pack-<name>.<sha>.bin` (`tools/asset-pipeline/src/mesh-packs.ts`):
 
 - `mesh-pack-start`: the smallest `catalogParts` meshes, as many as fit in 128 KB gzipped. Its entry has `atStart`.
 - `mesh-pack-part-<id>`: one for each catalog part that isn't in the start pack.
