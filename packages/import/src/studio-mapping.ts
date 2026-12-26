@@ -38,11 +38,12 @@ export interface StudioMapping {
 }
 
 const LDRAW_NAMESPACE = "ldraw:";
-const SUBFILE_LINE = "1";
 const SUBFILE_REFERENCE_TOKEN = 14;
 const PART_EXTENSION = ".dat";
 const STUDIO_BRICKLINK_PREFIX = "bl_";
 const FILE_META = /^0\s+FILE\s+(.+)$/iu;
+const SUBFILE = /^\s*1\s+(\S+)(?:\s+\S+){12}\s+(\S.*)$/su;
+const WHITESPACE = /\s+/u;
 
 export class BricklinkPartsCrosswalk implements BricklinkToLdraw {
   private readonly candidates = new Map<string, ReadonlyArray<string>>();
@@ -50,8 +51,14 @@ export class BricklinkPartsCrosswalk implements BricklinkToLdraw {
   constructor(bricklinkParts: BricklinkPartCandidates) {
     for (const [bricklinkId, ldrawIds] of Object.entries(bricklinkParts)) {
       const key = bricklinkId.toLowerCase();
-      const merged = [...(this.candidates.get(key) ?? []), ...ldrawIds.map(withoutNamespace)];
-      this.candidates.set(key, [...new Set(merged)].toSorted());
+      const previous = this.candidates.get(key);
+      const [only] = ldrawIds;
+      if (previous === undefined && only !== undefined && ldrawIds.length === 1) {
+        this.candidates.set(key, [withoutNamespace(only)]);
+      } else {
+        const merged = [...(previous ?? []), ...ldrawIds.map(withoutNamespace)];
+        this.candidates.set(key, [...new Set(merged)].toSorted());
+      }
     }
   }
 
@@ -93,29 +100,8 @@ function bricklinkIdOf(
   return { id: withoutStudioPrefix(stem(reference)), source: "fileName" };
 }
 
-interface SubfileLine {
-  readonly tokens: ReadonlyArray<string>;
-  readonly reference: string;
-  readonly color: number;
-}
-
-function subfileLine(line: string): SubfileLine | undefined {
-  const tokens = line.trim().split(/\s+/u);
-  if (tokens[0] !== SUBFILE_LINE || tokens.length <= SUBFILE_REFERENCE_TOKEN) return undefined;
-  return {
-    tokens,
-    reference: normalize(tokens.slice(SUBFILE_REFERENCE_TOKEN).join(" ")),
-    color: Number(tokens[1]),
-  };
-}
-
-function submodelNames(lines: ReadonlyArray<string>): ReadonlySet<string> {
-  const names = new Set<string>();
-  for (const line of lines) {
-    const match = FILE_META.exec(line.trim());
-    if (match?.[1] !== undefined) names.add(normalize(match[1]));
-  }
-  return names;
+function subfileReference(raw: string): string {
+  return normalize(WHITESPACE.test(raw) ? raw.split(WHITESPACE).join(" ") : raw);
 }
 
 async function decide(
@@ -146,16 +132,21 @@ export async function mapStudioParts(
   knownColors: ReadonlySet<number>,
 ): Promise<StudioMapping> {
   const lines = archive.ldraw.split("\n");
-  const submodels = submodelNames(lines);
+  const submodels = new Set<string>();
+  for (const line of lines) {
+    const name = line.startsWith("1 ") ? undefined : FILE_META.exec(line.trim())?.[1];
+    if (name !== undefined) submodels.add(normalize(name));
+  }
   const instances = new Map<string, number>();
   const colors = new Map<number, number>();
   for (const line of lines) {
-    const subfile = subfileLine(line);
-    if (!subfile || submodels.has(subfile.reference)) continue;
-    instances.set(subfile.reference, (instances.get(subfile.reference) ?? 0) + 1);
-    if (!knownColors.has(subfile.color)) {
-      colors.set(subfile.color, (colors.get(subfile.color) ?? 0) + 1);
-    }
+    const match = SUBFILE.exec(line);
+    if (match?.[2] === undefined) continue;
+    const reference = subfileReference(match[2]);
+    if (submodels.has(reference)) continue;
+    instances.set(reference, (instances.get(reference) ?? 0) + 1);
+    const color = Number(match[1]);
+    if (!knownColors.has(color)) colors.set(color, (colors.get(color) ?? 0) + 1);
   }
   const bricklinkIds = new Map(Object.entries(archive.bricklinkIds));
   const parts = await Promise.all(
@@ -176,14 +167,19 @@ export async function mapStudioParts(
       rewrites.set(part.studio, withExtension(part.outcome.ldraw));
     }
   }
-  const ldraw = lines
-    .map((line) => {
-      const subfile = subfileLine(line);
-      const target = subfile && rewrites.get(subfile.reference);
-      if (!subfile || target === undefined) return line;
-      return [...subfile.tokens.slice(0, SUBFILE_REFERENCE_TOKEN), target].join(" ");
-    })
-    .join("\n");
+  if (rewrites.size > 0) {
+    for (const [index, line] of lines.entries()) {
+      const raw = SUBFILE.exec(line)?.[2];
+      const target = raw === undefined ? undefined : rewrites.get(subfileReference(raw));
+      if (target !== undefined) {
+        lines[index] = [
+          ...line.trim().split(WHITESPACE).slice(0, SUBFILE_REFERENCE_TOKEN),
+          target,
+        ].join(" ");
+      }
+    }
+  }
+  const ldraw = rewrites.size === 0 ? archive.ldraw : lines.join("\n");
   return {
     ldraw,
     parts: parts.toSorted((a, b) => a.studio.localeCompare(b.studio)),
