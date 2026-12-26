@@ -8122,7 +8122,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const kind = chosenFileKind(file.name);
     if (kind !== "model") {
-      const result = { kind: "not-a-model", file: file.name, world: kind === "world" } as const;
+      const result = { kind: "not-a-model", file: file.name, holds: kind } as const;
       batch.uncancelled = true;
       return { chosen: null, offered: false, result: Promise.resolve(result) };
     }

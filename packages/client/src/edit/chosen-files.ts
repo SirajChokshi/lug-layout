@@ -4,7 +4,7 @@ export interface ChosenFile {
   read(): Promise<Uint8Array>;
 }
 
-export type ChosenFileKind = "model" | "world" | "other";
+export type ChosenFileKind = "model" | "plan" | "world" | "other";
 
 export interface ImportedFiles {
   readonly held: string | null;
@@ -16,10 +16,12 @@ export const MODEL_FILE_ACCEPT = ".io,.ldr,.mpd";
 export const LAYOUT_FILE_ACCEPT = ".ldr,.mpd";
 
 const MODEL_FILE = /\.(?:io|ldr|mpd)$/iu;
+const PLAN_FILE = /\.brrplan[^.]*\.zip$/iu;
 const WORLD_FILE = /\.zip$/iu;
 export const BLUEBRICK_MAP_FILE = /\.bbm$/iu;
 
 export function chosenFileKind(name: string): ChosenFileKind {
   if (MODEL_FILE.test(name)) return "model";
+  if (PLAN_FILE.test(name)) return "plan";
   return WORLD_FILE.test(name) ? "world" : "other";
 }
