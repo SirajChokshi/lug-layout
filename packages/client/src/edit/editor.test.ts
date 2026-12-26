@@ -29406,7 +29406,7 @@ it("assist never lifts or moves a held module to a pose that stands only on the 
     placed.find((line) => !line.startsWith(oneRow) && !line.startsWith(twoRows))?.split(" ")[0] ??
     "";
 
-  const overlap = "Overlaps two-row-hole-module";
+  const overlap = "Overlaps the Brick 1 × 2 of two-row-hole-module";
   const refusedAt = (z: number, pins: number) => ({
     pose: { x: flushX, z, yPlates: 0, rot: 0 },
     accepted: false,
@@ -57552,7 +57552,12 @@ function parityRandom(seed: number): () => number {
   };
 }
 
-const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set(["streetFacing", "turnOnR", "turnRot"]);
+const NEWER_THAN_RECORDING: ReadonlySet<string> = new Set([
+  "streetFacing",
+  "turnOnR",
+  "turnRot",
+  "inTheWay",
+]);
 
 function parityText(value: unknown): string {
   const plain: unknown = JSON.parse(
