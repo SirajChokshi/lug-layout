@@ -236,6 +236,7 @@ import {
   type WorldBox,
 } from "@brr/render";
 import { issueText, type Decoded, type Issue } from "@brr/schema/decode";
+import type { PlanMissingPieces } from "@brr/schema/plan";
 import {
   CORE_REASON,
   PLACEMENT_SUBJECT,
@@ -282,6 +283,7 @@ import {
 import {
   BASE_LAYER_ID,
   LABEL_MAX_LENGTH,
+  canonicalJson,
   decodeTrackPosition,
   importRef,
   importedSha256,
@@ -863,7 +865,6 @@ import type {
   KitContents,
   MemberLabels,
   MemberRecords,
-  MissingItems,
   ModelImportCredit,
   WorldImportCredit,
   ModelFileInput,
@@ -4398,6 +4399,23 @@ function studText(ldu: number): number {
 function trackRecordSpot({ position }: TrackRecordV2): Pick<UnloadedPlace, "x" | "z"> {
   const studs = zeta16FloorStuds(decodeTrackPosition(position));
   return { x: Number(studs.x) * STUD_LDU, z: Number(studs.z) * STUD_LDU };
+}
+
+function withoutRecords<T extends object>(
+  current: ReadonlyArray<T>,
+  removed: ReadonlyArray<T>,
+  key: (record: T) => string,
+): T[] {
+  const result = [...current];
+  for (const record of removed) {
+    let index = result.indexOf(record);
+    if (index < 0) {
+      const wanted = key(record);
+      index = result.findLastIndex((candidate) => key(candidate) === wanted);
+    }
+    if (index >= 0) result.splice(index, 1);
+  }
+  return result;
 }
 
 type StoredRecords = Pick<StoredContents, "shards" | "consists">;
@@ -16049,6 +16067,21 @@ export class Editor implements IEditor, IEditedWorld {
     if (edit.event) this.events.restore(edit.event.after);
     if (edit.groups) this.regroupShown(edit.groups);
     if (edit.leftOut) this.setLeftOut(edit.leftOut.after);
+    if (edit.unloaded) {
+      const beforeTrack = this.trackRecords();
+      if (edit.step === "undo") {
+        this.unresolved = withoutRecords(this.unresolved, edit.unloaded.placements, canonicalJson);
+        this.unresolvedTrack = withoutRecords(this.unresolvedTrack, edit.unloaded.track, (record) =>
+          canonicalJson({ ...record, index: 0 }),
+        );
+      } else {
+        this.unresolved = [...this.unresolved, ...edit.unloaded.placements];
+        this.unresolvedTrack = [...this.unresolvedTrack, ...edit.unloaded.track];
+      }
+      this.annotations.unloadedArrived(this.unresolved);
+      this.plans.setUnloaded(this.unloadedPoints());
+      this.session.unloadedRemoved(edit.unloaded.placements, [...beforeTrack]);
+    }
     if (edit.stations) {
       this.stationList = edit.stations.after;
       this.stationRouteList = edit.stations.routesAfter;
@@ -16148,6 +16181,7 @@ export class Editor implements IEditor, IEditedWorld {
       studs: this.placed.studTotals(),
       history: this.historyView(),
       ...this.tracks.view(),
+      ...(edit.unloaded ? this.unloadedState() : {}),
       lastFill: null,
     });
     this.repaintTrackPreview();
@@ -19040,11 +19074,21 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private unloadedPoints(): ReadonlyArray<UnloadedPoint> {
-    return this.unresolved.map((record) => ({
-      x: record.x,
-      z: record.z,
-      label: `${this.unloadedWhat(record)} at stud ${record.x / STUD_LDU}, ${record.z / STUD_LDU}`,
-    }));
+    return [
+      ...this.unresolved.map((record) => ({
+        x: record.x,
+        z: record.z,
+        label: `${this.unloadedWhat(record)} at stud ${record.x / STUD_LDU}, ${record.z / STUD_LDU}`,
+      })),
+      ...this.unresolvedTrack.map((record) => {
+        const { x, z } = trackRecordSpot(record);
+        return {
+          x,
+          z,
+          label: `Track piece ${partNumber(record.ref)} at stud ${studText(x)}, ${studText(z)}`,
+        };
+      }),
+    ];
   }
 
   private countTrain(handle: ConsistHandle, counter: BomCounter, contents: BomContents): number {
@@ -23405,14 +23449,22 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
-  private missingFrom(planId: string): MissingItems {
+  private missingFrom(planId: string): PlanMissingPieces | null {
     const inPlan = ({ x, z }: LatticePoint): boolean =>
       this.scopeHolds({ kind: "plan", planId }, x, z);
-    return {
-      layoutPieces: this.leftOut.filter(inPlan).length,
-      placements: this.unresolved.filter(inPlan).length,
-      trackPieces: this.unresolvedTrack.map(trackRecordSpot).filter(inPlan).length,
-    };
+    const leftOut = this.leftOut.filter(inPlan);
+    const placements = this.unresolved
+      .filter(inPlan)
+      .map(({ layer: _layer, owner: _owner, group: _group, name: _name, ...record }) => record);
+    const track = this.unresolvedTrack
+      .filter((record) => inPlan(trackRecordSpot(record)))
+      .map(({ layer: _layer, owner: _owner, group: _group, ...record }, index) => ({
+        ...record,
+        index,
+      }));
+    return leftOut.length + placements.length + track.length === 0
+      ? null
+      : { leftOut, placements, track };
   }
 
   private labelsAmong(
@@ -23747,7 +23799,7 @@ export class Editor implements IEditor, IEditedWorld {
     return { ok: true, value: { models, pieces } };
   }
 
-  async addPlan({ plan, shards }: StoredPlan): Promise<PlanOpening> {
+  async addPlan({ plan, shards, missing }: StoredPlan): Promise<PlanOpening> {
     const stored = await this.storedMembers(shards);
     if (!stored.ok) return { kind: "refused", issues: stored.issues };
     const { models, pieces } = stored.value;
@@ -23760,15 +23812,37 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const change = this.plans.addition(plan);
     const requests = modelPoses.map((to) => ({ placement: null, to: this.asNewPlacement(to) }));
+    const layer = this.layers.activeLayer();
+    const tags = layer === BASE_LAYER_ID ? {} : { layer };
+    const unloaded =
+      missing && missing.placements.length + missing.track.length > 0
+        ? {
+            placements: missing.placements.map((record) => ({
+              ...record,
+              ref: this.currentRef(record.ref),
+              ...tags,
+            })),
+            track: missing.track.map((record) => ({
+              ...record,
+              ref: this.currentPieceRef(record.ref),
+              ...tags,
+            })),
+          }
+        : null;
+    const planLayer = this.planLayerFor(change);
     const opened = this.history.commit(
       "open-plan",
       requests,
       this.trackChange(pieces, targets.piecePoses),
       change,
       null,
-      null,
+      missing && missing.leftOut.length > 0
+        ? { before: this.leftOut, after: [...this.leftOut, ...missing.leftOut] }
+        : null,
       [],
-      this.planLayerFor(change),
+      unloaded
+        ? { ...(planLayer ?? { notes: null, layers: null, event: null }), unloaded }
+        : planLayer,
     );
     this.show(opened, performance.now());
     if (change.after.activePlanId !== null) this.camera.viewPlan(change.after.activePlanId);
