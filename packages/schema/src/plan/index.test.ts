@@ -6,20 +6,20 @@ import {
   importRef,
   readWorldArchive,
   shardEntry,
-  worldShardsV1,
   type EventRecordV2,
   type PlacementRecordV1,
   type SheetSetRecordV2,
-  type TrackRecordV1,
 } from "../world/index.ts";
 import {
   PLAN_SCHEMA_VERSION,
   PLAN_SHEET_FILE,
   planArchiveFiles,
   planManifest,
+  planShards,
   readPlanFiles,
   type PlanOutputs,
   type PlanRecordV2,
+  type PlanTrackRecordV1,
 } from "./index.ts";
 
 const SHA = "a".repeat(64);
@@ -71,13 +71,22 @@ const placements: PlacementRecordV1[] = [
   { ref: importRef(SHA), color: 0, x: -1220, z: 2020, yPlates: 1, rot: 3 },
 ];
 
-const track: TrackRecordV1[] = [
+const DARK_GRAY = 8;
+
+const uncoloredPiece: PlanTrackRecordV1 = {
+  index: 0,
+  ref: "ldraw:74746",
+  heading: 3,
+  position: ["-63", "0", "0", "0", "97", "0", "0", "1"],
+  yPlates: 1,
+};
+const track: PlanTrackRecordV1[] = [
+  uncoloredPiece,
   {
-    index: 0,
-    ref: "ldraw:74746",
-    heading: 3,
-    position: ["-63", "0", "0", "0", "97", "0", "0", "1"],
-    yPlates: 1,
+    ...uncoloredPiece,
+    index: 1,
+    position: ["-60", "0", "0", "0", "97", "0", "0", "1"],
+    color: DARK_GRAY,
   },
 ];
 
@@ -87,8 +96,8 @@ function byValue(records: ReadonlyArray<PlacementRecordV1>): PlacementRecordV1[]
   return sorted;
 }
 
-function planFiles(): Map<string, string> {
-  const shards = worldShardsV1(placements, track);
+function planFiles(laid: ReadonlyArray<PlanTrackRecordV1> = track): Map<string, string> {
+  const shards = planShards(placements, laid);
   const manifest = planManifest(
     { bundleVersion: "1fd935a2278f8b65", plan, disclaimer: "disclaimer" },
     shards.map(shardEntry),
@@ -124,8 +133,8 @@ const SHEETS: ReadonlyArray<SheetSetRecordV2> = [
   },
 ];
 
-function showPlanFiles(): Map<string, string> {
-  const shards = worldShardsV1(placements, track);
+function showPlanFiles(laid: ReadonlyArray<PlanTrackRecordV1> = track): Map<string, string> {
+  const shards = planShards(placements, laid);
   const manifest = planManifest(
     {
       bundleVersion: "1fd935a2278f8b65",
@@ -144,13 +153,17 @@ function showPlanFiles(): Map<string, string> {
   );
 }
 
+function uncoloredPlanFiles(): Map<string, string> {
+  return planFiles([uncoloredPiece]);
+}
+
 function withManifest(files: Map<string, string>, patch: Record<string, unknown>) {
   const manifest: unknown = JSON.parse(files.get(MANIFEST_FILE) ?? "{}");
   return new Map([...files, [MANIFEST_FILE, canonicalJson({ ...Object(manifest), ...patch })]]);
 }
 
 describe("plan archive files", () => {
-  it("read back to the plan with its venue, its exact placements and track, and its credits", () => {
+  it("read back to the plan with its venue, its exact placements, its track in the colour it was laid in, and its credits", () => {
     const read = readPlanFiles(planFiles());
     expect(read.ok && read.value.manifest.plan).toEqual(plan);
     expect(read.ok && byValue(read.value.shards.flatMap((shard) => shard.placements))).toEqual(
@@ -161,9 +174,9 @@ describe("plan archive files", () => {
     expect(read.ok && read.value.outputs).toEqual(OUTPUTS);
   });
 
-  it("carry the event and the print sheets at plan schema 4, and read a schema 3 file as schema 4 with neither", () => {
+  it("carry the event and the print sheets, and read a schema 3 file as the latest schema with neither", () => {
     const show = readPlanFiles(showPlanFiles());
-    const older = readPlanFiles(withManifest(planFiles(), { schemaVersion: 3 }));
+    const older = readPlanFiles(withManifest(uncoloredPlanFiles(), { schemaVersion: 3 }));
 
     expect({
       show: show.ok && [
@@ -194,6 +207,20 @@ describe("plan archive files", () => {
     });
   });
 
+  it("still read a plan file written at schema 4 as it was written, byte for byte but for the schema number", () => {
+    const files = withManifest(showPlanFiles([uncoloredPiece]), { schemaVersion: 4 });
+    const read = readPlanFiles(files);
+
+    const { manifest, shards } = read.ok ? read.value : { manifest: {}, shards: [] };
+    expect({
+      manifest: canonicalJson({ ...manifest, schemaVersion: 4 }),
+      shards: shards.map(canonicalJson),
+    }).toEqual({
+      manifest: files.get(MANIFEST_FILE),
+      shards: [...files].filter(([name]) => name.startsWith("shards/")).map(([, text]) => text),
+    });
+  });
+
   it("still read a plan file written at schema 1, migrated to the latest schema", () => {
     const {
       rooms: _rooms,
@@ -205,7 +232,7 @@ describe("plan archive files", () => {
     } = plan.footprint;
     const obstacles = footprint.obstacles.filter((obstacle) => obstacle.kind === undefined);
     const v1 = { ...plan, footprint: { ...footprint, obstacles } };
-    const read = readPlanFiles(withManifest(planFiles(), { schemaVersion: 1, plan: v1 }));
+    const read = readPlanFiles(withManifest(uncoloredPlanFiles(), { schemaVersion: 1, plan: v1 }));
     expect(read.ok && [read.value.manifest.schemaVersion, read.value.manifest.plan]).toEqual([
       PLAN_SCHEMA_VERSION,
       v1,
@@ -220,7 +247,7 @@ describe("plan archive files", () => {
       ...footprint
     } = plan.footprint;
     const v2 = { ...plan, footprint };
-    const read = readPlanFiles(withManifest(planFiles(), { schemaVersion: 2, plan: v2 }));
+    const read = readPlanFiles(withManifest(uncoloredPlanFiles(), { schemaVersion: 2, plan: v2 }));
     expect(read.ok && [read.value.manifest.schemaVersion, read.value.manifest.plan]).toEqual([
       PLAN_SCHEMA_VERSION,
       v2,
@@ -330,12 +357,12 @@ describe("plan archive files", () => {
     ],
     [
       "a newer schema version",
-      (files: Map<string, string>) => withManifest(files, { schemaVersion: 5 }),
+      (files: Map<string, string>) => withManifest(files, { schemaVersion: 6 }),
       [
         {
           path: `${MANIFEST_FILE}.schemaVersion`,
           message:
-            "is 5, newer than plan schema 4, the newest this app reads; open it in a newer version of the app",
+            "is 6, newer than plan schema 5, the newest this app reads; open it in a newer version of the app",
         },
       ],
     ],
@@ -353,6 +380,11 @@ describe("plan archive files", () => {
           message: "is new in plan schema 4, and this file says it's older",
         },
       ],
+    ],
+    [
+      "laid track with a colour in a file that says it's plan schema 4",
+      (files: Map<string, string>) => withManifest(files, { schemaVersion: 4 }),
+      [{ path: "shards/-1_0.json.track.1.color", message: "is not part of this format" }],
     ],
     [
       "a print sheet of a table the plan doesn't list",
