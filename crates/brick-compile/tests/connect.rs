@@ -6,9 +6,10 @@ use brick_compile::compile::stud_primitives_from_table;
 #[cfg(not(target_os = "wasi"))]
 use brick_connect::SPHERE;
 use brick_connect::{
-    mating_faces, Caps, Connector, FaceSection, Gender, Grid, MatingFace, Section, SectionShape,
-    Shape, Source, Status, Unreadable, CAP_FAR, CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED,
-    FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS, MALE_FINGER, ROUND, SQUARE,
+    engaged_offset, mating_faces, Caps, Connector, FacePose, FaceSection, Gender, Grid, MatingFace,
+    PosedFace, Section, SectionShape, Shape, SnapShape, Source, Status, Unreadable, BOX, CAP_FAR,
+    CAP_ROOT, FEMALE_FINGER, FINGER_RADIUS_UNSTATED, FLARE_JOINS_NEXT, FLARE_JOINS_PREVIOUS,
+    MALE_FINGER, ROUND, SQUARE,
 };
 use brick_extract::bands::{end_faces, outward_round_bands};
 use brick_extract::bore::{bore_sections, BoreAxis, BoreSection, BoreShape};
@@ -2782,6 +2783,230 @@ fn a_group_matched_disc_generic_reads_as_one_contact_face_per_gender() {
             );
         }
     }
+}
+
+fn box_faces_of(library: &MemoryLibrary, shadow: &MemoryLibrary, part: &str) -> Vec<MatingFace> {
+    ShadowSnaps::new(library, shadow)
+        .snaps(part)
+        .connectors
+        .iter()
+        .flat_map(|connector| mating_faces(connector).unwrap_or_default())
+        .filter(|face| face.sections.iter().any(|section| section.code == BOX))
+        .collect()
+}
+
+#[test]
+fn a_grouped_box_generic_seats_train_door_glass_and_corrects_the_mirrored_right_door() {
+    let library = pinned("ldraw");
+    let shadow = pinned("ldcad-shadow-bundle");
+    let seat = |part: &str| {
+        box_faces_of(&library, &shadow, part)
+            .into_iter()
+            .map(|face| {
+                (
+                    face.gender,
+                    face.sixteenths,
+                    face.direction,
+                    brick_connect::box_roll_code(face.sections[0].size).map(f64::from),
+                    face.group,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let group = Some("winTrain".to_string());
+    assert_eq!(
+        seat("parts/4183.dat"),
+        vec![(
+            Gender::Male,
+            Some([64, -576, -480]),
+            Some(3),
+            Some(0.0),
+            group.clone()
+        )]
+    );
+    assert_eq!(
+        seat("parts/4181.dat"),
+        vec![(
+            Gender::Female,
+            Some([64, -576, -480]),
+            Some(2),
+            Some(0.0),
+            group.clone()
+        )]
+    );
+    assert_eq!(
+        seat("parts/4182.dat"),
+        vec![(
+            Gender::Female,
+            Some([-64, -576, -480]),
+            Some(2),
+            Some(1.0),
+            group
+        )]
+    );
+
+    let glass = box_faces_of(&library, &shadow, "parts/4183.dat");
+    let left = box_faces_of(&library, &shadow, "parts/4181.dat");
+    let right = box_faces_of(&library, &shadow, "parts/4182.dat");
+    let mate = |a: &MatingFace, b: &MatingFace| {
+        let (Ok(sa), Ok(sb)) = (SnapShape::of_face(a), SnapShape::of_face(b)) else {
+            return false;
+        };
+        engaged_offset(
+            PosedFace {
+                gender: a.gender,
+                pose: FacePose {
+                    sixteenths: a.sixteenths.unwrap_or_default(),
+                    direction: a.direction.unwrap_or_default(),
+                },
+                shape: &sa,
+            },
+            PosedFace {
+                gender: b.gender,
+                pose: FacePose {
+                    sixteenths: [0; 3],
+                    direction: b.direction.unwrap_or_default(),
+                },
+                shape: &sb,
+            },
+        )
+        .is_some()
+    };
+    let aligned = MatingFace {
+        sixteenths: Some([0; 3]),
+        ..left[0].clone()
+    };
+    let glass_at_origin = MatingFace {
+        sixteenths: Some([0; 3]),
+        ..glass[0].clone()
+    };
+    assert!(mate(&glass_at_origin, &aligned));
+    let turned_seat = MatingFace {
+        sixteenths: Some([0; 3]),
+        ..right[0].clone()
+    };
+    assert!(!mate(&glass_at_origin, &turned_seat));
+
+    let sized = |gender: &str, size: &str, matching: &str| {
+        let text = format!(
+            "0 !LDCAD SNAP_GEN [group=seat] [gender={gender}] [bounding=box {size}] {matching}\n"
+        );
+        let library = memory(&[("parts/seat.dat", "0 Seat\n")]);
+        let shadow = memory(&[("parts/seat.dat", text.as_str())]);
+        let mut face = box_faces_of(&library, &shadow, "parts/seat.dat").remove(0);
+        face.sixteenths = Some([0; 3]);
+        face
+    };
+    for matching in ["", "[match=shape]"] {
+        let plug = sized("M", "12.5 5 7", matching);
+        assert_eq!(
+            plug.sections
+                .iter()
+                .map(|s| s.size)
+                .skip(1)
+                .collect::<Vec<_>>(),
+            vec![12.5, 5.0, 7.0]
+        );
+        assert!(mate(&plug, &sized("F", "12.5 5 7", matching)));
+        assert!(!mate(&plug, &sized("F", "12.5 5 7.5", matching)));
+        assert!(!mate(&plug, &sized("F", "12 5 7", matching)));
+        assert!(mate(&plug, &sized("F", "30 30 30", "[match=group]")));
+    }
+    let quarter = [0, 0, 1, 0, 1, 0, -1, 0, 0];
+    let plug = sized("M", "12.5 5 7", "[match=group]");
+    let socket = sized("F", "12.5 5 7", "[match=group]");
+    let turned_socket = MatingFace {
+        sections: brick_connect::turned_box_sections(&socket.sections, quarter),
+        ..socket.clone()
+    };
+    assert_eq!(turned_socket.sections[0].size, 5.0);
+    assert!(!mate(&plug, &turned_socket));
+    let turned_plug = MatingFace {
+        sections: brick_connect::turned_box_sections(&plug.sections, quarter),
+        ..plug.clone()
+    };
+    assert!(mate(&turned_plug, &turned_socket));
+    let mirror = [-1, 0, 0, 0, 1, 0, 0, 0, 1];
+    assert_eq!(
+        brick_connect::turned_box_sections(&socket.sections, mirror)[0].size,
+        brick_connect::REFUSED_BOX_ROLL
+    );
+    let correcting = sized("F", "12.5 5 7", "[match=group] [mirror=corZ]");
+    assert_eq!(
+        brick_connect::box_roll_code(
+            brick_connect::turned_box_sections(&correcting.sections, mirror)[0].size
+        ),
+        Some(1)
+    );
+
+    let grouped = sized("M", "12.5 5 7", "[match=group]");
+    assert_eq!(grouped.sections.len(), 1);
+    assert!(mate(&grouped, &sized("F", "30 30 30", "[match=group]")));
+
+    let mirrored_holder = "0 Mirrored\n1 16 0 0 0 -1 0 0 0 1 0 0 0 1 seat.dat\n";
+    let casing = |mirror: &str| {
+        format!("0 !LDCAD SNAP_GEN [group=seat] [gender=F] [bounding=box 4 4 4] {mirror}\n")
+    };
+    let library = memory(&[
+        ("parts/holder.dat", mirrored_holder),
+        ("parts/seat.dat", "0 Seat\n"),
+    ]);
+    let seats = |mirror: &str| {
+        let shadow = memory(&[("parts/seat.dat", &casing(mirror))]);
+        ShadowSnaps::new(&library, &shadow)
+            .snaps("parts/holder.dat")
+            .connectors
+            .iter()
+            .map(|connector| {
+                mating_faces(connector).map(|faces| {
+                    faces
+                        .iter()
+                        .map(|face| {
+                            brick_connect::box_roll_code(face.sections[0].size).map(f64::from)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(seats(""), vec![Err(Unreadable::Generic)]);
+    assert_eq!(seats("[mirror=corZ]"), vec![Ok(vec![Some(1.0)])]);
+    assert_eq!(seats("[mirror=cor]"), vec![Err(Unreadable::Generic)]);
+
+    for unreadable in [
+        "0 !LDCAD SNAP_GEN [gender=F] [bounding=box 4 4 4]\n",
+        "0 !LDCAD SNAP_GEN [group=seat] [gender=F] [bounding=box 4 4 4] [match=size]\n",
+        "0 !LDCAD SNAP_GEN [group=seat] [gender=F] [bounding=box 4 4 4] [placement=free]\n",
+    ] {
+        let library = memory(&[("parts/seat.dat", "0 Seat\n")]);
+        let shadow = memory(&[("parts/seat.dat", unreadable)]);
+        for connector in ShadowSnaps::new(&library, &shadow)
+            .snaps("parts/seat.dat")
+            .connectors
+        {
+            assert_eq!(
+                mating_faces(&connector),
+                Err(Unreadable::Generic),
+                "{unreadable}"
+            );
+        }
+    }
+
+    let own_part = format!("0 My seat\n{}\n", casing(""));
+    let library = memory(&[("parts/my-seat.dat", own_part.as_str())]);
+    let no_shadow = memory(&[]);
+    let own = ShadowSnaps::new(&library, &no_shadow)
+        .snaps("parts/my-seat.dat")
+        .connectors
+        .iter()
+        .map(|connector| {
+            (
+                connector.status,
+                mating_faces(connector).map(|faces| faces.len()),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(own, vec![(Status::Unverified, Ok(1))]);
 }
 
 fn hub_ring(y: i32, outer: i32, inner: i32) -> String {

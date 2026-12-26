@@ -161,7 +161,7 @@ impl MateClasses {
             _ => return,
         };
         let shape = |at: u32| &shapes[at as usize];
-        let offsets = Mate::new(shape(male), shape(female)).offsets();
+        let offsets = Mate::new(shape(male), shape(female)).offsets_at_any_roll();
         self.ranges.extend_from_slice(offsets.ranges());
     }
 
