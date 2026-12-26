@@ -2106,7 +2106,7 @@ describe("parts library", () => {
     });
   }, 120_000);
 
-  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once", async () => {
+  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once, a misspelt one included", async () => {
     const { container } = await startEditor();
     const idle = idleOnCue();
     const library = container.get(PALETTE_SEARCH);
@@ -2116,6 +2116,9 @@ describe("parts library", () => {
       await vi.waitUntil(() => idle.waiting() > 0 || index.built() !== null, PARTS_INDEX_WAIT);
       idle.give();
     }
+
+    library.setQuery("windsceren");
+    expect(libraryIds(library)).not.toEqual([]);
 
     library.setQuery("3470");
     find.search("3470");
@@ -2524,6 +2527,96 @@ describe("one search for the library and Find", () => {
       noModel: { library: "set:10219-1", find: "set:10219-1" },
       assembly: "assembly:2150 - station with platform",
     });
+  }, 120_000);
+
+  it("corrects a misspelt search, and lists what comes closest when no row has every word, the same in the library and in Find, where a command's name is searched as typed", async () => {
+    const { container } = await startEditor();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const searched = async (query: string) => {
+      library.setQuery(query);
+      find.search(query);
+      await vi.waitFor(() => {
+        expect(library.snapshot().library?.status).toBe("ready");
+        expect(library.snapshot().omrSets?.status).toBe("ready");
+        expect(foundKeys(find, query)).not.toEqual([]);
+      }, FINISHED);
+      const { ranked, closest, counts } = library.snapshot();
+      const found = find.snapshot().find(query, () => true);
+      return {
+        library: { matching: ranked[0]?.key, closest: closest[0]?.key, count: counts.get("all") },
+        find: { first: foundKeys(find, query)[0], closest: found[0]?.closest === true },
+      };
+    };
+
+    const misspelt = await searched("emerlad nigth");
+    const spelt = await searched("emerald night");
+    const tooMuch = await searched("emerald night steam engine by lego");
+    await searched("redo");
+
+    expect(foundKeys(find, "redo")).toEqual(["command:redo"]);
+    expect(spelt.library.matching).toBe("set:10194-1");
+    expect(misspelt.library.matching).toBe("set:10194-1");
+    expect(misspelt.find).toEqual({ first: "set:10194-1", closest: false });
+    expect(tooMuch).toEqual({
+      library: { matching: undefined, closest: "set:10194-1", count: 0 },
+      find: { first: "set:10194-1", closest: true },
+    });
+  }, 120_000);
+
+  it("corrects a misspelt part in Find from the parts list alone when the set list can't be read, asking for the set list no more than once a search", async () => {
+    let asked = 0;
+    const { container } = await startEditor((bound) => {
+      bound.rebind(ASSET_FETCHER).toConstantValue(
+        new RefusingFetcher((path) => {
+          if (!path.includes("/omr-sets.")) return false;
+          asked++;
+          return true;
+        }),
+      );
+    });
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const sets = container.get(COMMAND_OMR_SET_SEARCH);
+    let published = 0;
+    sets.subscribe(() => published++);
+    find.search("windsceren");
+    await vi.waitFor(() => {
+      expect(foundParts(find, "windsceren")).not.toEqual([]);
+      expect(sets.view().status).toBe("unavailable");
+    }, FINISHED);
+    const settled = { asked, published };
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    expect({ asked, published }).toEqual(settled);
+    expect(asked).toBeLessThanOrEqual(2);
+  }, 120_000);
+
+  it("lists on a tab only the closest matches that tab holds, of the chosen theme on Sets, and none on Favourites", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("emerald night brick");
+    await vi.waitFor(() => {
+      expect(search.snapshot().library?.status).toBe("ready");
+      expect(search.snapshot().omrSets?.status).toBe("ready");
+    }, FINISHED);
+    const closestOn = (tab: PaletteTab) => {
+      search.setTab(tab);
+      return new Set(search.snapshot().closest.map((row) => row.kind));
+    };
+
+    expect({
+      all: closestOn("all").has("set"),
+      sets: [...closestOn("sets")],
+      parts: closestOn("parts").has("set"),
+      favorites: closestOn("favorites").size,
+    }).toEqual({ all: true, sets: ["set"], parts: false, favorites: 0 });
+
+    search.setTab("sets");
+    search.setQuery("chief knight");
+    search.setSetFilter({ modelledOnly: false, theme: ["Castle"] });
+    const { ranked, closest } = search.snapshot();
+    expect(ranked).toEqual([]);
+    expect([...new Set(closest.map((row) => themeOf(row)?.[0]))]).toEqual(["Castle"]);
   }, 120_000);
 
   it("loads the parts and the sets as Find opens, before anything is typed, and never lists a set with no model first for a word that isn't its number", async () => {

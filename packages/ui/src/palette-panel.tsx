@@ -1094,6 +1094,7 @@ export const PalettePanel = memo(function PalettePanel({
     omrSets,
     ranked,
     elsewhereRows,
+    closest,
     setFilter,
     browsingSets,
     hiddenThirdParty,
@@ -1135,16 +1136,16 @@ export const PalettePanel = memo(function PalettePanel({
   const stillSearching =
     ranking && (library?.status === "loading" || omrSets?.status === "loading");
   const nothingFound = ranking && ranked.length === 0 && !stillSearching;
-  const navigableRows = ranking
-    ? [...listedRows, ...listedElsewhere.flatMap((group) => group.rows)]
-    : [];
+  const matchingRows = [...listedRows, ...listedElsewhere.flatMap((group) => group.rows)];
+  const navigableRows = ranking ? [...matchingRows, ...closest] : [];
   const highlightable = ranking ? navigableRows.length : hits.length;
   const shownHighlight = Math.min(highlight, Math.max(highlightable - 1, 0));
-  const offersParts = ranked.some((row) => row.kind === "part");
+  const offered = [...ranked, ...closest];
+  const offersParts = offered.some((row) => row.kind === "part");
   useEffect(() => {
     if (!snapshot.readOnly && offersParts) libraryPlacer.warm();
   }, [libraryPlacer, snapshot.readOnly, offersParts]);
-  const offersSets = ranked.some((row) => row.kind === "set" && row.set.models.length > 0);
+  const offersSets = offered.some((row) => row.kind === "set" && row.set.models.length > 0);
   useEffect(() => {
     if (!snapshot.readOnly && offersSets) palette.omrSetPlacer.warm();
   }, [palette.omrSetPlacer, snapshot.readOnly, offersSets]);
@@ -1486,6 +1487,16 @@ export const PalettePanel = memo(function PalettePanel({
                     editor={editor}
                     snapshot={snapshot}
                   />
+                )}
+                {closest.length > 0 && (
+                  <section data-closest-matches={closest.length}>
+                    <h3 className="palette-elsewhere-tab">Closest matches</h3>
+                    <ul className="palette-results" aria-label="Closest matches">
+                      {closest.map((row, i) =>
+                        catalogRow(row, matchingRows.length + i, tab === "all"),
+                      )}
+                    </ul>
+                  </section>
                 )}
               </section>
             ) : listing ? (

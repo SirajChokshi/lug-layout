@@ -426,15 +426,71 @@ describe("library part search", () => {
     ]);
   });
 
-  it("respells a misspelt word only when the search as typed finds nothing, lists what the respelling finds as fuzzy matches, and leaves short words and numbers as typed", () => {
-    expect(matches("fense", PARTS)).toEqual([["3633", "fuzzy", [15, 4]]]);
-    expect(matches("red brik 2x4", PARTS)).toEqual([["3001", "fuzzy", [4]]]);
-    expect(matches("wihte fence", PARTS)).toEqual([["3633", "fuzzy", [15]]]);
-    expect(ids("flam")).toEqual(["69858"]);
-    expect(ids("fense -lattice")).toEqual([]);
+  it("finds a word by its start and never by a guess at its spelling, which the whole catalog corrects at once", () => {
     expect(ids("fen")).toEqual(["3633"]);
+    expect(ids("flam")).toEqual(["69858"]);
+    expect(ids("fense")).toEqual([]);
     expect(ids("fnc")).toEqual([]);
     expect(ids("3002")).toEqual([]);
+  });
+
+  it("counts the parts by which of several words they hold, a colour word held by every part made in that colour", () => {
+    const lookups = [
+      { word: "brick", whole: true },
+      { word: "red", whole: true },
+      { word: "stri", whole: false },
+      { word: "glass", whole: true },
+    ];
+    const [brick, red, stripes] = [1, 2, 4];
+
+    expect(index().coverage(lookups)).toEqual(
+      new Map([
+        [brick + red, 5],
+        [brick + stripes, 1],
+        [brick, 1],
+        [red, 4],
+      ]),
+    );
+  });
+
+  it.each([
+    ["sheriff's hat", "Minifig Hat Sheriff's"],
+    ["sheriffs hat", "Minifig Hat Sheriff's"],
+    ["sheriff hat", "Minifig Hat Sheriff's"],
+    ["women hat", "Minifig Hat Women's"],
+    ["uss sticker", "Sticker for U.S.S. Constellation"],
+    ["u.s.s. sticker", "Sticker for USS Constellation"],
+    ["slope 1/2", "Slope 0.5 Curved"],
+    ["brick 5 1/3", "Brick 2 x 2 x 5.333"],
+    ["brick 5 & 1/3", "Brick 2 x 2 x 5.333"],
+    ["brick 2x2x5 1/3", "Brick 2 x 2 x 5.333"],
+    ["slope 1x1x2/3", "Slope 1 x 1 x 0.667"],
+    ["9 volt motor", "Electric Train Motor 9V"],
+    ["9v motor", "Electric Train Motor 9 Volt"],
+    ["plate 2*4", "Plate 2 x 4"],
+    ["plate 2 by 4", "Plate 2 x 4"],
+    ["plate 2 by", "Plate 2 x 4"],
+    ["plate 1/8", "Plate 1 x 8"],
+    ["plate 2/4", "Plate 2 x 4"],
+    ["track 16x24", "Car Track 24 x 16 x 2 V-Branching"],
+  ])("finds what %j writes one way in %j, which writes it another", (query, title) => {
+    const part: Part = { id: "1", title, category: "Other", colors: [4] };
+
+    expect(matches(query, [part]).map(([id]) => id)).toEqual(["1"]);
+  });
+
+  it.each([
+    ["gray tire", "Grey Tyre"],
+    ["minifigure", "Minifig Torso"],
+    ["train loco", "Train Locomotive Front"],
+    ["technic beam", "Technic Liftarm 1 x 5"],
+    ["printed tile", "Tile 1 x 1 with Red Cross Pattern"],
+    ["plant leaf", "Plant Leaves 6 x 5"],
+    ["policeman hat", "Policemen Hat"],
+  ])("finds what %j names in %j by the other name builders use for it", (query, title) => {
+    const part: Part = { id: "1", title, category: "Other", colors: [4] };
+
+    expect(matches(query, [part]).map(([id]) => id)).toEqual(["1"]);
   });
 
   it("reads the initials of a colour of three or more words as that colour", () => {

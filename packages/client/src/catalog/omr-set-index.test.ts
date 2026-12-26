@@ -195,24 +195,47 @@ describe("OmrSetIndex", () => {
     expect(numbers(numbered, "4565")).toEqual(["4565-1", "45652-1"]);
   });
 
-  it("respells a misspelt word only when the search as typed finds no set, lists what the respelling finds as fuzzy matches, and still counts the sets without a model that a filter leaves out", () => {
-    expect(found(index, "crocodlie")).toEqual({ sets: [["4551-1", "fuzzy"]], withoutModel: 0 });
-    expect(found(index, "pasenger trian")).toEqual({
-      sets: [
-        ["7740-1", "fuzzy"],
-        ["60197-1", "fuzzy"],
-      ],
-      withoutModel: 0,
-    });
-    expect(found(index, "pasenger", { theme: [], modelledOnly: true })).toEqual({
-      sets: [["7740-1", "fuzzy"]],
-      withoutModel: 1,
-    });
+  it("finds a word by its start and never by a guess at its spelling, and counts the sets without a model that a filter leaves out", () => {
     expect(found(index, "crocodile").sets).toEqual([["4551-1", "named"]]);
     expect(found(index, "cars").sets).toEqual([["10022-1", "named"]]);
-    expect(found(index, "carz").sets).toEqual([["10022-1", "fuzzy"]]);
-    expect(found(index, "caz").sets).toEqual([]);
+    expect(found(index, "crocodlie").sets).toEqual([]);
     expect(found(index, "60198").sets).toEqual([]);
+    expect(found(index, "passenger", { theme: [], modelledOnly: true })).toEqual({
+      sets: [["7740-1", "named"]],
+      withoutModel: 1,
+    });
+  });
+
+  it("finds a set by a compound word typed as two words, by an acronym with or without its dots, by a colon typed or left out, by its owner without the possessive, by its number ahead of a hyphenated name, and by the other name builders use", () => {
+    const names = {
+      "1-1": "Crossroads Diner",
+      "2-1": "U.S.S. Constellation",
+      "3-1": "Railway Bridge",
+      "4-1": "M:Tron Hauler",
+      "75039-1": "V-Wing Starfighter",
+      "6-1": "Luigi's Garage",
+    };
+    const sets = new OmrSetIndex({
+      ...FILE,
+      sets: {
+        number: Object.keys(names),
+        name: Object.values(names),
+        year: [2000, 2000, 2000, 2000, 2000, 2000],
+        theme: [0, 0, 0, 0, 0, 0],
+        parts: [10, 10, 10, 10, 10, 10],
+      },
+      models: { file: [], variant: [], sha256: [], bytes: [], set: [] },
+    });
+    const listed = (query: string) => found(sets, query).sets;
+
+    expect(listed("cross roads diner")).toEqual([["1-1", "named"]]);
+    expect(listed("uss constellation")).toEqual([["2-1", "named"]]);
+    expect(listed("u.s.s. constellation")).toEqual([["2-1", "named"]]);
+    expect(listed("railroad bridge")).toEqual([["3-1", "named"]]);
+    expect(listed("mtron")).toEqual([["4-1", "named"]]);
+    expect(listed("m tron")).toEqual([["4-1", "named"]]);
+    expect(listed("75039 v-wing")).toEqual([["75039-1", "named"]]);
+    expect(listed("luigi garage")).toEqual([["6-1", "named"]]);
   });
 
   it("finds a set of parts by the size with a height in its name, whole, turned or by the footprint alone", () => {

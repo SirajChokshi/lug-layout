@@ -1,5 +1,5 @@
 import { LABEL_AT, placementLabel, type PlacementKey } from "@brr/domain";
-import { rankedRows, type CatalogRow } from "../catalog/catalog-results.ts";
+import { rankedRows, type CatalogRow, type RankedSources } from "../catalog/catalog-results.ts";
 import {
   catalogItemOf,
   catalogKind,
@@ -7,6 +7,7 @@ import {
   type CatalogKind,
 } from "../catalog/catalog-listing.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
+import { ENOUGH_MATCHES } from "../catalog/closest-matches.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
 import { libraryPartItem } from "../catalog/library-part-placer.ts";
 import type { LibrarySearchView } from "../catalog/library-part-search.ts";
@@ -36,36 +37,40 @@ interface PaletteCommandSpec extends CommandSpec {
   readonly id: Exclude<CommandId, "pick-slot">;
 }
 
-export interface CommandResult {
+interface FindResult {
+  readonly closest?: boolean;
+}
+
+export interface CommandResult extends FindResult {
   readonly kind: "command";
   readonly spec: PaletteCommandSpec;
   readonly enabled: boolean;
 }
 
-export interface ItemResult {
+export interface ItemResult extends FindResult {
   readonly kind: "item";
   readonly item: CatalogItemView;
   readonly catalogKind: CatalogKind;
   readonly recent: boolean;
 }
 
-interface PartResult {
+interface PartResult extends FindResult {
   readonly kind: "part";
   readonly hit: LibraryPartHit;
   readonly recent: boolean;
 }
 
-interface AssemblyResult {
+interface AssemblyResult extends FindResult {
   readonly kind: "assembly";
   readonly assembly: SetAssemblyView;
 }
 
-interface SetResult {
+interface SetResult extends FindResult {
   readonly kind: "set";
   readonly set: OmrSetHit;
 }
 
-export interface PlacedResult {
+export interface PlacedResult extends FindResult {
   readonly kind: "placed";
   readonly named: boolean;
   readonly item: CatalogItemView;
@@ -83,6 +88,11 @@ export type PaletteResult =
   | PlacedResult;
 
 export interface PaletteSources {
+  readonly understood: (query: LibraryQuery) => LibraryQuery;
+  readonly closest: (
+    query: LibraryQuery,
+    listed: ReadonlyArray<CatalogRow>,
+  ) => ReadonlyArray<CatalogRow>;
   readonly catalog: ReadonlyArray<CatalogItemView>;
   readonly index: PaletteIndex;
   readonly recent: ReadonlyArray<string>;
@@ -304,6 +314,10 @@ function browse(sources: PaletteSources): ReadonlyArray<PaletteResult> {
   ];
 }
 
+function listedItems(results: ReadonlyArray<PaletteResult>): ReadonlySet<string> {
+  return new Set(results.flatMap((result) => (result.kind === "item" ? [result.item.id] : [])));
+}
+
 function serverItems(
   query: LibraryQuery,
   { remote, catalog, index, recent }: PaletteSources,
@@ -311,9 +325,7 @@ function serverItems(
 ): ReadonlyArray<ItemResult> {
   const workerHits = workerHitsFor(query, remote);
   if (workerHits === null || workerHits.length === 0) return [];
-  const shown = new Set(
-    listed.flatMap((result) => (result.kind === "item" ? [result.item.id] : [])),
-  );
+  const shown = listedItems(listed);
   const byId = new Map(catalog.map((item) => [item.id, item]));
   return workerHits.flatMap((hit): ItemResult[] => {
     const item = byId.get(hit.id);
@@ -340,7 +352,7 @@ interface PlacedMatches {
 }
 
 function placedMatches(
-  query: LibraryQuery,
+  typed: LibraryQuery,
   { catalog, placed }: PaletteSources,
   hits: ReadonlyArray<PaletteHit>,
 ): PlacedMatches {
@@ -353,19 +365,21 @@ function placedMatches(
   const ofItem = new Map<string, PlacedResult[]>();
   const copies = placed(
     new Set(matching.map((view) => view.id)),
-    (name) => nameQuality(query, name) !== null,
+    (name) => nameQuality(typed, name) !== null,
   );
   for (const copy of copies) {
     const view = views.get(copy.item);
     if (view === undefined) continue;
     const item = catalogItemOf(view);
     const result = placedResult(matched.get(item) ?? catalogView(catalog, item) ?? view, copy);
-    const quality = copy.name === null ? null : nameQuality(query, copy.name);
+    const quality = copy.name === null ? null : nameQuality(typed, copy.name);
     if (quality !== null) named.push({ kind: "copy", quality, result });
     else ofItem.set(item, [...(ofItem.get(item) ?? []), result]);
   }
   return { named, ofItem };
 }
+
+const NOTHING_PLACED: PlacedMatches = { named: [], ofItem: new Map() };
 
 function itemResults(
   rows: ReadonlyArray<CatalogRow & { readonly kind: "item" }>,
@@ -453,20 +467,28 @@ function resultsOf(
   return results;
 }
 
+export function itemsNotListedAsParts(
+  index: PaletteIndex,
+  hits: ReadonlyArray<PaletteHit>,
+  parts: ReadonlyArray<LibraryPartHit>,
+): RankedSources["items"] {
+  const listedAsParts = partItems(parts);
+  return hits.flatMap(({ entry, items: matched, quality }) => {
+    const items = matched.filter((item) => !listedAsParts.has(catalogItemOf(item)));
+    if (items.length === 0) return [];
+    const chosen = index.defaultItem(items, null);
+    return [{ row: { entry, items, chosen, preview: chosen, trackBrush: null }, quality }];
+  });
+}
+
 function libraryRows(
   query: LibraryQuery,
   { index, assemblies, sets }: PaletteSources,
   hits: ReadonlyArray<PaletteHit>,
   parts: ReadonlyArray<LibraryPartHit>,
 ): ReadonlyArray<CatalogRow> {
-  const listedAsParts = partItems(parts);
   return rankedRows({
-    items: hits.flatMap(({ entry, items: matched, quality }) => {
-      const items = matched.filter((item) => !listedAsParts.has(catalogItemOf(item)));
-      if (items.length === 0) return [];
-      const chosen = index.defaultItem(items, null);
-      return [{ row: { entry, items, chosen, preview: chosen, trackBrush: null }, quality }];
-    }),
+    items: itemsNotListedAsParts(index, hits, parts),
     parts,
     assemblies: assemblies.search(query),
     sets: sets.query === query.text ? sets.hits : [],
@@ -474,22 +496,49 @@ function libraryRows(
   });
 }
 
+function commandWords(query: string): ReadonlyArray<string> {
+  return normalized(query)
+    .split(/\s+/u)
+    .filter((word) => word !== "");
+}
+
+export function namesCommand(query: string): boolean {
+  const words = commandWords(query);
+  return (
+    words.length > 0 && matchedCommands(words, () => true).some(({ match }) => match !== "inside")
+  );
+}
+
+function closestResults(
+  query: LibraryQuery,
+  sources: PaletteSources,
+  rows: ReadonlyArray<CatalogRow>,
+  listed: ReadonlyArray<PaletteResult>,
+): ReadonlyArray<PaletteResult> {
+  if (rows.length >= ENOUGH_MATCHES) return [];
+  const shown = listedItems(listed);
+  const closest = sources.closest(query, rows);
+  return resultsOf(closest, sources, NOTHING_PLACED)
+    .filter((result) => result.kind !== "item" || !shown.has(result.item.id))
+    .map((result) => ({ ...result, closest: true }));
+}
+
 export function searchPalette(
   query: string,
   sources: PaletteSources,
 ): ReadonlyArray<PaletteResult> {
-  const words = normalized(query)
-    .split(/\s+/u)
-    .filter((word) => word !== "");
+  const words = commandWords(query);
   if (words.length === 0) return browse(sources);
-  const parsed = LibraryQuery.parse(query);
+  const typed = LibraryQuery.parse(query);
+  const parsed = sources.understood(typed);
   const { library, rowOfPart, index } = sources;
   const hits = paletteHits(index, parsed, {
     entryOfPart: rowOfPart,
     hits: library.query === parsed.text ? library.offered : [],
   });
-  const placed = placedMatches(parsed, sources, hits);
-  let rows: ReadonlyArray<FindRow> = libraryRows(parsed, sources, hits, partHits(parsed, sources));
+  const placed = placedMatches(typed, sources, hits);
+  const listed = libraryRows(parsed, sources, hits, partHits(parsed, sources));
+  let rows: ReadonlyArray<FindRow> = listed;
   for (const copy of placed.named) {
     rows = insertedAfter(rows, copy, (row) =>
       row.kind === "copy"
@@ -498,6 +547,7 @@ export function searchPalette(
     );
   }
   for (const command of matchedCommands(words, sources.enabled)) rows = withCommand(rows, command);
-  const results = resultsOf(rows, sources, placed);
-  return [...results, ...serverItems(parsed, sources, results)].slice(0, RESULT_LIMIT);
+  const matched = resultsOf(rows, sources, placed);
+  const results = [...matched, ...serverItems(parsed, sources, matched)];
+  return [...results, ...closestResults(parsed, sources, listed, results)].slice(0, RESULT_LIMIT);
 }

@@ -6,6 +6,7 @@ import {
   asNamed,
   continuesNumber,
   initials,
+  isSize,
   joinedWords,
   normalizedSearchText,
   qualityRank,
@@ -19,6 +20,9 @@ import {
   withStems,
   type MatchQuality,
 } from "./search-text.ts";
+
+import { Vocabulary } from "./spelling.ts";
+import { tallied, termsHeld, widest, type WordLookup } from "./word-index.ts";
 
 export type PaletteCategory = "track" | "baseplates" | "road" | "sets";
 export type PaletteFilter = PaletteCategory | "all";
@@ -88,12 +92,9 @@ const NAMED_ON_SHELF = 1;
 const PREFIX = 80;
 const SUBSTRING = 50;
 const SUBSEQUENCE = 30;
-const TYPO = 25;
 const LONGER_NUMBER = 20;
 const MIN_SUBSTRING = 2;
 const MIN_SUBSEQUENCE = 3;
-const ONE_TYPO_FROM = 4;
-const TWO_TYPOS_FROM = 8;
 
 const CATEGORY_OF: Readonly<Record<CatalogItemView["kind"], PaletteCategory>> = {
   track: "track",
@@ -216,38 +217,6 @@ function isSubsequence(token: string, word: string): boolean {
   return false;
 }
 
-function editDistanceWithin(a: string, b: string, limit: number): boolean {
-  if (Math.abs(a.length - b.length) > limit) return false;
-  let previous2: number[] = [];
-  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    let rowMin = i;
-    for (let j = 1; j <= b.length; j++) {
-      const substitution = a[i - 1] === b[j - 1] ? 0 : 1;
-      let cost = Math.min(
-        (previous[j] ?? 0) + 1,
-        (current[j - 1] ?? 0) + 1,
-        (previous[j - 1] ?? 0) + substitution,
-      );
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-        cost = Math.min(cost, (previous2[j - 2] ?? 0) + 1);
-      }
-      current.push(cost);
-      rowMin = Math.min(rowMin, cost);
-    }
-    if (rowMin > limit) return false;
-    previous2 = previous;
-    previous = current;
-  }
-  return (previous[b.length] ?? limit + 1) <= limit;
-}
-
-function typoLimit(token: string): number {
-  if (token.length >= TWO_TYPOS_FROM) return 2;
-  return token.length >= ONE_TYPO_FROM ? 1 : 0;
-}
-
 const HAS_DIGIT = /\d/u;
 
 function startScore(token: string, word: string): number {
@@ -261,13 +230,6 @@ function wordScore(token: string, word: string, exact: number): number {
   if (HAS_DIGIT.test(token)) return 0;
   if (token.length >= MIN_SUBSTRING && word.includes(token)) return SUBSTRING;
   if (token.length >= MIN_SUBSEQUENCE && isSubsequence(token, word)) return SUBSEQUENCE;
-  const limit = typoLimit(token);
-  if (limit > 0) {
-    const prefix = word.slice(0, token.length);
-    if (editDistanceWithin(token, word, limit) || editDistanceWithin(token, prefix, limit)) {
-      return TYPO;
-    }
-  }
   return 0;
 }
 
@@ -374,10 +336,6 @@ function strictScore(token: string, words: ReadonlyArray<string>): number {
   return words.some((word) => word.startsWith(token)) ? PREFIX : 0;
 }
 
-function isLatticeSize(word: string): boolean {
-  return /^\d+x\d+(?:x\d+)?$/u.test(word);
-}
-
 function termQuality(indexed: IndexedEntry, term: QueryTerm, matched: TokenMatch): MatchQuality {
   if (filedUnder(indexed, term)) return "filed";
   const quality = scoredQuality(matched.score / termWords(term).length, EXACT_WORD, PREFIX);
@@ -391,6 +349,7 @@ export class PaletteIndex {
   private readonly entryOfItem = new Map<string, IndexedEntry>();
   private readonly ranks: ReadonlyMap<number, number>;
   private readonly colorVocabulary: ReadonlyArray<string>;
+  private spelling: Vocabulary | null = null;
   private readonly colorTokenCache = new Map<string, boolean>();
   private readonly entryCache = new Map<PaletteFilter, ReadonlyArray<PaletteEntry>>();
   private readonly choiceCache = new Map<PaletteFilter, ReadonlyArray<PaletteColorChoice>>();
@@ -431,7 +390,7 @@ export class PaletteIndex {
         numbers: [
           ...(entry.partNumber === null ? [] : [normalizedSearchText(entry.partNumber)]),
           ...aliases,
-          ...ownWords.filter((word) => /^\d/u.test(word) && !isLatticeSize(word)),
+          ...ownWords.filter((word) => /^\d/u.test(word) && !isSize(word)),
         ],
         words: [...ownWords, ...withStems(filed.flat())],
         phrases,
@@ -562,6 +521,30 @@ export class PaletteIndex {
           a.order - b.order,
       )
       .map(({ entry, items, score, quality }) => ({ entry, items, score, quality }));
+  }
+
+  get size(): number {
+    return this.indexed.length;
+  }
+
+  coverage(words: ReadonlyArray<WordLookup>): ReadonlyMap<number, number> {
+    return tallied(
+      this.indexed.flatMap(({ words: own, kindWords, numbers, colorWords }) => {
+        const held = termsHeld([own, kindWords, numbers], words);
+        return widest([held, ...colorWords.map((color) => held | termsHeld([color], words))]);
+      }),
+    );
+  }
+
+  vocabulary(): Vocabulary {
+    this.spelling ??= Vocabulary.counting(
+      this.indexed.map(({ words, kindWords, colorWords }) => [
+        ...words,
+        ...kindWords,
+        ...colorWords.flat(),
+      ]),
+    );
+    return this.spelling;
   }
 
   private bestMatch(indexed: IndexedEntry, query: LibraryQuery): PaletteHit | null {
