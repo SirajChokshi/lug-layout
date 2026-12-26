@@ -15,6 +15,7 @@ import { instanceRotations } from "./instance-rotations.ts";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import { type TwinProfiles } from "./layout-twin-profiles.ts";
 import type { RoadSurface } from "./road-joins.ts";
+import { useSeamEngine } from "./plan/plan-table-edges.ts";
 import {
   PROBE_RAYS,
   SOLID_BOX_FLOATS,
@@ -47,7 +48,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 73;
+export const LAYOUT_PROTOCOL = 74;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -2438,6 +2439,7 @@ const WARM_UNSEATABLE_OP = 4;
 const UNWARM_UNSEATABLE_OP = 5;
 const COPY_UNSEATABLE_OP = 6;
 const UNCOPY_UNSEATABLE_OP = 7;
+const TABLE_SEAM_OP = 8;
 const UNSEATABLE_HEADER = 7;
 const UNSEATABLE_PLACED = 7;
 export const UNSEATABLE_CONNECTOR_FLOATS = 11;
@@ -3046,6 +3048,9 @@ export class LayoutKernel {
     }
     this.plugins = this.listPlugins();
     installTrackDrag(this);
+    useSeamEngine((seam, seamAt, rects, count, slackLdu) =>
+      this.rectsCrossSeam(seam, seamAt, rects, count, slackLdu),
+    );
   }
 
   static ofShapes(shapes: object): LayoutKernel {
@@ -6797,6 +6802,24 @@ export class LayoutKernel {
         fixedYLdu ?? tablePlates,
       ),
     );
+  }
+
+  rectsCrossSeam(
+    seam: Float64Array,
+    seamAt: number,
+    rects: Float64Array,
+    count: number,
+    slackLdu: number,
+  ): boolean {
+    const floats = 6 + count * 4;
+    const at = (this.exports.brr_layout_floats(floats) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    const staged = this.memoryFloats();
+    for (let k = 0; k < 5; k++) staged[at + k] = seam[seamAt + k] ?? Number.NaN;
+    staged[at + 5] = slackLdu;
+    for (let k = 0; k < count * 4; k++) staged[at + 6 + k] = rects[k] ?? Number.NaN;
+    const status = this.exports.brr_layout_check(TABLE_SEAM_OP, count);
+    if (status < 0) throw this.failure(status);
+    return status === 1;
   }
 
   check(op: CheckOp, query: KernelCheckQuery): Int32Array {

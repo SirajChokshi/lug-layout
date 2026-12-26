@@ -52661,7 +52661,7 @@ const AFTER_OVAL_SEAM: LduRect = {
   maxX: 200 * STUD,
   maxZ: 96 * STUD,
 };
-const SEAM_MOVE = /Move (?:the whole run )?(\d+) studs? toward "([^"]+)"/u;
+const SEAM_MOVE = /Move (?:(the whole run|the selected track) )?(\d+) studs? toward "([^"]+)"/u;
 
 it("judges a seam move for a selection of both loops of a double oval as one body: following the outer loop's row with both selected clears every seam, where the outer loop's own move would put the inner loop across it", async () => {
   const { editor, backend, container } = await startImportingEditor();
@@ -52679,7 +52679,12 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
   const seamMove = () => {
     const rows = plans.issues(planId).filter((issue) => issue.rule === "trackSeam");
     const move = SEAM_MOVE.exec(rows[0]?.message ?? "");
-    return { rows: rows.length, studs: Number(move?.[1] ?? 0), toward: move?.[2] ?? null };
+    return {
+      rows: rows.length,
+      scope: move?.[1] ?? null,
+      studs: Number(move?.[2] ?? 0),
+      toward: move?.[3] ?? null,
+    };
   };
   backend.aim(...outer[1]);
   editor.selectTrackPath(0, 0, "run");
@@ -52693,9 +52698,9 @@ it("judges a seam move for a selection of both loops of a double oval as one bod
     .filter((issue) => issue.rule === "trackSeam")
     .map((issue) => issue.message.split(" stands")[0]);
 
-  expect(outerAlone).toEqual({ rows: 4, studs: 16, toward: "Table 2" });
+  expect(outerAlone).toEqual({ rows: 4, scope: "the whole run", studs: 16, toward: "Table 2" });
   expect({ bothLoops, acrossAfterFollowing }).toEqual({
-    bothLoops: { rows: 4, studs: 48, toward: "Table 2" },
+    bothLoops: { rows: 4, scope: "the selected track", studs: 48, toward: "Table 2" },
     acrossAfterFollowing: [],
   });
 }, 120_000);
