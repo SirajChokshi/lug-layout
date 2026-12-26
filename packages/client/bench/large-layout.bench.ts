@@ -1,4 +1,4 @@
-import { ASSET_FETCHER, PART_BUNDLE_LOADER, type IAssetFetcher } from "@brr/catalog";
+import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import {
   SCENE_BACKEND,
   type BackendInfo,
@@ -10,7 +10,7 @@ import {
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { Container } from "inversify";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { PerformanceObserver, performance } from "node:perf_hooks";
 import { mainThreadModules } from "../src/client.module.ts";
@@ -21,13 +21,19 @@ import type { IEditor } from "../src/edit/editor.ts";
 import { chosen } from "../src/edit/editor-choice.test-support.ts";
 import { WithFixtureModels } from "../src/edit/fixture-model.test-support.ts";
 import { meshesSettled } from "../src/edit/mesh-progress.ts";
-import type { Placeable } from "../src/edit/placeable.ts";
+import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
+import {
+  HALF_TILE_LDU,
+  SETS,
+  TILE_LDU,
+  layTrack,
+  liesInBaseplateLayer,
+  placedPartsOf,
+  setsByTile,
+  tileCentre,
+} from "./tile-layout.ts";
 
-const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
-const TILE_LDU = 640;
-const HALF_TILE_LDU = TILE_LDU / 2;
 const GRID_TILES = 16;
-const SET_EVERY_TILES = 2;
 const ROAD_ROWS = 2;
 const ROAD_ROW = GRID_TILES;
 const CARRIER_ROW = GRID_TILES + ROAD_ROWS + 1;
@@ -58,17 +64,8 @@ const NEW_ITEMS: ReadonlyArray<readonly [string, string]> = [
 const BASEPLATE = "ldraw:3811@2";
 const ROAD_PLATE = "ldraw:44336p01@2";
 const TRACK_CARRIER = "omr:7936-1";
-const TRACK_ITEM = "track:ldraw:74746";
 const TRACK_PIECE = "track-piece:ldraw:74746";
 const SET_ON_BASEPLATES = "omr:2150-1";
-const SETS: ReadonlyArray<string> = [
-  "omr:10264-1",
-  "omr:10185-1",
-  "omr:10218-1",
-  "omr:10190-1",
-  "omr:7936-1",
-  "omr:10205-1",
-];
 const NO_LOOK: LookSettings = {
   plastic: false,
   gtao: false,
@@ -77,17 +74,6 @@ const NO_LOOK: LookSettings = {
   shadows: false,
   oit: false,
 };
-
-class BundleDirectoryFetcher implements IAssetFetcher {
-  async bytes(path: string): Promise<ArrayBuffer> {
-    const buffer = await readFile(new URL(path, bundleRoot));
-    return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-  }
-
-  async text(path: string): Promise<string> {
-    return readFile(new URL(path, bundleRoot), "utf8");
-  }
-}
 
 class HeadlessBackend implements ISceneBackend {
   private aimX = 0;
@@ -113,6 +99,7 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -126,6 +113,7 @@ class HeadlessBackend implements ISceneBackend {
   deleteVehicle(): void {}
   setIssueBoxes(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -263,27 +251,6 @@ function farTierAndMeshesSettled(editor: IEditor): Promise<void> {
   });
 }
 
-function tileCentre(index: number): number {
-  return index * TILE_LDU + HALF_TILE_LDU;
-}
-
-function setsByTile(): ReadonlyMap<number, string> {
-  const sets = new Map<number, string>();
-  let set = 0;
-  for (let row = 0; row < GRID_TILES; row += SET_EVERY_TILES) {
-    for (let column = 0; column < GRID_TILES; column += 1) {
-      if ((row / SET_EVERY_TILES + column) % 2 !== 0) continue;
-      sets.set(row * GRID_TILES + column, SETS[set % SETS.length] ?? "");
-      set++;
-    }
-  }
-  return sets;
-}
-
-function liesInBaseplateLayer(placeable: Placeable): boolean {
-  return placeable.slabBoxes.length > 0;
-}
-
 async function startEditor(): Promise<{
   editor: IEditor;
   backend: HeadlessBackend;
@@ -359,34 +326,6 @@ function placer(editor: IEditor, backend: HeadlessBackend, clickMs: number[]) {
   };
 }
 
-function layTrack(
-  editor: IEditor,
-  backend: HeadlessBackend,
-  fromX: number,
-  toX: number,
-  z: number,
-) {
-  editor.chooseItem(TRACK_ITEM);
-  backend.aim(fromX, z);
-  editor.pointerMove(0, 0);
-  editor.dragStart(0, 0);
-  for (let x = fromX + TILE_LDU / 4; x <= toX; x += TILE_LDU / 4) {
-    backend.aim(x, z);
-    editor.dragMove(0, 0);
-  }
-  editor.dragEnd(0, 0, 0);
-}
-
-function partsOf(editor: IEditor): number {
-  const parts = new Map(editor.snapshot().catalog.map((item) => [item.id, item.parts]));
-  let total = 0;
-  const { refs, placements } = editor.dump();
-  for (let i = 0; i < placements.refId.length; i++) {
-    total += parts.get(refs[placements.refId[i] ?? 0] ?? "") ?? 0;
-  }
-  return total;
-}
-
 const loadStart = performance.now();
 const { editor, backend, catalog } = await startEditor();
 const loadMs = performance.now() - loadStart;
@@ -395,7 +334,7 @@ for (const model of [...SETS, SET_ON_BASEPLATES]) {
   const placeable = await loadCatalogItem(catalog, model);
   if (SETS.includes(model) && liesInBaseplateLayer(placeable)) baseplateLayerSets.add(model);
 }
-const sets = setsByTile();
+const sets = setsByTile(GRID_TILES);
 const clickMs: number[] = [];
 const place = placer(editor, backend, clickMs);
 const buildStart = performance.now();
@@ -439,7 +378,7 @@ for (let row = 0; row < TRACK_ROWS; row++) {
 const buildMs = performance.now() - buildStart;
 await farTierAndMeshesSettled(editor);
 const snapshot = editor.snapshot();
-const totalParts = partsOf(editor);
+const totalParts = placedPartsOf(editor);
 const placeSamples = Float64Array.from(clickMs);
 const built = digestOf([editor.dump(), observed(editor)]);
 record("build: place click (whole build)", placeSamples, 0, built);

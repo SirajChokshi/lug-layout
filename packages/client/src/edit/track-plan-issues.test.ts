@@ -15,13 +15,11 @@ import {
   type TrackChange,
 } from "@brr/domain";
 import {
-  CHUNK_LDU,
   STUD_LDU,
   attachPose16,
   chunkKey,
   chunkOf,
   composePose16,
-  mmFromLdu,
   pose16,
   zeta16,
   zeta16ToStuds,
@@ -32,6 +30,7 @@ import { Container } from "inversify";
 import { readFile } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
+import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
 import {
   heldPieces,
   latticeFrame,
@@ -42,6 +41,7 @@ import {
 import {
   catalogPieceOf,
   chainedPoses,
+  connectorPose16,
   instancesAt,
 } from "../connect/track-instances.test-support.ts";
 import { writeFullRebuild, writeTrackChange, type PlanModelSource } from "../plan/plan-producer.ts";
@@ -51,6 +51,8 @@ import { ColorTable } from "../scene/viewer-scene.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { TrackDrawing, type TrackCarrier } from "./track-drawing.ts";
 import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+
+const useTestEngine = await preloadedLayoutEngine();
 
 const kernel = await layoutKernelForTests();
 const onKernel = () => kernel;
@@ -90,6 +92,7 @@ let bundle: PartBundle;
 beforeAll(async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());
   bundle = await container
     .get(PART_BUNDLE_LOADER)
@@ -116,6 +119,7 @@ interface Room {
 function room(widthMm = 4000): Room {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  useTestEngine(container);
   const backend = new RecordingBackend();
   container.rebind(SCENE_BACKEND).toConstantValue(backend);
   const plans = container.get(PLAN_SERVICE);
@@ -240,32 +244,19 @@ function commit(at: Room, change: TrackChange): void {
 }
 
 function layFrom(at: Room, start: Pose16, partIds: ReadonlyArray<string>): TrackChange {
-  const first = at.drawing.pieceCount;
-  return {
-    lift: [],
-    lay: chainedPoses(bundle, start, partIds).map(([partId, pose], k) => ({
-      index: first + k,
-      piece: catalogIndex(partId),
-      pose,
-      yPlates: 0,
-      rise: 0,
-      layer: 0,
-      group: null,
-      color: null,
-    })),
-  };
+  return layAt(at, chainedPoses(bundle, start, partIds));
 }
 
 function lifted(change: TrackChange): TrackChange {
   return { lift: change.lay, lay: [] };
 }
 
-function planMm(ldu: number): number {
-  return Math.round(mmFromLdu(ldu - ORIGIN_CHUNK * CHUNK_LDU));
+function tenthOfAStud(ldu: number): number {
+  return Math.round((10 * ldu) / STUD_LDU) / 10;
 }
 
 function planAt(xLdu: number, zLdu: number): string {
-  return `(${planMm(xLdu)} mm, ${planMm(zLdu)} mm)`;
+  return `stud ${tenthOfAStud(xLdu)}, ${tenthOfAStud(zLdu)}`;
 }
 
 function endLabels(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<string> {
@@ -288,9 +279,7 @@ function endFacing(drawing: TrackDrawing, heading: number): Pose16 {
 }
 
 function entryOnto(end: Pose16, partId: string): Pose16 {
-  const entry = catalogPieceOf(bundle, partId).connectors[0]?.pose;
-  if (!entry) throw new Error(`${partId} has no entry`);
-  return attachPose16(entry, end);
+  return attachPose16(connectorPose16(bundle, partId, 0), end);
 }
 
 it("reports each open end of a user's model's own track and of laid track in the plan by position, follows a lay and its undo, and clears every row once a loop closes", () => {
@@ -535,12 +524,6 @@ const ENTRY = 0;
 const STRAIGHT_EXIT = 1;
 const DIVERGING_EXIT = 2;
 
-function connectorOf(partId: string, connector: number): Pose16 {
-  const pose = catalogPieceOf(bundle, partId).connectors[connector]?.pose;
-  if (!pose) throw new Error(`${partId} has no connector ${connector}`);
-  return pose;
-}
-
 function closingRun(at: Room, from: Pose16, to: Pose16): Array<readonly [string, Pose16]> {
   const { kit } = at.drawing;
   const closure = solveClosure(kit, from, to);
@@ -574,8 +557,8 @@ function throatOfBalloon(): ReadonlyArray<readonly [string, Pose16]> {
     [
       STRAIGHT,
       attachPose16(
-        connectorOf(STRAIGHT, 1),
-        composePose16(turnout, connectorOf(RIGHT_SWITCH, ENTRY)),
+        connectorPose16(bundle, STRAIGHT, 1),
+        composePose16(turnout, connectorPose16(bundle, RIGHT_SWITCH, ENTRY)),
       ),
     ],
   ];
@@ -623,8 +606,8 @@ it("reports once, as an error, a user's own model that holds a whole balloon loo
   if (!turnout) throw new Error("no switch");
   const loop = closingRun(
     at,
-    composePose16(turnout[1], connectorOf(RIGHT_SWITCH, STRAIGHT_EXIT)),
-    composePose16(turnout[1], connectorOf(RIGHT_SWITCH, DIVERGING_EXIT)),
+    composePose16(turnout[1], connectorPose16(bundle, RIGHT_SWITCH, STRAIGHT_EXIT)),
+    composePose16(turnout[1], connectorPose16(bundle, RIGHT_SWITCH, DIVERGING_EXIT)),
   );
   place(at, userModel("My balloon", [...throat, ...loop]));
 
@@ -639,9 +622,7 @@ it("reports once, as an error, a user's own model that holds a whole balloon loo
 });
 
 function connectorEnd(partId: string, pose: Pose16, connector: number): Pose16 {
-  const local = catalogPieceOf(bundle, partId).connectors[connector]?.pose;
-  if (!local) throw new Error(`${partId} has no connector ${connector}`);
-  return composePose16(pose, local);
+  return composePose16(pose, connectorPose16(bundle, partId, connector));
 }
 
 function planAtEnd(end: Pose16): string {
@@ -675,8 +656,7 @@ it("warns, rather than errs, at the end of a dead-end siding a train can run int
   const yard = checked("My loop with a siding", loopOf(2));
   const loop = loopOf(2);
   const [, switchPose] = loop[0] ?? [RIGHT_SWITCH, studPose(0n, 0n, 0)];
-  const turned = catalogPieceOf(bundle, RIGHT_SWITCH).connectors[1]?.pose;
-  if (!turned) throw new Error(`${RIGHT_SWITCH} has no straight leg`);
+  const turned = connectorPose16(bundle, RIGHT_SWITCH, STRAIGHT_EXIT);
   const second = attachPose16(turned, connectorEnd(RIGHT_SWITCH, switchPose, BRANCH));
   const forward = entryOnto(connectorEnd(RIGHT_SWITCH, second, 0), STRAIGHT);
   const reversing = entryOnto(connectorEnd(RIGHT_SWITCH, second, BRANCH), STRAIGHT);

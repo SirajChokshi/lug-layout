@@ -2,17 +2,10 @@ import type { PlacementRecordV1, RulerEndV2 } from "@brr/schema/world";
 import { describe, expect, it } from "vitest";
 import { rulerEndPoint } from "./note-state.ts";
 import { NO_SNAP_MODEL, snapRulerEnd, type SnapModel } from "./ruler-snap.ts";
+import { lcg } from "../random.test-support.ts";
 
 const REACH = 15;
 const SEPARATION = 40;
-
-function lcg(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state;
-  };
-}
 
 function placed(x: number, z: number, rot: number): PlacementRecordV1 {
   return { ref: "import:cottage", color: 4, x, z, yPlates: 2, rot };

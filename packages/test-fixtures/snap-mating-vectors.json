@@ -257,6 +257,36 @@
       "male": { "caps": 1, "slide": false, "group": "", "sections": [[7, 6, 4]] },
       "female": { "caps": 2, "slide": false, "group": "", "sections": [[0, 6, 4]] },
       "engaged": []
+    },
+    {
+      "name": "a grouped stud never enters an ungrouped receptor",
+      "male": { "caps": 1, "slide": false, "group": "token-a", "sections": [[0, 6, 4]] },
+      "female": { "caps": 2, "slide": false, "group": "", "sections": [[0, 6, 4]] },
+      "engaged": []
+    },
+    {
+      "name": "an ungrouped zero-length face never meets a stud receptor",
+      "male": { "caps": 0, "slide": false, "group": "", "sections": [[0, 0, 0]] },
+      "female": { "caps": 2, "slide": false, "group": "", "sections": [[0, 6, 4]] },
+      "engaged": []
+    },
+    {
+      "name": "a finger never seats in a gap a sixteenth narrower",
+      "male": { "caps": 0, "slide": false, "group": "", "sections": [[5, 0, 8]] },
+      "female": { "caps": 0, "slide": false, "group": "", "sections": [[6, 0, 7.9375]] },
+      "engaged": []
+    },
+    {
+      "name": "ungrouped fingers that state equal radii mate",
+      "male": { "caps": 0, "slide": false, "group": "", "sections": [[5, 1.5, 8]] },
+      "female": { "caps": 0, "slide": false, "group": "", "sections": [[6, 1.5, 8]] },
+      "engaged": [[0, 0]]
+    },
+    {
+      "name": "ungrouped fingers mate where the finger leaves its radius unstated",
+      "male": { "caps": 0, "slide": false, "group": "", "sections": [[5, 0, 8]] },
+      "female": { "caps": 0, "slide": false, "group": "", "sections": [[6, 1.5, 8]] },
+      "engaged": [[0, 0]]
     }
   ]
 }

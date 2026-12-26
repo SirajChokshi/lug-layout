@@ -1,28 +1,32 @@
 import { MM_PER_STUD } from "@brr/math";
 
 const ISO_5455_MANTISSAS = [1, 2, 5] as const;
+const SCALE_RULER_MANTISSAS = [2.5, 7.5] as const;
 const DECADE = 10;
 const LARGEST_DENOMINATOR = 10_000;
 
-function isoDenominators(): ReadonlyArray<number> {
+function sheetDenominators(): ReadonlyArray<number> {
+  const mantissas = [...ISO_5455_MANTISSAS, ...SCALE_RULER_MANTISSAS].toSorted((a, b) => a - b);
   const denominators: number[] = [];
   for (let decade = 1; decade <= LARGEST_DENOMINATOR; decade *= DECADE) {
-    for (const mantissa of ISO_5455_MANTISSAS) {
+    for (const mantissa of mantissas) {
       const denominator = mantissa * decade;
-      if (denominator <= LARGEST_DENOMINATOR) denominators.push(denominator);
+      if (Number.isInteger(denominator) && denominator <= LARGEST_DENOMINATOR) {
+        denominators.push(denominator);
+      }
     }
   }
   return denominators;
 }
 
-export const ISO_SCALE_DENOMINATORS: ReadonlyArray<number> = isoDenominators();
+export const SHEET_SCALE_DENOMINATORS: ReadonlyArray<number> = sheetDenominators();
 
-export const TILED_SCALE_DENOMINATORS: ReadonlyArray<number> = ISO_SCALE_DENOMINATORS.filter(
+export const TILED_SCALE_DENOMINATORS: ReadonlyArray<number> = SHEET_SCALE_DENOMINATORS.filter(
   (denominator) => denominator <= 100,
 );
 
 export function largestFittingScale(fits: (denominator: number) => boolean): number {
-  for (const denominator of ISO_SCALE_DENOMINATORS) {
+  for (const denominator of SHEET_SCALE_DENOMINATORS) {
     if (fits(denominator)) return denominator;
   }
   return LARGEST_DENOMINATOR;

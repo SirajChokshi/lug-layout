@@ -2,15 +2,18 @@ import {
   canvasKey,
   type CanvasCue,
   type EditorSnapshot,
+  type IBuilderColours,
   type IPlanTrackHeights,
   type ShellMode,
 } from "@brr/client";
+import { BuilderKey, useBuilderKey } from "./builder-key.tsx";
 import { TrackHeightKey, useTrackHeightKey } from "./track-height-key.tsx";
 
 interface CanvasKeyProps {
   readonly snapshot: EditorSnapshot;
   readonly shellMode: ShellMode;
   readonly trackHeights: IPlanTrackHeights;
+  readonly builderColours: IBuilderColours;
 }
 
 type GlyphLayer = "ink" | "paint";
@@ -69,10 +72,11 @@ export function CueGlyph({ cue }: { readonly cue: CanvasCue }) {
   );
 }
 
-export function CanvasKey({ snapshot, shellMode, trackHeights }: CanvasKeyProps) {
+export function CanvasKey({ snapshot, shellMode, trackHeights, builderColours }: CanvasKeyProps) {
   const groups = canvasKey(snapshot, shellMode);
   const heights = useTrackHeightKey(trackHeights);
-  if (groups.length === 0 && !heights) return null;
+  const builders = useBuilderKey(builderColours);
+  if (groups.length === 0 && !heights && !builders) return null;
   return (
     <details className="canvas-key">
       <summary>Key</summary>
@@ -89,6 +93,7 @@ export function CanvasKey({ snapshot, shellMode, trackHeights }: CanvasKeyProps)
           </ul>
         </section>
       ))}
+      {builders && <BuilderKey view={builders} />}
       {heights && <TrackHeightKey view={heights} />}
     </details>
   );
