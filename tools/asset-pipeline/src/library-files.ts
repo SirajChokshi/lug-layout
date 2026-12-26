@@ -1,5 +1,6 @@
 import { LIBRARY_FILES_FORMAT, type GithubMirror, type LibraryFilesFile } from "@brr/schema/bundle";
 import { readTarGz } from "./catalog/tar.ts";
+import { byCodePoints } from "./code-point-order.ts";
 
 const LISTED_DIRECTORIES = ["parts/", "p/"] as const;
 const LISTED_EXTENSION = ".dat";
@@ -18,10 +19,10 @@ function isListed(path: string): boolean {
   );
 }
 
-export async function readLibraryFiles(
+export async function readLibraryPaths(
   archivePath: string,
   source: GithubMirror,
-): Promise<LibraryFilesFile> {
+): Promise<ReadonlyArray<string>> {
   const files: string[] = [];
   await readTarGz(
     archivePath,
@@ -35,9 +36,22 @@ export async function readLibraryFiles(
   if (files.length === 0) {
     throw new Error(`${archivePath} has no .dat files under parts/ or p/ in ${source.root}/`);
   }
+  return files.toSorted();
+}
+
+export function libraryFilesFile(
+  source: GithubMirror,
+  files: ReadonlyArray<string>,
+  texts: ReadonlyMap<string, Uint8Array>,
+): LibraryFilesFile {
   return {
     format: LIBRARY_FILES_FORMAT,
     source,
-    files: files.toSorted(),
+    files,
+    texts: Object.fromEntries(
+      [...texts]
+        .toSorted(([a], [b]) => byCodePoints(a, b))
+        .map(([path, bytes]) => [path, new TextDecoder().decode(bytes)]),
+    ),
   };
 }
