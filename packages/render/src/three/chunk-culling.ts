@@ -99,22 +99,36 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
   private insideChunks = 0;
   private insideLive = false;
   private drawn = EVERYTHING;
+  private parts: DrawnParts | undefined;
+  private readonly partsByCamera: ReadonlyArray<DrawnParts>;
   private readonly frustum = new Frustum();
   private readonly viewProjection = new Matrix4();
 
-  constructor(private readonly parts: DrawnParts) {
+  constructor(...partsByCamera: ReadonlyArray<DrawnParts>) {
     super();
+    this.partsByCamera = partsByCamera;
   }
 
   override begin(camera: Camera, renderContext: unknown): void {
     super.begin(camera, renderContext);
-    this.drawn = this.parts.drawnFor(camera);
+    this.chooseParts(camera);
     this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(
       this.viewProjection,
       camera.coordinateSystem,
       camera.reversedDepth,
     );
+  }
+
+  private chooseParts(camera: Camera): void {
+    this.drawn = EVERYTHING;
+    for (let i = 0; i < this.partsByCamera.length; i++) {
+      const parts = this.partsByCamera[i];
+      const drawn = parts?.drawnFor(camera) ?? EVERYTHING;
+      if (drawn === EVERYTHING) continue;
+      this.parts = parts;
+      this.drawn = drawn;
+    }
   }
 
   override isCulled(object: Object3D, camera: Camera): boolean {
@@ -129,7 +143,7 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
     clippingContext: ClippingContext,
   ): void {
     if (this.leavesOut(object)) return;
-    const live = object === this.parts.live;
+    const live = this.drawn !== EVERYTHING && this.parts?.isLive(object) === true;
     if (live) this.insideLive = true;
     const where = object instanceof ChunkGroup ? this.placeOf(object, camera) : CROSSING;
     if (where === OUTSIDE) return;
@@ -168,9 +182,11 @@ export class ChunkCullingPipeline extends StandardDrawingPipeline {
   }
 
   private leavesOut(object: Object3D): boolean {
-    if (this.drawn === STILL || this.drawn === STILL_OPAQUE) return object === this.parts.live;
+    const { parts } = this;
+    if (this.drawn === EVERYTHING || !parts) return false;
+    if (this.drawn === STILL || this.drawn === STILL_OPAQUE) return parts.isLive(object);
     if (this.drawn !== LIVE || this.insideLive) return false;
-    return !(object instanceof Light) && !this.parts.leadsToLive(object);
+    return !(object instanceof Light) && !parts.leadsToLive(object);
   }
 
   private placeOf(group: ChunkGroup, camera: Camera): number {

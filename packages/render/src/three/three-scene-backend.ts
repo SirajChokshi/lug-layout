@@ -108,7 +108,7 @@ import {
 import { CHUNK_LDU, PLATE_LDU, STUD_LDU, chunkOfAt } from "@brr/math";
 import { CUE_HOVER_SRGB, PLAN_TABLE_RIM_SRGB } from "../design-tokens.ts";
 import { ChunkCullingPipeline, ChunkGroup } from "./chunk-culling.ts";
-import { DrawnParts } from "./drawn-parts.ts";
+import { DrawnParts, ShadowCasters, VehicleGroup } from "./drawn-parts.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
@@ -238,6 +238,7 @@ import {
   ShadowFit,
 } from "./shadow-fit.ts";
 import { sampleShadowsOnlyWhileShown } from "./shown-shadows.ts";
+import { StillShadowNode } from "./still-shadow-node.ts";
 import { StudBasisTable } from "./stud-basis-table.ts";
 import { STUD_FLAT_PITCH_PX, STUD_PITCH_LDU } from "./stud-detail.ts";
 import { StudMesh, studGeometry } from "./stud-mesh.ts";
@@ -1489,6 +1490,8 @@ function collapseMatrix(matrices: Float32Array, n: number): void {
 const VEHICLE_EULER_ORDER = "YZX";
 const NO_TRACK_JOINS: ReadonlyArray<TrackJoinMarker> = [];
 
+const NEVER_MOVED = -1;
+
 class VehicleRecord {
   x = 0;
   y = 0;
@@ -1496,9 +1499,10 @@ class VehicleRecord {
   yaw = 0;
   pitch = 0;
   roll = 0;
+  movedBeforeShadowDraw = NEVER_MOVED;
 
   constructor(
-    readonly group: Group,
+    readonly group: VehicleGroup,
     readonly body: ChunkRecord,
   ) {}
 }
@@ -1715,6 +1719,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private shadowsOn = false;
   private shadowStale = true;
   private restShadowsStale = false;
+  private movingShadowsStale = false;
+  private vehiclesMove = false;
+  private shadowDraw = 0;
+  private readonly shadowCasters = new ShadowCasters(
+    this.sun.shadow.camera,
+    this.vehicleHolders.group,
+  );
+  private readonly sunShadow = new StillShadowNode(this.sun, this.shadowCasters);
   private shadowFitStale = true;
   private shadowFitSettled = false;
   private viewMoved = false;
@@ -2323,7 +2335,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.blockerStrokes.setPixelRatio(config.pixelRatio);
     this.ghostStrokes.setPixelRatio(config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
-    renderer.drawingPipeline = new ChunkCullingPipeline(this.drawnParts);
+    renderer.drawingPipeline = new ChunkCullingPipeline(this.drawnParts, this.shadowCasters);
     this.renderer = renderer;
     this.ground.limitUnderlay(gpuTextureLimit(renderer));
     config.canvas.ownerDocument.defaultView?.addEventListener("pagehide", (event) => {
@@ -2397,6 +2409,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     renderer.shadowMap.enabled = true;
     sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     sun.shadow.autoUpdate = false;
+    sun.shadow.shadowNode = this.sunShadow;
     sampleShadowsOnlyWhileShown(sun.shadow);
     this.shadowsOn = look.shadows && !software;
     sun.castShadow = this.shadowsOn;
@@ -2424,10 +2437,24 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private refreshShadows(): void {
     this.fitShadows();
     if (this.restShadowsStale && !this.viewMoved) this.staleShadows();
-    if (!this.shadowStale || !this.shadowsOn) return;
+    if (!this.shadowsOn || (!this.shadowStale && !this.movingShadowsStale)) return;
+    if (this.shadowStale) {
+      this.sortMovingVehicles();
+      this.restShadowsStale = false;
+    }
+    this.sunShadow.drawNext(this.shadowStale, this.vehiclesMove);
     this.sun.shadow.needsUpdate = true;
     this.shadowStale = false;
-    this.restShadowsStale = false;
+    this.movingShadowsStale = false;
+    this.shadowDraw++;
+  }
+
+  private sortMovingVehicles(): void {
+    this.vehiclesMove = false;
+    for (const { group, movedBeforeShadowDraw } of this.vehicles.values()) {
+      group.moves = movedBeforeShadowDraw === this.shadowDraw;
+      this.vehiclesMove ||= group.moves;
+    }
   }
 
   private fitShadows(): void {
@@ -3061,7 +3088,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     body.applyTier(TIER_NEAR, true);
     this.inheritHolds(body, replaced);
     this.syncNeeds(body);
-    const group = new Group();
+    const group = new VehicleGroup();
     group.add(body.group);
     const record = new VehicleRecord(group, body);
     this.vehicles.set(vehicle, record);
@@ -3098,13 +3125,19 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.yaw = yaw;
     record.pitch = pitch;
     record.roll = roll;
+    record.movedBeforeShadowDraw = this.shadowDraw;
     this.placeVehicle(record);
     this.showVehicleOnLevel(record);
   }
 
+  private staleVehicleShadow({ group }: VehicleRecord): void {
+    if (group.moves) this.movingShadowsStale = true;
+    else this.staleShadows();
+  }
+
   private placeVehicle(record: VehicleRecord): void {
     this.positionVehicle(record);
-    this.staleShadows();
+    this.staleVehicleShadow(record);
   }
 
   private positionVehicle(record: VehicleRecord): void {
@@ -3144,7 +3177,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.vehicleHolders.remove(existing.group);
     existing.body.dispose();
     this.vehicles.delete(vehicle);
-    this.staleShadows();
+    this.staleVehicleShadow(existing);
   }
 
   deleteChunk(key: number): void {
