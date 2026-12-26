@@ -277,7 +277,7 @@ import {
 } from "./track-support.ts";
 import { rectMeetsRings, rectMeetsSection } from "./track-studs.ts";
 import { rayRingLayerHit, type LevelHold } from "./placed-chunks.ts";
-import { writeChunkSquares } from "./plan-reach.ts";
+import { PlanReach, writeChunkSquares } from "./plan-reach.ts";
 import {
   BandTable,
   EXACT_BODY,
@@ -523,6 +523,12 @@ const SUPPORT_KEPT: SupportAfter = { kind: "kept" };
 const SUPPORT_PENDING: SupportAfter = { kind: "pending" };
 const LEVEL_HELD = 1;
 const LEVEL_UNMEASURED = 2;
+
+interface WholeReach {
+  readonly version: number;
+  readonly support: TrackSupport;
+  readonly reach: PlanReach;
+}
 
 function builtBand(bands: ReadonlyMap<number, LayingBand>, yPlates: number): LayingBand {
   const band = bands.get(yPlates);
@@ -2109,6 +2115,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly placements = new TrackPlacements();
   private readonly placementEnds = new PlacementEnds();
   private readonly placementBands = new PlacementBands((entry) => this.measureBand(entry));
+  private wholeReach: WholeReach | null = null;
   private readonly supportReach = new SupportReach((entry, support) =>
     this.measureReach(entry, support),
   );
@@ -4632,6 +4639,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       bands.set(yPlates, this.bands.reaching(yPlates, yPlates, Float64Array.from(reach)));
     }
     return bands;
+  }
+
+  supportReaches(box: WorldBox): boolean {
+    const support = this.support;
+    if (!support) return true;
+    let whole = this.wholeReach;
+    if (!whole || whole.version !== this.changes || whole.support !== support) {
+      const boxes: number[] = [];
+      for (let p = 0; p < this.combined.count; p++) {
+        const reach = this.supportReach.of(this.placements.at(p), support);
+        if (reach) for (const edge of reach) boxes.push(edge);
+      }
+      whole = { version: this.changes, support, reach: PlanReach.of(Float64Array.from(boxes)) };
+      this.wholeReach = whole;
+    }
+    return whole.reach.reaches(box);
   }
 
   private endHeightsOf(p: number): ReadonlyArray<number> {

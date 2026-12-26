@@ -290,6 +290,7 @@ export interface ITrackWorld extends PlanTrackSource {
   modelCounts(): ModelTrackCounts;
   playRails(): PlayRails;
   invalidateObstacles(): void;
+  modelsAdded(added: ReadonlyArray<PlacedModel>): void;
   setObstacles(): void;
   ensureObstacles(): void;
   measureSupport(): void;
@@ -313,6 +314,15 @@ export interface ITrackWorld extends PlanTrackSource {
   routes(): ReadonlyArray<TrackRouteView>;
   openEnds(): ReadonlyArray<TrackEndView>;
   closedCircuits(): number;
+}
+
+interface MeasuredSupport {
+  readonly track: TrackDrawing;
+  readonly version: number;
+  readonly support: TrackSupport | null;
+  layout: number;
+  readonly bottom: number;
+  readonly top: number;
 }
 
 export const NOTHING_REBUILT: RebuildReport = { chunks: 0, instances: 0, studs: 0 };
@@ -404,6 +414,7 @@ export class TrackWorld implements ITrackWorld {
   private layoutVersion = 0;
   private obstaclesVersion = -1;
   private trackSupport: TrackSupport | null = null;
+  private supportMeasured: MeasuredSupport | null = null;
   private supportLoading = false;
   private unsupportedTrack: ReadonlyArray<UnsupportedPiece> | null = null;
   private supportVerdicts: UnsupportedTrack = ALL_HELD_TRACK;
@@ -1161,6 +1172,19 @@ export class TrackWorld implements ITrackWorld {
     this.layoutVersion++;
   }
 
+  modelsAdded(added: ReadonlyArray<PlacedModel>): void {
+    const measured = this.supportMeasured;
+    const track = this.track;
+    const current = measured !== null && measured.layout === this.layoutVersion;
+    this.layoutVersion++;
+    if (!current || !track) return;
+    const clear = added.every(
+      (model) =>
+        model.carried === null && !model.placeable.studsPending && !track.supportReaches(model.box),
+    );
+    if (clear) measured.layout = this.layoutVersion;
+  }
+
   setObstacles(): void {
     const drawing = this.track;
     if (!drawing) return;
@@ -1176,8 +1200,23 @@ export class TrackWorld implements ITrackWorld {
     const track = this.track;
     if (!track) return;
     if (track.pieceCount + this.heldTrackModels.length > 0) this.ensureObstacles();
+    const [bottom, top] = track.verticalRange();
+    const support = this.trackSupport;
+    const layout = this.layoutVersion;
+    const last = this.supportMeasured;
+    if (
+      last !== null &&
+      last.track === track &&
+      last.version === track.version &&
+      last.support === support &&
+      last.layout === layout &&
+      last.bottom === bottom &&
+      last.top === top
+    ) {
+      return;
+    }
     const { unsupported, unmeasured } = track.supportVerdicts();
-    const measured = this.trackSupport !== null && unmeasured.length === 0;
+    const measured = support !== null && unmeasured.length === 0;
     this.unsupportedTrack = measured ? unsupported : null;
     const notHeld = this.splitByOwner(unsupported.map(({ piece }) => piece));
     const notMeasured = this.splitByOwner(unmeasured);
@@ -1185,6 +1224,7 @@ export class TrackWorld implements ITrackWorld {
       laid: { notHeld: notHeld.laid, unmeasured: notMeasured.laid },
       carriers: { notHeld: notHeld.carriers, unmeasured: notMeasured.carriers },
     };
+    this.supportMeasured = { track, version: track.version, support, layout, bottom, top };
   }
 
   private splitByOwner(pieces: ReadonlyArray<number>): TrackOwners {
@@ -1378,6 +1418,7 @@ export class TrackWorld implements ITrackWorld {
     this.exactLayers.clear();
     this.unsupportedTrack = null;
     this.supportVerdicts = ALL_HELD_TRACK;
+    this.supportMeasured = null;
     this.lowTrack = null;
   }
 
