@@ -2,6 +2,7 @@ import { runJudge } from "../edit/run-frame-judge.ts";
 import type { RealSetMatch } from "@brr/schema/bundle";
 import {
   lowestFreeName,
+  locationText,
   PLAN_NOUN,
   BOX_MAX_X,
   BOX_MAX_Y,
@@ -223,6 +224,8 @@ export interface IPlanService {
   sandboxIssues(): ReadonlyArray<PlanIssue>;
   placementCount(): number;
   placements(): PlanPlacementsView;
+  location(x: number, z: number, planId?: string): string;
+  locatedLabel(row: number, planId?: string): string;
   materialize(): PlanStateDump;
   apply(delta: PlanDelta): void;
   setUnsupported(
@@ -680,7 +683,7 @@ export class PlanService implements IPlanService {
       sourceOf: (row) => rows.source[row] ?? -1,
       refOf: (row) => rows.refOf(row),
       nameOf: (row) => rows.nameOf(row),
-      labelOf: (row) => rows.labelOf(row),
+      labelOf: (row) => this.locatedLabel(row),
       keyOf: (row) => rows.keyOf(row),
       minX: (row) => this.edge(row, BOX_MIN_X, "minX"),
       minY: (row) => this.edge(row, BOX_MIN_Y, "minY"),
@@ -820,7 +823,8 @@ export class PlanService implements IPlanService {
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
       if (!this.evaluation.isInside(index, row)) continue;
       const realSet = lookup(rows.refOf(row));
-      if (realSet !== null) sets.push({ key: rows.keyOf(row), label: rows.labelOf(row), realSet });
+      if (realSet !== null)
+        sets.push({ key: rows.keyOf(row), label: this.locatedLabel(row, planId), realSet });
     }
     this.realSetsRead = sets;
     this.realSetsReadFor = lookup;
@@ -900,6 +904,24 @@ export class PlanService implements IPlanService {
     return this.view;
   }
 
+  private locationRegions(planId?: string): ReadonlyArray<PlanRegion> {
+    const chosen = planId === undefined ? undefined : this.regions.find((r) => r.id === planId);
+    if (chosen !== undefined) return [chosen];
+    const active = this.regions.find((r) => r.id === this.active);
+    return active === undefined || this.regions[0] === active
+      ? this.regions
+      : [active, ...this.regions.filter((r) => r !== active)];
+  }
+
+  location(x: number, z: number, planId?: string): string {
+    const rows = this.evaluation.rows;
+    return locationText(x, z, this.locationRegions(planId), (px, pz) => rows.moduleAt(px, pz));
+  }
+
+  locatedLabel(row: number, planId?: string): string {
+    return this.evaluation.rows.locatedLabelOf(row, this.locationRegions(planId));
+  }
+
   materialize(): PlanStateDump {
     const evaluation = this.evaluation;
     const rows = evaluation.rows;
@@ -908,7 +930,7 @@ export class PlanService implements IPlanService {
       placements.push({
         key: rows.keyOf(row),
         ref: rows.refOf(row),
-        label: rows.labelOf(row),
+        label: this.locatedLabel(row),
         box: this.boxOf(row),
       });
     }

@@ -12786,7 +12786,7 @@ it("keeps a user's layout pieces off the stud grid exactly where the file puts t
   expect(notice).toMatchObject({
     status: "held",
     reason:
-      "Kept as authored, off the stud grid: platform.ldr by 10 LDU in x and 10 LDU in z; lamp.ldr by 5 LDU in z.",
+      "Kept as authored, off the stud grid: platform.ldr by 0.5 studs across and 0.5 studs front to back; lamp.ldr by 0.25 studs front to back.",
   });
   expect(
     shards.flatMap((shard, i) => {
@@ -12841,7 +12841,7 @@ it("keeps layout pieces that share a seat offset, and one whose seat offset diff
   expect(notice).toMatchObject({
     status: "held",
     reason:
-      "Kept as authored, off the stud grid: hut.ldr by 10 LDU in x and 10 LDU in z; lamp.ldr by 0.375 LDU in x and 5 LDU in z.",
+      "Kept as authored, off the stud grid: hut.ldr by 0.5 studs across and 0.5 studs front to back; lamp.ldr by 0.0187 studs across and 0.25 studs front to back.",
   });
   expect({ ...saving.editor.snapshot(), refusedClicks: saving.editor.refusedClicks }).toMatchObject(
     { placements: 3, refusedClicks: 0 },
@@ -12852,7 +12852,7 @@ it("keeps layout pieces that share a seat offset, and one whose seat offset diff
 
 const MY_FRACTION_YARD = new URL("../../../import/test-data/my-fraction-yard.mpd", import.meta.url);
 const FRACTION_YARD_KEPT =
-  "Kept as authored, off the stud grid: shed.ldr by 0.5 LDU in x; sign.ldr by 0.4375 LDU in z; bench.ldr by 10 LDU in x and 10 LDU in z.";
+  "Kept as authored, off the stud grid: shed.ldr by 0.025 studs across; sign.ldr by 0.0219 studs front to back; bench.ldr by 0.5 studs across and 0.5 studs front to back.";
 const FRACTION_YARD_AS_AUTHORED = [
   "1 0 0 0 1 0 0 0 1 at 0 0 0",
   "1 0 0 0 1 0 0 0 1 at 10 24 -10",
@@ -12893,7 +12893,7 @@ it("keeps layout pieces authored between whole LDU at their exact offsets from t
     { placements: 5, refusedClicks: 0 },
   );
   expect(shownNotice(reopened.editor)).toBe(
-    '"World 1" opened as a world: Kept as authored, off the stud grid: sign.ldr by 0.4375 LDU in z; shed.ldr by 0.5 LDU in x; bench.ldr by 10 LDU in x and 10 LDU in z.',
+    '"World 1" opened as a world: Kept as authored, off the stud grid: sign.ldr by 0.0219 studs front to back; shed.ldr by 0.025 studs across; bench.ldr by 0.5 studs across and 0.5 studs front to back.',
   );
 
   expect(placedPartFrames(reopened.editor, reopened.catalog)).toEqual(FRACTION_YARD_AS_AUTHORED);
@@ -12940,7 +12940,7 @@ it("saves the compiler's off-grid offset with a layout piece and names that offs
   expect(member).toMatchObject({ offGrid: SHED_OFF_GRID });
   expect(storedShed?.offGrid).toEqual(member && member.kind !== "out" ? member.offGrid : null);
   expect(storedShed?.rot).toBe(QUARTER_TURN);
-  expect(shownNotice(reopened.editor)).toContain("shed.ldr by 0.5 LDU in z");
+  expect(shownNotice(reopened.editor)).toContain("shed.ldr by 0.025 studs front to back");
 }, 240_000);
 
 const MY_LOOSE_YARD = [
@@ -13459,11 +13459,12 @@ it.each([
   {
     file: "my-mixed-yard.mpd",
     reason:
-      "Kept as authored, off the stud grid: base.ldr by 5 LDU in x and 5 LDU in z; post.ldr by 5 LDU in x and 2 LDU in z; post.ldr (2) · Screening worker 2 by 4.5 LDU in x and 5 LDU in z.",
+      "Kept as authored, off the stud grid: base.ldr by 0.25 studs across and 0.25 studs front to back; post.ldr by 0.25 studs across and 0.1 studs front to back; post.ldr (2) · Screening worker 2 by 0.225 studs across and 0.25 studs front to back.",
   },
   {
     file: "my-turned-yard.mpd",
-    reason: "Kept as authored, off the stud grid: shed.ldr by 5.8579 LDU in x and 5.8579 LDU in z.",
+    reason:
+      "Kept as authored, off the stud grid: shed.ldr by 0.2929 studs across and 0.2929 studs front to back.",
   },
   {
     file: "my-sunken-yard.mpd",
@@ -13531,7 +13532,7 @@ it("keeps a layout piece turned 45° from the anchor where the file puts it, and
   expect(editor.snapshot().modelImport).toMatchObject({
     status: "held",
     reason:
-      "Kept as authored, off the stud grid: shed.ldr by 5.8579 LDU in x and 5.8579 LDU in z. Left out: sign.ldr: it has only comments, no parts.",
+      "Kept as authored, off the stud grid: shed.ldr by 0.2929 studs across and 0.2929 studs front to back. Left out: sign.ldr: it has only comments, no parts.",
   });
 }, 240_000);
 
@@ -13571,13 +13572,13 @@ it("says which placements sit off the stud grid when a world opens from storage 
     opened: {
       placed: [`${BASEPLATE} 0,0 y0`, `${BASEPLATE} 650,30 y0`],
       shown:
-        '"Off grid" opened as a world: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 10 LDU in x and 10 LDU in z.',
+        '"Off grid" opened as a world: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 0.5 studs across and 0.5 studs front to back.',
     },
     openedOnGrid: { placed: [`${BASEPLATE} 0,0 y0`], shown: null },
     imported: {
       placed: [`${BASEPLATE} 10,30 y0`],
       shown:
-        '"World 1" opened as a world: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 10 LDU in x and 10 LDU in z.',
+        '"World 1" opened as a world: Kept as authored, off the stud grid: 3811 Baseplate 32 x 32, Green by 0.5 studs across and 0.5 studs front to back.',
     },
   });
 }, 120_000);

@@ -339,7 +339,13 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(HOTBAR_STORE).to(LocalStorageHotbarStore).inSingletonScope();
   bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
-  bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
+  bind(OUTCOMES)
+    .toDynamicValue((context) => {
+      const outcomes = new OutcomeChannel();
+      outcomes.describeLocationsWith((x, z) => context.get(PLAN_SERVICE).location(x, z));
+      return outcomes;
+    })
+    .inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
   bind(LIBRARY_PART_INDEX_SOURCE).to(LibraryPartIndexSource).inSingletonScope();

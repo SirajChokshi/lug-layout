@@ -1,4 +1,4 @@
-import { mmFromLdu, STUD_LDU, ZETA16_ORDER } from "@brr/math";
+import { mmFromLdu, ZETA16_ORDER } from "@brr/math";
 import { PART_SUBJECT, type Reason, type Subject } from "@brr/schema/outcome";
 import { comparePieceBoxes } from "@brr/schema/world";
 import type { TrackEndPoint } from "./marked-ends.ts";
@@ -9,7 +9,8 @@ import {
   type PlanRegion,
   type PlanTable,
 } from "./plan-region.ts";
-import { placementLabel } from "./plan-rows.ts";
+import { locatedLabel, locationText, type LocationArea } from "./location-text.ts";
+import { LABEL_AT, NO_ROW, placementLabel, type PlanRows } from "./plan-rows.ts";
 import { BOX_STRIDE, type PlacementKey, type PlanIssue } from "./plan-rules.ts";
 import { WORLD_ORIGIN_REGION } from "./sandbox-region.ts";
 import { roomFloat64, roomInt32, roomUint8 } from "./typed-array-room.ts";
@@ -39,7 +40,6 @@ const INITIAL_ISSUES = 8;
 const INITIAL_OWNERS = 8;
 const DEGREES_PER_STEP = 360 / ZETA16_ORDER;
 const TWO_ENDS = 2;
-const TENTHS = 10;
 
 export class TrackIssueRows {
   count = 0;
@@ -195,23 +195,53 @@ export class TrackIssueRows {
   }
 }
 
-function ownerLabel(rows: TrackIssueRows, owner: number): string {
-  return placementLabel(
-    rows.ownerLabelKind[owner] ?? 0,
-    rows.ownerLabelBase[owner] ?? "",
-    rows.ownerLabelA[owner] ?? 0,
-    rows.ownerLabelB[owner] ?? 0,
+function ownerLabel(
+  rows: TrackIssueRows,
+  owner: number,
+  region: PlanRegion,
+  planRows: PlanRows | null,
+  pointOnly: boolean,
+): string {
+  const kind = rows.ownerLabelKind[owner] ?? 0;
+  const base = rows.ownerLabelBase[owner] ?? "";
+  if (kind !== LABEL_AT) {
+    return placementLabel(kind, base, rows.ownerLabelA[owner] ?? 0);
+  }
+  if (pointOnly) return base;
+  const area = ownerArea(rows, owner);
+  const visible = Number.isFinite(area.minX) && Number.isFinite(area.minZ);
+  const x = visible ? area.minX : (rows.ownerLabelA[owner] ?? 0);
+  const z = visible ? area.minZ : (rows.ownerLabelB[owner] ?? 0);
+  const bottom = rows.ownerBox[owner * BOX_STRIDE + 1] ?? Number.NaN;
+  return locatedLabel(
+    base,
+    locationText(x, z, [region], (px, pz) =>
+      planRows === null
+        ? null
+        : planRows.moduleAt(
+            px,
+            pz,
+            NO_ROW,
+            Number.isFinite(bottom) ? bottom : Number.NEGATIVE_INFINITY,
+          ),
+    ),
   );
+}
+
+function ownerArea(rows: TrackIssueRows, owner: number): LocationArea {
+  const at = owner * BOX_STRIDE;
+  return {
+    name: rows.ownerLabelBase[owner] ?? "",
+    minX: rows.ownerBox[at] ?? Number.NaN,
+    minZ: rows.ownerBox[at + 2] ?? Number.NaN,
+    maxX: rows.ownerBox[at + 3] ?? Number.NaN,
+    maxZ: rows.ownerBox[at + 5] ?? Number.NaN,
+  };
 }
 
 function listed(names: ReadonlyArray<string>): string {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
-}
-
-export function studPointText(x: number, z: number): string {
-  const [studX, studZ] = [x, z].map((ldu) => Math.round((ldu / STUD_LDU) * TENTHS) / TENTHS);
-  return `stud ${studX}, ${studZ}`;
 }
 
 function ownerBox(rows: TrackIssueRows, owner: number): PieceBox {
@@ -319,9 +349,9 @@ function unjoinedMessage(
 ): string {
   if (ends === TWO_ENDS && offset !== NO_HEADING_OFFSET) {
     const who = names.length === 1 ? `Two ends of ${names[0] ?? ""}` : listed(names);
-    return `${who} meet ${offset * DEGREES_PER_STEP}° off at ${at}`;
+    return `${who} meet ${offset * DEGREES_PER_STEP}° off ${at}`;
   }
-  return `${ends} ends of ${listed(names)} meet at ${at}`;
+  return `${ends} ends of ${listed(names)} meet ${at}`;
 }
 
 export function trackIssue(
@@ -329,24 +359,47 @@ export function trackIssue(
   rows: TrackIssueRows,
   issue: number,
   isolated = false,
+  planRows: PlanRows | null = null,
 ): PlanIssue {
   const first = rows.ownerStart[issue] ?? 0;
   const last = rows.ownerStart[issue + 1] ?? 0;
   const placements: PlacementKey[] = [];
   const names: string[] = [];
   const owners: Subject[] = [];
+  const kind = rows.kind[issue];
+  const pointOnly =
+    kind !== TRACK_UNVERIFIED && kind !== TRACK_LAID_UNVERIFIED && kind !== TRACK_UNIDENTIFIED;
   for (let owner = first; owner < last; owner++) {
     const placement = {
       chunkKey: rows.ownerChunkKey[owner] ?? 0,
       slot: rows.ownerSlot[owner] ?? 0,
     };
-    const name = ownerLabel(rows, owner);
+    const name = ownerLabel(rows, owner, region, planRows, pointOnly);
     placements.push(placement);
     names.push(name);
     owners.push(ownerSubject(placement, name));
   }
-  const at = studPointText(rows.x[issue] ?? 0, rows.z[issue] ?? 0);
-  const kind = rows.kind[issue];
+  const x = rows.x[issue] ?? 0;
+  const z = rows.z[issue] ?? 0;
+  const at = pointOnly
+    ? locationText(x, z, [region], (px, pz) => {
+        const module = planRows?.moduleAt(px, pz) ?? null;
+        if (
+          module !== null &&
+          px >= module.minX &&
+          px <= module.maxX &&
+          pz >= module.minZ &&
+          pz <= module.maxZ
+        ) {
+          return module;
+        }
+        if (first < last) {
+          const own = ownerArea(rows, first);
+          if (px >= own.minX && px <= own.maxX && pz >= own.minZ && pz <= own.maxZ) return own;
+        }
+        return module;
+      })
+    : "";
   const fit = {
     overhangMm: 0,
     overhangShownMm: 0,
@@ -360,7 +413,7 @@ export function trackIssue(
         rule: "trackOpenEnd",
         severity: "error",
         placements,
-        message: `Open end at ${at} on ${listed(names)}`,
+        message: `Open end of ${listed(names)} ${at}`,
         ...fit,
         end: endPoint(rows, issue),
       };
@@ -369,7 +422,7 @@ export function trackIssue(
         rule: "trackOpenEnd",
         severity: "warning",
         placements,
-        message: `Dead-end siding at ${at} on ${listed(names)}`,
+        message: `Dead-end siding of ${listed(names)} ${at}`,
         ...fit,
         end: endPoint(rows, issue),
       };

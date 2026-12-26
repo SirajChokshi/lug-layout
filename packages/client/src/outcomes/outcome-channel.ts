@@ -1,6 +1,7 @@
 import { refusedOutcome, unchangedOutcome, type Outcome, type Reason } from "@brr/schema/outcome";
 import { injectable } from "inversify";
 import { outcomeText, type OutcomeAction, type OutcomeText } from "./outcome-text.ts";
+import type { LocationFormatter } from "./reason-text.ts";
 
 export type OutcomeSurface = "canvas" | "document";
 
@@ -13,6 +14,7 @@ export interface ReportedOutcome {
 }
 
 export interface IOutcomes {
+  describeLocationsWith(location: LocationFormatter): void;
   report(action: OutcomeAction, outcome: Outcome, surface?: OutcomeSurface): ReportedOutcome;
   latest(): ReportedOutcome | null;
   latestOn(surface: OutcomeSurface): ReportedOutcome | null;
@@ -37,7 +39,12 @@ export class OutcomeChannel implements IOutcomes {
   private serial = 0;
   private shownAfter = 0;
   private keptView: ReadonlyArray<ReportedOutcome> | null = NO_OUTCOMES;
+  private location: LocationFormatter | undefined;
   private shownView: ReadonlyArray<ReportedOutcome> | null = NO_OUTCOMES;
+
+  describeLocationsWith(location: LocationFormatter): void {
+    this.location = location;
+  }
 
   report(
     action: OutcomeAction,
@@ -50,7 +57,7 @@ export class OutcomeChannel implements IOutcomes {
       action,
       outcome,
       surface,
-      text: outcomeText(action, outcome),
+      text: outcomeText(action, outcome, this.location),
     };
     this.ring[this.serial % RECENT_OUTCOMES] = reported;
     this.latestBySurface.set(surface, reported);

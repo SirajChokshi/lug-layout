@@ -1,7 +1,8 @@
-import { STUD_LDU } from "@brr/math";
 import { IdTable } from "../id-table.ts";
 import { FACT_STRIDE, clearFacts } from "./plan-facts.ts";
 import { BOX_STRIDE, type PlacementKey } from "./plan-rules.ts";
+import { locatedLabel, locationText, type LocationArea } from "./location-text.ts";
+import type { PlanRegion } from "./plan-region.ts";
 import { NO_PLAN_SHAPE, ShapeTable, type PlanShape } from "./plan-shape.ts";
 import { NO_MEETINGS } from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
@@ -30,10 +31,8 @@ export function notHeld(held: number): boolean {
   return held === NOT_HELD || held === CARRIED_TRACK_NOT_HELD || held === HELD_BY_UNHELD;
 }
 
-export function placementLabel(kind: number, base: string, a: number, b: number): string {
-  if (kind === LABEL_NUMBERED) return `${base} #${a}`;
-  if (kind === LABEL_NAMED) return base;
-  return `${base} at stud ${a / STUD_LDU}, ${b / STUD_LDU}`;
+export function placementLabel(kind: number, base: string, a: number): string {
+  return kind === LABEL_NUMBERED ? `${base} #${a}` : base;
 }
 
 function grownInt32(
@@ -265,7 +264,64 @@ export class PlanRows {
       this.labelKind[row] ?? LABEL_AT,
       this.strings.value(this.labelBase[row] ?? 0),
       this.labelA[row] ?? 0,
-      this.labelB[row] ?? 0,
+    );
+  }
+
+  areaOf(row: number): LocationArea {
+    const at = row * BOX_STRIDE;
+    return {
+      name: this.nameOf(row),
+      minX: this.box[at] ?? Number.NaN,
+      minZ: this.box[at + 2] ?? Number.NaN,
+      maxX: this.box[at + 3] ?? Number.NaN,
+      maxZ: this.box[at + 5] ?? Number.NaN,
+    };
+  }
+
+  moduleAt(
+    x: number,
+    z: number,
+    self = NO_ROW,
+    bottom = Number.POSITIVE_INFINITY,
+  ): LocationArea | null {
+    let found = NO_ROW;
+    let foundArea = -1;
+    let foundBottom = Number.POSITIVE_INFINITY;
+    let first = NO_ROW;
+    for (let row = this.first(); row !== NO_ROW; row = this.after(row)) {
+      if (this.segment[row] !== MODEL_SEGMENT) continue;
+      if (first === NO_ROW || (this.rank[row] ?? 0) < (this.rank[first] ?? 0)) first = row;
+      if (row === self) continue;
+      const at = row * BOX_STRIDE;
+      const minX = this.box[at] ?? Number.NaN;
+      const minY = this.box[at + 1] ?? Number.NaN;
+      const minZ = this.box[at + 2] ?? Number.NaN;
+      const maxX = this.box[at + 3] ?? Number.NaN;
+      const maxZ = this.box[at + 5] ?? Number.NaN;
+      if (!(x >= minX && x <= maxX && z >= minZ && z <= maxZ && minY < bottom)) continue;
+      const area = (maxX - minX) * (maxZ - minZ);
+      if (minY < foundBottom || (minY === foundBottom && area > foundArea)) {
+        found = row;
+        foundArea = area;
+        foundBottom = minY;
+      }
+    }
+    if (found !== NO_ROW) return this.areaOf(found);
+    return first === NO_ROW ? null : this.areaOf(first);
+  }
+
+  locatedLabelOf(row: number, regions: ReadonlyArray<PlanRegion>): string {
+    if (this.labelKind[row] !== LABEL_AT) return this.labelOf(row);
+    const area = this.areaOf(row);
+    const visible = Number.isFinite(area.minX) && Number.isFinite(area.minZ);
+    const x = visible ? area.minX : (this.labelA[row] ?? Number.NaN);
+    const z = visible ? area.minZ : (this.labelB[row] ?? Number.NaN);
+    const bottom = this.box[row * BOX_STRIDE + 1] ?? Number.NaN;
+    return locatedLabel(
+      this.nameOf(row),
+      locationText(x, z, regions, (px, pz) =>
+        this.moduleAt(px, pz, row, Number.isFinite(bottom) ? bottom : Number.NEGATIVE_INFINITY),
+      ),
     );
   }
 

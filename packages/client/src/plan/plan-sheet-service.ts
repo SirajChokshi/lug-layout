@@ -5,20 +5,17 @@ import {
   regionOriginX,
   regionOriginZ,
   rectsOverlap,
-  studPointText,
   type LduRect,
   type OutlineRing,
   type PlanIssue,
   type PlanRegion,
   type TableTop,
-  type TrackEndPoint,
 } from "@brr/domain";
 import type { EventRecordV2 } from "@brr/schema/world";
 import { placementIssues } from "./issue-labels.ts";
 import { shortTableTypes, tableShortText } from "./table-owned.ts";
 import { inject, injectable } from "inversify";
 import type { BillOfMaterials, IBomService, IBomSource } from "../bom/bom-service.ts";
-import { cmText } from "../edit/size-labels.ts";
 import type { SheetColourPatch } from "../sheets/glyph-colours.ts";
 import type { NextTask } from "../sheets/next-task.ts";
 import { pdfPageProblems } from "../sheets/pdf-sheet-writer.ts";
@@ -138,24 +135,13 @@ interface SheetName {
 
 const NOT_FOLLOWED_BY_A_LETTER_OR_DIGIT = "(?![\\p{L}\\p{N}])";
 
-function fromWalls({ x, z }: TrackEndPoint, room: LduRect): string {
-  if (!Number.isFinite(room.minX) || !Number.isFinite(room.minZ)) return "";
-  return ` ${cmText(x - room.minX)} cm from the left wall, ${cmText(z - room.minZ)} cm from the back wall`;
-}
-
-function onSheetNames(
-  issue: PlanIssue,
-  sheetNameOf: ReadonlyMap<string, SheetName>,
-  room: LduRect,
-): string {
+function onSheetNames(issue: PlanIssue, sheetNameOf: ReadonlyMap<string, SheetName>): string {
   const onSheet = new Map(
     issue.placements.flatMap((key) => {
       const name = sheetNameOf.get(placementKeyText(key));
       return name ? [[name.label, name.onSheet] as const] : [];
     }),
   );
-  const { end } = issue;
-  if (end) onSheet.set(` at ${studPointText(end.x, end.z)}`, fromWalls(end, room));
   if (onSheet.size === 0) return issue.message;
   const labels = [...onSheet.keys()].toSorted((a, b) => b.length - a.length);
   const pattern = new RegExp(
@@ -169,13 +155,12 @@ function sheetProblems(
   issues: ReadonlyArray<PlanIssue>,
   numberOf: ReadonlyMap<string, number>,
   sheetNameOf: ReadonlyMap<string, SheetName>,
-  room: LduRect,
 ): ReadonlyArray<SheetProblem> {
   return issues
     .filter((issue) => issue.rule !== "unchecked")
     .map((issue) => ({
       severity: issue.severity,
-      message: onSheetNames(issue, sheetNameOf, room),
+      message: onSheetNames(issue, sheetNameOf),
       numbers: [
         ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
       ],
@@ -401,7 +386,7 @@ export class PlanSheetService implements IPlanSheetService {
       const name = nameOf(shapes, rows, row);
       numberOf.set(placementKeyText(rows.keyOf(row)), number);
       sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
-        label: rows.labelOf(row),
+        label: plans.locatedLabel(row, planId),
         onSheet: `${number} · ${name}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
@@ -409,7 +394,7 @@ export class PlanSheetService implements IPlanSheetService {
       placements.push({
         number,
         name,
-        label: rows.labelOf(row),
+        label: plans.locatedLabel(row, planId),
         parts: shapes.partsOf(segment, id),
         segment,
         rings: ringsOf(shapes, rows, row),
@@ -445,7 +430,7 @@ export class PlanSheetService implements IPlanSheetService {
       notes: source.planSheetNotes(),
       partsList: partsList === null ? null : sheetPartsList(planId, partsList),
       verdict: this.verdictOf(planId, unchecked, plans.issues(planId).length - issues.length, [
-        ...sheetProblems(issues, numberOf, sheetNameOf, view.room),
+        ...sheetProblems(issues, numberOf, sheetNameOf),
         ...shortfallProblems(shortfalls),
       ]),
       tableShortfalls: shortfalls,

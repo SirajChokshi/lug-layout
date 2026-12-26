@@ -70,7 +70,7 @@ const WIDE_CURVE = "fxbricks:FxTrackR56";
 const HALF_TURN_CURVES = 8;
 const ORIGIN_CHUNK = -2;
 const MODEL_AT = { x: 0, z: 1280 } as const;
-const MODEL_LABEL_AT = "at stud 0, 64";
+const MODEL_LABEL_AT = "(on Table, 64 studs from the left and 128 studs from the back)";
 const FAR_EAST_STUDS = 600n;
 const ROOM_DEPTH_MM = 3000;
 const OFF_FIELD_RADIANS = (0.1 * Math.PI) / 180;
@@ -256,11 +256,16 @@ function tenthOfAStud(ldu: number): number {
 }
 
 function planAt(xLdu: number, zLdu: number): string {
-  return `stud ${tenthOfAStud(xLdu)}, ${tenthOfAStud(zLdu)}`;
+  return `on Table, ${tableStuds(xLdu)} from the left and ${tableStuds(zLdu)} from the back`;
+}
+
+function tableStuds(ldu: number): string {
+  const n = tenthOfAStud(ldu + 64 * STUD_LDU);
+  return `${n} ${n === 1 ? "stud" : "studs"}`;
 }
 
 function endLabels(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<string> {
-  return issues.map((issue) => issue.message.replace(/^.* on /u, ""));
+  return issues.map((issue) => issue.message.replace(/^.* of /u, "").replace(/ on Table,.*$/u, ""));
 }
 
 function rows(issues: ReadonlyArray<PlanIssue>) {
@@ -313,15 +318,12 @@ it("reports each open end of a user's model's own track and of laid track in the
     rule: "trackOpenEnd",
     severity: "error",
     placements,
-    message: `Open end at ${planAt(x, MODEL_AT.z)} on ${label}`,
+    message: `Open end of ${label} ${planAt(x, MODEL_AT.z)}`,
   });
-  expect(placed).toEqual([
-    openEnd(west, model, `My 9V run ${MODEL_LABEL_AT}`),
-    openEnd(east, model, `My 9V run ${MODEL_LABEL_AT}`),
-  ]);
+  expect(placed).toEqual([openEnd(west, model, `My 9V run`), openEnd(east, model, `My 9V run`)]);
   expect(laid).toEqual([
     openEnd(east + 16 * STUD_LDU, [laidPiece], "Train Track 9V Straight #1"),
-    openEnd(west, model, `My 9V run ${MODEL_LABEL_AT}`),
+    openEnd(west, model, `My 9V run`),
   ]);
   expect(undone).toEqual(placed);
   expect(at.plans.issues(at.planId)).toEqual([]);
@@ -338,13 +340,13 @@ it.each([
     label: "My kinked run",
     pieces: [studPose(0n, 0n, 0), studPose(16n, 0n, 4)],
     open: [WEST_END, SOUTH_END],
-    join: `Two ends of My kinked run ${MODEL_LABEL_AT} meet 90° off at ${KINK}`,
+    join: `Two ends of My kinked run meet 90° off ${KINK}`,
   },
   {
     label: "My junction",
     pieces: [studPose(0n, 0n, 0), studPose(16n, 0n, 0), studPose(16n, 0n, 4)],
     open: [WEST_END, planAt(MODEL_AT.x + 32 * STUD_LDU, MODEL_AT.z), SOUTH_END],
-    join: `3 ends of My junction ${MODEL_LABEL_AT} meet at ${KINK}`,
+    join: `3 ends of My junction meet ${KINK}`,
   },
 ])(
   "reports the track ends of $label that meet without joining as one error, and not also as open ends",
@@ -361,11 +363,7 @@ it.each([
     expect(
       at.plans.issues(at.planId).map((issue) => [issue.rule, issue.severity, issue.message]),
     ).toEqual([
-      ...open.map((end) => [
-        "trackOpenEnd",
-        "error",
-        `Open end at ${end} on ${label} ${MODEL_LABEL_AT}`,
-      ]),
+      ...open.map((end) => ["trackOpenEnd", "error", `Open end of ${label} ${end}`]),
       ["trackJoin", "error", join],
     ]);
   },
@@ -429,8 +427,8 @@ it("joins a user's model's plastic curves to its straight, so the run lists only
   expect(
     at.plans.issues(at.planId).map((issue) => [issue.rule, issue.severity, issue.message]),
   ).toEqual([
-    ["trackOpenEnd", "error", `Open end at ${WEST_END} on My plastic run ${MODEL_LABEL_AT}`],
-    ["trackOpenEnd", "error", `Open end at ${farEnd} on My plastic run ${MODEL_LABEL_AT}`],
+    ["trackOpenEnd", "error", `Open end of My plastic run ${WEST_END}`],
+    ["trackOpenEnd", "error", `Open end of My plastic run ${farEnd}`],
   ]);
 });
 
@@ -468,8 +466,8 @@ it("reports as an error that a user's model holds a straight turned off the exac
   expect(
     at.plans.issues(at.planId).map((issue) => [issue.rule, issue.severity, issue.message]),
   ).toEqual([
-    ["trackOpenEnd", "error", `Open end at ${WEST_END} on My bent run ${MODEL_LABEL_AT}`],
-    ["trackOpenEnd", "error", `Open end at ${KINK} on My bent run ${MODEL_LABEL_AT}`],
+    ["trackOpenEnd", "error", `Open end of My bent run ${WEST_END}`],
+    ["trackOpenEnd", "error", `Open end of My bent run ${KINK}`],
     [
       "trackUnidentified",
       "error",
@@ -675,32 +673,36 @@ it("warns, rather than errs, at the end of a dead-end siding a train can run int
     .filter((issue) => issue.rule === "trackOpenEnd")
     .map((issue) => [issue.severity, issue.message])
     .toSorted();
-  const kickbackOn = `on My loop with a kickback ${MODEL_LABEL_AT}`;
   const brokenLoop = loopOf(1);
   const broken = checked("My broken loop with a siding", brokenLoop);
   const [lastPart, lastPose] = brokenLoop.at(-1) ?? [CURVE, studPose(0n, 0n, 0)];
-  const brokenOn = `on My broken loop with a siding ${MODEL_LABEL_AT}`;
 
   expect(yard.issues).toEqual([
-    ["warning", `Dead-end siding at ${yard.stubEnd} on My loop with a siding ${MODEL_LABEL_AT}`],
+    ["warning", `Dead-end siding of My loop with a siding ${yard.stubEnd}`],
   ]);
   expect(kickback).toEqual(
     [
       [
         "warning",
-        `Dead-end siding at ${planAtEnd(connectorEnd(STRAIGHT, forward, 1))} ${kickbackOn}`,
+        `Dead-end siding of My loop with a kickback ${planAtEnd(connectorEnd(STRAIGHT, forward, 1))}`,
       ],
-      ["error", `Open end at ${planAtEnd(connectorEnd(STRAIGHT, reversing, 1))} ${kickbackOn}`],
+      [
+        "error",
+        `Open end of My loop with a kickback ${planAtEnd(connectorEnd(STRAIGHT, reversing, 1))}`,
+      ],
     ].toSorted(),
   );
   expect(broken.issues).toEqual(
     [
-      ["error", `Open end at ${planAtEnd(connectorEnd(lastPart, lastPose, 1))} ${brokenOn}`],
       [
         "error",
-        `Open end at ${planAtEnd(connectorEnd(RIGHT_SWITCH, studPose(0n, 0n, 0), 0))} ${brokenOn}`,
+        `Open end of My broken loop with a siding ${planAtEnd(connectorEnd(lastPart, lastPose, 1))}`,
       ],
-      ["error", `Open end at ${broken.stubEnd} ${brokenOn}`],
+      [
+        "error",
+        `Open end of My broken loop with a siding ${planAtEnd(connectorEnd(RIGHT_SWITCH, studPose(0n, 0n, 0), 0))}`,
+      ],
+      ["error", `Open end of My broken loop with a siding ${broken.stubEnd}`],
     ].toSorted(),
   );
 });
@@ -733,7 +735,7 @@ it("warns once that a user's own loop of 9V curves and plastic straights mixes p
       rule: "trackMixedPower",
       severity: "warning",
       placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
-      message: `Powered and unpowered rails in one loop through My mixed loop ${MODEL_LABEL_AT}, ${WEST_END}`,
+      message: `Powered and unpowered rails in one loop through My mixed loop, ${WEST_END}`,
     },
   ]);
 });
@@ -754,7 +756,7 @@ it("warns that a user's own loop of 12V track with one 4.5V straight in it mixes
       rule: "trackMixedPower",
       severity: "warning",
       placements: [{ chunkKey: chunkKey(chunkOf(MODEL_AT.x), chunkOf(MODEL_AT.z)), slot: 0 }],
-      message: `Powered and unpowered rails in one loop through My 12V loop ${MODEL_LABEL_AT}, ${WEST_END}`,
+      message: `Powered and unpowered rails in one loop through My 12V loop, ${WEST_END}`,
     },
   ]);
 });
