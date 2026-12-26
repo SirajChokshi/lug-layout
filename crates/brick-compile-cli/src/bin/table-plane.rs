@@ -17,7 +17,7 @@ use brick_extract::{
 };
 use brick_ldraw::flatten::Flattener;
 use brick_ldraw::library::resolve_reference;
-use brick_ldraw::model::{bake_model_with, BakeOptions};
+use brick_ldraw::model::{BakeOptions, ModelSource};
 use brick_ldraw::Lod;
 use brick_math::exact::Exact;
 use brick_solid::lattice::lattice_receptors;
@@ -94,17 +94,10 @@ fn model_parts(
                 &args.omr,
                 BakeOptions {
                     omr_authoring_identification: true,
-                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
                     ..BakeOptions::default()
                 },
             ),
-            Some("generated") => (
-                &args.fixtures,
-                BakeOptions {
-                    flexible_donors: Some(brick_compile_cli::flexible_donors()),
-                    ..BakeOptions::default()
-                },
-            ),
+            Some("generated") => (&args.fixtures, BakeOptions::default()),
             other => return Err(format!("{file}: unknown model origin {other:?}")),
         };
         let path = root.join(file);
@@ -116,7 +109,9 @@ fn model_parts(
         };
         let (text, _) = apply_omr_errata(&errata, pinned, &String::from_utf8_lossy(&source))
             .map_err(|e| format!("{name}: {e}"))?;
-        let baked = bake_model_with(&text, options).map_err(|e| format!("{file}: {e}"))?;
+        let baked = ModelSource::read(&text, Some(brick_compile_cli::flexible_donors()))
+            .bake(options)
+            .map_err(|e| format!("{file}: {e}"))?;
         let acknowledged = acknowledged_not_drawn(&entry, file)?;
         for instance in &baked.instances {
             let drawn = instance
