@@ -237,6 +237,7 @@ import {
   type AimedBackend,
 } from "./headless-editor.test-support.ts";
 import {
+  commandBlocker,
   commandEnabled,
   commandForKey,
   pickPlacement,
@@ -41182,6 +41183,246 @@ it("drops a held switch into the straights laid off a user's own track model in 
   });
 }, 120_000);
 
+const LEFT_SWITCH = "ldraw:75542-f1";
+const LEFT_SWITCH_LABEL = "75542 Train Track 9V Switch Left";
+const BESIDE_THE_LINE_LDU = 10 * STUD;
+
+it("swaps a selected laid switch for its other hand where it lies from Swap switch hand, in the straights laid off a user's own track model: the line through it stays joined, only its branch end moves across the line, it stays selected and one undo puts the first hand back; it refuses and changes nothing while the other hand would cross track laid beside the line or a train stands on the switch, and with two switches selected it says to select one", async () => {
+  const { editor, backend, container, catalog, at } = await runsOffUsersSwitch();
+  const camera = container.get(EDITOR_CAMERA);
+  const outcomes = container.get(OUTCOMES);
+  const [, lineZ] = at.west;
+  const ends = () =>
+    editor
+      .dump()
+      .trackEnds.map((end) => [Math.round(end.xLdu), Math.round(end.zLdu), end.heading] as const);
+  const shown = () => {
+    const { selection, history, track } = editor.snapshot();
+    return {
+      switches: editor
+        .dump()
+        .laidTrack.map((piece) => piece.ref)
+        .filter((ref) => SWITCHES.has(ref)),
+      ends: ends(),
+      joins: track?.joins,
+      selected: selection?.members.map((member) => member.label),
+      undo: history.undoLabel,
+      undoDepth: history.undoDepth,
+    };
+  };
+  const swapHand = (): void => runEditorAction(editor, camera, "flip-switch", 0);
+  const refusedSwap = () => {
+    const before = shown();
+    const refusals = editor.refusedClicks;
+    swapHand();
+    return {
+      unchanged: JSON.stringify(shown()) === JSON.stringify(before),
+      refusals: editor.refusedClicks - refusals,
+      said: saidLast(outcomes),
+    };
+  };
+  const endsWithout = ends();
+  holdAndClick(editor, backend, RIGHT_SWITCH, at.west);
+  const branch = ends().find((end) => !endsWithout.some((open) => open.join() === end.join()));
+  if (!branch) throw new Error("the dropped switch left no branch end open");
+  const [branchX, branchZ, branchHeading] = branch;
+  const across = [
+    branchX,
+    2 * lineZ - branchZ,
+    (ZETA16_ORDER - branchHeading) % ZETA16_ORDER,
+  ] as const;
+
+  const picked = selectAt(editor, backend, ...at.west);
+  const right = shown();
+  const offered = {
+    otherHand: picked?.kind === "track" ? picked.otherHand : null,
+    enabled: commandEnabled("flip-switch", editor.snapshot()),
+  };
+  swapHand();
+  const left = shown();
+  const said = saidLast(outcomes);
+  editor.undo(0);
+  const undone = shown();
+
+  const besideZ = lineZ + Math.sign(across[1] - lineZ) * BESIDE_THE_LINE_LDU;
+  const piecesBefore = editor.snapshot().track?.pieces ?? 0;
+  const drawn = trackDrawer(editor, backend)(
+    [branchX - ONE_STRAIGHT_LDU, besideZ],
+    [branchX + ONE_STRAIGHT_LDU, besideZ],
+  );
+  selectAt(editor, backend, ...at.west);
+  const crossing = refusedSwap();
+  editor.undo(0);
+
+  holdAndClick(editor, backend, RIGHT_SWITCH, at.east);
+  selectAt(editor, backend, ...at.west);
+  backend.aim(...at.east);
+  editor.toggleSelected(0, 0);
+  const both = editor.snapshot().selection?.members.length;
+  const blocker = commandBlocker("flip-switch", editor.snapshot());
+  const two = { ...refusedSwap(), said: blocker ? reasonText(blocker.reason) : null };
+
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, ...at.west);
+  const onBranch = outwardFrom({ xLdu: branchX, zLdu: branchZ, heading: branchHeading }, -2 * STUD);
+  const underTrain = selectAt(editor, backend, ...onBranch);
+  const train = refusedSwap();
+
+  expect(offered).toEqual({ otherHand: "Train Track 9V Switch Left", enabled: true });
+  expect(left).toEqual({
+    switches: [LEFT_SWITCH],
+    ends: right.ends.map((end) => (end.join() === branch.join() ? across : end)),
+    joins: right.joins,
+    selected: [LEFT_SWITCH_LABEL],
+    undo: "swap switch hand",
+    undoDepth: right.undoDepth + 1,
+  });
+  expect(said).toEqual({
+    status: "applied",
+    headline: "Swapped the hand of 1 switch",
+    detail: null,
+  });
+  expect(undone).toEqual(right);
+  expect(drawn.pieces - piecesBefore).toBe(2);
+  expect(crossing).toEqual({
+    unchanged: true,
+    refusals: 1,
+    said: {
+      status: "refused",
+      headline: "Swap the switch's hand",
+      detail: `${LEFT_SWITCH_LABEL}: crosses the Train Track 9V Straight laid there`,
+    },
+  });
+  expect({ both, two }).toEqual({
+    both: 2,
+    two: { unchanged: true, refusals: 0, said: "select one switch to swap its hand" },
+  });
+  expect(underTrain).toMatchObject({ kind: "track", otherHand: "Train Track 9V Switch Left" });
+  expect(train).toEqual({
+    unchanged: true,
+    refusals: 1,
+    said: {
+      status: "refused",
+      headline: "Swap the switch's hand",
+      detail: `${LOCOMOTIVE_NAME} stands on this track · move it off to unlock this track`,
+    },
+  });
+}, 120_000);
+
+const USERS_BRICK_NAME = "my-brick-by-the-points";
+const USERS_BRICK = `${USERS_BRICK_NAME}.ldr`;
+const SWITCH_LDU = 2 * ONE_STRAIGHT_LDU;
+const BRICK_ALONG_THE_SWITCH_LDU = 15 * STUD;
+const INSIDE_THE_OUTLINE_CLEAR_OF_THE_RAILS_LDU = 10 * STUD;
+const WHERE_THE_BRANCH_WOULD_LIE_LDU = 6 * STUD;
+
+it("swaps a laid switch's hand from the press made while the other hand's shape is still loading, once, when that shape arrives, beside a user's own brick that stands inside the other hand's outline but clear of its rails, and refuses once a second brick stands where the branch would lie", async () => {
+  const otherHandShape = (await partMeshPaths("standard")).get(LEFT_SWITCH);
+  if (otherHandShape === undefined) throw new Error(`${LEFT_SWITCH} has no standard mesh`);
+  const holder: { held: HeldPartMeshLoader | null } = { held: null };
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      const loader = new HeldPartMeshLoader(bound.get(PART_BUNDLE_LOADER), []);
+      holder.held = loader;
+      bound.rebind(PART_BUNDLE_LOADER).toConstantValue(loader);
+      bound.rebind(MODEL_IMPORTER).toConstantValue(new InThreadModelImporter(loader));
+    },
+  );
+  const gate = holder.held;
+  if (gate === null) throw new Error("the editor didn't take the held part mesh loader");
+  const camera = container.get(EDITOR_CAMERA);
+  const outcomes = container.get(OUTCOMES);
+  const brick = await importUserFile(
+    editor,
+    USERS_BRICK,
+    userRoadFile(USERS_BRICK, ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  const ends = () =>
+    editor
+      .dump()
+      .trackEnds.map((end) => [Math.round(end.xLdu), Math.round(end.zLdu), end.heading] as const);
+  const shown = () => {
+    const { selection, history, track } = editor.snapshot();
+    return {
+      switches: editor
+        .dump()
+        .laidTrack.map((piece) => piece.ref)
+        .filter((ref) => SWITCHES.has(ref)),
+      ends: ends(),
+      joins: track?.joins,
+      selected: selection?.members.map((member) => member.label),
+      undoDepth: history.undoDepth,
+      refusedClicks: editor.refusedClicks,
+    };
+  };
+  const swapHand = (): void => runEditorAction(editor, camera, "flip-switch", 0);
+  trackDrawer(editor, backend)([-2 * SWITCH_LDU, 0], [2 * SWITCH_LDU, 0]);
+  const endsWithout = ends();
+  holdAndClick(editor, backend, RIGHT_SWITCH, [0, 0]);
+  editor.chooseItem(null);
+  const branch = ends().find((end) => !endsWithout.some((open) => open.join() === end.join()));
+  if (!branch) throw new Error("the dropped switch left no branch end open");
+  const [branchX, branchZ, branchHeading] = branch;
+  const farX = Math.round(branchX / ONE_STRAIGHT_LDU) * ONE_STRAIGHT_LDU;
+  const along = Math.sign(branchX - farX);
+  const brickX = farX - along * (SWITCH_LDU - BRICK_ALONG_THE_SWITCH_LDU);
+  const otherSide = -Math.sign(branchZ);
+  const across = [branchX, -branchZ, (ZETA16_ORDER - branchHeading) % ZETA16_ORDER] as const;
+  await placer(editor, backend)(
+    brick,
+    brickX,
+    otherSide * INSIDE_THE_OUTLINE_CLEAR_OF_THE_RAILS_LDU,
+  );
+  editor.chooseItem(null);
+  gate.close((path) => path === otherHandShape);
+
+  selectAt(editor, backend, farX - (along * SWITCH_LDU) / 2, 0);
+  const right = shown();
+  swapHand();
+  const meanwhile = shown();
+  gate.open();
+  await vi.waitFor(() => expect(shown().switches).toEqual([LEFT_SWITCH]), {
+    timeout: SHAPE_ARRIVES_MS,
+  });
+  const left = shown();
+  const said = saidLast(outcomes);
+  editor.undo(0);
+  const undone = shown().switches;
+
+  await placer(editor, backend)(brick, brickX, otherSide * WHERE_THE_BRANCH_WOULD_LIE_LDU);
+  editor.chooseItem(null);
+  selectAt(editor, backend, farX - (along * SWITCH_LDU) / 2, 0);
+  const blocked = shown();
+  swapHand();
+  const refused = shown();
+  const saidRefused = saidLast(outcomes);
+
+  expect(meanwhile).toEqual(right);
+  expect(left).toEqual({
+    switches: [LEFT_SWITCH],
+    ends: right.ends.map((end) => (end.join() === branch.join() ? across : end)),
+    joins: right.joins,
+    selected: [LEFT_SWITCH_LABEL],
+    undoDepth: right.undoDepth + 1,
+    refusedClicks: right.refusedClicks,
+  });
+  expect(said).toEqual({
+    status: "applied",
+    headline: "Swapped the hand of 1 switch",
+    detail: null,
+  });
+  expect(undone).toEqual([RIGHT_SWITCH]);
+  expect(refused).toEqual({ ...blocked, refusedClicks: blocked.refusedClicks + 1 });
+  expect(saidRefused).toEqual({
+    status: "refused",
+    headline: "Swap the switch's hand",
+    detail: `${LEFT_SWITCH_LABEL}: runs into ${USERS_BRICK_NAME}`,
+  });
+}, 240_000);
+
 const WIDE_CURVE = "fxbricks:FxTrackR56";
 const WIDE_CURVE_ITEM = `${TRACK_PIECE_PREFIX}${WIDE_CURVE}`;
 
@@ -43343,7 +43584,7 @@ it("turns a passing siding or a switch held over a user's own track end for end 
     if (pointer === "off canvas") editor.pointerLeave();
     for (const key of keys) {
       if (key === "r") editor.rotate(0);
-      else editor.mirrorPiece();
+      else editor.mirrorPiece(0);
     }
     if (pointer === "off canvas") editor.pointerMove(0, 0);
     const detail = toolHints(editor.snapshot()).detail;
@@ -43419,7 +43660,7 @@ it("drops a yard ladder into a run laid off a user's own track file as one undo 
   const dropped = (key: "previous-track-choice" | "next-track-choice" | "mirror" | null) => {
     editor.chooseItem(blueprintId("yard-ladder", TRACK_SYSTEM));
     heldDetail(editor, backend, over);
-    if (key === "mirror") editor.mirrorPiece();
+    if (key === "mirror") editor.mirrorPiece(0);
     else if (key) runEditorAction(editor, camera, key, 0);
     const detail = heldDetail(editor, backend, over);
     const title = toolHints(editor.snapshot()).title;

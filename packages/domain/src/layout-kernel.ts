@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 78;
+export const LAYOUT_PROTOCOL = 79;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -756,6 +756,7 @@ export interface KernelSwap {
   readonly freshEnds: ReadonlyArray<Pose16>;
   readonly laidEnds: ReadonlyArray<Pose16>;
   readonly laid: ReadonlyArray<KernelLaidAt>;
+  readonly mirrored?: boolean;
 }
 
 export interface KernelSwapped {
@@ -3593,11 +3594,17 @@ export class LayoutKernel {
     });
   }
 
-  trackSwap({ freshEnds, laidEnds, laid }: KernelSwap): ReadonlyArray<KernelSwapped | null> {
+  trackSwap({
+    freshEnds,
+    laidEnds,
+    laid,
+    mirrored = false,
+  }: KernelSwap): ReadonlyArray<KernelSwapped | null> {
     const words = new Uint32Array(
       3 +
         (freshEnds.length + laidEnds.length) * NETWORK_POSE_WORDS +
-        laid.length * (NETWORK_POSE_WORDS + 2),
+        laid.length * (NETWORK_POSE_WORDS + 2) +
+        (mirrored ? 1 : 0),
     );
     let at = 0;
     const putEnds = (ends: ReadonlyArray<Pose16>): void => {
@@ -3616,6 +3623,7 @@ export class LayoutKernel {
       words[at++] = yPlates;
       words[at++] = rise;
     }
+    if (mirrored) words[at++] = 1;
     this.stageWords(words);
     const count = this.exports.brr_layout_track_swap(words.length);
     if (count < 0) throw this.failure(count);
