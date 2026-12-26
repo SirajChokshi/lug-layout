@@ -351,7 +351,12 @@ export interface ICatalogAssets {
   subscribe(listener: () => void): () => void;
   requestMeshes(partIndices: Iterable<number>): void;
   startFarTier(): Promise<void>;
-  claimFarModel(placeable: Placeable): Promise<number | null>;
+  claimFarModel(placeable: Placeable, claimed: (claim: FarModelClaim) => void): void;
+}
+
+export interface FarModelClaim {
+  readonly farModel: number;
+  readonly loaded: Promise<boolean>;
 }
 
 export interface CatalogStartFiles {
@@ -1199,7 +1204,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly requests = new RequestOrder();
   private readonly compiledSources = new Map<string, CompiledSource>();
   private readonly farModelIndex = new Map<string, number>();
-  private readonly farModelClaims = new Map<string, Promise<number | null>>();
+  private readonly farModelClaims = new Map<string, FarModelClaim>();
   private readonly farModelOwners = new Map<string, Placeable>();
   private readonly importRecords = new Map<string, ReadonlyMap<string, PartConnectorRecord>>();
   private readonly broughtRecords = new Map<string, PartConnectors>();
@@ -1212,6 +1217,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private warmed = false;
   private nextPrepared: ImportedFile | null = null;
   private farReady = false;
+  private farModelNames: ReadonlySet<string> = new Set();
 
   constructor(
     @inject(PART_BUNDLE_LOADER) private readonly loader: IPartBundleLoader,
@@ -2989,52 +2995,57 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   }
 
   async startFarTier(): Promise<void> {
-    const [studPrimitives, farFiles] = await Promise.all([
+    const [studPrimitives, farFiles, { models }] = await Promise.all([
       this.loader.loadStudPrimitives(FAR_LOD),
       this.loader.loadPartFiles(FAR_LOD),
+      this.loader.loadIndex(FAR_LOD),
     ]);
     this.backend.setFarStuds(studPrimitives);
     this.meshes?.useFarFiles(farFiles);
+    this.farModelNames = new Set(models.flatMap((model) => (model.farMesh ? [model.name] : [])));
     this.farReady = true;
   }
 
-  async claimFarModel(placeable: Placeable): Promise<number | null> {
-    await new Promise<void>((resume) => {
-      if (!this.meshes?.whenResumed(resume)) resume();
-    });
-    if (!this.farReady) return null;
+  claimFarModel(placeable: Placeable, claimed: (claim: FarModelClaim) => void): void {
+    if (this.meshes?.whenResumed(() => this.claimFarModel(placeable, claimed))) return;
+    if (!this.farReady) return;
     const name = this.modelNames.get(placeable);
-    if (name === undefined) return null;
-    const claimed = this.farModelClaims.get(name);
-    if (claimed !== undefined) {
+    if (name === undefined) return;
+    if (this.farModelIndex.has(name)) {
+      const claim = this.farModelClaims.get(name);
       const owner = this.farModelOwners.get(name);
-      if (owner === undefined || owner === placeable) return null;
+      if (claim === undefined || owner === undefined || owner === placeable) return;
       this.farModelOwners.set(name, placeable);
-      return claimed;
+      claimed(claim);
+      return;
     }
     this.farModelOwners.set(name, placeable);
     const farModel = this.farModelIndex.size;
     this.farModelIndex.set(name, farModel);
     this.countFarModelMesh("wanted");
-    const claim = this.loadFarModel(name, farModel);
+    if (!this.farModelNames.has(name)) {
+      this.countFarModelMesh("absent");
+      return;
+    }
+    const claim = { farModel, loaded: this.farModelLoaded(name, farModel) };
     this.farModelClaims.set(name, claim);
-    return claim;
+    claimed(claim);
   }
 
-  private async loadFarModel(name: string, farModel: number): Promise<number | null> {
+  private async farModelLoaded(name: string, farModel: number): Promise<boolean> {
     try {
-      const mesh = await this.loader.loadFarModelMesh(name, "low");
+      const mesh = await this.loader.loadFarModelMesh(name, "high");
       if (!mesh) {
         this.countFarModelMesh("absent");
-        this.backend.settleMissingFarModel?.(farModel);
-        return null;
+        this.farModelClaims.delete(name);
+        return false;
       }
       this.backend.setFarModelMesh(farModel, mesh);
       this.countFarModelMesh("loaded");
-      return farModel;
+      return true;
     } catch (error) {
       this.countFarModelMesh("failed");
-      this.backend.settleMissingFarModel?.(farModel);
+      this.farModelClaims.delete(name);
       throw error;
     }
   }

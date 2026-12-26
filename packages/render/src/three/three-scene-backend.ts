@@ -1980,7 +1980,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly dirtyOwners = new Set<number>();
   private readonly ownerChunks = new Map<number, Set<number>>();
   private readonly partOwners = new Map<number, Set<number>>();
-  private readonly missingFarModels = new Set<number>();
   private readonly retieredRecords: ChunkRecord[] = [];
   private readonly rowShapes = new RowShapes();
   private readonly chunkMerging = new RowMerging([TIER_MID, TIER_FAR], MOST_MERGED_CHUNK_BYTES);
@@ -2001,11 +2000,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
   }
 
-  settleMissingFarModel(modelIndex: number): void {
-    this.missingFarModels.add(modelIndex);
-    this.farModelStandInChanged(modelIndex);
-  }
-
   private farModelStandInChanged(modelIndex: number): void {
     for (const [id, placement] of this.farModelPlacements) {
       if (placement.modelIndex === modelIndex) this.dirtyOwners.add(id + 1);
@@ -2015,7 +2009,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private farModelPending(owner: number): boolean {
     const placement = this.farModelPlacements.get(owner - 1);
-    if (!placement || this.missingFarModels.has(placement.modelIndex)) return false;
+    if (!placement) return false;
     return (this.farModelGeometries[placement.modelIndex]?.length ?? 0) === 0;
   }
 
