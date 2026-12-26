@@ -12,7 +12,10 @@ export function radioTabIndex(checked: boolean, noneChecked: boolean, index: num
   return checked || (noneChecked && index === 0) ? 0 : -1;
 }
 
-export function stepRadio(event: KeyboardEvent<HTMLElement>): void {
+export function stepRadio(
+  event: KeyboardEvent<HTMLElement>,
+  choose: (next: HTMLButtonElement) => void = (next) => next.click(),
+): void {
   const by = STEPS[event.key];
   if (by === undefined || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
   const radios = [
@@ -24,5 +27,5 @@ export function stepRadio(event: KeyboardEvent<HTMLElement>): void {
   if (from === undefined || next === undefined || focusedByPointer(from)) return;
   event.preventDefault();
   next.focus();
-  if (next.getAttribute("aria-checked") !== "true") next.click();
+  if (next.getAttribute("aria-checked") !== "true") choose(next);
 }
