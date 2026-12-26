@@ -19,6 +19,7 @@ import {
   type CatalogBom,
   type CatalogSystem,
   type Crosswalk,
+  type FileColorRef,
   type OwnBuyLine,
   type OwnedEquivalents,
   type OwnedParts,
@@ -206,9 +207,14 @@ const NOT_DRAWN_WHY: Readonly<Record<NotDrawnSection["kind"], UncountedWhy>> = {
 export interface PartNames {
   part(partId: string): string | null;
   color(ldrawColor: number): string | null;
+  fileColor(ldrawColor: number): FileColorRef | null;
 }
 
-export const NO_PART_NAMES: PartNames = { part: () => null, color: () => null };
+export const NO_PART_NAMES: PartNames = {
+  part: () => null,
+  color: () => null,
+  fileColor: () => null,
+};
 
 export function notDrawnItems(
   source: string,
@@ -533,6 +539,7 @@ function catalogViews(
   uncounted: ReadonlyArray<UncountedItem>,
   crosswalk: Crosswalk,
   disclaimer: string,
+  names: PartNames,
 ): Pick<BillOfMaterials, "rebrickable" | "bricklink" | "files"> {
   const viewFor = (system: CatalogSystem) =>
     withSheetCopies(catalogOf(lines[system], crosswalk, system), copies[system], crosswalk);
@@ -544,7 +551,9 @@ function catalogViews(
     files: {
       rebrickableCsv: rebrickableCsv(rebrickable.lines),
       brickLinkXml: brickLinkWantedListXml(bricklink.lines, disclaimer),
-      plainCsv: plainBomCsv(lines.rebrickable, crosswalk, uncounted, disclaimer),
+      plainCsv: plainBomCsv(lines.rebrickable, crosswalk, uncounted, disclaimer, (ldrawColor) =>
+        names.fileColor(ldrawColor),
+      ),
     },
   };
 }
@@ -600,7 +609,7 @@ export class BomService implements IBomService {
       rebrickable: sheetCopies(repeated, crosswalk, "rebrickable"),
       bricklink: sheetCopies(repeated, crosswalk, "bricklink"),
     };
-    const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer);
+    const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer, input.names);
     return {
       name: input.name,
       scope,
@@ -720,6 +729,7 @@ export class BomService implements IBomService {
       NOTHING_UNCOUNTED,
       crosswalk,
       disclaimer,
+      bom.names,
     );
     const buy = buyable(shortfall.rebrickable);
     return {
