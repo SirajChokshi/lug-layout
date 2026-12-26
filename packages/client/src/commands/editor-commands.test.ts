@@ -299,6 +299,7 @@ describe("file commands", () => {
     "import-world",
     "export-world",
     "world-versions",
+    "open-plan",
   ];
   const ready: EditorSnapshot = {
     ...readyEditor(),
@@ -324,13 +325,27 @@ describe("file commands", () => {
     ]);
   });
 
+  it("saves a plan file only while a plan is open, in a read-only tab and under a running train too", () => {
+    const planned = { ...ready, activePlan: "plan-1" };
+    expect([
+      commandEnabled("save-plan", ready),
+      commandEnabled("save-plan", planned),
+      commandEnabled("save-plan", { ...planned, readOnly: true }),
+      commandEnabled("save-plan", planned, play({})),
+    ]).toEqual([false, true, true, true]);
+  });
+
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
     expect([live({ ...ready, storageError: "full" }), live({ ...ready, readOnly: true })]).toEqual([
       FILE_COMMANDS.filter(
         (id) => id !== "new-world" && id !== "open-world" && id !== "world-versions",
       ),
       FILE_COMMANDS.filter(
-        (id) => id !== "import-model" && id !== "import-layout" && id !== "add-to-world",
+        (id) =>
+          id !== "import-model" &&
+          id !== "import-layout" &&
+          id !== "add-to-world" &&
+          id !== "open-plan",
       ),
     ]);
   });
