@@ -64,6 +64,7 @@
 
 .worlds-dialog {
   display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: var(--space-6);
   width: min(620px, 100%);
   max-height: calc(100vh - 48px);
