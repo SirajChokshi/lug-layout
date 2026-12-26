@@ -133,6 +133,30 @@ const RAMPED_TO_PLATES = 4;
 const RAISED_PLATES = 8;
 const RAISED_STRAIGHTS = 6;
 const USERS_YARD_PLATES = -1;
+const PLATES_OFF_THE_DRAWING_HEIGHT = [1, 2];
+const RAISED_LEVEL_PLATES = 2;
+const RAMP_TOP_PLATES = 6;
+const RAMP_RISE_PLATES = 2;
+const ACROSS_THE_RAMPS_TOP_PIECE: ReadonlyArray<StudPoint> = [
+  [72, 40],
+  [72, -40],
+];
+const STROKES_AT_A_LINE: ReadonlyArray<ReadonlyArray<StudPoint>> = [
+  [
+    [40, 44],
+    [40, -60],
+  ],
+  [
+    [24, 1],
+    [54, 14],
+    [80, 16],
+  ],
+  [
+    [24, 40],
+    [50, 10],
+    [70, 0.5],
+  ],
+];
 const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
@@ -497,11 +521,15 @@ async function usersYardInstances(): Promise<TrackInstances> {
   return importedInstances(USERS_YARD_FILE, await readFile(USERS_YARD, "utf8"));
 }
 
-function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArray<number> {
+function laidFrom(
+  layout: TrackDrawing,
+  instances: TrackInstances,
+  raisedPlates = 0,
+): ReadonlyArray<number> {
   const track = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
-  const pieces = heldPieces(track, frame, 0);
+  const pieces = heldPieces(track, frame, raisedPlates);
   for (const piece of pieces) {
     layout.applyTrack(
       layout.arrangementChange(
@@ -543,7 +571,7 @@ async function laidAsTrack(layout: TrackDrawing, name: string, text: string): Pr
 }
 
 async function usersYardLaid(layout: TrackDrawing): Promise<number> {
-  return laidFrom(layout, await usersYardInstances()).length;
+  return laidFrom(layout, await usersYardInstances(), -USERS_YARD_PLATES).length;
 }
 
 async function layoutOf(smart: boolean, kind: "oval" | "corner"): Promise<TrackDrawing> {
@@ -2042,6 +2070,105 @@ it(
     expect(new Set(heights)).toEqual(new Set([USERS_YARD_PLATES]));
     expect(along.outcome.change).toEqual({ lift: [], lay: [] });
     expect(layout.records()).toEqual(before);
+  },
+  TIMEOUT_MS,
+);
+
+function lineDrawnAt(
+  straightId: string,
+  linePlates: number,
+  drawingPlates: number,
+): (layout: TrackDrawing) => Promise<void> {
+  return (layout) => {
+    layLine(layout, [0, 0], 0, LINE_STRAIGHTS, linePlates, straightId);
+    layout.setDrawingPlates(drawingPlates);
+    return Promise.resolve();
+  };
+}
+
+function usersYardDrawnAt(
+  raisedPlates: number,
+  drawingPlates: number,
+): (layout: TrackDrawing) => Promise<void> {
+  return async (layout) => {
+    laidFrom(layout, await usersYardInstances(), raisedPlates);
+    layout.setDrawingPlates(drawingPlates);
+  };
+}
+
+it(
+  "a Smart stroke across, off or onto a line a plate or two above or below the drawing height lifts none of it and lays what the same stroke lays with Smart off, which then doesn't say Smart track would handle it, on generated 9V and 6-wide lines and a user's own yard at the height its file gives, while a line level with a raised drawing height is still crossed",
+  async () => {
+    const offLevel = PLATES_OFF_THE_DRAWING_HEIGHT.flatMap((plates) => [
+      lineDrawnAt(STRAIGHT, 0, plates),
+      lineDrawnAt(STRAIGHT, plates, 0),
+      lineDrawnAt(SIX_WIDE_STRAIGHT, 0, plates),
+      lineDrawnAt(SIX_WIDE_STRAIGHT, plates, 0),
+    ]);
+    for (const lay of [...offLevel, usersYardDrawnAt(0, 0), usersYardDrawnAt(0, 1)]) {
+      for (const corners of STROKES_AT_A_LINE) {
+        const drawn = async (smart: boolean) => {
+          const layout = drawing(smart);
+          await lay(layout);
+          return stroke(layout, polyline(corners));
+        };
+        const smart = await drawn(true);
+        const plain = await drawn(false);
+
+        expect(smart.outcome.change.lift).toEqual([]);
+        expect(smart.outcome.change).toEqual(plain.outcome.change);
+        expect(smart.view?.smart ?? null).toBeNull();
+        expect([plain.view?.smartSkip, plain.outcome.smartSkip]).toEqual([null, null]);
+      }
+    }
+    for (const lay of [
+      lineDrawnAt(STRAIGHT, RAISED_LEVEL_PLATES, RAISED_LEVEL_PLATES),
+      usersYardDrawnAt(RAISED_LEVEL_PLATES - USERS_YARD_PLATES, RAISED_LEVEL_PLATES),
+    ]) {
+      const layout = drawing(true);
+      await lay(layout);
+      const [across] = STROKES_AT_A_LINE;
+      if (!across) throw new Error("a stroke across the line is drawn first");
+      const { view, outcome } = stroke(layout, polyline(across));
+
+      expect(view?.smart?.inserted.map(({ kind }) => kind)).toContain("crossing");
+      expect(outcome.change.lift.length).toBeGreaterThan(0);
+      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a Smart stroke across a ramp puts its crossing only into level track at the drawing height: across the ramp's top piece it goes into the level track beside it, and across that piece drawn at the height of its low end, with the level track two plates up, it lifts nothing and stops short",
+  () => {
+    const drawnAt = (plates: number) => {
+      const layout = drawing(false);
+      layLine(layout, [0, 0], 0, 2);
+      layout.setRampPlates(RAMP_RISE_PLATES);
+      layout.setDrawingPlates(RAMP_TOP_PLATES);
+      stroke(
+        layout,
+        polyline([
+          [32, 0],
+          [180, 0],
+        ]),
+      );
+      layout.setDrawingPlates(plates);
+      layout.setSmart(true);
+      const openEnds = layout.endPoses().length;
+      const { view, outcome } = stroke(layout, polyline(ACROSS_THE_RAMPS_TOP_PIECE));
+      return { layout, openEnds, view, outcome };
+    };
+    const top = drawnAt(RAMP_TOP_PLATES);
+    const lowEnd = drawnAt(RAMP_TOP_PLATES - RAMP_RISE_PLATES);
+
+    expect(top.view?.smart?.inserted.map(({ kind }) => kind)).toEqual(["crossing"]);
+    expect(top.outcome.change.lift.map(({ yPlates }) => yPlates)).toEqual([RAMP_TOP_PLATES]);
+    expect(top.layout.endPoses()).toHaveLength(top.openEnds + 2);
+    expect(lowEnd.outcome.change.lift).toEqual([]);
+    expect(lowEnd.view?.blocked).toMatchObject({ code: TRACK_REASON.crossesPiece });
+    expect(lowEnd.layout.endPoses()).toHaveLength(lowEnd.openEnds + 2);
   },
   TIMEOUT_MS,
 );

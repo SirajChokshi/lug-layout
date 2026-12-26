@@ -3846,7 +3846,22 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const placement = field.placementOf(blocker);
     if (placement === null) return null;
     if (placement >= this.layout.count) return this.smartOn ? this.carrierSkip(placement) : null;
-    return !this.smartOn && liftRefusal(placement) === null ? SMART_OFF : null;
+    return !this.smartOn && this.atDragHeight(placement) && liftRefusal(placement) === null
+      ? SMART_OFF
+      : null;
+  }
+
+  private atDragHeight(placement: number): boolean {
+    const { endStart, endYPlates } = this.graph;
+    const last = endStart[placement + 1] ?? 0;
+    for (let end = endStart[placement] ?? 0; end < last; end++) {
+      if ((endYPlates[end] ?? GROUND_PLATES) === this.dragPlates) return true;
+    }
+    return false;
+  }
+
+  private levelWithDrag(placement: number): boolean {
+    return this.layout.rise(placement) === 0 && this.layout.yPlates(placement) === this.dragPlates;
   }
 
   private carrierSkip(placement: number): SmartSkip | null {
@@ -3877,6 +3892,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         dropsBranch: (branched, aim, finished) =>
           this.kernel().trackBranchEnd(branched, aim, finished),
         curved: (placement) => this.curved(placement),
+        atDragHeight: (placement) => this.atDragHeight(placement),
         offCrossoverSpacing: (a, b) => this.offCrossoverSpacing(a, b),
         fitMissed: (anchor, entry) => this.kernel().trackFitMiss(anchor, entry, straightStuds),
         branchSide: (asked) => this.kernel().trackBranchSide(asked),
@@ -4077,6 +4093,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       run = this.runNeighbours(placement);
     }
     for (const through of run) {
+      if (!this.levelWithDrag(through)) continue;
       const along = this.straightLineOf(through);
       if (!wholeRun && (!along || !onLine(line, along))) continue;
       for (const fit of this.fitsThrough(through, thirdParty, role)) {

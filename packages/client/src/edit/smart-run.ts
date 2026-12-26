@@ -92,6 +92,7 @@ export interface SmartParts {
   onLaidTrack(x: number, z: number): boolean;
   dropsBranch(branched: boolean, aim: KernelBranchAim, finished: boolean): boolean;
   curved(placement: number): boolean;
+  atDragHeight(placement: number): boolean;
   offCrossoverSpacing(a: number, b: number): boolean;
   fitMissed(anchor: Pose16, entry: Pose16): KernelFitMiss | null;
   branchSide(asked: KernelBranchSide): ReadonlyArray<number>;
@@ -836,7 +837,7 @@ export class SmartRun {
 
   private reachable(placement: number): boolean {
     return placement < this.liftable
-      ? this.liftableCached(placement)
+      ? this.parts.atDragHeight(placement) && this.liftableCached(placement)
       : this.parts.beside(placement);
   }
 
