@@ -1,10 +1,14 @@
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { gzipSync } from "node:zlib";
+import type { LibraryBakePin } from "@brr/schema/bundle";
 import { expect, it } from "vitest";
+import { libraryBakePointer, libraryBakePublication } from "./library-bake/publish.ts";
 import { httpReader } from "./library/ldraw-library.ts";
+import { compressPublishedGlbs, publicationIndexKey } from "./publication/pinned-publication.ts";
+import { contentAddressedName } from "./publish.ts";
 import { putIfAbsent, servedEncoding } from "./put-if-absent.ts";
-import { R2ObjectStore } from "./r2.ts";
+import { R2ObjectStore, sha256Hex } from "./r2.ts";
 
 const BUCKET = "bucket";
 const JSON_TYPE = "application/json";
@@ -139,3 +143,62 @@ it("stores a part's shape compressed, serves it back as its own bytes, compresse
     expect(new Uint8Array(objects.get("mesh-pack.bin")?.body ?? [])).toEqual(new Uint8Array(pack));
   });
 });
+
+const json = (value: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(value));
+
+it.each([
+  { serving: "undecoded" as const, encoding: undefined, markers: 0 },
+  { serving: "decoded" as const, encoding: "gzip", markers: 1 },
+])(
+  "compresses the shapes of a library already published when its public address serves files $serving",
+  async ({ serving, encoding, markers }) => {
+    await withPublicBucket(serving, async (store, publicUrl, objects) => {
+      const shape = shapeFile();
+      const add = async (file: string, body: Uint8Array, type: string): Promise<string> => {
+        const name = contentAddressedName(file, sha256Hex(body));
+        await store.put(`library-bake/${name}`, body, { "Content-Type": type });
+        return name;
+      };
+      const glb = await add("3001.glb", shape, SHAPE_TYPE);
+      const bin = await add("3001.bin", numbers(), PACK_TYPE);
+      const small = await add("small.glb", new Uint8Array([1, 2, 3]), SHAPE_TYPE);
+      const bucket = await add(
+        "bucket.json",
+        json({
+          parts: {
+            a: { record: bin, glb },
+            b: { record: bin, glb: small },
+          },
+        }),
+        JSON_TYPE,
+      );
+      const index = json({ buckets: [bucket] });
+      const pin: LibraryBakePin = {
+        index: { file: "library-bake.json", sha256: sha256Hex(index) },
+        parts: 2,
+        records: 2,
+        failed: 0,
+      };
+      await store.put(publicationIndexKey(libraryBakePublication, pin), index, {
+        "Content-Type": JSON_TYPE,
+      });
+      const untouched = [bin, small, bucket].map((file) => objects.get(`library-bake/${file}`));
+      const migrate = () =>
+        compressPublishedGlbs(libraryBakePublication, libraryBakePointer, store, pin, publicUrl);
+
+      await migrate();
+
+      expect(objects.get(`library-bake/${glb}`)?.headers["content-encoding"]).toBe(encoding);
+      expect(await httpReader(publicUrl)(`library-bake/${glb}`)).toEqual(shape);
+      expect(
+        [...objects.keys()].filter((key) => key.startsWith("probe/library-bake-glb-gzip.")),
+      ).toHaveLength(markers);
+      expect([bin, small, bucket].map((file) => objects.get(`library-bake/${file}`))).toEqual(
+        untouched,
+      );
+      const completed = new Map(objects);
+      await migrate();
+      expect(objects).toEqual(completed);
+    });
+  },
+);
