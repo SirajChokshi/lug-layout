@@ -581,13 +581,17 @@ impl Section {
     }
 
     fn declared_model(&self) -> Option<bool> {
-        self.header.ldraw_org.as_deref().map(|declared| {
-            declared.split_whitespace().any(|word| {
-                word.to_ascii_lowercase()
-                    .trim_start_matches(UNOFFICIAL_PREFIX)
-                    == MODEL_ORG
+        self.header
+            .ldraw_org
+            .as_deref()
+            .filter(|declared| !declared.trim().is_empty())
+            .map(|declared| {
+                declared.split_whitespace().any(|word| {
+                    word.to_ascii_lowercase()
+                        .trim_start_matches(UNOFFICIAL_PREFIX)
+                        == MODEL_ORG
+                })
             })
-        })
     }
 
     fn is_part(&self) -> bool {
@@ -620,7 +624,9 @@ fn main_section(sections: &[Section]) -> usize {
 
 fn names_its_model_as_a_part(sections: &[Section]) -> bool {
     sections.get(main_section(sections)).is_some_and(|main| {
-        main.named_as_part && main.declared_model() != Some(false) && !main.has_geometry()
+        main.name.ends_with(PART_FILE_EXTENSION)
+            && main.declared_model() != Some(false)
+            && !main.has_geometry()
     })
 }
 
@@ -769,6 +775,25 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
         }
     }
     (names, sections)
+}
+
+pub(crate) fn inferred_models(source: &str) -> BTreeSet<String> {
+    let (_, sections) = parsed_sections(source);
+    if !names_its_model_as_a_part(&sections) {
+        return BTreeSet::new();
+    }
+    let mut inferred = BTreeSet::new();
+    for section in &sections {
+        if section.name.ends_with(PART_FILE_EXTENSION)
+            && section.declared_model().is_none()
+            && !section.has_geometry()
+        {
+            inferred.insert(section.name.clone());
+        } else {
+            inferred.remove(&section.name);
+        }
+    }
+    inferred
 }
 
 fn number_text(value: f64) -> String {
@@ -2904,12 +2929,14 @@ mod tests {
 
     #[test]
     fn headerless_ldr_submodels_and_unofficial_models_are_walked_as_models() {
-        let source = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 draft.ldr\n0 FILE sub.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE draft.ldr\n0 !LDRAW_ORG Unofficial_Model\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n";
-        let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
-        let parts: Vec<&str> = baked.instances.iter().map(|i| i.part.as_str()).collect();
-        assert_eq!(parts, vec!["3001.dat", "3003.dat"]);
-        assert!(baked.inline_parts.is_empty());
-        assert!(baked.loose_geometry.is_empty());
+        for header in ["", "0 !LDRAW_ORG\n"] {
+            let source = format!("0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 draft.ldr\n0 FILE sub.ldr\n{header}1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE draft.ldr\n0 !LDRAW_ORG Unofficial_Model\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n");
+            let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
+            let parts: Vec<&str> = baked.instances.iter().map(|i| i.part.as_str()).collect();
+            assert_eq!(parts, vec!["3001.dat", "3003.dat"]);
+            assert!(baked.inline_parts.is_empty());
+            assert!(baked.loose_geometry.is_empty());
+        }
     }
 
     fn recorded_row(row: &AuthoredRow) -> RecordedRow {
