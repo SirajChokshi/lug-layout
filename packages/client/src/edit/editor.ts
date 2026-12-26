@@ -10817,6 +10817,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutAnswered();
     } else {
       this.unlessLayoutWaits(this.settleTrackGraph);
+      this.noteLayoutWaiting();
     }
   };
 
