@@ -157,6 +157,14 @@ export async function readElementsAndRelationships(
   return { elements: elements ?? [], relationships: relationships ?? [] };
 }
 
+export async function readPartNames(
+  lock: CatalogLock,
+  catalogRoot: string,
+): Promise<ReadonlyMap<string, string>> {
+  const parts = await readRebrickableParts(lock, catalogRoot);
+  return new Map(parts.map((part) => [part["part_num"] ?? "", part["name"] ?? ""]));
+}
+
 export async function readPartGroups(
   lock: CatalogLock,
   catalogRoot: string,
