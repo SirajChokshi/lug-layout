@@ -1657,7 +1657,14 @@ it("leaves out and reports a custom part or a library file with no faces and no 
     expect.stringMatching(customIdPattern("only-stud.dat")),
   ]);
   expect(result.bake?.studCover.studs).toBe(BRICK_2X4_STUDS + 1);
-  expect(result.bake?.lattice?.aabbMax[0]).toBe(CUSTOM_SPACING_LDU);
+  const stud = await readFile(new URL("p/stud.dat", pinnedLibrary), "utf8");
+  const wall = stud
+    .split(/\r?\n/)
+    .map((line) => line.trim().split(/\s+/))
+    .find((fields) => fields[0] === "1" && fields[14] === "4-4cyli.dat");
+  expect(wall).toBeDefined();
+  const studRadius = Number(wall?.[5]);
+  expect(result.bake?.lattice?.aabbMax[0]).toBe(CUSTOM_SPACING_LDU + studRadius);
 });
 
 it("compiles a custom part from the file's own sub-file over the library file of that name, and names it after every file it reaches", async () => {
