@@ -35581,6 +35581,105 @@ it("fetches the meshes Play needs ahead of meshes the view queued before it, so 
   }).toEqual({ trains: 1, queuedBeforePlay: true, queuedStillWaitingWhenPlayRan: true });
 }, 120_000);
 
+it("starts Play once the part library answers again after a train's part meshes couldn't be fetched, fetching each of them once more for each press of Play and leaving no part of the train undrawn", async () => {
+  let answering = true;
+  const fetcher = new InFlightFetcher(
+    new UnpackedMeshFetcher(),
+    (path) => !answering && path.endsWith(".glb"),
+  );
+  const sim = new InThreadSim();
+  const { editor, backend, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    fetcher,
+    [],
+    (bound) => bound.rebind(SIM_CLIENT).toConstantValue(sim),
+  );
+  await farTierSettled(editor);
+  const settled = () =>
+    vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), STREAM_WAIT);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-48 * STUD, 0], [48 * STUD, 0]);
+  editor.dropTrackEnd();
+  editor.chooseItem(null);
+  await settled();
+  answering = false;
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await placer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  await settled();
+  const lost = editor.snapshot().meshes.detailedPartMeshes.failed;
+  const lostFar = editor.snapshot().meshes.farPartMeshes.failed;
+  const play = container.get(TRAIN_PLAY);
+  const fetches = async () => (await partMeshes(fetcher.paths, "standard")).length;
+  const pressed = async () => {
+    const before = await fetches();
+    await play.start();
+    const { status } = play.snapshot();
+    play.stop();
+    await settled();
+    const { detailedPartMeshes, farPartMeshes, undrawnParts } = editor.snapshot().meshes;
+    return {
+      play: status,
+      failed: detailedPartMeshes.failed,
+      failedFar: farPartMeshes.failed,
+      undrawn: undrawnParts.length,
+      fetched: (await fetches()) - before,
+    };
+  };
+
+  const unanswered = await pressed();
+  answering = true;
+  const answered = await pressed();
+
+  expect(lost).toBeGreaterThan(0);
+  expect(lostFar).toBeGreaterThan(0);
+  expect({ unanswered, answered }).toEqual({
+    unanswered: { play: "error", failed: lost, failedFar: lostFar, undrawn: lost, fetched: lost },
+    answered: { play: "running", failed: 0, failedFar: 0, undrawn: 0, fetched: lost },
+  });
+}, 120_000);
+
+const PICKS = 20;
+
+it("fetches a part mesh that couldn't be fetched again when the part is next picked after another mesh has arrived, once however often it's picked, never while nothing else arrives, and draws the part once the mesh is served", async () => {
+  const baseplatePart = BASEPLATE.split("@")[0] ?? "";
+  const detailed = (await partMeshPaths("standard")).get(baseplatePart);
+  const lost = new Set([detailed, (await partMeshPaths("far")).get(baseplatePart)]);
+  let served = false;
+  const fetcher = new InFlightFetcher(
+    new UnpackedMeshFetcher(),
+    (path) => !served && lost.has(path),
+  );
+  const { editor, backend } = await startEditor([], fetcher);
+  await farTierSettled(editor);
+  const pickedOften = async (arriving: string | null) => {
+    await chosen(editor, arriving);
+    for (let picks = 0; picks < PICKS; picks++) {
+      await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true));
+      await chosen(editor, null);
+      await chosen(editor, BASEPLATE);
+    }
+    await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true));
+    return {
+      fetches: fetcher.paths.filter((path) => path === detailed).length,
+      undrawnParts: editor.snapshot().meshes.undrawnParts,
+      drawn: backend.trianglesOf(baseplatePart) > 0,
+    };
+  };
+
+  const nothingArrived = await pickedOften(null);
+  const anotherArrived = await pickedOften(ROAD_PLATE);
+  served = true;
+  const servedNow = await pickedOften(DUAL_CARRIAGEWAY);
+
+  const undrawnParts = [{ part: baseplatePart, reason: "failed" }];
+  expect({ nothingArrived, anotherArrived, servedNow }).toEqual({
+    nothingArrived: { fetches: 1, undrawnParts, drawn: false },
+    anotherArrived: { fetches: 2, undrawnParts, drawn: false },
+    servedNow: { fetches: 3, undrawnParts: [], drawn: true },
+  });
+}, 120_000);
+
 class StreamingBackend implements ISceneBackend, AimedBackend {
   private readonly partIds: string[] = [];
   private readonly holdCounts: Record<PaletteLevel, Map<number, number>> = {
