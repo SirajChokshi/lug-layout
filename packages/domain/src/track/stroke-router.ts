@@ -102,19 +102,19 @@ export class StrokeRouter {
     this.startReachLdu = outlines.maxLengthLdu / 2;
   }
 
-  private kitHandle(engine: TrackDrag): number {
+  kitHandle(engine: TrackDrag): number {
     const { outlines } = this;
-    this.entryBuffer = engine.kitEntries(outlines, () =>
-      outlines.frames.flatMap((frame) => {
-        const entry = frame.move.piece.connectors[frame.move.from];
-        if (!entry || !writeZeta16Numbers(entry.position, entryDigits, 0))
-          throw new RangeError(`${frame.move.piece.id} has no connector ${frame.move.from}`);
-        return [...entryDigits, entry.heading];
-      }),
-    );
-    return engine.kit(outlines, () => ({ ...outlines, basisX: BASIS_X, basisZ: BASIS_Z }));
+    this.entryBuffer = engine.kitEntries(outlines, this.kitEntries);
+    return engine.kit(outlines, this.kitOf);
   }
-
+  private readonly kitOf = () => ({ ...this.outlines, basisX: BASIS_X, basisZ: BASIS_Z });
+  private readonly kitEntries = () =>
+    this.outlines.frames.flatMap((frame) => {
+      const entry = frame.move.piece.connectors[frame.move.from];
+      if (!entry || !writeZeta16Numbers(entry.position, entryDigits, 0))
+        throw new RangeError(`${frame.move.piece.id} has no connector ${frame.move.from}`);
+      return [...entryDigits, entry.heading];
+    });
   private engine: TrackDrag | null = null;
 
   bindStroke(stroke: StrokePath): void {
@@ -143,7 +143,7 @@ export class StrokeRouter {
     const mark = site.clearance.count;
     const fixed = 2 * ZETA16_COEFFICIENT_COUNT + 1 + this.entryBuffer.length;
     const floats = engine.floatSpace(fixed + 3 * stroke.points);
-    stageTrackCoefficients(floats, 0, start.position);
+    floats.set(engine.poseNumbers(start.position), 0);
     stageTrackCoefficients(
       floats,
       ZETA16_COEFFICIENT_COUNT,
@@ -190,13 +190,13 @@ export class StrokeRouter {
           continue;
         }
         const done = engine.followed(status, out);
-        return {
-          moves: this.chosenMoves(out, done.count),
-          progressLdu: done.progressLdu,
-          blocked: frames[done.blocked]?.move ?? null,
-          blocker: done.blocker,
-          joined: done.joined,
-        };
+        const run = engine.followedRun<TrackMove>();
+        run.moves = this.chosenMoves(out, done.count);
+        run.progressLdu = done.progressLdu;
+        run.blocked = frames[done.blocked]?.move ?? null;
+        run.blocker = done.blocker;
+        run.joined = done.joined;
+        return run;
       }
     } finally {
       engine.drop(handle);

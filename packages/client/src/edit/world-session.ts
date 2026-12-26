@@ -32,6 +32,7 @@ import {
 import {
   DEFAULT_WORLD_DOCUMENT,
   IMPORT_REF_PREFIX,
+  STATIONS_SCHEMA_VERSION,
   MANIFEST_FILE,
   WORLD_NAME_MAX_LENGTH,
   WorldName,
@@ -55,12 +56,17 @@ import {
   type ImportedFile,
   type UnderlayRecordV2,
   type LeftOutPieceV2,
+  stationsFile,
+  type StationRecordV1,
+  type StationRouteV1,
+  isNewerStations,
+  type NewerStationsFile,
+  type StoredStations,
   type NoteRecordV2,
   type KitIndexEntry,
   type WorldVersionEntry,
   type KitLibrary,
   type NoteShardV2,
-  type PlacementRecordV1,
   type PlacementRecordV2,
   type PlanSheetsV2,
   type SheetSetRecordV2,
@@ -81,19 +87,23 @@ import {
   PERSISTENCE_REQUESTS,
   PERSISTENT_STORAGE,
   IMPORT_COMPACTOR,
+  WORLD_DELETIONS,
   WORLD_LOCKS,
   WORLD_REPOSITORY,
   WORLD_SAVES,
   WorldNotStored,
+  WorldSavedElsewhere,
   contentSha256,
   type IAssetCache,
   type IPersistenceRequests,
   type IImportCompactor,
   type ImportCompaction,
+  type IWorldDeletions,
   type IWorldLocks,
   type PersistentStorage,
   type IWorldRepository,
   type IWorldSaves,
+  type WorldNotice,
   type LibraryImport,
   type StoredImport,
   type StoredNames,
@@ -130,7 +140,9 @@ import {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
   TRADEMARK_DISCLAIMER,
+  WORLD_PICTURES,
 } from "../tokens.ts";
+import type { IWorldPictures } from "./world-pictures.ts";
 import {
   PART_SUBJECT,
   ReasonError,
@@ -159,8 +171,10 @@ import { idleSlices, idleTime } from "./idle-time.ts";
 import { exportFileName } from "./export-file-name.ts";
 import { tippedVariantFile } from "./tipped-variant.ts";
 import { frameVariantFile, type FrameSource } from "./frame-variant.ts";
+import { turnedFrameVariantFile, type FrameTurn } from "./turned-frame-file.ts";
 import { PLAIN_NUMBER, firstNumberedName, unusedName } from "./numbered-name.ts";
 import { creditsForExport } from "./world-credits.ts";
+import type { GhostMember } from "./group-ghost.ts";
 
 const WORLD_ARCHIVE_EXTENSION = "brr.zip";
 const NO_SOURCES: ReadonlyArray<string> = [];
@@ -187,6 +201,14 @@ function sourcesFirst<T extends { readonly file: StoredImport }>(entries: Readon
 }
 
 const SHEET_SETS_KEPT = "They stay in this tab and are saved with the next change.";
+
+function nextStationIdOf(stations: ReadonlyArray<StationRecordV1>): number {
+  return stations.reduce((next, station) => Math.max(next, station.id + 1), 0);
+}
+
+function newerStationsText({ schemaVersion }: NewerStationsFile): string {
+  return `This world's stations file (stations.json) was saved by a newer version of the app (version ${schemaVersion}, newer than version ${STATIONS_SCHEMA_VERSION}, the newest this app reads), so the world is read-only here and that file is kept as it is. Open the world in a newer version of the app to change it.`;
+}
 
 function sheetSetSaveFailure(reason: string): string {
   return `saving the print sheets failed: ${reason}. ${SHEET_SETS_KEPT}`;
@@ -334,6 +356,7 @@ export interface WorldFileView {
   readonly save: SaveState;
   readonly pinnedBundleVersion: string;
   readonly openMs: number;
+  readonly newerStations: boolean;
 }
 
 export interface LdrawExportOutcome {
@@ -386,9 +409,14 @@ export function worldReadOnly(view: Pick<WorldSessionView, "readOnly" | "opening
 }
 
 export function readOnlyReason(
-  view: Pick<WorldSessionView, "opening">,
-): typeof REASON.readOnly | typeof REASON.stillOpening {
-  return view.opening === null ? REASON.readOnly : REASON.stillOpening;
+  view: Pick<WorldSessionView, "opening" | "savedElsewhere">,
+): typeof REASON.readOnly | typeof REASON.stillOpening | typeof REASON.savedElsewhere {
+  if (view.opening !== null) return REASON.stillOpening;
+  return view.savedElsewhere ? REASON.savedElsewhere : REASON.readOnly;
+}
+
+function savedElsewhereText(name: string): string {
+  return `Another tab saved a newer copy of "${name}", so this tab stopped saving and left that copy as it is. Export this tab's edits to keep them, or open the newer copy.`;
 }
 
 export interface VersionComparison {
@@ -402,6 +430,7 @@ export interface VersionComparison {
 export interface WorldSessionView {
   readonly world: WorldFileView | null;
   readonly opening: WorldOpeningView | null;
+  readonly loadingLibrary: WorldOpeningView | null;
   readonly worlds: ReadonlyArray<WorldIndexEntry>;
   readonly kits: ReadonlyArray<KitIndexEntry>;
   readonly fileError: string | null;
@@ -409,6 +438,7 @@ export interface WorldSessionView {
   readonly storageError: string | null;
   readonly storageWarnings: ReadonlyArray<string>;
   readonly readOnly: boolean;
+  readonly savedElsewhere: boolean;
   readonly unsavedEdits: boolean;
   readonly openingFile: WorldFileOpeningView | null;
   readonly worldRetry: WorldRetryView | null;
@@ -426,6 +456,9 @@ export interface WorldContents {
   readonly groups: GroupTable;
   readonly unresolved: ReadonlyArray<PlacementRecordV2>;
   readonly leftOut: ReadonlyArray<LeftOutPieceV2>;
+  readonly stations: ReadonlyArray<StationRecordV1>;
+  readonly stationRoutes: ReadonlyArray<StationRouteV1>;
+  readonly stationNextId: number;
 }
 
 export interface StoredContents {
@@ -434,6 +467,10 @@ export interface StoredContents {
   readonly models: ReadonlyArray<string>;
   readonly sheets: ReadonlyArray<PlanSheetsV2>;
   readonly notes: ReadonlyArray<NoteRecordV2>;
+  readonly stations: ReadonlyArray<StationRecordV1>;
+  readonly stationRoutes: ReadonlyArray<StationRouteV1>;
+  readonly stationNextId: number;
+  readonly newerStations: NewerStationsFile | null;
   readonly document: WorldDocument;
   readonly plans: PlanState;
   readonly groups: GroupTable;
@@ -452,7 +489,7 @@ export interface WorldImportCredit {
 }
 
 export interface MemberRecords {
-  readonly placements: ReadonlyArray<PlacementRecordV1>;
+  readonly placements: ReadonlyArray<PlacementRecordV2>;
   readonly track: ReadonlyArray<TrackRecordV2>;
   readonly placed: ReadonlyArray<ModelCredit>;
 }
@@ -462,8 +499,15 @@ export interface KitContents extends MemberRecords {
   readonly trainsLeft: ReadonlyArray<string>;
 }
 
+export interface MemberLabels {
+  readonly names: number;
+  readonly builders: number;
+  readonly groups: number;
+}
+
 export interface PlanContents extends KitContents {
   readonly region: PlanRegion;
+  readonly labelsLeft: MemberLabels;
   readonly trainImports: ReadonlyArray<ModelImportCredit>;
 }
 
@@ -505,6 +549,9 @@ const NOTHING_UNLOADED: LeftUnloaded = { unloaded: null, unloadedTrack: null };
 
 export interface IEditedWorld extends IPlanSheetSource {
   contents(): WorldContents;
+  undoHistoryRevision(): number;
+  undoHistory(): Promise<unknown>;
+  restoreUndoHistory(kept: unknown): Promise<boolean>;
   loadReport(): WorldLoadReport;
   placedCredits(): ReadonlyArray<ModelCredit>;
   importedCredits(): ReadonlyArray<WorldImportCredit>;
@@ -517,6 +564,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   ): Promise<ReadonlyArray<Issue>>;
   openedWithOlderNumbers(): boolean;
   reload(stored: StoredContents): Promise<ReadonlyArray<Issue>>;
+  settleGesture(): Promise<boolean>;
   addArrived(worldName: string): Promise<ReadonlyArray<Issue>>;
   addImportedModel(
     file: LibraryImport,
@@ -537,6 +585,7 @@ export interface IEditedWorld extends IPlanSheetSource {
     imports: ReadonlyArray<ImportedFile>,
   ): ReadonlyArray<string>;
   partsIn(shards: ReadonlyArray<WorldShardV2>): Promise<number | null>;
+  pictureMembers(): ReadonlyArray<GhostMember>;
   compareWith(
     compared: {
       readonly version: number;
@@ -554,7 +603,13 @@ export interface IWorldFiles {
   newWorld(name: string): Promise<boolean>;
   openWorld(id: string): Promise<boolean>;
   deleteWorld(id: string): Promise<boolean>;
+  worldRenameIssue(id: string, name: string): string | null;
+  renameWorld(id: string, name: string): Promise<boolean>;
+  worldPicture(id: string): Promise<string | null>;
+  watchWorldPictures(listener: (id: string) => void): () => void;
   retrySave(): Promise<void>;
+  takeEditing(): Promise<boolean>;
+  giveBackEditing(): void;
   saveWorld(): Promise<boolean>;
   keepStoredWorld(): Promise<void>;
   discardUnsavedEdits(): Promise<boolean>;
@@ -581,6 +636,7 @@ export interface IWorldSession extends IWorldFiles {
   modelFileName(sha256: string): string | null;
   subscribe(listener: () => void): () => void;
   start(edited: IEditedWorld, bundleVersion: string): Promise<void>;
+  dispose(): void;
   placementsEdited(edit: AppliedEdit): void;
   trackEdited(lifted: ReadonlyArray<TrackPieceAt>): void;
   notesEdited(): void;
@@ -609,6 +665,11 @@ export interface IWorldSession extends IWorldFiles {
     copyOf: string | null,
   ): Promise<ModelFileOutcome>;
   addTippedVariant(item: string, orientation: number): Promise<ModelFileOutcome>;
+  addTurnedFrameVariant(
+    item: string,
+    turned: FrameTurn,
+    copyOf: string | null,
+  ): Promise<ModelFileOutcome>;
   importWorldFiles(files: ReadonlyMap<string, Uint8Array>): Promise<FileActionOutcome>;
 }
 
@@ -728,6 +789,7 @@ const FILE_ACTIONS = {
   "new world": { name: "New world", done: "Opened new world" },
   open: { name: "Open the world", done: "Opened" },
   delete: { name: "Delete the world", done: "Deleted world" },
+  rename: { name: "Rename the world", done: "Renamed world" },
   "saving the plan": { name: "Save the plan file", done: "Saved plan" },
   "opening the plan": { name: "Open the plan file", done: "Opened plan file" },
   "saving the kit": { name: "Save the kit", done: "Saved kit" },
@@ -829,6 +891,12 @@ type WorldOpening = "opened" | "reloaded";
 
 const CAMERA_SAVE_DELAY_MS = 500;
 const NOT_FOLLOWING = (): void => undefined;
+const TAKE_RETRY_MS = 250;
+const TAKE_POLL_MS = 20;
+const TAKE_DEADLINE_MS = 8000;
+const GRANT_WAIT_MS = 2000;
+const HANDOFF_PASS_MS = 1000;
+const HANDOFF_RELEASE_MS = 50;
 const UNSEEN = Number.NaN;
 const FIRST_WORLD_NAME = "World 1";
 const REPLACES_UNTOUCHED_FIRST_WORLD = true;
@@ -838,6 +906,10 @@ const NOTHING_STORED: StoredContents = {
   models: [],
   sheets: [],
   notes: [],
+  stations: [],
+  stationRoutes: [],
+  stationNextId: 0,
+  newerStations: null,
   document: DEFAULT_WORLD_DOCUMENT,
   plans: NO_PLANS,
   groups: GroupTable.empty,
@@ -845,6 +917,11 @@ const NOTHING_STORED: StoredContents = {
 const UNKEPT_TAGS = "is laid track owned by a contributor, which this editor can't keep yet";
 const NO_STORED_NUMBERS: ReadonlyMap<string, ReadonlyArray<number>> = new Map();
 const MODELS_GRACE_MS = 2000;
+
+interface HeldLibrary {
+  readonly files: ReadonlyArray<LibraryImport>;
+  readonly numbered: ReadonlyArray<LibraryImport>;
+}
 
 class OpeningModels {
   private readonly settled = new Set<string>();
@@ -889,6 +966,12 @@ function lostModelsText(name: string, count: number): string {
 
 function unshownUnderlayText(name: string, error: unknown): string {
   return `"${name}" opened without its floor plan: ${errorText(error)}. Add the image again to show it.`;
+}
+
+function unlistedModelsText(name: string, refusals: ReadonlyArray<string>): string {
+  const [first = ""] = refusals;
+  const others = refusals.length === 1 ? "" : `, and ${refusals.length - 1} more`;
+  return `Some models "${name}" keeps but doesn't place couldn't be added to Your models: ${first}${others}. Their files stay saved with the world and in its exports. Reload the page to try them again.`;
 }
 
 function ownBuffer(bytes: Uint8Array): Uint8Array {
@@ -941,9 +1024,12 @@ function storedContents(
   manifest: WorldManifestV2,
   shards: ReadonlyArray<WorldShardV2>,
   notes: ReadonlyArray<NoteShardV2>,
+  stations: StoredStations | null,
 ): Decoded<StoredContents> {
   const plans = planStateOf(manifest);
   if (!plans.ok) return plans;
+  const newer = isNewerStations(stations) ? stations : null;
+  const kept = stations === null || isNewerStations(stations) ? null : stations;
   return {
     ok: true,
     value: {
@@ -952,6 +1038,10 @@ function storedContents(
       models: manifest.models ?? [],
       sheets: manifest.sheets ?? [],
       notes: worldNotes(notes),
+      stations: kept?.stations ?? [],
+      stationRoutes: kept?.routes ?? [],
+      stationNextId: kept === null ? 0 : (kept.nextId ?? nextStationIdOf(kept.stations)),
+      newerStations: newer,
       document: worldDocument(manifest),
       plans: plans.value,
       groups: groupTable(manifest),
@@ -971,8 +1061,9 @@ function openable(
   manifest: WorldManifestV2,
   shards: ReadonlyArray<WorldShardV2>,
   notes: ReadonlyArray<NoteShardV2>,
+  stations: StoredStations | null,
 ): StoredContents {
-  const stored = storedContents(manifest, shards, notes);
+  const stored = storedContents(manifest, shards, notes, stations);
   if (!stored.ok) {
     throw new Error(`world "${manifest.name}" can't be opened: ${issueText(stored.issues)}`);
   }
@@ -1097,6 +1188,7 @@ const PLAN_LEAVES = "a plan file carries no trains";
 interface PackedPlan {
   readonly exported: ExportedWorld;
   readonly trainsLeft: ReadonlyArray<string>;
+  readonly labelsLeft: MemberLabels;
 }
 
 function namesOf(trains: ReadonlyArray<string>): string {
@@ -1112,11 +1204,32 @@ function trainsNamed(trains: ReadonlyArray<string>): string {
   return `${trains.length === 1 ? "the train" : "the trains"} ${namesOf(trains)}`;
 }
 
-function extrasText(trains: ReadonlyArray<string>, notes: boolean): string {
-  if (trains.length === 0) return "notes";
-  const held = trainsNamed(trains);
-  return notes ? `notes and ${held}` : held;
+function labelsNamed({ names, builders, groups }: MemberLabels): string[] {
+  const ofModels = (what: string, count: number): string[] =>
+    count === 0
+      ? []
+      : [`the ${count === 1 ? what : `${what}s`} of ${countedText(count, "model", "models")}`];
+  return [
+    ...ofModels("name", names),
+    ...ofModels("builder", builders),
+    ...(groups === 0 ? [] : [countedText(groups, "group", "groups")]),
+  ];
 }
+
+function extrasText(trains: ReadonlyArray<string>, notes: boolean, stations: boolean): string {
+  const parts = [
+    ...(notes ? ["notes"] : []),
+    ...(stations ? ["stations"] : []),
+    ...(trains.length > 0 ? [trainsNamed(trains)] : []),
+  ];
+  const last = parts.pop() ?? "";
+  return parts.length === 0 ? last : `${parts.join(", ")} and ${last}`;
+}
+
+const KIT_SHELVES: Readonly<Record<KitLibrary, string>> = {
+  personal: "Personal kits",
+  club: "Club kits",
+};
 
 function trainsSkipped(trains: ReadonlyArray<string>): Change[] {
   if (trains.length === 0) return [];
@@ -1160,6 +1273,7 @@ interface OpenWorld {
   readonly pinnedBundleVersion: string;
   readonly openMs: number;
   readonly document: WorldDocument;
+  readonly newerStations: NewerStationsFile | null;
   readonly underlay: WorldUnderlay | null;
 }
 
@@ -1203,6 +1317,7 @@ export class WorldSession implements IWorldSession {
   private state: WorldSessionView = {
     world: null,
     opening: null,
+    loadingLibrary: null,
     worlds: [],
     kits: [],
     fileError: null,
@@ -1210,6 +1325,7 @@ export class WorldSession implements IWorldSession {
     storageError: null,
     storageWarnings: [],
     readOnly: false,
+    savedElsewhere: false,
     unsavedEdits: false,
     openingFile: null,
     worldRetry: null,
@@ -1223,6 +1339,8 @@ export class WorldSession implements IWorldSession {
   private readonly savedNotes = new SavedNoteShards();
   private current: OpenWorld | null = null;
   private cameraDirty = false;
+  private undoHistoryKept: { readonly revision: number } | null = null;
+  private undoHistorySaving: { readonly revision: number } | null = null;
   private consistsDirty = false;
   private notesDirty = false;
   private documentDirty = false;
@@ -1234,11 +1352,21 @@ export class WorldSession implements IWorldSession {
   private cameraSaveDueMs = 0;
   private fileQueue: Promise<void> = Promise.resolve();
   private openingModels: OpeningModels | null = null;
+  private libraryModels: OpeningModels | null = null;
   private openedWhenIn: WaitingOpenReport | null = null;
   private modelsIn: Promise<void> = Promise.resolve();
   private creditsView: Promise<CreditsView> | null = null;
   private lease: WorldLease | null = null;
+  private readonly tab = `${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  private stopHearing: () => void = NOT_FOLLOWING;
+  private grantTimer: ReturnType<typeof setTimeout> | null = null;
+  private grantedTab: string | null = null;
+  private handedTo: string | null = null;
+  private intended: { readonly tab: string; readonly until: number } | null = null;
+  private taking: Promise<boolean> | null = null;
+  private tookOver = false;
   private stopFollowingSaves: () => void = NOT_FOLLOWING;
+  private readonly stopHearingDeletes: () => void;
   private readonly reloadsQueued = new Set<WorldLease>();
   private saveFailed = false;
   private lastSaveError: string | null = null;
@@ -1265,7 +1393,7 @@ export class WorldSession implements IWorldSession {
   } | null = null;
   private unstoredSheetSets: UnstoredSheetSets | null = null;
   private readonly importedFiles = new Map<string, LibraryImport>();
-  private readonly refusedFiles = new Map<string, LibraryImport>();
+  private readonly unlistedFiles = new Map<string, LibraryImport>();
   private readonly unstoredFiles = new Set<string>();
   private readonly refusedStorage = new Set<string>();
   private ungrouped: ReadonlyArray<SuperChunk> = [];
@@ -1278,11 +1406,15 @@ export class WorldSession implements IWorldSession {
   private readonly deletedWorlds = new Set<string>();
   private readonly deletedHere = new Set<string>();
   private watchedChecksLeft = WATCHED_CHECKS;
+  private renamingOnly = false;
+  private pictureHeld = false;
 
   constructor(
     @inject(WORLD_REPOSITORY) private readonly repository: IWorldRepository,
+    @inject(WORLD_PICTURES) private readonly pictures: IWorldPictures,
     @inject(WORLD_LOCKS) private readonly locks: IWorldLocks,
     @inject(WORLD_SAVES) private readonly saves: IWorldSaves,
+    @inject(WORLD_DELETIONS) private readonly deletions: IWorldDeletions,
     @inject(EDITOR_CAMERA) private readonly camera: IEditorCamera,
     @inject(CREDITS) private readonly credits: ICredits,
     @inject(TRADEMARK_DISCLAIMER) private readonly disclaimer: string,
@@ -1308,6 +1440,22 @@ export class WorldSession implements IWorldSession {
     >,
   ) {
     roster.onEdit(() => this.documentEdited());
+    this.stopHearingDeletes = deletions.listen((id) => this.deletedElsewhere(id));
+  }
+
+  dispose(): void {
+    this.stopHearingDeletes();
+    this.stopWatchingStoredCopy();
+    this.releaseLease();
+    this.stopFollowingSaves();
+    this.stopFollowingSaves = NOT_FOLLOWING;
+    this.deletions.close?.();
+    this.saves.close?.();
+  }
+
+  private deletedElsewhere(id: string): void {
+    if (this.current?.id === id || !this.state.worlds.some((world) => world.id === id)) return;
+    this.update({ worlds: this.state.worlds.filter((world) => world.id !== id) });
   }
 
   private reportDone(
@@ -1402,6 +1550,18 @@ export class WorldSession implements IWorldSession {
 
   private update(patch: Partial<WorldSessionView>): void {
     this.state = { ...this.state, ...patch };
+    const newer = this.current?.newerStations ?? null;
+    if (newer !== null) {
+      const refusal = newerStationsText(newer);
+      this.state = {
+        ...this.state,
+        readOnly: true,
+        fileError: this.state.fileError ?? refusal,
+        storageWarnings: this.state.storageWarnings.includes(refusal)
+          ? this.state.storageWarnings
+          : [...this.state.storageWarnings, refusal],
+      };
+    }
     for (const listener of this.listeners) listener();
   }
 
@@ -1626,10 +1786,17 @@ export class WorldSession implements IWorldSession {
   }
 
   private scheduleSave(): void {
-    if (this.current && this.unsavedContent() && this.state.world?.save === "saved") {
-      this.setWorldView(this.current, { save: "saving" });
+    const current = this.current;
+    if (
+      current &&
+      !current.newerStations &&
+      this.unsavedContent() &&
+      this.state.world?.save === "saved"
+    ) {
+      this.setWorldView(current, { save: "saving" });
     }
     this.syncUnsaved();
+    if (this.current?.newerStations) return;
     if (this.saveScheduled) return;
     this.saveScheduled = true;
     setTimeout(() => {
@@ -1702,6 +1869,35 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private async keepUndoHistory(id: string, history: Promise<unknown> | null): Promise<void> {
+    if (history === null) return;
+    const revision = this.undoHistorySaving;
+    try {
+      await this.repository.putUndoHistory(id, await history);
+      this.undoHistoryKept = revision;
+    } catch {
+      this.undoHistoryKept = null;
+      await this.repository.putUndoHistory(id, null).catch(() => undefined);
+    }
+  }
+
+  private undoHistoryToKeep(): Promise<unknown> | null {
+    const edited = this.editedWorld();
+    const revision = edited.undoHistoryRevision();
+    if (this.undoHistoryKept !== null && this.undoHistoryKept.revision === revision) return null;
+    this.undoHistorySaving = { revision };
+    return edited.undoHistory();
+  }
+
+  private async restoreUndoHistory(id: string): Promise<void> {
+    this.undoHistoryKept = null;
+    const kept = await this.repository.undoHistory(id).catch(() => undefined);
+    if (kept === undefined || kept === null) return;
+    if (await this.editedWorld().restoreUndoHistory(kept)) {
+      this.undoHistoryKept = { revision: this.editedWorld().undoHistoryRevision() };
+    }
+  }
+
   private expectNoStoredFiles(): void {
     for (const sha256 of this.importedFiles.keys()) this.unstoredFiles.add(sha256);
   }
@@ -1749,6 +1945,7 @@ export class WorldSession implements IWorldSession {
   private canSave(): boolean {
     return (
       this.lease !== null &&
+      this.lease.exclusive &&
       this.current !== null &&
       this.current.id !== null &&
       this.state.storageError === null &&
@@ -1785,6 +1982,7 @@ export class WorldSession implements IWorldSession {
     this.notesDirty = false;
     this.documentDirty = false;
     this.plansDirty = false;
+    const undoHistory = this.undoHistoryToKeep();
     this.setWorldView(current, { save: "saving" });
     let landed: "stored" | "restored" | null = null;
     let versionsGone = false;
@@ -1801,6 +1999,7 @@ export class WorldSession implements IWorldSession {
         drop: change.drop,
         putNotes: noteChange.put,
         dropNotes: noteChange.drop,
+        stations: this.keptStations(contents),
       };
       const summary = await this.withRoomToStore(() => this.repository.save(id, worldChange))
         .catch(async (error: unknown) => {
@@ -1816,6 +2015,8 @@ export class WorldSession implements IWorldSession {
         });
       if (!restored) this.savedNotes.accept(noteChange);
       if (this.ungrouped === mended) this.ungrouped = [];
+      if (restored) this.undoHistoryKept = null;
+      await this.keepUndoHistory(id, undoHistory ?? this.undoHistoryToKeep());
       void this.checkStorageKept();
       const rewritten =
         change.put.length + change.drop.length + noteChange.put.length + noteChange.drop.length;
@@ -1832,6 +2033,13 @@ export class WorldSession implements IWorldSession {
         shards: summary.shards,
       });
       restoredNote = restored ? this.restoredText(current.name, versionsGone) : null;
+      const before = this.state.worlds.find((item) => item.id === summary.id);
+      const layoutKept =
+        !restored &&
+        change.put.length + change.drop.length === 0 &&
+        !consistsWereDirty &&
+        (!documentWasDirty || this.renamingOnly);
+      this.renamingOnly = false;
       this.update({
         worlds: this.state.worlds.map((item) => (item.id === summary.id ? summary : item)),
         ...(this.saveFailed && !this.copyLost ? { fileError: null } : {}),
@@ -1840,7 +2048,18 @@ export class WorldSession implements IWorldSession {
       this.clearSaveFailure();
       this.syncUnsaved();
       landed = restored ? "restored" : "stored";
+      this.keepPicture(summary, layoutKept && before ? before.savedAt : null);
     } catch (error) {
+      if (error instanceof WorldSavedElsewhere) {
+        this.dirty.restore(change);
+        this.cameraDirty ||= cameraWasDirty;
+        this.consistsDirty ||= consistsWereDirty;
+        this.notesDirty ||= notesWereDirty;
+        this.documentDirty ||= documentWasDirty;
+        this.plansDirty ||= plansWereDirty;
+        await this.meetNewerSave(current);
+        return;
+      }
       this.dirty.restore(change);
       this.cameraDirty ||= cameraWasDirty;
       this.consistsDirty ||= consistsWereDirty;
@@ -1901,6 +2120,51 @@ export class WorldSession implements IWorldSession {
     if (unsavedEdits !== this.state.unsavedEdits) this.update({ unsavedEdits });
   }
 
+  takeEditing(): Promise<boolean> {
+    const id = this.current?.id;
+    const lease = this.lease;
+    if (id === undefined || id === null || lease === null) return Promise.resolve(false);
+    if (!this.state.readOnly) return Promise.resolve(true);
+    if (!lease.canHandOver || this.state.savedElsewhere || this.current?.newerStations) {
+      return Promise.resolve(false);
+    }
+    if (this.taking !== null) return this.taking;
+    this.tookOver = true;
+    const ask = (): void => this.saves.tell(id, "edit-wanted", this.tab);
+    ask();
+    const again = setInterval(ask, TAKE_RETRY_MS);
+    const taking = new Promise<boolean>((resolve) => {
+      const deadline = performance.now() + TAKE_DEADLINE_MS;
+      const poll = (): void => {
+        if (this.lease !== lease) {
+          done(false);
+          return;
+        }
+        if (!this.state.readOnly) {
+          done(true);
+          return;
+        }
+        if (performance.now() > deadline) {
+          done(false);
+          return;
+        }
+        setTimeout(poll, TAKE_POLL_MS);
+      };
+      const done = (taken: boolean): void => {
+        clearInterval(again);
+        this.taking = null;
+        if (!taken) {
+          this.tookOver = false;
+          reportRefused(this.outcomes, SAVE, reasonFor(REASON.otherTabKeptEditing), "document");
+        }
+        resolve(taken);
+      };
+      poll();
+    });
+    this.taking = taking;
+    return taking;
+  }
+
   retrySave(): Promise<void> {
     return this.inFileQueue(async () => {
       const reported = this.savedReports;
@@ -1942,7 +2206,7 @@ export class WorldSession implements IWorldSession {
         return false;
       }
       if (this.state.readOnly) {
-        reportRefused(this.outcomes, SAVE, reasonFor(REASON.readOnly), "document");
+        reportRefused(this.outcomes, SAVE, reasonFor(readOnlyReason(this.state)), "document");
         return false;
       }
       const reported = this.savedReports;
@@ -2026,6 +2290,10 @@ export class WorldSession implements IWorldSession {
     let unstoredModels: ReadonlyArray<string> = [];
     try {
       const check = await this.repository.checkStored(id, this.heldModels());
+      if (check.savedElsewhere === true) {
+        await this.meetNewerSave(current);
+        return null;
+      }
       const cleared = !check.listed || !check.manifest;
       if (cleared && (await this.deletedWorld(id))) {
         this.stopWatchingStoredCopy();
@@ -2057,7 +2325,7 @@ export class WorldSession implements IWorldSession {
       unstoredModels = [];
       if (watched || !check.listed) await this.repository.relistStored().catch(() => undefined);
       const summary = check.manifest
-        ? await this.repository.relist(id)
+        ? await this.withRoomToStore(() => this.repository.relist(id))
         : await this.storeWholeWorld(current, id);
       if (!check.manifest) {
         this.sheetSets.storeAgain();
@@ -2080,6 +2348,10 @@ export class WorldSession implements IWorldSession {
       this.syncUnsaved();
       return note;
     } catch (error) {
+      if (error instanceof WorldSavedElsewhere) {
+        await this.meetNewerSave(current);
+        return null;
+      }
       this.copyLost = true;
       this.unstoredModels = unstoredModels;
       this.saveFailed = true;
@@ -2117,7 +2389,7 @@ export class WorldSession implements IWorldSession {
     const underlay = this.current?.underlay?.file;
     return (
       this.importedFiles.get(sha256) ??
-      this.refusedFiles.get(sha256) ??
+      this.unlistedFiles.get(sha256) ??
       (underlay?.sha256 === sha256 ? underlay : undefined)
     );
   }
@@ -2129,7 +2401,7 @@ export class WorldSession implements IWorldSession {
         ...this.keptModels,
         ...this.editedWorld().placedImports(),
         ...referencedImports(worldShards(unresolved, []), consists),
-      ].filter((sha256) => this.importedFiles.has(sha256) || this.refusedFiles.has(sha256)),
+      ].filter((sha256) => this.importedFiles.has(sha256) || this.unlistedFiles.has(sha256)),
     );
     const underlay = this.current?.underlay;
     if (underlay) own.add(underlay.file.sha256);
@@ -2142,6 +2414,10 @@ export class WorldSession implements IWorldSession {
       throw new Error(
         `"${this.current?.name ?? ""}" isn't saved in this browser any more, and leaving it would lose it. Export a .brr.zip first`,
       );
+    }
+    if (this.openingModels === null) {
+      this.keepOpenPicture(this.current?.id ?? null, true, true);
+      this.pictures.flush();
     }
     return kept;
   }
@@ -2171,7 +2447,7 @@ export class WorldSession implements IWorldSession {
         return GONE;
       }
       if (manifest) {
-        if ((await this.repository.relist(id)) !== null) return STORED;
+        if ((await this.withRoomToStore(() => this.repository.relist(id))) !== null) return STORED;
         throw new Error("its saved copy can't be read by this copy of the app");
       }
       const version = await this.restoreFromVersions(id, name);
@@ -2195,7 +2471,9 @@ export class WorldSession implements IWorldSession {
       if (!read.ok) continue;
       const { manifest, shards, notes } = read.value;
       const header = { ...worldHeader(manifest), name: name ?? manifest.name };
-      await this.withRoomToStore(() => this.repository.restore(id, header, shards, notes));
+      await this.withRoomToStore(() =>
+        this.repository.restore(id, header, shards, notes, read.value.stations ?? null),
+      );
       return version;
     }
     if (versions.length > 0) throw new Error("its saved versions can't be read");
@@ -2219,17 +2497,19 @@ export class WorldSession implements IWorldSession {
             "this browser cleared the world's saved copy, so there's no last save to go back to. Export a .brr.zip to keep it",
           );
         }
+        const wasStale = this.state.savedElsewhere;
         this.discarding = true;
         try {
           await this.loadWorld(id);
         } finally {
           this.discarding = false;
         }
+        if (wasStale) this.update({ readOnly: !this.lease?.exclusive });
         await this.refreshWorlds();
         this.reportOpened(
           FILE_ACTIONS["discarding the unsaved edits"],
           quotedName(this.current?.name ?? ""),
-          [reasonFor(REASON.historyPerWorld)],
+          [],
         );
       },
       true,
@@ -2241,11 +2521,12 @@ export class WorldSession implements IWorldSession {
 
   private unstoredContent(): boolean {
     if (this.state.storageError === null) return false;
-    const { world, track, notes } = this.editedWorld().contents();
+    const { world, track, notes, stations } = this.editedWorld().contents();
     return (
       world.size > 0 ||
       track.length > 0 ||
       notes.length > 0 ||
+      stations.length > 0 ||
       this.plans.regions.length > 0 ||
       (this.current?.underlay ?? null) !== null
     );
@@ -2263,6 +2544,7 @@ export class WorldSession implements IWorldSession {
         save: previous?.save ?? "saved",
         pinnedBundleVersion: current.pinnedBundleVersion,
         openMs: current.openMs,
+        newerStations: current.newerStations !== null,
         ...patch,
       },
     });
@@ -2301,7 +2583,7 @@ export class WorldSession implements IWorldSession {
     try {
       worlds = await this.repository.list();
       if (worlds.length === 0) {
-        await this.repository.relistStored().catch(() => undefined);
+        await this.withRoomToStore(() => this.repository.relistStored()).catch(() => undefined);
         worlds = await this.repository.list();
       }
     } catch (error) {
@@ -2324,7 +2606,7 @@ export class WorldSession implements IWorldSession {
       return;
     }
     this.onceOpen(FILE_ACTIONS.reopen, quotedName(latest?.name ?? ""), () => {
-      const reopened = this.openedReport([reasonFor(REASON.historyAfterLoad)]);
+      const reopened = this.openedReport([]);
       if (latest && (latest.placements + latest.track > 0 || reopened.noted)) {
         this.reportDone(
           FILE_ACTIONS.reopen,
@@ -2346,6 +2628,7 @@ export class WorldSession implements IWorldSession {
       pinnedBundleVersion: this.bundleVersion,
       openMs: 0,
       document: DEFAULT_WORLD_DOCUMENT,
+      newerStations: null,
       underlay: null,
     };
     await this.loadEditedWorld(current.name, NOTHING_STORED, "opened");
@@ -2353,12 +2636,6 @@ export class WorldSession implements IWorldSession {
     this.finishOpen(current, [], null, NOTHING_STORED.plans, null);
     this.setWorldView(current, { placements: 0, shards: 0, save: "off" });
     this.update({ storageError: reason, worlds: [] });
-  }
-
-  private releaseLease(): void {
-    this.openSheetSets = null;
-    this.lease?.release();
-    this.lease = null;
   }
 
   private followSaves(id: string, next: NextLease): () => void {
@@ -2376,23 +2653,152 @@ export class WorldSession implements IWorldSession {
     this.stopFollowingSaves = next.stopFollowing;
     this.lease = lease;
     this.update({ readOnly: !lease.exclusive });
-    if (lease.exclusive) return;
+    this.stopHearing = this.saves.hear(id, (notice, tab) => this.heard(id, lease, notice, tab));
+    if (lease.exclusive) {
+      this.watchLoss(id, lease);
+      return;
+    }
     if (next.savedWhileOpening) this.otherTabSaved(id, lease);
-    void lease.whenExclusive.then(() =>
-      this.backgroundFileAction("reopen", async () => {
-        if (this.lease !== lease) return;
+    this.awaitTurn(id, lease, false);
+  }
+
+  private releaseLease(): void {
+    this.openSheetSets = null;
+    if (this.grantTimer !== null) clearTimeout(this.grantTimer);
+    this.grantTimer = null;
+    this.stopHearing();
+    this.stopHearing = NOT_FOLLOWING;
+    this.lease?.release();
+    this.lease = null;
+  }
+
+  private heard(id: string, lease: WorldLease, notice: WorldNotice, tab: string): void {
+    if (this.lease !== lease) return;
+    if (notice === "edit-returned") {
+      if (this.state.readOnly && this.handedTo === tab) void this.takeEditing();
+      return;
+    }
+    if (notice === "edit-wanted") {
+      if (!lease.exclusive || !lease.canHandOver) return;
+      if (!this.state.readOnly) void this.yieldEditing(id, lease, tab);
+      else if (this.grantedTab === tab) this.saves.tell(id, "edit-granted", tab);
+      return;
+    }
+    if (notice === "edit-ready") {
+      if (lease.exclusive && this.grantedTab === tab) {
+        this.grantedTab = null;
+        if (this.grantTimer !== null) clearTimeout(this.grantTimer);
+        this.grantTimer = setTimeout(() => {
+          this.grantTimer = null;
+          if (this.lease === lease && lease.exclusive && this.state.readOnly) lease.handBack();
+        }, HANDOFF_RELEASE_MS);
+      }
+      return;
+    }
+    if (tab === this.tab) {
+      if (this.taking === null) return;
+      this.intended = null;
+      this.saves.tell(id, "edit-ready", tab);
+      return;
+    }
+    this.intended = { tab, until: performance.now() + HANDOFF_PASS_MS };
+  }
+
+  private watchLoss(id: string, lease: WorldLease): void {
+    void lease.whenLost.then(() => {
+      if (this.lease !== lease || lease.exclusive) return;
+      if (this.grantTimer !== null) clearTimeout(this.grantTimer);
+      this.grantTimer = null;
+      this.stopWatchingStoredCopy();
+      this.update({ readOnly: true });
+      this.stopFollowingSaves();
+      this.stopFollowingSaves = this.saves.listen(id, () => {
+        if (this.lease === lease) this.otherTabSaved(id, lease);
+      });
+      this.awaitTurn(id, lease, true);
+    });
+  }
+
+  private async yieldEditing(id: string, lease: WorldLease, tab: string): Promise<void> {
+    await this.inFileQueue(async () => {
+      if (this.lease !== lease || this.state.readOnly || !lease.canHandOver) return;
+      if (!(await this.editedWorld().settleGesture())) return;
+      await this.saveNow();
+      await this.storeUnstoredSheetSets();
+      if (!this.safelyStored()) return;
+      this.stopWatchingStoredCopy();
+      this.update({ readOnly: true });
+      this.stopFollowingSaves();
+      this.stopFollowingSaves = this.saves.listen(id, () => {
+        if (this.lease === lease) this.otherTabSaved(id, lease);
+      });
+      this.grantedTab = tab;
+      this.handedTo = tab;
+      this.intended = { tab, until: performance.now() + HANDOFF_PASS_MS };
+      this.saves.tell(id, "edit-granted", tab);
+      this.grantTimer = setTimeout(() => {
+        if (this.grantedTab !== tab) return;
+        this.grantedTab = null;
+        this.intended = null;
+        if (this.lease === lease && lease.exclusive && this.state.readOnly) {
+          this.saves.tell(id, "edit-granted", this.tab);
+          this.update({ readOnly: false });
+          this.stopFollowingSaves();
+          this.stopFollowingSaves = NOT_FOLLOWING;
+          this.watchStoredCopy();
+        }
+      }, GRANT_WAIT_MS);
+    });
+  }
+
+  private safelyStored(): boolean {
+    return (
+      this.canSave() &&
+      this.allStored() &&
+      !this.unsavedContent() &&
+      !this.contentSaving &&
+      !this.unstoredContent() &&
+      !this.sheetSetsUnsaved() &&
+      !this.copyLost
+    );
+  }
+
+  giveBackEditing(): void {
+    const id = this.current?.id;
+    if (id === undefined || id === null || this.state.readOnly) return;
+    this.saves.tell(id, "edit-returned", this.tab);
+  }
+
+  private awaitTurn(id: string, lease: WorldLease, quiet: boolean): void {
+    void lease.whenExclusive.then(() => {
+      const intended = this.intended;
+      if (intended !== null && intended.tab !== this.tab && performance.now() < intended.until) {
+        lease.handBack();
+        this.awaitTurn(id, lease, quiet);
+        return;
+      }
+      this.intended = null;
+      void this.backgroundFileAction("reopen", async () => {
+        if (this.lease !== lease || !lease.exclusive) return;
+        if (this.grantTimer !== null) clearTimeout(this.grantTimer);
+        this.grantTimer = null;
+        this.watchLoss(id, lease);
         this.stopFollowingSaves();
         this.stopFollowingSaves = NOT_FOLLOWING;
         try {
-          await this.loadWorld(id);
+          await this.loadWorld(id, "reloaded");
+          if (!lease.exclusive) return;
           this.update({ readOnly: false });
           this.watchStoredCopy();
-          this.reportOpened(
-            FILE_ACTIONS.reopen,
-            quotedName(this.current?.name ?? ""),
-            [reasonFor(REASON.otherTabLetGo)],
-            "canvas",
-          );
+          if (!quiet && !this.tookOver) {
+            this.reportOpened(
+              FILE_ACTIONS.reopen,
+              quotedName(this.current?.name ?? ""),
+              [reasonFor(REASON.otherTabLetGo)],
+              "canvas",
+            );
+          }
+          this.tookOver = false;
         } catch (error) {
           const name = this.current?.name ?? "";
           this.releaseLease();
@@ -2412,8 +2818,8 @@ export class WorldSession implements IWorldSession {
           );
         }
         await this.refreshWorlds();
-      }),
-    );
+      });
+    });
   }
 
   private async openHolding(id: string, open: (next: NextLease) => Promise<void>): Promise<void> {
@@ -2497,6 +2903,7 @@ export class WorldSession implements IWorldSession {
   ): void {
     this.events.restore(event);
     this.current = current;
+    this.undoHistoryKept = null;
     this.plans = plans;
     if (held !== null && current.id !== null) this.holdOpen(current.id, held);
     this.openSheetSets = current.id === null ? null : this.sheetSetStore(current.id);
@@ -2516,14 +2923,56 @@ export class WorldSession implements IWorldSession {
     this.savePending = false;
     this.copyLost = false;
     this.openingModels = null;
+    this.libraryModels = null;
     this.openedWhenIn = null;
     this.savedVersions = [];
-    this.update({ fileError: null, opening: null, storageWarnings: [] });
+    this.update({
+      fileError: null,
+      opening: null,
+      loadingLibrary: null,
+      storageWarnings: [],
+      savedElsewhere: false,
+    });
     this.comparedVersion = null;
     void this.editedWorld().compareWith(null);
     if (current.id !== null) void this.listVersions(current.id);
+    if (current.newerStations !== null) {
+      const refusal = newerStationsText(current.newerStations);
+      this.update({ readOnly: true, fileError: refusal });
+      this.warnWhileOpen(refusal);
+    }
     this.syncUnsaved();
     this.watchStoredCopy();
+  }
+
+  private async meetNewerSave(current: OpenWorld): Promise<void> {
+    const { id } = current;
+    if (id === null || this.current?.id !== id) return;
+    if (!this.unsavedContent() && !this.sheetSetsUnsaved() && !this.saveFailed) {
+      this.update({ readOnly: true });
+      const reloaded = await this.loadWorld(id, "reloaded").then(
+        () => true,
+        () => false,
+      );
+      if (this.current?.id !== id) return;
+      if (reloaded) {
+        this.update({ readOnly: !this.lease?.exclusive });
+      } else {
+        this.holdNewerSave(current);
+      }
+      return;
+    }
+    this.holdNewerSave(current);
+  }
+
+  private holdNewerSave(current: OpenWorld): void {
+    const fileError = savedElsewhereText(current.name);
+    this.saveFailed = true;
+    this.lastSaveError = fileError;
+    this.setWorldView(current, { save: "failed" });
+    this.update({ savedElsewhere: true, readOnly: true, fileError });
+    this.syncUnsaved();
+    reportRefused(this.outcomes, SAVE, reasonFor(REASON.savedElsewhere), "document");
   }
 
   private warnWhileOpen(warning: string): void {
@@ -2574,6 +3023,18 @@ export class WorldSession implements IWorldSession {
       if (this.unstoredSheetSets?.worldId === worldId) this.sheetSetsStored(this.unstoredSheetSets);
       return true;
     } catch (error) {
+      const current = this.current;
+      if (error instanceof WorldSavedElsewhere && current?.id === worldId) {
+        const fileError = savedElsewhereText(current.name);
+        this.unstoredSheetSets = {
+          worldId,
+          reason: errorText(error),
+          fileError,
+          fileErrorOnceStored: null,
+        };
+        this.holdNewerSave(current);
+        return false;
+      }
       if (this.current?.id === worldId) this.sheetSetsUnstored(worldId, error);
       return false;
     } finally {
@@ -2636,6 +3097,7 @@ export class WorldSession implements IWorldSession {
         pinnedBundleVersion: this.bundleVersion,
         openMs: performance.now() - started,
         document: DEFAULT_WORLD_DOCUMENT,
+        newerStations: null,
         underlay: null,
       };
       await this.loadEditedWorld(name, NOTHING_STORED, "opened");
@@ -2705,6 +3167,7 @@ export class WorldSession implements IWorldSession {
       pinnedBundleVersion: manifest.bundleVersion,
       openMs: performance.now() - started,
       document: documentTables(worldDocument(manifest)),
+      newerStations: contents.newerStations,
       underlay,
     };
     this.ungrouped = id === null ? [] : (stored.ungrouped ?? []);
@@ -2729,10 +3192,11 @@ export class WorldSession implements IWorldSession {
     held: NextLease | null = null,
   ): Promise<void> {
     const started = performance.now();
+    this.pictureHeld = false;
     const stored = await this.repository.read(id);
     if (!stored.ok) throw new Error(`world ${id} can't be read: ${issueText(stored.issues)}`);
-    const { manifest, shards, notes } = stored.value;
-    const contents = openable(manifest, shards, notes);
+    const { manifest, shards, notes, stations } = stored.value;
+    const contents = openable(manifest, shards, notes, stations ?? null);
     const fileOf = (sha256: string): Promise<StoredImport | undefined> =>
       this.repository.importedFile(sha256);
     const heldUnderlay = this.current?.underlay;
@@ -2749,6 +3213,8 @@ export class WorldSession implements IWorldSession {
       await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
       if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
       this.keptModels = kept;
+      this.keepOpenPicture(id, true);
+      await this.restoreUndoHistory(id);
       return;
     }
     const kept = new Set<string>(contents.models);
@@ -2758,7 +3224,7 @@ export class WorldSession implements IWorldSession {
     const keptWaiting = contents.models.filter(
       (sha256) => !placedImports.has(sha256) && !this.importedFiles.has(sha256),
     );
-    const opened = new OpeningModels(new Set([...placedWaiting, ...keptWaiting]));
+    const opened = new OpeningModels(new Set(placedWaiting));
     const settle = (sha256: string, refusal: string | null): void => {
       if (opened.settle(sha256, refusal) && this.openingModels === opened) {
         this.update({ opening: opened.view() });
@@ -2776,35 +3242,31 @@ export class WorldSession implements IWorldSession {
           imported,
           new Promise<boolean>((resolve) => setTimeout(() => resolve(false), MODELS_GRACE_MS)),
         ]));
+    const complete = inTime && keptWaiting.length === 0;
+    this.pictureHeld = !complete;
     await this.loadShards(id, stored.value, contents, started, opening, held, underlay);
     if (missingUnderlay !== null) this.warnWhileOpen(missingUnderlay);
     this.keptModels = kept;
-    if (inTime && keptWaiting.length === 0) {
+    if (complete) {
       this.reportSkippedModels(manifest.name, opened.refusals, failed);
       await this.storeNumbers(await importing, manifest.name);
+      this.keepOpenPicture(id, true);
+      await this.restoreUndoHistory(id);
       return;
     }
     this.openingModels = opened;
     this.update({ opening: opened.view() });
     this.modelsIn = this.inFileQueue(() =>
       this.finishOpening(opened, manifest, importing, !inTime, failed, async () => {
-        const numbered = await this.ensureImports(
-          {
-            shards: [],
-            consists: [],
-            models: keptWaiting.filter((sha256) => !this.importedFiles.has(sha256)),
-          },
-          fileOf,
-          kept,
-          settle,
-          NO_SOURCES,
-          failed,
-        );
+        const library = await this.holdLibrary(keptWaiting, kept);
+        if (this.openingModels !== opened) return library.numbered;
         const lost = keptWaiting.filter((sha256) => !kept.has(sha256)).length;
-        if (lost > 0 && this.openingModels === opened) {
-          this.warnWhileOpen(lostModelsText(manifest.name, lost));
-        }
-        return numbered;
+        if (lost > 0) this.warnWhileOpen(lostModelsText(manifest.name, lost));
+        this.undoHistoryKept = { revision: this.editedWorld().undoHistoryRevision() };
+        void this.loadLibrary(manifest.name, library.files).then(() =>
+          this.current?.id === id ? this.restoreUndoHistory(id) : undefined,
+        );
+        return library.numbered;
       }).catch((error: unknown) => {
         if (this.openingModels === opened) {
           this.openUnfinished(unfinishedOpenText(manifest.name, error));
@@ -2830,6 +3292,8 @@ export class WorldSession implements IWorldSession {
     const keptNumbered = await importKept();
     if (this.openingModels !== opened) return;
     this.openingModels = null;
+    this.pictureHeld = false;
+    this.keepOpenPicture(this.current?.id ?? null, false);
     this.update({ opening: null });
     this.reportSkippedModels(manifest.name, opened.refusals, failed);
     const waiting = this.openedWhenIn;
@@ -2903,7 +3367,7 @@ export class WorldSession implements IWorldSession {
       );
       if (refusal !== null) {
         if (!settledEach && forPlacement) throw new Error(refusal);
-        this.refusedFiles.set(file.sha256, file);
+        this.unlistedFiles.set(file.sha256, file);
         if (!forPlacement) kept?.add(file.sha256);
         if (!settledEach) continue;
         settledEach(file.sha256, refusal);
@@ -2915,6 +3379,61 @@ export class WorldSession implements IWorldSession {
       settledEach?.(file.sha256, null);
     }
     return numbered;
+  }
+
+  private async holdLibrary(
+    models: ReadonlyArray<string>,
+    kept: Set<string>,
+  ): Promise<HeldLibrary> {
+    const waiting = models.filter((sha256) => !this.importedFiles.has(sha256));
+    const found = await Promise.all(
+      waiting.map(
+        (sha256) => this.unlistedFiles.get(sha256) ?? this.repository.importedFile(sha256),
+      ),
+    );
+    const stored = found.filter((file) => file !== undefined);
+    const storedNumbers = await this.storedNumbers(stored);
+    const files: LibraryImport[] = [];
+    const numbered: LibraryImport[] = [];
+    for (const { file: each } of sourcesFirst(stored.map((file) => ({ file })))) {
+      const file = this.numberedImport(each, storedNumbers);
+      this.unlistedFiles.set(file.sha256, file);
+      files.push(file);
+      if (each.number === undefined) numbered.push(file);
+    }
+    for (const sha256 of waiting) if (!this.unlistedFiles.has(sha256)) kept.delete(sha256);
+    return { files, numbered };
+  }
+
+  private async loadLibrary(world: string, files: ReadonlyArray<LibraryImport>): Promise<void> {
+    if (files.length === 0) return;
+    const edited = this.editedWorld();
+    const loading = new OpeningModels(new Set(files.map(({ sha256 }) => sha256)));
+    this.libraryModels = loading;
+    edited.prefetchImportedModels(files);
+    const queue = [...files];
+    for (const file of queue) {
+      this.update({ loadingLibrary: loading.view() });
+      const failure = await edited.addImportedModel(file, "offer", false).then(
+        (outcome) => (outcome.kind === "refused" ? outcome.reason : null),
+        (error: unknown) => (error instanceof ImportCancelled ? error : errorText(error)),
+      );
+      if (this.libraryModels !== loading) return;
+      if (failure instanceof ImportCancelled) {
+        queue.push(file);
+        continue;
+      }
+      if (failure === null) {
+        this.importedFiles.set(file.sha256, file);
+        this.unlistedFiles.delete(file.sha256);
+        void edited.addImportedModel(file, "quiet", false);
+      }
+      loading.settle(file.sha256, failure === null ? null : `${file.name}: ${failure}`);
+    }
+    this.libraryModels = null;
+    this.update({ loadingLibrary: null });
+    if (loading.refusals.length > 0)
+      this.warnWhileOpen(unlistedModelsText(world, loading.refusals));
   }
 
   private async variantSources(
@@ -2962,7 +3481,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private numberedImport(file: StoredImport, storedNumbers: StoredNames): LibraryImport {
-    const known = this.importedFiles.get(file.sha256);
+    const known = this.importedFiles.get(file.sha256) ?? this.unlistedFiles.get(file.sha256);
     if (known) return known;
     const { sha256 } = file;
     const bytes = ownBuffer(file.bytes);
@@ -2971,7 +3490,7 @@ export class WorldSession implements IWorldSession {
     const name = stored?.name ?? file.name;
     if (stored?.number !== undefined) return { sha256, name, bytes, number: stored.number };
     const taken = new Set(storedNumbers.taken.get(name));
-    for (const other of this.importedFiles.values()) {
+    for (const other of [...this.importedFiles.values(), ...this.unlistedFiles.values()]) {
       if (other.name === name) taken.add(other.number);
     }
     let number = PLAIN_NUMBER;
@@ -2994,6 +3513,13 @@ export class WorldSession implements IWorldSession {
     }
   }
 
+  private keptStations(contents: WorldContents): StoredStations | null {
+    return (
+      this.current?.newerStations ??
+      stationsFile(contents.stations, contents.stationRoutes, contents.stationNextId)
+    );
+  }
+
   private wholeWorld() {
     const contents = this.editedWorld().contents();
     return {
@@ -3003,6 +3529,7 @@ export class WorldSession implements IWorldSession {
       ),
       notes: noteShards(contents.notes),
       consists: contents.consists,
+      stations: this.keptStations(contents),
     };
   }
 
@@ -3023,7 +3550,7 @@ export class WorldSession implements IWorldSession {
       await this.storeModelFiles([await this.storedUnderlayFile(current.underlay.file)]);
     }
     const summary = await this.withRoomToStore(() =>
-      this.repository.restore(id, header, whole.shards, whole.notes),
+      this.repository.restore(id, header, whole.shards, whole.notes, whole.stations),
     );
     this.savedNotes.reset(whole.notes);
     this.restoringWorld = id;
@@ -3060,7 +3587,7 @@ export class WorldSession implements IWorldSession {
     this.cameraDirty = false;
     try {
       const summary = await this.withRoomToStore(() =>
-        this.repository.restore(id, header, whole.shards, whole.notes),
+        this.repository.restore(id, header, whole.shards, whole.notes, whole.stations),
       );
       this.savedNotes.reset(whole.notes);
       return summary;
@@ -3231,16 +3758,124 @@ export class WorldSession implements IWorldSession {
         await this.openStored(id);
         await this.refreshWorlds();
         this.noteKept(kept);
-        this.reportOpened(FILE_ACTIONS.open, quotedName(this.current?.name ?? ""), [
-          reasonFor(REASON.historyPerWorld),
-          ...this.keptReasons(kept),
-        ]);
+        this.reportOpened(
+          FILE_ACTIONS.open,
+          quotedName(this.current?.name ?? ""),
+          this.keptReasons(kept),
+        );
       },
       false,
       true,
     );
     await this.modelsIn;
     return opened;
+  }
+
+  worldRenameIssue(id: string, name: string): string | null {
+    const trimmed = name.trim();
+    if (trimmed === "") return "is empty";
+    const issue = this.worldNameIssue(trimmed);
+    if (issue !== null) return issue;
+    return this.state.worlds.some((world) => world.id !== id && world.name === trimmed)
+      ? "is already used by another world"
+      : null;
+  }
+
+  renameWorld(id: string, name: string): Promise<boolean> {
+    return this.fileAction("rename", async () => {
+      if (this.state.storageError !== null) throw new Error("storage is unavailable");
+      await this.refreshWorlds();
+      const issue = this.worldRenameIssue(id, name);
+      if (issue !== null) throw new Error(`the name ${issue}`);
+      const renamed = name.trim();
+      const current = this.current;
+      if (current?.id === id) {
+        if (!this.canSave()) throw new Error(OPEN_IN_ANOTHER_TAB);
+        if (current.name === renamed) return;
+        this.current = { ...current, name: renamed };
+        this.setWorldView(this.current, { save: "saving" });
+        this.renamingOnly = !this.documentDirty;
+        this.documentDirty = true;
+        await this.saveNow();
+        this.renamingOnly = false;
+        if (this.saveFailed) {
+          this.current = { ...this.current, name: current.name };
+          this.setWorldView(this.current, {});
+          throw new Error(this.lastSaveError ?? "the new name couldn't be saved");
+        }
+      } else {
+        await this.renameUnopened(id, renamed);
+      }
+      await this.refreshWorlds();
+    });
+  }
+
+  private async renameUnopened(id: string, name: string): Promise<void> {
+    const lease = await this.locks.hold(id);
+    try {
+      if (!lease.exclusive) throw new Error(OPEN_IN_ANOTHER_TAB);
+      const stored = await this.repository.read(id);
+      if (!stored.ok) throw new WorldGone(undefined, null);
+      const header = worldHeader(stored.value.manifest);
+      if (header.name === name) return;
+      const before = (await this.repository.list()).find((world) => world.id === id);
+      const after = await this.repository.save(id, {
+        header: { ...header, name },
+        put: [],
+        drop: [],
+        putNotes: [],
+        dropNotes: [],
+      });
+      if (before) this.pictures.carry(id, before.savedAt, after.savedAt);
+      this.saves.announce(id);
+    } finally {
+      lease.release();
+    }
+  }
+
+  private keepPicture(saved: WorldIndexEntry, keptFrom: number | null): void {
+    if (keptFrom !== null) this.pictures.carry(saved.id, keptFrom, saved.savedAt);
+    this.keepOpenPicture(saved.id, keptFrom !== null);
+  }
+
+  private keepOpenPicture(id: string | null, unlessKept: boolean, now = false): void {
+    if (id === null || this.pictureHeld) return;
+    const members = (): ReadonlyArray<GhostMember> | null =>
+      this.current?.id === id &&
+      this.openingModels === null &&
+      !this.pictureHeld &&
+      !this.unsavedContent()
+        ? this.editedWorld().pictureMembers()
+        : null;
+    const capture = (): void => {
+      if (this.current?.id !== id || this.openingModels !== null || this.pictureHeld) return;
+      const entry = this.state.worlds.find((world) => world.id === id);
+      if (!entry) {
+        if (!now) {
+          void this.refreshWorlds().then(
+            () => {
+              if (this.state.worlds.some((world) => world.id === id)) capture();
+            },
+            () => undefined,
+          );
+        }
+        return;
+      }
+      if (this.unsavedContent()) return;
+      if (unlessKept) this.pictures.keepUnlessKept(id, entry.savedAt, members, now);
+      else this.pictures.keep(id, entry.savedAt, members);
+    };
+    if (this.openingModels === null) capture();
+    else void this.modelsIn.then(capture);
+  }
+
+  watchWorldPictures(listener: (id: string) => void): () => void {
+    return this.pictures.subscribe(listener);
+  }
+
+  async worldPicture(id: string): Promise<string | null> {
+    if (this.state.storageError !== null) return null;
+    return this.state.worlds.some((world) => world.id === id) ? this.pictures.picture(id) : null;
   }
 
   deleteWorld(id: string): Promise<boolean> {
@@ -3263,12 +3898,20 @@ export class WorldSession implements IWorldSession {
             if (!unheld) await this.forgetWorld(id);
             else if (!(await this.removeUnopened(id))) throw this.deletedWorldError(id, name);
           } catch (error) {
+            const open = this.current;
+            if (error instanceof WorldSavedElsewhere && open?.id === id) {
+              await this.meetNewerSave(open);
+              throw new Error(savedElsewhereText(open.name), { cause: error });
+            }
             if (!this.deletedWorlds.has(id)) this.watchStoredCopy();
             this.syncUnsaved();
             throw error;
           }
+          this.deletions.announce(id);
           await this.leaveDeleted(id, name);
-        } else if (!(await this.removeUnopened(id))) {
+        } else if (await this.removeUnopened(id)) {
+          this.deletions.announce(id);
+        } else {
           throw new Error(OPEN_IN_ANOTHER_TAB);
         }
         await this.refreshWorlds();
@@ -3288,7 +3931,8 @@ export class WorldSession implements IWorldSession {
   }
 
   private async forgetWorld(id: string): Promise<void> {
-    await this.repository.tombstone(id);
+    await this.withRoomToStore(() => this.repository.tombstone(id));
+    this.pictures.forget(id);
     this.deletedWorlds.add(id);
     this.deletedHere.add(id);
     try {
@@ -3411,7 +4055,12 @@ export class WorldSession implements IWorldSession {
         await this.savingMeanwhile(async () => {
           const read = await this.repository.readVersion(id, entry.version);
           if (!read.ok) throw new Error(issueText(read.issues));
-          const stored = storedContents(read.value.manifest, read.value.shards, read.value.notes);
+          const stored = storedContents(
+            read.value.manifest,
+            read.value.shards,
+            read.value.notes,
+            read.value.stations ?? null,
+          );
           if (!stored.ok) throw new Error(issueText(stored.issues));
           await this.ensureImports(
             stored.value,
@@ -3499,7 +4148,15 @@ export class WorldSession implements IWorldSession {
         underlay && !models.some((file) => file.sha256 === underlay.sha256)
           ? [...models, underlay]
           : models;
-      const bytes = this.repository.packArchive({ manifest, shards, notes, credits, imports });
+      const stations = this.keptStations(contents);
+      const bytes = this.repository.packArchive({
+        manifest,
+        shards,
+        notes,
+        ...(stations ? { stations } : {}),
+        credits,
+        imports,
+      });
       const worldId = current.id;
       return {
         fileName: exportFileName(current.name, [], WORLD_ARCHIVE_EXTENSION),
@@ -3538,7 +4195,7 @@ export class WorldSession implements IWorldSession {
     kept: ReadonlyArray<string> = [],
   ): LibraryImport[] {
     return [...referencedImports(shards, consists, kept)].map((sha256) => {
-      const file = this.importedFiles.get(sha256) ?? this.refusedFiles.get(sha256);
+      const file = this.importedFiles.get(sha256) ?? this.unlistedFiles.get(sha256);
       if (!file) throw new Error(`the imported file with sha256 ${sha256} isn't loaded`);
       return file;
     });
@@ -3612,7 +4269,7 @@ export class WorldSession implements IWorldSession {
             fileError: null,
             fileNote: trainsLeftNote(packed.trainsLeft, PLAN_LEAVES),
           });
-          this.reportPlanSaved(followed, packed.exported.fileName, packed.trainsLeft);
+          this.reportPlanSaved(followed, packed);
         },
         true,
       );
@@ -3622,16 +4279,14 @@ export class WorldSession implements IWorldSession {
     return exported;
   }
 
-  private reportPlanSaved(
-    planId: string,
-    fileName: string,
-    trainsLeft: ReadonlyArray<string>,
-  ): void {
+  private reportPlanSaved(planId: string, packed: PackedPlan): void {
+    const { trainsLeft, labelsLeft, exported } = packed;
     const plan = this.plans.regions.find((region) => region.id === planId);
     const tableTypes = this.plans.tableTypes.length;
     const leftOut = [
       ...(trainsLeft.length > 0 ? [trainsNamed(trainsLeft)] : []),
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
+      ...labelsNamed(labelsLeft),
     ];
     const skipped: Change[] = [
       ...trainsSkipped(trainsLeft),
@@ -3658,8 +4313,8 @@ export class WorldSession implements IWorldSession {
           ];
     this.reportDone(
       FILE_ACTIONS["saving the plan"],
-      `${quotedName(plan?.name ?? "")} to ${fileName}`,
-      [{ kind: "added", subject: { kind: SUBJECT.file, id: fileName } }, ...skipped],
+      `${quotedName(plan?.name ?? "")} to ${exported.fileName}`,
+      [{ kind: "added", subject: { kind: SUBJECT.file, id: exported.fileName } }, ...skipped],
       reasons,
     );
   }
@@ -3682,7 +4337,8 @@ export class WorldSession implements IWorldSession {
     const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
       Promise.all([this.loadCredits(), this.planOutputs(planId)]),
     );
-    const { region, placements, track, placed, imported, trainImports, trainsLeft } = read.value;
+    const { region, placements, track, placed, imported, trainImports } = read.value;
+    const { trainsLeft, labelsLeft } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = this.importedModelCredits([...imported, ...trainImports]);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
@@ -3707,6 +4363,7 @@ export class WorldSession implements IWorldSession {
     );
     return {
       trainsLeft,
+      labelsLeft,
       exported: {
         fileName,
         bytes: this.repository.packPlanArchive({
@@ -3912,30 +4569,32 @@ export class WorldSession implements IWorldSession {
           credits,
           imports,
         });
-        await this.storeKit(manifest, library, bytes, await this.editedWorld().partsIn(shards));
-        const fileName = exportFileName(manifest.name, [], WORLD_ARCHIVE_EXTENSION);
+        const parts = await this.editedWorld().partsIn(shards);
+        const listed = await this.storeKit(manifest, library, bytes, parts);
+        const fileName = exportFileName(listed, [], WORLD_ARCHIVE_EXTENSION);
         saved = { fileName, bytes };
         this.update({ fileNote: trainsLeftNote(trainsLeft, KIT_LEAVES) });
-        const shelf = library === "club" ? `Club kits as ${fileName}` : "Personal kits";
+        const shelf =
+          library === "club" ? `${KIT_SHELVES.club} as ${fileName}` : KIT_SHELVES[library];
         this.reportDone(
           FILE_ACTIONS["saving the kit"],
-          `${quotedName(manifest.name)} to ${shelf}`,
+          `${quotedName(listed)} to ${shelf}`,
           [
-            {
-              kind: "added",
-              subject: { kind: SUBJECT.kit, id: manifest.name, name: manifest.name },
-            },
+            { kind: "added", subject: { kind: SUBJECT.kit, id: listed, name: listed } },
             ...trainsSkipped(trainsLeft),
           ],
-          trainsLeft.length === 0
-            ? []
-            : [
-                {
-                  code: REASON.kitLeavesOut,
-                  subjects: [],
-                  detail: `it leaves out ${trainsNamed(trainsLeft)}`,
-                },
-              ],
+          [
+            ...this.kitNumbered(manifest.name, listed, library),
+            ...(trainsLeft.length === 0
+              ? []
+              : [
+                  {
+                    code: REASON.kitLeavesOut,
+                    subjects: [],
+                    detail: `it leaves out ${trainsNamed(trainsLeft)}`,
+                  },
+                ]),
+          ],
         );
       },
       true,
@@ -3947,13 +4606,14 @@ export class WorldSession implements IWorldSession {
     return this.fileAction(
       "placing the kit",
       async () => {
-        const archive = await this.repository.readArchive((await this.storedKit(id)).bytes);
+        const { kit, bytes } = await this.storedKit(id);
+        const archive = await this.repository.readArchive(bytes);
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, shards, imports } = archive.value;
         const placed = referencedImports(shards, []);
         const models = imports.filter((file) => placed.has(file.sha256));
         await this.placeCarried(manifest.bundleVersion, shards, models, "the kit is held", () =>
-          this.editedWorld().holdKit(manifest.name, shards),
+          this.editedWorld().holdKit(kit.name, shards),
         );
       },
       true,
@@ -3972,10 +4632,12 @@ export class WorldSession implements IWorldSession {
         if (manifest.placements + manifest.track === 0) {
           throw new Error("the file holds no parts or track");
         }
-        if (consists.length > 0 || notes.length > 0) {
+        const stations = archive.value.stations ?? null;
+        const holdsStations = isNewerStations(stations) || (stations?.stations.length ?? 0) > 0;
+        if (consists.length > 0 || notes.length > 0 || holdsStations) {
           const trains = this.editedWorld().trainLabels(consists, imports);
           throw new Error(
-            `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0)}`,
+            `a kit holds parts and track only, and the file also holds ${extrasText(trains, notes.length > 0, holdsStations)}`,
           );
         }
         const carried = this.carriedFiles(imports);
@@ -3983,16 +4645,12 @@ export class WorldSession implements IWorldSession {
           await this.ensureImports({ shards, consists: [] }, carried, null);
           return this.editedWorld().partsIn(shards);
         });
-        await this.storeKit(manifest, "club", bytes, parts);
+        const listed = await this.storeKit(manifest, "club", bytes, parts);
         this.reportDone(
           FILE_ACTIONS["adding the kit"],
-          `${quotedName(manifest.name)} to Club kits`,
-          [
-            {
-              kind: "added",
-              subject: { kind: SUBJECT.kit, id: manifest.name, name: manifest.name },
-            },
-          ],
+          `${quotedName(listed)} to ${KIT_SHELVES.club}`,
+          [{ kind: "added", subject: { kind: SUBJECT.kit, id: listed, name: listed } }],
+          this.kitNumbered(manifest.name, listed, "club"),
         );
       },
       true,
@@ -4038,14 +4696,25 @@ export class WorldSession implements IWorldSession {
     library: KitLibrary,
     bytes: Uint8Array,
     parts: number | null,
-  ): Promise<void> {
-    const { name, placements, track } = manifest;
+  ): Promise<string> {
+    const { placements, track } = manifest;
     const id = await contentSha256(bytes);
+    const shelved = (await this.repository.kits()).filter((kit) => kit.library === library);
+    const name =
+      shelved.find((kit) => kit.id === id)?.name ?? unusedWorldName(manifest.name, shelved);
     const counted = parts === null ? {} : { parts };
     await this.withRoomToStore(() =>
       this.repository.putKit({ id, name, library, placements, track, ...counted }, bytes),
     );
     this.update({ kits: await this.repository.kits(), fileError: null });
+    return name;
+  }
+
+  private kitNumbered(name: string, listed: string, library: KitLibrary): Reason[] {
+    const namesake = this.state.kits.some((kit) => kit.library === library && kit.name === name);
+    if (listed === name || !namesake) return [];
+    const detail = `${KIT_SHELVES[library]} already has a different kit named ${quotedName(name)}`;
+    return [{ code: REASON.kitNumbered, subjects: [], detail }];
   }
 
   private async storedKit(id: string): Promise<{ kit: KitIndexEntry; bytes: Uint8Array }> {
@@ -4113,7 +4782,7 @@ export class WorldSession implements IWorldSession {
     const archive = await this.savingMeanwhile(read);
     if (!archive.ok) throw issuesError(archive.issues);
     const { manifest, shards, notes, imports } = archive.value;
-    const decoded = storedContents(manifest, shards, notes);
+    const decoded = storedContents(manifest, shards, notes, archive.value.stations ?? null);
     if (!decoded.ok) throw issuesError(decoded.issues);
     const stored = decoded.value;
     const unkept = unkeptTagIssues(shards);
@@ -4129,7 +4798,7 @@ export class WorldSession implements IWorldSession {
         this.state.storageError !== null ? keptHere : null,
         (sha256, refusal) => {
           if (refusal === null) return;
-          if (!this.refusedFiles.has(sha256)) throw new Error(refusal);
+          if (!this.unlistedFiles.has(sha256)) throw new Error(refusal);
           refused.set(sha256, refusal);
         },
       ),
@@ -4139,7 +4808,7 @@ export class WorldSession implements IWorldSession {
         (file) => file.sha256 !== underlay?.file.sha256 || this.importedFiles.has(file.sha256),
       );
       await this.storeModelFiles([
-        ...models.map((file) => this.refusedFiles.get(file.sha256) ?? this.libraryImport(file)),
+        ...models.map((file) => this.unlistedFiles.get(file.sha256) ?? this.libraryImport(file)),
         ...(underlay && !this.importedFiles.has(underlay.file.sha256)
           ? [await this.storedUnderlayFile(underlay.file)]
           : []),
@@ -4153,9 +4822,7 @@ export class WorldSession implements IWorldSession {
       this.adoptWorldSheets(stored.sheets);
       this.reportSkippedModels(manifest.name, [...refused.values()]);
       this.warnOfLostGroups(archive.value);
-      this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), [
-        reasonFor(REASON.historyPerWorld),
-      ]);
+      this.reportOpened(FILE_ACTIONS.import, quotedName(manifest.name), []);
       return;
     }
     const replaced = replacesUntouchedFirstWorld ? await this.untouchedFirstWorld() : null;
@@ -4166,6 +4833,7 @@ export class WorldSession implements IWorldSession {
         { ...header, name: unusedWorldName(header.name, listed) },
         shards,
         notes,
+        archive.value.stations ?? null,
       ),
     );
     this.lateEditsStoredIn = null;
@@ -4180,7 +4848,6 @@ export class WorldSession implements IWorldSession {
     await this.refreshWorlds();
     this.noteKept(kept);
     this.reportOpened(FILE_ACTIONS.import, quotedName(this.current?.name ?? summary.name), [
-      reasonFor(REASON.historyPerWorld),
       ...this.keptReasons(kept),
       ...(firstWorldNote === null
         ? []
@@ -4232,10 +4899,8 @@ export class WorldSession implements IWorldSession {
     const current = this.current;
     if (!current?.id || current.name === name) return null;
     try {
-      const stored = await this.repository.read(current.id);
-      if (!stored.ok) throw new Error(issueText(stored.issues));
       await this.repository.save(current.id, {
-        header: { ...worldHeader(stored.value.manifest), name },
+        header: { ...this.header(current), name },
         put: [],
         drop: [],
         putNotes: [],
@@ -4409,6 +5074,25 @@ export class WorldSession implements IWorldSession {
       return { kind: "refused", reason: errorText(error) };
     }
     return this.addModelFile(tippedVariantFile(source, frame, orientation), "offer");
+  }
+
+  async addTurnedFrameVariant(
+    item: string,
+    turned: FrameTurn,
+    copyOf: string | null,
+  ): Promise<ModelFileOutcome> {
+    const source = item.startsWith(IMPORT_REF_PREFIX)
+      ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
+      : undefined;
+    if (!source) return { kind: "refused", reason: `${item} is not an imported file` };
+    let frame: FrameSource;
+    try {
+      frame = await this.editedWorld().frameSource(source, copyOf);
+    } catch (error) {
+      return { kind: "refused", reason: errorText(error) };
+    }
+    const notice = this.unstoredOffers.has(source.sha256) ? "offer" : "quiet";
+    return this.addModelFile(turnedFrameVariantFile(source, frame, turned), notice);
   }
 
   async prepareModelFile(input: ModelFileInput): Promise<void> {

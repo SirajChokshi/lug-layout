@@ -44,6 +44,8 @@ import {
   type WorldShardV2,
   type WorldHeader,
   type NoteShardV2,
+  isNewerStations,
+  type StoredStations,
   type WorldIndexEntry,
   importedSha256,
   parseImportPath,
@@ -75,6 +77,7 @@ import {
 } from "../import/in-thread-importer.test-support.ts";
 import {
   EDITOR,
+  EDITOR_CAMERA,
   HOLE_PINS,
   MODEL_IMPORTER,
   STARTER_FILES,
@@ -120,6 +123,8 @@ const DRAG_STEPS = 8;
 const SYNTHETIC_BRICK = "brick-2x4";
 const LOOP = "loop-and-brick";
 const TRAIN_LOOP = "train-loop";
+const FRAME_MS = 16;
+const FIT_ALL_SETTLE_MS = 10_000;
 const TRAIN_LOOP_FAR_STRAIGHT = { x: 0, z: -800 };
 const MISSING_PART = "missing-part";
 const utf8 = new TextEncoder();
@@ -178,6 +183,7 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -242,6 +248,7 @@ interface MemoryWorld {
   header: WorldHeader;
   readonly shards: Map<string, WorldShardV2>;
   readonly notes: Map<string, NoteShardV2>;
+  stations?: StoredStations | null;
 }
 
 const UNWATCHED = (): void => undefined;
@@ -285,10 +292,18 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async restore(
@@ -296,10 +311,18 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     this.deleted.delete(id);
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async read(id: string): Promise<Decoded<StoredWorld>> {
@@ -308,12 +331,21 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     const shards = [...world.shards.values()];
     const notes = [...world.notes.values()];
     const manifest = worldManifest(world.header, shards.map(shardEntry), notes.map(noteShardEntry));
-    return { ok: true, value: { id, manifest, shards, notes } };
+    return {
+      ok: true,
+      value: {
+        id,
+        manifest,
+        shards,
+        notes,
+        ...(world.stations ? { stations: world.stations } : {}),
+      },
+    };
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
     if (this.failSaves) throw new DOMException("", "QuotaExceededError");
-    const world = this.worlds.get(id) ?? {
+    const world: MemoryWorld = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
       notes: new Map(),
@@ -323,6 +355,8 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     for (const shard of change.put) world.shards.set(shardName(shard.superChunk), shard);
     for (const superChunk of change.dropNotes) world.notes.delete(shardName(superChunk));
     for (const shard of change.putNotes) world.notes.set(shardName(shard.superChunk), shard);
+    if (change.stations !== undefined && !isNewerStations(world.stations))
+      world.stations = change.stations;
     this.worlds.set(id, world);
     return this.entry(id, world);
   }
@@ -646,6 +680,21 @@ it("keeps the welcome card up, showing the starter opening, until the starter's 
   }).toEqual({ opened: true, cardWhileItsWorldShowed: [true], cardOnceOpened: false });
 }, 120_000);
 
+it("opens a starter already framed as Fit all, so the view the card uncovers is the one Fit all settles on", async () => {
+  const { container, starters } = await startEditor(starterFiles);
+  await vi.waitFor(() => expect(starters.view().shelf).toBe("ready"));
+  const camera = container.get(EDITOR_CAMERA);
+
+  const opened = await starters.open(LOOP);
+  const uncovered = { view: camera.savedView(), still: camera.glideSettled() };
+  camera.fitAll();
+  for (let nowMs = 0; !camera.glideSettled() && nowMs < FIT_ALL_SETTLE_MS; nowMs += FRAME_MS) {
+    camera.frame(nowMs);
+  }
+
+  expect({ opened, ...uncovered }).toEqual({ opened: true, view: camera.savedView(), still: true });
+}, 120_000);
+
 it("asks for the model compiler when a starter is picked, before the starter's files arrive, and not while the card only shows", async () => {
   const manifest = starterFilePath(LOOP, MANIFEST_FILE);
   const { container, starters } = await startEditor(starterFiles);
@@ -892,6 +941,7 @@ interface ModelSource {
   readonly partIds: ReadonlyArray<string>;
   readonly model: PartModel;
   readonly source: ReadonlyArray<SourceInstance>;
+  readonly placedSource: ReadonlyArray<SourceInstance>;
 }
 
 interface RigidBodySource {
@@ -1022,8 +1072,10 @@ function movedRigidly(drawn: ReadonlyArray<Orientation>, source: RigidBodySource
   );
 }
 
+const CUSTOM_DIGEST = /^custom:[^/]+\//u;
+
 function orientationKey(partId: string, orientation: Orientation): string {
-  return `${partId} ${orientation.map((value) => String(value + 0)).join(" ")}`;
+  return `${partId.replace(CUSTOM_DIGEST, "custom:")} ${orientation.map((value) => String(value + 0)).join(" ")}`;
 }
 
 function tally(keys: ReadonlyArray<string>): Map<string, number> {
@@ -1049,7 +1101,7 @@ async function modelSource(container: Container, name: string): Promise<ModelSou
   if (walked.join(" ") !== partIds.join(" ")) {
     throw new Error(`walking ${name}'s source file doesn't give the parts its bake draws`);
   }
-  return { partIds, model, source };
+  return { partIds, model, source, placedSource: await sourceInstances(entry, "carried") };
 }
 
 function omrModelName(ref: string): string | null {
@@ -1073,8 +1125,8 @@ async function sourcePlacedParts(
         keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
       }
     } else if (name !== null) {
-      const { source } = await modelSource(container, name);
-      for (const instance of source) {
+      const { placedSource } = await modelSource(container, name);
+      for (const instance of placedSource) {
         const stored = instance.orientation.map((value) => Math.fround(value));
         keys.push(orientationKey(instance.partId, quarterTurned(stored, placement.rot)));
       }
@@ -1184,7 +1236,7 @@ it("opens the shipped Train loop with straights a Passing siding drops into as h
     grew: (after?.pieces ?? 0) > (before?.pieces ?? 0),
     trains: trainsOf(editor),
   }).toEqual({
-    held: "replaces 8 pieces",
+    held: "replaces 8 straights",
     openEnds: [0, 0],
     grew: true,
     trains: [`${LOCOMOTIVE} on rails true`],

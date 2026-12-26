@@ -31,6 +31,10 @@ export interface RunSeamVerdict {
   readonly towardHigh: number;
 }
 
+interface KeptMoves extends RunSeamVerdict {
+  readonly disconnects: boolean;
+}
+
 export interface RunVerdict {
   readonly offTables: number;
   readonly entirelyOff: boolean;
@@ -52,8 +56,6 @@ export interface CarriedRuns extends RunsGate {
   readonly input: RunFrameInput;
   lookup: RunFrameLookup | null;
   bound: boolean;
-  geometry: Float64Array;
-  disconnected: number[];
 }
 
 const NONE: ReadonlyArray<RunMove> = [];
@@ -72,8 +74,6 @@ export function carriedRuns(input: Pick<RunFrameInput, "frame" | "runs">): Carri
     input: owned,
     lookup: null,
     bound: false,
-    geometry: NO_BODY,
-    disconnected: [],
     allows(coverage, axis, move) {
       const scene = scenes.get(coverage);
       if (scene === undefined || runs.lookup === null) return false;
@@ -158,63 +158,31 @@ function bodyGeometry(placement: PlanPlacement): Float64Array {
   return Float64Array.from(out);
 }
 
-function writeBody(runs: CarriedRuns): void {
-  const { geometry, disconnected } = runs;
-  const body = new Float64Array(geometry.length + 1 + disconnected.length);
-  body.set(geometry);
-  body[geometry.length] = disconnected.length / 2;
-  body.set(disconnected, geometry.length + 1);
-  runs.input.body = body;
-  runs.input.bodyRevision++;
-}
-
 function bindBody(runs: CarriedRuns, placement: PlanPlacement): void {
   if (runs.bound) return;
   runs.bound = true;
-  runs.geometry = bodyGeometry(placement);
-  writeBody(runs);
+  runs.input.body = bodyGeometry(placement);
+  runs.input.bodyRevision++;
 }
 
-function connectionRefusals(
-  ctx: PlanRegionContext,
-  runs: CarriedRuns,
-  placement: PlanPlacement,
-  verdict: RunVerdict,
-): boolean {
+function keptMoves(placement: PlanPlacement, axis: number, seam: RunSeamVerdict): KeptMoves {
   const keeps = placement.keepsConnections ?? null;
-  if (keeps === null) return false;
-  const { edges } = ctx.seams;
-  let changed = false;
-  for (let k = 0; k < edges.length; k += SEAM_FLOATS) {
-    const seam = verdict.seams[k / SEAM_FLOATS];
-    if (seam === undefined || seam.verdict === RUN_CLEAR) continue;
-    const axis = edges[k] ?? 0;
-    for (const by of [seam.towardLow, seam.towardHigh]) {
-      if (!Number.isFinite(by)) continue;
-      const kept = axis === ALONG_X ? keeps(0, by) : keeps(by, 0);
-      if (kept) continue;
-      runs.disconnected.push(axis, by);
-      changed = true;
-    }
-  }
-  if (changed) writeBody(runs);
-  return changed;
+  const breaks = (by: number): boolean =>
+    keeps !== null && Number.isFinite(by) && !(axis === ALONG_X ? keeps(0, by) : keeps(by, 0));
+  const [low, high] = [breaks(seam.towardLow), breaks(seam.towardHigh)];
+  return {
+    verdict: seam.verdict,
+    towardLow: low ? Number.NaN : seam.towardLow,
+    towardHigh: high ? Number.NaN : seam.towardHigh,
+    disconnects: low || high,
+  };
 }
 
-export function placementRunVerdict(
-  ctx: PlanRegionContext,
-  placement: PlanPlacement,
-): RunVerdict | null {
+function placementRunVerdict(ctx: PlanRegionContext, placement: PlanPlacement): RunVerdict | null {
   const runs = runsOf(placement);
   if (runs === null) return null;
   bindBody(runs, placement);
-  const scene = runScene(ctx);
-  const verdict = runs.lookup?.verdict(scene, NONE) ?? null;
-  if (verdict === null) return null;
-  if (connectionRefusals(ctx, runs, placement, verdict)) {
-    return runs.lookup?.verdict(scene, NONE) ?? null;
-  }
-  return verdict;
+  return runs.lookup?.verdict(runScene(ctx), NONE) ?? null;
 }
 
 function studs(count: number): string {
@@ -229,7 +197,7 @@ function offTableMessage(ctx: PlanRegionContext, subject: string, verdict: RunVe
   return verdict.entirelyOff ? `${reach} It is entirely off the tables.` : reach;
 }
 
-function moveClause(seam: RunSeamVerdict, low: string, high: string): string {
+function moveClause(seam: KeptMoves, low: string, high: string): string {
   if (seam.verdict === RUN_UNDECIDED) {
     return "It is within its run frame's identification residual of the seam, so whether it crosses can't be decided.";
   }
@@ -240,7 +208,11 @@ function moveClause(seam: RunSeamVerdict, low: string, high: string): string {
     .filter((offer) => Number.isFinite(offer.count))
     .toSorted((a, b) => a.count - b.count);
   const [nearest, other] = offers;
-  if (nearest === undefined) return "No move keeps track on the tables.";
+  if (nearest === undefined) {
+    return seam.disconnects
+      ? "No move of the model alone keeps its connections."
+      : "No move keeps track on the tables.";
+  }
   const first = `Move it ${studs(nearest.count)} toward "${nearest.table}"`;
   if (other === undefined) return `${first}.`;
   return `${first} or ${other.count === 1 ? studs(1) : other.count} toward "${other.table}".`;
@@ -297,7 +269,7 @@ export function addRunIssues(
     if (reported.some((issue) => issue.message.includes(pair))) continue;
     crossed.push(pair);
     undecided &&= seam.verdict === RUN_UNDECIDED;
-    clauses.push(moveClause(seam, side.low, side.high));
+    clauses.push(moveClause(keptMoves(placement, edges[k] ?? 0, seam), side.low, side.high));
   }
   if (crossed.length === 0) return;
   const moves =
