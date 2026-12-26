@@ -15357,6 +15357,40 @@ it("saves a plan's tables, placements, laid track and every user file it places,
   expect({ poses: posesOf(fresh.editor), track: fresh.editor.dump().laidTrack }).toEqual(inPlan);
 }, 240_000);
 
+it("keeps Dark Grey 9V track Dark Grey in a plan file, opened in an empty world or added to a show's world as a member's file, so the parts list there buys it in Dark Grey", async () => {
+  const member = await startEditor([]);
+  member.editor.chooseItem(TRACK_ITEM_ID);
+  member.editor.chooseTrackBrush(DARK_GREY_9V_BRUSH);
+  dragTrack(member.editor, member.backend, [-24 * STUD, 0], [24 * STUD, 0]);
+  member.editor.chooseItem(null);
+  const laid = member.editor.dump().laidTrack;
+  const { planId } = member.container
+    .get(PLAN_SERVICE)
+    .drawTable({ minX: -2560, minZ: -2560, maxX: 2560, maxZ: 2560 });
+  const saved = await member.editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${member.editor.snapshot().fileError}`);
+  const planFile = { name: saved.fileName, bytes: saved.bytes };
+
+  const empty = await startEditor([]);
+  const opened = await empty.editor.openPlan(planFile);
+  const show = await startEditor([]);
+  const held = await show.editor.addToWorld(planFile);
+  clickGround(show.editor, show.backend, 0, 0);
+  const trackIn = async ({ editor, container }: typeof member) => ({
+    colors: editor.dump().laidTrack.map(({ color }) => color),
+    bought: (await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" })).ldraw,
+  });
+
+  const darkGrey = {
+    colors: laid.map(() => DARK_GREY),
+    bought: [{ part: "ldraw:74746", ldrawColor: DARK_GREY, quantity: laid.length }],
+  };
+  expect(laid.length).toBeGreaterThan(0);
+  expect({ opened, held }).toEqual({ opened: true, held: true });
+  expect(await trackIn(empty)).toEqual(darkGrey);
+  expect(await trackIn(show)).toEqual(darkGrey);
+}, 240_000);
+
 const USER_MODEL_WITH_LSYNTH_HOSE = new URL(
   "../../../import/test-data/my-fuel-pump.ldr",
   import.meta.url,
