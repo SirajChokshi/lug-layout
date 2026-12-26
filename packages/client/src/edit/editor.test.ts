@@ -8198,7 +8198,6 @@ describe("a reopened world whose own models are still importing", () => {
     const [placed] = placedRefs(authoring.editor);
     if (!placed) throw new Error(`${MY_STATION_PLATFORM} wasn't placed`);
     clickGround(authoring.editor, authoring.backend, placed.x, placed.z);
-    clickGround(authoring.editor, authoring.backend, placed.x, placed.z);
     const set = authoring.editor.snapshot().selection?.primary;
     const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
     authoring.editor.selectInAssembly(
@@ -8841,7 +8840,7 @@ function boxCentre(editor: IEditor): { readonly x: number; readonly z: number } 
   return { x: (box.minX + box.maxX) / 2, z: (box.minZ + box.maxZ) / 2 };
 }
 
-it("picks a piece of a user's own set with one click and all of the set with a second, lists the set's pieces from the file's own sub-models, and moves the whole set from the piece", async () => {
+it("picks all of a user's own set with one click and the piece under the cursor with the next, goes back to all of it with a third, lists the set's pieces from the file's own sub-models, and moves the whole set from the piece", async () => {
   const { editor, backend } = await startImportingEditor();
   const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
   await placer(editor, backend)(item, 0, 0);
@@ -8853,8 +8852,8 @@ it("picks a piece of a user's own set with one click and all of the set with a s
     return selectedPiece(editor);
   };
 
-  const platform = click(at.x, at.z);
   const whole = click(at.x, at.z);
+  const { hints } = toolHints(editor.snapshot());
   const model = editor.snapshot().selection?.primary;
   const pieces =
     model?.kind === "model"
@@ -8863,7 +8862,7 @@ it("picks a piece of a user's own set with one click and all of the set with a s
   const secondFigure = model?.kind === "model" ? model.assembly?.children[2]?.node : undefined;
   editor.selectInAssembly(secondFigure ?? -1);
   const figure = boxCentre(editor);
-  click(at.x + 4000, at.z);
+  const platform = click(at.x, at.z);
   const clickedFigure = click(figure.x, figure.z);
   editor.moveSelectionBy(STUD, 0, 0);
   const nudged = {
@@ -8871,27 +8870,109 @@ it("picks a piece of a user's own set with one click and all of the set with a s
     still: selectedPiece(editor)?.label,
   };
   const wholeAgain = click(figure.x + STUD, figure.z);
+  const figureAgain = click(figure.x + STUD, figure.z);
+  click(at.x + 4000, at.z);
+  const wholeAfterEmptyGround = click(figure.x + STUD, figure.z);
 
-  expect({ platform, whole, pieces, clickedFigure, nudged, wholeAgain }).toEqual({
-    platform: {
-      label: "My platform",
-      of: MY_STATION_PLATFORM,
-      path: [MY_STATION_PLATFORM, "My platform"],
-    },
-    whole: { label: MY_STATION_PLATFORM, of: null, path: [] },
+  const all = { label: MY_STATION_PLATFORM, of: null, path: [] };
+  const secondFigurePicked = {
+    label: "My figure (2)",
+    of: MY_STATION_PLATFORM,
+    path: [MY_STATION_PLATFORM, "My figure (2)"],
+  };
+  expect(hints).toContainEqual({
+    kind: "gesture",
+    gesture: "Click it again",
+    text: "pick one piece",
+  });
+  expect({
+    whole,
+    pieces,
+    platform,
+    clickedFigure,
+    nudged,
+    wholeAgain,
+    figureAgain,
+    wholeAfterEmptyGround,
+  }).toEqual({
+    whole: all,
     pieces: [
       ["My platform", 1],
       ["My figure (1)", 2],
       ["My figure (2)", 2],
       ["Loose parts", 1],
     ],
-    clickedFigure: {
-      label: "My figure (2)",
+    platform: {
+      label: "My platform",
       of: MY_STATION_PLATFORM,
-      path: [MY_STATION_PLATFORM, "My figure (2)"],
+      path: [MY_STATION_PLATFORM, "My platform"],
     },
+    clickedFigure: secondFigurePicked,
     nudged: { x: STUD, still: "My figure (2)" },
-    wholeAgain: { label: MY_STATION_PLATFORM, of: null, path: [] },
+    wholeAgain: all,
+    figureAgain: secondFigurePicked,
+    wholeAfterEmptyGround: all,
+  });
+}, 240_000);
+
+it("keeps a user's own set whole when more is added to one of its pieces by Shift-click or an additive box, and picks the piece on a double-click whether or not the set was selected", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const item = await importUserFile(editor, MY_STATION_PLATFORM, myStationPlatform());
+  const place = placer(editor, backend);
+  await place(item, 0, 0);
+  await place(item, 1280, 0);
+  editor.chooseItem(null);
+  const [first, second] = placedRefs(editor);
+  if (!first || !second) throw new Error("the two sets weren't placed");
+  const clear = () => editor.selectPlacements([]);
+  const click = ({ x, z }: { readonly x: number; readonly z: number }) =>
+    clickGround(editor, backend, x, z);
+  const doubleClick = () => {
+    click(first);
+    click(first);
+    editor.selectPiece(0, 0);
+    return editor.snapshot().selection?.members.map(({ kind }) => kind);
+  };
+  const pickPiece = () => {
+    clear();
+    click(first);
+    click(first);
+  };
+  const shiftClick = ({ x, z }: { readonly x: number; readonly z: number }) => {
+    pickPiece();
+    backend.aim(x, z);
+    editor.toggleSelected(0, 0);
+    return editor.snapshot().selection?.members.map(({ kind }) => kind);
+  };
+  const additiveBox = (corner: Ground, opposite: Ground) => {
+    pickPiece();
+    backend.aim(0, 0);
+    editor.selectDragStart(...ndcOf(corner), true);
+    editor.selectDragMove(...ndcOf(opposite));
+    editor.selectDragEnd(...ndcOf(opposite), 0);
+    return editor.snapshot().selection?.members.map(({ kind }) => kind);
+  };
+
+  clear();
+  const fromNothing = doubleClick();
+  clear();
+  click(first);
+  const fromWhole = doubleClick();
+
+  expect({
+    fromNothing,
+    fromWhole,
+    withSecond: shiftClick(second),
+    withItsOwnSet: shiftClick(first),
+    boxed: additiveBox([second.x - 400, second.z - 400], [second.x + 400, second.z + 400]),
+    boxedNothing: additiveBox([4000, 4000], [4400, 4400]),
+  }).toEqual({
+    fromNothing: ["child"],
+    fromWhole: ["child"],
+    withSecond: ["model", "model"],
+    withItsOwnSet: ["model"],
+    boxed: ["model", "model"],
+    boxedNothing: ["child"],
   });
 }, 240_000);
 
@@ -9177,7 +9258,6 @@ it("takes a figure out of a builder's own file whose earlier sub-model holds a b
   if (!placed) throw new Error(`${MY_SHED_AND_FIGURE} wasn't placed`);
   const file = await catalog.load(catalog.itemRefId(item) ?? -1);
   clickGround(editor, backend, placed.x, placed.z);
-  clickGround(editor, backend, placed.x, placed.z);
   const whole = editor.snapshot().selection?.primary;
   const figure = whole?.kind === "model" ? whole.assembly?.children[1]?.node : undefined;
   editor.selectInAssembly(figure ?? -1);
@@ -9216,7 +9296,6 @@ it("takes a piece out of a user's own set where it stands as two whole models fr
   if (!placed) throw new Error(`${MY_STATION_PLATFORM} wasn't placed`);
   const at = { x: placed.x, z: placed.z, yPlates: placed.yPlates, rot: placed.rot };
   clickGround(editor, backend, at.x, at.z);
-  clickGround(editor, backend, at.x, at.z);
   const set = editor.snapshot().selection?.primary;
   const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
   const nodeOf = (label: string) => nodes.find((child) => child.label === label)?.node ?? -1;
@@ -9235,10 +9314,12 @@ it("takes a piece out of a user's own set where it stands as two whole models fr
     undo: editor.snapshot().history.undoLabel,
   };
   clickGround(editor, backend, otherFigure.x, otherFigure.z);
+  clickGround(editor, backend, otherFigure.x, otherFigure.z);
   const pickedInRest = selectedPiece(editor);
   const beforeDelete = JSON.stringify(placedRefs(editor));
   editor.deleteSelection(0);
   await placedChange(editor, beforeDelete);
+  const saidDeleted = editor.snapshot().history.undoTitle;
   const deleted = placedRefs(editor).map(({ ref }) => ref);
   editor.undo(0);
   const undoneOnce = placedRefs(editor).map(({ ref }) => ref);
@@ -9262,6 +9343,7 @@ it("takes a piece out of a user's own set where it stands as two whole models fr
     tookOut,
     out,
     pickedInRest,
+    saidDeleted,
     deleted,
     undoneOnce,
     undoneTwice,
@@ -9284,6 +9366,7 @@ it("takes a piece out of a user's own set where it stands as two whole models fr
       of: MY_STATION_PLATFORM,
       path: [MY_STATION_PLATFORM, "My figure"],
     },
+    saidDeleted: `delete My figure from ${MY_STATION_PLATFORM}`,
     deleted: [piece, `piece:w-s1-s2.${sha256}`],
     undoneOnce: [piece, rest],
     undoneTwice: [item],
@@ -9366,7 +9449,6 @@ it("takes a piece out of a user's own set in a translucent colour its file defin
     );
   const tintedBefore = drawn().filter((color) => color.srgb === tinted.srgb);
   clickGround(editor, backend, placed.x, placed.z);
-  clickGround(editor, backend, placed.x, placed.z);
   const set = editor.snapshot().selection?.primary;
   const nodes = set?.kind === "model" ? (set.assembly?.children ?? []) : [];
   editor.selectInAssembly(nodes.find((child) => child.label === "My figure (2)")?.node ?? -1);
@@ -9402,7 +9484,6 @@ it("keeps a piece of a user's own set selected in a tab that holds the world rea
   readerLocks.held.add(id);
   const reader = await startTab(repository, saves, readerLocks);
   await vi.waitFor(() => expect(placedRefs(reader.editor)).toHaveLength(2), { timeout: 120_000 });
-  clickGround(reader.editor, reader.backend, set.x, set.z);
   clickGround(reader.editor, reader.backend, set.x, set.z);
   const whole = reader.editor.snapshot().selection?.primary;
   const figure =
@@ -9503,10 +9584,8 @@ async function placedSet(fileName: string, bytes: Uint8Array, models: ReadonlyAr
   if (!onSet) throw new Error(`no point selects ${fileName}`);
   const pieceOfSet = (label: string) => {
     editor.chooseItem(null);
+    editor.selectPlacements([]);
     clickGround(editor, backend, onSet.x, onSet.z);
-    if (editor.snapshot().selection?.primary.kind !== "model") {
-      clickGround(editor, backend, onSet.x, onSet.z);
-    }
     const set = editor.snapshot().selection?.primary;
     const node =
       set?.kind === "model"
@@ -9883,9 +9962,6 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
             return editor.snapshot().selection !== null;
           });
         if (!onSet) throw new Error(`no point selects ${set}`);
-        if (editor.snapshot().selection?.primary.kind !== "model") {
-          clickGround(editor, backend, onSet.x, onSet.z);
-        }
         const whole = editor.snapshot().selection?.primary;
         const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
         editor.selectInAssembly(first ?? -1);
@@ -10415,9 +10491,6 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
       if (!placed) throw new Error(`${set} wasn't placed`);
       const bundleCopy = await catalog.merged(await catalog.load(catalog.itemRefId(item) ?? -1));
       clickGround(editor, backend, placed.x, placed.z);
-      if (editor.snapshot().selection?.primary.kind !== "model") {
-        clickGround(editor, backend, placed.x, placed.z);
-      }
       const whole = editor.snapshot().selection?.primary;
       const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
       editor.selectInAssembly(first ?? -1);
@@ -10479,9 +10552,6 @@ describe("a piece taken out of a palette set carries the set's recorded errata a
       const [placed] = before;
       if (!placed) throw new Error(`${set} wasn't placed`);
       clickGround(editor, backend, placed.x, placed.z);
-      if (editor.snapshot().selection?.primary.kind !== "model") {
-        clickGround(editor, backend, placed.x, placed.z);
-      }
       const whole = editor.snapshot().selection?.primary;
       const first = whole?.kind === "model" ? whole.assembly?.children[0]?.node : undefined;
       editor.selectInAssembly(first ?? -1);
@@ -19260,9 +19330,9 @@ it.each([false, true])(
 
 function selectAt(editor: IEditor, backend: AimedBackend, x: number, z: number) {
   editor.chooseItem(null);
+  editor.selectPlacements([]);
   backend.aim(x, z);
   editor.click(0, 0, 0);
-  if (editor.snapshot().selection?.primary.kind === "child") editor.click(0, 0, 0);
   return editor.snapshot().selection?.primary ?? null;
 }
 
@@ -51182,12 +51252,7 @@ async function settledDragTo(
   return settledGesture(editor, frame);
 }
 
-function pickedAt(editor: IEditor, backend: AimedBackend, x: number, z: number) {
-  backend.aim(4000, 4000);
-  editor.click(0, 0, 0);
-  backend.aim(x, z);
-  editor.pointerMove(0, 0);
-  editor.click(0, 0, 0);
+function pickedSelection(editor: IEditor) {
   const primary = editor.snapshot().selection?.primary;
   if (!primary) return null;
   return {
@@ -51195,6 +51260,15 @@ function pickedAt(editor: IEditor, backend: AimedBackend, x: number, z: number) 
     label: primary.kind === "child" ? primary.label : primary.kind,
     bottom: Math.round(primary.box.minY / PLATE_LDU),
   };
+}
+
+function pickedAt(editor: IEditor, backend: AimedBackend, x: number, z: number) {
+  backend.aim(4000, 4000);
+  editor.click(0, 0, 0);
+  backend.aim(x, z);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  return pickedSelection(editor);
 }
 
 it("lets a train under a user's own gantry be picked on the table through a train on its deck, and picks only the gantry's parts on the chosen level", async () => {
@@ -51243,11 +51317,17 @@ it("lets a train under a user's own gantry be picked on the table through a trai
   heights.choose(0);
   const underDeck = pickedAt(editor, backend, under, 0);
   const wall = { x: 0, z: -TUNNEL_WALL_SIDE_LDU };
-  const foot = pickedAt(editor, backend, wall.x, wall.z);
+  const wholeGantry = pickedAt(editor, backend, wall.x, wall.z);
+  editor.click(0, 0, 0);
+  const foot = pickedSelection(editor);
   heights.choose(GANTRY_DECK_PLATES);
   const footAfter = editor.snapshot().selection?.primary?.kind ?? null;
-  const deck = pickedAt(editor, backend, 0, 0);
+  const gantryOnDeck = pickedAt(editor, backend, 0, 0);
+  editor.click(0, 0, 0);
+  const deck = pickedSelection(editor);
 
+  expect(wholeGantry?.kind).toBe("model");
+  expect(gantryOnDeck?.kind).toBe("model");
   expect(editor.snapshot().trains).toHaveLength(2);
   expect(stack?.kind).toBe("train");
   expect(stack?.bottom).toBeGreaterThan(GANTRY_DECK_PLATES);
