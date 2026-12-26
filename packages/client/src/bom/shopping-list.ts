@@ -4,11 +4,13 @@ import { importedSha256 } from "@brr/schema/world";
 import {
   CATEGORY_LABEL,
   PALETTE_CATEGORIES,
+  colorDisplayName,
   colorNamer,
   type PaletteCategory,
 } from "../catalog/palette-index.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
-import { partItemId, partTitle, type Placeable } from "../edit/placeable.ts";
+import { partItemId, type Placeable } from "../edit/placeable.ts";
+import { partTitle } from "../outcomes/builder-name.ts";
 import type { PieceElement } from "../edit/track-pieces.ts";
 import type { ColorTable } from "../scene/viewer-scene.ts";
 import { partDisplayTitle, partName } from "./part-labels.ts";
@@ -258,7 +260,7 @@ export class ShoppingListBuilder {
     const ldrawColor = this.colors.codeAt(colorIndex);
     const { element, title } = piece ?? { element: part.id, title: part.title };
     const id = partItemId(part.id, ldrawColor);
-    const colorName = this.colorName(ldrawColor);
+    const colorName = colorDisplayName(this.colorName(ldrawColor));
     return [
       ROLE_SECTION[part.role],
       {

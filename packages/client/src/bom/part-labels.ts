@@ -1,6 +1,7 @@
 import { ldrawColorText } from "@brr/catalog";
 import type { UncountedWhy } from "@brr/domain";
 import { CUSTOM_PART_NAMESPACE, isCustomPartId } from "@brr/schema/bundle";
+import { builderName } from "../outcomes/builder-name.ts";
 import type { PartNames } from "./bom-service.ts";
 
 const LDRAW_NAMESPACE = "ldraw:";
@@ -40,12 +41,15 @@ function customFileName(partId: string): string {
 }
 
 function tidyTitle(title: string | null): string | null {
-  const tidy = title?.replaceAll(/\s+/gu, " ").trim() ?? "";
+  const tidy = title === null ? "" : builderName(title);
   return tidy === "" ? null : tidy;
 }
 
 export function partName(partId: string, writtenTitle: string | null): string {
-  const title = tidyTitle(writtenTitle);
+  return formatPartName(partId, tidyTitle(writtenTitle));
+}
+
+function formatPartName(partId: string, title: string | null): string {
   if (isCustomPartId(partId)) {
     const file = customFileName(partId);
     return title === null ? file : `${title} (${file})`;
@@ -55,7 +59,7 @@ export function partName(partId: string, writtenTitle: string | null): string {
 }
 
 export function partLabel(names: PartNames, partId: string): string {
-  return partName(partId, names.part(partId));
+  return formatPartName(partId, names.part(partId));
 }
 
 interface TitledPart {
