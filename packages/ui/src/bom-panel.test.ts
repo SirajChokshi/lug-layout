@@ -109,6 +109,7 @@ function panelIn(container: Container) {
   let edits = 0;
   return {
     service,
+    source,
     ownedParts: props.ownedParts,
     listed,
     show: (bom: BillOfMaterials, selectionLabel: string | null = null) => {
@@ -205,3 +206,38 @@ it("keeps the own vs buy list open, filtered and sorted as chosen while an edit 
   ).toBe(true);
   expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Sort" }).value).toBe("part");
 });
+
+it.each(["selection", "world"] as const)(
+  "hides the previous own vs buy comparison while another %s is counted",
+  async (change) => {
+    const panel = panelIn(clientContainer());
+    const owned = { name: "mine.csv", parts: [], total: 0, rejected: [] };
+    const view = { loaded: true, owned, problem: null };
+    vi.spyOn(panel.ownedParts, "load").mockResolvedValue();
+    vi.spyOn(panel.ownedParts, "view").mockReturnValue(view);
+    const compared = vi.spyOn(panel.service, "ownVsBuy").mockResolvedValue(toBuyReport(1));
+    panel.show(partsList(), "Straight");
+    if (change === "selection") {
+      fireEvent.click(screen.getByRole("radio", { name: "Selection (Straight)" }));
+    }
+    await vi.waitFor(() => {
+      expect(compared.mock.lastCall?.[0].scope.kind).toBe(change);
+    });
+    await screen.findByText(/buy 1/u);
+
+    const pending = Promise.withResolvers<OwnVsBuyReport>();
+    compared.mockReturnValue(pending.promise);
+    if (change === "world") vi.spyOn(panel.source, "bomWorld").mockReturnValue(1);
+    panel.show(
+      partsList({ name: "Next", parts: 3 }),
+      change === "selection" ? "Curve" : "Straight",
+    );
+    await vi.waitFor(() => {
+      expect(compared.mock.lastCall?.[0].name).toBe("Next");
+    });
+
+    expect(screen.queryByText(/buy 1/u)).toBeNull();
+    pending.resolve(toBuyReport(3));
+    await screen.findByText(/buy 3/u);
+  },
+);

@@ -22,6 +22,7 @@ const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
 interface Comparison {
   readonly bom: BillOfMaterials;
+  readonly context: string;
   readonly owned: OwnedParts;
   readonly report: OwnVsBuyReport | null;
   readonly error: string | null;
@@ -30,6 +31,7 @@ interface Comparison {
 function useComparison(
   service: IBomService,
   bom: BillOfMaterials | null,
+  context: string,
   owned: OwnedParts | null,
 ): Comparison | null {
   const [comparison, setComparison] = useState<Comparison | null>(null);
@@ -37,16 +39,17 @@ function useComparison(
     if (!bom || !owned) return;
     let current = true;
     service.ownVsBuy(bom, owned).then(
-      (report) => current && setComparison({ bom, owned, report, error: null }),
+      (report) => current && setComparison({ bom, context, owned, report, error: null }),
       (error: unknown) =>
-        current && setComparison({ bom, owned, report: null, error: String(error) }),
+        current && setComparison({ bom, context, owned, report: null, error: String(error) }),
     );
     return () => {
       current = false;
     };
-  }, [service, bom, owned]);
-  const sameScope = bom !== null && comparison?.bom.scope === bom.scope;
-  return sameScope && comparison.owned === owned ? comparison : null;
+  }, [service, bom, context, owned]);
+  return bom !== null && comparison?.context === context && comparison.owned === owned
+    ? comparison
+    : null;
 }
 
 function missingText(row: UnknownOwnedPart): string {
@@ -358,15 +361,17 @@ export function OwnVsBuy({
   service,
   ownedParts,
   bom,
+  context,
   stem,
 }: {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
   readonly bom: BillOfMaterials | null;
+  readonly context: string;
   readonly stem: string;
 }) {
   const view = useOwnedParts(ownedParts);
-  const comparison = useComparison(service, bom, view.owned);
+  const comparison = useComparison(service, bom, context, view.owned);
   const report = comparison?.report ?? null;
   return (
     <div
