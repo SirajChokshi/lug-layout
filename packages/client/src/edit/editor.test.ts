@@ -336,6 +336,7 @@ import type { ILayerService } from "../layers/layer-service.ts";
 import type { IStarterFiles } from "../starters/starter-files.ts";
 import type { IStarterWorlds } from "../starters/starter-worlds.ts";
 import { MemoryOverrideStore } from "../running-gear/memory-override-store.test-support.ts";
+import { flushBeside, type Neighbour } from "../layout/flush-oracle.test-support.ts";
 import {
   layoutEngine,
   layoutKernelForTests,
@@ -387,6 +388,7 @@ import {
   placementChoice,
   SETTLED_AT_ONCE,
   type IPlacementSearch,
+  type PlacementBody,
   type PlacementWindow,
 } from "../connect/placement-search.ts";
 import { StudSolids } from "../connect/stud-solids.ts";
@@ -11955,7 +11957,9 @@ describe("replacing a module after the first attempt", () => {
       membersModule(MODULE_FILE, "Alice Example", [BRICK_SOUTH, BRICK_NORTH]),
     );
     const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
     for (const x of [0, 120]) await place(old, x, 0);
+    editor.setPlacementMode("assist");
     editor.chooseItem(null);
     const wider = await importUserFile(
       editor,
@@ -17973,7 +17977,7 @@ it("turning road snap off after a snap shows the cursor's pose, and the click ta
   const { editor, backend, frame } = await startEditor([]);
   await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
   await chosen(editor, RECESSED_ROAD_PLATE);
-  expect(await settledAt(editor, backend, frame, 660, 320)).toEqual({
+  expect(await settledAt(editor, backend, frame, 720, 320)).toEqual({
     pose: [640, 320],
     snap: "snapped",
   });
@@ -17981,8 +17985,48 @@ it("turning road snap off after a snap shows the cursor's pose, and the click ta
   const pose = (await settledHover(editor, frame))?.placement?.pose;
   editor.click(0, 0, 0);
   expect({ shown: pose && [pose.x, pose.z], placed: placedXs(editor) }).toEqual({
-    shown: [660, 320],
-    placed: [320, 660],
+    shown: [720, 320],
+    placed: [320, 720],
+  });
+}, 120_000);
+
+it("road snap still wins where a flush pose differs: a road plate held a stud from a user's own brick stack and out of flush reach of a road plate takes the road join, not the flush beside the stack", async () => {
+  const { editor, backend, frame } = await startImportingEditor();
+  const place = placer(editor, backend);
+  await place(RECESSED_ROAD_PLATE, 320, 320);
+  const stack = await importUserFile(
+    editor,
+    "my-stack.ldr",
+    userRoadFile(
+      "my-stack.ldr",
+      [0, -24, -48].map((y) => `1 4 0 ${y} 0 0 0 1 0 1 0 -1 0 0 3001.dat`),
+    ),
+  );
+  editor.setPlacementMode("precise");
+  await place(stack, 720, 560);
+  editor.setPlacementMode("assist");
+  await chosen(editor, RECESSED_ROAD_PLATE);
+  editor.setSnapRoads(false);
+  const flushOnly = await settledAt(editor, backend, frame, 720, 340);
+  const flushHover = editor.snapshot().hover?.placement;
+  editor.setSnapRoads(true);
+  const withRoadSnap = await settledAt(editor, backend, frame, 720, 340);
+  editor.click(0, 0, 0);
+
+  expect({
+    flushOnly,
+    flushBeside: { magnetised: flushHover?.magnetised, joints: flushHover?.joints },
+    withRoadSnap,
+    placed: posesOf(editor),
+  }).toEqual({
+    flushOnly: { pose: [720, 360], snap: null },
+    flushBeside: { magnetised: true, joints: 0 },
+    withRoadSnap: { pose: [640, 320], snap: "snapped" },
+    placed: [
+      `${RECESSED_ROAD_PLATE} 320,320 y0`,
+      `${RECESSED_ROAD_PLATE} 640,320 y0`,
+      `${stack} 720,560 y0`,
+    ].toSorted(),
   });
 }, 120_000);
 
@@ -18074,7 +18118,9 @@ it.each(
     );
     await chosen(editor, RECESSED_ROAD_PLATE);
     const withoutObstacle = await settledAt(editor, backend, frame, 680, 320);
+    editor.setPlacementMode("precise");
     await place(obstacle, x, z);
+    editor.setPlacementMode("assist");
     await chosen(editor, RECESSED_ROAD_PLATE);
     const settled = await settledAt(editor, backend, frame, 680, 320);
     const joints = editor.snapshot().hover?.placement?.joints ?? 0;
@@ -34347,8 +34393,10 @@ describe("selection groups", () => {
   it("nudges the selection one stud per press through placement, each its own undo step, and leaves the arrows to the camera with nothing selected", async () => {
     const { editor, backend } = await rowBesideBaseplate();
     const place = placer(editor, backend);
+    editor.setPlacementMode("precise");
     await place(BASEPLATE, 0, 0);
     await place(HELD_ROW, 680, 0);
+    editor.setPlacementMode("assist");
     expect(selectAt(editor, backend, 680, 0)?.item).toBe(HELD_ROW);
     const nudgeOffered = commandEnabled("nudge-left", editor.snapshot());
     const before = editOutcome(editor);
@@ -50426,7 +50474,9 @@ it("seats a held brick on the studs of a user's own floor that ends at the chose
     "my-tall-brick.ldr",
     brickStackFile("my-tall-brick.ldr", 3),
   );
+  editor.setPlacementMode("precise");
   await place(tallBrick, 12 * STUD, -12 * STUD);
+  editor.setPlacementMode("assist");
   heights.choose(MIDDLE_PLATES);
   await chosen(editor, brick);
   const onPillar = await seatAt(12 * STUD, -12 * STUD);
@@ -58527,14 +58577,244 @@ function parityText(value: unknown): string {
   return JSON.stringify(plain, null, 1);
 }
 
+const FLUSHED_ROAD_STEPS: ReadonlyMap<number, number> = new Map([
+  [2, 1],
+  [3, 2],
+  [4, 1],
+  [7, 3],
+]);
+const RESYNCED_ROAD_STEPS: ReadonlyMap<number, ReadonlyArray<number>> = new Map([
+  [2, [18]],
+  [7, [19]],
+]);
+const ROAD_SNAPPED_FROM_CURSOR_STEPS: ReadonlyMap<number, ReadonlyArray<number>> = new Map([
+  [3, [22]],
+]);
+
+interface RoadParityPlacement {
+  readonly pose: LatticePose;
+  readonly accepted: boolean;
+  readonly hit: unknown;
+  readonly joints: number;
+  readonly mode: string;
+  readonly magnetised: boolean;
+  readonly magnet: {
+    readonly dxLdu: number;
+    readonly dzLdu: number;
+    readonly dyPlates: number;
+    readonly distanceLdu: number;
+  };
+}
+
+interface RoadParityHover {
+  readonly x: number;
+  readonly z: number;
+  readonly placement: RoadParityPlacement | null;
+}
+
+interface RoadParityStep {
+  readonly hover: RoadParityHover | null;
+  readonly snap: { readonly state: string } | null;
+}
+
+function plainRoadStep(step: unknown): RoadParityStep {
+  return JSON.parse(parityText(step)) as RoadParityStep;
+}
+
+function unmatedAtCursor(hover: RoadParityHover, placement: RoadParityPlacement): boolean {
+  const { magnet, pose } = placement;
+  return (
+    placement.accepted &&
+    placement.hit === null &&
+    placement.joints === 0 &&
+    placement.mode === "assist" &&
+    !placement.magnetised &&
+    magnet.dxLdu === 0 &&
+    magnet.dzLdu === 0 &&
+    magnet.dyPlates === 0 &&
+    magnet.distanceLdu === 0 &&
+    pose.x === hover.x &&
+    pose.z === hover.z
+  );
+}
+
+function settledFlushFrom(
+  wasHover: RoadParityHover,
+  was: RoadParityPlacement,
+  nowHover: RoadParityHover,
+  now: RoadParityPlacement,
+): boolean {
+  const { dxLdu, dzLdu, dyPlates, distanceLdu } = now.magnet;
+  return (
+    unmatedAtCursor(wasHover, was) &&
+    now.accepted &&
+    now.hit === null &&
+    now.joints === 0 &&
+    now.mode === "assist" &&
+    now.magnetised &&
+    (dxLdu !== 0 || dzLdu !== 0) &&
+    dyPlates === 0 &&
+    distanceLdu === Math.hypot(dxLdu, dzLdu) &&
+    now.pose.x === nowHover.x + dxLdu &&
+    now.pose.z === nowHover.z + dzLdu &&
+    now.pose.yPlates === was.pose.yPlates &&
+    now.pose.rot === was.pose.rot
+  );
+}
+
+function flushedAgainst(golden: unknown, answered: unknown): boolean {
+  const before = plainRoadStep(golden);
+  const after = plainRoadStep(answered);
+  const wasHover = before.hover;
+  const nowHover = after.hover;
+  const was = wasHover?.placement;
+  const now = nowHover?.placement;
+  return Boolean(
+    wasHover &&
+    nowHover &&
+    was &&
+    now &&
+    before.snap?.state !== "snapped" &&
+    after.snap?.state !== "snapped" &&
+    settledFlushFrom(wasHover, was, nowHover, now),
+  );
+}
+
+function roadSnappedFromCursor(golden: unknown, answered: unknown): unknown {
+  const was = plainRoadStep(golden);
+  const now = plainRoadStep(answered);
+  const before = was.hover?.placement;
+  const after = now.hover?.placement;
+  if (!was.hover || !now.hover || !before || !after) return null;
+  const { dxLdu, dzLdu, dyPlates, distanceLdu } = after.magnet;
+  const reportedFromCursor =
+    was.snap?.state === "snapped" &&
+    now.snap?.state === "snapped" &&
+    before.magnet.distanceLdu === 0 &&
+    dyPlates === 0 &&
+    distanceLdu === Math.hypot(dxLdu, dzLdu) &&
+    after.pose.x === now.hover.x + dxLdu &&
+    after.pose.z === now.hover.z + dzLdu &&
+    parityText(after.pose) === parityText(before.pose);
+  if (!reportedFromCursor) return null;
+  const matched = {
+    ...now,
+    hover: {
+      ...now.hover,
+      x: was.hover.x,
+      z: was.hover.z,
+      placement: { ...after, magnetised: before.magnetised, magnet: before.magnet },
+    },
+  };
+  return parityText(matched) === parityText(golden) ? matched : null;
+}
+
+function withoutRoadFlush(
+  recorded: ReadonlyArray<unknown>,
+  answered: ReadonlyArray<unknown>,
+  flush: ReadonlyArray<boolean>,
+  resynced: ReadonlyArray<boolean>,
+): {
+  readonly flushed: number;
+  readonly resyncedSteps: ReadonlyArray<number>;
+  readonly snappedFromCursor: ReadonlyArray<number>;
+  readonly unflush: ReadonlyArray<number>;
+  readonly answers: unknown[];
+} {
+  let flushed = 0;
+  const resyncedSteps: number[] = [];
+  const snappedFromCursor: number[] = [];
+  const unflush: number[] = [];
+  const answers = answered.map((step, s) => {
+    const was = recorded[s];
+    if (parityText(step) === parityText(was)) return step;
+    if (!flushedAgainst(was, step)) {
+      const reported = roadSnappedFromCursor(was, step);
+      if (reported === null) return step;
+      snappedFromCursor.push(s);
+      return reported;
+    }
+    const golden = plainRoadStep(was);
+    const now = plainRoadStep(step);
+    if (!golden.hover?.placement || !now.hover?.placement) return step;
+    const matched = {
+      ...now,
+      hover: {
+        ...now.hover,
+        x: golden.hover.x,
+        z: golden.hover.z,
+        placement: {
+          ...now.hover.placement,
+          pose: golden.hover.placement.pose,
+          magnetised: golden.hover.placement.magnetised,
+          magnet: golden.hover.placement.magnet,
+        },
+      },
+      snap: golden.snap,
+    };
+    if (parityText(matched) !== parityText(was)) return step;
+    flushed++;
+    if (resynced[s] === true) resyncedSteps.push(s);
+    if (flush[s] !== true) unflush.push(s);
+    return matched;
+  });
+  return { flushed, resyncedSteps, snappedFromCursor, unflush, answers };
+}
+
+function addedPlacementId(outcomes: IOutcomes): string {
+  const added = outcomes
+    .latest()
+    ?.outcome.changes.find(
+      (change) => change.kind === "added" && change.subject.kind === "core:placement",
+    );
+  if (added?.kind !== "added") throw new Error("the click reported no added placement");
+  return added.subject.id;
+}
+
+function renamedIds(entry: unknown, renamed: ReadonlyArray<readonly [string, string]>): unknown {
+  let text = parityText(entry);
+  for (const [now, was] of renamed) text = text.replaceAll(`"${now}"`, `"${was}"`);
+  return JSON.parse(text);
+}
+
+function searchedBodies(search: IPlacementSearch) {
+  const added = vi.spyOn(search, "add");
+  const begun = vi.spyOn(search, "begin");
+  const placedBody = (item: string): PlacementBody => {
+    const call = added.mock.calls.findLast(([, , , placed]) => placed === item);
+    if (!call) throw new Error(`${item} was never added to the placement search`);
+    return call[1];
+  };
+  return {
+    searches: () => begun.mock.calls.length,
+    heldBody: (item: string, searchesBefore: number): PlacementBody =>
+      begun.mock.calls.length > searchesBefore
+        ? (begun.mock.calls.at(-1)?.[0] ?? placedBody(item))
+        : placedBody(item),
+    neighbours: (editor: IEditor): Neighbour[] => {
+      const { refs, placements } = editor.dump();
+      return placements.refId.map((ref, i) => ({
+        body: placedBody(refs[ref] ?? ""),
+        pose: {
+          x: placements.x[i] ?? 0,
+          z: placements.z[i] ?? 0,
+          yPlates: placements.yPlates[i] ?? 0,
+          rot: placements.rot[i] ?? 0,
+        },
+      }));
+    },
+  };
+}
+
 for (const seed of ROAD_PARITY_SEEDS) {
   it(
-    `answers every hover, road snap, click and undo of road parity run ${seed} on users' road files, bricks and palette road plates byte for byte as the TypeScript road snap and road network did`,
+    `answers every hover, road snap, click and undo of road parity run ${seed} on users' road files, bricks and palette road plates as the TypeScript road snap and road network did, except that an unmated model left on the table at the cursor may settle flush beside a neighbour within reach`,
     async () => {
       const recorded = await recordedRun("road", seed);
       const span = recorded.span ?? 0;
       const { editor, backend, frame, container } = await startImportingEditor();
       container.get(TABLE_GROUND).holdEmpty([]);
+      const bodies = searchedBodies(container.get(PLACEMENT_SEARCH));
       const rand = parityRandom(seed);
       const choose = <T>(xs: ReadonlyArray<T>): T => xs[Math.floor(rand() * xs.length)] as T;
       const userL = await importUserFile(
@@ -58564,12 +58844,18 @@ for (const seed of ROAD_PARITY_SEEDS) {
       );
       const items = [...ROAD_PARITY_ITEMS, userL, userBricks, userHang];
       const log: unknown[] = [];
+      const flush: boolean[] = [];
+      const resynced: boolean[] = [];
+      const renamed: Array<readonly [string, string]> = [];
+      const resyncClicks: Array<{ readonly placed: unknown; readonly expected: unknown }> = [];
+      const outcomes = container.get(OUTCOMES);
       for (let step = 0; step < recorded.answers.length; step++) {
         const item = choose(items);
         const x = Math.round((rand() * span - span / 2) / 10) * 10;
         const z = Math.round((rand() * span - span / 2) / 10) * 10;
         const turns = Math.floor(rand() * 4);
         const action = rand();
+        const searchesBefore = bodies.searches();
         await chosen(editor, item);
         await settledHover(editor, frame);
         for (let t = 0; t < turns; t++) {
@@ -58579,34 +58865,95 @@ for (const seed of ROAD_PARITY_SEEDS) {
         backend.aim(x, z);
         editor.pointerMove(0, 0);
         const hover = await settledHover(editor, frame);
+        const held = hover?.placement;
+        flush.push(
+          held?.magnetised === true &&
+            flushBeside(
+              bodies.heldBody(item, searchesBefore),
+              held.pose,
+              bodies.neighbours(editor),
+            ),
+        );
         const snap = editor.snapshot().snap;
         let did = "hover";
+        let resync = false;
         if (action < 0.6) {
           const before = editor.snapshot().placements;
+          const posedBefore = posesOf(editor);
           editor.click(0, 0, 0);
           did = editor.snapshot().placements > before ? "placed" : "refused";
+          const golden = plainRoadStep(recorded.answers[step]).hover?.placement?.pose;
+          resync =
+            did === "placed" &&
+            flush.at(-1) === true &&
+            held !== undefined &&
+            golden !== undefined &&
+            flushedAgainst(recorded.answers[step], { hover, snap });
+          if (resync && held && golden) {
+            const added = () => posesOf(editor).filter((pose) => !posedBefore.includes(pose));
+            resyncClicks.push({
+              placed: { placed: added(), joints: held.joints, snapped: snap?.state === "snapped" },
+              expected: {
+                placed: [`${item} ${held.pose.x},${held.pose.z} y${held.pose.yPlates}`],
+                joints: 0,
+                snapped: false,
+              },
+            });
+            const flushId = addedPlacementId(outcomes);
+            editor.undo(0);
+            editor.setPlacementMode("precise");
+            backend.aim(x, z);
+            editor.pointerMove(0, 0);
+            await settledHover(editor, frame);
+            editor.click(0, 0, 0);
+            editor.setPlacementMode("assist");
+            resyncClicks.push({
+              placed: added(),
+              expected: [`${item} ${golden.x},${golden.z} y${golden.yPlates}`],
+            });
+            renamed.push([addedPlacementId(outcomes), flushId]);
+          }
         } else if (action < 0.68) {
           editor.undo(0);
           did = "undo";
         }
         const { refs, placements: dumped } = editor.dump();
         const { owner: _owner, ...placements } = dumped;
-        log.push({
-          step,
-          item,
-          x,
-          z,
-          turns,
-          hover,
-          snap,
-          did,
-          lastRefusal: editor.lastRefusal?.reason ?? null,
-          refs,
-          placements,
-          roads: editor.snapshot().roads,
-        });
+        log.push(
+          renamedIds(
+            {
+              step,
+              item,
+              x,
+              z,
+              turns,
+              hover,
+              snap,
+              did,
+              lastRefusal: editor.lastRefusal?.reason ?? null,
+              refs,
+              placements,
+              roads: editor.snapshot().roads,
+            },
+            renamed,
+          ),
+        );
+        resynced.push(resync);
       }
-      expect(parityText(log)).toBe(parityText(recorded.answers));
+      const { flushed, resyncedSteps, snappedFromCursor, unflush, answers } = withoutRoadFlush(
+        recorded.answers,
+        log,
+        flush,
+        resynced,
+      );
+      expect(resyncClicks.map(({ placed }) => placed)).toEqual(
+        resyncClicks.map(({ expected }) => expected),
+      );
+      expect(parityText(answers)).toBe(parityText(recorded.answers));
+      expect(unflush).toEqual([]);
+      expect(flushed).toBe(FLUSHED_ROAD_STEPS.get(seed) ?? 0);
+      expect(resyncedSteps).toEqual(RESYNCED_ROAD_STEPS.get(seed) ?? []);
+      expect(snappedFromCursor).toEqual(ROAD_SNAPPED_FROM_CURSOR_STEPS.get(seed) ?? []);
     },
     PARITY_TIMEOUT_MS,
   );
