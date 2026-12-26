@@ -228,6 +228,7 @@ export interface ITrackWorld extends PlanTrackSource {
   laidInstances(): ChunkInstances | null;
   pieceCatalog(): TrackCatalog["pieces"];
   requestPieceMeshes(): void;
+  requestLaidMeshes(): void;
   apply(change: TrackChange): RebuildReport;
   showLayers(visibility: LayerVisibility): RebuildReport;
   syncModelTrack(): boolean;
@@ -566,6 +567,11 @@ export class TrackWorld implements ITrackWorld {
   requestPieceMeshes(): void {
     const track = this.track;
     if (track) this.catalog.requestMeshes(track.pieceParts().map((kit) => kit.partIndex));
+  }
+
+  requestLaidMeshes(): void {
+    const track = this.track;
+    if (track) this.catalog.requestMeshes(track.laidPieceParts().map((kit) => kit.partIndex));
   }
 
   apply(change: TrackChange): RebuildReport {

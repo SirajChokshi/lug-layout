@@ -1042,6 +1042,40 @@ it("loads a set's record only once it is picked, places a click made while it lo
   );
 }, 120_000);
 
+it("fetches the meshes of the track a stored world has laid when it opens, and of every other track piece once a track piece is picked", async () => {
+  const built = await startEditor([]);
+  built.editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(built.editor, built.backend, [-24 * STUD, 0], [24 * STUD, 0]);
+  const laid = [...new Set(built.editor.dump().laidTrack.map(({ ref }) => ref))];
+  const { bytes } = await built.editor.exportWorld();
+  const fetcher = new InFlightFetcher(new UnpackedMeshFetcher());
+  const { editor } = await startEditor([], fetcher);
+  const detailed = await partMeshPaths("standard");
+
+  const opened = await editor.importWorld(bytes);
+  await vi.waitFor(() => {
+    const { detailedPartMeshes } = editor.snapshot().meshes;
+    expect(detailedPartMeshes.wanted).toBeGreaterThan(0);
+    expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+  });
+  const whenOpened = await partMeshes(fetcher.paths, "standard");
+  editor.chooseItem(`${TRACK_PIECE_PREFIX}ldraw:74747`);
+  await vi.waitFor(() => {
+    const { detailedPartMeshes } = editor.snapshot().meshes;
+    expect(detailedPartMeshes.wanted).toBeGreaterThan(laid.length);
+    expect(detailedPartMeshes.loaded).toBe(detailedPartMeshes.wanted);
+  });
+  const whenPicked = await partMeshes(fetcher.paths, "standard");
+
+  expect({ opened, laid, whenOpened }).toEqual({
+    opened: true,
+    laid: ["ldraw:74746"],
+    whenOpened: [detailed.get("ldraw:74746")],
+  });
+  expect(whenPicked).toContain(detailed.get("ldraw:74747"));
+  expect(whenPicked.length).toBeGreaterThan(2);
+}, 120_000);
+
 class RendererStartingOnCue extends HeadlessBackend {
   readonly cue = Promise.withResolvers<void>();
 
