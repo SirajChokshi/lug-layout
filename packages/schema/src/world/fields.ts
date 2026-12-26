@@ -1,5 +1,6 @@
 import {
   STUD_LDU,
+  STUD_SIXTEENTHS,
   ZETA16_COEFFICIENT_COUNT,
   chunkOf,
   isLatticePose,
@@ -132,6 +133,20 @@ export const QuarterTurn = v.config(
 
 export const FiniteNumber = v.pipe(v.number(), v.finite("must be a finite number"));
 
+const HALF_STUD_LDU = STUD_LDU / 2;
+const WORLD_VALUE_RECOVERY =
+  "Import an unedited copy saved by the app, or correct this value in the world file and import the file again";
+const OFF_GRID_MESSAGE = `must be within half a stud (${HALF_STUD_LDU} LDU) of the stud grid. ${WORLD_VALUE_RECOVERY}`;
+const StudPhase = v.pipe(
+  FiniteNumber,
+  v.minValue(-HALF_STUD_LDU, OFF_GRID_MESSAGE),
+  v.maxValue(HALF_STUD_LDU, OFF_GRID_MESSAGE),
+  v.description(
+    "the signed offset in LDU of the model's content from the stud grid in its own frame, kept from the compiler",
+  ),
+);
+export const OffGrid = v.pipe(v.tuple([StudPhase, StudPhase]), v.readonly());
+
 export function strictMessage(issue: v.StrictObjectIssue | v.StrictTupleIssue): string {
   if (issue.expected === "never") return "is not part of this format";
   if (issue.received === "undefined" && issue.expected?.startsWith('"')) return "is missing";
@@ -203,9 +218,26 @@ export const Coefficient = v.config(
   { abortPipeEarly: true },
 );
 
+const STUD_SCALE = BigInt(STUD_SIXTEENTHS);
+
+function fitsInt64AsSixteenths(studs: string): boolean {
+  return fitsInt64(String(BigInt(studs) * STUD_SCALE));
+}
+
+const StudCoefficient = v.config(
+  v.pipe(
+    Coefficient,
+    v.check(
+      fitsInt64AsSixteenths,
+      `is outside the range the app can save for a track position. ${WORLD_VALUE_RECOVERY}`,
+    ),
+  ),
+  { abortPipeEarly: true },
+);
+
 export const TrackPosition = v.config(
   v.pipe(
-    v.array(Coefficient),
+    v.array(StudCoefficient),
     v.length(ZETA16_COEFFICIENT_COUNT, `must have ${ZETA16_COEFFICIENT_COUNT} coefficients`),
     v.check((position: string[]) => onLattice(position), "is outside the int32 LDU range"),
   ),
