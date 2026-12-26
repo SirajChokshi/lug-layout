@@ -5081,7 +5081,6 @@ export class Editor implements IEditor, IEditedWorld {
   private pinProbeFirst = 0;
   private pinProbeCount = 0;
   private readonly stagedSearchIds: number[] = [];
-  private readonly trialSearchIds: number[] = [];
   private readonly facts: PlanFacts;
   private readonly trackBridges: TrackBridges;
   private readonly bridgedPieces = new Map<string, WorldBox>();
@@ -6717,12 +6716,11 @@ export class Editor implements IEditor, IEditedWorld {
           keep(refusal);
           continue;
         }
-        const id = this.pooledSearchId(this.trialSearchIds, trial.length);
+        const id = this.nextSearchId++;
         const { x, z, yPlates, rot } = pose;
         const at = { x, z, yPlates, rot };
-        this.search.add(id, this.connectedOf(fresh), at, true);
+        this.search.add(id, this.connectedOf(fresh), at, fresh.id);
         standing.set(copy, { placeable: fresh, pose: at, searchId: id });
-        trial.push(id);
         const stranding = this.strandedBy(
           new Set([...around, copy]),
           new Set([
@@ -19522,7 +19520,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private async heldWhenAnswered(
     name: string,
-    stored: Omit<Copied, "pivot">,
+    stored: Omit<Copied, "pivot" | "trains" | "groups">,
   ): Promise<ReadonlyArray<Issue>> {
     let issues: ReadonlyArray<Issue> = [];
     await this.whenLayoutAnswers(() => {
@@ -22798,7 +22796,7 @@ export class Editor implements IEditor, IEditedWorld {
   private openStoredPlan(
     plan: StoredPlan["plan"],
     shards: StoredPlan["shards"],
-    { models, pieces }: Omit<Copied, "pivot">,
+    { models, pieces }: Omit<Copied, "pivot" | "trains" | "groups">,
   ): PlanOpening {
     const modelPoses = models.map((member) => member.pose);
     const targets = { modelPoses, piecePoses: pieces.map((piece) => piece.pose) };

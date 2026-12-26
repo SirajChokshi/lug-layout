@@ -1596,6 +1596,9 @@ export class KernelSearchWorld {
     placements.forEach(this.stageStrand);
     const stranded = this.editCheck("strand", payload, this.strandAt);
     const count = this.editChecks.answered;
+    if (this.strandSeen.length < count) this.strandSeen = new Int32Array(count * 2);
+    for (let k = 0; k < count; k++) this.strandSeen[k] = stranded[k] ?? NO_PLACEMENT;
+    this.strandSeenCount = count;
     for (let k = 0; k < count; k++) {
       const other = stranded[k] ?? NO_PLACEMENT;
       if (!restsOnTable(other)) return this.strandedResult(other);
@@ -1603,7 +1606,13 @@ export class KernelSearchWorld {
     return NOT_STRANDED;
   }
 
-  private strandPayload = new Int32Array(1);
+  private strandPayload: Int32Array = new Int32Array(1);
+  private strandSeen: Int32Array = new Int32Array(4);
+  private strandSeenCount = 0;
+
+  get strandEvaluated(): number[] {
+    return Array.from(this.strandSeen.subarray(0, this.strandSeenCount));
+  }
   private strandAt = 1;
   private readonly stageStrand = (placement: number): void => {
     this.strandPayload[this.strandAt++] = placement;

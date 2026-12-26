@@ -55,7 +55,7 @@ export interface IPlacementSearch {
     trackPieces?: ReadonlyArray<ModelTrackPiece>,
     table?: KernelModelTable,
   ): ModelConnectors;
-  add(placement: number, body: PlacementBody, pose: LatticePose, onTable: boolean): void;
+  add(placement: number, body: PlacementBody, pose: LatticePose, onTable: boolean | string): void;
   remove(placement: number): void;
   insertFixed(owner: number, model: ModelConnectors): void;
   removeFixed(owner: number): void;
@@ -271,7 +271,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
     words.push(placement);
     words.push(this.bodyId(body));
     words.pose(pose);
-    words.push(onTable ? 1 : 0);
+    words.push(onTable === false ? 0 : 1);
     const placedWords = words.words.slice(0, words.count);
     this.placed.set(placement, { body, words: placedWords });
     this.link.changeWorld(placedWords, placedWords.length);

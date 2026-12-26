@@ -3,7 +3,7 @@ import { measureSteady } from "@brr/config/allocation";
 import {
   ConnectorTable,
   type KernelHoleWorld,
-  ModelConnectors,
+  type ModelConnectors,
   type LatticePose,
   type LayoutKernel,
   type SnapWindow,
