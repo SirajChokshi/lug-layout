@@ -23,6 +23,7 @@ use super::axle::{AxleFound, AxleMiss, AxleProbe};
 use super::bore::{
     measured_interior, BoreSection, BoreShape, HoleMouth, Interior, InteriorEnd, InteriorMiss,
 };
+use super::faceted::{faceted_rounds, FacetedRound};
 use super::meta::{parse_metas, Meta};
 use super::primitive::{HolePair, InnerEnd, SplitHole};
 use super::profile::Profile;
@@ -275,6 +276,13 @@ struct RoundRef {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct FacetedCopy {
+    pub primitive: String,
+    pub placement: Affine,
+    pub piece: u16,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct DrawnWall {
     pub primitive: String,
     pub placement: Affine,
@@ -339,6 +347,7 @@ struct Placed {
     surfaces: Vec<RoundSurface>,
     runs: Vec<Run>,
     inward_walls: Vec<InwardWall>,
+    faceted: Vec<RoundSurface>,
 }
 
 struct Prepared {
@@ -346,6 +355,7 @@ struct Prepared {
     mesh: Option<Flattened>,
     runs: Vec<Run>,
     inward_walls: Vec<InwardWall>,
+    faceted: Vec<RoundSurface>,
     issues: Vec<Issue>,
 }
 
@@ -638,7 +648,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             .ok_or(format!("probe part {probe_part} is not in the library"))?;
         let mut issues = Vec::new();
         let males: Vec<Run> = features
-            .placed(&path, &PieceMap::default(), &mut issues)
+            .placed(&path, &PieceMap::default(), Vec::new(), &mut issues)
             .runs
             .into_iter()
             .filter(|run| run.facing > 0.0)
@@ -717,6 +727,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     mesh: None,
                     runs: Vec::new(),
                     inward_walls: Vec::new(),
+                    faceted: Vec::new(),
                     issues,
                 }
             }
@@ -725,13 +736,20 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 mesh: None,
                 runs: Vec::new(),
                 inward_walls: Vec::new(),
+                faceted: Vec::new(),
                 issues,
             },
             Ok(flattened) => {
-                let placed = self.placed(path, &pieces, &mut issues);
+                let facet_pieces = flattened.triangle_pieces();
+                let faceted = if self.round_refs(path, 0).is_empty() {
+                    faceted_rounds(&flattened.triangles, &flattened.exact, &facet_pieces)
+                } else {
+                    Vec::new()
+                };
+                let placed = self.placed(path, &pieces, faceted, &mut issues);
                 let solid = Solid::new(
                     &flattened.triangles,
-                    &flattened.triangle_pieces(),
+                    &facet_pieces,
                     &flattened.exact,
                     placed.surfaces,
                 );
@@ -746,6 +764,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     mesh: Some(flattened),
                     runs: placed.runs,
                     inward_walls: placed.inward_walls,
+                    faceted: placed.faceted,
                     issues,
                 }
             }
@@ -1216,7 +1235,13 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         found
     }
 
-    fn placed(&mut self, path: &str, pieces: &PieceMap, issues: &mut Vec<Issue>) -> Placed {
+    fn placed(
+        &mut self,
+        path: &str,
+        pieces: &PieceMap,
+        faceted: Vec<FacetedRound>,
+        issues: &mut Vec<Issue>,
+    ) -> Placed {
         let mut surfaces = Vec::new();
         let mut walls: HashMap<WallKey, Vec<Band>> = HashMap::new();
         let mut reported: HashSet<[i64; 4]> = HashSet::new();
@@ -1340,12 +1365,102 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     }],
                 });
         }
+        for round in &faceted {
+            let RoundShape::Wall { radius, from, to } = round.surface.shape else {
+                continue;
+            };
+            let (axis, center) = (round.surface.axis, round.surface.center);
+            let Some(facing) = round.surface.facing else {
+                let sized = [Gender::Male, Gender::Female].iter().any(|g| {
+                    self.vocabulary
+                        .size(*g, SectionShape::Round, radius)
+                        .is_some()
+                });
+                if sized {
+                    issues.push(Issue::Uninferred {
+                        origin: point_on(axis, center, from),
+                        reason: Uninferred::UnknownFacing { radius },
+                    });
+                }
+                continue;
+            };
+            walls
+                .entry((
+                    axis,
+                    key(center[0]),
+                    key(center[1]),
+                    key(radius),
+                    facing as i8,
+                ))
+                .or_default()
+                .push(Band {
+                    from,
+                    to,
+                    ends: round.ends.clone(),
+                    arcs: round.surface.arcs.clone(),
+                    center,
+                    exact_center: Some(round.exact_center.clone()),
+                    radius,
+                    pieces: vec![round.surface.piece],
+                    walls: Vec::new(),
+                });
+        }
+        let faceted: Vec<RoundSurface> = faceted.into_iter().map(|round| round.surface).collect();
+        surfaces.extend(faceted.iter().cloned());
         let (runs, inward_walls) = runs(walls, issues);
         Placed {
             surfaces,
             runs,
             inward_walls,
+            faceted,
         }
+    }
+
+    pub fn faceted_copies(&mut self, path: &str, primitives: &[String]) -> Vec<FacetedCopy> {
+        let prepared = self.prepare(path);
+        let mut copies = Vec::new();
+        if prepared.faceted.is_empty() {
+            return copies;
+        }
+        for primitive in primitives {
+            let unit = self
+                .placed(primitive, &PieceMap::default(), Vec::new(), &mut Vec::new())
+                .surfaces;
+            let Some(anchor) = unit.iter().find(|surface| surface.is_wall()) else {
+                continue;
+            };
+            let upright = unit.iter().all(|surface| {
+                surface.axis == UPRIGHT
+                    && surface.full
+                    && surface.facing.is_some()
+                    && surface.center.iter().all(|c| identifies(*c))
+            });
+            if !upright {
+                continue;
+            }
+            for wall in prepared.faceted.iter().filter(|round| round.is_wall()) {
+                for toward in [1.0, -1.0] {
+                    let Some(frame) = CopyFrame::fitting(anchor, wall, toward) else {
+                        continue;
+                    };
+                    let whole = unit.iter().all(|surface| {
+                        let copied = frame.placed(surface);
+                        prepared
+                            .faceted
+                            .iter()
+                            .any(|round| same_surface(round, &copied))
+                    });
+                    if whole {
+                        copies.push(FacetedCopy {
+                            primitive: primitive.clone(),
+                            placement: frame.placement(),
+                            piece: wall.piece,
+                        });
+                    }
+                }
+            }
+        }
+        copies
     }
 
     fn keep(
@@ -2005,6 +2120,130 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 ),
             }
         }
+    }
+}
+
+const UPRIGHT: usize = 1;
+
+fn same_axis(a: &RoundSurface, b: &RoundSurface) -> bool {
+    a.axis == b.axis
+        && identifies(a.center[0] - b.center[0])
+        && identifies(a.center[1] - b.center[1])
+}
+
+fn same_surface(faceted: &RoundSurface, copied: &RoundSurface) -> bool {
+    same_axis(faceted, copied)
+        && faceted.facing == copied.facing
+        && match (faceted.shape, copied.shape) {
+            (
+                RoundShape::Wall { radius, from, to },
+                RoundShape::Wall {
+                    radius: copied_radius,
+                    from: copied_from,
+                    to: copied_to,
+                },
+            ) => {
+                identifies(radius - copied_radius)
+                    && identifies(from - copied_from)
+                    && identifies(to - copied_to)
+            }
+            (
+                RoundShape::Annulus { inner, outer, at },
+                RoundShape::Annulus {
+                    inner: copied_inner,
+                    outer: copied_outer,
+                    at: copied_at,
+                },
+            ) => {
+                identifies(inner - copied_inner)
+                    && identifies(outer - copied_outer)
+                    && identifies(at - copied_at)
+            }
+            _ => false,
+        }
+}
+
+struct CopyFrame {
+    axis: usize,
+    center: [f64; 2],
+    origin: f64,
+    stretch: f64,
+}
+
+impl CopyFrame {
+    fn fitting(unit: &RoundSurface, faceted: &RoundSurface, toward: f64) -> Option<CopyFrame> {
+        let (
+            RoundShape::Wall { radius, from, to },
+            RoundShape::Wall {
+                radius: faceted_radius,
+                from: faceted_from,
+                to: faceted_to,
+            },
+        ) = (unit.shape, faceted.shape)
+        else {
+            return None;
+        };
+        if !identifies(radius - faceted_radius) || unit.facing != faceted.facing || to <= from {
+            return None;
+        }
+        let stretch = toward * (faceted_to - faceted_from) / (to - from);
+        let start = if toward > 0.0 {
+            faceted_from
+        } else {
+            faceted_to
+        };
+        Some(CopyFrame {
+            axis: faceted.axis,
+            center: faceted.center,
+            origin: start - stretch * from,
+            stretch,
+        })
+    }
+
+    fn along(&self, unit: f64) -> f64 {
+        self.origin + self.stretch * unit
+    }
+
+    fn placed(&self, unit: &RoundSurface) -> RoundSurface {
+        let shape = match unit.shape {
+            RoundShape::Wall { radius, from, to } => {
+                let (a, b) = (self.along(from), self.along(to));
+                RoundShape::Wall {
+                    radius,
+                    from: a.min(b),
+                    to: a.max(b),
+                }
+            }
+            RoundShape::Annulus { inner, outer, at } => RoundShape::Annulus {
+                inner,
+                outer,
+                at: self.along(at),
+            },
+        };
+        let facing = match unit.shape {
+            RoundShape::Wall { .. } => unit.facing,
+            RoundShape::Annulus { .. } => unit.facing.map(|f| f * self.stretch.signum()),
+        };
+        RoundSurface {
+            axis: self.axis,
+            center: self.center,
+            shape,
+            facing,
+            ..unit.clone()
+        }
+    }
+
+    fn placement(&self) -> Affine {
+        let (i, j) = plan_axes(self.axis);
+        let (x, y, z) = (
+            unit_axis(j, 1.0),
+            unit_axis(self.axis, self.stretch),
+            unit_axis(i, 1.0),
+        );
+        Affine::from_ldraw(
+            point_on(self.axis, self.center, self.origin),
+            [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]],
+        )
     }
 }
 
