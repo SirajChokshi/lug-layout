@@ -118,6 +118,30 @@ function shownFaceX(editor: RunningGearEditor, instance: number): number | undef
   return editor.snapshot().view?.couplers.find((c) => c.instance === instance)?.face[0];
 }
 
+class FailingReadStore extends MemoryOverrideStore {
+  failingReads = 0;
+
+  override async load(modelSha256: string): Promise<RunningGearOverride | null> {
+    if (this.failingReads === 0) return super.load(modelSha256);
+    this.failingReads--;
+    throw new Error("the read failed");
+  }
+}
+
+async function firstVehicleSaved(source: GearModelSource, store: MemoryOverrideStore) {
+  const [vehicle] = source.vehicles;
+  if (!vehicle) throw new Error(`${source.name} has no vehicle`);
+  const front = frontFace(vehicle);
+  const editor = new RunningGearEditor(store);
+  await editor.setModels([source]);
+  editor.select(source.name, 0);
+  editor.setCouplerFace(front.instance, front.x - 0.5, front.z);
+  await editor.save();
+  const saved = store.records.get(source.sha256);
+  if (!saved) throw new Error(`${source.name}'s first vehicle was not saved`);
+  return structuredClone(saved);
+}
+
 function outsideBox(instance: number): RegExp {
   return new RegExp(
     `^the coupling face of part ${instance} lies [\\d.]+ LDU outside that part's box$`,
@@ -487,6 +511,53 @@ describe("Running gear editor", () => {
     editor.setCouplerFace(second.instance, second.x - 1, second.z);
     await resettingFirst;
     expect(shownFaceX(editor, second.instance)).toBe(second.x - 1);
+    expect(editor.snapshot().dirty).toBe(true);
+  });
+
+  it("keeps the first vehicle's saved gear when the second is saved after a read of saved gear failed once", async () => {
+    const source = await gearSource("10205-1");
+    const second = source.vehicles[1];
+    if (!second) throw new Error("10205-1 bakes two vehicles");
+    const front = frontFace(second);
+    const store = new FailingReadStore();
+    const saved = await firstVehicleSaved(source, store);
+
+    store.failingReads = 1;
+    const editor = new RunningGearEditor(store);
+    await editor.setModels([source]);
+    expect(editor.snapshot().storeProblem).toMatch(/the read failed/);
+    editor.select("10205-1", 1);
+    editor.setCouplerFace(front.instance, front.x - 0.5, front.z);
+    await editor.save();
+
+    const stored = store.records.get(source.sha256)?.vehicles;
+    expect(stored?.map((v) => v.vehicle)).toEqual([0, 1]);
+    expect(stored?.[0]).toEqual(saved.vehicles[0]);
+    expect(editor.snapshot()).toMatchObject({ error: null, storeProblem: null, dirty: false });
+    expect(editor.snapshot().models[0]?.sources).toEqual(["override", "override"]);
+  });
+
+  it("refuses to save or reset a vehicle while its model's saved gear still can't be read, and leaves that gear as it was", async () => {
+    const source = await gearSource("10205-1");
+    const second = source.vehicles[1];
+    if (!second) throw new Error("10205-1 bakes two vehicles");
+    const front = frontFace(second);
+    const store = new FailingReadStore();
+    const saved = await firstVehicleSaved(source, store);
+
+    store.failingReads = Number.POSITIVE_INFINITY;
+    const editor = new RunningGearEditor(store);
+    await editor.setModels([source]);
+    editor.select("10205-1", 1);
+    editor.setCouplerFace(front.instance, front.x - 0.5, front.z);
+    await editor.save();
+    expect(store.records.get(source.sha256)).toEqual(saved);
+    expect(editor.snapshot().error).toMatch(/^not saved, .*the read failed$/);
+    expect(editor.snapshot().dirty).toBe(true);
+
+    await editor.reset();
+    expect(store.records.get(source.sha256)).toEqual(saved);
+    expect(editor.snapshot().error).toMatch(/^not reset, .*the read failed$/);
     expect(editor.snapshot().dirty).toBe(true);
   });
 
