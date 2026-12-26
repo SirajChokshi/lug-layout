@@ -13,6 +13,7 @@ const VERSION = 1;
 const READS = 64;
 const MODEL_FILE = /\.(?:dat|ldr|mpd)$/iu;
 const REFERENCE = /[^\s[\]=,;"<>]+\.(?:dat|ldr|mpd)/giu;
+const SUBFILE = /^[ \t]*1[ \t]+(?:\S+[ \t]+){13}([^\r\n]+)/gmu;
 const IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["']/gu;
 
 export type PackedFiles = Map<string, Buffer>;
@@ -118,21 +119,10 @@ export function partFile(part: string): string {
 
 function references(text: string): ReadonlySet<string> {
   const found = new Set<string>();
-  let start = 0;
-  while (start < text.length) {
-    let end = text.indexOf("\n", start);
-    if (end < 0) end = text.length;
-    const line = text.slice(start, end).trim();
-    start = end + 1;
-    if (line === "") continue;
-    const kind = line[0];
-    if ((kind === "2" || kind === "3" || kind === "4" || kind === "5") && /\s/u.test(line[1] ?? ""))
-      continue;
-    if (kind === "1") {
-      const subfile = /^(?:\S+\s+){14}(.+)$/u.exec(line)?.[1];
-      if (subfile !== undefined) found.add(modelName(subfile.trim()));
-    }
-    for (const match of line.matchAll(REFERENCE)) found.add(modelName(match[0]));
+  for (const match of text.matchAll(REFERENCE)) found.add(modelName(match[0]));
+  for (const match of text.matchAll(SUBFILE)) {
+    const reference = match[1]?.trim();
+    if (reference !== undefined && !MODEL_FILE.test(reference)) found.add(modelName(reference));
   }
   return found;
 }
@@ -159,7 +149,6 @@ async function graphOf(roots: ReadonlyArray<InputRoot>): Promise<Graph> {
     addEdge(reverse, to, from);
   };
   for (const root of roots) {
-    if (root.name === "records") continue;
     const names = await listFiles(root.path);
     await parallel(names, async (name) => {
       const file = modelName(name);
@@ -194,7 +183,7 @@ function closure(
 const graphs = new Map<string, Promise<Graph>>();
 
 function graph(roots: ReadonlyArray<InputRoot>): Promise<Graph> {
-  const id = JSON.stringify(roots.filter((root) => root.name !== "records"));
+  const id = JSON.stringify(roots);
   let found = graphs.get(id);
   if (found === undefined) {
     found = graphOf(roots);

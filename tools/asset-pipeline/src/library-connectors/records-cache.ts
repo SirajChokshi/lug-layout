@@ -1,5 +1,5 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import * as v from "valibot";
 import type { PackedFiles } from "./cache.ts";
 
@@ -80,10 +80,7 @@ export async function restoreUnchangedRecords(
         delete record["sectionVocabulary"];
         raw = JSON.stringify(record);
       }
-      writes.push(async () => {
-        await mkdir(dirname(join(build, file)), { recursive: true });
-        await writeFile(join(build, file), raw);
-      });
+      writes.push(() => writeFile(join(build, file), raw));
     }
   }
   for (let at = 0; at < writes.length; at += 64) {
