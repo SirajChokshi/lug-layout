@@ -251,7 +251,7 @@ fn lower_tiers_fill_only_empty_slots_and_never_slots_a_clear_wiped() {
          1 16 0 0 80 1 0 0 0 1 0 0 0 1 old.dat\n\
          1 16 0 0 -10 {TOWARD_PLUS_Z} end.dat\n\
          1 16 0 0 10 {TOWARD_MINUS_Z} end.dat\n\
-         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
+         0 BFC INVERTNEXT\n         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
     );
     let [probe, probe_wall] = stud_probe();
     let library = memory(&[
@@ -391,7 +391,7 @@ fn published_records_keep_one_face_per_exact_slot_and_receptor_from_the_highest_
          1 16 0 0 0 1 0 0 0 1 0 0 0 1 zz-body.dat\n\
          1 16 0 0 -10 {TOWARD_PLUS_Z} end.dat\n\
          1 16 0 0 10 {TOWARD_MINUS_Z} end.dat\n\
-         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
+         0 BFC INVERTNEXT\n         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n"
     );
     let [probe, probe_wall] = stud_probe();
     let library = memory(&[
@@ -648,7 +648,7 @@ fn peghole_pair(at_free_end: &str) -> String {
         "0 Peghole Pair\n0 BFC CERTIFY CCW\n\
          1 16 0 0 10 1 0 0 0 0 1 0 -1 0 peghole.dat\n\
          1 16 0 0 -10 1 0 0 0 0 1 0 1 0 peghole.dat\n\
-         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n{at_free_end}"
+         0 BFC INVERTNEXT\n         1 16 0 0 -8 {BORE_ALONG_Z} 4-4cyli.dat\n{at_free_end}"
     )
 }
 

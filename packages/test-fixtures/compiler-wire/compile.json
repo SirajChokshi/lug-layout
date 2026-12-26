@@ -249,7 +249,9 @@
   "request": {
     "library": {
       "absent": [
+        "p/p/axleend.dat",
         "p/p/stud.dat",
+        "parts/p/axleend.dat",
         "parts/p/stud.dat",
         "shadow-patch:p/4-4cyli.dat",
         "shadow-patch:p/4-4disc.dat",
@@ -270,9 +272,10 @@
         "shadow:parts/3001.dat"
       ],
       "files": [
-        {"bytes":[681,234],"path":"shadow:p/stud.dat"},
-        {"bytes":[915,483],"path":"shadow:p/stud4.dat"},
-        {"bytes":[1398,324],"path":"shadow:parts/s/3001s01.dat"}
+        {"bytes":[681,926],"path":"p/axleend.dat"},
+        {"bytes":[1607,234],"path":"shadow:p/stud.dat"},
+        {"bytes":[1841,483],"path":"shadow:p/stud4.dat"},
+        {"bytes":[2324,324],"path":"shadow:parts/s/3001s01.dat"}
       ],
       "key": "compiler-wire-corpus"
     },
