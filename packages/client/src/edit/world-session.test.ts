@@ -6621,7 +6621,15 @@ class DownloadingYard extends ModelYard {
   override planContents(): Decoded<PlanContents> {
     const contents = { placements: [], track: [], placed: [], imported: [], trainsLeft: [] };
     const region = emptyPlan("plan-0", "Show floor");
-    return { ok: true, value: { ...contents, region, trainImports: [] } };
+    return {
+      ok: true,
+      value: {
+        ...contents,
+        region,
+        trainImports: [],
+        labelsLeft: { names: 0, builders: 0, groups: 0 },
+      },
+    };
   }
 }
 
