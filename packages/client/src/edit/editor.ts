@@ -10059,6 +10059,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   private keptAimFrame(): void {
     if (!this.keptAim || this.aimStillKept() || !this.hovering) return;
+    if (this.touchAim !== null) {
+      this.restoreTouchPlacement();
+      this.aimed();
+      this.keptAim = false;
+      return;
+    }
     const ndcX = this.keptAimNdcX;
     const ndcY = this.keptAimNdcY;
     this.pointerMove(ndcX, ndcY);

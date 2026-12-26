@@ -13,13 +13,13 @@ import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "reac
 
 const DIRECTIONS: ReadonlyArray<{
   readonly direction: TouchDirection;
-  readonly symbol: string;
+  readonly angle: number;
   readonly label: string;
 }> = [
-  { direction: "left", symbol: "←", label: "Move preview left one stud" },
-  { direction: "up", symbol: "↑", label: "Move preview up one stud" },
-  { direction: "down", symbol: "↓", label: "Move preview down one stud" },
-  { direction: "right", symbol: "→", label: "Move preview right one stud" },
+  { direction: "left", angle: 180, label: "Move preview left one stud" },
+  { direction: "up", angle: -90, label: "Move preview up one stud" },
+  { direction: "down", angle: 90, label: "Move preview down one stud" },
+  { direction: "right", angle: 0, label: "Move preview right one stud" },
 ];
 
 const COARSE = "(pointer: coarse)";
@@ -83,6 +83,22 @@ export function TouchPlacement({
   const preview = state.touchPlacement === "preview";
   const filling = state.touchPlacement === "fill";
 
+  useEffect(() => {
+    if (!panel) return;
+    const activate = (event: TouchEvent): void => {
+      const target = event.target;
+      const finger = event.changedTouches[0];
+      if (!(target instanceof Element) || finger === undefined) return;
+      const button = target.closest("button");
+      if (button === null || !panel.contains(button)) return;
+      event.preventDefault();
+      const under = document.elementFromPoint(finger.clientX, finger.clientY);
+      if (!button.disabled && under !== null && button.contains(under)) button.click();
+    };
+    panel.addEventListener("touchend", activate, { passive: false });
+    return () => panel.removeEventListener("touchend", activate);
+  }, [panel]);
+
   useLayoutEffect(() => {
     const root = panel?.closest<HTMLElement>(".editor");
     if (!panel || !root) return;
@@ -120,7 +136,7 @@ export function TouchPlacement({
       <div className="touch-placement-controls">
         {preview && (
           <div className="touch-placement-adjust" role="group" aria-label="Adjust preview">
-            {DIRECTIONS.map(({ direction, symbol, label }) => (
+            {DIRECTIONS.map(({ direction, angle, label }) => (
               <button
                 key={direction}
                 type="button"
@@ -128,7 +144,16 @@ export function TouchPlacement({
                 disabled={waiting}
                 onClick={() => input.adjustTouchPlacement(direction)}
               >
-                <span aria-hidden="true">{symbol}</span>
+                <svg
+                  className="touch-placement-arrow"
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  aria-hidden="true"
+                  focusable="false"
+                >
+                  <path d="M3 8h10M9 4l4 4-4 4" transform={`rotate(${angle} 8 8)`} />
+                </svg>
               </button>
             ))}
           </div>

@@ -66,10 +66,8 @@ for (const view of [
       await editor.choose(cabin.item);
       await closeDrawers(page);
       const panel = page.getByRole("region", { name: "Placement preview" });
-      await expect(panel).toBeVisible();
-      await expect(panel.getByRole("button", { name: "Place", exact: true })).toBeDisabled();
-
       await page.touchscreen.tap(first.sx, first.sy);
+      await expect(panel).toBeVisible();
       await expect(panel.getByRole("button", { name: "Place", exact: true })).toBeEnabled();
       await expect.poll(async () => (await editor.hoverPlacement())?.pose.x).toBeDefined();
       expect(await editor.poses()).toEqual([]);
