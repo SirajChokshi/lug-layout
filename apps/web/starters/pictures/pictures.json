@@ -4,5 +4,8 @@
   },
   "train-loop": {
     "source": "3ad3847d7d08b22ab3ccfd51af2cc6d36d723a4acec903a544658655f2934c65"
+  },
+  "switch-lesson": {
+    "source": "c844adbd35860b73d252aede3d2e5e850049dceca530a852754ad8cd6442dd0b"
   }
 }

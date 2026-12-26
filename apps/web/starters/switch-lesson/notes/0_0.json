@@ -1,0 +1,18 @@
+{
+  "format": "brr.notes",
+  "notes": [
+    {
+      "color": "#17202a",
+      "heightStuds": 6,
+      "index": 0,
+      "kind": "text",
+      "layer": 1,
+      "rot": 0,
+      "text": "1. Open Play and press Forward to run the train\n2. Click switch 1 to send the train into the siding\n3. Set switches to Straight to stay on the main line",
+      "x": 2560,
+      "z": 960
+    }
+  ],
+  "schemaVersion": 2,
+  "superChunk": [0, 0]
+}
