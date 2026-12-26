@@ -6,6 +6,7 @@ import {
   type RoadJoinView,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
+import { useCanvasReveal } from "./canvas-reveal.ts";
 import { CueGlyph } from "./canvas-key.tsx";
 import { CrossingSummary } from "./crossing-summary.tsx";
 import { shortcutText } from "./keys.tsx";
@@ -78,6 +79,11 @@ interface RoadsPanelProps {
 
 export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
   const { roads, showJoins } = snapshot;
+  const revealCanvas = useCanvasReveal();
+  const show = (frame: Parameters<IEditorCamera["focus"]>[0]): void => {
+    camera.focus(frame);
+    revealCanvas();
+  };
   if (roads.placements === 0) return null;
   const crossings = snapshot.track?.crossings ?? [];
   return (
@@ -105,7 +111,7 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
           checked={showJoins}
           onChange={(event) => editor.setShowJoins(event.target.checked)}
         />
-        Show edges on the table <kbd>{shortcutText("toggle-joins")}</kbd>
+        Show edges on the table <kbd className="key-hint">{shortcutText("toggle-joins")}</kbd>
       </label>
       {roads.toLookAt.length > 0 && (
         <ol className="road-issues" aria-label="Road edges to look at">
@@ -113,7 +119,7 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
             <li key={index} data-status={issue.status}>
               <CueGlyph cue={EDGE_CUES[issue.status]} />
               <span>{issueText(snapshot, issue)}</span>
-              <button type="button" onClick={() => camera.focus(issue.frame)}>
+              <button type="button" onClick={() => show(issue.frame)}>
                 Show
               </button>
             </li>
@@ -141,7 +147,7 @@ export function RoadsPanel({ editor, camera, snapshot }: RoadsPanelProps) {
                       {`Place ${integer.format(crossing.suggested)} ${crossing.suggested === 1 ? "ramp" : "ramps"}`}
                     </button>
                   )}
-                  <button type="button" onClick={() => camera.focus(crossing.frame)}>
+                  <button type="button" onClick={() => show(crossing.frame)}>
                     Show
                   </button>
                 </div>
