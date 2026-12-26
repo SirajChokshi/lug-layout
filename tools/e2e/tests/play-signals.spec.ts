@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { EditorPage, TRACK_ITEM, nearestLattice } from "./editor-page.ts";
 
 const MY_LOG_TRAIN = fileURLToPath(
-  new URL("../../../packages/import/test-data/my-log-train.ldr", import.meta.url),
+  new URL("../../../packages/import/test-data/my-flatbed-wagon.ldr", import.meta.url),
 );
 
 test("a builder's own model beside the track stops a train on red and lets it go on green", async ({
@@ -42,14 +42,13 @@ test("a builder's own model beside the track stops a train on red and lets it go
   );
   const signal = await editor.importModel(file);
   expect(signal.status, signal.text).toBe("placeable");
-  await editor.placeAt(signal.item, { x: 320, z: 120 });
+  await editor.placeAt(signal.item, { x: 560, z: 140 });
   await editor.escape();
-  await editor.placeAt(signal.item, { x: -320, z: 120 });
+  await editor.placeAt(signal.item, { x: -560, z: 140 });
   await editor.escape();
 
   await editor.startPlay();
   const panel = page.locator("section.play-panel");
-  await page.locator('.play-camera [data-camera="free"]').click();
   await page.locator('[data-action="choose-signals"]').click();
   const rows = page.locator(".play-signal-list li");
   await expect(rows).toHaveCount(2);
@@ -67,7 +66,7 @@ test("a builder's own model beside the track stops a train on red and lets it go
   const still = await editor.playState();
   expect(still.xLdu).toBeCloseTo(stopped.xLdu, 1);
   expect(still.zLdu).toBeCloseTo(stopped.zLdu, 1);
-  expect(Math.abs(stopped.xLdu)).toBeLessThan(400);
+  expect(Math.abs(stopped.xLdu)).toBeLessThan(560);
 
   const ahead = stopped.xLdu >= 0 ? 0 : 1;
   await page.locator(`.signal-mark[data-signal="${ahead}"]`).click();
