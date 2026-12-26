@@ -68,11 +68,15 @@ function brushTerms({ catalog, trackBrushes }: EditorSnapshot): ReadonlyArray<Pa
 }
 
 function listingIndexes(
-  { catalog }: EditorSnapshot,
+  { catalog, trackTools }: EditorSnapshot,
   extraTerms: ReadonlyArray<PaletteTerms>,
 ): Pick<PaletteCatalogSnapshot, "index" | "findIndex"> {
+  const tools = new Set(trackTools.map((tool) => tool.item));
   return {
-    index: new PaletteIndex(catalog.filter(listedOnItsOwn), extraTerms),
+    index: new PaletteIndex(
+      catalog.filter((item) => listedOnItsOwn(item) && !tools.has(item.id)),
+      extraTerms,
+    ),
     findIndex: new PaletteIndex(catalog.filter(listedInFind), extraTerms),
   };
 }
@@ -90,7 +94,7 @@ function indexCatalog(snapshot: EditorSnapshot, previous: IndexedCatalog | null)
   } = snapshot;
   const terms = trackTerms(track);
   const tool = defaultTrackTool(trackTools);
-  const key = [tool, ...terms].join("\n");
+  const key = [tool, ...trackTools.map((candidate) => candidate.item), "", ...terms].join("\n");
   const sameSkipped = previous?.skipped === catalogSkipped;
   const sameIndex =
     previous?.catalog === catalog &&

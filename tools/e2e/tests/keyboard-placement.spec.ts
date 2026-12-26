@@ -1,7 +1,7 @@
 import { STUD_LDU } from "@brr/math";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { EditorPage, fileChooserOpenedBy, TRACK_ITEM, type Pose } from "./editor-page.ts";
+import { EditorPage, fileChooserOpenedBy, type Pose } from "./editor-page.ts";
 
 const IMPORT_REF = /^import:[0-9a-f]{64}$/u;
 const BASEPLATE = "ldraw:3811@2";
@@ -231,18 +231,15 @@ test("the Draw track tool hands focus to the canvas when it starts from the keyb
 }) => {
   const editor = await EditorPage.open(page);
   await page.locator("#layout").focus();
-  const system = page.locator(".palette [data-track-category]").first();
-  await system.focus();
-  await page.keyboard.press(" ");
-  await expect(system).toHaveAttribute("aria-checked", "true");
-  const draw = page.locator(`.palette-primary[data-item="${TRACK_ITEM}"]`);
+  const draw = page.locator('[data-action="draw-track"]');
   await draw.focus();
   await page.keyboard.press("Enter");
   await expect(draw).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#layout")).toBeFocused();
 
   await editor.escape();
-  await system.focus();
+  const piece = page.locator(".palette .palette-pieces [data-item]").first();
+  await piece.focus();
   await page.keyboard.press("t");
   await expect(draw).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#layout")).toBeFocused();

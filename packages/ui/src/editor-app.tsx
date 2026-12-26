@@ -1,6 +1,7 @@
 import {
   SHELL_MODES,
   commandBlocker,
+  defaultTrackTool,
   enterShellMode,
   isFileCommand,
   reportBlockedCommand,
@@ -705,7 +706,22 @@ function EditorShell({
           catalog={snapshot.catalog}
           trackTools={snapshot.trackTools}
         >
-          <PalettePanel editor={editor} snapshot={snapshot} palette={palette} />
+          <PalettePanel
+            editor={editor}
+            snapshot={snapshot}
+            palette={palette}
+            onOpenTrack={() => {
+              const current = editor.snapshot();
+              if (current.mode !== "track") {
+                const tool =
+                  current.trackTools.find((candidate) => candidate.active)?.item ??
+                  defaultTrackTool(current.trackTools);
+                if (tool !== null) editor.chooseItem(tool);
+              }
+              panels.setOpen("side", true);
+              if (narrow) setDrawer("side");
+            }}
+          />
         </LibraryBudgetProvider>
         <KitLibrary editor={editor} snapshot={snapshot} />
       </LibraryColumn>
@@ -728,7 +744,7 @@ function EditorShell({
           />
           <BuildersPanel roster={roster} colours={builderColours} readOnly={snapshot.readOnly} />
           <NotePanel editor={editor} notes={notes} roster={roster} snapshot={snapshot} />
-          <TrackToolSection editor={editor} snapshot={snapshot} />
+          <TrackToolSection editor={editor} snapshot={snapshot} search={palette.search} />
           {snapshot.mode === "select" && (
             <SelectFilterPanel editor={editor} snapshot={snapshot} layers={layers} />
           )}
