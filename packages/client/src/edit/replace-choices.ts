@@ -1,4 +1,5 @@
 import { importedSha256 } from "@brr/schema/world";
+import { listedOnItsOwn } from "../catalog/catalog-listing.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import { TRACK_PIECE_PREFIX } from "./track-edit-session.ts";
 
@@ -15,5 +16,10 @@ export function replaceChoices(
   item: string,
 ): ReadonlyArray<CatalogItemView> {
   const fits = replaceable(item);
-  return catalog.filter((choice) => choice.id !== item && fits(choice));
+  return catalog.filter(
+    (choice) =>
+      choice.id !== item &&
+      fits(choice) &&
+      (item.startsWith(TRACK_PIECE_PREFIX) || listedOnItsOwn(choice)),
+  );
 }

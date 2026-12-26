@@ -5,7 +5,9 @@ use crate::exact_pose::{Pose, HEADINGS};
 use crate::ids::PlacementId;
 use crate::mating::{Mates, MatingError, PoseLattice, QuarterTurnLattice, QUARTER_TURN_LATTICE};
 use crate::plugin::LayoutPlugins;
-use crate::snap::{Candidate, Candidates, ConnectorWorld, PlaceError, SnapQuery, Snapper};
+use crate::snap::{
+    Candidate, Candidates, ConnectorWorld, OverQuery, PlaceError, SnapQuery, Snapper,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LatticeId(pub u16);
@@ -133,6 +135,18 @@ impl Layout {
     }
 
     pub fn snap(&mut self, query: &SnapQuery) -> &[Candidate] {
+        self.solve(|snapper, out| snapper.solve(query, out))
+    }
+
+    pub fn snap_over(
+        &mut self,
+        query: &OverQuery,
+        covers: impl Fn([f64; 2]) -> bool,
+    ) -> &[Candidate] {
+        self.solve(|snapper, out| snapper.solve_over(query, covers, out))
+    }
+
+    fn solve(&mut self, search: impl FnOnce(&Snapper<'_>, &mut Candidates)) -> &[Candidate] {
         let lattice: Option<&dyn PoseLattice> = match self.held_lattice {
             None => None,
             Some(LatticeSource::QuarterTurn) => Some(&QuarterTurnLattice),
@@ -144,15 +158,19 @@ impl Layout {
         let Some(lattice) = lattice else {
             return &[];
         };
-        Snapper {
+        let snapper = Snapper {
             world: &self.world,
             mates: &self.mates,
             lattice,
             held: &self.held,
             directions: &self.directions,
-        }
-        .solve(query, &mut self.candidates);
+        };
+        search(&snapper, &mut self.candidates);
         self.candidates.as_slice()
+    }
+
+    pub fn held(&self) -> &[Connector] {
+        &self.held
     }
 
     pub fn snap_joins(&self, pose: &Pose) -> u32 {
