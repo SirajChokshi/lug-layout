@@ -332,6 +332,9 @@ export const PLACEMENT_SEARCH: ServiceIdentifier<IPlacementSearch> = Symbol.for(
 export const STARTER_FILE_URLS: ServiceIdentifier<ReadonlyMap<string, string>> = Symbol.for(
   "brr.client.StarterFileUrls",
 );
+export const STARTER_FILE_FETCH: ServiceIdentifier<(url: string) => Promise<Response>> = Symbol.for(
+  "brr.client.StarterFileFetch",
+);
 export const STARTER_FILES: ServiceIdentifier<IStarterFiles> =
   Symbol.for("brr.client.StarterFiles");
 export const STARTER_WORLDS: ServiceIdentifier<IStarterWorlds> = Symbol.for(

@@ -5360,7 +5360,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   needsFrame(): boolean {
-    return this.changed || this.liveChanged || this.settleDue() || this.mergeDue();
+    return (
+      this.failure !== undefined ||
+      this.changed ||
+      this.liveChanged ||
+      this.settleDue() ||
+      this.mergeDue()
+    );
   }
 
   async waitForGpu(): Promise<void> {

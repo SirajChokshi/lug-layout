@@ -706,7 +706,7 @@ async function sessionWithFailingSaves(failure: "plain" | "storage full" = "plai
   else repository.storageFullSaves = Number.POSITIVE_INFINITY;
   session.placementsEdited(edited.place(1));
   await vi.waitFor(() => expect(session.view().world?.save).toBe("failed"));
-  return { session, edited, repository };
+  return { session, edited, repository, outcomes: container.get(OUTCOMES) };
 }
 
 class CountingAssetCache implements IAssetCache {
@@ -1340,6 +1340,78 @@ describe("unsaved edits after a failed save", () => {
       toldOtherTabs: told.mock.calls.map(([world]) => world),
       listed: (await reloaded.repository.list()).some((world) => world.id === id),
     }).toEqual({ deleted: false, afterRetry: "deleted", toldOtherTabs: [], listed: false });
+  });
+});
+
+describe("a save that failed", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is tried again by itself for as long as it keeps failing, with no edit and no Retry, without reporting the same failure again, and stores the edits once what stopped it is gone", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { session, repository, outcomes } = await sessionWithFailingSaves();
+    const reported = outcomes.latest()?.serial;
+    const saves = vi.spyOn(repository, "save");
+    await vi.advanceTimersByTimeAsync(60_000);
+    const stillFailing = {
+      triedAgain: saves.mock.calls.length > 1,
+      reportedAgain: outcomes.latest()?.serial !== reported,
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+    };
+
+    repository.failSaves = false;
+    await vi.advanceTimersByTimeAsync(600_000);
+
+    const { world, unsavedEdits, fileError } = session.view();
+    expect({
+      stillFailing,
+      save: world?.save,
+      stored: repository.storedPlacements(),
+      unsavedEdits,
+      fileError,
+    }).toEqual({
+      stillFailing: { triedAgain: true, reportedAgain: false, save: "failed", stored: 1 },
+      save: "saved",
+      stored: 2,
+      unsavedEdits: false,
+      fileError: null,
+    });
+  });
+
+  it("waits for the page to be hidden or shown, not for a timer, before it's tried again after the site's storage was full, and stores the edits then", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { session, repository } = await sessionWithFullStorage(2);
+    await vi.advanceTimersByTimeAsync(600_000);
+    const afterWaiting = session.view().world?.save;
+
+    await session.saveAgainIfFailed();
+
+    expect({
+      afterWaiting,
+      save: session.view().world?.save,
+      stored: repository.storedPlacements(),
+      unsavedEdits: session.view().unsavedEdits,
+    }).toEqual({ afterWaiting: "failed", save: "saved", stored: 1, unsavedEdits: false });
+  });
+
+  it("isn't tried again, by itself or when the page is hidden or shown, once another tab deleted the world, which stays deleted", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { session, repository } = await sessionWithFailingSaves();
+    const id = session.view().world?.id ?? "";
+    await repository.remove(id);
+    await repository.tombstone(id);
+    await session.keepStoredWorld();
+    repository.failSaves = false;
+
+    await vi.advanceTimersByTimeAsync(600_000);
+    await session.saveAgainIfFailed();
+
+    expect({
+      stored: (await repository.list()).map((world) => world.id),
+      save: session.view().world?.save,
+    }).toEqual({ stored: [], save: "failed" });
   });
 });
 
@@ -2757,7 +2829,7 @@ describe("a world the user deleted", () => {
     });
   });
 
-  it("Q4: keeps a tab's edits held, and refuses to leave them, when its reopen of a world that's still stored failed, since it didn't delete that world", async () => {
+  it("Q4: keeps a tab read-only, and able to export, when its reopen of a world that's still stored failed and no other world opened, and reopens that world for editing when the page is shown again once it can be read, so the tab's next edit is saved", async () => {
     vi.stubGlobal("navigator", { locks: new OriginLocks() });
     const origin = new IDBFactory();
     const holder = await sessionOnIndexedDb({ origin });
@@ -2774,25 +2846,39 @@ describe("a world the user deleted", () => {
     await vi.waitFor(() =>
       expect(reader.session.view().fileError).toBe("reopen failed: the disk failed"),
     );
+    const readOnlyOnceTheReopenFailed = reader.session.view().readOnly;
+    const exported = await reader.repository.readArchive(
+      (await reader.session.exportWorld()).bytes,
+    );
+    await reader.session.keepStoredWorld();
+    const readOnlyWhileStillUnreadable = reader.session.view().readOnly;
     read.mockRestore();
+    await reader.session.keepStoredWorld();
+    const shownAgain = reader.session.view();
     reader.session.placementsEdited(reader.edited.place(1));
-    await vi.waitFor(() => expect(reader.session.view().unsavedEdits).toBe(true));
-    const left = await reader.session.newWorld("Third");
+    const saved = await reader.session.saveWorld();
+    const stored = (await reader.repository.list()).find((world) => world.id === id);
 
     expect({
       readOnlyBefore,
-      left,
-      onTheReopenedWorld: reader.session.view().world?.id === id,
-      unsavedEdits: reader.session.view().unsavedEdits,
-      told: reader.session.view().fileError,
+      readOnlyOnceTheReopenFailed,
+      exportedPlacements: exported.ok ? exported.value.manifest.placements : exported.issues,
+      readOnlyWhileStillUnreadable,
+      readOnlyOnceShownAgain: shownAgain.readOnly,
+      onTheReopenedWorld: shownAgain.world?.id === id,
+      told: shownAgain.fileError,
+      saved,
+      storedPlacements: stored?.placements,
     }).toEqual({
       readOnlyBefore: true,
-      left: false,
+      readOnlyOnceTheReopenFailed: true,
+      exportedPlacements: 1,
+      readOnlyWhileStillUnreadable: true,
+      readOnlyOnceShownAgain: false,
       onTheReopenedWorld: true,
-      unsavedEdits: true,
-      told: expect.stringContaining(
-        `Can't start a new world yet: "World 1" has edits that weren't saved`,
-      ),
+      told: null,
+      saved: true,
+      storedPlacements: 2,
     });
   });
 
@@ -3153,9 +3239,7 @@ describe("the watch on the open world's stored copy", () => {
       request.addEventListener("error", () => reject(request.error));
     });
     await vi.waitFor(() =>
-      expect(tab.session.view().fileError).toContain(
-        "This browser can't say whether World 1 is still saved here",
-      ),
+      expect(tab.session.view().fileError).toContain("World 1 isn't saved from here on"),
     );
     await new Promise((resolve) => setTimeout(resolve, 500));
 
@@ -3164,6 +3248,33 @@ describe("the watch on the open world's stored copy", () => {
       checks: checks.mock.calls.length,
       watches: watches.mock.calls.length,
     }).toEqual({ opens: 5, checks: 1, watches: 1 });
+  });
+
+  it("tells a tab left open on an older version, once a newer version has updated its world's database, that it can no longer save and to export the world and reload, without promising that the next change saves the edits", async () => {
+    const origin = new IDBFactory();
+    const tab = await sessionOnIndexedDb({ origin });
+    tab.session.placementsEdited(tab.edited.place(0));
+    await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
+    const id = tab.session.view().world?.id ?? "";
+    const stored = (await origin.databases()).find((db) => db.name === worldDatabaseName(id));
+    await new Promise<void>((resolve, reject) => {
+      const newerTab = origin.open(worldDatabaseName(id), (stored?.version ?? 0) + 1);
+      newerTab.addEventListener("success", () => {
+        newerTab.result.close();
+        resolve();
+      });
+      newerTab.addEventListener("error", () => reject(newerTab.error));
+    });
+    await vi.waitFor(() => expect(tab.session.view().world?.save).toBe("failed"));
+    const onceUpdated = tab.session.view().fileError;
+
+    tab.session.placementsEdited(tab.edited.place(1));
+    await vi.waitFor(() => expect(tab.session.view().fileError).toContain("saving failed"));
+
+    expect([onceUpdated, tab.session.view().fileError]).toEqual([
+      "World 1 isn't saved from here on: a newer version of the editor has updated this browser's storage, so this tab can no longer save. Export the world (File menu, .brr.zip) and reload.",
+      "saving failed: a newer version of the editor has updated this browser's storage, so this tab can no longer save. Export the world (File menu, .brr.zip) and reload.",
+    ]);
   });
 
   it("G1: stores a world again on its own after each of three separate clears with no check from the user between them, and a reload opens it", async () => {
