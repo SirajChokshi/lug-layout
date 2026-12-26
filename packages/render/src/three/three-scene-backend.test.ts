@@ -74,6 +74,7 @@ import {
   CUE_FITS_SRGB,
   CUE_OPEN_SRGB,
   CUE_REFUSED_SRGB,
+  CUE_HOVER_SRGB,
   CUE_SELECTION_HALO_SRGB,
   CUE_SELECTION_SRGB,
   CUE_WARNS_SRGB,
@@ -1022,7 +1023,9 @@ it("draws at a new screen's pixel ratio, with its selection strokes as wide in C
   } as unknown as WebGPURenderer;
   backend["renderer"] = renderer;
   const strokes = backend["selectionStrokes"];
-  const widthsPx = () => [strokes["halo"].linewidth, strokes["core"].linewidth];
+  const halo = strokes["halo"];
+  if (halo === undefined) throw new Error("Selection strokes need a halo");
+  const widthsPx = () => [halo.linewidth, strokes["core"].linewidth];
   backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX, 1);
   const onePixel = widthsPx();
 
@@ -1035,6 +1038,84 @@ it("draws at a new screen's pixel ratio, with its selection strokes as wide in C
     strokes: onePixel.map((width) => 2 * width),
   });
 });
+
+function orderOf(object: Object3D): DrawnOrder {
+  const { material } = object as Object3D & { material: { transparent: boolean } };
+  return { pass: material.transparent ? 1 : 0, order: object.renderOrder };
+}
+
+function hoverStrokes(backend: ThreeSceneBackend): Object3D[] {
+  const strokes: Object3D[] = [];
+  const hover: Object3D = backend["hoverGroup"];
+  hover.traverseVisible((object) => {
+    if ("geometry" in object) strokes.push(object);
+  });
+  return strokes;
+}
+
+it.each<ViewKind>(["3D view", "2D plan"])(
+  "outlines the hovered box in the %s with one hover-token stroke narrower than the selection's core, drawn over the layout and under the selection",
+  (view) => {
+    const backend = laidOut(view);
+    const hovered = worldBox(0, 0, 40);
+    backend.setMarkers([edgeMarker(0)]);
+    backend.setTrackEnds([trackEnd(0)]);
+    backend.setHoverBoxes([hovered]);
+    backend.setSelectionBoxes([hovered]);
+    drawnOrders(backend);
+
+    const strokes = hoverStrokes(backend);
+    const material = (strokes[0] as Object3D & { material: unknown }).material;
+    if (!(material instanceof Line2NodeMaterial)) throw new Error("not a wide line");
+    const selection: Object3D = backend["selectionGroup"];
+    const selectionStrokes: Object3D[] = [];
+    selection.traverse((object) => {
+      if ("geometry" in object) selectionStrokes.push(object);
+    });
+    const selectionCore = selectionStrokes.at(-1) as (Object3D & { material: unknown }) | undefined;
+    if (!selectionCore || !(selectionCore.material instanceof Line2NodeMaterial)) {
+      throw new Error("no selection core");
+    }
+    const plan: { readonly root: Object3D } = backend["plan"];
+    const planDrawings: Object3D[] = [];
+    plan.root.traverse((object) => {
+      if ("geometry" in object && "material" in object) planDrawings.push(object);
+    });
+    const planSelection: PlanSelection = backend["planSelection"];
+    const selected: Object3D[] = [];
+    (view === "3D view" ? selection : planSelection.group).traverse((object) => {
+      if ("geometry" in object) selected.push(object);
+    });
+    const extent: Object3D = backend["ground"]["extent"];
+    const hover = strokes.map(orderOf);
+
+    expect({
+      strokes: strokes.length,
+      srgb: material.color.getHex(),
+      narrowerThanSelection: material.linewidth < selectionCore.material.linewidth,
+      overLayout:
+        view === "3D view"
+          ? hover.every((stroke) => drawnLater(stroke, orderOf(extent)))
+          : planDrawings.length > 0 &&
+            hover.every((stroke) =>
+              planDrawings
+                .filter((drawing) =>
+                  selected.every((s) => drawnLater(orderOf(s), orderOf(drawing))),
+                )
+                .every((drawing) => drawnLater(stroke, orderOf(drawing))),
+            ),
+      underSelection:
+        selected.length > 0 &&
+        hover.every((stroke) => selected.every((s) => drawnLater(orderOf(s), stroke))),
+    }).toEqual({
+      strokes: 1,
+      srgb: CUE_HOVER_SRGB,
+      narrowerThanSelection: true,
+      overLayout: true,
+      underSelection: true,
+    });
+  },
+);
 
 interface DrawnOrder {
   readonly pass: number;
