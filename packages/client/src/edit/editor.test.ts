@@ -41326,7 +41326,7 @@ it("opens a kit file that lays third-party track as a world, with third-party pa
   expect(member.snapshot().allowThirdParty).toBe(false);
 }, 120_000);
 
-it("keeps the colour of laid track in a kit, and opens a stored world whose track colour this app no longer offers with that piece listed as not loaded", async () => {
+it("keeps the colour of laid track in a kit, and opens a stored world whose track colour this app no longer offers, or the file exported from it, with that piece listed as not loaded", async () => {
   const { editor, backend, container } = await storingEditor(new IDBFactory());
   const repository = container.get(WORLD_REPOSITORY);
   editor.chooseItem(TRACK_ITEM_ID);
@@ -41351,13 +41351,34 @@ it("keeps the colour of laid track in a kit, and opens a stored world whose trac
   const kitArchive = kit && (await repository.readArchive(kit.bytes));
   const gone = await stored("Gone colour", 9999);
   const opened = await editor.openWorld(gone.id);
+  const laidStored = editor.dump().laidTrack.length;
+  const warnedStored = unloadedWarning(editor);
+  const { bytes } = await editor.exportWorld();
+  const imported = await editor.importWorld(bytes);
+  const backup = await repository.readArchive((await editor.exportWorld()).bytes);
 
   expect(
     kitArchive?.ok &&
       kitArchive.value.shards.flatMap((shard) => shard.track.map(({ color }) => color)),
   ).toEqual(Array.from({ length: pieces }, () => DARK_GREY));
-  expect({ opened, laid: editor.dump().laidTrack.length }).toEqual({ opened: true, laid: 0 });
-  expect(unloadedWarning(editor)).not.toBeNull();
+  expect({
+    opened,
+    laidStored,
+    imported,
+    laid: editor.dump().laidTrack.length,
+    world: editor.snapshot().world?.name,
+    kept:
+      backup.ok && backup.value.shards.flatMap((shard) => shard.track.map(({ color }) => color)),
+  }).toEqual({
+    opened: true,
+    laidStored: 0,
+    imported: true,
+    laid: 0,
+    world: "Gone colour (2)",
+    kept: Array.from({ length: pieces }, () => 9999),
+  });
+  expect(warnedStored).not.toBeNull();
+  expect(unloadedWarning(editor)).toBe(warnedStored);
 }, 120_000);
 
 it("refuses to ungroup a group that also holds a part this app couldn't load, so the world stays readable", async () => {
@@ -46327,9 +46348,50 @@ describe("worlds the round-2 critic hand-edited", () => {
     });
   }, 240_000);
 
-  it("refuses a world whose train has no running gear and leaves the open world's track as it was, so a pasted piece joins none of the refused world's track", async () => {
-    const { editor, backend, container } = await trainLoopEditor(new IDBFactory());
+  it("opens a world file whose train has no running gear with the train kept as not loaded", async () => {
+    const { editor, container } = await trainLoopEditor(new IDBFactory());
     const repository = container.get(WORLD_REPOSITORY);
+    const source = await repository.readArchive(
+      await handEditedWorld("club-unknown-track.brr.zip"),
+    );
+    if (!source.ok) throw new Error(issueText(source.issues));
+    const consists = (source.value.manifest.consists ?? []).map((train) => ({
+      ...train,
+      ref: "ldraw:3811",
+      color: 2,
+    }));
+    const manifest = { ...source.value.manifest, consists };
+
+    const imported = await editor.importWorld(
+      repository.packArchive({ ...source.value, manifest }),
+    );
+    const exported = await repository.readArchive((await editor.exportWorld()).bytes);
+
+    expect({
+      imported,
+      trains: trainsOf(editor),
+      warning: unloadedWarning(editor),
+      kept: exported.ok && exported.value.manifest.consists,
+    }).toEqual({
+      imported: true,
+      trains: [],
+      warning: expect.stringContaining("1 train"),
+      kept: consists,
+    });
+  }, 240_000);
+
+  it("leaves the open world's track as it was when a world file can't be stored, so a pasted piece joins none of that world's track", async () => {
+    const storing = { refused: false };
+    const { editor, backend, container } = await trainLoopEditor(
+      new IDBFactory(),
+      (repository) =>
+        new Proxy(repository, {
+          get: (target, key, receiver) =>
+            key === "create" && storing.refused
+              ? () => Promise.reject(new Error("the disk failed"))
+              : Reflect.get(target, key, receiver),
+        }),
+    );
     const network = container.get(TRACK_NETWORK);
     editor.setPlacementMode("precise");
     editor.chooseItem(TRACK_ITEM_ID);
@@ -46349,20 +46411,9 @@ describe("worlds the round-2 critic hand-edited", () => {
       };
     };
     const before = pastedOntoRefusedEnd();
-    const source = await repository.readArchive(
-      await handEditedWorld("club-unknown-track.brr.zip"),
-    );
-    if (!source.ok) throw new Error(issueText(source.issues));
-    const [loco] = source.value.manifest.consists ?? [];
-    if (!loco) throw new Error("the world has no train");
-    const manifest = {
-      ...source.value.manifest,
-      consists: [{ ...loco, ref: "ldraw:3811", color: 2 }],
-    };
+    storing.refused = true;
 
-    const imported = await editor.importWorld(
-      repository.packArchive({ ...source.value, manifest }),
-    );
+    const imported = await editor.importWorld(await handEditedWorld("club-unknown-track.brr.zip"));
 
     expect({
       imported,
@@ -46370,7 +46421,7 @@ describe("worlds the round-2 critic hand-edited", () => {
       after: pastedOntoRefusedEnd(),
     }).toEqual({
       imported: false,
-      refusal: expect.stringContaining("has no running gear to stand on rails"),
+      refusal: "import failed: the disk failed",
       after: before,
     });
   }, 240_000);
