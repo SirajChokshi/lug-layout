@@ -1,4 +1,4 @@
-import { isDirectColor, UNCOLOURED_EDGE_SRGB } from "@brr/catalog";
+import { UNCOLOURED_EDGE_SRGB } from "@brr/catalog";
 import type { FileColor, PlanGlyph } from "@brr/schema/bundle";
 import type { ColorTable } from "./viewer-scene.ts";
 
@@ -25,20 +25,18 @@ export function fileColorCodes(
 ): FileColorCodes {
   const codes = new Map<number, number>();
   for (const color of fileColors) {
-    if (isDirectColor(color.drawnAs)) continue;
-    codes.set(
-      color.drawnAs,
-      colors.defineColor({
-        name: color.name,
-        code: color.code,
-        srgb: srgbOf(color.value),
-        alpha: color.alpha,
-        edgeSrgb: color.edge === null ? UNCOLOURED_EDGE_SRGB : srgbOf(color.edge),
-        ...(color.finish === undefined ? {} : { finish: color.finish }),
-        ...(color.luminance === undefined ? {} : { luminance: color.luminance }),
-        ...(color.material === undefined ? {} : { material: color.material }),
-      }),
-    );
+    const defined = colors.defineColor({
+      name: color.name,
+      code: color.code,
+      srgb: srgbOf(color.value),
+      alpha: color.alpha,
+      edgeSrgb: color.edge === null ? UNCOLOURED_EDGE_SRGB : srgbOf(color.edge),
+      ...(color.finish === undefined ? {} : { finish: color.finish }),
+      ...(color.luminance === undefined ? {} : { luminance: color.luminance }),
+      ...(color.material === undefined ? {} : { material: color.material }),
+    });
+    const sharesValue = codes.has(color.drawnAs) && codes.get(color.drawnAs) !== defined;
+    codes.set(color.drawnAs, sharesValue ? color.drawnAs : defined);
   }
   return codes;
 }
