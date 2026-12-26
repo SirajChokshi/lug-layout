@@ -18,6 +18,7 @@ pub enum ZipError {
     Truncated,
     Zip64,
     UnsupportedMethod { name: String, method: u16 },
+    Encrypted { name: String },
     Inflate { name: String },
     Missing { name: String },
 }
@@ -31,6 +32,7 @@ impl std::fmt::Display for ZipError {
             ZipError::UnsupportedMethod { name, method } => {
                 write!(f, "{name}: unsupported compression method {method}")
             }
+            ZipError::Encrypted { name } => write!(f, "{name} is encrypted"),
             ZipError::Inflate { name } => write!(f, "{name}: corrupt deflate stream"),
             ZipError::Missing { name } => write!(f, "{name} is not in the archive"),
         }
@@ -137,6 +139,11 @@ impl<'a> ZipArchive<'a> {
         let entry = self.entry(name).ok_or_else(|| ZipError::Missing {
             name: name.to_string(),
         })?;
+        if entry.encrypted {
+            return Err(ZipError::Encrypted {
+                name: entry.name.clone(),
+            });
+        }
         let header = entry.local_header_offset;
         if u32_at(self.bytes, header, 0)? != LOCAL_FILE_HEADER {
             return Err(ZipError::NotZip);

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -6,13 +7,34 @@ use std::time::{Duration, Instant};
 
 use brick_compile::compile::{required_stud_roundness, RollingMode};
 use brick_compile::{compile_part, CompileOptions};
-use brick_compile_cli::LazyLibrary;
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::library::{Library, Lod};
 use serde_json::json;
 
 const DEFAULT_STUDS: &str = "stud.dat,stud2.dat";
 const DEFAULT_REPEAT: usize = 3;
+
+struct LazyLibrary {
+    root: PathBuf,
+    loaded: RefCell<HashMap<String, Option<&'static str>>>,
+}
+
+impl Library for LazyLibrary {
+    fn source(&self, path: &str) -> Option<&str> {
+        if let Some(found) = self.loaded.borrow().get(path) {
+            return *found;
+        }
+        let found: Option<&'static str> = fs::read(self.root.join(path)).ok().map(|bytes| {
+            &*Box::leak(
+                String::from_utf8_lossy(&bytes)
+                    .into_owned()
+                    .into_boxed_str(),
+            )
+        });
+        self.loaded.borrow_mut().insert(path.to_string(), found);
+        found
+    }
+}
 
 struct Args {
     ldraw: PathBuf,
@@ -94,7 +116,10 @@ fn fastest(repeat: usize, mut run: impl FnMut()) -> Duration {
 }
 
 fn run(args: &Args) -> Result<(), String> {
-    let library = LazyLibrary::new(args.ldraw.clone());
+    let library = LazyLibrary {
+        root: args.ldraw.clone(),
+        loaded: RefCell::new(HashMap::new()),
+    };
     let roundness = required_stud_roundness(&library, &args.studs)?;
     let without = CompileOptions {
         lod: args.lod,

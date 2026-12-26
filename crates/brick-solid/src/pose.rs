@@ -47,8 +47,18 @@ pub fn identified_pose(pose: Affine) -> Affine {
 }
 
 pub fn triangle_bounds(triangles: &[Triangle]) -> Bounds {
-    let points = triangles.iter().flat_map(|triangle| triangle.points);
-    enclose(points.map(ldraw_point_to_y_up)).map(|corner| corner.map(|v| v + 0.0))
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for triangle in triangles {
+        for point in triangle.points {
+            let p = ldraw_point_to_y_up(point);
+            for axis in 0..3 {
+                min[axis] = min[axis].min(p[axis]);
+                max[axis] = max[axis].max(p[axis]);
+            }
+        }
+    }
+    [min, max].map(|corner| corner.map(|v| v + 0.0))
 }
 
 pub fn corners(matrix: &Affine, local: Bounds) -> impl Iterator<Item = Vec3> + '_ {

@@ -1,11 +1,9 @@
 use crate::ldraw::{ExactNumbers, LdrawFile, Line, Winding};
-use brick_connect::column;
 use brick_geom::circle::{span, ArcSpan, Bearing, Direction};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::Decimal;
 use brick_math::identify::identifies;
 use brick_math::trig::planar_length;
-use brick_math::vec3::{dot, norm};
 
 const CIRCLE_POINTS: usize = 3;
 
@@ -60,6 +58,18 @@ pub enum Unplaced {
 
 pub fn plan_axes(axis: usize) -> (usize, usize) {
     ((axis + 1) % 3, (axis + 2) % 3)
+}
+
+fn column(m: &Affine, c: usize) -> Vec3 {
+    [m.m[c], m.m[4 + c], m.m[8 + c]]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn norm(a: Vec3) -> f64 {
+    dot(a, a).sqrt()
 }
 
 pub fn aligned_axis(direction: Vec3) -> Option<usize> {

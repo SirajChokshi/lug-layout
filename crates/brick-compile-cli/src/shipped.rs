@@ -4,10 +4,9 @@ use std::path::Path;
 
 use brick_ldraw::ldraw::normalize_reference;
 use brick_ldraw::library::Library;
-use brick_ldraw::model::BakeOptions;
 use serde_json::Value;
 
-use crate::errata::{apply_omr_errata, parse_omr_errata, OmrErratum, PinnedModel};
+use crate::errata::{parse_omr_errata, OmrErratum};
 use crate::read_json;
 
 pub struct FsLibrary {
@@ -69,11 +68,19 @@ fn json_str<'a>(value: &'a Value, label: &str) -> Result<&'a str, String> {
 }
 
 pub fn third_party_parts(
-    inputs: ThirdPartyInputs<'_>,
+    inputs: Option<ThirdPartyInputs<'_>>,
     files: &mut HashMap<String, String>,
 ) -> Result<ThirdParty, String> {
-    let config = read_json(inputs.config)?;
-    let catalog = read_json(inputs.catalog)?;
+    let Some(ThirdPartyInputs {
+        config,
+        root,
+        catalog,
+    }) = inputs
+    else {
+        return Ok(ThirdParty::default());
+    };
+    let config = read_json(config)?;
+    let catalog = read_json(catalog)?;
     let catalog_parts: Vec<&str> = catalog["pieces"]
         .as_array()
         .ok_or("trackCatalog.pieces must be an array")?
@@ -88,7 +95,7 @@ pub fn third_party_parts(
         let id = json_str(&source["id"], "a third-party source id")?;
         let namespace = json_str(&source["namespace"], "a third-party namespace")?;
         let vendor = json_str(&source["vendor"], "a third-party vendor")?;
-        let directory = inputs.root.join(namespace);
+        let directory = root.join(namespace);
         let mut source_files = HashMap::new();
         collect(&directory, &directory, &mut source_files)
             .map_err(|e| format!("{}: {e}", directory.display()))?;
@@ -136,47 +143,4 @@ pub fn acknowledged_not_drawn(
 
 pub fn read_errata(path: &Path) -> Result<Vec<OmrErratum>, String> {
     parse_omr_errata(&read_json(path)?).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-pub struct PaletteModel<'a> {
-    pub name: &'a str,
-    pub file: &'a str,
-    pub text: String,
-    pub errata: Vec<&'a OmrErratum>,
-    pub options: BakeOptions<'static>,
-}
-
-pub fn palette_model<'a>(
-    entry: &'a Value,
-    omr: &Path,
-    fixtures: &Path,
-    errata: &'a [OmrErratum],
-) -> Result<PaletteModel<'a>, String> {
-    let name = json_str(&entry["name"], "model name")?;
-    let file = json_str(&entry["file"], "model file")?;
-    let (root, omr_authoring_identification) = match entry["origin"].as_str() {
-        Some("omr") => (omr, true),
-        Some("generated") => (fixtures, false),
-        other => return Err(format!("{file}: unknown model origin {other:?}")),
-    };
-    let path = root.join(file);
-    let source = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let pinned = PinnedModel {
-        name,
-        file,
-        sha256: entry["sha256"].as_str().unwrap_or_default(),
-    };
-    let (text, errata) = apply_omr_errata(errata, pinned, &String::from_utf8_lossy(&source))
-        .map_err(|e| format!("{name}: {e}"))?;
-    Ok(PaletteModel {
-        name,
-        file,
-        text,
-        errata,
-        options: BakeOptions {
-            omr_authoring_identification,
-            flexible_donors: Some(crate::flexible_donors()),
-            ..BakeOptions::default()
-        },
-    })
 }

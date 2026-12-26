@@ -10,6 +10,10 @@ impl Format {
         Format { version }
     }
 
+    pub fn version(self) -> u32 {
+        self.version
+    }
+
     pub fn has_comment(self) -> bool {
         self.version >= 1
     }

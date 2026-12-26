@@ -1,6 +1,7 @@
 mod common;
-#[path = "support/geometry.rs"]
-mod geometry;
+
+use std::fs;
+use std::path::Path;
 
 use brick_compile::{compile_part, CompileOptions};
 use brick_math::affine::Affine;
@@ -9,7 +10,6 @@ use brick_solid::cover::{
 };
 use brick_solid::stud_fit::StudShape;
 use common::fixture_library;
-use geometry::table_depth;
 
 const STUD: StudShape = StudShape {
     height: 4.0,
@@ -29,6 +29,17 @@ const SLICINGS: [&[(usize, usize)]; 3] = [
     &[(0, 1), (1, 3), (3, 5)],
     &[(0, 1), (1, 3), (3, 5), (5, 7)],
 ];
+
+fn table_depth() -> f64 {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/verified-facts/geometry.json");
+    let geometry: serde_json::Value =
+        serde_json::from_slice(&fs::read(path).expect("geometry facts are readable"))
+            .expect("geometry facts are JSON");
+    geometry["tablePlane"]["depthBelowTopLdu"]
+        .as_f64()
+        .expect("geometry facts record the table plane depth")
+}
 
 fn placed(x: f64, y: f64, z: f64, quarter: bool) -> Affine {
     let (c, s) = if quarter { (0.0, 1.0) } else { (1.0, 0.0) };

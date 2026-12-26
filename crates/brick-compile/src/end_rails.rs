@@ -109,6 +109,14 @@ pub fn measured_rails(profiles: &[(String, Vec<(String, String)>)]) -> Vec<Measu
     rails
 }
 
+fn absolute(value: &ExactRational) -> ExactRational {
+    if value.sign() == Ordering::Less {
+        value.neg()
+    } else {
+        value.clone()
+    }
+}
+
 fn face_frame(face: &EndFaceLine) -> (PlanPoint, PlanPoint) {
     let inward = face.outward + PI;
     let direction = PlanPoint {
@@ -178,11 +186,24 @@ fn outermost_each_side(heads: Vec<Interval>) -> Vec<Interval> {
         .collect()
 }
 
-pub fn face_rail_color(
-    flat: &[FlatPolygon],
-    face: &EndFaceLine,
-    contacts: &[u32],
-) -> (Option<u32>, Option<Vec<Option<u32>>>) {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FaceColor {
+    NoHead,
+    Read(u32),
+    Unmeasured(Vec<Option<u32>>),
+}
+
+impl FaceColor {
+    fn split(self) -> (Option<u32>, Option<Vec<Option<u32>>>) {
+        match self {
+            FaceColor::NoHead => (None, None),
+            FaceColor::Read(color) => (Some(color), None),
+            FaceColor::Unmeasured(colors) => (None, Some(colors)),
+        }
+    }
+}
+
+pub fn face_rail_color(flat: &[FlatPolygon], face: &EndFaceLine, contacts: &[u32]) -> FaceColor {
     let line = face_scan(face);
     let crossing: Vec<&FlatPolygon> = flat
         .iter()
@@ -193,7 +214,7 @@ pub fn face_rail_color(
         .map(|polygon| &polygon.y)
         .min_by(|a, b| a.compare(b))
     else {
-        return (None, None);
+        return FaceColor::NoHead;
     };
     let mut colors: Vec<Option<u32>> = crossing
         .iter()
@@ -203,7 +224,7 @@ pub fn face_rail_color(
     colors.sort_unstable();
     colors.dedup();
     if let [Some(only)] = colors.as_slice() {
-        return (Some(*only), None);
+        return FaceColor::Read(*only);
     }
     let conductors: Vec<u32> = colors
         .iter()
@@ -212,8 +233,8 @@ pub fn face_rail_color(
         .filter(|color| contacts.contains(color))
         .collect();
     match conductors.as_slice() {
-        [conductor] => (Some(*conductor), None),
-        _ => (None, Some(colors)),
+        [conductor] => FaceColor::Read(*conductor),
+        _ => FaceColor::Unmeasured(colors),
     }
 }
 
@@ -249,43 +270,13 @@ fn largest_deviation(bands: &[Interval], rail: &MeasuredRail) -> ExactRational {
         .flat_map(|band| [&band.from, &band.to])
         .enumerate()
         .fold(ExactRational::integer(0), |largest, (at, end)| {
-            let deviation = end.sub(rail.band_ends.get(at).unwrap_or(end)).abs();
+            let deviation = absolute(&end.sub(rail.band_ends.get(at).unwrap_or(end)));
             if deviation.compare(&largest) == Ordering::Greater {
                 deviation
             } else {
                 largest
             }
         })
-}
-
-fn matched_rail(
-    bands: &[Interval],
-    rails: &[MeasuredRail],
-) -> (Option<String>, Option<ExactRational>, RailReason) {
-    let residual = residual_limit();
-    let deviations: Vec<(&MeasuredRail, ExactRational)> = rails
-        .iter()
-        .map(|rail| (rail, largest_deviation(bands, rail)))
-        .collect();
-    let within: Vec<&(&MeasuredRail, ExactRational)> = deviations
-        .iter()
-        .filter(|(_, deviation)| deviation.compare(&residual) != Ordering::Greater)
-        .collect();
-    match within.as_slice() {
-        [(rail, deviation)] => (
-            Some(rail.part.clone()),
-            Some(deviation.clone()),
-            RailReason::Identified,
-        ),
-        [] => {
-            let nearest = deviations
-                .iter()
-                .min_by(|a, b| a.1.compare(&b.1))
-                .map(|(rail, deviation)| (rail.part.clone(), deviation.clone()));
-            (None, None, RailReason::Unmatched(nearest))
-        }
-        several => (None, None, RailReason::Ambiguous(several.len())),
-    }
 }
 
 pub fn identify_end_rail(
@@ -306,26 +297,75 @@ pub fn identify_end_rail(
         };
     }
     let bands = closed_under_half_turn(&raw);
-    let (color, unmeasured_color) = face_rail_color(flat, face, contacts);
-    let (rail_part, deviation, reason) = if bands.len() == BANDS_PER_PAIR {
-        matched_rail(&bands, rails)
-    } else {
-        (None, None, RailReason::BandCount(bands.len()))
-    };
+    let (color, unmeasured_color) = face_rail_color(flat, face, contacts).split();
+    if bands.len() != BANDS_PER_PAIR {
+        let count = bands.len();
+        return EndRail {
+            rail_part: None,
+            color,
+            unmeasured_color: unmeasured_color.clone(),
+            bands,
+            deviation: None,
+            reason: RailReason::BandCount(count),
+        };
+    }
+    let residual = residual_limit();
+    let deviations: Vec<(&MeasuredRail, ExactRational)> = rails
+        .iter()
+        .map(|rail| (rail, largest_deviation(&bands, rail)))
+        .collect();
+    let within: Vec<&(&MeasuredRail, ExactRational)> = deviations
+        .iter()
+        .filter(|(_, deviation)| deviation.compare(&residual) != Ordering::Greater)
+        .collect();
+    if let [only] = within.as_slice() {
+        return EndRail {
+            rail_part: Some(only.0.part.clone()),
+            color,
+            unmeasured_color: unmeasured_color.clone(),
+            bands,
+            deviation: Some(only.1.clone()),
+            reason: RailReason::Identified,
+        };
+    }
+    if within.len() > 1 {
+        let count = within.len();
+        return EndRail {
+            rail_part: None,
+            color,
+            unmeasured_color: unmeasured_color.clone(),
+            bands,
+            deviation: None,
+            reason: RailReason::Ambiguous(count),
+        };
+    }
+    let mut sorted: Vec<&(&MeasuredRail, ExactRational)> = deviations.iter().collect();
+    sorted.sort_by(|a, b| a.1.compare(&b.1));
+    let nearest = sorted
+        .first()
+        .map(|(rail, deviation)| (rail.part.clone(), deviation.clone()));
     EndRail {
-        rail_part,
+        rail_part: None,
         color,
         unmeasured_color,
         bands,
-        deviation,
-        reason,
+        deviation: None,
+        reason: RailReason::Unmatched(nearest),
     }
 }
 
-pub fn midpoint(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
+pub fn midpoint_of(extremes: &[PlanPoint; 2]) -> PlanPoint {
     let two = ExactRational::integer(2);
     PlanPoint {
-        x: a.x.add(&b.x).div(&two).expect("two is not zero"),
-        z: a.z.add(&b.z).div(&two).expect("two is not zero"),
+        x: extremes[0]
+            .x
+            .add(&extremes[1].x)
+            .div(&two)
+            .expect("two is not zero"),
+        z: extremes[0]
+            .z
+            .add(&extremes[1].z)
+            .div(&two)
+            .expect("two is not zero"),
     }
 }

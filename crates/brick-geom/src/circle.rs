@@ -336,7 +336,8 @@ impl Approximate {
 
 pub type ApproximateSpan = (Approximate, Approximate);
 
-pub fn approximate_span(sorted: &mut [Approximate]) -> Option<ApproximateSpan> {
+pub fn approximate_span(ends: Vec<Approximate>) -> Option<ApproximateSpan> {
+    let mut sorted = ends;
     sorted.sort_by(|a, b| a.nominal().total_cmp(&b.nominal()));
     let count = sorted.len();
     let whole = f64::from(TURNS);
@@ -355,7 +356,7 @@ pub fn approximate_span(sorted: &mut [Approximate]) -> Option<ApproximateSpan> {
     Some((sorted[(widest + 1) % count], sorted[widest]))
 }
 
-fn float_covers(arcs: &[ApproximateSpan]) -> Option<bool> {
+fn float_covers(arcs: &[ApproximateSpan], optimistic: bool) -> Option<bool> {
     let half = f64::from(TURNS / 2);
     let mut pieces: Vec<(f64, f64)> = Vec::with_capacity(arcs.len() + 1);
     for (low, high) in arcs {
@@ -363,8 +364,9 @@ fn float_covers(arcs: &[ApproximateSpan]) -> Option<bool> {
         if spread > 0.0 && (high.nominal() - low.nominal()).abs() <= spread {
             return None;
         }
-        let from = low.nominal() - low.error();
-        let to = high.nominal() + high.error();
+        let widen = if optimistic { 1.0 } else { -1.0 };
+        let from = low.nominal() - widen * low.error();
+        let to = high.nominal() + widen * high.error();
         if high.nominal() < low.nominal() {
             pieces.push((from, half));
             pieces.push((-half, to));
@@ -491,7 +493,7 @@ pub fn certainly_uncovered<K>(arcs: &[(Junction<K>, Junction<K>)]) -> bool {
         .iter()
         .map(|(low, high)| (low.approximate, high.approximate))
         .collect();
-    float_covers(&spans) == Some(false)
+    float_covers(&spans, true) == Some(false)
 }
 
 pub fn covers_circle_filtered<K: Copy>(
@@ -534,33 +536,19 @@ pub fn covers_circle_filtered<K: Copy>(
     Some(reached.1 == 2)
 }
 
-fn ends_are_apart((low, high): &ApproximateSpan) -> bool {
-    let spread = low.error() + high.error();
-    spread == 0.0 || (high.nominal() - low.nominal()).abs() > spread
-}
-
-pub fn outer_turns(span: &ApproximateSpan) -> Option<(f64, f64)> {
-    let (low, high) = span;
-    ends_are_apart(span).then(|| (low.nominal() - low.error(), high.nominal() + high.error()))
-}
-
-pub fn inner_turns(span: &ApproximateSpan) -> Option<impl Iterator<Item = (f64, f64)>> {
+pub fn inner_turns((low, high): &ApproximateSpan) -> Option<Vec<(f64, f64)>> {
     let half = f64::from(TURNS / 2);
-    let (low, high) = span;
-    if !ends_are_apart(span) {
+    let spread = low.error() + high.error();
+    if spread > 0.0 && (high.nominal() - low.nominal()).abs() <= spread {
         return None;
     }
     let from = low.nominal() + low.error();
     let to = high.nominal() - high.error();
-    Some(
-        if high.nominal() < low.nominal() {
-            [Some((from, half)), Some((-half, to))]
-        } else {
-            [Some((from, to)), None]
-        }
-        .into_iter()
-        .flatten(),
-    )
+    Some(if high.nominal() < low.nominal() {
+        vec![(from, half), (-half, to)]
+    } else {
+        vec![(from, to)]
+    })
 }
 
 pub fn inner_complete(inner: &[(f64, f64)]) -> bool {

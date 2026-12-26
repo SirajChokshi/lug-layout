@@ -1,12 +1,10 @@
 use std::collections::BTreeMap;
 
-use super::{inverse, world_box, CoverInstance, PartSolid, StudShape};
+use super::{corner_box, inverse, world_box, CoverInstance, PartSolid, StudShape};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
-use crate::pose::world_bounds;
 use crate::seat::{SeatProbe, StudIntrusion};
 use crate::stud_fit::ReceptorSeats;
 use brick_geom::clip::{clip_to_box, polygon_area, Polygon, MAX_CLIPPED_VERTICES};
-use brick_geom::segment::segment_distance;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::trig::planar_length;
 use brick_math::units;
@@ -215,7 +213,7 @@ fn nearest_reading(
     reach: f64,
     reading: Reading,
 ) -> Option<f64> {
-    let [local_min, local_max] = world_bounds(to_part, [low, high]);
+    let [local_min, local_max] = corner_box(to_part, low, high);
     let mut closest: Option<f64> = None;
     let settled = |closest: Option<f64>| reading == Reading::First && closest.is_some();
     solid.tree.walk(|bounds, leaf| match leaf {
@@ -286,6 +284,17 @@ fn surrounds_axis(plan: &[[f64; 2]]) -> bool {
         }
     }
     turning != 0.0
+}
+
+fn segment_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let along = [b[0] - a[0], b[1] - a[1]];
+    let length = along[0] * along[0] + along[1] * along[1];
+    let t = if length == 0.0 {
+        0.0
+    } else {
+        (-(a[0] * along[0] + a[1] * along[1]) / length).clamp(0.0, 1.0)
+    };
+    planar_length(a[0] + along[0] * t, a[1] + along[1] * t)
 }
 
 #[cfg(test)]

@@ -4,7 +4,6 @@ use brick_math::affine::Vec3;
 use brick_math::identify::IDENTIFY_LDU;
 use brick_math::trig::planar_length;
 use brick_math::units;
-use brick_math::vec3::{cross, dot, normalized, sub};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
 
@@ -168,6 +167,27 @@ fn perpendiculars(axis: Vec3) -> (Vec3, Vec3) {
     (u, cross(axis, u))
 }
 
+fn normalized(v: Vec3) -> Vec3 {
+    let length = dot(v, v).sqrt();
+    v.map(|c| c / length)
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 fn along(point: Vec3, direction: Vec3, distance: f64) -> Vec3 {
     [0, 1, 2].map(|k| point[k] + direction[k] * distance + 0.0)
+}
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }

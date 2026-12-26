@@ -5,9 +5,10 @@ use brick_ldraw::model::{
     BakedModel, Carry, ModelError, ModelInstance,
 };
 use brick_math::affine::TRANSLATION_ENTRIES;
-use brick_math::identify::{ldu, IDENTIFY_REPRESENTATION_GUARD_LDU};
+use brick_math::identify::IDENTIFY_REPRESENTATION_GUARD_LDU;
+use brick_math::units::SIXTEENTHS_PER_LDU;
 
-use crate::vehicle::{component, face_reach, parts_join, PartFace};
+use crate::vehicle::{face_reach, parts_join, PartFace};
 
 const IDENTIFIED_MOVE_MARGIN_LDU: f64 = 1.0;
 
@@ -97,41 +98,69 @@ pub fn keep_authored_joints(
             faces: faces.len(),
         });
     }
+    let world: Vec<Vec<PartFace>> = parts
+        .iter()
+        .zip(faces)
+        .map(|(&instance, part_faces)| world_box_rolls(&authored.instances[instance], part_faces))
+        .collect();
+    let world_refs: Vec<&[PartFace]> = world.iter().map(Vec::as_slice).collect();
+    let faces = world_refs.as_slice();
     let reach: Vec<Option<[[f64; 3]; 2]>> = parts
         .iter()
         .zip(faces)
         .map(|(&instance, part_faces)| faces_box(&authored.instances[instance], part_faces))
         .collect();
     let dust_only = dust_only_identification(source, options)?;
-    let drawn = Drawn {
-        authored: &authored,
-        dust_only: &dust_only,
-        parts: &parts,
-        faces,
-        reach: &reach,
-    };
+    let references = [&authored, &dust_only];
     loop {
-        let identified = identified_keeping(source, options, kept.clone())?;
+        let identified = bake_model_with(
+            source,
+            BakeOptions {
+                kept_authored: kept.clone(),
+                ..options.clone()
+            },
+        )?;
         let Some(provenance) = identified.authored_identification.as_ref() else {
             break;
         };
         let moved = moved_lines(provenance);
         let mut added = false;
-        for reference in [&authored, &dust_only] {
-            let shifted: Vec<bool> = (0..parts.len())
-                .map(|a| drawn.moved(&identified, reference, a))
+        for reference in references {
+            let shifted: Vec<bool> = parts
+                .iter()
+                .map(|&i| {
+                    translation(&reference.instances[i]) != translation(&identified.instances[i])
+                })
                 .collect();
             for a in (0..parts.len()).filter(|&a| shifted[a]) {
+                let Some(own) = reach[a] else {
+                    continue;
+                };
                 for b in 0..parts.len() {
-                    if (shifted[b] && b < a)
-                        || !drawn.near(a, b)
-                        || !drawn.join(reference, a, b)
-                        || drawn.join(&identified, a, b)
+                    if b == a || (shifted[b] && b < a) {
+                        continue;
+                    }
+                    if !reach[b].is_some_and(|other| overlaps(&own, &other)) {
+                        continue;
+                    }
+                    let (i, j) = (parts[a], parts[b]);
+                    let held = parts_join(
+                        &reference.instances[i],
+                        faces[a],
+                        &reference.instances[j],
+                        faces[b],
+                    );
+                    if !held
+                        || parts_join(
+                            &identified.instances[i],
+                            faces[a],
+                            &identified.instances[j],
+                            faces[b],
+                        )
                     {
                         continue;
                     }
-                    let pair = [parts[a], parts[b]];
-                    for coordinate in nearest_moves(&identified, &moved, pair, Print::Exact) {
+                    for coordinate in nearest_moves(&identified, &moved, [i, j], Print::Exact) {
                         added |= kept.insert(coordinate);
                     }
                 }
@@ -141,6 +170,13 @@ pub fn keep_authored_joints(
             break;
         }
     }
+    let drawn = Drawn {
+        authored: &authored,
+        dust_only: &dust_only,
+        parts: &parts,
+        faces,
+        reach: &reach,
+    };
     kept.extend(holds_that_keep_every_dust_only_joint(
         source, options, &kept, &drawn,
     )?);
@@ -348,16 +384,23 @@ fn carried_onto_authored_partners(
 type Joint = (usize, usize);
 
 fn joined_groups(partners: &[Vec<usize>]) -> Vec<usize> {
-    let mut seen = vec![false; partners.len()];
-    let mut group = vec![0; partners.len()];
+    let mut group: Vec<Option<usize>> = vec![None; partners.len()];
     for start in 0..partners.len() {
-        if !seen[start] {
-            for member in component(start, partners, |_| true, &mut seen) {
-                group[member] = start;
+        if group[start].is_some() {
+            continue;
+        }
+        group[start] = Some(start);
+        let mut frontier = vec![start];
+        while let Some(at) = frontier.pop() {
+            for &other in &partners[at] {
+                if group[other].is_none() {
+                    group[other] = Some(start);
+                    frontier.push(other);
+                }
             }
         }
     }
-    group
+    group.into_iter().flatten().collect()
 }
 
 fn carried_groups(
@@ -532,16 +575,48 @@ fn dust_only_identification(
                 .map(|(coordinate, _)| coordinate),
         );
     }
-    identified_keeping(source, options, kept)
+    Ok(bake_model_with(
+        source,
+        BakeOptions {
+            kept_authored: kept,
+            ..options.clone()
+        },
+    )?)
 }
 
 fn translation(instance: &ModelInstance) -> [f64; 3] {
     TRANSLATION_ENTRIES.map(|entry| instance.matrix.m[entry])
 }
 
+fn world_box_rolls(instance: &ModelInstance, faces: &[PartFace]) -> Vec<PartFace> {
+    let m = &instance.matrix.m;
+    let turn =
+        brick_connect::lattice_rotation([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]);
+    faces
+        .iter()
+        .map(|face| {
+            let mut turned = face.clone();
+            if brick_connect::box_roll(face.sections.iter().copied()).is_some() {
+                turned.sections = match turn {
+                    Some(turn) => brick_connect::turned_box_sections(&face.sections, turn),
+                    None => {
+                        let mut refused = face.sections.clone();
+                        refused[0].size = brick_connect::REFUSED_BOX_ROLL;
+                        refused
+                    }
+                };
+            }
+            turned
+        })
+        .collect()
+}
+
 fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {
     faces.iter().fold(None, |found, face| {
-        let origin = instance.matrix.apply(face.origin.map(ldu));
+        let origin = instance.matrix.apply(
+            face.origin
+                .map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
+        );
         let pad = face_reach(face) + IDENTIFIED_MOVE_MARGIN_LDU;
         let low = origin.map(|v| v - pad);
         let high = origin.map(|v| v + pad);

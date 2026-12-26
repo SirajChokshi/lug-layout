@@ -1,11 +1,11 @@
 mod common;
-#[path = "support/primitive_table.rs"]
-mod primitive_table;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
 
-use brick_compile::compile::RollingMode;
+use brick_compile::compile::{stud_primitives_from_table, RollingMode};
 use brick_compile::inline::compare_inline_part;
 use brick_compile::{compile_part, CompileError, CompileOptions};
 use brick_extract::technic::{Line, Pin, TechnicPart};
@@ -16,7 +16,6 @@ use brick_ldraw::{Library, Lod};
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use common::{fixture_library, MemoryLibrary};
-use primitive_table::{primitive_table, table_studs};
 
 fn memory(files: &[(&str, &str)]) -> MemoryLibrary {
     MemoryLibrary(
@@ -185,6 +184,18 @@ fn bfc_keeps_the_front_face_under_mirroring_and_flips_it_on_invertnext() {
     assert_eq!(first_triangle_normal_y(&both), -reference);
 }
 
+fn table_studs() -> Vec<String> {
+    let table: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tools/asset-pipeline/primitive-connectors.json"),
+        )
+        .expect("the primitive table is readable"),
+    )
+    .expect("the primitive table is JSON");
+    stud_primitives_from_table(&table).expect("the table names stud primitives")
+}
+
 #[test]
 fn a_custom_part_carries_its_hollow_and_truncated_studs_as_studs_at_their_poses() {
     let mut library = fixture_library();
@@ -300,10 +311,17 @@ fn brick_2x4_studs_are_split_out_onto_the_stud_lattice_above_the_body() {
 }
 
 fn table_technic_options() -> CompileOptions {
+    let table: serde_json::Value = serde_json::from_slice(
+        &fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tools/asset-pipeline/primitive-connectors.json"),
+        )
+        .expect("the primitive table is readable"),
+    )
+    .expect("the primitive table is JSON");
     CompileOptions {
         stud_primitives: vec!["stud.dat".to_string(), "stud2.dat".to_string()],
-        technic: TechnicPrimitives::from_table(&primitive_table())
-            .expect("the table names Technic primitives"),
+        technic: TechnicPrimitives::from_table(&table).expect("the table names Technic primitives"),
         ..CompileOptions::default()
     }
 }

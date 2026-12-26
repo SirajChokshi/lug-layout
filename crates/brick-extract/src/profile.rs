@@ -46,7 +46,7 @@ fn length(v: Point) -> f64 {
     planar_length(v[0], v[1])
 }
 
-pub(super) fn point_segment(p: Point, a: Point, b: Point) -> f64 {
+fn point_segment(p: Point, a: Point, b: Point) -> f64 {
     let d = sub(b, a);
     let span = d[0] * d[0] + d[1] * d[1];
     let t = if span == 0.0 {

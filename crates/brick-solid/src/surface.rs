@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use brick_math::affine::Vec3;
-use brick_math::vec3::{dot, sub};
 
 pub type Face = [Vec3; 3];
 
@@ -9,6 +8,14 @@ const GRID_CELL_LDU: f64 = 4.0;
 const MIN_REFINED_DIAMETER_LDU: f64 = 1e-4;
 const MAX_REFINEMENTS: usize = 4_000_000;
 const MAX_CELLS_PER_FACE: f64 = 65_536.0;
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
 
 fn along(origin: Vec3, direction: Vec3, t: f64) -> Vec3 {
     [
@@ -38,7 +45,7 @@ pub fn closest_point(p: Vec3, [a, b, c]: &Face) -> Vec3 {
         return *b;
     }
     let vc = d1 * d4 - d3 * d2;
-    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 && d1 > d3 {
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
         return along(*a, ab, d1 / (d1 - d3));
     }
     let cp = sub(p, *c);
@@ -160,7 +167,7 @@ pub struct SurfaceMatch {
 }
 
 impl SurfaceMatch {
-    pub fn and(self, other: SurfaceMatch) -> SurfaceMatch {
+    fn and(self, other: SurfaceMatch) -> SurfaceMatch {
         SurfaceMatch {
             within: self.within && other.within,
             max_measured: self.max_measured.max(other.max_measured),
@@ -268,20 +275,6 @@ mod tests {
         let found = surface_match(&quad(SQUARE, 0), &quad(SQUARE, 1), WELD);
         assert!(found.within);
         assert!(found.max_measured < 1e-9);
-    }
-
-    #[test]
-    fn a_zero_area_face_whose_first_corners_coincide_is_matched_by_the_same_face() {
-        let (corner, tip) = ([100.0, 0.0, 0.0], [105.0, 0.0, 0.0]);
-        let mut faces = quad(SQUARE, 0).to_vec();
-        faces.push([corner, corner, tip]);
-        let found = surface_match(&faces, &faces, WELD);
-        assert!(found.within);
-        assert_eq!(found.max_measured, 0.0);
-        assert_eq!(
-            closest_point([103.0, 4.0, 0.0], &[corner, corner, tip]),
-            [103.0, 0.0, 0.0]
-        );
     }
 
     #[test]

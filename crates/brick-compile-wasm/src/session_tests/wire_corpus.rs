@@ -11,24 +11,18 @@ use brick_extract::{
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, Carry, UndrawnSections};
 use brick_ldraw::Library;
-use brick_math::exact::{Decimal, ExactRational};
 use brick_math::trig::{cos, sin};
 use brick_math::units;
 use brick_math::zeta16::{
-    attach_pose16, connector_pose, step_radians, to_studs, PlaneStuds, Pose16, Zeta16, ORDER,
+    attach_pose16, connector_pose, step_radians, to_studs, Pose16, Zeta16, ORDER,
 };
 use serde_json::{json, Value};
 
 use super::harness::{
-    face_segments, files_under, repository_file, repository_json, stud_primitives, table_depth,
-    Compiler, Face, Records, Reply,
+    face_segments, repository_file, stud_primitives, table_depth, Compiler, Face, Records, Reply,
 };
 use super::host_interface;
 use crate::wire;
-use bluebrick_map::{map_bytes, Drawn, DrawnLink};
-
-#[path = "../../../brick-compile/tests/support/bluebrick_map.rs"]
-mod bluebrick_map;
 
 const CORPUS: &str = "packages/test-fixtures/compiler-wire";
 const PROTOCOL_PIN: &str = "protocol.json";
@@ -65,6 +59,11 @@ const MY_WAGONS: &str =
 const SYNTHETIC_YARD: &[u8] =
     include_bytes!("../../../../packages/test-fixtures/bluebrick/synthetic-yard.bbm");
 
+fn json_file(path: &str) -> Value {
+    let bytes = fs::read(repository_file(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+    serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
 fn corpus_colors() -> Value {
     let path = repository_file(LDCONFIG);
     let ldconfig = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{LDCONFIG}: {e}"));
@@ -97,12 +96,35 @@ impl Library for Files {
 
 impl Files {
     fn under(root: &str, namespace: &str) -> Files {
-        let files = files_under(root).into_iter().map(|(key, path)| {
-            let bytes = fs::read(&path).expect("a readable file");
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            (format!("{namespace}{key}"), text)
-        });
-        Files(files.collect())
+        let root = repository_file(root);
+        let mut files = HashMap::new();
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).unwrap_or_else(|e| {
+                panic!(
+                    "{}: {e}; run `pnpm --filter @brr/asset-pipeline restore-ldraw`",
+                    dir.display()
+                )
+            }) {
+                let path = entry.expect("a readable entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let key = path
+                    .strip_prefix(&root)
+                    .expect("under its root")
+                    .to_string_lossy()
+                    .replace('\\', "/")
+                    .to_lowercase();
+                let bytes = fs::read(&path).expect("a readable file");
+                files.insert(
+                    format!("{namespace}{key}"),
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                );
+            }
+        }
+        Files(files)
     }
 
     fn with(mut self, path: &str, text: &str) -> Files {
@@ -137,8 +159,8 @@ struct Inputs {
 
 impl Inputs {
     fn load() -> Inputs {
-        let geometry = repository_json("docs/verified-facts/geometry.json");
-        let vocabulary = repository_json("tools/asset-pipeline/section-vocabulary.json");
+        let geometry = json_file("docs/verified-facts/geometry.json");
+        let vocabulary = json_file("tools/asset-pipeline/section-vocabulary.json");
         let rails = geometry["rails"]
             .as_array()
             .expect("the geometry facts list the rails")
@@ -179,16 +201,16 @@ impl Inputs {
         Inputs {
             served,
             library,
-            table: repository_json("tools/asset-pipeline/primitive-connectors.json"),
+            table: json_file("tools/asset-pipeline/primitive-connectors.json"),
             vocabulary: json!({ "sizes": vocabulary["sizes"], "lengths": vocabulary["lengths"] }),
-            probe: repository_json("tools/asset-pipeline/inferred-connectors.json")["cavityProbe"]
+            probe: json_file("tools/asset-pipeline/inferred-connectors.json")["cavityProbe"]
                 .as_str()
                 .expect("a cavity probe")
                 .to_string(),
-            manifest: repository_json("tools/asset-pipeline/shadow-patches/manifest.json"),
+            manifest: json_file("tools/asset-pipeline/shadow-patches/manifest.json"),
             rails,
             table_depth: table_depth(),
-            track_catalog: repository_json("docs/verified-facts/track-catalog.json"),
+            track_catalog: json_file("docs/verified-facts/track-catalog.json"),
         }
     }
 
@@ -444,12 +466,23 @@ fn studio_archive(entries: &[(&str, &str)], flags: u16) -> Vec<u8> {
     out
 }
 
+fn greatest_common_divisor(a: i128, b: i128) -> i128 {
+    if b == 0 {
+        a.abs()
+    } else {
+        greatest_common_divisor(b, a % b)
+    }
+}
+
 fn rational(decimal: &str) -> Value {
-    let exact = Decimal::parse(decimal).expect("a decimal").exact();
-    let reduced = ExactRational::from_exact(&exact);
+    let (whole, fraction) = decimal.split_once('.').unwrap_or((decimal, ""));
+    let digits = format!("{whole}{fraction}");
+    let numerator: i128 = digits.parse().expect("a decimal");
+    let denominator = 10i128.pow(u32::try_from(fraction.len()).expect("few digits"));
+    let divisor = greatest_common_divisor(numerator, denominator);
     json!({
-        "numerator": reduced.numerator().to_string(),
-        "denominator": reduced.denominator().to_string(),
+        "numerator": (numerator / divisor).to_string(),
+        "denominator": (denominator / divisor).to_string(),
     })
 }
 
@@ -672,7 +705,7 @@ const FLEXIBLE_MODEL: &str = "0 FILE corpus-yard.ldr
 ";
 
 fn flexible_paths(corpus: &mut Corpus, inputs: &Inputs) {
-    let donors = repository_json("crates/brick-compile-cli/flexible-donors.json");
+    let donors = json_file("crates/brick-compile-cli/flexible-donors.json");
     let hose = FLEXIBLE_MODEL
         .split_once("0 FILE corpus-hose.ldr\n")
         .and_then(|(_, rest)| rest.split_once("0 FILE corpus-cable.ldr\n"))
@@ -972,13 +1005,25 @@ const RELAY_STRAIGHT: usize = 0;
 const RELAY_CURVE: usize = 1;
 const RELAY_STUD_LDU: f64 = units::STUD_LDU as f64;
 const RELAY_DEGREES_PER_STEP: f64 = 360.0 / ORDER as f64;
+const RELAY_LAYER_ID: u64 = 9000;
+const RELAY_FIRST_CONNECTION_ID: u64 = 1000;
 const RELAY_PLATE_PLAN: [f64; 4] = [-320.0, -320.0, 320.0, 320.0];
 const RELAY_PLATE_STUDS: [f64; 2] = [32.0, 32.0];
 const RELAY_TRACK_STUDS: [f64; 2] = [2.0, 2.0];
 
+type RelayEnd = (usize, usize);
+
 struct RelayPiece {
     connectors: Vec<Pose16>,
     record: Value,
+}
+
+struct RelayBrick {
+    part: &'static str,
+    centre: [f64; 2],
+    size: [f64; 2],
+    orientation: String,
+    altitude: &'static str,
 }
 
 fn relay_piece(catalog: &Value, id: &str) -> RelayPiece {
@@ -1039,7 +1084,7 @@ fn relay_laid(pieces: &[RelayPiece], sequence: &[usize]) -> Vec<Pose16> {
     poses
 }
 
-fn relay_track(piece: &RelayPiece, pose: &Pose16, offset: [f64; 2]) -> Drawn {
+fn relay_track(piece: &RelayPiece, pose: &Pose16, offset: [f64; 2]) -> RelayBrick {
     let turn = pose.heading as f64 * step_radians();
     let (cos, sin) = (cos(turn), sin(turn));
     let ends: Vec<[f64; 2]> = piece
@@ -1062,29 +1107,88 @@ fn relay_track(piece: &RelayPiece, pose: &Pose16, offset: [f64; 2]) -> Drawn {
         (low + high) / 2.0
     };
     let origin = to_studs(&pose.position);
-    Drawn {
+    RelayBrick {
         part: "track",
-        centre: PlaneStuds {
-            x: origin.x + middle(0) + offset[0],
-            z: origin.z + middle(1) + offset[1],
-        },
+        centre: [
+            origin.x + middle(0) + offset[0],
+            origin.z + middle(1) + offset[1],
+        ],
         size: RELAY_TRACK_STUDS,
         orientation: (pose.heading as f64 * RELAY_DEGREES_PER_STEP).to_string(),
         altitude: "0",
     }
 }
 
-fn relay_plate(centre: [f64; 2], orientation: &str, altitude: &'static str) -> Drawn {
-    Drawn {
+fn relay_plate(centre: [f64; 2], orientation: &str, altitude: &'static str) -> RelayBrick {
+    RelayBrick {
         part: "plate",
-        centre: PlaneStuds {
-            x: centre[0],
-            z: centre[1],
-        },
+        centre,
         size: RELAY_PLATE_STUDS,
         orientation: orientation.to_string(),
         altitude,
     }
+}
+
+fn relay_connection(brick: usize, end: usize) -> u64 {
+    RELAY_FIRST_CONNECTION_ID + 2 * brick as u64 + end as u64
+}
+
+fn relay_map(bricks: &[RelayBrick], links: &[(RelayEnd, RelayEnd)]) -> Vec<u8> {
+    let linked = |end: RelayEnd| {
+        links.iter().find_map(|&(a, b)| {
+            if a == end {
+                Some(relay_connection(b.0, b.1))
+            } else if b == end {
+                Some(relay_connection(a.0, a.1))
+            } else {
+                None
+            }
+        })
+    };
+    let xml: String = bricks
+        .iter()
+        .enumerate()
+        .map(|(i, brick)| {
+            let ends = links
+                .iter()
+                .flat_map(|&(a, b)| [a, b])
+                .filter(|&(owner, _)| owner == i)
+                .map(|(_, end)| end + 1)
+                .max()
+                .unwrap_or(0);
+            let connections: String = (0..ends)
+                .map(|end| {
+                    let to = linked((i, end)).map(|id| id.to_string()).unwrap_or_default();
+                    format!(
+                        "<Connexion id=\"{}\"><LinkedTo>{to}</LinkedTo></Connexion>",
+                        relay_connection(i, end)
+                    )
+                })
+                .collect();
+            format!(
+                "<Brick id=\"{}\"><DisplayArea><X>{:.4}</X><Y>{:.4}</Y><Width>{}</Width><Height>{}</Height></DisplayArea>\
+                 <MyGroup /><PartNumber>{}</PartNumber><Orientation>{}</Orientation>\
+                 <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex><Altitude>{}</Altitude>\
+                 <Connexions count=\"{ends}\">{connections}</Connexions></Brick>",
+                i + 1,
+                brick.centre[0] - brick.size[0] / 2.0,
+                brick.centre[1] - brick.size[1] / 2.0,
+                brick.size[0],
+                brick.size[1],
+                brick.part,
+                brick.orientation,
+                brick.altitude,
+            )
+        })
+        .collect();
+    format!(
+        "<?xml version=\"1.0\"?><Map><Version>9</Version><Author>a</Author><LUG>l</LUG><Event>e</Event>\
+         <Date><Day>1</Day><Month>2</Month><Year>2003</Year></Date><Comment>c</Comment><Layers>\
+         <Layer type=\"brick\" id=\"{RELAY_LAYER_ID}\"><Name>b</Name><Visible>true</Visible><Transparency>100</Transparency>\
+         <HullProperties isVisible=\"false\"><hullColor>{BLUEBRICK_BLACK}</hullColor><hullThickness>1</hullThickness></HullProperties>\
+         <DisplayBrickElevation>false</DisplayBrickElevation><Bricks>{xml}</Bricks><Groups /></Layer></Layers></Map>"
+    )
+    .into_bytes()
 }
 
 fn relay_track_target(brick: usize, piece: usize) -> Value {
@@ -1105,9 +1209,10 @@ fn relay_issue_kinds(reply: &Reply) -> BTreeSet<String> {
 }
 
 fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
+    let catalog = json_file("docs/verified-facts/track-catalog.json");
     let pieces: Vec<RelayPiece> = RELAY_TRACK
         .iter()
-        .map(|id| relay_piece(&inputs.track_catalog, id))
+        .map(|id| relay_piece(&catalog, id))
         .collect();
     let records: Vec<Value> = pieces.iter().map(|piece| piece.record.clone()).collect();
     let straight = &pieces[RELAY_STRAIGHT];
@@ -1116,7 +1221,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     let joined = relay_laid(&pieces, &[RELAY_STRAIGHT, RELAY_STRAIGHT]);
     let across = connector_pose(&Pose16::IDENTITY, &straight.connectors[1]);
     let across = Pose16::new(across.position, ORDER / 4);
-    let stacked = |orientation: &str| Drawn {
+    let stacked = |orientation: &str| RelayBrick {
         orientation: orientation.to_string(),
         ..relay_track(straight, &Pose16::IDENTITY, [40.3456, 7.891])
     };
@@ -1140,7 +1245,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
         json!({ "targets": targets, "pieces": records, "parts": [{ "plan": RELAY_PLATE_PLAN }] });
     let relayed = compiler.call(
         &json!({ "op": "relayBlueBrick", "query": query }),
-        &[(wire::segment::BBM, map_bytes(&bricks, &links))],
+        &[(wire::segment::BBM, relay_map(&bricks, &links))],
         None,
     );
     assert_eq!(relayed.status(), "relayed", "{}", relayed.header);
@@ -1170,12 +1275,13 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     ]
     .concat();
     let poses = relay_laid(&pieces, &open_loop);
-    let bricks: Vec<Drawn> = poses
+    let bricks: Vec<RelayBrick> = poses
         .iter()
         .zip(&open_loop)
         .map(|(pose, &piece)| relay_track(&pieces[piece], pose, [5.5, 5.5]))
         .collect();
-    let mut links: Vec<DrawnLink> = (1..open_loop.len()).map(|i| ((i - 1, 1), (i, 0))).collect();
+    let mut links: Vec<(RelayEnd, RelayEnd)> =
+        (1..open_loop.len()).map(|i| ((i - 1, 1), (i, 0))).collect();
     links.push(((open_loop.len() - 1, 1), (0, 0)));
     let targets: Vec<Value> = open_loop
         .iter()
@@ -1185,7 +1291,7 @@ fn relay_bluebrick(corpus: &mut Corpus, inputs: &Inputs) {
     let query = json!({ "targets": targets, "pieces": records, "parts": [] });
     let not_closing = compiler.call(
         &json!({ "op": "relayBlueBrick", "query": query }),
-        &[(wire::segment::BBM, map_bytes(&bricks, &links))],
+        &[(wire::segment::BBM, relay_map(&bricks, &links))],
         None,
     );
     assert_eq!(not_closing.status(), "relayed", "{}", not_closing.header);
@@ -1385,6 +1491,16 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     baking["omrAuthoringIdentification"] = json!(true);
     baking["authoredPoseParts"] = json!(["74746"]);
     baking["glyph"] = json!(true);
+    baking["freeConnectors"] = json!([{
+        "part": 0,
+        "male": true,
+        "origin": [0.0, 0.0, 0.0],
+        "axis": [0.0, 0.9659258262890683, 0.25881904510252074],
+        "caps": 1,
+        "slide": false,
+        "group": "peg",
+        "sections": [{ "code": 0, "size": 2.0, "length": 6.0 }],
+    }]);
     let mut compiler = inputs.compiler();
     let needing = compiler.call(&baking, &segments, Some(&offered));
     assert_eq!(needing.status(), "need", "{}", needing.header);
@@ -1820,6 +1936,12 @@ fn recorded_past_undrawn(corpus: &mut Corpus, inputs: &Inputs) {
     let recorded =
         published_through_the_drawn_index(&model, carry.clone(), RECORDED_UNDRAWN_SECTION);
     assert!(
+        recorded["undrawnSections"]
+            .as_array()
+            .is_some_and(|sections| !sections.is_empty()),
+        "the record names {RECORDED_UNDRAWN_SECTION} as undrawn: {recorded}"
+    );
+    assert!(
         recorded["carried"]["part"]
             .as_array()
             .is_some_and(|parts| !parts.is_empty()),
@@ -1849,6 +1971,12 @@ fn recorded_past_undrawn(corpus: &mut Corpus, inputs: &Inputs) {
                 "{RECORDED_UNDRAWN_NAME}'s drawn instance {instance} replays to where the authoring walk identified it"
             );
         }
+    }
+    for &part in &carry.parts {
+        assert_eq!(
+            replayed[part], identified[part],
+            "{RECORDED_UNDRAWN_NAME}'s carried instance {part}, past {RECORDED_UNDRAWN_SECTION}, replays to where the authoring walk carried it"
+        );
     }
     corpus.record("read-model-recorded-undrawn", &compiler, &read);
 
@@ -1884,13 +2012,14 @@ const RECOLOURED_RAILS: [(&str, &str); 2] = [
     ("1 494 0 0 -50.5 ", "1 72 0 0 -50.5 "),
     ("1 494 0 0 50.5 ", "1 16 0 0 50.5 "),
 ];
-const USERS_TRACK: [&str; 7] = [
+const USERS_TRACK: [&str; 8] = [
     "my-straight",
     "my-9v-straight",
     "my-two-colour-straight",
     "my-siding",
     "my-tee",
     "my-missing",
+    "my-loose-legacy-rail",
     VENDOR_CURVE,
 ];
 
@@ -1952,6 +2081,14 @@ fn users_own_track(inputs: &Inputs) -> Files {
         .with(
             "parts/my-missing.dat",
             &part("my-missing.dat", "", MY_MISSING),
+        )
+        .with(
+            "parts/my-loose-legacy-rail.dat",
+            &part(
+                "my-loose-legacy-rail.dat",
+                "",
+                &shape_lines(official("parts/3229b.dat")),
+            ),
         );
     files.0.extend(
         Files::under(VENDOR_TRACK, "")
@@ -2021,6 +2158,107 @@ fn import_pieces(corpus: &mut Corpus, inputs: &Inputs) {
     let geometry = compiler.served(&request, &[], None);
     assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
     corpus.record("track-geometry-import-pieces", &compiler, &geometry);
+    let mut pairing = request.clone();
+    pairing["query"]["parts"] = json!(["brr-model-track-1"]);
+    pairing["query"]["catalogCarriers"] = json!(inputs.track_catalog["pieces"]
+        .as_array()
+        .expect("the track catalog lists its pieces")
+        .iter()
+        .filter_map(|piece| {
+            let part = piece["part"].as_str()?.strip_prefix(LDRAW_PART)?;
+            let mut carrier = json!({
+                "part": part,
+                "kind": piece["kind"],
+                "radiusStuds": piece["size"]["radiusStuds"],
+                "turnSteps": piece["size"]["turnSteps"],
+                "straightStuds": piece["size"]["straightStuds"],
+                "railColors": piece["connectors"]
+                    .as_array()?
+                    .iter()
+                    .map(|connector| connector["railColor"].clone())
+                    .collect::<Vec<_>>(),
+            });
+            if piece["railJoint"].as_bool() == Some(true) {
+                carrier["railJoint"] = json!(true);
+            }
+            Some(carrier)
+        })
+        .collect::<Vec<_>>());
+    let mut compiler = compiler.with_file(
+        "parts/brr-model-track-1.dat",
+        "0 Imported instances\n1 16 120 0 -40 0 0 1 0 1 0 -1 0 0 3230b.dat\n1 16 220 0 -40 0 0 1 0 1 0 -1 0 0 3229b.dat\n",
+    );
+    let geometry = compiler.served(&pairing, &[], None);
+    assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
+    corpus.record(
+        "track-geometry-import-pieces-loose-rails",
+        &compiler,
+        &geometry,
+    );
+}
+
+fn pier_courses(corpus: &mut Corpus, inputs: &Inputs) {
+    let brick = inputs
+        .library
+        .source("parts/3001.dat")
+        .expect("the pinned library holds 3001.dat");
+    let request = |parts: Value, known: Value| {
+        json!({
+            "op": "trackGeometry",
+            "query": {
+                "op": "pier-courses",
+                "parts": parts,
+                "known": known,
+                "studPrimitives": stud_primitives(),
+                "unofficialAllowlist": ["my-brick.dat"],
+                "connectors": inputs.connectors(&["my-brick.dat"]),
+            },
+        })
+    };
+    let mut compiler = inputs.compiler().with_file(
+        "parts/my-brick.dat",
+        &part("my-brick.dat", "", &shape_lines(brick)),
+    );
+    compiler.hold_parts(&["parts/my-brick.dat", "parts/3001.dat", "parts/3068a.dat"]);
+    let bundled = compiler.served(
+        &request(
+            json!([
+                {"id": "ldraw:3001", "reference": "3001.dat"},
+                {"id": "ldraw:3068a", "reference": "3068a.dat"},
+            ]),
+            json!({"courses": [], "caps": []}),
+        ),
+        &[],
+        None,
+    );
+    assert_eq!(bundled.status(), "geometry", "{}", bundled.header);
+    let measured = &bundled.header["result"];
+    let request = request(
+        json!([
+            {"id": "custom:my-brick", "reference": "my-brick.dat"},
+            {"id": "ldraw:missing-brick", "reference": "missing-brick.dat"},
+            {
+                "id": "ldraw:screened-pin",
+                "reference": "screened-pin.dat",
+                "screen": {
+                    "unreadable": false,
+                    "faces": [{
+                        "gender": 0,
+                        "origin": [0, 0, 0],
+                        "direction": 0,
+                        "caps": 0,
+                        "slide": false,
+                        "group": null,
+                        "sections": [[0, 8.0, 20.0]],
+                    }],
+                },
+            },
+        ]),
+        json!({"courses": measured["courses"], "caps": measured["caps"]}),
+    );
+    let geometry = compiler.served(&request, &[], None);
+    assert_eq!(geometry.status(), "geometry", "{}", geometry.header);
+    corpus.record("track-geometry-pier-courses", &compiler, &geometry);
 }
 
 fn generated() -> Corpus {
@@ -2039,6 +2277,7 @@ fn generated() -> Corpus {
     wheelset_rides(&mut corpus, &inputs);
     track_geometry(&mut corpus, &inputs);
     import_pieces(&mut corpus, &inputs);
+    pier_courses(&mut corpus, &inputs);
     corpus
 }
 

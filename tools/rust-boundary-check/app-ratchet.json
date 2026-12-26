@@ -1,6 +1,6 @@
 {
   "appLines": {
-    "brick-compile": 14419
+    "brick-compile": 14181
   },
   "frozen": [
     "crates/brick-compile/src/bluebrick/document.rs",
@@ -14,7 +14,6 @@
     "crates/brick-compile/src/bluebrick/references.rs",
     "crates/brick-compile/src/bluebrick/relay.rs",
     "crates/brick-compile/src/bluebrick/values.rs",
-    "crates/brick-compile/src/closed_sides.rs",
     "crates/brick-compile/src/end_faces.rs",
     "crates/brick-compile/src/end_rails.rs",
     "crates/brick-compile/src/glyph/format.rs",
@@ -24,7 +23,6 @@
     "crates/brick-compile/src/interlock.rs",
     "crates/brick-compile/src/measured_curve.rs",
     "crates/brick-compile/src/measured_piece.rs",
-    "crates/brick-compile/src/pier_course.rs",
     "crates/brick-compile/src/rail_profile.rs",
     "crates/brick-compile/src/rail_scan.rs",
     "crates/brick-compile/src/road_cells.rs",

@@ -1,9 +1,8 @@
 mod common;
-#[path = "support/extraction.rs"]
-mod extraction;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "wasi"))]
 use std::sync::mpsc;
 #[cfg(not(target_os = "wasi"))]
@@ -11,18 +10,59 @@ use std::thread;
 use std::time::Duration;
 
 use brick_connect::{
-    mating_faces, Caps, Connector, Gender, Section, SectionShape, Shape, Source, Status,
+    mating_faces, Caps, Connector, Gender, Mate, MatingFace, Section, SectionShape, Shape,
+    SnapShape, Source, Status,
 };
-use brick_extract::{ConnectorExtractor, Extraction, Issue, ShadowSnaps, Uninferred};
-use brick_math::identify::sixteenths;
+use brick_extract::{
+    ConnectorExtractor, Extraction, InferredFeatures, Issue, PrimitiveConnectors, PrimitiveTable,
+    SectionVocabulary, ShadowSnaps, Uninferred,
+};
+use brick_ldraw::library::{resolve_reference, Lod};
+use brick_ldraw::model::bake_model;
+use brick_math::affine::Affine;
+use brick_math::identify::{identifies, sixteenths};
 use common::{fixture_library, restored_library, MemoryLibrary};
-use extraction::{inferred, primitives, repo, seated_pairs};
+use serde_json::Value;
 
+const SEATED: i32 = 0;
 const TOWARD_PLUS_Z: &str = "1 0 0 0 0 -1 0 1 0";
 const TOWARD_MINUS_Z: &str = "1 0 0 0 0 1 0 -1 0";
 const SIX_ALONG_PLUS_Z: &str = "6 0 0 0 0 -6 0 6 0";
 const SIX_ALONG_MINUS_Z: &str = "6 0 0 0 0 6 0 -6 0";
 const STEERING_ARM: &str = "parts/32069.dat";
+
+fn repo(path: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(path)
+}
+
+fn pipeline_json(file: &str) -> Value {
+    serde_json::from_slice(&fs::read(repo("tools/asset-pipeline").join(file)).expect("readable"))
+        .expect("pipeline input is JSON")
+}
+
+fn primitives(library: &MemoryLibrary) -> PrimitiveConnectors<'_, MemoryLibrary> {
+    PrimitiveConnectors::new(
+        library,
+        PrimitiveTable::from_json(&pipeline_json("primitive-connectors.json"))
+            .expect("the primitive table parses"),
+    )
+}
+
+fn inferred(library: &MemoryLibrary) -> InferredFeatures<'_, MemoryLibrary> {
+    let probe = pipeline_json("inferred-connectors.json")["cavityProbe"]
+        .as_str()
+        .expect("a cavity probe")
+        .to_string();
+    InferredFeatures::new(
+        library,
+        SectionVocabulary::from_json(&pipeline_json("section-vocabulary.json"))
+            .expect("the vocabulary parses"),
+        &probe,
+    )
+    .expect("the probe measures")
+}
 
 fn extractor<'a>(
     library: &'a MemoryLibrary,
@@ -321,18 +361,60 @@ fn the_steering_arms_fork_holes_read_from_its_geometry_as_ldcad_curates_them() {
     );
 }
 
-fn pinned_pairs(source: &str) -> BTreeSet<(usize, usize)> {
+fn world(matrix: &Affine, face: &MatingFace) -> ([Option<i64>; 3], [f64; 3]) {
+    (
+        matrix.apply(face.origin).map(sixteenths),
+        matrix.rotate(face.axis),
+    )
+}
+
+fn seated_pairs(source: &str) -> BTreeSet<(usize, usize)> {
     let library = fixture_library();
     let shadow = restored_library("ldcad-shadow-bundle");
     let mut extractor = extractor(&library, &shadow);
-    seated_pairs(source, &library, |path| {
-        let extraction = extractor.extract(path);
-        let faces = extraction
-            .connectors
-            .iter()
-            .filter_map(|c| mating_faces(c).ok());
-        faces.flatten().collect()
-    })
+    let model = bake_model(source).expect("the user's model bakes");
+    let mut by_part: HashMap<String, Vec<MatingFace>> = HashMap::new();
+    let placed: Vec<Vec<MatingFace>> = model
+        .instances
+        .iter()
+        .map(|instance| {
+            let path = resolve_reference(&library, Lod::Standard, &instance.part)
+                .expect("the part is pinned");
+            by_part
+                .entry(path.clone())
+                .or_insert_with(|| {
+                    extractor
+                        .extract(&path)
+                        .connectors
+                        .iter()
+                        .filter_map(|c| mating_faces(c).ok())
+                        .flatten()
+                        .collect()
+                })
+                .clone()
+        })
+        .collect();
+    let mut pairs = BTreeSet::new();
+    for (m, males) in placed.iter().enumerate() {
+        for (f, females) in placed.iter().enumerate().filter(|(f, _)| *f != m) {
+            for male in males.iter().filter(|face| face.gender == Gender::Male) {
+                for female in females.iter().filter(|face| face.gender == Gender::Female) {
+                    let (male_at, male_axis) = world(&model.instances[m].matrix, male);
+                    let (female_at, female_axis) = world(&model.instances[f].matrix, female);
+                    let opposed = (0..3).all(|k| identifies(male_axis[k] + female_axis[k]));
+                    let seats = || {
+                        let male = SnapShape::of_face(male).expect("the male reads");
+                        let female = SnapShape::of_face(female).expect("the female reads");
+                        Mate::new(&male, &female).offsets().contains(SEATED)
+                    };
+                    if male_at == female_at && opposed && seats() {
+                        pairs.insert((m, f));
+                    }
+                }
+            }
+        }
+    }
+    pairs
 }
 
 #[test]
@@ -344,7 +426,7 @@ fn a_users_bricks_pinned_to_a_steering_arm_and_a_steering_bearing_seat_each_pin_
     let (arm, arm_brick, arm_pin) = (0, 1, 2);
     let (bearing, bearing_brick, bearing_pin) = (3, 4, 5);
     assert_eq!(
-        pinned_pairs(&source),
+        seated_pairs(&source),
         [
             (arm_pin, arm),
             (arm_pin, arm_brick),

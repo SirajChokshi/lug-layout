@@ -43,15 +43,6 @@ function listBundleInputs(repoRoot: string, options: ReadonlyArray<string>): Rea
     .toSorted();
 }
 
-function filesGitSees(repoRoot: string): ReadonlyArray<string> {
-  const listing = execFileSync(
-    "git",
-    ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    { cwd: repoRoot, encoding: "utf8" },
-  );
-  return listing.split("\0").filter((path) => path !== "");
-}
-
 export function bundleInputFiles(repoRoot: string): ReadonlyArray<string> {
   return listBundleInputs(repoRoot, []);
 }
@@ -71,24 +62,6 @@ export function bundleInputKey(repoRoot: string): string {
     key.update(`${file}\0${digest}\n`);
   }
   return key.digest("hex").slice(0, CONTENT_HASH_HEX_DIGITS);
-}
-
-const DEP_INFO_PATH = /(?:\\.|\S)+/g;
-
-export function compilerSourcesOutsideTheKey(
-  repoRoot: string,
-  depInfo: string,
-): ReadonlyArray<string> {
-  const [, sources = ""] = /^(?:\\.|[^:\n])+:(.*)$/m.exec(depInfo) ?? [];
-  const inRepo = `${repoRoot}/`;
-  const inputs = new Set([...bundleInputFiles(repoRoot), ...untrackedBundleInputs(repoRoot)]);
-  const seen = new Set(filesGitSees(repoRoot));
-  return [...sources.matchAll(DEP_INFO_PATH)]
-    .map(([escaped]) => escaped.replaceAll(/\\(.)/g, "$1"))
-    .filter((path) => path.startsWith(inRepo))
-    .map((path) => path.slice(inRepo.length))
-    .filter((path) => seen.has(path) && !inputs.has(path))
-    .toSorted();
 }
 
 export function remoteManifestFile(inputKey: string): string {

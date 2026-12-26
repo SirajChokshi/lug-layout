@@ -75,6 +75,10 @@ pub trait SeatProbe {
     }
 }
 
+pub fn seat(instances: &[LatticeInstance], probe: &impl SeatProbe) -> Seating {
+    seat_by(instances, StudPhases::Exact, probe)
+}
+
 pub fn seat_by(
     instances: &[LatticeInstance],
     phases: StudPhases,
@@ -171,9 +175,8 @@ mod tests {
 
     #[test]
     fn a_model_left_without_a_lattice_reports_the_frame_it_refused_and_names_its_deepest_stud() {
-        let seating = seat_by(
+        let seating = seat(
             &[one_by_two(&Affine::IDENTITY, &[])],
-            StudPhases::Exact,
             &RefusingPhase([10, 0]),
         );
         assert_eq!(seating.lattice, Err(LatticeError::NoIntegerPhase));
@@ -192,9 +195,8 @@ mod tests {
 
     #[test]
     fn a_model_that_seats_on_another_frame_reports_the_one_it_refused_without_an_issue() {
-        let seating = seat_by(
+        let seating = seat(
             &[one_by_two(&Affine::IDENTITY, &CENTRE_STUD)],
-            StudPhases::Exact,
             &RefusingPhase([0, 0]),
         );
         assert_eq!(

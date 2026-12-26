@@ -1,6 +1,7 @@
 mod below;
 mod instance_tree;
 mod part_cells;
+mod ray;
 mod reservation;
 mod round_facets;
 mod stud_field;
@@ -16,6 +17,7 @@ use self::part_cells::{part_cells, PartCellGrid};
 pub use self::part_cells::{
     PartCells, BOX_BOTTOM, BOX_TOP, BOX_X0, BOX_X1, BOX_Z0, BOX_Z1, PART_BOX_INTS,
 };
+use self::ray::{dot, sub, unit, Bounds, Ray, HIT_EPSILON};
 use self::reservation::{axis_span, cell_span, plates_fit, CellColumns};
 pub use self::reservation::{
     part_cover_fits, AxisSpan, CellsCause, CellsTooLarge, ModelTooLarge, MAX_COLUMN_PLATES,
@@ -24,8 +26,6 @@ use self::round_facets::RoundFacets;
 pub use self::stud_field::{inscribed_radius, StudField};
 use self::triangle_tree::{TriangleHit, TriangleTree};
 use crate::mesh::{Mesh, WELD_EPSILON_LDU};
-use crate::pose::{self, world_bounds};
-use crate::ray::{Bounds, Ray, HIT_EPSILON};
 use crate::stud_fit::StudShape;
 use brick_geom::clip::{clip_to_box, polygon_area};
 use brick_ldraw::colors::is_translucent_file_colour;
@@ -35,7 +35,6 @@ use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenth;
 use brick_math::trig::sincos;
 use brick_math::units;
-use brick_math::vec3::{dot, normalized, origin, sub};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
 const PLATE_LDU: f64 = units::PLATE_LDU as f64;
@@ -244,7 +243,7 @@ impl PartSolid {
         };
         let mut found = false;
         self.tree.walk(|bounds, leaf| {
-            if found || !meets(world_bounds(matrix, [bounds.min, bounds.max])) {
+            if found || !meets(corner_box(matrix, bounds.min, bounds.max)) {
                 return false;
             }
             if let Some(range) = leaf {
@@ -315,10 +314,10 @@ struct StudFrame {
 impl StudFrame {
     fn of(matrix: &Affine) -> Self {
         StudFrame {
-            base: origin(matrix),
+            base: translation(matrix),
             up: up_of(matrix),
-            across: normalized([matrix.m[0], matrix.m[4], matrix.m[8]]),
-            along: normalized([matrix.m[2], matrix.m[6], matrix.m[10]]),
+            across: unit([matrix.m[0], matrix.m[4], matrix.m[8]]),
+            along: unit([matrix.m[2], matrix.m[6], matrix.m[10]]),
         }
     }
 
@@ -362,7 +361,7 @@ impl StudFrame {
             if dot(flat, flat) < HIT_EPSILON {
                 continue;
             }
-            let flat = normalized(flat);
+            let flat = unit(flat);
             if radials.iter().all(|r| dot(*r, flat) < UPRIGHT_COSINE) {
                 radials.push(flat);
             }
@@ -424,9 +423,11 @@ pub struct InstanceFooting {
     pub cell: Vec<usize>,
 }
 
-fn resting_studs(width: usize, footprint: &[usize]) -> Option<[u32; 2]> {
+fn resting_studs(width: usize, resting: [&[usize]; 3]) -> Option<[u32; 2]> {
+    let width = width.max(1);
+    let cells = || resting.iter().flat_map(|cells| cells.iter().copied());
     let span = |axis: fn(usize, usize) -> usize| -> Option<u32> {
-        let coordinates = || footprint.iter().map(|&cell| axis(cell, width));
+        let coordinates = || cells().map(|cell| axis(cell, width));
         u32::try_from(coordinates().max()? - coordinates().min()? + 1).ok()
     };
     Some([
@@ -468,30 +469,65 @@ impl ModelCover {
     }
 }
 
+fn translation(matrix: &Affine) -> Vec3 {
+    [matrix.m[3], matrix.m[7], matrix.m[11]]
+}
+
 fn rotation_bits(matrix: &Affine) -> [u64; 9] {
     [0, 1, 2, 4, 5, 6, 8, 9, 10].map(|k| matrix.m[k].to_bits())
 }
 
 fn up_of(matrix: &Affine) -> Vec3 {
-    normalized([matrix.m[1], matrix.m[5], matrix.m[9]])
+    unit([matrix.m[1], matrix.m[5], matrix.m[9]])
 }
 
 fn inverse(matrix: &Affine) -> Option<Affine> {
-    if matrix.determinant().abs() < f64::EPSILON {
+    let m = &matrix.m;
+    let determinant = matrix.determinant();
+    if determinant.abs() < f64::EPSILON {
         return None;
     }
-    pose::inverse(matrix)
+    let r = |a: usize, b: usize, c: usize, d: usize| (m[a] * m[b] - m[c] * m[d]) / determinant;
+    let linear = [
+        r(5, 10, 6, 9),
+        r(2, 9, 1, 10),
+        r(1, 6, 2, 5),
+        r(6, 8, 4, 10),
+        r(0, 10, 2, 8),
+        r(2, 4, 0, 6),
+        r(4, 9, 5, 8),
+        r(1, 8, 0, 9),
+        r(0, 5, 1, 4),
+    ];
+    let t = translation(matrix);
+    let mut out = [0.0; 12];
+    for row in 0..3 {
+        let [a, b, c] = [linear[row * 3], linear[row * 3 + 1], linear[row * 3 + 2]];
+        out[row * 4] = a;
+        out[row * 4 + 1] = b;
+        out[row * 4 + 2] = c;
+        out[row * 4 + 3] = -(a * t[0] + b * t[1] + c * t[2]);
+    }
+    Some(Affine { m: out })
 }
 
 fn world_box(instance: &CoverInstance, solid: &PartSolid) -> [Vec3; 2] {
-    world_bounds(instance.matrix, [solid.min, solid.max])
+    corner_box(instance.matrix, solid.min, solid.max)
 }
 
-fn world_boxes(instances: &[CoverInstance], solids: &[PartSolid]) -> Vec<[Vec3; 2]> {
-    instances
-        .iter()
-        .map(|instance| world_box(instance, &solids[instance.part]))
-        .collect()
+fn corner_box(matrix: &Affine, min: Vec3, max: Vec3) -> [Vec3; 2] {
+    let mut bounds = Bounds::EMPTY;
+    for i in 0..8 {
+        let pick = |bit: usize, axis: usize| {
+            if i & bit == 0 {
+                min[axis]
+            } else {
+                max[axis]
+            }
+        };
+        bounds = bounds.grow(matrix.apply([pick(1, 0), pick(2, 1), pick(4, 2)]));
+    }
+    [bounds.min, bounds.max]
 }
 
 type ProbeKey = (usize, bool, [u64; 3]);
@@ -615,7 +651,7 @@ impl<'a> ModelSolids<'a> {
                 let inverse = inverse(instance.matrix)?;
                 let inherited_opaque = opacity.opaque(instance.color);
                 members.push((i, Bounds { min, max }.padded(WELD_EPSILON_LDU)));
-                let translation = origin(instance.matrix);
+                let translation = translation(instance.matrix);
                 anchors
                     .entry(translation.map(broad_cell))
                     .or_default()
@@ -713,7 +749,9 @@ impl<'a, 'b> Coverers<'a, 'b> {
             blockers: Vec::new(),
         }
     }
+}
 
+impl<'a, 'b> Coverers<'a, 'b> {
     fn physically_enclosing(model: &'b ModelSolids<'a>, stud: StudShape) -> Self {
         let mut coverers = Coverers::new(model, stud);
         coverers.sight = CoverSight::Physical;
@@ -892,6 +930,7 @@ pub struct CellLattice {
     pub framed: bool,
     pub base_studs: Option<[u32; 2]>,
     pub seats_at_underside: bool,
+    pub own_floor: bool,
 }
 
 impl CellLattice {
@@ -902,12 +941,13 @@ impl CellLattice {
             framed: false,
             base_studs: None,
             seats_at_underside: false,
+            own_floor: false,
         }
     }
 }
 
 fn column_floor_y(underside_y: f64, lattice: CellLattice, table_depth: f64) -> f64 {
-    if lattice.framed {
+    if lattice.framed && !lattice.own_floor {
         let underside = sixteenth(underside_y).unwrap_or(underside_y);
         return (underside / PLATE_LDU).floor() * PLATE_LDU + 0.0;
     }
@@ -974,8 +1014,13 @@ pub fn model_cover(
         opacity,
         stud,
     };
-    let probes = &mut ProbeCache::default();
-    model_cover_resting_on(&model, lattice, None, shard, table_depth, probes)
+    model_cover_with(
+        &model,
+        lattice,
+        shard,
+        table_depth,
+        &mut ProbeCache::default(),
+    )
 }
 
 pub fn model_underside(model: &CoverModel) -> f64 {
@@ -984,6 +1029,16 @@ pub fn model_underside(model: &CoverModel) -> f64 {
         .iter()
         .map(|instance| model.solids[instance.part].lowest_y(instance.matrix))
         .fold(f64::INFINITY, f64::min)
+}
+
+pub fn model_cover_with(
+    model: &CoverModel,
+    lattice: Option<CellLattice>,
+    shard: CoverShard,
+    table_depth: f64,
+    probes: &mut ProbeCache,
+) -> Result<ModelCover, ModelTooLarge> {
+    model_cover_resting_on(model, lattice, None, shard, table_depth, probes)
 }
 
 pub fn model_cover_resting_on(
@@ -1001,7 +1056,10 @@ pub fn model_cover_resting_on(
         opacity,
         stud,
     } = *model;
-    let boxes = world_boxes(instances, solids);
+    let boxes: Vec<[Vec3; 2]> = instances
+        .iter()
+        .map(|instance| world_box(instance, &solids[instance.part]))
+        .collect();
     let mut aabb = Bounds::EMPTY;
     for [min, max] in &boxes {
         aabb = aabb.grow(*min).grow(*max);
@@ -1048,7 +1106,7 @@ pub fn model_cover_resting_on(
                 solids,
                 physical.as_mut().unwrap_or(&mut coverers),
                 aabb,
-                [underside_y, floor_y],
+                [underside_y, floor_y, stud.height],
                 lattice,
             )
             .map_err(|cells| ModelTooLarge::Cells {
@@ -1143,7 +1201,7 @@ impl ColumnReach {
                 }
                 false
             }
-            None => !self.brackets_box(world_bounds(matrix, [bounds.min, bounds.max])),
+            None => !self.brackets_box(corner_box(matrix, bounds.min, bounds.max)),
         });
     }
 
@@ -1244,7 +1302,7 @@ fn model_cells(
     solids: &[PartSolid],
     coverers: &mut Coverers,
     aabb: Bounds,
-    [underside_y, bottom_y]: [f64; 2],
+    [underside_y, bottom_y, stud_rise]: [f64; 3],
     lattice: CellLattice,
 ) -> Result<ModelCells, CellsTooLarge> {
     let [phase_x, phase_z] = lattice.phase.map(f64::from);
@@ -1333,10 +1391,11 @@ fn model_cells(
             width,
             depth,
             bottom_y,
+            stud_rise,
         },
     );
-    let field_studs =
-        resting_studs(width, &footprint).map(|resting| lattice.base_studs.unwrap_or(resting));
+    let field_studs = resting_studs(width, [&footprint, &flat, &unenclosed])
+        .map(|resting| lattice.base_studs.unwrap_or(resting));
     Ok(ModelCells {
         origin,
         width,
@@ -1377,7 +1436,7 @@ mod tests {
     const TABLE_DEPTH: f64 = 4.0;
     const PHASE: [u32; 2] = [10, 10];
 
-    pub(super) fn quad(out: &mut Vec<Triangle>, [a, b, c, d]: [Vec3; 4]) {
+    fn quad(out: &mut Vec<Triangle>, [a, b, c, d]: [Vec3; 4]) {
         for points in [[a, b, c], [a, c, d]] {
             out.push(Triangle {
                 color: INHERIT_COLOR,
@@ -1682,7 +1741,10 @@ mod tests {
                 studs: &[],
             })
             .collect();
-        let boxes = world_boxes(&instances, &solids);
+        let boxes: Vec<[Vec3; 2]> = instances
+            .iter()
+            .map(|instance| world_box(instance, &solids[instance.part]))
+            .collect();
         let opacity = Opacity::new([TRANS_CLEAR]);
         let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
         let mut coverers = Coverers::new(&model, STUD);
@@ -1695,7 +1757,7 @@ mod tests {
                     min + (max - min) * (draws.unit() * 1.2 - 0.1)
                 });
                 let random = (0..EXTRA_DIRECTIONS)
-                    .map(|_| normalized([0, 1, 2].map(|_| draws.unit() * 2.0 - 1.0)));
+                    .map(|_| unit([0, 1, 2].map(|_| draws.unit() * 2.0 - 1.0)));
                 let directions: Vec<Vec3> = enclosure_directions()
                     .into_iter()
                     .chain([DOWN])
@@ -1829,7 +1891,8 @@ mod tests {
                 };
                 inside_known_heights += usize::from(inside(world_box(&instance, &solids[*part])));
                 if *part == walked {
-                    walls_inside_known_heights += usize::from(inside(world_bounds(matrix, walls)));
+                    walls_inside_known_heights +=
+                        usize::from(inside(corner_box(matrix, walls[0], walls[1])));
                 }
             }
         }
@@ -2558,7 +2621,10 @@ mod tests {
                 studs,
             })
             .collect();
-        let boxes = world_boxes(&instances, &solids);
+        let boxes: Vec<[Vec3; 2]> = instances
+            .iter()
+            .map(|instance| world_box(instance, &solids[instance.part]))
+            .collect();
         let opacity = Opacity::new([TRANS_CLEAR]);
         let model = ModelSolids::new(&instances, &boxes, &solids, &opacity);
         let mut coverers = Coverers::new(&model, STUD);

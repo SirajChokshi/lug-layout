@@ -1,6 +1,4 @@
-mod common;
-
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{sink, Read};
 use std::path::Path;
@@ -14,8 +12,8 @@ use brick_extract::{
 };
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::Flattener;
-use brick_ldraw::model::{bake_model, ModelInstance};
-use brick_ldraw::Lod;
+use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, ModelInstance};
+use brick_ldraw::{Library, Lod};
 use brick_math::exact::Exact;
 use brick_math::identify::sixteenths;
 use brick_math::units;
@@ -24,14 +22,51 @@ use brick_solid::lattice::lattice_receptors;
 use brick_solid::lattice::{LatticeError, LatticeReceptor, ModelLattice};
 use brick_solid::seat::Seating;
 use brick_solid::table::{table_footing, TableFooting};
-use common::{fixture_library, library_at, restored_library, MemoryLibrary};
 use miniz_oxide::inflate::stream::{inflate, InflateState};
 use miniz_oxide::{DataFormat, MZFlush, MZStatus};
+
+struct Pinned(HashMap<String, String>);
+
+impl Library for Pinned {
+    fn source(&self, path: &str) -> Option<&str> {
+        self.0.get(path).map(String::as_str)
+    }
+}
 
 fn repo(path: &str) -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(path)
+}
+
+fn pinned(folder: &str) -> Pinned {
+    under(&repo(".cache").join(folder))
+}
+
+fn under(root: &Path) -> Pinned {
+    let root = root.to_path_buf();
+    let mut files = HashMap::new();
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect(
+            "pinned inputs are restored; run `pnpm --filter @brr/asset-pipeline restore-ldraw`",
+        ) {
+            let path = entry.expect("readable entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let key = path
+                .strip_prefix(&root)
+                .expect("under root")
+                .to_string_lossy()
+                .replace('\\', "/")
+                .to_lowercase();
+            let bytes = fs::read(&path).expect("readable file");
+            files.insert(key, String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    Pinned(files)
 }
 
 const TAR_BLOCK: usize = 512;
@@ -196,7 +231,7 @@ fn search_paths(name: &str) -> [String; 2] {
     [format!("parts/{name}"), format!("p/{name}")]
 }
 
-fn with_library_closure(mut library: MemoryLibrary, parts: &[&str]) -> MemoryLibrary {
+fn with_library_closure(mut library: Pinned, parts: &[&str]) -> Pinned {
     let pinned = &json("tools/asset-pipeline/ldraw.lock.json")["catalog"]["ldraw-library"];
     let root = format!(
         "{}/",
@@ -264,12 +299,6 @@ fn json(path: &str) -> serde_json::Value {
 const DOWNWARD_SLACK: f64 = 1e-9;
 const CELL_LDU: f64 = 20.0;
 
-fn footing_pairs(cells: &ModelCells) -> BTreeSet<(usize, usize)> {
-    let footing = &cells.footing;
-    let instances = footing.instance.iter().copied();
-    instances.zip(footing.cell.iter().copied()).collect()
-}
-
 struct StandingCells {
     cells: ModelCells,
     stands_on: BTreeSet<(usize, usize)>,
@@ -290,9 +319,9 @@ fn cell_under(cells: &ModelCells, at: [f64; 3]) -> usize {
 }
 
 struct Bench {
-    library: MemoryLibrary,
-    shadow: MemoryLibrary,
-    patches: MemoryLibrary,
+    library: Pinned,
+    shadow: Pinned,
+    patches: Pinned,
     verified: HashSet<String>,
     table: serde_json::Value,
     vocabulary: SectionVocabulary,
@@ -304,9 +333,9 @@ impl Bench {
     fn new() -> Bench {
         let inferred = json("tools/asset-pipeline/inferred-connectors.json");
         Bench {
-            library: fixture_library(),
-            shadow: restored_library("ldcad-shadow-bundle"),
-            patches: library_at(&repo("tools/asset-pipeline/shadow-patches")),
+            library: pinned("ldraw"),
+            shadow: pinned("ldcad-shadow-bundle"),
+            patches: under(&repo("tools/asset-pipeline/shadow-patches")),
             verified: verified_patch_paths(&json(
                 "tools/asset-pipeline/shadow-patches/manifest.json",
             )),
@@ -337,7 +366,7 @@ impl Bench {
         self.seating_with(text, |receptors| receptors)
     }
 
-    fn extractor(&self) -> ConnectorExtractor<'_, MemoryLibrary, MemoryLibrary> {
+    fn extractor(&self) -> ConnectorExtractor<'_, Pinned, Pinned> {
         ConnectorExtractor::new(
             ShadowSnaps::new(&self.library, &self.shadow).patched(ShadowPatches {
                 files: &self.patches,
@@ -364,7 +393,7 @@ impl Bench {
         table_footing(&flattened, &receptors).unwrap_or_else(|e| panic!("{part} is exact: {e}"))
     }
 
-    fn baker(&self) -> ModelBaker<'_, MemoryLibrary> {
+    fn baker(&self) -> ModelBaker<'_, Pinned> {
         ModelBaker::new(
             &self.library,
             stud_primitives_from_table(&self.table).expect("stud primitives"),
@@ -377,7 +406,7 @@ impl Bench {
 
     fn receptors(
         &self,
-        baker: &mut ModelBaker<'_, MemoryLibrary>,
+        baker: &mut ModelBaker<'_, Pinned>,
         instances: &[ModelInstance],
     ) -> Vec<Vec<LatticeReceptor>> {
         let mut extractor = self.extractor();
@@ -395,7 +424,7 @@ impl Bench {
     }
 
     fn shapes(
-        baker: &mut ModelBaker<'_, MemoryLibrary>,
+        baker: &mut ModelBaker<'_, Pinned>,
         instances: &[ModelInstance],
         receptors: Vec<Vec<LatticeReceptor>>,
     ) -> Vec<LatticeShape> {
@@ -473,11 +502,32 @@ impl Bench {
         StandingCells { cells, stands_on }
     }
 
-    fn seated(&self, text: &str) -> SeatedSummary {
-        let model = bake_model(text).expect("the model reads");
-        let mut baker = self.baker();
-        let receptors = self.receptors(&mut baker, &model.instances);
-        let shapes = Bench::shapes(&mut baker, &model.instances, receptors);
+    fn seated(&self, text: &str, options: BakeOptions) -> SeatedSummary {
+        let mut extractor = self.extractor();
+        let model = bake_model_with(text, options).expect("the model reads");
+        let mut baker = ModelBaker::new(
+            &self.library,
+            stud_primitives_from_table(&self.table).expect("stud primitives"),
+            Vec::new(),
+            ColourTable::default(),
+            self.table_depth,
+        )
+        .expect("the stud primitives compile");
+        let shapes: Vec<LatticeShape> = model
+            .instances
+            .iter()
+            .map(|instance| {
+                let path = baker
+                    .standard_part(&instance.part)
+                    .unwrap_or_else(|e| panic!("{} compiles: {e}", instance.part))
+                    .path
+                    .clone();
+                baker
+                    .lattice_shape(&instance.part)
+                    .expect("shape")
+                    .with_receptors(lattice_receptors(&extractor.extract(&path)))
+            })
+            .collect();
         let drawn: Vec<&LatticeShape> = shapes.iter().collect();
         let exact = baker
             .seating(&model.instances, &drawn)
@@ -835,9 +885,15 @@ fn tall_bricks_whose_anti_studs_open_through_their_studs_stand_on_every_anti_stu
         let anti_studs: BTreeSet<usize> = stands_on.iter().map(|&(_, cell)| cell).collect();
         let footprint: BTreeSet<usize> = cells.footprint.iter().copied().collect();
         assert_eq!(footprint, anti_studs, "{model}: footprint");
+        let footing: BTreeSet<(usize, usize)> = cells
+            .footing
+            .instance
+            .iter()
+            .copied()
+            .zip(cells.footing.cell.iter().copied())
+            .collect();
         assert_eq!(
-            footing_pairs(&cells),
-            stands_on,
+            footing, stands_on,
             "{model}: each part stands on its own anti-studs"
         );
         assert!(cells.flat.is_empty(), "{model}: hollow undersides");
@@ -872,9 +928,15 @@ fn flower_stems_whose_studs_sit_a_plate_and_a_half_up_rest_on_the_anti_studs_und
     ] {
         let StandingCells { cells, stands_on } = bench.standing_cells(&text);
         assert_eq!(cells.bottom_y, STEM_UNDERSIDE_Y, "{model}");
+        let footing: BTreeSet<(usize, usize)> = cells
+            .footing
+            .instance
+            .iter()
+            .copied()
+            .zip(cells.footing.cell.iter().copied())
+            .collect();
         assert_eq!(
-            footing_pairs(&cells),
-            stands_on,
+            footing, stands_on,
             "{model}: each stem stands on its anti-stud"
         );
     }
@@ -908,7 +970,7 @@ fn a_whole_minifig_seats_on_its_own_connectors_the_same_way_wherever_its_file_pu
             let text = format!(
                 "0 FILE my-figure.ldr\n1 16 {x} 0 {z} 1 0 0 0 1 0 0 0 1 4557 - minifig 1.ldr\n{figure}"
             );
-            bench.seated(&text)
+            bench.seated(&text, BakeOptions::default())
         })
         .collect();
 
@@ -959,7 +1021,7 @@ fn a_whole_minifig_seats_on_its_own_connectors_the_same_way_wherever_its_file_pu
 #[test]
 fn a_whole_model_on_two_phases_with_equal_votes_is_refused_not_seated_on_either() {
     let tied = "0 Two bricks a quarter stud apart\n1 4 0.3 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n1 1 5.3 0 40 1 0 0 0 1 0 0 0 1 3001.dat\n";
-    let summary = Bench::new().seated(tied);
+    let summary = Bench::new().seated(tied, BakeOptions::default());
 
     assert!(summary.exact.is_err());
     assert!(summary.lattice.is_err());
@@ -972,7 +1034,7 @@ fn the_open_freight_wagon_and_the_tanker_seat_by_their_own_studs_though_their_fi
     for set in ["10013-1", "10016-1"] {
         let text = fs::read_to_string(repo(&format!(".cache/omr/{set}.mpd")))
             .expect("the pinned OMR files are restored");
-        let summary = bench.seated(&text);
+        let summary = bench.seated(&text, BakeOptions::default());
         assert!(
             summary.exact.is_err(),
             "{set} was refused by its file's origin"
@@ -1022,7 +1084,7 @@ fn a_model_whose_anti_studs_sit_a_quarter_ldu_off_the_studs_above_them_is_framed
 1 15 40.25 0 0 1 0 0 0 1 0 0 0 1 3068b.dat
 1 4 40 -8 0 1 0 0 0 1 0 0 0 1 3022.dat
 ";
-    let summary = Bench::new().seated(model);
+    let summary = Bench::new().seated(model, BakeOptions::default());
 
     assert!(
         summary.exact.is_ok(),
@@ -1040,13 +1102,14 @@ fn a_model_whose_anti_studs_sit_a_quarter_ldu_off_the_studs_above_them_is_framed
 fn new_style_minifig_legs_and_a_whole_figure_on_them_seat_on_both_foot_sockets_a_quarter_ldu_from_the_files_frame(
 ) {
     let bench = Bench::new().with_library_parts(&["73200bpn7.dat", "973.dat", "3626c.dat"]);
-    let legs = bench.seated(&one("73200bpn7.dat"));
+    let legs = bench.seated(&one("73200bpn7.dat"), BakeOptions::default());
     let figure = bench.seated(
         "0 A figure on new-style legs
 1 14 0 -24 0 1 0 0 0 1 0 0 0 1 3626c.dat
 1 1 0 0 0 1 0 0 0 1 0 0 0 1 973.dat
 1 4 0 32 0 1 0 0 0 1 0 0 0 1 73200bpn7.dat
 ",
+        BakeOptions::default(),
     );
 
     assert!(
@@ -1090,7 +1153,13 @@ fn figure_on_new_style_legs_at(z: &str) -> String {
 fn a_figure_on_new_style_legs_standing_on_a_stations_studs_in_a_users_layout_seats_as_the_station_does(
 ) {
     let bench = Bench::new().with_library_parts(&["73200bpn7.dat", "973.dat", "3626c.dat"]);
-    let seat_offset = |text: &str| bench.seated(text).lattice.expect("it seats").seat_offset;
+    let seat_offset = |text: &str| {
+        bench
+            .seated(text, BakeOptions::default())
+            .lattice
+            .expect("it seats")
+            .seat_offset
+    };
 
     assert_eq!(
         (
@@ -1137,7 +1206,7 @@ fn a_real_omr_figure_seats_whole_and_by_its_legs_and_head_alone_where_its_file_p
 ) {
     let bench = Bench::new();
     let seated = |text: &str| {
-        let summary = bench.seated(text);
+        let summary = bench.seated(text, BakeOptions::default());
         assert!(summary.exact.is_err(), "the file's origin is off the grid");
         let lattice = summary.lattice.expect("it seats");
         assert!(
@@ -1175,4 +1244,17 @@ fn a_model_whose_receptors_take_studs_is_not_framed_by_its_origin_where_its_file
         "framed where its file puts it: {:?}",
         seating.lattice
     );
+}
+
+#[test]
+fn a_model_whose_train_wheels_dip_below_its_track_rests_on_its_lowest_point() {
+    let track = "0 main\n1 7 0 -24 800 1 0 0 0 1 0 0 0 1 3241ac04.dat\n1 7 -800 -24 0 0 0 -1 0 1 0 1 0 0 3241ac04.dat\n1 7 0 -24 -800 -1 0 0 0 1 0 0 0 -1 3241ac04.dat\n1 7 800 -24 0 0 0 1 0 1 0 -1 0 0 3241ac04.dat\n";
+    let wheeled = format!("{track}1 0 0 -36 0 1 0 0 0 1 0 0 0 1 4180c02.dat\n");
+    let bench = Bench::new().with_library_parts(&["3241ac04.dat", "4180c02.dat"]);
+    let ring = bench.standing_cells(&wheeled);
+    let wheel_only = bench.standing_cells(
+        "0 wheel\n1 0 0 -36 800 1 0 0 0 1 0 0 0 1 4180c02.dat\n1 4 0 -60 800 1 0 0 0 1 0 0 0 1 3001.dat\n",
+    );
+    assert_eq!(ring.cells.bottom_y, -2.0);
+    assert_eq!(wheel_only.cells.bottom_y, -2.0);
 }

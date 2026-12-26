@@ -8,9 +8,7 @@ use brick_compile::glyph::{GlyphBaker, StudMeshes};
 use brick_compile::record::BakeRecord;
 use brick_compile::vehicle::part_bounds;
 use brick_compile::{compile_part, CompileOptions};
-use brick_compile_cli::{
-    library_parts, read_json, strings, DirectoryLibrary, Flags, PART_EXTENSION,
-};
+use brick_compile_cli::{library_parts, strings, DirectoryLibrary, PART_EXTENSION};
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
 use brick_ldraw::Lod;
@@ -33,21 +31,40 @@ struct Args {
     shards: usize,
 }
 
-fn ldconfig_colours(path: &Path) -> Result<ColourTable, String> {
-    let text =
-        fs::read_to_string(path).map_err(|e| format!("--ldconfig {}: {e}", path.display()))?;
+fn ldconfig_colours(path: &str) -> Result<ColourTable, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("--ldconfig {path}: {e}"))?;
     Ok(ColourTable::from_ldconfig(&parse_ldconfig(&text)))
 }
 
 fn parse_args() -> Result<Args, String> {
-    let flags = Flags::read()?;
-    let (shard, shards) = flags.shard()?;
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let take = |flag: &str| -> Result<String, String> {
+        argv.iter()
+            .position(|a| a == flag)
+            .and_then(|i| argv.get(i + 1))
+            .cloned()
+            .ok_or(format!("missing {flag}"))
+    };
+    let (shard, shards) = match take("--shard") {
+        Ok(spec) => {
+            let (k, n) = spec
+                .split_once('/')
+                .ok_or(format!("--shard {spec} is not k/n"))?;
+            let k: usize = k.parse().map_err(|e| format!("--shard {spec}: {e}"))?;
+            let n: usize = n.parse().map_err(|e| format!("--shard {spec}: {e}"))?;
+            if n == 0 || k >= n {
+                return Err(format!("--shard {spec} needs 0 <= k < n"));
+            }
+            (k, n)
+        }
+        Err(_) => (0, 1),
+    };
     Ok(Args {
-        ldraw: flags.path("--ldraw")?,
-        palette: flags.path("--palette")?,
-        primitives: flags.path("--primitives")?,
-        colours: ldconfig_colours(&flags.path("--ldconfig")?)?,
-        out: flags.path("--out")?,
+        ldraw: take("--ldraw")?.into(),
+        palette: take("--palette")?.into(),
+        primitives: take("--primitives")?.into(),
+        colours: ldconfig_colours(&take("--ldconfig")?)?,
+        out: take("--out")?.into(),
         shard,
         shards,
     })
@@ -110,8 +127,14 @@ fn bake_part(
 }
 
 fn run(args: &Args) -> Result<usize, String> {
-    let palette = read_json(&args.palette)?;
-    let primitive_table = read_json(&args.primitives)?;
+    let palette: Value = serde_json::from_slice(
+        &fs::read(&args.palette).map_err(|e| format!("{}: {e}", args.palette.display()))?,
+    )
+    .map_err(|e| format!("{}: {e}", args.palette.display()))?;
+    let primitive_table: Value = serde_json::from_slice(
+        &fs::read(&args.primitives).map_err(|e| format!("{}: {e}", args.primitives.display()))?,
+    )
+    .map_err(|e| format!("{}: {e}", args.primitives.display()))?;
     let library = DirectoryLibrary::new(&args.ldraw)?;
     let stud_primitives = stud_primitives_from_table(&primitive_table)?;
     let options = CompileOptions {

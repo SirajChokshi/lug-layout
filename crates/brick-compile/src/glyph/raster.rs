@@ -471,7 +471,7 @@ impl Pixels {
 pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
     let colours = plan.colours;
     let Some(extent) = plan.reach.as_ref().map(Extent::of).transpose()? else {
-        return Ok(Glyph::default());
+        return Ok(Glyph::empty());
     };
     let mut triangles = plan.triangles;
     triangles.sort_by_key(|triangle| triangle.key);
@@ -515,7 +515,7 @@ pub(super) fn rasterize(plan: PlanTriangles) -> Result<Glyph, GlyphError> {
     }
     match pixels.covered_bounds() {
         Some(crop) => cropped(&extent, &pixels, &crop, &mask),
-        None => Ok(Glyph::default()),
+        None => Ok(Glyph::empty()),
     }
 }
 

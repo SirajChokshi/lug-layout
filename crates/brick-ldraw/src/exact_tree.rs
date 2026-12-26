@@ -5,8 +5,8 @@ use std::rc::Rc;
 use num_bigint::BigInt;
 
 use crate::flatten::INHERIT_COLOR;
-use crate::ldraw::{normalize_reference, parse_color};
-use crate::library::{resolve_reference, Library, Lod};
+use crate::ldraw::parse_color;
+use crate::library::Library;
 use brick_math::exact::{Decimal, Exact, ExactRational};
 
 pub type ExactPoint = [Exact; 3];
@@ -15,6 +15,7 @@ pub type FloatMatrix = [f64; 12];
 
 const SUBFILE_NUMBERS: usize = 12;
 const SUBFILE_HEADER_TOKENS: usize = SUBFILE_NUMBERS + 1;
+const SEARCH_FOLDERS: [&str; 2] = ["parts", "p"];
 const STUD_PREFIX: &str = "stud";
 const PART_EXTENSION: &str = ".dat";
 const FLOAT_IDENTITY: FloatMatrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
@@ -96,6 +97,10 @@ struct SubfileLine {
     float: FloatMatrix,
 }
 
+pub fn normalized_reference(reference: &str) -> String {
+    reference.trim().replace('\\', "/").to_lowercase()
+}
+
 pub fn is_stud_primitive(reference: &str) -> bool {
     let Some(rest) = reference
         .strip_prefix(STUD_PREFIX)
@@ -170,7 +175,7 @@ fn subfile_line(rest: &[&str]) -> Result<TreeLine, TreeError> {
     let float: FloatMatrix = std::array::from_fn(|k| float_token(numbers[reorder(k)]));
     Ok(TreeLine::Subfile(Box::new(SubfileLine {
         color: rest.first().and_then(|token| parse_color(token)),
-        reference: normalize_reference(&rest[SUBFILE_HEADER_TOKENS..].join(" ")),
+        reference: normalized_reference(&rest[SUBFILE_HEADER_TOKENS..].join(" ")),
         local,
         units,
         float,
@@ -207,9 +212,12 @@ impl<'a, L: Library> TreeLibrary<'a, L> {
         }
     }
 
-    fn source(&self, reference: &str) -> Option<&'a str> {
-        self.library
-            .source(&resolve_reference(self.library, Lod::Standard, reference)?)
+    pub fn source(&self, reference: &str) -> Option<&'a str> {
+        SEARCH_FOLDERS
+            .iter()
+            .map(|folder| format!("{folder}/{reference}"))
+            .chain(std::iter::once(reference.to_string()))
+            .find_map(|path| self.library.source(&path))
     }
 
     fn lines(&mut self, reference: &str) -> Result<Rc<Vec<TreeLine>>, TreeError> {

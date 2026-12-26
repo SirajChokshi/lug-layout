@@ -1,9 +1,7 @@
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use brick_ldraw::flatten::{Flattener, Triangle};
-use brick_ldraw::ldraw::{LdrawFile, Line};
-use brick_ldraw::library::{resolve_reference, Library, Lod};
+use brick_ldraw::library::{Library, Lod};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenths;
 use serde_json::{json, Value};
@@ -11,8 +9,6 @@ use serde_json::{json, Value};
 use crate::shadow::patch_path;
 
 const DRAWN_RECEPTORS: &str = "drawnReceptors";
-const MAX_DEPTH: usize = 64;
-const SHAPE_COUNT_END: char = ':';
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const PERMUTATIONS: [[usize; 3]; 6] = [
@@ -141,6 +137,10 @@ pub fn faces_path(part: &str) -> String {
     format!("{}.faces.dat", path.strip_suffix(".dat").unwrap_or(&path))
 }
 
+pub fn canonical<L: Library + ?Sized>(library: &L, path: &str) -> Option<Canonical> {
+    canonical_of(&Outline::of(library, path)?)
+}
+
 pub fn canonical_of(outline: &Outline) -> Option<Canonical> {
     let triangles = &outline.triangles;
     let mut best: Option<Vec<Face>> = None;
@@ -176,7 +176,6 @@ impl Outline {
     pub fn of<L: Library + ?Sized>(library: &L, path: &str) -> Option<Outline> {
         let borrowed = Borrowed(library);
         let triangles = Flattener::new(&borrowed, Lod::Standard, &[])
-            .without_rounds()
             .flatten(path)
             .ok()?
             .triangles;
@@ -194,7 +193,7 @@ impl Outline {
         extents.sort_unstable();
         Some(Outline {
             shape: format!(
-                "{}{SHAPE_COUNT_END}{}",
+                "{}:{}",
                 triangles.len(),
                 extents
                     .iter()
@@ -207,61 +206,11 @@ impl Outline {
     }
 }
 
-#[derive(Default)]
-pub struct TriangleCounts {
-    counted: HashMap<String, Option<usize>>,
-}
-
-impl TriangleCounts {
-    pub fn count<L: Library + ?Sized>(&mut self, library: &L, path: &str) -> Option<usize> {
-        self.count_below(library, path, 0)
-    }
-
-    fn count_below<L: Library + ?Sized>(
-        &mut self,
-        library: &L,
-        path: &str,
-        depth: usize,
-    ) -> Option<usize> {
-        if depth > MAX_DEPTH {
-            return None;
-        }
-        if let Some(&found) = self.counted.get(path) {
-            return found;
-        }
-        self.counted.insert(path.to_string(), None);
-        let file = library.parsed(path)?;
-        let mut total = Some(0);
-        for line in &file.lines {
-            let drawn = match line {
-                Line::Triangle { .. } => Some(1),
-                Line::Quad { .. } => Some(2),
-                Line::Subfile { reference, .. } => {
-                    resolve_reference(library, Lod::Standard, reference)
-                        .and_then(|child| self.count_below(library, &child, depth + 1))
-                }
-                _ => Some(0),
-            };
-            total = total.zip(drawn).map(|(total, drawn)| total + drawn);
-        }
-        self.counted.insert(path.to_string(), total);
-        total
-    }
-}
-
 struct Borrowed<'a, L: ?Sized>(&'a L);
 
 impl<L: Library + ?Sized> Library for Borrowed<'_, L> {
     fn source(&self, path: &str) -> Option<&str> {
         self.0.source(path)
-    }
-
-    fn parsed(&self, path: &str) -> Option<Rc<LdrawFile>> {
-        self.0.parsed(path)
-    }
-
-    fn parsed_exact(&self, path: &str) -> Option<Rc<LdrawFile>> {
-        self.0.parsed_exact(path)
     }
 }
 
@@ -282,7 +231,7 @@ pub fn inverted(at: &Affine) -> Affine {
 
 impl GeometryCopy {
     pub fn measured<L: Library + ?Sized>(library: &L, part: &str) -> Option<GeometryCopy> {
-        let found = canonical_of(&Outline::of(library, &patch_path(part))?)?;
+        let found = canonical(library, &patch_path(part))?;
         Some(GeometryCopy {
             part: part.to_string(),
             digest: found.digest,
@@ -333,15 +282,12 @@ impl GeometryCopy {
             .collect()
     }
 
-    pub fn may_draw(&self, triangles: usize) -> bool {
-        self.shape
-            .split_once(SHAPE_COUNT_END)
-            .and_then(|(count, _)| count.parse().ok())
-            .is_none_or(|count: usize| count == triangles)
+    pub fn digests_alike(&self, copy: &Canonical) -> bool {
+        copy.digest == self.digest
     }
 
     pub fn placements_into(&self, copy: &Canonical, faces: &str) -> Vec<Affine> {
-        if copy.digest != self.digest || copy.faces != faces.trim_end_matches('\n') {
+        if !self.digests_alike(copy) || copy.faces != faces.trim_end_matches('\n') {
             return Vec::new();
         }
         let mut out = Vec::new();

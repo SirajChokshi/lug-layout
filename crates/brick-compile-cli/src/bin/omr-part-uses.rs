@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use brick_compile::shortcut::component_placements;
-use brick_compile_cli::{library_parts, stem, DirectoryLibrary, PART_EXTENSION, PART_FOLDER};
+use brick_compile_cli::{stem, PART_EXTENSION, PART_FOLDER};
 use brick_ldraw::ldraw::{recolored_subfile_line, rereferenced_subfile_line};
 use brick_ldraw::model::{model_part_uses_with, PartUse};
 use serde_json::{json, Value};
@@ -57,8 +57,22 @@ fn model_uses(model: &Value) -> Result<Value, String> {
     }))
 }
 
+fn top_level_parts(root: &Path) -> Result<Vec<String>, String> {
+    let folder = root.join(PART_FOLDER);
+    let mut parts = Vec::new();
+    for entry in fs::read_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if entry.path().is_file() && name.ends_with(PART_EXTENSION) {
+            parts.push(name);
+        }
+    }
+    parts.sort_unstable();
+    Ok(parts)
+}
+
 fn same_component_groups(root: &Path) -> Result<Vec<Vec<String>>, String> {
-    let files = library_parts(&DirectoryLibrary::new(root)?);
+    let files = top_level_parts(root)?;
     let ids: HashSet<&str> = files
         .iter()
         .map(|file| file.trim_end_matches(PART_EXTENSION))

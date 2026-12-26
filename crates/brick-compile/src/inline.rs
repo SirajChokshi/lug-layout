@@ -90,7 +90,10 @@ pub fn compare_inline_part<L: Library>(
                 within: true,
                 max_measured: 0.0,
             },
-            SurfaceMatch::and,
+            |all, one| SurfaceMatch {
+                within: all.within && one.within,
+                max_measured: all.max_measured.max(one.max_measured),
+            },
         );
     Ok(InlineComparison {
         surface_within_weld: surface.within,

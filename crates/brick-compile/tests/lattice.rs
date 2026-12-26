@@ -1,12 +1,12 @@
 mod common;
-#[path = "support/geometry.rs"]
-mod geometry;
+
+use std::fs;
+use std::path::Path;
 
 use brick_compile::bake::{LatticeShape, ModelBaker};
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::model::bake_model;
 use common::fixture_library;
-use geometry::table_depth;
 
 const CUSTOM_TWO_AXLE_WAGON: &str = "0 Custom two-axle wagon from official parts
 0 Name: custom-two-axle-wagon.ldr
@@ -17,6 +17,17 @@ const CUSTOM_TWO_AXLE_WAGON: &str = "0 Custom two-axle wagon from official parts
 1 16 0 -63 0 -1 0 0 0 1 0 0 0 -1 3020.dat
 1 16 -50 -63 0 0 0 1 0 1 0 -1 0 0 2878c01.dat
 ";
+
+fn table_depth() -> f64 {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/verified-facts/geometry.json");
+    let geometry: serde_json::Value =
+        serde_json::from_slice(&fs::read(path).expect("geometry facts are readable"))
+            .expect("geometry facts are JSON");
+    geometry["tablePlane"]["depthBelowTopLdu"]
+        .as_f64()
+        .expect("geometry facts record the table plane depth")
+}
 
 #[test]
 fn a_custom_wagon_takes_its_lattice_from_its_lowest_upright_studs_never_its_wheel_holders_side_studs(

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use crate::compile::{compile_part, CompileError, CompileOptions, RollingMode};
 use brick_extract::technic::TechnicPrimitives;
 use brick_ldraw::colors::ColourTable;
-use brick_ldraw::flatten::{resolve_color, StudReference, INHERIT_COLOR};
+use brick_ldraw::flatten::{StudReference, INHERIT_COLOR};
 use brick_ldraw::library::{Library, Lod};
 use brick_math::affine::Affine;
 use brick_solid::mesh::Mesh;
@@ -30,6 +30,12 @@ pub struct Glyph {
     pub coverage: Vec<u8>,
     pub color_index: Vec<u16>,
     pub outline: Vec<Vec<[u16; 2]>>,
+}
+
+impl Glyph {
+    pub fn empty() -> Self {
+        Glyph::default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +112,14 @@ pub struct GlyphInstance<'a> {
 pub struct GlyphBaker<'a> {
     studs: &'a StudMeshes,
     colours: &'a ColourTable,
+}
+
+fn resolve_color(color: u32, inherited: u32) -> u32 {
+    if color == INHERIT_COLOR {
+        inherited
+    } else {
+        color
+    }
 }
 
 impl<'a> GlyphBaker<'a> {

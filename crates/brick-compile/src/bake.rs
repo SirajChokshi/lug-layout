@@ -18,9 +18,12 @@ use crate::vehicle::{
 use brick_connect::ShapeError;
 use brick_extract::technic::TechnicPrimitives;
 use brick_ldraw::flatten::StudReference;
+use brick_ldraw::ldraw::normalize_reference;
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::model::{FileColour, ModelInstance};
 use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::sixteenths;
+use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 use brick_solid::cover::{
     inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
@@ -34,6 +37,7 @@ use brick_solid::mesh::Mesh;
 use brick_solid::seat::{seat_by, Seating};
 use brick_solid::stud_fit::StudShape;
 use brick_solid::stud_fit::{ReceptorSeats, StudFit};
+use brick_solid::top_surface::TopSurface;
 use brick_solid::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
 
 pub const BAKE_FAILED: Code = Code::new(CORE, "bake-failed");
@@ -229,20 +233,6 @@ impl LatticeShape {
         LatticeShape::of_parts(&part.mesh, &part.studs)
     }
 
-    pub fn placed<'a>(
-        &'a self,
-        matrix: &'a Affine,
-        receptors: &'a [AxisPose],
-    ) -> LatticeInstance<'a> {
-        LatticeInstance {
-            matrix,
-            studs: &self.studs,
-            receptors,
-            bounds_min: self.bounds[0],
-            bounds_max: self.bounds[1],
-        }
-    }
-
     fn of_parts(mesh: &Mesh, studs: &[StudReference]) -> Self {
         LatticeShape {
             studs: studs
@@ -269,8 +259,25 @@ struct PartReceptors {
 
 pub struct ModelBaker<'a, L: Library> {
     library: &'a L,
+    options: CompileOptions,
+    stud_meshes: StudMeshes,
+    stud_shape: StudShape,
+    stud_fit: StudFit,
+    colours: ColourTable,
+    opacity: Opacity,
+    index: HashMap<String, usize>,
     records: Option<&'a RecordShelf>,
-    parts: KeptParts,
+    sources: Vec<PartSource>,
+    solids: Vec<PartSolid>,
+    studs: Vec<Vec<Affine>>,
+    probes: ProbeCache,
+    table_depth: f64,
+}
+
+pub struct KeptPart<'a> {
+    pub mesh: &'a Mesh,
+    pub studs: &'a [StudReference],
+    pub top_surface: Option<Option<&'a TopSurface>>,
 }
 
 pub struct KeptParts {
@@ -291,6 +298,27 @@ pub struct KeptParts {
 impl KeptParts {
     pub fn part_count(&self) -> usize {
         self.sources.len()
+    }
+
+    pub fn built(&self, reference: &str) -> Option<KeptPart<'_>> {
+        let slot = *self
+            .index
+            .get(reference)
+            .or_else(|| self.index.get(&normalize_reference(reference)))?;
+        let source = self.sources.get(slot)?;
+        Some(KeptPart {
+            mesh: source.mesh(),
+            studs: source.studs(),
+            top_surface: match source {
+                PartSource::Compiled(part) => Some(part.top_surface.as_ref()),
+                PartSource::Recorded(_) => None,
+            },
+        })
+    }
+
+    pub fn measures(&self, stud_primitives: &[String], unofficial_allowlist: &[String]) -> bool {
+        self.options.stud_primitives == stud_primitives
+            && self.options.unofficial_allowlist == unofficial_allowlist
     }
 
     pub fn serves(
@@ -329,7 +357,8 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         )?;
         let stud_shape = measured_stud_shape(&stud_meshes, &options.stud_primitives)?;
         let stud_fit = StudFit::measured(&stud_shape).map_err(BakeError::StudSection)?;
-        let parts = KeptParts {
+        Ok(ModelBaker {
+            library,
             stud_meshes,
             stud_shape,
             stud_fit,
@@ -337,13 +366,13 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             colours,
             options,
             index: HashMap::new(),
+            records: None,
             sources: Vec::new(),
             solids: Vec::new(),
             studs: Vec::new(),
             probes: ProbeCache::default(),
             table_depth,
-        };
-        Ok(Self::resume(library, parts))
+        })
     }
 
     pub fn with_records(mut self, records: &'a RecordShelf) -> Self {
@@ -351,20 +380,73 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         self
     }
 
-    pub fn resume(library: &'a L, parts: KeptParts) -> Self {
+    pub fn resume(library: &'a L, kept: KeptParts) -> Self {
+        let KeptParts {
+            options,
+            stud_meshes,
+            stud_shape,
+            stud_fit,
+            colours,
+            opacity,
+            index,
+            sources,
+            solids,
+            studs,
+            probes,
+            table_depth,
+        } = kept;
         ModelBaker {
             library,
+            options,
+            stud_meshes,
+            stud_shape,
+            stud_fit,
+            colours,
+            opacity,
+            index,
             records: None,
-            parts,
+            sources,
+            solids,
+            studs,
+            probes,
+            table_depth,
         }
     }
 
     pub fn keep(self) -> KeptParts {
-        self.parts
+        let ModelBaker {
+            options,
+            stud_meshes,
+            stud_shape,
+            stud_fit,
+            colours,
+            opacity,
+            index,
+            sources,
+            solids,
+            studs,
+            probes,
+            table_depth,
+            ..
+        } = self;
+        KeptParts {
+            options,
+            stud_meshes,
+            stud_shape,
+            stud_fit,
+            colours,
+            opacity,
+            index,
+            sources,
+            solids,
+            studs,
+            probes,
+            table_depth,
+        }
     }
 
     fn slot(&mut self, reference: &str) -> Result<usize, BakeError> {
-        if let Some(&slot) = self.parts.index.get(reference) {
+        if let Some(&slot) = self.index.get(reference) {
             return Ok(slot);
         }
         let source = match self.records.and_then(|shelf| shelf.get(reference)) {
@@ -373,23 +455,21 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                     part: reference.to_string(),
                     error,
                 })?;
-                self.parts.solids.push(solid);
+                self.solids.push(solid);
                 PartSource::Recorded(Arc::clone(record))
             }
             None => {
-                let compiled = compile_part(self.library, reference, &self.parts.options)?;
-                self.parts
-                    .solids
+                let compiled = compile_part(self.library, reference, &self.options)?;
+                self.solids
                     .push(PartSolid::from_mesh(&compiled.mesh).with_rounds(&compiled.rounds));
                 PartSource::Compiled(Box::new(compiled))
             }
         };
-        self.parts
-            .studs
+        self.studs
             .push(source.studs().iter().map(|stud| stud.matrix).collect());
-        self.parts.sources.push(source);
-        let slot = self.parts.sources.len() - 1;
-        self.parts.index.insert(reference.to_string(), slot);
+        self.sources.push(source);
+        let slot = self.sources.len() - 1;
+        self.index.insert(reference.to_string(), slot);
         Ok(slot)
     }
 
@@ -402,7 +482,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
 
     pub fn standard_part(&mut self, reference: &str) -> Result<&CompiledPart, BakeError> {
         let slot = self.slot(reference)?;
-        match &self.parts.sources[slot] {
+        match &self.sources[slot] {
             PartSource::Compiled(part) => Ok(part),
             PartSource::Recorded(_) => Err(BakeError::Recorded {
                 part: reference.to_string(),
@@ -411,8 +491,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     }
 
     pub fn recorded_parts(&self) -> usize {
-        self.parts
-            .sources
+        self.sources
             .iter()
             .filter(|source| matches!(source, PartSource::Recorded(_)))
             .count()
@@ -420,7 +499,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
 
     pub fn lattice_shape(&mut self, reference: &str) -> Result<LatticeShape, BakeError> {
         let slot = self.slot(reference)?;
-        let source = &self.parts.sources[slot];
+        let source = &self.sources[slot];
         Ok(LatticeShape::of_parts(source.mesh(), source.studs()))
     }
 
@@ -460,7 +539,13 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             .iter()
             .zip(shapes)
             .zip(&voting)
-            .map(|((instance, shape), receptors)| shape.placed(&instance.matrix, receptors))
+            .map(|((instance, shape), receptors)| LatticeInstance {
+                matrix: &instance.matrix,
+                studs: &shape.studs,
+                receptors,
+                bounds_min: shape.bounds[0],
+                bounds_max: shape.bounds[1],
+            })
             .collect();
         let offset = if seating.lattice.is_ok() {
             standing_offset_off_whole_ldu(&voters)
@@ -493,7 +578,13 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         let instances: Vec<LatticeInstance> = drawn
             .iter()
             .zip(shapes)
-            .map(|(instance, &shape)| shape.placed(&instance.matrix, &[]))
+            .map(|(instance, &shape)| LatticeInstance {
+                matrix: &instance.matrix,
+                studs: &shape.studs,
+                receptors: &[],
+                bounds_min: shape.bounds[0],
+                bounds_max: shape.bounds[1],
+            })
             .collect();
         Ok(SeatedModel {
             instances: Cow::Borrowed(drawn),
@@ -529,14 +620,20 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                         .iter()
                         .map(|receptor| receptor.pose)
                         .collect(),
-                    seating: self.parts.stud_fit.seated(&shape.receptors),
+                    seating: self.stud_fit.seated(&shape.receptors),
                 });
         }
         let of = |shape: &LatticeShape| &receptors[&std::ptr::from_ref(shape)];
         let lattice_instances: Vec<LatticeInstance> = drawn
             .iter()
             .zip(shapes)
-            .map(|(instance, &shape)| shape.placed(&instance.matrix, &of(shape).voting))
+            .map(|(instance, &shape)| LatticeInstance {
+                matrix: &instance.matrix,
+                studs: &shape.studs,
+                receptors: &of(shape).voting,
+                bounds_min: shape.bounds[0],
+                bounds_max: shape.bounds[1],
+            })
             .collect();
         let seating_instances: Vec<LatticeInstance> = lattice_instances
             .iter()
@@ -553,16 +650,11 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 matrix: &instance.matrix,
                 color: instance.color,
                 part: slot,
-                studs: &self.parts.studs[slot],
+                studs: &self.studs[slot],
             })
             .collect();
         let seats = ReceptorSeats::of(&seating_instances);
-        let field = StudField::new(
-            &cover_instances,
-            &self.parts.solids,
-            self.parts.stud_shape,
-            &seats,
-        );
+        let field = StudField::new(&cover_instances, &self.solids, self.stud_shape, &seats);
         Ok(seat_by(&lattice_instances, phases, &field))
     }
 
@@ -574,7 +666,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         let mut total = 0;
         for (instance, shape) in drawn.iter().zip(shapes) {
             let slot = self.slot(&instance.part)?;
-            let standard = self.parts.studs[slot].len();
+            let standard = self.studs[slot].len();
             if standard != shape.studs.len() {
                 return Err(BakeError::StudCount {
                     part: instance.part.clone(),
@@ -596,12 +688,33 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         self.cover_resting_on(drawn, lattice, None, shard)
     }
 
+    fn own_seating(
+        &mut self,
+        drawn: &[ModelInstance],
+        frame: &ModelLattice,
+    ) -> Option<(f64, bool)> {
+        let shapes = drawn
+            .iter()
+            .map(|instance| self.lattice_shape(&instance.part))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        let refs: Vec<&LatticeShape> = shapes.iter().collect();
+        let seated = self.seated(drawn, &refs).ok()?;
+        seated
+            .seating
+            .lattice
+            .ok()
+            .filter(|lattice| !lattice.framed)
+            .filter(|lattice| on_frame_plates(lattice.phase_layer_y, frame.phase_layer_y))
+            .map(|lattice| (lattice.phase_layer_y, lattice.seats_at_underside))
+    }
+
     pub fn underside(&mut self, drawn: &[ModelInstance]) -> Result<f64, BakeError> {
         let slots = self.slots(drawn)?;
         Ok(drawn
             .iter()
             .zip(&slots)
-            .map(|(instance, &slot)| self.parts.solids[slot].lowest_y(&instance.matrix))
+            .map(|(instance, &slot)| self.solids[slot].lowest_y(&instance.matrix))
             .fold(f64::INFINITY, f64::min))
     }
 
@@ -612,6 +725,9 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         underside: Option<f64>,
         shard: CoverShard,
     ) -> Result<ModelCover, BakeError> {
+        let own = lattice
+            .filter(|lattice| lattice.framed)
+            .and_then(|frame| self.own_seating(drawn, frame));
         let slots = self.slots(drawn)?;
         let instances: Vec<CoverInstance> = drawn
             .iter()
@@ -620,28 +736,29 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                 matrix: &instance.matrix,
                 color: instance.color,
                 part: slot,
-                studs: &self.parts.studs[slot],
+                studs: &self.studs[slot],
             })
             .collect();
         let model = CoverModel {
             instances: &instances,
-            solids: &self.parts.solids,
-            opacity: &self.parts.opacity,
-            stud: self.parts.stud_shape,
+            solids: &self.solids,
+            opacity: &self.opacity,
+            stud: self.stud_shape,
         };
         model_cover_resting_on(
             &model,
             lattice.map(|lattice| CellLattice {
                 phase: lattice.phase,
-                layer_y: lattice.phase_layer_y,
+                layer_y: own.map_or(lattice.phase_layer_y, |own| own.0),
                 framed: lattice.framed,
                 base_studs: lattice.base_studs,
-                seats_at_underside: lattice.seats_at_underside,
+                seats_at_underside: own.map_or(lattice.seats_at_underside, |own| own.1),
+                own_floor: own.is_some(),
             }),
             underside,
             shard,
-            self.parts.table_depth,
-            &mut self.parts.probes,
+            self.table_depth,
+            &mut self.probes,
         )
         .map_err(|refused| match refused {
             ModelTooLarge::Cells { cells, x, z } => BakeError::Cover {
@@ -663,17 +780,16 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     ) -> Result<Vec<Vehicle>, VehiclesError> {
         let slots = self.slots(drawn)?;
         let mut stud_solids: HashMap<&str, PartSolid> = HashMap::new();
-        for name in &self.parts.options.stud_primitives {
+        for name in &self.options.stud_primitives {
             let mesh = self
-                .parts
                 .stud_meshes
                 .mesh(name)
                 .ok_or_else(|| BakeError::StudPrimitiveEmpty { name: name.clone() })?;
             stud_solids.insert(name, PartSolid::from_mesh(mesh));
         }
-        let surfaces = (0..self.parts.sources.len())
+        let surfaces = (0..self.sources.len())
             .map(|slot| {
-                let studs = self.parts.sources[slot]
+                let studs = self.sources[slot]
                     .studs()
                     .iter()
                     .map(|stud| {
@@ -686,7 +802,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
                     })
                     .collect::<Result<_, _>>()?;
                 Ok(PartSurface {
-                    body: &self.parts.solids[slot],
+                    body: &self.solids[slot],
                     studs,
                 })
             })
@@ -694,7 +810,7 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         let placed: Vec<&PartSurface> = slots.iter().map(|&slot| &surfaces[slot]).collect();
         let gear = RunningGear {
             rails,
-            stud_primitives: &self.parts.options.stud_primitives,
+            stud_primitives: &self.options.stud_primitives,
         };
         let known = self.records.map(known_parts).unwrap_or_default();
         Ok(detect_vehicles(
@@ -717,15 +833,15 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             .iter()
             .zip(&slots)
             .map(|(instance, &slot)| GlyphInstance {
-                mesh: self.parts.sources[slot].mesh(),
-                studs: self.parts.sources[slot].studs(),
+                mesh: self.sources[slot].mesh(),
+                studs: self.sources[slot].studs(),
                 color: instance.color,
                 matrix: &instance.matrix,
             })
             .collect();
         GlyphBaker::new(
-            &self.parts.stud_meshes,
-            &self.parts.colours.with_file_colours(file_colours),
+            &self.stud_meshes,
+            &self.colours.with_file_colours(file_colours),
         )
         .model(&instances)
         .map_err(BakeError::Glyph)
@@ -733,8 +849,8 @@ impl<'a, L: Library> ModelBaker<'a, L> {
 
     pub fn part_glyph(&mut self, reference: &str) -> Result<Glyph, BakeError> {
         let slot = self.slot(reference)?;
-        let source = &self.parts.sources[slot];
-        GlyphBaker::new(&self.parts.stud_meshes, &self.parts.colours)
+        let source = &self.sources[slot];
+        GlyphBaker::new(&self.stud_meshes, &self.colours)
             .part(source.mesh(), source.studs())
             .map_err(BakeError::Glyph)
     }
@@ -752,12 +868,12 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             .iter()
             .zip(&slots)
             .map(|(instance, &slot)| VoxelPart {
-                mesh: self.parts.sources[slot].mesh(),
+                mesh: self.sources[slot].mesh(),
                 color: instance.color,
                 matrix: &instance.matrix,
             })
             .collect();
-        match voxelize(&parts, lattice, &self.parts.colours.translucent_codes()) {
+        match voxelize(&parts, lattice, &self.colours.translucent_codes()) {
             Ok(grid) => Ok(FarVoxels::Grid(grid)),
             Err(reason @ VoxelError::FractionalPhaseLayer(_)) => Ok(FarVoxels::Omitted(reason)),
             Err(error) => Err(BakeError::Voxel(error)),
@@ -780,6 +896,15 @@ pub fn translated(drawn: &[ModelInstance], offset: [f64; 2]) -> Vec<ModelInstanc
             moved
         })
         .collect()
+}
+
+const PLATE_SIXTEENTHS: i64 = (PLATE_LDU * SIXTEENTHS_PER_LDU) as i64;
+
+fn on_frame_plates(own_layer_y: f64, frame_layer_y: f64) -> bool {
+    match (sixteenths(own_layer_y), sixteenths(frame_layer_y)) {
+        (Some(own), Some(frame)) => (own - frame).rem_euclid(PLATE_SIXTEENTHS) == 0,
+        _ => false,
+    }
 }
 
 #[derive(Debug)]

@@ -3,14 +3,11 @@ use std::ops::Range;
 
 use serde_json::{json, Value};
 
-use brick_connect::column;
-use brick_geom::segment::segment_distance;
 use brick_ldraw::flatten::{ReferenceSpan, Triangle, VisitedFile};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, sixteenths, IDENTIFY_LDU};
 use brick_math::trig::{cos, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::vec3::{norm, origin};
 
 pub const STEPS_PER_LDU: i32 = SIXTEENTHS_PER_LDU;
 const UNBOUNDED_STEPS: i32 = 1 << 20;
@@ -203,8 +200,20 @@ fn steps_down(r: f64) -> i32 {
     stepped(r, f64::floor)
 }
 
+fn column(m: &Affine, c: usize) -> Vec3 {
+    [m.m[c], m.m[4 + c], m.m[8 + c]]
+}
+
+fn origin(m: &Affine) -> Vec3 {
+    [m.m[3], m.m[7], m.m[11]]
+}
+
+fn length(v: Vec3) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
 fn unit_axis(v: Vec3) -> Option<(usize, i32)> {
-    let l = norm(v);
+    let l = length(v);
     if l == 0.0 {
         return None;
     }
@@ -286,7 +295,7 @@ fn segments(path: &str) -> f64 {
 fn sagitta(span: &ReferenceSpan, triangles: &[Triangle]) -> f64 {
     let o = origin(&span.matrix);
     let y = column(&span.matrix, 1);
-    let l = norm(y);
+    let l = length(y);
     if l == 0.0 {
         return 0.0;
     }
@@ -300,7 +309,7 @@ fn sagitta(span: &ReferenceSpan, triangles: &[Triangle]) -> f64 {
             d[1] - along * y[1],
             d[2] - along * y[2],
         ];
-        reach = reach.max(norm(off));
+        reach = reach.max(length(off));
     }
     reach * (1.0 - cos(PI / segments(&span.path)))
 }
@@ -340,9 +349,9 @@ fn cylinder(span: &ReferenceSpan, triangles: &[Triangle], line: Line) -> Option<
     }
     let x = column(&span.matrix, 0);
     let z = column(&span.matrix, 2);
-    let radius = norm(x);
+    let radius = length(x);
     let round =
-        identifies(norm(z) - radius) && identifies(x[line.axis]) && identifies(z[line.axis]);
+        identifies(length(z) - radius) && identifies(x[line.axis]) && identifies(z[line.axis]);
     if !round || span.triangles.is_empty() {
         return None;
     }
@@ -401,6 +410,17 @@ fn slab(triangle: &Triangle, axis: usize, bin: i32) -> Option<Vec<Vec3>> {
     (piece.len() >= 3 && max - min > DEGENERATE_LDU).then_some(piece)
 }
 
+fn segment_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let span = d[0] * d[0] + d[1] * d[1];
+    let t = if span == 0.0 {
+        0.0
+    } else {
+        (-(a[0] * d[0] + a[1] * d[1]) / span).clamp(0.0, 1.0)
+    };
+    planar_length(a[0] + d[0] * t, a[1] + d[1] * t)
+}
+
 fn polygon_distance(points: &[Vec3], line: Line) -> f64 {
     let [a, b] = others(line.axis);
     let flat: Vec<[f64; 2]> = points
@@ -408,17 +428,23 @@ fn polygon_distance(points: &[Vec3], line: Line) -> f64 {
         .map(|p| [p[a] - f64::from(line.at[0]), p[b] - f64::from(line.at[1])])
         .collect();
     let mut nearest = f64::INFINITY;
-    let mut area = 0.0_f64;
     let mut positive = false;
     let mut negative = false;
     for (i, p) in flat.iter().enumerate() {
         let q = flat[(i + 1) % flat.len()];
         nearest = nearest.min(segment_distance(*p, q));
         let cross = p[0] * q[1] - p[1] * q[0];
-        area += cross;
         positive |= cross > DEGENERATE_LDU;
         negative |= cross < -DEGENERATE_LDU;
     }
+    let area: f64 = flat
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let q = flat[(i + 1) % flat.len()];
+            p[0] * q[1] - p[1] * q[0]
+        })
+        .sum();
     if area.abs() > DEGENERATE_LDU && positive != negative {
         0.0
     } else {

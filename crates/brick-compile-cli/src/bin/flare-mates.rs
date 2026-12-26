@@ -14,8 +14,8 @@ use brick_extract::{
 };
 use brick_ldraw::library::{resolve_reference, Lod};
 use brick_ldraw::model::{bake_model_with, official_reference, BakeOptions};
+use brick_math::affine::Vec3;
 use brick_math::identify::{identifies, IDENTIFY_LDU};
-use brick_math::vec3::{dot, sub};
 use serde_json::{json, Value};
 
 const COAXIAL_LDU: f64 = 0.01;
@@ -25,6 +25,14 @@ const ANTIPARALLEL: f64 = 1e-6;
 enum Rule {
     FlaresNeverMate,
     Proposed,
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
 fn is_flare(code: u8) -> bool {

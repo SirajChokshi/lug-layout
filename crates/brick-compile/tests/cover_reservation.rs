@@ -1,8 +1,8 @@
 mod common;
-#[path = "support/geometry.rs"]
-mod geometry;
 
 use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
 
 use brick_compile::bake::{BakeError, LatticeShape, ModelBaker, PartSpan};
 use brick_compile::{compile_part, CompileError, CompileOptions};
@@ -12,7 +12,6 @@ use brick_math::affine::Affine;
 use brick_math::units;
 use brick_solid::cover::{CellsCause, CellsTooLarge, CoverShard};
 use common::{fixture_library, MemoryLibrary};
-use geometry::table_depth;
 
 const CA: &str = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt";
 const STUD_LDU: f64 = units::STUD_LDU as f64;
@@ -42,6 +41,17 @@ fn refused(side: f64, cause: CellsCause) -> Result<(), CompileError> {
             cause,
         },
     })
+}
+
+fn table_depth() -> f64 {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/verified-facts/geometry.json");
+    let geometry: serde_json::Value =
+        serde_json::from_slice(&fs::read(path).expect("geometry facts are readable"))
+            .expect("geometry facts are JSON");
+    geometry["tablePlane"]["depthBelowTopLdu"]
+        .as_f64()
+        .expect("geometry facts record the table plane depth")
 }
 
 fn stud_cells(power: i32) -> f64 {

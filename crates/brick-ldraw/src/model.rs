@@ -10,7 +10,7 @@ use crate::ldcad_path::{
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
-use brick_math::affine::{Affine, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
+use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 pub const MAX_SUBMODEL_DEPTH: usize = 32;
@@ -373,6 +373,7 @@ pub struct BakedModel {
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
     pub damaged_lines: Vec<usize>,
+    pub loose_faces: Vec<LooseFace>,
     pub file_colours: Vec<FileColour>,
     pub authored_identification: Option<AuthoredIdentification>,
     pub lsynth: LsynthGroups,
@@ -386,6 +387,12 @@ pub struct FileColour {
     pub colour: Colour,
     pub drawn_as: u32,
     pub instances: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LooseFace {
+    pub color: u32,
+    pub points: Vec<Vec3>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -573,6 +580,18 @@ impl Section {
             .any(|line| matches!(line, Line::Triangle { .. } | Line::Quad { .. }))
     }
 
+    fn draws_anything(&self) -> bool {
+        self.lines.iter().any(|line| {
+            matches!(
+                line,
+                Line::Subfile { .. }
+                    | Line::Edge { .. }
+                    | Line::Triangle { .. }
+                    | Line::Quad { .. }
+            )
+        })
+    }
+
     fn is_part(&self) -> bool {
         if self.flexible {
             return true;
@@ -602,7 +621,7 @@ impl Section {
 
 fn main_section(sections: &[Section]) -> usize {
     match sections {
-        [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws() => 1,
+        [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws_anything() => 1,
         _ => 0,
     }
 }
@@ -711,7 +730,7 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
         .zip(&bodies)
         .zip(first_lines)
         .map(|((name, body), first_line)| {
-            let file = ldraw::parse_model(body);
+            let file = ldraw::parse(body);
             let ldcad_path = LdcadPath::read(body, |raw| {
                 file.source_lines.partition_point(|&line| line < raw)
             });
@@ -1186,6 +1205,7 @@ fn bake_identified(
         inline_parts,
         reached,
         loose,
+        mut loose_faces,
         authored,
         colour_uses,
         session_paints,
@@ -1231,6 +1251,11 @@ fn bake_identified(
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
     }
+    for face in &mut loose_faces {
+        for point in &mut face.points {
+            *point = Affine::LDRAW_TO_Y_UP.apply(*point).map(|v| v + 0.0);
+        }
+    }
     for submodel in &mut submodels {
         submodel.matrix = y_up(&submodel.matrix);
     }
@@ -1260,6 +1285,7 @@ fn bake_identified(
                 }
             })
             .collect(),
+        loose_faces,
         file_colours,
         authored_identification: authored,
         lsynth,
@@ -1375,6 +1401,7 @@ struct WalkOutput<'a> {
     inline_parts: BTreeMap<String, String>,
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
+    loose_faces: Vec<LooseFace>,
     authored: Option<AuthoredIdentification>,
     colour_uses: BTreeMap<DefinitionAt, usize>,
     session_paints: Vec<(usize, DefinitionAt)>,
@@ -1705,7 +1732,9 @@ fn walk(
     open: &mut Vec<usize>,
     out: &mut WalkOutput,
 ) -> Result<(), ModelError> {
-    let current = &model.sections[section];
+    let Some(current) = model.sections.get(section) else {
+        return Ok(());
+    };
     out.reached.insert(section);
     if let Some(path) = &current.path {
         let official = official_reference(&model.names[section]);
@@ -1749,6 +1778,20 @@ fn walk(
             reference,
         } = line
         else {
+            let face = match line {
+                Line::Triangle { color, points } => Some((*color, points.to_vec())),
+                Line::Quad { color, points } => Some((*color, points.to_vec())),
+                _ => None,
+            };
+            if let Some((color, points)) = face {
+                out.loose_faces.push(LooseFace {
+                    color: out.paint(model, color, inherited).code,
+                    points: points
+                        .into_iter()
+                        .map(|point| matrix.apply(point))
+                        .collect(),
+                });
+            }
             continue;
         };
         while let Some((index, definition)) =
@@ -1936,7 +1979,9 @@ fn walk_uses(
     open: &mut Vec<usize>,
     out: &mut PartUses,
 ) -> Result<(), ModelError> {
-    let current = &model.sections[section];
+    let Some(current) = model.sections.get(section) else {
+        return Ok(());
+    };
     model.open(open, section)?;
     let authored = current.path.as_ref().map_or(current.lines.len(), |path| {
         current.lines.len()
@@ -2058,21 +2103,6 @@ mod tests {
                 ("3001.dat", Some("9999-1 - 3001.dat")),
             ]
         );
-    }
-
-    #[test]
-    fn a_part_placed_at_a_number_that_is_not_finite_is_a_damaged_line() {
-        for number in ["nan", "inf", "1e999"] {
-            let lost = format!("1 4 {number} 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
-            assert_eq!(
-                bake_model(&lost).unwrap_err(),
-                ModelError::DamagedLines { count: 1 }
-            );
-            let kept =
-                bake_model(&format!("{lost}1 4 20 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n")).unwrap();
-            let parts: Vec<&str> = kept.instances.iter().map(|i| i.part.as_str()).collect();
-            assert_eq!(parts, ["3003.dat"]);
-        }
     }
 
     #[test]
@@ -2753,6 +2783,17 @@ mod tests {
     }
 
     #[test]
+    fn submodels_that_place_each_other_are_refused_naming_the_loop_by_file() {
+        let refused = bake_model(&files_placing_each_other())
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+        assert_eq!(
+            refused,
+            Err("submodels refer to each other in a loop: left.ldr → right.ldr → left.ldr".into())
+        );
+    }
+
+    #[test]
     fn a_submodel_placed_from_two_branches_is_no_loop() {
         let source = [
             placing("main.ldr", &["a.ldr", "b.ldr"]),
@@ -2828,6 +2869,12 @@ mod tests {
             })
         );
         assert_eq!(model_part_uses(&source).err(), bake_model(&source).err());
+    }
+
+    #[test]
+    fn a_submodel_included_twice_on_different_branches_is_no_loop() {
+        let source = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n1 16 40 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n0 FILE b.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n";
+        assert_eq!(bake_model(source).map(|baked| baked.instances.len()), Ok(2));
     }
 
     #[test]

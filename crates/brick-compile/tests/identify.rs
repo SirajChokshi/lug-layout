@@ -1,18 +1,15 @@
-#[path = "support/memory_library.rs"]
-mod memory_library;
-
+use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use brick_compile::compile::rolling_mode_from_studs;
 use brick_compile::{compile_part, CompileOptions};
 use brick_extract::TechnicPrimitives;
-use brick_ldraw::Lod;
+use brick_ldraw::{Library, Lod};
 use brick_math::exact::ExactRational;
 use brick_math::identify::{decimal_sixteenths, identifies, sixteenths, BeyondExactRange};
 use brick_math::trig::{cos, sin};
 use brick_math::units::SIXTEENTHS_PER_LDU;
 use brick_solid::coaxial::{BandStep, RollingSurface};
-use memory_library::MemoryLibrary;
 
 const STANDARD_FACETS: usize = 16;
 const LOW_FACETS: usize = 8;
@@ -21,6 +18,14 @@ const BEYOND_TEN_MILLIONTHS: i128 = 5_020;
 const SIXTEENTH_TEN_MILLIONTHS: i128 =
     10_i128.pow(TEN_MILLIONTHS_SCALE) / SIXTEENTHS_PER_LDU as i128;
 const TEN_MILLIONTHS_SCALE: u32 = 7;
+
+struct MemoryLibrary(HashMap<String, String>);
+
+impl Library for MemoryLibrary {
+    fn source(&self, path: &str) -> Option<&str> {
+        self.0.get(path).map(String::as_str)
+    }
+}
 
 fn band_along_y(x: f64, z: f64, from: f64, to: f64, radii: [f64; 2], facets: usize) -> String {
     let [from_radius, to_radius] = radii;

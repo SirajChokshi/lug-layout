@@ -127,7 +127,12 @@ fn a_male_over_an_open_receptor_is_patched_female_and_cannot_be_recorded_as_a_re
     patched
         .part("hollow", HOLLOW, MALE_UNDERSIDE)
         .manifest(json!([gender_entry("hollow")]), json!([]));
-    succeeds(&patched.run());
+    let output = patched.run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let text = patched.written("parts/hollow.dat");
     assert!(text.contains(&format!("0 !LDCAD SNAP_CLEAR\n{FEMALE_UNDERSIDE}\n")));
     assert!(!text.contains("[gender=M]"));
@@ -145,7 +150,12 @@ fn a_male_its_geometry_matches_is_refused_and_cannot_be_patched() {
     plugged
         .part("plugged", &format!("{HOLLOW}{PLUG}"), MALE_UNDERSIDE)
         .manifest(json!([]), json!([refusal("plugged")]));
-    succeeds(&plugged.run());
+    let output = plugged.run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let manifest: Value =
         serde_json::from_str(&plugged.written("manifest.json")).expect("manifest json");
     assert_eq!(
@@ -354,7 +364,12 @@ fn a_square_socket_off_its_measured_centre_is_patched_to_the_centre_its_walls_me
     scenario
         .part("socket", &socket(4.0, 16.0), SOCKET_OFF_CENTRE)
         .manifest(json!([position_entry("socket")]), json!([]));
-    succeeds(&scenario.run());
+    let output = scenario.run();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let text = scenario.written("parts/socket.dat");
     assert!(text.contains(&format!("0 !LDCAD SNAP_CLEAR\n{SOCKET_CENTRED}\n")));
     let manifest: Value =

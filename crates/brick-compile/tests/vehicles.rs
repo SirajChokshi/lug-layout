@@ -639,6 +639,7 @@ fn my_own_wheels_pushed_onto_my_own_axles_ride_the_rails_and_a_wheel_off_its_axl
                 .collect::<Vec<_>>(),
             vec![([End::Axle, End::Axle], 2)]
         );
+        assert_eq!(spun[0].rail_contacts.len(), read[0].rail_contacts.len());
     }
 }
 
@@ -717,16 +718,15 @@ fn bodies_articulated_on_turntable_trucks_run_as_a_chain_joined_where_they_share
     assert_eq!(drawn.len(), once.len());
 }
 
-const SEATED_TURNTABLE: &str = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
-
 #[test]
 fn a_shared_turntable_shifted_off_its_studs_does_not_join_the_bodies_it_sits_between() {
-    assert_eq!(MY_ARTICULATED_TRAIN.matches(SEATED_TURNTABLE).count(), 1);
+    let seated = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    assert_eq!(MY_ARTICULATED_TRAIN.matches(seated).count(), 1);
     for shifted in [
         "1 7 -260 -71 4 1 0 0 0 1 0 0 0 1 3680c01.dat",
         "1 7 -256 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat",
     ] {
-        match refusal(&MY_ARTICULATED_TRAIN.replace(SEATED_TURNTABLE, shifted)) {
+        match refusal(&MY_ARTICULATED_TRAIN.replace(seated, shifted)) {
             VehicleError::Misjoined { reason, miss } => {
                 assert_eq!(
                     *reason,
@@ -754,6 +754,8 @@ fn a_shared_turntable_shifted_off_its_studs_does_not_join_the_bodies_it_sits_bet
 #[test]
 fn a_shared_turntable_joins_the_bodies_it_sits_between_for_every_miss_up_to_the_dust_bound_and_none_beyond_whatever_its_print(
 ) {
+    let seated = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    assert_eq!(MY_ARTICULATED_TRAIN.matches(seated).count(), 1);
     let misses = [
         "0.05", "0.0625", "0.1", "0.125", "0.2", "0.25", "0.27", "0.2999", "0.3", "0.3001", "0.31",
         "0.3125", "0.35", "0.4", "0.5", "1", "4",
@@ -769,7 +771,7 @@ fn a_shared_turntable_joins_the_bodies_it_sits_between_for_every_miss_up_to_the_
     let joins = |x: &str, z: &str| {
         let line = format!("1 7 {x} -71 {z} 1 0 0 0 1 0 0 0 1 3680c01.dat");
         pipeline
-            .identified_vehicles(&MY_ARTICULATED_TRAIN.replace(SEATED_TURNTABLE, &line))
+            .identified_vehicles(&MY_ARTICULATED_TRAIN.replace(seated, &line))
             .is_ok_and(|vehicles| vehicles.len() == 3)
     };
     for direction in [1, -1] {
@@ -810,10 +812,12 @@ fn moved(whole: i64, direction: i64, miss: &str) -> String {
 
 #[test]
 fn a_refusal_names_the_running_gear_miss_that_blocks_it_not_a_smaller_miss_in_a_load() {
+    let seated = "1 7 -260 -71 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
     let a_plate_low = "1 7 -260 -70 0 1 0 0 0 1 0 0 0 1 3680c01.dat";
+    assert_eq!(MY_ARTICULATED_TRAIN.matches(seated).count(), 1);
     let loaded = format!(
         "0 FILE my-loaded-articulated-train.mpd\n{}1 4 0.416 0 0 1 0 0 0 1 0 0 0 1 my-turntable-load.ldr\n0 FILE my-turntable-load.ldr\n0 My turntable load\n1 4 -0.406 -87 0 1 0 0 0 1 0 0 0 1 3680c01.dat\n",
-        MY_ARTICULATED_TRAIN.replace(SEATED_TURNTABLE, a_plate_low)
+        MY_ARTICULATED_TRAIN.replace(seated, a_plate_low)
     );
     match Pipeline::new().identified_vehicles(&loaded) {
         Err(VehiclesError::Detection(VehicleError::Misjoined { miss, .. })) => {

@@ -1,12 +1,14 @@
 import {
   CONTRIBUTOR_ROSTER,
   EDITOR,
+  LAYER_SERVICE,
   mainThreadModules,
   TRAIN_PLAY,
   type EditorActionId,
   type EditorSnapshot,
   type IContributorRoster,
   type IEditor,
+  type ILayerService,
   type ItemSize,
   type PlaySnapshot,
   type ModelSelectionView,
@@ -42,6 +44,7 @@ function services(): {
   readonly editor: IEditor;
   readonly play: PlaySnapshot;
   readonly roster: IContributorRoster;
+  readonly layers: ILayerService;
 } {
   const container = new Container();
   container.load(
@@ -55,6 +58,7 @@ function services(): {
     editor: container.get(EDITOR),
     play: container.get(TRAIN_PLAY).snapshot(),
     roster: container.get(CONTRIBUTOR_ROSTER),
+    layers: container.get(LAYER_SERVICE),
   };
 }
 
@@ -75,6 +79,7 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
       movable: true,
       pivotStuds: { x: 0, z: 0 },
       labels: null,
+      layer: { kind: "one" as const, layer: 0 },
       size: studField(2, 4),
     },
     history: {
@@ -86,7 +91,6 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
       redoTitle: null,
       undoDepth: 1,
       redoDepth: 1,
-      began: "new",
     },
     catalog: [
       {
@@ -192,7 +196,7 @@ const DRAGGING = {
 };
 
 it("offers the selection panel's position, rotation and grouping only when the arrows could move the selection, not while a train runs, the world is read-only or a drag is in hand, and Group only for two or more parts or groups, Ungroup only for a group", () => {
-  const { editor, play, roster } = services();
+  const { editor, play, roster, layers } = services();
   const selecting = { ...editableSnapshot(editor), mode: "select" as const };
   const panel = (snapshot: EditorSnapshot, status: PlaySnapshot["status"]) =>
     createElement(SelectionPanel, {
@@ -200,6 +204,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
       snapshot,
       play: { ...play, status },
       roster,
+      layers,
       onEditorAction: () => {},
     });
 
@@ -232,6 +237,7 @@ it("offers the selection panel's position, rotation and grouping only when the a
       movable: true,
       pivotStuds: { x: 0, z: 0 },
       labels: null,
+      layer: { kind: "one" as const, layer: 0 },
       size: studField(2, 4),
     },
   };
@@ -298,13 +304,14 @@ it("offers the selection panel's position, rotation and grouping only when the a
 });
 
 function renderKitForm() {
-  const { editor, play, roster } = services();
+  const { editor, play, roster, layers } = services();
   render(
     createElement(SelectionPanel, {
       editor,
       snapshot: { ...editableSnapshot(editor), mode: "select" },
       play,
       roster,
+      layers,
       onEditorAction: () => {},
     }),
   );

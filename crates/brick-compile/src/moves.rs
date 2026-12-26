@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use brick_ldraw::exact_tree::normalized_reference;
 use brick_ldraw::ldraw;
 use brick_ldraw::library::Library;
 use brick_ldraw::model::{bake_model, BakedModel};
@@ -11,7 +12,7 @@ const PART_FOLDER: &str = "parts/";
 const PART_EXTENSION: &str = ".dat";
 
 pub fn part_name(reference: &str) -> String {
-    let name = ldraw::normalize_reference(reference);
+    let name = normalized_reference(reference);
     match name.strip_suffix(PART_EXTENSION) {
         Some(stem) => stem.to_string(),
         None => name,

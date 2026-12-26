@@ -65,6 +65,8 @@ jobs:
           set -euo pipefail
           gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > caches.json
           gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 --json number,headRefName,baseRefName > open.json
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs?created=%3E%3D$(date -u -d '24 hours ago' +%FT%TZ)&per_page=100" \
+            --jq '.workflow_runs[] | select(.status != "completed") | .head_branch' > unfinished.txt
           python3 - > doomed.tsv <<'PY'
           import json, os, re
           from datetime import datetime, timedelta, timezone
@@ -76,6 +78,8 @@ jobs:
           open_pulls = json.load(open("open.json"))
           open_prs = {p["number"] for p in open_pulls}
           live_branches = {f"refs/heads/{p[side]}" for p in open_pulls for side in ("headRefName", "baseRefName")}
+          unfinished = {f"refs/heads/{line}" for line in open("unfinished.txt").read().splitlines()}
+          unfinished |= {f"refs/pull/{p['number']}/merge" for p in open_pulls if f"refs/heads/{p['headRefName']}" in unfinished}
           quiet = datetime.now(timezone.utc) - timedelta(hours=int(os.environ["KEEP_MAIN_HOURS"]))
 
 
@@ -101,6 +105,8 @@ jobs:
               pull = PULL.match(ref)
               branch = not pull and ref != MAIN
               superseded = newest[(ref, family(key))] is not c
+              if ref != MAIN and ref in unfinished:
+                  continue
               if pull and int(pull.group(1)) not in open_prs:
                   why = "its pull request is closed"
               elif branch and family(key) != "part-bundle":

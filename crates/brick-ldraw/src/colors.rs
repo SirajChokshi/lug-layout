@@ -118,6 +118,14 @@ fn parsed_after<T: std::str::FromStr>(tokens: &[&str], key: &str) -> Option<T> {
     value_after(tokens, key).and_then(|value| value.parse().ok())
 }
 
+pub fn translucent_codes(colours: &[Colour]) -> HashSet<u32> {
+    colours
+        .iter()
+        .filter(|colour| colour.alpha < OPAQUE)
+        .map(|colour| colour.code)
+        .collect()
+}
+
 enum Edge {
     Rgb([u8; 3]),
     Code(u32),
@@ -235,6 +243,7 @@ pub fn parse_ldconfig(source: &str) -> Vec<Colour> {
         .collect()
 }
 
+const DIRECT_COLOUR: u32 = 0x0200_0000;
 const DIRECT_COLOUR_MASK: u32 = 0xff00_0000;
 const RGB_MASK: u32 = 0x00ff_ffff;
 
@@ -261,7 +270,7 @@ impl ColourValue {
                 + u32::from(OPAQUE) / 2)
                 / u32::from(OPAQUE)
         };
-        DIRECT_COLOUR_TAG | (channel(0) << 16) | (channel(1) << 8) | channel(2)
+        DIRECT_COLOUR | (channel(0) << 16) | (channel(1) << 8) | channel(2)
     }
 }
 
@@ -292,7 +301,7 @@ impl ColourTable {
     }
 
     pub fn value(&self, code: u32) -> Option<ColourValue> {
-        if code & DIRECT_COLOUR_MASK == DIRECT_COLOUR_TAG {
+        if code & DIRECT_COLOUR_MASK == DIRECT_COLOUR {
             let rgb = code & RGB_MASK;
             return Some(ColourValue {
                 rgb: [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8],

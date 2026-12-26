@@ -18,12 +18,24 @@ fn span_of(low: f64, high: f64) -> f64 {
 }
 
 impl DepthBands {
-    pub fn rising(
-        facets: Vec<u32>,
+    pub fn new(
+        mut facets: Vec<u32>,
         low_of: impl Fn(u32) -> f64,
         high_of: impl Fn(u32) -> f64,
     ) -> Self {
+        facets.sort_by(|&a, &b| low_of(a).total_cmp(&low_of(b)).then(a.cmp(&b)));
         let span = |facet: u32| span_of(low_of(facet), high_of(facet));
+        let Some(first) = facets.first().map(|&facet| span(facet)) else {
+            return DepthBands { bands: Vec::new() };
+        };
+        if facets.iter().all(|&facet| span(facet) == first) {
+            return DepthBands {
+                bands: vec![Band {
+                    span: first,
+                    facets,
+                }],
+            };
+        }
         let mut bands: Vec<Band> = Vec::new();
         for facet in facets {
             let wide = span(facet);

@@ -6,7 +6,6 @@ use brick_ldraw::flatten::{ReferenceSpan, Triangle};
 use brick_math::affine::Vec3;
 use brick_math::identify::{identifies, sixteenth, IDENTIFY_LDU};
 use brick_math::trig::{cos, sin};
-use brick_math::vec3::{cross, dot, normalized, sub};
 
 const DIRECTIONS: usize = 64;
 const ARMS: usize = 4;
@@ -37,8 +36,29 @@ pub enum BoreError {
     Unidentified,
 }
 
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 fn along(point: Vec3, direction: Vec3, distance: f64) -> Vec3 {
     [0, 1, 2].map(|k| point[k] + direction[k] * distance)
+}
+
+fn unit(v: Vec3) -> Vec3 {
+    let l = dot(v, v).sqrt();
+    v.map(|c| c / l)
 }
 
 fn across(direction: Vec3) -> (Vec3, Vec3) {
@@ -51,7 +71,7 @@ fn across(direction: Vec3) -> (Vec3, Vec3) {
                 .total_cmp(&dot(*b, direction).abs())
         })
         .unwrap_or(basis[0]);
-    let first = normalized(sub(seed, direction.map(|c| c * dot(seed, direction))));
+    let first = unit(sub(seed, direction.map(|c| c * dot(seed, direction))));
     (first, cross(direction, first))
 }
 

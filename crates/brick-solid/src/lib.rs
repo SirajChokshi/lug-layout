@@ -3,12 +3,11 @@
 mod band;
 pub mod coaxial;
 pub mod cover;
-pub mod disjoint;
 pub mod lattice;
 pub mod mesh;
 pub mod occlusion;
+pub mod part_facts;
 pub mod pose;
-mod ray;
 pub mod seat;
 pub mod stud_fit;
 pub mod surface;

@@ -6,9 +6,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use brick_compile_cli::{read_section_vocabulary, LazyLibrary};
-use brick_connect::{
-    column, mating_faces, Connector, Gender, MatingFace, SectionShape, Shape, Source,
-};
+use brick_connect::{mating_faces, Connector, Gender, MatingFace, SectionShape, Shape, Source};
 use brick_extract::{
     published_faces, ConnectorExtractor, CoveredFloor, InferredFeatures, Issue,
     PrimitiveConnectors, PrimitiveTable, ShadowSnaps, Uninferred, Withholding,
@@ -19,7 +17,6 @@ use brick_ldraw::model::{bake_model_with, official_reference, BakeOptions};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{self, identifies};
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::vec3::{dot, norm, normalized, origin, sub};
 use serde_json::{json, Value};
 
 const SAME_LDU: f64 = 0.01;
@@ -58,6 +55,31 @@ enum Feature {
 
 fn y_up_point(p: Vec3) -> Vec3 {
     [p[0], -p[1] + 0.0, -p[2] + 0.0]
+}
+
+fn column(m: &Affine, c: usize) -> Vec3 {
+    [m.m[c], m.m[4 + c], m.m[8 + c]]
+}
+
+fn translation(m: &Affine) -> Vec3 {
+    [m.m[3], m.m[7], m.m[11]]
+}
+
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn norm(a: Vec3) -> f64 {
+    dot(a, a).sqrt()
+}
+
+fn unit(a: Vec3) -> Vec3 {
+    let n = norm(a);
+    a.map(|c| c / n)
 }
 
 fn title_of(library: &LazyLibrary, path: &str) -> String {
@@ -127,7 +149,7 @@ fn poses(connector: &Connector) -> Vec<Pose> {
     let offsets = connector
         .grid
         .map_or_else(|| vec![[0.0; 3]], |g| g.offsets());
-    let axis = normalized(column(&connector.placement, 1));
+    let axis = unit(column(&connector.placement, 1));
     offsets
         .into_iter()
         .map(|o| Pose {
@@ -146,8 +168,8 @@ fn gender_of(connector: &Connector) -> Option<Gender> {
 }
 
 fn agrees(feature: Feature, at: &Affine, connectors: &[Connector]) -> bool {
-    let origin = y_up_point(origin(at));
-    let up = normalized(y_up_point(column(at, 1))).map(|c| -c);
+    let origin = y_up_point(translation(at));
+    let up = unit(y_up_point(column(at, 1))).map(|c| -c);
     connectors.iter().any(|connector| {
         let Shape::Cylinder { gender, .. } = &connector.shape else {
             return false;
@@ -170,8 +192,8 @@ fn agrees(feature: Feature, at: &Affine, connectors: &[Connector]) -> bool {
 }
 
 fn axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
-    let origin = y_up_point(origin(at));
-    let along = normalized(y_up_point(column(at, 1)));
+    let origin = y_up_point(translation(at));
+    let along = unit(y_up_point(column(at, 1)));
     faces.iter().any(|f| {
         let v = sub(f.origin, origin);
         f.sections.iter().any(|s| s.code == 1)
@@ -181,8 +203,8 @@ fn axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
 }
 
 fn inside_axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
-    let origin = y_up_point(origin(at));
-    let along = normalized(y_up_point(column(at, 1)));
+    let origin = y_up_point(translation(at));
+    let along = unit(y_up_point(column(at, 1)));
     faces.iter().any(|f| {
         let v = sub(origin, f.origin);
         let off_axis = norm(sub(v, f.axis.map(|c| c * dot(v, f.axis))));
@@ -194,8 +216,8 @@ fn inside_axle_connector(at: &Affine, faces: &[MatingFace]) -> bool {
 }
 
 fn on_tube_axis(at: &Affine, face: &MatingFace) -> bool {
-    let origin = y_up_point(origin(at));
-    let along = normalized(y_up_point(column(at, 1)));
+    let origin = y_up_point(translation(at));
+    let along = unit(y_up_point(column(at, 1)));
     let v = sub(face.origin, origin);
     face.gender == Gender::Female
         && dot(face.axis, along).abs() >= 1.0 - PARALLEL
@@ -204,6 +226,10 @@ fn on_tube_axis(at: &Affine, face: &MatingFace) -> bool {
 
 fn tube_receptor(at: &Affine, faces: &[MatingFace]) -> Option<Source> {
     faces.iter().find(|f| on_tube_axis(at, f)).map(|f| f.source)
+}
+
+fn sections_key(connector: &Connector) -> String {
+    shape_key(&connector.shape)
 }
 
 fn shape_key(shape: &Shape) -> String {
@@ -443,7 +469,7 @@ struct Worldly {
 fn to_world(matrix: &Affine, face: &MatingFace) -> (Vec3, Vec3) {
     let origin = matrix.apply(face.origin);
     let tip = matrix.apply([0, 1, 2].map(|k| face.origin[k] + face.axis[k]));
-    (origin, normalized(sub(tip, origin)))
+    (origin, unit(sub(tip, origin)))
 }
 
 fn omr_tube_check(
@@ -766,6 +792,14 @@ impl HeldTwice {
     }
 }
 
+#[derive(Default)]
+struct Tally {
+    parts: usize,
+    with_connectors: usize,
+    with_female: usize,
+    examples_without: Vec<String>,
+}
+
 fn table(rows: BTreeMap<String, usize>) -> Value {
     let mut rows: Vec<(String, usize)> = rows.into_iter().collect();
     rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -846,7 +880,7 @@ fn run() -> Result<(), String> {
             let held = faces_of(&extraction.connectors, None);
             let mut anchors: Vec<Vec3> = Vec::new();
             for connector in &opened.off_lattice {
-                let anchor = origin(&connector.placement);
+                let anchor = translation(&connector.placement);
                 if anchors.iter().any(|a| norm(sub(*a, anchor)) <= SAME_LDU) {
                     continue;
                 }
@@ -868,7 +902,7 @@ fn run() -> Result<(), String> {
                         "anchor": anchor,
                         "face": face.origin,
                         "axis": face.axis,
-                        "connector": shape_key(&connector.shape),
+                        "connector": sections_key(connector),
                         "tier1": holder(Some(Source::Shadow)),
                         "anyTier": holder(None),
                     }));
@@ -958,6 +992,7 @@ fn run() -> Result<(), String> {
     let mut issue_examples: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut checks: BTreeMap<&str, [usize; 2]> = BTreeMap::new();
     let mut misses: Vec<Value> = Vec::new();
+    let mut tallies: BTreeMap<&str, Tally> = BTreeMap::new();
     let mut completed: Vec<Value> = Vec::new();
     let mut completed_count = 0usize;
     let mut cross = [0usize; 2];
@@ -1036,8 +1071,8 @@ fn run() -> Result<(), String> {
                         "part": part,
                         "title": title,
                         "tier": source_key(connector.source),
-                        "connector": shape_key(&connector.shape),
-                        "at": origin(&connector.placement),
+                        "connector": sections_key(connector),
+                        "at": translation(&connector.placement),
                     }));
                 }
             }
@@ -1061,7 +1096,7 @@ fn run() -> Result<(), String> {
                 ))
                 .or_default() += n;
             if connector.source == Source::Primitive {
-                *tier2_shapes.entry(shape_key(&connector.shape)).or_default() += n;
+                *tier2_shapes.entry(sections_key(connector)).or_default() += n;
             }
         }
         for issue in &extraction.issues {
@@ -1087,6 +1122,18 @@ fn run() -> Result<(), String> {
             if examples.len() < EXAMPLES && !examples.contains(part) {
                 examples.push(part.clone());
             }
+        }
+        let tally = tallies.entry(category(&title)).or_default();
+        tally.parts += 1;
+        tally.with_connectors += usize::from(!extraction.connectors.is_empty());
+        tally.with_female += usize::from(
+            extraction
+                .connectors
+                .iter()
+                .any(|c| gender_of(c) == Some(Gender::Female)),
+        );
+        if extraction.connectors.is_empty() && tally.examples_without.len() < EXAMPLES {
+            tally.examples_without.push(part.clone());
         }
         let started_tier4 = Instant::now();
         let inference = tier4_alone.infer(&path);
@@ -1320,7 +1367,7 @@ fn run() -> Result<(), String> {
                         "part": part,
                         "title": title,
                         "tube": primitive,
-                        "at": y_up_point(origin(&at)),
+                        "at": y_up_point(translation(&at)),
                     }));
                 }
                 continue;
@@ -1339,7 +1386,7 @@ fn run() -> Result<(), String> {
                     "part": part,
                     "title": title,
                     "primitive": primitive,
-                    "at": y_up_point(origin(&at)),
+                    "at": y_up_point(translation(&at)),
                     "curated": extraction.curated,
                 }));
             }
@@ -1379,8 +1426,8 @@ fn run() -> Result<(), String> {
                     cross_misses.push(json!({
                         "part": part,
                         "title": title,
-                        "tier2": shape_key(&candidate.shape),
-                        "at": origin(&candidate.placement),
+                        "tier2": sections_key(candidate),
+                        "at": translation(&candidate.placement),
                     }));
                 }
             }
@@ -1489,6 +1536,13 @@ fn run() -> Result<(), String> {
         },
         "checks": checks.iter().map(|(k, v)| json!({ "check": k, "features": v[0], "agree": v[1] })).collect::<Vec<_>>(),
         "checkMisses": misses,
+        "byCategory": tallies.iter().map(|(k, t)| json!({
+            "category": k,
+            "parts": t.parts,
+            "withConnectors": t.with_connectors,
+            "withFemale": t.with_female,
+            "examplesWithout": t.examples_without,
+        })).collect::<Vec<_>>(),
         "issues": table(by_issue),
         "issueExamples": issue_examples,
         "timingMs": {

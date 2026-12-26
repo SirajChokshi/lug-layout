@@ -68,6 +68,38 @@ mod tests {
     use brick_ldraw::model::{bake_model, bake_model_with, BakeOptions, Carry};
 
     #[test]
+    fn a_file_that_draws_nothing_says_whether_it_is_empty_not_ldraw_or_only_comments() {
+        let refused = [
+            "",
+            " \n\n",
+            "Milk 2L\nEggs\n",
+            "\u{1}\u{7f}garbage\n",
+            "0 a model of nothing\n0 Author: me\n",
+            "0 FILE main.ldr\n0 Name: main.ldr\n",
+            "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 grid.ldr\n0 FILE grid.ldr\n0 // a layer not drawn yet\n",
+        ]
+        .map(|source| {
+            bake_model(source)
+                .err()
+                .and_then(|error| model_reason(&error))
+                .map(|reason| reason.code().to_string())
+        });
+        assert_eq!(
+            refused,
+            [
+                "core:empty-file",
+                "core:empty-file",
+                "core:not-ldraw",
+                "core:not-ldraw",
+                "core:no-parts",
+                "core:no-parts",
+                "core:no-parts",
+            ]
+            .map(|code| Some(code.to_string()))
+        );
+    }
+
+    #[test]
     fn a_file_that_draws_nothing_is_refused_for_damaged_lines_first_then_for_lines_that_are_not_ldraw_then_as_comments_only(
     ) {
         let refused = [
@@ -77,11 +109,6 @@ mod tests {
             "0 Shopping\nMilk 2L\nEggs\n",
             "Milk 2L\nEggs\n",
             "0 a model of nothing\n0 Author: me\n",
-            "",
-            " \n\n",
-            "\u{1}\u{7f}garbage\n",
-            "0 FILE main.ldr\n0 Name: main.ldr\n",
-            "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 grid.ldr\n0 FILE grid.ldr\n0 // a layer not drawn yet\n",
         ]
         .map(|source| {
             bake_model(source)
@@ -98,12 +125,25 @@ mod tests {
                 Some(("core:not-ldraw".to_string(), Some(2))),
                 Some(("core:not-ldraw".to_string(), Some(2))),
                 Some(("core:no-parts".to_string(), None)),
-                Some(("core:empty-file".to_string(), None)),
-                Some(("core:empty-file".to_string(), None)),
-                Some(("core:not-ldraw".to_string(), Some(1))),
-                Some(("core:no-parts".to_string(), None)),
-                Some(("core:no-parts".to_string(), None)),
             ]
+        );
+    }
+
+    #[test]
+    fn submodels_that_include_each_other_are_named_in_the_order_they_loop() {
+        let source = "0 FILE main.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n0 FILE a.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 b.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE b.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 a.ldr\n";
+        let reason = bake_model(source)
+            .err()
+            .and_then(|error| model_reason(&error));
+        let named: Option<Vec<&str>> = reason
+            .as_ref()
+            .map(|reason| reason.subjects().iter().filter_map(Subject::name).collect());
+        assert_eq!(
+            (reason.as_ref().map(|r| r.code().to_string()), named),
+            (
+                Some("core:submodel-loop".to_string()),
+                Some(vec!["a.ldr", "b.ldr"])
+            )
         );
     }
 

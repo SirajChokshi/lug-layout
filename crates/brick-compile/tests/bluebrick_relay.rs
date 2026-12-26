@@ -1,6 +1,3 @@
-#[path = "support/bluebrick_map.rs"]
-mod bluebrick_map;
-
 use std::fs;
 use std::path::PathBuf;
 
@@ -18,15 +15,19 @@ use brick_math::zeta16::{
 };
 use serde_json::Value;
 
-use bluebrick_map::{map_bytes, Drawn, DrawnLink};
-
 const STUD_LDU: f64 = units::STUD_LDU as f64;
 const DEGREES_PER_STEP: f64 = 22.5;
 const STRAIGHT: usize = 0;
 const CURVE: usize = 1;
 const NINE_VOLT: [&str; 2] = ["ldraw:74746", "ldraw:74747"];
+const LAYER_ID: u64 = 9000;
+const FIRST_CONNECTION_ID: u64 = 1000;
+const BLACK: &str = "<IsKnownColor>true</IsKnownColor><Name>Black</Name>";
 const HALF_STUD_DIAGONAL: f64 = std::f64::consts::FRAC_1_SQRT_2;
 const WRITTEN_DECIMAL_SLACK_STUDS: f64 = 0.001;
+
+type End = (usize, usize);
+type DrawnLink = (End, End);
 
 fn catalog_piece(id: &str) -> TrackPieceRecord {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -126,6 +127,18 @@ fn drawn_box_centre(piece: &TrackPieceRecord, steps: f64) -> PlaneStuds {
     }
 }
 
+struct Drawn {
+    part: &'static str,
+    centre: PlaneStuds,
+    size: [f64; 2],
+    orientation: String,
+    altitude: &'static str,
+}
+
+fn written(value: f64) -> String {
+    format!("{value:.4}")
+}
+
 fn drawn_track(piece: &TrackPieceRecord, pose: &Pose16, offset: PlaneStuds) -> Drawn {
     let origin = to_studs(&pose.position);
     let middle = drawn_box_centre(piece, pose.heading as f64);
@@ -139,6 +152,68 @@ fn drawn_track(piece: &TrackPieceRecord, pose: &Pose16, offset: PlaneStuds) -> D
         orientation: (pose.heading as f64 * DEGREES_PER_STEP).to_string(),
         altitude: "0",
     }
+}
+
+fn connection_id(brick: usize, end: usize) -> u64 {
+    FIRST_CONNECTION_ID + 2 * brick as u64 + end as u64
+}
+
+fn map_bytes(bricks: &[Drawn], links: &[DrawnLink]) -> Vec<u8> {
+    let linked = |brick: usize, end: usize| {
+        links.iter().find_map(|&(a, b)| {
+            if a == (brick, end) {
+                Some(connection_id(b.0, b.1))
+            } else if b == (brick, end) {
+                Some(connection_id(a.0, a.1))
+            } else {
+                None
+            }
+        })
+    };
+    let xml: String = bricks
+        .iter()
+        .enumerate()
+        .map(|(i, brick)| {
+            let ends = links
+                .iter()
+                .flat_map(|&(a, b)| [a, b])
+                .filter(|&(owner, _)| owner == i)
+                .map(|(_, end)| end + 1)
+                .max()
+                .unwrap_or(0);
+            let connections: String = (0..ends)
+                .map(|end| {
+                    let to = linked(i, end).map(|id| id.to_string()).unwrap_or_default();
+                    format!(
+                        "<Connexion id=\"{}\"><LinkedTo>{to}</LinkedTo></Connexion>",
+                        connection_id(i, end)
+                    )
+                })
+                .collect();
+            format!(
+                "<Brick id=\"{}\"><DisplayArea><X>{}</X><Y>{}</Y><Width>{}</Width><Height>{}</Height></DisplayArea>\
+                 <MyGroup /><PartNumber>{}</PartNumber><Orientation>{}</Orientation>\
+                 <ActiveConnectionPointIndex>0</ActiveConnectionPointIndex><Altitude>{}</Altitude>\
+                 <Connexions count=\"{ends}\">{connections}</Connexions></Brick>",
+                i + 1,
+                written(brick.centre.x - brick.size[0] / 2.0),
+                written(brick.centre.z - brick.size[1] / 2.0),
+                brick.size[0],
+                brick.size[1],
+                brick.part,
+                brick.orientation,
+                brick.altitude,
+            )
+        })
+        .collect();
+    format!(
+        "<?xml version=\"1.0\"?><Map><Version>9</Version><Author>a</Author><LUG>l</LUG><Event>e</Event>\
+         <Date><Day>1</Day><Month>2</Month><Year>2003</Year></Date><Comment>c</Comment><Layers>\
+         <Layer type=\"brick\" id=\"{LAYER_ID}\"><Name>b</Name><Visible>true</Visible><Transparency>100</Transparency>\
+         <HullProperties isVisible=\"false\"><hullColor>{BLACK}</hullColor><hullThickness>1</hullThickness></HullProperties>\
+         <DisplayBrickElevation>false</DisplayBrickElevation><Bricks>{xml}</Bricks><Groups /></Layer></Layers></Map>"
+    )
+    .into_bytes()
 }
 
 fn track_targets(sequence: &[usize]) -> Vec<Target> {

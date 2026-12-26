@@ -3,7 +3,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
-import { bundleInputFiles, compilerSourcesOutsideTheKey } from "./bundle-key.ts";
+import { bundleInputFiles } from "./bundle-key.ts";
 import { readFixtureModels, readPalette } from "./palette.ts";
 
 const pipelineSource = dirname(fileURLToPath(import.meta.url));
@@ -50,27 +50,6 @@ describe("bundle inputs", () => {
     expect(files).toContain("tools/asset-pipeline/src/cli.ts");
     const inputs = new Set(bundleInputFiles(repoRoot));
     expect(files.filter((file) => !inputs.has(file))).toEqual([]);
-  });
-
-  it("leave out a compiler source file only until the compiler is built from it", () => {
-    const hashed = join(repoRoot, "crates/brick-solid/src/occlusion.rs");
-    const leftOut = "crates/brick-compile/tests/bluebrick.rs";
-    const generated = join(repoRoot, "target/release/build/brick-math-0/out/constants.rs");
-    const elsewhere = "/root/.cargo/registry/src/some\\ crate/lib.rs";
-    const rule = `${join(repoRoot, "target/release/brick-compile")}:`;
-    const depInfo = (sources: ReadonlyArray<string>): string =>
-      `${rule} ${sources.join(" ")}\n\n${hashed}:\n`;
-
-    expect(bundleInputFiles(repoRoot)).not.toContain(leftOut);
-    expect(compilerSourcesOutsideTheKey(repoRoot, depInfo([hashed, generated, elsewhere]))).toEqual(
-      [],
-    );
-    expect(
-      compilerSourcesOutsideTheKey(
-        repoRoot,
-        depInfo([hashed, join(repoRoot, leftOut), generated, elsewhere]),
-      ),
-    ).toEqual([leftOut]);
   });
 
   it("hash every data file the bundle command reads and every generated model it compiles", async () => {

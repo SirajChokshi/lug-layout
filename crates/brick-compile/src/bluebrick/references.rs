@@ -37,25 +37,16 @@ impl ReferenceResolver {
             };
             for (brick, held) in bricks.bricks.iter().enumerate() {
                 if let Some(id) = held.id {
-                    hold(
-                        &mut resolver.bricks,
-                        &mut resolver.issues,
-                        id,
-                        BrickRef { layer, brick },
-                        IdHolder::Brick,
-                    );
+                    resolver.hold_brick(id, BrickRef { layer, brick });
                 }
                 for (connection, held) in held.connections.iter().enumerate() {
-                    hold(
-                        &mut resolver.connections,
-                        &mut resolver.issues,
+                    resolver.hold_connection(
                         held.id,
                         ConnectionRef {
                             layer,
                             brick,
                             connection,
                         },
-                        IdHolder::Connection,
                     );
                 }
             }
@@ -68,6 +59,24 @@ impl ReferenceResolver {
         resolver
     }
 
+    fn hold_brick(&mut self, id: ItemId, at: BrickRef) {
+        hold(&mut self.bricks, &mut self.issues, id, at, IdHolder::Brick);
+    }
+
+    fn hold_connection(&mut self, id: ItemId, at: ConnectionRef) {
+        hold(
+            &mut self.connections,
+            &mut self.issues,
+            id,
+            at,
+            IdHolder::Connection,
+        );
+    }
+
+    fn connection(&self, id: ItemId) -> Option<&Holder<ConnectionRef>> {
+        self.connections.get(&id)
+    }
+
     fn back_link(&self, to: ConnectionRef, from: ConnectionRef) -> BackLink {
         if to == from {
             return BackLink::Missing;
@@ -75,7 +84,7 @@ impl ReferenceResolver {
         match self
             .targets
             .get(&to)
-            .and_then(|target| self.connections.get(target))
+            .and_then(|target| self.connection(*target))
         {
             Some(Holder::Unique(back)) if *back == from => BackLink::Reciprocated,
             Some(Holder::Repeated) => BackLink::Ambiguous,
@@ -99,7 +108,7 @@ impl ReferenceResolver {
     }
 
     fn link(&mut self, layers: &mut [Layer], from: ConnectionRef, target: ItemId) {
-        let to = match self.connections.get(&target) {
+        let to = match self.connection(target) {
             None => {
                 self.issues.push(ReadIssue::DanglingLink { from, target });
                 return;

@@ -37,10 +37,6 @@ pub fn sixteenth(value: f64) -> Option<f64> {
     sixteenths(value).map(|steps| steps as f64 / f64::from(SIXTEENTHS_PER_LDU) + 0.0)
 }
 
-pub fn ldu(steps: i32) -> f64 {
-    f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)
-}
-
 pub fn identified(value: f64) -> f64 {
     sixteenth(value).unwrap_or(value + 0.0)
 }

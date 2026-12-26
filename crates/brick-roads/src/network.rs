@@ -464,7 +464,6 @@ pub struct RoadNetwork {
     cursor: Cursor,
     seams: SeamLine,
     poses: Vec<Option<PlacedStamp>>,
-    vacant: Vec<u32>,
     slots: Slots,
     live: Vec<u32>,
     id_counts: FxHashMap<i32, u32>,
@@ -505,16 +504,13 @@ impl RoadNetwork {
 
     pub fn add(&mut self, placement: &RoadPlacement) -> Result<(), PoseError> {
         self.forget();
+        let owner = self.poses.len();
         let pose = PlacedStamp::at(placement)?;
-        let owner = self.vacant.pop().map_or(self.poses.len(), |at| at as usize);
         self.slots.open(owner);
         if self.reported {
             self.flag_around(&pose);
         }
-        if owner == self.poses.len() {
-            self.poses.push(None);
-        }
-        self.poses[owner] = Some(pose.clone());
+        self.poses.push(Some(pose.clone()));
         self.live.push(owner as u32);
         self.count_id(pose.id, true);
         let stamp = pose.stamp();
@@ -563,7 +559,6 @@ impl RoadNetwork {
             self.grid.unclaim(x, z, owner as i32);
         }
         self.poses[owner] = None;
-        self.vacant.push(owner as u32);
         self.live.remove(rank);
         self.count_id(id, false);
         self.slots.close(owner);
@@ -573,7 +568,6 @@ impl RoadNetwork {
     pub fn clear(&mut self) {
         self.forget();
         self.poses.clear();
-        self.vacant.clear();
         self.slots.forget_segments();
         self.live.clear();
         self.id_counts.clear();
@@ -1095,59 +1089,5 @@ fn meet_step(into: &mut RoadMeeting, row: usize, rise: f64, ends_road: bool) {
         into.ends[row] += 1;
     } else {
         into.step(row, rise);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::surface::SurfaceCells;
-
-    const PLATE_STUDS: usize = 8;
-    const PLATE_LDU: i32 = PLATE_STUDS as i32 * STUD as i32;
-
-    fn road_plate() -> Rc<RoadSurface> {
-        let count = PLATE_STUDS * PLATE_STUDS;
-        let cells = SurfaceCells {
-            top: vec![0; count],
-            stud: vec![NO_STUD; count],
-            road: vec![1; count],
-            occupied: vec![1; count],
-        };
-        let corner = -PLATE_LDU / 2;
-        Rc::new(RoadSurface::new(1, corner, corner, PLATE_STUDS, PLATE_STUDS, cells).unwrap())
-    }
-
-    #[test]
-    fn a_road_added_after_others_were_removed_reuses_their_room_and_reports_as_if_they_never_were()
-    {
-        let surface = road_plate();
-        let at = |id: i32, column: i32| RoadPlacement {
-            id,
-            x: column * PLATE_LDU,
-            z: 0,
-            y_ldu: 0,
-            rot: 0,
-            surface: Rc::clone(&surface),
-        };
-        let mut edited = RoadNetwork::new();
-        edited.add(&at(1, 0)).unwrap();
-        for id in 2..500 {
-            edited.add(&at(id, id % 3)).unwrap();
-            edited.report(None);
-            assert!(edited.remove(id));
-        }
-        edited.add(&at(500, 1)).unwrap();
-        edited.add(&at(501, 1)).unwrap();
-        let mut fresh = RoadNetwork::new();
-        for placement in [at(1, 0), at(500, 1), at(501, 1)] {
-            fresh.add(&placement).unwrap();
-        }
-
-        assert_eq!(edited.poses.len(), 3);
-        let report = edited.report(None);
-        assert!(report.joined_cells > 0);
-        assert_eq!(report.overlaps, [(500, 501)]);
-        assert_eq!(report, fresh.report(None));
     }
 }

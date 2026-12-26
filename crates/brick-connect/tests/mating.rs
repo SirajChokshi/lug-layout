@@ -165,14 +165,6 @@ fn posed_pairs(pair: &Value) -> Vec<(FacePose, FacePose, i32)> {
     posed
 }
 
-fn face(gender: Gender, pose: FacePose, shape: &SnapShape) -> PosedFace<'_> {
-    PosedFace {
-        gender,
-        pose,
-        shape,
-    }
-}
-
 #[test]
 fn posed_engagement_is_the_shapes_own_engagement_at_the_offset_along_the_shared_axis() {
     for pair in vectors()["pairs"].as_array().expect("pairs") {
@@ -181,8 +173,16 @@ fn posed_engagement_is_the_shapes_own_engagement_at_the_offset_along_the_shared_
         for (male_pose, female_pose, offset) in posed_pairs(pair) {
             let expected = mate.offsets().contains(offset).then_some(i64::from(offset));
             let found = engaged_offset(
-                face(Gender::Male, male_pose, &male),
-                face(Gender::Female, female_pose, &female),
+                PosedFace {
+                    gender: Gender::Male,
+                    pose: male_pose,
+                    shape: &male,
+                },
+                PosedFace {
+                    gender: Gender::Female,
+                    pose: female_pose,
+                    shape: &female,
+                },
             );
             assert_eq!(found, expected, "{} at {offset}", pair["name"]);
         }
@@ -194,8 +194,16 @@ fn posed_engagement_does_not_depend_on_which_face_is_asked_first() {
     for pair in vectors()["pairs"].as_array().expect("pairs") {
         let (male, female) = (shape(&pair["male"]), shape(&pair["female"]));
         for (male_pose, female_pose, _) in posed_pairs(pair) {
-            let a = face(Gender::Male, male_pose, &male);
-            let b = face(Gender::Female, female_pose, &female);
+            let a = PosedFace {
+                gender: Gender::Male,
+                pose: male_pose,
+                shape: &male,
+            };
+            let b = PosedFace {
+                gender: Gender::Female,
+                pose: female_pose,
+                shape: &female,
+            };
             assert_eq!(
                 engaged_offset(a, b),
                 engaged_offset(b, a),
@@ -215,8 +223,16 @@ fn posed_engagement_survives_every_lattice_rotation_and_any_shared_move() {
         for (male_pose, female_pose, _) in posed_pairs(pair) {
             let posed = |male_pose, female_pose| {
                 engaged_offset(
-                    face(Gender::Male, male_pose, &male),
-                    face(Gender::Female, female_pose, &female),
+                    PosedFace {
+                        gender: Gender::Male,
+                        pose: male_pose,
+                        shape: &male,
+                    },
+                    PosedFace {
+                        gender: Gender::Female,
+                        pose: female_pose,
+                        shape: &female,
+                    },
                 )
             };
             let before = posed(male_pose, female_pose);

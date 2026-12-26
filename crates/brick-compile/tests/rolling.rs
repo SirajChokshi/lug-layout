@@ -1,20 +1,16 @@
 mod common;
-#[path = "support/primitive_table.rs"]
-mod primitive_table;
 
 use std::f64::consts::TAU;
 
-use brick_compile::compile::{rolling_mode_from_studs, stud_roundness};
+use brick_compile::compile::{rolling_mode_from_studs, stud_primitives_from_table, stud_roundness};
 use brick_compile::{compile_part, CompileOptions};
 use brick_extract::TechnicPrimitives;
 use brick_ldraw::{Library, Lod};
 use brick_math::exact::ExactRational;
 use brick_math::trig::{cos, sin};
 use brick_math::units::SIXTEENTHS_PER_LDU;
-use brick_math::vec3::{dot, sub};
 use brick_solid::coaxial::{BandStep, RollingSurface};
 use common::{fixture_library, MemoryLibrary};
-use primitive_table::table_studs;
 use serde_json::{json, Value};
 
 const LICENSE: &str = "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt\n";
@@ -168,6 +164,14 @@ impl Band {
         }
         out
     }
+}
+
+fn sub(a: Point, b: Point) -> Point {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: Point, b: Point) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 fn cross(a: Point, b: Point) -> Point {
@@ -617,9 +621,18 @@ fn exact(text: &Value) -> f64 {
 #[test]
 fn the_table_studs_measure_the_roundness_a_full_stud_does() {
     let library = fixture_library();
+    let table: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tools/asset-pipeline/primitive-connectors.json"),
+        )
+        .expect("the primitive table is readable"),
+    )
+    .expect("the primitive table is JSON");
+    let studs = stud_primitives_from_table(&table).expect("the table names stud primitives");
     let full = stud_roundness(&library, &["stud.dat".to_string()]);
     assert!(full.is_some());
-    assert_eq!(stud_roundness(&library, &table_studs()), full);
+    assert_eq!(stud_roundness(&library, &studs), full);
 }
 
 #[test]

@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
 
-use crate::pose::{corners, enclose};
 use brick_connect::{Gender, SnapShape};
 use brick_extract::{published_faces, Extraction};
 use brick_math::affine::{Affine, Vec3};
 pub use brick_math::identify::IDENTIFY_LDU;
-use brick_math::identify::{identifies, ldu, sixteenths};
+use brick_math::identify::{identifies, sixteenths};
 use brick_math::units::{self, SIXTEENTHS_PER_LDU};
 
 const STUD_LDU: f64 = units::STUD_LDU as f64;
@@ -38,7 +37,7 @@ impl AxisPose {
             -1.0
         };
         Some(AxisPose {
-            origin: sixteenths.map(ldu),
+            origin: sixteenths.map(|steps| f64::from(steps) / f64::from(SIXTEENTHS_PER_LDU)),
             axis,
         })
     }
@@ -214,8 +213,8 @@ fn lowest_upright_stud_phases(instances: &[LatticeInstance]) -> Option<Vec<[f64;
 fn standing_receptor_phases(instances: &[LatticeInstance]) -> Vec<[f64; 2]> {
     let mut floor_y = f64::INFINITY;
     for instance in instances {
-        for corner in world_corners(instance) {
-            floor_y = floor_y.min(corner[1]);
+        for corner in corners(instance.bounds_min, instance.bounds_max) {
+            floor_y = floor_y.min(instance.matrix.apply(corner)[1]);
         }
     }
     let Some(underside) = sixteenths(floor_y) else {
@@ -335,8 +334,9 @@ fn faces_down_at(instances: &[LatticeInstance], underside: i64) -> bool {
 }
 
 fn lowest_y(instance: &LatticeInstance) -> f64 {
-    world_corners(instance)
-        .map(|corner| corner[1])
+    corners(instance.bounds_min, instance.bounds_max)
+        .iter()
+        .map(|&corner| instance.matrix.apply(corner)[1])
         .fold(f64::INFINITY, f64::min)
 }
 
@@ -375,12 +375,31 @@ fn stood_on(instances: &[LatticeInstance], underside: i64) -> Option<Standing> {
     })
 }
 
-fn world_corners<'a>(instance: &LatticeInstance<'a>) -> impl Iterator<Item = Vec3> + 'a {
-    corners(instance.matrix, [instance.bounds_min, instance.bounds_max])
+fn corners(min: Vec3, max: Vec3) -> [Vec3; 8] {
+    let mut out = [[0.0; 3]; 8];
+    for (i, corner) in out.iter_mut().enumerate() {
+        *corner = [
+            if i & 1 == 0 { min[0] } else { max[0] },
+            if i & 2 == 0 { min[1] } else { max[1] },
+            if i & 4 == 0 { min[2] } else { max[2] },
+        ];
+    }
+    out
 }
 
 pub fn instances_aabb(instances: &[LatticeInstance]) -> [Vec3; 2] {
-    enclose(instances.iter().flat_map(world_corners))
+    let mut aabb_min = [f64::INFINITY; 3];
+    let mut aabb_max = [f64::NEG_INFINITY; 3];
+    for instance in instances {
+        for corner in corners(instance.bounds_min, instance.bounds_max) {
+            let p = instance.matrix.apply(corner);
+            for axis in 0..3 {
+                aabb_min[axis] = aabb_min[axis].min(p[axis]);
+                aabb_max[axis] = aabb_max[axis].max(p[axis]);
+            }
+        }
+    }
+    [aabb_min, aabb_max]
 }
 
 impl ModelLattice {
@@ -395,10 +414,22 @@ impl ModelLattice {
 }
 
 pub fn framed_by_origin(instances: &[LatticeInstance]) -> Option<ModelLattice> {
-    if has_upright_stud(instances) {
+    if instances.is_empty() || has_upright_stud(instances) {
         return None;
     }
-    origin_frame(instances).ok()
+    let [aabb_min, aabb_max] = instances_aabb(instances);
+    Some(ModelLattice {
+        phase: ORIGIN_ON_CELL_CORNER,
+        phase_layer_y: 0.0,
+        phase_layer_votes: 0,
+        phase_layer_agreeing: 0,
+        aabb_min: aabb_min.map(|v| v + 0.0),
+        aabb_max: aabb_max.map(|v| v + 0.0),
+        framed: true,
+        seat_offset: [0.0, 0.0],
+        base_studs: None,
+        seats_at_underside: false,
+    })
 }
 
 pub fn model_lattice(
@@ -508,7 +539,17 @@ pub fn origin_frame(instances: &[LatticeInstance]) -> Result<ModelLattice, Latti
     if instances.is_empty() {
         return Err(LatticeError::NoInstances);
     }
-    let [aabb_min, aabb_max] = instances_aabb(instances);
+    let mut aabb_min = [f64::INFINITY; 3];
+    let mut aabb_max = [f64::NEG_INFINITY; 3];
+    for instance in instances {
+        for corner in corners(instance.bounds_min, instance.bounds_max) {
+            let p = instance.matrix.apply(corner);
+            for axis in 0..3 {
+                aabb_min[axis] = aabb_min[axis].min(p[axis]);
+                aabb_max[axis] = aabb_max[axis].max(p[axis]);
+            }
+        }
+    }
     Ok(ModelLattice {
         phase: ORIGIN_ON_CELL_CORNER,
         phase_layer_y: 0.0,

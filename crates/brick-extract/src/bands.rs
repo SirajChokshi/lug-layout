@@ -1,9 +1,7 @@
 use crate::technic::is_circular_primitive;
-use brick_connect::column;
 use brick_ldraw::flatten::{ReferenceSpan, Triangle};
-use brick_math::affine::Vec3;
+use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::{identifies, IDENTIFY_LDU};
-use brick_math::vec3::{cross, dot, norm, origin, sub};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoundBand {
@@ -21,8 +19,36 @@ pub struct EndFace {
     pub radius: f64,
 }
 
+fn sub(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
 fn scaled(v: Vec3, s: f64) -> Vec3 {
     v.map(|c| c * s + 0.0)
+}
+
+fn length(v: Vec3) -> f64 {
+    dot(v, v).sqrt()
+}
+
+fn column(m: &Affine, c: usize) -> Vec3 {
+    [m.m[c], m.m[4 + c], m.m[8 + c]]
+}
+
+fn origin(m: &Affine) -> Vec3 {
+    [m.m[3], m.m[7], m.m[11]]
 }
 
 struct Axis {
@@ -41,7 +67,7 @@ impl Axis {
     }
 
     fn radial(&self, p: Vec3) -> f64 {
-        norm(self.off(p))
+        length(self.off(p))
     }
 
     fn canonical(&self) -> (Axis, f64) {
@@ -63,13 +89,13 @@ fn round_frame(span: &ReferenceSpan) -> Option<(Axis, f64)> {
     let x = column(&span.matrix, 0);
     let y = column(&span.matrix, 1);
     let z = column(&span.matrix, 2);
-    let radius = norm(x);
-    let height = norm(y);
+    let radius = length(x);
+    let height = length(y);
     if identifies(radius) || identifies(height) {
         return None;
     }
     let direction = scaled(y, 1.0 / height);
-    let round = identifies(norm(z) - radius)
+    let round = identifies(length(z) - radius)
         && identifies(dot(x, direction))
         && identifies(dot(z, direction))
         && identifies(dot(x, z) / radius);
@@ -87,7 +113,7 @@ fn round_frame(span: &ReferenceSpan) -> Option<(Axis, f64)> {
 pub(crate) fn coaxial_radius(span: &ReferenceSpan, point: Vec3, direction: Vec3) -> Option<f64> {
     let (axis, radius) = round_frame(span)?;
     let parallel = identifies(dot(axis.direction, direction).abs() - 1.0);
-    let on_line = identifies(norm(Axis { point, direction }.off(axis.point)));
+    let on_line = identifies(length(Axis { point, direction }.off(axis.point)));
     (parallel && on_line).then_some(radius)
 }
 

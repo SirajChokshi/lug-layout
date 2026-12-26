@@ -1,13 +1,10 @@
 mod common;
-#[path = "support/geometry.rs"]
-mod geometry;
-#[path = "support/primitive_table.rs"]
-mod primitive_table;
 
 use std::fs;
 use std::path::Path;
 
 use brick_compile::bake::ModelBaker;
+use brick_compile::compile::stud_primitives_from_table;
 use brick_compile::glyph::{Glyph, GlyphBaker, GlyphInstance, StudMeshes};
 use brick_compile::{compile_part, CompileOptions};
 use brick_ldraw::colors::{parse_ldconfig, ColourTable};
@@ -15,8 +12,6 @@ use brick_ldraw::model::bake_model;
 use brick_ldraw::Library;
 use brick_math::affine::Affine;
 use common::{fixture_library, MemoryLibrary};
-use geometry::table_depth;
-use primitive_table::table_studs;
 
 const FULL: u8 = 16;
 const SAMPLES_PER_PIXEL_SIDE: i64 = 4;
@@ -40,10 +35,27 @@ fn repository_file(path: &str) -> Vec<u8> {
     .expect("the repository file is readable")
 }
 
+fn stud_primitives() -> Vec<String> {
+    let table: serde_json::Value = serde_json::from_slice(&repository_file(
+        "tools/asset-pipeline/primitive-connectors.json",
+    ))
+    .expect("the primitive table is JSON");
+    stud_primitives_from_table(&table).expect("the table lists studs")
+}
+
 fn colours() -> ColourTable {
     let ldconfig =
         String::from_utf8(repository_file(".cache/ldraw/LDConfig.ldr")).expect("LDConfig is UTF-8");
     ColourTable::from_ldconfig(&parse_ldconfig(&ldconfig))
+}
+
+fn table_depth() -> f64 {
+    let geometry: serde_json::Value =
+        serde_json::from_slice(&repository_file("docs/verified-facts/geometry.json"))
+            .expect("the verified geometry is JSON");
+    geometry["tablePlane"]["depthBelowTopLdu"]
+        .as_f64()
+        .expect("the table plane has a depth")
 }
 
 fn pixel(glyph: &Glyph, column: u32, row: u32) -> (u8, u32) {
@@ -68,7 +80,7 @@ struct Glyphs<L: Library> {
 impl<L: Library> Glyphs<L> {
     fn new(library: L) -> Self {
         let options = CompileOptions {
-            stud_primitives: table_studs(),
+            stud_primitives: stud_primitives(),
             ..CompileOptions::default()
         };
         let studs = StudMeshes::compile(&library, &options.stud_primitives, &[])
@@ -280,7 +292,21 @@ fn a_nearly_opaque_glow_part_above_an_opaque_face_blends_by_its_own_alpha_and_a_
          1 21 30 -8 -10 1 0 0 0 1 0 0 0 1 3024.dat\n\
          1 47 -30 8 10 1 0 0 0 1 0 0 0 1 3024.dat\n",
     );
-    assert_one_plate_over_red(&glyph, GLOW_IN_DARK_OVER_RED);
+    assert_eq!(glyph.origin, [-16, -8]);
+    assert_eq!((glyph.width, glyph.depth), (32, 16));
+    for row in 0..glyph.depth {
+        for column in 0..glyph.width {
+            let expected = match (column, row) {
+                (24..32, 8..16) => GLOW_IN_DARK_OVER_RED,
+                _ => RED,
+            };
+            assert_eq!(
+                pixel(&glyph, column, row),
+                (FULL, expected),
+                "pixel {column}, {row}"
+            );
+        }
+    }
 }
 
 fn assert_one_plate_over_red(glyph: &Glyph, over_red: u32) {
@@ -487,5 +513,5 @@ fn a_part_whose_faces_are_all_seen_edge_on_from_above_has_an_empty_glyph() {
          1 16 0 0 0 10 0 0 0 24 0 0 0 10 4-4cyli.dat\n\
          4 16 -30 0 0 30 0 0 30 -24 0 -30 -24 0\n",
     );
-    assert_eq!(Glyphs::new(library).part("my-fence.dat"), Glyph::default());
+    assert_eq!(Glyphs::new(library).part("my-fence.dat"), Glyph::empty());
 }

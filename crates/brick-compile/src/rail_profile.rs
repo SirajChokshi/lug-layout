@@ -3,7 +3,6 @@ use std::cmp::Ordering;
 use num_bigint::BigInt;
 
 use crate::end_faces::FaceEnd;
-use crate::end_rails::midpoint;
 use crate::rail_scan::{
     level_scans_from_top, running_rails, scan_line_along, Interval, ScanLine, TopRailPair,
 };
@@ -79,6 +78,14 @@ fn axis_of(normal: &PlanPoint) -> Option<PartAxis> {
     None
 }
 
+fn midpoint(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
+    let two = ExactRational::integer(2);
+    PlanPoint {
+        x: a.x.add(&b.x).div(&two).expect("two is not zero"),
+        z: a.z.add(&b.z).div(&two).expect("two is not zero"),
+    }
+}
+
 fn section_at(flat: &[FlatPolygon], end: &FaceEnd, studs_past_first: i64) -> Option<Section> {
     let inward = PlanPoint {
         x: end.outward_normal.x.neg(),
@@ -124,6 +131,14 @@ fn middle(head: &(Exact, Exact)) -> Exact {
     head.0.add(&head.1).mul(&decimal(HALF))
 }
 
+fn absolute(value: &Exact) -> Exact {
+    if value.sign() == Ordering::Less {
+        value.neg()
+    } else {
+        value.clone()
+    }
+}
+
 fn lowest_y(tree: &PlacementTree) -> Option<Exact> {
     tree.polygons
         .iter()
@@ -163,7 +178,7 @@ fn profile_at(part: &str, lowest: &Exact, end: &FaceEnd, section: &Section) -> O
         inner_gauge_ldu: inner_gauge.canonical(),
         inner_gauge_mm: inner_gauge.mul(&decimal(MM_PER_LDU)).canonical(),
         rail_head_width_ldu: near.1.sub(&near.0).canonical(),
-        track_width_ldu: face_width.abs().canonical(),
+        track_width_ldu: absolute(&face_width).canonical(),
         rail_top_above_underside_ldu: lowest.sub(&section.pair.top_y).canonical(),
     })
 }

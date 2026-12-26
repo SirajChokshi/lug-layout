@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use brick_ldraw::flatten::{StudReference, Triangle};
 use brick_math::affine::{Affine, Vec3};
-use brick_math::exact::{greatest_common_divisor, Exact, ExactVec3};
+use brick_math::exact::{Exact, ExactVec3};
 use brick_math::identify::{
     identifies, sixteenths, IDENTIFY_LDU, IDENTIFY_TEN_THOUSANDTHS, TEN_THOUSANDTHS_PER_LDU,
 };
@@ -271,17 +271,18 @@ fn reaches(reach: &[f64; 4], low: [f64; 2], high: [f64; 2]) -> bool {
 }
 
 impl Square {
-    fn corners(&self) -> [[i64; 2]; 4] {
-        let ([x0, z0], [x1, z1]) = (self.low, self.high);
-        [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]
-    }
-
     fn region(&self) -> Region {
-        let corners = self.corners().map(|[x, z]| Point {
+        let corner = |x: i64, z: i64| Point {
             x: BigInt::from(x),
             z: BigInt::from(z),
             w: BigInt::from(SIXTEENTHS_PER_LDU),
-        });
+        };
+        let corners = [
+            corner(self.low[0], self.low[1]),
+            corner(self.high[0], self.low[1]),
+            corner(self.high[0], self.high[1]),
+            corner(self.low[0], self.high[1]),
+        ];
         Region {
             polygon: (0..corners.len())
                 .map(|i| {
@@ -303,12 +304,11 @@ impl Square {
             spot: [x as f64 / w as f64, z as f64 / w as f64],
         };
         let w = i64::from(SIXTEENTHS_PER_LDU);
-        let [a, b, c, d] = self.corners().map(|[x, z]| probe(x, z, w));
         [
-            a,
-            b,
-            c,
-            d,
+            probe(self.low[0], self.low[1], w),
+            probe(self.high[0], self.low[1], w),
+            probe(self.high[0], self.high[1], w),
+            probe(self.low[0], self.high[1], w),
             probe(
                 self.low[0] + self.high[0],
                 self.low[1] + self.high[1],
@@ -512,7 +512,13 @@ impl Face {
         let Some(edges) = self.small_edges else {
             return false;
         };
-        square.corners().iter().all(|&[x, z]| {
+        let corners = [
+            (square.low[0], square.low[1]),
+            (square.high[0], square.low[1]),
+            (square.high[0], square.high[1]),
+            (square.low[0], square.high[1]),
+        ];
+        corners.iter().all(|&(x, z)| {
             edges.iter().all(|&edge| {
                 small_value(edge, x, z, i64::from(SIXTEENTHS_PER_LDU))
                     .is_some_and(|value| value >= 0)
@@ -560,11 +566,11 @@ fn grown_by_identification(corners: &[Point; 3]) -> Vec<Line> {
             }
         })
         .collect();
-    let extreme = |by_x: bool, lowest: bool| {
+    let extreme = |along: fn(&Point) -> &BigInt, lowest: bool| {
         corners
             .iter()
             .reduce(|best, corner| {
-                let order = order_along(corner, best, by_x);
+                let order = (along(corner) * &best.w).cmp(&(along(best) * &corner.w));
                 let better = if lowest {
                     order == Ordering::Less
                 } else {
@@ -578,17 +584,20 @@ fn grown_by_identification(corners: &[Point; 3]) -> Vec<Line> {
             })
             .unwrap_or(p)
     };
-    for by_x in [true, false] {
+    for (along, x_axis) in [
+        (Point::x_of as fn(&Point) -> &BigInt, true),
+        (Point::z_of, false),
+    ] {
         for lowest in [true, false] {
-            let corner = extreme(by_x, lowest);
+            let corner = extreme(along, lowest);
             let side = if lowest {
                 BigInt::from(1)
             } else {
                 BigInt::from(-1)
             };
             let normal = &side * &scale * &corner.w;
-            let offset = -(&side * &scale * along(corner, by_x)) + &residual * &corner.w;
-            lines.push(if by_x {
+            let offset = -(&side * &scale * along(corner)) + &residual * &corner.w;
+            lines.push(if x_axis {
                 Line {
                     a: normal,
                     b: BigInt::from(0),
@@ -611,9 +620,20 @@ fn plan_extent(points: &[Vec3; 3]) -> f64 {
     ((q[0] - p[0]) * (r[2] - p[2]) - (q[2] - p[2]) * (r[0] - p[0])).abs()
 }
 
+fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
+    let zero = BigInt::from(0);
+    let (mut a, mut b) = (a.magnitude().clone(), b.magnitude().clone());
+    while b != num_bigint::BigUint::from(0u8) {
+        let rest = &a % &b;
+        a = b;
+        b = rest;
+    }
+    BigInt::from(a).max(zero)
+}
+
 fn supporting_line(p: &Point, q: &Point) -> ((BigInt, BigInt, BigInt), i64) {
     let line = Line::through(p, q);
-    let divisor = greatest_common_divisor(&greatest_common_divisor(&line.a, &line.b), &line.d);
+    let divisor = gcd(&gcd(&line.a, &line.b), &line.d);
     let (a, b, d) = (&line.a / &divisor, &line.b / &divisor, &line.d / &divisor);
     let leading = if a.sign() == num_bigint::Sign::NoSign {
         &b
@@ -684,7 +704,12 @@ impl Seam {
             }
         }
         let mut signs = [0i128; 4];
-        for (sign, [x, z]) in signs.iter_mut().zip(square.corners()) {
+        for (sign, (x, z)) in signs.iter_mut().zip([
+            (square.low[0], square.low[1]),
+            (square.high[0], square.low[1]),
+            (square.high[0], square.high[1]),
+            (square.low[0], square.high[1]),
+        ]) {
             *sign = small_value(self.line, x, z, i64::from(SIXTEENTHS_PER_LDU))?.signum();
         }
         Some(signs.iter().all(|&sign| sign >= 0) || signs.iter().all(|&sign| sign <= 0))
@@ -811,6 +836,22 @@ impl<'a> FaceBelow<'a> {
     }
 }
 
+struct Underneath<'a> {
+    faces: Vec<FaceBelow<'a>>,
+}
+
+impl Underneath<'_> {
+    fn column(&self, square: &Square) -> Column<'_> {
+        Column {
+            faces: self
+                .faces
+                .iter()
+                .filter(|face| square.may_meet(&face.reach))
+                .collect(),
+        }
+    }
+}
+
 struct Column<'a> {
     faces: Vec<&'a FaceBelow<'a>>,
 }
@@ -911,7 +952,7 @@ struct Level<'a> {
     faces: Vec<Face>,
     seams: Option<Vec<Seam>>,
     unresolved: Vec<[f64; 4]>,
-    underneath: Vec<FaceBelow<'a>>,
+    underneath: Underneath<'a>,
 }
 
 impl<'a> Level<'a> {
@@ -956,17 +997,7 @@ impl<'a> Level<'a> {
             faces,
             seams,
             unresolved,
-            underneath: below,
-        }
-    }
-
-    fn column(&self, square: &Square) -> Column<'_> {
-        Column {
-            faces: self
-                .underneath
-                .iter()
-                .filter(|face| square.may_meet(&face.reach))
-                .collect(),
+            underneath: Underneath { faces: below },
         }
     }
 
@@ -983,7 +1014,7 @@ impl<'a> Level<'a> {
             return Coverage::Full;
         }
         let beneath = OnceCell::new();
-        let column = || beneath.get_or_init(|| self.column(square));
+        let column = || beneath.get_or_init(|| self.underneath.column(square));
         if square.probes().iter().any(|probe| {
             !faces.iter().any(|face| face.grown_holds(&probe.point)) && !column().inside_at(probe)
         }) {
@@ -1034,6 +1065,14 @@ struct Point {
 }
 
 impl Point {
+    fn x_of(&self) -> &BigInt {
+        &self.x
+    }
+
+    fn z_of(&self) -> &BigInt {
+        &self.z
+    }
+
     fn plan(corner: ExactVec3) -> Point {
         let [x, _, z] = corner;
         let (x_units, x_places) = x.units_and_places();
@@ -1115,11 +1154,23 @@ fn clip(polygon: &[(Point, Line)], half_plane: &Line) -> Vec<(Point, Line)> {
     out
 }
 
-struct Fraction(BigInt, BigInt);
+struct Fraction {
+    numerator: BigInt,
+    denominator: BigInt,
+}
+
+impl Fraction {
+    fn of(numerator: BigInt, positive_denominator: BigInt) -> Fraction {
+        Fraction {
+            numerator,
+            denominator: positive_denominator,
+        }
+    }
+}
 
 impl Ord for Fraction {
     fn cmp(&self, other: &Fraction) -> Ordering {
-        (&self.0 * &other.1).cmp(&(&other.0 * &self.1))
+        (&self.numerator * &other.denominator).cmp(&(&other.numerator * &self.denominator))
     }
 }
 
@@ -1159,8 +1210,8 @@ impl Region {
     }
 
     fn shares_length_with(&self, [from, to]: &[Point; 2]) -> bool {
-        let mut low = Fraction(BigInt::from(0), BigInt::from(1));
-        let mut high = Fraction(BigInt::from(1), BigInt::from(1));
+        let mut low = Fraction::of(BigInt::from(0), BigInt::from(1));
+        let mut high = Fraction::of(BigInt::from(1), BigInt::from(1));
         for (_, edge) in &self.polygon {
             let start = edge.value(from) * &to.w;
             let end = edge.value(to) * &from.w;
@@ -1171,8 +1222,8 @@ impl Region {
                         return false;
                     }
                 }
-                num_bigint::Sign::Plus => low = low.max(Fraction(-start, rise)),
-                num_bigint::Sign::Minus => high = high.min(Fraction(start, -rise)),
+                num_bigint::Sign::Plus => low = low.max(Fraction::of(-start, rise)),
+                num_bigint::Sign::Minus => high = high.min(Fraction::of(start, -rise)),
             }
         }
         low < high

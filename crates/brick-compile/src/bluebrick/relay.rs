@@ -162,7 +162,6 @@ struct PieceGeometry {
 
 struct TrackBrick<'a> {
     brick: BrickRef,
-    drawn: &'a Brick,
     piece: usize,
     geometry: &'a PieceGeometry,
     altitude: &'a DecimalText,
@@ -351,7 +350,7 @@ fn nearest_ends(a: &TrackBrick, b: &TrackBrick) -> Pairing {
     }
 }
 
-fn track_links(bricks: &[TrackBrick]) -> Vec<Link> {
+fn track_links(map: &BlueBrickMap, bricks: &[TrackBrick]) -> Vec<Link> {
     let index: HashMap<BrickRef, usize> = bricks
         .iter()
         .enumerate()
@@ -359,7 +358,10 @@ fn track_links(bricks: &[TrackBrick]) -> Vec<Link> {
         .collect();
     let mut links = Vec::new();
     for (a, track) in bricks.iter().enumerate() {
-        for (connection, link) in track.drawn.connections.iter().enumerate() {
+        let Some(brick) = brick_at(map, track.brick) else {
+            continue;
+        };
+        for (connection, link) in brick.connections.iter().enumerate() {
             let from = ConnectionRef {
                 layer: track.brick.layer,
                 brick: track.brick.brick,
@@ -474,11 +476,14 @@ impl Laying<'_> {
         let anchored = anchor_pose(anchor);
         self.placements[at] = Some(anchored);
         let mut pieces = Vec::new();
-        let mut order = vec![(at, anchored)];
+        let mut order = vec![at];
         let mut q = 0;
-        while let Some(&(i, placement)) = order.get(q) {
+        while let Some(&i) = order.get(q) {
             q += 1;
             let brick = &self.bricks[i];
+            let Some(placement) = self.placements[i] else {
+                continue;
+            };
             pieces.push(laid_piece(brick, placement));
             for edge in &self.edges[i] {
                 if self.crossed[edge.link] {
@@ -490,9 +495,8 @@ impl Laying<'_> {
                 let end = connector_pose(&placement, &brick.geometry.connectors[edge.end]);
                 let theirs_local = other.geometry.connectors[edge.other_end];
                 let Some(known) = self.placements[edge.other] else {
-                    let attached = attach_pose16(&theirs_local, &end);
-                    self.placements[edge.other] = Some(attached);
-                    order.push((edge.other, attached));
+                    self.placements[edge.other] = Some(attach_pose16(&theirs_local, &end));
+                    order.push(edge.other);
                     continue;
                 };
                 let theirs = connector_pose(&known, &theirs_local);
@@ -560,10 +564,7 @@ fn placed_part(
     })
 }
 
-fn checked_targets<'a>(
-    map: &'a BlueBrickMap,
-    query: &RelayQuery,
-) -> Result<Vec<(Target, &'a Brick)>, String> {
+fn checked_targets(map: &BlueBrickMap, query: &RelayQuery) -> Result<Vec<Target>, String> {
     let mut targets = query.targets.clone();
     targets.sort_by_key(|target| {
         let at = target.brick();
@@ -578,26 +579,25 @@ fn checked_targets<'a>(
             ));
         }
     }
-    let mut found = Vec::with_capacity(targets.len());
-    for target in targets {
+    for target in &targets {
         let at = target.brick();
-        let Some(brick) = brick_at(map, at) else {
+        if brick_at(map, at).is_none() {
             return Err(format!(
                 "layer {} has no brick {} to place",
                 at.layer, at.brick
             ));
-        };
-        match target {
+        }
+        match *target {
             Target::Track { piece, .. } if piece >= query.pieces.len() => {
                 return Err(format!("there's no track piece {piece}"));
             }
             Target::Part { part, .. } if part >= query.parts.len() => {
                 return Err(format!("there's no part {part}"));
             }
-            _ => found.push((target, brick)),
+            _ => {}
         }
     }
-    Ok(found)
+    Ok(targets)
 }
 
 pub fn relay(map: &BlueBrickMap, query: &RelayQuery) -> Result<Relay, String> {
@@ -609,12 +609,14 @@ pub fn relay(map: &BlueBrickMap, query: &RelayQuery) -> Result<Relay, String> {
         .collect::<Result<Vec<PieceGeometry>, String>>()?;
     let mut bricks = Vec::new();
     let mut part_targets = Vec::new();
-    for (target, brick) in targets {
+    for target in &targets {
         let at = target.brick();
-        match target {
+        let Some(brick) = brick_at(map, at) else {
+            continue;
+        };
+        match *target {
             Target::Track { piece, .. } => bricks.push(TrackBrick {
                 brick: at,
-                drawn: brick,
                 piece,
                 geometry: &geometries[piece],
                 altitude: &brick.altitude,
@@ -632,7 +634,7 @@ pub fn relay(map: &BlueBrickMap, query: &RelayQuery) -> Result<Relay, String> {
             altitude: brick.altitude.clone(),
         })
         .collect();
-    let links = track_links(&bricks);
+    let links = track_links(map, &bricks);
     let edges = paired_edges(&bricks, &links, &mut issues);
     let mut laying = Laying {
         bricks: &bricks,
