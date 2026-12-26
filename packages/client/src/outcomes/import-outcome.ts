@@ -141,6 +141,7 @@ export type ImportedFileResult =
       readonly file: string;
       readonly item: string;
       readonly listedAs: string | null;
+      readonly recognisedAs?: string;
       readonly skips: ImportSkips;
       readonly realSetUnread?: RealSetUnread;
     }
@@ -191,9 +192,13 @@ export function fileImportAction(file: string): OutcomeAction {
 
 export function importAction(results: ReadonlyArray<ImportedFileResult>): OutcomeAction {
   const [only] = results;
-  return results.length === 1 && only !== undefined
-    ? fileImportAction(only.file)
-    : { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
+  if (results.length !== 1 || only === undefined) {
+    return { name: `Import ${plural(results.length, "file", "files")}`, done: "Imported" };
+  }
+  const action = fileImportAction(only.file);
+  return only.kind === "added" && only.recognisedAs !== undefined
+    ? { ...action, done: `${action.done} as ${only.recognisedAs}` }
+    : action;
 }
 
 function realSetUnreadReason(

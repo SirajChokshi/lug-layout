@@ -10,7 +10,7 @@ use crate::ldcad_path::{
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
-use brick_math::affine::{Affine, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
+use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 pub const MAX_SUBMODEL_DEPTH: usize = 32;
@@ -372,6 +372,7 @@ pub struct BakedModel {
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
     pub damaged_lines: Vec<usize>,
+    pub loose_faces: Vec<LooseFace>,
     pub file_colours: Vec<FileColour>,
     pub authored_identification: Option<AuthoredIdentification>,
     pub lsynth: LsynthGroups,
@@ -385,6 +386,12 @@ pub struct FileColour {
     pub colour: Colour,
     pub drawn_as: u32,
     pub instances: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LooseFace {
+    pub color: u32,
+    pub points: Vec<Vec3>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1183,6 +1190,7 @@ fn bake_identified(
         inline_parts,
         reached,
         loose,
+        mut loose_faces,
         authored,
         colour_uses,
         session_paints,
@@ -1228,6 +1236,11 @@ fn bake_identified(
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
     }
+    for face in &mut loose_faces {
+        for point in &mut face.points {
+            *point = Affine::LDRAW_TO_Y_UP.apply(*point).map(|v| v + 0.0);
+        }
+    }
     for submodel in &mut submodels {
         submodel.matrix = y_up(&submodel.matrix);
     }
@@ -1257,6 +1270,7 @@ fn bake_identified(
                 }
             })
             .collect(),
+        loose_faces,
         file_colours,
         authored_identification: authored,
         lsynth,
@@ -1372,6 +1386,7 @@ struct WalkOutput<'a> {
     inline_parts: BTreeMap<String, String>,
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
+    loose_faces: Vec<LooseFace>,
     authored: Option<AuthoredIdentification>,
     colour_uses: BTreeMap<DefinitionAt, usize>,
     session_paints: Vec<(usize, DefinitionAt)>,
@@ -1720,6 +1735,20 @@ fn walk(
             reference,
         } = line
         else {
+            let face = match line {
+                Line::Triangle { color, points } => Some((*color, points.to_vec())),
+                Line::Quad { color, points } => Some((*color, points.to_vec())),
+                _ => None,
+            };
+            if let Some((color, points)) = face {
+                out.loose_faces.push(LooseFace {
+                    color: out.paint(model, color, inherited).code,
+                    points: points
+                        .into_iter()
+                        .map(|point| matrix.apply(point))
+                        .collect(),
+                });
+            }
             continue;
         };
         while let Some((index, definition)) =

@@ -1,10 +1,25 @@
 import { injectable } from "inversify";
+import type { DisplayStyle } from "../ground/table-ground.ts";
 
 export interface ViewPreferences {
   readonly shadows: boolean | null;
+  readonly display: DisplayStyle | null;
 }
 
-const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null };
+const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null, display: null };
+const MAX_SRGB = 0xffffff;
+
+function readDisplay(raw: unknown): DisplayStyle | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const showStage = "showStage" in raw ? raw.showStage : null;
+  const skirt = "skirtSrgb" in raw ? raw.skirtSrgb : null;
+  if (typeof showStage !== "boolean") return null;
+  if (skirt === null) return { showStage, skirtSrgb: null };
+  if (typeof skirt !== "number" || !Number.isInteger(skirt) || skirt < 0 || skirt > MAX_SRGB) {
+    return null;
+  }
+  return { showStage, skirtSrgb: skirt };
+}
 
 export interface IViewPreferencesStore {
   load(): ViewPreferences;
@@ -21,10 +36,11 @@ function readViewPreferences(raw: string | null): ViewPreferences {
   } catch {
     return NO_VIEW_PREFERENCES;
   }
-  if (typeof parsed !== "object" || parsed === null || !("shadows" in parsed)) {
-    return NO_VIEW_PREFERENCES;
-  }
-  return { shadows: typeof parsed.shadows === "boolean" ? parsed.shadows : null };
+  if (typeof parsed !== "object" || parsed === null) return NO_VIEW_PREFERENCES;
+  return {
+    shadows: "shadows" in parsed && typeof parsed.shadows === "boolean" ? parsed.shadows : null,
+    display: "display" in parsed ? readDisplay(parsed.display) : null,
+  };
 }
 
 function storedViewPreferences(): string | null {

@@ -13,6 +13,7 @@ import {
   PLAN_TRACK_OVERHANGS,
   placementIssues,
   type HeldPlanFacts,
+  type LayoutKernel,
   type PlanIssue,
   type PlanRegionContext,
 } from "@brr/domain";
@@ -173,6 +174,10 @@ class HintTally {
 
 export class HeldPlanCheck {
   private readonly shapes = new PlanShapes();
+
+  useLayoutKernel(kernel: LayoutKernel): void {
+    this.shapes.useKernel(kernel);
+  }
   private readonly issues: PlanIssue[] = [];
   private readonly tally = new HintTally();
   private readonly scratch = new CoverageScratch();
@@ -203,7 +208,15 @@ export class HeldPlanCheck {
   constructor(
     private readonly carriedTrack: CarriedTrackSource,
     private readonly carriedParts: CarriedPartsSource,
-  ) {}
+    kernel: LayoutKernel | null = null,
+  ) {
+    if (kernel) this.shapes.useKernel(kernel);
+  }
+
+  forget(id: string): void {
+    this.shapes.forget(id);
+    this.placeable = null;
+  }
 
   hintsFor(
     placeable: Placeable,

@@ -5,7 +5,15 @@ import { expect, it } from "vitest";
 import { EditorCamera, type WheelInput } from "../camera/editor-camera.ts";
 import type { CameraTarget } from "../camera/view-camera.ts";
 import { mainThreadModules } from "../client.module.ts";
-import { EDITOR, HOTBAR, OUTCOMES, PLAN_SERVICE, SHOWCASE, TRAIN_PLAY } from "../tokens.ts";
+import {
+  EDITOR,
+  HOTBAR,
+  OUTCOMES,
+  PLAN_SERVICE,
+  SHOWCASE,
+  TABLE_GROUND,
+  TRAIN_PLAY,
+} from "../tokens.ts";
 import { InputController } from "./input-controller.ts";
 
 const WIDTH_PX = 1280;
@@ -127,7 +135,7 @@ function zoomRig() {
       originChunkZ: 0,
     });
   }
-  const camera = new EditorCamera(new NoView(), plans);
+  const camera = new EditorCamera(new NoView(), plans, container.get(TABLE_GROUND));
   camera.resize(WIDTH_PX, HEIGHT_PX);
   camera.lookAt(LAYOUT_MIDDLE_X, 0, false);
   const input = new InputController(
