@@ -294,28 +294,33 @@ it("moves chunks set before tiers turn on to their tier's lists, though they kee
 
 it.each([
   {
-    holder: "the ghost",
+    holder: "the ghost hold its part meshes at the detailed level",
     set: (backend: ThreeSceneBackend, model: ChunkInstances) => backend.setGhost(model),
     clear: (backend: ThreeSceneBackend) => backend.setGhost(null),
+    mixed: MIXED_NEAR,
+    grown: { detailed: [0, 1, 4], far: [] },
   },
   {
-    holder: "a vehicle",
+    holder: "a vehicle hold the part meshes of every level it can draw",
     set: (backend: ThreeSceneBackend, model: ChunkInstances) => backend.setVehicle(0, model),
     clear: (backend: ThreeSceneBackend) => backend.deleteVehicle(0),
+    mixed: { detailed: [0, 1, 2, 3], far: [0, 2] },
+    grown: { detailed: [0, 1, 4], far: [0, 4] },
   },
-])("has $holder hold its part meshes at the detailed level while it is set", ({ set, clear }) => {
+])("has $holder while it is set, whichever tier is drawn", ({ set, clear, mixed, grown }) => {
   const { backend, listener } = tieredBackend();
   backend.forceTier("mid");
 
   set(backend, MIXED);
-  expect(listener.take()).toEqual([hold(MIXED_NEAR)]);
+  expect(listener.take()).toEqual([hold(mixed)]);
   backend.setPartMeshes([{ index: 1, level: "detailed", part: part("b", 40) }]);
+  backend.forceTier("near");
+  backend.forceTier("far");
   expect(listener.take()).toEqual([]);
   set(backend, GROWN);
-  const grownNear = { detailed: [0, 1, 4], far: [] };
-  expect(listener.take()).toEqual([hold(grownNear), release(MIXED_NEAR)]);
+  expect(listener.take()).toEqual([hold(grown), release(mixed)]);
   clear(backend);
-  expect(listener.take()).toEqual([release(grownNear)]);
+  expect(listener.take()).toEqual([release(grown)]);
 });
 
 it("swaps meshes, far studs and far model meshes while chunks, a vehicle, a ghost and far models are on the scene", () => {
@@ -1506,14 +1511,18 @@ it("draws a chunk's studs while any of them could show detail, and skips them on
   expect({ fading, flat }).toEqual({ fading: 1, flat: 0 });
 });
 
+function distanceAt(studPitchPx: number): number {
+  const focalPx = 480 / (2 * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360));
+  return (20 * focalPx) / studPitchPx;
+}
+
 function levelBackend() {
   const backend = edgeBackend();
   backend.resize(640, 480);
-  const focalPx = 480 / (2 * Math.tan((CAMERA_FOV_DEGREES * Math.PI) / 360));
   return {
     backend,
     levelAt: (studPitchPx: number) => {
-      showView(backend, 10, 20 + (20 * focalPx) / studPitchPx, 0, 10, 0, 1);
+      showView(backend, 10, 20 + distanceAt(studPitchPx), 0, 10, 0, 1);
       return placedRecord(backend).tier;
     },
   };
@@ -1560,6 +1569,118 @@ it.each([
     expect(placedRecord(backend).tier).toBe(finer);
   },
 );
+
+const CAR_REACH_LDU = 400;
+const CAR_STUD_PITCHES_PX = [30, 12.5, 8, 2.5, 1.5];
+
+function longCarAt(originX: number, originZ: number): ChunkInstances {
+  return {
+    ...partsAndStudAt(originX, originZ),
+    matrices: Float32Array.from([...IDENTITY, ...translatedX(IDENTITY, CAR_REACH_LDU)]),
+  };
+}
+
+function heightOf({ geometry }: Mesh): number {
+  geometry.computeBoundingBox();
+  return geometry.boundingBox?.max.y ?? 0;
+}
+
+function vehicleRecord(backend: ThreeSceneBackend, vehicle = VEHICLE): PlacedRecord {
+  const vehicles: Map<number, { body: PlacedRecord }> = backend["vehicles"];
+  const record = vehicles.get(vehicle);
+  if (!record) throw new Error(`vehicle ${vehicle} is not placed`);
+  return record.body;
+}
+
+it("draws a car at the level a chunk standing in its place would have, and at the middle one where the chunk would go to far", () => {
+  const levels = CAR_STUD_PITCHES_PX.map((studPitchPx) => {
+    const backend = edgeBackend();
+    backend.resize(640, 480);
+    showView(backend, 1_000 + 20 + distanceAt(studPitchPx), 0, -700, 1_000, 0, -700);
+    backend.setChunk(1, longCarAt(1_000 - CAR_REACH_LDU, -700));
+    backend.setVehicle(VEHICLE, longCarAt(0, 0));
+    backend.setVehiclePose(VEHICLE, 1_000 - CAR_REACH_LDU, 0, -700, 0);
+    return { car: vehicleRecord(backend).tier, chunk: placedRecord(backend).tier };
+  });
+
+  expect(new Set(levels.map(({ chunk }) => chunk)).size).toBe(3);
+  const mid = levels[2]?.chunk ?? 0;
+  expect(levels.map(({ car }) => car)).toEqual(levels.map(({ chunk }) => Math.min(chunk, mid)));
+});
+
+it.each([
+  { turn: "yaw", yaw: Math.PI, pitch: 0 },
+  { turn: "pitch", yaw: 0, pitch: Math.PI },
+])("measures a car's distance to where its $turn turns it", ({ yaw, pitch }) => {
+  const backend = edgeBackend();
+  backend.resize(640, 480);
+  showView(backend, distanceAt(9), 0, 0, 0, 0, 0);
+  backend.setVehicle(VEHICLE, longCarAt(0, 0));
+  backend.setVehiclePose(VEHICLE, 0, 0, 0, yaw, pitch);
+  const turnedAway = vehicleRecord(backend).tier;
+
+  backend.setVehiclePose(VEHICLE, 0, 0, 0, 0);
+
+  expect(vehicleRecord(backend).tier).toBeLessThan(turnedAway);
+});
+
+it("changes a car's level as it drives away and back while the view stands still", () => {
+  const backend = edgeBackend();
+  backend.resize(640, 480);
+  showView(backend, distanceAt(30), 0, 0, 0, 0, 0);
+  backend.setVehicle(VEHICLE, partsAndStudAt(0, 0));
+  const levelAt = (x: number) => {
+    backend.setVehiclePose(VEHICLE, x, 0, 0, 0);
+    return vehicleRecord(backend).tier;
+  };
+
+  const [near, away, back] = [levelAt(0), levelAt(-distanceAt(9)), levelAt(0)];
+
+  expect(away).toBeGreaterThan(near);
+  expect(back).toBe(near);
+});
+
+it.each([
+  { level: "near", drawnAtPx: 13 },
+  { level: "the middle one", drawnAtPx: 10 },
+])("keeps a car between two levels at $level when a part mesh arrives", ({ drawnAtPx }) => {
+  const backend = edgeBackend();
+  backend.resize(640, 480);
+  backend.setVehicle(VEHICLE, partsAndStudAt(0, 0));
+  const levelAt = (studPitchPx: number) => {
+    showView(backend, distanceAt(studPitchPx), 0, 0, 0, 0, 0);
+    return vehicleRecord(backend).tier;
+  };
+  const drawn = levelAt(drawnAtPx);
+  const held = levelAt(11.5);
+
+  backend.setPartMeshes([
+    { index: 0, level: "detailed", part: part("a", 20) },
+    { index: 0, level: "far", part: part("a", 20) },
+  ]);
+
+  expect([held, vehicleRecord(backend).tier]).toEqual([drawn, drawn]);
+});
+
+it("draws a car's far part mesh once it moves away, though the mesh arrived while the car was near", () => {
+  const backend = edgeBackend();
+  backend.setVehicle(VEHICLE, partsAndStudAt(0, 0));
+  const drawnAt = (tier: ChunkTier) => {
+    backend.forceTier(tier);
+    const [row] = vehicleMeshes(backend);
+    if (!row) throw new Error("the vehicle draws nothing");
+    return { row, height: heightOf(row) };
+  };
+  const before = drawnAt("near");
+  backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]);
+
+  const whileNear = drawnAt("near");
+  const away = drawnAt("mid");
+  const back = drawnAt("near");
+
+  expect(whileNear.row).toBe(before.row);
+  expect([away.height, back.height]).toEqual([40, before.height]);
+});
 
 it("keeps edge ids when colours are appended, and refuses colours that change which colours share an look slot", () => {
   const backend = edgeBackend();
@@ -4993,6 +5114,64 @@ describe("a vehicle whose rows have rested", () => {
     expect(asRows.solid).toEqual([PLAN_VEHICLE_RENDER_ORDER]);
     expect(Math.min(...asRows.seeThrough)).toBeGreaterThan(PLAN_VEHICLE_RENDER_ORDER);
     expect(merged).toEqual(asRows);
+  });
+
+  it("keeps one merged mesh for near and one for further away, draws each again on returning, and disposes both once when it is removed", () => {
+    const backend = restingBackend();
+    backend.setVehicle(VEHICLE, handedAndSeeThroughChunk());
+    const restedAt = (tier: ChunkTier) => {
+      backend.forceTier(tier);
+      rest(backend);
+      return mergedVehicleMesh(backend);
+    };
+    const kept = [restedAt("near"), restedAt("mid")];
+    const disposed = vi.fn<(which: number) => void>();
+    kept.forEach(({ geometry }, i) => geometry.addEventListener("dispose", () => disposed(i)));
+    const returned = (["near", "far", "near", "mid"] as const).map((tier) => {
+      backend.forceTier(tier);
+      return kept.indexOf(mergedVehicleMesh(backend));
+    });
+    const disposedWhileAway = disposed.mock.calls.length;
+
+    backend.deleteVehicle(VEHICLE);
+
+    expect(kept[0]).not.toBe(kept[1]);
+    expect(returned).toEqual([0, 1, 0, 1]);
+    expect(disposedWhileAway).toBe(0);
+    expect(disposed.mock.calls).toEqual([[0], [1]]);
+  });
+
+  it("takes its level from the plan's scale in the plan, and keeps its see-through parts over the rest of it at each", () => {
+    const backend = restingBackend();
+    backend.forceTier(null);
+    backend.setVehicle(VEHICLE, handedAndSeeThroughChunk());
+    const drawnAt = (halfHeightLdu: number) => {
+      showView(backend, 0, FAR_EYE_HEIGHT_LDU, 0, 0, 0, 0, halfHeightLdu);
+      const rows = vehicleMeshes(backend);
+      rest(backend);
+      const merged = mergedVehicleMesh(backend);
+      const seeThrough = rows.filter((mesh) => materialOf(mesh).opacity < 1);
+      return {
+        level: vehicleRecord(backend).tier,
+        solidOrders: new Set(
+          [merged, ...rows.filter((mesh) => !seeThrough.includes(mesh))].map(
+            ({ renderOrder }) => renderOrder,
+          ),
+        ),
+        glassAbove: seeThrough.every(({ renderOrder }) => renderOrder > merged.renderOrder),
+        seeThrough: seeThrough.length,
+      };
+    };
+
+    const close = drawnAt(CLOSE_PLAN_HALF_HEIGHT_LDU);
+    const wide = drawnAt(4 * PLAN_VIEW_HALF_HEIGHT_LDU);
+
+    expect(close.level).toBeLessThan(wide.level);
+    for (const { solidOrders, glassAbove, seeThrough } of [close, wide]) {
+      expect([...solidOrders]).toEqual([PLAN_VEHICLE_RENDER_ORDER]);
+      expect(glassAbove).toBe(true);
+      expect(seeThrough).toBeGreaterThan(0);
+    }
   });
 
   it("draws row by row again as soon as it gets another model, and disposes its merged mesh once", () => {
