@@ -5697,23 +5697,24 @@ export class Editor implements IEditor, IEditedWorld {
       const placeable = refId === null ? undefined : this.catalog.placeables()[refId];
       return placeable ? fileShift(placeable) : null;
     },
-    foldedOf: (variantShift, folded) => {
-      if (this.layoutModule.status.state !== "loaded") return null;
-      const settled = this.slantedQuery.settle(
-        this.slantedLink,
-        NO_SETTLE_POSE,
-        variantShift,
-        folded,
-      );
-      return {
-        folded: [
-          settled[SETTLE_FOLDED] ?? 0,
-          settled[SETTLE_FOLDED + 1] ?? 0,
-          settled[SETTLE_FOLDED + 2] ?? 0,
-        ],
-        moved: settled[SETTLE_MOVED] !== 0,
-      };
-    },
+    foldedOf: (variantShift, folded) =>
+      this.layoutLink.settle(() => {
+        if (this.layoutModule.status.state !== "loaded") return null;
+        const settled = this.slantedQuery.settle(
+          this.slantedLink,
+          NO_SETTLE_POSE,
+          variantShift,
+          folded,
+        );
+        return {
+          folded: [
+            settled[SETTLE_FOLDED] ?? 0,
+            settled[SETTLE_FOLDED + 1] ?? 0,
+            settled[SETTLE_FOLDED + 2] ?? 0,
+          ],
+          moved: settled[SETTLE_MOVED] !== 0,
+        };
+      }),
     built: (variant, held) => {
       if (this.active?.id !== held) return;
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
