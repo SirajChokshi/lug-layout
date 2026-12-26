@@ -74,6 +74,7 @@ function identifiedEdge(ldu: number): number {
 export type LevelHold = (bottomLdu: number) => boolean;
 
 export interface PlacedModel {
+  readonly viewHidden?: Uint8Array | null;
   readonly id: number;
   readonly order: number;
   readonly placement: PlacementRef;
@@ -1772,7 +1773,85 @@ export class PlacedChunks {
     return { minX, minY, minZ, maxX, maxY, maxZ };
   }
 
+  visibleParts(
+    model: PlacedModel | null,
+    placeable: Placeable,
+  ): Pick<Placeable, "parts" | "studs"> | null {
+    if (!(model instanceof PlacedEntry) || !model.viewHidden) return null;
+    const hidden = model.viewHidden;
+    const { parts, studs } = placeable;
+    if (hidden.length !== parts.count) return null;
+    let partCount = 0;
+    for (let i = 0; i < parts.count; i++) if (hidden[i] !== 1) partCount++;
+    const partIndex = new Uint16Array(partCount);
+    const colorIndex = new Uint16Array(partCount);
+    const matrices = new Float32Array(partCount * INSTANCE_MATRIX_FLOATS);
+    let at = 0;
+    for (let i = 0; i < parts.count; i++) {
+      if (hidden[i] === 1) continue;
+      partIndex[at] = parts.partIndex[i] ?? 0;
+      colorIndex[at] = parts.colorIndex[i] ?? 0;
+      matrices.set(
+        parts.matrices.subarray(i * INSTANCE_MATRIX_FLOATS, (i + 1) * INSTANCE_MATRIX_FLOATS),
+        at * INSTANCE_MATRIX_FLOATS,
+      );
+      at++;
+    }
+    const owners = studs.part;
+    let studCount = 0;
+    for (let s = 0; s < studs.count; s++) {
+      if (!owners || hidden[owners[s] ?? hidden.length] !== 1) studCount++;
+    }
+    const primitiveIndex = new Uint8Array(studCount);
+    const studColors = new Uint16Array(studCount);
+    const studMatrices = new Float32Array(studCount * INSTANCE_MATRIX_FLOATS);
+    at = 0;
+    for (let s = 0; s < studs.count; s++) {
+      if (owners && hidden[owners[s] ?? hidden.length] === 1) continue;
+      primitiveIndex[at] = studs.primitiveIndex[s] ?? 0;
+      studColors[at] = studs.colorIndex[s] ?? 0;
+      studMatrices.set(
+        studs.matrices.subarray(s * INSTANCE_MATRIX_FLOATS, (s + 1) * INSTANCE_MATRIX_FLOATS),
+        at * INSTANCE_MATRIX_FLOATS,
+      );
+      at++;
+    }
+    return {
+      parts: {
+        originX: parts.originX,
+        originZ: parts.originZ,
+        count: partCount,
+        partIndex,
+        colorIndex,
+        matrices,
+      },
+      studs: { count: studCount, primitiveIndex, colorIndex: studColors, matrices: studMatrices },
+    };
+  }
+
+  carryUpperParts(from: PlacedModel, to: PlacedModel): void {
+    const hidden = from.viewHidden;
+    if (!hidden) return;
+    const before = from.worldPartBoxes();
+    const states = new Set<string>();
+    for (let i = 0; i < hidden.length; i++) {
+      if (hidden[i] === 1)
+        states.add(before.subarray(i * BOX_FLOATS, (i + 1) * BOX_FLOATS).join(","));
+    }
+    const after = to.worldPartBoxes();
+    const next = new Uint8Array(to.placeable.parts.count);
+    let any = false;
+    for (let i = 0; i < next.length; i++) {
+      if (states.has(after.subarray(i * BOX_FLOATS, (i + 1) * BOX_FLOATS).join(","))) {
+        next[i] = 1;
+        any = true;
+      }
+    }
+    if (any) this.hideUpperParts(to, next);
+  }
+
   upperPartsHidden(): number {
+    if (this.viewHiddenEntries.size === 0) return 0;
     let count = 0;
     for (const entry of this.viewHiddenEntries) {
       if (this.live.has(entry) && entry.viewHidden) count++;
