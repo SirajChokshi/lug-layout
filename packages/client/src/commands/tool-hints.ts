@@ -4,7 +4,6 @@ import type { PieceKind } from "@brr/schema/bundle";
 import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
 import type {
   BoxRule,
-  CouplingView,
   EditorSnapshot,
   FillResult,
   GestureView,
@@ -31,6 +30,7 @@ import {
   lineText,
   placementFeedback,
   queuedText,
+  railDetail,
   showsLate,
   type PlacementFeedback,
   type PlacementLine,
@@ -107,13 +107,6 @@ function key(command: CommandId, text: string): ToolHint {
 
 function gesture(name: string, text: string): ToolHint {
   return { kind: "gesture", gesture: name, text };
-}
-
-function railDetail(couples: CouplingView | null): string {
-  if (couples === null) return "follows the rails";
-  return couples.end === "rear"
-    ? `couples behind ${couples.train}`
-    : `couples in front of ${couples.train}`;
 }
 
 function holdAlt(text: string, held: boolean): ToolHint {
