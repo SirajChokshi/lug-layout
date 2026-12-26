@@ -12,7 +12,7 @@ import {
 } from "@brr/domain";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { expect, it } from "vitest";
-import { layoutKernelOf } from "./layout-kernel-instance.ts";
+import { layoutKernelOf } from "./layout-module.test-support.ts";
 
 const RECORDED = new URL(
   "../../../test-fixtures/solid-contact/typescript-solid-answers.json.gz",

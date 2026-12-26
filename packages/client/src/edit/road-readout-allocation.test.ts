@@ -12,8 +12,8 @@ import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { importUsersBricks } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
 
 const CANVAS_PX_PUTTING_THE_ASSIST_SIDE_RAY_ON_NDC_ONE = 64;
 const CANVAS_HEIGHT_PX = 480;
@@ -42,7 +42,7 @@ async function startEditor() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

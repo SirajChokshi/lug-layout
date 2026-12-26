@@ -1,4 +1,3 @@
-import type { LatticePose } from "@brr/domain";
 import {
   PLATE_LDU,
   SIXTEENTHS_PER_LDU,
@@ -8,8 +7,21 @@ import {
   rot90Sin,
   type Rot90,
 } from "@brr/math";
-import type { PlacementBody } from "../connect/placement-search.ts";
-import { PosedCells } from "../connect/posed-cells.ts";
+import { PosedCells, type CellVolumes, type LatticePose } from "@brr/domain";
+
+type PlacementBody = { readonly volumes: CellVolumes };
+
+const originalCells = new WeakMap<object, PlacementBody>();
+
+export function keepOracleCells(body: object, volumes: CellVolumes): void {
+  originalCells.set(body, { volumes });
+}
+
+export function oracleBody(body: object): PlacementBody {
+  const known = originalCells.get(body);
+  if (!known) throw new Error("the test body has no original cells");
+  return known;
+}
 
 const CELL = STUD_LDU * SIXTEENTHS_PER_LDU;
 const HALF = CELL / 2;

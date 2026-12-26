@@ -44,7 +44,7 @@ import { WithFixtureModels } from "../src/edit/fixture-model.test-support.ts";
 import type { Placeable, PlaceableCells } from "../src/edit/placeable.ts";
 import { meshesSettled } from "../src/edit/mesh-progress.ts";
 import { parseHeapSnapshot, tallyOwners, type OwnerRules, type OwnerTally } from "./heap-owners.ts";
-import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
+import { layoutConfig } from "../src/layout/layout-module.test-support.ts";
 import { BundleDirectoryFetcher } from "../src/edit/headless-editor.test-support.ts";
 import {
   HALF_TILE_LDU,
@@ -666,7 +666,7 @@ async function runChild(
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   const files = new BundleDirectoryFetcher();

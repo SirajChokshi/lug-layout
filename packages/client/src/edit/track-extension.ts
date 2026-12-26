@@ -214,11 +214,20 @@ export class TrackExtension {
     this.options.clear();
     this.focus = null;
     const lost = this.anchor;
-    this.anchorEnd = lost === null ? null : this.endIndex(lost);
-    if (this.anchorEnd === null) {
-      this.anchor = null;
-      this.continuing = false;
-      if (lost !== null) this.armNearest(lost, this.rearmReachLdu());
+    const previousEnd = this.anchorEnd;
+    const previousContinuing = this.continuing;
+    try {
+      this.anchorEnd = lost === null ? null : this.endIndex(lost);
+      if (this.anchorEnd === null) {
+        this.anchor = null;
+        this.continuing = false;
+        if (lost !== null) this.armNearest(lost, this.rearmReachLdu());
+      }
+    } catch (error) {
+      this.anchor = lost;
+      this.anchorEnd = previousEnd;
+      this.continuing = previousContinuing;
+      throw error;
     }
     this.changes++;
   }

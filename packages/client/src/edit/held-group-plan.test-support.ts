@@ -1,4 +1,4 @@
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 import { PART_BUNDLE_LOADER, ASSET_FETCHER } from "@brr/catalog";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
@@ -10,9 +10,9 @@ import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { CarriedTrackSource, PlanPose } from "./placed-chunks.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
-const planTestKernel = await layoutKernelForTests();
+const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 
 const MY_SIGNAL_BOX = [
   "0 My signal box, a user's own model built from official parts",
@@ -38,7 +38,7 @@ export async function heldFile(name: string, text: string) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

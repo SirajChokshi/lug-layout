@@ -1,17 +1,12 @@
-import {
-  CandidatePoses,
-  ConnectionSolver,
-  MateReport,
-  SOLVER_FAMILIES,
-  TrackEndFinder,
-  type ModelConnectors,
-} from "@brr/domain";
+import { CandidatePoses, KernelMates, KernelSearchWorld, type WorldModel } from "@brr/domain";
+import type { Container } from "inversify";
 import { expect, it } from "vitest";
-import { BodyIndex } from "../connect/body-index.ts";
-import { PlacementSearch } from "../connect/placement-search.ts";
-import { RestFaces } from "../connect/rest-faces.ts";
+import {
+  layoutKernelForTests,
+  sessionOf,
+  sessionPinTables,
+} from "../layout/layout-module.test-support.ts";
 import { Editor } from "./editor.ts";
-import { HolePins } from "./hole-pins.ts";
 import {
   BASEPLATE_LDU,
   SPACING_Z_LDU,
@@ -103,59 +98,39 @@ function selectEverything(editor: Editor): void {
   editor.selectAll();
 }
 
-function keptSearchOf(editor: Editor): PlacementSearch {
-  const search = editor["search"];
-  if (!(search instanceof PlacementSearch))
-    throw new Error("the placement search is another class");
-  return search;
+function keptSearchOf(container: Container): KernelSearchWorld {
+  return sessionOf(container).search;
 }
 
-async function startedHolesOf(editor: Editor): Promise<HolePins> {
-  const kept = keptSearchOf(editor)["holes"];
-  if (!(kept instanceof HolePins)) throw new Error("the hole world is another class");
-  const holes = new HolePins(
-    kept["session"],
-    kept["catalog"],
-    kept["loader"],
-    kept["library"],
-    kept["shapes"],
-    kept["kernels"],
-  );
-  await holes.start();
-  return holes;
-}
-
-async function freshSearchOf(editor: Editor): Promise<PlacementSearch> {
-  const mating = keptSearchOf(editor)["mating"];
-  const network = editor["trackEnds"]["network"];
-  const kernel = editor["layoutKernel"].kernel;
-  if (kernel === null) throw new Error("the editor started without its layout module");
-  const solver = new ConnectionSolver(mating, SOLVER_FAMILIES, [new TrackEndFinder(network)]);
-  solver.useKernel(kernel);
-  const bodies = new BodyIndex(mating);
-  bodies.useKernel(kernel);
-  const rests = new RestFaces();
-  rests.useKernel(kernel);
-  const fresh = new PlacementSearch(solver, mating, await startedHolesOf(editor), bodies, rests, {
-    onLaidChange: () => undefined,
-  });
-  const placed = [...editor["placed"].models()].flatMap((model) => {
-    const id = editor["searchIds"].get(model.id);
-    return id === undefined ? [] : [{ id, model }];
-  });
-  for (const { id, model } of placed.toSorted((a, b) => a.id - b.id)) {
-    const { x, z, yPlates, rot } = model.handle;
-    fresh.add(
-      id,
-      editor["connectedOf"](model.placeable),
-      { x, z, yPlates, rot },
-      model.placeable.id,
+async function freshSearchOf(container: Container): Promise<KernelSearchWorld> {
+  const session = sessionOf(container);
+  const kept = session.search;
+  const kernel = await layoutKernelForTests();
+  const fresh = new KernelSearchWorld(kernel, () => performance.now());
+  const keptShapes = kept.shapes;
+  for (let shape = fresh.shapes.count; shape < keptShapes.count; shape++) {
+    const from = keptShapes.firstSection(shape);
+    const sections = Array.from({ length: keptShapes.sectionCount(shape) }, (_, k) => from + k);
+    fresh.shapes.add(
+      keptShapes.caps(shape),
+      keptShapes.slides(shape),
+      sections.map((s) => keptShapes.internedCode(s)),
+      sections.map((s) => keptShapes.internedSize(s)),
+      sections.map((s) => keptShapes.span(s)),
+      keptShapes.groupName(shape),
+      keptShapes.widest(shape, true),
+      keptShapes.widest(shape, false),
     );
   }
+  fresh.holes.open(sessionPinTables(session));
+  const records = kept["records"];
+  records.forEach((placed, id) => {
+    if (placed?.body) fresh.add(id, placed.body, placed.pose, placed.item);
+  });
   return fresh;
 }
 
-function matesOf(report: MateReport): ReadonlyArray<string> {
+function matesOf(report: KernelMates): ReadonlyArray<string> {
   const engaged = report.engagement.length / Math.max(1, report.count);
   return Array.from({ length: report.count }, (_, k) =>
     [
@@ -184,10 +159,10 @@ function proposalsOf(candidates: CandidatePoses): ReadonlyArray<string> {
 }
 
 function answersOf(
-  search: PlacementSearch,
+  search: KernelSearchWorld,
   placed: ReadonlyArray<{
     readonly id: number;
-    readonly connectors: ModelConnectors;
+    readonly connectors: WorldModel;
     readonly pose: {
       readonly x: number;
       readonly z: number;
@@ -196,7 +171,7 @@ function answersOf(
     };
   }>,
 ): ReadonlyArray<string> {
-  const report = new MateReport();
+  const report = new KernelMates();
   const candidates = new CandidatePoses();
   const lattice = new CandidatePoses();
   const solver = search["solver"];
@@ -222,24 +197,14 @@ function answersOf(
   });
 }
 
-async function divergence(editor: Editor): Promise<ReadonlyArray<string>> {
-  const placed = [...editor["placed"].models()]
-    .flatMap((model) => {
-      const id = editor["searchIds"].get(model.id);
-      if (id === undefined) return [];
-      const { x, z, yPlates, rot } = model.handle;
-      return [
-        {
-          id,
-          connectors: editor["connectedOf"](model.placeable).model,
-          pose: { x, z, yPlates, rot },
-        },
-      ];
-    })
-    .toSorted((a, b) => a.id - b.id);
-  const kept = answersOf(keptSearchOf(editor), placed);
-  const fresh = answersOf(await freshSearchOf(editor), placed);
-  return kept.flatMap((answer, k) =>
+async function divergence(container: Container): Promise<ReadonlyArray<string>> {
+  const kept = keptSearchOf(container);
+  const placed = kept["records"].flatMap((record, id) =>
+    record ? [{ id, connectors: record.model, pose: record.pose }] : [],
+  );
+  const keptAnswers = answersOf(kept, placed);
+  const fresh = answersOf(await freshSearchOf(container), placed);
+  return keptAnswers.flatMap((answer, k) =>
     answer === fresh[k] ? [] : [`${answer}\n  fresh: ${fresh[k]}`],
   );
 }
@@ -247,7 +212,7 @@ async function divergence(editor: Editor): Promise<ReadonlyArray<string>> {
 it(
   "answers like a placement search built fresh from the committed layout after every turn, nudge, drag, delete and undo of a user's nine display bases, their bricks and a user's own module, with the turned forms past the cache's budget",
   async () => {
-    const { editor, backend } = await startAimedEditor();
+    const { editor, backend, container } = await startAimedEditor();
     if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     let time = 0;
     const tick = (): number => (time += 1000);
@@ -268,7 +233,7 @@ it(
     await placeAt(editor, backend, jumper, jumperAt.x, jumperAt.z);
     const divergences: string[] = [];
     const check = async (step: string): Promise<void> => {
-      for (const found of await divergence(editor)) divergences.push(`${step}: ${found}`);
+      for (const found of await divergence(container)) divergences.push(`${step}: ${found}`);
     };
     await check("placed");
 

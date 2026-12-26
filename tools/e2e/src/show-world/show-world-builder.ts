@@ -80,7 +80,7 @@ export class ShowWorldBuilder {
     private readonly track: TrackLayer,
     private readonly kit: TrackKit,
     private readonly items: ShowItems,
-    private readonly plans: Pick<IPlanService, "activePlanId" | "plans" | "issues">,
+    private readonly plans: Pick<IPlanService, "activePlanId" | "plans" | "issues" | "settle">,
   ) {}
 
   async build(models: ReadonlyArray<ShowModule>): Promise<ShowWorld> {
@@ -101,7 +101,9 @@ export class ShowWorldBuilder {
     const acrossSeams =
       seamPlan === null
         ? 0
-        : this.plans.issues(seamPlan).filter((issue) => issue.rule === "trackSeam").length;
+        : await this.plans.settle(
+            () => this.plans.issues(seamPlan).filter((issue) => issue.rule === "trackSeam").length,
+          );
     if (acrossSeams === 0) {
       throw new Error("no laid track piece stands across a table seam");
     }
@@ -146,12 +148,12 @@ export class ShowWorldBuilder {
     process.stdout.write(`show world: ${phase} in ${seconds.toFixed(1)} s\n`);
   }
 
-  private drawTables(): void {
+  private async drawTables(): Promise<void> {
     const { editor } = this.path;
     editor.chooseItem(null);
     editor.setTableTool(true);
     for (const table of this.layout.tables()) {
-      this.path.drag(table.maxX, table.minZ, table.minX, table.maxZ);
+      await this.path.drag(table.maxX, table.minZ, table.minX, table.maxZ);
     }
     editor.setTableTool(false);
   }
@@ -161,7 +163,7 @@ export class ShowWorldBuilder {
     const rect = this.layout.runRect(run);
     const firstTile = centre({ ...rect, maxX: rect.minX + this.layout.cellLdu });
     const before = editor.snapshot().lastFill;
-    this.path.drag(
+    await this.path.drag(
       firstTile.x,
       firstTile.z,
       rect.maxX - CORNER_INSET_LDU,
@@ -176,6 +178,7 @@ export class ShowWorldBuilder {
       },
       `the fill over table row ${run.row + 1}, band ${run.band + 1}`,
     );
+    await this.path.settled();
   }
 
   private async road(run: CellRun): Promise<void> {
@@ -193,6 +196,7 @@ export class ShowWorldBuilder {
       if (laid === run.columns && joined) return;
       if (laid > 0) editor.undo(0);
       editor.rotate(0, 1);
+      await this.path.settled();
     }
     throw new Error(
       `the road plates along table row ${run.row + 1} joined at neither turn: ${editor.lastRefusal?.reason ?? "no refusal"}`,

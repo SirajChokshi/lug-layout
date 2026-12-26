@@ -38,12 +38,12 @@ it(
       bundle.producedColors,
     );
     const pair = modulePair(pools, PAIR_WITH_A_ROW_OF_EMPTY_HOLES);
-    const { editor, backend, frame, clock } = await startHeadlessEditor(
+    const { editor, backend, frame, clock, answered } = await startHeadlessEditor(
       BUNDLE_ROOT,
       bundle,
       fetchUrl,
     );
-    const path = new EditorPath(editor, backend, frame, clock);
+    const path = new EditorPath(editor, backend, frame, clock, answered);
     path.snapRoads(false);
     const subject = await path.importModel({
       name: pair.subject.names.file,

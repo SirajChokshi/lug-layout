@@ -350,7 +350,7 @@ export class PlanSheetService implements IPlanSheetService {
     const partsList = this.checked(planId)
       ? await this.boms.billOfMaterials(source, { kind: "plan", planId })
       : null;
-    return this.sheetOf(source, planId, partsList);
+    return this.plans.settle(() => this.sheetOf(source, planId, partsList));
   }
 
   private sheetOf(

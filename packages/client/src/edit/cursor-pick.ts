@@ -1,5 +1,5 @@
+import type { PlacementWindow } from "@brr/domain";
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
-import type { PlacementWindow } from "../connect/placement-search.ts";
 
 export const PRECISE_RADIUS = 0;
 export const HELD_TURN_ONLY = 1;
