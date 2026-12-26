@@ -915,7 +915,7 @@ export class EditorPage {
 
   async holdModelRecords(): Promise<() => void> {
     const { promise: released, resolve: release } = Promise.withResolvers<void>();
-    await this.page.route(
+    await this.page.context().route(
       (url) => BUNDLE_MODEL_RECORD.test(url.pathname),
       async (route) => {
         await released;
