@@ -57594,7 +57594,13 @@ describe("BlueBrick maps", () => {
     ]);
   }, 240_000);
 
-  it.each(["places a baseplate", "names the event"] as const)(
+  it.each([
+    "places a baseplate",
+    "names the event",
+    "imports a model",
+    "renames the world",
+    "saves a version",
+  ] as const)(
     "keep their new world when a user %s in it and the map then can't be laid, and remove it when nothing was done in it",
     async (edit) => {
       const { editor, backend, container } = await storingEditor(new IDBFactory());
@@ -57608,11 +57614,13 @@ describe("BlueBrick maps", () => {
       const openedWith = async (work: () => Promise<unknown>) => {
         const parts = Promise.withResolvers<never>();
         let waiting = false;
-        const refused = vi.spyOn(importer, "blueBrickParts").mockImplementation((bytes, targets) => {
-          if (editor.snapshot().world?.name !== "club-square") return original(bytes, targets);
-          waiting = true;
-          return parts.promise;
-        });
+        const refused = vi
+          .spyOn(importer, "blueBrickParts")
+          .mockImplementation((bytes, targets) => {
+            if (editor.snapshot().world?.name !== "club-square") return original(bytes, targets);
+            waiting = true;
+            return parts.promise;
+          });
         const opening = editor.openBlueBrickFile(await blueBrickMap("club-square.bbm"));
         await vi.waitFor(() => expect(waiting).toBe(true), { timeout: 60_000 });
         await work();
@@ -57628,21 +57636,51 @@ describe("BlueBrick maps", () => {
       };
 
       const left = await openedWith(async () => undefined);
+      let done = true;
       const kept = await openedWith(async () => {
-        if (edit === "names the event") {
-          event.edit({ ...eventDraft(event.event()), title: "Square dance" });
-        } else {
-          await place(BASEPLATE, 0, 0);
-          editor.chooseItem(null);
+        switch (edit) {
+          case "names the event":
+            event.edit({ ...eventDraft(event.event()), title: "Square dance" });
+            break;
+          case "places a baseplate":
+            await place(BASEPLATE, 0, 0);
+            editor.chooseItem(null);
+            break;
+          case "imports a model":
+            done = await editor.importModelFile({
+              name: "my-platform.ldr",
+              bytes: new TextEncoder().encode(
+                [
+                  "0 My platform",
+                  "0 Name: my-platform.ldr",
+                  "1 15 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat",
+                  "",
+                ].join("\n"),
+              ),
+            });
+            editor.chooseItem(null);
+            break;
+          case "renames the world":
+            done = await editor.renameWorld(editor.snapshot().world?.id ?? "", "My square");
+            break;
+          case "saves a version":
+            done = await editor.saveVersion("Starting point");
+            break;
+          default: {
+            const unhandled: never = edit;
+            throw new Error(`unhandled edit ${String(unhandled)}`);
+          }
         }
       });
+      expect(done).toBe(true);
+      const keptName = edit === "renames the world" ? "My square" : "club-square";
 
       expect({ left, kept }).toEqual({
         left: { shown: mine, placements: 1, worlds: [mine] },
         kept: {
-          shown: "club-square",
-          placements: edit === "names the event" ? 0 : 1,
-          worlds: [mine, "club-square"].toSorted(),
+          shown: keptName,
+          placements: edit === "places a baseplate" ? 1 : 0,
+          worlds: [mine, keptName].toSorted(),
         },
       });
     },
