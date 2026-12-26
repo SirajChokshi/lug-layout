@@ -5075,7 +5075,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly factUpdates: PlacedModel[] = [];
   private factsQueued = false;
   private mappingRequested = false;
-  private catalogErrorSource: CatalogErrorSource | null = null;
+  private catalogFailure: { readonly source: CatalogErrorSource; readonly message: string } | null =
+    null;
   private readonly droppedImports = new Map<string, string>();
   private trackSupportLoad: Promise<void> | null = null;
   private readonly liveRoads = new LiveRoads(this.kernelRoads.worldOf);
@@ -7379,14 +7380,15 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private catalogFailed(source: CatalogErrorSource, catalogError: string): void {
-    this.catalogErrorSource = source;
+    this.catalogFailure = { source, message: catalogError };
     this.update({ catalogError });
   }
 
   private catalogRecovered(source: CatalogErrorSource): void {
-    if (this.catalogErrorSource !== source) return;
-    this.catalogErrorSource = null;
-    this.update({ catalogError: null });
+    const failure = this.catalogFailure;
+    if (failure?.source !== source) return;
+    this.catalogFailure = null;
+    if (this.state.catalogError === failure.message) this.update({ catalogError: null });
   }
 
   private loadTrackSupport(): void {

@@ -614,7 +614,9 @@ export class ImportWorkerPool implements IImportWorkerPool {
       lose,
       compilerKey: null,
     };
-    worker.addEventListener("error", (event) => onCrash(event.message ? new Error(event.message) : new ImporterUnloaded()));
+    worker.addEventListener("error", (event) =>
+      onCrash(event.message ? new Error(event.message) : new ImporterUnloaded()),
+    );
     started.endpoint.listen((message) => this.notified(message));
     return started;
   }

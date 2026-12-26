@@ -136,6 +136,9 @@ it("lists every left-out piece of an imported layout, two of one name and reason
   const service: IBomService = {
     billOfMaterials: async () => bom,
     ownVsBuy: () => Promise.reject(new Error("not used")),
+    libraryBudget: () => {
+      throw new Error("not used");
+    },
   };
   const warned = vi.spyOn(console, "error").mockImplementation(() => undefined);
   render(

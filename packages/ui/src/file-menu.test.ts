@@ -47,6 +47,7 @@ it("counts a track-only world's track in the Worlds list and the delete question
       save: "saved",
       pinnedBundleVersion: "",
       openMs: 0,
+      newerStations: false,
     },
     worlds: [
       { id: "open", name: "Yard", ...TRACK_ONLY, shards: 1, savedAt: 0 },
@@ -71,7 +72,10 @@ it("counts a track-only world's track in the Worlds list and the delete question
   fireEvent.click(screen.getByRole("button", { name: "Delete Oval" }));
 
   expect({
-    contents: screen.queryByText("0 placements · 20 track pieces")?.textContent,
+    contents: screen
+      .getByRole("button", { name: "Delete Oval" })
+      .closest("li")
+      ?.querySelector("[data-world-contents]")?.textContent,
     asked: asked.mock.calls.flat(),
     opens: screen.queryByRole("button", { name: "Open Oval" }) !== null,
     warned: screen.queryByText("Browser may clear it") !== null,
