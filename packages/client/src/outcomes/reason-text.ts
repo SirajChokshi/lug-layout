@@ -409,6 +409,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [STUDIO_REASON.damaged]: "the Studio file is damaged",
   [STUDIO_REASON.encrypted]: "it's an encrypted file from an older Studio",
   [STUDIO_REASON.noModel]: "the Studio file has no model in it",
+  [STUDIO_REASON.tooLarge]: "the Studio file is too big to read once it's unpacked",
   [WORLD_FILE_REASON.empty]: "the file is empty",
   [WORLD_FILE_REASON.incomplete]: "the file is incomplete: it was cut short",
   [WORLD_FILE_REASON.notSaved]: "it isn't a file Brick Railroad saved",

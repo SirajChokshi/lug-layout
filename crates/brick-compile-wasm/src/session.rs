@@ -35,8 +35,10 @@ use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::LatticeInstance;
 use brick_solid::mesh::WELD_EPSILON_LDU;
 #[cfg(feature = "studio")]
-use brick_studio::read_io;
+use brick_studio::{read_io, StudioArchive, StudioError};
 
+#[cfg(feature = "studio")]
+pub const MAX_STUDIO_HEADER_BYTES: usize = 0x1fff_ffe8;
 const BAKE_RECORD_LOD: &str = "bake records exist only at the standard LOD";
 const GLYPH_LOD: &str = "plan glyphs exist only at the standard LOD";
 #[cfg(not(feature = "studio"))]
@@ -49,6 +51,8 @@ static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(R
 use crate::clock::Stopwatch;
 use crate::connectors::ConnectorInference;
 use crate::faces::DrawnFaces;
+#[cfg(feature = "studio")]
+use crate::frame::header_fits;
 use brick_ldraw::export::write_layout;
 
 use crate::frame::{respond, split, Body, Request};
@@ -200,7 +204,7 @@ impl Session {
             }
             #[cfg(feature = "studio")]
             Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
-                Ok(archive) => Reply::from(archive),
+                Ok(archive) => studio_read(archive, MAX_STUDIO_HEADER_BYTES),
                 Err(error) => Reply::from(error),
             }),
             #[cfg(not(feature = "studio"))]
@@ -897,6 +901,16 @@ fn recorded_rows(input: &RecordedIdentificationInput) -> Result<RecordedIdentifi
         RecordedIdentification::new(&input.model, keyed, input.carried.groups()?)?
             .published_without(UndrawnSections::new(&input.undrawn_sections)),
     )
+}
+
+#[cfg(feature = "studio")]
+pub fn studio_read(archive: StudioArchive, header_bytes: usize) -> Reply {
+    let reply = Reply::from(archive);
+    if header_fits(&reply, header_bytes) {
+        reply
+    } else {
+        Reply::from(StudioError::TooLong)
+    }
 }
 
 fn recorded_rational(input: &RationalInput) -> Result<Rational, String> {

@@ -162,6 +162,7 @@ it.each<[Reason, string]>([
     }),
     "it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
   ],
+  [reason(STUDIO_REASON.tooLarge), "the Studio file is too big to read once it's unpacked"],
   [
     reason(STUDIO_REASON.damaged, [], { remedies: copyAgain }),
     "the Studio file is damaged · download or copy it again",
