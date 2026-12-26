@@ -49,8 +49,8 @@ it("flags both rows of a user's pinned pair held only by each other's pin when t
       .filter((issue) => issue.rule === "unsupported")
       .map((issue) => issue.message),
   ).toEqual([
-    "my-pinned-brick.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
-    "my-technic-brick.ldr at stud 33, 16 isn't held: what holds it doesn't reach the table.",
+    "my-pinned-brick.ldr (on Table 1, 32 studs from the left and 16 studs from the back) isn't held: what holds it doesn't reach the table.",
+    "my-technic-brick.ldr (on Table 1, 33 studs from the left and 16 studs from the back) isn't held: what holds it doesn't reach the table.",
   ]);
 });
 
@@ -89,8 +89,8 @@ it("lists a user's pair of track containers held only by each other as not held 
   expect(pair.mismatchList).toEqual([]);
   expect(floating).toEqual({
     unsupported: [
-      "my-track-container.ldr at stud 32, 16 isn't held: what holds it doesn't reach the table.",
-      "my-track-container-2.ldr at stud 40, 16 isn't held: what holds it doesn't reach the table.",
+      "my-track-container.ldr (on Table 1, 32 studs from the left and 16 studs from the back) isn't held: what holds it doesn't reach the table.",
+      "my-track-container-2.ldr (on Table 1, 40 studs from the left and 16 studs from the back) isn't held: what holds it doesn't reach the table.",
     ],
     unmeasured: 0,
   });
