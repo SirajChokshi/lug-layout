@@ -87,7 +87,11 @@ interface CheckLine {
 }
 
 async function checkLines(page: Page): Promise<ReadonlyArray<CheckLine>> {
-  return page.locator(".plan-checks > li[data-check]").evaluateAll((items) =>
+  const quiet = page.locator(".layout-checks details.plan-quiet");
+  if ((await quiet.count()) > 0 && (await quiet.getAttribute("open")) === null) {
+    await quiet.locator("> summary").click();
+  }
+  return page.locator(".layout-checks .plan-checks > li[data-check]").evaluateAll((items) =>
     items.map((item) => {
       const tally = item.firstElementChild?.textContent ?? "";
       const line = item instanceof HTMLElement ? (item.innerText.split("\n")[0] ?? "") : "";
@@ -140,7 +144,7 @@ test("each plan issue is a row under its rule, failing rules first, and clicking
 }) => {
   const { editor, imported, laid } = await shedOffTheTableBesideARun(page);
   const ranks = (
-    await page.locator(".plan-checks > li[data-check]").evaluateAll((rows) =>
+    await page.locator(".layout-checks .plan-checks > li[data-check]").evaluateAll((rows) =>
       rows.map((row) => ({
         errors: Number(row.getAttribute("data-check-errors")),
         warnings: Number(row.getAttribute("data-check-warnings")),
@@ -293,7 +297,7 @@ test("the issue row naming the selection is marked current, and keeps the keyboa
   page,
 }) => {
   await shedOffTheTableBesideARun(page);
-  const rows = page.locator(".plan-checks button.plan-issue");
+  const rows = page.locator(".layout-checks .plan-checks button.plan-issue");
   const shedRow = rows.filter({ hasText: SHED }).first();
   await page.keyboard.press("Shift");
   await shedRow.focus();
@@ -305,8 +309,9 @@ test("the issue row naming the selection is marked current, and keeps the keyboa
       return {
         focusedCurrent: focused?.getAttribute("aria-current") ?? null,
         namesShed: focused?.textContent?.startsWith(`${severity} ${shedName}`) ?? false,
-        current: document.querySelectorAll('.plan-checks button.plan-issue[aria-current="true"]')
-          .length,
+        current: document.querySelectorAll(
+          '.layout-checks .plan-checks button.plan-issue[aria-current="true"]',
+        ).length,
       };
     }, SHED);
   await expect(rows.and(page.locator('[aria-current="true"]'))).toHaveCount(1);
@@ -348,10 +353,10 @@ test("a plan check reads its passing words only while it has no issue rows, whic
   await editor.placeAt(wall.item, GLOWING_WALL_AT);
   await editor.escape();
   const lines = await checkLines(page);
-  const openEnds = page.locator('.plan-checks > li[data-check="trackOpenEnd"]');
+  const openEnds = page.locator('.layout-checks .plan-checks > li[data-check="trackOpenEnd"]');
   await openEnds.scrollIntoViewIfNeeded();
   await page
-    .locator('section[aria-label="Plan issues"]')
+    .locator("details.layout-checks")
     .screenshot({ path: test.info().outputPath("open-ends-check.png") });
   const openEndRows = await openEnds.locator(":scope > .plan-issues .plan-issue").allInnerTexts();
 
@@ -399,7 +404,7 @@ test("a rule that holds both warnings and errors says which row is which in word
   await editor.dragTrack(SIDING_RUN_START, SIDING_RUN_END);
   await editor.escape();
   await editor.escape();
-  const openEnds = page.locator('.plan-checks > li[data-check="trackOpenEnd"]');
+  const openEnds = page.locator('.layout-checks .plan-checks > li[data-check="trackOpenEnd"]');
   await openEnds.scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath("mixed-severity-rows.png") });
   const warnings = openEnds.locator('li[data-severity="warning"]');

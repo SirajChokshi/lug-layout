@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   EditHistory,
   KEPT_HISTORY_STEPS,
+  NO_TRACK_CHANGE,
   type AppliedEdit,
   type HistoryBinding,
   type HistoryNames,
@@ -19,7 +20,12 @@ import {
   type GroupTagged,
 } from "./groups/group-table.ts";
 import { LayerTable } from "./layers/layer-table.ts";
-import { ConsistLayout, namedConsist, type ConsistPose } from "./rail/consist-layout.ts";
+import {
+  ConsistLayout,
+  consistMembers,
+  namedConsist,
+  type ConsistPose,
+} from "./rail/consist-layout.ts";
 import { SLOT_LIVE, World, groupAt, ownerAt } from "./world.ts";
 import type { PlacementHandle } from "./world.ts";
 import { lcg } from "./random.test-support.ts";
@@ -262,6 +268,95 @@ describe("EditHistory", () => {
         expect(snapshot()).toEqual(states[depth]);
       }
       expect(history.redo()).toBeNull();
+      expect(history.undoDepth).toBe(states.length - 1);
+    },
+    LONG_SESSION_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps a moved or coupled train's place among the trains, and undo and redo put every train back in the order they stood, through a long session of placing, moving, coupling, removing, undoing and redoing",
+    () => {
+      const trains = new ConsistLayout();
+      const history = new EditHistory(new World(), trains);
+      const next = lcg(57);
+      const placed: ConsistRef[] = [];
+      const standing = () => trains.consists().map(({ pose }) => pose);
+      const placeOf = (train: ConsistRef) =>
+        trains.consists().findIndex((handle) => handle === train.handle);
+      const anchor = () => ({
+        track: {
+          kind: "laid" as const,
+          piece: next() % 5,
+          placement: POSE16_IDENTITY,
+          yPlates: 0,
+        },
+        route: next() % 2,
+        reversed: next() % 2 === 0,
+        offsetLdu: next() % 320,
+      });
+      const states = [standing()];
+      const walkedTo: ConsistPose[][] = [];
+      const stoodThere: ConsistPose[][] = [];
+      const strayed: number[] = [];
+      const walked = { undo: 0, redo: 0, removedTogether: 0, joined: 0 };
+      for (let step = 0; step < 600; step++) {
+        const choice = next() % 10;
+        const live = placed.filter((train) => train.handle !== null);
+        const train = live[next() % Math.max(1, live.length)];
+        const other = live[next() % Math.max(1, live.length)];
+        if (choice < 3) {
+          const stepped = choice === 2 ? history.redo() : history.undo();
+          if (stepped) walked[choice === 2 ? "redo" : "undo"] += 1;
+          walkedTo.push(standing());
+          stoodThere.push(states[history.undoDepth] ?? []);
+          continue;
+        }
+        if (choice === 3 || !train?.handle) {
+          const consist = history.placeConsist({
+            refId: next() % 7,
+            colorId: 0,
+            leadReversed: next() % 2 === 0,
+            anchor: anchor(),
+            coupled: [],
+          }).consists[0]?.consist;
+          if (consist) placed.push(consist);
+        } else if (choice === 4) {
+          history.removeConsist(train);
+        } else if (choice === 5 && other && other !== train) {
+          history.commit("remove", [], NO_TRACK_CHANGE, null, null, null, [
+            { consist: train, to: null },
+            { consist: other, to: null },
+          ]);
+          walked.removedTogether += 1;
+        } else if (choice === 6 && other?.handle && other !== train) {
+          const at = placeOf(other) - (placeOf(train) < placeOf(other) ? 1 : 0);
+          const { pose } = other.handle;
+          const joined = [...pose.coupled, ...consistMembers(train.handle.pose)];
+          history.commit("move", [], NO_TRACK_CHANGE, null, null, null, [
+            { consist: train, to: null },
+            { consist: other, to: { ...pose, anchor: anchor(), coupled: joined } },
+          ]);
+          if (placeOf(other) !== at) strayed.push(step);
+          walked.joined += 1;
+        } else {
+          const at = placeOf(train);
+          const { pose } = train.handle;
+          const wagon = { refId: next() % 7, colorId: 0, reversed: next() % 2 === 0 };
+          const coupled = choice === 7 ? [...pose.coupled, wagon] : pose.coupled;
+          history.replaceConsist(train, { ...pose, anchor: anchor(), coupled }, "move");
+          if (placeOf(train) !== at) strayed.push(step);
+        }
+        states.length = history.undoDepth;
+        states.push(standing());
+      }
+
+      expect(trains.size).toBeGreaterThan(1);
+      expect(Math.min(...Object.values(walked))).toBeGreaterThan(0);
+      expect(strayed).toEqual([]);
+      expect(walkedTo).toEqual(stoodThere);
+      while (history.undo()) expect(standing()).toEqual(states[history.undoDepth]);
+      expect(trains.size).toBe(0);
+      while (history.redo()) expect(standing()).toEqual(states[history.undoDepth]);
       expect(history.undoDepth).toBe(states.length - 1);
     },
     LONG_SESSION_TIMEOUT_MS,

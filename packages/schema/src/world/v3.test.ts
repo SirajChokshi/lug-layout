@@ -12,7 +12,7 @@ import richShard from "../../../test-fixtures/world-schema/v2/shards/0_0.json" w
 import richManifestV3 from "../../../test-fixtures/world-schema/v3/manifest.json" with { type: "json" };
 import richShardV3 from "../../../test-fixtures/world-schema/v3/shards/0_0.json" with { type: "json" };
 import { describe, expect, it } from "vitest";
-import { decode } from "../decode/index.ts";
+import { decode, issueText } from "../decode/index.ts";
 import {
   CREDITS_FILE,
   MANIFEST_FILE,
@@ -328,4 +328,59 @@ describe("world schema v3 poses that can't be read", () => {
       },
     ]);
   });
+});
+
+function firstRefusal(coefficient: string): string | undefined {
+  const position = CURVE.pose.position.map((kept, i) => (i === 3 ? coefficient : kept));
+  const [first] = shardIssues([BRICK], [{ ...CURVE, pose: { ...CURVE.pose, position } }]);
+  return first === undefined ? undefined : `${first.path}: ${first.message}`;
+}
+
+describe("a coefficient far too long to be a number this app stores", () => {
+  it("refuses a track coefficient twenty million digits long as outside the int64 range, without working the number out", () => {
+    expect(firstRefusal("9".repeat(20_000_000))).toBe(
+      `${SHARD_FILE}.track.0.pose.position.3: is outside the int64 range`,
+    );
+  }, 5_000);
+
+  it("still reads the longest coefficients an int64 holds, which the pose then refuses as further than a world reaches", () => {
+    const tooFar = `${SHARD_FILE}.track.0.pose.position: is outside the int32 LDU range`;
+    const tooLong = `${SHARD_FILE}.track.0.pose.position.3: is outside the int64 range`;
+
+    expect(
+      [
+        "-9223372036854775808",
+        "9223372036854775807",
+        "-9223372036854775809",
+        "9223372036854775808",
+      ].map(firstRefusal),
+    ).toEqual([tooFar, tooFar, tooLong, tooLong]);
+  });
+});
+
+describe("a shard filled with things that aren't records", () => {
+  it("names every one of 200,000 entries that isn't a placement without the work growing with the square of their number", () => {
+    const junk = { ...richShardV3, placements: Array.from({ length: 200_000 }, () => 0) };
+
+    const decoded = decodeWorldShard(junk, "shards/0_0.json");
+
+    expect(decoded.ok ? [] : [decoded.issues.length, decoded.issues.at(-1)]).toEqual([
+      200_000,
+      { path: "shards/0_0.json.placements.199999", message: "must be an object" },
+    ]);
+  }, 5_000);
+
+  it("refuses a world file whose shard lists 250,000 things that aren't placements, naming the first hundred and counting the rest", () => {
+    const junk = { ...richShardV3, placements: Array.from({ length: 250_000 }, () => 0) };
+
+    const read = readWorldFiles(new Map([...RICH_V3, ["shards/0_0.json", JSON.stringify(junk)]]));
+    const told = read.ok ? [] : issueText(read.issues).split("; ");
+
+    expect([told.length, told[0], told[99], told[100]]).toEqual([
+      101,
+      "shards/0_0.json.placements.0: must be an object",
+      "shards/0_0.json.placements.99: must be an object",
+      "and 249900 more",
+    ]);
+  }, 5_000);
 });

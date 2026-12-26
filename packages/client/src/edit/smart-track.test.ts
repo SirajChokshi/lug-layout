@@ -16,6 +16,7 @@ import {
   type LayoutKernel,
 } from "@brr/domain";
 import {
+  POSE16_IDENTITY,
   STUD_LDU,
   planeHypot,
   pose16,
@@ -57,6 +58,7 @@ import {
   CORPUS_LAYOUTS,
   CORPUS_STROKES,
   drawCorpusStroke,
+  linePoints,
   polyline,
   seeded,
   studPose,
@@ -64,6 +66,7 @@ import {
 } from "./stroke-corpus.test-support.ts";
 import { GHOST_PART_LIFTED } from "@brr/render";
 import type { SupportBandAt } from "./track-bands.ts";
+import { mixedRailText } from "./mixed-rails.ts";
 import type { RailHeadSource } from "./rail-heads.ts";
 import { carrierAtOrigin } from "./track-carrier.test-support.ts";
 import type { PieceCount, RailMismatch } from "./track-drag.ts";
@@ -78,6 +81,7 @@ import {
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { trainSubject } from "../outcomes/reason-subjects.ts";
+import type { TrackPiece } from "@brr/schema/bundle";
 import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { layoutEngine, layoutKernelForTests } from "../layout/layout-module.test-support.ts";
@@ -116,8 +120,31 @@ const USERS_MILS_CORNER = new URL(
 );
 const STRAIGHT = "ldraw:74746";
 const SIX_WIDE_STRAIGHT = "ldraw:53401";
+const TWELVE_VOLT_STRAIGHT = "ldraw:3240bc01";
+const SLOTTED_RAIL = "ldraw:3228bc01";
+const NEXT_STRAIGHT_STUDS = 16;
 const SWITCH_BLOCKING_STUDS = 16;
 const LINE_STRAIGHTS = 8;
+const CROSSED_STRAIGHT_STUDS = 16;
+const TOO_CLOSE_BESIDE_STUDS = [-7, -6, -5];
+const CLEAR_BESIDE_STUDS = 8;
+const FAST_EVERY_POINT = 8;
+const STOPPED_SHORT_STROKES: ReadonlyArray<readonly [StudPoint, StudPoint]> = [
+  [
+    [15, 28],
+    [2, 10],
+  ],
+  [
+    [40, 40],
+    [10, 10],
+  ],
+  [
+    [40, 40],
+    [14, 14],
+  ],
+];
+const STOPPED_SHORT_OF_STUDS = 72;
+const USERS_YARD_OUTER_LINE = -16;
 const PROPERTY_STROKES = 64;
 const PROPERTY_SEED = 0x51de_c0de;
 const PENDING_STROKES = 24;
@@ -590,6 +617,49 @@ it(
     expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
     expect(layout.openEnds()).toHaveLength(4);
     expect(layout.joinedPairs()).toBe(layout.pieceCount - 1);
+  },
+  TIMEOUT_MS,
+);
+
+it.each([STRAIGHT, SIX_WIDE_STRAIGHT])(
+  "lays a line drawn straight across a laid %s run from open ground as straights through the crossing, pressed at any stud along one of the run's straights: no curve, both new ends on the stud grid and no further from the stroke than half a straight",
+  async (straight) => {
+    const acrossFrom = 2 * CROSSED_STRAIGHT_STUDS;
+    const drawn = Array.from({ length: CROSSED_STRAIGHT_STUDS }, (_v, offset) => {
+      const layout = drawing(true);
+      layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, straight);
+      const x = acrossFrom + offset;
+      const crossed = stroke(
+        layout,
+        polyline([
+          [x, -64],
+          [x, 64],
+        ]),
+      );
+      const ends = layout.openEnds().filter((end) => end.zLdu !== 0);
+      return {
+        crossings: crossed.laid.filter(isCrossing).length,
+        curves: crossed.view?.curves,
+        ends: ends.length,
+        offGrid: ends.filter((end) => end.xLdu % STUD_LDU !== 0 || end.zLdu % STUD_LDU !== 0)
+          .length,
+        furtherThanHalfAStraight: ends.filter(
+          (end) => Math.abs(end.xLdu / STUD_LDU - x) > CROSSED_STRAIGHT_STUDS / 2,
+        ).length,
+        unjoined: endsJoinedOrOpen(layout, allPieces(layout)).length,
+      };
+    });
+
+    expect(drawn).toEqual(
+      drawn.map(() => ({
+        crossings: 1,
+        curves: 0,
+        ends: 2,
+        offGrid: 0,
+        furtherThanHalfAStraight: 0,
+        unjoined: 0,
+      })),
+    );
   },
   TIMEOUT_MS,
 );
@@ -1693,6 +1763,98 @@ it(
   TIMEOUT_MS,
 );
 
+function derivedStraight(
+  part: TrackPiece["id"],
+  title: string,
+  system: TrackPiece["system"],
+  rails: readonly [string, string],
+): TrackPiece {
+  const straight = bundle.trackCatalog.pieces[pieceIndex(STRAIGHT)];
+  if (!straight) throw new Error(`${STRAIGHT} is not in the track catalog`);
+  return {
+    ...straight,
+    id: part,
+    part,
+    title,
+    system,
+    status: "unverified",
+    connectors: straight.connectors.map((connector, end) => ({
+      ...connector,
+      railPart: rails[end],
+    })),
+  };
+}
+
+function usersStraight(title: string, westRail: string, eastRail: string): TrackPiece {
+  return derivedStraight(
+    `custom:0123456789ab/${title.toLowerCase().replaceAll(" ", "-")}.dat`,
+    title,
+    "custom:0123456789ab/my-end-shape.dat",
+    [westRail, eastRail],
+  );
+}
+
+function railsWhereHeld(
+  derived: ReadonlyArray<TrackPiece>,
+  laid: string,
+  held: ReadonlyArray<{ readonly title: string; readonly xStuds: number }>,
+): string | null {
+  const layout = drawing(false);
+  layLine(layout, [0, 0], 0, 1, 0, laid);
+  layout.adoptPieces(derived);
+  const carried = held.map(({ title, xStuds }, instance) => ({
+    catalogIndex:
+      bundle.trackCatalog.pieces.length + derived.findIndex((piece) => piece.title === title),
+    placement: studPose(xStuds, 0, 0),
+    yPlates: 0,
+    instance,
+  }));
+  const met = layout.mixedRailsMeeting(layout.mixedRailsOf(carried), POSE16_IDENTITY, 0);
+  return met === null ? null : mixedRailText(met);
+}
+
+it("names a user's own track by the title of the piece that joins, though another of their pieces with the same ends has an unlike title, and official track by its system, in the catalog or read from the file", () => {
+  const long = "Printed long straight";
+  const short = "Club short straight";
+  const plain = "Train Track";
+  const users = [long, short, plain].map((title) => usersStraight(title, STRAIGHT, STRAIGHT));
+  const tapered = "Train Track 4.5V Tapered Straight (Complete)";
+  const slotted = [SLOTTED_RAIL, SLOTTED_RAIL] as const;
+  const official = [
+    derivedStraight("ldraw:3228ac01", tapered, "ldraw:3228ac01", slotted),
+    derivedStraight("ldraw:3231a", "Train Track 4.5V Crossing Tapered", "ldraw:3228ac01", slotted),
+  ];
+
+  expect([
+    railsWhereHeld(users, SIX_WIDE_STRAIGHT, [{ title: long, xStuds: NEXT_STRAIGHT_STUDS }]),
+    railsWhereHeld(users, TWELVE_VOLT_STRAIGHT, [{ title: short, xStuds: -NEXT_STRAIGHT_STUDS }]),
+    railsWhereHeld(users, SIX_WIDE_STRAIGHT, [{ title: plain, xStuds: NEXT_STRAIGHT_STUDS }]),
+    railsWhereHeld(official, STRAIGHT, [{ title: tapered, xStuds: NEXT_STRAIGHT_STUDS }]),
+  ]).toEqual([
+    "Printed long straight meets 6 Studs Wide (rails 6.25 vs 6.2 LDU wide)",
+    "Mixed track systems: Club short straight meets 12V Slotted (rails 6.25 vs 4 LDU wide)",
+    "Train Track meets 6 Studs Wide (rails 6.25 vs 6.2 LDU wide)",
+    "Mixed track systems: 4.5V meets 9V (rails 4 vs 6.25 LDU wide)",
+  ]);
+});
+
+it("gives the rail widths of the two ends that join when a user's own adapter carries other rails at each end, against laid track and against another adapter in the same model", () => {
+  const title = "My adapter";
+  const users = [usersStraight(title, STRAIGHT, SLOTTED_RAIL)];
+  const west = { title, xStuds: -NEXT_STRAIGHT_STUDS };
+  const east = { title, xStuds: NEXT_STRAIGHT_STUDS };
+
+  expect([
+    railsWhereHeld(users, STRAIGHT, [west]),
+    railsWhereHeld(users, TWELVE_VOLT_STRAIGHT, [east]),
+    railsWhereHeld(users, STRAIGHT, [east, { title, xStuds: 2 * NEXT_STRAIGHT_STUDS }]),
+  ]).toEqual([
+    "Mixed track systems: My adapter meets 9V (rails 4 vs 6.25 LDU wide)",
+    "Mixed track systems: My adapter meets 12V Slotted (rails 6.25 vs 4 LDU wide)",
+    "Mixed track systems: two kinds of My adapter track meet (rails 4 vs 6.25 LDU wide)",
+  ]);
+});
+
 it(
   "keeps a crossing's replacement when a raised block past the crossing cuts a run ramped mid-drag: the change lays the crossing level, lifts exactly the straight it replaces, and one undo restores it, on a generated line and on a user's own layout",
   async () => {
@@ -1764,6 +1926,117 @@ it(
       expect(laidTurnouts(looped)).toHaveLength(1);
       expect(loop.outcome.change.lift).toHaveLength(2);
       expect(endsJoinedOrOpen(looped, allPieces(looped))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke beside laid track, too close for a second line and never across it, lays and lifts nothing and says it's too close, drawn slow or fast, while one clear of the track lays its own straights and one across it still lays its crossing, on a generated line, a 6 Studs Wide line and a user's own layout",
+  async () => {
+    const layouts: ReadonlyArray<(layout: TrackDrawing) => Promise<unknown>> = [
+      (layout) => {
+        layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+        return Promise.resolve();
+      },
+      (layout) => {
+        layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, SIX_WIDE_STRAIGHT);
+        return Promise.resolve();
+      },
+      usersYardLaid,
+    ];
+    for (const lay of layouts) {
+      const drawn = async (points: ReadonlyArray<StudPoint>) => {
+        const layout = drawing(true);
+        await lay(layout);
+        const before = layout.records();
+        const { view, outcome } = stroke(layout, points);
+        return { layout, before, view, outcome };
+      };
+      for (const beside of TOO_CLOSE_BESIDE_STUDS) {
+        const slow = linePoints([24, beside], [88, beside]);
+        for (const points of [slow, slow.filter((_point, k) => k % FAST_EVERY_POINT === 0)]) {
+          const { layout, before, view, outcome } = await drawn(points);
+
+          expect(view, `${beside} studs beside`).toMatchObject({
+            pieces: 0,
+            replaces: 0,
+            noFit: "too-close",
+          });
+          expect(outcome.change).toEqual({ lift: [], lay: [] });
+          expect(layout.records()).toEqual(before);
+        }
+      }
+      const clear = await drawn(linePoints([24, -CLEAR_BESIDE_STUDS], [88, -CLEAR_BESIDE_STUDS]));
+      const across = await drawn(linePoints([56, -40], [56, 8]));
+
+      expect(clear.view).toMatchObject({ straights: 4, curves: 0, replaces: 0, noFit: null });
+      expect(across.view).toMatchObject({
+        pieces: 3,
+        curves: 0,
+        noFit: null,
+        smart: { inserted: [{ kind: "crossing" }] },
+      });
+      expect(endsJoinedOrOpen(across.layout, allPieces(across.layout))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke drawn toward laid track at an angle and stopped short of it lays its run on the side it was drawn on, never past the crossing on the far side, from either side and either way along the track, on a generated line, a 6 Studs Wide line and a user's own layout",
+  async () => {
+    const lines: ReadonlyArray<{
+      readonly lay: (layout: TrackDrawing) => Promise<unknown>;
+      readonly x: number;
+      readonly z: number;
+      readonly sides: ReadonlyArray<number>;
+    }> = [
+      {
+        lay: (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+          return Promise.resolve();
+        },
+        x: STOPPED_SHORT_OF_STUDS,
+        z: 0,
+        sides: [-1, 1],
+      },
+      {
+        lay: (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, SIX_WIDE_STRAIGHT);
+          return Promise.resolve();
+        },
+        x: STOPPED_SHORT_OF_STUDS,
+        z: 0,
+        sides: [-1, 1],
+      },
+      { lay: usersYardLaid, x: MIDWAY_STUDS, z: USERS_YARD_OUTER_LINE, sides: [-1] },
+    ];
+    for (const { lay, x, z, sides } of lines) {
+      for (const side of sides) {
+        for (const way of [-1, 1]) {
+          for (const [from, to] of STOPPED_SHORT_STROKES) {
+            const layout = drawing(true);
+            await lay(layout);
+            const before = new Set(layout.openEnds().map((end) => `${end.xLdu},${end.zLdu}`));
+            const { view } = stroke(
+              layout,
+              linePoints(
+                [x - way * from[0], z + side * from[1]],
+                [x - way * to[0], z + side * to[1]],
+              ),
+            );
+            const past = layout
+              .openEnds()
+              .filter((end) => !before.has(`${end.xLdu},${end.zLdu}`))
+              .filter((end) => side * (end.zLdu / STUD_LDU - z) < -CROSSED_STRAIGHT_STUDS / 2);
+
+            expect(view?.pieces, `${to[1]} studs short`).toBeGreaterThan(0);
+            expect(past, `from side ${side}, way ${way}, ${to[1]} studs short`).toEqual([]);
+            expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+          }
+        }
+      }
     }
   },
   TIMEOUT_MS,

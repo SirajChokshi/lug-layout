@@ -194,6 +194,12 @@ it("narrows a part to the colours a colour word names, and drops parts without o
   expect(keys("dark green road")).toEqual([]);
 });
 
+it("reads the initials of a colour of three or more words as that colour", () => {
+  expect(colorsOf("dbg baseplate 32x32", "ldraw:3811")).toEqual(["Dark_Bluish_Grey"]);
+  expect(keys("dbg baseplate -road")).toEqual(["ldraw:3811", "ldraw:3867"]);
+  expect(keys("vlbg baseplate")).toEqual(["ldraw:4186"]);
+});
+
 it("keeps every colour when the words describe the part, not a colour", () => {
   expect(colorsOf("baseplate 32", "ldraw:3811")).toHaveLength(4);
 });
@@ -288,7 +294,7 @@ it("finds a model by the shelf it is filed on and by its set's theme, and puts s
 it("finds a baseplate typed as two words as exactly as the one word", () => {
   const [first] = index.search(LibraryQuery.parse("base plate"), "all");
 
-  expect(first).toMatchObject({ entry: { key: "ldraw:4186" }, quality: "exact" });
+  expect(first).toMatchObject({ entry: { key: "ldraw:4186" }, quality: "named" });
 });
 
 it("finds a switch by the names railway builders use for it, and lists track before a road that names the same word", () => {
@@ -299,14 +305,14 @@ it("finds a switch by the names railway builders use for it, and lists track bef
   ]);
   const found = (query: string) =>
     railway.search(LibraryQuery.parse(query), "all").map((hit) => [hit.entry.key, hit.quality]);
-  const switches = [["track-piece:ldraw:75541", "exact"]];
+  const switches = [["track-piece:ldraw:75541", "named"]];
 
   expect(found("turnout")).toEqual(switches);
   expect(found("points")).toEqual(switches);
   expect(found('"switch right"')).toEqual(switches);
   expect(found("curve")).toEqual([
-    ["track-piece:ldraw:74747", "exact"],
-    ["ldraw:44342p02", "exact"],
+    ["track-piece:ldraw:74747", "named"],
+    ["ldraw:44342p02", "named"],
   ]);
 });
 
@@ -384,4 +390,33 @@ it("ranks a part named by the word above parts that only mention it", () => {
   expect(withSiding.search(LibraryQuery.parse("track"), "all").map((hit) => hit.entry.key)).toEqual(
     ["track:ldraw:74746", "generated:station-track-siding"],
   );
+});
+
+it("finds a part by the size with a height in its title, whole, turned or by the footprint alone, and doesn't read that size as a part number", () => {
+  const pieces = new PaletteIndex([
+    trackPiece("88393", "Brick 1 x 2 x 5 with Groove"),
+    trackPiece("4865b", "Panel 1 x 2 x 1 with Rounded Corners"),
+  ]);
+  const found = (query: string) =>
+    pieces
+      .search(LibraryQuery.parse(query), "all")
+      .map((hit) => [hit.entry.title.split(" ")[0], hit.quality]);
+  expect(found("1x2x5")).toEqual([["88393", "named"]]);
+  expect(found("1 x 2 x 5")).toEqual([["88393", "named"]]);
+  expect(found("2x1x5")).toEqual([["88393", "named"]]);
+  expect(found("brick 1x2")).toEqual([["88393", "named"]]);
+  expect(found("1x2")).toEqual([
+    ["88393", "named"],
+    ["4865b", "named"],
+  ]);
+  expect(found("#1x2x5")).toEqual([]);
+});
+
+it("finds a hyphenated word of a title typed as one word, as it is spelt, or as two words", () => {
+  const pieces = new PaletteIndex([trackPiece("6072", "Train Cross-Over")]);
+  const found = (query: string) =>
+    pieces.search(LibraryQuery.parse(query), "all").map((hit) => hit.quality);
+  expect(found("crossover")).toEqual(["named"]);
+  expect(found("cross-over")).toEqual(["named"]);
+  expect(found("cross over")).toEqual(["named"]);
 });

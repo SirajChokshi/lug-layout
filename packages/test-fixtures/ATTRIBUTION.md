@@ -140,6 +140,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/3-16cyli.dat` | Cylinder 0.1875 | Mark Kennedy [mkennedy] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16cylo.dat` | Cylinder Open 0.1875 | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16cyls.dat` | Cylinder Sloped 0.1875 | Niels Karsdorp [nielsk] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/3-16cyls2.dat` | Cylinder Sloped 0.1875 Convex | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16cys2.dat` | Cylinder Sloped 0.1875 Convex | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16disc.dat` | Disc 0.1875 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16edge.dat` | Circle 0.1875 | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -152,6 +153,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/3-16ring3.dat` | Ring 3 x 0.1875 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16ring4.dat` | Ring 4 x 0.1875 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16ring5.dat` | Ring 5 x 0.1875 | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/3-16ring7.dat` | Ring 7 x 0.1875 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16ring8.dat` | Ring 8 x 0.1875 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16stud4.dat` | Stud Tube Open 0.1875 | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/3-16tang.dat` | Disc Negative Tangent 0.1875 | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -330,6 +332,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/48/1-8ring6.dat` | Hi-Res Ring 6 x 0.125 | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/1-8ring7.dat` | Hi-Res Ring 7 x 0.125 | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/1-8ring8.dat` | Hi-Res Ring 8 x 0.125 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/48/1-8sphe.dat` | Hi-Res Sphere 0.125 | Travis Cobbs [tcobbs] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/1-8tndis.dat` | Hi-Res Disc Negative Truncated 0.125 | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/2-3ring7.dat` | Hi-Res Ring 7 x 0.6667 | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/2-4aring.dat` | Adapter Ring Hi-Res to Normal 0.5 | Santeri Piippo [arezey] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -380,6 +383,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/48/7-48cylo.dat` | Hi-Res Cylinder Open 0.1458 | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/7-48edge.dat` | Hi-Res Circle 0.1458 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/7-48ndis.dat` | Hi-Res Disc Negative 0.1458 | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/48/8-8sphe.dat` | Hi-Res Sphere 1.0 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/r08o2000.dat` | Hi-Res Torus Outside 1 x 2.0000 x 0.125 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/tm08o2500.dat` | Mixed-Mode Torus Outer 1 x 0.2500 x 0.1250 | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/48/tm08q1765.dat` | Mixed-Mode Torus Tube 1 x 0.1765 x 0.125 | Vincent Messenet [Cheenzo] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -482,6 +486,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/8/stud8.dat` | Stud Duplo Tube (Fast-Draw) | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud8a.dat` | Stud Duplo Tube without Base Edge (Fast-Draw) | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/8/stud9.dat` | Stud Open with Small Hole (Fast-Draw) | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/8/studa.dat` | Stud without Base Edges (Fast-Draw) | Niels Karsdorp [nielsk] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/9-16edge.dat` | Circle 0.5625 | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/axl2end.dat` | Technic Axle Hole Reduced End Surface | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/axl2ho10.dat` | Technic Axle Hole Reduced Tooth Surface | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -582,16 +587,28 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/clip8.dat` | Top Clip with Rounded Tips and Centre Notch | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/clip9.dat` | Clip Vertical (Thin C-Clip) | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/confric.dat` | Technic Friction Pin 1.0 with Base Collar | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/confric3.dat` | Technic Friction Pin 2.0 with Base Collar and Rectangular Centre Hole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/confric4.dat` | Technic Friction Pin 1.0 with Base Collar and Blind Hole | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/confric5.dat` | Technic Friction Pin 1.0 Slotted with Split Base Collar | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/confric6.dat` | Technic Friction Pin 1.0 Slotted without Base Collar | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/confric8.dat` | Technic Friction Pin Middle Slotted with Split Base Collar | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/confric9.dat` | Technic Friction Pin Middle Slotted with Unsplit Base Collar | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/confricrib1.dat` | Technic Friction Pin Rib | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/confricrib2.dat` | Technic Friction Pin 3 Ribs 120 Degrees | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/confricrib3.dat` | Technic Friction Pin Long Rib | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/confricrib4.dat` | Technic Friction Pin Long Stop Ring | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/connect.dat` | Technic Pin 1.0 with Base Collar | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/connect2.dat` | Technic Pin 1.0 without Base Collar | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/connect3.dat` | Technic Pin 0.5 with Base Collar | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/connect4.dat` | Technic Pin 0.5 without Base Collar | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/connect8.dat` | Technic Pin 1.0 with Base Collar and Blind Hole | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/connectcollar3.dat` | Technic Pin Collar Half with Rectangular Hole and Long Slit | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/connectcollar4.dat` | Technic Pin Collar Half with Small Rectangular Hole and Long Slit | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/connectcollar5.dat` | Technic Pin Collar Half with Round Hole and Short Slit | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/connectring.dat` | Technic Pin Long Stop Ring | Jens Brühl [jb70] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/connectslit1.dat` | Technic Pin Long Middle Slit Half with Rectangular Hole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/connectslit2.dat` | Technic Pin Long Middle Slit Half with Small Rectangular Hole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/connectslit3.dat` | Technic Pin Long Middle Slit Quarter with Small Rectangular Hole and Round Center Hole | Jens Brühl [jb70] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/connectslit4.dat` | Technic Pin Long Middle Slit Quarter with Small Rectangular Hole and Blocking Center Hole | Jens Brühl [jb70] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/connhol3.dat` | Technic Connector Hole One-Sided | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/connhole.dat` | Technic Connector Hole Long | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -672,6 +689,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/stud8.dat` | Stud Duplo Tube | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud8a.dat` | Stud Duplo Tube without Base Edge | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stud9.dat` | Stud Open with Small Holes | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/studa.dat` | Stud without Base Edges | Niels Karsdorp [nielsk] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug-16x16.dat` | Stud Group 16 x 16 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug-1x2.dat` | Stud Group 1 x 2 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug-1x3.dat` | Stud Group 1 x 3 | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -728,6 +746,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `p/stug8.dat` | ~Moved to stug-8x8 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/stug9.dat` | ~Moved to stug-9x9 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t01i0714.dat` | Torus Inside 1 x 0.0714 x 1 | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `p/t01i2000.dat` | Torus Inside 1 x 0.2000 x 1 | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t01o0714.dat` | Torus Outside 1 x 0.0714 x 1 | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t01o1154.dat` | Torus Outside 1 x 0.1154 x 1 | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `p/t01o1250.dat` | Torus Outside 1 x 0.1250 x 1 | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -778,6 +797,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/11090.dat` | Bar Tube with Clip | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/112.dat` | Car Air Horn | Ross Crawford [rosco] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/11211.dat` | Brick 1 x 2 with Two Studs on One Side | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/11214.dat` | Technic Axle Pin Long with Friction with 2L Pin | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/11253.dat` | Minifig Roller Skate | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/11303.dat` | Minifig Cap with Short Arched Peak with Seams and Top Pin Hole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/11399.dat` | Plate 4 x 4 with 2 Clips Horizontal (Open C-Clips) | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -788,6 +808,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/11575p01.dat` | Animal Poodle with Bright Pink Collar and Bright Light Blue Eyes Pattern | Takeshi Takahashi [RainbowDolphin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/11949.dat` | Technic Steering Wheel Bearing w/ 2 Pegholes & 2 Ball Joint Arms | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/12825.dat` | Tile 1 x 1 with Clip with Rounded Tips | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/13670.dat` | =Technic Axle 3 with Stud | Rolf Osterthun [Rolf] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/13971.dat` | Wheel Rim 8 x 18 with Deep Centre Groove, Deep Spokes and Peghole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/14417.dat` | Plate 1 x 2 with Ball Joint-8 on Side | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/14418.dat` | Plate 1 x 2 with Socket Joint-8 with Friction | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -816,10 +837,14 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/20309.dat` | Window 1 x 4 x 1.667 Half Round with 3 Radial Dividers | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2039.dat` | Support 2 x 2 x 7 Lamppost with 6 Base Flutes | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/20482.dat` | Tile 1 x 1 Round with Pin and Pin Hole | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/205.dat` | ~Moved to 32073 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/22296.dat` | Technic Flex-System Hose 53L (1060LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/22461.dat` | Technic Flex-System Hose 34L (680LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/22463.dat` | Technic Flex-System Hose 19L (380LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/22667.dat` | Minifig Food Cherry | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/23186.dat` | Minifig Hair Swept Left Tousled | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2335.dat` | Flag 2 x 2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/23421.dat` | Pole 32L with Shaft and Helical Groove | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2343.dat` | Minifig Goblet | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2344.dat` | ~Train Wheels Pin | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/23443.dat` | Bar Tube with Handle | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -831,6 +856,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/2362b.dat` | Panel 1 x 2 x 3 with Hollow Studs | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2376.dat` | Tile 2 x 2 Round with Lifting Ring | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2377.dat` | Window 1 x 2 x 2 Plane | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/23948.dat` | Technic Axle 11 | Rolf Osterthun [Rolf] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/23969.dat` | Panel 1 x 2 x 1 Double Corner with Rounded Corners | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/24014.dat` | Technic Gear 12 Tooth Double Bevel with Axle Extension | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2412a.dat` | Tile 1 x 2 Grille without Groove | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -869,6 +895,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/24599.dat` | Brick 5 x 5 x 1 Corner Round with Curved Top | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2460.dat` | Tile 2 x 2 with Pin | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2465.dat` | Brick 1 x 16 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/2474.dat` | ~Moved to 2497 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2486.dat` | Bar 1 x 8 x 2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/24866.dat` | Plate 1 x 1 with 5 Petals | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2488.dat` | Minifig Whip | Franklin W. Cain [fwcain] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -877,6 +904,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/2495.dat` | Minifig Hand Truck | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2495c01.dat` | Minifig Hand Truck (Complete) | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2496.dat` | Wheel Trolley | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/2497.dat` | Car Wash Brush Axle | Bernd Broich [bbroich] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2524.dat` | Minifig Backpack Non-Opening | John Van Zwieten [jvan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/25269.dat` | Tile 1 x 1 Corner Round | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2540.dat` | Plate 1 x 2 with Handle | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -895,6 +923,9 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/2642.dat` | Platform 16 x 16 x 2 & 1/3 Ramp | Lutz Uhlmann [El-Lutzo] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/2653.dat` | Brick 1 x 4 with Groove | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/26603.dat` | Tile 2 x 3 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/2714.dat` | ~Moved to 2714a | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/2714a.dat` | Bar 8L with Stop Rings and Pin - Rounded End | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/2714b.dat` | Bar 8L with Stop Rings and Pin - Flat End | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2723.dat` | Technic Disc 3 x 3 with Axlehole | Thomas Burger [grapeape] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/27263.dat` | Tile 2 x 2 Corner without Corner | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/27448.dat` | Turntable Flat Base 2 x 2 | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -925,6 +956,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/2879.dat` | ~Train Wheel with Open Centre for Wheel Bogie | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/29119.dat` | Slope Brick Curved 2 x 1 with Cutout Right | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/29120.dat` | Slope Brick Curved 2 x 1 with Cutout Left | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/292.dat` | ~Moved to 4869 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2920.dat` | Train Coupling Type 2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2921.dat` | Brick 1 x 1 with Handle | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2926.dat` | Plate 1 x 4 with 2 Wheel Pins | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -932,6 +964,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/2939.dat` | ~Train Track 9V Bottom Plate Left | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2959.dat` | ~Magnet Cylindrical Casing (Obsolete) | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/2959c01.dat` | ~Magnet Cylindrical in Casing (Complete) (Obsolete) | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/300.dat` | ~Moved to 44294 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3001.dat` | Brick 2 x 4 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3002.dat` | Brick 2 x 3 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3003.dat` | Brick 2 x 2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1071,7 +1104,13 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/32123a.dat` | Technic Bush 1/2 Smooth with Axle Hole Reduced | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32123b.dat` | Technic Bush 1/2 Smooth with Axle Hole Semi-Reduced | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32124.dat` | Technic Rotor 2 Blade with 4 Studs | Rene Rechthaler [Blechtaler] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/32199.dat` | Technic Axle Flexible 11 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/32200.dat` | Technic Axle Flexible 12 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/32201.dat` | Technic Axle Flexible 14 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/32202.dat` | Technic Axle Flexible 16 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/32209.dat` | Technic Axle 5.5 with Stop Type 1 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32221.dat` | Znap Connector 3 x 3 - 4 Way Axial | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/32235.dat` | Technic Axle Flexible 19 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32270.dat` | Technic Gear 12 Tooth Double Bevel | Marc Klein [marckl] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3228b.dat` | Train Track Rail Slotted Straight | Manfred Moolhuysen | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3228bc01.dat` | Train Track 4.5V Slotted Straight (Complete) | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1090,6 +1129,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/32530.dat` | Technic Tile 1 x 2 with Two Holes | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32556.dat` | ~Moved to 32556a | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32556a.dat` | Technic Pin Long without Friction with Single Slot | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/32556b.dat` | Technic Pin Long without Friction with Dual Slots | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/32580.dat` | Technic Axle Flexible 7 | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32606.dat` | Plant Flower with 7 Alternate Petals with Bar and Pin Hole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32607.dat` | Plate 1 x 1 Round with 3 Leaves | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/32828.dat` | Plate 1 x 1 Round with Bar | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1120,6 +1161,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3482.dat` | Wheel Rim 8 x 17.5 with Axlehole | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3483.dat` | Tyre 7/ 56 x 17 Offset Tread | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3497.dat` | Baseplate 8 x 24 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/352.dat` | ~Moved to 4095 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/35464.dat` | Slope Brick 45 1 x 1 Double | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/35480.dat` | Plate 1 x 2 with Round Ends and 2 Open Studs | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/35787.dat` | Tile 2 x 2 Triangular | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1169,15 +1211,24 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3700.dat` | Technic Brick 1 x 2 with Hole | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3701.dat` | Technic Brick 1 x 4 with Holes | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3702.dat` | Technic Brick 1 x 8 with Holes | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3704.dat` | Technic Axle 2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3705.dat` | Technic Axle 4 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/370526.dat` | ~_Technic Axle 4 Black (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3705c01.dat` | Technic Axle 4 Threaded | Adriano Aicardi | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3706.dat` | Technic Axle 6 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/370626.dat` | ~_Technic Axle 6 Black (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3707.dat` | Technic Axle 8 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/370726.dat` | ~_Technic Axle 8 Black (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3708.dat` | Technic Axle 12 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/370826.dat` | ~_Technic Axle 12 Black (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3709b.dat` | Technic Plate 2 x 4 with Holes | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3710.dat` | Plate 1 x 4 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3713.dat` | Technic Bush with Two Flanges | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3730.dat` | Plate 2 x 2 with Towball Socket | Remco Braak [remco1974] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3731.dat` | Plate 2 x 2 with Towball | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/37352.dat` | Brick 1 x 2 with Curved Top | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3737.dat` | Technic Axle 10 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3737c01.dat` | Technic Axle 10 Threaded | Adriano Aicardi | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3738.dat` | Technic Plate 2 x 8 with Holes | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3741.dat` | ~Plant Flower Stem (Obsolete) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3741a.dat` | Plant Flower Stem | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1186,6 +1237,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3742.dat` | Plant Flower | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3747a.dat` | Slope Brick 33 3 x 2 Inverted without Ribs between Studs | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3747b.dat` | Slope Brick 33 3 x 2 Inverted with Ribs between Studs | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/3749.dat` | Technic Axle Pin | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3750.dat` | ~Winch 2 x 4 x 2 Base | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3750c01.dat` | Winch 2 x 4 x 2 Body | Sylvain Sauvage [SLS] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3751.dat` | ~Winch 2 x 4 x 2 Top | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1244,6 +1296,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3899.dat` | Minifig Cup | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3900.dat` | Minifig Signal Holder | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3901.dat` | Minifig Hair Male | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/391.dat` | ~Moved to 6558 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3937.dat` | Hinge 1 x 2 Base | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3938.dat` | Hinge 1 x 2 Top | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3941.dat` | Brick 2 x 2 Round without Reinforcement | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1255,6 +1308,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/3961.dat` | Dish 8 x 8 Inverted with Solid Studs | Lutz Uhlmann [El-Lutzo] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/3962b.dat` | Minifig Radio with Long Handle | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/3963.dat` | Brick 2 x 1 with Positioning Rockets | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/39888.dat` | Technic Pin Long without Friction Type 2 | Jens Brühl [jb70] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4006.dat` | Minifig Tool Spanner/Screwdriver | John Van Zwieten [jvan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/4022.dat` | Train Buffer Beam | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4022c01.dat` | Train Buffer Beam with Black Coupling Type 1 with Magnet in Coupled Position | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1281,9 +1335,12 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4095.dat` | Bar 6.6L with Stop | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/40996.dat` | Brick 1 x 4 with Sloped Ends and Two Top Studs | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/4106.dat` | ~=Magnet Cylindrical Casing (Obsolete) | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4109810.dat` | ~_Technic Axle 2 Notched Black (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4116878a.dat` | Sticker 1 x 5.9 with White Arrow Right on Black Background | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4116878b.dat` | Sticker 1 x 5.9 with White Arrow Left on Black Background | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4121715.dat` | ~_Technic Pin with Friction and Slots Black (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4141242a.dat` | Sticker Minifig Torso with White "1" | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4143005.dat` | ~_Technic Pin 1/2 Blue (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4150.dat` | Tile 2 x 2 Round with Cross Underside Stud | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4150p03.dat` | Tile 2 x 2 Round with Clock Pattern | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4150ps4.dat` | Tile 2 x 2 Round with Black and Dark Bluish Grey Grid Pattern | Matt Schild [mschild] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1315,6 +1372,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4182p02d02.dat` | Train Door 1 x 4 x 5 Right with Red Bottom Half Pattern and White Mail Logo Sticker | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4183.dat` | Glass for Train Door | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4186.dat` | Baseplate 48 x 48 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4186017.dat` | ~_Technic Axle Pin Tan (Obsolete) | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4187.dat` | Baseplate 8 x 32 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41879a.dat` | Minifig Hips and Legs Short without Hole | Mark Kennedy [mkennedy] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/41879b.dat` | Minifig Hips and Legs Short with Hole | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1323,9 +1381,13 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4188571f.dat` | Sticker 0.9 x 3.9 with Black "606" | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4188571k.dat` | Sticker 0.9 x 3.9 with Black "2417" | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/42022.dat` | Slope Brick Curved 6 x 1 | Franklin W. Cain [fwcain] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4206482.dat` | ~_Technic Axle Pin with Friction Blue (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/42073.dat` | ~Motor Windup 2 x 6 x 2.333 Case | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/42073c01.dat` | Motor Windup 2 x 6 x 2.333 with 1L Milky_White Axle (Complete) | Santeri Piippo [arezey] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4211.dat` | Car Base 4 x 5 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4211483.dat` | ~_Technic Pin 1/2 [71] (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4211807.dat` | ~_Technic Pin Light Bluish Grey (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4211815.dat` | ~_Technic Axle 3 Light Bluish Grey (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4213.dat` | Hinge Car Roof 4 x 4 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4214.dat` | Hinge Car Roof Holder 1 x 4 x 2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4215a.dat` | Panel 1 x 4 x 3 | Bernd Broich [bbroich] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1337,12 +1399,16 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/42448.dat` | Gate 1 x 4 x 9 Arched with Bars | Andy Westrate [westrate] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/425p01.dat` | Baseplate 32 x 32 Road 9-Stud Layby with Racetrack Pattern | Alex Seeley [alex] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/42610.dat` | Wheel Rim 8 x 11.2 with Centre Groove | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/4263624.dat` | ~_Technic Axle 5.5 With Stop Dark Bluish Grey (Obsolete) | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/42688.dat` | Technic Flex-System Hose 33L (660LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4274.dat` | Technic Pin 1/2 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4282.dat` | Plate 2 x 16 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4285b.dat` | Dish 6 x 6 Inverted Webbed Type 2 | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4286.dat` | Slope Brick 33 3 x 1 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/42865.dat` | ~Technic Pin with Friction Ridges Lengthwise and Solid End | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4287.dat` | ~Moved to 4287a | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4287a.dat` | Slope Brick 33 3 x 1 Inverted with Notch and Thick Front | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/42924.dat` | Technic Pin Long with Friction Type 2 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/43093.dat` | Technic Axle Pin with Friction | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4315.dat` | Hinge Plate 1 x 4 with Car Roof Holder | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4328.dat` | Minifig Pipe Wrench (Needs Work) | Stan Isachenko [angmarec] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1417,6 +1483,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4600.dat` | Plate 2 x 2 with 2 Wheel Pins | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4623.dat` | Plate 1 x 2 with Vertical Bar on Long Side and Long Arm | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4624.dat` | Wheel Rim 6.4 x 8 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/46305.dat` | Technic Flex-System Hose 40L (800LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4697b.dat` | Technic Pneumatic T-Piece - Type 2 | Marc Klein [marckl] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4716.dat` | Technic Worm Gear 2L | Remco Braak [remco1974] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/4719.dat` | Minifig Bicycle Frame | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1438,12 +1505,15 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/4865a.dat` | Panel 1 x 2 x 1 with Square Corners | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4865b.dat` | Panel 1 x 2 x 1 with Rounded Corners | Rolf Osterthun [Rolf] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4865d01.dat` | Panel 1 x 2 x 1 with Black Train Logo Sticker | Thomas Burger [grapeape] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/4869.dat` | Plane Jet Engine Centre | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4870.dat` | Plate 2 x 2 with 2 Wheel Pins | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/4872.dat` | Windscreen 3 x 4 x 4 Inverted | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/48723.dat` | Bar 1L Quadruple with Axlehole Hub | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/48729b.dat` | Bar 1.5L with Clip with Truncated Sides and Hole in Shaft | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/48995.dat` | Tile 2 x 3 Rounded with Hole | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/50254.dat` | Train Wheel Small with Notched Hole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/50450.dat` | Technic Axle 32 | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/50451.dat` | Technic Axle 16 | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/50746.dat` | =Slope Brick 31 1 x 1 x 0.667 | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/50950.dat` | Slope Brick Curved 3 x 1 | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/51595.dat` | Baseplate 16 x 16 Driveway | Ross Crawford [rosco] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1455,6 +1525,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/52107.dat` | Brick 1 x 2 with Studs on Sides | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/53400.dat` | Train Track 6 Studs Wide Curved | Ronald Vallenduuk [Duq] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/53401.dat` | Train Track 6 Studs Wide Straight | Ronald Vallenduuk [Duq] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/53475.dat` | Technic Flex-System Hose 26L (520LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/53585.dat` | Technic Ball Joint with Axlehole Open | Santeri Piippo [arezey] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/53982.dat` | Minifig Hair Spiky Long | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/54200.dat` | Slope Brick 31 1 x 1 x 0.667 | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1462,9 +1533,19 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/54384.dat` | Wing 3 x 6 Left | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/54562.dat` | ~Motor Inertia Flywheel 4 x 9 x 3.667 Housing | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/54802.dat` | Motor Inertia Flywheel 4 x 9 x 3.667 | Carlos Arbesu [NXTbesu] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/55013.dat` | Technic Axle 8 with Stop | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/552.dat` | ~Moved to 32209 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/55709.dat` | =Technic Axle Flexible 11 | Rolf Osterthun [Rolf] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/56903.dat` | Wheel Rim 8 x 18 with Deep Centre Groove and Axle Hole | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/57274.dat` | Technic Flex-System Hose 32L (640LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/57515.dat` | Technic Suspension Arm 2 x 6 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/57525.dat` | Technic Bionicle Cordak Blaster Dart | Santeri Piippo [arezey] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/577.dat` | ~Moved to 577b | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/577b.dat` | ~Moved to 64567a | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/577bc01.dat` | ~Moved to 64567ac01 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/577bc02.dat` | ~Moved to 64567ac02 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/577c01.dat` | ~Minifig Lightsaber Chrome Silver - 1 Side On (Obsolete) | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/577c02.dat` | ~Minifig Lightsaber Chrome Silver - 2 Sides On (Obsolete) | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/57877.dat` | ~Axle Steel 5 x 100 LDU | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/57877c01.dat` | ~Axle Steel 5 x 100 LDU with Two Train Wheels with Closed Centres | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/57878.dat` | Train Wheel with Closed Centre for Wheel Bogie | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1473,6 +1554,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/58846.dat` | Brick 10 x 10 Corner Round with Tapered Edge and Cutout | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/59362.dat` | Minifig Hair Short with Curled Ends | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/59363.dat` | Minifig Hair Long with French Braid | Andy Westrate [westrate] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/59426.dat` | Technic Axle 5.5 with Stop Type 2 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/59443.dat` | Technic Axle Joiner Inline Smooth | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/59895.dat` | Tyre 4/ 80 x 8 Single Smooth Type 2 | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/59900.dat` | Cone 1 x 1 with Stop | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1493,6 +1575,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/60479.dat` | Plate 1 x 12 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60481.dat` | ~Moved to 60481a | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60481a.dat` | Slope Brick 65 2 x 1 x 2 with Symmetric Stud Holder | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/60485.dat` | Technic Axle 9 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60581.dat` | Panel 1 x 4 x 3 Reinforced | Rolf Osterthun [Rolf] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60592.dat` | Window 1 x 2 x 2 without Sill | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60592c01.dat` | Window 1 x 2 x 2 without Sill w/ Trans-Clear Glass (Complete) | Greg Teft [gregteft] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1512,6 +1595,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/6064.dat` | ~Plant Bush (Obsolete) | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6064b.dat` | Plant Bush | Chris Böhnke [KnightOfTarenta] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6065.dat` | Plant Bush Base | Tore Eriksson [Tore_Eriksson] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/60778.dat` | Technic Flex-System Hose 38L (760LDU) | Manfred Schaefer [Lego-Manfred] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60803.dat` | =Glass for Window 1 x 4 x 6 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/60806.dat` | Window 4 x 4 x 3 Roof with Bottom Panel | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6081.dat` | Brick 2 x 4 x 1.333 with Curved Top | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1531,6 +1615,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/61254.dat` | Tyre 7/ 45 x 17 Offset Tread with Middle Band | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6126a.dat` | Minifig Flame with Pegs | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/612p01.dat` | Baseplate 32 x 32 Road 8-Stud T-Junction with Crosswalk Pattern | Leonardo Zide [leozide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/61332.dat` | Technic Pin with Friction Type 2 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6134.dat` | Hinge 2 x 2 Top | Chris Böhnke [KnightOfTarenta] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/613p01.dat` | Baseplate 32 x 32 Road 8-Stud Curve with Road Pattern | Leonardo Zide [leozide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6140.dat` | Bar 1 x 6 with Studs Closed | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1564,21 +1649,28 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/63864.dat` | Tile 1 x 3 | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/63868.dat` | Plate 1 x 2 with Clip Horizontal on End (Thick C-Clip) | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/63965.dat` | ~Bar 6L with Thick Stop (Obsolete) | El'dar Ismagilov [Eldar] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/63965a.dat` | Bar 6L with Thick Stop | N. W. Perry [Plastikean] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/64288.dat` | =Cone 1 x 1 with Stop | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/64453.dat` | Windscreen 1 x 6 x 3 | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/64567a.dat` | Minifig Lightsaber Hilt with Slight Sloping Fingers with Bottom Ring | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/64567ac01.dat` | Minifig Lightsaber with Slight Sloping Fingers with Bottom Ring Chrome Silver - 1 Side On | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/64567ac02.dat` | Minifig Lightsaber with Slight Sloping Fingers with Bottom Ring Chrome Silver - 2 Sides On | Paul Easter [pneaster] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/64644.dat` | Minifig Telescope | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/64647.dat` | Minifig Plume/Flame Triple | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/64648.dat` | Animal Fish Straight | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/65249.dat` | Technic Axle Pin Long without Friction with 2L Axle | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6536.dat` | Technic Cross Block 1 x 2 (Axle/Pin) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6541.dat` | Technic Brick 1 x 1 with Hole | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6546.dat` | Door 1 x 2 x 3 Pane | Lutz Uhlmann [El-Lutzo] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/6553.dat` | Technic Connector (Axle) with Axle 1.5 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6556.dat` | Train Window 1 x 4 x 3 with Shutter Holes | Lutz Uhlmann [El-Lutzo] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/6558.dat` | Technic Pin Long with Friction and Slot | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/6562.dat` | =Technic Axle Pin | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6564.dat` | Wedge 3 x 2 Right | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6565.dat` | Wedge 3 x 2 Left | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6567c01.dat` | Windscreen 2 x 6 x 2 with Integral Trans Clear Glass | Deanna Earley [DeannaEarley] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6576.dat` | Plate 4 x 8 with Studs in Centre | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/65826.dat` | Technic Pin 1/2 with Stud Tube | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6583.dat` | Plate 1 x 6 with Train Wagon End | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6584.dat` | Train Base 6 x 24 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/6587.dat` | Technic Axle 3 with Stud | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1586,23 +1678,37 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/6632.dat` | Technic Beam 3 x 0.5 Liftarm | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/6636.dat` | Tile 1 x 6 | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/69636.dat` | Technic Steering Wheel Bearing with 4 Pegholes and Shock Absorber Socket | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/69732.dat` | =Technic Axle 16 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/69958.dat` | Plate 16 x 16 x 0.667 with Cutouts and Recessed Studs | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/70023.dat` | ~Magnet Cylindrical (Obsolete) | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/70688.dat` | Technic Flex-System Hose 27L (540LDU) | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/70720.dat` | ~Axle Steel 5 x 112 LDU with Conical Ends | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/70720c01.dat` | ~Axle Steel 5 x 112 LDU with Conical Ends with Two Train Wheels with Open Centres | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/70880.dat` | Rock Rounded 1 x 4 with 2 Studs on Ends | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/70978.dat` | Technic Flex-System Hose 21L (420LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71137.dat` | Exhaust Pipe | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/71175.dat` | Technic Flex-System Hose 12L (240LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/71177.dat` | Technic Flex-System Hose 14L (280LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/71192.dat` | Technic Flex-System Hose 16L (320LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/71194.dat` | Technic Flex-System Hose 15L (300LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/71505.dat` | Technic Flex-System Hose 11L (220LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/71551.dat` | Technic Flex-System Hose 13L (260LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/71582.dat` | Technic Flex-System Hose 18L (360LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71772.dat` | Plate 8 x 16 x 0.667 with Cutouts and Recessed Studs | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71772p01.dat` | Plate 8 x 16 x 0.667 with Cutouts and Recessed Studs with Crosswalk Pattern | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/71944k01.dat` | ~Technic Ribbed Hose End Segment | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/71944k02.dat` | ~Technic Ribbed Hose Mid Segment | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/72892.dat` | Technic Axle Flexible 26 with Axle 4.8L and Axle 2L on Ends | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/73037.dat` | Winch 2 x 4 x 2 with Light Grey Drum | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/73092.dat` | ~_Magnet Cylindrical in Casing Black (Obsolete) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/73194c01.dat` | Door 1 x 4 x 5 Right with Trans Clear Glass | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/73200bp05.dat` | Minifig Hips and Legs with Dark Red Sash and Medium Nougat Knee Pads Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/73436.dat` | ~Door 1 x 4 x 5 Left with Smoke Glass (Obsolete) | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/73485.dat` | ~_Technic Axle 10 Threaded Black (Obsolete) | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/73839.dat` | ~_Technic Axle 4 Threaded Black (Obsolete) | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/74746.dat` | Train Track 9V Straight | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/74747.dat` | Train Track 9V Curved | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/75.dat` | ~Moved to 76279 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/750.dat` | Hose Flexible End 1 x 1 x 0.667 with Tabs | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/755.dat` | ~Hose Flexible Segment End Section | John Van Zwieten [jvan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/75535.dat` | Technic Pin Joiner Round | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1611,11 +1717,30 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/75542-f1.dat` | Train Track 9V Switch Left Straight | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/75542-f2.dat` | Train Track 9V Switch Left Branching | Steffen [Steffen] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/756.dat` | ~Hose Flexible Segment Center Section | John Van Zwieten [jvan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/76252.dat` | Technic Flex-System Hose 22L (440LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76254.dat` | Technic Flex-System Hose 23L (460LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76260.dat` | Technic Flex-System Hose 8L (160LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76270.dat` | Technic Flex-System Hose 17L (340LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76276.dat` | Technic Flex-System Hose 20L (400LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76277.dat` | Technic Flex-System Hose 24L (480LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76279.dat` | Technic Flex-System Hose 6L (120LDU) | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/76280.dat` | Technic Flex-System Hose 28L (560LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76281.dat` | Technic Flex-System Hose 45L (900LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76282.dat` | Technic Flex-System Hose 30L (600LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76283.dat` | Technic Flex-System Hose 31L (620LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76289.dat` | Technic Flex-System Hose 7L (140LDU) | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76307.dat` | Technic Flex-System Hose 5L (100LDU) | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76324.dat` | Technic Flex-System Hose 9L (180LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76348.dat` | Technic Flex-System Hose 10L (200LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/76382.dat` | Minifig Torso with Arms and Hands | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/76382puh.dat` | Minifig Torso with Arms and Hands with Diagonal Lower Pockets, Pen, Sweater and Orange Stripes Pattern | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/76389.dat` | Technic Flex-System Hose 29L (580LDU) | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/767.dat` | ~Moved to 4166a | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/77.dat` | ~Technic Flex-System Hose Segment | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/77765.dat` | Technic Pin Long with End Stop | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/78258.dat` | Bar 2L with Thick Stop and Pin Holes | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/80547.dat` | Baseplate 32 x 32 Road 7-Stud Straight with Road Pattern | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/80623.dat` | Technic Flex-System Hose 47L (940LDU) | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/84954.dat` | Windscreen 3 x 4 x 3 | Joerg Sommerer [Brickaneer] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/85080.dat` | Brick 2 x 2 Corner Round with Stud Notch and Reinforced Underside | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/85861.dat` | Plate 1 x 1 Round with Open Stud | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1626,6 +1751,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/86208.dat` | Minifig Torch without Grooves | Joerg Sommerer [Brickaneer] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/86210.dat` | Glass for Window 1 x 4 x 3 Opening | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/87079.dat` | Tile 2 x 4 | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/87083.dat` | Technic Axle 4 with Stop | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/87087.dat` | Brick 1 x 1 with Stud on 1 Side | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/87544.dat` | Panel 1 x 2 x 3 Reinforced | Rene Rechthaler [Blechtaler] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/87552.dat` | Panel 1 x 2 x 2 Reinforced | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1655,6 +1781,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/92586.dat` | Animal Dog German Shepherd | Stan Isachenko [angmarec] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/92593.dat` | Plate 1 x 4 with Two Studs | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/92690.dat` | Bar 1L with Top Stud and Two Side Studs | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/92695.dat` | Technic Linear Actuator 4 x 1 x 1 Axle Actuator | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/92926.dat` | Container 2 x 2 Rubbish Bin with 4 Cover Holders | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/92946.dat` | Slope Plate 45.73 2 x 1 | Donald Sutter [technog] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/92947.dat` | Brick 2 x 2 Round with Grille | Joerg Sommerer [Brickaneer] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
@@ -1704,11 +1831,13 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/98283.dat` | Brick 1 x 2 with Embossed Bricks | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/98369.dat` | Minifig Cleaver | Evert-Jan Boer [ejboer] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/98585.dat` | Technic Connector Circular with 2 Pin Holes and 3 Axle Holes | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/99008.dat` | Technic Axle 4 with Middle Cylindrical Stop | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99206.dat` | Plate 2 x 2 x 0.667 with Two Studs On Side and Two Raised with Closed Understud | J.C. Tchang [tchang] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/996.dat` | ~Train Wheel Small with Pin Axle Hole | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99774.dat` | Minifig Ski 4L without Hinge | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99780.dat` | Bracket 1 x 2 - 1 x 2 Up | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/99781.dat` | Bracket 1 x 2 - 1 x 2 Down | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/light.dat` | ~Light Source | James Jessiman | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/003672bs01.dat` | ~Sticker 1 x 1 with White "TV2" on Blue Background - Pattern | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/10314s01.dat` | ~Brick 1 x 4 x 1.333 with Curved Top without Understuds without Front Surface | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/11303s01.dat` | ~Minifig Cap with Short Arched Peak with Seams and Top Pin Hole Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1735,6 +1864,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/2039s02.dat` | ~Lamppost 2 x 2 x 7 - Lower Column | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/22888s02.dat` | ~Plate 4 x 8 Round 1/8 - Common Geometry | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/2335s01.dat` | ~Flag 2 x 2 without Main Faces | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/23421s01.dat` | ~Pole 32L with Shaft and Helical Groove - Helix | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/23421s02.dat` | ~Pole 32L with Shaft and Helical Groove - Shaft | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/2358s01.dat` | ~Baseplate 32 x 32 Road 7-Stud Straight without Top Surface | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/2359s01.dat` | ~Baseplate 32 x 32 Road 7-Stud Curve without Top Surface | Alex Taylor [anathema] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/2362s01.dat` | ~Panel 1 x 2 x 3 without Front Face and Studs | Orion Pobursky [OrionP] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1767,6 +1898,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/2585s02.dat` | ~Hose Reel 2 x 2 (String Hole) | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/s/2617s01.dat` | ~Platform 16 x 16 x 2.333 Even - Corner | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/26603s01.dat` | ~Tile 2 x 3 without Top | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/2714s01.dat` | ~Bar 8L Stop Rings and Pin | Willy Tschager [Holly-Wood] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/2723s01.dat` | ~Technic Disc 3 x 3 with Axlehole without Top Surface | Ulrich Röder [UR] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/2723s02.dat` | ~Technic Disc 3 x 3 with Axlehole without Printable Surfaces | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/27925s01.dat` | ~Tile 2 x 2 Corner Round without Top Surface | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -1874,6 +2006,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/3245bs02.dat` | ~Brick 1 x 2 x 2 with Inside Axleholder without Side Surfaces | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/32474s01.dat` | ~Technic Ball Joint with Axlehole Blind Interior | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/32474s02.dat` | ~Technic Ball Joint with Axlehole Blind Quarter Bottom Sphere Trunck | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/32556s01.dat` | ~Technic Pin Long without Friction - Common Centre Section | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/32606s01.dat` | ~Plant Flower with 7 Alternate Petals Petal High Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/32606s02.dat` | ~Plant Flower with 7 Alternate Petals Petal Low Half | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/3297s01.dat` | ~Slope Brick 33 3 x 4 without Top Face | Franklin W. Cain [fwcain] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2088,6 +2221,8 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/71772s02.dat` | ~Plate 8 x 16 x 0.667 with Cutouts and Recessed Studs - 16L Side | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/71772s03.dat` | ~Roadplate Cutout 1 x 4 | Gerald Lasser [GeraldLasser] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/71944s01.dat` | ~Technic Ribbed Hose Rib | William Howard [WilliamH] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/s/73839a.dat` | ~Technic Axle Threaded Segment | Adriano Aicardi | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
+| `parts/s/73839b.dat` | ~Technic Axle Threaded End | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/7904s01.dat` | ~Plate 2 x 2 with Corner Round - Half | Vincent Messenet [Cheenzo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/85984s01.dat` | ~Slope Brick 31 1 x 2 x 0.667 without Top Surface | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/86210s01.dat` | ~Glass for Window 1 x 4 x 3 Opening without Front and Back Surfaces | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2134,6 +2269,11 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/98138s02.dat` | ~Tile 1 x 1 Round with Groove without Complete Top Face | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/98585s01.dat` | ~Technic Connector Circular w/ 2 Pin Holes & 3 Axle Holes - 1/4 | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/99206s01.dat` | ~Plate 2 x 2 x 0.667 with Two Studs On Side and Two Raised - Common Area | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/faxle1.dat` | ~Flexible Axle Segment #1 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/faxle2.dat` | ~Flexible Axle Segment #2 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/faxle3.dat` | ~Flexible Axle Segment #3 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/faxle4.dat` | ~Flexible Axle Segment #4 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/s/faxle5.dat` | ~Flexible Axle Segment #5 | Steve Bliss [sbliss] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/stickerback018x022.dat` | ~Sticker Back 1.8 x 2.2 | Massimo Maso [Sirio] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/u9074s01.dat` | ~Train Track 9V Switch Command Rod Conductor Plate, Half | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/u9097s01.dat` | ~Train Track 9V Switch Right - Curved Metal Rail, End Section of Main Rail without End Connector | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2146,6 +2286,12 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/s/u9627s01.dat` | ~Train Track 9V Switch Right - Straight Metal Rail, Centre Section of Main Rail, Half | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/u9628s01.dat` | ~Train Track 9V Switch Right - Straight Metal Rail, Centre Section of Frog Rail, Half | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/s/u9635s01.dat` | ~Train Track 9V Switch Right - Curved Metal Rail, Start Section of Main Rail without End Connector | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/u1208a.dat` | Technic Axle Adapter Metal Short | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/u1208b.dat` | Technic Axle Adapter Metal Long | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/u334.dat` | ~Moved to 72892 | [PTadmin] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/u9010.dat` | ~Technic Axle Flexible 26 Axle - 4.8L End | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/u9011.dat` | ~Technic Axle Flexible 26 Axle - 2L End | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/u9012.dat` | ~Technic Axle Flexible 26 - Flexible Part | Michael Heidemann [mikeheide] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/u9029.dat` | ~Technic Motor Pull Back 5 x 7 x 3 Type 6 - Axle Bush | Guy Vivan [guyvivan] | Licensed under CC BY 2.0 and CC BY 4.0 : see CAreadme.txt |
 | `parts/u9050.dat` | ~Motor Windup 2 x 6 x 2.333 Side Panel | Chris Dee [cwdee] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/u9050c01.dat` | ~Motor Windup 2 x 6 x 2.333 Box without Axles | Sylvain Sauvage [SLS] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2162,6 +2308,7 @@ LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or en
 | `parts/u9184.dat` | ~Motor Inertia Flywheel 4 x 9 x 3.667 - Axle | Magnus Forsberg [MagFors] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/u9240.dat` | ~Train Track 9V Switch Tongue Right - Metal Rail | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/u9309.dat` | ~Train Track 9V Switch Right - Straight Metal Rail | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
+| `parts/u9421.dat` | ~Motor Windup 2 x 6 x 2.333 Ratchet Axle Long | Philippe Hurbain [Philo] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/u9508.dat` | ~Train Track 9V Switch Left - Curved Metal Rail, Start Section of Main Rail | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/u9509.dat` | ~Train Track 9V Switch Left - Curved Metal Rail, End Section of Main Rail | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
 | `parts/u9541.dat` | ~Train Track 9V Switch Left - Curved Metal Rail, Closure Rail | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt |
@@ -2219,7 +2366,7 @@ Model files pinned by SHA-256 in `tools/asset-pipeline/palette.json` (shipped in
 
 ### Modified from OMR
 
-The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above. Each is pinned to the file's SHA-256. A geometry erratum is proved from the model's own geometry; a colour or part erratum, from the set's pinned Rebrickable inventory, which lists that colour or that related part where the file's pair was never produced. `verify-ldraw` and the bake fail if a pin or a line no longer matches, and `inventory-errata --check` fails if the inventories now give other errata.
+The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above, and the import applies each to an imported file whose bytes are exactly the pinned file, including More sets files named here that the palette doesn't carry. Each is pinned to the file's SHA-256. A geometry erratum is proved from the model's own geometry; a colour or part erratum, from the set's pinned Rebrickable inventory, which lists that colour or that related part where the file's pair was never produced. `verify-ldraw` and the bake fail if a pin or a line no longer matches, and `inventory-errata --check` fails if the inventories now give other errata.
 
 | Model | Line | From | To | Evidence |
 |---|---|---|---|---|
@@ -2302,6 +2449,119 @@ The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` t
 | 10133-1 | 391 | `1 0 -130 -63 -0.28 0 0 -1 0 1 0 1 0 0 3023.dat` | `1 0 -130 -69.25 -0.28 0 0 -1 0 1 0 1 0 0 3023.dat` | The locomotive's 4093b base (line 71) at y = -85.25 leaves its underside 6.25 LDU above the tops of the two 4092a bogie plates at y = -71 (lines 43 and 366), so only 1.75 LDU of each plate's 8 LDU pin reaches into the base's R6 hole and neither bogie seats. The base and every part on it lie on one plate lattice (y = 2.75 mod 8) and the two bogie assemblies on another (y = 1 mod 8), 6.25 LDU apart, which no LEGO dimension makes. Each of the bogies' 62 lines, couplings and magnets included, moves up 6.25 LDU, so the plates' tops meet the base's underside with their pins fully in its holes, as a base rests on its bogie plates. |
 | 10133-1 | 392 | `1 0 -180 -63 -0.28 0 0 -1 0 1 0 1 0 0 3020.dat` | `1 0 -180 -69.25 -0.28 0 0 -1 0 1 0 1 0 0 3020.dat` | The locomotive's 4093b base (line 71) at y = -85.25 leaves its underside 6.25 LDU above the tops of the two 4092a bogie plates at y = -71 (lines 43 and 366), so only 1.75 LDU of each plate's 8 LDU pin reaches into the base's R6 hole and neither bogie seats. The base and every part on it lie on one plate lattice (y = 2.75 mod 8) and the two bogie assemblies on another (y = 1 mod 8), 6.25 LDU apart, which no LEGO dimension makes. Each of the bogies' 62 lines, couplings and magnets included, moves up 6.25 LDU, so the plates' tops meet the base's underside with their pins fully in its holes, as a base rests on its bogie plates. |
 | 10133-1 | 393 | `1 14 -200 -55 -0.28 -1 0 0 0 1 0 0 0 -1 3832.dat` | `1 14 -200 -61.25 -0.28 -1 0 0 0 1 0 0 0 -1 3832.dat` | The locomotive's 4093b base (line 71) at y = -85.25 leaves its underside 6.25 LDU above the tops of the two 4092a bogie plates at y = -71 (lines 43 and 366), so only 1.75 LDU of each plate's 8 LDU pin reaches into the base's R6 hole and neither bogie seats. The base and every part on it lie on one plate lattice (y = 2.75 mod 8) and the two bogie assemblies on another (y = 1 mod 8), 6.25 LDU apart, which no LEGO dimension makes. Each of the bogies' 62 lines, couplings and magnets included, moves up 6.25 LDU, so the plates' tops meet the base's underside with their pins fully in its holes, as a base rests on its bogie plates. |
+| 10001-1 | 262 | `1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT` | `1 0 130 -78 0 1 0 0 0 1 0 0 0 1 4092A.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 263 | `1 0 79 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT` | `1 0 80 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 264 | `1 0 109 -62 0 -1 0 0 0 1 0 0 0 -1 3795.DAT` | `1 0 110 -62 0 -1 0 0 0 1 0 0 0 -1 3795.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 265 | `1 0 159 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT` | `1 0 160 -70 0 0 0 -1 0 1 0 1 0 0 2878.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 266 | `1 0 179 -62 0 0 0 -1 0 1 0 1 0 0 3023.DAT` | `1 0 180 -62 0 0 0 -1 0 1 0 1 0 0 3023.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 267 | `1 0 149 -70 0 -1 0 0 0 1 0 0 0 -1 3020.DAT` | `1 0 150 -70 0 -1 0 0 0 1 0 0 0 -1 3020.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 268 | `1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT` | `1 0 70 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 269 | `1 0 119 -54 0 0 0 -1 0 1 0 1 0 0 3666.DAT` | `1 0 120 -54 0 0 0 -1 0 1 0 1 0 0 3666.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 270 | `1 0 119 -46 0 -1 0 0 0 1 0 0 0 -1 3002.DAT` | `1 0 120 -46 0 -1 0 0 0 1 0 0 0 -1 3002.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 271 | `1 0 119 -62 -40 0 0 -1 0 1 0 1 0 0 3069B.DAT` | `1 0 120 -62 -40 0 0 -1 0 1 0 1 0 0 3069B.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 272 | `1 0 119 -62 40 0 0 -1 0 1 0 1 0 0 3069B.DAT` | `1 0 120 -62 40 0 0 -1 0 1 0 1 0 0 3069B.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 273 | `1 0 159 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT` | `1 0 160 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 274 | `1 0 79 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT` | `1 0 80 -38 0 0 0 -1 0 1 0 1 0 0 70720C01.DAT` | Train 1's base (line 125) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 262 and the 12 parts of its truck, lines 262 to 274, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 10001-1 | 585 | `1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT` | `1 0 -120 -78 0 -1 0 0 0 1 0 0 0 -1 4092A.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 586 | `1 0 -69 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT` | `1 0 -70 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 587 | `1 0 -99 -62 0 1 0 0 0 1 0 0 0 1 3795.DAT` | `1 0 -100 -62 0 1 0 0 0 1 0 0 0 1 3795.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 588 | `1 0 -149 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT` | `1 0 -150 -70 0 0 0 1 0 1 0 -1 0 0 2878.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 589 | `1 0 -169 -62 0 0 0 1 0 1 0 -1 0 0 3023.DAT` | `1 0 -170 -62 0 0 0 1 0 1 0 -1 0 0 3023.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 590 | `1 0 -139 -70 0 1 0 0 0 1 0 0 0 1 3020.DAT` | `1 0 -140 -70 0 1 0 0 0 1 0 0 0 1 3020.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 591 | `1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT` | `1 0 -60 -70 0 0 0 -1 0 1 0 1 0 0 4022.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 592 | `1 0 -109 -54 0 0 0 1 0 1 0 -1 0 0 3666.DAT` | `1 0 -110 -54 0 0 0 1 0 1 0 -1 0 0 3666.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 593 | `1 0 -109 -46 0 1 0 0 0 1 0 0 0 1 3002.DAT` | `1 0 -110 -46 0 1 0 0 0 1 0 0 0 1 3002.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 594 | `1 0 -109 -62 40 0 0 1 0 1 0 -1 0 0 3069B.DAT` | `1 0 -110 -62 40 0 0 1 0 1 0 -1 0 0 3069B.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 595 | `1 0 -109 -62 -40 0 0 1 0 1 0 -1 0 0 3069B.DAT` | `1 0 -110 -62 -40 0 0 1 0 1 0 -1 0 0 3069B.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 596 | `1 0 -149 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT` | `1 0 -150 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 597 | `1 0 -69 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT` | `1 0 -70 -38 0 0 0 1 0 1 0 -1 0 0 70720C01.DAT` | Train 3's base (line 624) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 585 and the 12 parts of its truck, lines 585 to 597, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 10001-1 | 359 | `1 0 36 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.DAT` | `1 0 40 -54 0 0 0 1 0 1 0 -1 0 0 2920.DAT` | Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 10001-1 | 362 | `1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.DAT` | `1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT` | Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 10001-1 | 363 | `1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.DAT` | `1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT` | Train 1's 4022 buffer beam (line 268) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 359) and the magnet it carries (lines 362 and 363) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 10001-1 | 598 | `1 0 -27 -54 -1 0 0 -1 0 1 0 1 0 0 2920.DAT` | `1 0 -30 -54 0 0 0 -1 0 1 0 1 0 0 2920.DAT` | Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 10001-1 | 599 | `1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.DAT` | `1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 2959.DAT` | Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 10001-1 | 600 | `1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.DAT` | `1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 70023.DAT` | Train 3's 4022 buffer beam (line 591) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 598) and the magnet it carries (lines 599 and 600) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 10001-1 | 564 | `1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT` | `1 0 30 -54 0 0 0 1 0 1 0 -1 0 0 2920.DAT` | Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. |
+| 10001-1 | 565 | `1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.DAT` | `1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 2959.DAT` | Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. |
+| 10001-1 | 566 | `1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.DAT` | `1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 70023.DAT` | Train 2's 4022 buffer beam (line 414) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 564) and the magnet it carries (lines 565 and 566) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. |
+| 10001-1 | 616 | `1 0 -480.571014 -78 -1 0 0 -1 0 1 0 1 0 0 70358.DAT` | `1 0 -480 -78 0 0 0 -1 0 1 0 1 0 0 70358.DAT` | Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 10001-1 | 617 | `1 0 -480.571014 -70 29 0 0 -1 0 1 0 1 0 0 2871A.DAT` | `1 0 -480 -70 30 0 0 -1 0 1 0 1 0 0 2871A.DAT` | Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 10001-1 | 618 | `1 0 -480.571991 -70 -31 0 0 1 0 1 0 -1 0 0 2871A.DAT` | `1 0 -480 -70 -30 0 0 1 0 1 0 -1 0 0 2871A.DAT` | Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 10001-1 | 619 | `1 0 -560.570984 -70 -1 0 0 1 0 1 0 -1 0 0 4022.DAT` | `1 0 -560 -70 0 0 0 1 0 1 0 -1 0 0 4022.DAT` | Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 10001-1 | 620 | `1 0 -625.570984 -50 -1 0 0 1 0 1 0 -1 0 0 2959C01.DAT` | `1 0 -625 -50 0 0 0 1 0 1 0 -1 0 0 2959C01.DAT` | Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 10001-1 | 621 | `1 0 -590.570984 -54 -1 0 0 1 0 1 0 -1 0 0 2920.DAT` | `1 0 -590 -54 0 0 0 1 0 1 0 -1 0 0 2920.DAT` | Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 10001-1 | 622 | `1 0 -400.571014 -78 -1 1 0 0 0 1 0 0 0 1 5306.DAT` | `1 0 -400 -78 0 1 0 0 0 1 0 0 0 1 5306.DAT` | Train 3's 4093c base (line 624) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 616) and the buffer beam, coupling and magnet on it (lines 616 to 622) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 4558-1 | 256 | `1 0 129 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat ` | `1 0 130 -78 0 1 0 0 0 1 0 0 0 1 4092a.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 257 | `1 0 79 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat ` | `1 0 80 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 258 | `1 0 109 -62 0 -1 0 0 0 1 0 0 0 -1 3795.dat ` | `1 0 110 -62 0 -1 0 0 0 1 0 0 0 -1 3795.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 259 | `1 0 159 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat ` | `1 0 160 -70 0 0 0 -1 0 1 0 1 0 0 2878.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 260 | `1 0 179 -62 0 0 0 -1 0 1 0 1 0 0 3023.dat ` | `1 0 180 -62 0 0 0 -1 0 1 0 1 0 0 3023.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 261 | `1 0 149 -70 0 -1 0 0 0 1 0 0 0 -1 3020.dat ` | `1 0 150 -70 0 -1 0 0 0 1 0 0 0 -1 3020.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 262 | `1 0 69 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat ` | `1 0 70 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 263 | `1 0 119 -54 0 0 0 -1 0 1 0 1 0 0 3666.dat ` | `1 0 120 -54 0 0 0 -1 0 1 0 1 0 0 3666.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 264 | `1 0 119 -46 0 -1 0 0 0 1 0 0 0 -1 3002.dat ` | `1 0 120 -46 0 -1 0 0 0 1 0 0 0 -1 3002.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 265 | `1 0 119 -62 -40 0 0 -1 0 1 0 1 0 0 3069b.dat ` | `1 0 120 -62 -40 0 0 -1 0 1 0 1 0 0 3069b.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 266 | `1 0 119 -62 40 0 0 -1 0 1 0 1 0 0 3069b.dat ` | `1 0 120 -62 40 0 0 -1 0 1 0 1 0 0 3069b.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 267 | `1 0 159 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ` | `1 0 160 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 268 | `1 0 79 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ` | `1 0 80 -38 0 0 0 -1 0 1 0 1 0 0 70720c01.dat ` | Train 1's base (line 119) is at x = 310 and its bogie holes lie 180 LDU either side of it, where its other bogie (x = 490) stands. The bogie at line 256 and the 12 parts of its truck, lines 256 to 268, are printed at x = 129 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = 130 for the bogie plate. |
+| 4558-1 | 573 | `1 0 -119 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat ` | `1 0 -120 -78 0 -1 0 0 0 1 0 0 0 -1 4092a.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 574 | `1 0 -69 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat ` | `1 0 -70 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 575 | `1 0 -99 -62 0 1 0 0 0 1 0 0 0 1 3795.dat ` | `1 0 -100 -62 0 1 0 0 0 1 0 0 0 1 3795.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 576 | `1 0 -149 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat ` | `1 0 -150 -70 0 0 0 1 0 1 0 -1 0 0 2878.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 577 | `1 0 -169 -62 0 0 0 1 0 1 0 -1 0 0 3023.dat ` | `1 0 -170 -62 0 0 0 1 0 1 0 -1 0 0 3023.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 578 | `1 0 -139 -70 0 1 0 0 0 1 0 0 0 1 3020.dat ` | `1 0 -140 -70 0 1 0 0 0 1 0 0 0 1 3020.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 579 | `1 0 -59 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat ` | `1 0 -60 -70 0 0 0 -1 0 1 0 1 0 0 4022.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 580 | `1 0 -109 -54 0 0 0 1 0 1 0 -1 0 0 3666.dat ` | `1 0 -110 -54 0 0 0 1 0 1 0 -1 0 0 3666.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 581 | `1 0 -109 -46 0 1 0 0 0 1 0 0 0 1 3002.dat ` | `1 0 -110 -46 0 1 0 0 0 1 0 0 0 1 3002.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 582 | `1 0 -109 -62 40 0 0 1 0 1 0 -1 0 0 3069b.dat ` | `1 0 -110 -62 40 0 0 1 0 1 0 -1 0 0 3069b.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 583 | `1 0 -109 -62 -40 0 0 1 0 1 0 -1 0 0 3069b.dat ` | `1 0 -110 -62 -40 0 0 1 0 1 0 -1 0 0 3069b.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 584 | `1 0 -149 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ` | `1 0 -150 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 585 | `1 0 -69 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ` | `1 0 -70 -38 0 0 0 1 0 1 0 -1 0 0 70720c01.dat ` | Train 3's base (line 612) is at x = -300 and its bogie holes lie 180 LDU either side of it. The bogie at line 573 and the 12 parts of its truck, lines 573 to 585, are printed at x = -119 and the odd values beside it, 1 LDU along the car from that hole. The 13 lines move 1 LDU together onto the base's holes, x = -120 for the bogie plate. |
+| 4558-1 | 353 | `1 0 36 -54 -0.967 0 0 1 0 1 0 -1 0 0 2920.dat ` | `1 0 40 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat ` | Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 4558-1 | 356 | `1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 2959.dat ` | `1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ` | Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 4558-1 | 357 | `1 0 2 -50 -0.964 0 0 1 0 1 0 -1 0 0 70023.dat ` | `1 0 6 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ` | Train 1's 4022 buffer beam (line 262) moves 1 LDU with its truck to x = 70, where its coupling hole stands 30 LDU out at x = 40, as on the train's other trucks. Its 2920 coupling (line 353) and the magnet it carries (lines 356 and 357) are printed at x = 36 and beside it. The 3 lines move 4 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 4558-1 | 586 | `1 0 -27 -54 -1 0 0 -1 0 1 0 1 0 0 2920.dat ` | `1 0 -30 -54 0 0 0 -1 0 1 0 1 0 0 2920.dat ` | Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 4558-1 | 587 | `1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 2959.dat ` | `1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 2959.dat ` | Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 4558-1 | 588 | `1 0 6 -50 -1 0 0 -1 0 1 0 1 0 0 70023.dat ` | `1 0 3 -50 0 0 0 -1 0 1 0 1 0 0 70023.dat ` | Train 3's 4022 buffer beam (line 579) moves 1 LDU with its truck to x = -60, where its coupling hole stands 30 LDU out at x = -30, as on the train's other trucks. Its 2920 coupling (line 586) and the magnet it carries (lines 587 and 588) are printed at x = -27 and beside it. The 3 lines move 3 LDU together and across onto the beam's centreline z = 0, so the coupling's pin seats in that hole. |
+| 4558-1 | 555 | `1 0 30 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat ` | `1 0 30 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat ` | Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. |
+| 4558-1 | 556 | `1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 2959.dat ` | `1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 2959.dat ` | Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. |
+| 4558-1 | 557 | `1 0 -3 -50 -1 0 0 1 0 1 0 -1 0 0 70023.dat ` | `1 0 -3 -50 0 0 0 1 0 1 0 -1 0 0 70023.dat ` | Train 2's 4022 buffer beam (line 405) stands on z = 0, and its coupling hole is on that centreline. Its 2920 coupling (line 555) and the magnet it carries (lines 556 and 557) are printed at z = -1. The 3 lines move across onto z = 0 so the coupling's pin seats in that hole. |
+| 4558-1 | 604 | `1 0 -480.571 -78 -1 0 0 -1 0 1 0 1 0 0 70358.dat ` | `1 0 -480 -78 0 0 0 -1 0 1 0 1 0 0 70358.dat ` | Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 4558-1 | 605 | `1 0 -480.571 -70 29 0 0 -1 0 1 0 1 0 0 2871a.dat ` | `1 0 -480 -70 30 0 0 -1 0 1 0 1 0 0 2871a.dat ` | Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 4558-1 | 606 | `1 0 -480.572 -70 -31 0 0 1 0 1 0 -1 0 0 2871a.dat ` | `1 0 -480 -70 -30 0 0 1 0 1 0 -1 0 0 2871a.dat ` | Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 4558-1 | 607 | `1 0 -560.571 -70 -1 0 0 1 0 1 0 -1 0 0 4022.dat ` | `1 0 -560 -70 0 0 0 1 0 1 0 -1 0 0 4022.dat ` | Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 4558-1 | 608 | `1 0 -625.571 -50 -1 0 0 1 0 1 0 -1 0 0 2959c01.dat ` | `1 0 -625 -50 0 0 0 1 0 1 0 -1 0 0 2959c01.dat ` | Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 4558-1 | 609 | `1 0 -590.571 -54 -1 0 0 1 0 1 0 -1 0 0 2920.dat ` | `1 0 -590 -54 0 0 0 1 0 1 0 -1 0 0 2920.dat ` | Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 4558-1 | 610 | `1 0 -400.571 -78 -1 1 0 0 0 1 0 0 0 1 5306.dat ` | `1 0 -400 -78 0 1 0 0 0 1 0 0 0 1 5306.dat ` | Train 3's 4093c base (line 612) stands at x = -300, z = 0, with its pivot hole at x = -480. Its 70358 motor (line 604) and the buffer beam, coupling and magnet on it (lines 604 to 610) are printed about 0.571 LDU along and 1 LDU across from that hole. The 7 lines move together onto x = -480 for the motor and z = 0, so the motor sits in the base's pivot and the coupling's pin seats in the buffer beam's hole. |
+| 10002-1 | 194 | `1 0 260 -64 0 1 0 0 0 1 0 0 0 1 10002 - train car - wheels.ldr` | `1 0 260 -63 0 1 0 0 0 1 0 0 0 1 10002 - train car - wheels.ldr` | The car's 2972 base (line 174) holds its bogie holes at y = -79 + 8. Its two wheel-submodel placements, lines 194 and 313, sit at y = -64, so each bogie's 4092A pin (line 325) is 1 LDU up in its base hole, more than the hole takes. Both placements move 1 LDU down to y = -63, where the pins seat in the base's holes. |
+| 10002-1 | 313 | `1 0 -260 -64 0 -1 0 0 0 1 0 0 0 -1 10002 - train car - wheels.ldr` | `1 0 -260 -63 0 -1 0 0 0 1 0 0 0 -1 10002 - train car - wheels.ldr` | The car's 2972 base (line 174) holds its bogie holes at y = -79 + 8. Its two wheel-submodel placements, lines 194 and 313, sit at y = -64, so each bogie's 4092A pin (line 325) is 1 LDU up in its base hole, more than the hole takes. Both placements move 1 LDU down to y = -63, where the pins seat in the base's holes. |
+| 4547-1 | 188 | `1 0 260 -64 0 1 0 0 0 1 0 0 0 1 4547 - train car - wheels.ldr` | `1 0 260 -63 0 1 0 0 0 1 0 0 0 1 4547 - train car - wheels.ldr` | The car's 2972 base (line 168) holds its bogie holes at y = -79 + 8. Its two wheel-submodel placements, lines 188 and 307, sit at y = -64, so each bogie's 4092A pin (line 318) is 1 LDU up in its base hole, more than the hole takes. Both placements move 1 LDU down to y = -63, where the pins seat in the base's holes. |
+| 4547-1 | 307 | `1 0 -260 -64 0 -1 0 0 0 1 0 0 0 -1 4547 - train car - wheels.ldr` | `1 0 -260 -63 0 -1 0 0 0 1 0 0 0 -1 4547 - train car - wheels.ldr` | The car's 2972 base (line 168) holds its bogie holes at y = -79 + 8. Its two wheel-submodel placements, lines 188 and 307, sit at y = -64, so each bogie's 4092A pin (line 318) is 1 LDU up in its base hole, more than the hole takes. Both placements move 1 LDU down to y = -63, where the pins seat in the base's holes. |
+| 4543-1 | 23 | `1 0 180 -72 0.015 1 0 0 0 1 0 0 0 1 4543 - train car - wheels.ldr` | `1 0 180 -71 0.015 1 0 0 0 1 0 0 0 1 4543 - train car - wheels.ldr` | The car's 4093B base (line 74) holds its bogie holes at y = -87 + 8. Its two wheel-submodel placements, lines 23 and 80, sit at y = -72, so each bogie's 4092A pin (line 102) stands 1 LDU below its base hole. Both placements move 1 LDU up to y = -71, where the pins seat in the base's holes. |
+| 4543-1 | 80 | `1 0 -180 -72 0.015 -1 0 0 0 1 0 0 0 -1 4543 - train car - wheels.ldr` | `1 0 -180 -71 0.015 -1 0 0 0 1 0 0 0 -1 4543 - train car - wheels.ldr` | The car's 4093B base (line 74) holds its bogie holes at y = -87 + 8. Its two wheel-submodel placements, lines 23 and 80, sit at y = -72, so each bogie's 4092A pin (line 102) stands 1 LDU below its base hole. Both placements move 1 LDU up to y = -71, where the pins seat in the base's holes. |
+| 10183-1_Flatcar-with-container | 79 | `1 0 310 -25 0 0 0 -1 0 1 0 1 0 0 10183 - 7 - wheels.ldr` | `1 0 310 -24 0 0 0 -1 0 1 0 1 0 0 10183 - 7 - wheels.ldr` | The flatcar's 3738 Technic plates (lines 29 and 30) lie at y = -40. Its two wheel-submodel placements, lines 79 and 80, sit at y = -25, so each bogie's 4092b pin (line 107) is 1 LDU up in its plate's hole, more than the hole takes. Both placements move 1 LDU down to y = -24, where the pins seat in the plates' holes. |
+| 10183-1_Flatcar-with-container | 80 | `1 0 -310 -25 0 0 0 1 0 1 0 -1 0 0 10183 - 7 - wheels.ldr` | `1 0 -310 -24 0 0 0 1 0 1 0 -1 0 0 10183 - 7 - wheels.ldr` | The flatcar's 3738 Technic plates (lines 29 and 30) lie at y = -40. Its two wheel-submodel placements, lines 79 and 80, sit at y = -25, so each bogie's 4092b pin (line 107) is 1 LDU up in its plate's hole, more than the hole takes. Both placements move 1 LDU down to y = -24, where the pins seat in the plates' holes. |
+| 10183-1_Modern-urban-electric-locomotive | 416 | `1 0 0 -48 18 0 0 1 0 1 0 -1 0 0 4092b.dat` | `1 0 0 -48 0 0 0 1 0 1 0 -1 0 0 4092b.dat` | Each bogie's 4092b plate (lines 416 and 459) is printed at z = 18 in its wheel submodel, 18 LDU along the car from the 3034 it stands on (line 406, at z = 0), and so from the 4093c base's (line 7) bogie hole at x = ±180 that the submodels' placements mark. Both plates move to z = 0, onto their 3034 and into the base's holes. |
+| 10183-1_Modern-urban-electric-locomotive | 459 | `1 0 0 -48 18 0 0 1 0 1 0 -1 0 0 4092b.dat` | `1 0 0 -48 0 0 0 1 0 1 0 -1 0 0 4092b.dat` | Each bogie's 4092b plate (lines 416 and 459) is printed at z = 18 in its wheel submodel, 18 LDU along the car from the 3034 it stands on (line 406, at z = 0), and so from the 4093c base's (line 7) bogie hole at x = ±180 that the submodels' placements mark. Both plates move to z = 0, onto their 3034 and into the base's holes. |
+| 10183-1_Tram | 278 | `1 0 0 -24 -2 0 0 1 0 1 0 -1 0 0 4092b.dat` | `1 0 0 -24 0 0 0 1 0 1 0 -1 0 0 4092b.dat` | The front bogie's 4092b plate (line 278) is printed at z = -2 in its wheel submodel, 2 LDU along the tram from the 3738 it stands on (line 268, at z = 0). It moves to z = 0, onto its 3738 and into the 4093c base's (line 7) bogie hole. |
+| 10183-1_Tram | 319 | `1 0 0 -48 -12 0 0 -1 0 1 0 1 0 0 4092b.dat` | `1 0 0 -48 -10 0 0 -1 0 1 0 1 0 0 4092b.dat` | The back bogie's 4092b plate (line 319) is printed at z = -12 in its wheel submodel, 2 LDU along the tram from the 3738 it stands on (line 309, at z = -10). It moves to z = -10, onto its 3738 and into the 4093c base's (line 7) bogie hole. |
+| 7730-1 | 149 | `1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat` | `1 0 0 -62 0 0 0 1 0 1 0 -1 0 0 3832.dat` | Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs. |
+| 7730-1 | 156 | `1 0 0 -54 -75 0 0 -1 0 1 0 1 0 0 3795.dat` | `1 0 0 -54 -80 0 0 -1 0 1 0 1 0 0 3795.dat` | Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs. |
+| 7730-1 | 157 | `1 0 0 -54 85 0 0 -1 0 1 0 1 0 0 3795.dat` | `1 0 0 -54 80 0 0 -1 0 1 0 1 0 0 3795.dat` | Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs. |
+| 7730-1 | 223 | `1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat` | `1 0 0 -62 0 0 0 1 0 1 0 -1 0 0 3832.dat` | Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs. |
+| 7730-1 | 229 | `1 0 0 -54 -75 0 0 -1 0 1 0 1 0 0 3795.dat` | `1 0 0 -54 -80 0 0 -1 0 1 0 1 0 0 3795.dat` | Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs. |
+| 7730-1 | 230 | `1 0 0 -54 85 0 0 -1 0 1 0 1 0 0 3795.dat` | `1 0 0 -54 80 0 0 -1 0 1 0 1 0 0 3795.dat` | Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs. |
+| 7730-1 | 324 | `1 0 0 -62 5 0 0 1 0 1 0 -1 0 0 3832.dat` | `1 0 0 -62 0 0 0 1 0 1 0 -1 0 0 3832.dat` | Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs. |
+| 7730-1 | 326 | `1 0 0 -54 -75 0 0 -1 0 1 0 1 0 0 3795.dat` | `1 0 0 -54 -80 0 0 -1 0 1 0 1 0 0 3795.dat` | Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs. |
+| 7730-1 | 327 | `1 0 0 -54 85 0 0 -1 0 1 0 1 0 0 3795.dat` | `1 0 0 -54 80 0 0 -1 0 1 0 1 0 0 3795.dat` | Each car's 3027 deck lies at z = 0 (line 148), its walls and its 4180c02 wheels (lines 172 and 173, at z = ±100) on that stud grid, but its 3832 underplate and the two 3795s below it are printed 5 LDU along the car from it (lines 149, 156 and 157, and the same in cars 2 and 3). The 9 lines move 5 LDU together onto the deck's studs. |
+| 7730-1 | 197 | `1 4 -63 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat` | `1 4 -62 -142 20 -1 0 0 0 1 0 0 0 -1 3856.dat` | Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges. |
+| 7730-1 | 198 | `1 4 -63 -74 100 -1 0 0 0 -1 0 0 0 1 3856.dat` | `1 4 -62 -74 100 -1 0 0 0 -1 0 0 0 1 3856.dat` | Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges. |
+| 7730-1 | 200 | `1 4 63 -142 100 1 0 0 0 1 0 0 0 1 3856.dat` | `1 4 62 -142 100 1 0 0 0 1 0 0 0 1 3856.dat` | Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges. |
+| 7730-1 | 201 | `1 4 63 -74 20 1 0 0 0 -1 0 0 0 -1 3856.dat` | `1 4 62 -74 20 1 0 0 0 -1 0 0 0 -1 3856.dat` | Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges. |
+| 7730-1 | 205 | `1 4 63 -142 -20 1 0 0 0 1 0 0 0 1 3856.dat` | `1 4 62 -142 -20 1 0 0 0 1 0 0 0 1 3856.dat` | Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges. |
+| 7730-1 | 206 | `1 4 63 -74 -100 1 0 0 0 -1 0 0 0 -1 3856.dat` | `1 4 62 -74 -100 1 0 0 0 -1 0 0 0 -1 3856.dat` | Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges. |
+| 7730-1 | 208 | `1 4 -63 -142 -100 -1 0 0 0 1 0 0 0 -1 3856.dat` | `1 4 -62 -142 -100 -1 0 0 0 1 0 0 0 -1 3856.dat` | Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges. |
+| 7730-1 | 209 | `1 4 -63 -74 -20 -1 0 0 0 -1 0 0 0 1 3856.dat` | `1 4 -62 -74 -20 -1 0 0 0 -1 0 0 0 1 3856.dat` | Car 1's 3856 shutters are printed at x = ±63 (lines 197, 198, 200, 201, 205, 206, 208 and 209), 1 LDU across from the hinges of the 3853 windows they hang on (lines 196, 199, 204 and 207 at x = ±50, whose hinges stand at x = ±62). They move 1 LDU inward onto those hinges. |
 | 10264-1 | 868 | `1 80 20 8 0 0 0 -1 0 1 0 1 0 0 11253.dat` | `1 179 20 8 0 0 0 -1 0 1 0 1 0 0 11253.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 11253 4 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,11253,179,4,False. The file has ldraw:11253 in Metallic Silver (LDraw 80, Rebrickable 80) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 179. |
 | 10264-1 | 869 | `1 80 -20 8 0 0 0 1 0 1 0 -1 0 0 11253.dat` | `1 179 -20 8 0 0 0 1 0 1 0 -1 0 0 11253.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 11253 4 times in Pearl Silver beyond what the file already has, and in no other colour, in inventory_parts row 30387,11253,179,4,False. The file has ldraw:11253 in Metallic Silver (LDraw 80, Rebrickable 80) ×4, which Rebrickable lists in no set or element, so this line takes LDraw 179. |
 | 10264-1 | 2606 | `1 71 200 -8 -340 -1 0 0 0 1 0 0 0 -1 30041.dat` | `1 71 200 -8 -340 -1 0 0 0 1 0 0 0 -1 92107.dat` | Set 10264-1's Rebrickable inventory 30387 (version 1) lists 92107 3 times in Light Bluish Grey beyond what the file already has, in inventory_parts row 30387,92107,71,3,False, and no other part a file part of this colour could stand for. The file has ldraw:30041 in Light Bluish Grey (LDraw 71, Rebrickable 71) ×3, which Rebrickable lists in no set or element. ldraw:92107 is its alternate in Rebrickable's part relationships, so this line places ldraw:92107. |
@@ -2452,6 +2712,9 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/import/test-data/my-sunken-yard.mpd` | `my-sunken-yard.mpd` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-sunken-yard.mpd` | `base.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-sunken-yard.mpd` | `hut.ldr` | lug-layout test | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-tee-yard.mpd` | `my-tee-yard.mpd` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-tee-yard.mpd` | `my-tee.dat` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
+| `packages/import/test-data/my-tee-yard.mpd` | `my-straight.dat` | Max Martin Richter [MMR1988] | Licensed under CC BY 4.0 : see CAreadme.txt | 2002-11-29 [ludo] Co-author; 2002-11-30 [PTadmin] Official Update 2002-05; 2002-12-23 [ludo] Moved studs from subparts to have stud-logos aligned correctly; 2004-11-06 [PTadmin] Official Update 2004-04; 2007-05-20 [PTadmin] Header formatted for Contributor Agreement; 2007-05-20 [PTadmin] Replaced box38p references with box3u8p#; 2008-07-01 [PTadmin] Official Update 2008-01; 2012-09-09 [technog] changed rail colour from chrome (383) to contact alloy (494); 2012-09-11 [PTadmin] Renamed from 2865; 2017-11-21 [MagFors] bfc'd; 2024-05-28 [MMR1988] Complete re-write, original by Manfred MoolhuysenCW; 2025-02-27 [OrionP] Official Update 2025-02 |
 | `packages/import/test-data/my-trans-stack.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-turned-r40-run.ldr` | `` | Brick Railroad tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/import/test-data/my-turned-yard.mpd` | `my-turned-yard.mpd` | Screening worker 2 | (no !LICENSE line) |  |
@@ -2528,6 +2791,8 @@ Committed LDraw test inputs, one row per section. Sections modified from LDraw l
 | `packages/test-fixtures/user-files/my-own-ball-arm.mpd` | `my-ball-arm.dat` | Owen Burgoyne [C3POwen] | Licensed under CC BY 4.0 : see CAreadme.txt | 2014-03-23 [MagFors] removed the incorrect groove; 2014-12-23 [PTadmin] Official Update 2014-02; 2017-12-30 [Philo] Used joint8ball primitive; 2018-01-30 [PTadmin] Official Update 2018-01; 2026-12-22 [lug-layout] Modified from LDraw 14417.dat: renamed |
 | `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-own-socket-arm.mpd` | lug-layout tests | Licensed under CC BY 4.0 : see CAreadme.txt |  |
 | `packages/test-fixtures/user-files/my-own-socket-arm.mpd` | `my-socket-arm.dat` | Tim Gould [timgould] | Licensed under CC BY 4.0 : see CAreadme.txt | 2014-01-06 [MMR1988] Removed t-junctions; 2014-01-06 [MMR1988] Used subpart; 2017-12-30 [PTadmin] Official Update 2017-01; 2026-12-22 [lug-layout] Modified from LDraw 14418.dat: renamed |
+| `packages/test-fixtures/user-files/my-pin-housing.mpd` | `my-pin-housing.mpd` | lug-layout tests | (no !LICENSE line) |  |
+| `packages/test-fixtures/user-files/my-pin-housing.mpd` | `my-pin-housing.dat` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-road-layout.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-rock-bridge.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
 | `packages/test-fixtures/user-files/my-sign.ldr` | `` | lug-layout tests | (no !LICENSE line) |  |
@@ -2642,7 +2907,7 @@ When the layout module began building its own mate classes (#1571), the record's
 
 ## Road parity answers
 
-`packages/test-fixtures/road-parity/typescript-road-answers.json.gz` is a golden record, replayed by the road parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, while the TypeScript road snap, road network and lift cover still existed (#1578's screening), and can't be written again. It holds 9 seeded runs, 330 steps in all: in each step the editor holds a palette road plate, a user's road file or a user's bricks, turns it, hovers it at a stud, and clicks, undoes or only hovers, and the record keeps what the editor showed and held afterwards (the settled hover, the road snap, the refusal, the placements and the road report). Its six lift runs were dropped when a lifting click began laying plates around the model, which the TypeScript lift cover never did. Its refusals in 37 steps of seeds 1, 2, 4, 6 and 8 were edited when a refused plate swap began naming what stops it (the locked layer, or the laid track a model would cross); no placement, snap, road report or pose changed. The road plates' names in 124 steps of all nine seeds were edited when a plate's colour began to be written in words (`Dark_Bluish_Grey` became `Dark Bluish Grey`), and nothing else in those steps changed. The record is gzipped JSON, `{ road: [{ seed, span, answers }] }`. What the hovers read was derived from LDraw parts by the editor: road cells, part boxes and connectors, modified from LDraw by measuring them.
+`packages/test-fixtures/road-parity/typescript-road-answers.json.gz` is a golden record, replayed by the road parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, while the TypeScript road snap, road network and lift cover still existed (#1578's screening), and can't be written again. It holds 9 seeded runs, 330 steps in all: in each step the editor holds a palette road plate, a user's road file or a user's bricks, turns it, hovers it at a stud, and clicks, undoes or only hovers, and the record keeps what the editor showed and held afterwards (the settled hover, the road snap, the refusal, the placements and the road report). Its six lift runs were dropped when a lifting click began laying plates around the model, which the TypeScript lift cover never did. Its refusals in 37 steps of seeds 1, 2, 4, 6 and 8 were edited when a refused plate swap began naming what stops it (the locked layer, or the laid track a model would cross), and its refusals in the steps of seeds 5 and 8 that named a stranded part were edited when a refused plate swap began naming the plate it would replace and what to move; no placement, snap, road report or pose changed. The road plates' names in 124 steps of all nine seeds were edited when a plate's colour began to be written in words (`Dark_Bluish_Grey` became `Dark Bluish Grey`), and nothing else in those steps changed. The record is gzipped JSON, `{ road: [{ seed, span, answers }] }`. What the hovers read was derived from LDraw parts by the editor: road cells, part boxes and connectors, modified from LDraw by measuring them.
 
 | Input | Author | License |
 |---|---|---|
@@ -2668,7 +2933,7 @@ When the layout module began building its own mate classes (#1571), the record's
 
 ## Track parity answers
 
-`packages/test-fixtures/track-parity/typescript-track-answers.json.gz` is a golden record, replayed by the track parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, on main at 70debeff while the TypeScript track network and the TypeScript clear-closure search still existed, with both standing in for the layout module's (the runs' record mode, in the first commit of the pull request that removed them), and can't be written again. It holds 10 seeded runs of 48 steps, except runs 6 and 8. Run 6 ends at step 17 and run 8 at step 12. Each of those steps is recorded again because a Smart track drag there now keeps the run it draws up to laid track where no switch or crossing fits. The runs end there because that new stop-short piece sends the seeded driver down a different path, so their later steps no longer match the recorded ones. Run 3's step 10 and run 8's step 7 are recorded again because held track now joins an open end within 16 screen pixels of the pointer: each only hovers a held 9V straight, which now snaps onto that end with 1 join where it was recorded unsnapped. Each run opens a user's hand-edited world: a 9V straight at the origin, two runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a run whose last straight is repeated so that three ends meet at one point, and a plain run. It then imports a user's own double line and a user's one-straight model, and in each step lays a palette track piece at an open end, drags a stroke with the track tool, places one of the users' models, scans the loop closer and closes a loop, undoes, or only hovers. The record keeps what the editor and the world's track network held afterwards: the laid track, its open ends, the placements, and the network's members, joins, open ends, the ends at each open end's point and every laid end's partner, plus the loops offered and the one closed. The record is gzipped JSON, `[{ seed, answers }]`. The track pieces' ends were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.
+`packages/test-fixtures/track-parity/typescript-track-answers.json.gz` is a golden record, replayed by the track parity runs in `packages/client/src/edit/editor.test.ts`. It was recorded once, on main at 70debeff while the TypeScript track network and the TypeScript clear-closure search still existed, with both standing in for the layout module's (the runs' record mode, in the first commit of the pull request that removed them), and can't be written again. It holds 10 seeded runs of 48 steps, except runs 2, 6 and 8. Run 2 ends at step 38, run 6 at step 17 and run 8 at step 12. Those steps are recorded again. In runs 6 and 8 a Smart track drag there now keeps the run it draws up to laid track where no switch or crossing fits. In run 2 a drag there no longer lays a crossing far from the stroke, and lays nothing. The runs end there because what the drag now lays sends the seeded driver down a different path, so their later steps no longer match the recorded ones. Run 3's step 10 and run 8's step 7 are recorded again because held track now joins an open end within 16 screen pixels of the pointer: each only hovers a held 9V straight, which now snaps onto that end with 1 join where it was recorded unsnapped. Each run opens a user's hand-edited world: a 9V straight at the origin, two runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a run whose last straight is repeated so that three ends meet at one point, and a plain run. It then imports a user's own double line and a user's one-straight model, and in each step lays a palette track piece at an open end, drags a stroke with the track tool, places one of the users' models, scans the loop closer and closes a loop, undoes, or only hovers. The record keeps what the editor and the world's track network held afterwards: the laid track, its open ends, the placements, and the network's members, joins, open ends, the ends at each open end's point and every laid end's partner, plus the loops offered and the one closed. The record is gzipped JSON, `[{ seed, answers }]`. The track pieces' ends were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.
 
 | Input | Author | License |
 |---|---|---|
@@ -2682,7 +2947,7 @@ When the layout module began building its own mate classes (#1571), the record's
 
 ## Closure parity answers
 
-`packages/test-fixtures/track-drawing/typescript-closure-answers.json.gz` is a golden record, replayed by `packages/client/src/edit/smart-track.test.ts`. It was first recorded on main at 6869a3e0 while the TypeScript clear-closure search still joined drawn strokes and Smart track runs (the test's record mode, in the first commit of the pull request that removed it). It was recorded again when Smart track began to keep the run a stroke draws up to laid track where no switch or crossing fits: only strokes that had laid nothing as blocked changed, each now laying that run and stopping short there. It was rewritten for #1692, where strokes that had laid nothing now lay a switch on the stroke's side, and again when an unfinished Smart branch stopped leaving its switch and stub. It was rewritten when Smart's lead runs began trying the whole-closure fallback: two strokes that had crossed a line 16 studs off their target now cross it in line with the target. It holds every blueprint of each track system the bundle draws, at four sizes and both hands, and the strokes a standalone track drawing draws with Smart track on: every stroke of `packages/client/src/edit/stroke-corpus.test-support.ts` on its layout, and aimed and seeded strokes on a line at the world's edge, runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a user's own double line laid as track, laid reversing-loop, passing-siding and double-oval blueprints, and a comb of short lines. For each stroke it keeps what the drawing showed and laid: the route's pieces, closure and blocker, the ghost's parts and colours, the pieces lifted and laid with their exact poses, and the open ends and joins afterwards. The record is gzipped JSON, `{ blueprints, corpus, layouts }`. The track pieces and their outlines were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.
+`packages/test-fixtures/track-drawing/typescript-closure-answers.json.gz` is a golden record, replayed by `packages/client/src/edit/smart-track.test.ts`. It was first recorded on main at 6869a3e0 while the TypeScript clear-closure search still joined drawn strokes and Smart track runs (the test's record mode, in the first commit of the pull request that removed it). It was recorded again when Smart track began to keep the run a stroke draws up to laid track where no switch or crossing fits: only strokes that had laid nothing as blocked changed, each now laying that run and stopping short there. It was rewritten for #1692, where strokes that had laid nothing now lay a switch on the stroke's side, and again when an unfinished Smart branch stopped leaving its switch and stub. It was rewritten when Smart's lead runs began trying the whole-closure fallback: two strokes that had crossed a line 16 studs off their target now cross it in line with the target. It was recorded again when a stroke that finds no exact join began to show the run it followed as the ghost of where it could join exactly: only the ghosts of strokes that found no exact join changed. It holds every blueprint of each track system the bundle draws, at four sizes and both hands, and the strokes a standalone track drawing draws with Smart track on: every stroke of `packages/client/src/edit/stroke-corpus.test-support.ts` on its layout, and aimed and seeded strokes on a line at the world's edge, runs of straights whose ℤ[ζ₁₆] coefficients pass int32 and exact doubles (Pell convergents of √2), a user's own double line laid as track, laid reversing-loop, passing-siding and double-oval blueprints, and a comb of short lines. For each stroke it keeps what the drawing showed and laid: the route's pieces, closure and blocker, the ghost's parts and colours, the pieces lifted and laid with their exact poses, and the open ends and joins afterwards. The record is gzipped JSON, `{ blueprints, corpus, layouts }`. The track pieces and their outlines were derived from LDraw parts by the pipeline, modified from LDraw by measuring them.
 
 | Input | Author | License |
 |---|---|---|
@@ -2705,6 +2970,18 @@ When the layout module began building its own mate classes (#1571), the record's
 | File |
 |---|
 | `packages/test-fixtures/placement-walk/typescript-walk-answers.json.gz` |
+
+## Solid contact answers
+
+`packages/test-fixtures/solid-contact/typescript-solid-answers.json.gz` is a golden record, replayed by `packages/client/src/layout/solid-contact-parity.test.ts`. It was recorded once, on main at layout protocol 31, while the TypeScript `solidsCross` still judged whether two posed part solids cross, and can't be written again; `corrected` was added to it later. It holds the solids the test poses and what the TypeScript test answered for each of the test's 5,675 cases. The solids are those of 12 parts of the standard bundle (`ldraw:74746`, `ldraw:53401`, `ldraw:973p84`, `ldraw:3816`, `ldraw:3817`, `ldraw:3820`, `ldraw:3818`, `ldraw:3819`, `ldraw:3815`, `ldraw:3626bp01`, `ldraw:3624`, `ldraw:973p1r`) and the bundle's six stud solids, as the editor read them from the parts' meshes. The cases pose them at lattice and turned poses, coincident, against small boxes in their studs and bounds, and along rays through their own vertices and edge midpoints, and add boxes and triangle soups the test builds itself. The record is gzipped JSON, `{ primitives, parts, answers, corrected }`: a solid is its box and its triangles, a part also has its body's triangle count and its stud frames, and an answer is the case's label, a tab and two digits, the verdict as posed and the verdict with both solids moved rigidly together (1 crosses, 0 clear). `corrected` lists, by their place in the answers, the cases the TypeScript test called crossing only because its probe ray slipped through a gap in a part's surface: the layout module answers clear for each, and none has a point inside both solids. The solids were derived from LDraw parts by the compiler and the editor: each part's triangles and box, modified from LDraw by flattening its sub-files into one mesh in the part's y-up frame.
+
+| Input | Author | License |
+|---|---|---|
+| The LDraw files listed above | each file's author | each file's `!LICENSE` line |
+
+| File |
+|---|
+| `packages/test-fixtures/solid-contact/typescript-solid-answers.json.gz` |
 
 ## BlueBrick maps
 

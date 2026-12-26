@@ -2,6 +2,7 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
+  Color,
   Mesh,
   Sphere,
   type Material,
@@ -9,7 +10,12 @@ import {
 } from "three/webgpu";
 import { edgeIdOf, edgeIdOfInstance } from "./edge-ids.ts";
 import { MATRIX4_FLOATS } from "./instance-page.ts";
-import { MERGED_COLOR_AND_EDGE, type ColorIndexedMesh } from "./plastic-materials.ts";
+import {
+  MERGED_COLOR_AND_EDGE,
+  packedFixedColor,
+  type ColorIndexedMesh,
+} from "./plastic-materials.ts";
+import { PART_RENDER_ORDER } from "./render-orders.ts";
 
 const VECTOR_FLOATS = 3;
 const COLOR_AND_EDGE_UINTS = 2;
@@ -17,6 +23,7 @@ const MOST_SHORT_INDEXED_VERTICES = 65_535;
 const VERTEX_BYTES =
   2 * VECTOR_FLOATS * Float32Array.BYTES_PER_ELEMENT +
   COLOR_AND_EDGE_UINTS * Uint32Array.BYTES_PER_ELEMENT;
+const CORNER_BYTES = Uint32Array.BYTES_PER_ELEMENT;
 const UNUSED = -1;
 
 interface RowShape {
@@ -24,6 +31,14 @@ interface RowShape {
   readonly normals: ArrayLike<number>;
   readonly vertices: Uint32Array;
   readonly corners: Uint32Array;
+  readonly fixedColors: Uint32Array | null;
+}
+
+function fixedColorsOf(geometry: BufferGeometry, vertices: Uint32Array): Uint32Array | null {
+  if (!geometry.hasAttribute("color")) return null;
+  const linear = geometry.getAttribute("color");
+  const color = new Color();
+  return vertices.map((vertex) => packedFixedColor(color.fromBufferAttribute(linear, vertex)));
 }
 
 function drawnShapeOf(geometry: BufferGeometry): RowShape {
@@ -42,11 +57,13 @@ function drawnShapeOf(geometry: BufferGeometry): RowShape {
     }
     corners[c] = vertexOf[source] ?? 0;
   }
+  const drawn = vertices.slice(0, used);
   return {
     positions: position.array,
     normals: geometry.getAttribute("normal").array,
-    vertices: vertices.slice(0, used),
+    vertices: drawn,
     corners,
+    fixedColors: fixedColorsOf(geometry, drawn),
   };
 }
 
@@ -64,8 +81,7 @@ export class RowShapes {
 
   mergedBytes(row: ColorIndexedMesh): number {
     const { vertices, corners } = this.of(row.geometry);
-    const cornerBytes = corners.length * Uint32Array.BYTES_PER_ELEMENT;
-    return row.count * (vertices.length * VERTEX_BYTES + cornerBytes);
+    return row.count * (vertices.length * VERTEX_BYTES + corners.length * CORNER_BYTES);
   }
 }
 
@@ -74,6 +90,7 @@ class MergedVertices {
   readonly normals: Float32Array<ArrayBuffer>;
   readonly colorAndEdge: Uint32Array<ArrayBuffer>;
   readonly indices: Uint16Array<ArrayBuffer> | Uint32Array<ArrayBuffer>;
+  readonly box = new Box3();
   private vertex = 0;
   private corner = 0;
 
@@ -118,17 +135,27 @@ class MergedVertices {
     const { positions, normals, colorAndEdge, indices } = this;
     const from = shape.positions;
     const fromNormals = shape.normals;
-    const { vertices, corners } = shape;
+    const { vertices, corners, fixedColors } = shape;
     const first = this.vertex;
+    const { min, max } = this.box;
     for (let v = 0; v < vertices.length; v++) {
       const s = (vertices[v] ?? 0) * VECTOR_FLOATS;
       const x = from[s] ?? 0;
       const y = from[s + 1] ?? 0;
       const z = from[s + 2] ?? 0;
       const p = (first + v) * VECTOR_FLOATS;
-      positions[p] = xx * x + yx * y + zx * z + tx;
-      positions[p + 1] = xy * x + yy * y + zy * z + ty;
-      positions[p + 2] = xz * x + yz * y + zz * z + tz;
+      const px = xx * x + yx * y + zx * z + tx;
+      const py = xy * x + yy * y + zy * z + ty;
+      const pz = xz * x + yz * y + zz * z + tz;
+      positions[p] = px;
+      positions[p + 1] = py;
+      positions[p + 2] = pz;
+      min.x = Math.min(min.x, px);
+      min.y = Math.min(min.y, py);
+      min.z = Math.min(min.z, pz);
+      max.x = Math.max(max.x, px);
+      max.y = Math.max(max.y, py);
+      max.z = Math.max(max.z, pz);
       const a = fromNormals[s] ?? 0;
       const b = fromNormals[s + 1] ?? 0;
       const c = fromNormals[s + 2] ?? 0;
@@ -140,7 +167,7 @@ class MergedVertices {
       normals[p + 1] = ny * scale;
       normals[p + 2] = nz * scale;
       const e = (first + v) * COLOR_AND_EDGE_UINTS;
-      colorAndEdge[e] = color;
+      colorAndEdge[e] = fixedColors ? (fixedColors[v] ?? 0) : color;
       colorAndEdge[e + 1] = edgeId;
     }
     const firstCorner = this.corner;
@@ -149,6 +176,11 @@ class MergedVertices {
     }
     this.vertex = first + vertices.length;
     this.corner = firstCorner + corners.length;
+  }
+
+  get bytes(): number {
+    const { positions, normals, colorAndEdge, indices } = this;
+    return positions.byteLength + normals.byteLength + colorAndEdge.byteLength + indices.byteLength;
   }
 
   geometry(): BufferGeometry {
@@ -162,12 +194,6 @@ class MergedVertices {
     result.setIndex(new BufferAttribute(this.indices, 1));
     return result;
   }
-}
-
-function bytesIn(geometry: BufferGeometry): number {
-  let bytes = geometry.index?.array.byteLength ?? 0;
-  for (const attribute of Object.values(geometry.attributes)) bytes += attribute.array.byteLength;
-  return bytes;
 }
 
 function dropUploadedArrays(geometry: BufferGeometry): void {
@@ -186,6 +212,9 @@ function sphereRowsSortBy(rows: ReadonlyArray<ColorIndexedMesh>): Sphere {
 }
 
 class MergedMesh extends Mesh {
+  override castShadow = true;
+  override receiveShadow = true;
+
   constructor(
     geometry: BufferGeometry,
     material: Material,
@@ -195,37 +224,98 @@ class MergedMesh extends Mesh {
   }
 }
 
+interface MergedSpan {
+  readonly rows: ReadonlyArray<ColorIndexedMesh>;
+  readonly corners: number;
+  readonly sortsBy: Sphere;
+}
+
+function spanOf(rows: ReadonlyArray<ColorIndexedMesh>, shapes: RowShapes): MergedSpan {
+  let corners = 0;
+  for (const row of rows) corners += row.count * shapes.of(row.geometry).corners.length;
+  return { rows, corners, sortsBy: sphereRowsSortBy(rows) };
+}
+
+class RowToMerge {
+  readonly count: number;
+  readonly matrices: ArrayLike<number>;
+  private readonly colors: ArrayLike<number>;
+  private readonly edgeId: number;
+
+  constructor(
+    row: ColorIndexedMesh,
+    readonly shape: RowShape,
+  ) {
+    this.count = row.count;
+    this.matrices = row.instanceMatrix.array;
+    this.colors = row.instanceColorIndex.array;
+    this.edgeId = edgeIdOf(row);
+  }
+
+  addTo(merged: MergedVertices, instance: number): void {
+    const edgeId = edgeIdOfInstance(this.edgeId, instance);
+    merged.add(this.shape, this.matrices, instance, this.colors[instance] ?? 0, edgeId);
+  }
+}
+
+export class RowMerge {
+  readonly bytes: number;
+  private readonly far: MergedSpan;
+  private readonly whole: MergedSpan;
+  private readonly rows: ReadonlyArray<RowToMerge>;
+  private readonly merged: MergedVertices;
+  private row = 0;
+  private instance = 0;
+
+  constructor(
+    readonly tier: number,
+    farRows: ReadonlyArray<ColorIndexedMesh>,
+    nearerRows: ReadonlyArray<ColorIndexedMesh>,
+    shapes: RowShapes,
+  ) {
+    const rows = [...farRows, ...nearerRows];
+    this.far = spanOf(farRows, shapes);
+    this.whole = spanOf(rows, shapes);
+    this.rows = rows.map((row) => new RowToMerge(row, shapes.of(row.geometry)));
+    let vertices = 0;
+    for (const { count, shape } of this.rows) vertices += count * shape.vertices.length;
+    this.merged = new MergedVertices(vertices, this.whole.corners);
+    this.bytes = this.merged.bytes;
+  }
+
+  advance(until: number): boolean {
+    for (let row = this.rows[this.row]; row; row = this.rows[this.row]) {
+      while (this.instance < row.count) {
+        row.addTo(this.merged, this.instance++);
+        if (performance.now() >= until) return false;
+      }
+      this.instance = 0;
+      this.row++;
+    }
+    return true;
+  }
+
+  finish(material: Material): MergedRows {
+    return new MergedRows(this.tier, this.far, this.whole, this.merged, material);
+  }
+}
+
 export class MergedRows {
   readonly mesh: MergedMesh;
   readonly bytes: number;
+  private shown: MergedSpan | null = null;
 
   constructor(
-    private readonly rows: ReadonlyArray<ColorIndexedMesh>,
-    shapes: RowShapes,
+    readonly tier: number,
+    private readonly far: MergedSpan,
+    private readonly whole: MergedSpan,
+    merged: MergedVertices,
     material: Material,
   ) {
-    let vertices = 0;
-    let corners = 0;
-    for (const row of rows) {
-      const shape = shapes.of(row.geometry);
-      vertices += row.count * shape.vertices.length;
-      corners += row.count * shape.corners.length;
-    }
-    const merged = new MergedVertices(vertices, corners);
-    for (const row of rows) {
-      const shape = shapes.of(row.geometry);
-      const matrices = row.instanceMatrix.array;
-      const colors = row.instanceColorIndex.array;
-      const edgeId = edgeIdOf(row);
-      for (let i = 0; i < row.count; i++) {
-        merged.add(shape, matrices, i, colors[i] ?? 0, edgeIdOfInstance(edgeId, i));
-      }
-    }
     const geometry = merged.geometry();
-    this.bytes = bytesIn(geometry);
-    geometry.boundingSphere = sphereRowsSortBy(rows);
-    const around = new Box3().setFromArray(merged.positions).getBoundingSphere(new Sphere());
-    this.mesh = new MergedMesh(geometry, material, around);
+    this.bytes = merged.bytes;
+    this.mesh = new MergedMesh(geometry, material, merged.box.getBoundingSphere(new Sphere()));
+    this.mesh.renderOrder = whole.rows[0]?.renderOrder ?? PART_RENDER_ORDER;
     this.mesh.onAfterRender = (_renderer, scene: Scene): void => {
       if (scene.overrideMaterial !== null) return;
       dropUploadedArrays(geometry);
@@ -233,15 +323,23 @@ export class MergedRows {
     };
   }
 
-  show(merged: boolean): void {
-    this.mesh.visible = merged;
-    if (!merged) return;
-    for (const row of this.rows) row.visible = false;
+  show(onlyFarRows: boolean): void {
+    const span = onlyFarRows ? this.far : this.whole;
+    this.shown = span;
+    this.mesh.geometry.setDrawRange(0, span.corners);
+    this.mesh.geometry.boundingSphere = span.sortsBy;
+    this.mesh.visible = span.corners > 0;
+    for (const row of span.rows) row.visible = false;
+  }
+
+  hide(): void {
+    this.shown = null;
+    this.mesh.visible = false;
   }
 
   giveBack(): void {
-    if (this.mesh.visible) for (const row of this.rows) row.visible = true;
-    this.mesh.visible = false;
+    if (this.shown) for (const row of this.shown.rows) row.visible = true;
+    this.hide();
     this.mesh.geometry.dispose();
     this.mesh.dispose();
   }

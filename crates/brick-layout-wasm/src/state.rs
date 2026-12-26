@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 71;
+pub const PROTOCOL: u32 = 79;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -478,6 +478,13 @@ impl State {
         }
     }
 
+    pub fn built_studs_up(&self, part: PartKey) -> i32 {
+        match self.world.built_studs_up(part) {
+            Ok(studs_up) => i32::from(studs_up),
+            Err(error) => Self::world_refusal(error),
+        }
+    }
+
     pub fn tip_held(&mut self, part: PartKey, onto: u32, near: Region) -> i32 {
         match self
             .world
@@ -577,6 +584,11 @@ impl State {
         let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
         self.floats = answer;
         count
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn curve_outline_crosses_seam(&mut self, _words: usize, _floats: usize) -> i32 {
+        NO_SUCH_PLUGIN
     }
 
     #[cfg(not(feature = "track"))]
@@ -2297,6 +2309,7 @@ pub(crate) mod tests {
 
     #[cfg(feature = "track")]
     fn two_joined_straights(far_partner: u32) -> Vec<u32> {
+        const UNKNOWN_FIT: [u32; 2] = [0, 0];
         let west = HEADINGS as u32 / 2;
         let mut words = vec![2];
         for (k, partners) in [[u32::MAX, 2], [1, far_partner]].into_iter().enumerate() {
@@ -2306,8 +2319,10 @@ pub(crate) mod tests {
             words.push(2);
             insertion_pose(&mut words, near, west);
             words.push(partners[0]);
+            words.extend(UNKNOWN_FIT);
             insertion_pose(&mut words, near + 16, 0);
             words.push(partners[1]);
+            words.extend(UNKNOWN_FIT);
         }
         words
     }
