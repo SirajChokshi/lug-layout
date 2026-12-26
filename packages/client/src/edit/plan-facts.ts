@@ -48,7 +48,7 @@ import {
   SUPPORT_NOT_HELD,
   type RoadJoinReport,
   sameMeetings,
-  type TableCellCovered,
+  type TableCover,
   TRACK_SEGMENT,
 } from "@brr/domain";
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
@@ -72,7 +72,7 @@ export type TrackOverlap =
 
 export interface PlanTrackFacts {
   overlapOf(model: PlacedModel, mated: ReadonlySet<PlacedModel>): TrackOverlap | null;
-  tableCovered(model: PlacedModel): TableCellCovered;
+  tableCovered(model: PlacedModel): TableCover | null;
 }
 
 function trackSegment(overlap: TrackOverlap): number {

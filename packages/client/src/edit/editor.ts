@@ -1,9 +1,5 @@
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
-import {
-  BARE_TABLE,
-  NO_OVERRIDES,
-  type IPlacementSearch,
-} from "../layout/layout-placement-search.ts";
+import { NO_OVERRIDES, type IPlacementSearch } from "../layout/layout-placement-search.ts";
 import {
   decodePlanGlyph,
   type BundleColor,
@@ -182,7 +178,7 @@ import {
   roadwayCells,
   type SnapMating,
   type SnapShapes,
-  type TableCellCovered,
+  type TableCover,
   type TableNeeds,
   type TaggedPose,
   type TrackChange,
@@ -5800,11 +5796,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly carriedLaid = new WeakMap<ReadonlyArray<PieceMember>, CarriedLaid>();
   private readonly ownTrackHolds = new WeakMap<ReadonlyArray<PieceMember>, OwnTrackHold>();
   private carriedPieces: ReadonlySet<number> = NO_CARRIED_PIECES;
-  private coveredTrack: TrackDrawing | null = null;
-  private coveredOwn: ReadonlySet<number> = NO_CARRIED_PIECES;
-  private readonly coveredByTrack: TableCellCovered = (cellX, cellZ) =>
-    this.coveredTrack?.coversTableCell(cellX, cellZ, RESTS_ON_TABLE_Y_PLATES, this.coveredOwn) ??
-    false;
+  private readonly coveredTable: TableCover = { clearance: -1, tracks: 0, skipped: [] };
   private readonly planTrack: PlanTrackFacts = {
     overlapOf: (model, mated) => this.trackOverlapOf(model, mated),
     tableCovered: (model) => this.tableCoveredUnder(model),
@@ -17078,14 +17070,16 @@ export class Editor implements IEditor, IEditedWorld {
     return carrier === null ? null : { kind: "carried", carrier };
   }
 
-  private tableCoveredUnder(model: PlacedModel): TableCellCovered {
+  private tableCoveredUnder(model: PlacedModel): TableCover | null {
     const drawing = this.trackWorld.drawing();
     if (!drawing || drawing.pieceCount + this.trackWorld.carriedModels().length === 0) {
-      return BARE_TABLE;
+      return null;
     }
-    this.coveredTrack = drawing;
-    this.coveredOwn = this.carriedBy(drawing, model, NO_MATED);
-    return this.coveredByTrack;
+    return drawing.tableCover(
+      RESTS_ON_TABLE_Y_PLATES,
+      this.carriedBy(drawing, model, NO_MATED),
+      this.coveredTable,
+    );
   }
 
   private carriedBy(
