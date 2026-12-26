@@ -72,27 +72,22 @@ export type PlayStatus = "idle" | "waiting" | "loading" | "running" | "empty" | 
 export type PlayMissing = "track" | "train";
 
 export interface SwitchLock {
-  readonly holder: number;
-  readonly hold: number;
-  readonly reversed: boolean;
   readonly why: string;
   readonly unlock: string;
   readonly notice: string;
 }
 
-function holderReversed(data: Float64Array, layout: SimFrameLayout, held: number): boolean {
-  return held !== NOT_HELD && (data[layout.trainFacingStart + held - 1] ?? 1) < 0;
+export function trainName(train: Pick<PlayTrainView, "index" | "label" | "named">): string {
+  return train.named ? train.label : `${train.index + 1} · ${train.label}`;
 }
 
 function switchLock(
   label: string,
-  train: number,
-  holder: string | null,
+  holder: string,
   hold: number,
   reversed: boolean,
   layout: SimFrameLayout,
-): SwitchLock | null {
-  if (holder === null) return null;
+): SwitchLock {
   const onward = reversed ? "Back" : "Forward";
   const away = reversed ? "Forward" : "Back";
   let where = `${holder} is on it`;
@@ -105,9 +100,6 @@ function switchLock(
     unlock = `Use ${onward} to move ${holder} a little further and unlock it`;
   }
   return {
-    holder: train,
-    hold,
-    reversed,
     why: `Locked: ${where}`,
     unlock,
     notice: `${label} is locked: ${where}. ${unlock}.`,
@@ -986,27 +978,24 @@ export class TrainPlay implements ITrainPlay {
     index: number,
     label: string,
   ): SwitchLock | null {
-    const held = data[layout.switchHeldStart + index] ?? NOT_HELD;
+    const holder = heldTrain(data[layout.switchHeldStart + index]);
+    const train = holder === null ? undefined : this.running[holder];
+    if (holder === null || !train) return null;
     return switchLock(
       label,
-      held,
-      this.heldByLabel(held),
+      trainName({
+        index: holder,
+        label: trainLabel(train.members),
+        named: trainNamed(train.members),
+      }),
       data[layout.switchHoldStart + index] ?? 0,
-      holderReversed(data, layout, held),
+      (data[layout.trainFacingStart + holder] ?? 1) < 0,
       layout,
     );
   }
 
   private lockChanged(view: PlaySwitchView, data: Float64Array, layout: SimFrameLayout): boolean {
-    const held = data[layout.switchHeldStart + view.index] ?? NOT_HELD;
-    const lock = view.lock;
-    if (this.heldByLabel(held) === null) return lock !== null;
-    return (
-      lock === null ||
-      lock.holder !== held ||
-      lock.hold !== (data[layout.switchHoldStart + view.index] ?? 0) ||
-      lock.reversed !== holderReversed(data, layout, held)
-    );
+    return this.lockOf(data, layout, view.index, view.label)?.notice !== view.lock?.notice;
   }
 
   private heldByLabel(held: number | undefined): string | null {
@@ -1237,7 +1226,6 @@ export class TrainPlay implements ITrainPlay {
     }
   }
 
-  click(ndcX: number, ndcY: number): boolean {
   click(ndcX: number, ndcY: number): boolean {
     const rails = this.rails;
     if (this.state.status !== "running" || !rails) return false;
