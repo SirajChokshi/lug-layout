@@ -537,8 +537,9 @@ export class Simulation {
   rerail(train: number): boolean {
     this.assertTrain(train);
     if (!this.derailed(train)) return false;
-    const room = this.keeper?.roomBehind(train, this.overrunLdu(train), this, this.switchStates);
-    if (room === false) return false;
+    if (this.keeper?.takeBack(train, this.overrunLdu(train), this, this.switchStates) === false) {
+      return false;
+    }
     this.engine.pushSwitches(this.switchStates);
     this.engine.rerail(train);
     this.pull();
@@ -588,7 +589,7 @@ export class Simulation {
     this.engine.pushSwitches(this.switchStates);
     this.engine.reverse(train);
     this.pull();
-    this.keeper?.reseat(train, this, this.switchStates);
+    this.keeper?.turnRound(train, this);
     return true;
   }
 
@@ -672,7 +673,7 @@ export class Simulation {
     this.engine.pushSwitches(this.switchStates);
     const turned = this.engine.completeTurn(train);
     this.pull();
-    if (turned) this.keeper?.reseat(train, this, this.switchStates);
+    if (turned) this.keeper?.turnRound(train, this);
   }
 
   private advanceTrain(train: number): void {
