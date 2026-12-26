@@ -301,7 +301,7 @@ export class TrackBands {
       if (!outline || bottom >= bandTopLdu || bandBottomLdu >= top) continue;
       const surface = this.pieces.surfaceLdu(p);
       if (Number.isNaN(surface)) {
-        add(bandBottomLdu, bandTopLdu, EXACT_NONE, p, outline);
+        add(bottom, top, EXACT_NONE, p, outline);
         continue;
       }
       add(bottom, surface, EXACT_BODY, p, outline);

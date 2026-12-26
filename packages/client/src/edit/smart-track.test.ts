@@ -16,6 +16,7 @@ import {
   type LayoutKernel,
 } from "@brr/domain";
 import {
+  POSE16_IDENTITY,
   STUD_LDU,
   planeHypot,
   pose16,
@@ -64,6 +65,7 @@ import {
 } from "./stroke-corpus.test-support.ts";
 import { GHOST_PART_LIFTED } from "@brr/render";
 import type { SupportBandAt } from "./track-bands.ts";
+import { mixedRailText } from "./mixed-rails.ts";
 import type { RailHeadSource } from "./rail-heads.ts";
 import { carrierAtOrigin } from "./track-carrier.test-support.ts";
 import type { PieceCount, RailMismatch } from "./track-drag.ts";
@@ -78,6 +80,7 @@ import {
 import { NO_TRACK_OBSTACLES, type TrackObstacles } from "./track-obstacles.ts";
 import { TRACK_REASON } from "./track-reasons.ts";
 import { trainSubject } from "../outcomes/reason-subjects.ts";
+import type { TrackPiece } from "@brr/schema/bundle";
 import { PART_SUBJECT } from "@brr/schema/outcome";
 import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
 import { layoutEngine, layoutKernelForTests } from "../layout/layout-module.test-support.ts";
@@ -116,6 +119,9 @@ const USERS_MILS_CORNER = new URL(
 );
 const STRAIGHT = "ldraw:74746";
 const SIX_WIDE_STRAIGHT = "ldraw:53401";
+const TWELVE_VOLT_STRAIGHT = "ldraw:3240bc01";
+const SLOTTED_RAIL = "ldraw:3228bc01";
+const NEXT_STRAIGHT_STUDS = 16;
 const SWITCH_BLOCKING_STUDS = 16;
 const LINE_STRAIGHTS = 8;
 const PROPERTY_STROKES = 64;
@@ -1692,6 +1698,98 @@ it(
   },
   TIMEOUT_MS,
 );
+
+function derivedStraight(
+  part: TrackPiece["id"],
+  title: string,
+  system: TrackPiece["system"],
+  rails: readonly [string, string],
+): TrackPiece {
+  const straight = bundle.trackCatalog.pieces[pieceIndex(STRAIGHT)];
+  if (!straight) throw new Error(`${STRAIGHT} is not in the track catalog`);
+  return {
+    ...straight,
+    id: part,
+    part,
+    title,
+    system,
+    status: "unverified",
+    connectors: straight.connectors.map((connector, end) => ({
+      ...connector,
+      railPart: rails[end],
+    })),
+  };
+}
+
+function usersStraight(title: string, westRail: string, eastRail: string): TrackPiece {
+  return derivedStraight(
+    `custom:0123456789ab/${title.toLowerCase().replaceAll(" ", "-")}.dat`,
+    title,
+    "custom:0123456789ab/my-end-shape.dat",
+    [westRail, eastRail],
+  );
+}
+
+function railsWhereHeld(
+  derived: ReadonlyArray<TrackPiece>,
+  laid: string,
+  held: ReadonlyArray<{ readonly title: string; readonly xStuds: number }>,
+): string | null {
+  const layout = drawing(false);
+  layLine(layout, [0, 0], 0, 1, 0, laid);
+  layout.adoptPieces(derived);
+  const carried = held.map(({ title, xStuds }, instance) => ({
+    catalogIndex:
+      bundle.trackCatalog.pieces.length + derived.findIndex((piece) => piece.title === title),
+    placement: studPose(xStuds, 0, 0),
+    yPlates: 0,
+    instance,
+  }));
+  const met = layout.mixedRailsMeeting(layout.mixedRailsOf(carried), POSE16_IDENTITY, 0);
+  return met === null ? null : mixedRailText(met);
+}
+
+it("names a user's own track by the title of the piece that joins, though another of their pieces with the same ends has an unlike title, and official track by its system, in the catalog or read from the file", () => {
+  const long = "Printed long straight";
+  const short = "Club short straight";
+  const plain = "Train Track";
+  const users = [long, short, plain].map((title) => usersStraight(title, STRAIGHT, STRAIGHT));
+  const tapered = "Train Track 4.5V Tapered Straight (Complete)";
+  const slotted = [SLOTTED_RAIL, SLOTTED_RAIL] as const;
+  const official = [
+    derivedStraight("ldraw:3228ac01", tapered, "ldraw:3228ac01", slotted),
+    derivedStraight("ldraw:3231a", "Train Track 4.5V Crossing Tapered", "ldraw:3228ac01", slotted),
+  ];
+
+  expect([
+    railsWhereHeld(users, SIX_WIDE_STRAIGHT, [{ title: long, xStuds: NEXT_STRAIGHT_STUDS }]),
+    railsWhereHeld(users, TWELVE_VOLT_STRAIGHT, [{ title: short, xStuds: -NEXT_STRAIGHT_STUDS }]),
+    railsWhereHeld(users, SIX_WIDE_STRAIGHT, [{ title: plain, xStuds: NEXT_STRAIGHT_STUDS }]),
+    railsWhereHeld(official, STRAIGHT, [{ title: tapered, xStuds: NEXT_STRAIGHT_STUDS }]),
+  ]).toEqual([
+    "Printed long straight meets 6 Studs Wide (rails 6.25 vs 6.2 LDU wide)",
+    "Mixed track systems: Club short straight meets 12V Slotted (rails 6.25 vs 4 LDU wide)",
+    "Train Track meets 6 Studs Wide (rails 6.25 vs 6.2 LDU wide)",
+    "Mixed track systems: 4.5V meets 9V (rails 4 vs 6.25 LDU wide)",
+  ]);
+});
+
+it("gives the rail widths of the two ends that join when a user's own adapter carries other rails at each end, against laid track and against another adapter in the same model", () => {
+  const title = "My adapter";
+  const users = [usersStraight(title, STRAIGHT, SLOTTED_RAIL)];
+  const west = { title, xStuds: -NEXT_STRAIGHT_STUDS };
+  const east = { title, xStuds: NEXT_STRAIGHT_STUDS };
+
+  expect([
+    railsWhereHeld(users, STRAIGHT, [west]),
+    railsWhereHeld(users, TWELVE_VOLT_STRAIGHT, [east]),
+    railsWhereHeld(users, STRAIGHT, [east, { title, xStuds: 2 * NEXT_STRAIGHT_STUDS }]),
+  ]).toEqual([
+    "Mixed track systems: My adapter meets 9V (rails 4 vs 6.25 LDU wide)",
+    "Mixed track systems: My adapter meets 12V Slotted (rails 6.25 vs 4 LDU wide)",
+    "Mixed track systems: two kinds of My adapter track meet (rails 4 vs 6.25 LDU wide)",
+  ]);
+});
 
 it(
   "keeps a crossing's replacement when a raised block past the crossing cuts a run ramped mid-drag: the change lays the crossing level, lifts exactly the straight it replaces, and one undo restores it, on a generated line and on a user's own layout",

@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
@@ -653,7 +654,7 @@ impl RoadNetwork {
 
     fn overlap_list(&self) -> Vec<(i32, i32)> {
         let mut pairs: Vec<(i32, i32)> = self.overlap_pairs.keys().copied().collect();
-        pairs.sort_unstable();
+        brick_math::sort(&mut pairs);
         pairs
     }
 
@@ -703,8 +704,35 @@ impl RoadNetwork {
     }
 
     fn counts_pair(&self, owner: usize, partner: usize) -> bool {
-        let (own, other) = (self.pose_id(owner), self.pose_id(partner));
-        own < other || (own == other && owner < partner)
+        let place = |slot: usize| {
+            self.poses[slot].as_ref().map(|pose| {
+                (
+                    pose.offset_x,
+                    pose.offset_z,
+                    pose.phase_x,
+                    pose.phase_z,
+                    pose.y_ldu,
+                    pose.rot,
+                )
+            })
+        };
+        place(owner)
+            .cmp(&place(partner))
+            .then_with(|| match (&self.poses[owner], &self.poses[partner]) {
+                (Some(own), Some(other)) if !Rc::ptr_eq(&own.surface, &other.surface) => {
+                    let (a, b) = (own.stamp(), other.stamp());
+                    (
+                        a.width, a.depth, &a.column, &a.row, &a.top, &a.stud, &a.road, &a.covered,
+                    )
+                        .cmp(&(
+                            b.width, b.depth, &b.column, &b.row, &b.top, &b.stud, &b.road,
+                            &b.covered,
+                        ))
+                }
+                _ => Ordering::Equal,
+            })
+            .then_with(|| (self.pose_id(owner), owner).cmp(&(self.pose_id(partner), partner)))
+            .is_lt()
     }
 
     fn count_overlap(&mut self, owner: usize, partner: usize, change: i32) {
@@ -1089,5 +1117,204 @@ fn meet_step(into: &mut RoadMeeting, row: usize, rise: f64, ends_road: bool) {
         into.ends[row] += 1;
     } else {
         into.step(row, rise);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::surface::{SurfaceCells, NO_TOP};
+
+    const PLATE_STUDS: usize = 8;
+    const PLATE_LDU: i32 = PLATE_STUDS as i32 * STUD as i32;
+
+    fn road_plate() -> Rc<RoadSurface> {
+        let count = PLATE_STUDS * PLATE_STUDS;
+        let cells = SurfaceCells {
+            top: vec![0; count],
+            stud: vec![NO_STUD; count],
+            road: vec![1; count],
+            occupied: vec![1; count],
+        };
+        let corner = -PLATE_LDU / 2;
+        Rc::new(RoadSurface::new(1, corner, corner, PLATE_STUDS, PLATE_STUDS, cells).unwrap())
+    }
+
+    type Spot = (i32, i32, u8);
+    type Held = (Spot, [u32; 2]);
+
+    fn placed(surface: &Rc<RoadSurface>, id: i32, (column, row, rot): Spot) -> RoadPlacement {
+        RoadPlacement {
+            id,
+            x: column * PLATE_LDU,
+            z: row * PLATE_LDU,
+            y_ldu: 0,
+            rot,
+            surface: Rc::clone(surface),
+        }
+    }
+
+    fn held(network: &mut RoadNetwork, order: &[Spot]) -> Vec<Held> {
+        let report = network.report(None);
+        assert_eq!(report.placement_cells.len(), order.len());
+        let joined: u32 = report
+            .placement_cells
+            .iter()
+            .map(|cells| cells[PLACEMENT_JOINED])
+            .sum();
+        assert_eq!(joined, report.joined_cells);
+        let mut held: Vec<Held> = order.iter().copied().zip(report.placement_cells).collect();
+        held.sort_unstable();
+        held
+    }
+
+    fn laid(surface: &Rc<RoadSurface>, order: &[Spot], ids: &[i32]) -> Vec<Held> {
+        let mut network = RoadNetwork::new();
+        for (&spot, &id) in order.iter().zip(ids) {
+            network.add(&placed(surface, id, spot)).unwrap();
+        }
+        held(&mut network, order)
+    }
+
+    fn relaid(surface: &Rc<RoadSurface>, order: &[Spot], lifted: usize) -> Vec<Held> {
+        let mut network = RoadNetwork::new();
+        for (id, &spot) in order.iter().enumerate() {
+            network.add(&placed(surface, id as i32, spot)).unwrap();
+        }
+        network.report(None);
+        assert!(network.remove(lifted as i32));
+        network.report(None);
+        network
+            .add(&placed(surface, order.len() as i32, order[lifted]))
+            .unwrap();
+        let mut now = order.to_vec();
+        let back = now.remove(lifted);
+        now.push(back);
+        held(&mut network, &now)
+    }
+
+    fn orders(spots: &[Spot]) -> Vec<Vec<Spot>> {
+        if spots.len() <= 1 {
+            return vec![spots.to_vec()];
+        }
+        let mut all = Vec::new();
+        for first in 0..spots.len() {
+            let mut rest = spots.to_vec();
+            let head = rest.remove(first);
+            for mut tail in orders(&rest) {
+                tail.insert(0, head);
+                all.push(tail);
+            }
+        }
+        all
+    }
+
+    #[test]
+    fn which_plate_of_a_joined_pair_holds_its_cells_depends_only_on_where_the_plates_lie() {
+        let surface = road_plate();
+        let layouts: [&[Spot]; 5] = [
+            &[(0, 0, 0), (1, 0, 0)],
+            &[(0, 0, 0), (0, 1, 0)],
+            &[(-2, 1, 2), (-2, -1, 2), (-2, 0, 2)],
+            &[(0, 0, 1), (1, 0, 3), (1, 1, 0)],
+            &[(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)],
+        ];
+        for spots in layouts {
+            let ascending: Vec<i32> = (0..spots.len() as i32).collect();
+            let descending: Vec<i32> = ascending.iter().rev().copied().collect();
+            let shared = vec![7; spots.len()];
+            let expected = laid(&surface, spots, &ascending);
+            let joined: u32 = expected
+                .iter()
+                .map(|(_, cells)| cells[PLACEMENT_JOINED])
+                .sum();
+            assert!(joined >= PLATE_STUDS as u32);
+            for order in orders(spots) {
+                for ids in [&ascending, &descending, &shared] {
+                    assert_eq!(
+                        laid(&surface, &order, ids),
+                        expected,
+                        "{order:?} as {ids:?}"
+                    );
+                }
+                for lifted in 0..order.len() {
+                    assert_eq!(relaid(&surface, &order, lifted), expected, "{order:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn interlocking_custom_roads_with_the_same_corner_keep_their_counts_when_ids_change() {
+        let make = |id: u32, pattern: &[&str]| {
+            let rows = pattern.len();
+            let columns = pattern[0].len();
+            let present: Vec<bool> = pattern
+                .iter()
+                .flat_map(|row| row.chars().map(|cell| cell == 'x'))
+                .collect();
+            Rc::new(
+                RoadSurface::new(
+                    id,
+                    0,
+                    0,
+                    columns,
+                    rows,
+                    SurfaceCells {
+                        top: present
+                            .iter()
+                            .map(|&cell| if cell { 0 } else { NO_TOP })
+                            .collect(),
+                        stud: vec![NO_STUD; present.len()],
+                        road: present.iter().map(|&cell| u8::from(cell)).collect(),
+                        occupied: present.iter().map(|&cell| u8::from(cell)).collect(),
+                    },
+                )
+                .unwrap(),
+            )
+        };
+        let first = make(1, &["xx.", "x..", "..."]);
+        let second = make(2, &["..x", ".xx", "xxx"]);
+        for rot in 0..4 {
+            let mut results = Vec::new();
+            for (ids, reverse) in [
+                ([1, 2], false),
+                ([2, 1], false),
+                ([1, 2], true),
+                ([2, 1], true),
+            ] {
+                let placements = [
+                    RoadPlacement {
+                        id: ids[0],
+                        x: 0,
+                        z: 0,
+                        y_ldu: 0,
+                        rot,
+                        surface: Rc::clone(&first),
+                    },
+                    RoadPlacement {
+                        id: ids[1],
+                        x: 0,
+                        z: 0,
+                        y_ldu: 0,
+                        rot,
+                        surface: Rc::clone(&second),
+                    },
+                ];
+                let mut network = RoadNetwork::new();
+                let order = if reverse { [1, 0] } else { [0, 1] };
+                for index in order {
+                    network.add(&placements[index]).unwrap();
+                }
+                let report = network.report(None);
+                assert_eq!(report.joined_cells, 4);
+                let mut cells = [[0; 2]; 2];
+                for (rank, index) in order.into_iter().enumerate() {
+                    cells[index] = report.placement_cells[rank];
+                }
+                results.push(cells);
+            }
+            assert_eq!(results, vec![results[0]; 4]);
+        }
     }
 }
