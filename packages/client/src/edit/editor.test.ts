@@ -49528,6 +49528,7 @@ it("tints a train held by a user's own platform, and so draws its footprint, onc
 
 const TUNNEL_ALONG_LDU = 500;
 const THROUGH_TUNNEL_TICKS = 240;
+const BACKING_AWAY_TICKS = 30;
 
 it("stops a running train before a user's own tunnel too low for it, naming the tunnel, and runs a train on through one tall enough", async () => {
   const sim = new InThreadSim();
@@ -49586,6 +49587,58 @@ it("stops a running train before a user's own tunnel too low for it, naming the 
   );
   expect(throughTall).toMatchObject({ blockedBy: null, derailSpeedLduPerS: 0 });
   expect(Math.abs(throughTall?.xLdu ?? 0)).toBeGreaterThan(TUNNEL_ALONG_LDU);
+}, 240_000);
+
+it("stops a train driven again into the user's own low tunnel it already stands at, naming the tunnel and closing the throttle each time, and lets it back away", async () => {
+  const sim = new InThreadSim();
+  const { editor, backend, frame, container, catalog } = await startEditor(
+    [LOCOMOTIVE.slice(4)],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      bound.rebind(SIM_CLIENT).toConstantValue(sim);
+    },
+  );
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
+  for (const x of [-TUNNEL_ALONG_LDU, TUNNEL_ALONG_LDU]) {
+    await heldAlongTrack(editor, backend, frame, low, x, 0);
+    editor.click(0, 0, 0);
+  }
+  await settledPlacer(editor, backend)(LOCOMOTIVE, 0, 0);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const driven = async (speed: number, ticks: number) => {
+    play.drive(speed);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    sim.advance(ticks);
+    play.chooseDriven(0);
+    const { notice, targetLduPerS, speedLduPerS } = play.snapshot();
+    return { notice, targetLduPerS, moving: speedLduPerS > 0 };
+  };
+
+  await play.start();
+  const first = await driven(TRAIN_SPEED_LDU_PER_S, THROUGH_TUNNEL_TICKS);
+  const again = await driven(TRAIN_SPEED_LDU_PER_S, THROUGH_TUNNEL_TICKS);
+  const away = await driven(-TRAIN_SPEED_LDU_PER_S, BACKING_AWAY_TICKS);
+  play.stop();
+
+  const stopped = {
+    notice: `${LOCOMOTIVE_NAME} stopped at my-low-tunnel.ldr`,
+    targetLduPerS: 0,
+    moving: false,
+  };
+  expect({ first, again, away }).toEqual({
+    first: stopped,
+    again: stopped,
+    away: { notice: null, targetLduPerS: -TRAIN_SPEED_LDU_PER_S, moving: true },
+  });
 }, 240_000);
 
 const CANTILEVER_COLUMN_BRICKS = 3;
