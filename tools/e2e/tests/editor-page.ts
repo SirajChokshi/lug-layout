@@ -1308,9 +1308,9 @@ export class EditorPage {
 
   async openPlanFile(file: string): Promise<void> {
     await UsersOwnParts.of(this.page.context()).learn(file);
-    await this.page
-      .locator('input[aria-label="Open a .brrplan.zip plan file"]')
-      .setInputFiles(file);
+    const chooser = this.page.waitForEvent("filechooser");
+    await chooseFromFileMenu(this.page, "open-plan");
+    await (await chooser).setFiles(file);
   }
 
   private async importOutcome(name: string): Promise<ModelImport> {
@@ -1565,7 +1565,7 @@ export class EditorPage {
 
   async showPlanIssue(rule: string, text: string | RegExp): Promise<void> {
     await this.page
-      .locator(`.plan-checks > li[data-check="${rule}"] .plan-issue`)
+      .locator(`.layout-checks .plan-checks > li[data-check="${rule}"] .plan-issue`)
       .filter({ hasText: text })
       .click();
     await this.settle();
