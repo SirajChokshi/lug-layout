@@ -44757,6 +44757,37 @@ describe("worlds the round-2 critic hand-edited", () => {
     });
   }, 240_000);
 
+  it("deletes the unloaded train it listed after an earlier unloaded train goes and parts arrive", async () => {
+    const started = await trainLoopEditor(new IDBFactory());
+    const repository = started.container.get(WORLD_REPOSITORY);
+    const source = await repository.readArchive(
+      await handEditedWorld("club-unknown-track.brr.zip"),
+    );
+    if (!source.ok) throw new Error(issueText(source.issues));
+    const [loco] = source.value.manifest.consists ?? [];
+    if (!loco) throw new Error("the world has no train");
+    const stranded = { ...loco, track: { ...loco.track, ref: "ldraw:2859c01x" } };
+    const manifest = {
+      ...source.value.manifest,
+      consists: [{ ...stranded, color: 9999 }, stranded, { ...stranded, color: 9998 }],
+    };
+    const imported = await started.editor.importWorld(
+      repository.packArchive({ ...source.value, manifest }),
+    );
+    const trains = () => started.editor.snapshot().unloaded.filter(({ at }) => at === null);
+    const [earlier, named, later] = trains();
+    started.editor.removeUnloaded(earlier?.id ?? "");
+    if (!(started.editor instanceof Editor)) throw new Error("the editor is not the Editor class");
+    await started.editor.addArrived(manifest.name);
+    started.editor.removeUnloaded(later?.id ?? "");
+
+    expect({
+      imported,
+      listed: [earlier, named, later].every((train) => train !== undefined),
+      left: trains().map(({ label }) => label),
+    }).toEqual({ imported: true, listed: true, left: [named?.label] });
+  }, 240_000);
+
   it("refuses a world whose train has no running gear and leaves the open world's track as it was, so a pasted piece joins none of the refused world's track", async () => {
     const { editor, backend, container } = await trainLoopEditor(new IDBFactory());
     const repository = container.get(WORLD_REPOSITORY);
@@ -44855,6 +44886,7 @@ describe("worlds the round-2 critic hand-edited", () => {
 
     const setPlacement = before.listed.find(([, label]) => label?.startsWith("99999-1 "))?.[0];
     opened.editor.removeUnloaded(setPlacement ?? "");
+    opened.editor.removeUnloaded(setPlacement ?? "");
     const countedAfter = plans.unloadedCount(planId);
     await vi.waitFor(async () =>
       expect(await storedUnknown()).toHaveLength(storedBefore.length - 1),
@@ -44866,8 +44898,8 @@ describe("worlds the round-2 critic hand-edited", () => {
     const afterDeleting = {
       listed: [
         ["placement 0", "99999 in Red at stud -30, 5"],
-        ["placement 1", "3811 in colour 9999 at stud 0, 0"],
-        ["placement 2", "3811zz in Green at stud 0, 32"],
+        ["placement 2", "3811 in colour 9999 at stud 0, 0"],
+        ["placement 3", "3811zz in Green at stud 0, 32"],
       ],
       marked: [
         "Not loaded: 99999 in Red",
@@ -44906,7 +44938,14 @@ describe("worlds the round-2 critic hand-edited", () => {
       ],
       after: afterDeleting,
       stored: ["ldraw:3811@9999 0,0", "ldraw:3811zz@2 0,640", "ldraw:99999@4 -600,100"],
-      reloaded: afterDeleting,
+      reloaded: {
+        ...afterDeleting,
+        listed: [
+          ["placement 0", "99999 in Red at stud -30, 5"],
+          ["placement 1", "3811 in colour 9999 at stud 0, 0"],
+          ["placement 2", "3811zz in Green at stud 0, 32"],
+        ],
+      },
     });
   }, 240_000);
 

@@ -1,5 +1,6 @@
 import type { IEditor, IShowcase, WorldFileView } from "@brr/client";
 import { useId, useRef } from "react";
+import { useConfirmations } from "./confirm-dialog.tsx";
 import { exportWorldFile } from "./file-menu.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { useShowcaseSnapshot, useShownPictureStatus } from "./showcase-bar.tsx";
@@ -111,6 +112,7 @@ export function WorldTitle({
   readonly showcase: IShowcase;
   readonly narrow: boolean;
 }) {
+  const confirmations = useConfirmations();
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = useShownPictureStatus(picture);
   const { world, storageError, readOnly, opening, savedElsewhere } = snapshot;
@@ -147,14 +149,19 @@ export function WorldTitle({
           data-action="open-newer-save"
           title="Another tab saved a newer copy of this world"
           onClick={() => {
-            if (
-              !snapshot.unsavedEdits ||
-              window.confirm(
-                `Open the newer copy of "${world.name}"? The edits this tab couldn't save will be dropped.`,
-              )
-            ) {
+            if (!snapshot.unsavedEdits) {
               void editor.discardUnsavedEdits();
+              return;
             }
+            void confirmations
+              .ask({
+                title: `Open the newer copy of "${world.name}"?`,
+                detail: "The edits this tab couldn't save will be dropped.",
+                action: "Open newer copy",
+              })
+              .then((confirmed) => {
+                if (confirmed) void editor.discardUnsavedEdits();
+              });
           }}
         >
           Open newer save
