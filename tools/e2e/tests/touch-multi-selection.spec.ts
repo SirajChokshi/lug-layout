@@ -1,6 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import { closeDrawers, EditorPage, editStateText, STUD, type LatticePoint } from "./editor-page.ts";
+import {
+  closeDrawers,
+  EditorPage,
+  editStateText,
+  newWorldFromFileMenu,
+  STUD,
+  type LatticePoint,
+} from "./editor-page.ts";
 
 const MODEL = [
   "0 FILE my-phone-cabin.ldr",
@@ -179,6 +186,14 @@ for (const view of [
       await expect(bar).toBeHidden();
       await page.locator(".toolbar").getByRole("button", { name: "Select", exact: true }).tap();
       await expect(bar.getByRole("button", { name: "Select several" })).toBeVisible();
+
+      await bar.getByRole("button", { name: "Select several" }).tap();
+      await expect(bar.getByRole("button", { name: "Done" })).toBeVisible();
+      await editor.saved();
+      await newWorldFromFileMenu(page, "Another world");
+      await editor.worldOpened();
+      await expect(bar.getByRole("button", { name: "Select several" })).toBeVisible();
+      await expect(bar.getByRole("button", { name: "Done" })).toHaveCount(0);
     });
   });
 }

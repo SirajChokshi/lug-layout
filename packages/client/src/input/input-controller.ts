@@ -220,6 +220,7 @@ export class InputController implements IInputController {
     editor.subscribe(() => this.showCursors());
     showcase.subscribe(() => this.showCursors());
     play.subscribe(() => this.showCursors());
+    editor.onWorldClosed(() => this.publish({ selectingSeveral: false }));
   }
 
   setSelectingSeveral(on: boolean): void {
@@ -242,7 +243,7 @@ export class InputController implements IInputController {
   private showCursors(): void {
     const cursor = this.cursorFor();
     const table = this.tableCursorFor();
-    const selectingSeveral = this.selectingSeveral() && this.editor.snapshot().opening === null;
+    const selectingSeveral = this.selectingSeveral();
     if (
       cursor === this.state.cursor &&
       table === this.state.tableCursor &&
