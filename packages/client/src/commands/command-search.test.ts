@@ -1,12 +1,22 @@
 import { STUD_LDU } from "@brr/math";
 import type { ItemSize } from "../edit/size-labels.ts";
 import { describe, expect, it } from "vitest";
+import type { CatalogRow } from "../catalog/catalog-results.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import type { LibraryPartHit } from "../catalog/library-part-index.ts";
+import { LibraryQuery } from "../catalog/library-query.ts";
+import type { OmrSetHit } from "../catalog/omr-set-index.ts";
 import { PaletteIndex } from "../catalog/palette-index.ts";
+import type { MatchQuality } from "../catalog/search-text.ts";
+import { AssemblyIndex } from "../catalog/set-assemblies.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import type { PlacedCopy } from "../edit/editor.ts";
-import { searchPalette, type PaletteResult } from "./command-search.ts";
+import {
+  itemsNotListedAsParts,
+  searchPalette,
+  type PaletteResult,
+  type PaletteSources,
+} from "./command-search.ts";
 import type { CommandId } from "./editor-commands.ts";
 
 function studField(wide: number, deep: number): ItemSize {
@@ -110,7 +120,22 @@ const catalog: ReadonlyArray<CatalogItemView> = [
 
 const index = new PaletteIndex(catalog);
 const SERVER_OFF: CatalogSearchView = { query: "", status: "off", hits: [] };
-const NO_PARTS = { query: "", hits: [] };
+interface LibraryMatches {
+  readonly query: string;
+  readonly hits: ReadonlyArray<LibraryPartHit>;
+  readonly offered: ReadonlyArray<LibraryPartHit>;
+}
+
+const NO_PARTS: LibraryMatches = { query: "", hits: [], offered: [] };
+const NO_SETS = {
+  rowOfPart: new Map<string, string>(),
+  assemblies: new AssemblyIndex([]),
+  sets: { query: "", hits: [] },
+};
+const AS_TYPED: Pick<PaletteSources, "understood" | "closest"> = {
+  understood: (query) => query,
+  closest: () => [],
+};
 const LIBRARY_GREEN = { code: 2, name: "Green", rgb: "#00852B" };
 const TREE: LibraryPartHit = {
   part: {
@@ -144,8 +169,9 @@ function search(
   query: string,
   recent: ReadonlyArray<string> = [],
   remote: CatalogSearchView = SERVER_OFF,
-  library: { readonly query: string; readonly hits: ReadonlyArray<LibraryPartHit> } = NO_PARTS,
+  library: LibraryMatches = NO_PARTS,
   placed: ReadonlyArray<PlacedCopy> = [],
+  sets: Pick<PaletteSources, "rowOfPart" | "assemblies" | "sets"> = NO_SETS,
 ) {
   return searchPalette(query, {
     catalog,
@@ -153,8 +179,11 @@ function search(
     recent,
     remote,
     library,
+    ...sets,
+    ...AS_TYPED,
     enabled: (id: CommandId) => id !== "delete",
-    placed: (items) => placed.filter((copy) => items.has(copy.item)),
+    placed: (items, named) =>
+      placed.filter((copy) => items.has(copy.item) || (copy.name !== null && named(copy.name))),
   });
 }
 
@@ -169,6 +198,10 @@ function name(result: PaletteResult | undefined): string {
       return result.spec.id;
     case "placed":
       return result.label;
+    case "assembly":
+      return `assembly:${result.assembly.title}`;
+    case "set":
+      return `set:${result.set.number}`;
     default: {
       const unhandled: never = result;
       throw new Error(`unhandled palette result ${String(unhandled)}`);
@@ -184,7 +217,9 @@ function kindOf(result: PaletteResult): string {
     case "part":
       return "part";
     case "command":
-      return "command";
+    case "assembly":
+    case "set":
+      return result.kind;
     default: {
       const unhandled: never = result;
       throw new Error(`unhandled palette result ${String(unhandled)}`);
@@ -192,8 +227,34 @@ function kindOf(result: PaletteResult): string {
   }
 }
 
-function copyOf(item: string, slot: number, x: number, z: number): PlacedCopy {
-  return { item, key: { chunkKey: 0, slot }, x, z };
+function modelledSet(number: string, title: string, quality: MatchQuality): OmrSetHit {
+  const model = {
+    item: `import:${number}`,
+    file: `${number}.mpd`,
+    variant: null,
+    sha256: "0".repeat(64),
+    bytes: 1,
+    url: `https://mirror.test/${number}.mpd`,
+  };
+  return {
+    number,
+    name: title,
+    year: 2009,
+    theme: ["Creator"],
+    parts: 1,
+    models: [model],
+    quality,
+  };
+}
+
+function copyOf(
+  item: string,
+  slot: number,
+  x: number,
+  z: number,
+  given: string | null = null,
+): PlacedCopy {
+  return { item, name: given, key: { chunkKey: 0, slot }, x, z };
 }
 
 describe("palette search", () => {
@@ -277,17 +338,17 @@ describe("palette search", () => {
     );
   });
 
-  it("lists the parts library's matches for the query typed after every word match and before anything matched only by a typo, and marks one placed recently", () => {
-    const trees = { query: "tree", hits: [TREE] };
-    const results = search("tree", ["ldraw:3470@2"], SERVER_OFF, trees);
-    const typos = search("tree").map(name);
+  it("lists the parts library's matches for the query typed after every word match and before anything that only holds it inside a word, and marks one placed recently", () => {
+    const runways = { query: "unway", hits: [TREE], offered: [] };
+    const results = search("unway", ["ldraw:3470@2"], SERVER_OFF, runways);
+    const inside = search("unway").map(name);
 
     expect({
-      typos: typos.length > 0,
+      inside: inside.length > 0,
       order: results.map(name),
       recent: results[0]?.kind === "part" && results[0].recent,
-      stale: search("tre", [], SERVER_OFF, trees).map(name).includes("part:3470"),
-    }).toEqual({ typos: true, order: ["part:3470", ...typos], recent: true, stale: false });
+      stale: search("unwa", [], SERVER_OFF, runways).map(name).includes("part:3470"),
+    }).toEqual({ inside: true, order: ["part:3470", ...inside], recent: true, stale: false });
   });
 
   it("lists each placed copy of a matching part at its stud, ranked with its own colour's row, and no copy of a part that doesn't match", () => {
@@ -305,6 +366,32 @@ describe("palette search", () => {
       "3811 Baseplate 32 x 32, Bright_Green at stud 32, 0",
     ]);
     expect(names.filter((found) => found.includes("3867"))).toEqual([]);
+  });
+
+  it("lists a placed copy and a set's assembly named with a size and a height above a set that only mentions it, whether the size is typed whole, turned or as the footprint alone", () => {
+    const placed = [copyOf("ldraw:3867@2", 1, 0, 0, "Yard 48 x 96 x 12")];
+    const assemblies = new AssemblyIndex([
+      {
+        item: "import:shed#1",
+        set: "import:shed",
+        setLabel: "Goods shed",
+        name: "shed 48 x 96 x 12",
+        title: "Shed 48 x 96 x 12",
+        parts: 9,
+      },
+    ]);
+    const mentioned = [modelledSet("48-1", "Bridge", "exact")];
+    const found = (query: string) =>
+      search(query, [], SERVER_OFF, NO_PARTS, placed, {
+        rowOfPart: new Map(),
+        assemblies,
+        sets: { query, hits: mentioned },
+      }).map(name);
+
+    for (const query of ["48x96x12", "96x48x12", "48x96"]) {
+      expect(found(query)).toHaveLength(3);
+      expect([query, found(query).at(-1)]).toEqual([query, "set:48-1"]);
+    }
   });
 
   it("lists a picked library part once, as a part, with each of its placed copies, the ones placed through a frame variant of it included, and no row of its own for the variant or, when the parts library lists the part, for the picked file", () => {
@@ -326,6 +413,8 @@ describe("palette search", () => {
     const withTree = [...catalog, tree, variant];
     const placed = [copyOf("import:tree", 1, 0, 0), copyOf("import:tree-variant", 2, 160, 0)];
     const sources = {
+      ...NO_SETS,
+      ...AS_TYPED,
       catalog: withTree,
       index: new PaletteIndex([...catalog, tree]),
       recent: [],
@@ -333,17 +422,14 @@ describe("palette search", () => {
       enabled: () => true,
       placed: (items: ReadonlySet<string>) => placed.filter((copy) => items.has(copy.item)),
     };
-    const treeRows = (library: {
-      readonly query: string;
-      readonly hits: ReadonlyArray<LibraryPartHit>;
-    }) =>
+    const treeRows = (library: LibraryMatches) =>
       searchPalette("tree", { ...sources, library })
         .map((result) => `${name(result)} (${kindOf(result)})`)
         .filter((found) => found.includes("tree") || found.includes("3470"));
 
     expect({
       picked: treeRows(NO_PARTS),
-      inTheLibrary: treeRows({ query: "tree", hits: [TREE] }),
+      inTheLibrary: treeRows({ query: "tree", hits: [TREE], offered: [] }),
     }).toEqual({
       picked: [
         "import:tree (part)",
@@ -358,11 +444,129 @@ describe("palette search", () => {
     });
   });
 
+  it("lists sets and their named models beside the parts, a set or model named by the query above a part that only mentions it", () => {
+    const mentions: LibraryPartHit = { ...TREE, quality: "exact" };
+    const assemblies = new AssemblyIndex([
+      {
+        item: "omr:2150-1/station with platform.ldr",
+        set: "omr:2150-1",
+        setLabel: "2150-1 Train Station (1996)",
+        name: "station with platform.ldr",
+        title: "station with platform",
+        parts: 40,
+      },
+    ]);
+    const found = (query: string) =>
+      search(query, [], SERVER_OFF, { query, hits: [mentions], offered: [] }, [], {
+        rowOfPart: new Map(),
+        assemblies,
+        sets: { query, hits: [modelledSet("10194-1", "Emerald Night", "named")] },
+      }).map(name);
+
+    expect({ set: found("emerald night"), assembly: found("station platform")[0] }).toEqual({
+      set: ["set:10194-1", "part:3470"],
+      assembly: "assembly:station with platform",
+    });
+  });
+
+  it("finds a placed model by the name its builder gave it, first and under that name, and still by its own title", () => {
+    const placed = [
+      copyOf("ldraw:3811@2", 1, 0, 0, "Main Street"),
+      copyOf("ldraw:3867@2", 2, 320, 0),
+    ];
+    const found = (query: string) =>
+      search(query, [], SERVER_OFF, NO_PARTS, placed).filter((result) => result.kind === "placed");
+
+    expect({
+      byName: search("main street", [], SERVER_OFF, NO_PARTS, placed).map(name)[0],
+      typing: found("main str").map(name),
+      byTitle: found("3811 green").map(name),
+      excluded: found("main -street").map(name),
+    }).toEqual({
+      byName: "Main Street at stud 0, 0",
+      typing: ["Main Street at stud 0, 0"],
+      byTitle: ["Main Street at stud 0, 0"],
+      excluded: [],
+    });
+  });
+
   it("lists every matching part once before any part's other colours", () => {
     const groups = search("baseplate").flatMap((result) =>
       result.kind === "item" ? [result.item.group] : [],
     );
     const firstRepeat = groups.findIndex((group, at) => groups.indexOf(group) < at);
     expect(new Set(groups.slice(0, firstRepeat)).size).toBe(new Set(groups).size);
+  });
+
+  it("searches the parts list for what the typed query is understood as, and still finds a placed model by the name exactly as typed", () => {
+    const placed = [copyOf("ldraw:3867@2", 1, 0, 0, "Tre")];
+    const sources = {
+      ...NO_SETS,
+      catalog,
+      index,
+      recent: [],
+      remote: SERVER_OFF,
+      library: { query: "tree", hits: [TREE], offered: [] },
+      enabled: () => true,
+      placed: (items: ReadonlySet<string>, named: (name: string) => boolean) =>
+        placed.filter((copy) => copy.name !== null && named(copy.name)),
+      understood: () => LibraryQuery.parse("tree"),
+      closest: () => [],
+    };
+    const results = searchPalette("tre", sources);
+
+    expect(results.map(name)).toContain("part:3470");
+    expect(results.filter((result) => result.kind === "placed").map(name)).toHaveLength(1);
+  });
+
+  it("lists the closest matches last and marks them, once each, and only when few rows match every word", () => {
+    const treeRow: CatalogRow = { kind: "part", key: "part:3470", quality: "exact", hit: TREE };
+    const sources = {
+      ...NO_SETS,
+      catalog,
+      index,
+      recent: [],
+      remote: SERVER_OFF,
+      library: NO_PARTS,
+      enabled: () => true,
+      placed: () => [],
+      understood: (query: LibraryQuery) => query,
+      closest: (_query: LibraryQuery, listed: ReadonlyArray<CatalogRow>) =>
+        [treeRow].filter(({ key }) => !listed.some((row) => row.key === key)),
+    };
+    const listed = (query: string, library = NO_PARTS) =>
+      searchPalette(query, { ...sources, library }).map(
+        (result) => `${name(result)}${result.closest === true ? " (closest)" : ""}`,
+      );
+    const manyParts = Array.from({ length: 8 }, (_, nth) => ({
+      ...TREE,
+      part: { ...TREE.part, id: `tree-${nth}` },
+    }));
+
+    expect(listed("lovely tree")).toEqual(["part:3470 (closest)"]);
+    expect(listed("crossroads").at(-1)).toBe("part:3470 (closest)");
+    expect(listed("tree", { query: "tree", hits: [TREE], offered: [] })).not.toContain(
+      "part:3470 (closest)",
+    );
+    expect(listed("tree", { query: "tree", hits: manyParts, offered: [] })).not.toContain(
+      "part:3470 (closest)",
+    );
+
+    const [green] = itemsNotListedAsParts(
+      index,
+      index.search(LibraryQuery.parse("4186"), "all"),
+      [],
+    );
+    if (green === undefined) throw new Error("the catalog has no part 4186");
+    const fromServer = searchPalette("lovely baseplate", {
+      ...sources,
+      remote: served("lovely baseplate", ["ldraw:4186@2"]),
+      closest: () => [{ kind: "item", key: "item:ldraw:4186", ...green }, treeRow],
+    });
+
+    expect(fromServer.map((result) => [name(result), result.closest === true])).toEqual([
+      ["ldraw:4186@2", false],
+      ["part:3470", true],
+    ]);
   });
 });

@@ -907,6 +907,8 @@ function EditorShell({
               play={play}
               search={palette.commandSearch}
               placer={palette.libraryPlacer}
+              setPlacer={palette.omrSetPlacer}
+              assemblyPlacer={palette.assemblyPlacer}
               snapshot={live}
               showcaseOn={showcaseOn}
               onClose={closeOverlay}

@@ -11,21 +11,27 @@ import {
   type ICommandPaletteSearch,
   type IEditor,
   type IInputController,
+  type IAssemblyPlacer,
   type ILibraryPartPlacer,
+  type IOmrSetPlacer,
   type LibraryPartHit,
   type ITrainPlay,
   type PaletteResult,
   type CatalogKind,
   type ItemResult,
+  type OmrSetView,
   type PlacedResult,
+  type SetAssemblyView,
   type ShellCommandId,
   YOUR_MODELS,
 } from "@brr/client";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { IconName } from "./icons/glyphs.ts";
 import { commandLabel } from "./command-menus.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { CommandKeys } from "./keys.tsx";
+import { useAssemblyPlacement } from "./assembly-results.tsx";
+import { useOmrPlacement } from "./omr-set-results.tsx";
 import { useCommandPaletteSnapshot } from "./use-command-palette-search.ts";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 import { usePlaySnapshot } from "./use-play.ts";
@@ -36,6 +42,8 @@ interface CommandPaletteProps {
   readonly play: ITrainPlay;
   readonly search: ICommandPaletteSearch;
   readonly placer: ILibraryPartPlacer;
+  readonly setPlacer: IOmrSetPlacer;
+  readonly assemblyPlacer: IAssemblyPlacer;
   readonly snapshot: EditorSnapshot;
   readonly showcaseOn: boolean;
   readonly onClose: () => void;
@@ -83,6 +91,10 @@ function resultKey(result: PaletteResult): string {
       return `item:${result.item.id}`;
     case "part":
       return `part:${result.hit.part.id}`;
+    case "assembly":
+      return `assembly:${result.assembly.item}`;
+    case "set":
+      return `set:${result.set.number}`;
     case "placed":
       return `placed:${result.key.chunkKey}:${result.key.slot}`;
     case "command":
@@ -153,6 +165,50 @@ function ItemRow({ result }: { readonly result: ItemResult }) {
   );
 }
 
+function AssemblyRow({
+  assembly,
+  status,
+}: {
+  readonly assembly: SetAssemblyView;
+  readonly status: string | null;
+}) {
+  return (
+    <>
+      <span className="cmdk-glyph" aria-hidden="true">
+        <Icon name="set" />
+      </span>
+      <span className="cmdk-result-text">
+        <span className="cmdk-result-title">{assembly.title}</span>
+        <span className="cmdk-result-meta">
+          {status ??
+            `From ${assembly.setLabel} · ${integer.format(assembly.parts)} ${assembly.parts === 1 ? "part" : "parts"}`}
+        </span>
+      </span>
+      <span className="cmdk-result-side" />
+    </>
+  );
+}
+
+function SetRow({ set, status }: { readonly set: OmrSetView; readonly status: string | null }) {
+  const offered = set.models.length > 0 ? "" : " · no LDraw model";
+  return (
+    <>
+      <span className="cmdk-glyph" aria-hidden="true">
+        <Icon name="set" />
+      </span>
+      <span className="cmdk-result-text">
+        <span className="cmdk-result-title">
+          {set.number} {set.name}
+        </span>
+        <span className="cmdk-result-meta">
+          {status ?? `Set · ${set.year} · ${integer.format(set.parts)} parts${offered}`}
+        </span>
+      </span>
+      <span className="cmdk-result-side" />
+    </>
+  );
+}
+
 function PlacedRow({ result }: { readonly result: PlacedResult }) {
   return (
     <>
@@ -160,8 +216,14 @@ function PlacedRow({ result }: { readonly result: PlacedResult }) {
         <Icon name="focus" />
       </span>
       <span className="cmdk-result-text">
-        <span className="cmdk-result-title">{displayName(result.label)}</span>
-        <ItemMeta item={result.item} kind={result.catalogKind} />
+        <span className="cmdk-result-title">
+          {result.named ? result.label : displayName(result.label)}
+        </span>
+        {result.named ? (
+          <span className="cmdk-result-meta">{displayName(result.item.label)}</span>
+        ) : (
+          <ItemMeta item={result.item} kind={result.catalogKind} />
+        )}
       </span>
       <span className="cmdk-result-side" />
     </>
@@ -170,10 +232,12 @@ function PlacedRow({ result }: { readonly result: PlacedResult }) {
 
 function ResultRow({
   result,
+  status,
   snapshot,
   showcaseOn,
 }: {
   readonly result: PaletteResult;
+  readonly status: string | null;
   readonly snapshot: EditorSnapshot;
   readonly showcaseOn: boolean;
 }) {
@@ -182,6 +246,10 @@ function ResultRow({
       return <ItemRow result={result} />;
     case "part":
       return <PartRow hit={result.hit} recent={result.recent} />;
+    case "assembly":
+      return <AssemblyRow assembly={result.assembly} status={status} />;
+    case "set":
+      return <SetRow set={result.set} status={status} />;
     case "placed":
       return <PlacedRow result={result} />;
     case "command":
@@ -230,13 +298,15 @@ export function CommandPalette({
   play,
   search,
   placer,
+  setPlacer,
+  assemblyPlacer,
   snapshot,
   showcaseOn,
   onClose,
   onShellCommand,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
-  const [cursor, setCursor] = useState(0);
+  const [picked, setPicked] = useState<string | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -247,13 +317,53 @@ export function CommandPalette({
     () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot, showcaseOn)),
     [find, query, snapshot, playSnapshot, showcaseOn],
   );
-  const active = Math.min(cursor, Math.max(results.length - 1, 0));
+  const firstClosest = results.findIndex((result) => result.closest);
+  const active = Math.max(
+    results.findIndex((result) => resultKey(result) === picked),
+    0,
+  );
+  const moveTo = (index: number): void => {
+    const result = results[index];
+    setPicked(result === undefined ? null : resultKey(result));
+  };
+
+  useEffect(() => search.open(), [search]);
 
   useEffect(() => {
     listRef.current
       ?.querySelector<HTMLElement>(`[data-index="${active}"]`)
       ?.scrollIntoView({ block: "nearest" });
   }, [active]);
+
+  const setPlacement = useOmrPlacement(setPlacer);
+  const assemblyPlacement = useAssemblyPlacement(assemblyPlacer);
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+
+  const closeOnceHeld = async (placing: Promise<boolean>): Promise<void> => {
+    if ((await placing) && open.current) onClose();
+  };
+
+  const statusOf = (result: PaletteResult): string | null => {
+    if (result.kind === "set") {
+      const { pending, refused } = setPlacement;
+      if (result.set.models.some((model) => model.file === pending)) return "Loading…";
+      return result.set.models.some((model) => model.file === refused?.file)
+        ? `Couldn't place it: ${refused?.reason}`
+        : null;
+    }
+    if (result.kind === "assembly") {
+      const { pending, refused } = assemblyPlacement;
+      if (pending === result.assembly.item) return "Loading…";
+      return refused?.item === result.assembly.item ? `Couldn't place it: ${refused.reason}` : null;
+    }
+    return null;
+  };
 
   const run = (result: PaletteResult | undefined, eventTimeMs: number): void => {
     if (!result) return;
@@ -269,6 +379,15 @@ export function CommandPalette({
       if (showcaseOn) input.run("leave-showcase", eventTimeMs);
       void placer.place(result.hit.part, color);
       onClose();
+      return;
+    }
+    if (result.kind === "assembly") {
+      if (!snapshot.readOnly) void closeOnceHeld(assemblyPlacer.place(result.assembly));
+      return;
+    }
+    if (result.kind === "set") {
+      const [main] = result.set.models;
+      if (main && !snapshot.readOnly) void closeOnceHeld(setPlacer.place(result.set, main));
       return;
     }
     if (result.kind === "placed") {
@@ -290,10 +409,10 @@ export function CommandPalette({
     const count = results.length;
     switch (event.key) {
       case "ArrowDown":
-        setCursor(count === 0 ? 0 : (active + 1) % count);
+        moveTo((active + 1) % count);
         break;
       case "ArrowUp":
-        setCursor(count === 0 ? 0 : (active - 1 + count) % count);
+        moveTo((active - 1 + count) % count);
         break;
       case "Enter":
         run(results[active], event.timeStamp);
@@ -335,10 +454,13 @@ export function CommandPalette({
           onChange={(event) => {
             setQuery(event.target.value);
             search.search(event.target.value);
-            setCursor(0);
+            setPicked(null);
           }}
           onKeyDown={onKeyDown}
         />
+        <p className="cmdk-empty" role="status">
+          {results.every((result) => result.closest) && `Nothing matches “${query}”.`}
+        </p>
         <ul
           ref={listRef}
           id="cmdk-results"
@@ -349,25 +471,36 @@ export function CommandPalette({
           data-results={results.length}
         >
           {results.map((result, index) => (
-            <li
-              key={resultKey(result)}
-              id={`cmdk-result-${index}`}
-              data-index={index}
-              data-result={resultKey(result)}
-              role="option"
-              aria-selected={index === active}
-              aria-disabled={result.kind === "command" && !result.enabled}
-              className="cmdk-result"
-              onPointerMove={() => index !== active && setCursor(index)}
-              onClick={(event) => run(result, event.timeStamp)}
-            >
-              <ResultRow result={result} snapshot={snapshot} showcaseOn={showcaseOn} />
-            </li>
+            <Fragment key={resultKey(result)}>
+              {index === firstClosest && (
+                <li role="presentation" className="cmdk-divider" data-closest-matches="">
+                  Closest matches
+                </li>
+              )}
+              <li
+                id={`cmdk-result-${index}`}
+                data-index={index}
+                data-result={resultKey(result)}
+                role="option"
+                aria-selected={index === active}
+                aria-disabled={
+                  (result.kind === "command" && !result.enabled) ||
+                  (result.kind === "set" && result.set.models.length === 0)
+                }
+                className="cmdk-result"
+                onPointerMove={() => index !== active && moveTo(index)}
+                onClick={(event) => run(result, event.timeStamp)}
+              >
+                <ResultRow
+                  result={result}
+                  status={statusOf(result)}
+                  snapshot={snapshot}
+                  showcaseOn={showcaseOn}
+                />
+              </li>
+            </Fragment>
           ))}
         </ul>
-        <p className="cmdk-empty" role="status">
-          {results.length === 0 && `Nothing matches “${query}”.`}
-        </p>
         <div className="cmdk-footer">
           <span>
             <kbd>↑</kbd> <kbd>↓</kbd> move

@@ -1,13 +1,13 @@
-import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
 import { inject, injectable } from "inversify";
 import { errorText } from "../edit/error-text.ts";
 import { nextTask } from "../sheets/next-task.ts";
+import { OMR_SET_INDEX_SOURCE } from "../tokens.ts";
 import type { LibrarySearchStatus } from "./library-part-search.ts";
 import { LibraryQuery } from "./library-query.ts";
+import type { IOmrSetIndexSource } from "./omr-set-index-source.ts";
 import {
   ANY_OMR_SET,
-  OMR_SETS_LOD,
-  OmrSetIndex,
+  type OmrSetIndex,
   type OmrSetFilter,
   type OmrSetHit,
   type OmrThemeChoice,
@@ -33,6 +33,7 @@ export interface IOmrSetSearch {
   subscribe(listener: () => void): () => void;
   search(query: LibraryQuery, inCatalog: ReadonlySet<string>, filter?: OmrSetFilter): void;
   open(): void;
+  loaded(): OmrSetIndex | null;
 }
 
 const OMR_SET_RESULT_LIMIT = 500;
@@ -66,9 +67,7 @@ export class OmrSetSearch implements IOmrSetSearch {
     error: null,
   };
 
-  constructor(
-    @inject(PART_BUNDLE_LOADER) private readonly loader: Pick<IPartBundleLoader, "loadOmrSets">,
-  ) {}
+  constructor(@inject(OMR_SET_INDEX_SOURCE) private readonly source: IOmrSetIndexSource) {}
 
   view(): OmrSetSearchView {
     return this.state;
@@ -100,23 +99,27 @@ export class OmrSetSearch implements IOmrSetSearch {
     }
   }
 
+  loaded(): OmrSetIndex | null {
+    return this.index?.searchable === true ? this.index : null;
+  }
+
   open(): void {
     if (this.index !== null || this.absent || this.loading !== null) return;
     void this.load();
   }
 
   private load(): Promise<void> {
-    this.loading ??= this.loader.loadOmrSets(OMR_SETS_LOD).then(
-      (file) => {
+    this.loading ??= this.source.index().then(
+      (index) => {
         this.loading = null;
-        if (file === null) {
+        if (index === null) {
           this.absent = true;
           this.set({ ...this.state, status: "off", hits: [], total: 0 });
           return;
         }
-        this.index = new OmrSetIndex(file);
+        this.index = index;
         this.set(this.searched());
-        void this.indexForSearch(this.index);
+        void this.indexForSearch(index);
       },
       (error: unknown) => {
         this.loading = null;
