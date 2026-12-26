@@ -112,6 +112,7 @@ import { DrawnParts, ShadowCasters, VehicleGroup } from "./drawn-parts.ts";
 import { ChunkNeeds, ChunkNeedsBuilder, NeedsMatch, type NeedSink } from "./chunk-needs.ts";
 import { GpuBufferTally } from "./gpu-buffer-tally.ts";
 import { webGlCommandsDone } from "./gpu-fence.ts";
+import { cacheWebGlBlending } from "./webgl-blending.ts";
 import { startRetryingRefusedContexts } from "./webgl-start.ts";
 import { startWebGpu } from "./webgpu-start.ts";
 import {
@@ -2388,6 +2389,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     );
     this.watchForFailure(renderer, config.canvas);
     this.watchBuffers(renderer);
+    const gl = webGl2Context(renderer.backend);
+    if (gl) cacheWebGlBlending(gl, renderer.backend);
     renderer.info.autoReset = false;
     this.setPixelRatio(renderer, config.pixelRatio);
     renderer.setSize(config.canvas.clientWidth, config.canvas.clientHeight, false);
