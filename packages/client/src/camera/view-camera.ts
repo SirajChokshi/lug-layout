@@ -660,7 +660,7 @@ export class ViewCamera {
       this.ndcOf(x, y, z, this.ndc) &&
       Math.abs((this.ndc[0] ?? 0) - (left + right) / 2) <= ((right - left) / 2) * share &&
       Math.abs((this.ndc[1] ?? 0) - (bottom + top) / 2) <= ((top - bottom) / 2) * share;
-    if (!inView) this.centreOn(x, z);
+    if (!inView) this.glideTo(x, this.mode === "plan" ? GROUND_Y_LDU : y, z);
   }
 
   jumpTo(x: number, z: number): void {
@@ -729,10 +729,14 @@ export class ViewCamera {
   }
 
   centreOn(x: number, z: number): void {
+    this.glideTo(x, GROUND_Y_LDU, z);
+  }
+
+  private glideTo(x: number, y: number, z: number): void {
     requireFiniteTarget(x, z);
     if (!this.tweening) this.to.copy(this.pose);
     this.to.targetX = x;
-    this.to.targetY = GROUND_Y_LDU;
+    this.to.targetY = y;
     this.to.targetZ = z;
     this.offsetToSafeCentre(this.to);
     this.startTween();
