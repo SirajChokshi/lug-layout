@@ -42,7 +42,36 @@ struct Projection {
     tangent: f64,
 }
 
+pub const CROSSING_APPROACH_FLOATS: usize = 9;
+
 impl StrokePath {
+    pub fn short_crossing_approach(&self, crossing: &[f64]) -> Option<[f64; 2]> {
+        let [lx, lz, mx, mz, ex, ez, xx, xz, exit_arc] =
+            <[f64; CROSSING_APPROACH_FLOATS]>::try_from(crossing).ok()?;
+        if self.length() <= 0.0 || exit_arc >= self.length() {
+            return None;
+        }
+        let side = |x: f64, z: f64| (mx - lx) * (z - lz) - (mz - lz) * (x - lx);
+        let entry_side = side(ex, ez);
+        let exit_side = side(xx, xz);
+        if entry_side * exit_side >= 0.0 {
+            return None;
+        }
+        let stays_on_entry_side = self
+            .points
+            .iter()
+            .all(|&[x, z, _]| side(x, z) * entry_side > 0.0);
+        if !stays_on_entry_side {
+            return None;
+        }
+        let [sx, sz] = self.origin();
+        let end = self.point_at(self.length());
+        if side(end[0], end[1]).abs() >= side(sx, sz).abs() {
+            return None;
+        }
+        Some([ex - end[0], ez - end[1]])
+    }
+
     pub fn of(floats: &[f64]) -> Option<StrokePath> {
         let points: Vec<[f64; 3]> = floats
             .as_chunks::<POINT_FLOATS>()
