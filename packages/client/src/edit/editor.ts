@@ -11345,6 +11345,7 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private readonly frameWork = (startMs: number): void => {
+    if (this.layoutKernel.kernel?.answers() === false) throw new Error("the layout engine stopped");
     this.keptAimFrame();
     this.betweenFrames.frame(startMs);
     this.clearanceFrame(startMs);
