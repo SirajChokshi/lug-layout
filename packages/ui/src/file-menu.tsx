@@ -98,6 +98,7 @@ export function useFileCommands(
 ): FileCommands {
   const worldInput = useRef<HTMLInputElement>(null);
   const addInput = useRef<HTMLInputElement>(null);
+  const planInput = useRef<HTMLInputElement>(null);
   const [worlds, setWorlds] = useState<WorldsFocus | null>(null);
   const [versions, setVersions] = useState(false);
   useUnloadGuard(snapshot.unsavedEdits);
@@ -146,6 +147,22 @@ export function useFileCommands(
         case "export-ldraw":
           exportLdrawFile(editor);
           return;
+        case "open-plan":
+          planInput.current?.click();
+          return;
+        case "save-plan": {
+          const { activePlan } = editor.snapshot();
+          if (activePlan === null) return;
+          void editor.exportPlan(activePlan).then((file) => {
+            if (file) {
+              downloadBlob(
+                file.fileName,
+                new Blob([file.bytes.slice()], { type: "application/zip" }),
+              );
+            }
+          });
+          return;
+        }
         default: {
           const unhandled: never = id;
           throw new Error(`unhandled file command ${String(unhandled)}`);
@@ -162,6 +179,18 @@ export function useFileCommands(
     void file
       .arrayBuffer()
       .then((buffer) => editor.addToWorld({ name: file.name, bytes: new Uint8Array(buffer) }))
+      .finally(() => {
+        input.value = "";
+      });
+  };
+
+  const onOpenPlan = (event: ChangeEvent<HTMLInputElement>): void => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    void file
+      .arrayBuffer()
+      .then((buffer) => editor.openPlan({ name: file.name, bytes: new Uint8Array(buffer) }))
       .finally(() => {
         input.value = "";
       });
@@ -212,6 +241,14 @@ export function useFileCommands(
         accept=".zip,application/zip"
         aria-label="Add a world or plan file to this world (.brr.zip, .brrplan.zip)"
         onChange={onAdd}
+      />
+      <input
+        ref={planInput}
+        className="world-import"
+        type="file"
+        accept=".zip,application/zip"
+        aria-label="Open a .brrplan.zip plan file"
+        onChange={onOpenPlan}
       />
       {worlds !== null && (
         <WorldsDialog editor={editor} snapshot={snapshot} focus={worlds} onClose={closeDialog} />
