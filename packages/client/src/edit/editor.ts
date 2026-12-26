@@ -3289,6 +3289,17 @@ const FOLDER_DROPPED =
 
 interface CancellableImport {
   cancelled: boolean;
+  stop?: () => void;
+}
+
+interface LayoutImportBatch extends CancellableImport {
+  readonly stopped: Promise<never>;
+}
+
+async function layoutWait<T>(batch: LayoutImportBatch, work: PromiseLike<T> | T): Promise<T> {
+  const result = await Promise.race([work, batch.stopped]);
+  if (batch.cancelled) throw new ImportCancelled();
+  return result;
 }
 
 interface ImportBatch extends CancellableImport {
@@ -5252,7 +5263,6 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly searchModels = new Map<number, PlacedModel>();
   private readonly importsInFlight = new Map<string, Promise<ModelFileOutcome>>();
   private layoutFiles: ImportFileTally | null = null;
-  private layoutBatch: CancellableImport | null = null;
   private readonly connected = new Map<string, Connected>();
   private groupTrack: GroupTrack | null = null;
   private readonly groupJoinPoses = new CandidatePoses();
@@ -8442,7 +8452,10 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.importBatches.size === 0 || this.state.modelImport?.status !== "importing") {
       return false;
     }
-    for (const batch of this.importBatches) batch.cancelled = true;
+    for (const batch of this.importBatches) {
+      batch.cancelled = true;
+      batch.stop?.();
+    }
     this.catalog.cancelImports();
     return true;
   }
@@ -8690,8 +8703,8 @@ export class Editor implements IEditor, IEditedWorld {
       restTie: null,
     } as const;
     try {
-      return await this.countingFiles({ ...layout, status: "importing", reason: null }, () =>
-        this.layOutFile(file, layout),
+      return await this.countingFiles({ ...layout, status: "importing", reason: null }, (batch) =>
+        this.layOutFile(file, layout, batch),
       );
     } catch (error) {
       if (!(error instanceof ImportCancelled)) throw error;
@@ -8699,30 +8712,32 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
-  private async countingFiles<T>(importing: ModelImportView, work: () => Promise<T>): Promise<T> {
+  private async countingFiles<T>(
+    importing: ModelImportView,
+    work: (batch: LayoutImportBatch) => Promise<T>,
+  ): Promise<T> {
     let shown = importing;
     this.update({ modelImport: shown });
     const outer = this.layoutFiles;
-    const outerBatch = this.layoutBatch;
-    const batch: CancellableImport = { cancelled: false };
+    const { promise: stopped, reject } = Promise.withResolvers<never>();
+    stopped.catch(() => undefined);
+    const batch: LayoutImportBatch = {
+      cancelled: false,
+      stopped,
+      stop: () => reject(new ImportCancelled()),
+    };
     this.layoutFiles = new ImportFileTally((progress) => {
       if (this.state.modelImport !== shown) return;
       shown = { ...importing, progress };
       this.update({ modelImport: shown });
     });
-    this.layoutBatch = batch;
     this.importBatches.add(batch);
     try {
-      return await work();
+      return await work(batch);
     } finally {
       this.layoutFiles = outer;
-      this.layoutBatch = outerBatch;
       this.importBatches.delete(batch);
     }
-  }
-
-  private stopCancelledLayout(): void {
-    if (this.layoutBatch?.cancelled === true) throw new ImportCancelled();
   }
 
   private layoutCancelled(action: OutcomeAction): false {
@@ -8734,39 +8749,42 @@ export class Editor implements IEditor, IEditedWorld {
   private async layOutFile(
     file: ModelFileInput,
     layout: Omit<ModelImportView, "status" | "reason">,
+    batch: LayoutImportBatch,
   ): Promise<boolean> {
     const action = layoutAction(file.name);
-    const read = await this.catalog.layoutParts(file.name, file.bytes).then(
+    const read = await layoutWait(batch, this.catalog.layoutParts(file.name, file.bytes)).then(
       (parts) => ({ parts, refused: null }),
       (error: unknown) => ({
         parts: [],
         refused: reasonOfError(error) ?? explained(errorText(error)),
       }),
     );
-    this.stopCancelledLayout();
+    if (batch.cancelled) throw new ImportCancelled();
     if (read.refused !== null) {
       const told = reportRefused(this.outcomes, action, read.refused, "document");
       const reason = reasonText(read.refused);
       this.update({ modelImport: { ...layout, status: "refused", reason, outcome: told } });
       return false;
     }
-    const omr = await derivedOmrSource(
-      { sha256: await contentSha256(file.bytes), name: file.name, bytes: file.bytes },
-      await this.catalog.pinnedOmrErrata(),
+    const sha256 = await layoutWait(batch, contentSha256(file.bytes));
+    const errata = await layoutWait(batch, this.catalog.pinnedOmrErrata());
+    const omr = await layoutWait(
+      batch,
+      derivedOmrSource({ sha256, name: file.name, bytes: file.bytes }, errata),
     );
     const candidates: LayoutCandidate[] = [];
     for (const part of read.parts) {
       candidates.push({ part, plain: await this.layoutPiece(part, omr), framed: null });
-      this.stopCancelledLayout();
+      if (batch.cancelled) throw new ImportCancelled();
     }
-    const frames = await this.layoutFrames(candidates, omr).then(
+    const frames = await this.layoutFrames(candidates, omr, batch).then(
       (decided) => ({ decided, refused: null }),
       (error: unknown) => ({
         decided: null,
         refused: reasonOfError(error) ?? explained(errorText(error)),
       }),
     );
-    this.stopCancelledLayout();
+    if (batch.cancelled) throw new ImportCancelled();
     if (frames.refused !== null) {
       const told = reportRefused(this.outcomes, action, frames.refused, "document");
       const reason = reasonText(frames.refused);
@@ -8853,9 +8871,9 @@ export class Editor implements IEditor, IEditedWorld {
       restTie: null,
     } as const;
     const importing = { ...shown, status: "importing", reason: null } as const;
-    const opened = await this.countingFiles(importing, () => this.openedBlueBrick(file)).catch(
-      (error: unknown) => (error instanceof ImportCancelled ? error : errorText(error)),
-    );
+    const opened = await this.countingFiles(importing, (batch) =>
+      this.openedBlueBrick(file, batch),
+    ).catch((error: unknown) => (error instanceof ImportCancelled ? error : errorText(error)));
     const action = blueBrickAction(file.name);
     if (opened instanceof ImportCancelled) return this.layoutCancelled(action);
     if (typeof opened === "string") {
@@ -8881,15 +8899,20 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
-  private async openedBlueBrick(file: ModelFileInput): Promise<{ readonly reason: string | null }> {
-    const layout = await this.catalog.blueBrickLayout(file.bytes);
-    this.stopCancelledLayout();
+  private async openedBlueBrick(
+    file: ModelFileInput,
+    batch: LayoutImportBatch,
+  ): Promise<{ readonly reason: string | null }> {
+    const layout = await layoutWait(batch, this.catalog.blueBrickLayout(file.bytes));
+    if (batch.cancelled) throw new ImportCancelled();
     if (layout.parts.length + layout.track.length === 0) throw new Error(NOTHING_DRAWN);
-    await this.refuseBlueBrickAhead(file, layout).catch((error: unknown) => {
-      this.stopCancelledLayout();
-      throw error;
-    });
-    this.stopCancelledLayout();
+    await layoutWait(batch, this.refuseBlueBrickAhead(file, layout, batch)).catch(
+      (error: unknown) => {
+        if (batch.cancelled) throw new ImportCancelled();
+        throw error;
+      },
+    );
+    if (batch.cancelled) throw new ImportCancelled();
     const stem = file.name.replace(BLUEBRICK_MAP_FILE, "");
     const name = this.worldNameIssue(stem) === null ? stem : "";
     const left = this.state.world?.id ?? null;
@@ -8898,7 +8921,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const made = this.state.world?.id ?? null;
     try {
-      return await this.landedBlueBrick(file, layout);
+      return await this.landedBlueBrick(file, layout, batch);
     } catch (error: unknown) {
       if (this.state.world?.id === made) await this.backToWorld(left, made);
       throw error;
@@ -8910,7 +8933,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (await this.openWorld(left)) await this.deleteWorld(made);
   }
 
-  private async refuseBlueBrickAhead(file: ModelFileInput, layout: BlueBrickLayout): Promise<void> {
+  private async refuseBlueBrickAhead(
+    file: ModelFileInput,
+    layout: BlueBrickLayout,
+    batch: LayoutImportBatch,
+  ): Promise<void> {
     const siteOf = new Map(layout.sites.map((site) => [brickKey(site.brick), site]));
     const tooFar = (brick: BlueBrickBrickRef): never => {
       throw new Error(blueBrickTooFar(siteOf.get(brickKey(brick))?.drawnAs ?? "a brick"));
@@ -8932,14 +8959,19 @@ export class Editor implements IEditor, IEditedWorld {
     for (const { brick, entry } of layout.parts) {
       const key = brickKey(brick);
       if (laysTrack && !siteOf.get(key)?.beyondReach) continue;
-      if (!targets.has(entry)) targets.set(entry, await this.blueBrickPreflight(layout, entry));
+      if (batch.cancelled) throw new ImportCancelled();
+      if (!targets.has(entry))
+        targets.set(entry, await layoutWait(batch, this.blueBrickPreflight(layout, entry)));
       const placeable = targets.get(entry);
       if (!placeable) continue;
       placeableOf.set(key, placeable);
       planning.push({ brick, plan: framedPlan(placeable) });
     }
+    if (batch.cancelled) throw new ImportCancelled();
     const placed =
-      planning.length === 0 ? null : await this.catalog.blueBrickParts(file.bytes, planning);
+      planning.length === 0
+        ? null
+        : await layoutWait(batch, this.catalog.blueBrickParts(file.bytes, planning));
     for (const placement of placed?.placements ?? []) {
       const key = brickKey(placement.brick);
       const placeable = placeableOf.get(key);
@@ -8972,9 +9004,12 @@ export class Editor implements IEditor, IEditedWorld {
   private async landedBlueBrick(
     file: ModelFileInput,
     layout: BlueBrickLayout,
+    batch: LayoutImportBatch,
   ): Promise<{ readonly reason: string | null }> {
     const madeWorld = this.worldsLoaded;
-    const { group, reason, leftOut } = await this.blueBrickGroup(file, layout);
+    if (batch.cancelled) throw new ImportCancelled();
+    const { group, reason, leftOut } = await this.blueBrickGroup(file, layout, batch);
+    if (batch.cancelled) throw new ImportCancelled();
     if (this.worldsLoaded !== madeWorld) throw new Error(ANOTHER_WORLD_OPENED);
     for (const { placeable } of group.models) this.requestMeshes(placeable);
     const placement = this.placeGroup(
@@ -9004,6 +9039,7 @@ export class Editor implements IEditor, IEditedWorld {
   private async blueBrickGroup(
     file: ModelFileInput,
     layout: BlueBrickLayout,
+    batch: LayoutImportBatch,
   ): Promise<{
     readonly group: HeldGroup;
     readonly reason: string | null;
@@ -9011,8 +9047,8 @@ export class Editor implements IEditor, IEditedWorld {
   }> {
     const targets = new Map<number, BlueBrickTarget | BlueBrickOmission>();
     for (const { entry } of layout.parts) {
-      if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry));
-      this.stopCancelledLayout();
+      if (!targets.has(entry)) targets.set(entry, await this.blueBrickTarget(layout, entry, batch));
+      if (batch.cancelled) throw new ImportCancelled();
     }
     const leftOut: BlueBrickLeftOut[] = layout.sites.flatMap(({ brick, entry }) => {
       const outcome = layout.mapping[entry]?.outcome;
@@ -9028,11 +9064,14 @@ export class Editor implements IEditor, IEditedWorld {
       if ("placeable" in target) placing.push({ brick, target });
       else leftOut.push({ ...target, brick });
     }
-    const placed = await this.catalog.blueBrickParts(
-      file.bytes,
-      placing.map(({ brick, target }) => ({ brick, plan: framedPlan(target.placeable) })),
+    const placed = await layoutWait(
+      batch,
+      this.catalog.blueBrickParts(
+        file.bytes,
+        placing.map(({ brick, target }) => ({ brick, plan: framedPlan(target.placeable) })),
+      ),
     );
-    this.stopCancelledLayout();
+    if (batch.cancelled) throw new ImportCancelled();
     const entryOf = new Map(layout.parts.map(({ brick, entry }) => [brickKey(brick), entry]));
     for (const issue of placed.issues) {
       if (issue.kind !== "notQuarterTurn") continue;
@@ -9148,26 +9187,28 @@ export class Editor implements IEditor, IEditedWorld {
     return { pieces, pieceLayers };
   }
 
-  private async catalogTarget(refId: number): Promise<BlueBrickTarget> {
-    const placeable = await this.catalog.merged(await this.catalog.load(refId));
-    await this.connectorTables.load(placeable);
+  private async catalogTarget(refId: number, batch: LayoutImportBatch): Promise<BlueBrickTarget> {
+    const loaded = await layoutWait(batch, this.catalog.load(refId));
+    const placeable = await layoutWait(batch, this.catalog.merged(loaded));
+    await layoutWait(batch, this.connectorTables.load(placeable));
     return { refId, placeable };
   }
 
   private async blueBrickTarget(
     layout: BlueBrickLayout,
     entry: number,
+    batch: LayoutImportBatch,
   ): Promise<BlueBrickTarget | BlueBrickOmission> {
     const outcome = layout.mapping[entry]?.outcome;
     if (outcome?.kind === "model") {
       const refId = this.catalog.itemRefId(`omr:${outcome.model}`);
       if (refId === null) throw new Error(`OMR set ${outcome.model} isn't in the catalog`);
-      return this.catalogTarget(refId);
+      return this.catalogTarget(refId, batch);
     }
     if (outcome?.kind !== "part") return { kind: "unmapped", entry };
     const ref = `ldraw:${outcome.part}`;
     const palette = this.catalog.resolveRef(ref, outcome.color);
-    if (palette) return this.catalogTarget(palette.refId);
+    if (palette) return this.catalogTarget(palette.refId, batch);
     const colorName = this.catalog.colorName(outcome.color);
     if (this.catalog.offersPart(ref)) return { kind: "colorNotOffered", entry, colorName };
     const added = await this.session.addModelFile(
@@ -9179,7 +9220,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.layoutFiles?.piece(),
     );
     if (added.kind === "refused") return { kind: "refused", entry, reason: added.reason };
-    await this.studsLanding.get(added.item);
+    await layoutWait(batch, this.studsLanding.get(added.item));
     const refId = this.catalog.itemRefId(added.item);
     if (refId === null) throw new Error(`${added.item} isn't in the catalog`);
     return { refId, placeable: this.placeableAt(refId) };
@@ -9212,8 +9253,12 @@ export class Editor implements IEditor, IEditedWorld {
   private async layoutFrames(
     candidates: ReadonlyArray<LayoutCandidate>,
     omr: string | null,
+    batch: LayoutImportBatch,
   ): Promise<LayoutFrames> {
-    let decided = await this.catalog.layoutFrames(candidates.map(layoutFrameInput));
+    let decided = await layoutWait(
+      batch,
+      this.catalog.layoutFrames(candidates.map(layoutFrameInput)),
+    );
     for (let round = 0; round < LAYOUT_FRAME_ROUNDS; round++) {
       const wanted = wrappersWanted(decided);
       if (wanted.length === 0) break;
@@ -9231,7 +9276,7 @@ export class Editor implements IEditor, IEditedWorld {
                 (!("reason" in other.plain) && other.plain.item === own)),
           );
           const replaced = shared ? undefined : own;
-          this.stopCancelledLayout();
+          if (batch.cancelled) throw new ImportCancelled();
           candidate.framed = await this.framedLayoutPiece(
             candidate.part,
             member.text,
@@ -9241,10 +9286,13 @@ export class Editor implements IEditor, IEditedWorld {
           );
         }
       }
-      this.stopCancelledLayout();
-      decided = await this.catalog.layoutFrames(candidates.map(layoutFrameInput));
+      if (batch.cancelled) throw new ImportCancelled();
+      decided = await layoutWait(
+        batch,
+        this.catalog.layoutFrames(candidates.map(layoutFrameInput)),
+      );
     }
-    this.stopCancelledLayout();
+    if (batch.cancelled) throw new ImportCancelled();
     for (const [index, candidate] of candidates.entries()) {
       const member = decided.members[index];
       const chosen = member === undefined ? null : chosenPiece(candidate, member);
