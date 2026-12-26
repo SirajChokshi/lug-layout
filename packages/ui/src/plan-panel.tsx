@@ -1115,11 +1115,19 @@ type IssueEntry =
   | { readonly kind: "single"; readonly issue: PlanIssue }
   | { readonly kind: "group"; readonly group: IssueGroup; readonly issues: PlanIssue[] };
 
+const OFF_THE_TABLES: IssueGroup = {
+  id: "off-the-tables",
+  label: "Entirely off the tables",
+  order: 0,
+};
+
 function issueEntries(issues: ReadonlyArray<PlanIssue>): ReadonlyArray<IssueEntry> {
   const singles: IssueEntry[] = [];
   const groups = new Map<string, { readonly group: IssueGroup; readonly issues: PlanIssue[] }>();
+  const severalOffTheTables = issues.filter((issue) => issue.entirelyOffTables).length > 1;
   for (const issue of issues) {
-    const { group } = issue;
+    const group =
+      issue.group ?? (severalOffTheTables && issue.entirelyOffTables ? OFF_THE_TABLES : undefined);
     if (group === undefined) {
       singles.push({ kind: "single", issue });
       continue;

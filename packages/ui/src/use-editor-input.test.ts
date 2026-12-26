@@ -354,6 +354,37 @@ describe("editor keys and focused controls", () => {
     });
   });
 
+  it("sends Ctrl+Z and Ctrl+Shift+Z from a field nobody has typed in since it took focus to the layout's undo and redo, as after Tab leaves a typed table size, and leaves them to a field being typed in or a field of a dialog", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    render(createElement(Layout, { made }, CONTROLS));
+    const asked = (target: HTMLElement, init: KeyboardEventInit = {}): string[] => {
+      const before = made.outcomes.recent().length;
+      press(target, "z", { ctrlKey: true, ...init });
+      return made.outcomes
+        .recent()
+        .slice(before)
+        .map((entry) => entry.action.name);
+    };
+    const field = byRole("textbox", "X studs");
+    field.focus();
+    const untouched = [...asked(field), ...asked(field, { shiftKey: true })];
+    await user.type(field, "4");
+    const typedIn = asked(field);
+    const find = byRole("searchbox", "Find a part");
+    find.focus();
+    const inDialog = asked(find);
+    field.focus();
+    const focusedAgain = asked(field);
+
+    expect({ untouched, typedIn, inDialog, focusedAgain }).toEqual({
+      untouched: ["Undo", "Redo"],
+      typedIn: [],
+      inDialog: [],
+      focusedAgain: ["Undo"],
+    });
+  });
+
   it("hands the keys back to the layout when Enter or Escape leaves a field, but never out of a dialog", async () => {
     const user = userEvent.setup();
     render(createElement(Layout, null, CONTROLS));
