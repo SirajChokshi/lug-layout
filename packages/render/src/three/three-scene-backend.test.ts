@@ -83,6 +83,8 @@ import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
 import { ChunkCullingPipeline } from "./chunk-culling.ts";
+import type { VehicleGroup } from "./drawn-parts.ts";
+import type { StillShadowNode } from "./still-shadow-node.ts";
 import type { LookPipeline } from "./look-pipeline.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { KEPT_GENERATIONS } from "./retired-rows.ts";
@@ -2721,6 +2723,76 @@ it("redraws the shadow map only when what casts, a tier, the render origin or th
     turnedOn: true,
     turnedOffAgain: false,
     turnedOnUnchanged: false,
+  });
+});
+
+interface ShadowDraw {
+  readonly stillAgain: boolean;
+  readonly movingVehicles: ReadonlyArray<number>;
+}
+
+it("draws again only the shadows of vehicles that move, and the still casters again only when one of them changes, starts moving or has stopped by the next such change", () => {
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend } = shadowed;
+  const vehicles: Map<number, { group: VehicleGroup }> = backend["vehicles"];
+  const drawNext = vi.spyOn<StillShadowNode, "drawNext">(backend["sunShadow"], "drawNext");
+  const drawn = (): ShadowDraw | null => {
+    drawNext.mockClear();
+    if (!shadowMapRedrawn(shadowed)) return null;
+    const [stillAgain = false, vehiclesMove = false] = drawNext.mock.lastCall ?? [];
+    const movingVehicles = [...vehicles].flatMap(([id, { group }]) => (group.moves ? [id] : []));
+    if (vehiclesMove !== movingVehicles.length > 0) throw new Error("moving vehicles miscounted");
+    return { stillAgain, movingVehicles };
+  };
+  const place = (vehicle: number, x: number) => backend.setVehiclePose(vehicle, x, 0, 320, 0);
+  const addVehicle = (vehicle: number, x: number) => {
+    backend.setVehicle(vehicle, chunkOf(0));
+    place(vehicle, x);
+  };
+  showView(backend, ...TOWN_VIEW);
+  addVehicle(0, 100);
+  addVehicle(1, 900);
+  drawn();
+  backend.setChunk(9, { ...chunkOf(0), originX: 2 * CHUNK_LDU, originZ: CHUNK_LDU });
+  const placed = drawn();
+  place(0, 110);
+  const sets = drawn();
+  place(0, 120);
+  const runs = drawn();
+  const waits = drawn();
+  place(0, 130);
+  place(1, 910);
+  const bothRun = drawn();
+  place(0, 140);
+  const secondStops = drawn();
+  backend.deleteVehicle(1);
+  const secondLeaves = drawn();
+  place(0, 150);
+  backend.setChunk(9, { ...chunkOf(0), originX: 3 * CHUNK_LDU, originZ: CHUNK_LDU });
+  const placedMeanwhile = drawn();
+  backend.deleteChunk(9);
+  const placedAtRest = drawn();
+
+  expect({
+    placed,
+    sets,
+    runs,
+    waits,
+    bothRun,
+    secondStops,
+    secondLeaves,
+    placedMeanwhile,
+    placedAtRest,
+  }).toEqual({
+    placed: { stillAgain: true, movingVehicles: [] },
+    sets: { stillAgain: true, movingVehicles: [0] },
+    runs: { stillAgain: false, movingVehicles: [0] },
+    waits: null,
+    bothRun: { stillAgain: true, movingVehicles: [0, 1] },
+    secondStops: { stillAgain: false, movingVehicles: [0, 1] },
+    secondLeaves: { stillAgain: false, movingVehicles: [0] },
+    placedMeanwhile: { stillAgain: true, movingVehicles: [0] },
+    placedAtRest: { stillAgain: true, movingVehicles: [] },
   });
 });
 
