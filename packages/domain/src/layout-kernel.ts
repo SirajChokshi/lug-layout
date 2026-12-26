@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 83;
+export const LAYOUT_PROTOCOL = 84;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -288,6 +288,7 @@ export interface TilingInput {
   readonly excluded: ArrayLike<number>;
   readonly limit: number;
   readonly tops?: TilingTops;
+  readonly footing?: ArrayLike<number>;
 }
 
 export interface TilingCover {
@@ -7173,7 +7174,7 @@ export class LayoutKernel {
   }
 
   tilingFill(input: TilingInput, into: TilingCover): void {
-    const { held, regions, blocked, plates, excluded, limit, tops } = input;
+    const { held, regions, blocked, plates, excluded, limit, tops, footing } = input;
     const regionCount = regions.length / TILING_BOX_WORDS;
     const blockedCount = blocked.length / TILING_BOX_WORDS;
     const plateCount = plates.length / TILING_PLATE_WORDS;
@@ -7202,6 +7203,12 @@ export class LayoutKernel {
     for (const list of [held, regions, blocked, plates, excluded, extra]) {
       for (let i = 0; i < list.length; i++) words[w++] = list[i] ?? 0;
     }
+    const footingCount = footing?.length ?? 0;
+    if (footing && footingCount > 0) {
+      const floatsAt = this.stageFloats(footingCount);
+      const floats = this.floatView;
+      for (let i = 0; i < footingCount; i++) floats[floatsAt + i] = footing[i] ?? 0;
+    }
     const count = this.roads(
       this.exports.brr_layout_tiling_fill(
         regionCount,
@@ -7209,6 +7216,7 @@ export class LayoutKernel {
         plateCount,
         excludedCount,
         limit,
+        footingCount,
       ),
     );
     const out = this.outSignedWords();

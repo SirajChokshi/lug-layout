@@ -1789,6 +1789,7 @@ export class LayoutLink {
           existing: Array.from(input.tops.existing),
         }
       : undefined;
+    const footing = input.footing ? Float64Array.from(input.footing) : undefined;
     const copy: TilingInput = {
       held: Int32Array.from(input.held),
       regions: Int32Array.from(input.regions),
@@ -1797,10 +1798,11 @@ export class LayoutLink {
       excluded: Int32Array.from(input.excluded),
       limit: input.limit,
       ...(tops ? { tops } : {}),
+      ...(footing ? { footing } : {}),
     };
     const key = `tiling:${[copy.held, copy.regions, copy.blocked, copy.plates, copy.excluded]
       .map((list) => Array.from(list).join(","))
-      .join("|")}:${copy.limit}:${tops ? JSON.stringify(tops) : ""}`;
+      .join("|")}:${copy.limit}:${tops ? JSON.stringify(tops) : ""}${footing ? `:${footing.join(",")}` : ""}`;
     const answer = this.editorQuery(key, (ticket) => ({ op: "tilingFill", ticket, input: copy }));
     if (answer.op !== "tilingFill") return;
     into.bare = answer.bare;
