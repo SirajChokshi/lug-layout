@@ -170,7 +170,7 @@ function hover(
   };
 }
 
-const FILL: FillView = { wanted: 4, refused: 0, alreadyThere: 0, overLimit: false };
+const FILL: FillView = { wanted: 4, refused: 0, alreadyThere: 0, replaces: 0, overLimit: false };
 
 const HIT: HoverRefusalHit = {
   placed: model("Market Street", 0),
@@ -310,6 +310,20 @@ it.each([
     },
     tone: "fits",
     lines: ["Finding pins to join custom-modular-holes"],
+  },
+  {
+    name: "empty pin holes flush with one neighbour's that no pin fits while another's pins are still loading, which counts no joints",
+    placement: {
+      bridges: [
+        { pin: null, holes: 1, partners: [PINNED], waiting: false },
+        { pin: null, holes: 2, partners: [HOLED], waiting: true },
+      ],
+    },
+    tone: "fits",
+    lines: [
+      "Pin holes line up with custom-modular-pinned, but no pin fits",
+      "Finding pins to join custom-modular-holes",
+    ],
   },
   {
     name: "a pose resting 4 plates up on a neighbour with neither a mate nor a pin, which stands loose there",
@@ -538,7 +552,9 @@ function shortfall(fields: Partial<SeamShortfall>): SeamShortfall {
     partner: PINNED,
     pinsMet: 0,
     pinPlaces: 0,
+    endsJoined: 0,
     endsMissed: 0,
+    missSource: "near",
     missAlongLdu: 0,
     missAsideLdu: 0,
     missPlates: 0,
@@ -551,14 +567,25 @@ it("grades a held model whose pins meet only some of a neighbour's pin places, o
     mates: [mate(TECHNIC_HOLE, [FRICTION_PIN], 1, [PINNED])],
     seam: [shortfall({ pinsMet: 1, pinPlaces: 2 })],
   });
+  const onlyPlace = hover({ seam: [shortfall({ pinPlaces: 1 })] });
   const aside = hover({
     trackEnds: 2,
     trackJoins: 0,
     seam: [shortfall({ endsMissed: 1, missAsideLdu: 20, missPlates: 1 })],
   });
-  const short = hover({ trackEnds: 2, trackJoins: 0, trackMiss: END_SHORT });
+  const short = hover({ trackEnds: 2, trackJoins: 0, trackMiss: [END_SHORT] });
 
-  expect({ partly: graded(partly), aside: graded(aside), short: graded(short) }).toEqual({
+  expect({
+    partly: graded(partly),
+    onlyPlace: graded(onlyPlace),
+    aside: graded(aside),
+    short: graded(short),
+  }).toEqual({
+    onlyPlace: {
+      tone: "warns",
+      lines: ["Pins meet at 0 of 1 place along custom-modular-pinned"],
+      ghost: "warns",
+    },
     partly: {
       tone: "warns",
       lines: [
@@ -582,6 +609,71 @@ it("grades a held model whose pins meet only some of a neighbour's pin places, o
         "its track stops 1 stud short of the end of the Train Track 6 Studs Wide Straight it faces",
       ],
       ghost: "warns",
+    },
+  });
+});
+
+it("shows a pinned neighbour's far track miss beside the near miss already shown, and doesn't repeat a miss the near search found", () => {
+  const corner = model("my-mils-corner.ldr", 640);
+  const view = hover({
+    trackEnds: 3,
+    trackJoins: 0,
+    trackMiss: [END_SHORT],
+    seam: [
+      shortfall({ partner: null, endsMissed: 1, missAlongLdu: 20, missSource: "near" }),
+      shortfall({
+        partner: corner,
+        endsMissed: 1,
+        missAsideLdu: 180,
+        missPlates: 4,
+        missSource: "pinned",
+      }),
+    ],
+  });
+
+  expect(graded(view)).toEqual({
+    tone: "warns",
+    lines: [
+      "track joins at 0 of 3 ends",
+      "its track stops 1 stud short of the end of the Train Track 6 Studs Wide Straight it faces",
+      "its track misses my-mils-corner.ldr's track by 9 studs aside and 4 plates lower",
+    ],
+    ghost: "warns",
+  });
+});
+
+function trackNames(seam: ReadonlyArray<SeamShortfall>, trackJoins: number) {
+  return graded(hover({ trackEnds: 4, trackJoins, seam }));
+}
+
+it("names what a held model's joined track ends meet: one neighbour once however many copies of its file it joins, and each of several with its share", () => {
+  const straight = model("my-mils-straight.ldr", 640);
+  const straightCopy = model("my-mils-straight.ldr", -640);
+  expect({
+    several: trackNames(
+      [
+        shortfall({ partner: null, endsJoined: 2 }),
+        shortfall({ partner: straight, endsJoined: 1 }),
+      ],
+      3,
+    ),
+    oneFile: trackNames(
+      [
+        shortfall({ partner: straight, endsJoined: 1 }),
+        shortfall({ partner: straightCopy, endsJoined: 1 }),
+      ],
+      2,
+    ),
+  }).toEqual({
+    several: {
+      tone: "mates",
+      lines: ["track joins at 3 of 4 ends · the laid track (2), my-mils-straight.ldr (1)"],
+      ghost: "mates",
+    },
+    oneFile: {
+      tone: "mates",
+      lines: ["track joins at 2 of 4 ends · my-mils-straight.ldr"],
+      ghost: "mates",
     },
   });
 });
@@ -628,13 +720,32 @@ it("reads an unsettled assist hover or a wait on part shapes as neutral, never a
 it("outlines what is in the way only on a refused ghost, never on one that fits or is still finding a fit", () => {
   const blocker = { minX: 0, minY: 0, minZ: 0, maxX: 640, maxY: 8, maxZ: 640 };
   const outlined = (view: PlacementView) => ghostVerdict(view, [blocker])?.blockers;
+  const refusedGroup = (settled: boolean): PlacementView => ({
+    ...holdingGroup(null),
+    gesture: {
+      kind: "move",
+      refusal: "Overlaps Market Street",
+      placement: hover({ accepted: false, hit: HIT, settled }).hover?.placement ?? null,
+      leaves: [],
+    },
+  });
   expect({
     refused: outlined(hover({ accepted: false, hit: HIT })),
     finding: outlined(hover({ accepted: false, hit: HIT, settled: false })),
     fits: outlined(hover({})),
     group: outlined(holdingGroup("brick-2x4: overlaps 10014-1 Caboose (2001)")),
     groupLands: outlined(holdingGroup(null)),
-  }).toEqual({ refused: [blocker], finding: [], fits: [], group: [blocker], groupLands: [] });
+    groupFinding: outlined(refusedGroup(false)),
+    groupRefused: outlined(refusedGroup(true)),
+  }).toEqual({
+    refused: [blocker],
+    finding: [],
+    fits: [],
+    group: [blocker],
+    groupLands: [],
+    groupFinding: [],
+    groupRefused: [blocker],
+  });
 });
 
 it("changes nothing when the turn probe settles without finding a snapping turn", () => {
@@ -741,4 +852,70 @@ it("says the street side's facing while the held model is refused too, after the
   };
 
   expect(read(facing).lines).toEqual(["Overlaps Market Street", "Street side faces away from you"]);
+});
+
+type RoadPartner = NonNullable<PlacementView["snap"]>["partners"][number];
+
+const FLUSH_PLATE: RoadPartner = {
+  item: "ldraw:3811@2",
+  continues: 0,
+  level: 0,
+  mismatched: 0,
+  ends: 0,
+  stepped: 2,
+  stepPlates: null,
+};
+
+function besidePlate(
+  placement: Partial<PlacementHover>,
+  partner: RoadPartner = FLUSH_PLATE,
+): PlacementView {
+  return hover(placement, {
+    snap: { partners: [partner] },
+    catalog: [{ id: "ldraw:3811@2", label: "3811 32×32" }],
+  });
+}
+
+function ridingRails(
+  placement: Partial<PlacementHover>,
+  rails: { refusal?: string; waiting?: string; couples?: { end: "front" | "rear"; train: string } },
+  partner: RoadPartner = FLUSH_PLATE,
+): PlacementView {
+  const held = besidePlate(placement, partner);
+  return {
+    ...held,
+    hover: held.hover && {
+      ...held.hover,
+      onRails: true,
+      refusal: rails.refusal ?? null,
+      waiting: rails.waiting ?? null,
+      couples: rails.couples ?? null,
+    },
+  };
+}
+
+it("says the rails answer for a held thing that rides the rails, never a road or plate-edge remark about what lies under the track", () => {
+  const tooLong = "Maersk train is longer than this loop of track.";
+
+  expect(read(besidePlate({})).lines).toEqual(["Flush with 3811 32×32 along 2 studs, at a step"]);
+  expect(read(ridingRails({}, {}))).toMatchObject({ tone: "fits", lines: ["On the rails"] });
+  expect(read(ridingRails({}, {}, MISMATCHED_ROAD))).toMatchObject({
+    tone: "fits",
+    lines: ["On the rails"],
+    ghost: { tone: "fits" },
+  });
+  expect(read(ridingRails({}, { couples: { end: "rear", train: "Train 1" } })).lines).toEqual([
+    "On the rails, couples behind Train 1",
+  ]);
+  expect(read(ridingRails({ accepted: false, hit: HIT }, {}))).toMatchObject({
+    tone: "fits",
+    lines: ["On the rails"],
+    ghost: { tone: "fits", hit: null },
+  });
+  expect(read(ridingRails({}, { refusal: tooLong }))).toMatchObject({
+    tone: "refused",
+    lines: [tooLong],
+    ghost: { tone: "refused" },
+  });
+  expect(read(ridingRails({}, { waiting: "Reading the track" })).tone).toBe("waiting");
 });

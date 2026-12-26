@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LdrawLibrary } from "../ldraw/library.ts";
@@ -26,10 +27,36 @@ export function rootsOf(library: LdrawLibrary): ReadonlyArray<string> {
   return library.roots.map((root) => resolve(root));
 }
 
+let measuredRails: ReadonlyArray<unknown> | null = null;
+
+export function measuredRailBands(): ReadonlyArray<unknown> {
+  if (measuredRails === null) {
+    const geometry = JSON.parse(
+      readFileSync(join(REPO_ROOT, "docs", "verified-facts", "geometry.json"), "utf8"),
+    ) as { rails?: ReadonlyArray<{ part: string; railHeads: unknown }> };
+    measuredRails = (geometry.rails ?? []).map((rail) => ({
+      part: rail.part,
+      railHeads: rail.railHeads,
+    }));
+  }
+  return measuredRails;
+}
+
+export function withMeasuredRails(request: object): object {
+  const asked = request as { op?: string; rails?: unknown };
+  const jointed = ["ends", "gate-candidates", "library-survey", "catalog", "import-pieces"];
+  if (!jointed.includes(asked.op ?? "")) return request;
+  return {
+    ...request,
+    ...(asked.rails === undefined ? { rails: measuredRailBands() } : {}),
+    officialSubplacementIdentification: true,
+  };
+}
+
 export function nativeTrack(request: object): unknown {
   buildTrackGeometry();
   const result = spawnSync(BINARY, [], {
-    input: JSON.stringify(request),
+    input: JSON.stringify(withMeasuredRails(request)),
     encoding: "utf8",
     maxBuffer: OUTPUT_LIMIT,
   });

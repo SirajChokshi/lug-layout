@@ -31,6 +31,7 @@ import {
   IndexedDbWorldRepository,
   WORLD_DATABASE_VERSION,
   WorldNotStored,
+  WorldSavedElsewhere,
   worldDatabaseName,
 } from "./world-repository.ts";
 import { deleteDatabase, openDatabase, requestResult, transactionDone } from "./indexed-db.ts";
@@ -298,6 +299,40 @@ function repositoryOn(factory: IDBFactory) {
   return container.get(WORLD_REPOSITORY);
 }
 
+it("lets a world be saved again after a delete stopped before removing it, and finishes one that was already recorded as deleted", async () => {
+  const factory = new IDBFactory();
+  const deleting = repositoryOn(factory);
+  const unmarked = await deleting.create(HEADER, [], []);
+  const world = await openDatabase(
+    factory,
+    worldDatabaseName(unmarked.id),
+    [{ name: "manifest" }, { name: "shards" }, { name: "sheet-sets" }],
+    WORLD_DATABASE_VERSION,
+  );
+  const transaction = world.transaction("manifest", "readwrite");
+  transaction.objectStore("manifest").put(true, "removing");
+  await transactionDone(transaction);
+  world.close();
+  const later = repositoryOn(factory);
+  const reopened = await later.read(unmarked.id);
+  await later.save(unmarked.id, {
+    header: { ...HEADER, name: "kept" },
+    put: [],
+    drop: [],
+    ...NO_NOTES,
+  });
+  const recorded = await deleting.create(HEADER, [], []);
+  await deleting.tombstone(recorded.id);
+  const afterRemoval = await repositoryOn(factory).read(recorded.id);
+  const saved = await later.read(unmarked.id);
+  expect({
+    reopened: reopened.ok,
+    saved: saved.ok ? saved.value.manifest.name : null,
+    afterRemoval: afterRemoval.ok,
+    listed: (await later.list()).map((entry) => entry.id),
+  }).toEqual({ reopened: true, saved: "kept", afterRemoval: false, listed: [unmarked.id] });
+});
+
 it("refuses a change to a world whose stored copy is gone, writing nothing and creating no database, and restores the whole world under its id only while nothing is stored there", async () => {
   const factory = new IDBFactory();
   const worlds = repositoryOn(factory);
@@ -328,7 +363,7 @@ it("refuses a change to a world whose stored copy is gone, writing nothing and c
     afterRefusal,
     restored: restored.ok ? restored.value.shards.length : restored.issues,
   }).toEqual({ createdOnRefusal: false, afterRefusal: [], restored: 2 });
-  await expect(overwrite).rejects.toThrow(`world ${id} is stored already`);
+  await expect(overwrite).rejects.toBeInstanceOf(WorldSavedElsewhere);
   const kept = await worlds.read(id);
   expect(kept.ok ? kept.value.shards.length : kept.issues).toBe(2);
 });
@@ -902,4 +937,38 @@ it("refuses a version past the most a world keeps until one is deleted", async (
   expect(await worlds.versions(id)).toHaveLength(20);
   await worlds.removeVersion(id, 7);
   expect((await worlds.saveVersion(id, "One more")).name).toBe("One more");
+});
+
+it("keeps a world's named versions when deleting its database fails and the delete is rolled back", async () => {
+  const real = new IDBFactory();
+  let refused: string | null = null;
+  const factory = new Proxy(real, {
+    get(target, key) {
+      if (key === "deleteDatabase") {
+        return (name: string) => {
+          if (name === refused) throw new Error("the disk refused the delete");
+          return target.deleteDatabase(name);
+        };
+      }
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  const worlds = repositoryOn(factory);
+  const { id } = await worlds.create(HEADER, [], []);
+  await worlds.saveVersion(id, "before the refit");
+
+  refused = worldDatabaseName(id);
+  await worlds.tombstone(id);
+  const removal = worlds.remove(id);
+  await expect(removal).rejects.toThrow("the disk refused the delete");
+  await worlds.untombstone(id);
+  refused = null;
+
+  const kept = await worlds.read(id);
+  expect({
+    kept: kept.ok,
+    listed: (await worlds.list()).map((entry) => entry.id),
+    versions: (await worlds.versions(id)).map((version) => version.name),
+  }).toEqual({ kept: true, listed: [id], versions: ["before the refit"] });
 });

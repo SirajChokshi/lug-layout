@@ -4,7 +4,6 @@ import type { PieceKind } from "@brr/schema/bundle";
 import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
 import type {
   BoxRule,
-  CouplingView,
   EditorSnapshot,
   FillResult,
   GestureView,
@@ -13,7 +12,13 @@ import type {
   SelectionTally,
   SelectionView,
 } from "../edit/editor.ts";
-import type { TrackPieceView, TrackView } from "../edit/track-edit-session.ts";
+import type { TrackRoom } from "../edit/track-drawing.ts";
+import { trackRoomText, trackRoomWarns } from "../edit/track-room-text.ts";
+import {
+  replacedKindsOf,
+  type TrackPieceView,
+  type TrackView,
+} from "../edit/track-edit-session.ts";
 import type { TrackLowClearanceView, TrackUnsupportedView } from "../edit/track-world.ts";
 import { heldItem, type HeldItemView } from "../edit/held-item.ts";
 import { heldPlanText, type HeldPlanHint } from "../edit/held-plan-hint.ts";
@@ -25,6 +30,7 @@ import {
   lineText,
   placementFeedback,
   queuedText,
+  railDetail,
   showsLate,
   type PlacementFeedback,
   type PlacementLine,
@@ -93,7 +99,7 @@ const UNSPOKEN: PlaceSpeechView = { busy: false, waiting: null, speech: null };
 
 const DEGREES_PER_QUARTER_TURN = 90;
 const STOPPED_TITLE = "The editor stopped: reload the page to reopen the world from its last save";
-const OPENING_DETAIL = "look around while it opens; editing starts once every model is in";
+const OPENING_DETAIL = "look around while it opens; editing starts once every placed model is in";
 
 function key(command: CommandId, text: string): ToolHint {
   return { kind: "key", command, text };
@@ -101,13 +107,6 @@ function key(command: CommandId, text: string): ToolHint {
 
 function gesture(name: string, text: string): ToolHint {
   return { kind: "gesture", gesture: name, text };
-}
-
-function railDetail(couples: CouplingView | null): string {
-  if (couples === null) return "follows the rails";
-  return couples.end === "rear"
-    ? `couples behind ${couples.train}`
-    : `couples in front of ${couples.train}`;
 }
 
 function holdAlt(text: string, held: boolean): ToolHint {
@@ -401,15 +400,24 @@ function cautioned(shown: Omit<HintView, "hints">, warning: string): Omit<HintVi
   };
 }
 
-type TableFitCounts = Pick<TrackView, "overhangs" | "seams">;
+type TableFitCounts = Pick<TrackView, "overhangs" | "seams" | "room">;
+
+function withRoom(shown: Omit<HintView, "hints">, room: TrackRoom | null): Omit<HintView, "hints"> {
+  if (room === null) return shown;
+  const text = trackRoomText(room);
+  if (text === null) return shown;
+  return trackRoomWarns(room) ? cautioned(shown, text) : noted(shown, text);
+}
 
 function withTableFit(
   shown: Omit<HintView, "hints">,
-  { overhangs, seams }: TableFitCounts,
+  { overhangs, seams, room }: TableFitCounts,
 ): Omit<HintView, "hints"> {
   const overhanging =
     overhangs === 0 ? shown : cautioned(shown, `${pieces(overhangs)} would overhang the tables`);
-  return seams === 0 ? overhanging : cautioned(overhanging, `${pieces(seams)} would cross a seam`);
+  const seamed =
+    seams === 0 ? overhanging : cautioned(overhanging, `${pieces(seams)} would cross a seam`);
+  return withRoom(seamed, room);
 }
 
 function withHangs(shown: Omit<HintView, "hints">, hangs: number): Omit<HintView, "hints"> {
@@ -636,8 +644,8 @@ export function unjoinedText(unjoined: UnjoinedEndView): string {
   if (inLine && unjoined.refusal === "impossible") {
     return `end ${counted(inLine.studs, "stud", "studs")} ahead in line: ${inLineText(inLine)}`;
   }
-  const studs = Math.round(unjoined.studs);
-  return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
+  const studs = counted(Math.round(unjoined.studs), "stud", "studs");
+  return `end ${studs} ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
 }
 
 function extendTitle(choice: TrackChoiceView): string {
@@ -652,6 +660,8 @@ function extendTitle(choice: TrackChoiceView): string {
       return `Next piece: ${choice.piece.label}`;
     case "join":
       return `Next: join, ${pieces(choice.straights + choice.curves)}`;
+    case "descent":
+      return `Next: down to the table, ${pieces(choice.straights + choice.curves)}`;
     default: {
       const unhandled: never = choice;
       throw new Error(`unhandled choice ${String(unhandled)}`);
@@ -763,7 +773,16 @@ function heldFitText(held: TrackPieceView): string | null {
       ? shortfallText(held, shortfall)
       : reasonText(blocked);
   }
-  if (held.replaces > 0) return replacedText(held.replaces, held.newOpenEnds);
+  if (held.replaces > 0) {
+    const replaced = replacedKindsOf(held) ?? [];
+    const named =
+      replaced.length > 0
+        ? `replaces ${listText(byKind(replaced).map(kindText))}`
+        : `replaces ${pieces(held.replaces)}`;
+    return held.newOpenEnds > 0
+      ? `${named} · ${counted(held.newOpenEnds, "end", "ends")} open`
+      : named;
+  }
   return held.snapped ? "attaches exactly" : null;
 }
 
@@ -783,7 +802,7 @@ function heldPieceView(track: TrackView, byKeyboard: boolean): HintView | null {
         title: `${held.onLaid ? "Laid" : "Holding"} ${held.label}`,
         detail: notes.length > 0 ? notes.join("; ") : null,
       },
-      track,
+      held.onLaid ? { overhangs: track.overhangs, seams: track.seams, room: null } : track,
     ),
     blocked || held.onLaid ? 0 : held.hangs,
   );
@@ -826,6 +845,9 @@ function fillingView(fill: FillView, name: string): Omit<HintView, "hints"> {
   const placing = fill.wanted - fill.refused - fill.alreadyThere;
   const skipped = [
     ...(fill.alreadyThere > 0 ? [`${fill.alreadyThere} already there`] : []),
+    ...(fill.replaces > 0
+      ? [`replaces ${fill.replaces} ${fill.replaces === 1 ? "plate" : "plates"}`]
+      : []),
     ...(fill.refused > 0 ? [`${fill.refused} skipped`] : []),
   ];
   return {
@@ -1194,7 +1216,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
     const { imported, models } = snapshot.opening;
     return {
       tone: "idle",
-      title: `Opening ${snapshot.world?.name ?? "the world"}: ${imported} of ${models} models in`,
+      title: `Opening ${snapshot.world?.name ?? "the world"}${models === 0 ? "" : `: ${imported} of ${counted(models, "model", "models")} in`}`,
       detail: OPENING_DETAIL,
       hints: [],
     };
@@ -1238,7 +1260,10 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         const lays = drag.closure === "exact" || drag.closure === null;
         return {
           ...(lays ? withPreview(dragged, track) : dragged),
-          hints: [key("cancel", "cancel stroke")],
+          hints:
+            drag.fromOpenEnd && track.height.drawingPlates > 0
+              ? [key("down-to-table", "down to the table"), key("cancel", "cancel stroke")]
+              : [key("cancel", "cancel stroke")],
         };
       }
       const holding = track ? heldPieceView(track, snapshot.keyboardCursor !== null) : null;
