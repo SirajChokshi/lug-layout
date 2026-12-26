@@ -11,6 +11,7 @@ import {
   PlanDelta,
   PLAN_MEETS_TABLE,
   PLAN_PIECE_FLOATS,
+  RUN_SELECTED,
   emptyFacts,
   type PlanIssue,
   type TrackOutline,
@@ -339,6 +340,34 @@ describe("how far track across a seam must move to put a joint on it, from its e
     expect([apart, outlineRows(plan)]).toEqual([
       [across("Train Track 9V Straight #1", EIGHT_EITHER_WAY)],
       [across("Train Track 9V Straight #1", 'Move the whole run 8 studs toward "A".')],
+    ]);
+  });
+
+  it("two runs side by side across one seam: each row's move is for its own run until both are selected, then one move is for the selected track", () => {
+    const plan = piecesLaidIn(ABUTTING, [
+      [STRAIGHT, studPose(SEAM_STUDS - 8n, 30n, EAST)],
+      [STRAIGHT, studPose(SEAM_STUDS - 3n, 70n, EAST)],
+    ]);
+    const apart = outlineRows(plan);
+    const selected = new PlanDelta();
+    selected.writeTrackRuns(2).set([0, 0]);
+    selected.trackRunScopes.set([RUN_SELECTED, RUN_SELECTED]);
+    plan.plans.apply(selected);
+    expect([apart, outlineRows(plan)]).toEqual([
+      [
+        across("Train Track 9V Straight #1", EIGHT_EITHER_WAY),
+        across("Train Track 9V Straight #2", 'Move 3 studs toward "B" or 13 toward "A".'),
+      ],
+      [
+        across(
+          "Train Track 9V Straight #1",
+          'Move the selected track 8 studs toward "B" or 13 toward "A".',
+        ),
+        across(
+          "Train Track 9V Straight #2",
+          'Move the selected track 8 studs toward "B" or 13 toward "A".',
+        ),
+      ],
     ]);
   });
 

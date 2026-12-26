@@ -77,6 +77,7 @@ import {
   EDGE_TO,
   SEAM_FLOATS,
   SEAM_PAIR,
+  rectsCrossSeam,
   freeTableEdges,
   type OpenFloor,
   tableSeams,
@@ -93,6 +94,7 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
+import { RUN_SELECTED } from "./run-scopes.ts";
 
 export type PlanRuleId =
   | "footprint"
@@ -154,6 +156,7 @@ export interface PlanPlacement extends PlacedRealElements {
   readonly shape?: PlanShape | null;
   readonly outline?: TrackOutline | null;
   readonly run?: ReadonlyArray<TrackOutline> | null;
+  readonly runScope?: number;
   readonly carried?: CarriedTrack | null;
   readonly keepsConnections?: KeepsConnections | null;
   readonly anchor?: { readonly x: number; readonly z: number };
@@ -858,24 +861,7 @@ function crossesSeam(
   count: number,
   slackLdu = 0,
 ): boolean {
-  const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
-  const line = seams[seam + EDGE_LINE] ?? Number.NaN;
-  const from = seams[seam + EDGE_FROM] ?? Number.NaN;
-  const to = seams[seam + EDGE_TO] ?? Number.NaN;
-  let below = false;
-  let above = false;
-  for (let r = 0; r < count; r++) {
-    const at = r * RECT_FLOATS;
-    const alongMin = (alongX ? rects[at] : rects[at + 1]) ?? Number.NaN;
-    const alongMax = (alongX ? rects[at + 2] : rects[at + 3]) ?? Number.NaN;
-    const acrossMin = (alongX ? rects[at + 1] : rects[at]) ?? Number.NaN;
-    const acrossMax = (alongX ? rects[at + 3] : rects[at + 2]) ?? Number.NaN;
-    if (!(alongMin < alongMax && acrossMin < acrossMax)) continue;
-    if (!(Math.max(alongMin, from) < Math.min(alongMax, to))) continue;
-    if (acrossMin < line - slackLdu) below = true;
-    if (acrossMax > line + slackLdu) above = true;
-  }
-  return below && above;
+  return rectsCrossSeam(seams, seam, rects, count, slackLdu);
 }
 
 const OFF_TABLE_FLAGS = PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES;
@@ -1799,7 +1785,12 @@ export function laidTrackSeamIssue(
     outlines: placement.run ?? [outline],
     footing: null,
     keepsConnections: null,
-    verb: (placement.run?.length ?? 0) > 1 ? "move the whole run" : "move",
+    verb:
+      placement.runScope === RUN_SELECTED
+        ? "move the selected track"
+        : (placement.run?.length ?? 0) > 1
+          ? "move the whole run"
+          : "move",
   });
 }
 
