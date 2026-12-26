@@ -4127,6 +4127,7 @@ function patchedLabels(labels: PlacementLabels, patch: SelectionLabelPatch): Pla
   return {
     ...(owner === undefined ? {} : { owner }),
     ...(name === undefined ? {} : { name }),
+    ...(labels.offGrid === undefined ? {} : { offGrid: labels.offGrid }),
   };
 }
 

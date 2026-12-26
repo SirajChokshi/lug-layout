@@ -12514,6 +12514,41 @@ it("saves the compiler's off-grid offset with a layout piece and names that offs
   expect(shownNotice(reopened.editor)).toContain("shed.ldr by 0.5 LDU in z");
 }, 240_000);
 
+it("keeps a layout piece's off-grid offset when the piece is named and when the pieces are given a builder", async () => {
+  const { editor, backend, container } = await storingEditor(new IDBFactory());
+  const repository = container.get(WORLD_REPOSITORY);
+  await editor.importLayoutFile({
+    name: "my-fraction-yard.mpd",
+    bytes: await readFile(MY_FRACTION_YARD),
+  });
+  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  backend.aim(OPEN_TABLE_X, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+  await vi.waitFor(() => expect(editor.snapshot().placements).toBe(5), { timeout: 60_000 });
+  const labelled = async (bytes: Uint8Array) => {
+    const read = await repository.readArchive(bytes);
+    if (!read.ok) throw new Error(issueText(read.issues));
+    return read.value.shards
+      .flatMap((shard) => shard.placements)
+      .map(({ name, owner, offGrid, x, z }) => ({ name, owner, offGrid, x, z }));
+  };
+  const drawn = await labelled((await editor.exportWorld()).bytes);
+  const shed = drawn.findIndex(({ offGrid }) => offGrid?.join() === SHED_OFF_GRID.join());
+  const at = drawn[shed];
+  if (!at) throw new Error("the shed wasn't placed off the stud grid");
+  expect(container.get(CONTRIBUTOR_ROSTER).add("Zoe").ok).toBe(true);
+
+  selectAt(editor, backend, at.x, at.z);
+  editor.labelSelection({ name: "Goods shed" }, 0);
+  editor.selectAll();
+  editor.labelSelection({ owner: 0 }, 0);
+  const owned = await labelled((await editor.exportWorld()).bytes);
+
+  const named = drawn.map((piece, i) => (i === shed ? { ...piece, name: "Goods shed" } : piece));
+  expect(owned).toEqual(named.map((piece) => ({ ...piece, owner: 0 })));
+}, 240_000);
+
 const MY_LOOSE_YARD = [
   "0 FILE my-loose-yard.mpd",
   "0 My loose yard: loose parts between studs, turned and tipped",
