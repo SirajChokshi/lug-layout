@@ -4,7 +4,7 @@ mod random;
 use std::collections::{BTreeSet, HashMap};
 
 use brick_connect::{
-    same_connector, Bounding, Caps, Connector, Gender, GenericMatch, Scaling, Section,
+    same_connector, Bounding, Caps, Connector, Gender, GenericMatch, Mirror, Scaling, Section,
     SectionShape, Shape, Source, Status,
 };
 use brick_extract::{Issue, ShadowSnaps};
@@ -204,6 +204,13 @@ fn any_shape(random: &mut Random) -> Shape {
             ]),
             matching: random.among(&[None, Some(GenericMatch::Size), Some(GenericMatch::Group)]),
             free_placement: slide,
+            mirror: random.among(&[
+                Mirror::None,
+                Mirror::Cor,
+                Mirror::CorX,
+                Mirror::CorY,
+                Mirror::CorZ,
+            ]),
         },
         _ => Shape::Cylinder {
             gender,
@@ -310,6 +317,7 @@ fn described(shape: &Shape) -> (&'static str, Vec<(&'static str, String)>) {
             bounding,
             matching,
             free_placement,
+            mirror,
         } => {
             let bounding = match bounding {
                 Bounding::Sphere { radius } => format!("sph {radius}"),
@@ -323,6 +331,13 @@ fn described(shape: &Shape) -> (&'static str, Vec<(&'static str, String)>) {
                 GenericMatch::Group => ("match", "group".into()),
             }));
             values.extend(free_placement.then(|| ("placement", "free".into())));
+            match mirror {
+                Mirror::None => {}
+                Mirror::Cor => values.push(("mirror", "cor".into())),
+                Mirror::CorX => values.push(("mirror", "corX".into())),
+                Mirror::CorY => values.push(("mirror", "corY".into())),
+                Mirror::CorZ => values.push(("mirror", "corZ".into())),
+            }
             ("SNAP_GEN", values)
         }
     }

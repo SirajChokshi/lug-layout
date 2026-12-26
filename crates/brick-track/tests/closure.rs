@@ -532,6 +532,7 @@ fn a_closure_told_runs_that_ignore_what_stands_lays_the_cheapest_that_is_clear()
             run: shortest,
             fewest_pieces: fewest,
             within_turns: runs,
+            ..Algebraic::default()
         };
         let price = |run: &Vec<u8>| cost(&scene.moves, run);
         let clear = told.within_turns.iter().filter(|run| scene.lays(run));

@@ -3,8 +3,8 @@ mod random;
 
 use brick_layout::{LatticePose, QuarterTurn};
 use brick_track::{
-    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, NetworkProbes, SeamEnd, TrackNetwork,
-    WidePose, Window, WORLD_FRAME,
+    EndPose, EndRef, HeldEnd, HeldTrack, Mate, Member, MissSource, NetworkProbes, SeamEnd,
+    TrackNetwork, WidePose, Window, WORLD_FRAME,
 };
 use random::Random;
 
@@ -272,7 +272,7 @@ fn a_network_edited_at_random_joins_what_a_count_of_every_end_joins() {
                 }
 
                 let mut seam = Vec::new();
-                network.seam(&track, pose, except, &mut seam);
+                network.seam(&track, pose, except, &[], &mut seam);
                 let mut named = seam.iter().peekable();
                 for end in 0..held.len() {
                     let told = named.next_if(|told| told.end as usize == end);
@@ -284,7 +284,8 @@ fn a_network_edited_at_random_joins_what_a_count_of_every_end_joins() {
                             Some(&SeamEnd {
                                 end,
                                 owner,
-                                gap: None
+                                gap: None,
+                                source: MissSource::Near,
                             })
                         );
                         continue;
