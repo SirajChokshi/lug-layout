@@ -457,7 +457,59 @@ describe("library part search", () => {
     expect(matches("support col", parts)).toEqual([["3940", "prefix", [4]]]);
     expect(matches("red girders 2x2", parts)).toEqual([["3940", "exact", [4]]]);
     expect(matches("slope column", parts)).toEqual([]);
-    expect(matches("support -column", parts)).toEqual([["3940", "named", [4]]]);
+  });
+
+  it("leaves out a part when a minus excludes a word of its Rebrickable name, as it does for the part's own title and keywords", () => {
+    const parts: ReadonlyArray<Part> = [
+      {
+        id: "a",
+        title: "Support Lamppost",
+        otherWords: "column grey",
+        category: "Support",
+        colors: [4, 15],
+      },
+      {
+        id: "b",
+        title: "Support Frame",
+        keywords: ["column"],
+        category: "Support",
+        colors: [4, 15],
+      },
+      { id: "c", title: "Support Column", category: "Support", colors: [4] },
+      { id: "d", title: "Support Beam", otherWords: "girder", category: "Support", colors: [15] },
+    ];
+    const library = index(parts);
+    const found = (query: string, offered: ReadonlySet<string> = NOTHING) => {
+      const result = library.search(LibraryQuery.parse(query), 10, offered);
+      return {
+        hits: result.hits.map((hit) => hit.part.id).toSorted(),
+        offered: result.offered.map((hit) => hit.part.id).toSorted(),
+        total: result.total,
+      };
+    };
+
+    expect(found("support").hits).toEqual(["a", "b", "c", "d"]);
+    expect(found("support -column")).toEqual({ hits: ["d"], offered: [], total: 1 });
+    expect(found("support -COLUMNS").hits).toEqual(["d"]);
+    expect(found("-col support").hits).toEqual(["d"]);
+    expect(found("support -gray").hits).toEqual(["b", "c", "d"]);
+    expect(found("support -girder -frame").hits).toEqual(["a", "c"]);
+    expect(found("lamp post").hits).toEqual(["a"]);
+    expect(found("lamp post -column").hits).toEqual([]);
+    expect(found("support -column", new Set(["a", "d"]))).toEqual({
+      hits: [],
+      offered: ["d"],
+      total: 0,
+    });
+    expect(found("support -umn").hits).toEqual(["a", "b", "c", "d"]);
+    expect(
+      matches("support -white", parts).toSorted(([left], [right]) => left.localeCompare(right)),
+    ).toEqual([
+      ["a", "named", [4]],
+      ["b", "named", [4]],
+      ["c", "named", [4]],
+    ]);
+    expect(found('support -"support frame" -#c').hits).toEqual(["a", "d"]);
   });
 
   it("counts the parts by which of several words they hold, a colour word held by every part made in that colour", () => {

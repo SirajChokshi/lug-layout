@@ -8,14 +8,14 @@ import {
 } from "../catalog/catalog-listing.ts";
 import type { CatalogSearchView } from "../catalog/catalog-search.ts";
 import { ENOUGH_MATCHES } from "../catalog/closest-matches.ts";
-import type { LibraryPartHit } from "../catalog/library-part-index.ts";
+import type { LibraryPartHit, LibraryPartIndex } from "../catalog/library-part-index.ts";
 import { libraryPartItem } from "../catalog/library-part-placer.ts";
 import type { LibrarySearchView } from "../catalog/library-part-search.ts";
 import { LibraryQuery } from "../catalog/library-query.ts";
 import type { OmrSetHit } from "../catalog/omr-set-index.ts";
 import type { OmrSetSearchView } from "../catalog/omr-set-search.ts";
 import type { PaletteHit, PaletteIndex } from "../catalog/palette-index.ts";
-import { paletteHits, workerHitsFor } from "../catalog/palette-results.ts";
+import { excludesPaletteItem, paletteHits, workerHitsFor } from "../catalog/palette-results.ts";
 import type { CatalogItemView } from "../catalog/placeable-catalog.ts";
 import {
   phraseScore,
@@ -108,6 +108,7 @@ export interface PaletteSources {
   readonly remote: CatalogSearchView;
   readonly rowOfPart: ReadonlyMap<string, string>;
   readonly library: Pick<LibrarySearchView, "query" | "hits" | "offered">;
+  readonly libraryParts?: LibraryPartIndex | null;
   readonly assemblies: Pick<AssemblyIndex, "search">;
   readonly sets: Pick<OmrSetSearchView, "query" | "hits">;
   readonly enabled: (id: CommandId) => boolean;
@@ -348,7 +349,7 @@ function listedItems(results: ReadonlyArray<PaletteResult>): ReadonlySet<string>
 
 function serverItems(
   query: LibraryQuery,
-  { remote, catalog, index, recent }: PaletteSources,
+  { remote, catalog, index, recent, libraryParts }: PaletteSources,
   listed: ReadonlyArray<PaletteResult>,
 ): ReadonlyArray<ItemResult> {
   const workerHits = workerHitsFor(query, remote);
@@ -357,7 +358,13 @@ function serverItems(
   const byId = new Map(catalog.map((item) => [item.id, item]));
   return workerHits.flatMap((hit): ItemResult[] => {
     const item = byId.get(hit.id);
-    if (item === undefined || shown.has(item.id) || !index.admits(item.id, query)) return [];
+    if (
+      item === undefined ||
+      shown.has(item.id) ||
+      !index.admits(item.id, query) ||
+      excludesPaletteItem(item, query, libraryParts)
+    )
+      return [];
     return [itemResult(item, recent.includes(catalogItemOf(item)))];
   });
 }
@@ -564,6 +571,7 @@ export function searchPalette(
   const hits = paletteHits(index, parsed, {
     entryOfPart: rowOfPart,
     hits: library.query === parsed.text ? library.offered : [],
+    parts: sources.libraryParts ?? null,
   });
   const placed = placedMatches(typed, sources, hits);
   const listed = libraryRows(parsed, sources, hits, partHits(parsed, sources));
