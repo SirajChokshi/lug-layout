@@ -46,6 +46,7 @@ interface CommandPaletteProps {
   readonly assemblyPlacer: IAssemblyPlacer;
   readonly snapshot: EditorSnapshot;
   readonly showcaseOn: boolean;
+  readonly dev: boolean;
   readonly onClose: () => void;
   readonly onShellCommand: (id: ShellCommandId) => void;
 }
@@ -302,6 +303,7 @@ export function CommandPalette({
   assemblyPlacer,
   snapshot,
   showcaseOn,
+  dev,
   onClose,
   onShellCommand,
 }: CommandPaletteProps) {
@@ -314,8 +316,11 @@ export function CommandPalette({
   const playSnapshot = usePlaySnapshot(play);
   const { find } = useCommandPaletteSnapshot(search);
   const results = useMemo(
-    () => find(query, (id) => commandEnabled(id, snapshot, playSnapshot, showcaseOn)),
-    [find, query, snapshot, playSnapshot, showcaseOn],
+    () =>
+      find(query, (id) => commandEnabled(id, snapshot, playSnapshot, showcaseOn)).filter(
+        (result) => dev || result.kind !== "command" || result.spec.dev !== true,
+      ),
+    [find, query, snapshot, playSnapshot, showcaseOn, dev],
   );
   const active = Math.max(
     results.findIndex((result) => resultKey(result) === picked),
