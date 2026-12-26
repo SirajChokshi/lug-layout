@@ -2581,7 +2581,7 @@ export class WorldSession implements IWorldSession {
       return;
     }
     if (notice === "edit-wanted") {
-      if (!lease.exclusive || !lease.canHandOver) return;
+      if (tab === this.tab || !lease.exclusive || !lease.canHandOver) return;
       if (!this.state.readOnly) void this.yieldEditing(id, lease, tab);
       else if (this.grantedTab === tab) this.saves.tell(id, "edit-granted", tab);
       return;

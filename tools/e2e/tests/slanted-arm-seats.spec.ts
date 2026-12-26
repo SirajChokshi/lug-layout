@@ -429,3 +429,94 @@ for (const inside of INSIDE_ARMS) {
     expect((await editor.footprints()).length).toBe(2);
   });
 }
+
+interface DelayedTorsoCopy {
+  enabled: boolean;
+  release: Array<() => void>;
+}
+
+test("a click places a user's own imported torso upright where it was clicked after the tipped copy finishes building", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const delayed: DelayedTorsoCopy = { enabled: false, release: [] };
+    Object.assign(window, { delayedTorsoCopy: delayed });
+    const OriginalWorker = window.Worker;
+    window.Worker = class extends OriginalWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener(
+          "message",
+          (event: MessageEvent) => {
+            const data: unknown = event.data;
+            if (
+              !delayed.enabled ||
+              typeof data !== "object" ||
+              data === null ||
+              !("body" in data)
+            ) {
+              return;
+            }
+            const body = data.body;
+            if (
+              typeof body !== "object" ||
+              body === null ||
+              !("kind" in body) ||
+              body.kind !== "imported" ||
+              !("model" in body)
+            ) {
+              return;
+            }
+            const model = body.model as { report?: { fileName?: string } };
+            if (model.report?.fileName !== "my-standing-torso (tipped) at 0 1 0.ldr") return;
+            event.stopImmediatePropagation();
+            delayed.release.push(() => {
+              this.dispatchEvent(new MessageEvent("message", { data }));
+            });
+          },
+          true,
+        );
+      }
+    };
+  });
+  const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
+  await editor.zoom(OVERVIEW_ZOOM);
+  await tiltTowardTopDown(page);
+  const file = test.info().outputPath("my-standing-torso.ldr");
+  await writeFile(file, usersFile("my-standing-torso.ldr", FIGURE));
+  await editor.placeAt(BASEPLATE, FIGURE_AT);
+  await editor.escape();
+  await page.evaluate(() => {
+    (window as unknown as { delayedTorsoCopy: DelayedTorsoCopy }).delayedTorsoCopy.enabled = true;
+  });
+  const torso = await editor.importModel(file);
+  expect(torso.status, torso.text).toBe("placeable");
+  const point = await editor.aim(torso.item, FIGURE_AT);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { delayedTorsoCopy: DelayedTorsoCopy }).delayedTorsoCopy.release
+            .length,
+      ),
+    )
+    .toBe(1);
+  await page.mouse.click(point.sx, point.sy);
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-queued", "1");
+  await page.mouse.move(point.sx + 120, point.sy + 60);
+  await page.evaluate(() => {
+    const delayed = (window as unknown as { delayedTorsoCopy: DelayedTorsoCopy }).delayedTorsoCopy;
+    delayed.enabled = false;
+    for (const release of delayed.release.splice(0)) release();
+  });
+  await expect(page.locator("#edit-state")).toHaveAttribute("data-held-queued", "0");
+  await expect
+    .poll(async () => (await editor.footprints()).map((f) => f.ref))
+    .toEqual([BASEPLATE, torso.item]);
+  const placed = (await editor.footprints()).find((f) => f.ref === torso.item);
+  expect(placed?.box).toEqual({ minX: -19.5, minY: 0, minZ: -1, maxX: 19.5, maxY: 84, maxZ: 20 });
+  await editor.escape();
+  await editor.undo();
+  await expect.poll(async () => (await editor.footprints()).map((f) => f.ref)).toEqual([BASEPLATE]);
+});
