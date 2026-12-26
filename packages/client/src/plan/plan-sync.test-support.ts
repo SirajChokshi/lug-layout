@@ -101,7 +101,9 @@ import {
   type PlanPatch,
   type SupportVerdicts,
   type TableInput,
+  type TablePatch,
   type VenueInput,
+  type VenuePatch,
 } from "./plan-service.ts";
 
 interface PlanSnapshot {
@@ -498,9 +500,17 @@ class TodaysPlanService {
     return id;
   }
 
-  updateTable(planId: string, tableId: string, patch: Partial<TableInput>): void {
+  updateTable(planId: string, tableId: string, patch: TablePatch): void {
     this.replacePlan(planId, (plan) => {
-      const tables = plan.footprint.tables.map((t) => (t.id === tableId ? { ...t, ...patch } : t));
+      const tables = plan.footprint.tables.map((t) =>
+        t.id === tableId
+          ? {
+              ...t,
+              ...patch,
+              rect: patch.rect === undefined ? t.rect : { ...t.rect, ...patch.rect },
+            }
+          : t,
+      );
       const resized = tables.find((t) => t.id === tableId);
       const next = numberedByName({ ...plan, footprint: { ...plan.footprint, tables } });
       return resized && patch.rect !== undefined
@@ -586,14 +596,20 @@ class TodaysPlanService {
     planId: string,
     _list: "obstacles",
     obstacleId: string,
-    patch: Partial<VenueInput<"obstacles">>,
+    patch: VenuePatch<"obstacles">,
   ): void {
     this.replacePlan(planId, (plan) => ({
       ...plan,
       footprint: {
         ...plan.footprint,
         obstacles: plan.footprint.obstacles.map((o) =>
-          o.id === obstacleId ? { ...o, ...patch } : o,
+          o.id === obstacleId
+            ? {
+                ...o,
+                ...patch,
+                rect: patch.rect === undefined ? o.rect : { ...o.rect, ...patch.rect },
+              }
+            : o,
         ),
       },
     }));
