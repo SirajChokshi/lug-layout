@@ -1,42 +1,38 @@
 import { beforeEach, inject, type RunnerTask, type RunnerTestFile } from "vitest";
+import { partsOfUnits } from "./test-units.ts";
 
-const FNV_OFFSET_BASIS = 0x81_1c_9d_c5;
-const FNV_PRIME = 0x01_00_01_93;
-
-const unitsByFile = new WeakMap<RunnerTestFile, ReadonlyMap<string, number>>();
-
-function nameHash(name: string): number {
-  let hash = FNV_OFFSET_BASIS;
-  for (const character of name) {
-    hash = Math.imul(hash ^ (character.codePointAt(0) ?? 0), FNV_PRIME) >>> 0;
-  }
-  return hash;
-}
+const { index, count } = inject("testShard");
+const unitSeconds = inject("testUnitSeconds");
+const partsByFile = new WeakMap<RunnerTestFile, ReadonlyMap<string, number>>();
 
 function testIdsUnder(task: RunnerTask): ReadonlyArray<string> {
   return task.type === "suite" ? task.tasks.flatMap(testIdsUnder) : [task.id];
 }
 
-function unitsOf(file: RunnerTestFile): ReadonlyMap<string, number> {
-  const known = unitsByFile.get(file);
+function partsOf(file: RunnerTestFile): ReadonlyMap<string, number> {
+  const known = partsByFile.get(file);
   if (known !== undefined) return known;
-  const units = new Map(
-    file.tasks.flatMap((task, unit) => testIdsUnder(task).map((id) => [id, unit] as const)),
+  const dealt = partsOfUnits(
+    file.tasks.map(({ name }) => name),
+    unitSeconds,
+    count,
   );
-  unitsByFile.set(file, units);
-  return units;
+  const parts = new Map(
+    file.tasks.flatMap((task, unit) =>
+      testIdsUnder(task).map((id) => [id, dealt[unit] ?? 0] as const),
+    ),
+  );
+  partsByFile.set(file, parts);
+  return parts;
 }
 
-function unitOf(test: RunnerTask): number {
-  const unit = unitsOf(test.file).get(test.id);
-  if (unit === undefined)
+function partOf(test: RunnerTask): number {
+  const part = partsOf(test.file).get(test.id);
+  if (part === undefined)
     throw new Error(`${test.file.name} has no top-level task holding ${test.name}`);
-  return unit;
+  return part;
 }
-
-const { index, count } = inject("testShard");
 
 beforeEach(({ task, skip }) => {
-  const shard = ((nameHash(task.file.name) + unitOf(task)) % count) + 1;
-  if (shard !== index) skip();
+  if (partOf(task) + 1 !== index) skip();
 });
