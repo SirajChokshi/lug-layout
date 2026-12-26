@@ -1,6 +1,6 @@
 import { plasticColors } from "../palette-colors.test-support.ts";
 import { INHERIT_COLOR, type PartAsset, type StudPrimitiveAsset } from "@brr/catalog";
-import { CHUNK_LDU } from "@brr/math";
+import { CHUNK_LDU, chunkKey } from "@brr/math";
 import type { PlanGlyph } from "@brr/schema/bundle";
 import {
   AlwaysDepth,
@@ -1113,7 +1113,7 @@ describe("the plan scene", () => {
     backend.expectMesh(0, "detailed");
     backend.plan.setPartLines(0, laidTrackLines());
     backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
-    backend.setChunk(7, chunkWithStuds(0, []));
+    backend.setChunk(chunkKey(2, -3), chunkWithStuds(0, []));
     const shown = () =>
       backend.plan.standIns.children.flatMap((batch) =>
         batch.children.filter((child): child is Mesh => child instanceof Mesh && child.visible),
