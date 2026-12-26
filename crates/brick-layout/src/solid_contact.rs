@@ -1,3 +1,11 @@
+mod ray_grid;
+mod surface_tree;
+
+use std::cell::OnceCell;
+
+use ray_grid::RayGrid;
+use surface_tree::SurfaceTree;
+
 pub const MATRIX_FLOATS: usize = 12;
 pub const BOX_FLOATS: usize = 6;
 pub const TRIANGLE_FLOATS: usize = 9;
@@ -21,6 +29,23 @@ const INSIDE: i32 = 1;
 const OUTSIDE: i32 = 0;
 const ON_SURFACE: i32 = -1;
 const DEGENERATE: i32 = -2;
+const EVERYWHERE: Bounds = [
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+];
+const NOWHERE: Bounds = [
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+];
+const BOX_SLACK_LDU: f64 = 1e-3;
 const UNPROBED: f64 = f64::INFINITY;
 const VERDICT_SLOTS: usize = 1024;
 const RELATIVE_FLOATS: usize = 2 * MATRIX_FLOATS;
@@ -110,6 +135,30 @@ struct Primitive {
 struct Loaded {
     solid: PartSolid,
     first_ray: Vec<RayTerms>,
+    ray_grid: RayGrid,
+    triangle_boxes: Vec<Bounds>,
+    stud_bounds: Bounds,
+    surface: OnceCell<SurfaceTree>,
+}
+
+impl Loaded {
+    fn new(solid: PartSolid, primitives: &[Primitive], first: Point) -> Self {
+        let body = &solid.triangles[..solid.body_triangles];
+        let first_ray: Vec<RayTerms> = body.iter().map(|t| ray_terms(t, &first)).collect();
+        Self {
+            ray_grid: RayGrid::new(body, &first_ray, first),
+            triangle_boxes: solid.triangles.iter().map(triangle_bounds).collect(),
+            stud_bounds: grown(&stud_bounds(&solid, primitives), BOX_SLACK_LDU),
+            surface: OnceCell::new(),
+            first_ray,
+            solid,
+        }
+    }
+
+    fn surface(&self) -> &SurfaceTree {
+        self.surface
+            .get_or_init(|| SurfaceTree::new(&self.solid.triangles))
+    }
 }
 
 struct Shared<'a> {
@@ -187,11 +236,7 @@ impl SolidTable {
         }
         self.probes[part] = vec![UNPROBED; solid.triangles.len() * AXES];
         let first = first_ray(&self.rays);
-        let first_ray = solid.triangles[..solid.body_triangles]
-            .iter()
-            .map(|t| ray_terms(t, &first))
-            .collect();
-        self.parts[part] = Some(Loaded { solid, first_ray });
+        self.parts[part] = Some(Loaded::new(solid, &self.primitives, first));
     }
 
     pub fn bounds_meet(&self, a: usize, ma: &Matrix, b: usize, mb: &Matrix) -> bool {
@@ -375,6 +420,18 @@ impl SolidTable {
         Some(crosses)
     }
 
+    pub fn gap(&self, a: usize, ma: &Matrix, b: usize, mb: &Matrix, reach: f64) -> f64 {
+        let (Some(Some(loaded_a)), Some(Some(loaded_b))) = (self.parts.get(a), self.parts.get(b))
+        else {
+            return 0.0;
+        };
+        let Some(inverse_a) = invert_affine(ma) else {
+            return 0.0;
+        };
+        let b_to_a = compose_affine(&inverse_a, mb);
+        loaded_a.surface().gap(loaded_b.surface(), &b_to_a, reach)
+    }
+
     fn cross_relative(&mut self, a: usize, b: usize, b_to_a: &Matrix, a_to_b: &Matrix) -> bool {
         let Self {
             rays,
@@ -396,14 +453,18 @@ impl SolidTable {
             moved_from,
         } = scratch;
         kept.clear();
-        for (t, triangle) in solid_a.triangles.iter().enumerate() {
-            if triangle_meets_box(triangle, &b_box_in_a) {
+        for (t, bounds) in loaded_a.triangle_boxes.iter().enumerate() {
+            if bounds_meet(bounds, &b_box_in_a) {
                 kept.push(t);
             }
         }
+        let a_box_in_b = grown(&posed_box_bounds(a_to_b, &solid_a.bounds), BOX_SLACK_LDU);
         moved.clear();
         moved_from.clear();
         for (t, triangle) in solid_b.triangles.iter().enumerate() {
+            if !bounds_meet(&loaded_b.triangle_boxes[t], &a_box_in_b) {
+                continue;
+            }
             let mut placed = [0.0; TRIANGLE_FLOATS];
             for v in 0..AXES {
                 let corner = transform_point(
@@ -774,13 +835,13 @@ fn crossings(terms: impl Iterator<Item = RayTerms>, p: Point, d: &Point) -> i32 
 
 fn parity(
     triangles: &[Triangle],
-    first_ray: &[RayTerms],
+    mut first_ray: impl Iterator<Item = RayTerms>,
     p: Point,
     rays: &[f64; PROBE_RAY_FLOATS],
 ) -> i32 {
     for (index, ray) in rays.as_chunks::<AXES>().0.iter().enumerate() {
         let crossed = if index == 0 {
-            crossings(first_ray.iter().copied(), p, ray)
+            crossings(first_ray.by_ref(), p, ray)
         } else {
             crossings(triangles.iter().map(|t| ray_terms(t, ray)), p, ray)
         };
@@ -805,9 +866,14 @@ fn place_in(shared: &Shared, loaded: &Loaded, p: Point) -> i32 {
         return OUTSIDE;
     }
     let body = &solid.triangles[..solid.body_triangles];
-    let mut place = parity(body, &loaded.first_ray, p, shared.rays);
+    let met = loaded.ray_grid.met_from(&p).iter();
+    let first_ray = met.map(|&t| loaded.first_ray[t as usize]);
+    let mut place = parity(body, first_ray, p, shared.rays);
     if place == INSIDE {
         return INSIDE;
+    }
+    if !within(&loaded.stud_bounds, p) {
+        return place;
     }
     for (frame, &primitive) in solid.stud_frames.iter().zip(&solid.stud_primitive) {
         let Some(primitive) = shared.primitives.get(primitive as usize) else {
@@ -819,7 +885,7 @@ fn place_in(shared: &Shared, loaded: &Loaded, p: Point) -> i32 {
         }
         let in_stud = parity(
             &primitive.solid.triangles,
-            &primitive.first_ray,
+            primitive.first_ray.iter().copied(),
             stud_point,
             shared.rays,
         );
@@ -953,6 +1019,50 @@ fn crosses_from_face(
     };
     let point = transform_point(to_other, near[0], near[1], near[2]);
     place_in(shared, other, point) == INSIDE
+}
+
+fn stud_bounds(solid: &PartSolid, primitives: &[Primitive]) -> Bounds {
+    let mut all = NOWHERE;
+    for (frame, &primitive) in solid.stud_frames.iter().zip(&solid.stud_primitive) {
+        let Some(primitive) = primitives.get(primitive as usize) else {
+            continue;
+        };
+        let Some(standing) = invert_affine(frame) else {
+            return EVERYWHERE;
+        };
+        all = around(&all, &posed_box_bounds(&standing, &primitive.solid.bounds));
+    }
+    all
+}
+
+fn triangle_bounds(triangle: &Triangle) -> Bounds {
+    let mut out = [0.0; BOX_FLOATS];
+    for axis in 0..AXES {
+        let a = triangle[axis];
+        let b = triangle[AXES + axis];
+        let c = triangle[2 * AXES + axis];
+        out[axis] = js_min(js_min(a, b), c);
+        out[MAX + axis] = js_max(js_max(a, b), c);
+    }
+    out
+}
+
+fn around(a: &Bounds, b: &Bounds) -> Bounds {
+    let mut out = *a;
+    for axis in 0..AXES {
+        out[axis] = js_min(a[axis], b[axis]);
+        out[MAX + axis] = js_max(a[MAX + axis], b[MAX + axis]);
+    }
+    out
+}
+
+fn grown(bounds: &Bounds, by: f64) -> Bounds {
+    let [x0, y0, z0, x1, y1, z1] = *bounds;
+    [x0 - by, y0 - by, z0 - by, x1 + by, y1 + by, z1 + by]
+}
+
+fn bounds_meet(a: &Bounds, b: &Bounds) -> bool {
+    (0..AXES).all(|axis| !(a[MAX + axis] < b[axis] || a[axis] > b[MAX + axis]))
 }
 
 fn triangle_meets_box(triangle: &Triangle, bounds: &Bounds) -> bool {
