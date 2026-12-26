@@ -3,7 +3,9 @@ import {
   EDITOR,
   mainThreadModules,
   OUTCOMES,
+  SHOWCASE,
   type EditorSnapshot,
+  type SaveState,
 } from "@brr/client";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
@@ -11,6 +13,7 @@ import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
 import { ConfirmationsContext } from "./confirm-dialog.tsx";
 import { WorldMenu } from "./world-menu.tsx";
+import { WorldTitle } from "./world-title.tsx";
 
 afterEach(cleanup);
 
@@ -155,4 +158,95 @@ it("keeps a file's result on the World card however much the builder edits after
   });
 
   expect(screen.queryByText("Imported my-depot.ldr")).not.toBeNull();
+});
+
+it("shows no save badge and no Retry beside a world that was deleted, and both beside one whose save failed", () => {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const editor = container.get(EDITOR);
+  const showcase = container.get(SHOWCASE);
+  const shown = (save: SaveState) => {
+    const snapshot: EditorSnapshot = {
+      ...editor.snapshot(),
+      status: "ready",
+      opening: null,
+      world: {
+        id: "world-1",
+        name: "World 1",
+        placements: 3,
+        track: 0,
+        shards: 1,
+        save,
+        pinnedBundleVersion: "test",
+        newerStations: false,
+        openMs: 0,
+      },
+    };
+    const { container: root, unmount } = render(
+      createElement(
+        ConfirmationsContext.Provider,
+        { value: container.get(CONFIRMATIONS) },
+        createElement(WorldTitle, { editor, snapshot, showcase, narrow: false }),
+      ),
+    );
+    const seen = {
+      badge: root.querySelector(".world-save")?.textContent ?? null,
+      retry: root.querySelector(".world-retry") !== null,
+    };
+    unmount();
+    return seen;
+  };
+
+  expect({ failed: shown("failed"), deleted: shown("deleted") }).toEqual({
+    failed: { badge: "Not saved", retry: true },
+    deleted: { badge: null, retry: false },
+  });
+});
+
+it("opens the World card by itself for a deleted world and shows that it was deleted, without Not saved or Discard", () => {
+  const services = worldMenuServices();
+  const { editor, outcomes } = services;
+  const deleted =
+    "World 1 was deleted in another tab, so this tab doesn't save it again. Open another world, or export a .brr.zip to keep what's here.";
+  outcomes.report(
+    { name: "Save", done: "Saved" },
+    {
+      status: "refused",
+      changes: [],
+      reasons: [{ code: "lug:failed", subjects: [], detail: deleted }],
+    },
+    "document",
+  );
+  const snapshot: EditorSnapshot = {
+    ...editor.snapshot(),
+    status: "ready",
+    opening: null,
+    world: {
+      id: "world-1",
+      name: "World 1",
+      placements: 3,
+      track: 0,
+      shards: 1,
+      save: "deleted",
+      pinnedBundleVersion: "test",
+      newerStations: false,
+      openMs: 0,
+    },
+  };
+
+  render(worldMenu(services, snapshot));
+  const card = screen.getByRole("group", { name: "World" });
+
+  expect({
+    open: card.hasAttribute("open"),
+    message: card.querySelector(".world-outcome")?.textContent?.includes(deleted),
+    notSaved: screen.queryByText("Not saved") !== null,
+    discard: screen.queryByRole("button", { name: "Discard unsaved edits" }) !== null,
+  }).toEqual({ open: true, message: true, notSaved: false, discard: false });
 });
