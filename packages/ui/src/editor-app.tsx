@@ -220,6 +220,7 @@ function EditorState({ editor }: { readonly editor: IEditor }) {
       data-measuring={snapshot.measuring ? "1" : "0"}
       data-held-item={held?.item}
       data-held-tables={held?.tables}
+      data-held-queued={held?.queued ? "1" : "0"}
     />
   );
 }

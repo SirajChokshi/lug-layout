@@ -972,6 +972,9 @@ export class EditorPage {
     const point = await this.aim(item, target, rot);
     await this.page.mouse.click(point.sx, point.sy);
     await this.settle();
+    await expect(this.stateDump).toHaveAttribute("data-held-queued", "0", {
+      timeout: READY_TIMEOUT_MS,
+    });
   }
 
   async select(target: LatticePoint): Promise<string> {
