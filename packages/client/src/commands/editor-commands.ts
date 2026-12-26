@@ -153,6 +153,7 @@ export type CommandGroup = "File" | "Tools" | "Edit" | "View" | "Play" | "Help";
 export interface CommandSpec {
   readonly id: CommandId;
   readonly title: string;
+  readonly where?: string;
   readonly rowTitle?: string;
   readonly dev?: boolean;
   readonly group: CommandGroup;
@@ -184,6 +185,9 @@ export const COMMAND_GROUPS: ReadonlyArray<CommandGroup> = [
 
 export const PLAY_THROTTLE_STEP_LDU_PER_S = 40;
 const FAR_STUDS = 8;
+const LOOKING_ONLY = "in Play and Showcase";
+const LOOKING_OR_SELECTED = "in Play and Showcase, or with a selection";
+const SELECTED_ONLY = "with a selection";
 
 interface CursorMove {
   readonly id: CursorMoveId;
@@ -724,6 +728,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "nudge-left",
     title: "Nudge left",
+    where: SELECTED_ONLY,
     rowTitle: "Nudge",
     group: "Edit",
     keys: [{ key: "ArrowLeft" }],
@@ -733,6 +738,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "nudge-right",
     title: "Nudge right",
+    where: SELECTED_ONLY,
     rowTitle: "Nudge",
     group: "Edit",
     keys: [{ key: "ArrowRight" }],
@@ -742,6 +748,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "nudge-forward",
     title: "Nudge up",
+    where: SELECTED_ONLY,
     rowTitle: "Nudge",
     group: "Edit",
     keys: [{ key: "ArrowUp" }],
@@ -751,6 +758,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "nudge-back",
     title: "Nudge down",
+    where: SELECTED_ONLY,
     rowTitle: "Nudge",
     group: "Edit",
     keys: [{ key: "ArrowDown" }],
@@ -841,6 +849,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "pan-left",
     title: "Pan left",
+    where: LOOKING_ONLY,
     rowTitle: "Pan",
     group: "View",
     keys: [{ key: "ArrowLeft" }],
@@ -849,6 +858,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "pan-right",
     title: "Pan right",
+    where: LOOKING_ONLY,
     rowTitle: "Pan",
     group: "View",
     keys: [{ key: "ArrowRight" }],
@@ -857,6 +867,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "pan-forward",
     title: "Pan forward",
+    where: LOOKING_ONLY,
     rowTitle: "Pan",
     group: "View",
     keys: [{ key: "ArrowUp" }],
@@ -865,6 +876,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "pan-back",
     title: "Pan back",
+    where: LOOKING_ONLY,
     rowTitle: "Pan",
     group: "View",
     keys: [{ key: "ArrowDown" }],
@@ -873,6 +885,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "orbit-left",
     title: "Orbit left",
+    where: LOOKING_OR_SELECTED,
     rowTitle: "Orbit",
     group: "View",
     keys: [{ key: "ArrowLeft", shift: true }],
@@ -881,6 +894,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "orbit-right",
     title: "Orbit right",
+    where: LOOKING_OR_SELECTED,
     rowTitle: "Orbit",
     group: "View",
     keys: [{ key: "ArrowRight", shift: true }],
@@ -889,6 +903,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "tilt-down",
     title: "Tilt down",
+    where: LOOKING_OR_SELECTED,
     rowTitle: "Orbit",
     group: "View",
     keys: [{ key: "ArrowUp", shift: true }],
@@ -897,6 +912,7 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
   {
     id: "tilt-up",
     title: "Tilt up",
+    where: LOOKING_OR_SELECTED,
     rowTitle: "Orbit",
     group: "View",
     keys: [{ key: "ArrowDown", shift: true }],

@@ -66,7 +66,11 @@ export function ShortcutSheet({
               <dl>
                 {sheetRows(group, dev).map(({ spec, more }) => (
                   <div key={spec.id} data-command={spec.id}>
-                    <dt>{spec.rowTitle ?? spec.title}</dt>
+                    <dt>
+                      {spec.where
+                        ? `${spec.rowTitle ?? spec.title} (${spec.where})`
+                        : (spec.rowTitle ?? spec.title)}
+                    </dt>
                     <dd>
                       {more.length > 0 ? (
                         <DirectionKeys specs={[spec, ...more]} />
