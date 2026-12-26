@@ -153,6 +153,25 @@ function panelIn(container: Container) {
   };
 }
 
+function withoutIds(...unmapped: ReadonlyArray<object>): BillOfMaterials {
+  return partsList({ rebrickable: { ...EMPTY_CATALOG, unmapped } });
+}
+
+it("lists only the parts still placed after an edit, when two assemblies share a part with no Rebrickable id", async () => {
+  const motorPin = { ldrawColor: 494, quantity: 3, missing: "part" };
+  const left = { ...motorPin, part: "ldraw:shared", expandedFrom: "ldraw:left-switch" };
+  const right = { ...motorPin, part: "ldraw:shared", expandedFrom: "ldraw:right-switch" };
+  const frog = { ...motorPin, part: "ldraw:frog", expandedFrom: "ldraw:left-switch" };
+  const panel = panelIn(clientContainer());
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  panel.show(withoutIds(left, right));
+  expect(await screen.findAllByText(/shared/u)).toHaveLength(2);
+  panel.show(withoutIds(frog, left));
+  await screen.findByText(/frog/u);
+
+  expect(screen.getAllByText(/shared/u)).toHaveLength(1);
+});
+
 it("counts the world while nothing is selected, and the selection again once something is", async () => {
   const panel = panelIn(clientContainer());
   panel.show(partsList(), "Straight");
