@@ -338,6 +338,14 @@ describe("file commands", () => {
     ]).toEqual([false, true, true, true]);
   });
 
+  it("still exports the open world once the editor has stopped, when nothing else can get its edits out, and exports nothing while it loads", () => {
+    expect([
+      live({ ...ready, status: "stopped", error: "Error: WebGL2 context lost" }),
+      live({ ...ready, status: "loading" }),
+      live({ ...ready, status: "stopped", world: null }),
+    ]).toEqual([["export-world"], [], []]);
+  });
+
   it("keeps a world that can't be stored from making or opening another, and a read-only tab from changing its own", () => {
     expect([live({ ...ready, storageError: "full" }), live({ ...ready, readOnly: true })]).toEqual([
       FILE_COMMANDS.filter(
