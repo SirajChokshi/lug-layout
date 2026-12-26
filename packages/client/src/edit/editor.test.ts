@@ -204,6 +204,7 @@ import {
 } from "@brr/storage";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
+import type { ChosenFile } from "./chosen-files.ts";
 import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
 import {
   MAIN_PLAN_LAYERS,
@@ -2834,6 +2835,10 @@ it("credits every imported file a world archive or plan file carries, with the l
   });
 }, 480_000);
 
+function oneKitFile(bytes: Uint8Array): ReadonlyArray<ChosenFile> {
+  return [{ name: "kit.brr.zip", read: () => Promise.resolve(bytes) }];
+}
+
 it("names the trains a kit or a plan file leaves behind where they stand, in its note and in the save's result, and the trains a world file holds when it's refused as a kit", async () => {
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -2877,7 +2882,7 @@ it("names the trains a kit or a plan file leaves behind where they stand, in its
   await editor.exportPlan(yard);
   const planNote = editor.snapshot().fileNote;
   const planSaid = saidLast(outcomes)?.detail;
-  const added = await editor.addKitFile((await editor.exportWorld()).bytes);
+  const added = await editor.addKitFiles(oneKitFile((await editor.exportWorld()).bytes));
   const refusalSaid = saidLast(outcomes)?.detail;
 
   expect(editor.snapshot().trains).toHaveLength(2);
@@ -2951,7 +2956,7 @@ it("names a train of a builder's own wagons by its file's name when a world file
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
   );
 
-  const added = await editor.addKitFile(world);
+  const added = await editor.addKitFiles(oneKitFile(world));
 
   expect({ added, refusal: editor.snapshot().fileError }).toEqual({
     added: false,
@@ -2968,7 +2973,7 @@ it("names the trains a world file holds when it's refused as a kit, though the l
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
   );
 
-  const added = await editor.addKitFile(world);
+  const added = await editor.addKitFiles(oneKitFile(world));
 
   expect({ added, refusal: editor.snapshot().fileError }).toEqual({
     added: false,
@@ -10164,7 +10169,7 @@ describe("kits", () => {
     if (!kit) throw new Error("the kit wasn't listed");
     const kitFile = await editor.exportKit(kit.id);
     const member = await storingEditor(new IDBFactory());
-    if (!kitFile || !(await member.editor.addKitFile(kitFile.bytes))) {
+    if (!kitFile || !(await member.editor.addKitFiles(oneKitFile(kitFile.bytes)))) {
       throw new Error(`the kit file wasn't added: ${member.editor.snapshot().fileError}`);
     }
     const [clubKit] = member.editor.snapshot().kits;
@@ -10517,7 +10522,7 @@ describe("adding a member's file to this world", () => {
 
     const cutShort = await editor.addToWorld({ name: exported.fileName, bytes: halfDownloaded });
     const cutShortSaid = saidLast(outcomes);
-    const notJson = await editor.addKitFile(manifestNotJson);
+    const notJson = await editor.addKitFiles(oneKitFile(manifestNotJson));
     const notJsonSaid = saidLast(outcomes);
 
     expect({
@@ -38664,6 +38669,55 @@ it("lays a third-party wide curve only while the world allows third-party parts:
   expect(reopened).toBe(true);
   expect(editor.snapshot().allowThirdParty).toBe(true);
   expect(editor.dump().laidTrack).toEqual([expect.objectContaining({ ref: WIDE_CURVE })]);
+}, 120_000);
+
+it("refuses a kit, a member's world and a plan file that lay third-party track with one count of the pieces, not one sentence for each", async () => {
+  const { editor, backend, container } = await storingEditor(new IDBFactory());
+  editor.setAllowThirdParty(true);
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  holdAndClick(editor, backend, WIDE_CURVE, [-1600, 1600]);
+  boxSelect(editor, backend, [-3000, 800], [3000, 2400]);
+  const single = await editor.saveKit("Fx curve", "club");
+  holdAndClick(editor, backend, WIDE_CURVE, [0, 1600]);
+  holdAndClick(editor, backend, "fxbricks:FxTrackR72", [1600, 1600]);
+  boxSelect(editor, backend, [-3000, 800], [3000, 2400]);
+  const kit = await editor.saveKit("Fx curves", "club");
+  const world = await editor.exportWorld();
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -3000, minZ: -400, maxX: 3000, maxZ: 2800 });
+  await supportChecked(editor);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const plan = await editor.exportPlan(planId);
+  if (!single || !kit || !plan) throw new Error(`not saved: ${editor.snapshot().fileError}`);
+
+  const other = (await storingEditor(new IDBFactory())).editor;
+  expect(await other.addKitFiles(oneKitFile(single.bytes))).toBe(true);
+  expect(await other.addKitFiles(oneKitFile(kit.bytes))).toBe(true);
+  const kitId = (name: string) =>
+    other.snapshot().kits.find((saved) => saved.name === name)?.id ?? "";
+  const refused = async (placed: Promise<boolean>) => ({
+    placed: await placed,
+    error: other.snapshot().fileError,
+  });
+  const told = [
+    await refused(other.placeKit(kitId("Fx curve"))),
+    await refused(other.placeKit(kitId("Fx curves"))),
+    await refused(other.addToWorld({ name: world.fileName, bytes: world.bytes })),
+    await refused(other.openPlan({ name: plan.fileName, bytes: plan.bytes })),
+  ];
+
+  const reason =
+    "track: 3 pieces are third-party parts from Fx Bricks (Fx Bricks Curve R56 and Fx Bricks Curve R72): turn on third-party parts in this world to lay them";
+  expect(told).toEqual([
+    {
+      placed: false,
+      error:
+        "placing the kit failed: track: 1 piece is a third-party part from Fx Bricks (Fx Bricks Curve R56): turn on third-party parts in this world to lay it",
+    },
+    { placed: false, error: `placing the kit failed: ${reason}` },
+    { placed: false, error: `adding to this world failed: ${reason}` },
+    { placed: false, error: `opening the plan failed: ${reason}` },
+  ]);
 }, 120_000);
 
 it("turns third-party parts back on when undo brings back a third-party curve lifted before they were turned off, so the world still reopens", async () => {

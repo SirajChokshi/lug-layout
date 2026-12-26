@@ -160,7 +160,7 @@ function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
 }
 
-function namedFile(file: string): Subject {
+export function namedFile(file: string): Subject {
   return { kind: SUBJECT.file, id: file.slice(0, MAX_SUBJECT_ID_LENGTH), name: file };
 }
 

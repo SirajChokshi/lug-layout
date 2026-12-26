@@ -1609,11 +1609,7 @@ function endView(end: Pose16, frame: TrackFrame, yPlates: number): TrackEndView 
 }
 
 export function thirdPartyRefusal(piece: TrackPiece, provenance: ThirdPartyProvenance): string {
-  return `${thirdPartyReason(piece, provenance)}.`;
-}
-
-function thirdPartyReason(piece: TrackPiece, provenance: ThirdPartyProvenance): string {
-  return `${piece.title} is a third-party part from ${provenance.vendor}: turn on third-party parts in this world to lay it`;
+  return `${piece.title} is a third-party part from ${provenance.vendor}: turn on third-party parts in this world to lay it.`;
 }
 
 interface UnallowedPiece {
@@ -1626,12 +1622,28 @@ function andList(items: ReadonlyArray<string>): string {
   return items.length < 2 ? last : `${items.slice(0, -1).join(", ")} and ${last}`;
 }
 
+function firstNamed(labels: ReadonlyArray<string>): string {
+  const named = labels.slice(0, NAMED_UNALLOWED_PIECES);
+  const more = labels.length - named.length;
+  return andList(more > 0 ? [...named, `${more} more`] : named);
+}
+
+function vendorsOf(laid: ReadonlyArray<UnallowedPiece>): string {
+  return andList([...new Set(laid.map((piece) => piece.vendor))]);
+}
+
+function thirdPartyPiecesReason(laid: ReadonlyArray<UnallowedPiece>): string {
+  const one = laid.length === 1;
+  const pieces = one
+    ? "1 piece is a third-party part"
+    : `${laid.length} pieces are third-party parts`;
+  const titles = firstNamed([...new Set(laid.map((piece) => piece.label))]);
+  return `${pieces} from ${vendorsOf(laid)} (${titles}): turn on third-party parts in this world to lay ${one ? "it" : "them"}`;
+}
+
 function unallowedThirdPartyText(laid: ReadonlyArray<UnallowedPiece>): string {
-  const named = laid.slice(0, NAMED_UNALLOWED_PIECES).map((piece) => piece.label);
-  const more = laid.length - named.length;
-  const pieces = andList(more > 0 ? [...named, `${more} more`] : named);
-  const vendors = andList([...new Set(laid.map((piece) => piece.vendor))]);
-  return `doesn't allow third-party parts, but the world lays ${pieces} from ${vendors}. Set "allowThirdParty": true in ${MANIFEST_FILE} and import the world again`;
+  const pieces = firstNamed(laid.map((piece) => piece.label));
+  return `doesn't allow third-party parts, but the world lays ${pieces} from ${vendorsOf(laid)}. Set "allowThirdParty": true in ${MANIFEST_FILE} and import the world again`;
 }
 
 function pieceSpec(piece: TrackPiece): TrackPieceSpec {
@@ -9866,12 +9878,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   thirdPartyIssues(records: ReadonlyArray<TrackRecordV2>): ReadonlyArray<Issue> {
-    return records.flatMap((record) => {
+    const laid = records.flatMap((record): ReadonlyArray<UnallowedPiece> => {
       const piece = this.pieceByRef(record.ref)?.piece;
-      return piece?.thirdParty
-        ? [{ path: `track ${record.index}`, message: thirdPartyReason(piece, piece.thirdParty) }]
-        : [];
+      return piece?.thirdParty ? [{ label: piece.title, vendor: piece.thirdParty.vendor }] : [];
     });
+    return laid.length === 0 ? [] : [{ path: "track", message: thirdPartyPiecesReason(laid) }];
   }
 
   unallowedThirdParty(records: ReadonlyArray<TrackRecordV2>): Issue | null {
