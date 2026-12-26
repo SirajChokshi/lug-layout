@@ -142,7 +142,12 @@ export {
   LibraryConnectorStore,
   type LibraryConnectorOptions,
 } from "./library-connector-store.ts";
-export { RecordPrefetch, type PrefetchJob } from "./record-prefetch.ts";
+export {
+  openRecordIndexes,
+  RecordPrefetch,
+  type PartReach,
+  type PrefetchJob,
+} from "./record-prefetch.ts";
 export {
   NO_BYTE_CACHE,
   VerifiedFiles,
@@ -179,6 +184,7 @@ export {
   type ModelTableResponse,
   type StudioSourceRequest,
   type PostedCompiler,
+  type OpenRecordsRequest,
   type PrefetchRecordsRequest,
   type ThumbnailRequest,
   type UseCompilerRequest,
