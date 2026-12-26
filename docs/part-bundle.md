@@ -418,7 +418,7 @@ It keeps verified files in the asset cache it shares with the main thread (`brr-
 
 **What comes from records.** For every official reference the index lists:
 - **GLB:** the standard GLB, and its header, come from the GLB's `extras` instead of the compile op. That's at the standard LOD only.
-- **Bake:** the bake takes the part's record. The solid is rebuilt from the record's tree order, and vehicle detection uses the record's bounds, and the solid's surfaces where a group of connector-joined parts reaches what its wheels stand on.
+- **Bake:** the bake takes the part's record. The solid is rebuilt from the record's tree order, and vehicle detection uses the record's bounds, and the solid's surfaces to find wheelsets that support a body and where a group of joined parts reaches what its wheels stand on.
 
 **What still compiles.** The bake fetches LDraw only for the stud primitives, the wheels, bogie plates and couplers of every part in the model (vehicle detection reads their geometry: the wheels' pieces, the bogie plates and the couplers), and parts without a record. Which parts hold a wheelset it decides from the records' rolling surfaces, before it fetches anything. Parts the index doesn't list (MPD-embedded and Studio custom parts, and anything unresolvable) compile as before, and so do inline comparisons. If the store can't be read, or a file fails verification, those parts compile too.
 

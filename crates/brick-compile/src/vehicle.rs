@@ -33,7 +33,6 @@ use brick_solid::coaxial::{
     across, assembled_pieces, clusters, joined_assemblies, map_line, spindle, Assembly, BandStep,
     Piece, RadicalSum, RollingSurface, Spindle,
 };
-use brick_solid::cover::PartSolid;
 use brick_solid::pose::{
     clip_slab, component, corners, enclosing, heading_bounds, identified_pose, inverse,
     lies_within, overlap_along, plan_axes, plan_overlap_area, shared_box, stands_over,
@@ -461,27 +460,7 @@ impl From<CompileError> for VehicleError {
 
 type Bounds = [Vec3; 2];
 
-pub struct PartSurface<'s> {
-    pub body: &'s PartSolid,
-    pub studs: Vec<(&'s PartSolid, &'s Affine)>,
-}
-
-impl PartSurface<'_> {
-    fn points(&self, matrix: Affine) -> impl Iterator<Item = Vec3> + '_ {
-        let studs = self.studs.iter();
-        self.body
-            .points(matrix)
-            .chain(studs.flat_map(move |(stud, at)| stud.points(matrix.then(at))))
-    }
-
-    fn within(&self, matrix: &Affine, within: Bounds) -> bool {
-        self.body.has_surface_within(matrix, within)
-            || self
-                .studs
-                .iter()
-                .any(|(stud, at)| stud.has_surface_within(&matrix.then(at), within))
-    }
-}
+pub use brick_solid::contact::PartSurface;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KnownParts {
@@ -2122,6 +2101,7 @@ struct Running {
     lines: Vec<Vec<AxleLine>>,
     assemblies: Vec<Option<Assembly>>,
     joined: Vec<Vec<usize>>,
+    seated: Vec<(usize, usize)>,
     vehicles: Vec<Vec<usize>>,
 }
 
@@ -2131,37 +2111,6 @@ fn rolls(members: &[usize], surfaces: &[Option<f64>], bounds: &[Bounds]) -> Opti
         .filter_map(|&i| surfaces[i])
         .reduce(f64::min)?;
     Some(!members.iter().any(|&i| stands_on(Some(lowest), &bounds[i])))
-}
-
-fn touching_groups(
-    parts: &[&PartSurface],
-    instances: &[ModelInstance],
-    bounds: &[Bounds],
-    neighbours: &[Vec<usize>],
-    members: &[usize],
-) -> Vec<Vec<usize>> {
-    let surface_within = |i: usize, within: Bounds| parts[i].within(&instances[i].matrix, within);
-    let mut touching = vec![Vec::new(); instances.len()];
-    for &i in members {
-        for &j in neighbours[i].iter().filter(|&&j| j > i) {
-            let within = shared_box(&bounds[i], &bounds[j]);
-            if surface_within(i, within) && surface_within(j, within) {
-                touching[i].push(j);
-                touching[j].push(i);
-            }
-        }
-    }
-    let mut seen = vec![true; instances.len()];
-    for &i in members {
-        seen[i] = false;
-    }
-    let mut groups = Vec::new();
-    for &seed in members {
-        if !seen[seed] {
-            groups.push(component(seed, &touching, |_| true, &mut seen));
-        }
-    }
-    groups
 }
 
 fn coupler_instances(instances: &[ModelInstance], faces: &[&[PartFace]]) -> Vec<usize> {
@@ -2200,6 +2149,7 @@ fn running<L: Library>(
             lines,
             assemblies,
             joined: Vec::new(),
+            seated: Vec::new(),
             vehicles: Vec::new(),
         });
     }
@@ -2222,7 +2172,25 @@ fn running<L: Library>(
     let joined = contact_graph(instances, faces);
     let mut neighbours = joined.clone();
     uncouple(&mut neighbours, &couplers, &boxes);
-    link_assemblies(&mut neighbours, &assemblies);
+    brick_solid::contact::link_assemblies(&mut neighbours, &assemblies);
+    let seated = brick_solid::contact::Seating {
+        surfaces: parts,
+        matrices: instances.iter().map(|placed| &placed.matrix).collect(),
+        bounds: &bounds,
+        axles: instances
+            .iter()
+            .zip(&lines)
+            .map(|(placed, lines)| {
+                axle_heights(placed, lines)
+                    .map(|(axle, _)| axle)
+                    .reduce(f64::min)
+            })
+            .collect(),
+        excluded: &couplers,
+    }
+    .link(&mut neighbours, &assemblies, |wheel, body| {
+        connectors_miss(instances, faces, wheel, body)
+    });
     let mut seen = vec![false; instances.len()];
     let mut vehicles = Vec::new();
     let mut loose = Vec::new();
@@ -2236,7 +2204,17 @@ fn running<L: Library>(
             Some(true) => vehicles.push(members),
             Some(false) => {
                 for group in joined_assemblies(
-                    touching_groups(parts, instances, &bounds, &neighbours, &members),
+                    brick_solid::contact::touching_groups(
+                        parts,
+                        &instances
+                            .iter()
+                            .map(|placed| &placed.matrix)
+                            .collect::<Vec<_>>(),
+                        &bounds,
+                        &neighbours,
+                        &members,
+                        &seated,
+                    ),
                     &assemblies,
                 ) {
                     if rolls(&group, &surfaces, &bounds) == Some(true) {
@@ -2262,17 +2240,9 @@ fn running<L: Library>(
         lines,
         assemblies,
         joined,
+        seated,
         vehicles,
     })
-}
-
-fn link_assemblies(neighbours: &mut [Vec<usize>], assemblies: &[Option<Assembly>]) {
-    for assembly in assemblies.iter().flatten() {
-        for pair in assembly.members.windows(2) {
-            neighbours[pair[0].instance].push(pair[1].instance);
-            neighbours[pair[1].instance].push(pair[0].instance);
-        }
-    }
 }
 
 fn assemble<L: Library>(
@@ -2365,14 +2335,15 @@ pub fn measured_members<L: Library>(
         return Ok(Vec::new());
     }
     let mut neighbours = joined;
-    link_assemblies(&mut neighbours, &assemblies);
+    brick_solid::contact::link_assemblies(&mut neighbours, &assemblies);
     let couplers = coupler_instances(instances, faces);
-    let mut measured: Vec<usize> = components(&neighbours, vec![false; instances.len()])
-        .into_iter()
-        .filter(|group| group.iter().any(|&i| !lines[i].is_empty()))
-        .flatten()
-        .filter(|i| !lines[*i].is_empty() || couplers.contains(i))
-        .collect();
+    let mut measured: Vec<usize> =
+        brick_solid::contact::components(&neighbours, vec![false; instances.len()])
+            .into_iter()
+            .filter(|group| group.iter().any(|&i| !lines[i].is_empty()))
+            .flatten()
+            .filter(|i| !lines[*i].is_empty() || couplers.contains(i))
+            .collect();
     brick_math::sort(&mut measured);
     Ok(measured)
 }
@@ -2434,16 +2405,6 @@ fn vehicle_parts(vehicle: &Vehicle) -> impl Iterator<Item = usize> + '_ {
         .copied()
 }
 
-fn components(neighbours: &[Vec<usize>], mut seen: Vec<bool>) -> Vec<Vec<usize>> {
-    let mut groups = Vec::new();
-    for seed in 0..neighbours.len() {
-        if !seen[seed] {
-            groups.push(component(seed, neighbours, |_| true, &mut seen));
-        }
-    }
-    groups
-}
-
 fn lost_parts(
     vehicles: &mut [Vehicle],
     instances: &[ModelInstance],
@@ -2461,14 +2422,15 @@ fn lost_parts(
             .reduce(f64::min)
     };
     let overlaps = crate::kept_joints::overlaps;
-    let mut loose: Vec<Vec<usize>> = components(&running.joined, carried.to_vec())
-        .into_iter()
-        .filter(|group| {
-            group
-                .iter()
-                .all(|&i| !coupler(i) && running.lines[i].is_empty())
-        })
-        .collect();
+    let mut loose: Vec<Vec<usize>> =
+        brick_solid::contact::components(&running.joined, carried.to_vec())
+            .into_iter()
+            .filter(|group| {
+                group
+                    .iter()
+                    .all(|&i| !coupler(i) && running.lines[i].is_empty())
+            })
+            .collect();
     loop {
         let before = loose.len();
         loose.retain(|group| {
@@ -2505,7 +2467,7 @@ fn lost_parts(
         }
     }
     let mut issues = Vec::new();
-    for group in components(&running.joined, carried.to_vec()) {
+    for group in brick_solid::contact::components(&running.joined, carried.to_vec()) {
         let group_box = enclosing(&group, bounds);
         if !running.vehicles.iter().any(|members| {
             let car = enclosing(members, bounds);
@@ -2624,6 +2586,22 @@ fn missed(pose: &Affine, a: &FaceLine, b: &FaceLine) -> Option<(f64, f64)> {
     (across + along > 0.0 && near).then_some((across, along))
 }
 
+fn connectors_miss(instances: &[ModelInstance], faces: &[&[PartFace]], a: usize, b: usize) -> bool {
+    let face = |i: usize| faces.get(i).copied().unwrap_or_default();
+    if face(a).is_empty() || face(b).is_empty() {
+        return false;
+    }
+    let Some(inverse) = inverse(&instances[a].matrix) else {
+        return false;
+    };
+    let pose = identified_pose(inverse.then(&instances[b].matrix));
+    let lines = |i: usize| face_lines(instances, i, &placed_faces(&instances[i], face(i)));
+    let other = lines(b);
+    lines(a)
+        .iter()
+        .any(|x| other.iter().any(|y| missed(&pose, x, y).is_some()))
+}
+
 fn near_miss(
     instances: &[ModelInstance],
     faces: &[&[PartFace]],
@@ -2646,7 +2624,7 @@ fn near_miss(
         }
     }
     let mut assembly = members.clone();
-    for group in components(&linked, vec![false; instances.len()]) {
+    for group in brick_solid::contact::components(&linked, vec![false; instances.len()]) {
         group.iter().for_each(|&p| assembly[p] = group[0]);
     }
     let turns_or_rolls = |i: usize| {
@@ -3325,6 +3303,7 @@ fn analyse<L: Library>(
                     );
                     parts_join(&instances[a], a_faces, &instances[b], b_faces)
                         || parts_join(&instances[b], b_faces, &instances[a], a_faces)
+                        || running.seated.contains(&(a, b))
                 }),
             ),
             None => (i, None, i),
@@ -3349,7 +3328,13 @@ fn analyse<L: Library>(
         .map(|&i| geometry.bounds(&instances[i].part))
         .collect::<Result<Vec<Bounds>, GeometryError>>()?;
     let member_at = |i: usize| members.binary_search(&i).unwrap_or_default();
-    let joins = Joins::new(instances, members, &placed, &running.joined);
+    let mut joins = Joins::new(instances, members, &placed, &running.joined);
+    for &(a, b) in &running.seated {
+        if members.binary_search(&a).is_ok() && members.binary_search(&b).is_ok() {
+            joins.engaged.entry(a).or_default().push(b);
+            joins.engaged.entry(b).or_default().push(a);
+        }
+    }
     let mut trucks = trucks(geometry, instances, &placed, &local, &axles, &joins)?;
     let bodies = split_bodies(&mut trucks, &axles, &joins);
     let (bodies, trucks) = ride_trucks(bodies, trucks, &axles, &running.bounds);

@@ -236,6 +236,24 @@ impl PartSolid {
             .map(move |p| matrix.apply(*p))
     }
 
+    pub fn faces_within(&self, matrix: &Affine, within: [Vec3; 2], out: &mut Vec<[Vec3; 3]>) {
+        let meets = |bounds: [Vec3; 2]| crate::contact::boxes_meet(&bounds, &within);
+        self.tree.walk(|bounds, leaf| {
+            if !meets(corner_box(matrix, bounds.min, bounds.max)) {
+                return false;
+            }
+            if let Some(range) = leaf {
+                for points in &self.tree_points[range] {
+                    let placed = points.map(|point| matrix.apply(point));
+                    if meets(crate::pose::enclose(placed.into_iter())) {
+                        out.push(placed);
+                    }
+                }
+            }
+            true
+        });
+    }
+
     pub fn lowest_y(&self, matrix: &Affine) -> f64 {
         self.points(*matrix)
             .map(|p| p[1])
