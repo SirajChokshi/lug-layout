@@ -163,6 +163,7 @@ import {
   type PieceSeat,
   PIECE_REF_PREFIX,
   pieceOfRef,
+  pieceRef,
   setCopyRef,
   type ConsistRecordV1,
   type LayerKind,
@@ -2962,6 +2963,31 @@ it("names a train of a builder's own wagons by its file's name when a world file
 
   expect({ added, refusal: editor.snapshot().fileError }).toEqual({
     added: false,
+    refusal: `adding the kit failed: a kit holds parts and track only, and the file also holds the train ${MY_WAGONS_FILE}`,
+  });
+}, 240_000);
+
+it("names a train led by one piece picked out of a builder's own file by that file's name, never by the piece's ref", async () => {
+  const world = await worldFileWithTrains([]);
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
+  );
+  const repository = container.get(WORLD_REPOSITORY);
+  const archive = await repository.readArchive(world);
+  if (!archive.ok) throw new Error("the world file wasn't read");
+  const { manifest } = archive.value;
+  const consists = (manifest.consists ?? []).map((consist) => ({
+    ...consist,
+    ref: pieceRef(importedSha256(consist.ref) ?? "", { keep: "s1", without: [], seat: "own" }),
+  }));
+
+  const added = await editor.addKitFiles(
+    oneKitFile(repository.packArchive({ ...archive.value, manifest: { ...manifest, consists } })),
+  );
+
+  expect({ added, trains: consists.length, refusal: editor.snapshot().fileError }).toEqual({
+    added: false,
+    trains: 1,
     refusal: `adding the kit failed: a kit holds parts and track only, and the file also holds the train ${MY_WAGONS_FILE}`,
   });
 }, 240_000);
