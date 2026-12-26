@@ -3,7 +3,13 @@ import { useRef } from "react";
 import { CommandKeys } from "./keys.tsx";
 import { useDialogFocus } from "./use-dialog-focus.ts";
 
-export function ShortcutSheet({ onClose }: { readonly onClose: () => void }) {
+export function ShortcutSheet({
+  dev = false,
+  onClose,
+}: {
+  readonly dev?: boolean;
+  readonly onClose: () => void;
+}) {
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   useDialogFocus(dialogRef, closeRef);
@@ -30,16 +36,17 @@ export function ShortcutSheet({ onClose }: { readonly onClose: () => void }) {
             <section key={group} className="shortcut-group" data-group={group}>
               <h3>{group}</h3>
               <dl>
-                {COMMANDS.filter((spec) => spec.group === group && spec.keys.length > 0).map(
-                  (spec) => (
-                    <div key={spec.id} data-command={spec.id}>
-                      <dt>{spec.title}</dt>
-                      <dd>
-                        <CommandKeys id={spec.id} />
-                      </dd>
-                    </div>
-                  ),
-                )}
+                {COMMANDS.filter(
+                  (spec) =>
+                    spec.group === group && spec.keys.length > 0 && (dev || spec.dev !== true),
+                ).map((spec) => (
+                  <div key={spec.id} data-command={spec.id}>
+                    <dt>{spec.title}</dt>
+                    <dd>
+                      <CommandKeys id={spec.id} />
+                    </dd>
+                  </div>
+                ))}
               </dl>
             </section>
           ))}
