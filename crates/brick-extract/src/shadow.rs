@@ -234,6 +234,9 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             let shadow = self.shadow;
             let patch = self.patches.as_ref().map(|patches| patches.files);
             let texts = [
+                self.library
+                    .source(path)
+                    .filter(|source| source.contains("!LDCAD")),
                 shadow.source(path),
                 patch.and_then(|files| files.source(path)),
             ];
@@ -317,6 +320,17 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                 };
                 self.read_tier(path, text, inline, depth, &mut out);
             }
+        }
+        if let Some(own) = self
+            .library
+            .source(path)
+            .filter(|source| source.contains("!LDCAD"))
+        {
+            let authored = Tier {
+                source: Source::Shadow,
+                status: Status::Unverified,
+            };
+            self.read_tier(path, own, authored, depth, &mut out);
         }
         if let Some(text) = self.shadow.source(path) {
             self.read_tier(path, text, upstream, depth, &mut out);

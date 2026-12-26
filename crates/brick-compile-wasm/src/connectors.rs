@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 use brick_extract::{
@@ -70,7 +71,8 @@ impl<L: Library> PartInference<'_, L> {
 
 pub struct ConnectorInference<'r> {
     infer: HashSet<&'r str>,
-    primitives: Option<PrimitiveTable>,
+    primitives: Option<&'r Value>,
+    parsed_primitives: OnceCell<Result<PrimitiveTable, String>>,
     vocabulary: SectionVocabulary,
     cavity_probe: &'r str,
     verified_patches: Option<HashSet<String>>,
@@ -85,12 +87,8 @@ impl<'r> ConnectorInference<'r> {
     pub fn new(inputs: &'r ConnectorInputs) -> Result<Self, String> {
         Ok(ConnectorInference {
             infer: inputs.infer.iter().map(String::as_str).collect(),
-            primitives: inputs
-                .primitives
-                .as_ref()
-                .filter(|_| !inputs.infer.is_empty())
-                .map(PrimitiveTable::from_json)
-                .transpose()?,
+            primitives: inputs.primitives.as_ref(),
+            parsed_primitives: OnceCell::new(),
             vocabulary: SectionVocabulary::from_json(&inputs.section_vocabulary)?,
             cavity_probe: &inputs.cavity_probe,
             verified_patches: inputs
@@ -113,14 +111,26 @@ impl<'r> ConnectorInference<'r> {
         &'a self,
         files: &'a InferenceFiles<'a, L>,
     ) -> Result<PartInference<'a, L>, String> {
-        let primitives = self
-            .primitives
-            .as_ref()
-            .ok_or("inferring connectors needs the primitive table")?;
         let verified = self
             .verified_patches
             .as_ref()
             .ok_or("inferring connectors needs the shadow patch manifest")?;
+        self.extractor(files, verified)
+    }
+
+    fn extractor<'a, L: Library>(
+        &'a self,
+        files: &'a InferenceFiles<'a, L>,
+        verified: &'a HashSet<String>,
+    ) -> Result<PartInference<'a, L>, String> {
+        let primitives = self
+            .primitives
+            .ok_or("inferring connectors needs the primitive table")?;
+        let primitives = self
+            .parsed_primitives
+            .get_or_init(|| PrimitiveTable::from_json(primitives))
+            .as_ref()
+            .map_err(Clone::clone)?;
         let library = files.library;
         Ok(PartInference {
             extractor: ConnectorExtractor::new(
@@ -133,5 +143,21 @@ impl<'r> ConnectorInference<'r> {
                 InferredFeatures::new(library, self.vocabulary.clone(), self.cavity_probe)?,
             ),
         })
+    }
+
+    #[cfg(feature = "plugins")]
+    pub fn parts<L: Library>(
+        &self,
+        library: &L,
+        paths: &[&str],
+    ) -> Result<Vec<PartRecords>, String> {
+        let empty = HashSet::new();
+        let verified = self.verified_patches.as_ref().unwrap_or(&empty);
+        let files = InferenceFiles::of(library);
+        let mut inference = self.extractor(&files, verified)?;
+        Ok(paths
+            .iter()
+            .map(|path| PartRecords::of(&inference.extractor.extract(path)))
+            .collect())
     }
 }

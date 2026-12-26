@@ -1,3 +1,4 @@
+import { PLATE_LDU } from "@brr/math";
 import type { WorldBox } from "@brr/render";
 import {
   posedPartBoxes,
@@ -52,10 +53,25 @@ class LiftedOwners implements ReadonlySet<number> {
   }
 }
 
+const NO_STAMPS = new Int32Array(0);
+
+function grown(stamps: Int32Array<ArrayBuffer>, index: number): Int32Array<ArrayBuffer> {
+  if (index < stamps.length) return stamps;
+  const next = new Int32Array(Math.max(index + 1, stamps.length * 2));
+  next.set(stamps);
+  return next;
+}
+
 export class LiftedModels implements ReadonlySet<PlacedModel> {
   readonly owners: ReadonlySet<number> = new LiftedOwners(this);
   private readonly ownerList: number[] = [];
   private readonly modelList: PlacedModel[] = [];
+  private ownerStamps = NO_STAMPS;
+  private ownerSlots = NO_STAMPS;
+  private modelStamps = NO_STAMPS;
+  private modelSlots = NO_STAMPS;
+  private generation = 1;
+  private stamped = 0;
   private count = 0;
 
   get size(): number {
@@ -64,15 +80,18 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
 
   clear(): void {
     this.count = 0;
+    this.stamped = 0;
+    this.generation++;
   }
 
   set(owner: number, model: PlacedModel): void {
-    for (let i = 0; i < this.count; i++) {
-      if (this.ownerList[i] !== owner) continue;
-      this.modelList[i] = model;
+    if (!this.hasOwner(owner)) {
+      this.add(owner, model);
       return;
     }
-    this.add(owner, model);
+    const slot = this.ownerSlots[owner] ?? 0;
+    this.modelList[slot] = model;
+    this.stampModel(model, slot);
   }
 
   add(owner: number, model: PlacedModel): void {
@@ -90,17 +109,39 @@ export class LiftedModels implements ReadonlySet<PlacedModel> {
   }
 
   hasOwner(owner: number): boolean {
-    for (let i = 0; i < this.count; i++) if (this.ownerList[i] === owner) return true;
-    return false;
+    this.stampAll();
+    return this.ownerStamps[owner] === this.generation;
   }
 
   has(model: PlacedModel): boolean {
-    for (let i = 0; i < this.count; i++) if (this.modelList[i] === model) return true;
-    return false;
+    this.stampAll();
+    return (
+      this.modelStamps[model.id] === this.generation &&
+      this.modelList[this.modelSlots[model.id] ?? -1] === model
+    );
+  }
+
+  private stampAll(): void {
+    for (; this.stamped < this.count; this.stamped++) {
+      const owner = this.ownerList[this.stamped] ?? 0;
+      this.ownerStamps = grown(this.ownerStamps, owner);
+      this.ownerSlots = grown(this.ownerSlots, owner);
+      this.ownerStamps[owner] = this.generation;
+      this.ownerSlots[owner] = this.stamped;
+      const model = this.modelList[this.stamped];
+      if (model) this.stampModel(model, this.stamped);
+    }
+  }
+
+  private stampModel(model: PlacedModel, slot: number): void {
+    this.modelStamps = grown(this.modelStamps, model.id);
+    this.modelSlots = grown(this.modelSlots, model.id);
+    this.modelStamps[model.id] = this.generation;
+    this.modelSlots[model.id] = slot;
   }
 
   copyFrom(other: LiftedModels): void {
-    this.count = 0;
+    this.clear();
     for (let i = 0; i < other.size; i++) {
       const model = other.modelAt(i);
       if (model) this.add(other.ownerAt(i), model);
@@ -151,6 +192,7 @@ export class HeldSupport implements SupportModel {
     maxY: 0,
     maxZ: 0,
   };
+  private readonly posedPose = { x: 0, z: 0, yPlates: 0, rot: 0 };
 
   constructor(placeable: Placeable) {
     this.placeable = placeable;
@@ -160,12 +202,25 @@ export class HeldSupport implements SupportModel {
     return this.posed;
   }
 
+  get pose(): {
+    readonly x: number;
+    readonly z: number;
+    readonly yPlates: number;
+    readonly rot: number;
+  } {
+    return this.posedPose;
+  }
+
   at(placeable: Placeable, x: number, z: number, yLdu: number, rot: number): this {
     this.placeable = placeable;
     this.x = x;
     this.z = z;
     this.yLdu = yLdu;
     this.rot = rot;
+    this.posedPose.x = x;
+    this.posedPose.z = z;
+    this.posedPose.yPlates = yLdu / PLATE_LDU;
+    this.posedPose.rot = rot;
     writePosedWorldBox(placeable.box, x, z, yLdu, rot, this.posed);
     return this;
   }
