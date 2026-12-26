@@ -325,6 +325,9 @@ fn issue_key(issue: &Issue) -> String {
                 Withholding::NotProvenOpen => "not proven open",
             }
         ),
+        Issue::UndrawnPlug { plug } => {
+            format!("{}: plug the part does not draw", source_key(plug.source))
+        }
         Issue::CoveredInference { cover, floor, .. } => format!(
             "tier 4: dropped, covered exactly by a verified {} face{}",
             source_key(cover.source),

@@ -1,6 +1,6 @@
 import type { SimTrack } from "@brr/domain";
 
-export const SIM_ENGINE_PROTOCOL = 4;
+export const SIM_ENGINE_PROTOCOL = 5;
 
 export type SimEngineModule = object;
 
@@ -19,7 +19,6 @@ interface SimExports {
   brr_sim_placements(placements: number): void;
   brr_sim_obstacles(): void;
   brr_sim_add_train(edge: number, offset: number, vehicles: number): number;
-  brr_sim_max_train_length(): number;
   brr_sim_view(which: number): number;
   brr_sim_throttle(train: number, speed: number): void;
   brr_sim_drive(train: number, signed: number): void;
@@ -30,7 +29,7 @@ interface SimExports {
   brr_sim_turn_pending(train: number): number;
   brr_sim_reversed(train: number): number;
   brr_sim_rerail(train: number): void;
-  brr_sim_reverse(train: number): number;
+  brr_sim_reverse(train: number): void;
   brr_sim_complete_turn(train: number): number;
   brr_sim_solve_body(train: number): void;
   brr_sim_advance(train: number): void;
@@ -59,8 +58,7 @@ const VIEW_BOGIES_OFF = 11;
 const VIEW_SEPARATION = 12;
 const VIEW_VEHICLE_EDGES = 13;
 
-export const ENGINE_PATH_SHORT = -2;
-export const HELD_INTS = 3;
+export const HELD_INTS = 5;
 
 const TRACK_INT_HEADER = 2;
 const LIFT_FLOATS = 5;
@@ -160,10 +158,6 @@ export class SimEngine {
     this.relocate();
   }
 
-  maxTrainLength(): number {
-    return this.wasm.brr_sim_max_train_length();
-  }
-
   addTrain(
     edge: number,
     offset: number,
@@ -220,12 +214,12 @@ export class SimEngine {
     this.wasm.brr_sim_rerail(train);
   }
 
-  reverse(train: number): number {
-    return this.wasm.brr_sim_reverse(train);
+  reverse(train: number): void {
+    this.wasm.brr_sim_reverse(train);
   }
 
-  completeTurn(train: number): number {
-    return this.wasm.brr_sim_complete_turn(train);
+  completeTurn(train: number): boolean {
+    return this.wasm.brr_sim_complete_turn(train) === 1;
   }
 
   solveBody(train: number): void {

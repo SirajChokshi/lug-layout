@@ -63,6 +63,7 @@ import type { PlaySnapshot } from "../play/train-play.ts";
 import type { NamedPieceCount, PieceCount, RailMismatch } from "../edit/track-drag.ts";
 import { mixedRailText } from "../edit/mixed-rails.ts";
 import type { ShellMode } from "./shell-mode.ts";
+import type { ViewMode } from "../camera/view-camera.ts";
 import type { NoteToolView } from "../notes/note-edit-session.ts";
 import type { NoteToolKind } from "../notes/note-tool.ts";
 import type { SmartSkip } from "../edit/track-drag.ts";
@@ -296,6 +297,28 @@ export const TOO_STEEP = "too steep";
 
 const NO_EXACT_JOIN = "no exact join";
 
+const MODULE_SHIFTS: ReadonlySet<string> = new Set([
+  TRACK_REASON.moduleAhead,
+  TRACK_REASON.moduleBehind,
+  TRACK_REASON.moduleLeft,
+  TRACK_REASON.moduleRight,
+  TRACK_REASON.moduleHigher,
+  TRACK_REASON.moduleLower,
+  TRACK_REASON.moduleTurned,
+]);
+
+export function noExactJoinText(miss: ReadonlyArray<Reason>): string {
+  if (miss.length === 0) return NO_EXACT_JOIN;
+  const said: string[] = [];
+  const shifts: string[] = [];
+  for (const reason of miss) {
+    if (MODULE_SHIFTS.has(reason.code)) shifts.push(reasonText(reason));
+    else said.push(reasonText(reason));
+  }
+  if (shifts.length > 0) said.push(`move the module ${shifts.join(" and ")} to join there`);
+  return `${NO_EXACT_JOIN}: ${said.join("; ")}`;
+}
+
 const SEARCH_TIMED_OUT = "search timed out";
 
 function pieces(count: number): string {
@@ -515,7 +538,7 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
         fit,
       );
     case "impossible":
-      return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
+      return { tone: "warn", title: refused, detail: noExactJoinText(fitMiss) };
     case "blocked":
       if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused, fit);
       return {
@@ -578,7 +601,7 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
   const block = track.lastBlock;
   switch (track.lastCommit) {
     case "refused-impossible":
-      return { tone: "warn", title: "Nothing laid", detail: NO_EXACT_JOIN };
+      return { tone: "warn", title: "Nothing laid", detail: noExactJoinText(track.lastFitMiss) };
     case "refused-blocked":
       return {
         tone: "warn",
@@ -1205,7 +1228,7 @@ function stillWaitingFor(snapshot: EditorSnapshot): string | null {
   }
 }
 
-function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
+function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode): HintView {
   if (snapshot.status === "loading") {
     return { tone: "idle", title: "Loading…", detail: stillWaitingFor(snapshot), hints: [] };
   }
@@ -1299,7 +1322,14 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
         ...(closable ? [key("close-track-loop", "close gap")] : []),
         ...(track ? [smartHint(track.smart)] : []),
         key("undo", "undo"),
-        key("draw-track", "done"),
+        commandEnabled("cancel", snapshot)
+          ? key(
+              "cancel",
+              snapshot.keyboardCursor !== null && snapshot.selection === null
+                ? "hide the cursor"
+                : "cancel",
+            )
+          : key("select-tool", "done"),
       ];
       if (released) return { ...released, hints };
       return {
@@ -1445,6 +1475,9 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             `${primary.kind === "model" ? `${primary.rot * DEGREES_PER_QUARTER_TURN}°` : "laid track"}${selectionJoinsText(snapshot)}`,
           hints: [
             gesture("Drag", "move"),
+            ...(primary.kind === "model" && primary.assembly && selection.groups.length === 0
+              ? [gesture("Click it again", "pick one piece")]
+              : []),
             gesture("Shift-click", "add more"),
             key("nudge-forward", "nudge"),
             key("rotate", "rotate"),
@@ -1466,7 +1499,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
             ? [
                 gesture("Click", "select"),
                 gesture("Drag", "box-select"),
-                gesture("Right-drag", "orbit"),
+                gesture("Right-drag", viewMode === "plan" ? "pan" : "orbit"),
                 key("paste", "paste"),
                 key("open-palette", "find a part"),
                 key("draw-track", "draw track"),
@@ -1517,11 +1550,12 @@ export function toolHints(
   snapshot: EditorSnapshot,
   play?: PlaySnapshot,
   shellMode: ShellMode = "build",
+  viewMode: ViewMode = "orbit",
 ): ToolHintView {
   const hinted =
     play?.status === "running" && snapshot.status === "ready"
       ? playView(play)
-      : view(snapshot, shellMode);
+      : view(snapshot, shellMode, viewMode);
   return {
     ...UNSPOKEN,
     ...hinted,

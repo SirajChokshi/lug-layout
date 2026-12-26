@@ -459,7 +459,7 @@ impl Turned {
         for rot in 0..QUARTER_TURNS {
             groups_of_turn[rot] = group_key.len() as u32;
             let turn = &mut order[rot * n..(rot + 1) * n];
-            turn.sort_by_key(|&m| connector_group_key[m as usize]);
+            brick_math::sort_by_key(turn, |&m| connector_group_key[m as usize]);
             for (k, &m) in turn.iter().enumerate() {
                 let key = connector_group_key[m as usize];
                 let end = (rot * n + k + 1) as u32;
@@ -541,7 +541,7 @@ impl Turned {
             line_beyond[line] = key[3];
         }
         let mut order: Vec<u32> = (0..lines as u32).collect();
-        order.sort_by(|&a, &b| {
+        brick_math::sort_by(&mut order, |&a, &b| {
             let (a, b) = (a as usize, b as usize);
             line_turned_dimension[a]
                 .cmp(&line_turned_dimension[b])

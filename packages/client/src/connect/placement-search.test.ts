@@ -980,6 +980,23 @@ describe("PlacementSearch", () => {
     expect([choice.accepted, choice.votes]).toEqual([true, 4]);
   });
 
+  it("strands no baseplate that still lies on another's studs once the model on top of it goes", () => {
+    const f = fixture();
+    const slab = studdedSlab(f, 4, 4);
+    const raised = 31;
+    place(f, BASEPLATE, slab);
+    place(f, raised, slab, { x: 0, z: 0, yPlates: 1, rot: 0 });
+    place(f, BRICK, block(f, 2, 2, BRICK_LDU), { x: 0, z: 0, yPlates: 1, rot: 0 });
+    const onTable = (placement: number): boolean => placement === BASEPLATE;
+    expect(f.search.strandedByRemoval(new Set([BRICK]), onTable)).toEqual({ kind: "none" });
+    expect(f.search.strandedByRemoval(new Set([BASEPLATE, BRICK]), onTable)).toEqual(
+      stranded(raised),
+    );
+    expect(f.search.strandedByRemoval(new Set([BASEPLATE, raised]), onTable)).toEqual(
+      stranded(BRICK),
+    );
+  });
+
   it("counts as holding a placed model the mates on its connectors that don't face up: under it or beside it, never above it", () => {
     const f = fixture();
     const plate = world(f);

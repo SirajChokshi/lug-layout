@@ -496,6 +496,12 @@ export const LibrarySeats = v.strictObject({
 });
 export type LibrarySeats = v.InferOutput<typeof LibrarySeats>;
 
+export const LibraryPins = v.strictObject({
+  rule: v.string(),
+  joining: v.array(v.string()),
+});
+export type LibraryPins = v.InferOutput<typeof LibraryPins>;
+
 const modelSectionEntries = {
   name: v.string(),
   title: v.string(),
@@ -812,6 +818,12 @@ export const ModelErratum = v.object({
   summary: v.string(),
 });
 export type ModelErratum = v.InferOutput<typeof ModelErratum>;
+
+export const PinnedOmrErrataFile = v.strictObject({
+  files: v.record(Sha256Hex, v.pipe(v.array(ModelErratum), v.minLength(1))),
+  models: v.record(Sha256Hex, v.string()),
+});
+export type PinnedOmrErrataFile = v.InferOutput<typeof PinnedOmrErrataFile>;
 
 const IntegerVec3 = v.tuple([Integer, Integer, Integer]);
 const CountVec3 = v.tuple([Count, Count, Count]);
@@ -1763,6 +1775,7 @@ export const BundleIndex = v.object({
   connectivity: FileRef,
   crosswalk: FileRef,
   connectorPacks: v.optional(ConnectorPacks),
+  joiningParts: v.optional(v.array(v.string())),
   catalogPack: v.optional(FileRef),
   meshPacks: v.optional(v.array(MeshPackRef)),
   partTable: FileRef,
@@ -1771,6 +1784,7 @@ export const BundleIndex = v.object({
   rollingDiagnostics: v.optional(RollingDiagnosticsRef),
   libraryParts: v.optional(FileRef),
   omrSets: v.optional(FileRef),
+  omrErrata: v.optional(HashedFileRef),
   realSetInputs: v.optional(FileRef),
   realElementStandIns: v.optional(v.array(RealElementStandIn)),
   elementExistence: v.optional(HashedFileRef),
