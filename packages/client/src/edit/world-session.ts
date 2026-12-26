@@ -351,6 +351,10 @@ function importedFileStoreFailure(file: string, error: unknown): string {
   return `${file} was added, but it couldn't be stored on this device (${errorText(error)}), so this world can't reopen with it after a reload. Export the world while this tab holds it.`;
 }
 
+function swappedNamesStoreFailure(file: string, error: unknown): string {
+  return `The two versions of ${file} swapped names, but that couldn't be stored on this device (${errorText(error)}), so they have their old names again after a reload.`;
+}
+
 function modelImportFailureKey(fileName: string): string {
   return `model import ${fileName}`;
 }
@@ -693,6 +697,9 @@ export interface IWorldSession extends IWorldFiles {
     refusal?: () => string | null,
   ): Promise<ModelFileOutcome>;
   keepModelFile(item: string): void;
+  forgetModelFiles(items: ReadonlyArray<string>): void;
+  modelNumber(item: string): number | null;
+  swapModelNumbers(one: string, other: string): ReadonlyMap<string, number>;
   prepareModelFile(file: ModelFileInput): Promise<void>;
   addFrameVariant(
     item: string,
@@ -3510,7 +3517,15 @@ export class WorldSession implements IWorldSession {
         if (placedImports.has(sha256)) failed.push(message);
         return undefined;
       });
-    const importing = this.ensureImports(placed, readable, kept, settle, contents.models, failed);
+    const listedAlready = contents.models.filter((sha256) => this.importedFiles.has(sha256));
+    const importing = this.ensureImports(
+      { ...placed, models: listedAlready },
+      readable,
+      kept,
+      settle,
+      contents.models,
+      failed,
+    );
     const imported = importing.then(
       () => true,
       () => false,
@@ -5566,6 +5581,39 @@ export class WorldSession implements IWorldSession {
     this.keepModel(sha256);
   }
 
+  forgetModelFiles(items: ReadonlyArray<string>): void {
+    const forgotten = items.filter((item) =>
+      this.keptModels.delete(item.slice(IMPORT_REF_PREFIX.length)),
+    );
+    if (forgotten.length > 0) this.documentEdited();
+  }
+
+  modelNumber(item: string): number | null {
+    return this.importOf(item)?.number ?? null;
+  }
+
+  swapModelNumbers(one: string, other: string): ReadonlyMap<string, number> {
+    const first = this.importOf(one);
+    const second = this.importOf(other);
+    if (!first || !second || first.name !== second.name) return new Map();
+    const swapped = [
+      { ...first, number: second.number },
+      { ...second, number: first.number },
+    ];
+    for (const file of swapped) this.importedFiles.set(file.sha256, file);
+    const stored = swapped.filter((file) => !this.unstoredOffers.has(file.sha256));
+    if (this.state.storageError === null) {
+      this.storeImportedFiles(stored, first.name, swappedNamesStoreFailure);
+    }
+    return new Map(swapped.map((file) => [`${IMPORT_REF_PREFIX}${file.sha256}`, file.number]));
+  }
+
+  private importOf(item: string): LibraryImport | undefined {
+    return item.startsWith(IMPORT_REF_PREFIX)
+      ? this.importedFiles.get(item.slice(IMPORT_REF_PREFIX.length))
+      : undefined;
+  }
+
   private keepModel(sha256: string): void {
     if (this.keptModels.has(sha256)) return;
     this.keptModels.add(sha256);
@@ -5573,20 +5621,28 @@ export class WorldSession implements IWorldSession {
   }
 
   private storeImportedFile(file: LibraryImport, name: string): void {
+    this.storeImportedFiles([file], name);
+  }
+
+  private storeImportedFiles(
+    files: ReadonlyArray<LibraryImport>,
+    name: string,
+    failureText: (name: string, error: unknown) => string = importedFileStoreFailure,
+  ): void {
     void this.backgroundFileAction(
       "model import",
       async () => {
         try {
-          await this.storeModelFiles([file]);
+          await this.storeModelFiles(files);
         } catch (error) {
-          this.warnWhileOpen(importedFileStoreFailure(name, error));
-          this.refusedStorage.add(file.sha256);
+          this.warnWhileOpen(failureText(name, error));
+          for (const file of files) this.refusedStorage.add(file.sha256);
           throw error;
         }
       },
       true,
       false,
-      (error) => importedFileStoreFailure(name, error),
+      (error) => failureText(name, error),
       modelImportFailureKey(name),
       SAVE,
     );
