@@ -1,4 +1,5 @@
 use crate::colors::{parse_colour_definition, Colour};
+use crate::malformed::non_finite;
 use brick_math::affine::{Affine, Vec3};
 use brick_math::exact::Decimal;
 
@@ -385,15 +386,26 @@ fn synth_words(rest: &[&str]) -> Option<Vec<String>> {
         .then(|| words.iter().map(|word| word.to_string()).collect())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Part,
+    ExactPart,
+    Model,
+}
+
 pub fn parse(source: &str) -> LdrawFile {
-    parse_lines(source, false)
+    parse_lines(source, Reading::Part)
 }
 
 pub fn parse_exact(source: &str) -> LdrawFile {
-    parse_lines(source, true)
+    parse_lines(source, Reading::ExactPart)
 }
 
-fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
+pub fn parse_model(source: &str) -> LdrawFile {
+    parse_lines(source, Reading::Model)
+}
+
+fn parse_lines(source: &str, reading: Reading) -> LdrawFile {
     let mut header = Header {
         title: title_of(source),
         ..Header::default()
@@ -421,6 +433,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         }
         let parsed = match *kind {
             "0" => parse_meta(rest, &mut header),
+            "1" if reading == Reading::Model => parse_placed(rest),
             "1" => parse_subfile(rest),
             "2" => parse_numbers::<6>(rest.get(1..).unwrap_or_default()).map(|n| Line::Edge {
                 points: points::<2>(&n),
@@ -441,7 +454,7 @@ fn parse_lines(source: &str, keeps_exact: bool) -> LdrawFile {
         };
         match parsed {
             Some(line) => {
-                if keeps_exact {
+                if reading == Reading::ExactPart {
                     exact.push(exact_line(kind, rest));
                 }
                 lines.push(line);
@@ -476,7 +489,7 @@ pub fn colour_definitions(source: &str) -> Vec<ColourDefinition> {
     for raw in source.lines() {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         match tokens.split_first() {
-            Some((&"1", rest)) if parse_subfile(rest).is_some() => subfiles += 1,
+            Some((&"1", rest)) if parse_placed(rest).is_some() => subfiles += 1,
             Some((&"0", _)) => {
                 if let Some(colour) = parse_colour_definition(raw) {
                     definitions.push(ColourDefinition {
@@ -510,6 +523,11 @@ fn parse_subfile(rest: &[&str]) -> Option<Line> {
 
 const SUBFILE_COLOR_TOKEN: usize = 1;
 const SUBFILE_REFERENCE_TOKEN: usize = 1 + 1 + SUBFILE_NUMBER_COUNT;
+
+fn parse_placed(rest: &[&str]) -> Option<Line> {
+    parse_subfile(rest)
+        .filter(|line| matches!(line, Line::Subfile { matrix, .. } if !non_finite(&matrix.m)))
+}
 
 fn token_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();

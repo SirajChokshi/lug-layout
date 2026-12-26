@@ -17,6 +17,7 @@ pub const INCOMPLETE: Code = Code::new(STUDIO, "incomplete");
 pub const LDRAW_TEXT: Code = Code::new(STUDIO, "ldraw-text");
 pub const NOT_STUDIO: Code = Code::new(STUDIO, "not-studio");
 pub const DAMAGED: Code = Code::new(STUDIO, "damaged");
+pub const UNSUPPORTED_ZIP: Code = Code::new(STUDIO, "unsupported-zip");
 pub const ENCRYPTED: Code = Code::new(STUDIO, "encrypted");
 pub const NO_MODEL: Code = Code::new(STUDIO, "no-model");
 pub const TOO_LARGE: Code = Code::new(STUDIO, "too-large");
@@ -82,6 +83,9 @@ impl StudioError {
                 Reason::new(LDRAW_TEXT).remedied(Remedy::new(IMPORT_AS_LDRAW))
             }
             StudioError::NotZip(ZipError::NotZip) => Reason::new(NOT_STUDIO),
+            StudioError::NotZip(ZipError::Zip64 | ZipError::UnsupportedMethod { .. }) => {
+                Reason::new(UNSUPPORTED_ZIP).remedied(Remedy::new(RESAVE))
+            }
             StudioError::NotZip(_) => Reason::new(DAMAGED).remedied(Remedy::new(COPY_AGAIN)),
             StudioError::Encrypted => Reason::new(ENCRYPTED).remedied(Remedy::new(RESAVE)),
             StudioError::NoModel { .. } => Reason::new(NO_MODEL).remedied(Remedy::new(RESAVE)),
@@ -91,6 +95,9 @@ impl StudioError {
     fn unreadable(bytes: &[u8], error: ZipError) -> StudioError {
         if bytes.iter().all(u8::is_ascii_whitespace) {
             return StudioError::Empty;
+        }
+        if error == ZipError::Zip64 {
+            return StudioError::NotZip(error);
         }
         if error == ZipError::Truncated || bytes.starts_with(ZIP_LOCAL_HEADER) {
             return StudioError::Incomplete;
@@ -549,6 +556,30 @@ mod tests {
             [
                 Reason::new(DAMAGED).remedied(Remedy::new(COPY_AGAIN)),
                 Reason::new(NO_MODEL).remedied(Remedy::new(RESAVE)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_whole_archive_in_a_zip_form_we_do_not_read_asks_for_a_resave() {
+        let whole = archive(
+            &[("model.ldr", "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n")],
+            0,
+        );
+        let mut zip64 = whole.clone();
+        let directory_offset = zip64.len() - 6;
+        zip64[directory_offset..directory_offset + 4].fill(0xff);
+        let mut unknown_method = whole;
+        let directory = unknown_method
+            .windows(4)
+            .position(|bytes| bytes == 0x0201_4b50u32.to_le_bytes())
+            .unwrap();
+        unknown_method[directory + 10] = 93;
+        assert_eq!(
+            [zip64, unknown_method].map(|bytes| read_io(&bytes).unwrap_err().reason()),
+            [
+                Reason::new(UNSUPPORTED_ZIP).remedied(Remedy::new(RESAVE)),
+                Reason::new(UNSUPPORTED_ZIP).remedied(Remedy::new(RESAVE)),
             ]
         );
     }

@@ -773,6 +773,60 @@ fn hole_ends_become_a_hole_only_with_a_partner_and_a_drawn_bore() {
 }
 
 #[test]
+fn a_hole_whose_ends_are_scaled_across_it_has_the_size_drawn_and_an_oval_one_is_refused() {
+    let library = |across: [f64; 2]| {
+        let [x, z] = across;
+        let part = format!(
+            "0 Part\n\
+             1 16 0 0 -10 {x} 0 0 0 0 {z} 0 1 0 end.dat\n\
+             1 16 0 0 10 {x} 0 0 0 0 {z} 0 -1 0 end.dat\n\
+             1 16 0 0 -8 {} 0 0 0 0 {} 0 16 0 4-4cyli.dat\n",
+            6.0 * x,
+            6.0 * z
+        );
+        memory(&[
+            ("parts/part.dat", &part),
+            ("p/end.dat", "0 End\n"),
+            ("p/4-4cyli.dat", "0 Cylinder\n"),
+        ])
+    };
+    let read = |across: [f64; 2]| {
+        let table = PrimitiveTable::from_json(&json!({
+            "primitives": [
+                { "file": "p/end.dat", "holeEnd": { "counterbore": { "radius": 8, "length": 2 }, "boreRadius": 6 } }
+            ]
+        }))
+        .expect("table parses");
+        PrimitiveConnectors::new(&library(across), table).connectors("parts/part.dat")
+    };
+    for (scale, radii) in [(1.0, [8.0, 6.0, 8.0]), (2.0, [16.0, 12.0, 16.0])] {
+        let (connectors, issues) = read([scale, scale]);
+        let [Connector {
+            shape: Shape::Cylinder { sections, .. },
+            status: Status::Verified,
+            ..
+        }] = connectors.as_slice()
+        else {
+            panic!("one verified hole: {connectors:?}");
+        };
+        assert_eq!(sections.iter().map(|s| s.radius).collect::<Vec<_>>(), radii);
+        assert!(issues.is_empty(), "{issues:?}");
+    }
+    let (connectors, issues) = read([2.0, 1.0]);
+    assert!(connectors.is_empty());
+    assert!(
+        matches!(
+            issues.as_slice(),
+            [
+                Issue::ScaledFixedShape { .. },
+                Issue::ScaledFixedShape { .. }
+            ]
+        ),
+        "{issues:?}"
+    );
+}
+
+#[test]
 fn a_shadow_grid_steps_along_the_snaps_own_axes_after_its_orientation() {
     let library = memory(&[("parts/part.dat", "0 Part\n")]);
     let shadow = memory(&[(
@@ -2590,6 +2644,24 @@ fn a_face_an_included_clear_would_remove_is_unverified_and_passes_the_flag_on() 
             ("whole".to_string(), Status::Verified),
         ]
     );
+}
+
+#[test]
+fn a_shadow_file_that_includes_itself_is_reported_each_time_it_is_read() {
+    let library = memory(&[("parts/loop.dat", "0 Loop\n")]);
+    let shadow = memory(&[(
+        "parts/loop.dat",
+        "0 !LDCAD SNAP_CYL [gender=M] [caps=one] [secs=R 6 4]\n0 !LDCAD SNAP_INCL [ref=loop.dat] [pos=0 20 0]\n",
+    )]);
+    let mut snaps = ShadowSnaps::new(&library, &shadow);
+    for _ in 0..2 {
+        assert_eq!(
+            snaps.snaps("parts/loop.dat").issues,
+            [Issue::TooDeep {
+                file: "parts/loop.dat".to_string()
+            }]
+        );
+    }
 }
 
 #[test]
