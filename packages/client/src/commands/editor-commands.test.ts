@@ -125,7 +125,7 @@ describe("shortcut map", () => {
     expect(commandForKey(press("/"), true, anyEnabled)).toBeNull();
   });
 
-  it("gives a field nobody has typed in undo and redo, and no other key", () => {
+  it("gives a field nobody has typed in undo, redo and save, and no other key", () => {
     expect([
       fromUntouchedField("z", { ctrlKey: true }),
       fromUntouchedField("z", { ctrlKey: true, shiftKey: true }),
