@@ -1640,6 +1640,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   renameSelectedTrain(name: string, eventTimeMs: number): void;
   undo(eventTimeMs: number): void;
   redo(eventTimeMs: number): void;
+  readonly editingRoad: boolean;
   setShowJoins(show: boolean): void;
   setShadows(on: boolean): void;
   setSmartTrack(on: boolean): void;
@@ -17401,6 +17402,53 @@ export class Editor implements IEditor, IEditedWorld {
       armedTable: this.armedTableView(),
       labels: this.labelsOf(this.state),
     });
+  }
+
+  private roadSelection: ReadonlyArray<SelectionMember> | null = null;
+  private roadSelectionHasRoad = false;
+  private roadGesture: ReadonlyArray<ModelMember> | null = null;
+  private roadGestureHasRoad = false;
+
+  get editingRoad(): boolean {
+    if (
+      this.state.mode === "place" &&
+      this.state.activeItem !== null &&
+      this.active !== null &&
+      this.active.road !== null
+    ) {
+      return true;
+    }
+    const gesture = this.gesture;
+    if (gesture?.kind === "move" || gesture?.kind === "paste") {
+      if (this.roadGesture !== gesture.models) {
+        this.roadGesture = gesture.models;
+        this.roadGestureHasRoad = false;
+        for (let i = 0; i < gesture.models.length; i++) {
+          if ((gesture.models[i]?.placeable.road ?? null) !== null) {
+            this.roadGestureHasRoad = true;
+            break;
+          }
+        }
+      }
+      if (this.roadGestureHasRoad) return true;
+    }
+    if (this.state.selection === null) return false;
+    const members = this.selection.members;
+    if (this.roadSelection !== members) {
+      this.roadSelection = members;
+      this.roadSelectionHasRoad = false;
+      for (let i = 0; i < members.length; i++) {
+        const member = members[i];
+        if (
+          (member?.kind === "model" || member?.kind === "child") &&
+          member.model.placeable.road !== null
+        ) {
+          this.roadSelectionHasRoad = true;
+          break;
+        }
+      }
+    }
+    return this.roadSelectionHasRoad;
   }
 
   setShowJoins(show: boolean): void {

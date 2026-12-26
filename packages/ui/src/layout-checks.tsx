@@ -12,6 +12,8 @@ import {
 } from "@brr/client";
 import { useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { IssueRows, type ShowPlacements } from "./plan-panel.tsx";
+import { RoadChecks } from "./roads-panel.tsx";
+import { useShellSnapshot } from "./use-editor.ts";
 import { usePlanVersion } from "./use-plan-version.ts";
 
 const FOLDED_PAST = 8;
@@ -64,6 +66,7 @@ function glanceText(
   outside: number,
   placed: number,
   heldWarning: string | null,
+  roadIssues: number,
 ): string {
   const active = plans.plans().find((plan) => plan.id === plans.activePlanId()) ?? null;
   const parts: string[] = heldWarning === null ? [] : ["held warning"];
@@ -71,9 +74,10 @@ function glanceText(
   if (outside > 0) {
     const where = active ? " outside plans" : "";
     parts.push(`${counted(outside, "warning", "warnings")}${where}`);
-  } else if (!active) {
+  } else if (!active && roadIssues === 0) {
     parts.push(placed === 0 ? "nothing placed" : "no warnings");
   }
+  if (roadIssues > 0) parts.push(`${counted(roadIssues, "road edge", "road edges")} to look at`);
   return parts.join(" · ");
 }
 
@@ -141,6 +145,8 @@ export function LayoutChecks({
     (listener) => editor.subscribe(listener),
     () => checksHeldWarning(editor.snapshot()),
   );
+  const snapshot = useShellSnapshot(editor);
+  const roadIssues = snapshot.roads.placements === 0 ? 0 : snapshot.roads.toLookAt.length;
   const [open, setOpen] = useState(() => !compact);
   const regions = plans.plans();
   const outside = plans.sandboxIssues();
@@ -162,7 +168,7 @@ export function LayoutChecks({
       <summary>
         <h2>Checks</h2>
         <span className={heldWarning === null ? "checks-glance" : "checks-glance plan-warnings"}>
-          {glanceText(plans, outside.length, placed, heldWarning)}
+          {glanceText(plans, outside.length, placed, heldWarning, roadIssues)}
         </span>
       </summary>
       {heldWarning === null ? null : (
@@ -209,6 +215,7 @@ export function LayoutChecks({
         currentRow={currentRow}
         onShow={show}
       />
+      <RoadChecks editor={editor} camera={camera} snapshot={snapshot} />
     </details>
   );
 }
