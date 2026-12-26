@@ -129,6 +129,51 @@ const CROSSED_STRAIGHT_STUDS = 16;
 const TOO_CLOSE_BESIDE_STUDS = [-7, -6, -5];
 const CLEAR_BESIDE_STUDS = 8;
 const FAST_EVERY_POINT = 8;
+const TWIN_LINE_GAP_STUDS = 32;
+const PLATES_OFF_THE_DRAWING_HEIGHT = [1, 2];
+const RAISED_LEVEL_PLATES = 2;
+const RAMP_TOP_PLATES = 6;
+const RAMP_RISE_PLATES = 2;
+const ACROSS_THE_RAMPS_TOP_PIECE: ReadonlyArray<StudPoint> = [
+  [72, 40],
+  [72, -40],
+];
+const STROKES_AT_A_LINE: ReadonlyArray<ReadonlyArray<StudPoint>> = [
+  [
+    [40, 44],
+    [40, -60],
+  ],
+  [
+    [24, 1],
+    [54, 14],
+    [80, 16],
+  ],
+  [
+    [24, 40],
+    [50, 10],
+    [70, 0.5],
+  ],
+];
+const TURNS_SHORT_OF_THE_LINE_STUDS = [8, 12, 20];
+const TURN_THAT_FITS_STUDS = 56;
+const PRESSED_OFF_THE_MIDDLE_STUDS = [-3, 0, 3];
+const PRESSED_ALONG_THE_LINE_STUDS = [10, 24, 90];
+const STOPPED_SHORT_STROKES: ReadonlyArray<readonly [StudPoint, StudPoint]> = [
+  [
+    [15, 28],
+    [2, 10],
+  ],
+  [
+    [40, 40],
+    [10, 10],
+  ],
+  [
+    [40, 40],
+    [14, 14],
+  ],
+];
+const STOPPED_SHORT_OF_STUDS = 72;
+const USERS_YARD_OUTER_LINE = -16;
 const PROPERTY_STROKES = 64;
 const PROPERTY_SEED = 0x51de_c0de;
 const PENDING_STROKES = 24;
@@ -148,6 +193,7 @@ const SEAM_STUDS = 50;
 const OVAL_SIZE = 4;
 const CURVE = "ldraw:74747";
 const BRANCHING_RIGHT = "ldraw:75541-f1";
+
 const CROSSING_PART = "ldraw:32087";
 const CURVE_STROKE_STUDS = 14;
 const CURVE_APPROACH_STUDS = 44;
@@ -508,11 +554,15 @@ async function usersYardInstances(): Promise<TrackInstances> {
   return importedInstances(USERS_YARD_FILE, await readFile(USERS_YARD, "utf8"));
 }
 
-function laidFrom(layout: TrackDrawing, instances: TrackInstances): ReadonlyArray<number> {
+function laidFrom(
+  layout: TrackDrawing,
+  instances: TrackInstances,
+  raisedPlates = 0,
+): ReadonlyArray<number> {
   const track = modelTrackEnds(kernel, instances, bundle.parts, bundle.trackCatalog);
   const frame = latticeFrame(0, 0, 0);
   if (!frame) throw new Error("the origin is a lattice frame");
-  const pieces = heldPieces(track, frame, 0);
+  const pieces = heldPieces(track, frame, raisedPlates);
   for (const piece of pieces) {
     layout.applyTrack(
       layout.arrangementChange(
@@ -554,7 +604,7 @@ async function laidAsTrack(layout: TrackDrawing, name: string, text: string): Pr
 }
 
 async function usersYardLaid(layout: TrackDrawing): Promise<number> {
-  return laidFrom(layout, await usersYardInstances()).length;
+  return laidFrom(layout, await usersYardInstances(), -USERS_YARD_PLATES).length;
 }
 
 async function layoutOf(smart: boolean, kind: "oval" | "corner"): Promise<TrackDrawing> {
@@ -1968,6 +2018,171 @@ it(
 );
 
 it(
+  "a stroke drawn toward laid track at an angle and stopped short of it lays its run on the side it was drawn on, never past the crossing on the far side, from either side and either way along the track, on a generated line, a 6 Studs Wide line and a user's own layout",
+  async () => {
+    const lines: ReadonlyArray<{
+      readonly lay: (layout: TrackDrawing) => Promise<unknown>;
+      readonly x: number;
+      readonly z: number;
+      readonly sides: ReadonlyArray<number>;
+    }> = [
+      {
+        lay: (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS);
+          return Promise.resolve();
+        },
+        x: STOPPED_SHORT_OF_STUDS,
+        z: 0,
+        sides: [-1, 1],
+      },
+      {
+        lay: (layout) => {
+          layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, SIX_WIDE_STRAIGHT);
+          return Promise.resolve();
+        },
+        x: STOPPED_SHORT_OF_STUDS,
+        z: 0,
+        sides: [-1, 1],
+      },
+      { lay: usersYardLaid, x: MIDWAY_STUDS, z: USERS_YARD_OUTER_LINE, sides: [-1] },
+    ];
+    for (const { lay, x, z, sides } of lines) {
+      for (const side of sides) {
+        for (const way of [-1, 1]) {
+          for (const [from, to] of STOPPED_SHORT_STROKES) {
+            const layout = drawing(true);
+            await lay(layout);
+            const before = new Set(layout.openEnds().map((end) => `${end.xLdu},${end.zLdu}`));
+            const { view } = stroke(
+              layout,
+              linePoints(
+                [x - way * from[0], z + side * from[1]],
+                [x - way * to[0], z + side * to[1]],
+              ),
+            );
+            const past = layout
+              .openEnds()
+              .filter((end) => !before.has(`${end.xLdu},${end.zLdu}`))
+              .filter((end) => side * (end.zLdu / STUD_LDU - z) < -CROSSED_STRAIGHT_STUDS / 2);
+
+            expect(view?.pieces, `${to[1]} studs short`).toBeGreaterThan(0);
+            expect(past, `from side ${side}, way ${way}, ${to[1]} studs short`).toEqual([]);
+            expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+          }
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
+
+function twinLines(straightId: string): (layout: TrackDrawing) => Promise<unknown> {
+  return (layout) => {
+    layLine(layout, [0, 0], 0, LINE_STRAIGHTS, 0, straightId);
+    layLine(layout, [0, -TWIN_LINE_GAP_STUDS], 0, LINE_STRAIGHTS, 0, straightId);
+    return Promise.resolve();
+  };
+}
+
+it(
+  "a stroke that comes at laid track, turns away before it and runs on beside it puts no crossing into track it never crossed: short of the first line it lays on its own side and says it's too close, and between twin lines after crossing the first it lays and lifts nothing, on generated 9V and 6-wide lines and a user's own yard, while a turn that fits is laid and a stroke across both lines crosses both",
+  async () => {
+    for (const lay of [twinLines(STRAIGHT), twinLines(SIX_WIDE_STRAIGHT), usersYardLaid]) {
+      const drawn = async (corners: ReadonlyArray<StudPoint>) => {
+        const layout = drawing(true);
+        await lay(layout);
+        const before = layout.records();
+        const { view, outcome } = stroke(layout, polyline(corners));
+        return { layout, before, view, outcome };
+      };
+      for (const short of TURNS_SHORT_OF_THE_LINE_STUDS) {
+        const { view, outcome } = await drawn([
+          [40, 60],
+          [40, short],
+          [80, short],
+        ]);
+
+        expect(view, `turning ${short} studs short`).toMatchObject({
+          replaces: 0,
+          noFit: "too-close",
+        });
+        expect(outcome.change.lift).toEqual([]);
+      }
+      const between = await drawn([
+        [40, 44],
+        [40, -TWIN_LINE_GAP_STUDS / 2],
+        [80, -TWIN_LINE_GAP_STUDS / 2],
+      ]);
+      const fits = await drawn([
+        [40, 2 * TURN_THAT_FITS_STUDS],
+        [40, TURN_THAT_FITS_STUDS],
+        [80, TURN_THAT_FITS_STUDS],
+      ]);
+      const across = await drawn([
+        [40, 44],
+        [40, -TWIN_LINE_GAP_STUDS - 28],
+      ]);
+
+      expect(between.view).toMatchObject({ pieces: 0, replaces: 0, noFit: "too-close" });
+      expect(between.outcome.change).toEqual({ lift: [], lay: [] });
+      expect(between.layout.records()).toEqual(between.before);
+      expect(fits.view).toMatchObject({ replaces: 0, noFit: null, blocked: null });
+      expect(fits.view?.curves).toBeGreaterThan(0);
+      expect(across.view).toMatchObject({
+        curves: 0,
+        noFit: null,
+        smart: { inserted: [{ kind: "crossing", count: 2 }] },
+      });
+      expect(endsJoinedOrOpen(across.layout, allPieces(across.layout))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a stroke pressed on a line, near its open end or five pieces back, on its middle or off it, and drawn along it and on past that end extends the line from the end with straights and lifts nothing, while one that leaves through the line's side still branches off with a switch, on generated 9V and 6-wide lines and a user's own yard",
+  async () => {
+    for (const lay of [twinLines(STRAIGHT), twinLines(SIX_WIDE_STRAIGHT), usersYardLaid]) {
+      const drawn = async (corners: ReadonlyArray<StudPoint>) => {
+        const layout = drawing(true);
+        await lay(layout);
+        const openEnds = layout.endPoses().length;
+        const { view, outcome } = stroke(layout, polyline(corners));
+        return { layout, openEnds, view, outcome };
+      };
+      for (const along of PRESSED_ALONG_THE_LINE_STUDS) {
+        for (const off of PRESSED_OFF_THE_MIDDLE_STUDS) {
+          const { layout, openEnds, view, outcome } = await drawn([
+            [along, off],
+            [-60, off],
+          ]);
+
+          expect(view, `pressed at ${along}, ${off}`).toMatchObject({
+            straights: 4,
+            curves: 0,
+            replaces: 0,
+            noFit: null,
+            blocked: null,
+          });
+          expect(outcome.change.lift).toEqual([]);
+          expect(layout.endPoses()).toHaveLength(openEnds);
+          expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+        }
+      }
+      const branch = await drawn([
+        [24, 1],
+        [54, 14],
+        [80, 16],
+      ]);
+
+      expect(branch.view).toMatchObject({ smart: { inserted: [{ kind: "switch", count: 1 }] } });
+      expect(branch.layout.endPoses()).toHaveLength(branch.openEnds + 1);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
   "a stroke that leaves a main and comes back to it closes a passing loop with a switch at each end, every end joined exactly, on a generated double main and on a user's own main",
   async () => {
     const layouts: ReadonlyArray<
@@ -2240,6 +2455,105 @@ it(
     expect(new Set(heights)).toEqual(new Set([USERS_YARD_PLATES]));
     expect(along.outcome.change).toEqual({ lift: [], lay: [] });
     expect(layout.records()).toEqual(before);
+  },
+  TIMEOUT_MS,
+);
+
+function lineDrawnAt(
+  straightId: string,
+  linePlates: number,
+  drawingPlates: number,
+): (layout: TrackDrawing) => Promise<void> {
+  return (layout) => {
+    layLine(layout, [0, 0], 0, LINE_STRAIGHTS, linePlates, straightId);
+    layout.setDrawingPlates(drawingPlates);
+    return Promise.resolve();
+  };
+}
+
+function usersYardDrawnAt(
+  raisedPlates: number,
+  drawingPlates: number,
+): (layout: TrackDrawing) => Promise<void> {
+  return async (layout) => {
+    laidFrom(layout, await usersYardInstances(), raisedPlates);
+    layout.setDrawingPlates(drawingPlates);
+  };
+}
+
+it(
+  "a Smart stroke across, off or onto a line a plate or two above or below the drawing height lifts none of it and lays what the same stroke lays with Smart off, which then doesn't say Smart track would handle it, on generated 9V and 6-wide lines and a user's own yard at the height its file gives, while a line level with a raised drawing height is still crossed",
+  async () => {
+    const offLevel = PLATES_OFF_THE_DRAWING_HEIGHT.flatMap((plates) => [
+      lineDrawnAt(STRAIGHT, 0, plates),
+      lineDrawnAt(STRAIGHT, plates, 0),
+      lineDrawnAt(SIX_WIDE_STRAIGHT, 0, plates),
+      lineDrawnAt(SIX_WIDE_STRAIGHT, plates, 0),
+    ]);
+    for (const lay of [...offLevel, usersYardDrawnAt(0, 0), usersYardDrawnAt(0, 1)]) {
+      for (const corners of STROKES_AT_A_LINE) {
+        const drawn = async (smart: boolean) => {
+          const layout = drawing(smart);
+          await lay(layout);
+          return stroke(layout, polyline(corners));
+        };
+        const smart = await drawn(true);
+        const plain = await drawn(false);
+
+        expect(smart.outcome.change.lift).toEqual([]);
+        expect(smart.outcome.change).toEqual(plain.outcome.change);
+        expect(smart.view?.smart ?? null).toBeNull();
+        expect([plain.view?.smartSkip, plain.outcome.smartSkip]).toEqual([null, null]);
+      }
+    }
+    for (const lay of [
+      lineDrawnAt(STRAIGHT, RAISED_LEVEL_PLATES, RAISED_LEVEL_PLATES),
+      usersYardDrawnAt(RAISED_LEVEL_PLATES - USERS_YARD_PLATES, RAISED_LEVEL_PLATES),
+    ]) {
+      const layout = drawing(true);
+      await lay(layout);
+      const [across] = STROKES_AT_A_LINE;
+      if (!across) throw new Error("a stroke across the line is drawn first");
+      const { view, outcome } = stroke(layout, polyline(across));
+
+      expect(view?.smart?.inserted.map(({ kind }) => kind)).toContain("crossing");
+      expect(outcome.change.lift.length).toBeGreaterThan(0);
+      expect(endsJoinedOrOpen(layout, allPieces(layout))).toEqual([]);
+    }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "a Smart stroke across a ramp puts its crossing only into level track at the drawing height: across the ramp's top piece it goes into the level track beside it, and across that piece drawn at the height of its low end, with the level track two plates up, it lifts nothing and stops short",
+  () => {
+    const drawnAt = (plates: number) => {
+      const layout = drawing(false);
+      layLine(layout, [0, 0], 0, 2);
+      layout.setRampPlates(RAMP_RISE_PLATES);
+      layout.setDrawingPlates(RAMP_TOP_PLATES);
+      stroke(
+        layout,
+        polyline([
+          [32, 0],
+          [180, 0],
+        ]),
+      );
+      layout.setDrawingPlates(plates);
+      layout.setSmart(true);
+      const openEnds = layout.endPoses().length;
+      const { view, outcome } = stroke(layout, polyline(ACROSS_THE_RAMPS_TOP_PIECE));
+      return { layout, openEnds, view, outcome };
+    };
+    const top = drawnAt(RAMP_TOP_PLATES);
+    const lowEnd = drawnAt(RAMP_TOP_PLATES - RAMP_RISE_PLATES);
+
+    expect(top.view?.smart?.inserted.map(({ kind }) => kind)).toEqual(["crossing"]);
+    expect(top.outcome.change.lift.map(({ yPlates }) => yPlates)).toEqual([RAMP_TOP_PLATES]);
+    expect(top.layout.endPoses()).toHaveLength(top.openEnds + 2);
+    expect(lowEnd.outcome.change.lift).toEqual([]);
+    expect(lowEnd.view?.blocked).toMatchObject({ code: TRACK_REASON.crossesPiece });
+    expect(lowEnd.layout.endPoses()).toHaveLength(lowEnd.openEnds + 2);
   },
   TIMEOUT_MS,
 );

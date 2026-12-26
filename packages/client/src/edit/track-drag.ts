@@ -538,6 +538,7 @@ export class TrackDrag {
   private anchorX: number;
   private anchorZ: number;
   private framedStroke: StrokePath | null = null;
+  private framedMovedFrame: TrackFrame = NO_RUN_FRAME;
   private framedStrokeId = 0;
   private framedStrokeX = 0;
   private framedStrokeZ = 0;
@@ -600,12 +601,9 @@ export class TrackDrag {
   };
 
   private readonly framedStrokeMovedBy = (xLdu: number, zLdu: number): StrokePath => {
-    if (xLdu === 0 && zLdu === 0 && this.framedStroke) return this.framedStroke;
-    this.framedMoved = this.movedStroke(
-      this.framedMoved,
-      xLdu - this.framedStrokeX,
-      zLdu - this.framedStrokeZ,
-    );
+    const frame = this.framedMovedFrame;
+    if (xLdu === 0 && zLdu === 0) return this.strokeIn(frame);
+    this.framedMoved = this.movedStroke(this.framedMoved, xLdu - frame.xLdu, zLdu - frame.zLdu);
     return this.framedMoved.stroke;
   };
 
@@ -733,6 +731,7 @@ export class TrackDrag {
     if (!this.smart || this.seatsPending) return null;
     const frame = this.smart.frameAt(this.field, followed);
     if (frame.id !== 0) {
+      this.framedMovedFrame = frame;
       return this.smart.planIn(
         frame,
         {
