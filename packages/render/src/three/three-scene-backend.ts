@@ -1457,6 +1457,7 @@ class ChunkRecord {
       mesh.matrixWorld = group.matrixWorld;
     }
     children.length = this.meshCount;
+    this.meshes.length = this.meshCount;
   }
 
   detachRows(): void {
@@ -1464,6 +1465,8 @@ class ChunkRecord {
     for (const child of group.children) {
       if (child.parent === group) child.parent = null;
     }
+    group.children.length = 0;
+    this.meshes.length = 0;
   }
 
   dispose(): void {
@@ -1876,6 +1879,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private colorLookSlot = new Uint8Array(0);
   private readonly chunks = new Map<number, ChunkRecord>();
   private readonly retiredRows = new RetiredRows();
+  private releaseRetiredRowsAfterFrame = false;
   private readonly spareRecords: ChunkRecord[] = [];
   private readonly pageScratch = new PageWriteScratch();
   private readonly needsMatch = new NeedsMatch(TIER_COUNT);
@@ -3134,6 +3138,15 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (current) return record.needs;
     const found = record.earlierNeeds.swap(earlier, record.needs);
     return found ?? pageNeeds(page, this.tiered);
+  }
+
+  releaseRetiredRows(): void {
+    if (!this.renderer) {
+      this.retiredRows.disposeAll();
+      return;
+    }
+    this.releaseRetiredRowsAfterFrame = true;
+    this.changed = true;
   }
 
   private disposeRetiredRowsWhenHeadless(): void {
@@ -5193,7 +5206,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.readTierStats(out);
     this.mergeRestedRows();
     this.draw(renderer);
-    this.retiredRows.settle();
+    if (this.releaseRetiredRowsAfterFrame) {
+      this.releaseRetiredRowsAfterFrame = false;
+      this.retiredRows.disposeAll();
+    } else {
+      this.retiredRows.settle();
+    }
     out.drawCalls = renderer.info.render.drawCalls;
     out.triangles = renderer.info.render.triangles;
     out.renderOriginChunkX = this.renderOriginX / CHUNK_LDU;

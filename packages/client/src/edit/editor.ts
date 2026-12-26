@@ -23800,6 +23800,7 @@ export class Editor implements IEditor, IEditedWorld {
       null,
     );
     this.repaintTrackPreview();
+    this.backend.releaseRetiredRows?.();
   }
 
   get worldNameMaxLength(): number {
