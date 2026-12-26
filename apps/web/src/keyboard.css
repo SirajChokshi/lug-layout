@@ -736,7 +736,7 @@
   display: flex;
   gap: var(--space-3);
   margin: 0;
-  padding: var(--space-5) var(--space-3) var(--space-1) var(--space-4);
+  padding: calc(var(--target-min) + var(--space-3)) var(--space-3) var(--space-1) var(--space-4);
   overflow-x: auto;
   scroll-padding-inline: 8px 4px;
   list-style: none;
@@ -776,7 +776,8 @@
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.2);
 }
 
-.hotbar-sketch {
+.hotbar-sketch,
+.hotbar-slot .palette-thumb {
   width: 40px;
   height: 24px;
   object-fit: contain;
@@ -818,7 +819,7 @@
 
 .hotbar-pin {
   position: absolute;
-  top: calc(-1 * var(--space-4));
+  top: calc(-1 * (var(--target-min) + var(--space-1)));
   right: var(--space-3);
   z-index: 1;
   display: grid;
