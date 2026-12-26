@@ -2111,7 +2111,7 @@ fn pinned_extractor<'a>(
 ) -> ConnectorExtractor<'a, MemoryLibrary, MemoryLibrary> {
     ConnectorExtractor::new(
         ShadowSnaps::new(library, shadow),
-        PrimitiveConnectors::new(library, primitive_table()),
+        PrimitiveConnectors::new(library, tube_table()),
         InferredFeatures::new(library, shadow_vocabulary(shadow), "p/stud.dat")
             .expect("the pinned stud measures"),
     )
@@ -2131,8 +2131,8 @@ fn a_plate_whose_studs_and_tubes_are_drawn_as_polygons_gets_the_faces_their_prim
         .iter()
         .map(|(path, text)| (path.as_str(), text.clone()))
         .collect();
-    let library = with_parts(fixture_library(), &named);
-    let shadow = restored_library("ldcad-shadow");
+    let library = with_parts(pinned("ldraw"), &named);
+    let shadow = pinned("ldcad-shadow");
     let mut extractor = pinned_extractor(&library, &shadow);
     let expected = face_keys(&extractor.extract("parts/primitives.dat").connectors);
     let studs = expected
@@ -2197,8 +2197,8 @@ fn polygons_are_a_round_wall_only_as_a_closed_ring_of_eight_or_more_sides_on_one
         .iter()
         .map(|(path, text)| (path.as_str(), text.clone()))
         .collect();
-    let library = with_parts(fixture_library(), &named);
-    let shadow = restored_library("ldcad-shadow");
+    let library = with_parts(pinned("ldraw"), &named);
+    let shadow = pinned("ldcad-shadow");
     let mut extractor = pinned_extractor(&library, &shadow);
     let mut studs = |name: &str| {
         let extraction = extractor.extract(&format!("parts/{name}.dat"));
