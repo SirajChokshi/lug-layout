@@ -10,6 +10,7 @@ import type { ILibraryPartIndexSource } from "./catalog/library-part-index-sourc
 import type { ILibraryPartSearch } from "./catalog/library-part-search.ts";
 import type { IOmrSetPlacer } from "./catalog/omr-set-placer.ts";
 import type { IAssemblyPlacer } from "./catalog/assembly-placer.ts";
+import type { IOmrSetIndexSource } from "./catalog/omr-set-index-source.ts";
 import type { IOmrSetSearch } from "./catalog/omr-set-search.ts";
 import type { IPalette } from "./catalog/palette.ts";
 import type { IPaletteCatalog } from "./catalog/palette-catalog.ts";
@@ -144,6 +145,12 @@ export const LIBRARY_PART_INDEX_SOURCE: ServiceIdentifier<ILibraryPartIndexSourc
 );
 export const LIBRARY_PART_PLACER: ServiceIdentifier<ILibraryPartPlacer> = Symbol.for(
   "brr.client.LibraryPartPlacer",
+);
+export const OMR_SET_INDEX_SOURCE: ServiceIdentifier<IOmrSetIndexSource> = Symbol.for(
+  "brr.client.OmrSetIndexSource",
+);
+export const COMMAND_OMR_SET_SEARCH: ServiceIdentifier<IOmrSetSearch> = Symbol.for(
+  "brr.client.CommandOmrSetSearch",
 );
 export const OMR_SET_SEARCH: ServiceIdentifier<IOmrSetSearch> =
   Symbol.for("brr.client.OmrSetSearch");

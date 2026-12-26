@@ -204,6 +204,7 @@ export interface CatalogItemView {
   readonly numbered?: NumberedName;
   readonly officialSet?: true;
   readonly trackBrushes?: ReadonlyArray<string>;
+  readonly laysParts?: ReadonlyArray<string>;
   readonly listing?: CatalogListing;
   readonly theme?: ReadonlyArray<string>;
   readonly assemblies?: SetAssemblies;
