@@ -1178,15 +1178,30 @@ function trainsNamed(trains: ReadonlyArray<string>): string {
   return `${trains.length === 1 ? "the train" : "the trains"} ${namesOf(trains)}`;
 }
 
+function labelLeft(what: string, count: number, one: string, many: string): string[] {
+  return count === 0
+    ? []
+    : [`the ${count === 1 ? what : `${what}s`} of ${countedText(count, one, many)}`];
+}
+
 function labelsNamed({ names, builders, groups }: MemberLabels): string[] {
-  const ofModels = (what: string, count: number): string[] =>
-    count === 0
-      ? []
-      : [`the ${count === 1 ? what : `${what}s`} of ${countedText(count, "model", "models")}`];
   return [
-    ...ofModels("name", names),
-    ...ofModels("builder", builders),
+    ...labelLeft("name", names, "model", "models"),
+    ...labelLeft("builder", builders, "model", "models"),
     ...(groups === 0 ? [] : [countedText(groups, "group", "groups")]),
+  ];
+}
+
+function ownedCount(items: ReadonlyArray<{ readonly owner?: number }>): number {
+  return items.filter(({ owner }) => owner !== undefined).length;
+}
+
+function venueBuildersNamed(plan: PlanRegion | undefined): string[] {
+  if (!plan) return [];
+  const { tables, aisles } = plan.footprint;
+  return [
+    ...labelLeft("builder", ownedCount(tables), "table", "tables"),
+    ...labelLeft("builder", ownedCount(aisles), "aisle", "aisles"),
   ];
 }
 
@@ -4142,6 +4157,7 @@ export class WorldSession implements IWorldSession {
     const leftOut = [
       ...(trainsLeft.length > 0 ? [trainsNamed(trainsLeft)] : []),
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
+      ...venueBuildersNamed(plan),
       ...labelsNamed(labelsLeft),
     ];
     const skipped: Change[] = [
