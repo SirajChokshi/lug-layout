@@ -57561,6 +57561,28 @@ it("keeps the road-edge markers it already drew when an edit leaves every road e
   });
 }, 120_000);
 
+it("my own model with one brick in a translucent colour its file defines on a code LDConfig gives another colour, and one in a pearl colour on a code LDConfig lacks, is drawn on the plan sheet in the file's own two values, and in the 2D plan in the colours the 3D view draws", async () => {
+  const colours = await planAndSceneColours(
+    "my-tinted-pearl.ldr",
+    buildersFile([
+      "0 my-tinted-pearl.ldr",
+      "0 Name: my-tinted-pearl.ldr",
+      "0 Author: lug-layout test",
+      `0 !LICENSE ${CC_BY_4}`,
+      `0 !COLOUR My_Trans CODE ${LDCONFIG_TRANS_RED} VALUE #22AA22 EDGE #000000 ALPHA 128`,
+      `0 !COLOUR My_Pearl CODE ${LDCONFIG_LACKS} VALUE #ABADAC EDGE #333333 PEARLESCENT`,
+      `1 ${LDCONFIG_TRANS_RED} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${LDCONFIG_LACKS} 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+
+  expect(colours.scene).toHaveLength(2);
+  expect(colours).toMatchObject({
+    plan: colours.scene,
+    sheet: [0x22aa22, 0xabadac].toSorted(),
+  });
+}, 120_000);
+
 const WIDE_HALT_PARTS = [
   "1 16 -160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
   "1 16 160 0 0 1 0 0 0 1 0 0 0 1 53401.dat",
