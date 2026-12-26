@@ -174,7 +174,7 @@ export class LayoutClosureKernel implements ClosureKernel {
     }
     const status = steps.status;
     if (status === null) throw LAYOUT_PENDING;
-    if (status !== "support") steps.status = null;
+    if (status !== "support" && status !== "clearing") steps.status = null;
     steps.finished = FINISHED.has(status);
     query.set(steps.query);
     this.run = steps.run;

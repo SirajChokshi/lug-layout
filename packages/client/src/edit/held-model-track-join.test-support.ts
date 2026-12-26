@@ -7,7 +7,7 @@ import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { catalogPieceOf, chainedPoses } from "../connect/track-instances.test-support.ts";
 import { InThreadModelImporter } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { installTestLayoutNow, layoutConfig } from "../layout/layout-module.test-support.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { EDITOR, MODEL_IMPORTER, PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
 import { NO_LOOK } from "./aimed-backend.test-support.ts";
@@ -87,9 +87,10 @@ export async function heldBesideALaidRun({
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
+  installTestLayoutNow(container);
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
   container.rebind(SCENE_BACKEND).toConstantValue(new DownAtTheOrigin());
   container
