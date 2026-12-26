@@ -96,8 +96,14 @@ fn drawable(baker: &mut ModelBaker<'_, DirectoryLibrary>, instances: &[ModelInst
 
 fn model_glyph(args: &Args, inputs: &Inputs, index: usize, path: &Path) -> Result<Value, String> {
     let source = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let model = bake_model_with(&source, BakeOptions::default())
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let model = bake_model_with(
+        &source,
+        BakeOptions {
+            flexible_donors: Some(brick_compile_cli::flexible_donors()),
+            ..BakeOptions::default()
+        },
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
     let library = DirectoryLibrary::new(&args.ldraw)?;
     let mut baker = ModelBaker::new(
         &library,

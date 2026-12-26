@@ -125,6 +125,7 @@ export interface SelectionLabels {
   readonly unnamed: string;
   readonly owner: number | null;
   readonly mixedOwners: boolean;
+  readonly fromGroup?: true;
 }
 
 export interface SelectionLabelPatch {
@@ -140,8 +141,13 @@ export interface SelectionView extends SelectionGrouping {
   readonly movable: boolean;
   readonly pivotStuds: { readonly x: number; readonly z: number } | null;
   readonly labels: SelectionLabels | null;
+  readonly layer: SelectionLayer | null;
   readonly size: ItemSize;
 }
+
+export type SelectionLayer =
+  | { readonly kind: "one"; readonly layer: number }
+  | { readonly kind: "mixed" };
 
 export type SelectionMember =
   | { readonly kind: "model"; readonly model: PlacedModel }
@@ -162,6 +168,7 @@ export interface SelectionViews {
     members: ReadonlyArray<SelectionMember>,
     grouping: SelectionGrouping,
   ): SelectionLabels | null;
+  layer(members: ReadonlyArray<SelectionMember>): SelectionLayer | null;
 }
 
 export function sameMember(a: SelectionMember, b: SelectionMember): boolean {
@@ -181,6 +188,78 @@ export function sameMember(a: SelectionMember, b: SelectionMember): boolean {
       throw new Error(`unhandled selection member ${String(unhandled)}`);
     }
   }
+}
+
+function numbersAt<Key>(numbers: Map<Key, Set<number>>, key: Key): Set<number> {
+  const known = numbers.get(key);
+  if (known) return known;
+  const made = new Set<number>();
+  numbers.set(key, made);
+  return made;
+}
+
+class MemberSet {
+  private readonly models = new Set<PlacedModel>();
+  private readonly children = new Map<PlacedModel, Set<number>>();
+  private readonly pieces = new Set<number>();
+  private readonly trains = new Set<ConsistHandle>();
+  private readonly vehicles = new Map<ConsistHandle, Set<number>>();
+
+  constructor(members: ReadonlyArray<SelectionMember> = []) {
+    for (const member of members) this.add(member);
+  }
+
+  has(member: SelectionMember): boolean {
+    switch (member.kind) {
+      case "model":
+        return this.models.has(member.model);
+      case "child":
+        return this.children.get(member.model)?.has(member.node) === true;
+      case "track":
+        return this.pieces.has(member.placement);
+      case "train":
+        return this.trains.has(member.train);
+      case "vehicle":
+        return this.vehicles.get(member.train)?.has(member.member) === true;
+      default: {
+        const unhandled: never = member;
+        throw new Error(`unhandled selection member ${String(unhandled)}`);
+      }
+    }
+  }
+
+  add(member: SelectionMember): boolean {
+    if (this.has(member)) return false;
+    switch (member.kind) {
+      case "model":
+        this.models.add(member.model);
+        return true;
+      case "child":
+        numbersAt(this.children, member.model).add(member.node);
+        return true;
+      case "track":
+        this.pieces.add(member.placement);
+        return true;
+      case "train":
+        this.trains.add(member.train);
+        return true;
+      case "vehicle":
+        numbersAt(this.vehicles, member.train).add(member.member);
+        return true;
+      default: {
+        const unhandled: never = member;
+        throw new Error(`unhandled selection member ${String(unhandled)}`);
+      }
+    }
+  }
+}
+
+export function membersWithout(
+  members: ReadonlyArray<SelectionMember>,
+  others: ReadonlyArray<SelectionMember>,
+): ReadonlyArray<SelectionMember> {
+  const excluded = new MemberSet(others);
+  return members.filter((member) => !excluded.has(member));
 }
 
 function sameIndices(a: ReadonlyArray<TrackPieceAt>, b: ReadonlyArray<TrackPieceAt>): boolean {
@@ -267,6 +346,7 @@ function isLive(member: SelectionMember): boolean {
 
 export class Selection {
   private picked: ReadonlyArray<SelectionMember> = [];
+  private readonly setOf = new WeakMap<ReadonlyArray<SelectionMember>, MemberSet>();
   private pivot: LatticePoint | null = null;
 
   get members(): ReadonlyArray<SelectionMember> {
@@ -312,13 +392,12 @@ export class Selection {
   }
 
   has(member: SelectionMember): boolean {
-    return this.picked.some((picked) => sameMember(picked, member));
+    return this.pickedSet().has(member);
   }
 
   replace(members: ReadonlyArray<SelectionMember>, pivot: LatticePoint | null): void {
-    const unique = members.filter(
-      (member, index) => members.findIndex((other) => sameMember(other, member)) === index,
-    );
+    const seen = new MemberSet();
+    const unique = members.filter((member) => seen.add(member));
     const alone = unique.findLast((member) => member.kind === "vehicle" || member.kind === "child");
     this.picked = alone ? [alone] : unique;
     this.pivot = pivot;
@@ -327,7 +406,7 @@ export class Selection {
   toggle(member: SelectionMember, together: ReadonlyArray<SelectionMember> = [member]): void {
     this.replace(
       this.has(member)
-        ? this.picked.filter((picked) => !together.some((other) => sameMember(other, picked)))
+        ? membersWithout(this.picked, together)
         : [
             ...this.picked.filter((picked) => picked.kind !== "vehicle" && picked.kind !== "child"),
             ...together,
@@ -336,14 +415,18 @@ export class Selection {
     );
   }
 
-  swap(previous: PlacedModel, next: PlacedModel): boolean {
+  swap(
+    previous: PlacedModel,
+    next: PlacedModel,
+    nodeOf: (node: number) => number = (node) => node,
+  ): boolean {
     const held = (member: SelectionMember): boolean =>
       (member.kind === "model" || member.kind === "child") && member.model === previous;
     if (!this.picked.some(held)) return false;
     this.picked = this.picked.map((member) => {
       if (!held(member)) return member;
       return member.kind === "child"
-        ? { kind: "child", model: next, node: member.node }
+        ? { kind: "child", model: next, node: nodeOf(member.node) }
         : { kind: "model", model: next };
     });
     return true;
@@ -398,8 +481,17 @@ export class Selection {
       movable: isMovable(this.picked),
       pivotStuds: pivot && { x: pivot.x / STUD_LDU + 0, z: pivot.z / STUD_LDU + 0 },
       labels: views.labels(this.picked, grouping),
+      layer: views.layer(this.picked),
       size: selectionSize(this.picked, members, box, views),
     };
+  }
+
+  private pickedSet(): MemberSet {
+    const known = this.setOf.get(this.picked);
+    if (known) return known;
+    const made = new MemberSet(this.picked);
+    this.setOf.set(this.picked, made);
+    return made;
   }
 
   private pivotWithin(box: () => WorldBox): LatticePoint | null {

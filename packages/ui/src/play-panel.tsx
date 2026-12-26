@@ -7,6 +7,7 @@ import {
   type ITrainPlay,
   type PlayCameraMode,
   type PlayMissing,
+  type PlayRouteView,
   type PlaySnapshot,
   type PlaySwitchView,
   type PlayTrainView,
@@ -61,6 +62,7 @@ function heldText(
 }
 
 const AT_THE_END = "at the end of the line";
+const DRIVEN_BY_HAND = -1;
 
 function atTheEnd(train: PlayTrainView | undefined): boolean {
   return train !== undefined && train.endAhead && train.speedLduPerS === 0;
@@ -70,7 +72,8 @@ function motionText(snapshot: PlaySnapshot): string {
   if (snapshot.derailSpeedLduPerS > 0) return "derailed";
   const driven = snapshot.trains[snapshot.driven];
   if (snapshot.speedLduPerS === 0) {
-    if (atTheEnd(driven)) return AT_THE_END;
+    if (snapshot.autopilot === "dwelling") return "stopped at the station";
+    if (snapshot.autopilot === "turning" || atTheEnd(driven)) return AT_THE_END;
     if (snapshot.targetLduPerS === 0) return "stopped";
     if (snapshot.heldBy === null) return "starting";
     return heldText(driven, snapshot.heldBy, snapshot.trains);
@@ -106,6 +109,12 @@ function trainStateText(train: PlayTrainView, trains: ReadonlyArray<PlayTrainVie
     return heldText(train, train.heldBy, trains);
   }
   return "stopped";
+}
+
+function routeName(route: PlayRouteView): string {
+  const kind = route.kind === "loop" ? "Loop" : "Shuttle";
+  const length = Math.round(route.lengthLdu / STUD_LDU);
+  return `${kind} ${route.index + 1} · ${length} studs${route.behind ? ", back" : ""}`;
 }
 
 function waitingText(snapshot: PlaySnapshot, editor: ShellSnapshot): string {
@@ -276,6 +285,34 @@ export function PlayConsole({ play }: { readonly play: ITrainPlay }) {
           ))}
         </ul>
       )}
+      <div className="play-console-row play-operations">
+        <button
+          type="button"
+          data-action="autopilot"
+          aria-pressed={snapshot.autopilot !== "off"}
+          disabled={derailed}
+          onClick={() => play.setAutopilot(snapshot.autopilot === "off")}
+        >
+          {snapshot.autopilot === "dwelling"
+            ? "At station"
+            : snapshot.autopilot === "turning"
+              ? "At the end"
+              : "Autopilot"}
+        </button>
+        <button
+          type="button"
+          data-action="mark-stations"
+          aria-pressed={snapshot.markingStations}
+          onClick={() => play.setMarkingStations(!snapshot.markingStations)}
+        >
+          {snapshot.markingStations ? "Click track to add a station" : "Stations"}
+        </button>
+      </div>
+      {snapshot.stationsNotice && (
+        <p className="play-error" data-stations-notice="">
+          {snapshot.stationsNotice}
+        </p>
+      )}
     </div>
   );
 }
@@ -349,6 +386,7 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       className="inspector play-panel"
       aria-label="Play"
       data-play-status={snapshot.status}
+      data-autopilot={snapshot.autopilot}
       data-play-missing={snapshot.missing ?? ""}
       data-speed={snapshot.speedLduPerS.toFixed(1)}
       data-direction={snapshot.direction}
@@ -380,9 +418,19 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
       )}
       {running && (
         <div className="play-controls">
+          {snapshot.routable && snapshot.trains.length > 0 && (
+            <button
+              type="button"
+              className="play-run-all"
+              data-action="run-all-trains"
+              onClick={() => play.runAll()}
+            >
+              {snapshot.trains.length === 1 ? "Run on its route" : "Run all trains"}
+            </button>
+          )}
           <ul className="play-train-list" aria-label="Trains">
             {snapshot.trains.map((train) => (
-              <li key={train.slot} className="play-train-row">
+              <li key={train.slot} className="play-train-row" data-route={train.route}>
                 <button
                   type="button"
                   data-train={train.index}
@@ -407,6 +455,31 @@ export function PlayPanel({ editor, play, runningGear, returnTo, onLeave }: Play
                       play.renameTrain(train.index, name, eventTimeMs)
                     }
                   />
+                )}
+                {snapshot.routable && train.routes.length > 0 && (
+                  <label className="play-train-route-row">
+                    <span
+                      className="play-train-route-swatch"
+                      data-colour={train.index % 4}
+                      data-on={train.route !== DRIVEN_BY_HAND}
+                      aria-hidden="true"
+                    />
+                    <select
+                      className="play-train-route"
+                      data-train-route={train.index}
+                      aria-label={`Route for ${trainName(train)}`}
+                      value={train.route}
+                      disabled={train.derailSpeedLduPerS > 0}
+                      onChange={(event) => play.route(train.index, Number(event.target.value))}
+                    >
+                      <option value={DRIVEN_BY_HAND}>Driven by hand</option>
+                      {train.routes.map((route) => (
+                        <option key={route.index} value={route.index}>
+                          {routeName(route)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 )}
               </li>
             ))}

@@ -1,5 +1,6 @@
 import { LABEL_AT, PLAN_TRACK_REASON, PLAN_TRACK_REMEDY, placementLabel } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU } from "@brr/math";
+import { isCustomPartId } from "@brr/schema/bundle";
 import {
   CORE_REASON,
   CORE_REMEDY,
@@ -55,6 +56,9 @@ function unverifiedText(subjects: ReadonlyArray<Subject>, count: number): string
   const owners = part === undefined ? subjects : subjects.slice(0, -1);
   if (part !== undefined) {
     const held = `${namesOf(owners)} ${owners.length === 1 ? "holds" : "hold"} ${count} × ${part.name ?? part.id}`;
+    if (isCustomPartId(part.id)) {
+      return `${held}, a custom part whose joins are only as exact as its file draws them`;
+    }
     return `${held}, whose connector poses haven't been verified, so ${count === 1 ? "its" : "their"} joins can't be checked`;
   }
   const its = owners.length === 1 ? "its" : "their";
@@ -95,10 +99,25 @@ function builderNamesOf(subjects: ReadonlyArray<Subject>): string {
 
 const LISTED_NAMES = 3;
 
+type NameCount = readonly [name: string, count: number];
+
+function countsOf(names: ReadonlyArray<string>): ReadonlyArray<NameCount> {
+  const counts = new Map<string, number>();
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts];
+}
+
+function timesText([name, count]: NameCount): string {
+  return count === 1 ? name : `${name} ×${count}`;
+}
+
 function namesOf(subjects: ReadonlyArray<Subject>): string {
-  const names = subjects.map((subject) => subject.name ?? subject.id);
-  const shown = names.slice(0, LISTED_NAMES);
-  const more = names.length - shown.length;
+  const listed = countsOf(subjects.map((subject) => subject.name ?? subject.id)).slice(
+    0,
+    LISTED_NAMES,
+  );
+  const shown = listed.map(timesText);
+  const more = listed.reduce((left, [, count]) => left - count, subjects.length);
   if (more > 0) return `${shown.join(", ")} and ${more.toLocaleString("en")} more`;
   if (shown.length <= 1) return shown[0] ?? "";
   return `${shown.slice(0, -1).join(", ")} and ${shown.at(-1) ?? ""}`;
@@ -126,15 +145,7 @@ function byCodePoint(a: string, b: string): number {
 }
 
 function tallied(entries: ReadonlyArray<string>): string {
-  const counts = new Map<string, number>();
-  for (const entry of entries) counts.set(entry, (counts.get(entry) ?? 0) + 1);
-  return [...counts.keys()]
-    .toSorted(byCodePoint)
-    .map((entry) => {
-      const count = counts.get(entry) ?? 1;
-      return count === 1 ? entry : `${entry} ×${count}`;
-    })
-    .join(", ");
+  return countsOf(entries.toSorted(byCodePoint)).map(timesText).join(", ");
 }
 
 function unloadedSentence(
@@ -212,29 +223,33 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.alreadyImported]: ({ subjects }) =>
     `${namesOf(subjects)} ${isAre(subjects)} already in Your models, so ${subjects.length === 1 ? "it isn't" : "they aren't"} added again`,
   [REASON.leftOffTables]: ({ subjects }) =>
-    `${namesOf(subjects)} no longer ${subjects.length === 1 ? "stands" : "stand"} on a table`,
+    subjects.length === 1
+      ? `${namesOf(subjects)} no longer stands on a table`
+      : `${counted(subjects.length, "model", "models")} no longer stand on a table: ${namesOf(subjects)}`,
   [REASON.dragToLay]:
     "drag across the table to lay track, or click an open end's arrow to extend it",
   [REASON.alreadyThereMove]: "the selection is already there",
   [REASON.outsideWorld]: "that's outside the world's range",
   [REASON.numberedName]: (reason) =>
     `${fileName(reason)} is listed as ${reason.detail ?? fileName(reason)}, because Your models already has a different ${fileName(reason)}`,
-  [REASON.historyPerWorld]:
-    "undo history starts again in each world you open; your changes there are saved",
-  [REASON.historyAfterLoad]:
-    "undo history starts again when the page loads; your earlier changes are saved",
   [REASON.planFileLeavesOut]: ({ detail }) =>
     `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
+  [REASON.kitNumbered]: ({ detail }) => detail ?? "there's already a different kit of that name",
   [REASON.storageUnavailable]: "this browser isn't letting the app store worlds",
   [REASON.storageFull]:
     "this browser's storage for the site is full, even after freeing its cached part files; the edits stay in this tab and are saved with the next change",
   [REASON.savesItself]:
     "every change is saved in this browser as you go; File > Export the world (.brr.zip) makes a file to keep or share",
   [REASON.editorLoading]: "the editor is still loading",
-  [REASON.readOnly]: "this world is open in another tab, so this tab can only look",
-  [REASON.stillOpening]: "this world is still opening, so editing starts once every model is in",
+  [REASON.readOnly]: "another tab is editing this world; edit here to move editing to this tab",
+  [REASON.otherTabKeptEditing]:
+    "the other tab couldn't save its edits, so it kept editing; try again once it has saved",
+  [REASON.savedElsewhere]:
+    "another tab saved a newer copy of this world, so this tab no longer saves it",
+  [REASON.stillOpening]:
+    "this world is still opening, so editing starts once every placed model is in",
   [REASON.playing]: "leave Play first (Shift+P)",
   [REASON.showcasing]: "leave the showcase view first (Esc)",
   [REASON.notPlaying]: "Play isn't running: press Shift+P to start it",
@@ -257,6 +272,8 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [REASON.noHeldSwitch]: "no switch is held",
   [REASON.noHeldTrack]: "no track piece is held",
   [REASON.noOpenEnd]: "no open track end is picked: press T and point at an end",
+  [REASON.noTrackToExtend]:
+    "there's no open track end: drag across the table to lay track, or pick a track piece from the library",
   [REASON.noTrackChoice]:
     "there's nothing to choose between: pick an open end or hold a piece that comes in sizes",
   [REASON.notDrawingTrack]: "it works while drawing track: press T first",
@@ -305,9 +322,16 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the track there is on locked layer "${subjects[0]?.name ?? SOMETHING}"`,
   [REASON.replaceLocked]: ({ subjects }) =>
     `${builderName(subjects[0]?.name ?? "the plate under it")} is on locked layer "${subjects[1]?.name ?? SOMETHING}", so it can't be replaced`,
-  [REASON.replaceStrands]: ({ subjects }) =>
-    `can't replace the plates under it: ${builderNamesOf(subjects)} would be left without support`,
+  [REASON.replaceStrands]: ({ subjects }) => {
+    const [stranded, plate] = subjects;
+    const track = stranded?.kind === SUBJECT.trackPiece;
+    const under = plate === undefined ? "the plates under it" : `${nameOf(plate)} under it`;
+    const piece = track ? `the ${nameOf(stranded)} laid there` : nameOf(stranded);
+    return `can't replace ${under}: it holds up ${piece}. To place this, move ${track ? "that track" : "that model"} off it first`;
+  },
   [REASON.belowTable]: "would go below the table",
+  [REASON.cannotSeatExactly]: ({ subjects }, context) =>
+    `cannot seat exactly with ${otherName(subjects[0], context)}: a connector there is tilted`,
   [REASON.tipsOff]: ({ subjects }) =>
     `would tip off ${nameOf(subjects[0], "what it touches")}, its weight isn't over what it stands on`,
   [CORE_REASON.collides]: ({ subjects }, context) => `overlaps ${otherName(subjects[0], context)}`,
@@ -321,6 +345,14 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
   [TRACK_REASON.crossesPiece]: ({ subjects }) =>
     `crosses the ${nameOf(subjects[0], "track")} laid there`,
   [TRACK_REASON.crossesRun]: "crosses the run you're drawing",
+  [TRACK_REASON.outerLoopWontClose]:
+    "no outer loop can close around the loop beside it with this system's own track",
+  [TRACK_REASON.outerLoopUnevenSide]:
+    "a side of the loop beside it isn't made of whole straights of this system's track",
+  [TRACK_REASON.outerLoopOffLattice]:
+    "the loop beside it sits off the stud lattice, so no outer loop can sit beside it",
+  [TRACK_REASON.outerLoopNoSpacing]:
+    "this system's crossovers don't agree on a spacing for an outer loop beside the loop here",
   [TRACK_REASON.noSecondLine]:
     "there's no second line here to cross over to: draw a line beside this one first, or hold a passing siding",
   [TRACK_REASON.runsInto]: ({ subjects }, context) =>
@@ -351,6 +383,42 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the end of the ${nameOf(subjects[0], "track")} there is turned ${turnDegrees(count ?? 0)}° to it, and a model turns only a quarter turn at a time`,
   [TRACK_REASON.endShort]: ({ subjects, count }) =>
     `its track stops ${counted(count ?? 0, "stud", "studs")} short of the end of the ${nameOf(subjects[0], "track")} it faces`,
+  [TRACK_REASON.endPast]: ({ subjects, count }) =>
+    `its track runs ${counted(count ?? 0, "stud", "studs")} past the end of the ${nameOf(subjects[0], "track")} it faces`,
+  [TRACK_REASON.endLeft]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its left`,
+  [TRACK_REASON.endRight]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its right`,
+  [TRACK_REASON.endSkewed]: ({ subjects }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there is off this track's line`,
+  [TRACK_REASON.strokeAhead]: ({ count }) => `target ${counted(count ?? 0, "stud", "studs")} ahead`,
+  [TRACK_REASON.strokeBehind]: ({ count }) =>
+    `target ${counted(count ?? 0, "stud", "studs")} behind`,
+  [TRACK_REASON.strokeLeft]: ({ count }) =>
+    `target ${counted(count ?? 0, "stud", "studs")} to the left`,
+  [TRACK_REASON.strokeRight]: ({ count }) =>
+    `target ${counted(count ?? 0, "stud", "studs")} to the right`,
+  [TRACK_REASON.strokeApart]: () => "target off this run's line",
+  [TRACK_REASON.strokeHigher]: ({ count }) =>
+    `target ${counted(count ?? 0, "plate", "plates")} higher`,
+  [TRACK_REASON.strokeLower]: ({ count }) =>
+    `target ${counted(count ?? 0, "plate", "plates")} lower`,
+  [TRACK_REASON.strokeTurned]: ({ count }) => `target turned ${turnDegrees(count ?? 0)}°`,
+  [TRACK_REASON.strokeQuarter]: ({ count }) =>
+    `target meets this run ${count === 2 ? "a half turn" : "a quarter turn"} round`,
+  [TRACK_REASON.strokeReach]: () => "this run would join exactly at the ghost's end",
+  [TRACK_REASON.strokeStart]: () => "this run would join exactly only where it starts",
+  [TRACK_REASON.moduleAhead]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} ahead`,
+  [TRACK_REASON.moduleBehind]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} back`,
+  [TRACK_REASON.moduleLeft]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} left`,
+  [TRACK_REASON.moduleRight]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} right`,
+  [TRACK_REASON.moduleHigher]: ({ count }) => `${counted(count ?? 0, "plate", "plates")} up`,
+  [TRACK_REASON.moduleLower]: ({ count }) => `${counted(count ?? 0, "plate", "plates")} down`,
+  [TRACK_REASON.moduleTurned]: ({ count }) =>
+    count === 2 ? "a half turn round" : "a quarter turn round",
+  [TRACK_REASON.moduleUnreachable]: () => "no stud-grid offset joins the module there",
+  [TRACK_REASON.endQuarter]: ({ subjects, count }) =>
+    `the end of the ${nameOf(subjects[0], "track")} there meets it ${count === 2 ? "a half turn" : "a quarter turn"} round`,
   [RAIL_REASON.offRails]: "not on the rails",
   [RAIL_REASON.seatByClick]: "stands on the rails here: a click sets it on them",
   [RAIL_REASON.cutsTrain]: ({ subjects }) => `cuts through ${nameOf(subjects[0])} standing there`,
@@ -362,6 +430,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the part library didn't serve ${sectionName(subjects[0])}`,
   [REASON.libraryBusy]: ({ subjects }) =>
     `the part library is busy and didn't send ${sectionName(subjects[0])}`,
+  [REASON.noPlan]: "this world has no plan yet: draw a table or make a plan first",
   [REASON.planClosed]: ({ subjects }) => {
     const plan = subjects[0]?.name;
     return `${plan === undefined ? "the plan" : `"${plan}"`} is no longer open`;
@@ -539,8 +608,21 @@ function textOf(reason: Reason, context: ReasonContext): string {
   return remedies.length === 0 ? text : `${text}${REMEDY_LEAD}${listedRemedies(remedies)}`;
 }
 
+const NAMED_AS_TYPED: ReadonlySet<string> = new Set([
+  SUBJECT.placement,
+  SUBJECT.held,
+  SUBJECT.file,
+]);
+
+function opensWithItsName(text: string, subjects: ReadonlyArray<Subject>): boolean {
+  return subjects.some((subject) => {
+    const name = subject.name ?? subject.id;
+    return name !== "" && NAMED_AS_TYPED.has(subject.kind) && text.startsWith(name);
+  });
+}
+
 export function reasonLine(reason: Reason, context: ReasonContext = {}): string {
   const text = reasonText(reason, context);
-  if (reason.subjects.some(isLead)) return text;
+  if (reason.subjects.some(isLead) || opensWithItsName(text, reason.subjects)) return text;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }

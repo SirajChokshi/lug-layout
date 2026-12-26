@@ -1,4 +1,10 @@
+mod bounds;
+mod changes;
 mod check;
+mod cover;
+#[cfg(feature = "track")]
+mod drag;
+mod edits;
 #[cfg(feature = "rolling")]
 mod envelope;
 #[cfg(test)]
@@ -6,16 +12,25 @@ mod excuse_cases;
 mod faces;
 mod lattice;
 mod mate;
+mod model;
+mod model_connectors;
+#[cfg(feature = "track")]
+mod model_track;
 #[cfg(feature = "track")]
 mod network;
 mod rest;
 #[cfg(feature = "roads")]
 mod roads;
+#[cfg(feature = "rolling")]
+mod routes;
 mod seam;
+mod slanted;
 mod solver;
 mod sparse;
 mod state;
 mod support;
+mod tile_align;
+mod tiling;
 #[cfg(feature = "track")]
 mod track;
 mod volumes;
@@ -419,6 +434,59 @@ pub extern "C" fn brr_layout_volumes_body(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_slanted_body(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    count: u32,
+    staged: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.slanted_body(
+            handle,
+            part_key(key_low, key_high).0,
+            count as usize,
+            staged as usize,
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_slanted_seat() -> i32 {
+    STATE.with_borrow_mut(State::slanted_seat)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_slanted_settle() -> i32 {
+    STATE.with_borrow_mut(State::slanted_settle)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_slanted_joints(
+    handle: u32,
+    key_low: u32,
+    key_high: u32,
+    x: i32,
+    z: i32,
+    y_plates: i32,
+    rot: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.slanted_joints(handle, part_key(key_low, key_high).0, x, z, y_plates, rot)
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_slanted_model() -> i32 {
+    STATE.with_borrow_mut(State::slanted_model)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_volumes_body_unload(handle: u32, key_low: u32, key_high: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.volumes_body_unload(handle, part_key(key_low, key_high).0))
 }
@@ -427,6 +495,12 @@ pub extern "C" fn brr_layout_volumes_body_unload(handle: u32, key_low: u32, key_
 #[no_mangle]
 pub extern "C" fn brr_layout_volumes_item(handle: u32, item: u32, units: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.volumes_item(handle, item, units as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_volumes_recheck(handle: u32, owner: i32) -> i32 {
+    STATE.with_borrow_mut(|state| state.volumes_recheck(handle, owner))
 }
 
 #[allow(unsafe_code)]
@@ -641,6 +715,27 @@ pub extern "C" fn brr_layout_solver_load(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_solver_load_rotated(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    count: u32,
+    instances: u32,
+    transient: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.solver_load_rotated(
+            handle,
+            part_key(part_low, part_high),
+            count as usize,
+            instances as usize,
+            transient != 0,
+        )
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_solver_unload(handle: u32, part_low: u32, part_high: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.solver_unload(handle, part_key(part_low, part_high)))
 }
@@ -711,6 +806,26 @@ pub extern "C" fn brr_layout_solver_restore(handle: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_solver_revision(handle: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.solver_revision(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_solver_box_seat(
+    handle: u32,
+    part_low: u32,
+    part_high: u32,
+    rot: u32,
+    skip_owner: i32,
+    skips: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.solver_box_seat(
+            handle,
+            part_key(part_low, part_high),
+            rot as u8,
+            (skips != 0).then_some(skip_owner),
+        )
+    })
 }
 
 #[allow(unsafe_code, clippy::too_many_arguments)]
@@ -857,6 +972,12 @@ pub extern "C" fn brr_layout_solver_propose_from(
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_curve_outline_crosses_seam(words: usize, floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.curve_outline_crosses_seam(words, floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_check(op: u32, mates: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.check(op, mates as usize))
 }
@@ -883,4 +1004,16 @@ pub extern "C" fn brr_layout_search_aim(handle: u32, words: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn brr_layout_search_advance(handle: u32, budget: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.search_advance(handle, budget))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_track_run_frame(floats: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.run_frame(floats))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_model(op: u32, a: u32, b: u32, c: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.model(op, a, b, c))
 }

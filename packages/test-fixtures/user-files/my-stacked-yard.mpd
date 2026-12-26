@@ -1,0 +1,26 @@
+0 FILE my-stacked-yard.mpd
+0 My yard: baseplates lying on the stud tops of the baseplates under them
+0 Name: my-stacked-yard.mpd
+0 Author: Siraj Chokshi
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+1 16 0 0 0 1 0 0 0 1 0 0 0 1 Lower.ldr
+1 16 0 -8 0 1 0 0 0 1 0 0 0 1 Upper.ldr
+1 16 640 -8 0 0 0 1 0 1 0 -1 0 0 Turned.ldr
+1 16 1290 -8 10 1 0 0 0 1 0 0 0 1 Offset.ldr
+1 16 0 -16 1280 1 0 0 0 1 0 0 0 1 Floating.ldr
+1 16 0 0 1280 1 0 0 0 1 0 0 0 1 LowerDeck.ldr
+0 FILE Lower.ldr
+1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 2 640 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 2 1280 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+0 FILE Upper.ldr
+1 4 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+1 15 -20 -24 0 1 0 0 0 1 0 0 0 1 3001.dat
+0 FILE Turned.ldr
+1 14 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+0 FILE Offset.ldr
+1 1 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+0 FILE Floating.ldr
+1 15 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat
+0 FILE LowerDeck.ldr
+1 7 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat

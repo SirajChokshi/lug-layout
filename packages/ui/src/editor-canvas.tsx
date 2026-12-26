@@ -1,5 +1,6 @@
 import type {
   EditorOptions,
+  IClubLibrary,
   IEditor,
   IInputController,
   IPaletteDrag,
@@ -8,7 +9,15 @@ import type {
 } from "@brr/client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { carriesPaletteItem } from "./palette-drag.ts";
-import { blueBrickFile, carriesFiles, droppedFiles, openBlueBrickFile } from "./model-files.ts";
+import {
+  blueBrickFile,
+  carriesFiles,
+  droppedFiles,
+  droppedFolder,
+  importModelFiles,
+  openBlueBrickFile,
+  openDroppedFolder,
+} from "./model-files.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
 
 const LAYOUT_LABEL =
@@ -101,6 +110,7 @@ function showInputState(
 
 interface EditorCanvasProps {
   readonly editor: IEditor;
+  readonly club: IClubLibrary;
   readonly input: IInputController;
   readonly showcase: IShowcase;
   readonly paletteDrag: IPaletteDrag;
@@ -110,6 +120,7 @@ interface EditorCanvasProps {
 
 export function EditorCanvas({
   editor,
+  club,
   input,
   showcase,
   paletteDrag,
@@ -161,7 +172,11 @@ export function EditorCanvas({
     const onPointerDown = (event: PointerEvent): void => {
       readView(canvas, view);
       if (input.pointerDown(readPointer(pointer, event))) {
-        canvas.setPointerCapture(event.pointerId);
+        try {
+          canvas.setPointerCapture(event.pointerId);
+        } catch {
+          return;
+        }
       }
     };
     const onPointerMove = (event: PointerEvent): void => {
@@ -214,6 +229,16 @@ export function EditorCanvas({
       event.preventDefault();
       setFileDrag(false);
       showcase.setOn(false);
+      const folder = droppedFolder(event);
+      if (folder !== null) {
+        if (editor.snapshot().readOnly) {
+          club.refuse("This world is read-only, so the club folder wasn't opened");
+          return;
+        }
+        void openDroppedFolder(club, folder);
+        if (folder.loose.length > 0) void importModelFiles(editor, folder.loose, false);
+        return;
+      }
       const dropped = droppedFiles(event.dataTransfer);
       const map = blueBrickFile(
         dropped.filter(({ chosen }) => chosen.folder !== true).map(({ file }) => file),
@@ -287,7 +312,7 @@ export function EditorCanvas({
       canvas.removeEventListener("dragleave", onDragLeave);
       canvas.removeEventListener("drop", onDrop);
     };
-  }, [editor, input, showcase, paletteDrag]);
+  }, [editor, club, input, showcase, paletteDrag]);
 
   return (
     <main aria-label="Layout">
@@ -303,7 +328,8 @@ export function EditorCanvas({
       <div ref={marqueeRef} className="marquee" hidden />
       {fileDrag && (
         <p className="file-drop-hint" role="status">
-          Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files
+          Drop to import LDraw (.ldr, .mpd), Studio (.io) or BlueBrick (.bbm) files, or a club
+          folder
         </p>
       )}
       {children}

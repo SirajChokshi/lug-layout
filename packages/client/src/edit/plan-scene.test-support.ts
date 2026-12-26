@@ -18,6 +18,10 @@ export class RecordingPlanScene implements IPlanSceneBackend {
     this.trackLevels = heightsLdu;
   }
 
+  setLevelGlyph(): void {}
+
+  setLevelBand(): void {}
+
   setOwnerTints(tints: PlanOwnerTints | null): void {
     this.ownerTints = tints;
   }
@@ -41,6 +45,8 @@ export class RecordingPlanScene implements IPlanSceneBackend {
   setPartGlyph(partIndex: number, sprite: PlanSprite): void {
     this.partGlyphs.set(partIndex, sprite);
   }
+
+  setPaintColors(): void {}
 }
 
 function u32(value: number): ReadonlyArray<number> {

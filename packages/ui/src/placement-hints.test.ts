@@ -1,5 +1,6 @@
 import {
   EDITOR,
+  EDITOR_CAMERA,
   HOTBAR,
   OUTCOMES,
   mainThreadModules,
@@ -97,6 +98,7 @@ function services(held?: Partial<EditorSnapshot>) {
     play: container.get(TRAIN_PLAY).snapshot(),
     hotbar: container.get(HOTBAR),
     outcomes: container.get(OUTCOMES),
+    camera: container.get(EDITOR_CAMERA),
   };
 }
 
@@ -122,6 +124,7 @@ function placing(
       cause: null,
       waiting,
       pastStage: false,
+      trackRoom: null,
       placement: hovered,
       plan: [],
       streetFacing: null,
@@ -134,7 +137,7 @@ function hintScene(
   first: Partial<PlacementHover> = { settled: false },
   firstWaiting: string | null = null,
 ) {
-  const { editor, play } = services();
+  const { editor, play, camera } = services();
   const view = (
     placement: Partial<PlacementHover>,
     held: Partial<EditorSnapshot> = {},
@@ -148,6 +151,14 @@ function hintScene(
         snapshot,
         play,
         shellMode: "build",
+        toolTips: {
+          subscribe: () => () => undefined,
+          shown: () => null,
+          enter: () => undefined,
+          dismiss: () => undefined,
+        },
+        welcomeOpen: false,
+        camera,
         onTryAgain: () => editor.retryStart(),
       }),
       createElement(PlacementChip, { snapshot }),
@@ -581,6 +592,7 @@ it("offers no pin a full hotbar would refuse, says one of the five pins isn't in
   });
   render(
     createElement(HotbarDock, {
+      editor,
       snapshot: editor.snapshot(),
       hotbar,
       outcomes,

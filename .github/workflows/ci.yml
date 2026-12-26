@@ -165,6 +165,8 @@ jobs:
         run: pnpm --filter @brr/asset-pipeline inventory-errata --check
       - if: ${{ matrix.part == 'pipeline' && needs.bundle.outputs.verify-pipeline != 'false' }}
         run: pnpm --filter @brr/asset-pipeline assembly-compositions --check
+      - if: ${{ matrix.part == 'pipeline' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false') }}
+        run: pnpm --filter @brr/asset-pipeline omr-shapes --check
       - if: ${{ matrix.part == 'code' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-code != 'false') }}
         run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
       - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}

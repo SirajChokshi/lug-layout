@@ -1,4 +1,5 @@
 import { mmFromLdu, STUD_LDU, ZETA16_ORDER } from "@brr/math";
+import { isCustomPartId } from "@brr/schema/bundle";
 import { PART_SUBJECT, type Reason, type Subject } from "@brr/schema/outcome";
 import { comparePieceBoxes } from "@brr/schema/world";
 import type { TrackEndPoint } from "./marked-ends.ts";
@@ -11,6 +12,7 @@ import {
 } from "./plan-region.ts";
 import { placementLabel } from "./plan-rows.ts";
 import { BOX_STRIDE, type PlacementKey, type PlanIssue } from "./plan-rules.ts";
+import { WORLD_ORIGIN_REGION } from "./sandbox-region.ts";
 import { roomFloat64, roomInt32, roomUint8 } from "./typed-array-room.ts";
 
 export const TRACK_OPEN_END = 0;
@@ -52,6 +54,7 @@ export class TrackIssueRows {
   ownerBox = new Float64Array(INITIAL_OWNERS * BOX_STRIDE);
   ownerChunkKey = new Float64Array(INITIAL_OWNERS);
   ownerSlot = new Int32Array(INITIAL_OWNERS);
+  ownerLayer = new Int32Array(INITIAL_OWNERS);
   ownerLabelKind = new Uint8Array(INITIAL_OWNERS);
   ownerLabelA = new Float64Array(INITIAL_OWNERS);
   ownerLabelB = new Float64Array(INITIAL_OWNERS);
@@ -79,10 +82,11 @@ export class TrackIssueRows {
     return at;
   }
 
-  addOwner(issue: number, labelKind: number, labelBase: string, slot: number): number {
+  addOwner(issue: number, labelKind: number, labelBase: string, slot: number, layer = 0): number {
     const at = this.ownerCount++;
     this.reserveOwners(this.ownerCount);
     this.ownerSlot[at] = slot;
+    this.ownerLayer[at] = layer;
     this.ownerLabelKind[at] = labelKind;
     this.ownerLabelBase[at] = labelBase;
     this.ownerStart[issue + 1] = this.ownerCount;
@@ -120,6 +124,7 @@ export class TrackIssueRows {
       if (
         !Object.is(this.ownerChunkKey[a], other.ownerChunkKey[b]) ||
         this.ownerSlot[a] !== other.ownerSlot[b] ||
+        this.ownerLayer[a] !== other.ownerLayer[b] ||
         this.ownerLabelKind[a] !== other.ownerLabelKind[b] ||
         this.ownerLabelBase[a] !== other.ownerLabelBase[b] ||
         !Object.is(this.ownerLabelA[a], other.ownerLabelA[b]) ||
@@ -163,6 +168,7 @@ export class TrackIssueRows {
     for (let o = 0; o < owners; o++) {
       this.ownerChunkKey[o] = other.ownerChunkKey[o] ?? 0;
       this.ownerSlot[o] = other.ownerSlot[o] ?? 0;
+      this.ownerLayer[o] = other.ownerLayer[o] ?? 0;
       this.ownerLabelKind[o] = other.ownerLabelKind[o] ?? 0;
       this.ownerLabelA[o] = other.ownerLabelA[o] ?? 0;
       this.ownerLabelB[o] = other.ownerLabelB[o] ?? 0;
@@ -183,6 +189,7 @@ export class TrackIssueRows {
     this.ownerBox = roomFloat64(this.ownerBox, owners * BOX_STRIDE);
     this.ownerChunkKey = roomFloat64(this.ownerChunkKey, owners);
     this.ownerSlot = roomInt32(this.ownerSlot, owners);
+    this.ownerLayer = roomInt32(this.ownerLayer, owners);
     this.ownerLabelKind = roomUint8(this.ownerLabelKind, owners);
     this.ownerLabelA = roomFloat64(this.ownerLabelA, owners);
     this.ownerLabelB = roomFloat64(this.ownerLabelB, owners);
@@ -269,7 +276,9 @@ function reversingReason(
     code: PLAN_TRACK_REASON.reversingLoop,
     subjects,
     count: rows.quantity[issue] ?? owners.length,
-    ...(isolated ? {} : { remedies: [{ code: PLAN_TRACK_REMEDY.markIsolated, subjects: [] }] }),
+    ...(isolated || region === WORLD_ORIGIN_REGION
+      ? {}
+      : { remedies: [{ code: PLAN_TRACK_REMEDY.markIsolated, subjects: [] }] }),
   };
 }
 
@@ -382,7 +391,7 @@ export function trackIssue(
     case TRACK_UNVERIFIED:
       return {
         rule: "trackUnverified",
-        severity: "error",
+        severity: isCustomPartId(rows.part[issue] ?? "") ? "warning" : "error",
         placements,
         message: `${heldParts(names, rows, issue)}, ${UNVERIFIED_POSES}`,
         reason: unverifiedReason(owners, rows, issue, true),

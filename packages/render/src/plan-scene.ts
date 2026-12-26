@@ -44,6 +44,9 @@ export interface IPlanSceneBackend {
   deletePlacements(key: number): void;
   setPartLines(partIndex: number, lines: PlanPartLines): void;
   setPartGlyph(partIndex: number, sprite: PlanSprite, outline: Float32Array): void;
+  setPaintColors(colorIndices: ReadonlyArray<number>): void;
   setTrackLevels(heightsLdu: Float64Array): void;
+  setLevelGlyph(partIndex: number, sprite: PlanSprite): void;
+  setLevelBand(fromLdu: number, toLdu: number): void;
   setOwnerTints(tints: PlanOwnerTints | null): void;
 }

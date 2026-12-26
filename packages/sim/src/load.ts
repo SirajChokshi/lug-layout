@@ -1,4 +1,4 @@
-import { simTrackFromGraph } from "@brr/domain";
+import { simTrackFromGraph, type LayoutKernel } from "@brr/domain";
 import type { SimLoad, SimLoaded } from "./protocol.ts";
 import type { SimScenario, SimSession, SimSessionFactory } from "./sim-session.ts";
 
@@ -7,19 +7,31 @@ export interface LoadedSession {
   readonly loaded: SimLoaded;
 }
 
-export function loadSession(createSession: SimSessionFactory, load: SimLoad): LoadedSession {
+export function loadSession(
+  createSession: SimSessionFactory,
+  load: SimLoad,
+  kernel?: LayoutKernel,
+): LoadedSession {
   const built = simTrackFromGraph(load.graph, load.routeSegments, load.routeLifts ?? []);
   const scenario: SimScenario = {
     track: built.track,
+    ...(load.switchStates ? { switchStates: load.switchStates } : {}),
     capacity: load.capacity,
     trains: load.trains,
-    railway: { topology: load.graph, autopilotSeed: load.autopilotSeed },
+    railway: {
+      topology: load.graph,
+      autopilotSeed: load.autopilotSeed,
+      ...(kernel ? { kernel } : {}),
+    },
     openEnds: load.openEnds,
     obstacles: load.obstacles ?? null,
   };
   const session = createSession(scenario);
   return {
     session,
-    loaded: { layout: session.layout },
+    loaded: {
+      layout: session.layout,
+      routes: session.simulation.routes?.offered ?? [],
+    },
   };
 }

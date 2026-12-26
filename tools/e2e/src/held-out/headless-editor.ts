@@ -1,3 +1,4 @@
+import { inProcessPlanWorker } from "@brr/client/run-frame-judge";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog";
 import {
@@ -16,6 +17,7 @@ import {
   blueBrickParts,
   BrickCompiler,
   importStudioFile,
+  framedLayoutParts,
   layoutParts,
   LdrawMirror,
   ModelImportEngine,
@@ -28,10 +30,13 @@ import {
   type IBakeHelper,
   type ImportResult,
   type LayoutPart,
+  type LayoutFramePiece,
+  type LayoutFrames,
   type LayoutPartsRequest,
   type RollingDiagnosticsRows,
   type StudioSource,
   type StudioSourceRequest,
+  type WriteLayoutRequest,
 } from "@brr/import";
 import {
   RAY_NDC_X,
@@ -53,11 +58,14 @@ import {
   shardName,
   worldManifest,
   type NoteShardV2,
+  isNewerStations,
+  type StoredStations,
   type WorldArchive,
   type KitIndexEntry,
   type WorldFiles,
   type WorldHeader,
   type WorldIndexEntry,
+  type WorldVersionEntry,
   type WorldShardV2,
 } from "@brr/schema/world";
 import {
@@ -132,6 +140,7 @@ export class AimedBackend implements ISceneBackend {
   placeGhost(): void {
     this.clock.published();
   }
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBox(): void {}
   setSelectionBoxes(): void {}
@@ -139,6 +148,7 @@ export class AimedBackend implements ISceneBackend {
   setShadows(): void {}
   setGround(): void {}
   setGuides(): void {}
+  setVersionGuides(): void {}
   setNoteShapes(): void {}
   setEnvelope(): void {}
   projectToNdc(): void {}
@@ -199,6 +209,7 @@ interface MemoryWorld {
   header: WorldHeader;
   readonly shards: Map<string, WorldShardV2>;
   readonly notes: Map<string, NoteShardV2>;
+  stations?: StoredStations | null;
 }
 
 type WorldArchives = Pick<
@@ -256,10 +267,18 @@ class MemoryWorldRepository implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     const id = `world-${this.nextId++}`;
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async restore(
@@ -267,10 +286,18 @@ class MemoryWorldRepository implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     this.worlds.set(id, { header, shards: new Map(), notes: new Map() });
     this.deleted.delete(id);
-    return this.save(id, { header, put: shards, drop: [], putNotes: notes, dropNotes: [] });
+    return this.save(id, {
+      header,
+      put: shards,
+      drop: [],
+      putNotes: notes,
+      dropNotes: [],
+      stations,
+    });
   }
 
   async read(id: string): Promise<Decoded<StoredWorld>> {
@@ -279,11 +306,52 @@ class MemoryWorldRepository implements IWorldRepository {
     const shards = [...world.shards.values()];
     const notes = [...world.notes.values()];
     const manifest = worldManifest(world.header, shards.map(shardEntry), notes.map(noteShardEntry));
-    return { ok: true, value: { id, manifest, shards, notes } };
+    return {
+      ok: true,
+      value: {
+        id,
+        manifest,
+        shards,
+        notes,
+        ...(world.stations ? { stations: world.stations } : {}),
+      },
+    };
+  }
+
+  private readonly savedVersions = new Map<
+    string,
+    Array<{ entry: WorldVersionEntry; world: StoredWorld }>
+  >();
+
+  async saveVersion(id: string, name: string): Promise<WorldVersionEntry> {
+    const world = await this.read(id);
+    if (!world.ok) throw new Error("the version wasn't saved");
+    const versions = this.savedVersions.get(id) ?? [];
+    const entry = { version: (versions.at(-1)?.entry.version ?? 0) + 1, name, savedAt: 0 };
+    this.savedVersions.set(id, [...versions, { entry, world: world.value }]);
+    return entry;
+  }
+
+  async removeVersion(id: string, version: number): Promise<void> {
+    this.savedVersions.set(
+      id,
+      (this.savedVersions.get(id) ?? []).filter(({ entry }) => entry.version !== version),
+    );
+  }
+
+  async versions(id: string): Promise<ReadonlyArray<WorldVersionEntry>> {
+    return (this.savedVersions.get(id) ?? []).map(({ entry }) => entry);
+  }
+
+  async readVersion(id: string, version: number): Promise<Decoded<StoredWorld>> {
+    const found = this.savedVersions.get(id)?.find(({ entry }) => entry.version === version);
+    return found
+      ? { ok: true, value: found.world }
+      : { ok: false, issues: [{ path: `version ${version}`, message: "is not stored" }] };
   }
 
   async save(id: string, change: WorldChange): Promise<WorldIndexEntry> {
-    const world = this.worlds.get(id) ?? {
+    const world: MemoryWorld = this.worlds.get(id) ?? {
       header: change.header,
       shards: new Map(),
       notes: new Map(),
@@ -293,6 +361,8 @@ class MemoryWorldRepository implements IWorldRepository {
     for (const shard of change.put) world.shards.set(shardName(shard.superChunk), shard);
     for (const superChunk of change.dropNotes) world.notes.delete(shardName(superChunk));
     for (const shard of change.putNotes) world.notes.set(shardName(shard.superChunk), shard);
+    if (change.stations !== undefined && !isNewerStations(world.stations))
+      world.stations = change.stations;
     this.worlds.set(id, world);
     return this.entry(id, world);
   }
@@ -384,6 +454,18 @@ class MemoryWorldRepository implements IWorldRepository {
   }
 
   async putSheetSets(): Promise<void> {}
+
+  async picture(): Promise<unknown> {
+    return undefined;
+  }
+
+  async putPicture(): Promise<void> {}
+
+  async undoHistory(): Promise<unknown> {
+    return undefined;
+  }
+
+  async putUndoHistory(): Promise<void> {}
 }
 
 class InProcessImportPool implements IImportWorkerPool {
@@ -427,7 +509,16 @@ class InProcessImportPool implements IImportWorkerPool {
     fileName,
     text,
   }: Omit<LayoutPartsRequest, "kind">): Promise<ReadonlyArray<LayoutPart>> {
-    return layoutParts(new BrickCompiler(this.bundle.compiler), fileName, text);
+    const compiler = new BrickCompiler(this.bundle.compiler);
+    return framedLayoutParts(compiler, layoutParts(compiler, fileName, text));
+  }
+
+  async writeLayout({ layout }: Omit<WriteLayoutRequest, "kind">): Promise<string> {
+    return new BrickCompiler(this.bundle.compiler).writeLayout(layout);
+  }
+
+  async layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
+    return new BrickCompiler(this.bundle.compiler).layoutFrames(pieces);
   }
 
   studioSource({ input }: Omit<StudioSourceRequest, "kind">): Promise<StudioSource> {
@@ -461,7 +552,14 @@ class InProcessImportPool implements IImportWorkerPool {
     throw new Error("the held-out harness draws no thumbnails");
   }
 
+  async modelTable(): Promise<Uint32Array> {
+    throw new Error("the held-out harness builds model tables on its own layout module");
+  }
+
   warmCompiler(): void {}
+  compilerIdentity(): Promise<string | null> {
+    return Promise.resolve(null);
+  }
 
   async prefetchRecords(): Promise<void> {}
 }
@@ -513,6 +611,7 @@ export async function startHeadlessEditor(
       bundleBaseUrl: UNFETCHED_BUNDLE_URL,
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
+      startPlanWorker: inProcessPlanWorker,
       engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
     }),
   );

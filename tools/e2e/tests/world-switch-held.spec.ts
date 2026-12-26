@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
-import { EditorPage, chooseFromFileMenu, newWorldFromFileMenu, startEmpty } from "./editor-page.ts";
+import {
+  EditorPage,
+  serveLdrawLibrary,
+  chooseFromFileMenu,
+  newWorldFromFileMenu,
+} from "./editor-page.ts";
 import { showStarters } from "./starter-walk.ts";
 
 const CUSTOM_PILE = fileURLToPath(
@@ -9,7 +14,7 @@ const CUSTOM_PILE = fileURLToPath(
 
 async function newWorld(page: Page, name: string): Promise<string> {
   await newWorldFromFileMenu(page, name);
-  await dismissWelcome(page);
+  await expect(page.locator(".welcome")).toHaveCount(0);
   return (await page.locator(".world-title").getAttribute("data-world-id")) ?? "";
 }
 
@@ -20,15 +25,7 @@ async function openWorld(page: Page, id: string): Promise<void> {
     .getByRole("button", { name: "Open" })
     .click();
   await expect(page.locator(".world-title")).toHaveAttribute("data-world-id", id);
-  await dismissWelcome(page);
-}
-
-async function dismissWelcome(page: Page): Promise<void> {
-  await page
-    .locator(".welcome")
-    .waitFor({ state: "visible", timeout: 3_000 })
-    .catch(() => undefined);
-  await startEmpty(page);
+  await expect(page.locator(".welcome")).toHaveCount(0);
 }
 
 async function heldState(page: Page) {
@@ -63,6 +60,7 @@ test("a user's own model held in one world is put down when another world, a sta
   await openWorld(page, first);
   await editor.choose(pile.item);
   expect(await heldState(page)).toEqual({ mode: "place", held: pile.item });
+  await serveLdrawLibrary(page.context());
   await showStarters(page);
   await page.locator('[data-starter="train-loop"]').first().click();
   await expect(page.locator(".world-title-name")).toHaveText(/Train loop/u);

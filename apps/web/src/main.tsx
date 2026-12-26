@@ -13,12 +13,15 @@ import {
   LAYER_SERVICE,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   CONTRIBUTOR_ROSTER,
   LAYOUT_SIZE,
   mainThreadModules,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   PALETTE,
   PANEL_LAYOUT,
+  TOOL_TIPS,
   RUNNING_GEAR,
   SCALE_BAR,
   BUILDER_COLOURS,
@@ -37,6 +40,7 @@ import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { TRADEMARK_DISCLAIMER } from "./disclaimer.ts";
 import { scenePixelRatio } from "./scene-pixel-ratio.ts";
+import { keepEditorOffline } from "./offline.ts";
 import { readSitePage } from "./site-page.ts";
 import { readEditorParams } from "./editor-params.ts";
 
@@ -59,6 +63,8 @@ const shadowLibraryBaseUrl =
   import.meta.env.VITE_SHADOW_LIBRARY_BASE_URL ?? new URL("shadow-library/", bundleBucketUrl).href;
 const startSimWorker = (): Worker =>
   new Worker(new URL("@brr/sim-worker/entry", import.meta.url), { type: "module" });
+const startPlanWorker = (): Worker =>
+  new Worker(new URL("@brr/sim-worker/plan-entry", import.meta.url), { type: "module" });
 const createImportWorker = (): Worker =>
   new Worker(new URL("@brr/import-worker/entry", import.meta.url), { type: "module" });
 const engine = {
@@ -88,6 +94,7 @@ container.load(
   ...mainThreadModules({
     bundleBaseUrl,
     startSimWorker,
+    startPlanWorker,
     createImportWorker,
     importBakeHelpers,
     ...(import.meta.env.VITE_BUNDLE_MANIFEST_FILE === undefined
@@ -110,6 +117,36 @@ container.load(
 const newAddress = import.meta.env.VITE_MOVED_TO;
 const formerAddress = import.meta.env.VITE_MOVED_FROM;
 const params = readEditorParams(location.search);
+
+let openingDistanceApplied = false;
+
+function dropOpeningDistance(): void {
+  const url = new URL(location.href);
+  url.searchParams.delete("openingDistance");
+  history.replaceState(history.state, "", url);
+}
+
+function openAtDistance(distanceLdu: number): void {
+  if (openingDistanceApplied) return;
+  openingDistanceApplied = true;
+  dropOpeningDistance();
+  const editor = container.get(EDITOR);
+  const applyWhenReady = (): void => {
+    if (editor.snapshot().status !== "ready") return;
+    unsubscribe();
+    const applyOnceFramed = (): void => {
+      if (editor.renderedFrames() === 0) {
+        requestAnimationFrame(applyOnceFramed);
+        return;
+      }
+      editor.setViewDistance(distanceLdu);
+      document.documentElement.setAttribute("data-opening-distance", "applied");
+    };
+    requestAnimationFrame(applyOnceFramed);
+  };
+  const unsubscribe = editor.subscribe(applyWhenReady);
+  applyWhenReady();
+}
 
 function root(): ReactNode {
   const page = readSitePage(location.search, newAddress === undefined ? "app" : "moved");
@@ -137,6 +174,7 @@ function root(): ReactNode {
         />
       );
     case "app":
+      if (params.openingDistanceLdu !== null) openAtDistance(params.openingDistanceLdu);
       break;
     default: {
       const unhandled: never = page;
@@ -162,20 +200,25 @@ function root(): ReactNode {
       layoutSize={container.get(LAYOUT_SIZE)}
       bomService={container.get(BOM_SERVICE)}
       ownedParts={container.get(OWNED_PARTS)}
+      clubLibrary={container.get(CLUB_LIBRARY)}
       play={container.get(TRAIN_PLAY)}
       switchRoutes={container.get(SWITCH_ROUTES)}
       palette={container.get(PALETTE)}
       panels={container.get(PANEL_LAYOUT)}
+      toolTips={container.get(TOOL_TIPS)}
       hotbar={container.get(HOTBAR)}
       input={container.get(INPUT_CONTROLLER)}
       notices={container.get(NOTICES)}
       outcomes={container.get(OUTCOMES)}
+      confirmations={container.get(CONFIRMATIONS)}
       runningGear={container.get(RUNNING_GEAR)}
       starters={container.get(STARTER_WORLDS)}
       showcase={container.get(SHOWCASE)}
       options={{
         api: params.api,
-        pixelRatio: scenePixelRatio(),
+        get pixelRatio() {
+          return scenePixelRatio();
+        },
         look: params.look,
         tier: params.tier,
       }}
@@ -186,4 +229,9 @@ function root(): ReactNode {
   );
 }
 
+window.addEventListener("pagehide", (event) => {
+  if (!event.persisted) container.get(EDITOR).dispose();
+});
+
 createRoot(rootElement).render(<StrictMode>{root()}</StrictMode>);
+keepEditorOffline(container.get(EDITOR), container.get(STARTER_WORLDS));
