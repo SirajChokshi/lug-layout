@@ -38,6 +38,7 @@ import {
   attachPose16,
   lduFromMm,
   PLATE_LDU,
+  POSE16_IDENTITY,
   pose16,
   STUD_LDU,
   zeta16,
@@ -2055,6 +2056,28 @@ const CROSSING_CASES: ReadonlyArray<CrossingCase> = [
     blocked: { code: TRACK_REASON.crossesRun, on: [] },
   },
 ];
+
+it("fills a held piece's plan glyph in the picked system's own colour, and again when another colour of that system is picked", async () => {
+  const bundle = await trackAndRoadBundle();
+  const colors = new ColorTable(bundle);
+  const layout = new TrackDrawing(bundle, bundle.parts, colors, onKernel);
+  const recoloured = layout
+    .brushes()
+    .find((brush) => brush.key !== brush.id && brush.color !== null);
+  const piece = recoloured?.pieces[0];
+  if (recoloured === undefined || piece === undefined) {
+    throw new Error("no track system in the bundle comes in a second colour");
+  }
+  const picked = layout.brushes().filter((brush) => brush.id === recoloured.id);
+  const held = layout.arrangementOfPiece(piece);
+  const filled = picked.map((brush) => {
+    layout.useBrush(brush.key);
+    const { glyphs } = layout.arrangementGhost(held, POSE16_IDENTITY, 0, false);
+    return colors.codeAt(glyphs.partColors?.[0] ?? -1);
+  });
+
+  expect(filled).toEqual(picked.map((brush) => brush.color));
+});
 
 it("stops a stroke before the first piece that would cross track, a custom building or itself, names it, and shows that piece red", async () => {
   const bundle = await trackAndRoadBundle();

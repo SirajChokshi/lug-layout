@@ -2335,6 +2335,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private spannedArrangement: TrackArrangement | null = null;
   private arrangedSpan: ArrangementSpan | null = null;
   private pieceGhostTables = -1;
+  private pieceGhostBrush: TrackBrushView | null = null;
   private bandsChanges = 0;
   private readonly seatedRampOwners = new OwnerList();
   private rampRows: ReadonlyArray<RampEndRow> = [];
@@ -7985,6 +7986,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   ): PreviewGhost {
     const last = this.lastPieceGhost;
     const tables = this.tablesChanged;
+    const brush = this.activeBrush;
     if (
       last &&
       arrangement === this.pieceGhostArrangement &&
@@ -7992,7 +7994,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       yPlates === this.pieceGhostPlates &&
       refused === this.pieceGhostRefused &&
       lifted === this.pieceGhostLifted &&
-      tables === this.pieceGhostTables
+      tables === this.pieceGhostTables &&
+      brush === this.pieceGhostBrush
     ) {
       return last;
     }
@@ -8006,6 +8009,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const colorIndex = new Uint16Array(count);
     const marks = new Uint8Array(count);
     const matrices = new Float32Array(count * INSTANCE_MATRIX_FLOATS);
+    const partColors = new Uint16Array(count);
     for (let slot = 0; slot < pieces.length; slot++) {
       const heldPiece = pieces[slot];
       if (heldPiece)
@@ -8022,6 +8026,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     pieces.forEach(({ piece }, slot) => {
       const part = this.pieceByIndex(piece);
       partIndex[slot] = part.partIndex;
+      partColors[slot] = this.colorIndexOf(part, this.drawnColor(part));
       const yLdu = part.yLdu + yPlates * PLATE_LDU;
       const pose = this.planBatch.pose(slot);
       const verdict = !refused && this.tablesActive ? planVerdict(found[slot] ?? 0) : FITS_TABLES;
@@ -8060,8 +8065,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const ghost: PreviewGhost = {
       instances,
       glyphs: replaced
-        ? { ...partGlyphs(marks, this.pieceStudMarks), replaced }
-        : partGlyphs(marks, this.pieceStudMarks),
+        ? { ...partGlyphs(marks, this.pieceStudMarks), partColors, replaced }
+        : { ...partGlyphs(marks, this.pieceStudMarks), partColors },
       x: originX,
       z: originZ,
       overhangs,
@@ -8076,6 +8081,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.pieceGhostRefused = refused;
     this.pieceGhostLifted = lifted;
     this.pieceGhostTables = tables;
+    this.pieceGhostBrush = brush;
     return ghost;
   }
 
