@@ -47,7 +47,7 @@ test("with many saved worlds in a short window, the Worlds dialog keeps the new 
   await EditorPage.open(page);
   for (let made = 0; made < WORLDS_PAST_A_SHORT_LIST; made++) {
     await newWorldFromFileMenu(page, `Show ${made}`);
-    await page.locator('.welcome [data-action="start-empty"]').click();
+    await expect(page.locator(".welcome")).toHaveCount(0);
   }
   await page.setViewportSize(SHORT_WINDOW);
   await chooseFromFileMenu(page, "new-world");
@@ -134,7 +134,6 @@ test("deleting a saved world asks in the editor's own confirmation, keeps it on 
   await editor.saved();
   const first = await page.locator(".world-title-name").innerText();
   await newWorldFromFileMenu(page, "Harbor");
-  await page.getByRole("button", { name: "Start with an empty table" }).click();
   await expect(page.locator(".welcome")).toHaveCount(0);
   await chooseFromFileMenu(page, "open-world");
   const worlds = page.getByRole("dialog", { name: "Worlds" });
