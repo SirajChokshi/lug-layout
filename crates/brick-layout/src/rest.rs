@@ -94,6 +94,7 @@ pub struct RestFaces {
     marked: FxHashSet<PlacementId>,
     corners: Vec<[i64; 2]>,
     hull: Vec<[i64; 2]>,
+    under: Vec<PlacementId>,
 }
 
 fn world_cell(pose: LatticePose, cell_x: i32, cell_z: i32) -> Option<(i32, i32)> {
@@ -476,6 +477,43 @@ impl RestFaces {
         except: Option<PlacementId>,
         owners: &mut Vec<PlacementId>,
     ) -> Result<Rest, RestError> {
+        self.rests_on(part, pose, |owner| Some(owner) != except, owners)
+    }
+
+    pub fn rests_among(
+        &mut self,
+        placement: PlacementId,
+        among: impl Fn(PlacementId) -> bool,
+    ) -> bool {
+        let Some(&(part, pose)) = self.placed.get(&placement) else {
+            return false;
+        };
+        let mut owners = std::mem::take(&mut self.under);
+        let rest = self.rests_on(
+            part,
+            pose,
+            |owner| owner != placement && among(owner),
+            &mut owners,
+        );
+        self.under = owners;
+        rest == Ok(Rest::Rests)
+    }
+
+    pub fn resting_on(&mut self, owner: PlacementId, out: &mut Vec<PlacementId>) {
+        out.clear();
+        self.standing_on(owner, out);
+        out.retain(|&above| {
+            self.rests_among(above, |_| true) && self.under.binary_search(&owner).is_ok()
+        });
+    }
+
+    fn rests_on(
+        &mut self,
+        part: PartKey,
+        pose: LatticePose,
+        carries: impl Fn(PlacementId) -> bool,
+        owners: &mut Vec<PlacementId>,
+    ) -> Result<Rest, RestError> {
         owners.clear();
         self.corners.clear();
         let (ox, base, oz) = reach(pose)?;
@@ -490,7 +528,7 @@ impl RestFaces {
             let before = owners.len();
             owners.extend(
                 tops.iter()
-                    .filter(|top| top.top == bottom && Some(top.owner) != except)
+                    .filter(|top| top.top == bottom && carries(top.owner))
                     .map(|top| top.owner),
             );
             if owners.len() == before {
