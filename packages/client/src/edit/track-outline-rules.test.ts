@@ -582,6 +582,15 @@ function wallAt(minX: number): LduTable {
   return { name: "wall", minX, minZ: 980, maxX: minX + 20, maxZ: 1000 };
 }
 
+function trackSeamRowsOfModuleMoved(studs: number): ReadonlyArray<string> {
+  const maxX = SEAM_LDU + (10 + studs) * 20;
+  const module: LduTable = { name: "module", minX: maxX - 680, minZ: 900, maxX, maxZ: 1100 };
+  const start = studPose(SEAM_STUDS - 24n + BigInt(studs), 50n, EAST);
+  const model = { label: "my-run.ldr", start, track: [STRAIGHT, STRAIGHT] };
+  const plan = carriedIn(ABUTTING, { ...model, body: module, footing: module }, 16);
+  return outlineRows(plan).filter((row) => row.startsWith("trackSeam"));
+}
+
 function userRunFrom(x: bigint): ReadonlyArray<string> {
   return outlineRows(
     carriedIn([EDGE_TABLE], {
@@ -701,6 +710,14 @@ describe("a model's own track, judged by its exact outlines like laid track", ()
       footing: wall,
     });
     expect(outlineRows(plan)).toEqual([carriedAcross('Move 8 studs toward "B".')]);
+  });
+
+  it("a move that leaves the model's own footing past the seam by no more than the plan's allowed overhang is offered, and lands its track clear of it", () => {
+    expect([0, -8, 24].map(trackSeamRowsOfModuleMoved)).toEqual([
+      [carriedAcross('Move 8 studs toward "A" or 24 toward "B".')],
+      [],
+      [],
+    ]);
   });
 
   it("a wall standing past the run's end, in the cell its joiner reaches into, is judged by its own footing", () => {

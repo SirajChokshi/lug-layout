@@ -1,5 +1,5 @@
 import { freshLayoutKernel } from "../layout-kernel.test-support.ts";
-import { lduFromMm, pose16, zeta16 } from "@brr/math";
+import { lduFromMm, mmFromLdu, pose16, STUD_LDU, zeta16 } from "@brr/math";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
 import { carriedRuns } from "./carried-runs.ts";
@@ -151,6 +151,44 @@ describe("seams between two tables pushed together", () => {
     const strict = checkPlan(sideBySide, [within], null, ON_KERNEL).issues;
     expect(rulesOf(allowed)).toEqual([["seam", [1]]]);
     expect(rulesOf(strict)).toEqual([["seam", [0]]]);
+  });
+
+  it("tells a module deeper than its table to move back only until it's within the allowed overhang at both ends, and that move clears the plan", () => {
+    const backToBack = region([table("Back", 0, 0, 1800, 750), table("Front", 0, 750, 1800, 750)], {
+      maxOverhangMm: 10,
+    });
+    const deepModule = { footing: [0, 0, 48 * STUD_LDU, 96 * STUD_LDU] };
+    const at = (zStuds: number) => placed(0, 0, mmFromLdu(zStuds * STUD_LDU), deepModule);
+    const advice = [0, 1, 7, 40].map((zStuds) => seamMoves(backToBack, at(zStuds)));
+
+    expect(advice).toEqual([
+      ['Move it 1 stud toward "Back".'],
+      ['Move it 2 studs toward "Back".'],
+      ['Move it 8 studs toward "Back".'],
+      ['Move it 41 studs toward "Back".'],
+    ]);
+    expect(checkPlan(backToBack, [at(-1)], null, ON_KERNEL).issues).toEqual([]);
+  });
+
+  it("names the shortest move to either side that clears the plan under the allowed overhang, from anywhere across the seam", () => {
+    const allowing = { ...sideBySide, maxOverhangMm: 20 };
+    const plate = { footing: [0, 0, 24 * STUD_LDU, 8 * STUD_LDU] };
+    const at = (xStuds: number) => placed(0, mmFromLdu(xStuds * STUD_LDU), 400, plate);
+    const issuesAt = (xStuds: number) => checkPlan(allowing, [at(xStuds)], null, ON_KERNEL).issues;
+    const advisedMoves = (xStuds: number) =>
+      [
+        ...(seamMoves(allowing, at(xStuds))[0] ?? "").matchAll(/(\d+)(?: studs?)? toward "(.)"/gu),
+      ].map(([, studs, side]) => Number(studs) * (side === "A" ? -1 : 1));
+    const spots = [104, 105, 113, 121, 122];
+
+    const followed = spots.map((xStuds) =>
+      advisedMoves(xStuds).map((move) => ({
+        issues: issuesAt(xStuds + move).length,
+        issuesAStudShort: issuesAt(xStuds + move - Math.sign(move)).length,
+      })),
+    );
+    const shortestThatClears = { issues: 0, issuesAStudShort: 1 };
+    expect(followed).toEqual(spots.map(() => [shortestThatClears, shortestThatClears]));
   });
 
   it("judges what stands on the table, so an overhang above the seam passes", () => {
