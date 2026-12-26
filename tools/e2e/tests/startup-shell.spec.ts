@@ -67,6 +67,15 @@ function regionBoxes(page: Page, selectors: Readonly<Record<Region, string>>) {
   );
 }
 
+function reportAsFirefoxNamesAnInsertedScript(): void {
+  dispatchEvent(
+    new ErrorEvent("error", {
+      filename: `${document.URL} line 6 > injectedScript`,
+      error: new Error("a page script outside the app threw"),
+    }),
+  );
+}
+
 test("when the app's script can't load, the startup shell stops saying it's loading and offers a reload", async ({
   page,
 }) => {
@@ -111,6 +120,10 @@ test("an error from a script that isn't the app's, thrown before the app renders
     document.head.append(outsider);
   });
   await expect.poll(() => pageErrors).toContain("a page script outside the app threw");
+  await expect(shell.getByRole("alert")).toBeHidden();
+  await expect(shell.getByRole("status")).toHaveText("Loading…");
+
+  await page.evaluate(reportAsFirefoxNamesAnInsertedScript);
   await expect(shell.getByRole("alert")).toBeHidden();
   await expect(shell.getByRole("status")).toHaveText("Loading…");
 
