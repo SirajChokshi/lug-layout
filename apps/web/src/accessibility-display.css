@@ -1,6 +1,6 @@
 .accessibility-dialog {
   box-sizing: border-box;
-  width: min(480px, 100%);
+  width: min(560px, 100%);
   max-height: calc(100dvh - 2 * var(--space-4));
   overflow-y: auto;
   padding: var(--space-7);
@@ -93,8 +93,8 @@
 }
 
 :root[data-text-size="large"] .editor[data-layout="wide"] {
-  --left-column: calc(272px * var(--text-scale));
-  --side-column: calc(320px * var(--text-scale));
+  --left-column: calc(272px * (1 + (var(--text-scale) - 1) / 2));
+  --side-column: calc(320px * (1 + (var(--text-scale) - 1) / 2));
 }
 
 :root[data-text-size="large"] .editor[data-layout="compact"] {
@@ -184,7 +184,17 @@
 }
 
 :root[data-text-size="large"] .editor-footer {
+  max-height: min(calc(72px * var(--text-scale)), 40dvh);
   padding-block: var(--space-1);
+}
+
+:root[data-text-size="large"] .editor[data-layout="narrow"] .menubar {
+  gap: var(--space-1) var(--space-2);
+}
+
+:root[data-text-size="large"] .editor[data-layout="narrow"] .menubar > .mode-switch {
+  align-self: center;
+  padding-inline: var(--space-2);
 }
 
 :root[data-contrast="high"] {
@@ -236,8 +246,8 @@
   opacity: 1;
 }
 
-:root[data-contrast="high"] .scene {
-  outline-color: var(--focus-visible);
+:root[data-contrast="high"] .scene:focus-visible {
+  outline-offset: var(--focus-visible-inset-offset);
 }
 
 :root[data-motion="reduced"],
