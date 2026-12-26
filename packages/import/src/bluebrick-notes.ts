@@ -258,10 +258,9 @@ function simpleOutlines(cells: ReadonlyArray<GridPoint>): GridPoint[][] {
       if (only) outlines.push(corners(only));
       continue;
     }
-    pending.push(
-      ...components(piece.filter(([x]) => x < cut)),
-      ...components(piece.filter(([x]) => x >= cut)),
-    );
+    for (const side of [piece.filter(([x]) => x < cut), piece.filter(([x]) => x >= cut)]) {
+      for (const part of components(side)) pending.push(part);
+    }
   }
   return outlines;
 }

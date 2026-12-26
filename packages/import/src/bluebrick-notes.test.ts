@@ -16,6 +16,8 @@ const blueBrickFixtures = new URL("../../test-fixtures/bluebrick/", import.meta.
 const STUD = 20;
 const SEED = 0x5a0e;
 const LONGER_THAN_A_LABEL = "x".repeat(201);
+const COMB_TEETH = 25_000;
+const STACK_SLOTS_IN_USE = 108_000;
 
 type Cell = readonly [number, number, number];
 
@@ -300,6 +302,30 @@ it("area cells become hole-free zones that cover exactly the painted cells", asy
     ]),
   );
   expect(lShape.notes.map((note) => note.kind === "zone" && note.outline.length)).toEqual([6]);
+});
+
+function withMostOfTheStackInUse<T>(run: () => T): T {
+  const held = (..._slots: ReadonlyArray<number>): T => run();
+  return held(...Array.from({ length: STACK_SLOTS_IN_USE }, () => 0));
+}
+
+it("an area that falls into more pieces where it's cut than the stack has room for becomes a zone for each piece", async () => {
+  const yard = await readFixture("synthetic-yard.bbm");
+  const spineWithATooth = [
+    { x: 0, y: 0, rgb: 1 },
+    { x: 1, y: 0, rgb: 1 },
+    { x: 0, y: 1, rgb: 1 },
+  ];
+  const comb = Array.from({ length: COMB_TEETH }, (_, tooth) =>
+    spineWithATooth.map((cell) => ({ ...cell, y: cell.y + 2 * tooth })),
+  ).flat();
+  const map = withLayers(yard, [{ ...layerOf(yard, "area"), cellSize: 1, cells: comb }]);
+
+  const notes = withMostOfTheStackInUse(() => blueBrickNotes(map));
+
+  expect(notes.issues).toEqual([]);
+  expect(notes.notes.length).toBe(COMB_TEETH + 1);
+  expect(notes.notes.filter((note) => note.kind === "zone" && note.outline.length > 4)).toEqual([]);
 });
 
 it("what can't come over is reported: unknown colours, empty labels, rulers measuring nothing, odd turns", async () => {
