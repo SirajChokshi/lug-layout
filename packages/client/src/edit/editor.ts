@@ -6114,15 +6114,20 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private requestFarModel(placeable: Placeable): void {
-    void this.catalog.claimFarModel(placeable).then(
-      (farModel) => {
-        if (farModel === null) return;
-        const refId = this.catalog.itemRefId(placeable.id);
-        const current = refId === null ? null : (this.catalog.placeables()[refId] ?? null);
-        this.placed.useFarModel(current ?? placeable, farModel);
-      },
-      (error: unknown) => this.update({ farTierError: errorText(error) }),
-    );
+    this.catalog.claimFarModel(placeable, ({ farModel, loaded }) => {
+      const refId = this.catalog.itemRefId(placeable.id);
+      const current = refId === null ? null : (this.catalog.placeables()[refId] ?? null);
+      this.placed.useFarModel(current ?? placeable, farModel);
+      void loaded.then(
+        (drawn) => {
+          if (!drawn) this.placed.dropFarModel(farModel);
+        },
+        (error: unknown) => {
+          this.placed.dropFarModel(farModel);
+          this.update({ farTierError: errorText(error) });
+        },
+      );
+    });
   }
 
   private async countCreditedFiles(): Promise<void> {
@@ -22794,7 +22799,6 @@ export class Editor implements IEditor, IEditedWorld {
     });
     for (const placeable of new Set(this.placed.models().map((model) => model.placeable))) {
       this.requestMeshes(placeable);
-      this.requestFarModel(placeable);
     }
     this.trackWorld.requestLaidMeshes();
     this.refreshRoads();
@@ -23219,6 +23223,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.consists = new ConsistLayout();
     this.history = new EditHistory(world, this.consists, this.annotations, this.layerLocks);
     this.stepTitles = new Map();
+    const placeables = this.catalog.placeables();
+    for (const refId of new Set(handles.map((handle) => handle.refId))) {
+      const placeable = placeables[refId];
+      if (placeable) this.requestFarModel(placeable);
+    }
     this.placed.addAll(
       handles.flatMap((handle) => {
         const placeable = this.catalog.placeables()[handle.refId];

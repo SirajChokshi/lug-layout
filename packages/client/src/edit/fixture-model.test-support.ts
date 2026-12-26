@@ -42,6 +42,7 @@ const fixtureBundleRoot = new URL(
   "../../../../tools/asset-pipeline/fixture-bundle/",
   import.meta.url,
 );
+export const FIXTURE_LOD: BundleLod = "standard";
 const builtBundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 
 function directoryFetcher(root: URL): IAssetFetcher {
@@ -108,6 +109,7 @@ export class WithFixtureModels implements IPartBundleLoader {
   }
 
   async loadIndex(lod: BundleLod): Promise<BundleIndex> {
+    if (lod !== FIXTURE_LOD) return this.shipped.loadIndex(lod);
     const [index, fixtures] = await Promise.all([
       this.shipped.loadIndex(lod),
       this.fixtures.loadIndex(lod),
