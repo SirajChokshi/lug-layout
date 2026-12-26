@@ -15,6 +15,7 @@ import {
   type MatchScores,
   type OwnAndFiledScore,
 } from "./search-text.ts";
+import { joinedAfterWhole } from "./joined-matches.ts";
 import { Vocabulary } from "./spelling.ts";
 import { tallied, WordIndex, type WordLookup } from "./word-index.ts";
 
@@ -336,7 +337,7 @@ export class OmrSetIndex {
   ): OmrSetMatches {
     if (!query.includesAnything) return { hits: [], total: 0, withoutModel: 0 };
     this.indexForSearch(this.sets.length);
-    const { ranked, withoutModel } = this.ranked(query.terms, inCatalog, filter);
+    const { ranked, withoutModel } = this.withCompounds(query, inCatalog, filter);
     return {
       hits: ranked.slice(0, limit).flatMap(({ set, models, quality, identified, namedInFull }) => {
         const view = this.sets[set];
@@ -393,6 +394,21 @@ export class OmrSetIndex {
         a.set - b.set,
     );
     return { ranked, withoutModel };
+  }
+
+  private withCompounds(
+    query: LibraryQuery,
+    inCatalog: ReadonlySet<string>,
+    filter: OmrSetFilter,
+  ): RankedSets {
+    const asTyped = this.ranked(query.terms, inCatalog, filter);
+    const compounded = query.compounds.map((terms) => this.ranked(terms, inCatalog, filter));
+    const joined = compounded.flatMap(({ ranked }) => ranked);
+    const withoutModel = Math.max(
+      asTyped.withoutModel,
+      ...compounded.map((found) => found.withoutModel),
+    );
+    return { ranked: joinedAfterWhole(asTyped.ranked, joined, ({ set }) => set), withoutModel };
   }
 
   coverage(words: ReadonlyArray<WordLookup>): ReadonlyMap<number, number> {
