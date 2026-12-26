@@ -1,4 +1,5 @@
 import { runJudge } from "../edit/run-frame-judge.ts";
+import { PLACEMENT_SUBJECT, type Subject } from "@brr/schema/outcome";
 import type { RealSetMatch } from "@brr/schema/bundle";
 import {
   lowestFreeName,
@@ -227,6 +228,7 @@ export interface IPlanService {
   placements(): PlanPlacementsView;
   location(x: number, z: number, planId?: string): string;
   placedModelLocation(modelId: number, x: number, z: number): string;
+  subjectLocation(x: number, z: number, subject?: Subject): string;
   locatedLabel(row: number, planId?: string): string;
   materialize(): PlanStateDump;
   apply(delta: PlanDelta): void;
@@ -919,6 +921,23 @@ export class PlanService implements IPlanService {
   location(x: number, z: number, planId?: string): string {
     const rows = this.evaluation.rows;
     return locationText(x, z, this.locationRegions(planId), (px, pz) => rows.moduleAt(px, pz));
+  }
+
+  subjectLocation(x: number, z: number, subject?: Subject): string {
+    const regions = this.locationRegions();
+    if (
+      subject === undefined ||
+      subject.kind !== PLACEMENT_SUBJECT ||
+      regions.some((region) => region.footprint.tables.length > 0)
+    ) {
+      return this.location(x, z);
+    }
+    const [chunkKey, slot] = subject.id.split(":").map(Number);
+    if (chunkKey === undefined || slot === undefined) return this.location(x, z);
+    const rows = this.evaluation.rows;
+    const self = rows.modelAtKey(chunkKey, slot);
+    if (self === NO_ROW) return this.location(x, z);
+    return this.placedModelLocation(rows.source[self] ?? NO_ROW, x, z);
   }
 
   placedModelLocation(modelId: number, x: number, z: number): string {

@@ -94,6 +94,9 @@ export function locationText(
     }
   }
   if (module !== null) return areaText(module, x, z, "on", "outside");
+  if (studs(x) === "0 studs" && studs(z) === "0 studs") {
+    return "at the layout's starting point";
+  }
   return `${studs(x)} ${x < 0 ? "left" : "right"} and ${studs(z)} ${z < 0 ? "back" : "forward"} from the layout's starting point`;
 }
 

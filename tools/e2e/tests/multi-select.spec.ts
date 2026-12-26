@@ -334,7 +334,7 @@ test("a refusal names a one-part model once, and by where it stands once there a
   await editor.placeAt(BASEPLATE, { x: 2 * BASEPLATE_HALF, z: 0 });
   await editor.aim(BASEPLATE, { x: STUD, z: 0 });
   await expect(page.locator(".placement-chip")).toContainText(
-    `Overlaps ${BASEPLATE_NAME} (on ${BASEPLATE_NAME}, 16 studs from the left and 16 studs from the back)`,
+    `Overlaps ${BASEPLATE_NAME} (at the layout's starting point)`,
   );
 
   expect(alone).not.toContain(`${BASEPLATE_NAME} at stud`);

@@ -17,7 +17,7 @@ import { WORLD_FILE_REASON, type WorldFileReasonCode } from "@brr/schema/world";
 import { builderName } from "./builder-name.ts";
 import { REASON, REMEDY, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 
-export type LocationFormatter = (x: number, z: number) => string;
+export type LocationFormatter = (x: number, z: number, subject?: Subject) => string;
 
 export interface ReasonContext {
   readonly held?: string;
@@ -91,7 +91,10 @@ function locatedSubject(subject: Subject, location: LocationFormatter | undefine
     name:
       location === undefined
         ? name
-        : locatedLabel(name, location(at.x / SIXTEENTHS_PER_LDU, at.z / SIXTEENTHS_PER_LDU)),
+        : locatedLabel(
+            name,
+            location(at.x / SIXTEENTHS_PER_LDU, at.z / SIXTEENTHS_PER_LDU, subject),
+          ),
   };
 }
 

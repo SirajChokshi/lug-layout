@@ -14438,7 +14438,8 @@ export class Editor implements IEditor, IEditedWorld {
     return reasonLine(cause, this.heldContext());
   }
 
-  private readonly location: LocationFormatter = (x, z) => this.plans.location(x, z);
+  private readonly location: LocationFormatter = (x, z, subject) =>
+    subject === undefined ? this.plans.location(x, z) : this.plans.subjectLocation(x, z, subject);
 
   private heldContext(): ReasonContext {
     const label = this.active?.label;

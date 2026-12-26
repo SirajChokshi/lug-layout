@@ -33,6 +33,7 @@ interface ModuleIndex {
   readonly cells: Map<string, number[]>;
   readonly large: number[];
   readonly order: Map<number, number>;
+  readonly keys: Map<string, number>;
   readonly first: number;
 }
 const INITIAL_ROWS = 64;
@@ -299,11 +300,13 @@ export class PlanRows {
     const cells = new Map<string, number[]>();
     const large: number[] = [];
     const order = new Map<number, number>();
+    const keys = new Map<string, number>();
     let first = NO_ROW;
     for (let row = this.first(); row !== NO_ROW; row = this.after(row)) {
       if (this.segment[row] !== MODEL_SEGMENT) break;
       if (first === NO_ROW) first = row;
       order.set(row, order.size);
+      keys.set(`${this.chunkKey[row] ?? 0}:${this.slot[row] ?? 0}`, row);
       const at = row * BOX_STRIDE;
       const minX = Math.floor((this.box[at] ?? Number.NaN) / MODULE_CELL_LDU);
       const minZ = Math.floor((this.box[at + 2] ?? Number.NaN) / MODULE_CELL_LDU);
@@ -323,7 +326,7 @@ export class PlanRows {
         }
       }
     }
-    this.moduleIndex = { cells, large, order, first };
+    this.moduleIndex = { cells, large, order, keys, first };
     return this.moduleIndex;
   }
 
@@ -380,6 +383,10 @@ export class PlanRows {
         this.moduleAt(px, pz, row, Number.isFinite(bottom) ? bottom : Number.NEGATIVE_INFINITY),
       ),
     );
+  }
+
+  modelAtKey(chunkKey: number, slot: number): number {
+    return this.modules().keys.get(`${chunkKey}:${slot}`) ?? NO_ROW;
   }
 
   keyOf(row: number): PlacementKey {
