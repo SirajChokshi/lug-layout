@@ -120,6 +120,7 @@
         "inferred-connectors.json",
         "section-vocabulary.json",
         "library-connectors.json",
+        "record-packs.json",
         "$TURBO_ROOT$/crates/**",
         "$TURBO_ROOT$/Cargo.toml",
         "$TURBO_ROOT$/Cargo.lock",

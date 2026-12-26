@@ -670,6 +670,6 @@ export async function publishBundle(
   const bundleVersion = sha256(JSON.stringify(body)).slice(0, CONTENT_HASH_HEX_DIGITS);
   const publishedManifest = { bundleVersion, ...body };
   decodeDeclared(BundleIndex, publishedManifest, manifestPath);
-  await writeFile(manifestPath, `${JSON.stringify(publishedManifest, null, 2)}\n`);
+  await writeFile(manifestPath, JSON.stringify(publishedManifest));
   return { bundleVersion, files: published.size };
 }
