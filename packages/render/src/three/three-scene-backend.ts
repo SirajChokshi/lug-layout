@@ -1359,11 +1359,9 @@ class RowMerging {
   bytes = 0;
   nextAt = NO_MERGE_WANTED;
   readonly outOfRoom = new Set<ChunkRecord>();
+  readonly holders = new Set<ChunkRecord>();
 
-  constructor(
-    readonly tiers: ReadonlyArray<number>,
-    readonly mostBytes: number,
-  ) {}
+  constructor(readonly mostBytes: number) {}
 
   mostBytesWith(rowBytes: number): number {
     return rowBytes > SMALL_MERGED_ROW_BYTES
@@ -1465,6 +1463,7 @@ class ChunkRecord {
     mesh.parent = this.group;
     this.group.children.push(mesh);
     this.merged.push(merged);
+    this.merging.holders.add(this);
     this.showMerged();
   }
 
@@ -1475,6 +1474,7 @@ class ChunkRecord {
     mesh.parent = null;
     children.splice(children.indexOf(mesh), 1);
     this.merged.splice(this.merged.indexOf(merged), 1);
+    if (this.merged.length === 0) this.merging.holders.delete(this);
   }
 
   showRows(): void {
@@ -1568,6 +1568,7 @@ class VehicleRecord {
   movedBeforeShadowDraw = NEVER_MOVED;
 
   constructor(
+    readonly vehicle: number,
     readonly group: VehicleGroup,
     readonly body: ChunkRecord,
   ) {}
@@ -1992,12 +1993,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly ownerChunks = new Map<number, Set<number>>();
   private readonly partOwners = new Map<number, Set<number>>();
   private readonly retieredRecords: ChunkRecord[] = [];
+  private readonly fromVehicle = new Vector3();
+  private readonly eyeFromVehicle = new Float64Array(VIEW_EYE_Z + 1);
+  private readonly turnToVehicle = new Quaternion();
   private readonly rowShapes = new RowShapes();
-  private readonly chunkMerging = new RowMerging(
-    [TIER_NEAR, TIER_MID, TIER_FAR],
-    MOST_MERGED_CHUNK_BYTES,
-  );
-  private readonly vehicleMerging = new RowMerging([TIER_NEAR], MOST_MERGED_VEHICLE_BYTES);
+  private readonly chunkMerging = new RowMerging(MOST_MERGED_CHUNK_BYTES);
+  private readonly vehicleMerging = new RowMerging(MOST_MERGED_VEHICLE_BYTES);
 
   private pending(part: number, level: PaletteLevel): boolean {
     return (level === "far" ? this.farPending : this.detailedPending).has(part);
@@ -2265,8 +2266,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private mergeOnceRested(record: ChunkRecord): void {
     const { merge, merging } = record;
-    const settled = record.tiered || record.storage === null;
-    const wanted = settled && merging.tiers.includes(record.tier) && !record.mergedCovers;
+    const wanted = record.tiered && !record.mergedCovers;
     if (merge && !(wanted && mergeCovers(merge.tier, record.tier))) this.dropMerge(record, merge);
     record.mergeAt = wanted ? MERGE_WANTED : NO_MERGE_WANTED;
     if (wanted) merging.nextAt = MERGE_WANTED;
@@ -2307,7 +2307,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const material = this.mergedMaterials(record, merge.tier).mergedRows(OPAQUE_PLASTIC);
     record.merge = null;
     record.holdMerged(merge.finish(material));
-    this.drawnRowsChanged(record);
+    this.drawnRowsChanged();
     if (merge.tier !== record.tier) this.retryOutOfRoom(record.merging);
   }
 
@@ -2379,18 +2379,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
 
   private bytesInUse(merging: RowMerging): number {
     let { bytes } = merging;
-    for (let i = 0; i < this.chunkList.length; i++) {
-      const record = this.chunkList[i];
-      if (record?.merging === merging) bytes -= record.bytesElsewhere;
-    }
+    for (const record of merging.holders) bytes -= record.bytesElsewhere;
     return bytes;
   }
 
   private makeRoom(merging: RowMerging, bytes: number): void {
-    for (let i = 0; i < this.chunkList.length; i++) {
+    for (const record of merging.holders) {
       if (merging.bytes + bytes <= merging.mostBytes) return;
-      const record = this.chunkList[i];
-      if (record?.merging !== merging || record.bytesElsewhere === 0) continue;
+      if (record.bytesElsewhere === 0) continue;
       const elsewhere = record.merged.filter(({ tier }) => tier !== record.tier);
       this.dropMerged(record, elsewhere);
       if (!record.mergedCovers) this.mergeOnceRested(record);
@@ -2416,7 +2412,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const merged of dropped) {
       record.merging.bytes -= merged.bytes;
       record.dropMerged(merged);
-      this.drawnRowsChanged(record);
+      this.drawnRowsChanged();
     }
   }
 
@@ -2438,8 +2434,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
   }
 
-  private drawnRowsChanged(record: ChunkRecord): void {
-    if (record.merging.tiers.includes(record.tier)) this.changed = true;
+  private drawnRowsChanged(): void {
+    this.changed = true;
   }
 
   private studWaits(record: ChunkRecord, owner: number): boolean {
@@ -3061,9 +3057,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
         record.needsRebuild = true;
       }
     }
-    for (const [vehicle, record] of Array.from(this.vehicles)) {
-      if (usesAnyShape(record.body.page.partRuns, detailedChanged)) {
-        this.rebuildVehicle(vehicle, record.body.page);
+    for (const [vehicle, { body }] of Array.from(this.vehicles)) {
+      if (!usesAnyShape(body.page.partRuns, changed)) continue;
+      if (body.needs.drawsAnyPart(body.tier, detailedChanged, farChanged, this.farLevel.parts)) {
+        this.rebuildVehicle(vehicle, body.page);
+      } else {
+        body.needsRebuild = true;
       }
     }
     const ghost = this.ghostPage;
@@ -3209,7 +3208,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       record.tier = TIER_UNSET;
       this.releaseHolds(record);
     } else {
-      this.measureStudPitch(record);
+      this.measureStudPitch(record, this.view);
       const tier = this.tierOf(record);
       record.tier = TIER_UNSET;
       record.applyTier(tier, this.studsShownAt(record));
@@ -3249,23 +3248,62 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private placeVehicleBody(vehicle: number, page: InstancePage): void {
     this.changed = true;
     const replaced = this.vehicles.get(vehicle)?.body;
-    const samePage = replaced !== undefined && replaced.page === page && !replaced.tiered;
+    const samePage = replaced?.page === page && replaced.tiered === this.tiered;
     this.removeVehicle(vehicle);
-    const needs = samePage ? replaced.needs : pageNeeds(page, false);
+    const needs = samePage ? replaced.needs : pageNeeds(page, this.tiered);
     const body = new ChunkRecord(null, page, needs, this.vehicleMerging);
+    body.tiered = this.tiered;
     body.edgeSlot = vehicleEdgeSlot(vehicle);
-    this.fillRecord(body, page, undefined, this.vehicleMaterials, this.vehicleShellMaterials, null);
-    body.applyTier(TIER_NEAR, true);
+    this.fillRecord(
+      body,
+      page,
+      this.tiered ? this.levelCounts().far : undefined,
+      this.vehicleMaterials,
+      this.vehicleShellMaterials,
+      null,
+    );
     this.inheritHolds(body, replaced);
-    this.syncNeeds(body);
+    if (!samePage) this.holdBothLevels(body);
     const group = new VehicleGroup();
     group.add(body.group);
-    const record = new VehicleRecord(group, body);
+    const record = new VehicleRecord(vehicle, group, body);
     this.vehicles.set(vehicle, record);
     this.vehicleHolders.add(group, vehicle);
     this.orderVehicle(record);
     this.placeVehicle(record);
+  }
+
+  private holdBothLevels(body: ChunkRecord): void {
+    const held = body.heldNeeds;
+    const detailed = body.needs.detailedAt(TIER_NEAR);
+    const far = body.needs.farAt(TIER_MID);
+    this.neededMeshListener?.hold(detailed, far);
+    if (held) this.release(held, body.heldTier);
+    body.heldNeeds = new ChunkNeeds([detailed], [far]);
+    body.heldTier = TIER_NEAR;
+  }
+
+  private applyVehicleTiers(): void {
+    for (const record of this.vehicles.values()) this.applyVehicleTier(record);
+  }
+
+  private applyVehicleTier(record: VehicleRecord): void {
+    const { body } = record;
+    this.measureVehicleStudPitch(record);
+    const tier = Math.min(this.tierOf(body), TIER_MID);
+    const studs = this.studsShownAt(body);
+    const retiered = tier !== body.tier;
+    if (!retiered && studs === body.studsShown) return;
+    this.changed = true;
+    if (retiered && body.needsRebuild) {
+      this.rebuildVehicle(record.vehicle, body.page);
+      return;
+    }
+    body.applyTier(tier, studs);
+    if (!retiered) return;
+    this.staleShadows();
     this.mergeOnceRested(body);
+    this.retryOutOfRoom(body.merging);
   }
 
   setVehiclePose(
@@ -3318,6 +3356,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       record.z - this.renderOriginZ,
     );
     record.group.rotation.set(record.roll, -record.yaw, record.pitch, VEHICLE_EULER_ORDER);
+    this.applyVehicleTier(record);
   }
 
   deleteVehicle(vehicle: number): void {
@@ -3338,6 +3377,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     after.yaw = before.yaw;
     after.pitch = before.pitch;
     after.roll = before.roll;
+    after.body.applyTier(before.body.tier, before.body.studsShown);
     this.placeVehicle(after);
     this.showVehicleOnLevel(after);
   }
@@ -5163,12 +5203,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private applyTiers(): void {
     if (this.camera === this.orthographic) {
       this.measureOrthoStudPitch();
+      this.applyVehicleTiers();
       return;
     }
+    this.applyVehicleTiers();
     for (let i = 0; i < this.chunkList.length; i++) {
       const record = this.chunkList[i];
       if (!record) continue;
-      this.measureStudPitch(record);
+      this.measureStudPitch(record, this.view);
       const tier = this.tierOf(record);
       const studs = this.studsShownAt(record);
       if (tier === record.tier && studs === record.studsShown) continue;
@@ -5225,11 +5267,23 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
   }
 
-  private measureStudPitch(record: ChunkRecord): void {
+  private measureVehicleStudPitch({ body, group, x, y, z }: VehicleRecord): void {
     const view = this.view;
-    const eyeX = view[VIEW_EYE_X] ?? 0;
-    const eyeY = view[VIEW_EYE_Y] ?? 0;
-    const eyeZ = view[VIEW_EYE_Z] ?? 0;
+    if (this.camera === this.orthographic) {
+      body.studPitchPx = view[VIEW_PLAN_STUD_PITCH] ?? 0;
+      return;
+    }
+    this.fromVehicle
+      .set((view[VIEW_EYE_X] ?? 0) - x, (view[VIEW_EYE_Y] ?? 0) - y, (view[VIEW_EYE_Z] ?? 0) - z)
+      .applyQuaternion(this.turnToVehicle.copy(group.quaternion).conjugate())
+      .toArray(this.eyeFromVehicle, VIEW_EYE_X);
+    this.measureStudPitch(body, this.eyeFromVehicle);
+  }
+
+  private measureStudPitch(record: ChunkRecord, eye: Float64Array): void {
+    const eyeX = eye[VIEW_EYE_X] ?? 0;
+    const eyeY = eye[VIEW_EYE_Y] ?? 0;
+    const eyeZ = eye[VIEW_EYE_Z] ?? 0;
     const dx = Math.max(record.minX - eyeX, 0, eyeX - record.maxX);
     const dy = Math.max(record.minY - eyeY, 0, eyeY - record.maxY);
     const dz = Math.max(record.minZ - eyeZ, 0, eyeZ - record.maxZ);
