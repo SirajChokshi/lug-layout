@@ -351,6 +351,35 @@ const NOT_SAVED = "the world wasn't saved";
 const VERSION_NOT_SAVED = "the version wasn't saved";
 export const MOST_VERSIONS = 20;
 
+function changedManifest(change: WorldChange, storedManifest: unknown): WorldManifestV2 {
+  const stored = storedEntries(storedManifest);
+  const entries = entriesBySuperChunk(stored.shards);
+  const noteEntries = entriesBySuperChunk(stored.noteShards);
+  for (const superChunk of change.drop) entries.delete(shardName(superChunk));
+  for (const shard of change.put) entries.set(shardName(shard.superChunk), shardEntry(shard));
+  for (const superChunk of change.dropNotes) noteEntries.delete(shardName(superChunk));
+  for (const shard of change.putNotes) {
+    noteEntries.set(shardName(shard.superChunk), noteShardEntry(shard));
+  }
+  const next = worldManifest(change.header, [...entries.values()], [...noteEntries.values()]);
+  return decodedOrThrow(decodeWorldManifest(next, "manifest"), NOT_SAVED);
+}
+
+function manifestTextOf(manifest: WorldManifestV2): string {
+  return canonicalJson(manifestToV3(manifest));
+}
+
+function shardTexts(change: WorldChange): ReadonlyMap<string, string> {
+  return new Map([
+    ...change.put.map(
+      (shard) => [shardName(shard.superChunk), canonicalJson(shardToV3(shard))] as const,
+    ),
+    ...change.putNotes.map(
+      (shard) => [noteShardKey(shard.superChunk), canonicalJson(shard)] as const,
+    ),
+  ]);
+}
+
 function decodeNoteShard(value: unknown, path: string): Decoded<NoteShardV2> {
   return decode(NoteShardV2, value, path);
 }
@@ -789,13 +818,20 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     });
   }
 
-  create(
+  async create(
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
     const id = crypto.randomUUID();
-    return this.inTurn(id, () => this.write(id, wholeWorld(header, shards, notes), "fresh"));
+    try {
+      return await this.inTurn(id, () =>
+        this.write(id, wholeWorld(header, shards, notes), "fresh"),
+      );
+    } catch (error) {
+      await this.remove(id).catch(() => undefined);
+      throw error;
+    }
   }
 
   async restore(
@@ -804,9 +840,13 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
   ): Promise<WorldIndexEntry> {
-    const summary = await this.inTurn(id, () =>
-      this.write(id, wholeWorld(header, shards, notes), "fresh"),
+    const whole = wholeWorld(header, shards, notes);
+    const summary = await this.inTurn(id, async () =>
+      (await this.holdsExactly(id, whole))
+        ? await this.relist(id)
+        : await this.write(id, whole, "fresh"),
     );
+    if (summary === null) throw new WorldNotStored(id);
     await this.untombstone(id).catch(() => undefined);
     return summary;
   }
@@ -815,6 +855,17 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const summary = await this.inTurn(id, () => this.write(id, change, "stored"));
     if (changesContent(change)) this.requestPersistenceOnce();
     return summary;
+  }
+
+  private async holdsExactly(id: string, whole: WorldChange): Promise<boolean> {
+    const { manifest, shards } = await this.readTexts(id);
+    if (typeof manifest !== "string") return false;
+    const texts = shardTexts(whole);
+    return (
+      manifest === manifestTextOf(changedManifest(whole, undefined)) &&
+      shards.size === texts.size &&
+      [...texts].every(([key, text]) => shards.get(key) === text)
+    );
   }
 
   private async write(
@@ -872,32 +923,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         transaction.abort();
         throw new WorldSavedElsewhere(id);
       }
-      const stored = storedEntries(manifestText);
-      const entries = entriesBySuperChunk(stored.shards);
-      const noteEntries = entriesBySuperChunk(stored.noteShards);
-      for (const superChunk of change.drop) entries.delete(shardName(superChunk));
-      for (const shard of change.put) entries.set(shardName(shard.superChunk), shardEntry(shard));
-      for (const superChunk of change.dropNotes) noteEntries.delete(shardName(superChunk));
-      for (const shard of change.putNotes) {
-        noteEntries.set(shardName(shard.superChunk), noteShardEntry(shard));
-      }
-      const next = decodedOrThrow(
-        decodeWorldManifest(
-          worldManifest(change.header, [...entries.values()], [...noteEntries.values()]),
-          "manifest",
-        ),
-        NOT_SAVED,
-      );
+      const next = changedManifest(change, manifestText);
       const shards = transaction.objectStore(SHARD_STORE);
       for (const superChunk of change.drop) shards.delete(shardName(superChunk));
-      for (const shard of change.put) {
-        shards.put(canonicalJson(shardToV3(shard)), shardName(shard.superChunk));
-      }
       for (const superChunk of change.dropNotes) shards.delete(noteShardKey(superChunk));
-      for (const shard of change.putNotes) {
-        shards.put(canonicalJson(shard), noteShardKey(shard.superChunk));
-      }
-      const nextText = canonicalJson(manifestToV3(next));
+      for (const [key, text] of shardTexts(change)) shards.put(text, key);
+      const nextText = manifestTextOf(next);
       manifests.put(nextText, MANIFEST_KEY);
       await done;
       return { next, copy: savedCopy(nextText, sheetRecord) };

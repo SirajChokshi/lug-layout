@@ -65,6 +65,7 @@ export const REASON = {
   historyAfterLoad: "lug:history-after-load",
   planFileLeavesOut: "lug:plan-file-leaves-out",
   kitLeavesOut: "lug:kit-leaves-out",
+  kitNumbered: "lug:kit-numbered",
   storageUnavailable: "lug:storage-unavailable",
   storageFull: "lug:storage-full",
   savesItself: "lug:saves-itself",

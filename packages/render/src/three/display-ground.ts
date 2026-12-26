@@ -520,9 +520,12 @@ export class DisplayGround {
     this.roomShown.value = shown ? 1 : 0;
   }
 
-  showExtent(holding: boolean): void {
+  showExtent(holding: boolean): boolean {
     this.holding = holding;
-    this.extent.visible = this.table.visible && holding;
+    const shown = this.table.visible && holding;
+    if (shown === this.extent.visible) return false;
+    this.extent.visible = shown;
+    return true;
   }
 
   limitUnderlay(gpuMaxTexels: number): void {

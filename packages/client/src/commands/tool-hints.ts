@@ -4,7 +4,6 @@ import type { PieceKind } from "@brr/schema/bundle";
 import { MAX_FILL_TILES, fillGridText, type FillView } from "../edit/fill-tool.ts";
 import type {
   BoxRule,
-  CouplingView,
   EditorSnapshot,
   FillResult,
   GestureView,
@@ -31,6 +30,7 @@ import {
   lineText,
   placementFeedback,
   queuedText,
+  railDetail,
   showsLate,
   type PlacementFeedback,
   type PlacementLine,
@@ -107,13 +107,6 @@ function key(command: CommandId, text: string): ToolHint {
 
 function gesture(name: string, text: string): ToolHint {
   return { kind: "gesture", gesture: name, text };
-}
-
-function railDetail(couples: CouplingView | null): string {
-  if (couples === null) return "follows the rails";
-  return couples.end === "rear"
-    ? `couples behind ${couples.train}`
-    : `couples in front of ${couples.train}`;
 }
 
 function holdAlt(text: string, held: boolean): ToolHint {
@@ -651,8 +644,8 @@ export function unjoinedText(unjoined: UnjoinedEndView): string {
   if (inLine && unjoined.refusal === "impossible") {
     return `end ${counted(inLine.studs, "stud", "studs")} ahead in line: ${inLineText(inLine)}`;
   }
-  const studs = Math.round(unjoined.studs);
-  return `end ${studs} studs ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
+  const studs = counted(Math.round(unjoined.studs), "stud", "studs");
+  return `end ${studs} ahead: ${joinRefusalText(unjoined.refusal, unjoined.blocked)}`;
 }
 
 function extendTitle(choice: TrackChoiceView): string {
@@ -1223,7 +1216,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode): HintView {
     const { imported, models } = snapshot.opening;
     return {
       tone: "idle",
-      title: `Opening ${snapshot.world?.name ?? "the world"}${models === 0 ? "" : `: ${imported} of ${models} models in`}`,
+      title: `Opening ${snapshot.world?.name ?? "the world"}${models === 0 ? "" : `: ${imported} of ${counted(models, "model", "models")} in`}`,
       detail: OPENING_DETAIL,
       hints: [],
     };

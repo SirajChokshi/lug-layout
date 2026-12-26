@@ -353,7 +353,8 @@ export class InputController implements IInputController {
     const typing = focus.kind === "text";
     if (key === ALT) return this.altPressed(press, typing);
     const overlay = this.shell?.overlayOpen() === true;
-    const match = commandForKey(press, typing, (id) => this.enabled(id));
+    const untouched = typing && focus.singleLine && !focus.inDialog && !focus.edited;
+    const match = commandForKey(press, typing, (id) => this.enabled(id), untouched);
     const spec = match === null ? null : commandSpec(match.id);
     const takes = this.editorTakes(focus, key);
     const panKey = key === SPACE && !typing && !overlay && takes;

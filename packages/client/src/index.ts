@@ -228,6 +228,7 @@ export {
   type TableTypeInput,
   type VenueInput,
 } from "./plan/plan-service.ts";
+export { freeFloorSpot } from "./plan/next-table.ts";
 export type { IAnnotationService, NoteContents, NoteDocument } from "./notes/annotation-service.ts";
 export {
   DEFAULT_NOTE_STYLE,

@@ -1413,6 +1413,68 @@ function refuseSheetSetWrites(refusals: number): () => void {
   };
 }
 
+function refuseOnceOnCommit(storeName: string): void {
+  const put = IDBObjectStore.prototype.put;
+  const { mockRestore } = vi
+    .spyOn(IDBObjectStore.prototype, "put")
+    .mockImplementation(function refusedOnCommit(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof put>
+    ) {
+      const request = put.apply(this, args);
+      if (this.name !== storeName) return request;
+      mockRestore();
+      const { transaction } = this;
+      request.addEventListener("success", () => {
+        transaction.abort();
+        const error = new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        Object.defineProperty(transaction, "error", { value: error });
+      });
+      return request;
+    });
+}
+
+it.each(["world's own copy", "world list"])(
+  "stores the open world again after the browser cleared the %s and full storage refused the list entry once",
+  async (cleared) => {
+    const origin = new IDBFactory();
+    const { session, edited, repository } = await sessionOnIndexedDb({
+      origin,
+      storage: watchingNothing,
+    });
+    session.placementsEdited(edited.place(0));
+    await vi.waitFor(() => expect(session.view().unsavedEdits).toBe(false));
+    const id = session.view().world?.id ?? "";
+    await deleteDatabase(
+      origin,
+      cleared === "world list" ? WORLD_INDEX_DATABASE : worldDatabaseName(id),
+    );
+    refuseOnceOnCommit("worlds");
+
+    await session.keepStoredWorld();
+    const read = await repository.read(id);
+
+    expect({
+      save: session.view().world?.save,
+      told: session.view().fileError,
+      listed: (await repository.list()).map((world) => world.id),
+      placements: read.ok ? read.value.manifest.placements : read.issues,
+    }).toEqual({ save: "saved", told: WORLD_1_STORED_AGAIN, listed: [id], placements: 1 });
+  },
+);
+
+it("deletes a world once the cached part files are freed when full storage refuses its tombstone once", async () => {
+  const tab = await sessionOnIndexedDb();
+  const id = tab.session.view().world?.id ?? "";
+  await tab.session.newWorld("Other");
+  refuseOnceOnCommit("deleted");
+
+  const deleted = await tab.session.deleteWorld(id);
+  const listed = (await tab.repository.list()).map((world) => world.name);
+
+  expect({ deleted, listed }).toEqual({ deleted: true, listed: ["Other"] });
+});
+
 describe("print sheet sets", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -2342,6 +2404,9 @@ describe("a world the user deleted", () => {
     vi.spyOn(tab.repository, "tombstone").mockRejectedValueOnce(
       new DOMException("The quota has been exceeded.", "QuotaExceededError"),
     );
+    vi.mocked(tab.repository.tombstone).mockRejectedValueOnce(
+      new DOMException("The quota has been exceeded.", "QuotaExceededError"),
+    );
 
     const deleted = await tab.session.deleteWorld(id);
     await deletedDatabase(origin, worldDatabaseName(id));
@@ -3095,9 +3160,10 @@ describe("the watch on the open world's stored copy", () => {
       await vi.waitFor(() => expect(tab.session.view().unsavedEdits).toBe(false));
       const id = tab.session.view().world?.id ?? "";
       if (failing === "writing its tombstone") {
-        vi.spyOn(tab.repository, "tombstone").mockRejectedValueOnce(
-          new DOMException("The quota has been exceeded.", "QuotaExceededError"),
-        );
+        const full = new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        vi.spyOn(tab.repository, "tombstone")
+          .mockRejectedValueOnce(full)
+          .mockRejectedValueOnce(full);
       }
 
       const deleted = await tab.session.deleteWorld(id);
@@ -4967,6 +5033,78 @@ describe("kits", () => {
     ]);
     expect(session.view().kits.map(({ name }) => name)).toEqual(["Show", "Two plates"]);
     expect((await repository.kits()).map(({ name }) => name)).toEqual(["Show", "Two plates"]);
+  });
+
+  it("lists members' different kits of one name under that name with a number, says so, places and downloads each by its listed name, and keeps a kit's listed name when its file is added again", async () => {
+    const { session, repository, edited, container } = await sessionOnIndexedDb();
+    const outcomes = container.get(OUTCOMES);
+    const kitFile = (plates: ReadonlyArray<typeof PLATE>) => {
+      const shards = worldShards(plates, []);
+      return repository.packArchive({
+        manifest: worldManifest({ ...SHOW, name: "World 1" }, shards.map(shardEntry)),
+        shards,
+        notes: [],
+        credits: "credits",
+        imports: [],
+      });
+    };
+    const adas = kitFile([PLATE]);
+    const bobs = kitFile([PLATE, { ...PLATE, x: PLATE.x + BASEPLATE_LDU }]);
+    const listed = () =>
+      session
+        .view()
+        .kits.map(({ name, library }) => [library, name])
+        .toSorted();
+
+    await session.addKitFile(adas);
+    const first = latestSaid(outcomes);
+    await session.addKitFile(bobs);
+    const second = latestSaid(outcomes);
+    const club = listed();
+    const bobsKit = session.view().kits.find((kit) => kit.placements === 2);
+    const adasKit = session.view().kits.find((kit) => kit.placements === 1);
+    if (!bobsKit || !adasKit) throw new Error("the kits weren't added");
+    await session.placeKit(bobsKit.id);
+    const downloaded = await session.exportKit(bobsKit.id);
+    await session.removeKit(adasKit.id);
+    await session.addKitFile(bobs);
+    const again = { said: latestSaid(outcomes), listed: listed() };
+    edited.place(0);
+    const own = await session.saveKit("World 1 (2)", "personal");
+
+    expect({ first, second, club }).toEqual({
+      first: {
+        status: "applied",
+        headline: 'Added kit "World 1" to Club kits',
+        detail: null,
+      },
+      second: {
+        status: "applied",
+        headline: 'Added kit "World 1 (2)" to Club kits',
+        detail: 'Club kits already has a different kit named "World 1"',
+      },
+      club: [
+        ["club", "World 1"],
+        ["club", "World 1 (2)"],
+      ],
+    });
+    expect(edited.heldKits.map(({ name }) => name)).toEqual(["World 1 (2)"]);
+    expect(downloaded).toEqual({ fileName: "World-1-2.brr.zip", bytes: bobs });
+    expect(again).toEqual({
+      said: {
+        status: "applied",
+        headline: 'Added kit "World 1 (2)" to Club kits',
+        detail: null,
+      },
+      listed: [["club", "World 1 (2)"]],
+    });
+    expect({ file: own?.fileName, listed: listed() }).toEqual({
+      file: "World-1-2.brr.zip",
+      listed: [
+        ["club", "World 1 (2)"],
+        ["personal", "World 1 (2)"],
+      ],
+    });
   });
 
   it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {

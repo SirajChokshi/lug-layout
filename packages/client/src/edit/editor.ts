@@ -627,6 +627,7 @@ import {
   PlaceableElementCounts,
   type ElementCounts,
 } from "../plan/real-elements-text.ts";
+import { partName, partTitles } from "../bom/part-labels.ts";
 import {
   OBSTACLE_RECT_FLOATS,
   REACHES,
@@ -824,6 +825,7 @@ import type {
   IWorldFiles,
   IWorldSession,
   KitContents,
+  MemberLabels,
   MemberRecords,
   ModelImportCredit,
   WorldImportCredit,
@@ -12249,7 +12251,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private partTitle(partIndex: number): string {
     const part = this.catalog.parts()[partIndex];
-    return part ? `${part.id.replace(/^ldraw:/u, "")} ${part.title}` : `palette part ${partIndex}`;
+    return part ? partName(part.id, part.title) : `palette part ${partIndex}`;
   }
 
   private partClashes(): PartClash {
@@ -18235,13 +18237,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   private partNames(colors: ReadonlyArray<BundleColor>): PartNames {
     const parts = this.catalog.parts();
+    const holders = this.catalog.placeables();
     let titles: ReadonlyMap<string, string> | null = null;
     let colorNames: ReadonlyMap<number, string> | null = null;
     return {
       part: (partId) => {
-        titles ??= new Map(parts.map((part) => [part.id, part.title]));
-        const title = titles.get(partId)?.replaceAll(/\s+/gu, " ").trim() ?? "";
-        return title === "" ? null : title;
+        titles ??= partTitles(parts, holders);
+        return titles.get(partId) ?? null;
       },
       color: (ldrawColor) => {
         colorNames ??= new Map(colors.map((color) => [color.code, colorDisplayName(color.name)]));
@@ -22473,11 +22475,13 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replay(edit: AppliedEdit | null, eventTimeMs: number, direction: ReplayDirection): void {
     if (!edit) return;
+    const heldTable = this.state.mode === "table" ? (this.tables?.armedTable ?? null) : null;
     this.cancelGestureNow();
     const pivot = edit.kind === "rotate" ? this.selection.rememberedPivot : null;
     const before = this.selection.members;
     const update = this.show(edit, eventTimeMs);
     const { added } = update;
+    if (heldTable) this.holdTableTypeAgain(heldTable);
     if (this.tracks.holding()) this.showHeldPiece();
     if (this.active || !GROUP_EDITS.has(edit.kind)) return;
     if (edit.kind === "move-to-layer" && before.length > 0) {
@@ -22495,6 +22499,14 @@ export class Editor implements IEditor, IEditedWorld {
     );
     if (restored.length > 0) this.select(restored, pivot);
     else this.followSelection(edit.track);
+  }
+
+  private holdTableTypeAgain(held: ArmedTable): void {
+    const tables = this.tables;
+    if (!tables || this.state.mode !== "table") return;
+    if (!this.plans.tableTypes().some((type) => type.id === held.typeId)) return;
+    tables.arm(held.typeId, held.turn);
+    this.showGuides();
   }
 
   private followSelection(track: TrackChange): void {
@@ -22537,7 +22549,27 @@ export class Editor implements IEditor, IEditedWorld {
         imported: imported.value,
         trainImports: trainImports.value,
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
+        labelsLeft: this.labelsAmong(models, pieces),
       },
+    };
+  }
+
+  private labelsAmong(
+    models: ReadonlyArray<PlacedModel>,
+    pieces: ReadonlyArray<number>,
+  ): MemberLabels {
+    const members: ReadonlyArray<SelectionMember> = [
+      ...models.map((model) => ({ kind: "model", model }) as const),
+      ...pieces.map((placement) => ({ kind: "track", placement }) as const),
+    ];
+    const groups = new Set(members.flatMap((member) => this.grouping.outermostOf(member) ?? []));
+    const handles = models.map(({ handle }) => handle);
+    return {
+      names: handles.filter(({ name }) => name !== null).length,
+      builders: handles.filter(
+        ({ owner, group }) => builderOf(owner, group, this.groupTable) !== null,
+      ).length,
+      groups: groups.size,
     };
   }
 
@@ -22682,8 +22714,8 @@ export class Editor implements IEditor, IEditedWorld {
     const placements = models.map(({ handle }) => {
       const ref = refs[handle.refId];
       if (ref === undefined) throw new Error(`placement refId ${handle.refId} has no catalog id`);
-      const { colorId, x, z, yPlates, rot } = handle;
-      return { ref, color: colorId, x, z, yPlates, rot };
+      const { colorId, x, z, yPlates, rot, name } = handle;
+      return { ref, color: colorId, x, z, yPlates, rot, ...(name === null ? {} : { name }) };
     });
     const laid = this.trackWorld.records();
     const track = pieces.map((piece, index): TrackRecordV2 => {
@@ -23490,7 +23522,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.requestMeshes(placeable);
       this.requestFarModel(placeable);
     }
-    if (this.trackWorld.pieceCount > 0) this.trackWorld.requestPieceMeshes();
+    this.trackWorld.requestLaidMeshes();
     this.settleOr("roads", () => this.refreshRoads());
     this.syncModelTrack();
     this.railsChanged();

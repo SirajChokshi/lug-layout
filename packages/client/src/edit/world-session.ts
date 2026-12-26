@@ -60,7 +60,6 @@ import {
   type WorldVersionEntry,
   type KitLibrary,
   type NoteShardV2,
-  type PlacementRecordV1,
   type PlacementRecordV2,
   type PlanSheetsV2,
   type SheetSetRecordV2,
@@ -440,7 +439,7 @@ export interface WorldImportCredit {
 }
 
 export interface MemberRecords {
-  readonly placements: ReadonlyArray<PlacementRecordV1>;
+  readonly placements: ReadonlyArray<PlacementRecordV2>;
   readonly track: ReadonlyArray<TrackRecordV2>;
   readonly placed: ReadonlyArray<ModelCredit>;
 }
@@ -450,8 +449,15 @@ export interface KitContents extends MemberRecords {
   readonly trainsLeft: ReadonlyArray<string>;
 }
 
+export interface MemberLabels {
+  readonly names: number;
+  readonly builders: number;
+  readonly groups: number;
+}
+
 export interface PlanContents extends KitContents {
   readonly region: PlanRegion;
+  readonly labelsLeft: MemberLabels;
   readonly trainImports: ReadonlyArray<ModelImportCredit>;
 }
 
@@ -1117,6 +1123,7 @@ const PLAN_LEAVES = "a plan file carries no trains";
 interface PackedPlan {
   readonly exported: ExportedWorld;
   readonly trainsLeft: ReadonlyArray<string>;
+  readonly labelsLeft: MemberLabels;
 }
 
 function namesOf(trains: ReadonlyArray<string>): string {
@@ -1132,11 +1139,28 @@ function trainsNamed(trains: ReadonlyArray<string>): string {
   return `${trains.length === 1 ? "the train" : "the trains"} ${namesOf(trains)}`;
 }
 
+function labelsNamed({ names, builders, groups }: MemberLabels): string[] {
+  const ofModels = (what: string, count: number): string[] =>
+    count === 0
+      ? []
+      : [`the ${count === 1 ? what : `${what}s`} of ${countedText(count, "model", "models")}`];
+  return [
+    ...ofModels("name", names),
+    ...ofModels("builder", builders),
+    ...(groups === 0 ? [] : [countedText(groups, "group", "groups")]),
+  ];
+}
+
 function extrasText(trains: ReadonlyArray<string>, notes: boolean): string {
   if (trains.length === 0) return "notes";
   const held = trainsNamed(trains);
   return notes ? `notes and ${held}` : held;
 }
+
+const KIT_SHELVES: Readonly<Record<KitLibrary, string>> = {
+  personal: "Personal kits",
+  club: "Club kits",
+};
 
 function trainsSkipped(trains: ReadonlyArray<string>): Change[] {
   if (trains.length === 0) return [];
@@ -2137,7 +2161,7 @@ export class WorldSession implements IWorldSession {
       }
       unstoredModels = [];
       const summary = check.manifest
-        ? await this.repository.relist(id)
+        ? await this.withRoomToStore(() => this.repository.relist(id))
         : await this.storeWholeWorld(current, id);
       if (!check.manifest) {
         this.sheetSets.storeAgain();
@@ -2242,7 +2266,9 @@ export class WorldSession implements IWorldSession {
         this.unlistWorld(id);
         return false;
       }
-      if (manifest && (await this.repository.relist(id)) !== null) return true;
+      if (manifest && (await this.withRoomToStore(() => this.repository.relist(id))) !== null) {
+        return true;
+      }
       await this.repository.remove(id);
     } finally {
       lease.release();
@@ -2331,7 +2357,7 @@ export class WorldSession implements IWorldSession {
     try {
       worlds = await this.repository.list();
       if (worlds.length === 0) {
-        await this.repository.relistStored();
+        await this.withRoomToStore(() => this.repository.relistStored());
         worlds = await this.repository.list();
       }
     } catch (error) {
@@ -3263,8 +3289,9 @@ export class WorldSession implements IWorldSession {
     if (current.underlay) {
       await this.storeModelFiles([await this.storedUnderlayFile(current.underlay.file)]);
     }
+    const header = this.header(current);
     const summary = await this.withRoomToStore(() =>
-      this.repository.restore(id, this.header(current), whole.shards, whole.notes),
+      this.repository.restore(id, header, whole.shards, whole.notes),
     );
     this.restoringWorld = id;
     try {
@@ -3639,7 +3666,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private async forgetWorld(id: string): Promise<void> {
-    await this.repository.tombstone(id);
+    await this.withRoomToStore(() => this.repository.tombstone(id));
     this.pictures.forget(id);
     this.deletedWorlds.add(id);
     this.deletedHere.add(id);
@@ -3960,7 +3987,7 @@ export class WorldSession implements IWorldSession {
             fileError: null,
             fileNote: trainsLeftNote(packed.trainsLeft, PLAN_LEAVES),
           });
-          this.reportPlanSaved(followed, packed.exported.fileName, packed.trainsLeft);
+          this.reportPlanSaved(followed, packed);
         },
         true,
       );
@@ -3970,16 +3997,14 @@ export class WorldSession implements IWorldSession {
     return exported;
   }
 
-  private reportPlanSaved(
-    planId: string,
-    fileName: string,
-    trainsLeft: ReadonlyArray<string>,
-  ): void {
+  private reportPlanSaved(planId: string, packed: PackedPlan): void {
+    const { trainsLeft, labelsLeft, exported } = packed;
     const plan = this.plans.regions.find((region) => region.id === planId);
     const tableTypes = this.plans.tableTypes.length;
     const leftOut = [
       ...(trainsLeft.length > 0 ? [trainsNamed(trainsLeft)] : []),
       ...(tableTypes > 0 ? [`${tableTypes} table ${tableTypes === 1 ? "type" : "types"}`] : []),
+      ...labelsNamed(labelsLeft),
     ];
     const skipped: Change[] = [
       ...trainsSkipped(trainsLeft),
@@ -4006,8 +4031,8 @@ export class WorldSession implements IWorldSession {
           ];
     this.reportDone(
       FILE_ACTIONS["saving the plan"],
-      `${quotedName(plan?.name ?? "")} to ${fileName}`,
-      [{ kind: "added", subject: { kind: SUBJECT.file, id: fileName } }, ...skipped],
+      `${quotedName(plan?.name ?? "")} to ${exported.fileName}`,
+      [{ kind: "added", subject: { kind: SUBJECT.file, id: exported.fileName } }, ...skipped],
       reasons,
     );
   }
@@ -4031,7 +4056,8 @@ export class WorldSession implements IWorldSession {
       this.loadCredits(),
       this.planOutputs(planId),
     ]);
-    const { region, placements, track, placed, imported, trainImports, trainsLeft } = read.value;
+    const { region, placements, track, placed, imported, trainImports } = read.value;
+    const { trainsLeft, labelsLeft } = read.value;
     const files = bySha256(imported).map((model) => this.loadedImport(model.sha256));
     const credited = this.importedModelCredits([...imported, ...trainImports]);
     const credits = this.credits.exportText(creditsForExport(loadedCredits, placed, credited));
@@ -4056,6 +4082,7 @@ export class WorldSession implements IWorldSession {
     );
     return {
       trainsLeft,
+      labelsLeft,
       exported: {
         fileName,
         bytes: this.repository.packPlanArchive({
@@ -4258,30 +4285,32 @@ export class WorldSession implements IWorldSession {
           credits,
           imports,
         });
-        await this.storeKit(manifest, library, bytes, await this.editedWorld().partsIn(shards));
-        const fileName = exportFileName(manifest.name, [], WORLD_ARCHIVE_EXTENSION);
+        const parts = await this.editedWorld().partsIn(shards);
+        const listed = await this.storeKit(manifest, library, bytes, parts);
+        const fileName = exportFileName(listed, [], WORLD_ARCHIVE_EXTENSION);
         saved = { fileName, bytes };
         this.update({ fileNote: trainsLeftNote(trainsLeft, KIT_LEAVES) });
-        const shelf = library === "club" ? `Club kits as ${fileName}` : "Personal kits";
+        const shelf =
+          library === "club" ? `${KIT_SHELVES.club} as ${fileName}` : KIT_SHELVES[library];
         this.reportDone(
           FILE_ACTIONS["saving the kit"],
-          `${quotedName(manifest.name)} to ${shelf}`,
+          `${quotedName(listed)} to ${shelf}`,
           [
-            {
-              kind: "added",
-              subject: { kind: SUBJECT.kit, id: manifest.name, name: manifest.name },
-            },
+            { kind: "added", subject: { kind: SUBJECT.kit, id: listed, name: listed } },
             ...trainsSkipped(trainsLeft),
           ],
-          trainsLeft.length === 0
-            ? []
-            : [
-                {
-                  code: REASON.kitLeavesOut,
-                  subjects: [],
-                  detail: `it leaves out ${trainsNamed(trainsLeft)}`,
-                },
-              ],
+          [
+            ...this.kitNumbered(manifest.name, listed, library),
+            ...(trainsLeft.length === 0
+              ? []
+              : [
+                  {
+                    code: REASON.kitLeavesOut,
+                    subjects: [],
+                    detail: `it leaves out ${trainsNamed(trainsLeft)}`,
+                  },
+                ]),
+          ],
         );
       },
       true,
@@ -4293,13 +4322,14 @@ export class WorldSession implements IWorldSession {
     return this.fileAction(
       "placing the kit",
       async () => {
-        const archive = await this.repository.readArchive((await this.storedKit(id)).bytes);
+        const { kit, bytes } = await this.storedKit(id);
+        const archive = await this.repository.readArchive(bytes);
         if (!archive.ok) throw issuesError(archive.issues);
         const { manifest, shards, imports } = archive.value;
         const placed = referencedImports(shards, []);
         const models = imports.filter((file) => placed.has(file.sha256));
         await this.placeCarried(manifest.bundleVersion, shards, models, "the kit is held", () =>
-          this.editedWorld().holdKit(manifest.name, shards),
+          this.editedWorld().holdKit(kit.name, shards),
         );
       },
       true,
@@ -4326,16 +4356,13 @@ export class WorldSession implements IWorldSession {
         }
         const carried = this.carriedFiles(imports);
         await this.ensureImports({ shards, consists: [] }, carried, null);
-        await this.storeKit(manifest, "club", bytes, await this.editedWorld().partsIn(shards));
+        const parts = await this.editedWorld().partsIn(shards);
+        const listed = await this.storeKit(manifest, "club", bytes, parts);
         this.reportDone(
           FILE_ACTIONS["adding the kit"],
-          `${quotedName(manifest.name)} to Club kits`,
-          [
-            {
-              kind: "added",
-              subject: { kind: SUBJECT.kit, id: manifest.name, name: manifest.name },
-            },
-          ],
+          `${quotedName(listed)} to ${KIT_SHELVES.club}`,
+          [{ kind: "added", subject: { kind: SUBJECT.kit, id: listed, name: listed } }],
+          this.kitNumbered(manifest.name, listed, "club"),
         );
       },
       true,
@@ -4381,14 +4408,25 @@ export class WorldSession implements IWorldSession {
     library: KitLibrary,
     bytes: Uint8Array,
     parts: number | null,
-  ): Promise<void> {
-    const { name, placements, track } = manifest;
+  ): Promise<string> {
+    const { placements, track } = manifest;
     const id = await contentSha256(bytes);
+    const shelved = (await this.repository.kits()).filter((kit) => kit.library === library);
+    const name =
+      shelved.find((kit) => kit.id === id)?.name ?? unusedWorldName(manifest.name, shelved);
     const counted = parts === null ? {} : { parts };
     await this.withRoomToStore(() =>
       this.repository.putKit({ id, name, library, placements, track, ...counted }, bytes),
     );
     this.update({ kits: await this.repository.kits(), fileError: null });
+    return name;
+  }
+
+  private kitNumbered(name: string, listed: string, library: KitLibrary): Reason[] {
+    const namesake = this.state.kits.some((kit) => kit.library === library && kit.name === name);
+    if (listed === name || !namesake) return [];
+    const detail = `${KIT_SHELVES[library]} already has a different kit named ${quotedName(name)}`;
+    return [{ code: REASON.kitNumbered, subjects: [], detail }];
   }
 
   private async storedKit(id: string): Promise<{ kit: KitIndexEntry; bytes: Uint8Array }> {

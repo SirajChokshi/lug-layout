@@ -1421,17 +1421,14 @@ export class PlanService implements IPlanService {
 
   addNextTable(planId: string): string | null {
     const plan = this.regionOf(planId);
-    const rect = plan && nextTableRect(plan);
+    if (!plan) return null;
+    const last = plan.footprint.tables.at(-1);
+    const type = last
+      ? this.types.find((t) => t.id === last.typeId)
+      : (this.types.find((t) => t.owned > 0) ?? this.types[0]);
+    const rect = nextTableRect(plan, type && { width: type.widthMm, depth: type.depthMm });
     if (!rect) return null;
-    this.editRegion(
-      planId,
-      (region) => {
-        const typeId = region.footprint.tables.at(-1)?.typeId;
-        const type = typeId === undefined ? undefined : this.types.find((t) => t.id === typeId);
-        return withDrawnTable(region, rect, type, this.grow).region;
-      },
-      true,
-    );
+    this.editRegion(planId, (region) => withDrawnTable(region, rect, type, this.grow).region, true);
     return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? null;
   }
 

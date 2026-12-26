@@ -36,7 +36,7 @@ import {
   type Material,
   type Sphere,
 } from "three/webgpu";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type {
   ChunkInstances,
   ChunkTier,
@@ -83,6 +83,9 @@ import { edgeIdOf } from "./edge-ids.ts";
 import { FINISH_LOOKS } from "./finish-looks.ts";
 import { STUD_COLOR_INDEX_SHIFT, studBasisIndexOf } from "./instance-page.ts";
 import { ChunkCullingPipeline } from "./chunk-culling.ts";
+import type { VehicleGroup } from "./drawn-parts.ts";
+import type { StillShadowNode } from "./still-shadow-node.ts";
+import type { LookPipeline } from "./look-pipeline.ts";
 import { ColorIndexedMesh } from "./plastic-materials.ts";
 import { KEPT_GENERATIONS } from "./retired-rows.ts";
 import { STUD_BASIS_FLOATS, type StudBasisTable } from "./stud-basis-table.ts";
@@ -346,6 +349,7 @@ it("swaps meshes, far studs and far model meshes while chunks, a vehicle, a ghos
 
 function frameDrawn(backend: ThreeSceneBackend): void {
   backend["changed"] = false;
+  backend["liveChanged"] = false;
 }
 
 function trackEnd(xLdu: number, zLdu = 0): TrackEndMarker {
@@ -919,6 +923,88 @@ it.each<ViewKind>(["3D view", "2D plan"])(
     });
   },
 );
+
+interface FrameAsked {
+  readonly stillChanged: boolean;
+  readonly keepsStill: boolean;
+}
+
+function framesAsked(backend: ThreeSceneBackend): () => FrameAsked[] {
+  const asked: FrameAsked[] = [];
+  backend["renderer"] = {
+    ...stubRenderer(),
+    domElement: { width: VIEW_WIDTH_PX, height: VIEW_HEIGHT_PX },
+    setSize: () => undefined,
+  } as unknown as WebGPURenderer;
+  backend["pipeline"] = {
+    resize: () => undefined,
+    render: (stillChanged: boolean, keepsStill: boolean) =>
+      asked.push({ stillChanged, keepsStill }),
+  } as unknown as LookPipeline;
+  return () => {
+    backend.renderFrame(frameStats());
+    return asked.splice(0);
+  };
+}
+
+const LIVE_CHANGES: ReadonlyArray<readonly [string, (backend: ThreeSceneBackend) => void]> = [
+  ["the hover box", (backend) => backend.setHoverBoxes([worldBox(20, 0, 20)])],
+  ["the selection", (backend) => backend.setSelectionBoxes([worldBox(20, 0, 20)])],
+  ["an issue's box", (backend) => backend.setIssueBoxes([worldBox(20, 0, 20)])],
+  ["where the ghost is", (backend) => backend.placeGhost(80, 0, 0, 1)],
+  ["which model the ghost shows", (backend) => backend.setGhost(chunkOf(0))],
+  [
+    "the ghost's verdict",
+    (backend) => backend.setGhostVerdict({ tone: "fits", hit: null, blockers: [], precise: true }),
+  ],
+  ["the track ends", (backend) => backend.setTrackEnds([trackEnd(40)])],
+  ["a guide", (backend) => backend.setGuides([ruler(20, 20)])],
+  ["a note's shapes", (backend) => backend.setNoteShapes({ y: 8, areas: [], paths: [] })],
+];
+
+const STILL_CHANGES: ReadonlyArray<readonly [string, (backend: ThreeSceneBackend) => void]> = [
+  ["a chunk", (backend) => backend.setChunk(1, chunkOf(1))],
+  ["a train car's pose", (backend) => backend.setVehiclePose(1, 40, 8, 0, 0)],
+  ["the road joins", (backend) => backend.setMarkers([edgeMarker(40)])],
+  ["the table", (backend) => backend.setGround(null)],
+  ["the camera", (backend) => viewDownOn(backend, 40)],
+  ["the canvas size", (backend) => backend.resize(VIEW_WIDTH_PX * 2, VIEW_HEIGHT_PX)],
+];
+
+it.each([
+  ...LIVE_CHANGES.map(([what, change]) => ({ what, change, stillChanged: false })),
+  ...STILL_CHANGES.map(([what, change]) => ({ what, change, stillChanged: true })),
+])(
+  "asks for a frame when $what changed, redrawing the still scene in it: $stillChanged",
+  ({ change, stillChanged }) => {
+    const backend = laidOut("3D view");
+    backend.setVehicle(1, chunkOf(0));
+    markedUp(backend);
+    const nextFrame = framesAsked(backend);
+    nextFrame();
+    nextFrame();
+
+    change(backend);
+
+    expect(backend.needsFrame()).toBe(true);
+    expect(nextFrame()).toEqual([{ stillChanged, keepsStill: false }]);
+    expect(backend.needsFrame()).toBe(false);
+  },
+);
+
+it("keeps the still scene in the first frame drawn after the view stops moving", () => {
+  const backend = laidOut("3D view");
+  const nextFrame = framesAsked(backend);
+  nextFrame();
+  nextFrame();
+  const kept: boolean[] = [];
+  for (const x of [40, 80, 80, 80]) {
+    viewDownOn(backend, x);
+    kept.push(...nextFrame().map(({ keepsStill }) => keepsStill));
+  }
+
+  expect(kept).toEqual([false, false, true, false]);
+});
 
 interface DrawnOrder {
   readonly pass: number;
@@ -1805,8 +1891,10 @@ function containerContents(backend: ThreeSceneBackend): Array<Array<number | str
   for (const [id, record] of vehicles) labels.set(record.group, `vehicle ${id}`);
   if (ghost) labels.set(ghost, "ghost");
   const overlayRoot: Object3D = backend["overlayRoot"];
+  const liveRoot: Object3D = backend["liveRoot"];
   return scene.children
     .flatMap((child) => (child === overlayRoot ? overlayRoot.children : [child]))
+    .flatMap((child) => (child === liveRoot ? liveRoot.children : [child]))
     .map((container) =>
       container.children.map((child) => labels.get(child) ?? `at x ${child.position.x}`),
     );
@@ -2573,7 +2661,15 @@ const TOWN_CHUNKS = [
 ] as const;
 const TOWN_VIEW = [1_600, 6_000, 9_000, 1_600, 0, 640] as const;
 
-it("redraws the shadow map only when what casts, a tier or the fitted area changes, and never for a view move inside its fit", () => {
+function stopClock(): void {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+it("redraws the shadow map only when what casts, a tier, the render origin or the fitted area changes, and never for a view move inside its fit", () => {
+  stopClock();
   const shadowed = shadowedBackend(TOWN_CHUNKS);
   const { backend } = shadowed;
   showView(backend, ...TOWN_VIEW);
@@ -2590,19 +2686,195 @@ it("redraws the shadow map only when what casts, a tier or the fitted area chang
   const vehicleStill = shadowMapRedrawn(shadowed);
   showView(backend, 1_600, 60_000, 90_000, 1_600, 0, 640);
   const zoomedOut = shadowMapRedrawn(shadowed);
+  const zoomedOutAtRest = shadowMapRedrawn(shadowed);
   backend.setShadows(false);
   backend.setVehiclePose(0, 660, 0, 320, 0);
   const turnedOff = shadowMapRedrawn(shadowed);
+  backend.setShadows(true);
+  const turnedOn = shadowMapRedrawn(shadowed);
+  backend.setShadows(false);
+  const turnedOffAgain = shadowMapRedrawn(shadowed);
+  backend.setShadows(true);
+  const turnedOnUnchanged = shadowMapRedrawn(shadowed);
 
-  expect({ opened, orbited, still, placed, vehicle, vehicleStill, zoomedOut, turnedOff }).toEqual({
+  expect({
+    opened,
+    orbited,
+    still,
+    placed,
+    vehicle,
+    vehicleStill,
+    zoomedOut,
+    zoomedOutAtRest,
+    turnedOff,
+    turnedOn,
+    turnedOffAgain,
+    turnedOnUnchanged,
+  }).toEqual({
     opened: true,
     orbited: false,
     still: false,
     placed: true,
     vehicle: true,
     vehicleStill: false,
-    zoomedOut: true,
+    zoomedOut: false,
+    zoomedOutAtRest: true,
     turnedOff: false,
+    turnedOn: true,
+    turnedOffAgain: false,
+    turnedOnUnchanged: false,
+  });
+});
+
+interface ShadowDraw {
+  readonly stillAgain: boolean;
+  readonly movingVehicles: ReadonlyArray<number>;
+}
+
+it("draws again only the shadows of vehicles that move, and the still casters again only when one of them changes, starts moving or has stopped by the next such change", () => {
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend } = shadowed;
+  const vehicles: Map<number, { group: VehicleGroup }> = backend["vehicles"];
+  const drawNext = vi.spyOn<StillShadowNode, "drawNext">(backend["sunShadow"], "drawNext");
+  const drawn = (): ShadowDraw | null => {
+    drawNext.mockClear();
+    if (!shadowMapRedrawn(shadowed)) return null;
+    const [stillAgain = false, vehiclesMove = false] = drawNext.mock.lastCall ?? [];
+    const movingVehicles = [...vehicles].flatMap(([id, { group }]) => (group.moves ? [id] : []));
+    if (vehiclesMove !== movingVehicles.length > 0) throw new Error("moving vehicles miscounted");
+    return { stillAgain, movingVehicles };
+  };
+  const place = (vehicle: number, x: number) => backend.setVehiclePose(vehicle, x, 0, 320, 0);
+  const addVehicle = (vehicle: number, x: number) => {
+    backend.setVehicle(vehicle, chunkOf(0));
+    place(vehicle, x);
+  };
+  showView(backend, ...TOWN_VIEW);
+  addVehicle(0, 100);
+  addVehicle(1, 900);
+  drawn();
+  backend.setChunk(9, { ...chunkOf(0), originX: 2 * CHUNK_LDU, originZ: CHUNK_LDU });
+  const placed = drawn();
+  place(0, 110);
+  const sets = drawn();
+  place(0, 120);
+  const runs = drawn();
+  const waits = drawn();
+  place(0, 130);
+  place(1, 910);
+  const bothRun = drawn();
+  place(0, 140);
+  const secondStops = drawn();
+  backend.deleteVehicle(1);
+  const secondLeaves = drawn();
+  place(0, 150);
+  backend.setChunk(9, { ...chunkOf(0), originX: 3 * CHUNK_LDU, originZ: CHUNK_LDU });
+  const placedMeanwhile = drawn();
+  backend.deleteChunk(9);
+  const placedAtRest = drawn();
+
+  expect({
+    placed,
+    sets,
+    runs,
+    waits,
+    bothRun,
+    secondStops,
+    secondLeaves,
+    placedMeanwhile,
+    placedAtRest,
+  }).toEqual({
+    placed: { stillAgain: true, movingVehicles: [] },
+    sets: { stillAgain: true, movingVehicles: [0] },
+    runs: { stillAgain: false, movingVehicles: [0] },
+    waits: null,
+    bothRun: { stillAgain: true, movingVehicles: [0, 1] },
+    secondStops: { stillAgain: false, movingVehicles: [0, 1] },
+    secondLeaves: { stillAgain: false, movingVehicles: [0] },
+    placedMeanwhile: { stillAgain: true, movingVehicles: [0] },
+    placedAtRest: { stillAgain: true, movingVehicles: [] },
+  });
+});
+
+const LEAST_VISIBLE_TEXELS = 1e-3;
+const SHADOW_CASTERS_AT = [
+  [0, 0, 0],
+  [CHUNK_LDU, 24, 0],
+  [4 * CHUNK_LDU, 100, 2 * CHUNK_LDU],
+] as const;
+
+function shadowMapPositions({ backend, sun }: ShadowedBackend): ReadonlyArray<number> {
+  const renderOriginX: number = backend["renderOriginX"];
+  const renderOriginZ: number = backend["renderOriginZ"];
+  return SHADOW_CASTERS_AT.flatMap(([x, y, z]) => [
+    ...new Vector3(x - renderOriginX, y, z - renderOriginZ).applyMatrix4(sun.shadow.matrix),
+  ]);
+}
+
+it("keeps the shadow map in place while a pan carries the render origin along, and redraws it once the view rests", () => {
+  stopClock();
+  const shadowed = shadowedBackend(TOWN_CHUNKS);
+  const { backend, sun } = shadowed;
+  backend.setVehicle(0, chunkOf(0));
+  showView(backend, ...TOWN_VIEW);
+  drawUntilRest(backend);
+  sun.shadow.updateMatrices(sun);
+  sun.shadow.needsUpdate = false;
+  const drawnAt = shadowMapPositions(shadowed);
+  const [eyeX, eyeY, eyeZ, atX, atY, atZ] = TOWN_VIEW;
+  const panFrame = (alongX: number) => {
+    showView(backend, eyeX + alongX, eyeY, eyeZ, atX + alongX, atY, atZ);
+    const redrawn = shadowMapRedrawn(shadowed);
+    const driftTexels = shadowMapPositions(shadowed).map(
+      (position, axis) => Math.abs(position - (drawnAt[axis] ?? 0)) * sun.shadow.mapSize.x,
+    );
+    return { redrawn, drifted: Math.max(...driftTexels) > LEAST_VISIBLE_TEXELS };
+  };
+  const rebasesBefore = backend.rebaseLog().length;
+  const panned = [1, 4, 9, 10].map((chunks) => panFrame(chunks * CHUNK_LDU));
+
+  expect(backend.rebaseLog().length).toBe(rebasesBefore + 1);
+  expect(panned).toEqual(panned.map(() => ({ redrawn: false, drifted: false })));
+  expect(backend.needsFrame()).toBe(true);
+  expect(shadowMapRedrawn(shadowed)).toBe(true);
+  expect(shadowMapRedrawn(shadowed)).toBe(false);
+});
+
+const NEAR_EYE_HEIGHT_LDU = 800;
+const MID_EYE_HEIGHT_LDU = 3_000;
+const FAR_TIER_EYE_HEIGHT_LDU = 12_000;
+
+it("draws a chunk's new tier into the shadow map on the first frame the view rests, which it asks for, but at once when the chunk leaves the far tier", () => {
+  const shadowed = shadowedBackend([[0, 0]]);
+  const { backend } = shadowed;
+  backend.setFarStuds([]);
+  const frameFrom = (eyeHeight: number) => {
+    showView(backend, 320, eyeHeight, 321, 320, 0, 320);
+    return restingFrame();
+  };
+  const restingFrame = () => {
+    const redrawn = shadowMapRedrawn(shadowed);
+    return { redrawn, asksForAnother: backend.needsFrame() };
+  };
+  frameFrom(NEAR_EYE_HEIGHT_LDU);
+  restingFrame();
+
+  expect({
+    toMid: frameFrom(MID_EYE_HEIGHT_LDU),
+    backToNear: frameFrom(NEAR_EYE_HEIGHT_LDU),
+    toFar: frameFrom(FAR_TIER_EYE_HEIGHT_LDU),
+    rested: restingFrame(),
+    restedAgain: restingFrame(),
+    leavingFar: frameFrom(MID_EYE_HEIGHT_LDU),
+    restedAtMid: restingFrame(),
+  }).toEqual({
+    toMid: { redrawn: false, asksForAnother: true },
+    backToNear: { redrawn: false, asksForAnother: true },
+    toFar: { redrawn: false, asksForAnother: true },
+    rested: { redrawn: true, asksForAnother: false },
+    restedAgain: { redrawn: false, asksForAnother: false },
+    leavingFar: { redrawn: true, asksForAnother: true },
+    restedAtMid: { redrawn: false, asksForAnother: false },
   });
 });
 
@@ -2673,6 +2945,34 @@ function partsOutsideShadowCamera(
   return outside;
 }
 
+const STREET_VIEW = [1_500, 900, 1_400, 1_550, 0, 600] as const;
+
+function shadowArea({ sun }: ShadowedBackend): ReadonlyArray<number> {
+  const { left, right, bottom, top, near, far } = sun.shadow.camera;
+  return [left, right, bottom, top, near, far, ...sun.position, ...sun.target.position];
+}
+
+it("draws the shadow map once when shadows come back on after the view moved, over the same area as if they had stayed on", () => {
+  const [keptOn, turnedBackOn] = [shadowedBackend(TOWN_CHUNKS), shadowedBackend(TOWN_CHUNKS)];
+  for (const { backend } of [keptOn, turnedBackOn]) {
+    showView(backend, ...TOWN_VIEW);
+    drawUntilRest(backend);
+  }
+  const openedArea = shadowArea(keptOn);
+  turnedBackOn.backend.setShadows(false);
+  for (const { backend } of [keptOn, turnedBackOn]) {
+    showView(backend, ...STREET_VIEW);
+    drawUntilRest(backend);
+  }
+  turnedBackOn.sun.shadow.needsUpdate = false;
+  turnedBackOn.backend.setShadows(true);
+
+  expect(shadowMapRedrawn(turnedBackOn)).toBe(true);
+  expect(turnedBackOn.backend.needsFrame()).toBe(false);
+  expect(shadowArea(turnedBackOn)).toEqual(shadowArea(keptOn));
+  expect(shadowArea(turnedBackOn)).not.toEqual(openedArea);
+});
+
 it.each<ShadowedScene>([
   { scene: "every chunk in view", opened: TOWN_PARTS, view: TOWN_VIEW, placedAfter: [] },
   {
@@ -2710,10 +3010,20 @@ it.each([
     software: HARDWARE,
     on: false,
   },
-])("starts with $start", ({ look, software, on }) => {
-  const { sun } = shadowedBackend(TOWN_CHUNKS, look, software);
+])("starts with $start, then hides and shows them as told", ({ look, software, on }) => {
+  const { backend, sun } = shadowedBackend(TOWN_CHUNKS, look, software);
+  const shown = () => sun.castShadow && sun.shadow.intensity > 0;
+  const shownAfter = (told: boolean) => {
+    backend.setShadows(told);
+    return shown();
+  };
 
-  expect(sun.castShadow).toBe(on);
+  expect([shown(), shownAfter(false), shownAfter(true), shownAfter(false)]).toEqual([
+    on,
+    false,
+    true,
+    false,
+  ]);
 });
 
 it.each([
@@ -3611,7 +3921,9 @@ it.each([
     const sweptRowCounts = new Set(standard.slice(2).map((drawn) => drawn.length));
 
     expect({
-      culled: cameras.map((camera) => projected(new ChunkCullingPipeline(), backend, camera)),
+      culled: cameras.map((camera) =>
+        projected(new ChunkCullingPipeline(backend["drawnParts"]), backend, camera),
+      ),
       lowViewLeavesChunksOut: lowViewChunks > 0 && lowViewChunks < CULLING_GRID * CULLING_GRID,
       sweepCrossesRows: sweptRowCounts.size > 1,
     }).toEqual({ culled: standard, lowViewLeavesChunksOut: true, sweepCrossesRows: true });
@@ -3625,6 +3937,43 @@ function overheadAt(x: number, z: number): Camera {
   camera.lookAt(x, 0, z);
   return camera;
 }
+
+it("has a train put on the track while the 2D plan is shown cast and receive shadows once the 3D view is back", () => {
+  const { backend } = shadowedBackend(TOWN_CHUNKS);
+  const stats = frameStats();
+  showView(backend, ...TOWN_VIEW, CLOSE_PLAN_HALF_HEIGHT_LDU);
+  backend.renderFrame(stats);
+  backend.setVehicle(0, chunkOf(0));
+  backend.renderFrame(stats);
+  showView(backend, ...TOWN_VIEW);
+  backend.renderFrame(stats);
+
+  const shading: boolean[][] = [];
+  backend["vehicles"].get(0)?.group.traverse((object) => {
+    if (object instanceof Mesh) shading.push([object.castShadow, object.receiveShadow]);
+  });
+  expect(shading).toEqual([[true, true]]);
+});
+
+it("keeps a vehicle's place, turn and tilt when one of its parts gets another mesh", () => {
+  const backend = untieredBackend();
+  backend.setVehicle(1, chunkOf(0));
+  backend.setVehiclePose(1, 640, 8, 320, 0.7, 0.1, 0.05);
+  const placed = () => {
+    const vehicles: Map<number, { group: Object3D }> = backend["vehicles"];
+    const group = vehicles.get(1)?.group;
+    if (!group) throw new Error("the vehicle is not placed");
+    return { group, position: group.position.toArray(), rotation: group.rotation.toArray() };
+  };
+  const before = placed();
+
+  backend.setPartMeshes([{ index: 0, level: "detailed", part: part("a", 40) }]);
+
+  const after = placed();
+  expect(after.group).not.toBe(before.group);
+  expect(after.position).toEqual(before.position);
+  expect(after.rotation).toEqual(before.rotation);
+});
 
 const OFFSET_BODY_LDU = 600;
 
@@ -3650,14 +3999,14 @@ it("draws a vehicle's rows where its pose moves and turns them, not where its mo
     return projected(pipeline, backend, overheadAt(x, z)).filter((id) => rows.has(id)).length;
   };
   const bothCullings = (x: number, z: number) => ({
-    chunkCulling: rowsDrawn(new ChunkCullingPipeline(), 2, x, z),
+    chunkCulling: rowsDrawn(new ChunkCullingPipeline(backend["drawnParts"]), 2, x, z),
     threeJs: rowsDrawn(new StandardDrawingPipeline(), 2, x, z),
   });
   const turnedBodyRows = rowsOf(2).size;
 
   expect({
-    atPose: rowsDrawn(new ChunkCullingPipeline(), 1, 2 * CHUNK_LDU, CHUNK_LDU),
-    atModelOrigin: rowsDrawn(new ChunkCullingPipeline(), 1, 0, 0),
+    atPose: rowsDrawn(new ChunkCullingPipeline(backend["drawnParts"]), 1, 2 * CHUNK_LDU, CHUNK_LDU),
+    atModelOrigin: rowsDrawn(new ChunkCullingPipeline(backend["drawnParts"]), 1, 0, 0),
     overTurnedBody: bothCullings(4 * CHUNK_LDU, CHUNK_LDU + OFFSET_BODY_LDU),
     overEmptyGround: bothCullings(4 * CHUNK_LDU + OFFSET_BODY_LDU, CHUNK_LDU),
   }).toEqual({
@@ -3665,5 +4014,290 @@ it("draws a vehicle's rows where its pose moves and turns them, not where its mo
     atModelOrigin: 0,
     overTurnedBody: { chunkCulling: turnedBodyRows, threeJs: turnedBodyRows },
     overEmptyGround: { chunkCulling: 0, threeJs: 0 },
+  });
+});
+
+const WELL_PAST_REST_MS = 1_000;
+const SEE_THROUGH_INDEX = 2;
+const PLAIN_AND_SEE_THROUGH_SRGB = Uint8Array.of(200, 0, 0, 0, 0, 200, 201, 26, 9);
+const EDGE_ID_MODULUS = 2048;
+const HELD_ITEM = 7;
+const MOST_MERGED_BYTES = 48_000_000;
+const HEAVY_TRIANGLES = 550;
+const HEAVY_PARTS = 40;
+const HEAVY_SQUARE_CHUNKS = 5;
+const HEAVY_SQUARE_VIEW_RISE = 3_000;
+const OUT_OF_SIGHT_LDU = 1_000 * CHUNK_LDU;
+
+function restingBackend(parts: ReadonlyArray<PartAsset> = [part("a", 20), part("b", 30)]) {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  const backend = new ThreeSceneBackend();
+  backend.setPalette({
+    detailed: { parts, studPrimitives: [stud()] },
+    colors: plasticColors(PLAIN_AND_SEE_THROUGH_SRGB, Uint8Array.of(OPAQUE, OPAQUE, TRANSLUCENT)),
+    ldrawColors: new Map([[RED, { srgb: 0xc80000, alpha: OPAQUE }]]),
+  });
+  backend.setFarStuds([stud()]);
+  backend.resize(VIEW_WIDTH_PX, VIEW_HEIGHT_PX);
+  backend["renderer"] = {
+    info: { reset: () => undefined, render: { drawCalls: 0, triangles: 0 } },
+    render: () => undefined,
+  } as unknown as WebGPURenderer;
+  backend.forceTier("mid");
+  return backend;
+}
+
+function handedAndSeeThroughChunk(owner = 0): ChunkInstances {
+  const placed = [...HANDED_TRANSFORMS, ...HANDED_TRANSFORMS, translatedX(IDENTITY, 240)];
+  const last = placed.length - 1;
+  const { studs } = handedChunk();
+  return {
+    originX: 0,
+    originZ: 0,
+    count: placed.length,
+    partIndex: Uint16Array.from(placed, (_, i) => (i < HANDED_TRANSFORMS.length ? 0 : 1)),
+    colorIndex: Uint16Array.from(placed, (_, i) => (i === last ? SEE_THROUGH_INDEX : i % 2)),
+    matrices: Float32Array.from(placed.flat()),
+    owners: new Uint32Array(placed.length).fill(owner),
+    studs,
+    studOwners: new Uint32Array(studs.count).fill(owner),
+  };
+}
+
+function rest(backend: ThreeSceneBackend): void {
+  backend.renderFrame(frameStats());
+  vi.advanceTimersByTime(WELL_PAST_REST_MS);
+  backend.renderFrame(frameStats());
+}
+
+function shownMeshes(group: Object3D): Mesh[] {
+  return group.children.filter((child) => child instanceof Mesh).filter(({ visible }) => visible);
+}
+
+function chunkMeshes(backend: ThreeSceneBackend): Mesh[] {
+  return shownMeshes(placedRecord(backend).group);
+}
+
+function isMergedMesh(object: Object3D): boolean {
+  return object instanceof Mesh && !(object instanceof InstancedMesh || object instanceof StudMesh);
+}
+
+function mergedMeshes(backend: ThreeSceneBackend): Mesh[] {
+  const chunks: Map<number, PlacedRecord> = backend["chunks"];
+  return Array.from(chunks.values())
+    .flatMap(({ group }) => shownMeshes(group))
+    .filter(isMergedMesh);
+}
+
+function outlineIdText(edgeId: number, instance: number): string {
+  const slotOffset = edgeId % EDGE_ID_MODULUS;
+  return `${Math.floor(edgeId / EDGE_ID_MODULUS)}/${(instance + slotOffset) % EDGE_ID_MODULUS}`;
+}
+
+function vectorText(vector: Vector3): string {
+  return vector
+    .toArray()
+    .map((value) => (Math.round(value * 1e4) / 1e4 + 0).toString())
+    .join(" ");
+}
+
+function cornersText(
+  geometry: BufferGeometry,
+  matrix: Matrix4,
+  lookOf: (vertex: number) => string,
+): string[] {
+  const { index } = geometry;
+  if (!index) throw new Error("drawn geometry has no index");
+  const positions = geometry.getAttribute("position");
+  const normals = geometry.getAttribute("normal");
+  const normalMatrix = new Matrix3().getNormalMatrix(matrix);
+  const corners = Array.from({ length: index.count }, (_, c) => {
+    const vertex = index.getX(c);
+    const at = new Vector3().fromBufferAttribute(positions, vertex).applyMatrix4(matrix);
+    const normal = new Vector3()
+      .fromBufferAttribute(normals, vertex)
+      .applyNormalMatrix(normalMatrix);
+    return `${vectorText(at)} facing ${vectorText(normal)} ${lookOf(vertex)}`;
+  });
+  return Array.from({ length: corners.length / 3 }, (_, t) =>
+    corners.slice(t * 3, t * 3 + 3).join(", "),
+  );
+}
+
+function drawnPartTriangles(backend: ThreeSceneBackend): string[] {
+  return chunkMeshes(backend)
+    .flatMap((mesh) => {
+      if (mesh instanceof StudMesh) return [];
+      if (mesh instanceof ColorIndexedMesh) {
+        return Array.from({ length: mesh.count }, (_, i) => {
+          const matrix = new Matrix4().fromArray(mesh.instanceMatrix.array, i * 16);
+          const look = `colour ${mesh.instanceColorIndex.getX(i)} id ${outlineIdText(edgeIdOf(mesh), i)}`;
+          return cornersText(mesh.geometry, matrix, () => look);
+        }).flat();
+      }
+      const looks = mesh.geometry.getAttribute("mergedColorAndEdge");
+      return cornersText(
+        mesh.geometry,
+        new Matrix4(),
+        (vertex) => `colour ${looks.getX(vertex)} id ${outlineIdText(looks.getY(vertex), 0)}`,
+      );
+    })
+    .toSorted();
+}
+
+function drawnKinds(backend: ThreeSceneBackend) {
+  const meshes = chunkMeshes(backend);
+  const rows = meshes.filter((mesh) => mesh instanceof ColorIndexedMesh);
+  return {
+    merged: mergedMeshes(backend).length,
+    plainRows: rows.filter((mesh) => !materialOf(mesh).transparent).length,
+    seeThroughRows: rows.filter((mesh) => materialOf(mesh).transparent).length,
+    studRows: meshes.filter((mesh) => mesh instanceof StudMesh).length,
+  };
+}
+
+function heavyPart(id: string): PartAsset {
+  const vertices = Array.from({ length: HEAVY_TRIANGLES * 3 }, (_, v) => v);
+  return {
+    ...part(id, 20),
+    mesh: {
+      positions: Float32Array.from(vertices.flatMap((v) => [v % 20, (v * 7) % 20, (v * 3) % 20])),
+      normals: Float32Array.from(vertices.flatMap(() => [0, 0, 1])),
+      groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.from(vertices) }],
+    },
+  };
+}
+
+function geometryBytes(geometry: BufferGeometry): number {
+  const attributes = [geometry.getAttribute("position"), geometry.getAttribute("normal")];
+  return [geometry.index, ...attributes, geometry.getAttribute("mergedColorAndEdge")].reduce(
+    (bytes, attribute) => bytes + (attribute?.array.byteLength ?? 0),
+    0,
+  );
+}
+
+describe("a mid chunk whose rows have rested", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("draws its plain parts as one mesh with the same triangles, facing, colours and outline ids, mirrored or not, and leaves its see-through parts and studs in their own rows", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, handedAndSeeThroughChunk());
+    backend.renderFrame(frameStats());
+    const before = { kinds: drawnKinds(backend), triangles: drawnPartTriangles(backend) };
+
+    rest(backend);
+
+    expect(before.kinds.plainRows).toBeGreaterThan(1);
+    expect(drawnKinds(backend)).toEqual({ ...before.kinds, merged: 1, plainRows: 0 });
+    expect(drawnPartTriangles(backend)).toEqual(before.triangles);
+  });
+
+  it("asks for no frame until its rows have rested, and for none once they are merged", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, handedAndSeeThroughChunk());
+    drawUntilRest(backend);
+    const waiting = backend.needsFrame();
+    vi.advanceTimersByTime(WELL_PAST_REST_MS);
+    const rested = backend.needsFrame();
+    drawUntilRest(backend);
+
+    expect({ waiting, rested, after: backend.needsFrame(), ...drawnKinds(backend) }).toMatchObject({
+      waiting: false,
+      rested: true,
+      after: false,
+      merged: 1,
+    });
+  });
+
+  it.each<{ readonly how: string; readonly change: (backend: ThreeSceneBackend) => void }>([
+    {
+      how: "is edited",
+      change: (backend) => backend.setChunk(1, handedChunk(HANDED_REBUILD_SHIFT_LDU)),
+    },
+    { how: "is drawn near", change: (backend) => backend.forceTier("near") },
+    { how: "is drawn far", change: (backend) => backend.forceTier("far") },
+    {
+      how: "holds an item with a part still loading",
+      change: (backend) => backend.expectMesh(1, "far"),
+    },
+    {
+      how: "gets another mesh for one of its parts",
+      change: (backend) => backend.setPartMeshes([{ index: 0, level: "far", part: part("a", 40) }]),
+    },
+  ])("draws row by row again as soon as it $how", ({ change }) => {
+    const rested = restingBackend();
+    rested.setChunk(1, handedAndSeeThroughChunk(HELD_ITEM));
+    rest(rested);
+    const merged = mergedMeshes(rested).length;
+    change(rested);
+    const neverRested = restingBackend();
+    neverRested.setChunk(1, handedAndSeeThroughChunk(HELD_ITEM));
+    neverRested.renderFrame(frameStats());
+    change(neverRested);
+
+    expect(merged).toBe(1);
+    expect(chunkMeshes(rested).map(chunkRowText)).toEqual(
+      chunkMeshes(neverRested).map(chunkRowText),
+    );
+  });
+
+  it("draws its merged mesh again on returning to mid, and disposes it once when the chunk is removed", () => {
+    const backend = restingBackend();
+    backend.setChunk(1, handedAndSeeThroughChunk());
+    rest(backend);
+    const [merged] = mergedMeshes(backend);
+    if (!merged) throw new Error("the chunk wasn't merged");
+    const disposed = vi.fn<() => void>();
+    merged.geometry.addEventListener("dispose", disposed);
+    backend.forceTier("near");
+    backend.forceTier("mid");
+    const returned = mergedMeshes(backend);
+    const keptWhileAway = disposed.mock.calls.length;
+
+    backend.deleteChunk(1);
+
+    expect({
+      same: returned.length === 1 && returned[0] === merged,
+      keptWhileAway,
+      disposed: disposed.mock.calls.length,
+      left: mergedMeshes(backend).length,
+    }).toEqual({ same: true, keptWhileAway: 0, disposed: 1, left: 0 });
+  });
+
+  it("keeps merged meshes within their memory budget however many chunks rest, taking room for the chunks in view from those that have left mid", () => {
+    const parts = Array.from({ length: HEAVY_PARTS }, (_, i) => heavyPart(`heavy ${i}`));
+    const backend = restingBackend(parts);
+    backend.forceTier(null);
+    const everyPart = chunkWith(parts.map((_, i) => ({ part: i })));
+    const mergedInView = (squareX: number) => {
+      const x = squareX + (HEAVY_SQUARE_CHUNKS * CHUNK_LDU) / 2;
+      showView(backend, x, HEAVY_SQUARE_VIEW_RISE, x - squareX, x, 0, x - squareX + 1);
+      rest(backend);
+      const chunks: Map<number, PlacedRecord> = backend["chunks"];
+      const held = Array.from(chunks.values()).flatMap(({ group }) =>
+        group.children.filter((child): child is Mesh => isMergedMesh(child)),
+      );
+      return {
+        shown: mergedMeshes(backend).length,
+        bytes: held.reduce((sum, { geometry }) => sum + geometryBytes(geometry), 0),
+      };
+    };
+    for (let i = 0; i < HEAVY_SQUARE_CHUNKS ** 2; i++) {
+      const originX = (i % HEAVY_SQUARE_CHUNKS) * CHUNK_LDU;
+      const originZ = Math.floor(i / HEAVY_SQUARE_CHUNKS) * CHUNK_LDU;
+      backend.setChunk(2 * i, { ...everyPart, originX, originZ });
+      backend.setChunk(2 * i + 1, { ...everyPart, originX: originX + OUT_OF_SIGHT_LDU, originZ });
+    }
+
+    const first = mergedInView(0);
+    const second = mergedInView(OUT_OF_SIGHT_LDU);
+
+    expect(first.shown).toBeLessThan(HEAVY_SQUARE_CHUNKS ** 2);
+    expect(first.bytes).toBeGreaterThan(MOST_MERGED_BYTES / 2);
+    expect(first.bytes).toBeLessThanOrEqual(MOST_MERGED_BYTES);
+    expect(second.shown).toBe(first.shown);
+    expect(second.bytes).toBeLessThanOrEqual(MOST_MERGED_BYTES);
   });
 });

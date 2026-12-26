@@ -798,6 +798,17 @@ interface StudLayer {
   readonly size: number[];
 }
 
+interface StudLayerBand {
+  layers: ReadonlyArray<StudLayer>;
+  readonly groups: Map<string, StudLayer>;
+  readonly entries: TrackPlacement[];
+  surfaces: Float64Array;
+  bottoms: Float64Array;
+  tops: Float64Array;
+  readonly support: TrackSupport | null;
+  readonly pieces: ReadonlyArray<TrackPiece>;
+}
+
 function ringsInLdu(rings: ReadonlyArray<ReadonlyArray<PlanPoint>>): Float64Array[] {
   return rings.map((ring) =>
     Float64Array.from(
@@ -2228,9 +2239,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private readonly framedSurfaceOf = new WeakMap<TrackPlacement, FramedSurface>();
   private readonly exactSkipped = new OwnerList();
   private readonly studSetOf = new WeakMap<TrackPlacement, CachedStudSet>();
-  private readonly studLayerBands = new BandTable<ReadonlyArray<StudLayer>>();
-  private studLayerSurfaces: Float64Array | null = null;
-  private studLayerSupport: TrackSupport | null = null;
+  private readonly studLayerBands = new BandTable<StudLayerBand>();
   private studPoints = new Float64Array(0);
   private readonly studExcused = new OwnerList();
   private readonly studSkipped = new OwnerList();
@@ -3004,6 +3013,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   pieceParts(): ReadonlyArray<KitPart> {
     return [...this.byCatalogIndex.values()];
+  }
+
+  laidPieceParts(): ReadonlyArray<KitPart> {
+    const laid = new Set<number>();
+    for (let p = 0; p < this.layout.count; p++) laid.add(this.layout.piece(p));
+    return this.pieceParts().filter((kit) => laid.has(kit.catalogIndex));
   }
 
   pieceByIndex(catalogIndex: number): KitPart {
@@ -5392,23 +5407,49 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private studLayers(lowPlates: number, highPlates: number): ReadonlyArray<StudLayer> {
-    if (this.studLayerSurfaces !== this.spanSurface || this.studLayerSupport !== this.support) {
-      this.studLayerBands.clear();
-      this.studLayerSurfaces = this.spanSurface;
-      this.studLayerSupport = this.support;
+    let band = this.studLayerBands.get(lowPlates, highPlates);
+    if (band && band.support === this.support && band.pieces === this.pieces) {
+      if (band.surfaces === this.spanSurface) return band.layers;
+    } else {
+      band = {
+        layers: [],
+        groups: new Map(),
+        entries: [],
+        surfaces: this.spanSurface,
+        bottoms: this.spanBottom,
+        tops: this.spanTop,
+        support: this.support,
+        pieces: this.pieces,
+      };
+      this.studLayerBands.set(lowPlates, highPlates, band);
     }
-    const known = this.studLayerBands.get(lowPlates, highPlates);
-    if (known) return known;
+    const kept = this.keptStudPieces(band);
+    const groups = band.groups;
+    for (const [group, layer] of groups) {
+      let studs = layer.placement.length;
+      while (studs > 0 && (layer.placement[studs - 1] ?? 0) >= kept) studs--;
+      if (studs === 0) groups.delete(group);
+      if (studs === 0 || studs === layer.placement.length) continue;
+      layer.clearance.truncate(studs);
+      layer.placement.length = studs;
+      layer.x16.length = studs;
+      layer.z16.length = studs;
+      layer.shape.length = studs;
+      layer.code.length = studs;
+      layer.size.length = studs;
+    }
     const spanBottomLdu = this.bands.bandBottomLdu(lowPlates);
     const spanTopLdu = this.bands.bandTopLdu(highPlates);
-    const groups = new Map<string, StudLayer>();
-    for (let p = 0; p < this.combined.count; p++) {
+    const laid = this.combined.count;
+    band.entries.length = Math.min(band.entries.length, kept);
+    for (let p = kept; p < laid; p++) {
+      const entry = this.placements.at(p);
+      band.entries.push(entry);
       const surfaceLdu = this.spanSurface[p] ?? Number.NaN;
       if (Number.isNaN(surfaceLdu)) continue;
       if ((this.spanBottom[p] ?? 0) >= spanTopLdu || spanBottomLdu >= (this.spanTop[p] ?? 0)) {
         continue;
       }
-      const entry = this.placements.at(p);
       const studs = this.support?.surfaceStuds(entry.piece);
       const piece = this.pieces[entry.piece];
       if (!studs || !piece) continue;
@@ -5459,9 +5500,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
         }
       }
     }
-    const layers = [...groups.values()];
-    this.studLayerBands.set(lowPlates, highPlates, layers);
-    return layers;
+    band.surfaces = this.spanSurface;
+    band.bottoms = this.spanBottom;
+    band.tops = this.spanTop;
+    band.layers = [...groups.values()];
+    return band.layers;
+  }
+
+  private keptStudPieces(band: StudLayerBand): number {
+    const count = Math.min(band.entries.length, this.combined.count);
+    let kept = 0;
+    while (
+      kept < count &&
+      band.entries[kept] === this.placements.at(kept) &&
+      Object.is(band.surfaces[kept], this.spanSurface[kept]) &&
+      band.bottoms[kept] === this.spanBottom[kept] &&
+      band.tops[kept] === this.spanTop[kept]
+    ) {
+      kept++;
+    }
+    return kept;
   }
 
   private studBlocks(

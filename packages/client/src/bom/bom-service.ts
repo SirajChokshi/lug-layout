@@ -453,13 +453,15 @@ function totalsOf(lines: ReadonlyArray<BomLine>): BomTotals {
 }
 
 function lsynthUncounted(line: LsynthLine): UncountedItem {
+  const left = line.segmentsNotCounted;
+  const segments = left === 1 ? "1 segment isn't" : `${left} segments aren't`;
   return {
     source: line.source,
     item: line.label,
     ldrawColor: line.ldrawColor,
     quantity: line.quantity,
     why: "lsynth",
-    reason: `LSynth hose or string, listed once rather than per segment: its ${line.segmentsNotCounted} segments aren't counted`,
+    reason: `LSynth hose or string, listed once rather than per segment: its ${segments} counted`,
   };
 }
 
