@@ -1409,6 +1409,33 @@ it("a failure after the editor is ready says it stopped and to reload, not that 
   });
 }, 120_000);
 
+it("says the editor stopped and to reload on the first frame after the layout engine traps, with nothing held", async () => {
+  const instance = await WebAssembly.instantiate(
+    await WebAssembly.compile(await engineModuleBytes("layout")),
+    LAYOUT_IMPORTS,
+  );
+  const engine = layoutExportsOf(instance);
+  const kernel = new LayoutKernel(engine);
+  const { editor, frame } = await startEditor(
+    [PLACEABLE_SET],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => bound.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({ load: async () => kernel }),
+  );
+  await frame();
+  expect(editor.snapshot().status).toBe("ready");
+
+  expect(() => engine.brr_layout_words(0xffff_ffff)).toThrow(WebAssembly.RuntimeError);
+  await frame();
+
+  const { title, detail } = toolHints(editor.snapshot());
+  expect({ status: editor.snapshot().status, title, detail }).toEqual({
+    status: "stopped",
+    title: "The editor stopped: reload the page to reopen the world from its last save",
+    detail: "Error: the layout engine stopped",
+  });
+}, 120_000);
+
 it("starts with a set the bake found no seat for, leaving it out of the catalog and reporting it as skipped", async () => {
   const { editor } = await startEditor(
     [PLACEABLE_SET, STUDLESS_SET],
