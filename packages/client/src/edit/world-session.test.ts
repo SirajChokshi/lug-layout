@@ -1145,6 +1145,38 @@ describe("unsaved edits after a failed save", () => {
     expect(session.view().world?.name).toBe("Other");
   });
 
+  it("reads a world's versions once when it opens, and says so when they can't be read", async () => {
+    const versions = { reads: 0, fail: false };
+    const readVersions = (stored: IWorldRepository) => async (id: string) => {
+      versions.reads++;
+      if (versions.fail) throw new Error("the versions can't be read");
+      return stored.versions(id);
+    };
+    const { session } = await sessionOnIndexedDb({
+      storage: (stored) =>
+        new Proxy(stored, {
+          get: (target, key, receiver) =>
+            key === "versions" ? readVersions(target) : Reflect.get(target, key, receiver),
+        }),
+    });
+    const first = session.view().world?.id ?? "";
+    await session.newWorld("Other");
+    versions.reads = 0;
+    const opened = await session.openWorld(first);
+    const readsToOpen = versions.reads;
+    versions.fail = true;
+    const other = session.view().worlds.find((world) => world.name === "Other")?.id ?? "";
+    await session.openWorld(other);
+
+    expect({ opened, readsToOpen, told: session.view().storageWarnings }).toEqual({
+      opened: true,
+      readsToOpen: 1,
+      told: [
+        "The saved versions of Other can't be read here (the versions can't be read). The layout itself opened and is saved as usual.",
+      ],
+    });
+  });
+
   it("refuses to discard when the browser cleared the saved copy and storing it again failed, and keeps the tab's world", async () => {
     const origin = new IDBFactory();
     const disk = { full: false };
