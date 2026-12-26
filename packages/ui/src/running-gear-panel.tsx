@@ -8,7 +8,7 @@ import {
   type IRunningGear,
   type RunningGearSource,
 } from "@brr/client";
-import { memo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 const GROUP_FILLS = ["#f2a541", "#4a90d9", "#5cb85c", "#b06ab3"];
 const BODY_FILL = "#c9ced6";
@@ -181,6 +181,7 @@ function NumberField({
   readonly onChange: (value: number) => void;
 }) {
   const [typing, setTyping] = useState<string | null>(null);
+  const before = useRef(value);
   return (
     <label className="gear-field">
       {label}
@@ -188,8 +189,14 @@ function NumberField({
         type="number"
         step="any"
         value={typing ?? exactLduText(value)}
-        onFocus={() => setTyping(exactLduText(value))}
-        onBlur={() => setTyping(null)}
+        onFocus={() => {
+          before.current = value;
+          setTyping(exactLduText(value));
+        }}
+        onBlur={() => {
+          if (typing?.trim() === "") onChange(before.current);
+          setTyping(null);
+        }}
         onChange={(event) => {
           const text = event.target.value;
           setTyping(text);
