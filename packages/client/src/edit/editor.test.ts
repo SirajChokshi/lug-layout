@@ -13888,7 +13888,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   const sign = unbuiltYardPiece("sign.ldr", UNBUILT_YARD_EMPTY);
   const lamp = unbuiltYardPiece("lamp.ldr", UNBUILT_YARD_EMPTY);
   const expectedGaps = {
-    planFile: planLeavesOut("2 layout pieces that couldn't be placed"),
+    planFile: planRecordsMissing("2 layout pieces that couldn't be placed"),
     plan: [
       unbuiltYardPlanRow("lamp.ldr", UNBUILT_YARD_EMPTY),
       unbuiltYardPlanRow("sign.ldr", UNBUILT_YARD_EMPTY),
@@ -13922,6 +13922,127 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     reopenedGaps: expectedGaps,
     undone: { placements: 0, partsList: [], stored: [] },
   });
+}, 240_000);
+
+function missingPlanIssues(plans: IPlanService, id: string) {
+  return plans
+    .issues(id)
+    .filter((issue) => issue.rule === "leftOut" || issue.rule === "unloaded")
+    .map((issue) => [issue.rule, issue.severity])
+    .toSorted();
+}
+
+it("keeps a custom layout's missing pieces in its plan file, shows them when the plan reopens and saves them again, while an older plan file still opens", async () => {
+  const saving = await startImportingEditor();
+  await saving.editor.importLayoutFile({
+    name: "my-unbuilt-yard.mpd",
+    bytes: await readFile(MY_UNBUILT_YARD),
+  });
+  await vi.waitFor(() => expect(saving.editor.snapshot().studChecks).toBe(0), {
+    timeout: 60_000,
+  });
+  saving.backend.aim(OPEN_TABLE_X, 0);
+  saving.editor.pointerMove(0, 0);
+  saving.editor.click(0, 0, 0);
+  saving.editor.chooseItem(null);
+  const savingPlans = saving.container.get(PLAN_SERVICE);
+  const { planId } = savingPlans.drawTable({
+    minX: OPEN_TABLE_X - 640,
+    minZ: -640,
+    maxX: OPEN_TABLE_X + 640,
+    maxZ: 640,
+  });
+  await vi.waitFor(() => expect(savingPlans.unmeasuredCount(planId)).toBe(0), {
+    timeout: 60_000,
+  });
+  const saved = await saving.editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${saving.editor.snapshot().fileError}`);
+  const repository = saving.container.get(WORLD_REPOSITORY);
+  const archive = await repository.readPlanArchive(saved.bytes);
+  if (!archive.ok) throw new Error(issueText(archive.issues));
+  const missing = archive.value.manifest.missing;
+  expect(missing?.leftOut.map(({ name }) => name).toSorted()).toEqual(["lamp.ldr", "sign.ldr"]);
+  if (!missing) throw new Error("the plan file records no missing pieces");
+
+  const room = savingPlans.regionView(planId).room;
+  const x = Math.ceil(room.minX / 20) * 20 + 40;
+  const z = Math.ceil(room.minZ / 20) * 20 + 40;
+  const allMissing = {
+    leftOut: missing.leftOut,
+    placements: [{ ref: "ldraw:3811m", color: 2, x, z, yPlates: 0, rot: 0 }],
+    track: [
+      {
+        index: 0,
+        ref: "ldraw:2859c01x",
+        heading: 0,
+        position: [
+          String(x / 20),
+          "0",
+          "0",
+          "0",
+          String(z / 20),
+          "0",
+          "0",
+          "0",
+        ] as TrackRecordV2["position"],
+        yPlates: 0,
+      },
+    ],
+  };
+  const withAll = repository.packPlanArchive({
+    ...archive.value,
+    manifest: { ...archive.value.manifest, missing: allMissing },
+  });
+
+  const storage = new IDBFactory();
+  const locks = new SharedWorldLocks();
+  const fresh = await startServedEditor(storage, locks);
+  expect(await fresh.editor.openPlan({ name: saved.fileName, bytes: withAll })).toBe(true);
+  const freshPlans = fresh.container.get(PLAN_SERVICE);
+  const openedId = freshPlans.activePlanId() ?? "";
+  await vi.waitFor(() => expect(freshPlans.unmeasuredCount(openedId)).toBe(0), {
+    timeout: 60_000,
+  });
+  const expectedIssues = [
+    ["leftOut", "error"],
+    ["leftOut", "error"],
+    ["unloaded", "error"],
+    ["unloaded", "error"],
+  ];
+  expect(missingPlanIssues(freshPlans, openedId)).toEqual(expectedIssues);
+  expect(buildableAsPlanned(freshPlans, openedId)).toBe(false);
+
+  fresh.editor.undo(0);
+  expect(fresh.editor.snapshot().unloaded).toEqual([]);
+  expect(freshPlans.plans()).toEqual([]);
+  fresh.editor.redo(0);
+  expect(fresh.editor.snapshot().unloaded).toHaveLength(2);
+  const redoneId = freshPlans.activePlanId() ?? "";
+  expect(missingPlanIssues(freshPlans, redoneId)).toEqual(expectedIssues);
+
+  await fresh.editor.saveWorld();
+  const reloaded = await startServedEditor(storage, locks);
+  const reloadedPlans = reloaded.container.get(PLAN_SERVICE);
+  const reloadedId = reloadedPlans.activePlanId() ?? "";
+  await vi.waitFor(() => expect(reloadedPlans.unmeasuredCount(reloadedId)).toBe(0), {
+    timeout: 60_000,
+  });
+  expect(missingPlanIssues(reloadedPlans, reloadedId)).toEqual(expectedIssues);
+  const resaved = await reloaded.editor.exportPlan(reloadedId);
+  if (!resaved)
+    throw new Error(`the plan wasn't saved again: ${reloaded.editor.snapshot().fileError}`);
+  const reread = await reloaded.container.get(WORLD_REPOSITORY).readPlanArchive(resaved.bytes);
+  expect(reread.ok && reread.value.manifest.missing).toEqual(allMissing);
+
+  const { missing: _missing, ...legacyManifest } = archive.value.manifest;
+  const legacy = repository.packPlanArchive({
+    ...archive.value,
+    manifest: { ...legacyManifest, schemaVersion: 3 },
+  });
+  const older = await startImportingEditor();
+  expect(await older.editor.openPlan({ name: saved.fileName, bytes: legacy })).toBe(true);
+  const olderPlans = older.container.get(PLAN_SERVICE);
+  expect(missingPlanIssues(olderPlans, olderPlans.activePlanId() ?? "")).toEqual([]);
 }, 240_000);
 
 function usersFigure(stationText: string, x: number, z: number): Uint8Array {
@@ -47174,7 +47295,7 @@ describe("worlds the round-2 critic hand-edited", () => {
     }).toEqual({ imported: true, listed: true, left: [named?.label] });
   }, 240_000);
 
-  it("says a saved plan file leaves out the track piece that couldn't be loaded for the plan it lies in, and says nothing of it for another plan", async () => {
+  it("says a saved plan file records the track piece that couldn't be loaded for the plan it lies in, and says nothing of it for another plan", async () => {
     const { editor, container } = await openedHandEdited(
       new IDBFactory(),
       "club-unknown-track.brr.zip",
@@ -47193,9 +47314,16 @@ describe("worlds the round-2 critic hand-edited", () => {
       aroundThePiece: await savedPlanSaid({ editor, container }, roomFrom(1)),
       acrossTheLoop: await savedPlanSaid({ editor, container }, roomFrom(-5)),
     }).toEqual({
-      aroundThePiece: planLeavesOut("1 track piece that couldn't be loaded"),
+      aroundThePiece: planRecordsMissing("1 track piece that couldn't be loaded"),
       acrossTheLoop: { status: "applied", detail: null },
     });
+    const saved = await editor.exportPlan(plans.plans()[0]?.id ?? "");
+    if (!saved) throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+    const archive = await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes);
+    expect(archive.ok && archive.value.manifest.missing?.track.map((piece) => piece.ref)).toEqual([
+      "ldraw:2859c01x",
+    ]);
+    expect(buildableAsPlanned(plans, plans.plans()[0]?.id ?? "")).toBe(false);
   }, 240_000);
 
   it("opens a world file whose train has no running gear with the train kept as not loaded", async () => {
@@ -47558,7 +47686,7 @@ it("counts placements a world couldn't load as a gap: the plan lists each as an 
       .map((row) => row.split(",").slice(0, 3).join(",")),
     rebrickableFile: bom.files.rebrickableCsv.includes("3811m"),
   }).toEqual({
-    planFile: planLeavesOut("2 placements that couldn't be loaded"),
+    planFile: planRecordsMissing("2 placements that couldn't be loaded"),
     rows: [
       [
         "error",
@@ -47578,6 +47706,13 @@ it("counts placements a world couldn't load as a gap: the plan lists each as an 
     spreadsheet: ["ldraw:3811,14,1", "ldraw:3811m,2,1"],
     rebrickableFile: false,
   });
+  const saved = await editor.exportPlan(planId);
+  if (!saved) throw new Error(`the plan wasn't saved: ${editor.snapshot().fileError}`);
+  const savedArchive = await repository.readPlanArchive(saved.bytes);
+  expect(
+    savedArchive.ok &&
+      savedArchive.value.manifest.missing?.placements.map((piece) => piece.ref).toSorted(),
+  ).toEqual(["ldraw:3811", "ldraw:3811m"]);
 }, 120_000);
 
 it("opens a world whose kept placement resolves once the catalog gains its colour, though a newer placement now stands on the same spot, dropping and moving nothing and reporting the overlap", async () => {
@@ -57321,6 +57456,13 @@ function planLeavesOut(what: string) {
   return {
     status: "applied",
     detail: `a plan file holds the plan's models, track, print sheets and event, so it leaves out ${what}; export the world (.brr.zip) to keep everything`,
+  };
+}
+
+function planRecordsMissing(what: string) {
+  return {
+    status: "applied",
+    detail: `the plan file records missing pieces: ${what}`,
   };
 }
 
