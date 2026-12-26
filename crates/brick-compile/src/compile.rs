@@ -2,12 +2,13 @@ use rustc_hash::FxHashSet;
 use serde_json::{json, Value};
 
 use crate::glb;
+use crate::glyph::StudMeshes;
 use crate::rolling::{read_printed_rolling, PartRolling, Roundness};
 use crate::wheelset::{wheelsets, WheelsetProfile};
 use brick_extract::technic::{self, TechnicPart, TechnicPrimitives};
 use brick_ldraw::flatten::{
     ExactTriangle, FlattenError, Flattened, Flattener, RoundReference, StudReference, Triangle,
-    MAX_LINES, MAX_TRIANGLES,
+    INHERIT_COLOR, MAX_LINES, MAX_TRIANGLES,
 };
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::malformed::{describe_malformed, MalformedGeometry};
@@ -134,6 +135,7 @@ pub(crate) fn refuse_malformed(findings: &[MalformedGeometry]) -> Result<(), Com
 pub struct CompiledPart {
     pub path: String,
     pub mesh: Mesh,
+    pub studs_only_bounds: Option<[[f32; 3]; 2]>,
     pub studs: Vec<StudReference>,
     pub rounds: Vec<PlacedRound>,
     pub flattened_files: Vec<brick_ldraw::flatten::VisitedFile>,
@@ -374,9 +376,35 @@ pub fn compile_part<L: Library>(
         Some(standard) => read_top_surface(&standard.triangles, &standard.exact, &studs),
         None => read_top_surface(&flattened.triangles, &flattened.exact, &studs),
     };
+    let studs_only_bounds = if studs_only(&mesh, &studs) {
+        let mut primitives: Vec<String> = studs.iter().map(|stud| stud.primitive.clone()).collect();
+        primitives.sort();
+        primitives.dedup();
+        let meshes = StudMeshes::compile(library, &primitives, &options.unofficial_allowlist)?;
+        let bounds = studs_only_mesh(&meshes, &mesh, &studs)
+            .map_err(|reference| {
+                CompileError::Flatten(FlattenError::Unresolved {
+                    reference,
+                    from: path.clone(),
+                })
+            })?
+            .and_then(|mesh| mesh.bounds());
+        if let Some([min, max]) = bounds {
+            let (min, max) = (min.map(f64::from), max.map(f64::from));
+            part_cover_fits([min, max]).map_err(|cells| CompileError::TooLarge {
+                path: path.clone(),
+                extent_ldu: [max[0] - min[0], max[2] - min[2]],
+                cells,
+            })?;
+        }
+        bounds
+    } else {
+        None
+    };
     Ok(CompiledPart {
         path,
         mesh,
+        studs_only_bounds,
         studs,
         rounds: y_up_rounds(&flattened.rounds),
         flattened_files: flattened.files,
@@ -415,7 +443,59 @@ fn technic_features<L: Library>(
     Ok((!part.is_empty()).then_some(part))
 }
 
+pub(crate) fn studs_only(mesh: &Mesh, studs: &[StudReference]) -> bool {
+    mesh.triangle_count() == 0 && !studs.is_empty()
+}
+
+pub(crate) fn studs_only_mesh(
+    meshes: &StudMeshes,
+    body: &Mesh,
+    studs: &[StudReference],
+) -> Result<Option<Mesh>, String> {
+    if !studs_only(body, studs) {
+        return Ok(None);
+    }
+    let mut triangles = Vec::new();
+    for stud in studs {
+        let mesh = meshes
+            .mesh(&stud.primitive)
+            .ok_or_else(|| stud.primitive.clone())?;
+        let mirrored = stud.matrix.determinant() < 0.0;
+        for group in &mesh.groups {
+            let color = if group.color == INHERIT_COLOR {
+                stud.color
+            } else {
+                group.color
+            };
+            for corners in group.indices.as_chunks::<3>().0 {
+                let mut points = corners.map(|index| {
+                    let k = index as usize * 3;
+                    stud.matrix.apply([
+                        f64::from(mesh.positions[k]),
+                        f64::from(mesh.positions[k + 1]),
+                        f64::from(mesh.positions[k + 2]),
+                    ])
+                });
+                if mirrored {
+                    points.swap(1, 2);
+                }
+                triangles.push(Triangle {
+                    color,
+                    points,
+                    double_sided: false,
+                    unclipped: false,
+                });
+            }
+        }
+    }
+    Ok(Some(mesh::build(&triangles, &[])))
+}
+
 impl CompiledPart {
+    pub fn bounds(&self) -> Option<[[f32; 3]; 2]> {
+        self.studs_only_bounds.or_else(|| self.mesh.bounds())
+    }
+
     pub fn extras(&self) -> Value {
         let top = &self.flattened_files[0].header;
         let sources: Vec<Value> = self
@@ -434,7 +514,7 @@ impl CompiledPart {
             .iter()
             .map(|s| json!({ "primitive": s.primitive, "color": s.color, "matrix": s.matrix.m }))
             .collect();
-        let [min, max] = self.mesh.bounds().unwrap_or([[0.0; 3]; 2]);
+        let [min, max] = self.bounds().unwrap_or([[0.0; 3]; 2]);
         let mut extras = json!({
             "unit": "LDU",
             "upAxis": "+Y",
