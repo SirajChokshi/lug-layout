@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 84;
+export const LAYOUT_PROTOCOL = 85;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -770,6 +770,41 @@ export interface KernelBranchSide {
   readonly travel: KernelPoint;
   readonly merges: boolean;
   readonly choices: ReadonlyArray<KernelBranchChoice>;
+}
+
+export interface KernelStrokeLinePiece {
+  readonly curved: boolean;
+  readonly reachable: boolean;
+  readonly box: KernelPointBox | null;
+  readonly frame: KernelPoint;
+  readonly pose: KernelPoint;
+  readonly outline: Float64Array;
+  readonly routes: ReadonlyArray<readonly [KernelPoint, KernelPoint]>;
+  readonly neighbours: ReadonlyArray<number>;
+}
+
+export interface KernelPointBox {
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+}
+
+export interface KernelStrokeLines {
+  readonly kind: "leave" | "join";
+  readonly fromArc: number;
+  readonly blockedArc: number;
+  readonly maxLengthLdu: number;
+  readonly frame: KernelPoint;
+  readonly stroke: Float64Array;
+  readonly pieces: ReadonlyArray<KernelStrokeLinePiece>;
+}
+
+export interface KernelStrokeLine {
+  readonly piece: number;
+  readonly arc: number;
+  readonly side: KernelPoint | null;
+  readonly last: number;
 }
 
 const FRAME_OFFSET = new Float64Array(1);
@@ -3914,6 +3949,58 @@ export class LayoutKernel {
     const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
     const words = this.memoryInts();
     return Array.from({ length: kept }, (_, k) => words[out + k] ?? 0);
+  }
+
+  trackStrokeLines(asked: KernelStrokeLines): KernelStrokeLine | null {
+    const input: number[] = [
+      asked.kind === "leave" ? 0 : 1,
+      0,
+      asked.fromArc,
+      asked.blockedArc,
+      asked.maxLengthLdu,
+      asked.frame.x,
+      asked.frame.z,
+      asked.stroke.length / 3,
+    ];
+    for (const value of asked.stroke) input.push(value);
+    input.push(asked.pieces.length);
+    for (const piece of asked.pieces) {
+      const { box } = piece;
+      input.push(
+        piece.curved ? 1 : 0,
+        piece.reachable ? 1 : 0,
+        box === null ? 0 : 1,
+        box?.minX ?? 0,
+        box?.minZ ?? 0,
+        box?.maxX ?? 0,
+        box?.maxZ ?? 0,
+        piece.frame.x,
+        piece.frame.z,
+        piece.pose.x,
+        piece.pose.z,
+        piece.outline.length / 2,
+      );
+      for (const value of piece.outline) input.push(value);
+      input.push(piece.routes.length);
+      for (const [from, to] of piece.routes) input.push(from.x, from.z, to.x, to.z);
+      input.push(piece.neighbours.length);
+      for (const neighbour of piece.neighbours) input.push(neighbour);
+    }
+    this.floatsView(input.length).set(input);
+    const count = this.exports.brr_layout_track_stroke_lines(input.length);
+    if (count < 0) throw this.failure(count);
+    if (count === 0) return null;
+    const out = new Float64Array(
+      this.exports.memory.buffer,
+      this.exports.brr_layout_floats(count) >>> 0,
+      count,
+    );
+    return {
+      piece: out[0] ?? 0,
+      arc: out[1] ?? 0,
+      side: out[2] === 1 ? { x: out[3] ?? 0, z: out[4] ?? 0 } : null,
+      last: out[5] ?? 0,
+    };
   }
 
   trackBeside({ start, pieces, candidates }: KernelBeside): ReadonlyArray<KernelBesideSite> {
