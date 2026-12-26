@@ -866,7 +866,7 @@ function compiledPartAsset(
 
 interface StudArrays {
   readonly studPrimitiveIndex: Uint8Array;
-  readonly studColors: Uint16Array;
+  readonly studColors: Uint32Array;
   readonly studMatrices: Float32Array;
 }
 
@@ -877,7 +877,7 @@ function studArrays(
 ): StudArrays {
   const studCount = studs.length;
   const studPrimitiveIndex = new Uint8Array(studCount);
-  const studColors = new Uint16Array(studCount);
+  const studColors = new Uint32Array(studCount);
   const studMatrices = new Float32Array(studCount * MATRIX_FLOATS);
   for (let i = 0; i < studCount; i++) {
     const stud = studs[i];

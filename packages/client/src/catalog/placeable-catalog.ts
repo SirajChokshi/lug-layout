@@ -548,7 +548,7 @@ function restStandIns(template: PartShapeAsset, undrawn: UndrawnParts): PartShap
     boundsMin: shape.boundsMin,
     boundsMax: shape.boundsMax,
     studPrimitiveIndex: new Uint8Array(shape.studMatrices.length / MATRIX_WIDTH),
-    studColors: new Uint16Array(shape.studMatrices.length / MATRIX_WIDTH),
+    studColors: new Uint32Array(shape.studMatrices.length / MATRIX_WIDTH),
     studMatrices: shape.studMatrices,
     technic: null,
     rolling: null,
