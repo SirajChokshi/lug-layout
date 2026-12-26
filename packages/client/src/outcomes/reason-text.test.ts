@@ -194,6 +194,10 @@ it.each<[Reason, string]>([
   ],
   [reason(WORLD_FILE_REASON.notSaved), "it isn't a file Brick Railroad saved"],
   [
+    reason(WORLD_FILE_REASON.newer),
+    "it was saved by a newer version of Brick Railroad; reload the page to get that version",
+  ],
+  [
     reason(WORLD_FILE_REASON.damaged, [], {
       detail: "shards/-1_-1.json: fails its CRC-32 or size check",
       remedies: copyAgain,
