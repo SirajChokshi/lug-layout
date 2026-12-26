@@ -100,7 +100,7 @@ export interface SmartParts {
   planningIn(frame: TrackFrame): void;
 }
 
-export type NoFit = "no-exact" | "curved" | "spacing" | "along" | SideMiss;
+export type NoFit = "no-exact" | "curved" | "spacing" | "along" | "too-close" | SideMiss;
 
 type StepKind = "leave" | "cross" | "merge";
 
@@ -188,14 +188,14 @@ interface Window {
 
 interface CrossedAt {
   readonly crossed: Crossed | null;
-  readonly missed: SideMiss | null;
+  readonly missed: SideMiss | "too-close" | null;
   readonly miss: ReadonlyArray<Reason>;
   readonly ghost: SmartFit | null;
 }
 
 interface Ranked {
   readonly tried: ReadonlyArray<SmartFit>;
-  readonly missed: SideMiss | null;
+  readonly missed: SideMiss | "too-close" | null;
 }
 
 interface PlanPoint {
@@ -311,6 +311,7 @@ interface ScoredFit {
   readonly fit: SmartFit;
   readonly distance: number;
   readonly cost: number;
+  readonly beside: boolean;
 }
 
 function tableRanks(scored: ReadonlyArray<ScoredFit>): (entry: ScoredFit) => number {
@@ -1078,13 +1079,19 @@ export class SmartRun {
       this.project(stroke, fit.centreX, fit.centreZ, window);
       const tangent = this.projection[PROJECTED_TANGENT] ?? Number.NaN;
       const distance = this.projection[PROJECTED_DISTANCE] ?? Number.POSITIVE_INFINITY;
-      const local = fit.piece.connectors[fit.carries[1]];
-      const outward = (fit.placement.heading + (local?.heading ?? 0)) * HEADING_RADIANS;
-      const cost = distance + this.headingWeightLdu * headingError(kind, outward, tangent);
-      return { fit, distance, cost };
+      const outward = this.headingOut(fit, fit.carries[1]);
+      const error = headingError(kind, outward, tangent);
+      const cost = distance + this.headingWeightLdu * error;
+      const alongRun = headingError(kind, this.headingOut(fit, fit.matched[1]), tangent);
+      return { fit, distance, cost, beside: crossing && error - alongRun > HEADING_RADIANS / 2 };
     });
-    if (crossing)
-      return { tried: bestFits(scored.filter(({ fit }) => isClear(fit))), missed: null };
+    if (crossing) {
+      const clear = scored.filter(({ fit }) => isClear(fit));
+      const run = clear.every(({ beside }) => beside) ? clear[0]?.fit : undefined;
+      return run && !this.getsAcross(run, stroke, window)
+        ? { tried: [], missed: "too-close" }
+        : { tried: bestFits(clear), missed: null };
+    }
     const side = this.strokeSide(kind, blocked, stroke);
     const toward = side === null ? [] : scored.filter(({ fit }) => this.leavesToward(fit, side));
     const tried =
@@ -1163,11 +1170,29 @@ export class SmartRun {
   private offStroke(stroke: StrokePath, fit: SmartFit, window: Window): PlanPoint | null {
     this.project(stroke, fit.centreX, fit.centreZ, window);
     const tangent = this.projection[PROJECTED_TANGENT] ?? Number.NaN;
-    const local = fit.piece.connectors[fit.carries[1]];
-    const outward = (fit.placement.heading + (local?.heading ?? 0)) * HEADING_RADIANS;
+    const outward = this.headingOut(fit, fit.carries[1]);
     if (headingError("cross", outward, tangent) > HEADING_RADIANS / 2) return null;
     stroke.pointAt(this.projection[PROJECTED_ARC] ?? window.fromArc, this.at);
     return { x: fit.centreX - (this.at[0] ?? 0), z: fit.centreZ - (this.at[1] ?? 0) };
+  }
+
+  private getsAcross(fit: SmartFit, stroke: StrokePath, { fromArc, toArc }: Window): boolean {
+    const from = poseLdu(this.connectorPose(fit, fit.matched[0]));
+    const to = poseLdu(this.connectorPose(fit, fit.matched[1]));
+    const end = Math.min(stroke.length, toArc);
+    const samples = Math.ceil((end - fromArc) / STUD_LDU);
+    let first = 0;
+    for (let i = 0; i <= samples; i++) {
+      stroke.pointAt(Math.min(end, fromArc + i * STUD_LDU), this.at);
+      const side = Math.sign(lateral(from, to, { x: this.at[0] ?? 0, z: this.at[1] ?? 0 }));
+      if (first === 0) first = side;
+      else if (side === -first) return true;
+    }
+    return false;
+  }
+
+  private headingOut(fit: SmartFit, connector: number): number {
+    return (fit.placement.heading + headingOf(fit.piece, connector)) * HEADING_RADIANS;
   }
 
   private connectorPose(fit: SmartFit, connector: number): Pose16 {
