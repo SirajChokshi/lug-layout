@@ -150,6 +150,7 @@ export interface SmartRoute {
   readonly noFit: NoFit | null;
   readonly fitMiss: ReadonlyArray<Reason>;
   readonly fitGhost?: SmartFit | null;
+  readonly reachable?: ReadonlyArray<TrackMove>;
   readonly goal: Pose16 | null;
   readonly fitted: boolean;
   readonly frame?: TrackFrame;
@@ -795,6 +796,10 @@ export class SmartRun {
         }
         return route(NO_MOVES, null, join.blocker, "blocked", null);
       case "impossible":
+        return {
+          ...route(NO_MOVES, null, NO_OBSTACLE, join.kind, null),
+          reachable: [...moves, ...segment.moves],
+        };
       case "limit":
         return route(NO_MOVES, null, NO_OBSTACLE, join.kind, null);
       default: {

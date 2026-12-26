@@ -387,6 +387,32 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `the end of the ${nameOf(subjects[0], "track")} there is ${counted(count ?? 0, "stud", "studs")} to its right`,
   [TRACK_REASON.endSkewed]: ({ subjects }) =>
     `the end of the ${nameOf(subjects[0], "track")} there is off this track's line`,
+  [TRACK_REASON.strokeAhead]: ({ count }) => `target ${counted(count ?? 0, "stud", "studs")} ahead`,
+  [TRACK_REASON.strokeBehind]: ({ count }) =>
+    `target ${counted(count ?? 0, "stud", "studs")} behind`,
+  [TRACK_REASON.strokeLeft]: ({ count }) =>
+    `target ${counted(count ?? 0, "stud", "studs")} to the left`,
+  [TRACK_REASON.strokeRight]: ({ count }) =>
+    `target ${counted(count ?? 0, "stud", "studs")} to the right`,
+  [TRACK_REASON.strokeApart]: () => "target off this run's line",
+  [TRACK_REASON.strokeHigher]: ({ count }) =>
+    `target ${counted(count ?? 0, "plate", "plates")} higher`,
+  [TRACK_REASON.strokeLower]: ({ count }) =>
+    `target ${counted(count ?? 0, "plate", "plates")} lower`,
+  [TRACK_REASON.strokeTurned]: ({ count }) => `target turned ${turnDegrees(count ?? 0)}°`,
+  [TRACK_REASON.strokeQuarter]: ({ count }) =>
+    `target meets this run ${count === 2 ? "a half turn" : "a quarter turn"} round`,
+  [TRACK_REASON.strokeReach]: () => "this run would join exactly at the ghost's end",
+  [TRACK_REASON.strokeStart]: () => "this run would join exactly only where it starts",
+  [TRACK_REASON.moduleAhead]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} ahead`,
+  [TRACK_REASON.moduleBehind]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} back`,
+  [TRACK_REASON.moduleLeft]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} left`,
+  [TRACK_REASON.moduleRight]: ({ count }) => `${counted(count ?? 0, "stud", "studs")} right`,
+  [TRACK_REASON.moduleHigher]: ({ count }) => `${counted(count ?? 0, "plate", "plates")} up`,
+  [TRACK_REASON.moduleLower]: ({ count }) => `${counted(count ?? 0, "plate", "plates")} down`,
+  [TRACK_REASON.moduleTurned]: ({ count }) =>
+    count === 2 ? "a half turn round" : "a quarter turn round",
+  [TRACK_REASON.moduleUnreachable]: () => "no stud-grid offset joins the module there",
   [TRACK_REASON.endQuarter]: ({ subjects, count }) =>
     `the end of the ${nameOf(subjects[0], "track")} there meets it ${count === 2 ? "a half turn" : "a quarter turn"} round`,
   [RAIL_REASON.offRails]: "not on the rails",
