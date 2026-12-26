@@ -19436,10 +19436,9 @@ export class Editor implements IEditor, IEditedWorld {
     else this.backend.rayThrough(ndcX, ndcY, this.ray);
     const grabbed = railSeatOf(this.railYard.aimStanding(train, this.ray, false, this.levelHold()));
     const standing = this.railYard.seatOf(train);
+    const sameWay = grabbed && standing ? this.railYard.runsSameWay(grabbed, standing) : null;
     const turned =
-      grabbed !== null &&
-      standing !== null &&
-      this.railYard.runsSameWay(grabbed, standing) === false;
+      sameWay === null ? standing !== null && this.railYard.runsAgainstLine(standing) : !sameWay;
     this.update({ selectionRefusal: null });
     this.aimHeldTrain({ kind: "train", train, reversed: turned, ndcX, ndcY, aim: OFF_THE_RAILS });
   }
