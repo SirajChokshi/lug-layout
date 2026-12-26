@@ -189,11 +189,13 @@ test("each colour and track system group is one tab stop whose arrow keys choose
   await EditorPage.open(page);
   const systems = page.getByRole("radiogroup", { name: "Track system" }).getByRole("radio");
   const colours = page.getByRole("radiogroup", { name: "baseplates colour" }).getByRole("radio");
-  expect({ systems: await tabStopsIn(systems), colours: await tabStopsIn(colours) }).toEqual({
-    systems: 1,
-    colours: 1,
-  });
+  const colourMenu = page.getByRole("button", { name: /^baseplates colour:/u });
   for (const radios of [systems, colours]) {
+    if (radios === colours) {
+      await colourMenu.click();
+      await expect(colours.first()).toBeVisible();
+    }
+    expect(await tabStopsIn(radios)).toBe(1);
     await radios.first().focus();
     await page.keyboard.press("ArrowRight");
     await expect(radios.nth(1)).toBeFocused();
@@ -234,7 +236,9 @@ test.describe("high contrast", () => {
     await EditorPage.open(page);
     const build = page.locator('.mode-switch [data-action="build-mode"]');
     const plan = page.locator('.mode-switch [data-action="plan-mode"]');
+    await page.getByRole("button", { name: /^baseplates colour:/u }).click();
     const red = page.locator('[data-section="baseplates"] .palette-color').first();
+    await expect(red).toBeVisible();
 
     expect({
       build: await ringOf(build),

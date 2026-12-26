@@ -16,7 +16,7 @@ import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 import { trackToolId } from "./track-edit-session.ts";
 import type { ITrackWorld } from "./track-world.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const CRANE_YARD = "my-wagon-in-a-crane-yard.ldr";
 const CRANE_YARD_FILE = new URL(`../../../import/test-data/${CRANE_YARD}`, import.meta.url);
@@ -61,7 +61,7 @@ async function startEditor() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());

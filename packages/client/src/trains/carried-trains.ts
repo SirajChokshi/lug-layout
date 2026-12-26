@@ -3,9 +3,9 @@ import type {
   KernelAuthoredVehicle,
   KernelCoupler,
   KernelModelFrame,
-  KernelShapes,
+  KernelGuideway,
+  KernelRiding,
   KernelWheel,
-  LayoutKernel,
 } from "@brr/domain";
 import type { PartShapeAsset, PartVehicle } from "@brr/catalog";
 import { railPartOf } from "../edit/rail-heads.ts";
@@ -111,9 +111,21 @@ function authoredOf(
   };
 }
 
+export interface GuidewayRider {
+  guidewayRiding(request: {
+    readonly guideway: KernelGuideway;
+    readonly rails: Uint32Array;
+    readonly identified: Uint32Array;
+    readonly edges: Float64Array;
+    readonly chosen: Uint32Array;
+    readonly models: ReadonlyArray<KernelModelFrame>;
+    readonly vehicles: ReadonlyArray<KernelAuthoredVehicle>;
+    readonly bands: ReadonlyArray<readonly [string, string] | null>;
+  }): KernelRiding;
+}
+
 export function carriedTrains(
-  kernel: LayoutKernel,
-  shapes: KernelShapes,
+  kernel: GuidewayRider,
   rails: RailTrack,
   models: ReadonlyArray<CarryingModel>,
 ): CarriedRails {
@@ -181,23 +193,16 @@ export function carriedTrains(
     identified[edge] = 1;
     edges.set([Number(piece.railTopY), underside, from, to, rise], edge * EDGE_RAIL_FLOATS);
   }
-  const { handle } = kernel.guidewayNew(guidewayOf(rails));
-  let riding;
-  try {
-    riding = kernel.guidewayRiding(
-      handle,
-      edgeRails,
-      identified,
-      edges,
-      chosen,
-      frames,
-      vehicles,
-      shapes,
-      bands,
-    );
-  } finally {
-    kernel.guidewayDrop(handle);
-  }
+  const riding = kernel.guidewayRiding({
+    guideway: guidewayOf(rails),
+    rails: edgeRails,
+    identified,
+    edges,
+    chosen,
+    models: frames,
+    vehicles,
+    bands,
+  });
   const trains = riding.trains.flatMap((train) => {
     const members = train.links.map((link) => {
       const owner = owners[link.vehicle];

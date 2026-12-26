@@ -4172,6 +4172,27 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.liveChanged = true;
     const tone = verdict?.tone ?? null;
     const tint = tone ? GHOST_TINTS[tone] : UNTINTED;
+    const precise = verdict?.precise ?? false;
+    const blockers = verdict?.blockers ?? NO_BLOCKER_BOXES;
+    const hit = verdict?.hit ?? null;
+    const sameHit =
+      hit === null
+        ? !this.ghostHitShown
+        : this.ghostHitShown &&
+          this.ghostHit.scale.x === hit.maxX - hit.minX &&
+          this.ghostHit.scale.y === hit.maxY - hit.minY &&
+          this.ghostHit.scale.z === hit.maxZ - hit.minZ &&
+          this.ghostHitAnchor.x === (hit.minX + hit.maxX) / 2 &&
+          this.ghostHitAnchor.z === (hit.minZ + hit.maxZ) / 2 &&
+          this.ghostHit.position.y === (hit.minY + hit.maxY) / 2;
+    if (
+      tone === this.ghostTone &&
+      precise === this.ghostPrecise &&
+      sameHit &&
+      sameWorldBoxes(blockers, this.shownBlockers)
+    ) {
+      return;
+    }
     if (tint !== this.ghostMaterials.tint) this.ghostMaterials.tint = tint;
     this.ghostHatch.value = tone === "refused" ? HATCHED : SOLID;
     this.ghostTone = tone;
@@ -4180,7 +4201,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const stageAmber = tone === "refused" ? STAGE_AMBER_HIDDEN : STAGE_AMBER_SHOWN;
     if (this.ghostStageAmber.value !== stageAmber) this.ghostStageAmber.value = stageAmber;
     this.plan.setHeldTone(tone);
-    this.ghostPrecise = verdict?.precise ?? false;
+    this.ghostPrecise = precise;
     this.ghostOutline.visible = this.ghostPrecise;
     const box = verdict?.hit ?? null;
     this.ghostHitShown = box !== null;
@@ -4195,7 +4216,6 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.positionAnchored(this.ghostHitAnchor);
     }
     this.showGhostHit();
-    const blockers = verdict?.blockers ?? NO_BLOCKER_BOXES;
     if (sameWorldBoxes(blockers, this.shownBlockers)) return;
     this.shownBlockers = blockers;
     this.blockerObjects = this.fitBoxes(

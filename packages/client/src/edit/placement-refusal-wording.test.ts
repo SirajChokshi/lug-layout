@@ -10,7 +10,7 @@ import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 import { EDITOR, LAYER_SERVICE, MODEL_IMPORTER, OUTCOMES, PLACEMENT_SEARCH } from "../tokens.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import {
@@ -43,7 +43,7 @@ async function builder(outsidePart?: string) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

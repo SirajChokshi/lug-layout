@@ -1,8 +1,11 @@
-import { CoverageEngineMissing, coverageKernelOf } from "./kernel-cover.ts";
+import { CoverageEngineMissing, coverageKernelOf, type CoverageRemote } from "./kernel-cover.ts";
 import {
+  packTrackPlan,
+  type TrackPlanStaging,
   PLAN_ASK_FINDINGS,
   PLAN_ASK_PLACE,
   PLAN_ASK_REACH,
+  PLAN_ASK_CURVE_SEAM,
   PLAN_TRACK_CROSSES_PLAN_EDGE,
   PLAN_ASK_SEAMS,
   PLAN_PIECE_FLOATS,
@@ -30,10 +33,91 @@ const region = {
 const EMPTY = new Float64Array(0);
 const NO_TABLES = { surfaceEdges: EMPTY, reachLdu: 0 };
 const regions: KernelPlanRegion[] = [region];
-function trackPlanEngine(coverage: PlanCoverage): LayoutKernel {
-  const kernel = coverageKernelOf(coverage).kernel;
-  if (kernel === null) throw new CoverageEngineMissing();
-  return kernel;
+interface TrackPlanEngine {
+  readonly trackPlanWords: Uint32Array;
+  readonly trackPlanFloats: Float64Array;
+  readonly trackPlanPieceWord: number;
+  readonly trackPlanPieceFloat: number;
+  trackPlanOpen(
+    outlines: ReadonlyArray<KernelPlanOutline | undefined>,
+    outlineCount: number,
+    pieceCount: number,
+    regions: ReadonlyArray<KernelPlanRegion>,
+    ask: number,
+  ): void;
+  trackPlanRun(): Int32Array;
+  curveOutlineCrossesSeam(): boolean;
+}
+
+class RemoteTrackPlan implements TrackPlanEngine {
+  trackPlanWords: Uint32Array = new Uint32Array(64);
+  trackPlanFloats: Float64Array = new Float64Array(64);
+  trackPlanPieceWord = 0;
+  trackPlanPieceFloat = 0;
+  private readonly staging: TrackPlanStaging;
+
+  constructor(private readonly remote: CoverageRemote) {
+    this.staging = {
+      words: this.trackPlanWords,
+      floats: this.trackPlanFloats,
+      cursor: new Int32Array(4),
+      pieceWord: 0,
+      pieceFloat: 0,
+      wordCount: 0,
+      floatCount: 0,
+      reserve: (words, floats) => {
+        const staging = this.staging;
+        if (staging.words.length < words) staging.words = new Uint32Array(words * 2);
+        if (staging.floats.length < floats) staging.floats = new Float64Array(floats * 2);
+        staging.words.fill(0, 0, words);
+        staging.floats.fill(0, 0, floats);
+        this.trackPlanWords = staging.words;
+        this.trackPlanFloats = staging.floats;
+      },
+    };
+  }
+
+  trackPlanOpen(
+    givenOutlines: ReadonlyArray<KernelPlanOutline | undefined>,
+    outlineCount: number,
+    pieceCount: number,
+    givenRegions: ReadonlyArray<KernelPlanRegion>,
+    ask: number,
+  ): void {
+    packTrackPlan(this.staging, givenOutlines, outlineCount, pieceCount, givenRegions, ask);
+    this.trackPlanPieceWord = this.staging.pieceWord;
+    this.trackPlanPieceFloat = this.staging.pieceFloat;
+  }
+
+  trackPlanRun(): Int32Array {
+    return this.remote.trackPlan(
+      this.trackPlanWords,
+      this.staging.wordCount,
+      this.trackPlanFloats,
+      this.staging.floatCount,
+    );
+  }
+
+  curveOutlineCrossesSeam(): boolean {
+    this.trackPlanWords[3] = PLAN_ASK_CURVE_SEAM;
+    return this.trackPlanRun()[0] === 1;
+  }
+}
+
+const remotePlans = new WeakMap<CoverageRemote, RemoteTrackPlan>();
+
+function trackPlanEngine(coverage: PlanCoverage): TrackPlanEngine {
+  const holder = coverageKernelOf(coverage);
+  const kernel: LayoutKernel | null = holder.kernel;
+  if (kernel !== null) return kernel;
+  const remote = holder.remote;
+  if (remote === undefined || !remote.installed) throw new CoverageEngineMissing();
+  let plan = remotePlans.get(remote);
+  if (plan === undefined) {
+    plan = new RemoteTrackPlan(remote);
+    remotePlans.set(remote, plan);
+  }
+  return plan;
 }
 
 function regionOf(
@@ -50,7 +134,7 @@ function regionOf(
 }
 
 function runOutline(
-  kernel: LayoutKernel,
+  kernel: TrackPlanEngine,
   outline: TrackOutline,
   asked: ReadonlyArray<KernelPlanRegion>,
   ask: number,

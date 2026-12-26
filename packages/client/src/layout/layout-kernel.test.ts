@@ -1,7 +1,7 @@
 import {
   FOOTPRINT_SEGMENT_FLOATS,
   FootprintColumns,
-  KernelChanges,
+  VersionChanges,
   LAYOUT_IMPORTS,
   LAYOUT_PROTOCOL,
   LayoutKernel,
@@ -12,8 +12,8 @@ import { Container } from "inversify";
 import { describe, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { EngineModuleUnreachable, type EngineModuleSources } from "../engine/engine-modules.ts";
-import { LAYOUT_KERNEL_INSTALLER, LAYOUT_KERNEL_LOADER } from "../tokens.ts";
-import { layoutExportsOf, layoutKernelOf } from "./layout-kernel-instance.ts";
+import { ENGINE_MODULES, LAYOUT_MODULE, LAYOUT_WORKER } from "../tokens.ts";
+import { layoutExportsOf, layoutKernelOf, loopbackLayout } from "./layout-module.test-support.ts";
 
 const NO_SUCH_SOLVER = 99;
 const SPARSE_PART = 3;
@@ -60,10 +60,11 @@ function installer(engine?: EngineModuleSources) {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
+      startLayoutWorker: loopbackLayout().start,
       ...(engine ? { engine } : {}),
     }),
   );
-  return container.get(LAYOUT_KERNEL_INSTALLER);
+  return container.get(LAYOUT_MODULE);
 }
 
 describe("the brick-layout module through its driver", () => {
@@ -167,27 +168,33 @@ describe("the brick-layout module through its driver", () => {
 
   it("loads the module again on the next install after a load that couldn't reach it, and keeps it once loaded", async () => {
     const container = new Container();
+    const loopback = loopbackLayout();
+    let starts = 0;
     container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
-    const loaded = await kernel();
+    container.rebind(LAYOUT_WORKER).toConstantValue(() => {
+      starts++;
+      return loopback.start();
+    });
+    const module = new WebAssembly.Module(await engineModuleBytes("layout"));
     let loads = 0;
-    container.rebind(LAYOUT_KERNEL_LOADER).toConstantValue({
-      load: async () => {
+    container.rebind(ENGINE_MODULES).toConstantValue({
+      module: async () => {
         loads++;
         if (loads === 1) {
           throw new EngineModuleUnreachable("layout", "/assets/brick-layout.wasm", "offline");
         }
-        return loaded;
+        return module;
       },
-      separate: kernel,
+      digest: async () => null,
     });
-    const engine = container.get(LAYOUT_KERNEL_INSTALLER);
+    const engine = container.get(LAYOUT_MODULE);
     const states = [];
     for (let attempt = 0; attempt < 3; attempt++) states.push((await engine.install()).state);
 
-    expect({ states, loads, kernel: engine.kernel === loaded }).toEqual({
+    expect({ states, loads, starts }).toEqual({
       states: ["unreachable", "loaded", "loaded"],
       loads: 2,
-      kernel: true,
+      starts: 1,
     });
   });
 
@@ -207,7 +214,7 @@ describe("the brick-layout module through its driver", () => {
     side.reset();
     side.lattice(1, 120, 0, 0, 1, -10, -20, 10, 20);
     side.lattice(2, 0, 200, 0, 0, -10, -20, 10, 20);
-    const changes = new KernelChanges();
+    const changes = new VersionChanges();
     layout.compareFootprints(side, -4, changes);
     expect([changes.added, changes.removed, changes.moved]).toEqual([1, 1, 1]);
     const segments = Array.from({ length: changes.segmentCount }, (_, k) =>
@@ -224,7 +231,7 @@ describe("the brick-layout module through its driver", () => {
     side.reset();
     side.lattice(1, 120, 0, 0, 1, -10, -20, 10, 20);
     side.lattice(1, 140, 0, 0, 0, -10, -20, 10, 20);
-    const twins = new KernelChanges();
+    const twins = new VersionChanges();
     layout.compareFootprints(side, -4, twins);
     expect([twins.added, twins.removed, twins.moved]).toEqual([2, 2, 0]);
     layout.releaseFootprints();

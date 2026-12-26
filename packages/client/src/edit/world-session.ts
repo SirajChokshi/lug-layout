@@ -1633,7 +1633,10 @@ export class WorldSession implements IWorldSession {
     @inject(ASSET_CACHE) private readonly assets: Pick<IAssetCache, "clear">,
     @inject(BAKE_CACHE) private readonly bakes: Pick<IAssetCache, "clear">,
     @inject(IMPORT_COMPACTOR) private readonly compactor: IImportCompactor,
-    @inject(PLAN_SERVICE) private readonly planService: Pick<IPlanService, "onRenamed" | "plans">,
+    @inject(PLAN_SERVICE) private readonly planService: Pick<
+      IPlanService,
+      "onRenamed" | "plans" | "editsWaiting" | "onEditsWaiting" | "editsSettled"
+    >,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
     @inject(CONTRIBUTOR_ROSTER)
     private readonly roster: Pick<IContributorRoster, "contributors" | "restore" | "onEdit">,
@@ -1645,9 +1648,30 @@ export class WorldSession implements IWorldSession {
   ) {
     roster.onEdit(() => this.documentEdited());
     this.stopHearingDeletes = deletions.listen((id) => this.deletedElsewhere(id));
+    this.stopHearingPlanEdits = this.planService.onEditsWaiting(this.planEditsWaitingChanged);
   }
 
+  private readonly stopHearingPlanEdits: () => void;
+
+  private planEditsWaiting(): boolean {
+    return !this.state.readOnly && this.planService.editsWaiting();
+  }
+
+  private readonly planEditsWaitingChanged = (): void => {
+    const current = this.current;
+    const save = this.state.world?.save;
+    if (current && !this.saveFailed) {
+      if (this.planEditsWaiting() && save === "saved") {
+        this.setWorldView(current, { save: "saving" });
+      } else if (!this.planEditsWaiting() && save === "saving" && this.worldSavesInFlight === 0) {
+        this.setWorldView(current, { save: this.settledSave() });
+      }
+    }
+    this.syncUnsaved();
+  };
+
   dispose(): void {
+    this.stopHearingPlanEdits();
     this.stopRetryingSave();
     this.stopHearingDeletes();
     this.stopWatchingStoredCopy();
@@ -2161,6 +2185,9 @@ export class WorldSession implements IWorldSession {
   }
 
   private async saveNow(): Promise<void> {
+    while (!this.discarding && this.planEditsWaiting()) {
+      await this.planService.editsSettled();
+    }
     const current = this.current;
     if (!current || current.id === null || !this.canSave()) return;
     if (!this.unsavedContent() && !this.cameraDirty) return;
@@ -2310,7 +2337,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private settledSave(): SaveState {
-    if (this.unsavedContent() || this.cameraDirty) return "saving";
+    if (this.unsavedContent() || this.cameraDirty || this.planEditsWaiting()) return "saving";
     return this.copyLost || this.unstoredSheetSets !== null ? "failed" : "saved";
   }
 
@@ -2325,6 +2352,7 @@ export class WorldSession implements IWorldSession {
       !this.openWorldDeleted() &&
       (this.unsavedContent() ||
         this.contentSaving ||
+        this.planEditsWaiting() ||
         this.unstoredContent() ||
         this.sheetSetsUnsaved() ||
         this.copyLost);

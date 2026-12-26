@@ -14,16 +14,25 @@ import {
   type TrainClearanceGap,
 } from "@brr/domain";
 import { lduFromMm, pose16, STUD_LDU, zeta16 } from "@brr/math";
+import type { RpcPort } from "@brr/rpc";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import type { BillOfMaterials } from "../bom/bom-service.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
+import { bindTestLayoutLoader, loopbackLayout } from "../layout/layout-module.test-support.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, type SheetArea } from "../sheets/sheet-areas.ts";
 import type { SheetContent } from "../sheets/sheet-document.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
-import { BOM_SERVICE, PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
+import {
+  BOM_SERVICE,
+  LAYOUT_DRIVE,
+  LAYOUT_LINK,
+  LAYOUT_WORKER,
+  PLAN_SERVICE,
+  PLAN_SHEET_SERVICE,
+} from "../tokens.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import type { IPlanSheetSource } from "./plan-sheet-service.ts";
 import type { SheetNote } from "./plan-sheet.ts";
@@ -40,7 +49,12 @@ function countedNothing(planId: string): Partial<BillOfMaterials> {
 
 const useTestEngine = await preloadedLayoutEngine();
 
-function hall(widthMm: number, depthMm: number) {
+interface HeldWorker {
+  holding: boolean;
+  readonly queued: Array<() => void>;
+}
+
+function hall(widthMm: number, depthMm: number, worker?: HeldWorker) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -49,7 +63,27 @@ function hall(widthMm: number, depthMm: number) {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  useTestEngine(container);
+  if (worker) {
+    bindTestLayoutLoader(container);
+    const loopback = loopbackLayout();
+    container.rebind(LAYOUT_WORKER).toConstantValue((): RpcPort => {
+      const port = loopback.start();
+      return {
+        postMessage: (message, transfer) => port.postMessage(message, transfer),
+        addEventListener: (type, listener) =>
+          port.addEventListener(type, (event) => {
+            const held = { data: structuredClone(event.data) };
+            worker.queued.push(() => listener(held));
+            if (!worker.holding)
+              setImmediate(() => {
+                if (!worker.holding) for (const deliver of worker.queued.splice(0)) deliver();
+              });
+          }),
+        onFailure: () => undefined,
+      };
+    });
+    container.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
+  } else useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
     name: "Hall",
@@ -67,7 +101,12 @@ function hall(widthMm: number, depthMm: number) {
       throw new Error("a sheet keeps no library budget");
     },
   });
-  return { plans, planId, sheets: container.get(PLAN_SHEET_SERVICE) };
+  return {
+    plans,
+    planId,
+    sheets: container.get(PLAN_SHEET_SERVICE),
+    layout: container.get(LAYOUT_LINK),
+  };
 }
 
 type Hall = ReturnType<typeof hall>;
@@ -263,6 +302,57 @@ it("lists a user's model standing across two tables on both tables' setup sheets
     ["my-bridge, my-canopy, my-yard, my-spur", "my-bridge, my-spur"],
     ["my-bridge, my-canopy, my-yard, my-spur", "my-bridge, my-spur"],
   ]);
+});
+
+function placeAcrossTwoTables({ plans, planId }: Hall): void {
+  const table = { z: 1000, width: 1600, depth: 800 };
+  plans.addTable(planId, { name: "Table 1", rect: { ...table, x: 1000 }, heightMm: 730 });
+  plans.addTable(planId, { name: "Table 2", rect: { ...table, x: 2600 }, heightMm: 730 });
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      standingAcross(1, "my-bridge.ldr", 0, [-400, 380], [-400, 380]),
+      standingAcross(4, "my-spur.ldr", 600, [-400, 0], [-400, 169], -160),
+    ],
+    null,
+  );
+  plans.apply(delta);
+}
+
+it("prints every model and carried track across a table seam when the layout worker answers after the download starts", async () => {
+  const worker: HeldWorker = { holding: false, queued: [] };
+  const delayed = hall(10_000, 8000, worker);
+  await delayed.layout.start();
+  worker.holding = true;
+  placeAcrossTwoTables(delayed);
+
+  const downloading = printed(delayed, ROOM_AREA);
+  const state = { finished: false };
+  void downloading.finally(() => {
+    state.finished = true;
+  });
+  for (let round = 0; round < 20; round++) await new Promise((resolve) => setImmediate(resolve));
+  const finishedWhileHeld = state.finished;
+  worker.holding = false;
+  for (let round = 0; round < 200 && !state.finished; round++) {
+    for (const deliver of worker.queued.splice(0)) deliver();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const actual = textsIn(await downloading);
+  const text = actual.join(" ").replaceAll(/\s+/gu, " ");
+
+  expect({
+    finishedWhileHeld,
+    model: text.includes("my-bridge.ldr stands across the seam"),
+    track: text.includes("Track carried by 2 · my-spur.ldr stands across the seam"),
+    actual,
+  }).toEqual({
+    finishedWhileHeld: false,
+    model: true,
+    track: true,
+    actual: textsIn(await printed(delayed, ROOM_AREA)),
+  });
 });
 
 function textsIn(svg: string): string[] {
