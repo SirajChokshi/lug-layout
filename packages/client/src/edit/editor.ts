@@ -10813,6 +10813,11 @@ export class Editor implements IEditor, IEditedWorld {
     this.replayPublishedClick();
     this.showOwedHover();
     this.showLateAim();
+    if (!this.layoutLink.waiting && (this.deferredWork.size > 0 || this.queuedEdits.length > 0)) {
+      this.layoutAnswered();
+    } else {
+      this.unlessLayoutWaits(this.settleTrackGraph);
+    }
   };
 
   private readonly envelopeFrameNow = (): void => {
