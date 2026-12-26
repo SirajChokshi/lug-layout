@@ -12,6 +12,8 @@ import {
   type KernelPose,
   type LayoutKernel,
   type RoadCellVolumes,
+  type RoadHeldColumns,
+  type RoadKernelPose,
   type RoadPlacedBox,
 } from "./layout-kernel.ts";
 import type {
@@ -56,6 +58,17 @@ export interface RoadMeetingRows {
 }
 
 const FIRST_SNAPS = 16;
+const CROSSING_SNAP_WORDS = 6;
+const crossingUploads = new WeakMap<LayoutKernel, WeakSet<RoadSurface>>();
+
+export interface CrossingSnap {
+  readonly x: number;
+  readonly z: number;
+  readonly yPlates: number;
+  readonly rot: number;
+  readonly trackJoins: number;
+  readonly roadCells: number;
+}
 
 function grownInts(from: Int32Array, length: number): Int32Array<ArrayBuffer> {
   const to = new Int32Array(length);
@@ -446,6 +459,43 @@ export class KernelRoadWorld {
     }
     into.count = count;
     return into;
+  }
+
+  crossing(
+    view: number,
+    surface: RoadSurface,
+    columns: RoadHeldColumns,
+    cursor: RoadKernelPose,
+  ): ReadonlyArray<CrossingSnap> {
+    const key = this.surfaceKey(surface);
+    let uploaded = crossingUploads.get(this.kernel);
+    if (uploaded === undefined) {
+      uploaded = new WeakSet();
+      crossingUploads.set(this.kernel, uploaded);
+    }
+    const count = this.kernel.roadsCrossing(
+      this.handle,
+      view,
+      key,
+      cursor,
+      uploaded.has(surface) ? null : columns,
+    );
+    uploaded.add(surface);
+    const words = this.kernel.outSignedWords();
+    const at = this.kernel.outAt();
+    const snaps: CrossingSnap[] = [];
+    for (let s = 0; s < count; s++) {
+      const w = at + s * CROSSING_SNAP_WORDS;
+      snaps.push({
+        x: words[w] ?? 0,
+        z: words[w + 1] ?? 0,
+        yPlates: words[w + 2] ?? 0,
+        rot: words[w + 3] ?? 0,
+        trackJoins: words[w + 4] ?? 0,
+        roadCells: words[w + 5] ?? 0,
+      });
+    }
+    return snaps;
   }
 
   resting(x: number, z: number, tablePlates: number): number {

@@ -158,4 +158,13 @@ impl Layout {
     pub fn snap_joins(&self, pose: &Pose) -> u32 {
         self.world.joins(&self.mates, pose, &self.held)
     }
+
+    pub fn held_connectors(&self) -> &[Connector] {
+        &self.held
+    }
+
+    pub fn lattice_joins(&self, cursor: [i32; 2], reach: i64) -> Vec<(crate::LatticePose, u32)> {
+        self.world
+            .lattice_joins(&self.mates, &self.held, cursor, reach)
+    }
 }

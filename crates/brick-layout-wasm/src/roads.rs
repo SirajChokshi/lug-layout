@@ -1,8 +1,9 @@
 use std::rc::Rc;
 
 use lug_engine::roads::{
-    CellStatus, CellVolumes, Footprint, Heights, LiftVerdict, PlacedPose, Pose, RoadSurface,
-    RoadWorld, Side, StagedParts, SurfaceCells, TopBox, WorldError,
+    CellStatus, CellVolumes, CrossingEdges, CrossingQuery, Footprint, Heights, HeldColumns,
+    LiftVerdict, PlacedPose, Pose, RoadSurface, RoadWorld, Side, StagedParts, SurfaceCells, TopBox,
+    WorldError,
 };
 use std::collections::BTreeMap;
 
@@ -32,6 +33,7 @@ const FIXED_HEIGHT: u32 = 1;
 pub struct Roads {
     worlds: Vec<Option<RoadWorld>>,
     surfaces: BTreeMap<u64, Rc<RoadSurface>>,
+    crossing: BTreeMap<u64, (Rc<HeldColumns>, [bool; 2], Rc<CrossingEdges>)>,
     next_surface: u32,
     footprints: Vec<Footprint>,
     plates: Vec<u64>,
@@ -107,6 +109,38 @@ fn status(result: Result<(), WorldError>) -> i32 {
         Ok(()) => 0,
         Err(error) => code(error),
     }
+}
+
+fn held_columns(words: &[u32]) -> Option<HeldColumns> {
+    let (&[min_x, min_z, columns, rows], rest) = words.split_first_chunk::<4>()?;
+    let columns = columns as usize;
+    let rows = rows as usize;
+    let cells = columns.checked_mul(rows)?;
+    let (start, spans) = rest.split_at_checked(cells.checked_add(1)?)?;
+    if spans.len() % 2 != 0 {
+        return None;
+    }
+    let mut previous = 0;
+    for &at in start {
+        if at < previous || at as usize > spans.len() / 2 {
+            return None;
+        }
+        previous = at;
+    }
+    let spans = spans
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[bottom, top]| [bottom as i32, top as i32])
+        .collect();
+    Some(HeldColumns {
+        min_x: min_x as i32,
+        min_z: min_z as i32,
+        columns,
+        rows,
+        start: start.to_vec(),
+        spans,
+    })
 }
 
 impl State {
@@ -188,6 +222,7 @@ impl State {
             return BAD_ROAD_STAGING;
         };
         roads.next_surface = roads.next_surface.wrapping_add(1);
+        roads.crossing.remove(&surface);
         roads.surfaces.insert(surface, Rc::new(built));
         0
     }
@@ -221,8 +256,108 @@ impl State {
     }
 
     pub fn roads_surface_unload(&mut self, surface: u64) -> i32 {
+        self.roads.crossing.remove(&surface);
         self.roads.surfaces.remove(&surface);
         0
+    }
+
+    pub fn roads_crossing(
+        &mut self,
+        handle: u32,
+        view: u32,
+        surface: u64,
+        cursor: &RoadPose,
+        words: usize,
+    ) -> i32 {
+        let Some(layout) = self.layout.as_ref() else {
+            return crate::state::REGISTRY_BROKEN;
+        };
+        let held = layout.held_connectors();
+        self.out.clear();
+        let mut across = [false; 2];
+        for connector in held {
+            let direction = brick_math::zeta16::direction(i64::from(connector.frame.heading()));
+            if direction.x.abs() > direction.z.abs() {
+                across[1] = true;
+            } else if direction.z.abs() > direction.x.abs() {
+                across[0] = true;
+            }
+        }
+        let plate = brick_math::units::PLATE_LDU;
+        if cursor.y % plate != 0 {
+            return BAD_ROAD_POSE;
+        }
+        let cursor =
+            match crate::state::lattice_pose(cursor.x, cursor.z, cursor.y / plate, cursor.rot) {
+                Some(cursor) => cursor,
+                None => return BAD_ROAD_POSE,
+            };
+        let road = match self.road_surface(surface) {
+            Ok(road) => road,
+            Err(code) => return code,
+        };
+        let cached = self.roads.crossing.get(&surface).cloned();
+        let edges = match cached {
+            Some((_, known, edges)) if known == across && words == 0 => edges,
+            cached => {
+                let columns = if words == 0 {
+                    match cached {
+                        Some((columns, _, _)) => columns,
+                        None => return BAD_ROAD_STAGING,
+                    }
+                } else {
+                    let Some(columns) = self.words.get(..words).and_then(held_columns) else {
+                        return BAD_ROAD_STAGING;
+                    };
+                    Rc::new(columns)
+                };
+                let edges = Rc::new(CrossingEdges::of(&road, &columns, across));
+                self.roads
+                    .crossing
+                    .insert(surface, (columns, across, Rc::clone(&edges)));
+                edges
+            }
+        };
+        let Some(layout) = self.layout.as_ref() else {
+            return crate::state::REGISTRY_BROKEN;
+        };
+        if layout.held_connectors().is_empty() {
+            return 0;
+        }
+        let reach = i64::try_from(road.reach_ldu()).unwrap_or(i64::MAX);
+        let track = layout.lattice_joins([cursor.x, cursor.z], reach);
+        let query = CrossingQuery {
+            surface: &road,
+            edges: &edges,
+            cursor,
+            track,
+        };
+        let Some(world) = self
+            .roads
+            .worlds
+            .get_mut(handle as usize)
+            .and_then(Option::as_mut)
+        else {
+            return UNKNOWN_ROADS;
+        };
+        let joins =
+            |pose: brick_layout::LatticePose| layout.snap_joins(&brick_layout::Pose::from(pose));
+        match world.crossing_snaps(view, &query, &joins) {
+            Ok(snaps) => {
+                for snap in &snaps {
+                    self.out.extend_from_slice(&[
+                        snap.pose.x as u32,
+                        snap.pose.z as u32,
+                        snap.pose.y_plates as u32,
+                        u32::from(snap.pose.turn.index()),
+                        snap.track_joins,
+                        snap.road_cells,
+                    ]);
+                }
+                snaps.len() as i32
+            }
+            Err(error) => code(error),
+        }
     }
 
     pub fn roads_street_sides(&mut self, surface: u64) -> i32 {
@@ -1092,6 +1227,36 @@ pub extern "C" fn brr_layout_roads_snaps(
             [cursor_x, cursor_z],
             turns,
             [fixed, height as u32],
+        )
+    })
+}
+
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[no_mangle]
+pub extern "C" fn brr_layout_roads_crossing(
+    handle: u32,
+    view: u32,
+    key_low: u32,
+    key_high: u32,
+    cursor_x: i32,
+    cursor_z: i32,
+    cursor_y: i32,
+    cursor_rot: u32,
+    words: u32,
+) -> i32 {
+    let cursor = RoadPose {
+        x: cursor_x,
+        z: cursor_z,
+        y: cursor_y,
+        rot: cursor_rot,
+    };
+    STATE.with_borrow_mut(|state| {
+        state.roads_crossing(
+            handle,
+            view,
+            road_key(key_low, key_high),
+            &cursor,
+            words as usize,
         )
     })
 }
