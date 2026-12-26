@@ -1870,6 +1870,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     levelBandChanged: () => {
       this.showTrackEnds();
       for (const record of this.vehicles.values()) this.orderVehicle(record);
+      this.changed = true;
     },
     ownerWaits: (owner, parts, from, to) => this.ownerWaits(owner, parts, from, to),
     laidWaits: (key, page, n) => this.laidWaits(key, page, n),
@@ -3986,7 +3987,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       ? this.trackEnds.filter((marker) => band.holds(marker.yLdu))
       : this.trackEnds;
     this.trackEndArrows.set(shown, this.renderOriginX, this.renderOriginZ);
-    this.changed = true;
+    this.liveChanged = true;
   }
 
   private positionTrackEnds(): void {
