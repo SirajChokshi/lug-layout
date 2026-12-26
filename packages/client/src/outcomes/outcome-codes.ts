@@ -63,6 +63,7 @@ export const REASON = {
   alreadyThereMove: "lug:already-at-position",
   outsideWorld: "lug:outside-world",
   planFileLeavesOut: "lug:plan-file-leaves-out",
+  planFileMissingPieces: "lug:plan-file-missing-pieces",
   kitLeavesOut: "lug:kit-leaves-out",
   kitNumbered: "lug:kit-numbered",
   storageUnavailable: "lug:storage-unavailable",
