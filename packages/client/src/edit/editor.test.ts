@@ -49457,6 +49457,67 @@ it("says why a raised run's generated pier couldn't be imported, in the file err
   });
 }, 180_000);
 
+class UnansweringImporter extends InThreadModelImporter {
+  answers = true;
+  readonly unanswered: Array<string> = [];
+
+  override importText(
+    ...file: Parameters<InThreadModelImporter["importText"]>
+  ): Promise<ImportResult> {
+    if (this.answers) return super.importText(...file);
+    this.unanswered.push(file[0]);
+    return Promise.reject(new PartLibraryUnanswered(file[0]));
+  }
+}
+
+it("builds a raised run's piers when it is laid again once the part library answers, after laying it without piers and saying to try again while the library didn't answer, asking once more for the pier at that lay", async () => {
+  const { editor, backend, container, catalog } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new UnansweringImporter(bound.get(PART_BUNDLE_LOADER)));
+    },
+  );
+  const importer = container.get(MODEL_IMPORTER);
+  if (!(importer instanceof UnansweringImporter)) {
+    throw new Error("the unanswering importer isn't bound");
+  }
+  const place = placer(editor, backend);
+  for (const x of [-32, 0, 32]) await place(BASEPLATE, x * STUD, 0);
+  const asked = () => importer.unanswered.filter((name) => name === studPier(PIER_PLATES)).length;
+  editor.chooseItem(TRACK_ITEM_ID);
+  importer.answers = false;
+  editor.raiseTrack(PIER_PLATES);
+  await vi.waitFor(() => expect(asked()).toBe(1), { timeout: 60_000 });
+  await vi.waitFor(() => expect(editor.snapshot().fileError).toContain("Try again"));
+  await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  const unanswered = {
+    laid: editor.dump().laidTrack.length,
+    piers: placedImports(editor).length,
+    unsupported: editor.snapshot().track?.unsupported,
+    fileError: editor.snapshot().fileError,
+  };
+  const askedAfterLay = asked();
+  importer.answers = true;
+  editor.undo(0);
+  await layRaised(editor, backend, [-16 * STUD, 0], [16 * STUD, 0]);
+  await preparedFlatPier(container, PIER_PLATES, trackColor(catalog) ?? null);
+
+  expect(unanswered).toEqual({
+    laid: 2,
+    piers: 0,
+    unsupported: 2,
+    fileError: expect.stringMatching(/^Couldn't import track-pier-.*\. Try again\.$/u),
+  });
+  expect(editor.dump().laidTrack).toHaveLength(2);
+  expect(placedImports(editor)).toHaveLength(2);
+  expect(editor.snapshot().track?.unsupported).toBe(0);
+  expect(askedAfterLay).toBe(2);
+}, 180_000);
+
 const ROOF_BRICK = "1 4 40 -311 10 1 0 0 0 1 0 0 0 1 3005.dat";
 const BRICK_LDU = 24;
 
