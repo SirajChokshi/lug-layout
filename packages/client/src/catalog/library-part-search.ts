@@ -29,6 +29,7 @@ export interface ILibraryPartSearch {
   search(query: LibraryQuery, excluded: ReadonlySet<string>): void;
   open(): void;
   part(id: string): LibraryPartView | null;
+  loaded(): LibraryPartIndex | null;
 }
 
 const LIBRARY_RESULT_LIMIT = 200;
@@ -69,7 +70,11 @@ export class LibraryPartSearch implements ILibraryPartSearch {
   }
 
   part(id: string): LibraryPartView | null {
-    return (this.index ?? this.source.built())?.part(id) ?? null;
+    return this.loaded()?.part(id) ?? null;
+  }
+
+  loaded(): LibraryPartIndex | null {
+    return this.index ?? this.source.built();
   }
 
   open(): void {
