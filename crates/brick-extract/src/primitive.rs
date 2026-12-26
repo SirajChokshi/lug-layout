@@ -352,7 +352,7 @@ fn drawn_runs(
             (high > low).then_some((low, high))
         })
         .collect();
-    pieces.sort_by(|p, q| p.0.total_cmp(&q.0));
+    brick_math::sort_by(&mut pieces, |p, q| p.0.total_cmp(&q.0));
     let mut runs: Vec<(f64, f64)> = Vec::new();
     for (low, high) in pieces {
         match runs.last_mut() {
@@ -462,7 +462,7 @@ fn bore(a: &PlacedEnd, b: &PlacedEnd, walls: Walls) -> Bore {
     let mut runs: Vec<Run> = tagged(bores, a.end.bore_radius)
         .chain(tagged(counterbores, a.end.counterbore_radius))
         .collect();
-    runs.sort_by(|p, q| p.low.total_cmp(&q.low));
+    brick_math::sort_by(&mut runs, |p, q| p.low.total_cmp(&q.low));
     let bored = |sections: &[Section]| sections.iter().any(|s| s.radius == a.end.bore_radius);
     let (mut a_sections, a_reach, a_used) = chained(&runs, from, true);
     if a_reach >= to - COAXIAL_LDU && a_used == runs.len() {

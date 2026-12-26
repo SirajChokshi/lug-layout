@@ -148,7 +148,7 @@ pub fn canonical_of(outline: &Outline) -> Option<Canonical> {
     for rotation in signed_permutations() {
         let at = frame(&rotation, triangles);
         let mut faces: Vec<Face> = triangles.iter().map(|t| face(t.points, &at)).collect();
-        faces.sort_unstable();
+        brick_math::sort(&mut faces);
         match &best {
             Some(kept) if *kept < faces => {}
             Some(kept) if *kept == faces => frames.push(at),
@@ -190,7 +190,7 @@ impl Outline {
             }
         }
         let mut extents = [0, 1, 2].map(|axis| coordinate(high[axis] - low[axis]));
-        extents.sort_unstable();
+        brick_math::sort(&mut extents);
         Some(Outline {
             shape: format!(
                 "{}:{}",
