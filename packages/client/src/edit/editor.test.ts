@@ -1157,18 +1157,23 @@ class RendererThatCannotStart extends HeadlessBackend {
   }
 }
 
-it("says the editor couldn't start when the renderer fails, and keeps saying so once the part library answers", async () => {
+const NO_3D_GRAPHICS =
+  "This browser can't show 3D graphics. Turn on hardware acceleration in its settings, or use another browser.";
+
+it("says the browser can't show 3D graphics when the renderer fails, and keeps saying so once the part library answers", async () => {
   const { editor, container } = await startEditor([PLACEABLE_SET], undefined, [], (bound) =>
     bound.rebind(SCENE_BACKEND).toConstantValue(new RendererThatCannotStart()),
   );
   await container.get(PART_BUNDLE_LOADER).loadIndex("standard");
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  const { title, detail } = toolHints(editor.snapshot());
-  expect({ status: editor.snapshot().status, title, detail }).toEqual({
+  const { status, startNotice, error } = editor.snapshot();
+  const { title } = toolHints(editor.snapshot());
+  expect({ status, startNotice, error, title }).toEqual({
     status: "error",
-    title: "The editor couldn't start",
-    detail: "Error: no GPU adapter",
+    startNotice: "graphics",
+    error: "Error: no GPU adapter",
+    title: NO_3D_GRAPHICS,
   });
 }, 120_000);
 
@@ -1178,7 +1183,7 @@ class UnreachableIndexLoader extends ModelSubsetLoader {
   }
 }
 
-it("says the editor couldn't start when the renderer fails while the part library can't be reached, leaving no rejection unhandled", async () => {
+it("says the browser can't show 3D graphics when the renderer fails while the part library can't be reached, leaving no rejection unhandled", async () => {
   const unhandled: unknown[] = [];
   const recordUnhandled = (reason: unknown): void => {
     unhandled.push(reason);
@@ -1195,7 +1200,7 @@ it("says the editor couldn't start when the renderer fails while the part librar
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect({ title: toolHints(editor.snapshot()).title, unhandled }).toEqual({
-      title: "The editor couldn't start",
+      title: NO_3D_GRAPHICS,
       unhandled: [],
     });
   } finally {
@@ -1244,7 +1249,9 @@ it("starts without the far tier when its files cannot be fetched", async () => {
   const snapshot = await farTierSettled(editor);
   expect(snapshot.error).toBeNull();
   expect(snapshot.farTier).toBe("unavailable");
-  expect(snapshot.farTierError).toContain("Failed to fetch");
+  expect(snapshot.farTierError).toBe(
+    "the part library can't be reached; check your connection and try again",
+  );
   expect(snapshot.catalog.map((item) => item.id)).toContain(`omr:${PLACEABLE_SET}`);
 }, 120_000);
 
@@ -26732,6 +26739,99 @@ class BakedRecordImporter implements IModelImporter {
   }
 }
 
+class ImporterDroppingFirst extends BakedRecordImporter {
+  private dropped = false;
+
+  override async importText(fileName: string): Promise<ImportResult> {
+    if (!this.dropped) {
+      this.dropped = true;
+      throw new TypeError("Failed to fetch");
+    }
+    return super.importText(fileName);
+  }
+}
+
+it("a library part whose download drops is refused as worth retrying, and its error goes once the next pick adds it", async () => {
+  const record = await fixtureBundleLoader().loadModelRecord("standard", "brick-2x4");
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) =>
+    bound.rebind(MODEL_IMPORTER).toConstantValue(new ImporterDroppingFirst(record)),
+  );
+  const notices = container.get(NOTICES);
+  const errors = () => notices.notices().filter(({ tone }) => tone === "error");
+  const file = { name: "3001.ldr", bytes: new TextEncoder().encode("0 3001\n") };
+
+  const refused = await editor.pickLibraryModel(file);
+  const told = errors().length;
+  const added = await editor.pickLibraryModel(file);
+
+  expect(refused).toMatchObject({ kind: "refused", retry: "network" });
+  expect(told).toBe(1);
+  expect(added.kind).toBe("added");
+  expect(errors()).toEqual([]);
+}, 120_000);
+
+it("a part placed while its mesh can't download is told once, retried when picked again and by a retry of the failed meshes, and drawn once it's served", async () => {
+  const baseplatePart = BASEPLATE.split("@")[0] ?? "";
+  const mesh = (await partMeshPaths("standard")).get(baseplatePart);
+  let refusing = true;
+  const fetcher = new InFlightFetcher(
+    new UnpackedMeshFetcher(),
+    (path) => refusing && path === mesh,
+  );
+  const { editor, backend, container } = await startEditor([], fetcher);
+  const notices = container.get(NOTICES);
+  const undrawnNotices = () =>
+    notices.notices().filter(({ text }) => text.includes("aren't fully drawn"));
+  const asked = () => fetcher.paths.filter((path) => path === mesh).length;
+  const failed = () => editor.snapshot().meshes.detailedPartMeshes.failed;
+
+  await placer(editor, backend)(BASEPLATE, 0, 0);
+  await vi.waitFor(() => expect(failed()).toBe(1));
+  const [told] = undrawnNotices();
+  const askedBefore = asked();
+
+  editor.chooseItem(null);
+  editor.chooseItem(BASEPLATE);
+  await vi.waitFor(() => expect(asked()).toBeGreaterThan(askedBefore));
+  await vi.waitFor(() => expect(failed()).toBe(1));
+  const afterPick = undrawnNotices();
+
+  refusing = false;
+  editor.retryMeshes();
+  await vi.waitFor(() => expect(backend.trianglesOf(baseplatePart)).toBeGreaterThan(0));
+
+  expect(told).toBeDefined();
+  expect(afterPick).toEqual([told]);
+  expect(undrawnNotices()).toEqual([]);
+  expect(editor.snapshot().meshes.undrawnParts).toEqual([]);
+}, 120_000);
+
+it("an item that can't be loaded is reported again when its next pick fails the same way, and the report goes once a pick loads it", async () => {
+  let refusing = false;
+  const fetcher = new InFlightFetcher(new BundleDirectoryFetcher(), () => refusing);
+  const { editor, container } = await startEditor([PLACEABLE_SET], fetcher);
+  const notices = container.get(NOTICES);
+  const item = `omr:${PLACEABLE_SET}`;
+  const reported = () => notices.notices().filter(({ text }) => text.includes("can't be loaded"));
+  const refusedPick = async () => {
+    editor.chooseItem(item);
+    await vi.waitFor(() => expect(editor.snapshot().pendingItem).toBeNull());
+    return reported();
+  };
+
+  refusing = true;
+  const [first] = await refusedPick();
+  if (!first) throw new Error("the first refused pick wasn't reported");
+  notices.dismiss(first.id);
+  const again = await refusedPick();
+  refusing = false;
+  await chosen(editor, item);
+
+  expect(first.text).toMatch(/the connection failed; check it and try again$/u);
+  expect(again.map(({ text }) => text)).toEqual([first.text]);
+  expect(reported()).toEqual([]);
+}, 120_000);
+
 it("draws nothing in place of a part whose mesh fails to load and names it, and counts a part an import brings with its mesh as loaded", async () => {
   vi.stubGlobal("requestAnimationFrame", () => 0);
   const baseplatePart = BASEPLATE.split("@")[0] ?? "";
@@ -36014,7 +36114,7 @@ it("starts Play once the part library answers again after a train's part meshes 
 
 const PICKS = 20;
 
-it("fetches a part mesh that couldn't be fetched again when the part is next picked after another mesh has arrived, once however often it's picked, never while nothing else arrives, and draws the part once the mesh is served", async () => {
+it("fetches a part mesh that couldn't be fetched once more each time the part is picked again, never while nobody picks it, and draws the part once the mesh is served", async () => {
   const baseplatePart = BASEPLATE.split("@")[0] ?? "";
   const detailed = (await partMeshPaths("standard")).get(baseplatePart);
   const lost = new Set([detailed, (await partMeshPaths("far")).get(baseplatePart)]);
@@ -36033,8 +36133,14 @@ it("fetches a part mesh that couldn't be fetched again when the part is next pic
       await chosen(editor, BASEPLATE);
     }
     await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true));
+    const fetches = fetcher.paths.filter((path) => path === detailed).length;
+    backend.aim(0, 0);
+    editor.pointerMove(0, 0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true));
+    expect(fetcher.paths.filter((path) => path === detailed).length).toBe(fetches);
     return {
-      fetches: fetcher.paths.filter((path) => path === detailed).length,
+      fetches,
       undrawnParts: editor.snapshot().meshes.undrawnParts,
       drawn: backend.trianglesOf(baseplatePart) > 0,
     };
@@ -36047,9 +36153,9 @@ it("fetches a part mesh that couldn't be fetched again when the part is next pic
 
   const undrawnParts = [{ part: baseplatePart, reason: "failed" }];
   expect({ nothingArrived, anotherArrived, servedNow }).toEqual({
-    nothingArrived: { fetches: 1, undrawnParts, drawn: false },
-    anotherArrived: { fetches: 2, undrawnParts, drawn: false },
-    servedNow: { fetches: 3, undrawnParts: [], drawn: true },
+    nothingArrived: { fetches: PICKS, undrawnParts, drawn: false },
+    anotherArrived: { fetches: 2 * PICKS, undrawnParts, drawn: false },
+    servedNow: { fetches: 2 * PICKS + 1, undrawnParts: [], drawn: true },
   });
 }, 120_000);
 
@@ -38332,6 +38438,21 @@ it.each([{ snapRoads: true }, { snapRoads: false }] as const)(
   120_000,
 );
 
+it("tells a builder holding a train over a world with no track to lay track first, before and after the click", async () => {
+  const { editor, backend, catalog, container } = await startEditor([LOCOMOTIVE.slice(4)]);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  await chosen(editor, LOCOMOTIVE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  const hovered = editor.snapshot().hover?.refusal;
+  editor.click(0, 0, 0);
+
+  expect({ hovered, clicked: saidLast(container.get(OUTCOMES))?.detail }).toEqual({
+    hovered: "Not on the rails · lay track first",
+    clicked: "not on the rails · lay track first",
+  });
+}, 120_000);
+
 const fillTablesOnce = async (ownPlate: boolean, held: boolean) => {
   const { editor, backend, container } = await startImportingEditor();
   const plans = container.get(PLAN_SERVICE);
@@ -38600,6 +38721,23 @@ it("lays a run across a road plate's roadway as a level crossing reported unsupp
   editor.setSnapRoads(false);
   const onto = await place(RAISED_ROAD, -500, 0);
   expect(onto.reason).toMatch(/^Crosses the Train Track 9V \w+ laid there$/u);
+}, 120_000);
+
+it("drops the note of a run whose join was withheld when another track system is picked, rather than saying nothing was laid", async () => {
+  const { editor, backend } = await startEditor([]);
+  await placer(editor, backend)(ROAD_STRAIGHT, 0, 0);
+  await supportChecked(editor);
+  const draw = trackDrawer(editor, backend);
+  draw([0, -960], [0, -320]);
+  draw([0, 960], [0, 320]);
+  const withheld = draw([0, -320], [0, 320]);
+  const said = toolHints(editor.snapshot())?.title;
+  editor.chooseItem(PLASTIC_TRACK);
+  const picked = toolHints(editor.snapshot())?.title;
+
+  expect(withheld).toMatchObject({ lastCommit: "laid", lastWithheld: "unsupported" });
+  expect(said).toBe("Laid, end left open");
+  expect(picked).toBe("Next piece: straight");
 }, 120_000);
 
 it("with Smart track off, stops a run short at a user's brick model or track it doesn't join and names it, refuses a held piece dropped onto the brick, seats the brick dropped onto the track on its sleeper studs between the rails, and lays a run that joins an open end", async () => {

@@ -9,6 +9,7 @@ import {
   PAPER_SIZES,
   SHEET_LAYER_IDS,
   TILED_SCALE_DENOMINATORS,
+  errorText,
   layoutIn,
   scaleText,
   sheetLayoutProblems,
@@ -171,9 +172,12 @@ export function PrintSheets({
   const reloading = sheetSets.reloading();
   const sets = sheetSets.sets(plan.id);
   const chosen = sets.find((set) => set.id === chosenId) ?? sets[0] ?? null;
-  const show = (id: string | null): void => {
-    setSaved([]);
+  const clearOutcome = (): void => {
     setRefused([]);
+    setSaved([]);
+  };
+  const show = (id: string | null): void => {
+    clearOutcome();
     setChosenId(id);
   };
   const add = (): void => {
@@ -192,7 +196,7 @@ export function PrintSheets({
   }
   const update = (patch: SheetSetPatch): void => {
     if (reloading) return;
-    setSaved([]);
+    clearOutcome();
     sheetSets.update(plan.id, chosen.id, patch);
   };
   const areas = areaOptions(plan);
@@ -216,9 +220,10 @@ export function PrintSheets({
     downloadBlob(file.fileName, new Blob([file.bytes.slice()], { type: file.mimeType }));
     setSaved(savedLines(file, format));
   };
-  const clearOutcome = (): void => {
-    setRefused([]);
-    setSaved([]);
+  const fail = (error: unknown): void => {
+    setRefused([
+      `The download failed: ${errorText(error)}. Try again, or choose another layout or format.`,
+    ]);
   };
   return (
     <section className="print-sheets" aria-label="Print sheets" aria-busy={reloading}>
@@ -433,7 +438,8 @@ export function PrintSheets({
             clearOutcome();
             void sheets
               .download(editor, plan.id, requestOf(chosen))
-              .then((outcome) => save(outcome, chosen.format));
+              .then((outcome) => save(outcome, chosen.format))
+              .catch(fail);
           }}
         >
           Download sheet
@@ -447,7 +453,8 @@ export function PrintSheets({
             clearOutcome();
             void sheets
               .downloadAll(editor, plan.id, sets.map(requestOf), chosen.format)
-              .then((outcome) => save(outcome, chosen.format));
+              .then((outcome) => save(outcome, chosen.format))
+              .catch(fail);
           }}
         >
           Download all sheets
