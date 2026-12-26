@@ -152,9 +152,11 @@ impl SectionVocabulary {
         mut sizes: Vec<(Gender, SectionShape, f64)>,
         mut lengths: Vec<(SectionShape, f64)>,
     ) -> Self {
-        sizes.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2)));
+        brick_math::sort_by(&mut sizes, |a, b| {
+            (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2))
+        });
         sizes.dedup();
-        lengths.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        brick_math::sort_by(&mut lengths, |a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         lengths.dedup();
         SectionVocabulary { sizes, lengths }
     }
@@ -983,7 +985,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             .filter_map(|run| self.male(solid, run, &mut flanks))
             .collect();
         let mut flank_keys: Vec<&FlankKey> = flanks.keys().collect();
-        flank_keys.sort();
+        brick_math::sort(&mut flank_keys);
         for flank in flank_keys {
             report_unanchored(&flanks[flank], &mut inference);
         }
@@ -1823,7 +1825,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             .map(|e| (Gender::Female, e))
             .chain(by_key(bare).into_iter().map(|e| (Gender::Male, e)))
             .collect();
-        lines.sort_by(|a, b| {
+        brick_math::sort_by(&mut lines, |a, b| {
             let first = |e: &AxleEnds| e.iter().flatten().next().map(|(p, _)| p.entrance);
             first(&a.1)
                 .partial_cmp(&first(&b.1))
@@ -1921,7 +1923,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             }
         }
         let mut lines: Vec<[Option<Probe>; 2]> = by_key(lines);
-        lines.sort_by(|a, b| {
+        brick_math::sort_by(&mut lines, |a, b| {
             let first = |e: &[Option<Probe>; 2]| e.iter().flatten().next().map(|p| p.entrance);
             first(a)
                 .partial_cmp(&first(b))
@@ -2034,7 +2036,7 @@ impl WholeBore {
             })
             .filter(|&stop| stop > IDENTIFY_LDU)
             .collect();
-        stops.sort_by(f64::total_cmp);
+        brick_math::sort_by(&mut stops, f64::total_cmp);
         let mut length = 0.0;
         let mut pieces = Vec::new();
         let mut drawn = Vec::new();
@@ -2117,7 +2119,7 @@ pub(super) fn axle_section<L: Library + ?Sized>(
 
 pub(super) fn by_key<K: Ord, V>(map: HashMap<K, V>) -> Vec<V> {
     let mut entries: Vec<(K, V)> = map.into_iter().collect();
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    brick_math::sort_by(&mut entries, |a, b| a.0.cmp(&b.0));
     entries.into_iter().map(|(_, value)| value).collect()
 }
 
@@ -2128,9 +2130,11 @@ fn runs(
     let mut runs = Vec::new();
     let mut inward_walls = Vec::new();
     let mut walls: Vec<(WallKey, Vec<Band>)> = walls.into_iter().collect();
-    walls.sort_by_key(|(key, _)| *key);
+    brick_math::sort_by_key(&mut walls, |(key, _)| *key);
     for ((axis, _, _, _, facing), mut pieces) in walls {
-        pieces.sort_by(|a, b| a.from.total_cmp(&b.from).then(a.to.total_cmp(&b.to)));
+        brick_math::sort_by(&mut pieces, |a, b| {
+            a.from.total_cmp(&b.from).then(a.to.total_cmp(&b.to))
+        });
         let mut bands: Vec<Band> = Vec::new();
         for piece in pieces {
             match bands.last_mut() {
@@ -2194,7 +2198,7 @@ fn runs(
         }
         runs.extend(current);
     }
-    runs.sort_by(|a, b| {
+    brick_math::sort_by(&mut runs, |a, b| {
         (a.axis, a.center, a.from, a.radius, a.facing)
             .partial_cmp(&(b.axis, b.center, b.from, b.radius, b.facing))
             .unwrap_or(std::cmp::Ordering::Equal)

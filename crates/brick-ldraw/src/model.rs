@@ -1924,7 +1924,7 @@ pub fn model_part_uses_with(
     )?;
     let mut uses = out.uses;
     for found in &mut uses {
-        found.lines.sort_unstable();
+        brick_math::sort(&mut found.lines);
     }
     Ok(uses)
 }

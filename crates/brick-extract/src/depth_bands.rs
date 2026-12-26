@@ -23,7 +23,9 @@ impl DepthBands {
         low_of: impl Fn(u32) -> f64,
         high_of: impl Fn(u32) -> f64,
     ) -> Self {
-        facets.sort_by(|&a, &b| low_of(a).total_cmp(&low_of(b)).then(a.cmp(&b)));
+        brick_math::sort_by(&mut facets, |&a, &b| {
+            low_of(a).total_cmp(&low_of(b)).then(a.cmp(&b))
+        });
         let span = |facet: u32| span_of(low_of(facet), high_of(facet));
         let Some(first) = facets.first().map(|&facet| span(facet)) else {
             return DepthBands { bands: Vec::new() };
