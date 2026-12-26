@@ -126,6 +126,7 @@ import type {
   StoredContents,
   WorldContents,
   WorldLoadReport,
+  WorldSessionView,
 } from "./world-session.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
@@ -6738,7 +6739,7 @@ describe("an underlay image the browser can't decode", () => {
 class ModelYard extends BaseplateWorld {
   readonly inUse: string[] = [];
   outcome: ModelFileOutcome = { kind: "added", item: "import:my-model" };
-  importing: Promise<void> = Promise.resolve();
+  reached: (step: "import" | "hold") => Promise<void> = () => Promise.resolve();
 
   override placedImports(): ReadonlyArray<string> {
     return this.inUse;
@@ -6749,8 +6750,13 @@ class ModelYard extends BaseplateWorld {
   }
 
   override async addImportedModel(): Promise<ModelFileOutcome> {
-    await this.importing;
+    await this.reached("import");
     return this.outcome;
+  }
+
+  override async holdKit(name: string, carried: CarriedShards): Promise<ReadonlyArray<Issue>> {
+    await this.reached("hold");
+    return super.holdKit(name, carried);
   }
 
   override async load(
@@ -7046,12 +7052,42 @@ describe("worlds and models left unreachable", () => {
     expect(stored.ok && stored.value.manifest.models).toEqual([kept.sha256]);
   });
 
-  it("saves edits made while a model is still importing, without waiting for it", async () => {
+  it.each<
+    [string, "import" | "hold", (files: IWorldSession, bytes: Uint8Array) => Promise<unknown>]
+  >([
+    [
+      "a model is still importing",
+      "import",
+      async (files) => (await files.addModelFile(MY_SIGNAL_HUT, "quiet")).kind === "added",
+    ],
+    [
+      "a member's file is still being read",
+      "import",
+      (files, bytes) => files.addToWorld({ name: "adas-shed.brr.zip", bytes }),
+    ],
+    [
+      "a member's layout is still being held",
+      "hold",
+      (files, bytes) => files.addToWorld({ name: "adas-shed.brr.zip", bytes }),
+    ],
+    [
+      "a club kit file is still being read",
+      "import",
+      (files, bytes) => files.addKitFiles(oneKitFile(bytes)),
+    ],
+  ])("saves edits made while %s, without waiting for it", async (_wait, slow, start) => {
     const edited = new ModelYard();
     const landing = Promise.withResolvers<void>();
-    edited.importing = landing.promise;
+    const waiting = Promise.withResolvers<void>();
+    edited.reached = async (step) => {
+      if (step !== slow) return;
+      waiting.resolve();
+      await landing.promise;
+    };
     const { session, repository } = await sessionOnIndexedDb({ edited });
-    const importing = session.addModelFile(MY_SIGNAL_HUT, "quiet");
+    const { bytes } = await shedArchive(repository);
+    const running = start(session, bytes);
+    await waiting.promise;
     const id = session.view().world?.id ?? "";
     const storedPlacements = async () => {
       const stored = await repository.read(id);
@@ -7059,13 +7095,47 @@ describe("worlds and models left unreachable", () => {
     };
 
     session.placementsEdited(edited.place(0));
-    const whileImporting = await vi
+    const whileWaiting = await vi
       .waitFor(async () => expect(await storedPlacements()).toBe(1))
       .then(storedPlacements, storedPlacements);
     landing.resolve();
 
-    expect(await importing).toMatchObject({ kind: "added" });
-    expect(whileImporting).toBe(1);
+    expect(await running).toBe(true);
+    expect(whileWaiting).toBe(1);
+  });
+
+  it("names a member's file, each club kit file and a plan file only while that one is read, with the model being read, and no file once it's held, added or refused", async () => {
+    const { session, repository } = await sessionOnIndexedDb({ edited: new ModelYard() });
+    const { shed, bytes } = await shedArchive(repository);
+    const named: Array<WorldSessionView["openingFile"]> = [];
+    session.subscribe(() => {
+      const { openingFile } = session.view();
+      if (openingFile !== (named.at(-1) ?? null)) named.push(openingFile);
+    });
+
+    const done = await Promise.all([
+      session.addToWorld({ name: "adas-shed.brr.zip", bytes }),
+      session.addKitFiles(
+        ["bobs-kit.brr.zip", "cleos-kit.brr.zip"].map((name) => ({
+          name,
+          read: () => Promise.resolve(bytes),
+        })),
+      ),
+      session.openPlan({
+        name: "show-floor.brrplan.zip",
+        bytes: repository.packPlanArchive(planCarrying([shed])),
+      }),
+    ]);
+
+    expect(done).toEqual([true, true, false]);
+    expect(named).toEqual(
+      [
+        "adas-shed.brr.zip",
+        "bobs-kit.brr.zip",
+        "cleos-kit.brr.zip",
+        "show-floor.brrplan.zip",
+      ].flatMap((file) => [{ file, model: null }, { file, model: "my-shed.ldr" }, null]),
+    );
   });
 
   it("saves an edit made while a world file is still being read, and keeps it when the new world takes over", async () => {
@@ -7264,7 +7334,7 @@ const DOWNLOADS: ReadonlyArray<
   [
     "a plan file's model imports",
     (tab) => {
-      tab.edited.importing = tab.landing.promise;
+      tab.edited.reached = (step) => (step === "import" ? tab.landing.promise : Promise.resolve());
       return openCarriedPlan(tab);
     },
   ],
