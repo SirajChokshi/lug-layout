@@ -372,7 +372,7 @@ fn reach_edges(cells: &mut FxHashMap<(i64, i64, i64), Extent>, touches: &[EdgeTo
 }
 
 fn merged_slabs(mut slabs: Vec<(i64, i64, i64, Extent)>, plate_phase: f64) -> CellExtents {
-    slabs.sort_by_key(|&(i, j, slab, _)| (j, i, slab));
+    brick_math::sort_by_key(&mut slabs, |&(i, j, slab, _)| (j, i, slab));
     let mut extents: CellExtents = Vec::with_capacity(slabs.len());
     let mut previous: Option<(i64, i64, i64)> = None;
     for (i, j, slab, extent) in slabs {
@@ -915,7 +915,7 @@ pub fn part_cells(
             entries.push((cell as u32, index as u32, part_box));
         }
     }
-    entries.sort_by_key(|&(cell, instance, _)| (cell, instance));
+    brick_math::sort_by_key(&mut entries, |&(cell, instance, _)| (cell, instance));
     let mut cells = PartCells {
         cell: Vec::with_capacity(entries.len()),
         instance: Vec::with_capacity(entries.len()),

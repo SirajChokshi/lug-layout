@@ -322,7 +322,7 @@ pub fn fit_route_path(
             (candidate, coverage)
         })
         .collect();
-    scored.sort_by(|p, q| worse(&q.1).compare(&worse(&p.1)));
+    brick_math::sort_by(&mut scored, |p, q| worse(&q.1).compare(&worse(&p.1)));
     let minimum = ExactRational::ratio(4, 5).expect("five is not zero");
     let acceptable = scored
         .first()
