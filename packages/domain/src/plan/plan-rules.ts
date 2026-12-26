@@ -310,7 +310,7 @@ function footprintIssues(region: PlanRegion, kernel: CoverageKernel): PlanIssue[
       issues.push(itemIssue(ofTable, `Table "${table.name}" needs a height in whole mm.`));
     }
     const surface = mmRectInWorld(region, table.rect);
-    if (!fitsExactly(surface, floor, 0)) {
+    if (fitsExactly(surface, floor, 0) === false) {
       issues.push(itemIssue(ofTable, `Table "${table.name}" is not inside the room.`));
     }
     if (datum && table.heightMm !== datum.heightMm) {
@@ -354,7 +354,7 @@ function footprintIssues(region: PlanRegion, kernel: CoverageKernel): PlanIssue[
     const ofAisle = { list: "aisles", id: aisle.id } as const;
     const problem = rectProblem(aisle.rect);
     if (problem) issues.push(itemIssue(ofAisle, `Aisle "${aisle.name}" ${problem}.`));
-    else if (!fitsExactly(mmRectInWorld(region, aisle.rect), floor, 0)) {
+    else if (fitsExactly(mmRectInWorld(region, aisle.rect), floor, 0) === false) {
       issues.push(itemIssue(ofAisle, `Aisle "${aisle.name}" is not inside the room.`));
     }
   });
@@ -438,7 +438,7 @@ function writeRect(floats: Float64Array, at: number, rect: LduRect | undefined):
   floats[at + 3] = rect?.maxZ ?? Number.NaN;
 }
 
-function fitsExactly(box: LduRect, covers: CoverSet, reachLdu: number): boolean {
+function fitsExactly(box: LduRect, covers: CoverSet, reachLdu: number): boolean | undefined {
   const at = stageSubjects(covers, 1);
   writeRect(coverFloats(covers), at, box);
   return coverFitsExactly(covers, reachLdu);

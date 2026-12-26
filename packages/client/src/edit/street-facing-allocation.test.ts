@@ -15,7 +15,7 @@ import { Editor, type IEditor } from "./editor.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldStreetFacing, type FacingCamera, type StreetFacing } from "./street-facing.ts";
 import { MY_MODULAR_SHOP, MY_WALK_THROUGH_SHOP } from "./user-module-files.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const AIM_LDU = 4000;
 const SETTLE_FRAMES = 10_000;
@@ -99,7 +99,7 @@ async function startEditor() {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
@@ -173,7 +173,7 @@ it("re-reads a held modular's street facing on every frame as the view orbits fo
   const rereadWindows = () => {
     const placeable = editor["active"];
     if (placeable === null) throw new Error("nothing is held");
-    const streets = editor["kernelRoads"].streetSides(placeable.road);
+    const streets = editor["roadIndex"].streetSides(placeable.road);
     const rot = editor.snapshot().hover?.placement?.pose.rot ?? 0;
     const facings = new HeldStreetFacing();
     const turning = new TurningCamera(camera);

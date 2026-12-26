@@ -1,4 +1,4 @@
-import type { LayoutKernel } from "@brr/domain";
+import type { SupportRidersQuery } from "@brr/domain";
 import type { WorldBox } from "@brr/render";
 import type { PlacedModel } from "./placed-chunks.ts";
 import { boxesTouch, type SearchedModels } from "./plan-facts.ts";
@@ -18,8 +18,7 @@ export const NOTHING_CARRIED: CarriedAlong = { models: [], pieces: [] };
 export interface CarriedLayout {
   readonly searched: SearchedModels;
   readonly bridges: Pick<TrackBridges, "seatedOn">;
-  readonly kernel: () => LayoutKernel | null;
-  readonly restIndex: () => number;
+  readonly riders: (query: SupportRidersQuery) => ReadonlyArray<number>;
   readonly drawing: () => TrackDrawing | null;
   readonly laidOwner: (placement: number) => number | null;
   readonly modelsTouching: (box: WorldBox) => ReadonlyArray<PlacedModel>;
@@ -42,13 +41,11 @@ export class CarriedAlongFinder {
     pieces: ReadonlyArray<number>,
     isLocked: (layer: number) => boolean = this.layout.isLocked,
   ): CarriedAlong {
-    const kernel = this.layout.kernel();
-    if (!kernel) return NOTHING_CARRIED;
     const moving = [
       ...models.flatMap((model) => this.layout.searched.idOf(model) ?? []),
       ...pieces.map((placement) => this.nodeOf(placement)),
     ];
-    let carried = this.ask(kernel, moving, NO_LOOSE_PIECES, isLocked);
+    let carried = this.ask(moving, NO_LOOSE_PIECES, isLocked);
     const track = this.layout.drawing();
     if (!track || track.pieceCount === 0) return carried;
     for (;;) {
@@ -60,20 +57,18 @@ export class CarriedAlongFinder {
       );
       if (loose.words.length === 0) return carried;
       const known = carried.models.length;
-      carried = this.ask(kernel, moving, loose, isLocked);
+      carried = this.ask(moving, loose, isLocked);
       if (carried.models.length <= known) return carried;
     }
   }
 
   private ask(
-    kernel: LayoutKernel,
     moving: ReadonlyArray<number>,
     { words, placementOf, locked }: LoosePieces,
     isLocked: (layer: number) => boolean,
   ): CarriedAlong {
-    const restIndex = this.layout.restIndex();
     const riders = (staying: ReadonlyArray<number>): ReadonlyArray<number> =>
-      kernel.supportRiders(restIndex, { moving, staying, loose: words });
+      this.layout.riders({ moving, staying, loose: words });
     const free = riders(locked);
     const held = free.filter((node) => {
       const model = this.layout.searched.modelAt(node);

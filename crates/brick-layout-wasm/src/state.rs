@@ -22,7 +22,7 @@ use brick_math::zeta16::to_studs;
 #[cfg(feature = "track")]
 use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 82;
+pub const PROTOCOL: u32 = 83;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -2475,6 +2475,10 @@ pub(crate) mod tests {
             frame: 0,
             y_plates: 0,
             words,
+            x: 0,
+            z: 0,
+            rot: 0,
+            owned: false,
         }
     }
 

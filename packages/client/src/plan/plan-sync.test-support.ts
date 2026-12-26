@@ -90,7 +90,7 @@ import {
   type PlanModelSource,
   type PlanTrackSource,
 } from "./plan-producer.ts";
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, layoutLinkForTests } from "../layout/layout-module.test-support.ts";
 import {
   DEFAULT_MAX_OVERHANG_MM,
   DEFAULT_MAX_REACH_MM,
@@ -1015,12 +1015,13 @@ const oracleGrower: BoundsGrower = (room, wanted, step) =>
     step,
   );
 export const coverageOn = { kernel: coverageKernel };
+const layoutLink = await layoutLinkForTests();
 
 export class Pair {
   readonly next: () => number;
   readonly sutBackend = new RecordingBackend();
   readonly todayBackend = new RecordingBackend();
-  readonly sut = new PlanService(this.sutBackend, { kernel: coverageKernel });
+  readonly sut = new PlanService(this.sutBackend, layoutLink);
   readonly today = new TodaysPlanService(this.todayBackend);
   readonly delta = new PlanDelta();
   readonly track = new TestTrack();

@@ -378,6 +378,26 @@ impl TrackNetwork {
         self.members.contains_key(&member)
     }
 
+    pub fn owner_partners(&self, owner: u32, out: &mut Vec<u32>) {
+        let Some(pieces) = self.owners.get(&owner) else {
+            return;
+        };
+        for &piece in pieces {
+            let member = Member { owner, piece };
+            let Some(slots) = self.members.get(&member) else {
+                continue;
+            };
+            for end in 0..slots.len() {
+                let Some(at) = self.partner(member, u32::try_from(end).unwrap_or(NONE)) else {
+                    continue;
+                };
+                if at.member.owner != owner {
+                    out.push(at.member.owner);
+                }
+            }
+        }
+    }
+
     pub fn partner(&self, member: Member, end: u32) -> Option<EndRef> {
         let slot = self.slot_of(member, end)?;
         if !self.joined(slot, None) {
