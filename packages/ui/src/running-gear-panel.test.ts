@@ -1,5 +1,5 @@
 import type { GearSnapshot, GearView, IRunningGear } from "@brr/client";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
 import { RunningGearPanel } from "./running-gear-panel.tsx";
@@ -50,12 +50,12 @@ function view(obsoleteMagnets: ReadonlyArray<string>): GearView {
   };
 }
 
-function panelText(shown: GearView): string {
+function showPanel(shown: GearView, dirty = false) {
   const snapshot: GearSnapshot = {
     models: [{ name: shown.model, sha256: shown.sha256, vehicles: 1, sources: ["detected"] }],
     selected: { model: shown.model, vehicle: 0 },
     view: shown,
-    dirty: false,
+    dirty,
     busy: false,
     error: null,
     storeProblem: null,
@@ -75,7 +75,11 @@ function panelText(shown: GearView): string {
     save: async () => {},
     reset: async () => {},
   };
-  return render(createElement(RunningGearPanel, { gear })).container.textContent ?? "";
+  return render(createElement(RunningGearPanel, { gear })).container;
+}
+
+function panelText(shown: GearView): string {
+  return showPanel(shown).textContent ?? "";
 }
 
 it("gives lengths in studs, names couplings by end, and shows no hash, part index or magnet file", () => {
@@ -92,4 +96,20 @@ it("gives lengths in studs, names couplings by end, and shows no hash, part inde
 
 it("leaves out the obsolete magnets line when the vehicle places none, whatever its couplers are drawn from", () => {
   expect(panelText(view([]))).not.toContain("Obsolete magnets");
+});
+
+function resetDisabled(dirty: boolean): boolean {
+  showPanel(view([]), dirty);
+  const disabled = screen
+    .getByRole("button", { name: "Reset to detected" })
+    .hasAttribute("disabled");
+  cleanup();
+  return disabled;
+}
+
+it("offers Reset to detected for an unsaved edit of a vehicle with no saved override, and not once nothing differs from detected", () => {
+  expect({ edited: resetDisabled(true), untouched: resetDisabled(false) }).toEqual({
+    edited: false,
+    untouched: true,
+  });
 });
