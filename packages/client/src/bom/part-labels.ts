@@ -5,6 +5,35 @@ import type { PartNames } from "./bom-service.ts";
 
 const LDRAW_NAMESPACE = "ldraw:";
 const RESERVED_FOLDERS = /^(?:[0-9a-f]{12}\/|brr-custom\/)+/u;
+const MOVED_TO_TITLE = "~Moved to ";
+const LDRAW_UNLISTED_MARK = "~";
+
+export function partDisplayTitle(
+  partId: string,
+  title: string,
+  titleOf: (partId: string) => string | null | undefined = () => null,
+  show: (title: string) => string = (shown) => shown,
+): string {
+  if (isCustomPartId(partId)) return show(title);
+  if (title.startsWith(MOVED_TO_TITLE)) {
+    const moved = title.slice(MOVED_TO_TITLE.length).trim();
+    const current = titleOf(`${LDRAW_NAMESPACE}${moved}`)?.replaceAll(/\s+/gu, " ").trim();
+    const named = current ? `${moved} ${current}` : moved;
+    return `${named} (was ${partId.replace(LDRAW_NAMESPACE, "")})`;
+  }
+  return show(title.startsWith(LDRAW_UNLISTED_MARK) ? title.slice(1) : title);
+}
+
+export function catalogPartTitle(
+  part: { readonly id: string; readonly title: string },
+  parts: () => ReadonlyArray<{ readonly id: string; readonly title: string }> = () => [],
+): string {
+  return partDisplayTitle(
+    part.id,
+    part.title,
+    (id) => parts().find((candidate) => candidate.id === id)?.title,
+  );
+}
 
 function customFileName(partId: string): string {
   return partId.slice(CUSTOM_PART_NAMESPACE.length).replace(RESERVED_FOLDERS, "");

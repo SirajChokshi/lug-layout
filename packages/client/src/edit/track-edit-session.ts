@@ -31,6 +31,7 @@ import {
   type ISceneBackend,
 } from "@brr/render";
 import { inject, injectable } from "inversify";
+import { partDisplayTitle } from "../bom/part-labels.ts";
 import { trainLabel } from "../catalog/model-label.ts";
 import type {
   CatalogColorView,
@@ -2270,9 +2271,11 @@ export class TrackEditSession implements ITrackEditSession {
   }
 
   private heldLabel(track: TrackDrawing, { source, arrangement, outerApart }: HeldPiece): string {
-    return source.kind === "piece"
-      ? track.pieceByIndex(source.catalogIndex).piece.title
-      : heldBlueprintLabel(track, source, arrangement, outerApart ?? null);
+    if (source.kind !== "piece") {
+      return heldBlueprintLabel(track, source, arrangement, outerApart ?? null);
+    }
+    const { piece } = track.pieceByIndex(source.catalogIndex);
+    return partDisplayTitle(piece.part, piece.title);
   }
 
   private paint(track: TrackDrawing): TrackEditView | null {

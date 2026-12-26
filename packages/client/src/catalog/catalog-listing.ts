@@ -1,4 +1,5 @@
 import { isCustomPartId } from "@brr/schema/bundle";
+import { partDisplayTitle } from "../bom/part-labels.ts";
 import { FRAME_ORIGIN_META } from "../edit/frame-variant.ts";
 import { partItemId, partTitle } from "../edit/placeable.ts";
 import { colorDisplayName } from "./palette-index.ts";
@@ -66,12 +67,13 @@ function singlePart(facts: ImportFacts): ImportListing | null {
   const title = facts.titleOf(partId);
   const color = facts.colorOf(code);
   if (title === undefined || color === undefined) return null;
-  const named = partTitle(partId, title);
+  const shown = partDisplayTitle(partId, title, (id) => facts.titleOf(id) ?? null);
+  const named = partTitle(partId, shown);
   return {
     kind: "part",
     item: partItemId(partId, code),
     label: `${named}, ${colorDisplayName(color.name)}`,
-    shortLabel: title,
+    shortLabel: shown,
     color,
   };
 }

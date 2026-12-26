@@ -1,4 +1,5 @@
 import type { RunPieceSource } from "./carried-run-input.ts";
+import { catalogPartTitle } from "../bom/part-labels.ts";
 import type { PartBundle, PartShapeAsset } from "@brr/catalog";
 import type { FootprintItems } from "./version-marks.ts";
 import {
@@ -1650,7 +1651,7 @@ export function thirdPartyRefusal(piece: TrackPiece, provenance: ThirdPartyProve
 }
 
 function thirdPartyReason(piece: TrackPiece, provenance: ThirdPartyProvenance): string {
-  return `${piece.title} is a third-party part from ${provenance.vendor}: turn on third-party parts in this world to lay it`;
+  return `${catalogPartTitle({ id: piece.part, title: piece.title })} is a third-party part from ${provenance.vendor}: turn on third-party parts in this world to lay it`;
 }
 
 interface UnallowedPiece {
@@ -3712,9 +3713,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private namedJoin(catalogIndex: number, joined: RailMismatch): RailMismatch {
+    const { element, title } = this.pieceSet.element(catalogIndex);
     return {
       ...joined,
-      piece: trackPieceName(this.pieceSet.element(catalogIndex).title),
+      piece: trackPieceName(this.displayTitle(element, title)),
       part: this.pieceSet.partNumber(catalogIndex),
     };
   }
@@ -3993,7 +3995,10 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       this.active.router,
       this.active.outlines,
       {
-        partName: (catalogIndex) => this.pieceByIndex(catalogIndex).piece.title,
+        partName: (catalogIndex) => {
+          const { piece } = this.pieceByIndex(catalogIndex);
+          return this.displayTitle(piece.part, piece.title);
+        },
         crossingsNear: (placement) => this.fitsNear(placement, thirdParty, "crossing"),
         turnoutsNear: (placement) => this.fitsNear(placement, thirdParty, "turnout"),
         turnoutsAlong: (placement) => this.fitsNear(placement, thirdParty, "turnout", true),
@@ -9435,10 +9440,17 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       });
   }
 
+  private displayTitle(part: string, title: string): string {
+    return catalogPartTitle({ id: part, title }, () =>
+      this.pieces.map((piece) => ({ id: piece.part, title: piece.title })),
+    );
+  }
+
   private pieceTitle(index: number): string | null {
     const layout = this.combined;
     if (index < 0 || index >= layout.count) return null;
-    return this.byCatalogIndex.get(layout.piece(index))?.piece.title ?? null;
+    const piece = this.byCatalogIndex.get(layout.piece(index))?.piece;
+    return piece ? this.displayTitle(piece.part, piece.title) : null;
   }
 
   blockerPiece(index: number): { readonly label: string; readonly box: WorldBox | null } | null {
@@ -9446,7 +9458,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (index < 0 || index >= layout.count) return null;
     const part = this.byCatalogIndex.get(layout.piece(index));
     if (!part) return null;
-    const label = part.piece.title;
+    const label = this.displayTitle(part.piece.part, part.piece.title);
     if (layout.frame(index).id !== WORLD_TRACK_FRAME.id) return { label, box: null };
     const placed = {
       part,
@@ -9463,7 +9475,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return {
       key: { chunkKey: trackChunkKey(chunkOf(centre.x), chunkOf(centre.z)), slot: piece },
       ref: placed.part.piece.id,
-      label: `${placed.part.piece.title} #${piece + 1}`,
+      label: `${this.displayTitle(placed.part.piece.part, placed.part.piece.title)} #${piece + 1}`,
       box: partBox(placed),
     };
   }
@@ -9872,7 +9884,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     for (const [catalogIndex, placements] of laid) {
       const piece = this.pieces[catalogIndex];
       if (!piece) continue;
-      const issue = rows.add(TRACK_LAID_UNVERIFIED, piece.part, piece.title);
+      const issue = rows.add(
+        TRACK_LAID_UNVERIFIED,
+        piece.part,
+        this.displayTitle(piece.part, piece.title),
+      );
       rows.quantity[issue] = placements.length;
       for (const placement of placements) this.addEndOwner(rows, issue, placement);
     }
@@ -9888,7 +9904,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       const counted = parts[k];
       const piece = counted ? this.pieces[counted.catalogIndex] : undefined;
       if (!counted || !piece) throw new RangeError(`track part ${k} is not in the catalog`);
-      const issue = rows.add(kind, piece.part, piece.title);
+      const issue = rows.add(kind, piece.part, this.displayTitle(piece.part, piece.title));
       rows.quantity[issue] = counted.count;
       this.addModelOwner(rows, issue, model);
     }
@@ -9916,10 +9932,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       return;
     }
     if (this.ownsLaidPiece(rows, issue, placement)) return;
+    const { piece } = this.pieceByIndex(this.layout.piece(placement));
     const owner = rows.addOwner(
       issue,
       LABEL_NUMBERED,
-      this.pieceByIndex(this.layout.piece(placement)).piece.title,
+      this.displayTitle(piece.part, piece.title),
       placement,
       this.layout.layer(placement),
     );
@@ -10170,7 +10187,12 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const laid = records.flatMap((record): ReadonlyArray<UnallowedPiece> => {
       const piece = this.byPieceId.get(record.ref)?.piece;
       return piece?.thirdParty
-        ? [{ label: `${piece.title} #${record.index + 1}`, vendor: piece.thirdParty.vendor }]
+        ? [
+            {
+              label: `${this.displayTitle(piece.part, piece.title)} #${record.index + 1}`,
+              vendor: piece.thirdParty.vendor,
+            },
+          ]
         : [];
     });
     return laid.length === 0
