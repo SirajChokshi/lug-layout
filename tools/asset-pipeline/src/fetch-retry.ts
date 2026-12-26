@@ -27,7 +27,7 @@ export interface RetryingFetch extends RetryRunner {
   readonly fetch: FetchUrl;
 }
 
-export const DOWNLOAD_RETRY: RetryPolicy = { attempts: 10, baseDelayMs: 1000, maxDelayMs: 30_000 };
+export const DOWNLOAD_RETRY: RetryPolicy = { attempts: 6, baseDelayMs: 1000, maxDelayMs: 30_000 };
 export const BUCKET_RETRY: RetryPolicy = { attempts: 10, baseDelayMs: 1000, maxDelayMs: 60_000 };
 
 const SYSTEM_CLOCK: RetryClock = {

@@ -1,32 +1,9 @@
 name: LDraw inputs
-description: Restores the pinned LDraw inputs from the pin-keyed Actions cache, falling back to the newest entry for other pins, and runs restore-ldraw, which downloads only the files whose hash is missing or wrong and prunes the rest. Only runs on main save the cache, the runs where ci.yml's SAVE_CACHES is true, and the one job of a run that asks for it with share, so a run that changes the pins downloads the new files once and its other jobs restore them.
-inputs:
-  share:
-    description: Whether to only make sure the cache holds these pins' files, for the run's jobs that wait for this one. Does nothing when it already does.
-    required: false
-    default: "false"
+description: Restores the pinned LDraw inputs from the pin-keyed Actions cache, falling back to the newest entry for other pins, and runs restore-ldraw, which downloads only the files whose hash is missing or wrong and prunes the rest. Only runs on main save the cache, the runs where ci.yml's SAVE_CACHES is true.
 runs:
   using: composite
   steps:
-    - id: shared
-      if: ${{ inputs.share == 'true' }}
-      uses: actions/cache/restore@v4
-      with:
-        path: |
-          .cache/ldraw
-          .cache/ldraw-audit
-          .cache/ldcad-shadow
-          .cache/ldcad-shadow-bundle
-          .cache/omr
-          .cache/catalog
-          .cache/third-party
-          .cache/ldraw-starters
-        key: ldraw-inputs-v4-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json', 'tools/asset-pipeline/palette.json', 'tools/asset-pipeline/third-party-track.json', 'tools/asset-pipeline/starter-inputs.json') }}
-        lookup-only: true
-    - if: ${{ inputs.share == 'true' && steps.shared.outputs.cache-hit != 'true' }}
-      uses: ./.github/actions/pnpm-install
     - id: restore
-      if: ${{ steps.shared.outputs.cache-hit != 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: |
@@ -40,13 +17,11 @@ runs:
           .cache/ldraw-starters
         key: ldraw-inputs-v4-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json', 'tools/asset-pipeline/palette.json', 'tools/asset-pipeline/third-party-track.json', 'tools/asset-pipeline/starter-inputs.json') }}
         restore-keys: ldraw-inputs-v4-
-    - if: ${{ steps.shared.outputs.cache-hit != 'true' }}
-      shell: bash
+    - shell: bash
       run: pnpm --filter @brr/asset-pipeline restore-ldraw
-    - if: ${{ steps.shared.outputs.cache-hit != 'true' }}
-      shell: bash
+    - shell: bash
       run: pnpm --filter @brr/asset-pipeline starter-inputs restore
-    - if: ${{ (env.SAVE_CACHES == 'true' || inputs.share == 'true') && steps.shared.outputs.cache-hit != 'true' && steps.restore.outputs.cache-hit != 'true' }}
+    - if: ${{ env.SAVE_CACHES == 'true' && steps.restore.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@v4
       with:
         path: |

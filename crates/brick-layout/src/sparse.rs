@@ -22,6 +22,8 @@ const DIMENSIONS: usize = 3;
 const TURNED_DIMENSIONS: usize = QUARTER_TURNS * DIMENSIONS;
 const Y: usize = 1;
 const X: usize = 0;
+pub const NO_ROLL: u8 = 0;
+pub const REFUSED_ROLL: u8 = u8::MAX;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SparseError {
@@ -37,6 +39,7 @@ pub enum SparseError {
 pub struct SparseConnector {
     pub origin: [i32; 3],
     pub axis: u8,
+    pub roll: u8,
     pub class: u32,
     pub source: u8,
     pub status: u8,
@@ -205,6 +208,17 @@ fn turn_sin(rot: usize) -> i32 {
     [0, 1, 0, -1][rot]
 }
 
+fn turned_roll(roll: u8, rot: usize) -> u8 {
+    match roll {
+        NO_ROLL | REFUSED_ROLL => roll,
+        _ => turned_axis(roll - 1, rot) + 1,
+    }
+}
+
+fn rolls_match(a: u8, b: u8) -> bool {
+    a == b && a != REFUSED_ROLL
+}
+
 fn turned_axis(axis: u8, rot: usize) -> u8 {
     let axis = Axis::from_code(axis).map_or(axis, Axis::code);
     let along = dimension(axis);
@@ -303,6 +317,7 @@ struct Turned {
     count: usize,
     position: Vec<[i32; 3]>,
     axis: Vec<u8>,
+    roll: Vec<u8>,
     connector_class: Vec<u32>,
     ball: Vec<bool>,
     classes: Vec<u32>,
@@ -366,6 +381,7 @@ impl Turned {
         let cc = class_count as usize;
         let mut position = vec![[0i32; 3]; QUARTER_TURNS * n];
         let mut axis = vec![0u8; QUARTER_TURNS * n];
+        let mut roll = vec![NO_ROLL; QUARTER_TURNS * n];
         let mut axis_classes = vec![0u8; QUARTER_TURNS * AXIS_CODES * cc];
         let mut axes_of_turn = [0u8; QUARTER_TURNS];
         let mut bounds = [[0i32; 6]; QUARTER_TURNS];
@@ -377,6 +393,7 @@ impl Turned {
                 let at = [cos * mx + sin * mz, my, -sin * mx + cos * mz];
                 position[m] = at;
                 axis[m] = turned_axis(connector.axis, rot);
+                roll[m] = turned_roll(connector.roll, rot);
                 let class = connector_class[i] as usize;
                 let faces_from = if ball[i] { 0 } else { usize::from(axis[m]) };
                 let faces_to = if ball[i] { AXIS_CODES } else { faces_from + 1 };
@@ -428,7 +445,7 @@ impl Turned {
         }
         let connector_group_key: Vec<i32> = (0..QUARTER_TURNS * n)
             .map(|m| {
-                if vertical(axis[m]) && !ball[m % n] {
+                if vertical(axis[m]) && !ball[m % n] && roll[m] == NO_ROLL {
                     phase_key(position[m][0], position[m][2])
                 } else {
                     AXIAL_GROUP
@@ -463,6 +480,7 @@ impl Turned {
             count: n,
             position,
             axis,
+            roll,
             connector_class,
             ball,
             classes: distinct,
@@ -666,10 +684,44 @@ struct PlacedConnector {
     line_shared: u8,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoxSeat {
+    pub offset: [i32; 3],
+    pub pose: SparsePose,
+}
+
+fn nearest_to_zero(value: i32, step: i32) -> i32 {
+    let remainder = value.rem_euclid(step);
+    if remainder > step / 2 {
+        remainder - step
+    } else {
+        remainder
+    }
+}
+
+impl BoxSeat {
+    fn of([tx, ty, tz]: [i32; 3], rot: usize) -> Self {
+        let (cos, sin) = (turn_cos(rot), turn_sin(rot));
+        let ox = nearest_to_zero(cos * tx - sin * tz, STUD_SIXTEENTHS);
+        let oy = nearest_to_zero(ty, PLATE_SIXTEENTHS);
+        let oz = nearest_to_zero(sin * tx + cos * tz, STUD_SIXTEENTHS);
+        BoxSeat {
+            offset: [ox, oy, oz],
+            pose: SparsePose {
+                x: (tx - (cos * ox + sin * oz)) / SIXTEENTHS_PER_LDU,
+                z: (tz - (-sin * ox + cos * oz)) / SIXTEENTHS_PER_LDU,
+                y_plates: (ty - oy) / PLATE_SIXTEENTHS,
+                rot: rot as u8,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Slot {
     at: [i32; 3],
     axis: u8,
+    roll: u8,
     class: u32,
     source: u8,
     status: u8,
@@ -934,14 +986,20 @@ impl SparseFinder {
                         -sin * mx + cos * mz + pose.z * SIXTEENTHS_PER_LDU,
                     ];
                     let axis = turned_axis(connector.axis, rot);
-                    (self.classes.ball(connector.class) || !is_lattice_stud(axis, at[0], at[2]))
-                        .then_some(PlacedConnector {
-                            index: i as u32,
-                            at,
-                            axis,
-                            connector,
-                            line_shared,
-                        })
+                    let connector = SparseConnector {
+                        roll: turned_roll(connector.roll, rot),
+                        ..connector
+                    };
+                    (self.classes.ball(connector.class)
+                        || connector.roll != NO_ROLL
+                        || !is_lattice_stud(axis, at[0], at[2]))
+                    .then_some(PlacedConnector {
+                        index: i as u32,
+                        at,
+                        axis,
+                        connector,
+                        line_shared,
+                    })
                 }),
         );
         Ok(())
@@ -991,6 +1049,7 @@ impl SparseFinder {
             self.slots[slot] = Slot {
                 at,
                 axis,
+                roll: connector.roll,
                 class: connector.class,
                 source: connector.source,
                 status: connector.status,
@@ -1467,7 +1526,9 @@ impl SparseFinder {
             while slot != NO_SLOT {
                 let here = self.slots[slot as usize];
                 slot = here.next;
-                if here.axis != partner_axis && !(turned.ball[i] && self.classes.ball(here.class)) {
+                if (here.axis != partner_axis && !(turned.ball[i] && self.classes.ball(here.class)))
+                    || !rolls_match(here.roll, turned.roll[m])
+                {
                     continue;
                 }
                 let shift = [here.at[0] - at[0], here.at[1] - at[1], here.at[2] - at[2]];
@@ -1601,7 +1662,9 @@ impl SparseFinder {
             let offset = (turned.exact.along[k] - along).wrapping_mul(s);
             k += 1;
             let i = m - base;
-            if turned.axis[m] != wanted && !turned.ball[i] {
+            if (turned.axis[m] != wanted && !turned.ball[i])
+                || !rolls_match(turned.roll[m], here.roll)
+            {
                 continue;
             }
             if !self.engages_at(here.class, turned.connector_class[i], offset) {
@@ -1622,6 +1685,102 @@ impl SparseFinder {
             }
         }
         n
+    }
+
+    pub fn box_seat(
+        &mut self,
+        part: PartKey,
+        rot: u8,
+        ray: [f64; 6],
+        reach: f64,
+        skip_owner: Option<i32>,
+    ) -> Result<Option<BoxSeat>, SparseError> {
+        let turned = self.take_turned(part)?;
+        let seat = self.box_seat_of(
+            &turned,
+            usize::from(rot) % QUARTER_TURNS,
+            ray,
+            reach,
+            skip_owner,
+        );
+        self.turned = Some((part, turned));
+        Ok(seat)
+    }
+
+    fn box_seat_of(
+        &self,
+        turned: &Turned,
+        rot: usize,
+        ray: [f64; 6],
+        reach: f64,
+        skip_owner: Option<i32>,
+    ) -> Option<BoxSeat> {
+        let base = rot * turned.count;
+        let held: Vec<usize> = (base..base + turned.count)
+            .filter(|&m| {
+                let roll = turned.roll[m];
+                roll != NO_ROLL && roll != REFUSED_ROLL
+            })
+            .collect();
+        if held.is_empty() {
+            return None;
+        }
+        let length = (ray[3] * ray[3] + ray[4] * ray[4] + ray[5] * ray[5]).sqrt();
+        if length == 0.0 {
+            return None;
+        }
+        let unit = [ray[3] / length, ray[4] / length, ray[5] / length];
+        let per = f64::from(SIXTEENTHS_PER_LDU);
+        let mut best: Option<(f64, f64, BoxSeat)> = None;
+        for &head in self.regions.values() {
+            let mut slot = head;
+            while slot != NO_SLOT {
+                let here = &self.slots[slot as usize];
+                slot = here.region_next;
+                if here.roll == NO_ROLL
+                    || here.roll == REFUSED_ROLL
+                    || Some(here.owner) == skip_owner
+                {
+                    continue;
+                }
+                let p = here.at.map(|v| f64::from(v) / per);
+                let d = [p[0] - ray[0], p[1] - ray[1], p[2] - ray[2]];
+                let along = d[0] * unit[0] + d[1] * unit[1] + d[2] * unit[2];
+                let gap = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - along * along).max(0.0);
+                if along < 0.0
+                    || gap > reach * reach
+                    || best.is_some_and(|(g, a, _)| g < gap || (g == gap && a <= along))
+                {
+                    continue;
+                }
+                let wanted = opposite(here.axis);
+                for &m in &held {
+                    if turned.axis[m] != wanted || turned.roll[m] != here.roll {
+                        continue;
+                    }
+                    let own = turned.connector_class[m - base];
+                    let mates = self
+                        .classes
+                        .pairs_of(own)
+                        .any(|pair| self.classes.partner(pair) == here.class);
+                    if !mates {
+                        continue;
+                    }
+                    let local = turned.position[m];
+                    let t = [
+                        here.at[0] - local[0],
+                        here.at[1] - local[1],
+                        here.at[2] - local[2],
+                    ];
+                    if t[1] < 0 {
+                        continue;
+                    }
+                    best = Some((gap, along, BoxSeat::of(t, rot)));
+                    break;
+                }
+            }
+        }
+        best.map(|(_, _, seat)| seat)
     }
 
     pub fn propose(
@@ -1794,9 +1953,9 @@ impl SparseFinder {
             block[d + 3] = cell_of(s[d] + spans[d] + a[d], CELL);
         }
         if lattice_only {
-            self.in_block_pairing(turned, rot, wanted, &block, here.class);
+            self.in_block_pairing(turned, rot, wanted, here.roll, &block, here.class);
         } else {
-            self.in_block(turned, rot, wanted, &block);
+            self.in_block(turned, rot, wanted, here.roll, &block);
         }
         let candidates = std::mem::take(&mut self.candidates);
         for &m in &candidates {
@@ -1873,7 +2032,7 @@ impl SparseFinder {
         a > b
     }
 
-    fn in_block(&mut self, turned: &Turned, rot: usize, wanted: u8, block: &[i32; 6]) {
+    fn in_block(&mut self, turned: &Turned, rot: usize, wanted: u8, roll: u8, block: &[i32; 6]) {
         self.candidates.clear();
         let along = dimension(wanted);
         let across = (along + 1) % DIMENSIONS;
@@ -1898,7 +2057,9 @@ impl SparseFinder {
                     let m = turned.column.order[k];
                     k += 1;
                     let at = m as usize;
-                    if turned.axis[at] != wanted && !turned.ball[at % turned.count.max(1)] {
+                    if (turned.axis[at] != wanted && !turned.ball[at % turned.count.max(1)])
+                        || !rolls_match(turned.roll[at], roll)
+                    {
                         continue;
                     }
                     let mut j = self.candidates.len();
@@ -1918,6 +2079,7 @@ impl SparseFinder {
         turned: &Turned,
         rot: usize,
         wanted: u8,
+        roll: u8,
         block: &[i32; 6],
         slot_class: u32,
     ) {
@@ -1960,7 +2122,9 @@ impl SparseFinder {
                     let m = turned.column.order[k];
                     k += 1;
                     let at = m as usize;
-                    if turned.axis[at] != wanted && !turned.ball[at % turned.count.max(1)] {
+                    if (turned.axis[at] != wanted && !turned.ball[at % turned.count.max(1)])
+                        || !rolls_match(turned.roll[at], roll)
+                    {
                         continue;
                     }
                     let own = turned.connector_class[m as usize - rot * turned.count] as usize;
@@ -2013,6 +2177,7 @@ mod tests {
         let connector = |x: i32, z: i32, axis: u8, class: u32, instance: i32| SparseConnector {
             origin: [x, 64, z],
             axis,
+            roll: NO_ROLL,
             class,
             source: 0,
             status: 0,
@@ -2048,6 +2213,7 @@ mod tests {
         let at = |origin: [i32; 3], axis: u8, instance: i32| SparseConnector {
             origin,
             axis,
+            roll: NO_ROLL,
             class: PIN,
             source: 0,
             status: 0,
@@ -2081,6 +2247,7 @@ mod tests {
         let connector = SparseConnector {
             origin: [0, 64, 0],
             axis: POS_X,
+            roll: NO_ROLL,
             class: PIN,
             source: 0,
             status: 0,
@@ -2142,6 +2309,7 @@ mod tests {
                     status: 0,
                     instance: 0,
                     shape: 0,
+                    roll: NO_ROLL,
                 };
                 finder
                     .load(

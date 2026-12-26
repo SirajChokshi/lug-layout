@@ -1,10 +1,8 @@
-import { env } from "node:process";
 import { setTimeout as wait } from "node:timers/promises";
 import { names, type Landing } from "./batch.ts";
 import { commitOf, filesChanged, git, mergedTree, succeeds, treeOf } from "./git.ts";
 import {
   groupRuns,
-  jobLog,
   jobsOf,
   labelAgain,
   latestCheck,
@@ -15,25 +13,24 @@ import {
   type RunEvent,
   type WorkflowRun,
 } from "./github.ts";
-import { failingTests } from "./flaky.ts";
+import { RETRY_BRANCH_PREFIX, retryNote } from "./retry.ts";
 
 export interface GroupRun {
   readonly passed: boolean;
   readonly failed: ReadonlyArray<string>;
-  readonly failedJobs: ReadonlyArray<number>;
   readonly url: string;
+  readonly restPassed: boolean;
 }
 
 export interface Flake {
   readonly jobs: ReadonlyArray<string>;
-  readonly tests: ReadonlyArray<string>;
   readonly url: string;
 }
 
 const GROUP_PREFIX = "land-group/";
-const LINE_VARIABLE = "LAND_LINE";
-const LINE_FORMAT = /^[a-z0-9-]+$/u;
-const GROUP_BRANCH = `${GROUP_PREFIX}${line()}`;
+const GROUP_BRANCH = `${GROUP_PREFIX}queue`;
+const RETRY_BRANCH = `${RETRY_BRANCH_PREFIX}queue`;
+const WORKFLOW_FILE = ".github/workflows/pr.yml";
 const JOBS_AROUND_THE_LANES = ["plan", "inputs", "check"];
 const LANDING_LABEL = "landing";
 const GROUP_POLL_MS = 15_000;
@@ -52,33 +49,19 @@ function broke({ conclusion }: Job): boolean {
   return conclusion === "failure" || conclusion === "timed_out";
 }
 
-function failure(jobs: ReadonlyArray<Job>, url: string): GroupRun | undefined {
-  const broken = jobs.filter(broke);
-  const lanes = broken.filter(({ name }) => !JOBS_AROUND_THE_LANES.includes(name));
+function failure(jobs: ReadonlyArray<Job>, url: string, done: boolean): GroupRun | undefined {
+  const broken = jobs.filter(broke).map(({ name }) => name);
+  const lanes = broken.filter((name) => !JOBS_AROUND_THE_LANES.includes(name));
   if (broken.length === 0) return undefined;
-  const named = lanes.length > 0 ? lanes : broken;
-  return {
-    passed: false,
-    failed: named.map(({ name }) => name),
-    failedJobs: named.map(({ id }) => id),
-    url,
-  };
-}
-
-function testsThatFailed(jobs: ReadonlyArray<number>): ReadonlyArray<string> {
-  try {
-    return [...new Set(jobs.flatMap((job) => failingTests(jobLog(job))))];
-  } catch {
-    return [];
-  }
-}
-
-function line(): string {
-  const named = env[LINE_VARIABLE] ?? "queue";
-  if (!LINE_FORMAT.test(named)) {
-    throw new Error(`${LINE_VARIABLE} is ${named}, not lowercase letters, digits and dashes`);
-  }
-  return named;
+  const aroundPassed = jobs.every(
+    (job) => !JOBS_AROUND_THE_LANES.includes(job.name) || job.name === "check" || !broke(job),
+  );
+  const othersPassed = jobs.every(
+    ({ name, conclusion }) =>
+      broken.includes(name) || conclusion === "success" || conclusion === "skipped",
+  );
+  const restPassed = done && lanes.length > 0 && aroundPassed && othersPassed;
+  return { passed: false, failed: lanes.length > 0 ? lanes : broken, url, restPassed };
 }
 
 async function finished(
@@ -87,6 +70,7 @@ async function finished(
   after: number,
   stopped?: AbortSignal,
   startLimit = START_LIMIT_MS,
+  untilDone = false,
 ): Promise<GroupRun> {
   const started = Date.now();
   const limit = event === "push" ? GROUP_LIMIT_MS : OWN_CHECK_LIMIT_MS;
@@ -97,10 +81,10 @@ async function finished(
       const { status, conclusion, html_url: url } = run;
       const done = status === "completed";
       if (done && conclusion === "success") {
-        return { passed: true, failed: [], failedJobs: [], url };
+        return { passed: true, failed: [], url, restPassed: true };
       }
-      const read = done || event === "push";
-      const failed = read ? failure(jobsOf(run.id), url) : undefined;
+      const read = done || (event === "push" && !untilDone);
+      const failed = read ? failure(jobsOf(run.id), url, done) : undefined;
       if (failed !== undefined) return failed;
       if (done) throw new Error(`${url} ended ${conclusion} with no failed job`);
       if (spent > limit) throw new Error(`${url} hasn't finished in ${limit / 60_000} min`);
@@ -111,6 +95,10 @@ async function finished(
       signal: stopped,
     });
   }
+}
+
+function retriesJobs(tree: string): boolean {
+  return git("show", `${tree}:${WORKFLOW_FILE}`).includes(RETRY_BRANCH_PREFIX);
 }
 
 export function known(commit: string): boolean {
@@ -136,17 +124,23 @@ export function groupTester(
 ): { passes(landings: ReadonlyArray<Landing>): Promise<boolean>; done(): void } {
   const verdicts = new Map<string, boolean>();
   let pushed: string | undefined;
-  const awaited = (commit: string): Promise<GroupRun> => {
+  const awaited = (commit: string, tree: string): Promise<GroupRun> => {
     pushed = commit;
-    return finished(commit, "push", 0);
+    return finished(commit, "push", 0, undefined, START_LIMIT_MS, retriesJobs(tree));
   };
-  const tested = (landings: ReadonlyArray<Landing>, attempt: number): Promise<GroupRun> => {
+  const tested = (
+    landings: ReadonlyArray<Landing>,
+    attempt: number,
+    only?: ReadonlyArray<string>,
+  ): Promise<GroupRun> => {
     const last = landings.at(-1);
     if (last === undefined) throw new Error("a group needs a pull request");
     const subject = `Test ${names(landings)} together, try ${attempt}`;
-    const commit = commitOf(last.tree, [base, last.commit], [subject]);
-    git("push", "--quiet", "--force", "origin", `${commit}:refs/heads/${GROUP_BRANCH}`);
-    return awaited(commit);
+    const paragraphs = only === undefined ? [subject] : [subject, retryNote(only)];
+    const branch = only === undefined ? GROUP_BRANCH : RETRY_BRANCH;
+    const commit = commitOf(last.tree, [base, last.commit], paragraphs);
+    git("push", "--quiet", "--force", "origin", `${commit}:refs/heads/${branch}`);
+    return awaited(commit, last.tree);
   };
   const firstTest = (landings: ReadonlyArray<Landing>, same: ReadonlyArray<WorkflowRun>) => {
     const going = same.find(({ status }) => status !== "completed");
@@ -155,7 +149,7 @@ export function groupTester(
       return tested(landings, 1);
     }
     said(`${names(landings)} together are already being tested: ${going.html_url}`);
-    return awaited(going.head_sha);
+    return awaited(going.head_sha, landings.at(-1)?.tree ?? "");
   };
   const tried = async (landings: ReadonlyArray<Landing>): Promise<boolean> => {
     const tree = landings.at(-1)?.tree ?? "";
@@ -167,11 +161,12 @@ export function groupTester(
     }
     const first = await firstTest(landings, same);
     if (first.passed) return true;
-    said(`${first.failed.join(", ")} failed (${first.url}); running the whole group again`);
-    const second = await tested(landings, 2);
-    if (second.passed) {
-      flaky({ jobs: first.failed, tests: testsThatFailed(first.failedJobs), url: first.url });
-    } else said(`${second.failed.join(", ")} failed again (${second.url})`);
+    const only = first.restPassed && retriesJobs(tree) ? first.failed : undefined;
+    const again = only === undefined ? "the same files" : "those jobs";
+    said(`${first.failed.join(", ")} failed (${first.url}); running ${again} again`);
+    const second = await tested(landings, 2, only);
+    if (second.passed) flaky({ jobs: first.failed, url: first.url });
+    else said(`${second.failed.join(", ")} failed again (${second.url})`);
     return second.passed;
   };
   return {

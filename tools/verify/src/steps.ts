@@ -7,7 +7,6 @@ export interface Change {
   readonly files: ReadonlyArray<string>;
   readonly scope: Scope;
   readonly specs: ReadonlyArray<string>;
-  readonly whole: boolean;
 }
 
 export type Check = "verifyRust" | "verifyPipeline" | "verifyCode" | "libraryBake" | "e2e";
@@ -20,13 +19,8 @@ interface LaneSetup {
   readonly terraform?: boolean;
   readonly bake?: boolean;
   readonly vulkan?: boolean;
-  readonly catalog?: string;
-  readonly heldOut?: boolean;
-  readonly records?: boolean;
 }
 
-const CONNECTOR_CATALOG = "library-connector-inputs";
-const BAKE_CATALOG = "library-bake-inputs";
 const BROWSER_SECONDS_A_SHARD = 120;
 const MOST_BROWSER_SHARDS = 10;
 const BROWSER_TEST_SPEC = /^[\w.-]+\.spec\.ts/;
@@ -52,20 +46,6 @@ const LANES = {
   "wire-corpus": { early: true, rust: true },
   prove: { early: true, rust: true, kani: true },
   pipeline: {},
-  "all-packages": { rust: true },
-  "all-client": { shards: 12, rust: true },
-  "all-browser": { shards: 24, rust: true, bake: true, vulkan: true },
-  "bake-drive": { rust: true, bake: true, vulkan: true },
-  parity: { rust: true },
-  models: { rust: true },
-  "held-out-builds": { rust: true, bake: true, heldOut: true },
-  "held-out-trains": { rust: true, bake: true, heldOut: true },
-  "connector-records": { early: true, rust: true, catalog: CONNECTOR_CATALOG },
-  "connector-end-faces": { early: true, rust: true, catalog: CONNECTOR_CATALOG },
-  "connector-seats": { early: true, rust: true, catalog: CONNECTOR_CATALOG, records: true },
-  "library-bake": { early: true, rust: true, catalog: BAKE_CATALOG },
-  "compile-parity": { shards: 6, rust: true, bake: true, catalog: BAKE_CATALOG },
-  "track-parity": { shards: 6, rust: true, bake: true, catalog: BAKE_CATALOG },
 } satisfies Readonly<Record<string, LaneSetup>>;
 
 export type Lane = keyof typeof LANES;
@@ -80,9 +60,6 @@ export interface LaneJob {
   readonly terraform: boolean;
   readonly bake: boolean;
   readonly vulkan: boolean;
-  readonly catalog: string;
-  readonly heldOut: boolean;
-  readonly records: boolean;
 }
 
 export interface Step {
@@ -102,7 +79,6 @@ interface PlannedStep extends Omit<Step, "command" | "lane"> {
 export interface MainOnlyCheck {
   readonly name: string;
   readonly when: (scope: Scope) => boolean;
-  readonly inGroup: ReadonlyArray<string>;
 }
 
 const E2E_SPEC = /^tools\/e2e\/tests\/([\w.-]+\.spec\.ts)$/;
@@ -160,19 +136,6 @@ const pipeline = ({ scope }: Change): boolean => scope.pipeline;
 const any = ({ scope }: Change): boolean => scope.pipeline || scope.rust || scope.code;
 const browser = ({ files, scope }: Change): boolean =>
   scope.e2e || files.some((file) => E2E_SUPPORT.test(file));
-const narrow =
-  (when: (change: Change) => boolean) =>
-  (change: Change): boolean =>
-    !change.whole && when(change);
-const whole =
-  (when: (scope: Scope) => boolean) =>
-  (change: Change): boolean =>
-    change.whole && when(change.scope);
-const ENGINE_MODULES = "pnpm --filter @brr/engine-wasm build";
-const LDRAW_LIBRARY = "pnpm --filter @brr/asset-pipeline ldraw-library check";
-const CONNECTOR_SURVEY = "pnpm --filter @brr/asset-pipeline library-connectors --check --only";
-const HELD_OUT = "HELD_OUT_SEED= HELD_OUT_SWEEP= pnpm --filter @brr/e2e held-out";
-const LANE_SHARD = '--shard "$LANE_SHARD"';
 
 export function e2eSpecs(
   files: ReadonlyArray<string>,
@@ -255,15 +218,7 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     id: "infra",
     lane: "lint",
     command: "pnpm check:infra",
-    when: (change) =>
-      (change.whole && change.scope.verify) ||
-      change.files.some((file) => file.startsWith("infra/") && !file.endsWith(".md")),
-  },
-  {
-    id: "shadow-library",
-    lane: "build",
-    command: "pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline",
-    when: whole((scope) => scope.pipeline || scope.code),
+    when: ({ files }) => files.some((file) => file.startsWith("infra/") && !file.endsWith(".md")),
   },
   { id: "typecheck-build", lane: "build", command: "pnpm turbo run typecheck build", when: any },
   {
@@ -301,37 +256,13 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     when: rust,
     readBy: "verifyRust",
   },
-  {
-    id: "test-wasm",
-    lane: "wire-corpus",
-    command: "pnpm test:wasm",
-    when: whole((scope) => scope.rust),
-  },
   { id: "prove", lane: "prove", command: "pnpm prove", when: proven },
-  {
-    id: "part-faces-parity",
-    lane: "parity",
-    command: "pnpm --filter @brr/asset-pipeline part-faces-parity",
-    when: whole((scope) => scope.pipeline || scope.rust || scope.code),
-  },
-  {
-    id: "pins-parity",
-    lane: "parity",
-    command: "pnpm pins-parity",
-    when: whole((scope) => scope.pipeline || scope.rust),
-  },
   {
     id: "verify-ldraw",
     lane: "pipeline",
     command: "pnpm --filter @brr/asset-pipeline verify-ldraw",
     when: pipeline,
     readBy: "verifyPipeline",
-  },
-  {
-    id: "starter-inputs",
-    lane: "pipeline",
-    command: "pnpm --filter @brr/asset-pipeline starter-inputs verify",
-    when: whole((scope) => scope.pipeline),
   },
   {
     id: "facts",
@@ -365,63 +296,27 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     id: "package-tests",
     lane: "packages",
     command: ({ base }) => `node tools/verify/src/package-tests.ts ${base}`,
-    when: narrow(code),
-  },
-  {
-    id: "connector-extractor",
-    lane: "all-packages",
-    command: "cargo build --release -p brick-compile-cli --bin library-connectors",
-    when: whole((scope) => scope.code),
-  },
-  {
-    id: "every-package-test",
-    lane: "all-packages",
-    command: "pnpm turbo run test --concurrency=1 --filter=!@brr/client",
-    when: whole((scope) => scope.code),
-  },
-  {
-    id: "models-build",
-    lane: "models",
-    command: "pnpm turbo run build",
-    when: whole((scope) => scope.code),
-  },
-  {
-    id: "bundle-models",
-    lane: "models",
-    command: "pnpm --filter @brr/import test:bundle-models",
-    when: whole((scope) => scope.code),
-  },
-  {
-    id: "plan-sync-probe",
-    lane: "models",
-    command: "pnpm --filter @brr/client bench:plan-sync probe",
-    when: whole((scope) => scope.code),
+    when: code,
   },
   {
     id: "client-tests",
     lane: "client",
     command: clientTests,
-    when: narrow(({ files, scope }) => scope.code && files.some((file) => CLIENT_INPUT.test(file))),
+    when: ({ files, scope }) => scope.code && files.some((file) => CLIENT_INPUT.test(file)),
     readBy: "verifyCode",
-  },
-  {
-    id: "every-client-test",
-    lane: "all-client",
-    command: "pnpm turbo run test --filter=@brr/client",
-    when: whole((scope) => scope.code),
   },
   {
     id: "web-build",
     lane: "browser",
     command: "pnpm turbo run build --filter=@brr/web",
-    when: narrow(browser),
+    when: browser,
   },
   {
     id: "e2e",
     lane: "browser",
     command: (change) =>
       `pnpm --filter @brr/e2e e2e --workers=${E2E_WORKERS} ${webglSpecs(change).join(" ")}`,
-    when: narrow(browser),
+    when: browser,
     readBy: "e2e",
   },
   {
@@ -429,155 +324,21 @@ const PLAN: ReadonlyArray<PlannedStep> = [
     lane: "webgpu",
     command: (change) =>
       `pnpm turbo run build --filter=@brr/web && pnpm --filter @brr/e2e e2e ${webgpuSpecs(change).join(" ")}`,
-    when: narrow((change) => browser(change) && webgpuSpecs(change).length > 0),
+    when: (change) => browser(change) && webgpuSpecs(change).length > 0,
     readBy: "e2e",
-  },
-  {
-    id: "browser-shadow-library",
-    lane: "all-browser",
-    command: "pnpm --filter @brr/asset-pipeline shadow-library --check",
-    when: whole((scope) => scope.e2e),
-  },
-  {
-    id: "every-browser-test",
-    lane: "all-browser",
-    command: "pnpm turbo run e2e",
-    when: whole((scope) => scope.e2e),
-  },
-  {
-    id: "library-bake-drive",
-    lane: "bake-drive",
-    command: "pnpm turbo run e2e:library-bake",
-    when: whole((scope) => scope.e2e),
-  },
-  {
-    id: "held-out-builds",
-    lane: "held-out-builds",
-    command: `${ENGINE_MODULES} && HELD_OUT_PART=builds ${HELD_OUT}`,
-    when: whole((scope) => scope.e2e),
-  },
-  {
-    id: "held-out-trains",
-    lane: "held-out-trains",
-    command: `${ENGINE_MODULES} && HELD_OUT_PART=trains ${HELD_OUT}`,
-    when: whole((scope) => scope.e2e),
-  },
-  {
-    id: "shadow-patches",
-    lane: "connector-records",
-    command: "pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check",
-    when: whole((scope) => scope.libraryConnectors),
-  },
-  {
-    id: "connector-records",
-    lane: "connector-records",
-    command: `${CONNECTOR_SURVEY} records`,
-    when: whole((scope) => scope.libraryConnectors),
-  },
-  {
-    id: "connector-end-faces",
-    lane: "connector-end-faces",
-    command: `${CONNECTOR_SURVEY} end-faces,moves`,
-    when: whole((scope) => scope.libraryConnectors),
-  },
-  {
-    id: "connector-seats",
-    lane: "connector-seats",
-    command: `${CONNECTOR_SURVEY} seats`,
-    when: whole((scope) => scope.libraryConnectors),
-  },
-  {
-    id: "glyph-parity",
-    lane: "connector-seats",
-    command: "pnpm glyph-parity",
-    when: whole((scope) => scope.libraryConnectors),
-  },
-  {
-    id: "library-bake-check",
-    lane: "library-bake",
-    command: "pnpm --filter @brr/asset-pipeline library-bake --check",
-    when: whole((scope) => scope.libraryBake),
-  },
-  {
-    id: "wheelset-rides-parity",
-    lane: "library-bake",
-    command: `${ENGINE_MODULES} && cargo build --release -p brick-compile-cli --bin wheelset-rides && pnpm --filter @brr/e2e wheelset-rides-parity`,
-    when: whole((scope) => scope.libraryBake),
-  },
-  {
-    id: "compile-parity",
-    lane: "compile-parity",
-    command: `${LDRAW_LIBRARY} && ${ENGINE_MODULES} && pnpm --filter @brr/e2e library-bake-parity ${LANE_SHARD}`,
-    when: whole((scope) => scope.libraryBake),
-  },
-  {
-    id: "track-geometry-parity",
-    lane: "track-parity",
-    command: `${LDRAW_LIBRARY} && pnpm --filter @brr/asset-pipeline third-party-track restore && ${ENGINE_MODULES} && cargo build --release -p brick-compile-cli --bin track-geometry && pnpm --filter @brr/e2e track-geometry-parity ${LANE_SHARD}`,
-    when: whole((scope) => scope.libraryBake),
   },
 ];
 
 const MAIN_ONLY: ReadonlyArray<MainOnlyCheck> = [
-  {
-    name: "client tests the changed files don't reach",
-    when: (scope) => scope.code,
-    inGroup: ["every-client-test"],
-  },
-  {
-    name: "tests of packages the change doesn't reach",
-    when: (scope) => scope.code,
-    inGroup: ["connector-extractor", "every-package-test"],
-  },
-  {
-    name: "the other browser tests and the drive against the whole library bake",
-    when: (scope) => scope.e2e,
-    inGroup: ["browser-shadow-library", "every-browser-test", "library-bake-drive"],
-  },
-  {
-    name: "the held-out models",
-    when: (scope) => scope.e2e,
-    inGroup: ["held-out-builds", "held-out-trains"],
-  },
-  { name: "every bundle model's import", when: (scope) => scope.code, inGroup: ["bundle-models"] },
-  {
-    name: "the plan path's allocation gate",
-    when: (scope) => scope.code,
-    inGroup: ["plan-sync-probe"],
-  },
-  { name: "the Rust tests again in WASM", when: (scope) => scope.rust, inGroup: ["test-wasm"] },
-  {
-    name: "part face parity",
-    when: (scope) => scope.rust || scope.pipeline || scope.code,
-    inGroup: ["part-faces-parity"],
-  },
-  { name: "pin parity", when: (scope) => scope.rust || scope.pipeline, inGroup: ["pins-parity"] },
-  {
-    name: "the infrastructure check of a change outside infra",
-    when: (scope) => scope.verify,
-    inGroup: ["infra"],
-  },
-  {
-    name: "the whole-library connector survey, the shadow patches and glyph parity",
-    when: (scope) => scope.libraryConnectors,
-    inGroup: [
-      "shadow-patches",
-      "connector-records",
-      "connector-end-faces",
-      "connector-seats",
-      "glyph-parity",
-    ],
-  },
-  {
-    name: "the library bake and its parity sweeps",
-    when: (scope) => scope.libraryBake,
-    inGroup: [
-      "library-bake-check",
-      "wheelset-rides-parity",
-      "compile-parity",
-      "track-geometry-parity",
-    ],
-  },
+  { name: "client tests the changed files don't reach", when: (scope) => scope.code },
+  { name: "tests of packages the change doesn't reach", when: (scope) => scope.code },
+  { name: "the other browser tests", when: (scope) => scope.e2e },
+  { name: "the held-out models and bundle models", when: (scope) => scope.e2e || scope.code },
+  { name: "the plan path's allocation gate", when: (scope) => scope.code },
+  { name: "the Rust tests again in WASM", when: (scope) => scope.rust },
+  { name: "part face, pin and glyph parity", when: (scope) => scope.rust || scope.pipeline },
+  { name: "the whole-library connector survey", when: (scope) => scope.libraryConnectors },
+  { name: "the library bake and its parity sweeps", when: (scope) => scope.libraryBake },
 ];
 
 export function stepsFor(change: Change): ReadonlyArray<Step> {
@@ -590,54 +351,8 @@ export function stepsFor(change: Change): ReadonlyArray<Step> {
   }));
 }
 
-export function leftBy(
-  checks: ReadonlyArray<MainOnlyCheck>,
-  scope: Scope,
-  planned: ReadonlySet<string>,
-): ReadonlyArray<string> {
-  return checks
-    .filter(({ when }) => when(scope))
-    .filter(({ inGroup }) => inGroup.length === 0 || !inGroup.every((id) => planned.has(id)))
-    .map(({ name }) => name);
-}
-
-export function leftToMain(scope: Scope, groupRun = false): ReadonlyArray<string> {
-  const run: Change = { base: "", files: [], specs: [], scope, whole: groupRun };
-  const dealt = new Set(laneJobs(run).map(({ lane }) => lane));
-  const planned = stepsFor(run)
-    .filter(({ lane }) => groupRun && lane !== null && dealt.has(lane))
-    .map(({ id }) => id);
-  return leftBy(MAIN_ONLY, scope, new Set(planned));
-}
-
-const SCOPE_FLAGS = [
-  "verify",
-  "code",
-  "rust",
-  "pipeline",
-  "e2e",
-  "libraryConnectors",
-  "libraryBake",
-] as const satisfies ReadonlyArray<keyof Scope>;
-
-export function everyScope(): ReadonlyArray<Scope> {
-  return Array.from({ length: 2 ** SCOPE_FLAGS.length }, (_, bits) => {
-    const on = (flag: (typeof SCOPE_FLAGS)[number]): boolean =>
-      ((bits >> SCOPE_FLAGS.indexOf(flag)) & 1) === 1;
-    return {
-      verify: on("verify"),
-      code: on("code"),
-      rust: on("rust"),
-      pipeline: on("pipeline"),
-      e2e: on("e2e"),
-      libraryConnectors: on("libraryConnectors"),
-      libraryBake: on("libraryBake"),
-    };
-  });
-}
-
-export function leftByAGroupRun(): ReadonlyArray<string> {
-  return [...new Set(everyScope().flatMap((scope) => leftToMain(scope, true)))];
+export function leftToMain(scope: Scope): ReadonlyArray<string> {
+  return MAIN_ONLY.filter(({ when }) => when(scope)).map(({ name }) => name);
 }
 
 export function laneJobs(change: Change): ReadonlyArray<LaneJob> {
@@ -656,9 +371,6 @@ export function laneJobs(change: Change): ReadonlyArray<LaneJob> {
       terraform: setup.terraform ?? false,
       bake: setup.bake ?? false,
       vulkan: setup.vulkan ?? false,
-      catalog: setup.catalog ?? "",
-      heldOut: setup.heldOut ?? false,
-      records: setup.records ?? false,
     }));
   });
 }

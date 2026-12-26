@@ -94,7 +94,7 @@ describe("fetchWithRetry", () => {
         body: BODY,
         calls: 2,
         sleeps: [1000],
-        logged: [`GET ${URL} failed with ${reason}; retry 1 of 9 in 1000 ms`],
+        logged: [`GET ${URL} failed with ${reason}; retry 1 of 5 in 1000 ms`],
       });
     },
   );
@@ -122,17 +122,17 @@ describe("fetchWithRetry", () => {
   );
 
   it.each([
-    { random: 0.5, sleeps: [1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000, 30_000] },
-    { random: 0, sleeps: [750, 1500, 3000, 6000, 12_000, 24_000, 30_000, 30_000, 30_000] },
+    { random: 0.5, sleeps: [1000, 2000, 4000, 8000, 16_000] },
+    { random: 0, sleeps: [750, 1500, 3000, 6000, 12_000] },
   ])(
-    "doubles the backoff from 1 s to at most 30 s with ±25 % jitter (random $random), and gives up after ten attempts",
+    "doubles the backoff from 1 s with ±25 % jitter (random $random), and gives up after six attempts",
     async ({ random, sleeps }) => {
       const network = scripted([503], random);
 
       await expect(fetchWithRetry(URL, network.network)).rejects.toThrow(
-        `GET ${URL} failed with 503 after 10 attempts`,
+        `GET ${URL} failed with 503 after 6 attempts`,
       );
-      expect({ calls: network.calls(), sleeps: network.sleeps }).toEqual({ calls: 10, sleeps });
+      expect({ calls: network.calls(), sleeps: network.sleeps }).toEqual({ calls: 6, sleeps });
     },
   );
 

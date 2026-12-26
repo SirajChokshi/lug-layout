@@ -1,5 +1,5 @@
 name: Test lane
-description: Restores everything a lane's steps read (packages, the part bundle, the engine modules, the pinned LDraw inputs and the connector records) as the inputs job left it, and for a landing group's whole-library lanes what main's run saved for them, then runs the steps tools/verify/src/steps.ts gives that lane for this pull request.
+description: Restores everything a lane's steps read (packages, the part bundle, the engine modules, the pinned LDraw inputs and the connector records) as the inputs job left it, then runs the steps tools/verify/src/steps.ts gives that lane for this pull request.
 inputs:
   lane:
     description: The lane in tools/verify/src/steps.ts.
@@ -8,18 +8,6 @@ inputs:
     description: The inputs job's cache key for turbo's outputs, or empty for a lane whose steps read none of them.
     required: false
     default: ""
-  catalog:
-    description: The Actions cache key prefix main saves .cache/catalog under for the lane's whole-library commands (library-connector-inputs or library-bake-inputs), or empty for a lane that reads no catalog. A miss is fine, the commands then download what they read.
-    required: false
-    default: ""
-  records:
-    description: Whether to restore main's checked library connector records from the Actions cache, for the seats survey, which computes and checks them itself on a miss.
-    required: false
-    default: "false"
-  held-out:
-    description: Whether to restore main's held-out corpus and LDraw files from the Actions cache, which the held-out run downloads itself on a miss.
-    required: false
-    default: "false"
 runs:
   using: composite
   steps:
@@ -31,25 +19,6 @@ runs:
         key: ${{ inputs.turbo-key }}
         fail-on-cache-miss: true
     - uses: ./.github/actions/ldraw-inputs
-    - if: ${{ inputs.catalog != '' }}
-      uses: actions/cache/restore@v4
-      with:
-        path: .cache/catalog
-        key: ${{ inputs.catalog }}-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
-        restore-keys: ${{ inputs.catalog }}-
-    - if: ${{ inputs.records == 'true' }}
-      uses: actions/cache/restore@v4
-      with:
-        path: tools/asset-pipeline/dist/library-connectors
-        key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
-    - if: ${{ inputs.held-out == 'true' }}
-      uses: actions/cache/restore@v4
-      with:
-        path: |
-          .cache/held-out/corpus
-          .cache/held-out/ldraw
-        key: held-out-inputs-${{ hashFiles('tools/e2e/held-out/corpus.json', 'tools/asset-pipeline/ldraw.lock.json') }}
-        restore-keys: held-out-inputs-
     - if: ${{ inputs.turbo-key != '' }}
       shell: bash
       run: pnpm turbo run build shadow-library:check library-connectors:records library-connectors:extractor --filter=@brr/asset-pipeline
@@ -65,6 +34,5 @@ runs:
           .cache/verify/*.log
           tools/e2e/playwright-report
           tools/e2e/test-results
-          .cache/held-out/results/*.md
         include-hidden-files: true
         retention-days: 7

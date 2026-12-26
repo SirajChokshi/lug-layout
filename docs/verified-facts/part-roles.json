@@ -406,6 +406,14 @@
       "role": "track"
     },
     {
+      "part": "ldraw:3229bc01",
+      "track": true,
+      "roadCells": 0,
+      "standsOnlyOnTable": false,
+      "ramp": false,
+      "role": "track"
+    },
+    {
       "part": "ldraw:3240bc01",
       "track": true,
       "roadCells": 0,

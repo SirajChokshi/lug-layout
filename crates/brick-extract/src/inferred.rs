@@ -1,4 +1,3 @@
-use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -9,7 +8,7 @@ use brick_geom::circle::{
     covers_circle as covers_exactly, half_turned, ArcSpan, Bearing, Direction,
 };
 use brick_ldraw::flatten::Flattener;
-use brick_ldraw::ldraw::{ExactNumbers, LdrawFile, Line};
+use brick_ldraw::ldraw::{self, ExactNumbers, Line};
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_ldraw::pieces::{PieceMap, PieceNumbering};
 use brick_ldraw::round::{
@@ -23,7 +22,7 @@ use super::axle::{AxleFound, AxleMiss, AxleProbe};
 use super::meta::{parse_metas, Meta};
 use super::primitive::{InnerEnd, SplitHole};
 use super::profile::Profile;
-use super::solid::{plan_axes, Cells, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
+use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF_GRID_LDU};
 use super::{finished, Issue};
 use brick_connect::NO_PIECE;
 use brick_connect::{
@@ -257,71 +256,10 @@ impl SectionVocabulary {
     }
 }
 
-type TurnKey = [(i128, u32); 4];
-
-struct KnownRound {
-    round: UnitRound,
-    full: bool,
-    turned: RefCell<HashMap<TurnKey, Vec<ArcSpan>>>,
-}
-
-impl KnownRound {
-    fn new(round: UnitRound) -> Self {
-        KnownRound {
-            full: round.arcs.as_ref().is_some_and(|arcs| covers_exactly(arcs)),
-            round,
-            turned: RefCell::default(),
-        }
-    }
-
-    fn turned_arcs(&self, matrix: &ExactAffine, axis: usize) -> Option<Vec<ArcSpan>> {
-        let unit_arcs = self.round.arcs.as_ref()?;
-        let (i, j) = plan_axes(axis);
-        let (c0, c2) = (matrix.column(0), matrix.column(2));
-        let turn = [&c0[i], &c0[j], &c2[i], &c2[j]];
-        let [Some(a), Some(b), Some(c), Some(d)] = turn.map(Exact::small_decimal) else {
-            return Some(turned_arcs(unit_arcs, turn));
-        };
-        Some(
-            self.turned
-                .borrow_mut()
-                .entry([a, b, c, d])
-                .or_insert_with(|| turned_arcs(unit_arcs, turn))
-                .clone(),
-        )
-    }
-}
-
-fn turned_arcs(unit_arcs: &[ArcSpan], [c0i, c0j, c2i, c2j]: [&Exact; 4]) -> Vec<ArcSpan> {
-    let map = |end: &Bearing| -> Bearing {
-        let Bearing::Raw(d) = end else {
-            return end.clone();
-        };
-        Bearing::identify(
-            [
-                c0i.mul(&d[0]).add(&c2i.mul(&d[1])),
-                c0j.mul(&d[0]).add(&c2j.mul(&d[1])),
-            ],
-            1.0,
-        )
-    };
-    let turning = c0i.mul(c2j).sub(&c0j.mul(c2i)).sign();
-    unit_arcs
-        .iter()
-        .map(|(low, high)| {
-            if turning == Ordering::Greater {
-                (map(low), map(high))
-            } else {
-                (map(high), map(low))
-            }
-        })
-        .collect()
-}
-
 #[derive(Clone)]
 struct RoundRef {
     primitive: Rc<str>,
-    unit: Rc<KnownRound>,
+    unit: Rc<UnitRound>,
     matrix: Affine,
     exact: Option<Rc<ExactAffine>>,
     inverted: bool,
@@ -368,45 +306,6 @@ struct Band {
     walls: Vec<DrawnWall>,
 }
 
-struct ReachSlab {
-    axis: usize,
-    inward: f64,
-    at: f64,
-    range: (f64, f64),
-    ends: Option<(Exact, Exact)>,
-    built: OnceCell<Slab>,
-}
-
-impl ReachSlab {
-    fn of(probe: &Probe, range: (f64, f64), ends: Option<(Exact, Exact)>) -> Self {
-        ReachSlab {
-            axis: probe.axis,
-            inward: probe.inward,
-            at: probe.entrance[probe.axis],
-            range,
-            ends,
-            built: OnceCell::new(),
-        }
-    }
-
-    fn is_anchored(&self) -> bool {
-        self.ends.is_some()
-    }
-
-    fn within(&self, solid: &Solid) -> &Slab {
-        self.built.get_or_init(|| {
-            solid.slab(
-                self.axis,
-                self.inward,
-                self.at,
-                self.range,
-                self.ends.clone(),
-                outward_wall,
-            )
-        })
-    }
-}
-
 struct InwardWall {
     axis: usize,
     band: Band,
@@ -449,7 +348,7 @@ struct MaleCandidate {
     tip: (usize, i8, i64, i64, i64),
 }
 
-type Column = (usize, i64, i64, i64, i64);
+type Column = (usize, i8, i64, i64, i64);
 
 type AxleEnds = [Option<(Probe, f64)>; 2];
 
@@ -457,7 +356,7 @@ fn column_of(probe: &Probe) -> Column {
     let (i, j) = plan_axes(probe.axis);
     (
         probe.axis,
-        probe.inward as i64,
+        probe.inward as i8,
         key(probe.entrance[i]),
         key(probe.entrance[j]),
         key(probe.radius),
@@ -473,14 +372,6 @@ struct Borrowed<'a, L: Library + ?Sized>(&'a L);
 impl<L: Library + ?Sized> Library for Borrowed<'_, L> {
     fn source(&self, path: &str) -> Option<&str> {
         self.0.source(path)
-    }
-
-    fn parsed(&self, path: &str) -> Option<Rc<LdrawFile>> {
-        self.0.parsed(path)
-    }
-
-    fn parsed_exact(&self, path: &str) -> Option<Rc<LdrawFile>> {
-        self.0.parsed_exact(path)
     }
 }
 
@@ -607,7 +498,7 @@ pub struct InferredFeatures<'a, L: Library + ?Sized> {
     vocabulary: SectionVocabulary,
     probe: StudProbe,
     axle: Option<AxleSizes>,
-    units: HashMap<String, Option<Rc<KnownRound>>>,
+    units: HashMap<String, Option<Rc<UnitRound>>>,
     rounds: HashMap<String, Rc<Vec<RoundRef>>>,
     prepared: Option<(String, Rc<Prepared>)>,
     numbering: PieceNumbering<'a, L>,
@@ -691,8 +582,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         let pieces = self.numbering.map(path);
         let mut flattener = Flattener::new(&borrowed, Lod::Standard, &[])
             .numbering_pieces(&pieces)
-            .exact_geometry()
-            .without_rounds();
+            .exact_geometry();
         let flattened = flattener.flatten(path);
         let mut issues: Vec<Issue> = flattener
             .malformed()
@@ -971,7 +861,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 continue;
             }
             let (i, j) = plan_axes(*axis);
-            for (probe, (exact_center, exact_level)) in
+            for (probe, (exact_center, exact_at)) in
                 candidates.probes.iter().zip(&candidates.centers)
             {
                 let mouth = if probe.inward > 0.0 {
@@ -987,9 +877,9 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 if !at_mouth {
                     continue;
                 }
-                let exact_at = &exact_level.at;
                 let ends = reach_ends(probe, exact_at, &exact_reach);
-                let slab = ReachSlab::of(probe, range, ends);
+                let at = probe.entrance[probe.axis];
+                let slab = solid.slab(probe.axis, probe.inward, at, range, ends, outward_wall);
                 let accepted = matches!(
                     self.probe(solid, &slab, probe, exact_center),
                     Probed::Blind { .. } | Probed::Through
@@ -1029,15 +919,15 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         found
     }
 
-    fn unit(&mut self, path: &str) -> Option<Rc<KnownRound>> {
+    fn unit(&mut self, path: &str) -> Option<Rc<UnitRound>> {
         if let Some(found) = self.units.get(path) {
             return found.clone();
         }
         let unit = self
             .library
-            .parsed_exact(path)
-            .and_then(|file| unit_round(&file))
-            .map(|round| Rc::new(KnownRound::new(round)));
+            .source(path)
+            .and_then(|source| unit_round(&ldraw::parse_exact(source)))
+            .map(Rc::new);
         self.units.insert(path.to_string(), unit.clone());
         unit
     }
@@ -1048,14 +938,15 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
         let mut out = Vec::new();
         if depth <= MAX_DEPTH {
-            if let Some(file) = self.library.parsed_exact(path) {
+            if let Some(source) = self.library.source(path) {
                 let mut certified = false;
                 let mut invert_next = false;
                 let mut ordinal: u32 = 0;
-                for (line, exact) in file.lines.iter().zip(&file.exact) {
+                let file = ldraw::parse_exact(source);
+                for (line, exact) in file.lines.into_iter().zip(file.exact) {
                     let exact_matrix = match exact {
                         ExactNumbers::Matrix(numbers) => {
-                            Some(Rc::new(ExactAffine::from_ldraw(numbers)))
+                            Some(Rc::new(ExactAffine::from_ldraw(&numbers)))
                         }
                         _ => None,
                     };
@@ -1074,13 +965,13 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                         }
                         Line::Subfile {
                             matrix, reference, ..
-                        } => (*matrix, reference),
+                        } => (matrix, reference),
                         _ => continue,
                     };
                     let inverted = std::mem::take(&mut invert_next);
                     let here = ordinal;
                     ordinal += 1;
-                    let Some(child) = resolve_reference(self.library, Lod::Standard, reference)
+                    let Some(child) = resolve_reference(self.library, Lod::Standard, &reference)
                     else {
                         continue;
                     };
@@ -1130,12 +1021,16 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             let c1 = column(m, 1);
             let t = [m.m[3], m.m[7], m.m[11]];
             let rx = norm(column(m, 0));
-            let placement = place(round.unit.round.shape, m);
+            let placement = place(round.unit.shape, m);
             if placement == Err(Unplaced::NotCircular) {
                 continue;
             }
-            let is_wall = round.unit.round.shape == UnitShape::Wall;
-            let full = round.unit.full;
+            let is_wall = round.unit.shape == UnitShape::Wall;
+            let full = round
+                .unit
+                .arcs
+                .as_ref()
+                .is_some_and(|arcs| covers_exactly(arcs));
             let mut worth_reporting = |issues: &mut Vec<Issue>, reason: Uninferred| {
                 if is_wall
                     && full
@@ -1157,19 +1052,46 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                 continue;
             };
             let flip = if round.inverted { -1.0 } else { 1.0 };
-            let facing = round
-                .certified
-                .then_some(round.unit.round.facing)
-                .flatten()
-                .map(|f| match round.unit.round.shape {
-                    UnitShape::Wall => f * flip,
-                    UnitShape::Annulus { .. } => f * flip * c1[axis].signum(),
-                });
+            let facing =
+                round
+                    .certified
+                    .then_some(round.unit.facing)
+                    .flatten()
+                    .map(|f| match round.unit.shape {
+                        UnitShape::Wall => f * flip,
+                        UnitShape::Annulus { .. } => f * flip * c1[axis].signum(),
+                    });
             let (i, j) = plan_axes(axis);
             let arcs: Option<Vec<ArcSpan>> = round
                 .exact
                 .as_ref()
-                .and_then(|matrix| round.unit.turned_arcs(matrix, axis));
+                .zip(round.unit.arcs.as_ref())
+                .map(|(matrix, unit_arcs)| {
+                    let (c0, c2) = (matrix.column(0), matrix.column(2));
+                    let map = |end: &Bearing| -> Bearing {
+                        let Bearing::Raw(d) = end else {
+                            return end.clone();
+                        };
+                        Bearing::identify(
+                            [
+                                c0[i].mul(&d[0]).add(&c2[i].mul(&d[1])),
+                                c0[j].mul(&d[0]).add(&c2[j].mul(&d[1])),
+                            ],
+                            1.0,
+                        )
+                    };
+                    let turning = c0[i].mul(&c2[j]).sub(&c0[j].mul(&c2[i])).sign();
+                    unit_arcs
+                        .iter()
+                        .map(|(low, high)| {
+                            if turning == Ordering::Greater {
+                                (map(low), map(high))
+                            } else {
+                                (map(high), map(low))
+                            }
+                        })
+                        .collect()
+                });
             let exact_center: Option<Direction> = round.exact.as_ref().map(|matrix| {
                 let t = matrix.translation();
                 [t[i].clone(), t[j].clone()]
@@ -1354,7 +1276,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
     fn probe(
         &self,
         solid: &Solid,
-        walls: &ReachSlab,
+        walls: &Slab,
         probe: &Probe,
         exact_center: &Direction,
     ) -> Probed {
@@ -1376,8 +1298,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             return Probed::Rejected;
         }
         if nearest > probe.radius + IDENTIFY_LDU {
-            return if solid.blocked_on_axes(walls.within(solid), center, exact_center, outward_wall)
-            {
+            return if solid.blocked_on_axes(walls, center, exact_center, outward_wall) {
                 Probed::Loose(nearest - probe.radius)
             } else {
                 Probed::Rejected
@@ -1385,7 +1306,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         }
         let range = (IDENTIFY_LDU, reach - IDENTIFY_LDU);
         if solid.bore_continues_outward(probe)
-            || !solid.enclosed(walls.within(solid), center, exact_center, outward_wall)
+            || !solid.enclosed(walls, center, exact_center, outward_wall)
         {
             return Probed::Rejected;
         }
@@ -1426,11 +1347,11 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         let mut centers: Vec<ExactEntrance> = Vec::new();
         let mut on_axis: Vec<bool> = Vec::new();
         let mut merged: Vec<Vec<(Probe, ExactEntrance)>> = Vec::new();
-        let mut seen: Cells<(usize, i64, [i64; 3], i64), usize> = Cells::default();
+        let mut seen: HashMap<(usize, i8, [i64; 3], i64), usize> = HashMap::new();
         let mut add = |probe: Probe, center: ExactEntrance, bore: bool| {
             let slot = (
                 probe.axis,
-                probe.inward as i64,
+                probe.inward as i8,
                 probe.entrance.map(key),
                 key(probe.radius),
             );
@@ -1459,7 +1380,6 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         };
         for plane in solid.planes() {
             let inward = -plane.outward;
-            let level = ExactLevel::of(&plane.exact_at);
             for center in solid.grid(&plane, plan_reach(self.probe.radius)) {
                 add(
                     Probe {
@@ -1468,7 +1388,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                         entrance: point_on(plane.axis, center, plane.at),
                         radius: self.probe.radius,
                     },
-                    (center.map(Exact::from_f64), Rc::clone(&level)),
+                    (center.map(Exact::from_f64), plane.exact_at.clone()),
                     false,
                 );
             }
@@ -1485,7 +1405,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                             entrance: point_on(plane.axis, run.center, plane.at),
                             radius: *radius,
                         },
-                        (run.exact_center.clone(), Rc::clone(&level)),
+                        (run.exact_center.clone(), plane.exact_at.clone()),
                         true,
                     );
                 }
@@ -1506,7 +1426,7 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
     ) -> HashSet<(usize, i8, i64, i64, i64)> {
         let mut through: Vec<(Probe, Option<ExactPoint>)> = Vec::new();
         let mut blind: Vec<(Probe, f64, f64, Option<ExactPoint>)> = Vec::new();
-        let mut slabs: Cells<SlabKey, Vec<(Option<String>, ReachSlab)>> = Cells::default();
+        let mut slabs: HashMap<(usize, i8, i64, Option<String>), Slab> = HashMap::new();
         let exact_reach = sixteenths(self.probe.reach).map(|_| Exact::from_f64(self.probe.reach));
         let range = (IDENTIFY_LDU, self.probe.reach - IDENTIFY_LDU);
         let Candidates {
@@ -1514,31 +1434,27 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
             centers,
             merged,
         } = self.candidates(solid, runs, inference);
-        let mut columns: Cells<Column, Vec<usize>> = Cells::default();
+        let mut columns: HashMap<Column, Vec<usize>> = HashMap::new();
         for (index, probe) in candidates.iter().enumerate() {
             columns.entry(column_of(probe)).or_default().push(index);
         }
-        for ((probe, (exact_center, exact_level)), merged_into) in
+        for ((probe, (exact_center, exact_at)), merged_into) in
             candidates.iter().zip(&centers).zip(&merged)
         {
-            let exact_at = &exact_level.at;
             let at = probe.entrance[probe.axis];
-            let levels = slabs
-                .entry((probe.axis, probe.inward as i64, key(at)))
-                .or_default();
-            let known = levels
-                .iter()
-                .position(|(canonical, _)| *canonical == exact_level.canonical);
-            let level = known.unwrap_or_else(|| {
-                let ends = reach_ends(probe, exact_at, &exact_reach);
-                let slab = ReachSlab::of(probe, range, ends);
-                if !slab.is_anchored() {
-                    report_unanchored(slab.within(solid), inference);
-                }
-                levels.push((exact_level.canonical.clone(), slab));
-                levels.len() - 1
-            });
-            let slab = &levels[level].1;
+            let ends = reach_ends(probe, exact_at, &exact_reach);
+            let slab = slabs
+                .entry((
+                    probe.axis,
+                    probe.inward as i8,
+                    key(at),
+                    exact_at.as_ref().map(Exact::canonical),
+                ))
+                .or_insert_with(|| {
+                    let slab = solid.slab(probe.axis, probe.inward, at, range, ends, outward_wall);
+                    report_unanchored(&slab, inference);
+                    slab
+                });
             match self.probe(solid, slab, probe, exact_center) {
                 Probed::Rejected => {
                     for (lost, (lost_center, _)) in merged_into {
@@ -2174,23 +2090,7 @@ fn spanning(a: Option<(Exact, Exact)>, b: Option<(Exact, Exact)>) -> Option<(Exa
 
 type FlankKey = (usize, i64, i64, Option<[String; 2]>);
 
-type ExactEntrance = (Direction, Rc<ExactLevel>);
-
-struct ExactLevel {
-    at: Option<Exact>,
-    canonical: Option<String>,
-}
-
-impl ExactLevel {
-    fn of(at: &Option<Exact>) -> Rc<Self> {
-        Rc::new(ExactLevel {
-            at: at.clone(),
-            canonical: at.as_ref().map(Exact::canonical),
-        })
-    }
-}
-
-type SlabKey = (usize, i64, i64);
+type ExactEntrance = (Direction, Option<Exact>);
 
 struct Candidates {
     probes: Vec<Probe>,

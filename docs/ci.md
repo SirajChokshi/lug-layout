@@ -1,20 +1,20 @@
 # CI
 
-A PR's own run on GitHub is quick: the lints and the commit rules. Its tests run when it lands, once for the whole group it lands with: everything `main`'s own run would test, side by side on many small jobs. `main` then has nothing left to repeat.
+A PR's own run on GitHub is quick: the lints and the commit rules. Its tests run when it lands, once for the whole group it lands with, with only the steps the group's files need, side by side on many small jobs. `main` runs everything.
 
 | | Where | What |
 | --- | --- | --- |
 | Pull request | `pr.yml` | the `lint` lane, and no commit crediting Claude |
-| Landing group | `pr.yml`, on a push to `land-group/…` | everything `main`'s run would test for the group's change, as lanes planned in `tools/verify/src/steps.ts`, on the group stacked on `main` |
+| Landing group | `pr.yml`, on a push to `land-group/…` | every step the group's changed files need, in `tools/verify/src/steps.ts`, on the group stacked on `main` |
 | Your machine | `pnpm verify` | a PR's landing steps one after another, when you want them before pushing |
-| `main`, nightly | `ci.yml` | the full suite, unless a landing group's run already passed on exactly the same files |
+| `main`, nightly | `ci.yml` | the full suite |
 
 ## How a run works
 
 1. `plan` reads the merge commit's diff, picks the steps with `stepsFor`, and deals them to jobs with `laneJobs`. The merge commit is a PR merged into `main`, or `main` with a landing group stacked on it. A PR's own run keeps only the lanes in `OWN_CHECK_LANES` (`tools/verify/src/cli.ts`). Lints and the Rust and WASM test jobs start straight away.
-2. `inputs` makes sure the Actions cache holds the build outputs the other jobs read (`.github/actions/lane-inputs`). `main-bundle.yml` fills that cache on every push to `main`, apart from `main`'s test run, which can queue for a long time. So `inputs` runs only for a group that changes the engine, the asset pipeline or the lockfile, or one that starts before that fill has finished. It starts from the newest outputs of earlier inputs and rebuilds only what the group changes. Beside it `library` computes the connector records and the whole library bake (`.github/actions/library-prebuild`) when `main` hasn't saved them for these pins yet, if a job that reads them runs.
+2. `inputs` makes sure the Actions cache holds the build outputs the other jobs read (`.github/actions/lane-inputs`). `main-bundle.yml` fills that cache on every push to `main`, apart from `main`'s test run, which can queue for a long time. So `inputs` runs only for a group that changes the engine, the asset pipeline or the lockfile, or one that starts before that fill has finished.
 3. One job per lane or shard restores those outputs and runs its steps. Client files are dealt by `packages/client/test-seconds.json`, the tests of the few files split into parts by `packages/client/test-unit-seconds.json`, and browser tests by `tools/e2e/test-seconds.json`, and a change that needs more browser tests gets more browser jobs. The other packages' tests are dealt a package at a time by `tools/verify/package-seconds.json`: one job for a change that reaches a few packages, up to four for one that reaches most.
-4. `check` is the required one. It works out the jobs again and passes only when `plan`, `inputs` and `library` if they were needed, and every one of them succeeded. A skipped or cancelled job fails it. It also fails when a commit credits Claude. It runs even when a newer push stops a PR's run, because a required check that is skipped counts as passed. In a landing group's run nothing requires it, so there it stops with the rest, and the next group on that branch starts at once instead of waiting for a runner to report on the old one.
+4. `check` is the required one. It works out the jobs again and passes only when `plan`, `inputs` if it was needed, and every one of them succeeded. A skipped or cancelled job fails it. It also fails when a commit credits Claude.
 
 To split a slow step, give it its own lane or more shards in `LANES` in `tools/verify/src/steps.ts`. No workflow changes. GitHub runs 40 of the account's jobs at a time, so more shards stop helping once a run needs more than that.
 
@@ -42,26 +42,7 @@ Every part restores the Rust cache `v0-rust-verify-…` and none saves it, becau
 
 ## What waits for `main`
 
-Nothing waits for `main` once a landing group's run has passed. Whatever files the group changes, a push to `land-group/…` runs every command the `verify`, `client-tests`, `e2e`, `held-out`, `library-connectors`, `library-bake`, `compile-parity` and `track-geometry-parity` jobs of `ci.yml` run on a push to `main`, with every scope flag on as that push has them (`changeBetween` in `git.ts` asks `tools/asset-pipeline/src/run-scope` with no file list, as `ci.yml` does), and `leftToMain` in `steps.ts` is empty for it whatever the change. `steps.test.ts` reads `ci.yml` and fails when a command of one of those jobs is in no lane, when a shard is missing or dealt twice, or when a scope leaves a check to `main`.
-
-| Lane | Runs | `ci.yml` job |
-| --- | --- | --- |
-| `lint`, `rust-lints`, `rust-compiler`, `rust-crates`, `prove`, `pipeline`, `build` | as for any change, with `check:infra`, `starter-inputs verify` and `shadow-library:check` always | `verify` |
-| `wire-corpus` | the wire corpus and `pnpm test:wasm` | `verify` (`wasm`) |
-| `parity` | `part-faces-parity`, `pnpm pins-parity` | `verify` |
-| `models` | `test:bundle-models`, `bench:plan-sync probe` | `verify` (`code`) |
-| `all-packages` | every package's tests but the client's | `verify` (`tests`) |
-| `all-client` 1 to 12 | the whole client suite, by `TEST_SHARD` | `client-tests` |
-| `all-browser` 1 to 24 | `pnpm turbo run e2e`, every spec on lavapipe, by `E2E_SHARD` | `e2e` |
-| `bake-drive` | `pnpm turbo run e2e:library-bake` | `e2e` (shard 2) |
-| `held-out-builds`, `held-out-trains` | `HELD_OUT_PART` of the held-out run | `held-out` |
-| `connector-records`, `connector-end-faces`, `connector-seats` | `library-connectors --check --only` its phases, the shadow patches, `pnpm glyph-parity` | `library-connectors` |
-| `library-bake` | `library-bake --check` and the wheelset rides parity | `library-bake` |
-| `compile-parity` 1 to 6, `track-parity` 1 to 6 | the sweeps, by `--shard "$LANE_SHARD"` | `compile-parity`, `track-geometry-parity` |
-
-A lane's matrix flags give it what the job sets up: `rust` the toolchain and `main`'s Rust cache, `bake` the pinned library bake, `vulkan` lavapipe, `catalog` the `.cache/catalog` entry `main` saved under that key prefix, `records` the checked connector records and `heldOut` the held-out corpus. The last three are restores of caches only `main` saves, and the commands download or compute what a miss leaves out. A group's run never reuses `main`'s recorded pass of a WASM parity sweep; it runs the sweep.
-
-A pull request's own `check` is unchanged: it runs the `lint` lane and the commit rules, and its log lists what it left to the group's run and, as a narrow plan would, to `main`. `pnpm verify` on your own machine plans narrowly too: the client tests the files reach, the tests of the packages they reach, and the core browser tests with any spec they edit.
+A landing group runs lint, typecheck and builds, the client tests its files reach, the tests of the packages it reaches, the Rust tests when Rust changed, the pipeline checks when the pipeline changed, and the core browser tests with any spec it edits. Its `check` job's log lists what it left to `main`: the other client and browser tests, the held-out models, and the whole-library, parity and WASM sweeps.
 
 Two kinds of change keep more before merging. Code that reads or writes saved layouts runs the whole client suite and the saving browser specs, and the deploy runs its browser specs (`SAVED_LAYOUTS` and `DEPLOY` in `steps.ts`).
 
@@ -73,7 +54,7 @@ So a regression only those catch reaches `main` and is found after the merge. `p
 
 1. Each PR needs its own green `check` before it merges. One without it gets the `landing` label, which starts that run while the group is tested. A PR whose own check then fails is left out, and the rest are tested again without it.
 2. The PRs are stacked on `main`'s tip in the order given, each as the commit it would land as. One that conflicts with `main` or a PR before it, or changes nothing, is left out. A PR that a later one in the group is built on (the later branch holds some of its commits) lands as a merge commit, so the later one merges cleanly after it, and a PR built on one that was left out is left out too, so that PR's commits can't land under another number. Give a stack in order, the PR the others are built on first.
-3. The stack is pushed as a merge commit, `main`'s tip and the stack's tip, to the `land-group/queue` branch, and `pr.yml` runs the whole suite on it. The branch is kept between groups, so a group reads the build outputs the group before it saved in the Actions cache, and a new group's push stops whatever is left of the last one's run. When a job fails, the whole group is tested once more from the start: the lander pushes a new commit holding the same files to the same branch, and every job runs again. A failure followed by a pass of only the failed jobs would still be a failure, so nothing re-runs single jobs. When the fresh run passes, the group lands, and the lander prints a `flaky:` line with the jobs that failed the first time, the first run's link and, when it can read them from those jobs' logs, the names of the tests that failed. A group whose files already passed a group run that covers its changes isn't tested again, and a lander that is started again waits for the run already going for the same files, so stopping `pnpm land` loses no test time. `--test-only` runs a group's test and merges nothing.
+3. The stack is pushed as a merge commit, `main`'s tip and the stack's tip, to the `land-group/queue` branch, and `pr.yml` runs every step the group's files need on it. The branch is kept between groups, so a group reads the build outputs the group before it saved in the Actions cache, and a new group's push stops whatever is left of the last one's run. When jobs fail, the run still finishes, and then only those jobs run once more on the same files: the lander pushes the same commit to `land-retry/queue` with an `Only:` line naming them, and `plan` and `check` keep to that list there and nowhere else. A pass then counts, and the jobs are reported as flaky. If `plan`, `inputs` or anything else went wrong, the whole run is repeated instead. A group whose files already passed a group run that covers its changes isn't tested again, and a lander that is started again waits for the run already going for the same files, so stopping `pnpm land` loses no test time. `--test-only` runs a group's test and merges nothing.
 4. A group that passes lands as one squash commit per PR, in order, once `main`'s newest finished check is green (it waits up to two hours for that; `--fixes-main` skips the wait). Before each merge `main` must still be where the group was tested and GitHub's own trial merge of the PR must hold exactly the tested files, and after it `main`'s files must be those files too, or landing stops.
 5. A group that fails twice is halved until the first PR that fails is found. The PRs before it land, it is left out, and the ones after it go round again on the new `main`.
 
@@ -82,13 +63,3 @@ Nothing merges on a PR's own check alone. `pnpm land` always runs the group firs
 It squashes each PR. For a PR that combines separate changes, `--keep-commits` lands a merge commit instead, so each commit can be reverted alone; `--keep-commits=12,15` does that for those PRs only, which is also how to land a PR that others outside the group are built on.
 
 `ci.yml` keeps at most one run going and one waiting on `main`, so when several PRs land together the newest commit is tested and the ones between are skipped.
-
-## When `main`'s run skips its tests
-
-A group's last merge leaves `main` holding byte for byte the files the group's run tested. So a push run of `ci.yml` on `main` first asks `node tools/verify/src/cli.ts tested` (`tools/verify/src/tested.ts`), and tests nothing in two cases:
-
-- **Already tested.** One run of `pr.yml` passed on the same git tree as the commit: a `push` to a `land-group/…` branch, finished `success`, on its first attempt, so nothing in it failed and was run again. `check` is then green, and the run's summary links that run and names the tree. This also needs the planner to leave nothing to `main` in a group's run for any change: `tested` asks `leftByAGroupRun` in `steps.ts`, which plans a group's run for every combination of scope flags and names each check whose covering steps the plan lacks. It names none today, so the skip is on; a check added to `MAIN_ONLY` without steps that cover it turns it off again, and `main` runs everything.
-- **Not for a change to the CI itself.** A group's run is planned by `tools/verify`, set up by `.github/`, and scoped by `tools/asset-pipeline/src/run-scope`, so a group that changes one of those can't vouch for itself. `tested` walks back from the commit to the newest earlier commit that `main`'s own run passed on (its `check` job succeeded, in a `ci.yml` push run on `main`), and if any file under those three paths changed since then, `main` tests everything. A commit whose run was skipped as superseded, cancelled or red doesn't count as passed, so the change stays inside the compared range until `main`'s own run has passed on it.
-- **Superseded.** The commit isn't `main`'s tip any more, because the lander merged the next PR of the group, and the tip has a run of its own that will give a verdict. This run then gives none: its `check` is skipped, neither green nor red, and `pnpm land` reads `main`'s health from the tip's run. Before it tests a commit that is still the tip, the run reads the tip five times over 20 seconds, so the lander has time to merge the next PR.
-
-Anything else tests everything: a tree no group's run passed on, a run that passed only on a second attempt, a lookup that fails or times out (the step has three minutes and may fail without failing the job), no earlier commit that `main`'s own run passed on among the last hundred, a tip that can't be read, or a tip with no run. The nightly run and a run started by hand never ask.

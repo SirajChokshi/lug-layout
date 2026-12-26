@@ -18,9 +18,14 @@ import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { TestLayoutKernelLoader } from "../layout/layout-module.test-support.ts";
+import {
+  TestLayoutKernelLoader,
+  layoutKernelForTests,
+} from "../layout/layout-module.test-support.ts";
 import { HOLE_PINS, LAYOUT_KERNEL_LOADER, SNAP_SHAPES } from "../tokens.ts";
 import type { IHolePins } from "./hole-pins.ts";
+
+const tableKernel = await layoutKernelForTests();
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
 const PIN_HOLE_MODULE = "pin-hole-module.ldr";
@@ -104,7 +109,7 @@ async function holesBesideAPlacedCopy(): Promise<BesideAPlacedCopy> {
         partIndex: imported.partIndex,
         matrices: imported.partTransforms,
       },
-      new SnapMating(shapes),
+      { kernel: tableKernel, shapes: new SnapMating(shapes).shapes },
     );
   const model = builtAgain();
   const holes = container.get(HOLE_PINS);

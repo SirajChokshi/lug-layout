@@ -31,11 +31,6 @@ export function succeeds(command: string, args: ReadonlyArray<string>, cwd = REP
   return spawnSync(command, args, { cwd, stdio: "ignore" }).status === 0;
 }
 
-export function fetchCommit(commit: string, repository = REPO_ROOT): void {
-  if (succeeds("git", ["cat-file", "-e", `${commit}^{tree}`], repository)) return;
-  output("git", ["fetch", "--quiet", "--no-tags", "--depth=1", "origin", commit], repository);
-}
-
 export function isAncestor(ancestor: string, commit: string, repository = REPO_ROOT): boolean {
   return succeeds("git", ["merge-base", "--is-ancestor", ancestor, commit], repository);
 }
@@ -146,12 +141,7 @@ export function inputHashes(commit: string): (step: Step) => string {
   };
 }
 
-function scopeOfMainsRun(): Scope {
-  return parseScope(output("node", [RUN_SCOPE_CLI]));
-}
-
-export function changeBetween(base: string, head: string, whole = false): Change {
+export function changeBetween(base: string, head: string): Change {
   const files = filesChanged(base, head);
-  const scope = whole ? scopeOfMainsRun() : runScope(files, base);
-  return { base, files, scope, specs: specsAt(head), whole };
+  return { base, files, scope: runScope(files, base), specs: specsAt(head) };
 }

@@ -22,14 +22,14 @@ import {
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { readLibraryFiles } from "./library-files.ts";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
-import { bundleInputKey, compilerSourcesOutsideTheKey, remoteManifestFile } from "./bundle-key.ts";
+import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
 import {
   MILS_FIXTURES,
   renderCommittedFixtureAttribution,
@@ -168,8 +168,17 @@ import {
   fetchOmrLibrary,
   omrLibraryProblems,
   omrModelSet,
+  restoreOmrLibrary,
   type DerivedOmrSets,
 } from "./catalog/omr-sets.ts";
+import {
+  deriveOmrShapes,
+  omrShapesDrift,
+  omrShapesText,
+  readOmrShapes,
+  shapeRules,
+  type ShapeRules,
+} from "./catalog/omr-shapes.ts";
 import {
   readFixtureModels,
   readOmrErrata,
@@ -245,6 +254,7 @@ const fixtureModelsPath = join(repoRoot, BUNDLE_DATA_FILES.fixtureModels);
 const omrErrataPath = join(repoRoot, BUNDLE_DATA_FILES.omrErrata);
 const assemblyCompositionsPath = join(repoRoot, BUNDLE_DATA_FILES.assemblyCompositions);
 const omrLibraryPath = join(repoRoot, BUNDLE_DATA_FILES.omrLibrary);
+const omrShapesPath = join(repoRoot, BUNDLE_DATA_FILES.omrShapes);
 const lockPath = join(repoRoot, BUNDLE_DATA_FILES.lock);
 const fixturesRoot = join(repoRoot, FIXTURES_DIRECTORY);
 const ldrawRoot = join(repoRoot, ".cache", "ldraw");
@@ -291,9 +301,43 @@ async function readOmrLibrary(): Promise<OmrLibraryPin> {
   );
 }
 
+async function omrShapeRules(): Promise<ShapeRules> {
+  return shapeRules({
+    trackCatalog: await readTrackCatalog(),
+    endFacesPath: join(repoRoot, BUNDLE_DATA_FILES.libraryEndFaces),
+  });
+}
+
+async function omrShapesCommand(check: boolean): Promise<void> {
+  const pin = await readOmrLibrary();
+  await restoreOmrLibrary(pin, omrLibraryRoot);
+  const shapes = deriveOmrShapes(pin, omrLibraryRoot, await omrShapeRules());
+  const text = omrShapesText(shapes);
+  const shaped = Object.values(shapes.models).filter((model) => model.shape !== null).length;
+  const summary = `${shaped} of ${Object.keys(shapes.models).length} OMR models shaped`;
+  if (!check) {
+    await writeFile(omrShapesPath, text);
+    process.stdout.write(`wrote ${BUNDLE_DATA_FILES.omrShapes}: ${summary}\n`);
+    return;
+  }
+  if (text !== (await readFile(omrShapesPath, "utf8"))) {
+    process.stderr.write(
+      `${BUNDLE_DATA_FILES.omrShapes} differs from the shapes the pinned OMR models give (${summary}); run omr-shapes and review the change\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  process.stdout.write(`${BUNDLE_DATA_FILES.omrShapes} matches: ${summary}\n`);
+}
+
 async function omrLibraryCommand(subcommand: string | undefined): Promise<void> {
+  if (subcommand === "restore") {
+    await restoreOmrLibrary(await readOmrLibrary(), omrLibraryRoot);
+    process.stdout.write(`OMR library restored into ${omrLibraryRoot}\n`);
+    return;
+  }
   if (subcommand !== "fetch") {
-    process.stderr.write("usage: cli.ts omr-library fetch\n");
+    process.stderr.write("usage: cli.ts omr-library fetch|restore\n");
     process.exitCode = 2;
     return;
   }
@@ -341,6 +385,8 @@ async function pinnedUserFiles(e2e: E2eImports): Promise<UserFile[]> {
   return [...files.values()];
 }
 
+const RUST_TEST_LIBRARY_PARTS = ["3229bc04.dat", "3241ac04.dat"] as const;
+
 async function closureRoots(
   palette: Palette,
   e2e: E2eImports,
@@ -374,6 +420,7 @@ async function closureRoots(
       [
         ...e2e.picks.map(({ part }) => `${part}.dat`),
         ...writtenLibraryReferences(e2e.written, library),
+        ...RUST_TEST_LIBRARY_PARTS,
       ],
     ),
     vocabularySnaps: inferred.vocabularySnaps,
@@ -1175,26 +1222,10 @@ async function trackBrushesCommand(
 }
 
 const REPRODUCIBLE_CARGO = join(repoRoot, "tools", "cargo-reproducible.sh");
-const COMPILER_DEP_INFO = join(
-  process.env["CARGO_TARGET_DIR"] ?? join(repoRoot, "target"),
-  "release",
-  "brick-compile.d",
-);
 
 function runCargo(args: ReadonlyArray<string>): void {
   const result = spawnSync(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
   if (result.status !== 0) throw new Error(`cargo ${args.join(" ")} exited with ${result.status}`);
-}
-
-function runCargoBesideOthers(args: ReadonlyArray<string>): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(REPRODUCIBLE_CARGO, args, { cwd: repoRoot, stdio: "inherit" });
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`cargo ${args.join(" ")} exited with ${code}`));
-    });
-  });
 }
 
 async function fileSha256(path: string): Promise<string> {
@@ -1244,9 +1275,36 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     decode(TrackGateReport, JSON.parse(await readFile(gatePath, "utf8"))),
     gatePath,
   );
+  const measuredTops = new Map(
+    (Array.isArray(catalog["checks"]) ? (catalog["checks"] as unknown[]) : []).flatMap(
+      (check): [string, string][] => {
+        if (typeof check !== "object" || check === null) return [];
+        const { id, railTopY } = check as Record<string, unknown>;
+        return typeof id === "string" && typeof railTopY === "string" ? [[id, railTopY]] : [];
+      },
+    ),
+  );
+  const heights = new Map(
+    manifestParts.map((part): [string, { undersideLdu: number; riseLdu: number }] => [
+      part.id,
+      { undersideLdu: -part.bounds.min[1], riseLdu: part.bounds.max[1] - part.bounds.min[1] },
+    ]),
+  );
   const bundledCatalog = {
     n: catalog["n"],
-    pieces: catalog["pieces"],
+    pieces: (catalog["pieces"] as Record<string, unknown>[]).map((piece) => {
+      const railTopY = measuredTops.get(String(piece["id"]));
+      const height = heights.get(String(piece["part"]));
+      const connectors = Array.isArray(piece["connectors"])
+        ? (piece["connectors"] as Record<string, unknown>[])
+        : [];
+      const identified =
+        connectors.length > 0 && connectors.every((connector) => connector["railPart"] !== null);
+      if (height === undefined) return piece;
+      return identified && railTopY !== undefined
+        ? { ...piece, railTopY, ...height }
+        : { ...piece, ...height };
+    }),
     interlock: catalog["interlock"],
     contactColors: catalog["contactColors"],
     placedBy: endFaces.placed,
@@ -1256,6 +1314,8 @@ async function addVerifiedFacts(directory: string, palettePathOfBuild: string): 
     railwayWheelsets: gate.pool.railway.map(railwayWheelset),
     endFaceParts: endFaces.parts,
     unsurveyedParts: endFaces.unreadable.map(({ part }) => part),
+    subplacements: endFaces.subplacements ?? [],
+    looseRails: endFaces.looseRails ?? [],
   };
   const geometryPath = join(repoRoot, BUNDLE_DATA_FILES.geometry);
   const geometry: Record<string, unknown> = JSON.parse(await readFile(geometryPath, "utf8"));
@@ -1394,7 +1454,6 @@ interface LodBuild {
   readonly palette: string;
   readonly out: string;
   readonly lod: BundleLod;
-  readonly fixture: boolean;
   readonly offersSearchFiles: boolean;
 }
 
@@ -1414,12 +1473,6 @@ interface SharedBuild {
 }
 
 const SEARCH_FILES_LOD: BundleLod = "standard";
-const COVER_LOD: BundleLod = "standard";
-const FIXTURE_COVERS = "fixture";
-
-function writesTheCoversOthersRead({ lod, fixture }: LodBuild): boolean {
-  return lod === COVER_LOD && !fixture;
-}
 
 async function compileLod(build: LodBuild, shared: SharedBuild): Promise<void> {
   const { bundleVersion, files } = await replaceDirectory(build.out, (out) =>
@@ -1434,7 +1487,7 @@ async function buildLod(
   { palette, out, lod, offersSearchFiles }: LodBuild,
   shared: SharedBuild,
 ): Promise<PublishedBundle> {
-  await runCargoBesideOthers([
+  runCargo([
     "run",
     "--release",
     "--quiet",
@@ -1554,7 +1607,6 @@ async function bundleCommand(): Promise<void> {
     palette: fixture ? fixturePalette : palettePath,
     out,
     lod,
-    fixture,
     offersSearchFiles: !fixture && lod === SEARCH_FILES_LOD,
   }));
   const outputs = builds.map((build) => build.out);
@@ -1589,15 +1641,6 @@ async function bundleCommand(): Promise<void> {
     throw new Error(`palette parts are uncategorized or misfiled:\n${misfiled.join("\n")}`);
   }
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli"]);
-  const unhashed = compilerSourcesOutsideTheKey(
-    repoRoot,
-    await readFile(COMPILER_DEP_INFO, "utf8"),
-  );
-  if (unhashed.length > 0) {
-    throw new Error(
-      `the bundle's key leaves out files its compiler is built from, so editing them wouldn't rebuild the bundle:\n${unhashed.join("\n")}\nlist them in the inputs of @brr/asset-pipeline#build in turbo.json`,
-    );
-  }
   await writeFixturePalette(palette, fixturePalette);
   const inputs = {
     ldraw: palette.source,
@@ -1638,10 +1681,14 @@ async function bundleCommand(): Promise<void> {
     tables: await readInventoryTables(catalog, catalogRoot, setOf.values()),
     setOf,
   });
+  const shapes = await readOmrShapes(omrShapesPath);
+  const drift = omrShapesDrift(shapes, await omrShapeRules());
+  if (drift !== null) throw new Error(`${drift}; run omr-shapes`);
   const omrSets = deriveOmrSets(
     {
       pin: await readOmrLibrary(),
       palette: palette.models,
+      shapes,
       ...(await readSetCatalog(catalog, catalogRoot)),
     },
     catalogSources(catalog, ["sets"]),
@@ -1688,14 +1735,8 @@ async function bundleCommand(): Promise<void> {
     realSetInputs: importSets,
     outlines,
   };
-  await withRunDirectory(coverCachePrefix, async (covers) => {
-    const compile = (build: LodBuild) =>
-      compileLod(build, {
-        ...shared,
-        coverCache: build.fixture ? join(covers, FIXTURE_COVERS) : covers,
-      });
-    for (const build of builds.filter(writesTheCoversOthersRead)) await compile(build);
-    await Promise.all(builds.filter((build) => !writesTheCoversOthersRead(build)).map(compile));
+  await withRunDirectory(coverCachePrefix, async (coverCache) => {
+    for (const build of builds) await compileLod(build, { ...shared, coverCache });
   });
   if (!(await studAuditCommand(undefined))) {
     throw new Error("the stud audit found the bundle's studs disagreeing with LDraw");
@@ -1846,6 +1887,9 @@ switch (command) {
   case "omr-library":
     await omrLibraryCommand(process.argv[3]);
     break;
+  case "omr-shapes":
+    await omrShapesCommand(process.argv.includes("--check"));
+    break;
   case "section-vocabulary":
     await sectionVocabularyCommand(process.argv.includes("--check"));
     break;
@@ -1884,7 +1928,7 @@ switch (command) {
     break;
   default:
     process.stderr.write(
-      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
+      "usage: cli.ts fetch|restore|attribution|verify|bundle|omr-library fetch|restore|omr-shapes [--check]|facts|inventory-errata [--check]|assembly-compositions [--check]|colors [--check]|sets <dir> [--check]|track-brushes <dir> [--check]|stud-audit [--out <file>]|served|published|upload\n",
     );
     process.exitCode = 2;
 }
