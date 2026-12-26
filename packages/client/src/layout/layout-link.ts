@@ -330,31 +330,9 @@ class AnswerArena {
   private top = 0;
   private batchWords = 0;
   private previousWords = 0;
-  private spare: Float64Array | null = null;
-  retain: ((count: number) => void) | null = null;
 
   constructor(size: number) {
     this.words = new Float64Array(size);
-  }
-
-  compact(retained: number, count: number): Float64Array {
-    const from = this.words;
-    let size = from.length;
-    while (retained + count > size / 2) size *= 2;
-    const spare = this.spare;
-    this.words = spare !== null && spare.length === size ? spare : new Float64Array(size);
-    this.spare = from;
-    this.lap += 2;
-    this.top = 0;
-    return from;
-  }
-
-  copy(from: Float64Array, at: number, count: number): number {
-    const start = this.top;
-    const { words } = this;
-    for (let k = 0; k < count; k++) words[start + k] = from[at + k] ?? 0;
-    this.top = start + count;
-    return start;
   }
 
   restart(): void {
@@ -386,10 +364,6 @@ class AnswerArena {
   private reserve(count: number): void {
     const { length } = this.words;
     if (this.top + count <= length) return;
-    if (this.retain !== null) {
-      this.retain(count);
-      return;
-    }
     if (this.previousWords + this.batchWords + count <= length / 2) {
       this.lap++;
       this.top = 0;
@@ -473,19 +447,6 @@ class AnswerSlot {
     this.answerLap = this.arena.lap;
     this.answerCount = count;
     this.answered = true;
-  }
-
-  get storedWords(): number {
-    return this.keyCount + (this.answered ? this.answerCount : 0);
-  }
-
-  moveFrom(from: Float64Array): void {
-    this.keyAt = this.arena.copy(from, this.keyAt, this.keyCount);
-    this.keyLap = this.arena.lap;
-    if (this.answered) {
-      this.answerAt = this.arena.copy(from, this.answerAt, this.answerCount);
-      this.answerLap = this.arena.lap;
-    }
   }
 
   read(cursor: LayoutCursor): LayoutCursor {
@@ -632,7 +593,6 @@ export class LayoutLink {
     @inject(SNAP_SHAPES) private readonly shapes: SnapShapes,
     @inject(LAYOUT_DRIVE) private readonly drive: ILayoutDrive,
   ) {
-    this.arena.retain = this.retainAnswers;
     bindShapeMates(shapes, {
       mateShapes: () => undefined,
       modelMate: (male, female, offset) => this.shapeMate(male, female, offset),
@@ -2515,30 +2475,6 @@ export class LayoutLink {
     if (slot.generationB !== this.generationBOf(slot.op)) return true;
     return slot.answered && slot.used <= this.previousBatchStart;
   }
-
-  private retainedWords = 0;
-  private readonly retainedSlots: AnswerSlot[] = [];
-
-  private readonly collectRetained = (slots: ReadonlyArray<AnswerSlot>): void => {
-    for (let k = 0; k < slots.length; k++) {
-      const slot = slots[k];
-      if (slot && !this.evictable(slot)) {
-        this.retainedWords += slot.storedWords;
-        this.retainedSlots.push(slot);
-      }
-    }
-  };
-
-  private readonly retainAnswers = (count: number): void => {
-    this.retainedWords = 0;
-    const retained = this.retainedSlots;
-    retained.length = 0;
-    this.collectRetained(this.slots);
-    if (this.overflow.size > 0) this.overflow.forEach(this.collectRetained);
-    const from = this.arena.compact(this.retainedWords, count);
-    for (let k = 0; k < retained.length; k++) retained[k]?.moveFrom(from);
-    retained.length = 0;
-  };
 
   private beginBatch(): void {
     this.previousBatchStart = this.batchStart;
