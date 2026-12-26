@@ -128,6 +128,30 @@ for (const view of [
       await expect(panel.getByLabel("Owner").locator("option:checked")).toHaveText("Test builder");
       await closeDrawers(page);
 
+      for (const at of [A, C]) {
+        const moved = { x: at.x, z: at.z + 8 * STUD };
+        await tap(page, editor, moved);
+        await expect(editor.root).toHaveAttribute("data-selection-count", "1");
+        await bar.getByRole("button", { name: "Selection actions" }).tap();
+        await expect(panel.getByLabel("Owner").locator("option:checked")).toHaveText(
+          "Test builder",
+        );
+        await closeDrawers(page);
+        await tap(page, editor, moved);
+        await expect(editor.root).toHaveAttribute("data-selection-count", "2");
+      }
+      await tap(page, editor, B);
+      await tap(page, editor, { x: A.x, z: A.z + 8 * STUD });
+      await tap(page, editor, { x: C.x, z: C.z + 8 * STUD });
+      await expect(editor.root).toHaveAttribute("data-selection-count", "1");
+      await bar.getByRole("button", { name: "Selection actions" }).tap();
+      await expect(panel.getByLabel("Owner").locator("option:checked")).toHaveText("No owner");
+      await closeDrawers(page);
+      await tap(page, editor, B);
+      await tap(page, editor, { x: A.x, z: A.z + 8 * STUD });
+      await tap(page, editor, { x: C.x, z: C.z + 8 * STUD });
+      await expect(editor.root).toHaveAttribute("data-selection-count", "2");
+
       await bar.getByRole("button", { name: "Group", exact: true }).tap();
       await expect
         .poll(async () => {
@@ -148,14 +172,6 @@ for (const view of [
       await expect(editor.root).toHaveAttribute("data-selection-count", "3");
       await tap(page, editor, B);
       await expect(editor.root).toHaveAttribute("data-selection-count", "1");
-      await page.locator('[data-action="toggle-side-drawer"]').tap();
-      await expect(panel.getByLabel("Owner").locator("option:checked")).toHaveText("No owner");
-      await closeDrawers(page);
-      await tap(page, editor, { x: C.x, z: C.z + 8 * STUD });
-      await expect(editor.root).toHaveAttribute("data-selection-count", "2");
-      await page.locator('[data-action="toggle-side-drawer"]').tap();
-      await expect(panel.getByLabel("Owner").locator("option:checked")).toHaveText("Test builder");
-      await closeDrawers(page);
 
       await bar.getByRole("button", { name: "Select several" }).tap();
       await page.locator('[data-action="draw-track"]').tap();
