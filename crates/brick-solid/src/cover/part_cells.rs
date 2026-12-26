@@ -884,6 +884,7 @@ mod tests {
             color: INHERIT_COLOR,
             points,
             double_sided: false,
+            unclipped: false,
         });
     }
 

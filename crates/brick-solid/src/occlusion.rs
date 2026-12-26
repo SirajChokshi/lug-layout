@@ -269,11 +269,13 @@ mod tests {
                 color: 16,
                 points: [a, b, c],
                 double_sided: false,
+                unclipped: false,
             },
             Triangle {
                 color: 16,
                 points: [a, c, d],
                 double_sided: false,
+                unclipped: false,
             },
         ]
     }

@@ -3580,6 +3580,7 @@ fn an_end_is_closed_only_by_geometry_between_its_radius_and_a_female_reach() {
             color: 16,
             points: [[inner, 2.0, -1.0], [inner, 2.0, 1.0], [outer, 3.0, 0.0]],
             double_sided: false,
+            unclipped: false,
         }]
     };
     assert_eq!(read_end(&beyond_at(0.0, 4.0), &end), Reading::Free);
