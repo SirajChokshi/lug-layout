@@ -562,6 +562,7 @@ class InProcessImportPool implements IImportWorkerPool {
     return Promise.resolve(null);
   }
 
+  openRecords(): void {}
   async prefetchRecords(): Promise<void> {}
 }
 
