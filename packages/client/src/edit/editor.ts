@@ -21970,11 +21970,21 @@ export class Editor implements IEditor, IEditedWorld {
     return creditsOf(this.worldPlaceables());
   }
 
-  importedCredits(): ReadonlyArray<WorldImportCredit> {
-    return this.oneEachFile(this.worldPlaceables()).flatMap((placeable) => {
+  importedCredits(kept: ReadonlyArray<string>): ReadonlyArray<WorldImportCredit> {
+    const carried = [...this.worldPlaceables(), ...this.keptPlaceables(kept)];
+    return this.oneEachFile(carried).flatMap((placeable) => {
       const sha256 = importedSha256(placeable.id);
       if (sha256 === null || placeable.credit === null) return [];
       return [{ sha256, credit: placeable.credit, parts: this.catalog.importParts(placeable) }];
+    });
+  }
+
+  private keptPlaceables(kept: ReadonlyArray<string>): Placeable[] {
+    const loaded = this.catalog.placeables();
+    return kept.flatMap((sha256) => {
+      const refId = this.catalog.itemRefId(importRef(sha256));
+      const placeable = refId === null ? null : (loaded[refId] ?? null);
+      return placeable === null ? [] : [placeable];
     });
   }
 
