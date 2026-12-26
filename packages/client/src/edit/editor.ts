@@ -14076,6 +14076,14 @@ export class Editor implements IEditor, IEditedWorld {
       this.ghostMoved = false;
       this.dropChecking();
     }
+    if (
+      this.state.mode === "track" &&
+      !this.layoutLink.engineStopped &&
+      this.queuedEdits.length === 0 &&
+      this.editing === 0
+    ) {
+      this.unlessLayoutWaits(this.loopScanBetweenFrames);
+    }
     this.noteLayoutWaiting();
   };
 
@@ -14178,7 +14186,16 @@ export class Editor implements IEditor, IEditedWorld {
 
   private loopScanFrame(startMs: number): void {
     if (this.state.mode !== "track") return;
-    const view = this.tracks.scanLoops(startMs + LOOP_SCAN_FRAME_BUDGET_MS);
+    this.publishLoopScan(this.tracks.scanLoops(startMs + LOOP_SCAN_FRAME_BUDGET_MS));
+  }
+
+  private readonly loopScanBetweenFrames = (): void => {
+    this.publishLoopScan(
+      this.tracks.scanLoops(performance.now() + LOOP_SCAN_FRAME_BUDGET_MS, false),
+    );
+  };
+
+  private publishLoopScan(view: ReturnType<ITrackEditSession["scanLoops"]>): void {
     if (view || this.loopScanUpdateOwed) {
       this.loopScanUpdateOwed = true;
       this.update(view ?? this.tracks.view());
