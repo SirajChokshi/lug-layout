@@ -157,6 +157,19 @@ export const ICON_GLYPHS = {
     rect(13, 5, 3, 1, "accent"),
     rect(13, 13, 3, 1, "accent"),
   ],
+  table: [
+    poly("wood", [
+      [3, 4],
+      [13, 4],
+      [15, 8],
+      [1, 8],
+    ]),
+    rect(1, 8, 14, 2, "ink"),
+    rect(5, 10, 1, 3, "tone"),
+    rect(10, 10, 1, 3, "tone"),
+    rect(2, 10, 2, 5, "ink"),
+    rect(12, 10, 2, 5, "ink"),
+  ],
   precise: [
     circle(8, 8, 6, "ink"),
     circle(8, 8, 4, "paper"),
@@ -322,6 +335,28 @@ export const ICON_GLYPHS = {
     rect(3, 3, 1, 2, "ink"),
     rect(6, 3, 1, 2, "ink"),
     rect(1, 14, 14, 1, "ink"),
+  ],
+  "sound-on": [
+    rect(2, 6, 3, 4, "ink"),
+    poly("ink", [
+      [5, 6],
+      [9, 2],
+      [9, 14],
+      [5, 10],
+    ]),
+    arcBand([9, 8], 2.2, 3.4, -50, 50, "accent"),
+    arcBand([9, 8], 4.6, 5.8, -50, 50, "accent"),
+  ],
+  "sound-off": [
+    rect(2, 6, 3, 4, "ink"),
+    poly("ink", [
+      [5, 6],
+      [9, 2],
+      [9, 14],
+      [5, 10],
+    ]),
+    bar([10.5, 5.5], [14.5, 10.5], 1.4, "tone"),
+    bar([14.5, 5.5], [10.5, 10.5], 1.4, "tone"),
   ],
   focus: [...frameCorners(), rect(5, 5, 6, 6, "accent", { radius: 1 }), rect(7, 7, 2, 2, "tint")],
   "zoom-in": [...magnifier("paper"), rect(4, 6, 5, 1, "ink"), rect(6, 4, 1, 5, "ink")],

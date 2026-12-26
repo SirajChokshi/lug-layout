@@ -155,6 +155,8 @@ export class FillTool {
   private pressZ = 0;
   private endX = 0;
   private endZ = 0;
+  private rawX = 0;
+  private rawZ = 0;
   private anchorX = 0;
   private anchorZ = 0;
   private anchorCopyYPlates: number | null = null;
@@ -196,6 +198,35 @@ export class FillTool {
     return this.anchorCopyYPlates;
   }
 
+  start(out: Int32Array): boolean {
+    const frame = this.frame;
+    if (!frame) return false;
+    const cornerX = this.rawX - frame.offsetX;
+    const cornerZ = this.rawZ - frame.offsetZ;
+    const [sweepX, columns] = span(cornerX, frame.pitchX, this.endX, this.endX >= this.pressX);
+    const [sweepZ, rows] = span(cornerZ, frame.pitchZ, this.endZ, this.endZ >= this.pressZ);
+    out[0] = cornerX;
+    out[1] = cornerZ;
+    out[2] = frame.pitchX;
+    out[3] = frame.pitchZ;
+    out[4] = sweepX;
+    out[5] = sweepZ;
+    out[6] = sweepX + columns * frame.pitchX;
+    out[7] = sweepZ + rows * frame.pitchZ;
+    return true;
+  }
+
+  align(cornerX: number, cornerZ: number): boolean {
+    const frame = this.frame;
+    if (!frame) return false;
+    const x = cornerX + frame.offsetX;
+    const z = cornerZ + frame.offsetZ;
+    if (x === this.anchorX && z === this.anchorZ) return false;
+    this.anchorX = x;
+    this.anchorZ = z;
+    return this.relayout();
+  }
+
   get overLimit(): boolean {
     return this.wantedTiles > MAX_FILL_TILES;
   }
@@ -220,6 +251,8 @@ export class FillTool {
     this.pressZ = z;
     this.endX = x;
     this.endZ = z;
+    this.rawX = anchor.x;
+    this.rawZ = anchor.z;
     this.anchorX = anchor.x;
     this.anchorZ = anchor.z;
     this.anchorCopyYPlates = anchor.copyYPlates;

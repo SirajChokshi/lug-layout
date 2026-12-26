@@ -67,6 +67,7 @@ import {
   type ChunkTier,
   type FarModelPlacement,
   type GeometrySet,
+  type FitGhostPose,
   type GhostGlyphs,
   type GhostSideMarks,
   type GhostStreetSide,
@@ -144,8 +145,10 @@ import {
   type InstancePage,
   type InstanceRuns,
 } from "./instance-page.ts";
+import { LIFTED_SRGB } from "./held-glyph.ts";
 import { LookPipeline } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
+import type { PlanPartMesh } from "./plan-level-parts.ts";
 import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
 import {
   GHOST_HIT_RENDER_ORDER,
@@ -157,6 +160,7 @@ import {
   PLAN_TABLE_RIM_RENDER_ORDER,
   PLAN_TABLE_TOP_RENDER_ORDER,
   PLAN_VEHICLE_RENDER_ORDER,
+  REPLACED_OUTLINE_RENDER_ORDER,
   ROOM_FLOOR_RENDER_ORDER,
   SELECTION_RENDER_ORDER,
   STAGE_EXTENT_RENDER_ORDER,
@@ -207,6 +211,7 @@ import {
   type MaterialLook,
   UNTINTED,
   type MaterialTint,
+  showPieceStageAmber,
   type StudLookups,
 } from "./plastic-materials.ts";
 import {
@@ -325,6 +330,7 @@ const EMPTY_PAGE: InstancePage = {
   studRuns: NO_RUNS,
 };
 const SHARED_IDENTITY = frozen(matrixWithFrozenElements());
+const REPLACED_OUTLINE_HALF_WIDTH_LDU = 2.5;
 const SHARED_POSITION = frozen(new Vector3());
 const SHARED_ROTATION = frozen(new Euler());
 const SHARED_QUATERNION = frozen(new Quaternion());
@@ -770,6 +776,10 @@ function emptyLevel(): LevelGeometries {
   return { parts: [], studs: [], studMeshes: [] };
 }
 
+function hasTriangles(geometry: BufferGeometry): boolean {
+  return (geometry.index?.count ?? 0) > 0;
+}
+
 function disposePart(part: PartGeometries | undefined): void {
   part?.dispose();
 }
@@ -827,6 +837,12 @@ function needsSameNearParts(needs: ChunkNeeds, page: InstancePage, seen: Uint8Ar
 
 class GhostPartRow {
   active = false;
+  filled = 0;
+  fitBound = false;
+  fitMatrices: InstancedBufferAttribute | null = null;
+  fitColors: InstancedBufferAttribute | null = null;
+  fitColorIndices: InstancedBufferAttribute | null = null;
+  fitAmber: InstancedBufferAttribute | null = null;
   materials: PlasticMaterials | null = null;
   look: MaterialLook | null = null;
   alpha = -1;
@@ -859,6 +875,11 @@ class GhostPartRow {
 
 class GhostStudRow {
   active = false;
+  filled = 0;
+  fitBound = false;
+  fitTranslations: InstancedBufferAttribute | null = null;
+  fitBasisAndColorIndex: InstancedBufferAttribute | null = null;
+  fitAmber: InstancedBufferAttribute | null = null;
   materials: PlasticMaterials | null = null;
   look: MaterialLook | null = null;
   material: MeshStandardNodeMaterial | null = null;
@@ -892,6 +913,63 @@ function copyRange(
 ): void {
   const array = target.array;
   for (let i = 0; i < length; i++) array[i] = source[from + i] ?? 0;
+  target.needsUpdate = true;
+}
+
+const QUARTER_COS = Float64Array.of(1, 0, -1, 0);
+const QUARTER_SIN = Float64Array.of(0, 1, 0, -1);
+
+function relativeFit(
+  out: Float64Array,
+  ghost: ArrayLike<number>,
+  fit: FitGhostPose,
+  originX: number,
+  originZ: number,
+): void {
+  const turn = ((fit.rot % 4) + 4) % 4;
+  const fc = QUARTER_COS[turn] ?? 1;
+  const fs = QUARTER_SIN[turn] ?? 0;
+  const gc = ghost[0] ?? 1;
+  const gs = ghost[8] ?? 0;
+  const dx = fit.x - originX - (ghost[12] ?? 0);
+  const dy = fit.yLdu - (ghost[13] ?? 0);
+  const dz = fit.z - originZ - (ghost[14] ?? 0);
+  out[0] = gc * fc + gs * fs;
+  out[1] = 0;
+  out[2] = -gs * fc + gc * fs;
+  out[3] = 0;
+  out[4] = 0;
+  out[5] = 1;
+  out[6] = 0;
+  out[7] = 0;
+  out[8] = gc * fs - gs * fc;
+  out[9] = 0;
+  out[10] = gs * fs + gc * fc;
+  out[11] = 0;
+  out[12] = gc * dx - gs * dz;
+  out[13] = dy;
+  out[14] = gs * dx + gc * dz;
+  out[15] = 1;
+}
+
+function fitCopy(attribute: InstancedBufferAttribute, n: number): InstancedBufferAttribute {
+  const Ctor = attribute.array.constructor as typeof Float32Array;
+  return new InstancedBufferAttribute(new Ctor(2 * n * attribute.itemSize), attribute.itemSize);
+}
+
+function copyFitTwice(
+  source: InstancedBufferAttribute,
+  target: InstancedBufferAttribute,
+  n: number,
+): void {
+  const from = source.array;
+  const to = target.array;
+  const length = n * source.itemSize;
+  for (let i = 0; i < length; i++) {
+    const value = from[i] ?? 0;
+    to[i] = value;
+    to[length + i] = value;
+  }
   target.needsUpdate = true;
 }
 
@@ -1625,6 +1703,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private aspect = 1;
   private viewHeightPx = 1;
   private ghost: Group | undefined;
+  private fitPose: FitGhostPose | null = null;
+  private readonly fitRelative = new Float64Array(MATRIX4_FLOATS);
   private ghostX = 0;
   private ghostZ = 0;
   private selectionObjects: Anchored[] = [];
@@ -1683,6 +1763,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private readonly versionGuides = new GuideLines();
   private readonly noteShapes = new NoteShapeLayer();
   private readonly envelope = new EnvelopeLines();
+  private readonly replacedOutlines = new EnvelopeLines(
+    LIFTED_SRGB,
+    REPLACED_OUTLINE_HALF_WIDTH_LDU,
+    REPLACED_OUTLINE_RENDER_ORDER,
+  );
   private detailedLevel: LevelGeometries = emptyLevel();
   private farLevel: LevelGeometries = emptyLevel();
   private paletteCounts: PaletteCounts | undefined;
@@ -1694,6 +1779,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   private neededMeshListener: NeededMeshListener | null = null;
   private readonly rebuildKeys: number[] = [];
   private ghostModel: ChunkInstances | null = null;
+  private shownReplaced: EnvelopeShape | null = null;
+  private flatView = false;
   private ghostStreets: Mesh | null = null;
   private readonly ghostStreetMaterial = streetArrowMaterial();
   private readonly ghostPose = new Float64Array(4);
@@ -1742,12 +1829,42 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     paletteColor: (index) => this.paletteColor(index),
     linearColors: () => this.linearColors,
     studBases: () => this.studBases,
+    partMesh: (part) => this.planPartMesh(part),
+    levelBandChanged: () => {
+      this.showTrackEnds();
+      for (const record of this.vehicles.values()) this.orderVehicle(record);
+    },
     ownerWaits: (owner, parts, from, to) => this.ownerWaits(owner, parts, from, to),
     laidWaits: (key, page, n) => this.laidWaits(key, page, n),
     changed: () => {
       this.changed = true;
     },
   });
+  private readonly planPartMeshes: Array<{
+    readonly of: PartGeometries;
+    readonly mesh: PlanPartMesh;
+  }> = [];
+
+  private planPartMesh(part: number): PlanPartMesh | null {
+    const geometries = this.detailedLevel.parts[part];
+    if (!geometries) return null;
+    const known = this.planPartMeshes[part];
+    if (known?.of === geometries) return known.mesh;
+    const source = geometries.source;
+    const body = geometries.body;
+    const mesh: PlanPartMesh = {
+      body: body && hasTriangles(body) ? body : null,
+      fixed: geometries.fixed.map((fixed) => fixed.geometry).filter(hasTriangles),
+      minX: source.boundsMin[0],
+      minY: source.boundsMin[1],
+      minZ: source.boundsMin[2],
+      maxX: source.boundsMax[0],
+      maxY: source.boundsMax[1],
+      maxZ: source.boundsMax[2],
+    };
+    this.planPartMeshes[part] = { of: geometries, mesh };
+    return mesh;
+  }
 
   private readonly detailedPending = new Set<number>();
   private readonly farPending = new Set<number>();
@@ -2598,6 +2715,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.changed = true;
     }
     if (changed.size === 0) return;
+    if (detailedChanged.size > 0) this.plan.meshesChanged();
     this.changed = true;
     for (const [key, record] of Array.from(this.chunks)) {
       if (!usesAnyShape(record.page.partRuns, changed)) continue;
@@ -2837,6 +2955,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     record.pitch = pitch;
     record.roll = roll;
     this.placeVehicle(record);
+    this.showVehicleOnLevel(record);
   }
 
   private placeVehicle(record: VehicleRecord): void {
@@ -2866,6 +2985,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     after.z = before.z;
     after.yaw = before.yaw;
     this.placeVehicle(after);
+    this.showVehicleOnLevel(after);
   }
 
   private removeVehicle(vehicle: number): void {
@@ -2984,7 +3104,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     glyphs?: GhostGlyphs | null,
     sides?: GhostSideMarks | null,
   ): void {
+    const replaced = model ? (glyphs?.replaced ?? null) : null;
+    if (replaced !== this.shownReplaced) {
+      this.shownReplaced = replaced;
+      this.replacedOutlines.set(replaced);
+      this.replacedOutlines.show(replaced !== null && !this.flatView);
+      this.replacedOutlines.place(this.renderOriginX, this.renderOriginZ);
+      this.changed = true;
+    }
     if (model === this.ghostModel) return;
+    this.fitPose = null;
     this.ghostModel = model;
     this.changed = true;
     this.holdStreets(model && !glyphs ? (sides?.streets ?? null) : null);
@@ -3003,6 +3132,45 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.ghostMarks = new Uint8Array(grownCapacity(this.ghostMarks.length, needed));
     }
     return this.ghostMarks;
+  }
+
+  private dropFitInstances(): void {
+    const parts = this.ghostPartRows;
+    for (let r = 0; r < parts.length; r++) {
+      const row = parts[r];
+      if (!row || !row.fitBound) continue;
+      row.fitBound = false;
+      row.mesh.instanceMatrix = row.matrices;
+      if (row.colors) row.mesh.instanceColor = row.colors;
+      (row.mesh as ColorIndexedMesh).recolor(row.colorIndices);
+      showPieceStageAmber(row.mesh, row.amber);
+      row.mesh.count = row.filled;
+      fitInstancedSphere(row.mesh);
+      row.fitMatrices?.dispose();
+      row.fitColors?.dispose();
+      row.fitColorIndices?.dispose();
+      row.fitAmber?.dispose();
+      row.fitMatrices = null;
+      row.fitColors = null;
+      row.fitColorIndices = null;
+      row.fitAmber = null;
+    }
+    const studs = this.ghostStudRows;
+    for (let r = 0; r < studs.length; r++) {
+      const row = studs[r];
+      if (!row || !row.fitBound) continue;
+      row.fitBound = false;
+      row.mesh.bind(row.translations, row.basisAndColorIndex);
+      showPieceStageAmber(row.mesh, row.amber);
+      row.mesh.setInstanceCount(row.filled);
+      row.mesh.computeBoundingSphere();
+      row.fitTranslations?.dispose();
+      row.fitBasisAndColorIndex?.dispose();
+      row.fitAmber?.dispose();
+      row.fitTranslations = null;
+      row.fitBasisAndColorIndex = null;
+      row.fitAmber = null;
+    }
   }
 
   private holdStreets(streets: ReadonlyArray<GhostStreetSide> | null): void {
@@ -3024,6 +3192,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.showGhostHit();
     holder.visible = false;
     if (!page) {
+      this.plan.placeFitHeld(null, this.ghostBox);
       this.ghost = undefined;
       this.retireGhostRows();
       holder.removeFromParent();
@@ -3037,6 +3206,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (this.ghostStreets) holder.add(this.ghostStreets);
     this.orderGhostChildren(holder);
     this.ghost = holder;
+    this.applyFitInstances();
     if (this.meshesWait()) {
       if (held) this.release(held, TIER_NEAR);
       return;
@@ -3059,6 +3229,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private fillGhostRows(holder: Group, page: InstancePage): void {
+    this.dropFitInstances();
     const rows = this.ghostMeshRows;
     rows.fill(page, this.levelCounts().detailed, undefined, this.blendingLooks);
     this.retireGhostRows();
@@ -3168,6 +3339,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     copyRange(page.colorIndex, start, count, found.colorIndices);
     writePieceStageAmber(mesh, found.amber, this.ghostMarks, start, count);
     mesh.count = count;
+    found.filled = count;
     fitInstancedSphere(mesh);
     mesh.visible = true;
     found.active = true;
@@ -3303,7 +3475,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     );
     copyRange(page.studBasisAndColorIndex, studStart, count, found.basisAndColorIndex);
     writePieceStageAmber(mesh, found.amber, this.ghostMarks, start, count);
-    mesh.geometry.instanceCount = count;
+    mesh.setInstanceCount(count);
+    found.filled = count;
     mesh.computeBoundingSphere();
     mesh.visible = true;
     found.active = true;
@@ -3402,6 +3575,134 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     ghost.updateMatrixWorld(true);
     ghost.visible = true;
     this.showGhostHit();
+    if (this.fitPose) this.applyFitInstances();
+  }
+
+  placeFitGhost(fit: FitGhostPose | null): void {
+    const ghost = this.ghost;
+    this.fitPose = fit;
+    if (!ghost) {
+      this.plan.placeFitHeld(null, this.ghostBox);
+      return;
+    }
+    this.applyFitInstances();
+    this.plan.placeFitHeld(fit, this.ghostBox);
+    this.changed = true;
+  }
+
+  private bindFitParts(row: GhostPartRow): void {
+    const n = row.filled;
+    const matrices = fitCopy(row.matrices, n);
+    const colors = row.colors ? fitCopy(row.colors, n) : null;
+    const colorIndices = fitCopy(row.colorIndices, n);
+    const amber = fitCopy(row.amber, n);
+    row.fitMatrices = matrices;
+    row.fitColors = colors;
+    row.fitColorIndices = colorIndices;
+    row.fitAmber = amber;
+    row.fitBound = true;
+    row.mesh.instanceMatrix = matrices;
+    if (colors) row.mesh.instanceColor = colors;
+    (row.mesh as ColorIndexedMesh).recolor(colorIndices);
+    showPieceStageAmber(row.mesh, amber);
+    row.mesh.count = 2 * n;
+  }
+
+  private bindFitStuds(row: GhostStudRow): void {
+    const n = row.filled;
+    const translations = fitCopy(row.translations, n);
+    const basisAndColorIndex = fitCopy(row.basisAndColorIndex, n);
+    const amber = fitCopy(row.amber, n);
+    row.fitTranslations = translations;
+    row.fitBasisAndColorIndex = basisAndColorIndex;
+    row.fitAmber = amber;
+    row.fitBound = true;
+    row.mesh.bind(translations, basisAndColorIndex);
+    showPieceStageAmber(row.mesh, amber);
+    row.mesh.setInstanceCount(2 * n);
+  }
+
+  private applyFitInstances(): void {
+    const ghost = this.ghost;
+    const fit = this.fitPose;
+    const shown = ghost !== undefined && ghost.visible && this.ghostPosed && fit !== null;
+    if (!shown) {
+      this.dropFitInstances();
+      return;
+    }
+    if (ghost && fit) {
+      const e = this.fitRelative;
+      relativeFit(e, ghost.matrix.elements, fit, this.renderOriginX, this.renderOriginZ);
+      const m00 = e[0] ?? 1;
+      const m20 = e[2] ?? 0;
+      const m02 = e[8] ?? 0;
+      const m22 = e[10] ?? 1;
+      const m03 = e[12] ?? 0;
+      const m13 = e[13] ?? 0;
+      const m23 = e[14] ?? 0;
+      const parts = this.ghostPartRows;
+      for (let r = 0; r < parts.length; r++) {
+        const row = parts[r];
+        if (!row || !row.active) continue;
+        if (!row.fitBound) this.bindFitParts(row);
+        const n = row.filled;
+        const matrices = row.fitMatrices;
+        if (!matrices) continue;
+        const from = row.matrices.array;
+        const to = matrices.array;
+        const span = n * MATRIX4_FLOATS;
+        for (let o = 0; o < span; o += MATRIX4_FLOATS) {
+          const t = span + o;
+          for (let col = 0; col < MATRIX4_FLOATS; col += 4) {
+            const c0 = from[o + col] ?? 0;
+            const c1 = from[o + col + 1] ?? 0;
+            const c2 = from[o + col + 2] ?? 0;
+            const c3 = from[o + col + 3] ?? 0;
+            to[o + col] = c0;
+            to[o + col + 1] = c1;
+            to[o + col + 2] = c2;
+            to[o + col + 3] = c3;
+            to[t + col] = m00 * c0 + m02 * c2 + m03 * c3;
+            to[t + col + 1] = c1 + m13 * c3;
+            to[t + col + 2] = m20 * c0 + m22 * c2 + m23 * c3;
+            to[t + col + 3] = c3;
+          }
+        }
+        matrices.needsUpdate = true;
+        if (row.colors && row.fitColors) copyFitTwice(row.colors, row.fitColors, n);
+        if (row.fitColorIndices) copyFitTwice(row.colorIndices, row.fitColorIndices, n);
+        if (row.fitAmber) copyFitTwice(row.amber, row.fitAmber, n);
+        fitInstancedSphere(row.mesh);
+      }
+      const studs = this.ghostStudRows;
+      for (let r = 0; r < studs.length; r++) {
+        const row = studs[r];
+        if (!row || !row.active) continue;
+        if (!row.fitBound) this.bindFitStuds(row);
+        const n = row.filled;
+        const translations = row.fitTranslations;
+        if (!translations) continue;
+        const from = row.translations.array;
+        const to = translations.array;
+        const span = n * TRANSLATION_FLOATS;
+        for (let o = 0; o < span; o += TRANSLATION_FLOATS) {
+          const x = from[o] ?? 0;
+          const y = from[o + 1] ?? 0;
+          const z = from[o + 2] ?? 0;
+          to[o] = x;
+          to[o + 1] = y;
+          to[o + 2] = z;
+          to[span + o] = m00 * x + m02 * z + m03;
+          to[span + o + 1] = y + m13;
+          to[span + o + 2] = m20 * x + m22 * z + m23;
+        }
+        translations.needsUpdate = true;
+        if (row.fitBasisAndColorIndex)
+          copyFitTwice(row.basisAndColorIndex, row.fitBasisAndColorIndex, n);
+        if (row.fitAmber) copyFitTwice(row.amber, row.fitAmber, n);
+        row.mesh.computeBoundingSphere();
+      }
+    }
   }
 
   setGhostVerdict(verdict: GhostVerdict | null): void {
@@ -3538,7 +3839,16 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     if (markers === this.trackEnds) return;
     this.changed = true;
     this.trackEnds = markers;
-    this.trackEndArrows.set(markers, this.renderOriginX, this.renderOriginZ);
+    this.showTrackEnds();
+  }
+
+  private showTrackEnds(): void {
+    const band = this.plan.levelBand();
+    const shown = band.active
+      ? this.trackEnds.filter((marker) => band.holds(marker.yLdu))
+      : this.trackEnds;
+    this.trackEndArrows.set(shown, this.renderOriginX, this.renderOriginZ);
+    this.changed = true;
   }
 
   private positionTrackEnds(): void {
@@ -3658,6 +3968,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.reachBands = [];
     const tables = overlays.flatMap((overlay) => overlay.tables);
     this.planObjects = overlays.map((overlay) => this.planGroup(overlay, tables));
+    this.ground.showRoom(overlays.some((overlay) => overlay.active && overlay.floors.length > 0));
     for (const anchored of this.planObjects) {
       this.positionAnchored(anchored);
       this.planOverlayGroup.add(anchored.object);
@@ -4359,6 +4670,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.versionGuides.place(this.renderOriginX, this.renderOriginZ);
     this.noteShapes.place(this.renderOriginX, this.renderOriginZ);
     this.envelope.place(this.renderOriginX, this.renderOriginZ);
+    this.replacedOutlines.place(this.renderOriginX, this.renderOriginZ);
     this.plan.place(this.renderOriginX, this.renderOriginZ);
     this.sunPlacementDue = true;
     this.placeSun();
@@ -4646,6 +4958,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       this.noteShapes.fills,
       this.noteShapes.lines,
       this.envelope.ribbons,
+      this.replacedOutlines.ribbons,
     );
     this.scene.add(this.plan.root);
     this.scene.add(this.plan.standIns);
@@ -4655,7 +4968,9 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     this.chunkHolders.show(!flat);
     this.farModelHolders.show(!flat);
     this.edgeMarkers.group.visible = !flat;
+    this.flatView = flat;
     this.envelope.show(flat);
+    this.replacedOutlines.show(this.shownReplaced !== null && !flat);
     this.selectionGroup.visible = !flat;
     this.blockerGroup.visible = !flat;
     this.planSelection.show(flat);
@@ -4681,8 +4996,13 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     for (const record of this.vehicles.values()) this.orderVehicle(record);
   }
 
+  private showVehicleOnLevel(record: VehicleRecord): void {
+    record.body.group.visible = !this.vehiclesInPlan || this.plan.levelBand().holds(record.y);
+  }
+
   private orderVehicle(record: VehicleRecord): void {
     const order = this.vehiclesInPlan ? PLAN_VEHICLE_RENDER_ORDER : PART_RENDER_ORDER;
+    this.showVehicleOnLevel(record);
     record.group.traverse((object) => {
       if (object instanceof Mesh) object.renderOrder = order;
     });

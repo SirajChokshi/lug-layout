@@ -252,6 +252,7 @@ class HeadlessBackend implements ISceneBackend {
   setNeededMeshListener(): void {}
   setGhost(): void {}
   placeGhost(): void {}
+  placeFitGhost(): void {}
   setGhostVerdict(): void {}
   setSelectionBoxes(): void {}
   setHoverBoxes(): void {}
@@ -854,7 +855,12 @@ describe("palette search over the editor's catalog", () => {
       rows: rowKeys(fourAndAHalfVolt.rows),
       chosen: fourAndAHalfVolt.track?.chosen?.name,
     }).toEqual({
-      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
+      rows: [
+        trackToolId("ldraw:3228bc01"),
+        `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
+        `${TRACK_PIECE_PREFIX}ldraw:3229bc01`,
+        `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:3228bc01`,
+      ],
       chosen: "4.5V",
     });
     expect(byBrushName).toEqual(
@@ -879,7 +885,12 @@ describe("palette search over the editor's catalog", () => {
     expect(held).toBe("ldraw:74747");
     expect({ chosen: afterPick.track?.chosen?.name, rows: rowKeys(afterPick.rows) }).toEqual({
       chosen: "4.5V",
-      rows: [`${TRACK_PIECE_PREFIX}ldraw:3228bc01`],
+      rows: [
+        trackToolId("ldraw:3228bc01"),
+        `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
+        `${TRACK_PIECE_PREFIX}ldraw:3229bc01`,
+        `${TRACK_BLUEPRINT_PREFIX}oval:ldraw:3228bc01`,
+      ],
     });
   }, 120_000);
 
@@ -1670,7 +1681,7 @@ describe("palette thumbnails", () => {
 });
 
 describe("palette item capabilities", () => {
-  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool, and the 4.5V straight, whose brush has no curve to draw with, under no tool", async () => {
+  it("marks parts draggable and not toggleable, and each track tool and the pieces and blueprints listed under them toggleable and not draggable, the 32087 crossing, a system with no tool of its own, listed under its brush's 9V tool, and the 4.5V straight listed under its brush's 4.5V tool", async () => {
     const { editor } = await startEditor();
     const { catalog } = editor.snapshot();
     const item = (id: string): CatalogItemView => {
@@ -1702,13 +1713,12 @@ describe("palette item capabilities", () => {
       toggleable: true,
       listedUnder: TRACK_ITEM_ID,
     });
-    const toolless = pieces.filter((candidate) => candidate.listedUnder === null);
-    expect(toolless.map(capabilities)).toEqual([
-      { draggable: false, toggleable: true, listedUnder: null },
-    ]);
-    expect(toolless.map((candidate) => candidate.id)).toEqual([
-      `${TRACK_PIECE_PREFIX}ldraw:3228bc01`,
-    ]);
+    expect(capabilities(item(`${TRACK_PIECE_PREFIX}ldraw:3228bc01`))).toEqual({
+      draggable: false,
+      toggleable: true,
+      listedUnder: trackToolId("ldraw:3228bc01"),
+    });
+    expect(pieces.filter((candidate) => candidate.listedUnder === null)).toEqual([]);
     const listed = [...pieces.filter((candidate) => candidate.listedUnder !== null), ...blueprints];
     expect(pieces.length).toBeGreaterThan(0);
     expect(blueprints.length).toBeGreaterThan(0);
@@ -1775,6 +1785,32 @@ describe("palette drag", () => {
     backend.aim(2560, 2560);
     drag.drop(0, 0, 0);
     expect(placedItems(editor)).toEqual([GREEN_BASEPLATE]);
+  }, 120_000);
+
+  it("gives back the track tool picked before a palette drop unless the track tool was put down while the dropped item loaded, and still gives back a model picked before", async () => {
+    const dropAcross = async (before: string, putDown: boolean) => {
+      const { container, editor, backend } = await startEditor();
+      const drag = container.get(PALETTE_DRAG);
+      await chosen(editor, before);
+      backend.aim(0, 0);
+      drag.start(GREEN_BASEPLATE);
+      const pending = editor.snapshot().pendingItem;
+      drag.drop(0, 0, 0);
+      drag.end();
+      if (putDown) editor.putDownTrack();
+      await vi.waitFor(() => expect(placedItems(editor)).toEqual([GREEN_BASEPLATE]));
+      await vi.waitFor(() => expect(editor.snapshot().activeItem).not.toBe(GREEN_BASEPLATE));
+      return { pending, mode: editor.snapshot().mode };
+    };
+
+    const kept = await dropAcross(TRACK_ITEM_ID, false);
+    const putDown = await dropAcross(TRACK_ITEM_ID, true);
+    const modelKept = await dropAcross(CROSSROADS, true);
+    expect({ kept, putDown, modelKept }).toEqual({
+      kept: { pending: GREEN_BASEPLATE, mode: "track" },
+      putDown: { pending: GREEN_BASEPLATE, mode: "select" },
+      modelKept: { pending: GREEN_BASEPLATE, mode: "place" },
+    });
   }, 120_000);
 });
 
@@ -2486,6 +2522,17 @@ describe("on-demand sets", () => {
         sha256: [sha256],
         bytes: [bytes.length],
         set: [0],
+        shape: [null],
+      },
+      palette: {
+        file: [],
+        variant: [],
+        set: [],
+        sha256: [],
+        shape: [],
+        name: [],
+        year: [],
+        theme: [],
       },
     };
     const { container, editor } = await startEditor((loading) => {

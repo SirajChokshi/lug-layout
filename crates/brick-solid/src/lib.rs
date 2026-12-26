@@ -6,6 +6,7 @@ pub mod cover;
 pub mod lattice;
 pub mod mesh;
 pub mod occlusion;
+pub mod part_facts;
 pub mod pose;
 pub mod seat;
 pub mod stud_fit;

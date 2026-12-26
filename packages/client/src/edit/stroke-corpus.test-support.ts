@@ -212,7 +212,9 @@ export function drawCorpusStroke(
   );
   for (const [x, z] of rest) drawing.moveDrag(x * STUD_LDU, z * STUD_LDU);
   const view = drawing.dragView();
-  const ghost = drawing.ghost();
+  const shown = drawing.ghost();
+  const runParts = shown === null ? 0 : shown.instances.count - (shown.fitCopy ? 1 : 0);
+  const ghost = shown === null || runParts === 0 ? null : shown;
   const outcome = drawing.endDrag();
   drawing.applyTrack(outcome.change);
   return {
@@ -233,11 +235,10 @@ export function drawCorpusStroke(
       ghost === null
         ? null
         : {
-            count: ghost.instances.count,
-            parts: Array.from(ghost.instances.partIndex.subarray(0, ghost.instances.count)),
-            colorCodes: Array.from(
-              ghost.instances.colorIndex.subarray(0, ghost.instances.count),
-              (index) => colors.codeAt(index),
+            count: runParts,
+            parts: Array.from(ghost.instances.partIndex.subarray(0, runParts)),
+            colorCodes: Array.from(ghost.instances.colorIndex.subarray(0, runParts), (index) =>
+              colors.codeAt(index),
             ),
             overhangs: ghost.overhangs,
           },

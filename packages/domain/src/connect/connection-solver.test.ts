@@ -87,8 +87,8 @@ interface Spec {
 }
 
 const shapes = new SnapShapes();
-const mating = new SnapMating(shapes);
 const kernel = freshLayoutKernel();
+const mating = new SnapMating(kernel.bindShapes(shapes));
 
 function shape(caps: number, slide: boolean, sections: ReadonlyArray<Section>): number {
   return shapes.intern(
@@ -191,7 +191,7 @@ function model(
       partIndex: placements.map(([part]) => part),
       matrices: Float64Array.from(placements.flatMap(([, matrix]) => matrix)),
     },
-    mating,
+    { kernel, shapes: mating.shapes },
   );
 }
 
@@ -1465,7 +1465,8 @@ function assembled(
       placed.flatMap((p) => chain(world[p.submodel] ?? IDENTITY, p.local)),
     ),
   };
-  if (!withTree) return ModelConnectors.fromParts(parts, instances, mating);
+  if (!withTree)
+    return ModelConnectors.fromParts(parts, instances, { kernel, shapes: mating.shapes });
   return ModelConnectors.fromParts(
     parts,
     {
@@ -1477,7 +1478,7 @@ function assembled(
         ofPart: Int32Array.from(placed, (p) => p.submodel),
       },
     },
-    mating,
+    { kernel, shapes: mating.shapes },
   );
 }
 
@@ -1661,15 +1662,26 @@ describe("ModelConnectors in a sub-model tree", () => {
         ofPart,
       },
     });
-    expect(() => ModelConnectors.fromParts([plate], tree([MODEL_ROOT, 1], [1]), mating)).toThrow(
-      RangeError,
-    );
-    expect(() => ModelConnectors.fromParts([plate], tree([MODEL_ROOT], [1]), mating)).toThrow(
-      RangeError,
-    );
-    expect(tally(ModelConnectors.fromParts([plate], tree([MODEL_ROOT, 0], [1]), mating))).toEqual([
-      2, 0, 0,
-    ]);
+    expect(() =>
+      ModelConnectors.fromParts([plate], tree([MODEL_ROOT, 1], [1]), {
+        kernel,
+        shapes: mating.shapes,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      ModelConnectors.fromParts([plate], tree([MODEL_ROOT], [1]), {
+        kernel,
+        shapes: mating.shapes,
+      }),
+    ).toThrow(RangeError);
+    expect(
+      tally(
+        ModelConnectors.fromParts([plate], tree([MODEL_ROOT, 0], [1]), {
+          kernel,
+          shapes: mating.shapes,
+        }),
+      ),
+    ).toEqual([2, 0, 0]);
   });
 });
 
@@ -1996,7 +2008,7 @@ function trackModel(ends: ReadonlyArray<TrackEnd>): ModelConnectors {
   return ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    mating,
+    { kernel, shapes: mating.shapes },
     ends,
   );
 }
@@ -2029,7 +2041,7 @@ function twoStraightsModel(): ModelConnectors {
   return ModelConnectors.fromParts(
     [],
     { count: 0, partIndex: [], matrices: new Float64Array(0) },
-    mating,
+    { kernel, shapes: mating.shapes },
     [end([0, 0, 0, 0, 0, 0, 0, 0], 8), end([32, 0, 0, 0, 0, 0, 0, 0], 0)],
     [
       { ends: [alongX(0, 8), alongX(16, 0)], yPlates: 0, run: WORLD_TRACK_RUN, instance: 0 },
@@ -2276,7 +2288,7 @@ describe("ConnectionSolver mate partners", () => {
           ...translation(NEIGHBOUR_WIDTH_LDU - 2 * STUD_LDU, 0, 0),
         ]),
       },
-      mating,
+      { kernel, shapes: mating.shapes },
       [{ ...end([-30, 0, 0, 0, 0, 0, 0, 0], 8), instance: 1 }],
     );
     const unengaged = [NOT_ENGAGED, 0, 0, 0, 0, 0];
@@ -3149,7 +3161,7 @@ function carryKinds(): ReadonlyArray<CarryKind> {
       model: ModelConnectors.fromParts(
         [block(2, 2, PLATE_LDU, PLATE_RECEPTOR)],
         { count: 1, partIndex: [0], matrices: Float64Array.from(IDENTITY) },
-        mating,
+        { kernel, shapes: mating.shapes },
         straightRun(0, 0),
       ),
       partner: 11,

@@ -7,11 +7,17 @@
       "footingCell": [124,32],
       "footingInstance": [92,32],
       "footprint": [0,32],
+      "partAims": [736,0],
       "partBoxes": [300,432],
       "partCell": [156,72],
       "partInstance": [228,72],
+      "partSurfaceIndices": [732,0],
+      "partSurfaceInstanceMatrix": [736,0],
+      "partSurfaceInstanceMesh": [732,4],
+      "partSurfaceMeshes": [732,0],
+      "partSurfaceVertices": [732,0],
       "unenclosed": [32,0],
-      "visibleBits": [732,4]
+      "visibleBits": [736,4]
     },
     "cover": {
       "cells": {
