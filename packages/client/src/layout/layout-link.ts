@@ -583,7 +583,7 @@ export class LayoutLink {
   private readonly backgroundJobs = new Set<number>();
   private arrived = false;
   private readonly listeners: Array<() => void> = [];
-  private readonly waiters: Array<() => void> = [];
+  private readonly waiters: Array<(error?: Error) => void> = [];
   private readonly runningWaiters: Array<() => void> = [];
   private readonly laidListeners: Array<() => void> = [];
   private closureListener: ((step: ClosureStepped) => void) | null = null;
@@ -806,6 +806,7 @@ export class LayoutLink {
       this.current = { state: "failed", reason };
       this.batchWords.reset();
       this.abandonCoverage();
+      this.rejectWaiters(reason);
       settle(failed);
       return;
     }
@@ -814,6 +815,7 @@ export class LayoutLink {
       this.current = { state: "failed", reason };
       this.batchWords.reset();
       this.abandonCoverage();
+      this.rejectWaiters(reason);
       this.failureListener?.(reason);
       return;
     }
@@ -824,8 +826,15 @@ export class LayoutLink {
     this.current = { state: "failed", reason };
     this.batchWords.reset();
     this.abandonCoverage();
+    this.rejectWaiters(reason);
     this.failureListener?.(reason);
   };
+
+  private rejectWaiters(reason: string): void {
+    const error = new Error(reason);
+    const waiters = this.waiters.splice(0);
+    for (const waiter of waiters) waiter(error);
+  }
 
   private abandonCoverage(): void {
     this.coverage.forget();
@@ -843,6 +852,7 @@ export class LayoutLink {
         this.current = { state: "failed", reason: stopped };
         this.batchWords.reset();
         this.abandonCoverage();
+        this.rejectWaiters(stopped);
         this.failureListener?.(stopped);
         return;
       }
@@ -1311,11 +1321,17 @@ export class LayoutLink {
 
   settle<T>(compute: () => T): Promise<T> {
     return new Promise((resolve, reject) => {
-      const attempt = (): void => {
+      const attempt = (failure?: Error): void => {
+        if (failure !== undefined) {
+          reject(failure);
+          return;
+        }
         try {
           resolve(compute());
         } catch (error) {
-          if (error === LAYOUT_PENDING) this.waiters.push(attempt);
+          if (error === LAYOUT_PENDING && this.current.state === "failed") {
+            reject(new Error(this.current.reason));
+          } else if (error === LAYOUT_PENDING) this.waiters.push(attempt);
           else reject(error);
         }
       };
@@ -2697,9 +2713,11 @@ export class LayoutLink {
   }
 
   idle(): Promise<void> {
-    return new Promise((resolve) => {
-      const check = (): void => {
-        if (this.owedReplies === 0) resolve();
+    return new Promise((resolve, reject) => {
+      const check = (error?: Error): void => {
+        if (error !== undefined) reject(error);
+        else if (this.current.state === "failed") reject(new Error(this.current.reason));
+        else if (this.owedReplies === 0) resolve();
         else this.waiters.push(check);
       };
       check();

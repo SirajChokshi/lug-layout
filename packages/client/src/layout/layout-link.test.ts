@@ -185,6 +185,83 @@ it("wakes whoever waits for the layout worker to go idle once the pins it opened
   });
 });
 
+it.each(["the layout engine stopped", "the layout worker stopped answering"])(
+  "releases pending waits when the layout worker fails permanently: %s",
+  async (reason) => {
+    const failures: Array<(reason: string) => void> = [];
+    let started = 0;
+    const worker = (): RpcPort => {
+      started++;
+      const [main, other] = loopbackPorts();
+      const host = new RpcEndpoint<LayoutReply, LayoutRequest | LayoutWorkerStart>(
+        other,
+        LAYOUT_RPC_PROTOCOL,
+      );
+      host.listen((request) => {
+        if (request.kind !== "start") return;
+        if (started === 1) {
+          host.post({
+            kind: "ready",
+            protocol: LAYOUT_PROTOCOL,
+            plugins: [],
+            kinds: {},
+            lattices: {},
+          });
+        } else {
+          host.post({ kind: "failed", reason });
+        }
+      });
+      return {
+        postMessage: (message, transfer) => main.postMessage(message, transfer),
+        addEventListener: (type, listener) => main.addEventListener(type, listener),
+        onFailure: (listener) => {
+          failures.push(listener);
+        },
+      };
+    };
+    const container = new Container();
+    container.load(
+      ...mainThreadModules({
+        bundleBaseUrl: "unused",
+        disclaimer: "unused",
+        engine: await layoutEngine(),
+        startLayoutWorker: worker,
+        layoutDrive: NO_DRIVE,
+      }),
+    );
+    await container.get(LAYOUT_MODULE).install();
+    const link = container.get(LAYOUT_LINK);
+    const laid = container.get(LAID_TRACK);
+    const ask = () => laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, STRAIGHT_STUDS);
+    const reported: string[] = [];
+    link.onFailure((failure) => reported.push(failure));
+    expect(ask).toThrow(LAYOUT_PENDING);
+    link.flush();
+    expect(link.waiting).toBe(true);
+    const idle = link.idle().then(
+      () => "idle",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    const settled = link.settle(ask).then(
+      () => "settled",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    failures[0]?.(reason);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = await Promise.race([
+      Promise.all([idle, settled]),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve("stalled"), 2_000);
+      }),
+    ]);
+    clearTimeout(timer);
+    expect(result).toEqual([reason, reason]);
+    expect(reported).toEqual([reason]);
+    expect(link.status.state).toBe("failed");
+    await expect(link.idle()).rejects.toThrow(reason);
+  },
+);
+
 it("keeps editor answers for each world state when an operation alternates between them, and asks again for a new state", async () => {
   const state = { world: 0, asked: 0, worlds: [] as number[] };
   const worker = (): RpcPort => {
