@@ -4037,6 +4037,39 @@ it("names a colour a user's own file defines by the name and code the file gives
   });
 }, 120_000);
 
+it("writes a colour a user's own file defines into parts.csv by the code and name the file gives it, a translucent one on a code LDConfig gives another colour as a pearl one on a code it lacks, where each row held a number made up for this session", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const place = placer(editor, backend);
+  const tinted = await importUserFile(
+    editor,
+    "my-tinted-wall.ldr",
+    usersBricks("my-tinted-wall.ldr", [
+      `0 !COLOUR My_Tint CODE ${LDCONFIG_TRANS_RED} VALUE #9BC7E8 EDGE #333333 ALPHA 128`,
+      `1 ${LDCONFIG_TRANS_RED} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await place(tinted, 400, 400);
+  editor.chooseItem(null);
+  const pearl = await importUserFile(
+    editor,
+    "my-pearl-wall.ldr",
+    usersBricks("my-pearl-wall.ldr", [
+      `0 !COLOUR My_Pearl CODE ${LDCONFIG_LACKS} VALUE #D9C9A3 EDGE #333333 PEARLESCENT`,
+      `1 ${LDCONFIG_LACKS} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]),
+  );
+  await place(pearl, 1200, 400);
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  expect(bom.files.plainCsv.trimEnd().split("\r\n").slice(1, -1)).toEqual([
+    "ldraw:3001,4,1,3001,4,3001,5,,",
+    `ldraw:3001,${LDCONFIG_TRANS_RED},1,3001,,3001,,,colour My_Tint is defined by the model's own file`,
+    `ldraw:3001,${LDCONFIG_LACKS},1,3001,,3001,,,colour My_Pearl is defined by the model's own file`,
+  ]);
+}, 120_000);
+
 it("warns without blocking when the pinned sets' inventories show a never-produced pair stands in for a part LDraw lacks in the pair's Rebrickable category, even beside an unrelated line of its colour and count, naming every set that lists it and giving each model's Real set verdict beside the issues", async () => {
   const explained = "2150-1";
   const besideABriefcase = "4554-1";
