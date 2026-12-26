@@ -10,6 +10,7 @@ import {
 } from "./ldraw/parse.ts";
 import { byCodePoints } from "./code-point-order.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "./fetch-retry.ts";
+import { pinnedDownloader } from "./github-archive-fallback.ts";
 import { beingWritten, writeFileAtomically } from "./write-file-atomically.ts";
 import {
   auditClosure,
@@ -330,6 +331,13 @@ export async function restoreFiles(
   network: RetryingFetch = NETWORK,
 ): Promise<RestoreResult> {
   const pending = Object.entries(files);
+  const remaining = new Set(Object.keys(files));
+  const downloadPinned = pinnedDownloader(
+    source,
+    () => [...remaining],
+    network,
+    (path) => download(source, path, network),
+  );
   let present = 0;
   let downloaded = 0;
   const worker = async (): Promise<void> => {
@@ -338,17 +346,28 @@ export async function restoreFiles(
       const target = join(directory, path);
       if (await hasPinnedBytes(target, expected)) {
         present += 1;
+        remaining.delete(path);
         continue;
       }
-      const bytes = await download(source, path, network);
+      const bytes = await downloadPinned.read(path);
       if (!bytes)
         throw new Error(`pinned file ${path} is missing from ${source.repo}@${source.commit}`);
       if (sha256(bytes) !== expected) throw new Error(`hash mismatch ${path} from ${source.repo}`);
       await writeFileAtomically(target, bytes);
+      remaining.delete(path);
       downloaded += 1;
     }
   };
-  await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
+  const workers = Array.from({ length: RESTORE_CONCURRENCY }, worker);
+  try {
+    await Promise.all(workers);
+  } catch (error) {
+    pending.length = 0;
+    throw error;
+  } finally {
+    await Promise.allSettled(workers);
+    await downloadPinned.close();
+  }
   const unpinned = (await listFiles(directory)).filter(
     (path) => !(path in files) && !beingWritten(basename(path)),
   );

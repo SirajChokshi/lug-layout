@@ -1,3 +1,4 @@
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   decodePlanGlyph,
   type BundleColor,
@@ -2074,6 +2075,12 @@ interface TippedFrom {
   readonly source: string;
   readonly model: ModelConnectors;
   readonly orientation: number;
+}
+
+interface TipTried {
+  readonly source: string;
+  readonly orientation: number;
+  readonly onto: number;
 }
 
 function keepNearerAim(hit: Float64Array, best: Float64Array): void {
@@ -5370,7 +5377,10 @@ export class Editor implements IEditor, IEditedWorld {
         this.trackSeatVariants.set(variant, pending);
       }
       this.resumeModuleUpdate();
-      if (this.active?.id !== held) return;
+      if (this.active?.id !== held) {
+        this.replayMovedTippedClick(held);
+        return;
+      }
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
       if (queued === null && !this.hovering) return;
       this.holdFrameVariant(variant);
@@ -5378,7 +5388,10 @@ export class Editor implements IEditor, IEditedWorld {
     },
     refused: (_refusal, held) => {
       this.resumeModuleUpdate();
-      if (this.active?.id !== held) return;
+      if (this.active?.id !== held) {
+        this.replayMovedTippedClick(held);
+        return;
+      }
       const queued = this.queuedClick?.item === held ? this.queuedClick : null;
       if (queued !== null) this.replayQueued(queued);
       else this.rehover();
@@ -5429,6 +5442,8 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly slantedModels = new WeakSet<object>();
   private slantedPartsStaged = -1;
   private readonly slantedQuery = new SlantedSeatQuery();
+  private tipOnto = -1;
+  private tipThatMisfits: TipTried | null = null;
   private shownFrameRefusal: FrameRefusal | null = null;
   private frameCopyBuilding = false;
   private normalSeatFound = false;
@@ -9863,9 +9878,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private replayFrameClick(queued: QueuedClick): void {
+    const current = this.state.pendingItem ?? this.active?.id;
     if (this.active?.id === queued.item) this.replayQueued(queued);
     else if (this.state.pendingItem === queued.item) this.queueClick(queued);
-    else this.settleQueuedClick();
+    else if (current !== undefined && this.continuesTippedModel(queued.item, current)) {
+      this.replayFrameClick({ ...queued, item: current });
+    } else this.settleQueuedClick();
   }
 
   private showHeldPiece(): void {
@@ -10199,7 +10217,8 @@ export class Editor implements IEditor, IEditedWorld {
     let refusal: FrameRefusal | null = null;
     if (!turned) {
       const framed = this.catalog.baked(placeable)?.lattice?.framed === true;
-      const seatsByConnector = mode === "assist" && !framed && placeable.parts.count === 1;
+      const seatsByConnector =
+        mode === "assist" && !framed && !this.keepsUpright(placeable, connected.model);
       refusal = trackSeated
         ? null
         : framed
@@ -10225,6 +10244,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.query.searching) this.betweenFrames.continueIfSlow();
     this.showFrameRefusal(refusal);
+    this.standsBackUpWhereItsTipMisfits();
   }
 
   private restOffsetFor(placeable: Placeable): Int32Array {
@@ -10235,26 +10255,105 @@ export class Editor implements IEditor, IEditedWorld {
     return this.restOffset;
   }
 
+  private keepsUpright(placeable: Placeable, model: ModelConnectors): boolean {
+    const untipped = this.tippedFrom.get(this.frameVariants.sourceOf(placeable.id))?.model ?? model;
+    return placeable.parts.count > 1 && this.holePins.builtStudsUp(untipped);
+  }
+
   private followTip(placeable: Placeable, model: ModelConnectors, mode: PlacementMode): boolean {
-    if (mode !== "assist" || placeable.parts.count !== 1) return false;
+    if (mode !== "assist") return false;
     const held = this.frameVariants.sourceOf(placeable.id);
     const family = this.tippedFrom.get(held);
     const source = family?.source ?? held;
-    const wanted = this.wantedTip(family?.model ?? model);
+    const tipping = family?.model ?? model;
+    if (this.keepsUpright(placeable, model)) return false;
+    const wanted = this.wantedTip(source, tipping);
     if (wanted === (family?.orientation ?? UPRIGHT)) {
       this.retryUnansweredTip();
       return false;
     }
-    const item = wanted === UPRIGHT ? source : this.tipItem(source, family?.model ?? model, wanted);
+    const item = wanted === UPRIGHT ? source : this.tipItem(source, tipping, wanted);
     if (item === null) return false;
-    this.holdItem(item);
+    this.holdAutomaticTip(item, false);
     return true;
   }
 
-  private wantedTip(model: ModelConnectors): number {
+  private wantedTip(source: string, model: ModelConnectors): number {
     const onto = this.aimedSearchId();
+    this.tipOnto = onto;
+    const misfit = this.tipThatMisfits;
+    if (misfit !== null && (misfit.source !== source || misfit.onto !== onto)) {
+      this.tipThatMisfits = null;
+    }
     const tip = onto === -1 ? null : this.holePins.tip(model, onto, this.tipAt);
-    return tip ?? UPRIGHT;
+    if (tip === null || tip === this.tipThatMisfits?.orientation) return UPRIGHT;
+    return tip;
+  }
+
+  private standsBackUpWhereItsTipMisfits(): boolean {
+    const held = this.active;
+    const shown = this.query.placement;
+    if (!held || !shown || shown.accepted || shown.hit === null || !shown.turnSettled) return false;
+    if (this.frameCopyBuilding || this.query.searching) return false;
+    const family = this.tippedFrom.get(this.frameVariants.sourceOf(held.id));
+    if (!family) return false;
+    this.tipThatMisfits = {
+      source: family.source,
+      orientation: family.orientation,
+      onto: this.tipOnto,
+    };
+    this.holdAutomaticTip(family.source, true);
+    return true;
+  }
+
+  private holdAutomaticTip(item: string, replay: boolean): void {
+    const queued = this.queuedClick;
+    const held = this.state.pendingItem ?? this.active?.id;
+    const kept = queued !== null && queued.item === held ? queued : null;
+    const following = kept === null ? [] : this.afterQueuedClick.splice(0);
+    this.holdItem(item);
+    if (kept === null) return;
+    this.afterQueuedClick.unshift(...following);
+    const current = this.state.pendingItem ?? this.active?.id;
+    if (current === undefined || !this.continuesTippedModel(kept.item, current)) {
+      this.settleQueuedClick();
+      return;
+    }
+    const transferred = { ...kept, item: current };
+    if (replay) this.replayFrameClick(transferred);
+    else this.queueClick(transferred);
+  }
+
+  private replayMovedTippedClick(held: string): void {
+    const queued = this.queuedClick;
+    const active = this.active;
+    if (
+      queued !== null &&
+      active !== null &&
+      queued.item === active.id &&
+      this.continuesTippedModel(held, active.id)
+    ) {
+      this.replayQueued(queued);
+    }
+  }
+
+  private tippedModelSource(item: string): string {
+    let current = item;
+    for (;;) {
+      const framed = this.frameVariants.sourceOf(current);
+      const base = this.turnedFrames.familyOf(framed)?.source ?? framed;
+      const source = this.tippedFrom.get(base)?.source ?? base;
+      if (source === current) return current;
+      current = source;
+    }
+  }
+
+  private continuesTippedModel(from: string, to: string): boolean {
+    if (from === to) return true;
+    const tipped =
+      this.tippedFrom.has(this.frameVariants.sourceOf(from)) ||
+      this.tippedFrom.has(this.frameVariants.sourceOf(to));
+    return tipped && this.tippedModelSource(from) === this.tippedModelSource(to);
   }
 
   private aimedSearchId(): number {
@@ -10313,11 +10412,10 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  private carriesStud(model: ModelConnectors): boolean {
+  private carriesUprightStud(model: ModelConnectors): boolean {
     for (let c = 0; c < model.count; c++) {
-      if (model.gender[c] === GENDER_MALE && this.isStudShape(model.shape[c] ?? NO_SHAPE)) {
-        return true;
-      }
+      if (model.gender[c] !== GENDER_MALE || model.axis[c] !== COMPILER_WIRE.axis.posY) continue;
+      if (this.isStudShape(model.shape[c] ?? NO_SHAPE)) return true;
     }
     return false;
   }
@@ -10587,7 +10685,7 @@ export class Editor implements IEditor, IEditedWorld {
       frameSeat.set(this.boxSeatAnswer.subarray(3, 6));
     }
     const seated =
-      boxSeated || (seeksConnectors && this.seatOnConnector(held, this.carriesStud(held)));
+      boxSeated || (seeksConnectors && this.seatOnConnector(held, this.carriesUprightStud(held)));
     this.normalSeatFound = seated;
     if (seated && isZeroOffset(frameOffset)) {
       this.pick.x = frameSeat[0] ?? this.pick.x;
@@ -10791,6 +10889,10 @@ export class Editor implements IEditor, IEditedWorld {
           const shown =
             this.failedTablesGroup(moving, cursor) ?? this.matedFallback(moving, placement, cursor);
           this.showHeld(moving, this.heldOnLevel(moving, shown), cursor);
+          return;
+        }
+        if (this.standsBackUpWhereItsTipMisfits()) {
+          this.update({ hover: this.hoverView() });
           return;
         }
         const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
@@ -12920,6 +13022,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.keptRoadSnap = null;
       this.placeRot = this.ghostRot;
       this.placeGhost();
+      if (this.active !== active && this.continueTippedClick(active, eventTimeMs)) return;
       if (this.frameCopyBuilding && this.active === active) {
         this.queueClick(this.clickedPick(active.id, eventTimeMs));
         return;
@@ -12927,6 +13030,15 @@ export class Editor implements IEditor, IEditedWorld {
     }
     this.query.commit();
     if (!kept && this.roadFallback(this.pendingTurns)) this.query.commit();
+    if (
+      this.active === active &&
+      this.tippedFrom.has(this.frameVariants.sourceOf(active.id)) &&
+      this.query.placement?.accepted === false &&
+      this.query.searching &&
+      !this.query.waitsOnShapes
+    ) {
+      this.query.commitWithTurns();
+    }
     const at = { x: this.hoverX, z: this.hoverZ, rot: this.placeRot };
     const aim = this.trainAim;
     if (aim && aim.kind !== "off") {
@@ -12974,6 +13086,18 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const lifted = placement.accepted ? this.liftedFor(active, placement) : null;
     if (!lifted) {
+      if (
+        !placement.accepted &&
+        this.active === active &&
+        this.tippedFrom.has(this.frameVariants.sourceOf(active.id))
+      ) {
+        if (
+          this.standsBackUpWhereItsTipMisfits() &&
+          this.continueTippedClick(active, eventTimeMs)
+        ) {
+          return;
+        }
+      }
       const counts = this.roadOverlap(active, this.placedRoads, pose)?.counts ?? NO_ROAD_CELLS;
       const cause = this.query.reason;
       this.refuse(
@@ -12997,6 +13121,16 @@ export class Editor implements IEditor, IEditedWorld {
     } finally {
       this.dropping = false;
     }
+  }
+
+  private continueTippedClick(previous: Placeable, eventTimeMs: number): boolean {
+    const pending = this.state.pendingItem;
+    const current = pending ?? this.active?.id;
+    if (current === undefined || current === previous.id) return false;
+    if (!this.continuesTippedModel(previous.id, current)) return false;
+    if (pending !== null) this.queueClick(this.clickedPick(pending, eventTimeMs));
+    else if (this.active) this.clickHeld(this.active, eventTimeMs);
+    return true;
   }
 
   private startPins(): void {
@@ -17253,7 +17387,7 @@ export class Editor implements IEditor, IEditedWorld {
   private downRayAt(x: number, z: number): Float64Array {
     const ray = this.tileRay;
     ray[0] = x;
-    ray[1] = 0;
+    ray[1] = DOWN_RAY_FROM_LDU;
     ray[2] = z;
     ray[3] = 0;
     ray[4] = -1;

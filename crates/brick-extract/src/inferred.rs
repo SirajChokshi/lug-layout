@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::f64::consts::SQRT_2;
 use std::rc::Rc;
 
 use serde_json::{json, Value};
@@ -26,8 +27,8 @@ use super::solid::{plan_axes, Probe, RoundShape, RoundSurface, Slab, Solid, HALF
 use super::{finished, Issue};
 use brick_connect::NO_PIECE;
 use brick_connect::{
-    joined_pieces, Caps, Connector, Gender, MatingFace, Scaling, Section, SectionShape, Shape,
-    Source, Status,
+    joined_pieces, Caps, Connector, FaceSection, Gender, MatingFace, Scaling, Section,
+    SectionShape, Shape, Source, Status, AXLE, ROUND, SQUARE,
 };
 use brick_math::identify::{
     decimal_sixteenths, identified, identifies, sixteenth, sixteenths, IDENTIFY_LDU,
@@ -469,6 +470,23 @@ fn face_probe(face: &MatingFace) -> Option<Probe> {
     })
 }
 
+fn plug_probe(face: &MatingFace) -> Option<Probe> {
+    let entrance = face_probe(face)?;
+    Some(Probe {
+        inward: -entrance.inward,
+        ..entrance
+    })
+}
+
+fn drawn_reach(section: &FaceSection) -> Option<f64> {
+    let outermost = match section.code {
+        ROUND | AXLE => section.size,
+        SQUARE => section.size * SQRT_2,
+        _ => return None,
+    };
+    Some(outermost + IDENTIFY_LDU)
+}
+
 fn inner_end(solid: &Solid, hole: &SplitHole) -> Option<InnerEnd> {
     let axis = aligned_axis(hole.into_gap)?;
     let radius = hole.bore_radius;
@@ -704,6 +722,39 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
         } else {
             EntranceClosure::Unmeasurable
         }
+    }
+
+    pub fn undrawn_plug(&mut self, path: &str, face: &MatingFace) -> bool {
+        let prepared = self.prepare(path);
+        let Some(solid) = &prepared.solid else {
+            return false;
+        };
+        let Some(root) = plug_probe(face) else {
+            return false;
+        };
+        let mut length = 0.0;
+        let mut widest = 0.0_f64;
+        for section in &face.sections {
+            let Some(reach) = drawn_reach(section) else {
+                return false;
+            };
+            let within = (
+                length + IDENTIFY_LDU,
+                length + section.length - IDENTIFY_LDU,
+            );
+            if solid.comes_within(&root, within, reach, reach) {
+                return false;
+            }
+            length += section.length;
+            widest = widest.max(reach);
+        }
+        if length <= 2.0 * IDENTIFY_LDU {
+            return false;
+        }
+        let mut middle = root;
+        middle.entrance[root.axis] += root.inward * length / 2.0;
+        let above = solid.floor(&middle, widest);
+        !above.depth.is_finite() || above.faces_probe == Some(true)
     }
 
     pub fn open(&mut self, path: &str, candidates: Vec<Connector>) -> Inference {

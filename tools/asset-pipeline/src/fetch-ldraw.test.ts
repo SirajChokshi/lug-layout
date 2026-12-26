@@ -23,6 +23,7 @@ import {
   verifyOmrErrata,
 } from "./fetch-ldraw.ts";
 import { DOWNLOAD_RETRY, type RetryingFetch } from "./fetch-retry.ts";
+import { tarGz } from "./catalog/tar-gz.test-support.ts";
 import { auditClosure, bundleClosure, type LdrawFiles } from "./ldraw-closure.ts";
 
 const SOURCE = {
@@ -327,6 +328,45 @@ describe("restoreFiles", () => {
       unpinnedKept: false,
     });
   });
+
+  it.each([
+    { content: MISSING_TEXT, accepted: true },
+    { content: "0 Brick 1 x 2\n", accepted: false },
+  ])(
+    "restores from the pinned GitHub archive after raw downloads exhaust their retries only when the file matches its hash (accepted: $accepted)",
+    async ({ content, accepted }) => {
+      const cache = cacheDirectory();
+      const requested: string[] = [];
+      const archiveUrl = `https://codeload.github.com/${SOURCE.repo}/tar.gz/${SOURCE.commit}`;
+      const network: RetryingFetch = {
+        ...serving({}).network,
+        fetch: async (url) => {
+          requested.push(url);
+          if (url === archiveUrl)
+            return new Response(new Uint8Array(tarGz({ [`library-pinned/${MISSING}`]: content })));
+          return new Response(null, { status: 503 });
+        },
+      };
+
+      const outcome = await restoreFiles(SOURCE, LOCK, cache, network).catch((error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+      );
+      expect({
+        outcome,
+        restored: existsSync(join(cache, MISSING))
+          ? readFileSync(join(cache, MISSING), "utf8")
+          : null,
+      }).toEqual(
+        accepted
+          ? { outcome: { present: 1, downloaded: 1, pruned: 1 }, restored: MISSING_TEXT }
+          : { outcome: `hash mismatch ${MISSING} from ${SOURCE.repo}`, restored: null },
+      );
+      expect(requested).toEqual([
+        ...Array.from({ length: DOWNLOAD_RETRY.attempts }, () => rawUrl(MISSING)),
+        archiveUrl,
+      ]);
+    },
+  );
 
   it("prunes the staged download an exited restore left, and keeps a running restore's", async () => {
     const cache = cacheDirectory();

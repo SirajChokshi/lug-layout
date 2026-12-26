@@ -194,25 +194,21 @@ export class RunningGearEditor implements IRunningGear {
   }
 
   assignPart(instance: number, bogie: number | null): void {
-    this.edit((draft) => {
-      const bogies = (draft.bogies ?? []).map((b, i) => ({
+    this.editBogies((bogies) =>
+      bogies.map((b, i) => ({
         ...b,
         instances:
           i === bogie
             ? [...b.instances.filter((x) => x !== instance), instance]
             : b.instances.filter((x) => x !== instance),
-      }));
-      return { ...draft, bogies };
-    });
+      })),
+    );
   }
 
   setPivot(bogie: number, xLdu: number, zLdu: number): void {
-    this.edit((draft) => ({
-      ...draft,
-      bogies: (draft.bogies ?? []).map((b, i) =>
-        i === bogie ? { ...b, pivot: [xLdu, b.pivot[1], zLdu] } : b,
-      ),
-    }));
+    this.editBogies((bogies) =>
+      bogies.map((b, i) => (i === bogie ? { ...b, pivot: [xLdu, b.pivot[1], zLdu] } : b)),
+    );
   }
 
   setCouplerFace(instance: number, xLdu: number, zLdu: number): void {
@@ -227,17 +223,11 @@ export class RunningGearEditor implements IRunningGear {
   }
 
   addBogie(): void {
-    this.edit((draft) => {
-      const bogie: BogieOverride = { instances: [], pivot: [0, 0, 0] };
-      return { ...draft, bogies: [...(draft.bogies ?? []), bogie] };
-    });
+    this.editBogies((bogies) => [...bogies, { instances: [], pivot: [0, 0, 0] }]);
   }
 
   removeBogie(bogie: number): void {
-    this.edit((draft) => ({
-      ...draft,
-      bogies: (draft.bogies ?? []).filter((_, i) => i !== bogie),
-    }));
+    this.editBogies((bogies) => bogies.filter((_, i) => i !== bogie));
   }
 
   async save(): Promise<void> {
@@ -340,17 +330,19 @@ export class RunningGearEditor implements IRunningGear {
     return this.stored.get(sha256)?.vehicles.find((v) => v.vehicle === vehicle);
   }
 
+  private editBogies(change: (bogies: ReadonlyArray<BogieOverride>) => BogieOverride[]): void {
+    this.edit((draft, vehicle) => ({
+      ...draft,
+      bogies: change(draft.bogies ?? detectedBogies(vehicle)),
+    }));
+  }
+
   private edit(change: (draft: VehicleOverride, vehicle: PartVehicle) => VehicleOverride): void {
     const source = this.selectedSource();
     const selected = this.selected;
     const vehicle = selected ? source?.vehicles[selected.vehicle] : undefined;
     if (!vehicle || !selected) return;
-    const draft: VehicleOverride = this.draft ?? {
-      vehicle: selected.vehicle,
-      bogies: detectedBogies(vehicle),
-      couplers: [],
-    };
-    this.draft = change({ ...draft, bogies: draft.bogies ?? detectedBogies(vehicle) }, vehicle);
+    this.draft = change(this.draft ?? { vehicle: selected.vehicle, couplers: [] }, vehicle);
     this.dirty = true;
     this.publish();
   }
