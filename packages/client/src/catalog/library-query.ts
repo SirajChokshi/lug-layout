@@ -6,7 +6,8 @@ export type QueryTerm =
   | { readonly kind: "number"; readonly number: string; readonly negated: boolean };
 
 const QUERY_TERM = /([+-]?)(?:"([^"]*)"?|#(\S+)|(\S+))/gu;
-const UNFINISHED_SIZE = /(\d+)\s*[x×]\s*$/u;
+const UNFINISHED_SIZE = /(\d+)\s*(?:[x×*]|by)\s*$/u;
+const SLASHED_SIZE = /(?<![\p{L}\d/])(\d)\/(\d{1,2})(?![\p{L}\d/])/gu;
 const EXCLUDE = "-";
 const SPACE = " ";
 const LETTERS = /^\p{L}+$/u;
@@ -65,7 +66,9 @@ function compoundsOf(terms: ReadonlyArray<QueryTerm>): ReadonlyArray<ReadonlyArr
 
 function parsedTerms(text: string): ReadonlyArray<QueryTerm> {
   const terms: QueryTerm[] = [];
-  const normalized = normalizedSearchText(text).replace(UNFINISHED_SIZE, "$1x");
+  const normalized = normalizedSearchText(text)
+    .replace(SLASHED_SIZE, "$1x$2")
+    .replace(UNFINISHED_SIZE, "$1x");
   for (const [, sign, phrase, number, plain] of normalized.matchAll(QUERY_TERM)) {
     const negated = sign === EXCLUDE;
     if (phrase !== undefined) {
