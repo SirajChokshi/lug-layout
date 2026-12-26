@@ -2056,6 +2056,7 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
       if (waits === this.waitingOwners.has(owner)) continue;
       if (waits) this.waitingOwners.add(owner);
       else this.waitingOwners.delete(owner);
+      this.staleShadows();
       this.plan.ownerChanged(owner);
       for (const key of this.ownerChunks.get(owner) ?? NO_KEYS) {
         flipped.add(key);

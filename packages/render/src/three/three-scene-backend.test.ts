@@ -3775,6 +3775,19 @@ it("draws a held ghost whose part turns from an opaque fixed colour to a translu
   expect(drawnGhost(backend, before)).toEqual(drawnGhost(fresh));
 });
 
+it("redraws the shadow map when a model held back for a mesh appears without it because the mesh can't be loaded", () => {
+  const shadowed = shadowedBackend([]);
+  const { backend } = shadowed;
+  backend.expectMesh(1, "detailed");
+  backend.setChunk(1, { ...chunkWith([{ part: 0 }, { part: 1 }]), owners: Uint32Array.of(1, 1) });
+  showView(backend, ...TOWN_VIEW);
+  while (backend.needsFrame()) shadowMapRedrawn(shadowed);
+
+  backend.settleMissingMesh(1, "detailed");
+
+  expect(shadowMapRedrawn(shadowed)).toBe(true);
+});
+
 it("draws a held ghost whose colour changes look in place exactly as a fresh ghost draws", () => {
   const model: ChunkInstances = {
     originX: 0,
