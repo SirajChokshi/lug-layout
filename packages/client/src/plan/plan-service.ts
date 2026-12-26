@@ -743,7 +743,7 @@ export class PlanService implements IPlanService {
     return this.evaluation.unchecked()
       ? 0
       : this.evaluation.unmeasuredCount(index) +
-          this.evaluation.pendingRuns() +
+          this.evaluation.pendingRuns(index) +
           (runJudge.busy() ? 1 : 0);
   }
 
