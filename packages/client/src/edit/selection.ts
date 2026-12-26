@@ -342,14 +342,18 @@ export class Selection {
     );
   }
 
-  swap(previous: PlacedModel, next: PlacedModel): boolean {
+  swap(
+    previous: PlacedModel,
+    next: PlacedModel,
+    nodeOf: (node: number) => number = (node) => node,
+  ): boolean {
     const held = (member: SelectionMember): boolean =>
       (member.kind === "model" || member.kind === "child") && member.model === previous;
     if (!this.picked.some(held)) return false;
     this.picked = this.picked.map((member) => {
       if (!held(member)) return member;
       return member.kind === "child"
-        ? { kind: "child", model: next, node: member.node }
+        ? { kind: "child", model: next, node: nodeOf(member.node) }
         : { kind: "model", model: next };
     });
     return true;

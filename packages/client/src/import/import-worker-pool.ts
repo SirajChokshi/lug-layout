@@ -18,6 +18,8 @@ import type {
   LayoutPartsRequest,
   LibraryBakeSource,
   WriteLayoutRequest,
+  ModelTableRequest,
+  ModelTableResponse,
   PlacementListener,
   PostedCompiler,
   PrefetchRecordsRequest,
@@ -27,7 +29,9 @@ import type {
   StudioSourceRequest,
   ThumbnailRequest,
   UseCompilerRequest,
+  UseLayoutModuleRequest,
 } from "@brr/import";
+import type { StagedModelTable } from "@brr/domain";
 import { PartLibraryUnanswered, PartLibraryUnserved } from "@brr/catalog/part-library-failures";
 import { ReasonError } from "@brr/schema/outcome";
 import { IMPORT_PROTOCOL, RpcEndpoint, type BakeHelperHandoff } from "@brr/rpc";
@@ -79,7 +83,9 @@ export interface IImportWorkerPool {
   blueBrickParts(request: Omit<BlueBrickPartsRequest, "kind">): Promise<BlueBrickPartPlacements>;
   writeLayout(request: Omit<WriteLayoutRequest, "kind">): Promise<string>;
   thumbnail(request: Omit<ThumbnailRequest, "kind">, transfer: Transferable[]): Promise<string>;
+  modelTable(staged: StagedModelTable): Promise<Uint32Array>;
   warmCompiler(): void;
+  compilerIdentity(): Promise<string | null>;
   prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void>;
   cancelImports(): void;
 }
@@ -122,6 +128,11 @@ type PrimaryRequest =
   | WriteLayoutRequest
   | ThumbnailRequest;
 
+interface TableWorker {
+  readonly endpoint: RpcEndpoint<UseLayoutModuleRequest | ModelTableRequest, ModelTableResponse>;
+  readonly lost: Promise<never>;
+}
+
 interface Listening {
   readonly ticket: number;
   readonly onPlaced: PlacementListener | undefined;
@@ -131,6 +142,8 @@ interface Listening {
 
 const IDLE_HELPERS_RELEASED_AFTER_MS = 60_000;
 const NO_COMPILER = "Can't import models: this build of the app has no model compiler.";
+const NO_LAYOUT_MODULE =
+  "Can't read a model's connectors: this build of the app has no layout module.";
 
 @injectable()
 export class ImportWorkerPool implements IImportWorkerPool {
@@ -144,6 +157,7 @@ export class ImportWorkerPool implements IImportWorkerPool {
   private listening: Listening | null = null;
   private generation = 0;
   private compiler: Promise<PostedCompiler> | null = null;
+  private tableWorker: Promise<TableWorker> | null = null;
 
   constructor(
     @inject(IMPORT_WORKER_FACTORY) private readonly createWorker: ImportWorkerFactory,
@@ -459,8 +473,62 @@ export class ImportWorkerPool implements IImportWorkerPool {
     }
   }
 
+  async modelTable(staged: StagedModelTable): Promise<Uint32Array> {
+    const { endpoint, lost } = await this.startedTableWorker();
+    const transfer = [staged.words.buffer, staged.floats.buffer];
+    for (const job of staged.jobs ?? []) transfer.push(job.words.buffer, job.floats.buffer);
+    const response = await Promise.race([
+      endpoint.request({ kind: "modelTable", staged }, transfer),
+      lost,
+    ]);
+    switch (response.kind) {
+      case "modelTable":
+        return response.out;
+      case "failed":
+        throw new Error(response.message);
+      default: {
+        const unhandled: never = response;
+        throw new Error(`unhandled model table response ${String(unhandled)}`);
+      }
+    }
+  }
+
   warmCompiler(): void {
     this.withCompiler().catch(() => undefined);
+  }
+
+  private startedTableWorker(): Promise<TableWorker> {
+    const known = this.tableWorker;
+    if (known !== null) return known;
+    const starting = this.startTableWorker();
+    const forget = (): void => {
+      if (this.tableWorker === starting) this.tableWorker = null;
+    };
+    this.tableWorker = starting;
+    starting.then((started) => started.lost.catch(forget), forget);
+    return starting;
+  }
+
+  private async startTableWorker(): Promise<TableWorker> {
+    const module = await this.engineModules.module("layout");
+    if (module === null) throw new Error(NO_LAYOUT_MODULE);
+    const worker = this.createWorker();
+    const endpoint = new RpcEndpoint<
+      UseLayoutModuleRequest | ModelTableRequest,
+      ModelTableResponse
+    >(worker, IMPORT_PROTOCOL);
+    const { promise: lost, reject: lose } = Promise.withResolvers<never>();
+    lost.catch(() => undefined);
+    worker.addEventListener("error", (event) => {
+      worker.terminate();
+      lose(new Error(event.message));
+    });
+    endpoint.post({ kind: "useLayoutModule", module });
+    return { endpoint, lost };
+  }
+
+  compilerIdentity(): Promise<string | null> {
+    return this.engineModules.digest("compiler");
   }
 
   async prefetchRecords(request: Omit<PrefetchRecordsRequest, "kind">): Promise<void> {

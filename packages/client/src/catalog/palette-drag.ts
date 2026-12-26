@@ -13,6 +13,7 @@ interface DragSession {
   readonly item: string;
   readonly activeBefore: string | null;
   readonly modeBefore: EditorMode;
+  readonly heldMark: number;
 }
 
 interface Drop {
@@ -41,6 +42,8 @@ export class PaletteDrag implements IPaletteDrag {
       | "subscribe"
       | "onWorldClosed"
       | "chooseItem"
+      | "heldMark"
+      | "restoreHeld"
       | "setMeasuring"
       | "setTableTool"
       | "setNoteTool"
@@ -53,7 +56,12 @@ export class PaletteDrag implements IPaletteDrag {
 
   start(item: string): void {
     const { activeItem, mode } = this.editor.snapshot();
-    this.session = { item, activeBefore: activeItem, modeBefore: mode };
+    this.session = {
+      item,
+      activeBefore: activeItem,
+      modeBefore: mode,
+      heldMark: this.editor.heldMark(),
+    };
     this.editor.chooseItem(item);
   }
 
@@ -114,6 +122,7 @@ export class PaletteDrag implements IPaletteDrag {
   }
 
   private restore(finished: DragSession): void {
-    if (finished.activeBefore !== finished.item) this.editor.chooseItem(finished.activeBefore);
+    if (finished.activeBefore !== finished.item)
+      this.editor.restoreHeld(finished.activeBefore, finished.heldMark);
   }
 }

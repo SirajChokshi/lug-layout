@@ -8,7 +8,7 @@ use brick_geom::cover::{
 use brick_math::units::STUD_LDU;
 use brick_math::zeta16::{
     compose_pose16, normalize_heading, unit, wide, wide_add, wide_conjugate, wide_multiply,
-    wide_plane, wide_scale, wide_subtract, Pose16, WideZeta16,
+    wide_plane, wide_rotate, wide_scale, wide_subtract, Pose16, WideZeta16,
 };
 use brick_rolling::real::Real;
 use num_bigint::{BigInt, Sign};
@@ -1969,6 +1969,202 @@ fn findings(prepared: &Prepared, outline: &Outline, piece: &LaidPiece, locals: &
         found |= OUT_OF_REACH;
     }
     found
+}
+
+#[derive(Clone, Debug)]
+pub struct Exact {
+    num: Field,
+    den: BigInt,
+}
+
+fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
+    let (mut a, mut b) = (magnitude(a), magnitude(b));
+    while b.sign() != Sign::NoSign {
+        let r = &a % &b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+impl Exact {
+    pub fn whole(value: BigInt) -> Exact {
+        Exact {
+            num: wide_plane(value, BigInt::from(0)),
+            den: BigInt::from(1),
+        }
+    }
+
+    fn field(num: Field, den: BigInt) -> Exact {
+        let mut common = magnitude(&den);
+        for c in &num {
+            common = gcd(&common, c);
+        }
+        let (num, den) = if common.sign() != Sign::NoSign && common != BigInt::from(1) {
+            (std::array::from_fn(|k| &num[k] / &common), &den / &common)
+        } else {
+            (num, den)
+        };
+        if den.sign() == Sign::Minus {
+            Exact {
+                num: std::array::from_fn(|k| -&num[k]),
+                den: -den,
+            }
+        } else {
+            Exact { num, den }
+        }
+    }
+
+    pub fn add(&self, other: &Exact) -> Exact {
+        Exact::field(
+            wide_add(
+                &wide_scale(&self.num, &other.den),
+                &wide_scale(&other.num, &self.den),
+            ),
+            &self.den * &other.den,
+        )
+    }
+
+    pub fn sub(&self, other: &Exact) -> Exact {
+        Exact::field(
+            wide_subtract(
+                &wide_scale(&self.num, &other.den),
+                &wide_scale(&other.num, &self.den),
+            ),
+            &self.den * &other.den,
+        )
+    }
+
+    pub fn mul(&self, other: &Exact) -> Exact {
+        Exact::field(wide_multiply(&self.num, &other.num), &self.den * &other.den)
+    }
+
+    pub fn div(&self, other: &Exact) -> Exact {
+        let conjugate = wide_conjugate(&other.num);
+        let norm = wide_multiply(&other.num, &conjugate);
+        Exact::field(
+            wide_scale(&wide_multiply(&self.num, &conjugate), &other.den),
+            &self.den * &norm[0],
+        )
+    }
+
+    pub fn neg(&self) -> Exact {
+        Exact {
+            num: std::array::from_fn(|k| -&self.num[k]),
+            den: self.den.clone(),
+        }
+    }
+
+    pub fn half(&self) -> Exact {
+        Exact::field(self.num.clone(), &self.den * 2)
+    }
+
+    pub fn quarter_turn(&self) -> Exact {
+        Exact {
+            num: wide_rotate(&self.num, QUARTER_TURN),
+            den: self.den.clone(),
+        }
+    }
+
+    pub fn real(&self) -> Exact {
+        let conjugate = wide_conjugate(&self.num);
+        Exact::field(wide_add(&self.num, &conjugate), &self.den * 2)
+    }
+
+    pub fn imaginary(&self) -> Exact {
+        let conjugate = wide_conjugate(&self.num);
+        let difference = wide_subtract(&self.num, &conjugate);
+        Exact::field(wide_rotate(&difference, -QUARTER_TURN), &self.den * 2)
+    }
+
+    pub fn plane(x: &Exact, z: &Exact) -> Exact {
+        x.add(&z.quarter_turn())
+    }
+
+    pub fn compare(&self, other: &Exact) -> Ordering {
+        real_sign(&self.sub(other).num)
+    }
+
+    pub fn sign(&self) -> Ordering {
+        real_sign(&self.num)
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.num.iter().all(|c| c.sign() == Sign::NoSign)
+    }
+
+    pub fn same(&self, other: &Exact) -> bool {
+        self.sub(other).is_zero()
+    }
+
+    pub fn to_f64(&self) -> f64 {
+        let w = weights();
+        let c: [f64; 8] = std::array::from_fn(|k| approximate(&self.num[k]));
+        let real = c[0]
+            + (c[1] - c[7]) * w.cos_eighth
+            + (c[2] - c[6]) * w.half_root_two
+            + (c[3] - c[5]) * w.cos_three_eighths;
+        real / approximate(&self.den)
+    }
+}
+
+pub type ExactPoint = Exact;
+
+pub type ExactSegment = [ExactPoint; 2];
+
+pub struct ExactFrame {
+    lattice: Lattice,
+    units: BigInt,
+}
+
+impl ExactFrame {
+    pub fn of(regions: &[PlanRegion], outlines: &[Outline], pieces: &[LaidPiece]) -> ExactFrame {
+        let mut values = Vec::new();
+        for region in regions {
+            values.extend(region_values(region, pieces));
+        }
+        let lattice = Lattice::of(values);
+        let mut units = BigInt::from(1);
+        for outline in outlines {
+            let own = BigInt::from(outline.units_per_ldu.max(1));
+            units = &units / gcd(&units, &own) * &own;
+        }
+        ExactFrame { lattice, units }
+    }
+
+    fn scale(&self) -> BigInt {
+        self.lattice.one() * &self.units
+    }
+
+    pub fn length(&self, ldu: f64) -> Exact {
+        Exact::whole(self.lattice.int(ldu) * &self.units)
+    }
+
+    pub fn ldu(&self, value: &Exact) -> f64 {
+        value.to_f64() / approximate(&self.scale())
+    }
+
+    pub fn segments(&self, outline: &Outline, pose: &Pose16, out: &mut Vec<ExactSegment>) {
+        let heading = normalize_heading(pose.heading);
+        let per_ldu = BigInt::from(outline.units_per_ldu.max(1));
+        let own = &self.units / &per_ldu;
+        let one = self.lattice.one();
+        let origin = wide_scale(
+            &wide(&pose.position),
+            &(BigInt::from(STUD_LDU) * &self.scale()),
+        );
+        let along = wide(&unit(heading));
+        let across = wide(&unit(heading + QUARTER_TURN));
+        let world = |index: usize| {
+            let [px, pz] = outline.points[index];
+            let x = wide_scale(&along, &(BigInt::from(px) * &own * &one));
+            let z = wide_scale(&across, &(BigInt::from(pz) * &own * &one));
+            Exact::field(wide_add(&origin, &wide_add(&x, &z)), BigInt::from(1))
+        };
+        for edge in &outline.edges {
+            out.push([world(edge.from), world(edge.to)]);
+        }
+    }
 }
 
 pub fn laid_piece_findings(region: &PlanRegion, outline: &Outline, piece: &LaidPiece) -> u32 {

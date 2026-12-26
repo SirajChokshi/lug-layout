@@ -1,5 +1,7 @@
 import {
   fillGridText,
+  OWN_SIZE_FILL_STUDS,
+  type TableFillPlate,
   AISLE_SIDES,
   DEFAULT_TABLE_HEIGHT_MM,
   boxInContext,
@@ -458,11 +460,36 @@ function latticeText(tables: ReadonlyArray<TableTop>, tableId: string): string {
 }
 
 const HOLD_TO_FILL = "Hold a baseplate";
+const DRAW_TO_FILL = "Draw a table first";
 
-function fillTablesText(held: HeldItemView | null, fillGridStuds: number): string {
-  if (held === null) return "Fill tables";
-  if (held.tables === "loading") return "Loading…";
+function fillTablesText(
+  held: HeldItemView | null,
+  plate: TableFillPlate | null,
+  fillGridStuds: number,
+  tables: number,
+): string {
+  if (held === null) {
+    if (plate === null) return `Fill tables: ${HOLD_TO_FILL.toLowerCase()}`;
+    if (tables === 0) return `Fill tables: ${DRAW_TO_FILL.toLowerCase()}`;
+    const grid = fillGridStuds === OWN_SIZE_FILL_STUDS ? "" : ` (${fillGridText(fillGridStuds)})`;
+    return `Fill tables with ${plate.label}${grid}`;
+  }
+  if (held.tables === "loading") return "Fill tables: loading…";
+  if (tables === 0) return `Fill tables: ${DRAW_TO_FILL.toLowerCase()}`;
   return `Fill tables (${fillGridText(fillGridStuds)})`;
+}
+
+function fillTablesTitle(
+  held: HeldItemView | null,
+  plate: TableFillPlate | null,
+  tables: number,
+): string | undefined {
+  if (held === null && plate === null) return HOLD_TO_FILL;
+  if (tables === 0) return DRAW_TO_FILL;
+  if (held !== null || plate === null) return undefined;
+  return plate.onTable
+    ? `Uses ${plate.label}, the baseplate these tables already use`
+    : `Uses ${plate.label}`;
 }
 
 function FillTablesButton({
@@ -476,16 +503,17 @@ function FillTablesButton({
   readonly fillGridStuds: number;
   readonly tables: number;
 }) {
-  const ready = held?.tables === "ready";
+  const plate = held === null ? editor.tableFillPlate() : null;
+  const ready = held === null ? plate !== null : held.tables === "ready";
   return (
     <button
       type="button"
       data-action="fill-tables"
       disabled={!ready || tables === 0}
-      title={held === null ? HOLD_TO_FILL : undefined}
+      title={fillTablesTitle(held, plate, tables)}
       onClick={(event) => editor.fillTables(event.timeStamp)}
     >
-      {fillTablesText(held, fillGridStuds)}
+      {fillTablesText(held, plate, fillGridStuds, tables)}
     </button>
   );
 }

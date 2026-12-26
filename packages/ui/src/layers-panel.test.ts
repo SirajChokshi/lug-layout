@@ -148,7 +148,7 @@ it.each([
   {
     holding: "while the world is still opening",
     opening: true,
-    note: "This world is still opening, so its layers can't change until every model is in.",
+    note: "This world is still opening, so its layers can't change until every placed model is in.",
   },
 ])("shows every layer control disabled, and says why, $holding", ({ opening, note }) => {
   const { editor, layers } = services();

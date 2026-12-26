@@ -4,10 +4,10 @@ import { CUSTOM_PART_NAMESPACE, isCustomPartId } from "@brr/schema/bundle";
 import type { PartNames } from "./bom-service.ts";
 
 const LDRAW_NAMESPACE = "ldraw:";
+const RESERVED_FOLDERS = /^(?:[0-9a-f]{12}\/|brr-custom\/)+/u;
 
 function customFileName(partId: string): string {
-  const path = partId.slice(CUSTOM_PART_NAMESPACE.length);
-  return path.slice(path.indexOf("/") + 1);
+  return partId.slice(CUSTOM_PART_NAMESPACE.length).replace(RESERVED_FOLDERS, "");
 }
 
 export function partLabel(names: PartNames, partId: string): string {

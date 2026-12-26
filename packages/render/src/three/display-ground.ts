@@ -43,7 +43,12 @@ import {
   vec3,
   vec4,
 } from "three/tsl";
-import { PLAN_GROUND_SRGB } from "../design-tokens.ts";
+import {
+  DISPLAY_OUTSIDE_ROOM_SRGB,
+  DISPLAY_ROOM_BACKDROP_SRGB,
+  DISPLAY_SKIRT_SLATE_SRGB,
+  PLAN_GROUND_SRGB,
+} from "../design-tokens.ts";
 import { UNIT_SQUARE_EDGES } from "./box-strokes.ts";
 import { linearColor } from "./plan-decks.ts";
 import {
@@ -60,7 +65,7 @@ import {
 
 const TABLE_TOP_COLOR = 0x2e3b52;
 const TABLE_EDGE_COLOR = 0x8a96a8;
-const SKIRT_COLOR = 0x3e485a;
+const SKIRT_COLOR = DISPLAY_SKIRT_SLATE_SRGB;
 const TABLE_UNDERSIDE_COLOR = 0x10141c;
 const FLOOR_COLOR = 0xbfbab0;
 const HORIZON_COLOR = 0xdfe3e8;
@@ -351,10 +356,15 @@ function unitSquareOutline(): BufferGeometry {
 }
 
 export class DisplayGround {
+  private readonly roomShown = uniform(0);
   readonly backdrop: Node<"vec3"> = mix(
-    linearColor(HORIZON_COLOR),
-    linearColor(ZENITH_COLOR),
-    smoothstep(0, BACKDROP_BLEND_END, positionWorldDirection.y),
+    mix(
+      linearColor(HORIZON_COLOR),
+      linearColor(ZENITH_COLOR),
+      smoothstep(0, BACKDROP_BLEND_END, positionWorldDirection.y),
+    ),
+    linearColor(DISPLAY_ROOM_BACKDROP_SRGB),
+    this.roomShown,
   );
   private readonly floor: Mesh;
   private readonly table: Mesh;
@@ -369,6 +379,7 @@ export class DisplayGround {
   private readonly tableShown = uniform(0);
   private readonly tableCentre = uniform(new Vector2());
   private readonly tableHalf = uniform(new Vector2());
+  private readonly skirt = uniform(new Color(SKIRT_COLOR));
   private settings: GroundSettings | null = null;
   private holding = false;
   private anchoredX = Number.NaN;
@@ -385,7 +396,11 @@ export class DisplayGround {
     floorGeometry.rotateX(-Math.PI / 2);
     const floorMaterial = backgroundMaterial();
     floorMaterial.colorNode = this.fogged(
-      this.underlaid(FLOOR_COLOR).mul(this.floorShade(positionWorld.xz)),
+      mix(
+        this.underlaid(FLOOR_COLOR),
+        this.underlaid(DISPLAY_OUTSIDE_ROOM_SRGB),
+        this.roomShown,
+      ).mul(this.floorShade(positionWorld.xz)),
       positionWorld.distance(cameraPosition),
     );
     this.floor = hidden(parent, new Mesh(floorGeometry, floorMaterial), FLOOR_RENDER_ORDER);
@@ -422,7 +437,7 @@ export class DisplayGround {
   private fogged(color: Node<"vec3">, distance: Node<"float">): Node<"vec3"> {
     return mix(
       color,
-      linearColor(HORIZON_COLOR),
+      mix(linearColor(HORIZON_COLOR), linearColor(DISPLAY_ROOM_BACKDROP_SRGB), this.roomShown),
       smoothstep(this.fogRange.x, this.fogRange.y, distance),
     );
   }
@@ -445,7 +460,7 @@ export class DisplayGround {
       .add(1 - SKIRT_PLEAT_DEPTH);
     const belowTop = this.topY.sub(positionWorld.y);
     const inLip = float(1).sub(step(TABLE_TOP_THICKNESS_LDU, belowTop));
-    const cloth = mix(linearColor(SKIRT_COLOR).mul(pleat), linearColor(TABLE_EDGE_COLOR), inLip);
+    const cloth = mix(this.skirt.mul(pleat), linearColor(TABLE_EDGE_COLOR), inLip);
     const shown = float(1).sub(
       smoothstep(TABLE_TOP_THICKNESS_LDU + SKIRT_APRON_LDU, SKIRT_SHOWN_LDU, belowTop),
     );
@@ -494,10 +509,15 @@ export class DisplayGround {
     this.tableShown.value = this.table.visible ? 1 : 0;
     this.extent.visible = this.table.visible && this.holding;
     this.anchoredX = Number.NaN;
+    this.skirt.value.setHex(settings?.skirtSrgb ?? SKIRT_COLOR);
     if (!settings) return;
     this.topY.value = settings.topYLdu;
     this.floorY.value = settings.floorYLdu;
     this.gridShown.value = settings.grid ? 1 : 0;
+  }
+
+  showRoom(shown: boolean): void {
+    this.roomShown.value = shown ? 1 : 0;
   }
 
   showExtent(holding: boolean): void {

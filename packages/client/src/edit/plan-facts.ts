@@ -103,6 +103,7 @@ function trackSource(overlap: TrackOverlap): number {
 export interface SearchedModels {
   idOf(model: PlacedModel): number | undefined;
   modelAt(id: number): PlacedModel | undefined;
+  recheckNeighbours(id: number): Int32Array;
 }
 
 interface UnmappedParts {
@@ -308,6 +309,18 @@ export class PlanFacts {
       to.meetings = from.meetings;
       if (this.onTrack.delete(from)) this.onTrack.add(to);
       if (this.overTrack.delete(from)) this.overTrack.add(to);
+      this.dirty.add(to);
+      this.meetingsCurrent.delete(to);
+      this.nearbyOf(to);
+      const id = this.placedIdOf(to);
+      if (id === NOT_PLACED) continue;
+      for (const neighbour of this.searched.recheckNeighbours(id)) {
+        const other = this.searched.modelAt(neighbour);
+        if (!other) continue;
+        this.dirty.add(other);
+        this.meetingsCurrent.delete(other);
+        this.forgetPairs(other);
+      }
     }
   }
 

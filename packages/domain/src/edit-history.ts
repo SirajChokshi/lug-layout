@@ -1,5 +1,6 @@
 import { isLatticePose, isPlacementPose, type Pose16 } from "@brr/math";
 import type { NoteChange } from "./notes/note-state.ts";
+import type { TrackFrame } from "./track/end-gaps.ts";
 import type { EventRecordV2, LeftOutPieceV2 } from "@brr/schema/world";
 import type {
   GroupAction,
@@ -57,6 +58,7 @@ export interface TrackPieceAt {
   readonly layer: number;
   readonly group: number | null;
   readonly color: number | null;
+  readonly frame?: TrackFrame;
 }
 
 export interface LayerLocks {

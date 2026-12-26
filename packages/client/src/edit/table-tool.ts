@@ -1042,6 +1042,7 @@ export class TableTool {
 
   guides(): ReadonlyArray<GuideSegment> {
     const out: GuideSegment[] = [];
+    if (!this.plans.tablesShown()) return out;
     for (const { dimensions } of this.dimensioned()) {
       if (dimensions.width) rulerGuides(dimensions.width, this.y, "ruler", out);
       if (dimensions.depth) rulerGuides(dimensions.depth, this.y, "ruler", out);
@@ -1057,6 +1058,7 @@ export class TableTool {
 
   labels(): ReadonlyArray<LabelView> {
     const out: LabelView[] = [];
+    if (!this.plans.tablesShown()) return out;
     const drag = this.drag;
     for (const top of this.tops()) {
       const shared = drag?.shared.find((seam) => seam.id === top.id)?.rect;

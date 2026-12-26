@@ -151,7 +151,9 @@ export {
   type TrackPartOutcome,
   type TrackPartReport,
 } from "./import-track.ts";
+export type { EmbeddedFile, ImportedPierCourse, ImportedPierCourses } from "./import-piers.ts";
 export { PlanGlyphCache } from "./plan-glyph-cache.ts";
+export { LayoutModuleTables } from "./layout-module-tables.ts";
 export {
   bakeTransferables,
   transferablesOf,
@@ -167,11 +169,14 @@ export {
   type BlueBrickPartsRequest,
   type LayoutPartsRequest,
   type WriteLayoutRequest,
+  type ModelTableRequest,
+  type ModelTableResponse,
   type StudioSourceRequest,
   type PostedCompiler,
   type PrefetchRecordsRequest,
   type ThumbnailRequest,
   type UseCompilerRequest,
+  type UseLayoutModuleRequest,
   type LdrawTextInput,
   type LibraryBakeSource,
   type LibraryConnectorsSource,
