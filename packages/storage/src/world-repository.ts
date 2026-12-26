@@ -2,6 +2,7 @@ import { decode, decodedOrThrow, type Decoded, type Issue } from "@brr/schema/de
 import { planArchiveFiles, readPlanFiles, type PlanArchive } from "@brr/schema/plan";
 import {
   IMPORT_DIRECTORY,
+  STATIONS_FILE,
   KitIndexEntry,
   NoteShardV2,
   WorldDocumentIndex,
@@ -19,6 +20,10 @@ import {
   noteShardReferenceIssues,
   parseImportPath,
   parseJsonText,
+  isNewerStations,
+  readStationsFile,
+  stationsText,
+  type StoredStations,
   readWorldArchive,
   readWorldFiles,
   referencedImports,
@@ -97,6 +102,7 @@ export interface StoredWorld {
   readonly manifest: WorldManifestV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly notes: ReadonlyArray<NoteShardV2>;
+  readonly stations?: StoredStations;
   readonly ungrouped?: ReadonlyArray<SuperChunk>;
 }
 
@@ -123,6 +129,7 @@ export interface WorldChange {
   readonly drop: ReadonlyArray<SuperChunk>;
   readonly putNotes: ReadonlyArray<NoteShardV2>;
   readonly dropNotes: ReadonlyArray<SuperChunk>;
+  readonly stations?: StoredStations | null;
 }
 
 export class WorldNotStored extends Error {
@@ -141,14 +148,16 @@ interface SavedCopy {
   readonly manifest: string;
   readonly sheets: string;
   readonly sheetRecord: unknown;
+  readonly stations: unknown;
 }
 
-function savedCopy(manifest: unknown, sheetRecord: unknown): SavedCopy | null {
+function savedCopy(manifest: unknown, sheetRecord: unknown, stations?: unknown): SavedCopy | null {
   if (typeof manifest !== "string") return null;
   return {
     manifest,
     sheets: sheetRecord === undefined ? "" : JSON.stringify(sheetRecord),
     sheetRecord,
+    stations,
   };
 }
 
@@ -186,6 +195,7 @@ export interface IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations?: StoredStations | null,
   ): Promise<WorldIndexEntry>;
   read(id: string): Promise<Decoded<StoredWorld>>;
   save(id: string, change: WorldChange): Promise<WorldIndexEntry>;
@@ -194,6 +204,7 @@ export interface IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations?: StoredStations | null,
   ): Promise<WorldIndexEntry>;
   saveVersion(id: string, name: string): Promise<WorldVersionEntry>;
   versions(id: string): Promise<ReadonlyArray<WorldVersionEntry>>;
@@ -326,12 +337,21 @@ interface StoredEntries {
 
 type StoredCopy = "stored" | "fresh";
 
+function keepsNewerStations(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  const json = parseJsonText(text, STATIONS_FILE);
+  if (!json.ok) return false;
+  const read = readStationsFile(json.value, STATIONS_FILE, text);
+  return read.ok && isNewerStations(read.value);
+}
+
 function wholeWorld(
   header: WorldHeader,
   shards: ReadonlyArray<WorldShardV2>,
   notes: ReadonlyArray<NoteShardV2>,
+  stations: StoredStations | null,
 ): WorldChange {
-  return { header, put: shards, drop: [], putNotes: notes, dropNotes: [] };
+  return { header, put: shards, drop: [], putNotes: notes, dropNotes: [], stations };
 }
 
 function storedEntries(text: unknown): StoredEntries {
@@ -367,6 +387,10 @@ function changedManifest(change: WorldChange, storedManifest: unknown): WorldMan
 
 function manifestTextOf(manifest: WorldManifestV2): string {
   return canonicalJson(manifestToV3(manifest));
+}
+
+function storedStationsText(stations: StoredStations | null): string | undefined {
+  return stations === null ? undefined : stationsText(stations);
 }
 
 function shardTexts(change: WorldChange): ReadonlyMap<string, string> {
@@ -426,6 +450,12 @@ function changesContent(change: WorldChange): boolean {
     change.putNotes.length > 0 ||
     change.dropNotes.length > 0
   );
+}
+
+function changesStations(change: WorldChange, base: SavedCopy | undefined): boolean {
+  if (change.stations === undefined) return false;
+  const text = change.stations === null ? undefined : stationsText(change.stations);
+  return text !== base?.stations;
 }
 
 function checkedForSave<T>(decoded: Decoded<T>, references: (value: T) => Issue[]): T {
@@ -499,8 +529,20 @@ function storedWorld(id: string, texts: StoredTexts): Decoded<StoredWorld> {
       issues.push(...shard.issues);
     }
   }
+  let stations: StoredStations | null = null;
+  if (texts.shards.has(STATIONS_FILE)) {
+    const text = texts.shards.get(STATIONS_FILE);
+    const read = storedText(texts.shards, STATIONS_FILE, STATIONS_FILE, (value, path) =>
+      readStationsFile(value, path, typeof text === "string" ? text : undefined),
+    );
+    if (read.ok) stations = read.value;
+    else issues.push(...read.issues);
+  }
   if (issues.length > 0) return { ok: false, issues };
-  return { ok: true, value: { id, manifest: manifest.value, ...mended, notes } };
+  return {
+    ok: true,
+    value: { id, manifest: manifest.value, ...mended, notes, ...(stations ? { stations } : {}) },
+  };
 }
 
 @injectable()
@@ -588,7 +630,9 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         sheets.put(sets, SHEET_SET_KEY);
         await done;
         const manifestText = stored?.manifest ?? this.bases.get(id)?.manifest;
-        return manifestText === undefined ? null : savedCopy(manifestText, sets);
+        return manifestText === undefined
+          ? null
+          : savedCopy(manifestText, sets, this.bases.get(id)?.stations);
       });
       if (written !== undefined && written !== null) this.bases.set(id, written);
     });
@@ -822,11 +866,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
     const id = crypto.randomUUID();
     try {
       return await this.inTurn(id, () =>
-        this.write(id, wholeWorld(header, shards, notes), "fresh"),
+        this.write(id, wholeWorld(header, shards, notes, stations), "fresh"),
       );
     } catch (error) {
       await this.remove(id).catch(() => undefined);
@@ -839,8 +884,9 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     header: WorldHeader,
     shards: ReadonlyArray<WorldShardV2>,
     notes: ReadonlyArray<NoteShardV2>,
+    stations: StoredStations | null = null,
   ): Promise<WorldIndexEntry> {
-    const whole = wholeWorld(header, shards, notes);
+    const whole = wholeWorld(header, shards, notes, stations);
     const summary = await this.inTurn(id, async () =>
       (await this.holdsExactly(id, whole))
         ? await this.relist(id)
@@ -861,10 +907,12 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const { manifest, shards } = await this.readTexts(id);
     if (typeof manifest !== "string") return false;
     const texts = shardTexts(whole);
+    const stations = shards.get(STATIONS_FILE);
     return (
       manifest === manifestTextOf(changedManifest(whole, undefined)) &&
-      shards.size === texts.size &&
-      [...texts].every(([key, text]) => shards.get(key) === text)
+      shards.size === texts.size + (stations === undefined ? 0 : 1) &&
+      [...texts].every(([key, text]) => shards.get(key) === text) &&
+      (whole.stations === undefined || stations === storedStationsText(whole.stations))
     );
   }
 
@@ -887,6 +935,9 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         noteShardReferenceIssues(index, value, path),
       );
     }
+    if (change.stations && !isNewerStations(change.stations)) {
+      checkedForSave(readStationsFile(change.stations, STATIONS_FILE), () => []);
+    }
     const base = this.bases.get(id);
     const deleting = this.deleting.has(id) || (await this.tombstoned(id).catch(() => false));
     const written = await this.withWorldCopy(id, expected, async (db) => {
@@ -894,7 +945,10 @@ export class IndexedDbWorldRepository implements IWorldRepository {
         withSheetStore(db, [MANIFEST_STORE, SHARD_STORE]),
         "readwrite",
         {
-          durability: changesContent(change) || expected === "fresh" ? "strict" : "relaxed",
+          durability:
+            changesContent(change) || changesStations(change, base) || expected === "fresh"
+              ? "strict"
+              : "relaxed",
         },
       );
       const done = transactionDone(transaction);
@@ -928,10 +982,25 @@ export class IndexedDbWorldRepository implements IWorldRepository {
       for (const superChunk of change.drop) shards.delete(shardName(superChunk));
       for (const superChunk of change.dropNotes) shards.delete(noteShardKey(superChunk));
       for (const [key, text] of shardTexts(change)) shards.put(text, key);
+      let stationsAfter = base?.stations;
+      if (change.stations !== undefined) {
+        const storedStations = await requestResult(shards.get(STATIONS_FILE));
+        if (expected === "stored" && base !== undefined && storedStations !== base.stations) {
+          done.catch(() => undefined);
+          transaction.abort();
+          throw new WorldSavedElsewhere(id);
+        }
+        stationsAfter = storedStations;
+        if (!keepsNewerStations(storedStations)) {
+          stationsAfter = change.stations === null ? undefined : stationsText(change.stations);
+          if (stationsAfter === undefined) shards.delete(STATIONS_FILE);
+          else shards.put(stationsAfter, STATIONS_FILE);
+        }
+      }
       const nextText = manifestTextOf(next);
       manifests.put(nextText, MANIFEST_KEY);
       await done;
-      return { next, copy: savedCopy(nextText, sheetRecord) };
+      return { next, copy: savedCopy(nextText, sheetRecord, stationsAfter) };
     });
     if (written.copy !== null) this.bases.set(id, written.copy);
     return this.writeSummary(id, written.next);
@@ -989,7 +1058,7 @@ export class IndexedDbWorldRepository implements IWorldRepository {
     const texts = await this.readTexts(id);
     const world = storedWorld(id, texts);
     if (!world.ok) return world;
-    const copy = savedCopy(texts.manifest, texts.sheetRecord);
+    const copy = savedCopy(texts.manifest, texts.sheetRecord, texts.shards.get(STATIONS_FILE));
     if (copy !== null) this.bases.set(id, copy);
     return world;
   }

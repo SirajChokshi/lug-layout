@@ -80,6 +80,74 @@ function pose(heading: number, position: ReadonlyArray<number>, height: number) 
 const AT_ORIGIN = [0, 0, 0, 0, 0, 0, 0, 0];
 
 describe("world schema v3", () => {
+  it("keeps stations in their own versioned file, leaves the manifest and notes as they were, and keeps a stations file of a newer version as it was written", () => {
+    const stations = {
+      format: "brr.stations",
+      schemaVersion: 1,
+      nextId: 8,
+      stations: [
+        {
+          id: 7,
+          piece: {
+            on: "track",
+            ref: "ldraw:53401",
+            heading: 0,
+            position: AT_ORIGIN.map(String),
+            yPlates: 0,
+          },
+          route: 0,
+          direction: "backward",
+          offsetSixteenths: 1280,
+          stopSide: "left",
+          dwellTicks: 180,
+        },
+      ],
+      routes: [
+        {
+          train: {
+            on: "track",
+            ref: "ldraw:53401",
+            heading: 0,
+            position: AT_ORIGIN.map(String),
+            yPlates: 0,
+          },
+          stops: [7],
+        },
+      ],
+    } as const;
+    const files = new Map(RICH_V3);
+    files.set("stations.json", JSON.stringify(stations));
+    const read = readOk(files);
+    expect(read.stations).toEqual(stations);
+    const back = written(read);
+    expect(JSON.parse(back.get("stations.json") ?? "null")).toEqual(stations);
+    back.delete("stations.json");
+    expect(back).toEqual(RICH_V3);
+
+    const newerText = JSON.stringify({ ...stations, schemaVersion: 2, platforms: [] }, null, 2);
+    const newer = new Map(RICH_V3);
+    newer.set("stations.json", newerText);
+    const newerRead = readOk(newer);
+    expect(newerRead.stations).toEqual({ keptStations: newerText, schemaVersion: 2 });
+    expect(written(newerRead).get("stations.json")).toBe(newerText);
+
+    const { nextId: _nextId, ...older } = stations;
+    const beforeNextId = new Map(RICH_V3);
+    beforeNextId.set("stations.json", JSON.stringify(older));
+    expect(readOk(beforeNextId).stations).toEqual(older);
+
+    const reused = new Map(RICH_V3);
+    reused.set("stations.json", JSON.stringify({ ...stations, nextId: 7 }));
+    expect(readWorldFiles(reused).ok).toBe(false);
+
+    const dangling = new Map(RICH_V3);
+    dangling.set(
+      "stations.json",
+      JSON.stringify({ ...stations, routes: [{ ...stations.routes[0], stops: [8] }] }),
+    );
+    expect(readWorldFiles(dangling).ok).toBe(false);
+  });
+
   it("reads a v2 world and its v3 golden as the same world, and writes the golden back byte for byte", () => {
     expect(readOk(RICH_V3)).toEqual(readOk(RICH_V2));
     expect(written(readOk(RICH_V3))).toEqual(RICH_V3);

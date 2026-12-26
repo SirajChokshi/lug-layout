@@ -33,6 +33,7 @@ import {
   trackInside,
 } from "./fields.ts";
 import { NoteShardListV2, type NoteShardEntryV2, type NoteShardV2 } from "./notes.ts";
+import type { StoredStations } from "./stations.ts";
 import {
   PlanSheetsListV2,
   SHEETS_OF_UNLISTED_TABLES,
@@ -488,6 +489,7 @@ export interface WorldContentsV2 {
   readonly manifest: WorldManifestV2;
   readonly shards: ReadonlyArray<WorldShardV2>;
   readonly notes: ReadonlyArray<NoteShardV2>;
+  readonly stations?: StoredStations;
   readonly ungrouped?: ReadonlyArray<SuperChunk>;
 }
 

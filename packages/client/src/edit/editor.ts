@@ -278,6 +278,8 @@ import {
   type KitLibrary,
   type LayerRecordV2,
   type LeftOutPieceV2,
+  type StationRecordV1,
+  type StationRouteV1,
   type PlacementRecordV2,
   type TrackRecordV2,
   type WorldShardV2,
@@ -1520,6 +1522,13 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   subscribe(listener: () => void): () => void;
   onWorldClosed(listener: () => void): void;
   snapshot(): EditorSnapshot;
+  stations(): ReadonlyArray<StationRecordV1>;
+  stationRoutes(): ReadonlyArray<StationRouteV1>;
+  nextStationId(): number;
+  setStations(
+    stations: ReadonlyArray<StationRecordV1>,
+    routes?: ReadonlyArray<StationRouteV1>,
+  ): boolean;
   frameStats(): EditorStats | null;
   renderedFrames(): number;
   frameOwed(): boolean;
@@ -3420,6 +3429,8 @@ interface HeldLeftOut {
 }
 
 const NO_LEFT_OUT: ReadonlyArray<LeftOutPieceV2> = [];
+const NO_STATIONS: ReadonlyArray<StationRecordV1> = [];
+const NO_STATION_ROUTES: ReadonlyArray<StationRouteV1> = [];
 const FILE_FRAME: readonly [number, number, number] = [0, 0, 0];
 
 function unplacedMember(
@@ -3869,6 +3880,7 @@ function historyStart(stored: StoredContents, worldsLoaded: number): HistoryBega
     stored.shards.length +
     stored.consists.length +
     stored.notes.length +
+    stored.stations.length +
     stored.plans.regions.length;
   if (held === 0) return "new";
   return worldsLoaded === 1 ? "load" : "open";
@@ -4037,6 +4049,8 @@ function editLabel(edit: EditSummary | null): string | null {
       return "note edit";
     case "event":
       return "event details";
+    case "station":
+      return "stations";
     case "label":
       return edit.trainRename ? "rename train" : "name and owner";
     case "move-to-layer":
@@ -4545,6 +4559,10 @@ export class Editor implements IEditor, IEditedWorld {
   private groupTable = GroupTable.empty;
   private unresolved: ReadonlyArray<PlacementRecordV2> = [];
   private leftOut: ReadonlyArray<LeftOutPieceV2> = NO_LEFT_OUT;
+  private stationList: ReadonlyArray<StationRecordV1> = NO_STATIONS;
+  private stationRouteList: ReadonlyArray<StationRouteV1> = NO_STATION_ROUTES;
+  private stationNextId = 0;
+  private reportedStranded = new Set<number>();
   private unresolvedTrack: ReadonlyArray<TrackRecordV2> = [];
   private unresolvedConsists: ReadonlyArray<ConsistRecordV1> = [];
   private olderNumbers = false;
@@ -14593,6 +14611,40 @@ export class Editor implements IEditor, IEditedWorld {
     return serial === null ? null : (this.stepTitles.get(serial) ?? null);
   }
 
+  private strandedStations(edit: AppliedEdit): string | null {
+    if (this.stationList.length === 0) return null;
+    if (edit.track.lift.length === 0 && edit.changes.length === 0) return null;
+    const laid = new Set(
+      this.trackWorld
+        .records()
+        .map(({ ref, heading, position, yPlates }) =>
+          JSON.stringify([ref, heading, position, yPlates]),
+        ),
+    );
+    const strandedNow = new Set<number>();
+    const gone = this.stationList.flatMap((station, index) => {
+      const { piece } = station;
+      if (piece.on !== "track") {
+        const target = this.catalog.resolveRef(piece.ref, piece.color);
+        const present =
+          target !== null &&
+          this.world.has(target.refId, target.colorId, piece.x, piece.z, piece.yPlates, piece.rot);
+        if (!present) strandedNow.add(station.id);
+        return !present && !this.reportedStranded.has(station.id) ? [index + 1] : [];
+      }
+      const present = laid.has(
+        JSON.stringify([piece.ref, piece.heading, piece.position, piece.yPlates]),
+      );
+      if (!present) strandedNow.add(station.id);
+      return !present && !this.reportedStranded.has(station.id) ? [index + 1] : [];
+    });
+    this.reportedStranded = strandedNow;
+    if (gone.length === 0) return null;
+    return gone.length === 1
+      ? `Station ${gone[0]}'s track piece is gone, so no train stops there.`
+      : `Stations ${gone.join(", ")} lost their track pieces, so no train stops there.`;
+  }
+
   private reportEdit(edit: AppliedEdit, extra: EditExtra | null): void {
     const undone = edit.step === "undo";
     const summary = undone ? this.history.nextRedo() : this.history.nextUndo();
@@ -14605,6 +14657,11 @@ export class Editor implements IEditor, IEditedWorld {
     ];
     if (!changes.some((change) => change.kind !== "skipped")) return;
     const reasons = [...(extra?.reasons ?? []), ...(plan?.reasons ?? [])];
+    const stranded = this.strandedStations(edit);
+    if (stranded !== null) {
+      changes.push({ kind: "skipped", count: 1, reason: reasons.length });
+      reasons.push(explained(stranded));
+    }
     const outcome = settleOutcome(changes, reasons, "no-change");
     const action = plan ? plan.action : editAction(summary);
     if (edit.step === "do") {
@@ -14658,6 +14715,53 @@ export class Editor implements IEditor, IEditedWorld {
 
   private notesEdited(change: NoteChange): void {
     this.show(this.history.annotate(change), performance.now());
+  }
+
+  stations(): ReadonlyArray<StationRecordV1> {
+    return this.stationList;
+  }
+
+  stationRoutes(): ReadonlyArray<StationRouteV1> {
+    return this.stationRouteList;
+  }
+
+  nextStationId(): number {
+    return this.stationNextId;
+  }
+
+  setStations(
+    stations: ReadonlyArray<StationRecordV1>,
+    routes: ReadonlyArray<StationRouteV1> = this.stationRouteList,
+  ): boolean {
+    if (this.state.readOnly) return false;
+    const after = stations.length === 0 ? NO_STATIONS : [...stations];
+    const ids = new Set(after.map((station) => station.id));
+    const reused = after.some(
+      (station) =>
+        station.id < this.stationNextId && !this.stationList.some((kept) => kept.id === station.id),
+    );
+    if (reused) return false;
+    this.stationNextId = after.reduce(
+      (next, station) => Math.max(next, station.id + 1),
+      this.stationNextId,
+    );
+    const kept = routes.flatMap((route) => {
+      const stops = route.stops.filter((stop) => ids.has(stop));
+      return stops.length === 0
+        ? []
+        : [stops.length === route.stops.length ? route : { ...route, stops }];
+    });
+    const routesAfter = kept.length === 0 ? NO_STATION_ROUTES : kept;
+    this.show(
+      this.history.editStations({
+        before: this.stationList,
+        after,
+        routesBefore: this.stationRouteList,
+        routesAfter,
+      }),
+      performance.now(),
+    );
+    return true;
   }
 
   private eventEdited(change: EventChange): void {
@@ -14836,11 +14940,16 @@ export class Editor implements IEditor, IEditedWorld {
     if (edit.event) this.events.restore(edit.event.after);
     if (edit.groups) this.regroupShown(edit.groups);
     if (edit.leftOut) this.setLeftOut(edit.leftOut.after);
+    if (edit.stations) {
+      this.stationList = edit.stations.after;
+      this.stationRouteList = edit.stations.routesAfter;
+    }
     const trackChanged = edit.track.lift.length + edit.track.lay.length > 0;
     const documentOnly =
       (edit.plan !== null ||
         edit.notes !== null ||
         edit.event !== null ||
+        edit.stations !== undefined ||
         edit.layers !== null ||
         edit.groups !== null) &&
       edit.changes.length === 0 &&
@@ -14873,7 +14982,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (trackChanged) this.allowLaidThirdParty();
     if (trackChanged) this.session.trackEdited(edit.track.lift);
     if (edit.notes) this.session.notesEdited();
-    if (edit.event || edit.leftOut) this.session.documentEdited();
+    if (edit.event || edit.leftOut || edit.stations) this.session.documentEdited();
     if (sample) {
       this.timeEdit({
         ...sample,
@@ -21986,6 +22095,9 @@ export class Editor implements IEditor, IEditedWorld {
       groups: this.groupTable,
       unresolved: this.unresolved,
       leftOut: this.leftOut,
+      stations: this.stationList,
+      stationRoutes: this.stationRouteList,
+      stationNextId: this.stationNextId,
     };
   }
 
@@ -22483,6 +22595,10 @@ export class Editor implements IEditor, IEditedWorld {
     this.unresolvedConsists = restored.value.unresolvedConsists;
     this.plans.setUnloaded(this.unloadedPoints());
     this.setLeftOut(stored.document.leftOut ?? NO_LEFT_OUT);
+    this.stationList = stored.stations.length === 0 ? NO_STATIONS : stored.stations;
+    this.stationNextId = stored.stationNextId;
+    this.stationRouteList =
+      stored.stationRoutes.length === 0 ? NO_STATION_ROUTES : stored.stationRoutes;
     this.groupTable = stored.groups;
     const noteIssues = this.annotations.load({
       notes: this.annotations.settled(stored.notes, this.world, this.unresolved),
