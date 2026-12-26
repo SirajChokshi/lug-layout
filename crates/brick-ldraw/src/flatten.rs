@@ -609,3 +609,57 @@ fn emit(
         Exactness::Matrix(matrix) => out.exact.push(exact.triangle(matrix, clockwise)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Files;
+
+    impl Library for Files {
+        fn source(&self, path: &str) -> Option<&str> {
+            match path {
+                "parts/root.dat" => Some(
+                    "0 Root\n1 16 10 0 0 1 0 0 0 1 0 0 0 1 child.dat\n1 16 100 0 0 -1 0 0 0 1 0 0 0 1 child.dat\n",
+                ),
+                "parts/child.dat" => Some(
+                    "0 Child\n3 16 1 0 0 2 0 0 3 0 1\n4 16 4 0 0 5 0 0 6 0 1 7 0 1\n",
+                ),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn exact_triangles_and_quads_keep_their_coordinates_after_the_flattener_is_dropped() {
+        let flattened = Flattener::new(&Files, Lod::Standard, &[])
+            .exact_geometry()
+            .flatten("parts/root.dat")
+            .unwrap();
+        let xs: Vec<Vec<String>> = flattened
+            .exact
+            .iter()
+            .map(|triangle| {
+                triangle
+                    .as_ref()
+                    .unwrap()
+                    .points()
+                    .iter()
+                    .map(|point| point[0].canonical())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            xs,
+            [
+                ["11", "12", "13"],
+                ["14", "15", "16"],
+                ["14", "16", "17"],
+                ["99", "97", "98"],
+                ["96", "94", "95"],
+                ["96", "93", "94"],
+            ]
+        );
+        assert!(std::mem::size_of::<Option<ExactTriangle>>() <= 32);
+    }
+}
