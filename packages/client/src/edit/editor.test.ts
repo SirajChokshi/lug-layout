@@ -20230,6 +20230,7 @@ it("names each next piece the builder steps to right after a lay that left a war
   });
 
   expect(choices).toEqual(expect.arrayContaining(["straight", "left", "right"]));
+  expect(titles).toEqual(titles.map(() => expect.stringMatching(/^Next/u)));
   expect(new Set(titles).size).toBe(choices.length);
 }, 120_000);
 
