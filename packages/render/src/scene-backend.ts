@@ -71,8 +71,6 @@ export interface PaletteColors {
 
 export interface PartPalette {
   readonly detailed: GeometrySet;
-  readonly far?: GeometrySet;
-  readonly farModels?: ReadonlyArray<PartMesh>;
   readonly colors: PaletteColors;
   readonly ldrawColors: ReadonlyMap<number, LdrawColor>;
 }
@@ -103,6 +101,7 @@ export interface StudInstances {
   readonly primitiveIndex: Uint8Array;
   readonly colorIndex: Uint16Array;
   readonly matrices: Float32Array;
+  readonly part?: Uint32Array;
 }
 
 export interface FarModelPlacement {
@@ -198,6 +197,7 @@ export interface GhostGlyphs {
   readonly sprites?: ReadonlyArray<GhostSprite>;
   readonly parts: Uint8Array | null;
   readonly studs: Uint8Array | null;
+  readonly replaced?: EnvelopeShape;
 }
 
 export const SIDE_MARK_PIN = 0;
@@ -227,6 +227,13 @@ export interface GhostVerdict {
   readonly hit: WorldBox | null;
   readonly blockers: ReadonlyArray<WorldBox>;
   readonly precise: boolean;
+}
+
+export interface FitGhostPose {
+  readonly x: number;
+  readonly yLdu: number;
+  readonly z: number;
+  readonly rot: number;
 }
 
 export type TrackEndKind = "open" | "gap" | "target" | "joinable";
@@ -297,10 +304,11 @@ export interface GroundSettings {
   readonly floorYLdu: number;
   readonly grid: boolean;
   readonly table: GroundRect | null;
+  readonly skirtSrgb?: number;
   readonly underlay?: GroundUnderlay;
 }
 
-export type GuideKind = "ruler" | "axis" | "draft" | "refused";
+export type GuideKind = "ruler" | "axis" | "draft" | "refused" | "added" | "removed" | "moved";
 
 export interface GuideSegment {
   readonly kind: GuideKind;
@@ -394,6 +402,7 @@ export interface ISceneBackend {
     sides?: GhostSideMarks | null,
   ): void;
   placeGhost(x: number, yLdu: number, z: number, rot: number): void;
+  placeFitGhost(fit: FitGhostPose | null): void;
   setGhostVerdict(verdict: GhostVerdict | null): void;
   setSelectionBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setHoverBoxes(boxes: ReadonlyArray<WorldBox>): void;
@@ -407,6 +416,7 @@ export interface ISceneBackend {
   setPlanOverlays(overlays: ReadonlyArray<PlanOverlay>): void;
   setIssueBoxes(boxes: ReadonlyArray<WorldBox>): void;
   setGuides(segments: ReadonlyArray<GuideSegment>): void;
+  setVersionGuides(segments: Float64Array, count: number): void;
   setNoteShapes(shapes: NoteShapes): void;
   setEnvelope(shape: EnvelopeShape | null): void;
   rayThrough(ndcX: number, ndcY: number, out: Float64Array): void;

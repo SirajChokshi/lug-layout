@@ -17,11 +17,13 @@ import {
   type EditorSnapshot,
   type IContributorRoster,
   type IEditor,
+  type ILayerService,
   type Lever,
   type ModelImportView,
   type PlaySnapshot,
   type SelectionItemView,
   type SelectionLabels,
+  type SelectionLayer,
   type SelectionView,
   type ShellCommandId,
   type TrainSelectionView,
@@ -39,11 +41,13 @@ import { Menu } from "./menu.tsx";
 import { CreditLinks } from "./site-chrome.tsx";
 import { OwnerField } from "./builders.tsx";
 import { ModelImportReport } from "./model-import-report.tsx";
+import { SelectionJoins } from "./selection-joins.tsx";
 import {
   useEffect,
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type FormEvent,
   type ReactNode,
@@ -625,7 +629,7 @@ function ReplaceWith({
   return (
     <form
       className="selection-actions selection-replace"
-      aria-label="Replace with another model"
+      aria-label="Replace with another"
       onSubmit={onReplace}
     >
       <select
@@ -701,6 +705,51 @@ function LabelFields({ editor, roster, labels, disabled }: LabelFieldsProps) {
   );
 }
 
+const MIXED_LAYERS = "";
+
+function SelectionLayerField({
+  editor,
+  layers,
+  current,
+  disabled,
+}: {
+  readonly editor: Pick<IEditor, "moveSelectionToLayer">;
+  readonly layers: ILayerService;
+  readonly current: SelectionLayer;
+  readonly disabled: boolean;
+}) {
+  const table = useSyncExternalStore(
+    (listener) => layers.subscribe(listener),
+    () => layers.table(),
+  );
+  const parts = table.layers.filter((layer) => layer.kind === "parts");
+  if (parts.length < 2) return null;
+  return (
+    <label className="property-row">
+      <span className="property-label">Layer</span>
+      <select
+        data-field="selection-layer"
+        value={current.kind === "one" ? String(current.layer) : MIXED_LAYERS}
+        disabled={disabled}
+        onChange={(event) =>
+          editor.moveSelectionToLayer(Number(event.target.value), event.timeStamp)
+        }
+      >
+        {current.kind === "mixed" && (
+          <option value={MIXED_LAYERS} disabled>
+            Several layers
+          </option>
+        )}
+        {parts.map((layer) => (
+          <option key={layer.id} value={String(layer.id)} disabled={layer.locked}>
+            {layer.visible ? layer.name : `${layer.name} (hidden)`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 function setLeversText(levers: ReadonlyArray<Lever>): string {
   const branching = levers.filter((lever) => lever === "branching").length;
   if (levers.length === 1) return `Set ${levers[0] ?? "straight"}`;
@@ -722,9 +771,11 @@ export function SelectionPanel({
   snapshot,
   play,
   roster,
+  layers,
   onEditorAction,
 }: PanelProps & {
   readonly play: PlaySnapshot;
+  readonly layers: ILayerService;
   readonly roster: IContributorRoster;
   readonly onEditorAction: (id: EditorActionId, eventTimeMs: number) => void;
 }) {
@@ -792,6 +843,7 @@ export function SelectionPanel({
           )}
           {grouping !== null && <p className="selection-group">{grouping}</p>}
           <p className="selection-meta">{selectionMeta(selection, size, items)}</p>
+          {snapshot.selectionJoins !== null && <SelectionJoins joins={snapshot.selectionJoins} />}
           {levers.length > 0 && (
             <p className="selection-switch" data-lever={levers.join(" ")}>
               {setLeversText(levers)}
@@ -804,69 +856,81 @@ export function SelectionPanel({
       )}
       {selection.labels && (
         <LabelFields
-          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""}`}
+          key={`${selection.labels.target} ${primary.item} ${members.length} ${selection.labels.name ?? ""} ${selection.box.minX} ${selection.box.minY} ${selection.box.minZ}`}
           editor={editor}
           roster={roster}
           labels={selection.labels}
           disabled={snapshot.readOnly || snapshot.status !== "ready" || snapshot.gesture !== null}
         />
       )}
-      {placed && pivotStuds && (
+      {placed && (
         <div className="selection-properties">
-          <div className="property-row">
-            <span className="property-label">Position</span>
-            <div className="selection-position">
-              <StudField
-                label="X studs"
-                axis="X"
-                value={pivotStuds.x}
-                owner={owner}
-                disabled={!poseEditable}
-                onCommit={(x, time) => editor.moveSelectionTo(x, pivotStuds.z, time)}
-              />
-              <StudField
-                label="Z studs"
-                axis="Z"
-                value={pivotStuds.z}
-                owner={owner}
-                disabled={!poseEditable}
-                onCommit={(z, time) => editor.moveSelectionTo(pivotStuds.x, z, time)}
-              />
-            </div>
-          </div>
-          <div className="property-row">
-            <span className="property-label">Height</span>
-            <output aria-label="Height">
-              {height} plate{height === 1 ? "" : "s"}
-            </output>
-          </div>
-          <div className="property-row" role="group" aria-label="Rotation">
-            <span className="property-label">Rotation</span>
-            <div className="segmented">
-              {single && primary.kind === "model" ? (
-                QUARTER_TURNS.map((rot) => (
-                  <button
-                    key={rot}
-                    type="button"
-                    aria-pressed={primary.rot === rot}
+          {pivotStuds && (
+            <>
+              <div className="property-row">
+                <span className="property-label">Position</span>
+                <div className="selection-position">
+                  <StudField
+                    label="X studs"
+                    axis="X"
+                    value={pivotStuds.x}
+                    owner={owner}
                     disabled={!poseEditable}
-                    onClick={(event) => editor.turnSelectedModelTo(rot, event.timeStamp)}
-                  >
-                    {degrees(rot)}
-                  </button>
-                ))
-              ) : (
-                <>
-                  <button type="button" {...action("rotate-back", poseEditable)}>
-                    Turn back <kbd>{shortcutText("rotate-back")}</kbd>
-                  </button>
-                  <button type="button" {...action("rotate", poseEditable)}>
-                    Turn <kbd>{shortcutText("rotate")}</kbd>
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
+                    onCommit={(x, time) => editor.moveSelectionTo(x, pivotStuds.z, time)}
+                  />
+                  <StudField
+                    label="Z studs"
+                    axis="Z"
+                    value={pivotStuds.z}
+                    owner={owner}
+                    disabled={!poseEditable}
+                    onCommit={(z, time) => editor.moveSelectionTo(pivotStuds.x, z, time)}
+                  />
+                </div>
+              </div>
+              <div className="property-row">
+                <span className="property-label">Height</span>
+                <output aria-label="Height">
+                  {height} plate{height === 1 ? "" : "s"}
+                </output>
+              </div>
+              <div className="property-row" role="group" aria-label="Rotation">
+                <span className="property-label">Rotation</span>
+                <div className="segmented">
+                  {single && primary.kind === "model" ? (
+                    QUARTER_TURNS.map((rot) => (
+                      <button
+                        key={rot}
+                        type="button"
+                        aria-pressed={primary.rot === rot}
+                        disabled={!poseEditable}
+                        onClick={(event) => editor.turnSelectedModelTo(rot, event.timeStamp)}
+                      >
+                        {degrees(rot)}
+                      </button>
+                    ))
+                  ) : (
+                    <>
+                      <button type="button" {...action("rotate-back", poseEditable)}>
+                        Turn back <kbd>{shortcutText("rotate-back")}</kbd>
+                      </button>
+                      <button type="button" {...action("rotate", poseEditable)}>
+                        Turn <kbd>{shortcutText("rotate")}</kbd>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+          {selection.layer && (
+            <SelectionLayerField
+              editor={editor}
+              layers={layers}
+              current={selection.layer}
+              disabled={!poseEditable}
+            />
+          )}
         </div>
       )}
       {single && (primary.kind === "train" || primary.kind === "vehicle") && (
@@ -944,7 +1008,7 @@ export function SelectionPanel({
           )}
         </div>
       )}
-      {single && primary.kind === "model" && (
+      {single && (primary.kind === "model" || primary.kind === "track") && (
         <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
       )}
       {placed && (
@@ -971,7 +1035,7 @@ export function EditorFooter({
     <footer className="editor-footer">
       {children}
       <p className="status-legal">
-        {`${disclaimer} `}
+        <span className="status-legal-text">{`${disclaimer} `}</span>
         <CreditLinks />
       </p>
     </footer>

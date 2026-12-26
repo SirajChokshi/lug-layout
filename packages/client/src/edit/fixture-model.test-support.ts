@@ -149,8 +149,13 @@ export class WithFixtureModels implements IPartBundleLoader {
     return this.shipped.loadPartFiles(lod);
   }
 
-  loadManifest(lod: BundleLod): Promise<BundleManifest> {
-    return this.shipped.loadManifest(lod);
+  async loadManifest(lod: BundleLod): Promise<BundleManifest> {
+    const [manifest, fixtures] = await Promise.all([
+      this.shipped.loadManifest(lod),
+      this.fixtures.loadManifest("standard"),
+    ]);
+    const added = fixtures.models.filter((entry) => this.names.includes(entry.name));
+    return { ...manifest, models: [...manifest.models, ...added] };
   }
 
   load(lod: BundleLod, include: PartFilter): Promise<PartBundle> {

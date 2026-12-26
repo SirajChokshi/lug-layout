@@ -62,6 +62,7 @@ test("height labels along a raised run never overlap: zoomed out only a few show
   page,
 }) => {
   const editor = await EditorPage.open(page);
+  await editor.serveLdrawLibrary();
   await editor.zoom(ZOOM_TO_TABLE);
   for (const x of PLATE_XS) await editor.placeAt(GREEN_BASEPLATE, { x, z: 0 });
   await editor.choose(TRACK_ITEM);

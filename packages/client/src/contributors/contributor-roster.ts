@@ -2,7 +2,6 @@ import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import {
   CONTRIBUTOR_ID_MAX,
   ContributorRecordV2,
-  ContributorTableV2,
   type ContributorRecordV2 as Contributor,
 } from "@brr/schema/world";
 import { injectable } from "inversify";
@@ -114,10 +113,6 @@ export class ContributorRoster implements IContributorRoster {
   }
 
   restore(contributors: ReadonlyArray<Contributor>): void {
-    if (contributors.length > 0) {
-      const decoded = decode(ContributorTableV2, contributors, "contributors");
-      if (!decoded.ok) throw new Error("a decoded world's contributors are refused");
-    }
     this.roster = contributors;
     this.changed();
   }

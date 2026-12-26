@@ -4,6 +4,9 @@ export {
   IMPORT_PROTOCOL,
   LAYOUT_MOVE_PROTOCOL,
   LINK_PROGRESS_PROTOCOL,
+  PLAN_PROTOCOL,
+  type PlanWorkerReply,
+  type PlanWorkerRequest,
   SIM_PROTOCOL,
   type BakeHelperHandoff,
 } from "./protocols.ts";

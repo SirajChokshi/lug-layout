@@ -32,6 +32,11 @@ const inputs: CrosswalkInputs = {
     { r: "3815", b: ["970"], l: ["3815b"] },
     { r: "2454a", b: ["2454"], l: ["2454a"] },
     { r: "2454b", b: ["2454"], l: ["2454b"] },
+    { r: "3660", b: ["3660"], l: ["3660b", "3660c"] },
+    { r: "3660a", b: ["3660old"], l: ["3660e"] },
+    { r: "80394", b: ["80394"], l: ["80394a"] },
+    { r: "2446", b: ["2446"], l: ["30124b"] },
+    { r: "30284", b: ["30284"], l: ["30284"] },
   ],
   apiColors: [
     {
@@ -74,12 +79,67 @@ const inputs: CrosswalkInputs = {
       "4174735a",
       facts("Sticker  2.8 x  2.8 Round Train Fan", "Bricklink 10020stk01", "Rebrickable 43822"),
     ],
+    [
+      "3001d01",
+      {
+        ...shortcut("Brick  2 x  4 with Train Fan Sticker", ["3001", 16], ["4174735a", 16]),
+        keywords: ["Bricklink 10020stk01", "Rebrickable 43822"],
+      },
+    ],
+    [
+      "3001d02",
+      {
+        ...shortcut("Brick  2 x  4 with Shell Sticker", ["3001", 16], ["4174735a", 16]),
+        keywords: ["Bricklink 3001pb044", "Rebrickable 43822"],
+      },
+    ],
+    [
+      "3001d03",
+      {
+        ...shortcut("Brick  2 x  4 with Logo Sticker", ["3001", 16], ["4188571a", 16]),
+        ldrawOrg: "Part",
+        category: "Sticker Shortcut",
+      },
+    ],
+    [
+      "3001d04",
+      {
+        ...shortcut("Brick  2 x  4 with Curved Sticker", ["3001", 16], ["6148328vc01", 16]),
+        keywords: ["Bricklink 10020stk01", "Rebrickable 43822"],
+      },
+    ],
+    ["6148328vc01", facts("Sticker  1 x  4 Curved")],
     ["4125165i", facts("Sticker  1 x  4 Shell Logo", "Bricklink 2431pb044")],
     ["4188571a", facts("Sticker  1.9 x  1.9 with Santa Fe Super Chief Logo")],
     ["4188571z", facts("Plate  1 x  1 with Sticker Holder")],
+    ["4521703u", facts('Sticker  3.5 x  3.9 with "Town" Map')],
+    ["975", facts("~Minifig Arm Right (Obsolete)")],
+    [
+      "3818",
+      {
+        ...facts("Minifig Arm Right", "BrickLink 982"),
+        history: ["2009-05-28 [Eldar] Moved from 982"],
+      },
+    ],
+    ["2599", { ...facts("~Minifig Ski Pole (Obsolete)"), aliasOf: "90540" }],
+    ["90540", facts("Minifig Ski Pole", "BrickLink 90540")],
+    ["2446p50", facts("~Minifig Helmet Standard with Blue and Silver Spyrius Pattern (Obsolete)")],
+    [
+      "30124bp50",
+      {
+        ...facts(
+          "Minifig Helmet Standard with Blue and Silver Spyrius Pattern",
+          "Bricklink 2446pb07",
+        ),
+        history: ["2024-07-26 [MagFors] Original pattern made as 2446p50 by Damien Roux"],
+      },
+    ],
     ["2495", facts("Minifig Hand Truck")],
     ["2496", facts("Minifig Hand Truck Wheel")],
     ["2495c01", shortcut("Minifig Hand Truck (Complete)", ["2495", 16], ["2496", 0])],
+    ["2495c00", facts("~Moved to 2495c01")],
+    ["2495old", facts("~Moved to 2495", "Rebrickable 2495")],
+    ["2454old", facts("~Moved to 2454")],
     ["2889", facts("Animal Dog Alsatian Puppy")],
     ["2557c01", facts("Train Coupling Assembly", "Rebrickable 2557c02")],
     ["3815bpc44", facts("Minifig Hips with Pattern")],
@@ -112,13 +172,29 @@ const inputs: CrosswalkInputs = {
     ["2454", facts("~Brick  1 x  2 x  5 (Obsolete)")],
     ["2454a", facts("Brick  1 x  2 x  5 with Hollow Studs", "BrickLink 2454")],
     ["2454b", facts("Brick  1 x  2 x  5 with Blocked Open Studs", "BrickLink 2454")],
+    [
+      "3001d99",
+      {
+        ...shortcut("Brick  2 x  4 with Shop Sticker", ["3001", 16], ["190190a", 16]),
+        keywords: ["BrickLink 3001pb01"],
+      },
+    ],
+    ["3660", facts("~Moved to 3660a")],
+    ["3660a", facts("~Slope Brick 45  2 x  2 Inverted without Inner Stopper Ring (Obsolete)")],
+    ["3660b", facts("Slope Brick 45  2 x  2 Inverted with Flat Bottom Pin")],
+    ["80394", facts("~_Container Box  2 x  2 x  2 Door with Fire Logo Pattern White (Obsolete)")],
+    ["80394a", facts("Cockpit  6 x  4 x  4.667")],
+    ["2446", facts("~Minifig Helmet Standard (Obsolete)")],
+    ["30124b", facts("Minifig Helmet Standard", "BrickLink 2446", "Rebrickable 2446")],
+    ["11187", facts("~Minifig Snowshoe (Obsolete)")],
+    ["30284", facts("Minifig Snowshoe")],
     ["6190", facts("~Bar  1 x  3 (Obsolete)")],
     ["6190a", facts("Bar  1 x  3 Round", "BrickLink 6190")],
     ["6190b", facts("Bar  1 x  3 Square", "BrickLink 6190b")],
     ["25893", facts("~Tile Special (Obsolete)")],
     ["25893a", facts("Tile Special with Groove", "BrickLink 25893")],
   ]),
-  stickers: new Set(["4174735a", "4125165i", "4188571a"]),
+  stickers: new Set(["4174735a", "4125165i", "4188571a", "6148328vc01", "4521703u"]),
   inventoryColors: new Map([
     [
       "43822",
@@ -153,18 +229,39 @@ describe("crosswalk derivation", () => {
     });
   });
 
-  it("marks a sticker whose own keywords give both catalogs' ids as naming its whole sheet, and nothing else", () => {
+  it("marks a sticker as naming its whole sheet when its own keywords, or those of the only file that places it, give both catalogs' ids, and nothing else", () => {
     const sheets = Object.entries(crosswalk.parts)
       .filter(([, part]) => part.stickerSheet === true)
       .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
-    expect(sheets).toEqual([["ldraw:4174735a", "43822", "10020stk01"]]);
+    expect(sheets).toEqual([
+      ["ldraw:4174735a", "43822", "10020stk01"],
+      ["ldraw:6148328vc01", "43822", "10020stk01"],
+    ]);
+  });
+
+  it("lists a stickered part as the part and its sticker, never as the sheet its file's keywords name", () => {
+    expect(crosswalk.parts["ldraw:3001d01"]).toMatchObject({
+      rebrickable: null,
+      bricklink: null,
+      components: [
+        { part: "ldraw:3001", color: 16 },
+        { part: "ldraw:4174735a", color: 16 },
+      ],
+    });
+    expect(crosswalk.parts["ldraw:3001d02"]).toMatchObject({
+      rebrickable: null,
+      bricklink: "3001pb044",
+    });
   });
 
   it("marks a sticker that neither catalog has an id for as not sold alone, and no other part", () => {
     const unsold = Object.entries(crosswalk.parts)
       .filter(([, part]) => part.notSoldAlone === true)
       .map(([id, part]) => [id, part.rebrickable, part.bricklink]);
-    expect(unsold).toEqual([["ldraw:4188571a", null, null]]);
+    expect(unsold).toEqual([
+      ["ldraw:4188571a", null, null],
+      ["ldraw:4521703u", null, null],
+    ]);
     expect(crosswalk.parts["ldraw:4188571z"]).toBeUndefined();
   });
 
@@ -174,7 +271,7 @@ describe("crosswalk derivation", () => {
 
   it("refuses to derive a crosswalk that marks sticker sheets the pinned inventories give no colour for", () => {
     expect(() => deriveCrosswalk({ ...inputs, inventoryColors: new Map() }, {})).toThrow(
-      "1 parts are marked as sticker sheets, but the pinned inventories give no sheet colour for either catalog",
+      "2 parts are marked as sticker sheets, but the pinned inventories give no sheet colour for either catalog",
     );
   });
 
@@ -183,6 +280,31 @@ describe("crosswalk derivation", () => {
       { part: "ldraw:2495", color: 16 },
       { part: "ldraw:2496", color: 0 },
     ]);
+  });
+
+  it("names the parts of an assembly only BrickLink sells whole, so Rebrickable's list can hold them", () => {
+    const part = crosswalk.parts["ldraw:3001d99"];
+    expect([part?.bricklink, part?.components?.map((component) => component.part)]).toEqual([
+      "3001pb01",
+      ["ldraw:3001", "ldraw:190190a"],
+    ]);
+  });
+
+  it("gives a file that moved whatever ids or component parts the file it moved to has", () => {
+    expect(
+      ["2495c00", "2495old", "2454old"].map((id) => {
+        const part = crosswalk.parts[`ldraw:${id}`];
+        return [part?.rebrickable, part?.bricklink, part?.components?.length];
+      }),
+    ).toEqual([
+      [null, null, 2],
+      ["2495", "2495", undefined],
+      [null, "2454", undefined],
+    ]);
+  });
+
+  it("expands a stickered part whose file LDraw files as a part, not a shortcut", () => {
+    expect(crosswalk.parts["ldraw:3001d03"]?.components).toHaveLength(2);
   });
 
   it("leaves a part unmapped when only a Rebrickable part of the same number exists", () => {
@@ -236,9 +358,61 @@ describe("crosswalk derivation", () => {
     expect(crosswalk.parts["ldraw:3816b"]?.rebrickable).toBe("3816");
   });
 
+  it("leaves an obsolete file unmapped when the one current file with its title is of another number and nothing links them", () => {
+    expect(crosswalk.parts["ldraw:3818"]?.bricklink).toBe("982");
+    expect(crosswalk.parts["ldraw:975"]).toBeUndefined();
+  });
+
+  it("gives an obsolete file the ids of the current file with its title when it is an alias of that file or that file's history names it", () => {
+    expect([crosswalk.parts["ldraw:2599"], crosswalk.parts["ldraw:2446p50"]]).toEqual([
+      {
+        rebrickable: null,
+        bricklink: "90540",
+        via: { rebrickable: null, bricklink: "obsolete:90540" },
+      },
+      {
+        rebrickable: null,
+        bricklink: "2446pb07",
+        via: { rebrickable: null, bricklink: "obsolete:30124bp50" },
+      },
+    ]);
+  });
+
+  it("leaves a sticker with no id of its own not sold alone, whatever sheet its element number names", () => {
+    expect(crosswalk.parts["ldraw:4521703u"]).toMatchObject({
+      rebrickable: null,
+      bricklink: null,
+      notSoldAlone: true,
+    });
+  });
+
   it("leaves an obsolete file unmapped when two current files share its number and title, or when its file isn't obsolete", () => {
     expect(crosswalk.parts["ldraw:3741"]).toBeUndefined();
     expect(crosswalk.parts["ldraw:4343"]).toBeUndefined();
+  });
+
+  it("gives an obsolete file, and a file moved to it, the Rebrickable part of their number when a current variant of the same shape is that part, and never when the number now names another shape", () => {
+    expect(
+      ["3660", "3660a", "80394"].map((id) => {
+        const part = crosswalk.parts[`ldraw:${id}`];
+        return [part?.rebrickable, part?.bricklink];
+      }),
+    ).toEqual([
+      ["3660", "3660"],
+      ["3660", "3660"],
+      [undefined, undefined],
+    ]);
+  });
+
+  it("gives an obsolete file the ids of the only current file with its title when that file is sold under the obsolete file's number, and none when it is sold under its own", () => {
+    expect([crosswalk.parts["ldraw:2446"], crosswalk.parts["ldraw:11187"]]).toEqual([
+      {
+        rebrickable: "2446",
+        bricklink: "2446",
+        via: { rebrickable: "obsolete:30124b", bricklink: "obsolete:30124b" },
+      },
+      undefined,
+    ]);
   });
 
   it("gives an obsolete file only the BrickLink id its variants' own keywords all name, with their Rebrickable ids as alternatives", () => {

@@ -1,28 +1,12 @@
 import { FACT_FLAGS } from "@brr/domain";
 import { expect, it } from "vitest";
 import type { SupportVerdicts } from "./plan-service.ts";
-import {
-  lcg,
-  Pair,
-  runSeed,
-  runsJoinedAndSplitAcrossASeam,
-  withPlan,
-} from "./plan-sync.test-support.ts";
+import { lcg, Pair, runsJoinedAndSplitAcrossASeam, withPlan } from "./plan-sync.test-support.ts";
+import { sweepSeeds } from "./seed-sweep.test-support.ts";
 
-const FIRST_SEED = 1;
-const SEEDS = 2;
-const SWEEP_TIMEOUT_MS = 120_000;
 const ALL_HELD: SupportVerdicts = { notHeld: new Set(), unmeasured: new Set() };
 
-it(
-  "matches today's full recompute after every edit for seeds 1–2, with every mandatory case hit",
-  () => {
-    const results = Array.from({ length: SEEDS }, (_, i) => runSeed(FIRST_SEED + i));
-    expect(results.flatMap((r) => r.mismatches)).toEqual([]);
-    expect(results.flatMap((r) => r.missed)).toEqual([]);
-  },
-  SWEEP_TIMEOUT_MS,
-);
+sweepSeeds(1);
 
 it("gives today's results for a NaN reach and an infinite reach", () => {
   const pair = new Pair(7, lcg(7));

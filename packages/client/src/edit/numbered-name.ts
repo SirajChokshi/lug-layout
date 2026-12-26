@@ -25,3 +25,10 @@ export function unusedName(
     if (!taken.has(numbered)) return numbered;
   }
 }
+
+export function firstNumberedName(noun: string, taken: ReadonlySet<string>): string {
+  for (let number = 1; ; number++) {
+    const name = `${noun} ${number}`;
+    if (!taken.has(name)) return name;
+  }
+}

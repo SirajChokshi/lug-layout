@@ -36,6 +36,11 @@ interface AssetEntry {
   readonly usedAt: number;
 }
 
+interface StoringBatch {
+  readonly assets: Map<string, ArrayBuffer>;
+  readonly stored: Promise<void>;
+}
+
 interface Ledger {
   readonly total: number;
   readonly clock: number;
@@ -99,6 +104,8 @@ export class IndexedDbAssetCache implements IAssetCache {
   private quotaBudget: Promise<number> | undefined;
   private readonly touched = new Set<string>();
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
+  private waiting: StoringBatch | null = null;
+  private storing: Promise<void> = Promise.resolve();
 
   constructor(
     @inject(INDEXED_DB) private readonly factory: IDBFactory,
@@ -122,7 +129,20 @@ export class IndexedDbAssetCache implements IAssetCache {
     if (stored.byteLength > budget) return;
     const db = await this.database();
     if (db === null) return;
-    await this.store(db, key, stored, budget).catch(() => undefined);
+    const batch = (this.waiting ??= this.nextBatch(db, budget));
+    batch.assets.delete(key);
+    batch.assets.set(key, stored);
+    await batch.stored;
+  }
+
+  private nextBatch(db: IDBDatabase, budget: number): StoringBatch {
+    const assets = new Map<string, ArrayBuffer>();
+    const stored = this.storing.then(() => {
+      this.waiting = null;
+      return this.store(db, assets, budget).catch(() => undefined);
+    });
+    this.storing = stored;
+    return { assets, stored };
   }
 
   private cacheBudget(): Promise<number> {
@@ -157,12 +177,11 @@ export class IndexedDbAssetCache implements IAssetCache {
 
   private async store(
     db: IDBDatabase,
-    key: string,
-    stored: ArrayBuffer,
+    assets: ReadonlyMap<string, ArrayBuffer>,
     budget: number,
   ): Promise<void> {
     const transaction = db.transaction([BYTES_STORE, ENTRY_STORE, LEDGER_STORE], "readwrite");
-    await Promise.all([this.write(transaction, key, stored, budget), transactionDone(transaction)]);
+    await Promise.all([this.write(transaction, assets, budget), transactionDone(transaction)]);
   }
 
   private database(): Promise<IDBDatabase | null> {
@@ -181,21 +200,26 @@ export class IndexedDbAssetCache implements IAssetCache {
 
   private async write(
     transaction: IDBTransaction,
-    key: string,
-    stored: ArrayBuffer,
+    assets: ReadonlyMap<string, ArrayBuffer>,
     budget: number,
   ): Promise<void> {
     const bytes = transaction.objectStore(BYTES_STORE);
     const entries = transaction.objectStore(ENTRY_STORE);
     const ledgers = transaction.objectStore(LEDGER_STORE);
-    const [previous, ledger] = await Promise.all([
-      requestResult(entries.get(key)),
+    const [ledger, ...replaced] = await Promise.all([
       requestResult(ledgers.get(LEDGER_KEY)).then(ledgerOf),
+      ...[...assets.keys()].map((key) =>
+        requestResult(entries.get(key)).then((entry) => assetEntry(entry)?.bytes ?? 0),
+      ),
     ]);
-    const clock = (await this.stampTouched(entries, ledger.clock)) + 1;
-    bytes.put(stored, key);
-    entries.put({ key, bytes: stored.byteLength, usedAt: clock } satisfies AssetEntry);
-    const total = ledger.total + stored.byteLength - (assetEntry(previous)?.bytes ?? 0);
+    let clock = await this.stampTouched(entries, ledger.clock);
+    let total = replaced.reduce((sum, size) => sum - size, ledger.total);
+    for (const [key, stored] of assets) {
+      clock += 1;
+      total += stored.byteLength;
+      bytes.put(stored, key);
+      entries.put({ key, bytes: stored.byteLength, usedAt: clock } satisfies AssetEntry);
+    }
     const kept = total > budget ? await evictOldest(bytes, entries, total, budget) : total;
     ledgers.put({ total: kept, clock } satisfies Ledger, LEDGER_KEY);
   }

@@ -359,6 +359,33 @@ describe("levelCrossings", () => {
     expect(besideARaisedSurface).toEqual(underSleeperEnds);
   });
 
+  it("splits a ground-level crossing from a raised one touching it, and offers the raised track every ramp it takes on its own that clears the other track", () => {
+    const roads = [road(20), { ...road(20, RAISED_LDU), id: 1, x: PLATE_LDU }];
+    const beside = (PLATE_LDU / 2 - SLEEPER_END) / STUD;
+    const ground = straightRunAcross(beside);
+    const raised = straightRunAcross(PLATE_STUDS - beside).map((piece) => ({
+      ...piece,
+      bedLdu: RAISED_LDU,
+    }));
+    const tracks = [...ground, ...raised];
+    const parts = [rampPart("ldraw:4515")];
+    const ownRamps = (own: ReadonlyArray<CrossingTrack>) =>
+      levelCrossings(roads, own, parts)
+        .flatMap((crossing) => crossing.candidates)
+        .filter((candidate) => clearOf(candidate, parts, tracks));
+    expect(ownRamps(raised).length).toBeGreaterThan(0);
+    expect(
+      levelCrossings(roads, tracks, parts).map(({ tracks: crossed, roads: under, candidates }) => ({
+        crossed,
+        under,
+        candidates,
+      })),
+    ).toEqual([
+      { crossed: [0, 1, 2], under: [0], candidates: ownRamps(ground) },
+      { crossed: [3, 4, 5], under: [1], candidates: ownRamps(raised) },
+    ]);
+  });
+
   it("is no crossing where the road's surface stands above the track's bed", () => {
     expect(levelCrossings([road(20, 16)], straightRunAcross(), [rampPart("ldraw:4515")])).toEqual(
       [],
@@ -426,6 +453,11 @@ function siteOf(placement: RoadPlacement): number {
   );
 }
 
+function abutAtAStep(a: RoadPlacement, b: RoadPlacement): boolean {
+  const apart = Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+  return apart === PLATE_LDU && a.surface.topSixteenths[0] !== b.surface.topSixteenths[0];
+}
+
 describe("level crossings kept up to date across edits", () => {
   it(
     "finds, after every edit of 60 generated sequences, exactly the crossings in exactly the order a full levelCrossings finds, as roads and tracks come, go, repeat and change order across three sites far apart, over raised and ground beds, and with roads that share an id",
@@ -474,9 +506,8 @@ describe("level crossings kept up to date across edits", () => {
             expected.flatMap((c) => c.roads.flatMap((id) => roadsById(id).map(siteOf))),
           );
           if (sites.size >= 3) seen.manySites++;
-          const heights = (c: (typeof expected)[number]) =>
-            new Set(c.roads.flatMap((id) => roadsById(id).map((r) => r.surface.topSixteenths[0])));
-          if (expected.some((c) => heights(c).size > 1)) seen.adjacentBeds++;
+          const crossed = expected.flatMap((c) => c.roads.flatMap(roadsById));
+          if (crossed.some((a) => crossed.some((b) => abutAtAStep(a, b)))) seen.adjacentBeds++;
           if (expected.length > 0) seen.crossed++;
           if (expected.length < before.length && tracks.length > 0) seen.merged++;
           if (expected.length > before.length && before.length > 0) seen.split++;
