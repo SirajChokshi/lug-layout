@@ -870,7 +870,9 @@ export class PlanService implements IPlanService {
   }
 
   sandboxIssues(): ReadonlyArray<PlanIssue> {
-    return this.evaluation.unchecked() ? NO_SANDBOX_ISSUES : this.evaluation.sandboxIssues();
+    return this.evaluation.unchecked()
+      ? NO_SANDBOX_ISSUES
+      : wordedIssues(this.evaluation.sandboxIssues());
   }
 
   placementCount(): number {
