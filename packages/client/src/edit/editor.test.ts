@@ -41299,6 +41299,30 @@ it("turns third-party parts back on when undo brings back a third-party curve li
   expect(editor.dump().laidTrack).toHaveLength(1);
 }, 120_000);
 
+it("opens a kit file that lays third-party track as a world, with third-party parts on, and saves a kit without such track in the same bytes whether they're on or off", async () => {
+  const { editor, backend } = await storingEditor(new IDBFactory());
+  holdAndClick(editor, backend, NINE_VOLT_STRAIGHT, [0, 0]);
+  boxSelect(editor, backend, [-400, -400], [400, 400]);
+  const whileOff = await editor.saveKit("Straight", "personal");
+  editor.setAllowThirdParty(true);
+  holdAndClick(editor, backend, WIDE_CURVE, [0, 1600]);
+  boxSelect(editor, backend, [-400, -400], [400, 400]);
+  const whileOn = await editor.saveKit("Straight", "personal");
+  boxSelect(editor, backend, [-1000, 800], [1000, 2400]);
+  const kit = await editor.saveKit("Fx curve", "club");
+  if (!whileOff || !whileOn || !kit) throw new Error(`no kit: ${editor.snapshot().fileError}`);
+
+  const member = (await storingEditor(new IDBFactory())).editor;
+  const opened = await member.importWorld(kit.bytes, kit.fileName);
+
+  expect({ opened, error: member.snapshot().fileError }).toEqual({ opened: true, error: null });
+  expect(member.snapshot().allowThirdParty).toBe(true);
+  expect(member.dump().laidTrack).toEqual([expect.objectContaining({ ref: WIDE_CURVE })]);
+  expect(whileOn.bytes).toEqual(whileOff.bytes);
+  expect(await member.importWorld(whileOn.bytes, whileOn.fileName)).toBe(true);
+  expect(member.snapshot().allowThirdParty).toBe(false);
+}, 120_000);
+
 it("keeps the colour of laid track in a kit, and opens a stored world whose track colour this app no longer offers with that piece listed as not loaded", async () => {
   const { editor, backend, container } = await storingEditor(new IDBFactory());
   const repository = container.get(WORLD_REPOSITORY);
