@@ -438,6 +438,15 @@ button.world-flag {
   white-space: nowrap;
 }
 
+@supports (justify-self: anchor-center) {
+  .tool-tip {
+    right: 0;
+    left: 0;
+    justify-self: anchor-center;
+    translate: 0 var(--space-2);
+  }
+}
+
 .tool-button:focus-visible .tool-tip {
   display: block;
 }
@@ -703,6 +712,7 @@ button.world-flag {
 }
 
 .inspector-section-actions .tool-tip {
+  justify-self: auto;
   left: auto;
   right: anchor(right);
   translate: 0 var(--space-2);
