@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use brick_ldraw::model::{
-    bake_model_with, AuthoredCoordinate, AuthoredIdentification, AuthoredLineKind, BakeOptions,
-    BakedModel, Carry, ModelError, ModelInstance,
+    AuthoredCoordinate, AuthoredIdentification, AuthoredLineKind, BakeOptions, BakedModel, Carry,
+    ModelError, ModelInstance, ModelSource,
 };
 use brick_math::affine::TRANSLATION_ENTRIES;
 use brick_math::identify::IDENTIFY_REPRESENTATION_GUARD_LDU;
@@ -58,7 +58,7 @@ impl KeptJoints {
 }
 
 pub fn keep_authored_joints(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     drawn: &[bool],
     faces: &[&[PartFace]],
@@ -74,13 +74,10 @@ pub fn keep_authored_joints(
         ..options.clone()
     };
     let mut kept = options.kept_authored.clone();
-    let authored = bake_model_with(
-        source,
-        BakeOptions {
-            omr_authoring_identification: false,
-            ..options.clone()
-        },
-    )?;
+    let authored = source.bake(BakeOptions {
+        omr_authoring_identification: false,
+        ..options.clone()
+    })?;
     if drawn.len() != authored.instances.len() {
         return Err(KeptJointsError::MaskForInstances {
             mask: drawn.len(),
@@ -113,13 +110,10 @@ pub fn keep_authored_joints(
     let dust_only = dust_only_identification(source, options)?;
     let references = [&authored, &dust_only];
     loop {
-        let identified = bake_model_with(
-            source,
-            BakeOptions {
-                kept_authored: kept.clone(),
-                ..options.clone()
-            },
-        )?;
+        let identified = source.bake(BakeOptions {
+            kept_authored: kept.clone(),
+            ..options.clone()
+        })?;
         let Some(provenance) = identified.authored_identification.as_ref() else {
             break;
         };
@@ -254,21 +248,18 @@ impl Drawn<'_> {
 }
 
 fn identified_keeping(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     kept: impl IntoIterator<Item = AuthoredCoordinate>,
 ) -> Result<BakedModel, KeptJointsError> {
-    Ok(bake_model_with(
-        source,
-        BakeOptions {
-            kept_authored: kept.into_iter().collect(),
-            ..options.clone()
-        },
-    )?)
+    Ok(source.bake(BakeOptions {
+        kept_authored: kept.into_iter().collect(),
+        ..options.clone()
+    })?)
 }
 
 fn holds_beside_unmoved_partners(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     kept: &BTreeSet<AuthoredCoordinate>,
     drawn: &Drawn,
@@ -313,7 +304,7 @@ fn holds_beside_unmoved_partners(
 }
 
 fn holds_that_keep_every_dust_only_joint(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     kept: &BTreeSet<AuthoredCoordinate>,
     drawn: &Drawn,
@@ -349,7 +340,7 @@ fn holds_that_keep_every_dust_only_joint(
 }
 
 fn carried_onto_authored_partners(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     kept: &BTreeSet<AuthoredCoordinate>,
     drawn: &Drawn,
@@ -566,10 +557,10 @@ fn moved_lines(provenance: &AuthoredIdentification) -> MovedLines {
 }
 
 fn dust_only_identification(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
 ) -> Result<BakedModel, KeptJointsError> {
-    let every_print = bake_model_with(source, options.clone())?;
+    let every_print = source.bake(options.clone())?;
     let mut kept = options.kept_authored.clone();
     if let Some(provenance) = every_print.authored_identification.as_ref() {
         kept.extend(
@@ -579,13 +570,10 @@ fn dust_only_identification(
                 .map(|(coordinate, _)| coordinate),
         );
     }
-    Ok(bake_model_with(
-        source,
-        BakeOptions {
-            kept_authored: kept,
-            ..options.clone()
-        },
-    )?)
+    Ok(source.bake(BakeOptions {
+        kept_authored: kept,
+        ..options.clone()
+    })?)
 }
 
 fn translation(instance: &ModelInstance) -> [f64; 3] {
