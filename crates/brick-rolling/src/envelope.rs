@@ -466,4 +466,4 @@ impl Envelope {
 
 mod passing;
 
-pub use passing::{Passing, PassingConflict, PassingGroup};
+pub use passing::{Passing, PassingGroup};
