@@ -1864,6 +1864,11 @@ export class LayoutSession {
             words.push(surface.road[c] ?? 0);
             words.push(surface.occupied[c] ?? 0);
           }
+          const patches = surface.patches;
+          words.push(patches?.length ?? 0);
+          if (patches !== undefined) {
+            for (let k = 0; k < patches.length; k++) words.push(patches[k] ?? 0);
+          }
         }
         return;
       }

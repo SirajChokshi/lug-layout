@@ -221,6 +221,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_roads_surface: take("brr_layout_roads_surface", 6),
     brr_layout_roads_parts: take("brr_layout_roads_parts", 2),
     brr_layout_roads_surface_unload: take("brr_layout_roads_surface_unload", 2),
+    brr_layout_roads_surface_patches: take("brr_layout_roads_surface_patches", 3),
     brr_layout_roads_street_sides: take("brr_layout_roads_street_sides", 2),
     brr_layout_roads_body: take("brr_layout_roads_body", 5),
     brr_layout_roads_body_unload: take("brr_layout_roads_body_unload", 3),
