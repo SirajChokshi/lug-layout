@@ -10,7 +10,7 @@ const REACH_MARGIN_LDU: f64 = 40.0;
 const REACH_FACTOR: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PassingConflict {
+struct PassingConflict {
     pub first: u32,
     pub second: u32,
     pub first_section: u32,
@@ -166,10 +166,6 @@ pub struct Passing {
 }
 
 impl Passing {
-    pub fn conflicts(&self) -> &[PassingConflict] {
-        &self.conflicts
-    }
-
     pub fn groups(&self, guideway: &dyn Guideway) -> Vec<PassingGroup> {
         let edges = guideway.edges();
         let mut owner_edges: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
