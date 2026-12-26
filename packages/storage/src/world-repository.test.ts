@@ -99,7 +99,7 @@ function archivePlacing(
   };
 }
 
-it("carries each placed model file under its content hash, and one the world keeps unplaced, and refuses one that is altered, missing, or neither placed nor kept", async () => {
+it("carries each placed model file under its content hash, and one the world keeps unplaced, refuses one that is altered or neither placed nor kept, and reads the world without one that is missing", async () => {
   const repository = new IndexedDbWorldRepository(NO_DATABASE, null);
   const road = await modelFile("custom road.ldr", "0 Road\n1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat\n");
   const modular = await modelFile(
@@ -123,10 +123,18 @@ it("carries each placed model file under its content hash, and one the world kee
     "does not hash to the SHA-256 in its path",
   );
 
-  const missing = await repository.readArchive(repository.packArchive(archivePlacing([road], [])));
-  expect(missing.ok ? [] : missing.issues.map((issue) => issue.message)).toEqual([
-    "is used by a placement but missing",
-  ]);
+  const missing = await repository.readArchive(
+    repository.packArchive(archivePlacing([road, modular], [modular])),
+  );
+  expect(
+    missing.ok && {
+      placed: missing.value.shards.flatMap((shard) => shard.placements.map(({ ref }) => ref)),
+      carried: missing.value.imports,
+    },
+  ).toEqual({
+    placed: [importRef(road.sha256), importRef(modular.sha256)],
+    carried: [modular],
+  });
 
   const unplaced = await repository.readArchive(
     repository.packArchive(archivePlacing([road], [road, modular])),
