@@ -410,6 +410,18 @@ function segmentName(segment: number): PlanRowSegment {
   throw new Error(`unknown plan row segment ${segment}`);
 }
 
+function sameSettings(a: PlanRegion, b: PlanRegion): boolean {
+  return (
+    a.name === b.name &&
+    a.originChunkX === b.originChunkX &&
+    a.originChunkZ === b.originChunkZ &&
+    Object.is(a.maxOverhangMm, b.maxOverhangMm) &&
+    Object.is(a.maxReachMm, b.maxReachMm) &&
+    a.footprint.roomWidthMm === b.footprint.roomWidthMm &&
+    a.footprint.roomDepthMm === b.footprint.roomDepthMm
+  );
+}
+
 function onlyName(patch: object): boolean {
   for (const key of Object.keys(patch)) {
     if (key !== "name" && (patch as Record<string, unknown>)[key] !== undefined) return false;
@@ -1257,8 +1269,8 @@ export class PlanService implements IPlanService {
   updatePlan(planId: string, patch: PlanPatch): void {
     this.editRegion(
       planId,
-      (plan) =>
-        regionAroundEach(
+      (plan) => {
+        const edited = regionAroundEach(
           {
             ...plan,
             name: patch.name ?? plan.name,
@@ -1274,7 +1286,9 @@ export class PlanService implements IPlanService {
           },
           "rooms",
           this.grow,
-        ),
+        );
+        return sameSettings(plan, edited) ? plan : edited;
+      },
       !onlyName(patch),
     );
   }
