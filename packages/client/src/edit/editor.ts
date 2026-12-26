@@ -19462,6 +19462,11 @@ export class Editor implements IEditor, IEditedWorld {
     return `${this.unloadedPartName(ref)} in ${this.colorName(color)}`;
   }
 
+  private unloadedPieceName({ ref, color }: TrackRecordV2): string {
+    const piece = partNumber(ref);
+    return color === undefined ? piece : `${piece} in ${this.colorName(color)}`;
+  }
+
   private setLeftOut(leftOut: ReadonlyArray<LeftOutPieceV2>): void {
     this.leftOut = leftOut;
     this.plans.setLeftOut(
@@ -19490,7 +19495,7 @@ export class Editor implements IEditor, IEditedWorld {
         return {
           x,
           z,
-          label: `Track piece ${partNumber(record.ref)} at stud ${studText(x)}, ${studText(z)}`,
+          label: `Track piece ${this.unloadedPieceName(record)} at stud ${studText(x)}, ${studText(z)}`,
         };
       }),
     ];
@@ -25322,10 +25327,8 @@ export class Editor implements IEditor, IEditedWorld {
       };
     });
     const laid = this.unresolvedTrack.map((record): UnloadedView => {
-      const studs = zeta16FloorStuds(decodeTrackPosition(record.position));
-      const x = Number(studs.x) * STUD_LDU;
-      const z = Number(studs.z) * STUD_LDU;
-      const what = `track piece ${partNumber(record.ref)}`;
+      const { x, z } = trackRecordSpot(record);
+      const what = `track piece ${this.unloadedPieceName(record)}`;
       return {
         id: this.unloadedId("track", record),
         what,
