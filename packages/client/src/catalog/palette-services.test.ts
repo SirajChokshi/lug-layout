@@ -2362,7 +2362,7 @@ describe("assemblies from a set", () => {
     });
   }, 120_000);
 
-  it("refuses a set's assembly whose file breaks off mid-download, says why and frees the list, and picks it once the file arrives whole", async () => {
+  it("says a set's assembly couldn't load, as a failure that passes, when its file breaks off mid-download, frees the list, and picks it once the file arrives whole", async () => {
     const { container } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -2396,7 +2396,14 @@ describe("assemblies from a set", () => {
 
     expect({ brokenOff, refused, placed, after: placer.view() }).toEqual({
       brokenOff: false,
-      refused: { pending: null, refused: { item: minifig.item, reason: "connection reset" } },
+      refused: {
+        pending: null,
+        refused: {
+          item: minifig.item,
+          reason: "its LDraw file couldn't be downloaded: connection reset",
+          transient: true,
+        },
+      },
       placed: true,
       after: { pending: null, refused: null },
     });

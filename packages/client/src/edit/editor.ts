@@ -388,7 +388,7 @@ import {
   type RealSetUnread,
   type SkippedCatalogModel,
 } from "../catalog/placeable-catalog.ts";
-import { pinnedSourceBytes } from "../catalog/pinned-source.ts";
+import { pinnedSourceBytes, type SourceRefusal } from "../catalog/pinned-source.ts";
 import type { HeldTrackPose } from "../connect/held-track-turn.ts";
 import {
   heldOpenEnds,
@@ -8267,7 +8267,10 @@ export class Editor implements IEditor, IEditedWorld {
     const refId = this.catalog.itemRefId(set);
     if (refId === null) return { kind: "refused", reason: `${set} isn't in the catalog` };
     const file = await this.wholeFileOf(await this.catalog.load(refId));
-    if (typeof file === "string") return { kind: "refused", reason: file };
+    if ("reason" in file) {
+      const { reason, transient } = file;
+      return { kind: "refused", reason, ...(transient ? { retry: "network" } : {}) };
+    }
     const assembly = this.catalog.assembly(file.whole);
     const node = shallowestNamed(assembly, submodel);
     if (node === undefined) {
@@ -13473,7 +13476,7 @@ export class Editor implements IEditor, IEditedWorld {
     const token = this.catalog.assembly(model.placeable).tokenOf(node);
     const placeable = await this.catalog.merged(model.placeable);
     const file = await this.wholeFileOf(placeable);
-    if (typeof file === "string") return file;
+    if ("reason" in file) return file.reason;
     const { whole, offset } = file;
     const current = pieceSpecOf(placeable.id);
     const assembly = this.catalog.assembly(whole);
@@ -13499,12 +13502,13 @@ export class Editor implements IEditor, IEditedWorld {
     return { rest: restLeft, piece: pieceLeft, offset };
   }
 
-  private async wholeFileOf(placeable: Placeable): Promise<WholeFile | string> {
+  private async wholeFileOf(placeable: Placeable): Promise<WholeFile | SourceRefusal> {
     const whole =
       importedSha256(placeable.id) === null
         ? await this.setCopyOf(placeable)
         : await this.catalog.wholeFile(placeable.id, placeable.worldColor);
-    if (typeof whole === "string") return whole;
+    if (typeof whole === "string") return { reason: whole, transient: false };
+    if ("reason" in whole) return whole;
     const offset: FileOffset = [
       placeable.frameShift[0] - whole.frameShift[0],
       placeable.frameShift[1] - whole.frameShift[1],
@@ -13514,17 +13518,22 @@ export class Editor implements IEditor, IEditedWorld {
       offset[0] % STUD_LDU === 0 && offset[2] % STUD_LDU === 0 && offset[1] % PLATE_LDU === 0;
     return onLattice
       ? { whole, offset }
-      : `its file seats ${offset.map((ldu) => ldu + 0).join(", ")} LDU off the copy placed here`;
+      : {
+          reason: `its file seats ${offset.map((ldu) => ldu + 0).join(", ")} LDU off the copy placed here`,
+          transient: false,
+        };
   }
 
-  private async setCopyOf(placeable: Placeable): Promise<Placeable | string> {
+  private async setCopyOf(placeable: Placeable): Promise<Placeable | SourceRefusal | string> {
     const source = this.catalog.modelSource(await this.catalog.merged(placeable));
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
     if (this.catalog.itemRefId(importRef(source.sha256)) === null) {
       const bytes = source.bytes ?? (await pinnedSourceBytes(source));
-      if (typeof bytes === "string") return bytes;
+      if ("reason" in bytes) return bytes;
       const added = await this.session.addModelFile({ name: source.file, bytes }, "quiet");
-      if (added.kind === "refused") return added.reason;
+      if (added.kind === "refused") {
+        return { reason: added.reason, transient: added.retry !== undefined };
+      }
     }
     return this.catalog.wholeFile(setCopyRef(source.sha256, source.model), placeable.worldColor);
   }
@@ -14456,7 +14465,7 @@ export class Editor implements IEditor, IEditedWorld {
     const ref = importRef(model.sha256);
     if (this.catalog.itemRefId(ref) !== null) return ref;
     const bytes = await pinnedSourceBytes(model);
-    if (typeof bytes === "string") return source;
+    if ("reason" in bytes) return source;
     const added = await this.session.addModelFile({ name: model.file, bytes }, "quiet");
     return added.kind === "refused" ? source : added.item;
   }

@@ -66,7 +66,7 @@ export function AssemblyRow({
       </button>
       {refused && (
         <p className="palette-hint library-refused" data-assembly-refused={refused.item}>
-          Not placeable: {refused.reason}
+          {refused.transient ? "Couldn't load" : "Not placeable"}: {refused.reason}
         </p>
       )}
     </li>
