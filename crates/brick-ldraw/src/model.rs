@@ -842,16 +842,38 @@ fn piece_lines(piece: &PathPiece) -> Vec<Line> {
     lines
 }
 
+#[derive(Clone, Copy)]
+struct Extent {
+    bounds: Option<(f64, f64)>,
+    height: usize,
+}
+
+#[derive(Default)]
+struct ExtentCache {
+    whole: Vec<Option<Extent>>,
+    limited: HashMap<(usize, usize), Extent>,
+}
+
 fn section_extent(
     sections: &[Section],
     index: &HashMap<String, usize>,
     donors: &FlexibleDonors,
     at: usize,
     depth: usize,
-) -> Option<(f64, f64)> {
+    cache: &mut ExtentCache,
+) -> Extent {
+    if let Some(known) = cache.whole[at] {
+        if depth + known.height <= MAX_SUBMODEL_DEPTH {
+            return known;
+        }
+    }
+    if let Some(&known) = cache.limited.get(&(at, depth)) {
+        return known;
+    }
     let section = &sections[at];
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
+    let mut height = 0;
     let mut take = |y: f64| {
         low = low.min(y);
         high = high.max(y);
@@ -865,9 +887,16 @@ fn section_extent(
             } => {
                 let child = match index.get(&ldraw::normalize_reference(reference)) {
                     Some(&child) if depth < MAX_SUBMODEL_DEPTH => {
-                        section_extent(sections, index, donors, child, depth + 1)
+                        let extent =
+                            section_extent(sections, index, donors, child, depth + 1, cache);
+                        height = height.max(extent.height + 1);
+                        extent.bounds
                     }
-                    _ => donors.extent(reference),
+                    Some(_) => {
+                        height = MAX_SUBMODEL_DEPTH + 1;
+                        donors.extent(reference)
+                    }
+                    None => donors.extent(reference),
                 };
                 let Some((from, to)) = child else {
                     continue;
@@ -879,7 +908,16 @@ fn section_extent(
             _ => {}
         }
     }
-    (low.is_finite() && high > low).then_some((low, high))
+    let extent = Extent {
+        bounds: (low.is_finite() && high > low).then_some((low, high)),
+        height,
+    };
+    if depth + height <= MAX_SUBMODEL_DEPTH {
+        cache.whole[at] = Some(extent);
+    } else {
+        cache.limited.insert((at, depth), extent);
+    }
+    extent
 }
 
 fn path_part_text(section: &Section, lines: &[Line]) -> String {
@@ -946,8 +984,12 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
                     }))
         })
         .collect();
+    let mut cache = ExtentCache {
+        whole: vec![None; sections.len()],
+        limited: HashMap::new(),
+    };
     let extents: Vec<Option<(f64, f64)>> = (0..sections.len())
-        .map(|at| section_extent(sections, &index, donors, at, 0))
+        .map(|at| section_extent(sections, &index, donors, at, 0, &mut cache).bounds)
         .collect();
     let embedded = |reference: &str| {
         let &at = index.get(&ldraw::normalize_reference(reference))?;
@@ -2842,7 +2884,7 @@ mod tests {
 
     #[test]
     fn submodels_that_multiply_past_the_placement_limit_are_refused_before_they_are_expanded() {
-        let levels = 20;
+        let levels = MAX_SUBMODEL_DEPTH;
         let source: String = (0..=levels)
             .map(|level| {
                 let child = format!("level{}.ldr", level + 1);
@@ -2854,7 +2896,7 @@ mod tests {
                 placing(&format!("level{level}.ldr"), children)
             })
             .collect();
-        assert!(source.len() < 4096);
+        assert!(source.len() < 8192);
         let refused = bake_model(&source)
             .map(|baked| baked.instances.len())
             .map_err(|e| e.to_string());
