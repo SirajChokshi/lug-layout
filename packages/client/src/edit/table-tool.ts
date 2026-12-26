@@ -740,44 +740,68 @@ interface TableDimensions {
   readonly depth: Ruler | null;
 }
 
-function touchingAt(
-  rect: LduRect,
-  side: TableSide,
-  others: ReadonlyArray<LduRect>,
-): ReadonlyArray<LduRect> {
-  const acrossX = side === "minZ" || side === "maxZ";
-  return others.filter(
-    (other) =>
-      other[FACING[side]] === rect[side] &&
-      (acrossX
-        ? other.minX < rect.maxX && rect.minX < other.maxX
-        : other.minZ < rect.maxZ && rect.minZ < other.maxZ),
-  );
-}
+const TABLE_SIDES: ReadonlyArray<TableSide> = ["minX", "maxX", "minZ", "maxZ"];
+const NO_TABLES: ReadonlyArray<number> = [];
 
-function widthRulerZ(rect: LduRect, others: ReadonlyArray<LduRect>): number | null {
-  const behind = touchingAt(rect, "minZ", others);
-  if (behind.some((other) => other.minX === rect.minX && other.maxX === rect.maxX)) return null;
-  if (behind.length === 0) return rect.minZ - DIMENSION_OFFSET_LDU;
-  if (touchingAt(rect, "maxZ", others).length === 0) return rect.maxZ + DIMENSION_OFFSET_LDU;
-  return rect.minZ + DIMENSION_OFFSET_LDU;
-}
-
-function depthRulerX(rect: LduRect, others: ReadonlyArray<LduRect>): number | null {
-  const right = touchingAt(rect, "maxX", others);
-  if (right.some((other) => other.minZ === rect.minZ && other.maxZ === rect.maxZ)) return null;
-  if (right.length === 0) return rect.maxX + DIMENSION_OFFSET_LDU;
-  if (touchingAt(rect, "minX", others).length === 0) return rect.minX - DIMENSION_OFFSET_LDU;
-  return rect.maxX - DIMENSION_OFFSET_LDU;
-}
-
-function tableDimensions(rect: LduRect, others: ReadonlyArray<LduRect>): TableDimensions {
-  const z = widthRulerZ(rect, others);
-  const x = depthRulerX(rect, others);
-  return {
-    width: z === null ? null : { ax: rect.minX, az: z, bx: rect.maxX, bz: z },
-    depth: x === null ? null : { ax: x, az: rect.minZ, bx: x, bz: rect.maxZ },
+class ShownTables {
+  private readonly sharing: Readonly<Record<TableSide, Map<number, number[]>>> = {
+    minX: new Map(),
+    maxX: new Map(),
+    minZ: new Map(),
+    maxZ: new Map(),
   };
+
+  constructor(private readonly rects: ReadonlyArray<LduRect>) {
+    rects.forEach((rect, table) => {
+      for (const side of TABLE_SIDES) {
+        const tables = this.sharing[side].get(rect[side]);
+        if (tables) tables.push(table);
+        else this.sharing[side].set(rect[side], [table]);
+      }
+    });
+  }
+
+  dimensions(table: number, rect: LduRect): TableDimensions {
+    const z = this.widthRulerZ(table, rect);
+    const x = this.depthRulerX(table, rect);
+    return {
+      width: z === null ? null : { ax: rect.minX, az: z, bx: rect.maxX, bz: z },
+      depth: x === null ? null : { ax: x, az: rect.minZ, bx: x, bz: rect.maxZ },
+    };
+  }
+
+  private touchingAt(table: number, rect: LduRect, side: TableSide): ReadonlyArray<LduRect> {
+    const acrossX = side === "minZ" || side === "maxZ";
+    const touching: LduRect[] = [];
+    for (const at of this.sharing[FACING[side]].get(rect[side]) ?? NO_TABLES) {
+      const other = this.rects[at];
+      if (at === table || !other) continue;
+      if (
+        acrossX
+          ? other.minX < rect.maxX && rect.minX < other.maxX
+          : other.minZ < rect.maxZ && rect.minZ < other.maxZ
+      ) {
+        touching.push(other);
+      }
+    }
+    return touching;
+  }
+
+  private widthRulerZ(table: number, rect: LduRect): number | null {
+    const behind = this.touchingAt(table, rect, "minZ");
+    if (behind.some((other) => other.minX === rect.minX && other.maxX === rect.maxX)) return null;
+    if (behind.length === 0) return rect.minZ - DIMENSION_OFFSET_LDU;
+    if (this.touchingAt(table, rect, "maxZ").length === 0) return rect.maxZ + DIMENSION_OFFSET_LDU;
+    return rect.minZ + DIMENSION_OFFSET_LDU;
+  }
+
+  private depthRulerX(table: number, rect: LduRect): number | null {
+    const right = this.touchingAt(table, rect, "maxX");
+    if (right.some((other) => other.minZ === rect.minZ && other.maxZ === rect.maxZ)) return null;
+    if (right.length === 0) return rect.maxX + DIMENSION_OFFSET_LDU;
+    if (this.touchingAt(table, rect, "minX").length === 0) return rect.minX - DIMENSION_OFFSET_LDU;
+    return rect.maxX - DIMENSION_OFFSET_LDU;
+  }
 }
 
 function dimensionLabels(
@@ -1185,13 +1209,8 @@ export class TableTool {
     readonly dimensions: TableDimensions;
   }> {
     const shown = this.shown();
-    return shown.map(({ id, rect }, index) => ({
-      id,
-      dimensions: tableDimensions(
-        rect,
-        shown.flatMap((other, at) => (at === index ? [] : [other.rect])),
-      ),
-    }));
+    const tables = new ShownTables(shown.map(({ rect }) => rect));
+    return shown.map(({ id, rect }, table) => ({ id, dimensions: tables.dimensions(table, rect) }));
   }
 
   private tops(): ReadonlyArray<TableTop> {
