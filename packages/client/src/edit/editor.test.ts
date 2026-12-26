@@ -57928,6 +57928,14 @@ it("saves a user's platform and the laid straight it stands on as a kit, beside 
   const [clubKit] = member.editor.snapshot().kits;
   if (!clubKit) throw new Error("the kit wasn't listed");
   await member.editor.placeKit(clubKit.id);
+  member.backend.aim(0, 0);
+  member.editor.pointerMove(0, 0);
+  await settledHover(member.editor, member.frame);
+  const kitFeedback = (placementFeedback(member.editor.snapshot())?.lines ?? []).map(
+    ({ text }) => text,
+  );
+  expect(kitFeedback).toContain("Held by the track that came along");
+  expect(kitFeedback.filter((text) => text.startsWith("Stands loose"))).toEqual([]);
   clickGround(member.editor, member.backend, 0, 0);
   await supportChecked(member.editor);
 
