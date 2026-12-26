@@ -121,7 +121,15 @@ export interface BroughtTables {
   readonly names: ReadonlyArray<string>;
 }
 
+export interface ShoppingTransfer {
+  readonly from: string;
+  readonly to: string;
+  readonly count: number;
+  readonly total: number;
+}
+
 export interface BomInput {
+  readonly shoppingTransfers?: ReadonlyArray<ShoppingTransfer>;
   readonly name: string;
   readonly broughtTables?: ReadonlyArray<BroughtTables>;
   readonly brought?: ReadonlyArray<BroughtModel>;
@@ -421,6 +429,52 @@ function withoutExpandedSegments(
   });
 }
 
+function transferredLsynth(
+  lsynth: ReadonlyArray<LsynthLine>,
+  removed: ReadonlyArray<RemovedSegment>,
+  transfers: ReadonlyArray<ShoppingTransfer>,
+): { lsynth: LsynthLine[]; removed: RemovedSegment[] } {
+  if (transfers.length === 0) return { lsynth: [...lsynth], removed: [...removed] };
+  const byFrom = new Map<string, ShoppingTransfer[]>();
+  for (const transfer of transfers) {
+    const list = byFrom.get(transfer.from) ?? [];
+    list.push(transfer);
+    byFrom.set(transfer.from, list);
+  }
+  const split = <T extends { readonly sourceId: string }>(
+    items: ReadonlyArray<T>,
+    scale: (item: T, sourceId: string, fraction: number) => T,
+  ): T[] =>
+    items.flatMap((item) => {
+      const list = byFrom.get(item.sourceId);
+      if (!list) return [item];
+      const moved = new Map<string, number>();
+      for (const transfer of list) {
+        moved.set(transfer.to, (moved.get(transfer.to) ?? 0) + transfer.count / transfer.total);
+      }
+      let kept = 1;
+      const result: T[] = [];
+      for (const [to, fraction] of moved) {
+        kept -= fraction;
+        result.push(scale(item, to, fraction));
+      }
+      if (kept > 0) result.push(scale(item, item.sourceId, kept));
+      return result;
+    });
+  return {
+    lsynth: split(lsynth, (line, sourceId, fraction) => ({
+      ...line,
+      sourceId,
+      segmentsNotCounted: line.segmentsNotCounted * fraction,
+    })),
+    removed: split(removed, (segment, sourceId, fraction) => ({
+      ...segment,
+      sourceId,
+      quantity: segment.quantity * fraction,
+    })),
+  };
+}
+
 function shoppingWithoutSegments(
   shopping: ShoppingList | null,
   lsynth: ReadonlyArray<LsynthLine>,
@@ -585,6 +639,7 @@ export class BomService implements IBomService {
       bricklink: sheetCopies(repeated, crosswalk, "bricklink"),
     };
     const views = catalogViews(resolved, copies, notCounted, crosswalk, disclaimer);
+    const shoppingLsynth = transferredLsynth(lsynth, removed, input.shoppingTransfers ?? []);
     return {
       name: input.name,
       scope,
@@ -607,7 +662,11 @@ export class BomService implements IBomService {
       unloaded: input.unloaded,
       leftOut: input.leftOut,
       lsynth,
-      shopping: shoppingWithoutSegments(input.shopping, lsynth, removed),
+      shopping: shoppingWithoutSegments(
+        input.shopping,
+        shoppingLsynth.lsynth,
+        shoppingLsynth.removed,
+      ),
       tables: input.tables,
       names: input.names,
       ...views,

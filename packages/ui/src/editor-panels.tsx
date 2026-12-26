@@ -1008,6 +1008,27 @@ export function SelectionPanel({
           )}
         </div>
       )}
+      {selection.putBack && selection.putBack.length > 0 && (
+        <div
+          className="selection-actions selection-put-back"
+          role="group"
+          aria-label="Put back into set"
+        >
+          {selection.putBack.map((choice) => (
+            <button
+              key={choice.key}
+              type="button"
+              data-action="put-back"
+              disabled={
+                snapshot.readOnly || snapshot.takingOut !== null || snapshot.gesture !== null
+              }
+              onClick={(event) => void editor.putBackSelected(choice.key, event.timeStamp)}
+            >
+              {choice.label}
+            </button>
+          ))}
+        </div>
+      )}
       {single && (primary.kind === "model" || primary.kind === "track") && (
         <ReplaceWith editor={editor} snapshot={snapshot} item={primary.item} />
       )}

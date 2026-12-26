@@ -9030,6 +9030,137 @@ async function pieceDeleteRefusal(editor: IEditor): Promise<string | null> {
   return editor.snapshot().selectionRefusal;
 }
 
+it("puts a moved piece of a builder's own set back into the set's current seat as one undoable step, and counts the set once in the parts list", async () => {
+  const { editor, catalog, item, pieceOfSet } = await placedSet(
+    MY_STATION_PLATFORM,
+    myStationPlatform(),
+  );
+  const select = (ref: string): void => {
+    const copy = editor.placedCopies(new Set([ref]))[0];
+    if (!copy) throw new Error(`${ref} isn't placed`);
+    editor.selectPlacements([copy.key]);
+  };
+  const listed = () => {
+    const bom = editor.bomInput({ kind: "world" });
+    return {
+      parts: bom.counter
+        .lines()
+        .map(({ part, ldrawColor, quantity }) => `${part} ${ldrawColor} ${quantity}`)
+        .toSorted(),
+      sets: (bom.shopping?.asSets ?? []).flatMap((group) =>
+        group.lines.map(({ id, quantity }) => ({ id, quantity })),
+      ),
+    };
+  };
+  const putBack = async (): Promise<boolean> => {
+    const [choice] = editor.snapshot().selection?.putBack ?? [];
+    if (!choice) throw new Error("nothing offers to put a piece back");
+    return editor.putBackSelected(choice.key, 0);
+  };
+  const original = listed();
+
+  pieceOfSet("My figure (2)");
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  const sha256 = importedSha256(item);
+  const piece = `piece:s2.${sha256}`;
+  const rest = `piece:w-s2.${sha256}`;
+  select(piece);
+  editor.moveSelectionBy(20 * STUD, 0, 0);
+  select(rest);
+  editor.moveSelectionBy(0, 20 * STUD, 0);
+  editor.turnSelectedModelTo(1, 0);
+  const separated = placedRefs(editor);
+  const separatedList = listed();
+  const movedSet = separated.find(({ ref }) => ref === rest);
+  if (!movedSet) throw new Error("the rest of the set is missing");
+
+  select(piece);
+  const put = await putBack();
+  const restored = placedRefs(editor);
+  const restoredList = listed();
+  const undoLabel = editor.snapshot().history.undoLabel;
+  editor.undo(0);
+  const undone = placedRefs(editor);
+  editor.redo(0);
+  const redone = placedRefs(editor);
+
+  expect({
+    put,
+    refusal: editor.snapshot().selectionRefusal,
+    separated: separated.length,
+    separatedList,
+    restored,
+    restoredList,
+    undoLabel,
+    undone,
+    redone,
+  }).toEqual({
+    put: true,
+    refusal: null,
+    separated: 2,
+    separatedList: original,
+    restored: [{ ...movedSet, ref: item }],
+    restoredList: original,
+    undoLabel: "put back",
+    undone: separated,
+    redone: restored,
+  });
+
+  const whole = await catalog.load(catalog.itemRefId(item) ?? -1);
+  select(item);
+  editor.selectInAssembly(nodeNamed(catalog, whole, "my figure.ldr"));
+  const beforeDelete = JSON.stringify(placedRefs(editor));
+  editor.deleteSelection(0);
+  await placedChange(editor, beforeDelete);
+  const deleted = placedRefs(editor);
+  expect(deleted).toHaveLength(1);
+  expect(listed().parts).not.toEqual(original.parts);
+  select(deleted[0]?.ref ?? "");
+  expect(await putBack()).toBe(true);
+  expect({ placed: placedRefs(editor), listed: listed() }).toEqual({
+    placed: restored,
+    listed: original,
+  });
+}, 240_000);
+
+it("refuses to put a piece back while another model stands in its seat, and leaves both models where they are", async () => {
+  const { editor, item, place, pieceOfSet } = await placedSet(
+    MY_STATION_PLATFORM,
+    myStationPlatform(),
+  );
+  const [placed] = placedRefs(editor);
+  if (!placed) throw new Error("the set wasn't placed");
+  pieceOfSet("My figure (2)");
+  expect(await editor.takeOutSelected(0)).toBe(true);
+  const piece = `piece:s2.${importedSha256(item)}`;
+  const selectPiece = (): void => {
+    const copy = editor.placedCopies(new Set([piece]))[0];
+    if (!copy) throw new Error("the piece isn't placed");
+    editor.selectPlacements([copy.key]);
+  };
+  selectPiece();
+  editor.moveSelectionBy(20 * STUD, 0, 0);
+
+  const blocker = await importUserFile(
+    editor,
+    "my blocker.ldr",
+    new TextEncoder().encode("1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n"),
+  );
+  await place(blocker, placed.x + 30, placed.z + 10);
+  editor.chooseItem(null);
+  const before = placedRefs(editor);
+  expect(before.map(({ ref }) => ref)).toContain(blocker);
+
+  selectPiece();
+  const [choice] = editor.snapshot().selection?.putBack ?? [];
+  const put = await editor.putBackSelected(choice?.key ?? "", 0);
+  expect({
+    put,
+    refused: editor.snapshot().selectionRefusal !== null,
+    placed: placedRefs(editor),
+  }).toEqual({ put: false, refused: true, placed: before });
+});
+
 describe("a piece that something else depends on stays in its set", () => {
   it("refuses to take the worker out of a placed 7936-1 while a train stands on the set's track, naming the train, and leaves the world as it was", async () => {
     const { editor, container, pieceOfSet, train } = await levelCrossingWithACaboose();

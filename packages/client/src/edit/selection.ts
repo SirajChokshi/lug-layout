@@ -132,7 +132,13 @@ export interface SelectionLabelPatch {
   readonly owner?: number | null;
 }
 
+export interface PutBackView {
+  readonly key: string;
+  readonly label: string;
+}
+
 export interface SelectionView extends SelectionGrouping {
+  readonly putBack?: ReadonlyArray<PutBackView>;
   readonly primary: SelectionItemView;
   readonly members: ReadonlyArray<SelectionItemView>;
   readonly box: WorldBox;
