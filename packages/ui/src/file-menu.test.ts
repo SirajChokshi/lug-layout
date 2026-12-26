@@ -6,7 +6,9 @@ import {
   SHOWCASE,
   STARTER_WORLDS,
   type EditorSnapshot,
+  type IEditor,
 } from "@brr/client";
+import type { WorldVersionEntry } from "@brr/schema/world";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { Container } from "inversify";
@@ -256,3 +258,52 @@ it.each([
     });
   },
 );
+
+it("shows an unnamed version under the name it will be saved with once an older version is deleted", () => {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const versions: WorldVersionEntry[] = [2, 3].map((version) => ({
+    version,
+    name: `Version ${version}`,
+    savedAt: 0,
+  }));
+  const editor: IEditor = Object.create(container.get(EDITOR), {
+    versions: { value: versions },
+  });
+  const starters = container.get(STARTER_WORLDS);
+  const picker: ModelFilePicker = {
+    pickModels() {},
+    pickLayout() {},
+    pickBlueBrick() {},
+    pickClubFolder() {},
+  };
+  function Menu() {
+    const { run, elements } = useFileCommands(editor, editor.snapshot(), starters, picker);
+    return createElement(
+      Fragment,
+      null,
+      createElement("button", { onClick: () => run("world-versions") }, "Open versions"),
+      elements,
+    );
+  }
+
+  render(
+    createElement(
+      ConfirmationsContext.Provider,
+      { value: container.get(CONFIRMATIONS) },
+      createElement(Menu),
+      createElement(ConfirmHost),
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open versions" }));
+
+  expect(screen.getByLabelText("Save this layout as").getAttribute("placeholder")).toBe(
+    "Version 4",
+  );
+});
