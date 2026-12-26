@@ -776,7 +776,7 @@ Layouts reference catalog items by namespaced id and imported models by hash, an
 - **Document tables in the manifest.**
   - `layers`: the ordered layer table, drawn bottom to top, each with an integer `id` (0-65535), `name`, `kind` (`parts`, `notes` or `plan`), `visible`, `locked` and `opacity` (an integer percentage). Layer 0 is the base parts layer. It's always present and can be renamed, reordered, hidden or locked, but it can't be removed or change kind.
   - `groups`: groups as `{ id, name, parent? }`, listed in ascending id order. Parents must be listed and no group may nest inside itself.
-  - `contributors`: the roster as `{ id, name, color }`, with colours as lowercase `#rrggbb`.
+  - `contributors`: the roster as `{ id, name, color, inventory? }`, with colours as lowercase `#rrggbb` and an optional `inventory` of `{ name, csv, leftOut? }`: the Rebrickable collection CSV the builder brings, at most 1,000,000 characters, and the counted parts it couldn't list, each kept as `custom`, `unmatched`, `third-party` or `unloaded`. The inventories sum into the event budget that own vs buy compares a parts list with.
   - `plans`: the plan regions in the `.brrplan.zip` record shape, each on a `plan` layer, and `activePlan` as an index into them.
   - `event`: optional `title`, `author`, `club`, `event`, `venue`, `startDate`, `endDate` (calendar dates `YYYY-MM-DD`, and an end needs a start no later than it) and `comment`.
   - `underlay`: an optional floor-plan image (B4.3), described below.
