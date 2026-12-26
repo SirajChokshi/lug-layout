@@ -42,8 +42,11 @@ it.each([
   expect(text).toBe("0 Brick 2 x 4\n");
 });
 
-function listing(files: ReadonlyArray<string>): ILibraryListing {
-  return { read: async () => ({ source: SOURCE, files: new Set(files) }) };
+function listing(
+  files: ReadonlyArray<string>,
+  texts: ReadonlyMap<string, string> = new Map(),
+): ILibraryListing {
+  return { read: async () => ({ source: SOURCE, files: new Set(files), texts }) };
 }
 
 function libraryPathOf(url: string): string {
@@ -115,6 +118,14 @@ it("takes a listed file the mirror doesn't serve as the library failing, and a l
       outcome(new LdrawMirror(SOURCE, answering(200), undefined, unreadable)),
     ]),
   ).toEqual(["unserved 3001.dat", "unserved 3001.dat", "unanswered 3001.dat"]);
+});
+
+it("reads a file the listing ships without asking the library, so it opens while the library is down", async () => {
+  const shipped = listing(["p/stud.dat", "parts/3001.dat"], new Map([["p/stud.dat", "0 Stud\n"]]));
+  const mirror = new LdrawMirror(SOURCE, answering(503), undefined, shipped);
+
+  expect(await mirror.file("p/stud.dat")).toBe("0 Stud\n");
+  expect(await outcome(mirror)).toBe("unserved 3001.dat");
 });
 
 it("reads a library file it has kept without asking the library again, by its commit, and never keeps a failed read", async () => {

@@ -6,7 +6,7 @@ import type { WheelInput } from "../camera/editor-camera.ts";
 import { safeInsets, type ScreenRect } from "../camera/safe-insets.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
-import { EDITOR_CAMERA, INPUT_CONTROLLER, PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
+import { EDITOR, EDITOR_CAMERA, INPUT_CONTROLLER, PLAN_SERVICE, TABLE_GROUND } from "../tokens.ts";
 
 const useTestEngine = await preloadedLayoutEngine();
 
@@ -27,8 +27,10 @@ const WIDE_LAYOUT_PANELS: ReadonlyArray<ScreenRect> = [
   { left: 272, top: 812, right: 1_280, bottom: 878 },
   { left: 0, top: 878, right: 1_600, bottom: 900 },
 ];
+const FRAMES_PER_KEY_REPEAT = 2;
+const HELD_KEY_REPEATS = 200;
 const SKIRT_DROP_LDU = 4 * PLATE_LDU;
-const PAST_TABLE_Z = -2 * CHUNK_LDU;
+const PAST_TABLE_Z = -EMPTY_WORLD_TABLE_HALF_LDU - EMPTY_WORLD_TABLE_HALF_LDU / 4;
 const FAR_SAVED_DISTANCE_LDU = 200_000;
 const DRAWN_TABLE_LDU = {
   minX: -8 * CHUNK_LDU,
@@ -85,14 +87,73 @@ function services(viewport = { widthPx: WIDTH_PX, heightPx: HEIGHT_PX }) {
     input.wheel(event);
     settle();
   };
-  return { camera, ndcOf, scroll, settle, plans: container.get(PLAN_SERVICE) };
+  const holdKey = (id: "cursor-right", repeats: number, repeated: () => void) => {
+    for (let repeat = 0; repeat < repeats; repeat++) {
+      input.run(id, nowMs);
+      for (let frame = 0; frame < FRAMES_PER_KEY_REPEAT; frame++) camera.frame((nowMs += FRAME_MS));
+      repeated();
+    }
+  };
+  return {
+    camera,
+    editor: container.get(EDITOR),
+    ndcOf,
+    scroll,
+    holdKey,
+    settle,
+    plans: container.get(PLAN_SERVICE),
+    ground: container.get(TABLE_GROUND),
+  };
 }
 
 function onScreen([ndcX, ndcY]: readonly [number, number]): boolean {
   return Math.abs(ndcX) < 1 && Math.abs(ndcY) < 1;
 }
 
+it("keeps the keyboard cursor on screen all the while its arrow key is held", () => {
+  const { editor, ndcOf, holdKey } = services();
+  let shown = 0;
+  holdKey("cursor-right", HELD_KEY_REPEATS, () => {
+    const cursor = editor.snapshot().keyboardCursor;
+    if (cursor !== null && onScreen(ndcOf(cursor.x, TABLE_TOP_Y, cursor.z))) shown++;
+  });
+
+  expect(shown).toBe(HELD_KEY_REPEATS);
+});
+
 describe("the wheel over the display table", () => {
+  it.each([
+    { widthPx: WIDTH_PX, heightPx: HEIGHT_PX },
+    { widthPx: 1_024, heightPx: 768 },
+    { widthPx: 393, heightPx: 852 },
+  ])(
+    "opens an empty world with the whole empty table on screen at $widthPx × $heightPx",
+    (viewport) => {
+      const { camera, ndcOf, ground } = services(viewport);
+      camera.restoreView(null);
+      const reach = EMPTY_WORLD_TABLE_HALF_LDU * 3;
+      ground.holdEmpty([{ minX: 0, minZ: 0, maxX: 2 * reach, maxZ: reach }]);
+      const stage = ground.emptyWorldStage();
+      const corners = [stage.minX, stage.maxX].flatMap((x) =>
+        [stage.minZ, stage.maxZ].map((z) => onScreen(ndcOf(x, TABLE_TOP_Y, z))),
+      );
+      const kept = camera.storedView();
+      const reopened = services(
+        viewport.heightPx > viewport.widthPx ? WIDE_LAYOUT : { widthPx: 393, heightPx: 852 },
+      );
+      reopened.ground.holdEmpty([{ minX: 0, minZ: 0, maxX: 2 * reach, maxZ: reach }]);
+      reopened.camera.restoreView(kept);
+      const reopenedCorners = [stage.minX, stage.maxX].flatMap((x) =>
+        [stage.minZ, stage.maxZ].map((z) => onScreen(reopened.ndcOf(x, TABLE_TOP_Y, z))),
+      );
+      expect(stage.maxX).toBeGreaterThan(reach);
+      expect({ corners, reopenedCorners }).toEqual({
+        corners: [true, true, true, true],
+        reopenedCorners: [true, true, true, true],
+      });
+    },
+  );
+
   it("zooms toward the table top under the pointer, which stays where it was on screen, and straight in about the view target over the skirt or the floor past the table", () => {
     const top = services();
     const onTop = [

@@ -1,6 +1,7 @@
 import {
   MAIN_COLOR,
   UNCOUNTED_WHY_TEXT,
+  type IContributorRoster,
   colourLabel,
   partLabel,
   type BillOfMaterials,
@@ -8,11 +9,11 @@ import {
   type CatalogBom,
   type StickerFold,
   type IBomService,
-  type IContributorRoster,
   type IBomSource,
   type IPaletteThumbnails,
   type IPlanService,
   type IOwnedParts,
+  leftOutKey,
   type LeftOutLine,
   type PartNames,
   type PlacementRegion,
@@ -23,6 +24,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { useActivePlan, usePlanVersion } from "./use-plan-version.ts";
 import { BomTables } from "./bom-tables.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import { OwnVsBuy } from "./own-vs-buy.tsx";
 import { PartsListDownloads } from "./parts-list-downloads.tsx";
 import { PlanCheckRows, type CheckedRule } from "./plan-checks.tsx";
@@ -42,8 +44,8 @@ const PARTS_LIST_FLAGS: ReadonlyArray<CheckedRule> = ["trackMixedPower"];
 interface BomPanelProps {
   readonly service: IBomService;
   readonly ownedParts: IOwnedParts;
-  readonly source: IBomSource;
   readonly roster: IContributorRoster;
+  readonly source: IBomSource;
   readonly region?: PlacementRegion | null;
   readonly selectionLabel: string | null;
   readonly plans: IPlanService | null;
@@ -259,6 +261,7 @@ function planScopeKey(planId: string): string {
 
 interface LiveList {
   readonly scopeKey: string;
+  readonly world: number;
   readonly key: string;
   readonly bom: BillOfMaterials | null;
   readonly error: string | null;
@@ -266,6 +269,7 @@ interface LiveList {
 
 interface LiveView {
   readonly bom: BillOfMaterials | null;
+  readonly context: string;
   readonly error: string | null;
   readonly updating: boolean;
 }
@@ -276,22 +280,39 @@ function useLiveList(
   scope: BomScope | string,
   scopeKey: string,
   key: string,
+  world: number,
 ): LiveView {
   const [list, setList] = useState<LiveList | null>(null);
   useEffect(() => {
     if (typeof scope === "string") return;
     let current = true;
-    service.billOfMaterials(source, scope).then(
-      (bom) => current && setList({ scopeKey, key, bom, error: null }),
-      (error: unknown) => current && setList({ scopeKey, key, bom: null, error: String(error) }),
-    );
+    let frame = 0;
+    let timer = 0;
+    const refresh = (): void => {
+      if (!current) return;
+      service.billOfMaterials(source, scope).then(
+        (bom) => current && setList({ scopeKey, world, key, bom, error: null }),
+        (error: unknown) =>
+          current && setList({ scopeKey, world, key, bom: null, error: String(error) }),
+      );
+    };
+    frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(refresh, 0);
+    });
     return () => {
       current = false;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
     };
-  }, [service, source, scope, scopeKey, key]);
-  if (typeof scope === "string") return { bom: null, error: scope, updating: false };
+  }, [service, source, scope, scopeKey, key, world]);
+  if (typeof scope === "string") return { bom: null, context: "", error: scope, updating: false };
   const shown = list?.scopeKey === scopeKey ? list : null;
-  return { bom: shown?.bom ?? null, error: shown?.error ?? null, updating: shown?.key !== key };
+  return {
+    bom: shown?.bom ?? null,
+    context: shown ? `${shown.world} ${shown.scopeKey}` : "",
+    error: shown?.error ?? null,
+    updating: shown?.key !== key,
+  };
 }
 
 function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> }) {
@@ -320,11 +341,12 @@ function UnloadedLines({ lines }: { readonly lines: ReadonlyArray<UnloadedLine> 
 
 function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> }) {
   if (lines.length === 0) return null;
-  const one = lines.length === 1;
+  const pieces = lines.reduce((sum, line) => sum + line.quantity, 0);
+  const one = pieces === 1;
   return (
-    <details className="bom-unloaded bom-left-out" data-left-out={lines.length} open>
+    <details className="bom-unloaded bom-left-out" data-left-out={pieces} open>
       <summary className="plan-errors">
-        {integer.format(lines.length)} {one ? "layout piece" : "layout pieces"} left out
+        {integer.format(pieces)} {one ? "layout piece" : "layout pieces"} left out
       </summary>
       <p>
         {one ? "A piece" : "Pieces"} of an imported layout couldn't be placed where the file puts{" "}
@@ -333,8 +355,8 @@ function LeftOutLines({ lines }: { readonly lines: ReadonlyArray<LeftOutLine> })
       </p>
       <ul>
         {lines.map((line) => (
-          <li key={`${line.layout}-${line.name}-${line.reason}`} data-piece={line.name}>
-            {line.name} from {line.layout}: {line.reason}
+          <li key={leftOutKey(line)} data-piece={line.name}>
+            {integer.format(line.quantity)}× {line.name} from {line.layout}: {line.reason}
           </li>
         ))}
       </ul>
@@ -365,7 +387,10 @@ function UnmappedLines({
       </summary>
       <ul>
         {catalog.unmapped.map((line) => (
-          <li key={`${line.part}-${line.ldrawColor}`} data-part={line.part}>
+          <li
+            key={`${line.part}-${line.ldrawColor}-${line.expandedFrom ?? ""}`}
+            data-part={line.part}
+          >
             {line.quantity}× {partLabel(names, line.part)},{" "}
             {unmappedColourLabel(names, line.ldrawColor)}{" "}
             <span className="bom-meta">
@@ -395,8 +420,8 @@ function glanceText(bom: BillOfMaterials | null, error: string | null, updating:
 export function BomPanel({
   service,
   ownedParts,
-  source,
   roster,
+  source,
   region,
   selectionLabel,
   plans,
@@ -409,7 +434,9 @@ export function BomPanel({
   const offersBuilders = builders.length > 0;
   const [chosenKind, setScopeKind] = useState<PanelScope>(region ? "region" : "world");
   const scopeKind =
-    (chosenKind === "plan" && !plan) || (chosenKind === "builders" && !offersBuilders)
+    (chosenKind === "plan" && !plan) ||
+    (chosenKind === "selection" && selectionLabel === null) ||
+    (chosenKind === "builders" && !offersBuilders)
       ? "world"
       : chosenKind;
   const world = source.bomWorld();
@@ -427,13 +454,20 @@ export function BomPanel({
   const planVersion = usePlanVersion(plans);
   const scopeKey = scopeKeyOf(scopeKind, draft, plan, selectionLabel, builder);
   const revision = `${source.bomRevision(byBuilder ? "builder" : scopeKind)} ${byBuilder ? `${planVersion} ${builders.map((found) => `${found.id}:${found.name}`).join(",")}` : ""}`;
-  const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0}`;
+  const key = `${scopeKey} ${revision} ${scopeKind === "plan" ? planVersion : 0} ${source.exportName()}`;
   const planId = plan?.id ?? null;
   const scope = useMemo(
     () => scopeOf(scopeKind, draft, planId, builder),
     [scopeKind, draft, planId, builder],
   );
-  const { bom, error, updating } = useLiveList(service, source, scope, scopeKey, key);
+  const { bom, context, error, updating } = useLiveList(
+    service,
+    source,
+    scope,
+    scopeKey,
+    key,
+    world,
+  );
   const [chosenOpen, setChosenOpen] = useState<boolean | null>(null);
   const open = chosenOpen ?? defaultOpen;
 
@@ -446,22 +480,22 @@ export function BomPanel({
       data-scope={scopeKey}
       data-members={overview ? "overview" : "none"}
     >
-      <details
+      <InspectorSection
+        title="Parts list"
         className="bom-fold"
-        open={open}
-        onToggle={(event) => {
-          const shown = event.currentTarget.open;
-          if (shown !== open) setChosenOpen(shown);
-        }}
-      >
-        <summary>
-          <h2>Parts list</h2>
+        aria-label={undefined}
+        glance={
           <span className="bom-glance" data-parts-glance={bom?.parts ?? ""}>
             {overview
               ? counted(builders.length, "builder", "builders")
               : glanceText(bom, error, updating)}
           </span>
-        </summary>
+        }
+        open={open}
+        onOpenChange={(shown) => {
+          if (shown !== open) setChosenOpen(shown);
+        }}
+      >
         <div className="bom-controls" role="radiogroup" aria-label="Count parts in">
           <label>
             <input
@@ -555,7 +589,7 @@ export function BomPanel({
         )}
         {byBuilder && builder === null && (
           <p className="bom-note">
-            Laid track and trains have no owner yet, so they are listed here with every model and
+            Trains have no owner yet, so they are listed here with every model, laid track piece and
             table nobody owns.
           </p>
         )}
@@ -738,9 +772,16 @@ export function BomPanel({
           </>
         )}
         {!byBuilder && (
-          <OwnVsBuy service={service} ownedParts={ownedParts} bom={bom} stem={bom?.name ?? ""} />
+          <OwnVsBuy
+            service={service}
+            ownedParts={ownedParts}
+            roster={roster}
+            bom={bom}
+            context={context}
+            stem={bom?.name ?? ""}
+          />
         )}
-      </details>
+      </InspectorSection>
     </section>
   );
 }

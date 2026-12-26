@@ -45,16 +45,41 @@ pub struct ClosureEnds {
     pub goal_owner: i32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Algebraic {
     pub run: Option<Vec<u8>>,
     pub fewest_pieces: f64,
     pub within_turns: Vec<Vec<u8>>,
+    pub arc_left_ldu: f64,
+}
+
+const BUDGET_SLACK_PIECES: f64 = 2.0;
+
+impl Default for Algebraic {
+    fn default() -> Self {
+        Algebraic {
+            run: None,
+            fewest_pieces: 0.0,
+            within_turns: Vec::new(),
+            arc_left_ldu: f64::INFINITY,
+        }
+    }
 }
 
 impl Algebraic {
     fn leaves_room_to_search(&self) -> bool {
         self.fewest_pieces != f64::INFINITY
+    }
+
+    fn piece_budget(&self, kit: &KitFrames) -> f64 {
+        if self.arc_left_ldu == f64::INFINITY {
+            return f64::INFINITY;
+        }
+        (self.arc_left_ldu.max(0.0) / kit.min_length_ldu).ceil() + BUDGET_SLACK_PIECES
+    }
+
+    fn within_budget(&self, kit: &KitFrames, moves: &[u8]) -> bool {
+        moves.len() as f64 <= self.piece_budget(kit)
     }
 }
 
@@ -127,6 +152,7 @@ struct Site<'a> {
     answers: &'a FxHashMap<SupportQuery, bool>,
     clears: Option<&'a FxHashMap<ClearQuery, bool>>,
     skipped: RefCell<Vec<i32>>,
+    piece_budget: f64,
 }
 
 impl Site<'_> {
@@ -441,7 +467,7 @@ struct Search {
     nodes: Vec<Node>,
     links: Vec<Link>,
     open: NodeHeap,
-    best: FxHashMap<Key, f64>,
+    best: FxHashMap<Key, Vec<(Option<u8>, f64)>>,
     final_x: f64,
     final_z: f64,
     lower_bound: f64,
@@ -451,6 +477,7 @@ struct Search {
     current: Option<u32>,
     next_frame: usize,
     saw_blocked_join: bool,
+    one_per_spot: bool,
 }
 
 enum SearchEnd {
@@ -477,6 +504,7 @@ impl Search {
             current: None,
             next_frame: 0,
             saw_blocked_join: false,
+            one_per_spot: false,
         };
         search.build_table(site);
         let root_key = key_of(&ORIGIN, site.ends.start_heading);
@@ -492,14 +520,15 @@ impl Search {
                 frame: None,
             },
         );
-        search.piece_cap = (root.priority / PIECE_COST).floor() + DETOUR_PIECES;
+        search.piece_cap =
+            ((root.priority / PIECE_COST).floor() + DETOUR_PIECES).min(site.piece_budget);
         search.nodes.push(root);
         search.links.push(Link {
             parent: None,
             laid_box: [0.0; 4],
         });
         search.open.push(0, root.priority);
-        search.best.insert(root_key, 0.0);
+        search.reached(root_key, None, 0.0);
         search
     }
 
@@ -653,7 +682,7 @@ impl Search {
                         return Ok(Some(SearchEnd::Found(self.run_of(current))));
                     }
                     let key = key_of(&node.coefficients, node.heading);
-                    if self.best.get(&key).copied().unwrap_or(-1.0) < node.cost {
+                    if self.outranked(&key, node.frame, node.cost, false) {
                         self.expanded += 1;
                         continue;
                     }
@@ -668,6 +697,24 @@ impl Search {
         }
     }
 
+    fn outranked(&self, key: &Key, frame: Option<u8>, cost: f64, ties: bool) -> bool {
+        self.best.get(key).is_some_and(|reached| {
+            reached.iter().any(|&(ending, seen)| {
+                if self.one_per_spot || ending == frame {
+                    seen < cost || (ties && seen == cost)
+                } else {
+                    seen + SEGMENT_COST <= cost
+                }
+            })
+        })
+    }
+
+    fn reached(&mut self, key: Key, frame: Option<u8>, cost: f64) {
+        let reached = self.best.entry(key).or_default();
+        reached.retain(|&(ending, _)| !self.one_per_spot && ending != frame);
+        reached.push((frame, cost));
+    }
+
     fn expand(&mut self, site: &Site<'_>, current: u32) -> Result<(), Halt> {
         let node = self.nodes[current as usize];
         for frame in self.next_frame..site.kit.frames.len() {
@@ -680,17 +727,16 @@ impl Search {
             let mut coefficients = node.coefficients;
             add_rotated(&piece.delta, node.heading as i32, &mut coefficients, 1.0);
             let heading = normalize_heading(node.heading as i32 + piece.turn);
-            let segment = if node.frame == Some(frame as u8) {
+            let ending = Some(frame as u8);
+            let segment = if node.frame == ending {
                 0.0
             } else {
                 SEGMENT_COST
             };
             let cost = node.cost + PIECE_COST + piece.length_ldu + segment;
             let key = key_of(&coefficients, heading);
-            if let Some(&seen) = self.best.get(&key) {
-                if seen <= cost {
-                    continue;
-                }
+            if self.outranked(&key, ending, cost, true) {
+                continue;
             }
             let last = site.is_final(&coefficients, heading);
             if self.piece_blocked(site, &node, frame, last)? {
@@ -708,13 +754,13 @@ impl Search {
                     pieces,
                     cost,
                     parent: Some(current),
-                    frame: Some(frame as u8),
+                    frame: ending,
                 },
             );
             if child.priority >= self.ceiling {
                 continue;
             }
-            self.best.insert(key, cost);
+            self.reached(key, ending, cost);
             let index = self.nodes.len() as u32;
             let priority = child.priority;
             let laid = &piece.boxes[node.heading];
@@ -863,6 +909,7 @@ impl ClearClosure {
             answers: &self.answers,
             clears: self.clears.as_ref(),
             skipped: RefCell::default(),
+            piece_budget: self.algebraic.piece_budget(kit),
         };
         let phase = std::mem::replace(&mut self.phase, Phase::Done(Outcome::Limit));
         let (phase, step) = match phase {
@@ -933,6 +980,11 @@ fn search_step(
             (Phase::Done(outcome.clone()), Step::Done(outcome))
         }
         Ok(None) => (Phase::Searching(prepared, search), Step::Pending),
+        Ok(Some(SearchEnd::Limit)) if !search.one_per_spot => {
+            let mut fallback = Box::new(Search::new(site, search.lower_bound, search.ceiling));
+            fallback.one_per_spot = true;
+            search_step(site, prepared, fallback, budget, expanded)
+        }
         Ok(Some(end)) => {
             let outcome = finish(prepared, search.saw_blocked_join, end);
             (Phase::Done(outcome.clone()), Step::Done(outcome))
@@ -962,7 +1014,7 @@ fn cheapest_first(site: &Site<'_>, runs: &[Vec<u8>]) -> Vec<Candidate> {
             cost: site.cost_of(moves),
         })
         .collect();
-    candidates.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+    brick_math::sort_by(&mut candidates, |a, b| a.cost.total_cmp(&b.cost));
     candidates
 }
 
@@ -982,7 +1034,11 @@ fn prepare(
         }
         match preparing.stage {
             Stage::Run => {
-                if let Some(run) = &algebraic.run {
+                if let Some(run) = algebraic
+                    .run
+                    .as_ref()
+                    .filter(|run| algebraic.within_budget(site.kit, run))
+                {
                     preparing.blocker = site.first_blocker(run)?;
                     spend(budget, run.len());
                     if preparing.blocker == NO_OBSTACLE {
@@ -999,6 +1055,9 @@ fn prepare(
                 }
                 preparing.saw_blocked_join = algebraic.run.is_some();
                 preparing.candidates = cheapest_first(site, &algebraic.within_turns);
+                preparing
+                    .candidates
+                    .retain(|candidate| algebraic.within_budget(site.kit, &candidate.moves));
                 preparing.stage = Stage::Candidates;
             }
             Stage::Candidates => {
@@ -1033,4 +1092,91 @@ fn prepared(algebraic: &Algebraic, preparing: &mut Preparing) -> Prepare {
         saw_blocked_join: preparing.saw_blocked_join,
         incumbent,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::Frame;
+
+    const STRAIGHT_STUDS: f64 = 16.0;
+    const STRAIGHT_LDU: f64 = 320.0;
+
+    fn straight_kit() -> KitFrames {
+        let outline = vec![
+            0.0,
+            -10.0,
+            STRAIGHT_LDU,
+            -10.0,
+            STRAIGHT_LDU,
+            10.0,
+            0.0,
+            10.0,
+        ];
+        let mut delta = [0.0; COEFFICIENTS];
+        delta[0] = STRAIGHT_STUDS;
+        let frame = Frame::new(
+            delta,
+            0,
+            STRAIGHT_LDU,
+            [[0.0, -10.0, STRAIGHT_LDU, 10.0]; HEADINGS],
+            vec![outline; HEADINGS],
+        );
+        let mut basis_x = [0.0; COEFFICIENTS];
+        let mut basis_z = [0.0; COEFFICIENTS];
+        basis_x[0] = 1.0;
+        basis_z[4] = 1.0;
+        KitFrames {
+            frames: vec![frame],
+            max_step_ldu: STRAIGHT_LDU,
+            min_length_ldu: STRAIGHT_LDU,
+            basis_x,
+            basis_z,
+        }
+    }
+
+    fn close(arc_left_ldu: f64, straights: f64) -> Outcome {
+        let kit = straight_kit();
+        let mut final_coefficients = [0.0; COEFFICIENTS];
+        final_coefficients[0] = STRAIGHT_STUDS * straights;
+        let ends = ClosureEnds {
+            start_heading: 0,
+            origin_x: 0.0,
+            origin_z: 0.0,
+            final_coefficients,
+            final_heading: 0,
+            start_owner: NO_OBSTACLE,
+            goal_owner: NO_OBSTACLE,
+        };
+        let algebraic = Algebraic {
+            run: None,
+            fewest_pieces: 0.0,
+            within_turns: Vec::new(),
+            arc_left_ldu,
+        };
+        let mut closure = ClearClosure::new(ends, algebraic);
+        let clearance = Clearance::default();
+        let tops = Clearance::default();
+        let mut budget = u32::MAX;
+        match closure.advance(&kit, &clearance, &tops, &mut budget) {
+            Step::Done(outcome) => outcome,
+            Step::NeedSupport(_) | Step::NeedClearing(_) | Step::Pending => {
+                panic!("an open closure settles at once")
+            }
+        }
+    }
+
+    #[test]
+    fn a_closure_of_exactly_the_budget_is_laid_and_one_piece_more_is_not() {
+        let three_piece_budget = STRAIGHT_LDU;
+        assert_eq!(
+            close(three_piece_budget, 3.0),
+            Outcome::Exact(vec![0, 0, 0])
+        );
+        assert_eq!(
+            close(three_piece_budget, 4.0),
+            Outcome::Blocked(NO_OBSTACLE)
+        );
+        assert_eq!(close(f64::INFINITY, 4.0), Outcome::Exact(vec![0, 0, 0, 0]));
+    }
 }

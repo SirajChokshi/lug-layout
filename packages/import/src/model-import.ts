@@ -59,11 +59,15 @@ import {
   type KeptAuthored,
   type LibraryBakePart,
   type MalformedFinding,
+  type ModelErratum,
+  type PierScreen,
+  type PinnedOmrErrataFile,
   type PrimitiveConnectorTable,
   type RecordedIdentification,
   type SectionVocabulary,
   type ShadowPatchManifest,
 } from "@brr/schema/bundle";
+import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import type { PieceSeat } from "@brr/schema/world";
 import { MODEL_ROOT, type SubmodelInstances } from "@brr/domain";
 import { CORE_REASON, reasonFor, type Reason } from "@brr/schema/outcome";
@@ -78,6 +82,8 @@ import { bakeFaces, type BakeFaces } from "./bake-faces.ts";
 import {
   importedTrack,
   libraryReference,
+  pairedRailsOf,
+  type PairedRails,
   NO_IMPORTED_TRACK,
   placedLibraryReport,
   trackReport,
@@ -88,6 +94,14 @@ import {
   type TrackPartReport,
 } from "./import-track.ts";
 import type { RecordStats } from "./verified-files.ts";
+import {
+  importedPierCourses,
+  libraryPartReference,
+  NO_PIER_COURSES,
+  type ImportedPierCourses,
+  type PierCandidate,
+} from "./import-piers.ts";
+import { correctedPinnedOmr, withoutByteOrderMark } from "./omr-errata.ts";
 
 export interface ImportJob {
   readonly fileName: string;
@@ -108,6 +122,8 @@ export interface ImportJob {
   readonly track: ImportTrackInputs | null;
   readonly piece?: ModelPiece;
   readonly recordedIdentification?: RecordedIdentification;
+  readonly omrErrata?: PinnedOmrErrataFile | null;
+  readonly sourceSha256?: string;
 }
 
 function recordedOf({ recordedIdentification }: Pick<ImportJob, "recordedIdentification">): {
@@ -254,6 +270,7 @@ export interface ImportReport {
   readonly bakeRounds: number;
   readonly bakeIssue: Reason | null;
   readonly vehicleIssue: string | null;
+  readonly omrErrata?: ReadonlyArray<ModelErratum>;
   readonly bakeHelpersFailed: number;
   readonly bakeShards: number;
   readonly bakeShardsFromCache: number;
@@ -328,11 +345,13 @@ export interface ImportResult {
   readonly fileColors: ReadonlyArray<FileColor>;
   readonly matrices: Float32Array;
   readonly partTransforms: Float64Array;
+  readonly shape: string | null;
   readonly submodels: ImportedSubmodels;
   readonly compiled: ReadonlyArray<CompiledGlb>;
   readonly connectors: ReadonlyArray<PartConnectors | null>;
   readonly bake: ModelBake | null;
   readonly track: ImportedTrack;
+  readonly pierCourses?: ImportedPierCourses;
   readonly lsynth: ReadonlyArray<LsynthElementLine>;
   readonly studio?: StudioReport;
 }
@@ -361,6 +380,53 @@ function refusedRecords(
 function loadedConnectors(loads: ReadonlyArray<ConnectorLoad>): Array<PartConnectors | null> {
   return loads.map((load) => (load.kind === "loaded" ? load.connectors : null));
 }
+
+function pierScreen({
+  count,
+  gender,
+  caps,
+  slide,
+  group,
+  origin,
+  axis,
+  sectionStart,
+  sectionCount,
+  sectionCode,
+  sectionSize,
+  sectionLength,
+  unreadable,
+}: PartConnectors): PierScreen {
+  return {
+    unreadable: unreadable.length > 0,
+    faces: Array.from({ length: count }, (_, face) => {
+      const along = axis[face] ?? FREE_AXIS;
+      const start = sectionStart[face] ?? 0;
+      return {
+        gender: gender[face] ?? 0,
+        origin:
+          along === FREE_AXIS
+            ? null
+            : [
+                origin[face * VECTOR_FLOATS] ?? 0,
+                origin[face * VECTOR_FLOATS + 1] ?? 0,
+                origin[face * VECTOR_FLOATS + 2] ?? 0,
+              ],
+        direction: along === FREE_AXIS ? null : along,
+        caps: caps[face] ?? 0,
+        slide: (slide[face] ?? 0) !== 0,
+        group: (group[face] ?? "") === "" ? null : (group[face] ?? null),
+        sections: Array.from(
+          { length: sectionCount[face] ?? 0 },
+          (_unused, section): [number, number, number] => [
+            sectionCode[start + section] ?? 0,
+            sectionSize[start + section] ?? 0,
+            sectionLength[start + section] ?? 0,
+          ],
+        ),
+      };
+    }),
+  };
+}
 const NOTHING_INFERRED: ReadonlyArray<string> = [];
 const RESOLVER_DIRECTORIES: ReadonlyArray<string> = ["p/8/", "parts/", "p/"];
 const NOTHING_PROBED: Probe = { found: new Map(), absent: [] };
@@ -371,6 +437,8 @@ const HELPER_DEADLINE_PER_PRIMARY_MS = 4;
 const HELPER_DEADLINE_SLACK_MS = 5_000;
 export const FETCH_CONCURRENCY = 16;
 const MATRIX_FLOATS = 12;
+const VECTOR_FLOATS = 3;
+const FREE_AXIS = COMPILER_WIRE.free.axis;
 const MATRIX_TRANSLATION_X = 3;
 const MATRIX_TRANSLATION_Z = 11;
 const UNCACHED_GLYPH: CachedGlyph = { glyph: null, keep: async () => undefined };
@@ -438,6 +506,11 @@ function joinedShards(
   };
 }
 
+function withPartsByFileName(outcome: BakeOutcome): BakeOutcome {
+  if (outcome.status !== "baked" || outcome.vehicleIssue === null) return outcome;
+  return { ...outcome, vehicleIssue: withoutReservedPaths(outcome.vehicleIssue) };
+}
+
 function placementBake(baked: BakedModel): PlacementBake {
   return {
     lattice: baked.lattice,
@@ -445,6 +518,7 @@ function placementBake(baked: BakedModel): PlacementBake {
     latticeIssue: baked.latticeIssue,
     latticeReason: baked.latticeReason,
     seatRefusals: baked.seatRefusals,
+    offGridInstances: baked.offGridInstances ?? [],
     cells: baked.cells,
     vehicles: baked.vehicles,
     vehicleIssue: baked.vehicleIssue,
@@ -459,6 +533,18 @@ function trackPoseParts(track: ImportTrackInputs | null): ReadonlyArray<string> 
       ...track.placedBy.map(({ part }) => libraryReference(part)),
     ]),
   ];
+}
+
+function ownTrackReferences(track: ImportedTrack, custom: CustomPass): ReadonlyArray<string> {
+  const tracked = new Set([
+    ...track.pieces.map(({ part }) => part),
+    ...track.placed.map(({ partId }) => partId),
+  ]);
+  return custom.parts.flatMap((part) =>
+    "partId" in part && tracked.has(part.partId)
+      ? [part.reference, custom.renames.get(part.reference) ?? part.reference]
+      : [],
+  );
 }
 
 export function bundlePartId(reference: string): string {
@@ -643,6 +729,7 @@ interface CustomPass {
   readonly parts: ReadonlyArray<PartResolution>;
   readonly compiled: ReadonlyMap<string, CustomCompiled>;
   readonly paths: ReadonlyMap<string, string>;
+  readonly closures: ReadonlyMap<string, CustomClosure>;
   readonly bakeSource: string;
   readonly renames: ReadonlyMap<string, string>;
   readonly unofficialAllowlist: ReadonlyArray<string>;
@@ -829,6 +916,7 @@ export class CompiledWheelsets {
 }
 
 export class ModelImportEngine {
+  private modelTrackSerial = 0;
   constructor(
     private readonly compiler: BrickCompiler,
     private readonly mirror: LdrawMirror,
@@ -843,22 +931,29 @@ export class ModelImportEngine {
   ) {}
 
   async importText(
-    job: ImportJob,
+    source: ImportJob,
     onPlaced: PlacementListener = IGNORE_PLACEMENT,
     customFiles: ReadonlyArray<CustomSource> = [],
     onBundleParts: BundlePartsListener = IGNORE_BUNDLE_PARTS,
   ): Promise<ImportResult> {
+    const corrected = await correctedPinnedOmr(
+      source.text,
+      source.omrErrata ?? null,
+      source.sourceSha256,
+    );
+    const job = { ...source, text: corrected?.text ?? withoutByteOrderMark(source.text) };
     const started = this.now();
     const spent = new TimeSpent(this.now);
     const donors = job.flexibleDonors ?? null;
     this.compiler.useFlexibleDonors(donors);
     for (const helper of this.helpers) helper.useFlexibleDonors?.(donors);
-    const identification = {
+    const catalogTrack = trackPoseParts(job.track);
+    const identifying = (authoredPoseParts: ReadonlyArray<string>) => ({
       omrAuthoringIdentification: true,
-      authoredPoseParts: trackPoseParts(job.track),
+      authoredPoseParts,
       ...recordedOf(job),
-    };
-    const read = this.compiler.readModel(job.text, identification);
+    });
+    const listed = this.compiler.readModel(job.text, identifying(catalogTrack));
     const readAt = this.now();
     const library: ImportLibrary = {
       key: libraryKey(job.source),
@@ -866,8 +961,8 @@ export class ModelImportEngine {
       absent: new Set(),
     };
     const bundleIds = new Set(job.bundlePartIds);
-    const officialOf = new Map(read.inlineParts.map((part) => [part.inline, part.official]));
-    const officials = new Set(read.parts.map((key) => officialOf.get(key) ?? key));
+    const officialOf = new Map(listed.inlineParts.map((part) => [part.inline, part.official]));
+    const officials = new Set(listed.parts.map((key) => officialOf.get(key) ?? key));
     const officialIds = [...officials].map(bundlePartId);
     for (const id of officialIds) this.connectors.read(id).catch(() => undefined);
     const pinned = await spent.during("recordFetchMs", () => this.pinnedParts(job, officials));
@@ -877,20 +972,25 @@ export class ModelImportEngine {
       job,
       library,
       outside,
-      read.inlineParts,
+      listed.inlineParts,
       pinned,
       spent,
     );
     const resolvedAt = this.now();
-    const counts = instanceCounts(read);
-    const resolved = read.parts.map((key, index) => {
+    const counts = instanceCounts(listed);
+    const resolved = listed.parts.map((key, index) => {
       const official = officialOf.get(key);
       const instances = counts[index] ?? 0;
       return official === undefined
         ? officialResolution({ reference: key, official: key, instances }, bundleIds, outcomes)
         : inlineResolution({ reference: key, official, instances }, bundleIds, outcomes);
     });
-    const custom = await this.compileCustom(job, library, read, resolved, customFiles, spent);
+    const custom = await this.compileCustom(job, library, listed, resolved, customFiles, spent);
+    const track = await this.deriveTrack(job, library, custom, spent);
+    const ownTrack = ownTrackReferences(track, custom);
+    const authoredPoseParts = [...catalogTrack, ...ownTrack];
+    const identification = identifying(authoredPoseParts);
+    const read = ownTrack.length === 0 ? listed : this.compiler.readModel(job.text, identification);
     const assembled = assemble(job, read, custom.parts, outcomes, custom);
     const piece = pieceMask(job, assembled.result.instanceCount);
     const baking = pieceBake(job, assembled.drawn, assembled.result.partIndex, piece);
@@ -927,12 +1027,18 @@ export class ModelImportEngine {
             this.compiler.readModel(job.text, { ...identification, keptAuthored }),
             assembled.drawn,
           );
+    const deriving: { piers: Promise<ImportedPierCourses> | null } = { piers: null };
+    const pierPromise = () =>
+      (deriving.piers ??= loading.then((loads) =>
+        this.derivePiers(job, library, custom, assembled.result, loads, recordFiles, spent),
+      ));
     const announce = async (placement: BakedModel): Promise<void> => {
       const loads = await loading.catch(() => null);
       if (loads === null) return;
       const { report, ...shape } = assembled.result;
       onPlaced({
         ...narrowed(seatedShape(keptPositions(shape, placement.keptAuthored), placement), piece),
+        pierCourses: NO_PIER_COURSES,
         lsynth,
         sections: report.sections,
         fileInstanceCount: report.instanceCount,
@@ -946,23 +1052,34 @@ export class ModelImportEngine {
       library,
       { mask: baking.mask, piece: baking.piece, faces },
       recordFiles,
-      custom,
+      { ...custom, authoredPoseParts },
       spent,
       announce,
     );
     const loads = await loading;
     const connectors = loadedConnectors(loads);
-    const track = await this.deriveTrack(job, library, custom, spent);
+    const pierCourses = await pierPromise();
     const bakedAt = this.now();
     const placedAt = baked.placedAt ?? bakedAt;
+    const seated = narrowed(
+      seatedShape(keptPositions(assembled.result, baked.keptAuthored), baked.bake),
+      piece,
+    );
+    const paired = await this.looseRailPairs(
+      job,
+      library,
+      custom,
+      track,
+      seated,
+      baked.bake?.lattice?.seatOffset ?? [0, 0],
+      spent,
+    );
     return {
-      ...narrowed(
-        seatedShape(keptPositions(assembled.result, baked.keptAuthored), baked.bake),
-        piece,
-      ),
+      ...seated,
       connectors,
       bake: baked.bake,
-      track,
+      track: paired.length === 0 ? track : { ...track, paired },
+      pierCourses,
       lsynth,
       report: {
         ...assembled.result.report,
@@ -973,6 +1090,7 @@ export class ModelImportEngine {
         bakeRounds: baked.rounds,
         bakeIssue: baked.issue,
         vehicleIssue: baked.bake?.vehicleIssue ?? null,
+        ...(corrected === null ? {} : { omrErrata: corrected.errata }),
         bakeHelpersFailed: baked.helpersFailed,
         bakeShards: baked.shards,
         bakeShardsFromCache: baked.shardsFromCache,
@@ -1000,6 +1118,95 @@ export class ModelImportEngine {
         },
       },
     };
+  }
+
+  private async derivePiers(
+    job: ImportJob,
+    library: ImportLibrary,
+    custom: CustomPass,
+    shape: Pick<ImportResult, "partIds" | "partIndex" | "ldrawColor" | "instanceCount">,
+    loads: ReadonlyArray<ConnectorLoad>,
+    records: RecordFiles | null,
+    spent: TimeSpent,
+  ): Promise<ImportedPierCourses> {
+    const known = job.track?.pierCourses;
+    if (known === undefined || job.primitives === null) return NO_PIER_COURSES;
+    const knownParts = new Set([...known.courses, ...known.caps].map((course) => course.part));
+    const colors = new Map<string, Set<number>>();
+    for (let i = 0; i < shape.instanceCount; i++) {
+      const partId = shape.partIds[shape.partIndex[i] ?? -1];
+      if (partId === undefined) continue;
+      const used = colors.get(partId) ?? new Set<number>();
+      const color = shape.ldrawColor[i] ?? 0;
+      if (color !== MAIN_COLOR) used.add(color);
+      colors.set(partId, used);
+    }
+    const candidates = new Map<string, PierCandidate>();
+    for (const part of custom.parts) {
+      if (part.kind !== "bundle" && part.kind !== "custom" && part.kind !== "compiled") continue;
+      if (knownParts.has(part.partId)) continue;
+      const used = colors.get(part.partId);
+      if (used === undefined) continue;
+      const reference =
+        part.kind === "custom" ? custom.paths.get(part.partId) : libraryPartReference(part.partId);
+      if (reference === undefined || reference === null) continue;
+      const closure = part.kind === "custom" ? custom.closures.get(part.partId) : undefined;
+      candidates.set(part.partId, {
+        id: part.partId,
+        reference,
+        colors: [...used].toSorted((a, b) => a - b),
+        embedded: closure ? [...closure.files].map(([name, text]) => ({ name, text })) : [],
+      });
+    }
+    const bundled = new Set(job.bundlePartIds);
+    const learnedKnown = [...known.courses, ...known.caps].filter(
+      (course) => !bundled.has(course.part),
+    ).length;
+    if (candidates.size === 0 && learnedKnown < 2) return NO_PIER_COURSES;
+    const screens = new Map<string, PierScreen>();
+    shape.partIds.forEach((partId, index) => {
+      const load = loads[index];
+      if (load?.kind === "loaded" && candidates.has(partId)) {
+        screens.set(partId, pierScreen(load.connectors));
+      }
+    });
+    const unscreened = [...candidates.values()].filter((candidate) => !screens.has(candidate.id));
+    const inference =
+      unscreened.length === 0 ? NOT_INFERRED : await this.connectorInference(job, spent);
+    if (inference.kind !== "inferred") {
+      for (const candidate of unscreened) candidates.delete(candidate.id);
+      if (candidates.size === 0 && learnedKnown < 2) return NO_PIER_COURSES;
+    }
+    const query = {
+      op: "pier-courses" as const,
+      parts: [...candidates.values()].map(({ id, reference }) => {
+        const screen = screens.get(id);
+        return screen === undefined ? { id, reference } : { id, reference, screen };
+      }),
+      known: { courses: [...known.courses], caps: [...known.caps] },
+      studPrimitives: [...job.studPrimitives],
+      unofficialAllowlist: [...custom.unofficialAllowlist],
+      connectors: {
+        primitives: job.primitives,
+        sectionVocabulary: job.sectionVocabulary,
+        cavityProbe: job.cavityProbe,
+        infer:
+          inference.kind === "inferred"
+            ? unscreened.map((candidate) => candidate.reference)
+            : [...NOTHING_INFERRED],
+        shadowPatchManifest: inference.kind === "inferred" ? inference.manifest : null,
+      },
+    };
+    for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
+      const reply = spent.inside("trackMs", () =>
+        this.compiler.trackGeometry(query, library, records),
+      );
+      if (reply.status === "geometry") {
+        return importedPierCourses(reply.result, candidates);
+      }
+      await this.fetchNeeded(library, new Set(reply.paths), spent);
+    }
+    throw new Error(`pier course closure still growing after ${MAX_COMPILE_ROUNDS} rounds`);
   }
 
   private async deriveTrack(
@@ -1032,6 +1239,7 @@ export class ModelImportEngine {
     const query = {
       op: "import-pieces" as const,
       parts: [...candidates.keys()],
+      subplacements: [...(inputs.subplacements ?? [])],
       catalogParts: inputs.catalogParts,
       contactColors: inputs.contactColors,
       rails: inputs.rails.map((rail) => ({
@@ -1047,6 +1255,62 @@ export class ModelImportEngine {
       await this.fetchNeeded(library, new Set(reply.paths), spent);
     }
     throw new Error(`track closure still growing after ${MAX_COMPILE_ROUNDS} rounds`);
+  }
+
+  private async looseRailPairs(
+    job: ImportJob,
+    library: ImportLibrary,
+    custom: CustomPass,
+    track: ImportedTrack,
+    model: Pick<ImportResult, "instanceCount" | "partTransforms" | "partIds" | "partIndex">,
+    seat: readonly [number, number],
+    spent: TimeSpent,
+  ): Promise<ReadonlyArray<PairedRails>> {
+    const inputs = job.track;
+    if (inputs === null || model.instanceCount === 0) return [];
+    if (!holdsLooseRail(inputs, custom, track, model)) return [];
+    this.modelTrackSerial += 1;
+    const name = `brr-model-track-${this.modelTrackSerial}`;
+    const modelPath = `parts/${name}${PART_EXTENSION}`;
+    library.files.set(modelPath, importedInstances(model, custom, seat));
+    const query = {
+      op: "import-pieces" as const,
+      parts: [name],
+      subplacements: [...(inputs.subplacements ?? [])],
+      catalogParts: inputs.catalogParts,
+      catalogCarriers: inputs.catalogCarriers.map((carrier) => ({
+        ...carrier,
+        railColors: [...carrier.railColors],
+      })),
+      contactColors: inputs.contactColors,
+      rails: inputs.rails.map((rail) => ({
+        part: rail.part,
+        heads: rail.heads.map(([from, to]): [string, string] => [from, to]),
+      })),
+      wheelsets: [],
+      interlock: inputs.interlock,
+    };
+    try {
+      for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
+        const reply = spent.inside("trackMs", () => this.compiler.trackGeometry(query, library));
+        if (reply.status === "geometry") return pairedRailsOf(reply.result, name, seat);
+        const needed = new Set(reply.paths);
+        for (const carrier of inputs.catalogParts) {
+          const reference = withoutExtension(libraryReference(bundlePartId(carrier)));
+          if (
+            !query.parts.includes(reference) &&
+            [...needed].some((path) => path.endsWith(`${reference}${PART_EXTENSION}`))
+          ) {
+            query.parts.push(reference);
+            needed.add(`parts/${reference}${PART_EXTENSION}`);
+          }
+        }
+        await this.fetchNeeded(library, needed, spent);
+      }
+      return [];
+    } finally {
+      library.files.delete(modelPath);
+    }
   }
 
   private async poolWheelsets(
@@ -1171,6 +1435,7 @@ export class ModelImportEngine {
         parts,
         compiled: new Map(),
         paths: new Map(),
+        closures: new Map(),
         bakeSource: job.text,
         renames: new Map(),
         unofficialAllowlist: job.unofficialAllowlist,
@@ -1239,6 +1504,7 @@ export class ModelImportEngine {
     );
     const compiled = new Map<string, CustomCompiled>();
     const paths = new Map<string, string>();
+    const closuresByPart = new Map<string, CustomClosure>();
     const renames = new Map<string, string>();
     const fileColors = new Map<FileColor, number>();
     for (const { index, origin, closure: custom } of candidates) {
@@ -1268,6 +1534,7 @@ export class ModelImportEngine {
           : inference.load;
       compiled.set(custom.partId, { glb: outcome.glb, connectors });
       paths.set(custom.partId, custom.path);
+      closuresByPart.set(custom.partId, custom);
       renames.set(part.reference, custom.path);
       const sections = [...custom.files.keys()].flatMap(
         (path) => own.get(withoutReservedPaths(path)) ?? [],
@@ -1292,6 +1559,7 @@ export class ModelImportEngine {
       parts: resolved,
       compiled,
       paths,
+      closures: closuresByPart,
       bakeSource: withoutPathPartLines(renameReferences(withPathPartLines(job.text), renames)),
       renames,
       unofficialAllowlist,
@@ -1377,7 +1645,10 @@ export class ModelImportEngine {
       renames,
       unofficialAllowlist,
       fileColors,
-    }: Pick<CustomPass, "bakeSource" | "renames" | "unofficialAllowlist" | "fileColors">,
+      authoredPoseParts,
+    }: Pick<CustomPass, "bakeSource" | "renames" | "unofficialAllowlist" | "fileColors"> & {
+      readonly authoredPoseParts: ReadonlyArray<string>;
+    },
     spent: TimeSpent,
     announce: (placement: BakedModel) => Promise<void>,
   ): Promise<BakeRounds> {
@@ -1413,7 +1684,7 @@ export class ModelImportEngine {
       tableDepthLdu: job.tableDepthLdu,
       vehicles: job.vehicles,
       omrAuthoringIdentification: true,
-      authoredPoseParts: trackPoseParts(job.track),
+      authoredPoseParts,
     };
     let cached = UNCACHED_GLYPH;
     const of = HELPER_SLICES * this.helpers.length + PRIMARY_SLICES;
@@ -1563,10 +1834,11 @@ export class ModelImportEngine {
     library: LibraryFiles,
     records: RecordFiles | null,
   ): Promise<CachedBake> {
-    if (this.bakes === null) {
-      return { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null };
-    }
-    return this.bakes.bake(this.compiler, request, library, records);
+    const baked =
+      this.bakes === null
+        ? { outcome: this.compiler.bake(request, library, records), cached: false, fresh: null }
+        : await this.bakes.bake(this.compiler, request, library, records);
+    return { ...baked, outcome: withPartsByFileName(baked.outcome) };
   }
 
   private async fromRecords(
@@ -1702,6 +1974,57 @@ export class ModelImportEngine {
 
 const PART_EXTENSION = ".dat";
 
+function holdsLooseRail(
+  inputs: ImportTrackInputs,
+  custom: Pick<CustomPass, "paths">,
+  track: ImportedTrack,
+  model: Pick<ImportResult, "instanceCount" | "partIds" | "partIndex">,
+): boolean {
+  const loose = new Set(inputs.looseRails ?? []);
+  for (const row of track.parts) {
+    if (row.looseRail === true && custom.paths.has(row.partId)) loose.add(row.partId);
+  }
+  const seen = new Set<string>();
+  for (let i = 0; i < model.instanceCount; i++) {
+    const partId = model.partIds[model.partIndex[i] ?? 0] ?? "";
+    if (seen.has(partId)) continue;
+    seen.add(partId);
+    if (loose.has(partId)) return true;
+  }
+  return false;
+}
+
+function importedInstances(
+  model: Pick<ImportResult, "instanceCount" | "partTransforms" | "partIds" | "partIndex">,
+  custom: Pick<CustomPass, "paths">,
+  [seatX, seatZ]: readonly [number, number],
+): string {
+  const lines = ["0 Imported instances"];
+  const m = model.partTransforms;
+  for (let i = 0; i < model.instanceCount; i++) {
+    const partId = model.partIds[model.partIndex[i] ?? 0] ?? "";
+    const reference = custom.paths.get(partId) ?? libraryReference(partId);
+    const o = i * MATRIX_FLOATS;
+    const at = (k: number) => m[o + k] ?? 0;
+    const ldraw = [
+      at(3) - seatX,
+      -at(7),
+      -(at(11) - seatZ),
+      at(0),
+      at(1),
+      -at(2),
+      at(4),
+      at(5),
+      -at(6),
+      -at(8),
+      -at(9),
+      at(10),
+    ];
+    const file = reference.endsWith(PART_EXTENSION) ? reference : `${reference}${PART_EXTENSION}`;
+    lines.push(`1 16 ${ldraw.join(" ")} ${file}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
 function rollingSurfaces(
   outcome: Exclude<PartOutcome, { status: "need" }> | undefined,
 ): PoolWheelset["surfaces"] | null {
@@ -2074,6 +2397,7 @@ function assemble(
       fileColors: [...read.fileColors, ...custom.fileColors],
       matrices: matrices.slice(0, drawn * MATRIX_FLOATS),
       partTransforms: partTransforms.slice(0, drawn * MATRIX_FLOATS),
+      shape: job.piece === undefined ? read.shape : null,
       submodels,
       compiled,
     },

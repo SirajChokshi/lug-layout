@@ -13,6 +13,7 @@ import type {
 } from "@brr/client";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { degrees, type PanelProps } from "./editor-panels.tsx";
+import { InspectorSection } from "./inspector-section.tsx";
 import { ImportPipelineRows } from "./import-report.tsx";
 import { TrackPanel } from "./track-panel.tsx";
 import { isCompactLayout } from "./use-compact-layout.ts";
@@ -177,11 +178,8 @@ function RoadJoins({ editor, snapshot }: Pick<PanelProps, "editor" | "snapshot">
       </dl>
       {roads.issues.length > 0 && (
         <ul className="road-issues">
-          {roads.issues.map((issue) => (
-            <li
-              key={`${issue.item}-${issue.side}-${issue.line}-${issue.from}`}
-              className={issue.status}
-            >
+          {roads.issues.map((issue, index) => (
+            <li key={index} className={issue.status}>
               {issue.status === "open" ? "Open: " : "Mismatch: "}
               {issueText(issue)}
             </li>
@@ -195,8 +193,10 @@ function RoadJoins({ editor, snapshot }: Pick<PanelProps, "editor" | "snapshot">
 function GoTo({ editor }: { readonly editor: IEditor }) {
   const [x, setX] = useState("0");
   const [z, setZ] = useState("0");
+  const [distance, setDistance] = useState("");
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
+    if (distance !== "") editor.setViewDistance(Number(distance));
     editor.goTo(Number(x), Number(z));
   };
   return (
@@ -214,6 +214,15 @@ function GoTo({ editor }: { readonly editor: IEditor }) {
         value={z}
         aria-label="Go to z (LDU)"
         onChange={(event) => setZ(event.currentTarget.value)}
+      />
+      <input
+        type="number"
+        step={20}
+        min={0}
+        value={distance}
+        aria-label="Camera distance (LDU)"
+        placeholder="distance"
+        onChange={(event) => setDistance(event.currentTarget.value)}
       />
       <button type="submit">Go to x, z</button>
     </form>
@@ -478,24 +487,26 @@ export function EditorHud({
     ]);
   }
   return (
-    <details
+    <InspectorSection
+      title="Stats"
       className="editor-hud"
+      glance={
+        <>
+          <span className="hud-glance">{glance}</span>
+          {snapshot.meshes.undrawnParts.length > 0 && (
+            <span className="hud-glance hud-glance-warning">
+              {undrawnGlance(snapshot.meshes.undrawnParts.length)}
+            </span>
+          )}
+        </>
+      }
       open={open || snapshot.error !== null}
-      onToggle={(event) => {
-        setOpen(event.currentTarget.open);
-        panels.setOpen("stats", event.currentTarget.open);
+      onOpenChange={(opened) => {
+        setOpen(opened);
+        panels.setOpen("stats", opened);
       }}
     >
-      <summary title={open ? "Fold the stats away" : "Show the editor's stats and readouts"}>
-        <h2>Stats</h2>
-        <span className="hud-glance">{glance}</span>
-        {snapshot.meshes.undrawnParts.length > 0 && (
-          <span className="hud-glance hud-glance-warning">
-            {undrawnGlance(snapshot.meshes.undrawnParts.length)}
-          </span>
-        )}
-      </summary>
-      {snapshot.status === "loading" && <p>Loading the bundle and the 10 sets…</p>}
+      {snapshot.status === "loading" && <p>Loading the bundle…</p>}
       {snapshot.error !== null && <p className="error">{snapshot.error}</p>}
       <dl>
         {rows.map(([label, value]) => (
@@ -513,6 +524,6 @@ export function EditorHud({
       <SelectionRollingBands editor={editor} snapshot={snapshot} />
       <TrackPanel snapshot={snapshot} />
       <RoadJoins editor={editor} snapshot={snapshot} />
-    </details>
+    </InspectorSection>
   );
 }

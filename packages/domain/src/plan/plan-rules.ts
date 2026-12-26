@@ -51,10 +51,12 @@ import { LoopMarks, isolatedLoops, type ReversingLoop } from "./isolated-loops.t
 import { EndMarks, markedEnds, type TrackEndPoint } from "./marked-ends.ts";
 import { reachContext, type ReachContext } from "./plan-reach.ts";
 import {
+  curveOutlineCrossesSeam,
   outlineMeetsObstacle,
   outlineOutOfReach,
   outlinePlanFindings,
   outlineSeamFindings,
+  outlineCrossesWalls,
   rectsOutOfReach,
 } from "../kernel-track-plan.ts";
 import {
@@ -71,11 +73,11 @@ import { joinedTables, topOfEachTable } from "./table-tops.ts";
 import {
   ALONG_X,
   EDGE_AXIS,
-  EDGE_FROM,
   EDGE_LINE,
-  EDGE_TO,
   SEAM_FLOATS,
   SEAM_PAIR,
+  engineBoundsMeetSeam,
+  rectsCrossSeam,
   freeTableEdges,
   type OpenFloor,
   tableSeams,
@@ -92,6 +94,7 @@ import {
   type SeamTally,
 } from "./seam-meetings.ts";
 import type { TrackOutline } from "./track-outline.ts";
+import { RUN_SELECTED } from "./run-scopes.ts";
 
 export type PlanRuleId =
   | "footprint"
@@ -153,6 +156,7 @@ export interface PlanPlacement extends PlacedRealElements {
   readonly shape?: PlanShape | null;
   readonly outline?: TrackOutline | null;
   readonly run?: ReadonlyArray<TrackOutline> | null;
+  readonly runScope?: number;
   readonly carried?: CarriedTrack | null;
   readonly keepsConnections?: KeepsConnections | null;
   readonly anchor?: { readonly x: number; readonly z: number };
@@ -585,7 +589,7 @@ export function coverageContext(
   return attachCoverage(coverage, kernel);
 }
 
-const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [] };
+const NO_SEAMS: TableSeams = { edges: new Float64Array(0), pairs: [], sides: [], slackLdu: 0 };
 const NO_STANDING_OBSTACLES: ReadonlyArray<StandingObstacle> = [];
 
 function sameEdges(a: Float64Array, b: Float64Array): boolean {
@@ -637,7 +641,7 @@ export function regionContext(region: PlanRegion, kernel: CoverageKernel): PlanR
     },
     coverage,
     seams: coverage.surfacesFinite
-      ? tableSeams(tables, topOfEachTable(tables, joinedTables(region)))
+      ? tableSeams(tables, topOfEachTable(tables, joinedTables(region)), coverage.reachLdu)
       : NO_SEAMS,
     reach: reachable ? reachContext(freeTableEdges(standing, blocking, open), limitLdu) : null,
     reachStanding: reachable
@@ -855,25 +859,9 @@ function crossesSeam(
   seam: number,
   rects: Float64Array,
   count: number,
+  slackLdu = 0,
 ): boolean {
-  const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
-  const line = seams[seam + EDGE_LINE] ?? Number.NaN;
-  const from = seams[seam + EDGE_FROM] ?? Number.NaN;
-  const to = seams[seam + EDGE_TO] ?? Number.NaN;
-  let below = false;
-  let above = false;
-  for (let r = 0; r < count; r++) {
-    const at = r * RECT_FLOATS;
-    const alongMin = (alongX ? rects[at] : rects[at + 1]) ?? Number.NaN;
-    const alongMax = (alongX ? rects[at + 2] : rects[at + 3]) ?? Number.NaN;
-    const acrossMin = (alongX ? rects[at + 1] : rects[at]) ?? Number.NaN;
-    const acrossMax = (alongX ? rects[at + 3] : rects[at + 2]) ?? Number.NaN;
-    if (!(alongMin < alongMax && acrossMin < acrossMax)) continue;
-    if (!(Math.max(alongMin, from) < Math.min(alongMax, to))) continue;
-    if (acrossMin < line) below = true;
-    if (acrossMax > line) above = true;
-  }
-  return below && above;
+  return rectsCrossSeam(seams, seam, rects, count, slackLdu);
 }
 
 const OFF_TABLE_FLAGS = PLAN_TRACK_OVERHANGS | PLAN_TRACK_OFF_TABLES;
@@ -895,7 +883,7 @@ function crossesWalls(
   if (fitArm(walls, box, offset) !== FIT_MEASURED) return true;
   return outline === null
     ? rectsFitIssueCount(walls, scratch.occupancy, rects) > 0
-    : outlineOffTable(walls, outline);
+    : outlineCrossesWalls(outline, walls);
 }
 
 export function trackOffTables(
@@ -924,21 +912,7 @@ export function trackCrossesSeam(
 }
 
 export function boundsMeetSeam(seams: TableSeams, bounds: Float64Array, offset: number): boolean {
-  const edges = seams.edges;
-  const minX = bounds[offset + BOX_MIN_X] ?? Number.NaN;
-  const minZ = bounds[offset + BOX_MIN_Z] ?? Number.NaN;
-  const maxX = bounds[offset + BOX_MAX_X] ?? Number.NaN;
-  const maxZ = bounds[offset + BOX_MAX_Z] ?? Number.NaN;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    const alongX = edges[seam + EDGE_AXIS] === ALONG_X;
-    const line = edges[seam + EDGE_LINE] ?? Number.NaN;
-    const from = Math.max(edges[seam + EDGE_FROM] ?? Number.NaN, alongX ? minX : minZ);
-    const to = Math.min(edges[seam + EDGE_TO] ?? Number.NaN, alongX ? maxX : maxZ);
-    const acrossMin = alongX ? minZ : minX;
-    const acrossMax = alongX ? maxZ : maxX;
-    if (from < to && acrossMin < line && line < acrossMax) return true;
-  }
-  return false;
+  return engineBoundsMeetSeam(seams.edges, bounds, offset);
 }
 
 function anyOutlineOffTable(
@@ -1000,9 +974,8 @@ function anyOutlineCrossesAnySeam(
 }
 
 function crossesAnySeam(seams: TableSeams, rects: Float64Array, count: number): boolean {
-  const edges = seams.edges;
-  for (let seam = 0; seam < edges.length; seam += SEAM_FLOATS) {
-    if (crossesSeam(edges, seam, rects, count)) return true;
+  for (let seam = 0; seam < seams.edges.length; seam += SEAM_FLOATS) {
+    if (crossesSeam(seams.edges, seam, rects, count, seams.slackLdu)) return true;
   }
   return false;
 }
@@ -1014,10 +987,9 @@ function rowReachFails(
   count: number,
   scratch: CoverageScratch,
 ): boolean {
-  const { coverage } = ctx;
   return outline === null
-    ? rectsOutOfReach(coverage, reach, scratch.occupancy, count)
-    : outlineOutOfReach(coverage, reach, outline);
+    ? rectsOutOfReach(ctx.coverage, reach, scratch.occupancy, count)
+    : count > 0 && outlineOutOfReach(ctx.coverage, reach, outline, scratch.occupancy);
 }
 
 function obstaclesInTheWay(
@@ -1292,6 +1264,7 @@ interface MovingBody {
   readonly keepsConnections: KeepsConnections | null;
   readonly runs?: RunsGate | null;
   readonly verb: string;
+  readonly curveRemedy?: string;
 }
 
 function footingOffTables(coverage: CoverageContext, footing: Float64Array): boolean {
@@ -1602,25 +1575,34 @@ function modelMoveClause(
   return movesText(body.verb, moves, sides) ?? modelNoMoveText(moves);
 }
 
+const REDRAW_ON_SEAM = ". Redraw the curve so a joint sits on the seam";
+const REPLACE_ON_SEAM = ". Replace the model or change its file so a joint sits on the seam";
+
 function seamMoveClause(
   ctx: PlanRegionContext,
   seam: number,
   body: MovingBody,
   sides: SeamSides,
+  outlines: ReadonlyArray<TrackOutline>,
 ): string {
   const edges = ctx.seams.edges;
   const moves = bodyMoves(ctx, edges[seam + EDGE_AXIS] ?? ALONG_X, body);
+  const offGrid = (edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0;
+  const remedy = () =>
+    !offGrid && curveOutlineCrossesSeam(ctx.coverage, edges, seam, outlines)
+      ? (body.curveRemedy ?? "")
+      : "";
   if (moves.square === 0) {
-    return "no move puts a joint on the seam: none of its ends faces straight across it";
+    return `no move puts a joint on the seam: none of its ends faces straight across it${remedy()}`;
   }
-  if ((edges[seam + EDGE_LINE] ?? Number.NaN) % STUD_LDU !== 0) {
+  if (offGrid) {
     return "no move of whole studs puts a joint on the seam: the seam is off the stud grid";
   }
   if (moves.onGrid === 0) {
-    return "no move of whole studs puts a joint on the seam: its ends across it are off the stud grid";
+    return `no move of whole studs puts a joint on the seam: its ends across it are off the stud grid${remedy()}`;
   }
-  if (moves.apartStuds > 0) return apartText(moves);
-  return movesText(body.verb, moves, sides) ?? noMoveText(moves);
+  if (moves.apartStuds > 0) return `${apartText(moves)}${remedy()}`;
+  return movesText(body.verb, moves, sides) ?? `${noMoveText(moves)}${remedy()}`;
 }
 
 const sentence = (clause: string): string => `${clause.charAt(0).toUpperCase()}${clause.slice(1)}.`;
@@ -1675,7 +1657,7 @@ function outlineSeamIssue(
     key,
     subject,
     (seam) => outlines.some((outline) => outlineCrossesSeam(ctx.coverage, edges, seam, outline)),
-    (seam, sides) => seamMoveClause(ctx, seam, body, sides),
+    (seam, sides) => seamMoveClause(ctx, seam, body, sides, outlines),
   );
 }
 
@@ -1692,7 +1674,7 @@ function footingSeamIssue(
     "seam",
     key,
     label,
-    (seam) => crossesSeam(ctx.seams.edges, seam, footing, count),
+    (seam) => crossesSeam(ctx.seams.edges, seam, footing, count, ctx.seams.slackLdu),
     (seam, sides) => modelMoveClause(ctx, seam, body, sides),
   );
 }
@@ -1704,10 +1686,9 @@ function outlineOffTableIssue(
   outlines: ReadonlyArray<TrackOutline>,
 ): PlanIssue | null {
   const { coverage, region } = ctx;
-  if (!anyOutlineOffTable(coverage, outlines)) return null;
-  const entirelyOffTables = !outlines.some(
-    (outline) => (outlinePlanFindings(outline, coverage, NO_SEAMS.edges) & PLAN_MEETS_TABLE) !== 0,
-  );
+  const found = outlines.map((outline) => outlinePlanFindings(outline, coverage, NO_SEAMS.edges));
+  if (!found.some((flags) => (flags & OFF_TABLE_FLAGS) !== 0)) return null;
+  const entirelyOffTables = !found.some((flags) => (flags & PLAN_MEETS_TABLE) !== 0);
   const limit = `${region.maxOverhangMm} mm`;
   const reach = `${subject} overhangs the tables: part of its outline is more than ${limit} past the edge of every table.`;
   return issue(
@@ -1800,7 +1781,13 @@ export function laidTrackSeamIssue(
     outlines: placement.run ?? [outline],
     footing: null,
     keepsConnections: null,
-    verb: (placement.run?.length ?? 0) > 1 ? "move the whole run" : "move",
+    curveRemedy: REDRAW_ON_SEAM,
+    verb:
+      placement.runScope === RUN_SELECTED
+        ? "move the selected track"
+        : (placement.run?.length ?? 0) > 1
+          ? "move the whole run"
+          : "move",
   });
 }
 
@@ -1895,6 +1882,7 @@ export function placementIssues(
         keepsConnections,
         runs: carried.runs ?? null,
         verb: "move",
+        curveRemedy: REPLACE_ON_SEAM,
       });
       if (crossing) out.push(crossing);
     }

@@ -1,5 +1,6 @@
 import { ZETA16_ORDER } from "@brr/math";
 import * as v from "valibot";
+import { forwardedTo } from "../decode/index.ts";
 import { Label } from "./document.ts";
 import {
   CREDITS_FILE,
@@ -194,21 +195,21 @@ const WorldManifestFieldsV1 = v.strictObject(
 
 export const WorldManifestV1 = v.pipe(
   WorldManifestFieldsV1,
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["placements"], ["shards"]],
       (manifest) => manifest.placements === shardTotals(manifest.shards).placements,
       "must equal the sum of the shards' placements",
     ),
-    ["placements"],
+    "placements",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["track"], ["shards"]],
       (manifest) => manifest.track === shardTotals(manifest.shards).track,
       "must equal the sum of the shards' track pieces",
     ),
-    ["track"],
+    "track",
   ),
 );
 export type WorldManifestV1 = v.InferOutput<typeof WorldManifestV1>;
@@ -228,21 +229,21 @@ export const WorldShardV1 = v.pipe(
     (shard) => shard.placements.length + shard.track.length > 0,
     "must hold a placement or a track piece",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["placements"]],
       (shard) => placementsInside(shard.superChunk, shard.placements),
       "must all lie inside the shard's super-chunk",
     ),
-    ["placements"],
+    "placements",
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["track"]],
       (shard) => trackInside(shard.superChunk, shard.track),
       "must all lie inside the shard's super-chunk",
     ),
-    ["track"],
+    "track",
   ),
 );
 export type WorldShardV1 = v.InferOutput<typeof WorldShardV1>;

@@ -188,7 +188,12 @@ const index = await loader.loadIndex(LOD);
 const shapes = await loader.loadPartShapes(LOD, index.catalogParts);
 const palette = new MergedParts(shapes.map(undrawnPart), (added) => backend.addParts(added));
 const streamed: { progress: PartMeshProgress } = {
-  progress: { detailedPartMeshes: NO_MESHES, farPartMeshes: NO_MESHES, undrawnParts: [] },
+  progress: {
+    detailedPartMeshes: NO_MESHES,
+    farPartMeshes: NO_MESHES,
+    undrawnParts: [],
+    requestedMeshFailed: false,
+  },
 };
 const stream = new PartMeshStream(loader, backend, palette, LOD, (latest) => {
   streamed.progress = latest;

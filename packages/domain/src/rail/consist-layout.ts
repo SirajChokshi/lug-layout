@@ -181,18 +181,19 @@ export class ConsistLayout {
     return this.held;
   }
 
-  add(pose: ConsistPose): ConsistHandle {
+  add(pose: ConsistPose, at: number = this.held.length): ConsistHandle {
     const problem = consistPoseProblem(pose);
     if (problem) throw new RangeError(`a consist can't stand there: ${problem}`);
     const handle = new ConsistHandle(pose);
-    this.held.push(handle);
+    this.held.splice(at, 0, handle);
     return handle;
   }
 
-  remove(handle: ConsistHandle): void {
+  remove(handle: ConsistHandle): number {
     const index = this.held.indexOf(handle);
     if (index < 0 || !handle.live) throw new Error("the consist is not in this layout");
     this.held.splice(index, 1);
     handle.live = false;
+    return index;
   }
 }

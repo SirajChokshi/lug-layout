@@ -1,6 +1,5 @@
 pub mod bake;
 pub mod bluebrick;
-pub mod closed_sides;
 pub mod colour_json;
 pub mod compile;
 pub mod end_faces;
@@ -15,7 +14,7 @@ pub mod layout_frames;
 pub mod measured_curve;
 pub mod measured_piece;
 pub mod moves;
-pub mod pier_course;
+pub mod posed_forms;
 pub mod rail_profile;
 pub mod rail_scan;
 pub mod record;
@@ -28,6 +27,7 @@ pub mod track_gate;
 pub mod track_geometry;
 pub mod track_paths;
 pub mod track_piece;
+pub mod unseatable;
 pub mod vehicle;
 pub mod wheelset;
 

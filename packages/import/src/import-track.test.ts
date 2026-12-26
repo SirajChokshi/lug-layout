@@ -13,11 +13,12 @@ const PLASTIC_STRAIGHT = "my-straight";
 const TWO_COLOUR_STRAIGHT = "my-two-colour-straight";
 const VENDOR_CURVE = "FxTrackR56";
 const RAIL_COLOR = "railColor";
+const OWN_RAIL_TOP = "-7.5";
 
 type Connector = Readonly<Record<string, unknown>>;
 type Row = Readonly<Record<string, unknown>> & {
   readonly part: string;
-  readonly piece?: { readonly connectors: ReadonlyArray<Connector> };
+  readonly piece?: { readonly connectors: ReadonlyArray<Connector>; readonly railTopY?: unknown };
 };
 
 function compilerRows(): ReadonlyArray<Row> {
@@ -100,6 +101,64 @@ describe("a user's own track through the compiler's import-pieces reply", () => 
     expect(
       piece === undefined ? null : pieceRails(piece.connectors, new Set([contactColorOf(rows)])),
     ).toBe(RAILS_UNKNOWN);
+  });
+
+  it("takes each user's piece's rail top from the height the compiler measured on that piece", () => {
+    const rows = compilerRows().map((row) =>
+      row.part === PLASTIC_STRAIGHT && row.piece !== undefined
+        ? { ...row, piece: { ...row.piece, railTopY: OWN_RAIL_TOP } }
+        : row,
+    );
+    const { pieces } = importedTrack(rows, candidatesOf(rows));
+    const topOf = (part: string) => pieces.find((piece) => piece.part === customId(part))?.railTopY;
+    expect([topOf(PLASTIC_STRAIGHT), topOf(NINE_VOLT_STRAIGHT)]).toEqual([
+      OWN_RAIL_TOP,
+      rows.find((row) => row.part === NINE_VOLT_STRAIGHT)?.piece?.railTopY,
+    ]);
+  });
+
+  it("leaves a user's piece whose ends identify to no rail without a rail top", () => {
+    const rows = compilerRows();
+    const reply = rows.find((row) => row.part === VENDOR_CURVE)?.piece;
+    expect(reply?.connectors.every((connector) => connector["railPart"] === null)).toBe(true);
+    const piece = importedTrack(rows, candidatesOf(rows)).pieces.find(
+      ({ part }) => part === customId(VENDOR_CURVE),
+    );
+    expect(piece).toBeDefined();
+    expect(piece?.railTopY).toBeUndefined();
+  });
+
+  it("keeps a user's own track part nested in their assembly as that part, beside catalog track", () => {
+    const identity = ["1", "0", "0", "0", "0", "1", "0", "0", "0", "0", "1", "0"];
+    const rows: ReadonlyArray<Row> = [
+      {
+        part: "brr-custom/abc/my-assembly",
+        faceEnds: 0,
+        gate: [],
+        placed: [
+          { part: "3228bc01", matrix: identity },
+          { part: "brr-custom/abc/my-own-curve", matrix: identity },
+        ],
+      },
+    ];
+    const candidates = new Map([
+      ["brr-custom/abc/my-assembly", customId("abc/my-assembly")],
+      ["brr-custom/abc/my-own-curve", customId("abc/my-own-curve")],
+    ]);
+    expect(importedTrack(rows, candidates).placed.map((sub) => sub.catalogPart)).toEqual([
+      "ldraw:3228bc01",
+      customId("abc/my-own-curve"),
+    ]);
+  });
+
+  it("names a system after the user's own piece whose file name has spaces, which its custom part id keeps", () => {
+    const rows = compilerRows();
+    const spaced = customId("0123456789ab/my wide curve.dat");
+    const { pieces } = importedTrack(
+      rows,
+      new Map([...candidatesOf(rows), [VENDOR_CURVE, spaced]]),
+    );
+    expect(pieces.find(({ part }) => part === spaced)?.system).toBe(spaced);
   });
 
   it("refuse a reply whose connectors carry no rail colour, which the protocol requires as a colour or null", () => {

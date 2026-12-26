@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { forwardedTo } from "../decode/index.ts";
 import {
   Count,
   LatticeLdu,
@@ -41,6 +42,10 @@ function twiceSignedArea(outline: ReadonlyArray<Readonly<StudPoint>>): bigint {
   return sum;
 }
 
+function wholeCorners(outline: ReadonlyArray<Readonly<StudPoint>>): boolean {
+  return outline.every((point) => point.every((ldu) => Number.isSafeInteger(ldu)));
+}
+
 function samePoint(a: Readonly<StudPoint>, b: Readonly<StudPoint>): boolean {
   return a[0] === b[0] && a[1] === b[1];
 }
@@ -57,7 +62,10 @@ const Outline = v.pipe(
   v.minLength(ZONE_VERTEX_MIN, `must have at least ${ZONE_VERTEX_MIN} corners`),
   v.maxLength(ZONE_VERTEX_MAX, `must have at most ${ZONE_VERTEX_MAX} corners`),
   v.check((outline) => noVertexTwiceInARow(outline), "repeats a corner back to back"),
-  v.check((outline) => twiceSignedArea(outline) !== 0n, "encloses no area"),
+  v.check(
+    (outline) => !wholeCorners(outline) || twiceSignedArea(outline) !== 0n,
+    "encloses no area",
+  ),
 );
 
 export const ZoneNoteV2 = v.strictObject(
@@ -124,13 +132,13 @@ export const RulerNoteV2 = v.pipe(
     { kind: v.literal("ruler"), ...NoteFields, from: RulerEndV2, to: RulerEndV2, color: Rgb },
     strictMessage,
   ),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["from"], ["to"]],
       (ruler) => !sameEnd(ruler.from, ruler.to),
       "is the same end as from: the ruler measures nothing",
     ),
-    ["to"],
+    "to",
   ),
 );
 export type RulerNoteV2 = v.InferOutput<typeof RulerNoteV2>;
@@ -212,13 +220,13 @@ export const NoteShardV2 = v.pipe(
     strictMessage,
   ),
   v.check((shard) => shard.notes.length > 0, "must hold a note"),
-  v.forward(
+  forwardedTo(
     v.partialCheck(
       [["superChunk"], ["notes"]],
       (shard) => notesInside(shard.superChunk, shard.notes),
       "must all be anchored inside the shard's super-chunk",
     ),
-    ["notes"],
+    "notes",
   ),
 );
 export type NoteShardV2 = v.InferOutput<typeof NoteShardV2>;

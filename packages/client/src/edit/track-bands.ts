@@ -18,6 +18,7 @@ export type SupportBandAt = (
   lowPlates: number,
   highPlates: number,
   reach: PlanReach | null,
+  headLdu?: number,
 ) => SupportBand;
 
 export interface BandPieces {
@@ -130,6 +131,7 @@ export class TrackBands {
   private readonly reachedBands = new BandTable<ReachedBand>();
   private readonly solidBands = new BandTable<DragField>();
   private readonly layerBands = new BandTable<ReadonlyArray<SolidLayer>>();
+  private readonly taller = new Map<number, TrackBands>();
   private changes = 0;
 
   constructor(
@@ -140,6 +142,7 @@ export class TrackBands {
   ) {}
 
   private adopted(field: DragField): DragField {
+    field.adopt = this.adopt;
     this.adopt(field);
     return field;
   }
@@ -159,16 +162,37 @@ export class TrackBands {
     this.supportChanged();
     this.solidBands.clear();
     this.layerBands.clear();
+    for (const bands of this.taller.values()) bands.changed();
   }
 
   private supportChanged(): void {
     this.changes++;
     this.reachedBands.clear();
+    for (const bands of this.taller.values()) bands.supportChanged();
   }
 
   clear(): void {
     this.changed();
     this.layingBands.clear();
+    for (const bands of this.taller.values()) bands.clear();
+  }
+
+  reachingAbove(headLdu: number): TrackBands {
+    if (!(headLdu > 0)) return this;
+    let bands = this.taller.get(headLdu);
+    if (!bands) {
+      bands = new TrackBands(
+        this.pieces,
+        [this.range[0], this.range[1] + headLdu],
+        this.supportedOn,
+        this.adopt,
+      );
+      bands.clearing = (field, yPlates) => this.clearing?.(field, yPlates);
+      bands.source = (lowPlates, highPlates, reach) =>
+        this.source(lowPlates, highPlates, reach, headLdu);
+      this.taller.set(headLdu, bands);
+    }
+    return bands;
   }
 
   bandBottomLdu(lowPlates: number): number {
@@ -253,6 +277,7 @@ export class TrackBands {
       this.supportedOn(obstacles.seats),
       this.pieceName,
     );
+    field.adopt = this.adopt;
     this.adopt(field);
     return { field, obstacles, seats: obstacles.seats, pending };
   }
@@ -261,8 +286,9 @@ export class TrackBands {
     const known = this.solidBands.get(lowPlates, highPlates);
     if (known) return known;
     const outlines = this.sharingHeight(lowPlates, highPlates);
-    const field = new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName);
-    this.adopt(field);
+    const field = this.adopted(
+      new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
+    );
     this.solidBands.set(lowPlates, highPlates, field);
     return field;
   }
@@ -298,7 +324,7 @@ export class TrackBands {
       if (!outline || bottom >= bandTopLdu || bandBottomLdu >= top) continue;
       const surface = this.pieces.surfaceLdu(p);
       if (Number.isNaN(surface)) {
-        add(bandBottomLdu, bandTopLdu, EXACT_NONE, p, outline);
+        add(bottom, top, EXACT_NONE, p, outline);
         continue;
       }
       add(bottom, surface, EXACT_BODY, p, outline);

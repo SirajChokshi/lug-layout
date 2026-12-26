@@ -1,5 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, chooseFromFileMenu, type LatticePoint } from "./editor-page.ts";
+import {
+  EditorPage,
+  serveLdrawLibrary,
+  chooseFromFileMenu,
+  type LatticePoint,
+} from "./editor-page.ts";
+
+const READY_TIMEOUT_MS = 150_000;
 
 const BASEPLATE = "ldraw:3811@2";
 const SAVED_AT: LatticePoint = { x: 0, z: 0 };
@@ -41,26 +48,26 @@ test("the welcome card's Discard unsaved edits and open asks first, keeps the ed
   await editor.placeAt(BASEPLATE, UNSAVED_AT);
   await editor.escape();
   await expect(page.locator(".world-title")).toHaveAttribute("data-save", "failed");
+  await serveLdrawLibrary(page.context());
   await chooseFromFileMenu(page, "show-starters");
   await page.locator(`.welcome [data-starter="${TRAIN_LOOP}"]`).click();
   const discard = page.locator('[data-action="discard-unsaved-and-open"]');
   await expect(discard).toBeVisible();
   const asked: string[] = [];
 
-  page.once("dialog", (dialog) => {
-    asked.push(dialog.message());
-    void dialog.dismiss();
-  });
+  const confirmation = page.getByRole("alertdialog");
   await discard.click();
-  await expect.poll(() => asked.length).toBe(1);
+  await expect(confirmation).toBeVisible();
+  asked.push((await confirmation.getByRole("heading").innerText()).trim());
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirmation).toHaveCount(0);
   const declined = await editor.poses();
   await refuseWorldWrites(page, false);
-  page.once("dialog", (dialog) => {
-    asked.push(dialog.message());
-    void dialog.accept();
-  });
   await discard.click();
-  await expect(page.locator(".welcome")).toHaveCount(0);
+  await expect(confirmation).toBeVisible();
+  asked.push((await confirmation.getByRole("heading").innerText()).trim());
+  await confirmation.getByRole("button", { name: "Discard and open" }).click();
+  await expect(page.locator(".welcome")).toHaveCount(0, { timeout: READY_TIMEOUT_MS });
   const opened = await page.locator(".world-title").getAttribute("data-world-id");
   await chooseFromFileMenu(page, "open-world");
   await page

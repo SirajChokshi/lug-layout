@@ -41,7 +41,7 @@ async function planOf(editor: EditorPage) {
   };
 }
 
-test("tables drawn in a world, the plan's reach limit and a user's own model on them are still there after a reload, and another tab shows them without letting it edit the plan", async ({
+test("tables drawn in a world, the plan's reach limit and a user's own model on them are still there after a reload, and another tab shows them, taking over editing when it draws a table", async ({
   page,
 }) => {
   const signalBoxFile = test.info().outputPath(STATION_FILE);
@@ -62,7 +62,7 @@ test("tables drawn in a world, the plan's reach limit and a user's own model on 
   await reach.fill("900");
   await reach.press("Enter");
   await editor.saved();
-  await expect(page.locator(".plan-panel [data-unmeasured]")).toHaveCount(0);
+  await expect(page.locator(".layout-checks [data-unmeasured]")).toHaveCount(0);
   const drawn = await planOf(editor);
   expect(drawn.poses).toHaveLength(2);
   expect(drawn.plans.map((plan) => [plan.maxReachMm, plan.tables.length])).toEqual([[900, 2]]);
@@ -91,7 +91,9 @@ test("tables drawn in a world, the plan's reach limit and a user's own model on 
   }
   await expect(panel.locator('[data-action="download-sheets"]')).toBeEnabled();
   await other.press("b");
-  await expect(other.root).toHaveAttribute("data-mode", "select");
-  await otherTab.screenshot({ path: test.info().outputPath("tables-read-only.png") });
+  await expect(other.root).toHaveAttribute("data-mode", "table");
+  await expect(page.getByText("Following another tab")).toHaveCount(1);
+  await expect(panel.locator('[data-action="add-table"]')).toBeEnabled();
+  await otherTab.screenshot({ path: test.info().outputPath("tables-taken-over.png") });
   await otherTab.close();
 });

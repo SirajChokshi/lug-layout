@@ -5,13 +5,14 @@ use brick_math::zeta16::{
 };
 use rustc_hash::FxHashMap;
 
-use crate::miss::EndGap;
+use crate::miss::{end_gap, EndAt, EndGap};
 pub use crate::wide::{Position, WidePose};
 
 pub const WORLD_FRAME: u32 = 0;
 pub const NO_INSTANCE: u32 = u32::MAX;
 
 const NONE: u32 = u32::MAX;
+const MIN_VACANT_SLOTS_DROPPED: usize = 256;
 const HEADINGS: usize = ORDER as usize;
 const REAL_AXIS: usize = 0;
 const QUARTER_AXIS: usize = COEFFICIENTS / 2;
@@ -64,6 +65,14 @@ pub struct SeamEnd {
     pub end: u32,
     pub owner: u32,
     pub gap: Option<EndGap>,
+    pub source: MissSource,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MissSource {
+    #[default]
+    Near,
+    Pinned,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +226,11 @@ pub fn piece_end(
     }
 }
 
+fn turn_steps(steps: i64) -> i64 {
+    let steps = normalize_heading(steps);
+    steps.min(ORDER - steps)
+}
+
 fn heading_index(heading: i64) -> u8 {
     u8::try_from(normalize_heading(heading)).unwrap_or(0)
 }
@@ -235,6 +249,7 @@ pub struct TrackNetwork {
     free: u32,
     members: FxHashMap<Member, Box<[u32]>>,
     owners: FxHashMap<u32, Vec<u32>>,
+    vacant_slots: usize,
 }
 
 impl TrackNetwork {
@@ -254,6 +269,7 @@ impl TrackNetwork {
         if self.members.contains_key(&member) {
             return Err(NetworkError::MemberTwice(member));
         }
+        self.drop_vacant_slots();
         let mut slots = Vec::with_capacity(ends.len());
         for (end, at) in ends.iter().enumerate() {
             let slot = self.slot(Key::of(at));
@@ -264,6 +280,9 @@ impl TrackNetwork {
                 next: self.slot_head[slot as usize],
             });
             self.slot_head[slot as usize] = holder;
+            if self.slot_count[slot as usize] == 0 {
+                self.vacant_slots -= 1;
+            }
             self.slot_count[slot as usize] += 1;
             slots.push(slot);
         }
@@ -283,6 +302,9 @@ impl TrackNetwork {
         for (end, &slot) in slots.iter().enumerate() {
             self.unlink(slot, member, u32::try_from(end).unwrap_or(NONE));
             self.slot_count[slot as usize] -= 1;
+            if self.slot_count[slot as usize] == 0 {
+                self.vacant_slots += 1;
+            }
         }
         if let Some(pieces) = self.owners.get_mut(&member.owner) {
             pieces.retain(|&piece| piece != member.piece);
@@ -302,6 +324,14 @@ impl TrackNetwork {
     }
 
     pub fn clear(&mut self) {
+        self.clear_slots();
+        self.holders.clear();
+        self.free = NONE;
+        self.members.clear();
+        self.owners.clear();
+    }
+
+    fn clear_slots(&mut self) {
         self.index.clear();
         self.slot_key.clear();
         self.slot_count.clear();
@@ -312,10 +342,32 @@ impl TrackNetwork {
             bucket.clear();
         }
         self.by_place.clear();
-        self.holders.clear();
-        self.free = NONE;
-        self.members.clear();
-        self.owners.clear();
+        self.vacant_slots = 0;
+    }
+
+    fn drop_vacant_slots(&mut self) {
+        let held = self.slot_key.len() - self.vacant_slots;
+        if self.vacant_slots <= held.max(MIN_VACANT_SLOTS_DROPPED) {
+            return;
+        }
+        let keys = std::mem::take(&mut self.slot_key);
+        let counts = std::mem::take(&mut self.slot_count);
+        let heads = std::mem::take(&mut self.slot_head);
+        self.clear_slots();
+        let mut moved = vec![NONE; keys.len()];
+        for (old, key) in keys.into_iter().enumerate() {
+            if counts[old] == 0 {
+                continue;
+            }
+            let slot = self.slot(key);
+            self.slot_count[slot as usize] = counts[old];
+            self.slot_head[slot as usize] = heads[old];
+            moved[old] = slot;
+        }
+        self.vacant_slots = 0;
+        for slot in self.members.values_mut().flat_map(|slots| slots.iter_mut()) {
+            *slot = moved[*slot as usize];
+        }
     }
 
     pub fn member_count(&self) -> usize {
@@ -363,10 +415,189 @@ impl TrackNetwork {
         self.members.get(&member)?.get(end as usize).copied()
     }
 
+    fn end_at(&self, member: Member, end: usize) -> Option<&Key> {
+        let slot = *self.members.get(&member)?.get(end)?;
+        self.slot_key.get(slot as usize)
+    }
+
+    fn end_count(&self, member: Member) -> usize {
+        self.members.get(&member).map_or(0, |slots| slots.len())
+    }
+
+    fn ahead(&self, member: Member, from: usize, to: usize) -> bool {
+        let (Some(from), Some(to)) = (self.end_at(member, from), self.end_at(member, to)) else {
+            return false;
+        };
+        let delta = brick_math::zeta16::subtract(&to.position, &from.position);
+        let inward = brick_math::zeta16::rotate(&delta, -(i64::from(from.heading) + HALF_TURN));
+        let plane = brick_math::zeta16::to_studs(&inward.map(|c| c as i64));
+        plane.x > 0.0
+    }
+
+    fn continuing(&self, member: Member, from: usize) -> Option<usize> {
+        let entry = self.end_at(member, from)?;
+        let ahead = i64::from(entry.heading) + HALF_TURN;
+        let mut best: Option<(usize, i64)> = None;
+        for to in 0..self.end_count(member) {
+            if to == from || !self.ahead(member, from, to) {
+                continue;
+            }
+            let Some(end) = self.end_at(member, to) else {
+                continue;
+            };
+            let steps = turn_steps(i64::from(end.heading) - ahead);
+            if best.is_none_or(|(_, fewest)| steps < fewest) {
+                best = Some((to, steps));
+            }
+        }
+        best.map(|(to, _)| to)
+    }
+
+    fn diverging(&self, member: Member, end: usize) -> bool {
+        let count = self.end_count(member);
+        if count <= 2 {
+            return false;
+        }
+        let crossing = count.is_multiple_of(2)
+            && (0..count).all(|at| {
+                self.continuing(member, at)
+                    .is_some_and(|other| self.continuing(member, other) == Some(at))
+            });
+        if crossing {
+            return false;
+        }
+        (0..count).any(|points| {
+            if points == end || !self.ahead(member, points, end) {
+                return false;
+            }
+            let exits = (0..count)
+                .filter(|&other| other != points && self.ahead(member, points, other))
+                .count();
+            if exits < 2 || self.continuing(member, end) != Some(points) {
+                return false;
+            }
+            let Some(straight) = self.continuing(member, points) else {
+                return false;
+            };
+            if end != straight {
+                return true;
+            }
+            let ahead_heading = self
+                .end_at(member, points)
+                .map_or(0, |p| i64::from(p.heading) + HALF_TURN);
+            let turn = |at: usize| {
+                self.end_at(member, at)
+                    .map_or(ORDER, |e| turn_steps(i64::from(e.heading) - ahead_heading))
+            };
+            (0..count).any(|other| {
+                other != end
+                    && other != points
+                    && self.ahead(member, points, other)
+                    && self.continuing(member, other) == Some(points)
+                    && turn(other) == turn(end)
+            })
+        })
+    }
+
+    pub fn off_diverging_leg(&self, start: &Pose16) -> bool {
+        self.members.iter().any(|(&member, slots)| {
+            (0..slots.len()).any(|end| {
+                let Some(slot) = slots.get(end).copied() else {
+                    return false;
+                };
+                let key = &self.slot_key[slot as usize];
+                key.position == start.position.map(i128::from)
+                    && i64::from(key.heading) == normalize_heading(start.heading)
+                    && self.is_open(slot, None)
+                    && self.chain_off_diverging(member, end)
+            })
+        })
+    }
+
+    pub fn drag_off_diverging_leg(&self, start: &Pose16, origin: [f64; 2]) -> bool {
+        let mut nearest: Option<(EndRef, f64)> = None;
+        let mut start_laid = false;
+        for (&member, slots) in &self.members {
+            for (end, &slot) in slots.iter().enumerate() {
+                let key = &self.slot_key[slot as usize];
+                if !self.is_open(slot, None) {
+                    continue;
+                }
+                if key.position == start.position.map(i128::from)
+                    && i64::from(key.heading) == normalize_heading(start.heading)
+                {
+                    start_laid = true;
+                }
+                let at = brick_math::zeta16::to_studs(&key.position.map(|c| c as i64));
+                let stud = f64::from(STUD_LDU);
+                let distance = brick_math::trig::planar_length(
+                    at.x * stud - origin[0],
+                    at.z * stud - origin[1],
+                );
+                if nearest.is_none_or(|(_, best)| distance < best) {
+                    nearest = Some((
+                        EndRef {
+                            member,
+                            end: end as u32,
+                        },
+                        distance,
+                    ));
+                }
+            }
+        }
+        if start_laid {
+            return self.off_diverging_leg(start);
+        }
+        let Some((end, distance)) = nearest else {
+            return false;
+        };
+        distance <= f64::from(STUD_LDU) && self.chain_off_diverging(end.member, end.end as usize)
+    }
+
+    fn chain_off_diverging(&self, member: Member, end: usize) -> bool {
+        let mut seen: Vec<EndRef> = Vec::new();
+        let mut member = member;
+        let mut end = end;
+        loop {
+            let here = EndRef {
+                member,
+                end: end as u32,
+            };
+            if seen.contains(&here) {
+                return false;
+            }
+            seen.push(here);
+            if self.diverging(member, end) {
+                return true;
+            }
+            let count = self.end_count(member);
+            let exit = if count == 2 {
+                Some(1 - end)
+            } else if count > 2 {
+                self.through_exit(member, end)
+            } else {
+                None
+            };
+            let Some(exit) = exit else {
+                return false;
+            };
+            let Some(partner) = self.partner(member, exit as u32) else {
+                return false;
+            };
+            member = partner.member;
+            end = partner.end as usize;
+        }
+    }
+
+    fn through_exit(&self, member: Member, end: usize) -> Option<usize> {
+        let exit = self.continuing(member, end)?;
+        (self.continuing(member, exit) == Some(end)).then_some(exit)
+    }
+
     pub fn open_ends(&self, out: &mut Vec<EndRef>) {
         out.clear();
         let mut members: Vec<(&Member, &Box<[u32]>)> = self.members.iter().collect();
-        members.sort_unstable_by_key(|(member, _)| **member);
+        brick_math::sort_by_key(&mut members, |(member, _)| **member);
         for (member, slots) in members {
             for (end, &slot) in slots.iter().enumerate() {
                 if self.is_open(slot, None) {
@@ -508,6 +739,7 @@ impl TrackNetwork {
         held: &HeldTrack,
         pose: LatticePose,
         except: Option<u32>,
+        pinned: &[u32],
         out: &mut Vec<SeamEnd>,
     ) {
         out.clear();
@@ -523,13 +755,24 @@ impl TrackNetwork {
                     end: u32::try_from(end).unwrap_or(NONE),
                     owner: self.live_owner(across, except),
                     gap: None,
+                    source: MissSource::Near,
                 });
             } else if self.point_live(&key, except) == 0 {
-                if let Some((owner, gap)) = self.nearest_miss(&key, except) {
+                let near = self.nearest_miss(&key, except);
+                let pinned_miss = self.pinned_miss(&key, except, pinned);
+                let miss = match (near, pinned_miss) {
+                    (Some((_, kept)), Some(far)) if far.1.nearer_than(kept) => {
+                        Some((far, MissSource::Pinned))
+                    }
+                    (None, far) => far.map(|far| (far, MissSource::Pinned)),
+                    (kept, _) => kept.map(|kept| (kept, MissSource::Near)),
+                };
+                if let Some(((owner, gap), source)) = miss {
                     out.push(SeamEnd {
                         end: u32::try_from(end).unwrap_or(NONE),
                         owner,
                         gap: Some(gap),
+                        source,
                     });
                 }
             }
@@ -575,6 +818,57 @@ impl TrackNetwork {
             }
         }
         nearest.map(|(slot, gap)| (self.live_owner(slot, except), gap))
+    }
+
+    fn pinned_miss(&self, key: &Key, except: Option<u32>, pinned: &[u32]) -> Option<(u32, EndGap)> {
+        let held = EndAt {
+            position: key.position,
+            heading: i64::from(key.heading),
+            plates: i64::from(key.y_plates),
+        };
+        let mut nearest: Option<(u32, u32, EndGap)> = None;
+        for &owner in pinned {
+            if Some(owner) == except {
+                continue;
+            }
+            let Some(pieces) = self.owners.get(&owner) else {
+                continue;
+            };
+            for &piece in pieces {
+                let Some(slots) = self.members.get(&Member { owner, piece }) else {
+                    continue;
+                };
+                for &slot in slots.iter() {
+                    let open = &self.slot_key[slot as usize];
+                    if open.frame != WORLD_FRAME
+                        || self.live_except(slot, except) != 1
+                        || self.point_live(open, except) != 1
+                    {
+                        continue;
+                    }
+                    let Some(gap) = end_gap(
+                        &held,
+                        &EndAt {
+                            position: open.position,
+                            heading: i64::from(open.heading),
+                            plates: i64::from(open.y_plates),
+                        },
+                    ) else {
+                        continue;
+                    };
+                    if gap.along != 0 {
+                        continue;
+                    }
+                    let better = nearest.is_none_or(|(_, kept, best)| {
+                        gap.nearer_than(best) || (!best.nearer_than(gap) && slot < kept)
+                    });
+                    if better {
+                        nearest = Some((owner, slot, gap));
+                    }
+                }
+            }
+        }
+        nearest.map(|(owner, _, gap)| (owner, gap))
     }
 
     fn live_owner(&self, slot: u32, except: Option<u32>) -> u32 {
@@ -660,6 +954,7 @@ impl TrackNetwork {
         let slot = u32::try_from(self.slot_key.len()).unwrap_or(NONE);
         self.slot_key.push(key);
         self.slot_count.push(0);
+        self.vacant_slots += 1;
         self.slot_head.push(NONE);
         let next = self.points.insert(key.point(), slot).unwrap_or(NONE);
         self.slot_next_at_point.push(next);
@@ -789,6 +1084,100 @@ mod tests {
         )
     }
 
+    const SWITCH: [PieceEnd; 3] = [
+        PieceEnd {
+            pose: Pose16 {
+                position: [0, 0, 0, 0, 0, 0, 0, 0],
+                heading: 8,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [32, 0, 0, 0, 0, 0, 0, 0],
+                heading: 0,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [48, 0, 0, 0, -24, 40, 0, 0],
+                heading: 1,
+            },
+            rise_plates: 0,
+        },
+    ];
+
+    const CROSSING: [PieceEnd; 4] = [
+        PieceEnd {
+            pose: Pose16 {
+                position: [0, 0, 0, 0, 0, 0, 0, 0],
+                heading: 8,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [16, 0, 0, 0, 0, 0, 0, 0],
+                heading: 0,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [8, 0, 0, 0, 8, 0, 0, 0],
+                heading: 4,
+            },
+            rise_plates: 0,
+        },
+        PieceEnd {
+            pose: Pose16 {
+                position: [8, 0, 0, 0, -8, 0, 0, 0],
+                heading: 12,
+            },
+            rise_plates: 0,
+        },
+    ];
+
+    fn facing(end: &EndPose) -> Pose16 {
+        narrow(&end.pose)
+    }
+
+    #[test]
+    fn only_the_chain_leaving_a_turnouts_diverging_leg_is_a_siding() {
+        let mut network = TrackNetwork::new();
+        let switch = laid(Pose16::IDENTITY, &SWITCH);
+        network
+            .insert(Member { owner: 1, piece: 0 }, 0, &switch)
+            .unwrap();
+        let on_branch = laid(
+            attach_pose16(&STRAIGHT[0].pose, &facing(&switch[2])),
+            &STRAIGHT,
+        );
+        network
+            .insert(Member { owner: 1, piece: 1 }, 0, &on_branch)
+            .unwrap();
+        let on_straight = laid(
+            attach_pose16(&STRAIGHT[0].pose, &facing(&switch[1])),
+            &STRAIGHT,
+        );
+        network
+            .insert(Member { owner: 1, piece: 2 }, 0, &on_straight)
+            .unwrap();
+        let crossing = laid(Pose16::new([0, 0, 0, 0, 64, 0, 0, 0], 0), &CROSSING);
+        network
+            .insert(Member { owner: 2, piece: 0 }, 0, &crossing)
+            .unwrap();
+
+        assert!(network.off_diverging_leg(&facing(&on_branch[1])));
+        assert!(!network.off_diverging_leg(&facing(&on_straight[1])));
+        assert!(!network.off_diverging_leg(&facing(&switch[0])));
+        for end in &crossing {
+            assert!(!network.off_diverging_leg(&facing(end)));
+        }
+        assert!(!network.off_diverging_leg(&Pose16::new([200, 0, 0, 0, 200, 0, 0, 0], 0)));
+    }
+
     #[test]
     fn a_straight_attached_to_another_joins_it_and_leaves_two_open_ends() {
         let mut network = TrackNetwork::new();
@@ -829,6 +1218,52 @@ mod tests {
                 end: 0
             })
         );
+    }
+
+    #[test]
+    fn a_piece_moved_many_times_leaves_no_trail_for_a_held_piece_to_scan() {
+        let at = |studs: i64| {
+            let mut position = ZERO;
+            position[REAL_AXIS] = studs;
+            laid(Pose16::new(position, 0), &STRAIGHT)
+        };
+        let still = Member { owner: 1, piece: 0 };
+        let moving = Member { owner: 2, piece: 0 };
+        let mut network = TrackNetwork::new();
+        network.insert(still, 0, &at(0)).unwrap();
+        for step in 1..=10_000 {
+            network.insert(moving, 0, &at(step * 100)).unwrap();
+            network.remove(moving).unwrap();
+        }
+        network.insert(moving, 0, &at(16)).unwrap();
+
+        let mut probes = NetworkProbes::default();
+        let window = Window {
+            pose: LatticePose::new(0, 0, 0, QuarterTurn::R0),
+            turns: 1,
+            cells: 100,
+        };
+        let mut proposed = Vec::new();
+        network.propose(&held_from(&at(0)), window, None, &mut proposed, &mut probes);
+        assert!(probes.slots_scanned < 1_000, "{probes:?}");
+        assert_eq!(network.joins(), 1);
+        assert_eq!(
+            network.partner(still, 1),
+            Some(EndRef {
+                member: moving,
+                end: 0
+            })
+        );
+        assert_eq!(
+            network.partner(moving, 0),
+            Some(EndRef {
+                member: still,
+                end: 1
+            })
+        );
+        network.remove(still).unwrap();
+        network.remove(moving).unwrap();
+        assert_eq!(network.joins(), 0);
     }
 
     fn scanned_miss(
@@ -991,6 +1426,7 @@ mod tests {
                 &held,
                 LatticePose::new(x, z, y_plates, QuarterTurn::R0),
                 except,
+                &[],
                 &mut out,
             );
             out
@@ -1004,6 +1440,7 @@ mod tests {
                     aside,
                     plates,
                 }),
+                source: MissSource::Near,
             }]
         };
 
@@ -1012,7 +1449,8 @@ mod tests {
             [SeamEnd {
                 end: 0,
                 owner: 7,
-                gap: None
+                gap: None,
+                source: MissSource::Near,
             }]
         );
         assert_eq!(seam(20, 0, 0, None), missed(1, 0, 0));
@@ -1020,6 +1458,55 @@ mod tests {
         assert_eq!(seam(0, 0, 1, None), missed(0, 0, -1));
         assert_eq!(seam(100, 0, 0, None), []);
         assert_eq!(seam(0, 0, 0, Some(7)), []);
+    }
+
+    #[test]
+    fn a_held_end_across_a_pinned_neighbour_s_seam_names_a_far_miss_of_its_track() {
+        let mut network = TrackNetwork::new();
+        let first = laid(Pose16::IDENTITY, &STRAIGHT);
+        network
+            .insert(Member { owner: 7, piece: 0 }, 0, &first)
+            .unwrap();
+        let held = held_from(&laid(after(&first, &STRAIGHT), &STRAIGHT));
+        let seam = |x, z, y_plates, pinned: &[u32]| {
+            let mut out = Vec::new();
+            network.seam(
+                &held,
+                LatticePose::new(x, z, y_plates, QuarterTurn::R0),
+                None,
+                pinned,
+                &mut out,
+            );
+            out.into_iter()
+                .map(
+                    |SeamEnd {
+                         owner, gap, source, ..
+                     }| (owner, gap, source),
+                )
+                .collect::<Vec<_>>()
+        };
+        let far = Some(EndGap {
+            along: 0,
+            aside: 6,
+            plates: -4,
+        });
+
+        assert_eq!(seam(0, 120, 4, &[7]), [(7, far, MissSource::Pinned)]);
+        assert_eq!(seam(0, 120, 4, &[]), []);
+        assert_eq!(seam(0, 120, 4, &[8]), []);
+        assert_eq!(seam(100, 120, 4, &[7]), []);
+        assert_eq!(
+            seam(0, 20, 0, &[7]),
+            [(
+                7,
+                Some(EndGap {
+                    along: 0,
+                    aside: 1,
+                    plates: 0
+                }),
+                MissSource::Near
+            )]
+        );
     }
 
     #[test]

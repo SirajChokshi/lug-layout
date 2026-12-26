@@ -1,15 +1,17 @@
+mod random;
 mod worlds;
 
 use std::collections::BTreeSet;
 
 use brick_layout::sparse::{
     MateRow, PartnerFilter, SeamPair, SparseConnector, SparseError, SparseFinder, SparsePose,
-    SparseWindow, WalkProgress,
+    SparseWindow, WalkProgress, NO_ROLL,
 };
 use brick_layout::stud_lattice::MateClassTable;
 use brick_layout::units::{PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 use brick_layout::PartKey;
-use worlds::{classes, engages, Random};
+use random::Random;
+use worlds::{classes, engages};
 
 const SCENES: u64 = 1_000;
 const PROPOSING_SCENES: u64 = 120;
@@ -39,6 +41,7 @@ fn any_part(random: &mut Random, classes: u32, most: usize) -> Part {
                 status: 0,
                 instance: instance as i32,
                 shape: 0,
+                roll: NO_ROLL,
             });
         }
         instance_start.push(connectors.len() as u32);

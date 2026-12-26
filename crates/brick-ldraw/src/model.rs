@@ -3,17 +3,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::authored::{identified_quarter_turn, identify_authored, Authored, Rational};
 use crate::buffer_exchange::without_step_previews;
 use crate::colors::{Colour, FINISHED_FILE_COLOURS, TRANSLUCENT_FILE_COLOURS};
-use crate::flatten::INHERIT_COLOR;
+use crate::flatten::{INHERIT_COLOR, MAX_TRIANGLES};
 use crate::ldcad_path::{
     FlexibleDonors, LdcadPath, PathContent, PathPiece, PathRebuild, PathReference,
 };
 pub const PATH_PART_META: &str = "0 !LDCAD CONTENT [type=path]";
 use crate::ldraw::{self, ColourDefinition, Header, Line, LsynthMeta, PrintedDecimal, SynthMark};
 use crate::lsynth::{LsynthGroups, LsynthWalk, SectionSynth, SynthInstance};
-use brick_math::affine::{Affine, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
+use brick_math::affine::{Affine, Vec3, ROTATION_ENTRIES, TRANSLATION_ENTRIES};
 use brick_math::identify::{decimal_sixteenths, sixteenths};
 
 pub const MAX_SUBMODEL_DEPTH: usize = 32;
+pub const MAX_PLACEMENTS: usize = 2_000_000;
 const NO_FLEXIBLE_DONORS: FlexibleDonors = FlexibleDonors {
     donors: Vec::new(),
     fallback_primitives: Vec::new(),
@@ -29,14 +30,13 @@ const SUBPART_DIRECTORY: &str = "s/";
 const OMR_SET_SEPARATOR: &str = " - ";
 const EXACT_PRINT_DECIMALS: u32 = 2;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BakeOptions<'a> {
     pub omr_authoring_identification: bool,
     pub authored_pose_parts: BTreeSet<String>,
     pub kept_authored: BTreeSet<AuthoredCoordinate>,
     pub carried: Vec<Carry>,
     pub recorded: Option<&'a RecordedIdentification>,
-    pub flexible_donors: Option<&'a FlexibleDonors>,
 }
 
 pub type RecordedKey = (AuthoredLineKind, usize, u8);
@@ -233,6 +233,7 @@ pub struct AuthoredIdentification {
     pub rows: Vec<AuthoredRow>,
     pub excluded_rotated: Vec<(AuthoredLineKind, usize)>,
     pub excluded_kept_pose: Vec<(AuthoredLineKind, usize)>,
+    pub levelled: Vec<AuthoredCoordinate>,
     pub carried: Vec<Carry>,
 }
 
@@ -372,6 +373,7 @@ pub struct BakedModel {
     pub inline_parts: Vec<InlinePart>,
     pub loose_geometry: Vec<LooseGeometry>,
     pub damaged_lines: Vec<usize>,
+    pub loose_faces: Vec<LooseFace>,
     pub file_colours: Vec<FileColour>,
     pub authored_identification: Option<AuthoredIdentification>,
     pub lsynth: LsynthGroups,
@@ -385,6 +387,12 @@ pub struct FileColour {
     pub colour: Colour,
     pub drawn_as: u32,
     pub instances: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LooseFace {
+    pub color: u32,
+    pub points: Vec<Vec3>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -417,6 +425,8 @@ pub enum ModelError {
     SubmodelTooDeep {
         file: String,
     },
+    TooManyPlacements,
+    TooManyLooseTriangles,
     StaleIdentification {
         model: String,
         kind: AuthoredLineKind,
@@ -478,6 +488,14 @@ impl std::fmt::Display for ModelError {
                 f,
                 "submodels nest more than {MAX_SUBMODEL_DEPTH} deep at {file}"
             ),
+            ModelError::TooManyPlacements => write!(
+                f,
+                "the file places more than {MAX_PLACEMENTS} parts and submodels once its submodels are expanded"
+            ),
+            ModelError::TooManyLooseTriangles => write!(
+                f,
+                "the file draws more than {MAX_TRIANGLES} loose triangles once its submodels are expanded"
+            ),
             ModelError::CarriedInstanceMissing {
                 instance,
                 instances,
@@ -533,6 +551,7 @@ struct Section {
     synth: Vec<SynthMark>,
     lsynth: LsynthMeta,
     frames_by_origin: bool,
+    named_as_part: bool,
     ldcad_path: Option<LdcadPath>,
     generated_master: bool,
     path: Option<PathRebuild>,
@@ -579,19 +598,27 @@ impl Section {
         })
     }
 
+    fn declared_model(&self) -> Option<bool> {
+        self.header
+            .ldraw_org
+            .as_deref()
+            .filter(|declared| !declared.trim().is_empty())
+            .map(|declared| {
+                declared.split_whitespace().any(|word| {
+                    word.to_ascii_lowercase()
+                        .trim_start_matches(UNOFFICIAL_PREFIX)
+                        == MODEL_ORG
+                })
+            })
+    }
+
     fn is_part(&self) -> bool {
         if self.flexible {
             return true;
         }
-        let declared = self
-            .header
-            .ldraw_org
-            .as_deref()
-            .and_then(|org| org.split_whitespace().next())
-            .map(str::to_ascii_lowercase);
-        match declared {
-            Some(kind) => kind.trim_start_matches(UNOFFICIAL_PREFIX) != MODEL_ORG,
-            None => self.name.ends_with(PART_FILE_EXTENSION) || self.has_geometry(),
+        match self.declared_model() {
+            Some(model) => !model,
+            None => self.named_as_part || self.has_geometry(),
         }
     }
 
@@ -611,6 +638,14 @@ fn main_section(sections: &[Section]) -> usize {
         [preamble, _, ..] if preamble.name.is_empty() && !preamble.draws_anything() => 1,
         _ => 0,
     }
+}
+
+fn names_its_model_as_a_part(sections: &[Section]) -> bool {
+    sections.get(main_section(sections)).is_some_and(|main| {
+        main.name.ends_with(PART_FILE_EXTENSION)
+            && main.declared_model() != Some(false)
+            && !main.has_geometry()
+    })
 }
 
 fn is_omr_set_number(prefix: &str) -> bool {
@@ -712,12 +747,12 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
         bodies,
         first_lines,
     } = split_sections(source);
-    let sections = names
+    let mut sections: Vec<Section> = names
         .iter()
         .zip(&bodies)
         .zip(first_lines)
         .map(|((name, body), first_line)| {
-            let file = ldraw::parse(body);
+            let file = ldraw::parse_model(body);
             let ldcad_path = LdcadPath::read(body, |raw| {
                 file.source_lines.partition_point(|&line| line < raw)
             });
@@ -733,6 +768,7 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
                 synth: file.synth,
                 lsynth: file.lsynth,
                 frames_by_origin: frames_by_origin(body),
+                named_as_part: name.ends_with(PART_FILE_EXTENSION),
                 ldcad_path,
                 generated_master: crate::ldcad_path::generated_master(body),
                 path: None,
@@ -751,7 +787,31 @@ fn parsed_sections(source: &str) -> (Vec<String>, Vec<Section>) {
             }
         })
         .collect();
+    if names_its_model_as_a_part(&sections) {
+        for section in &mut sections {
+            section.named_as_part = false;
+        }
+    }
     (names, sections)
+}
+
+pub(crate) fn inferred_models(source: &str) -> BTreeSet<String> {
+    let (_, sections) = parsed_sections(source);
+    if !names_its_model_as_a_part(&sections) {
+        return BTreeSet::new();
+    }
+    let mut inferred = BTreeSet::new();
+    for section in &sections {
+        if section.name.ends_with(PART_FILE_EXTENSION)
+            && section.declared_model().is_none()
+            && !section.has_geometry()
+        {
+            inferred.insert(section.name.clone());
+        } else {
+            inferred.remove(&section.name);
+        }
+    }
+    inferred
 }
 
 fn number_text(value: f64) -> String {
@@ -824,16 +884,38 @@ fn piece_lines(piece: &PathPiece) -> Vec<Line> {
     lines
 }
 
+#[derive(Clone, Copy)]
+struct Extent {
+    bounds: Option<(f64, f64)>,
+    height: usize,
+}
+
+#[derive(Default)]
+struct ExtentCache {
+    whole: Vec<Option<Extent>>,
+    limited: HashMap<(usize, usize), Extent>,
+}
+
 fn section_extent(
     sections: &[Section],
     index: &HashMap<String, usize>,
     donors: &FlexibleDonors,
     at: usize,
     depth: usize,
-) -> Option<(f64, f64)> {
+    cache: &mut ExtentCache,
+) -> Extent {
+    if let Some(known) = cache.whole[at] {
+        if depth + known.height <= MAX_SUBMODEL_DEPTH {
+            return known;
+        }
+    }
+    if let Some(&known) = cache.limited.get(&(at, depth)) {
+        return known;
+    }
     let section = &sections[at];
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
+    let mut height = 0;
     let mut take = |y: f64| {
         low = low.min(y);
         high = high.max(y);
@@ -847,9 +929,16 @@ fn section_extent(
             } => {
                 let child = match index.get(&ldraw::normalize_reference(reference)) {
                     Some(&child) if depth < MAX_SUBMODEL_DEPTH => {
-                        section_extent(sections, index, donors, child, depth + 1)
+                        let extent =
+                            section_extent(sections, index, donors, child, depth + 1, cache);
+                        height = height.max(extent.height + 1);
+                        extent.bounds
                     }
-                    _ => donors.extent(reference),
+                    Some(_) => {
+                        height = MAX_SUBMODEL_DEPTH + 1;
+                        donors.extent(reference)
+                    }
+                    None => donors.extent(reference),
                 };
                 let Some((from, to)) = child else {
                     continue;
@@ -861,7 +950,16 @@ fn section_extent(
             _ => {}
         }
     }
-    (low.is_finite() && high > low).then_some((low, high))
+    let extent = Extent {
+        bounds: (low.is_finite() && high > low).then_some((low, high)),
+        height,
+    };
+    if depth + height <= MAX_SUBMODEL_DEPTH {
+        cache.whole[at] = Some(extent);
+    } else {
+        cache.limited.insert((at, depth), extent);
+    }
+    extent
 }
 
 fn path_part_text(section: &Section, lines: &[Line]) -> String {
@@ -928,8 +1026,12 @@ fn rebuild_paths(names: &[String], sections: &mut [Section], donors: &FlexibleDo
                     }))
         })
         .collect();
+    let mut cache = ExtentCache {
+        whole: vec![None; sections.len()],
+        limited: HashMap::new(),
+    };
     let extents: Vec<Option<(f64, f64)>> = (0..sections.len())
-        .map(|at| section_extent(sections, &index, donors, at, 0))
+        .map(|at| section_extent(sections, &index, donors, at, 0, &mut cache).bounds)
         .collect();
     let embedded = |reference: &str| {
         let &at = index.get(&ldraw::normalize_reference(reference))?;
@@ -1050,28 +1152,47 @@ pub fn bake_model(source: &str) -> Result<BakedModel, ModelError> {
 }
 
 pub fn bake_model_with(source: &str, options: BakeOptions) -> Result<BakedModel, ModelError> {
-    let recorded = options.recorded;
-    let flexible_donors = options.flexible_donors;
-    let authoring_carried = options.carried.clone();
-    let (mut baked, published_walk) = bake_identified(source, options)?;
-    let carried = match recorded {
-        Some(recorded) => recorded.carried_in_walk(&published_walk)?,
-        None => authoring_carried,
-    };
-    if !carried.is_empty() {
-        let (unidentified, _) = bake_identified(
-            source,
-            BakeOptions {
-                flexible_donors,
-                ..BakeOptions::default()
-            },
-        )?;
-        carry(&mut baked.instances, &unidentified.instances, &carried)?;
-        if let Some(authored) = baked.authored_identification.as_mut() {
-            authored.carried = carried;
+    ModelSource::read(source, None).bake(options)
+}
+
+pub struct ModelSource {
+    names: Vec<String>,
+    sections: Vec<Section>,
+    blank: bool,
+}
+
+impl ModelSource {
+    pub fn read(source: &str, flexible_donors: Option<&FlexibleDonors>) -> Self {
+        let (names, mut sections) = parsed_sections(source);
+        rebuild_paths(
+            &names,
+            &mut sections,
+            flexible_donors.unwrap_or(&NO_FLEXIBLE_DONORS),
+        );
+        ModelSource {
+            names,
+            sections,
+            blank: source.trim().is_empty(),
         }
     }
-    Ok(baked)
+
+    pub fn bake(&self, options: BakeOptions) -> Result<BakedModel, ModelError> {
+        let recorded = options.recorded;
+        let authoring_carried = options.carried.clone();
+        let (mut baked, published_walk) = bake_identified(self, options)?;
+        let carried = match recorded {
+            Some(recorded) => recorded.carried_in_walk(&published_walk)?,
+            None => authoring_carried,
+        };
+        if !carried.is_empty() {
+            let (unidentified, _) = bake_identified(self, BakeOptions::default())?;
+            carry(&mut baked.instances, &unidentified.instances, &carried)?;
+            if let Some(authored) = baked.authored_identification.as_mut() {
+                authored.carried = carried;
+            }
+        }
+        Ok(baked)
+    }
 }
 
 fn carry(
@@ -1121,18 +1242,17 @@ fn damaged_lines(sections: &[Section], reached: &BTreeSet<usize>) -> Vec<usize> 
 }
 
 fn bake_identified(
-    source: &str,
+    source: &ModelSource,
     options: BakeOptions,
 ) -> Result<(BakedModel, Vec<usize>), ModelError> {
-    let (names, mut sections) = parsed_sections(source);
+    let ModelSource {
+        names,
+        sections,
+        blank,
+    } = source;
     if names.is_empty() {
         return Err(ModelError::Empty);
     }
-    rebuild_paths(
-        &names,
-        &mut sections,
-        options.flexible_donors.unwrap_or(&NO_FLEXIBLE_DONORS),
-    );
     let draws_nothing = |sections: &[Section]| {
         let damaged: usize = sections.iter().map(|section| section.damaged.len()).sum();
         let foreign: usize = sections.iter().map(|section| section.foreign).sum();
@@ -1140,17 +1260,29 @@ fn bake_identified(
             ModelError::DamagedLines { count: damaged }
         } else if foreign > 0 {
             ModelError::NotLdraw { count: foreign }
-        } else if source.trim().is_empty() {
+        } else if *blank {
             ModelError::Empty
         } else {
             ModelError::NoParts
         }
     };
     if !sections.iter().any(Section::draws) {
-        return Err(draws_nothing(&sections));
+        return Err(draws_nothing(sections));
     }
-    let index = section_index(&names);
-    let main = main_section(&sections);
+    let index = section_index(names);
+    let main = main_section(sections);
+    let placed = Walk {
+        sections,
+        index: &index,
+        names,
+    }
+    .placements(main, 0, &mut vec![None; sections.len()]);
+    if placed.0 > MAX_PLACEMENTS {
+        return Err(ModelError::TooManyPlacements);
+    }
+    if placed.1 > MAX_TRIANGLES {
+        return Err(ModelError::TooManyLooseTriangles);
+    }
     let mut out = WalkOutput {
         authored: options
             .omr_authoring_identification
@@ -1166,9 +1298,9 @@ fn bake_identified(
     };
     walk(
         &Walk {
-            sections: &sections,
+            sections,
             index: &index,
-            names: &names,
+            names,
         },
         main,
         &Affine::IDENTITY,
@@ -1183,6 +1315,7 @@ fn bake_identified(
         inline_parts,
         reached,
         loose,
+        mut loose_faces,
         authored,
         colour_uses,
         session_paints,
@@ -1193,7 +1326,7 @@ fn bake_identified(
         ..
     } = out;
     if instances.is_empty() && loose.is_empty() {
-        return Err(draws_nothing(&sections));
+        return Err(draws_nothing(sections));
     }
     if let Some(recorded) = options.recorded {
         if let Some(&(kind, line, axis)) = recorded.rows.keys().find(|key| !applied.contains(key)) {
@@ -1207,9 +1340,9 @@ fn bake_identified(
     }
     let file_colours = drawn_file_colours(
         &Walk {
-            sections: &sections,
+            sections,
             index: &index,
-            names: &names,
+            names,
         },
         &colour_uses,
         &session_paints,
@@ -1228,6 +1361,11 @@ fn bake_identified(
     for instance in &mut instances {
         instance.matrix = y_up(&instance.matrix);
     }
+    for face in &mut loose_faces {
+        for point in &mut face.points {
+            *point = Affine::LDRAW_TO_Y_UP.apply(*point).map(|v| v + 0.0);
+        }
+    }
     for submodel in &mut submodels {
         submodel.matrix = y_up(&submodel.matrix);
     }
@@ -1244,7 +1382,7 @@ fn bake_identified(
             .into_iter()
             .map(|(inline, official)| InlinePart { inline, official })
             .collect(),
-        damaged_lines: damaged_lines(&sections, &reached),
+        damaged_lines: damaged_lines(sections, &reached),
         loose_geometry: loose
             .into_iter()
             .map(|(index, occurrences)| {
@@ -1257,6 +1395,7 @@ fn bake_identified(
                 }
             })
             .collect(),
+        loose_faces,
         file_colours,
         authored_identification: authored,
         lsynth,
@@ -1372,6 +1511,7 @@ struct WalkOutput<'a> {
     inline_parts: BTreeMap<String, String>,
     reached: BTreeSet<usize>,
     loose: BTreeMap<usize, usize>,
+    loose_faces: Vec<LooseFace>,
     authored: Option<AuthoredIdentification>,
     colour_uses: BTreeMap<DefinitionAt, usize>,
     session_paints: Vec<(usize, DefinitionAt)>,
@@ -1448,20 +1588,21 @@ impl WalkOutput<'_> {
         exact_frame: bool,
     ) -> Result<Affine, ModelError> {
         if let Some(recorded) = self.recorded {
-            return self.recorded_line(recorded, line_matrix, printed, kind, line);
+            return self.recorded_line(recorded, line_matrix, printed, (kind, line), exact_frame);
         }
         let Some(authored) = self.authored.as_mut() else {
             return Ok(*line_matrix);
         };
-        if !is_quarter_turn(line_matrix) {
+        let Some(turn) = quarter_turn(line_matrix) else {
             authored.excluded_rotated.push((kind, line));
             return Ok(*line_matrix);
-        }
+        };
         if keeps_pose {
             authored.excluded_kept_pose.push((kind, line));
             return Ok(*line_matrix);
         }
         let mut identified = *line_matrix;
+        let mut every_axis = !exact_frame;
         for (axis, (&entry, &decimal)) in TRANSLATION_ENTRIES.iter().zip(printed).enumerate() {
             let authored_value = line_matrix.m[entry];
             let outcome = if self.kept_authored.contains(&AuthoredCoordinate {
@@ -1482,8 +1623,9 @@ impl WalkOutput<'_> {
             } else {
                 outcome
             };
-            if let Some(value) = outcome.value() {
-                identified.m[entry] = value.to_f64();
+            match outcome.value() {
+                Some(value) => identified.m[entry] = value.to_f64(),
+                None => every_axis = false,
             }
             if !matches!(outcome, Authored::SixteenthStep(_)) {
                 authored.rows.push(AuthoredRow {
@@ -1498,6 +1640,19 @@ impl WalkOutput<'_> {
                 });
             }
         }
+        if every_axis && turned(&identified, turn) != identified {
+            identified = turned(&identified, turn);
+            let unmoved = TRANSLATION_ENTRIES
+                .iter()
+                .position(|&entry| identified.m[entry] == line_matrix.m[entry]);
+            authored
+                .levelled
+                .extend(unmoved.map(|axis| AuthoredCoordinate {
+                    kind,
+                    line,
+                    axis: axis as u8,
+                }));
+        }
         Ok(identified)
     }
 
@@ -1506,16 +1661,17 @@ impl WalkOutput<'_> {
         recorded: &RecordedIdentification,
         line_matrix: &Affine,
         printed: &[Option<PrintedDecimal>; 3],
-        kind: AuthoredLineKind,
-        line: usize,
+        (kind, line): (AuthoredLineKind, usize),
+        exact_frame: bool,
     ) -> Result<Affine, ModelError> {
-        let rotated = !is_quarter_turn(line_matrix);
+        let turn = quarter_turn(line_matrix);
         let mut identified = *line_matrix;
+        let mut every_axis = !exact_frame;
         for (axis, (&entry, &decimal)) in (0u8..).zip(TRANSLATION_ENTRIES.iter().zip(printed)) {
             let Some(row) = recorded.rows.get(&(kind, line, axis)) else {
                 continue;
             };
-            let found = if rotated {
+            let found = if turn.is_none() {
                 ROTATED_LINE.to_string()
             } else {
                 decimal
@@ -1535,17 +1691,29 @@ impl WalkOutput<'_> {
                     found,
                 });
             }
-            if let Some(value) = row.identified {
-                identified.m[entry] = value.to_f64();
+            match row.identified {
+                Some(value) => identified.m[entry] = value.to_f64(),
+                None => every_axis = false,
             }
             self.applied.insert((kind, line, axis));
+        }
+        if let Some(turn) = turn.filter(|_| every_axis) {
+            identified = turned(&identified, turn);
         }
         Ok(identified)
     }
 }
 
-fn is_quarter_turn(line_matrix: &Affine) -> bool {
-    identified_quarter_turn(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry])).is_some()
+fn quarter_turn(line_matrix: &Affine) -> Option<[f64; 9]> {
+    identified_quarter_turn(ROTATION_ENTRIES.map(|entry| line_matrix.m[entry]))
+}
+
+fn turned(line_matrix: &Affine, turn: [f64; 9]) -> Affine {
+    let mut turned = *line_matrix;
+    for (entry, value) in ROTATION_ENTRIES.into_iter().zip(turn) {
+        turned.m[entry] = value;
+    }
+    turned
 }
 
 const ROTATED_LINE: &str = "a rotated line";
@@ -1569,6 +1737,46 @@ impl Walk<'_> {
         }
         open.push(section);
         Ok(())
+    }
+
+    fn placements(
+        &self,
+        section: usize,
+        depth: usize,
+        known: &mut [Option<(usize, usize)>],
+    ) -> (usize, usize) {
+        let Some(current) = self.sections.get(section) else {
+            return (0, 0);
+        };
+        if let Some(count) = known[section] {
+            return count;
+        }
+        if depth > MAX_SUBMODEL_DEPTH {
+            return (0, 0);
+        }
+        known[section] = Some((0, 0));
+        let mut count = (0usize, 0usize);
+        for line in &current.lines {
+            match line {
+                Line::Triangle { .. } if current.path.is_none() => {
+                    count.1 = count.1.saturating_add(1)
+                }
+                Line::Quad { .. } if current.path.is_none() => count.1 = count.1.saturating_add(2),
+                Line::Subfile { reference, .. } => {
+                    let below = match self.index.get(reference.as_str()) {
+                        Some(&child) if !self.sections[child].is_part() => {
+                            self.placements(child, depth + 1, known)
+                        }
+                        _ => (0, 0),
+                    };
+                    count.0 = count.0.saturating_add(1).saturating_add(below.0);
+                    count.1 = count.1.saturating_add(below.1);
+                }
+                _ => {}
+            }
+        }
+        known[section] = Some(count);
+        count
     }
 
     fn refuse_loop(&self, open: &[usize], child: usize) -> Result<(), ModelError> {
@@ -1720,6 +1928,20 @@ fn walk(
             reference,
         } = line
         else {
+            let face = match line {
+                Line::Triangle { color, points } => Some((*color, points.to_vec())),
+                Line::Quad { color, points } => Some((*color, points.to_vec())),
+                _ => None,
+            };
+            if let Some((color, points)) = face {
+                out.loose_faces.push(LooseFace {
+                    color: out.paint(model, color, inherited).code,
+                    points: points
+                        .into_iter()
+                        .map(|point| matrix.apply(point))
+                        .collect(),
+                });
+            }
             continue;
         };
         while let Some((index, definition)) =
@@ -1895,7 +2117,7 @@ pub fn model_part_uses_with(
     )?;
     let mut uses = out.uses;
     for found in &mut uses {
-        found.lines.sort_unstable();
+        brick_math::sort(&mut found.lines);
     }
     Ok(uses)
 }
@@ -2034,6 +2256,21 @@ mod tests {
     }
 
     #[test]
+    fn a_part_placed_at_a_number_that_is_not_finite_is_a_damaged_line() {
+        for number in ["nan", "inf", "1e999"] {
+            let lost = format!("1 4 {number} 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n");
+            assert_eq!(
+                bake_model(&lost).unwrap_err(),
+                ModelError::DamagedLines { count: 1 }
+            );
+            let kept =
+                bake_model(&format!("{lost}1 4 20 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n")).unwrap();
+            let parts: Vec<&str> = kept.instances.iter().map(|i| i.part.as_str()).collect();
+            assert_eq!(parts, ["3003.dat"]);
+        }
+    }
+
+    #[test]
     fn text_after_the_end_of_a_file_is_not_part_of_it() {
         let source = "0 FILE hall.ldr
 1 4 0 0 0 1 0 0 0 1 0 0 0 1 porch.ldr
@@ -2070,6 +2307,99 @@ mod tests {
                 ("mine.dat".to_string(), Some("mine.dat".to_string())),
             ]
         );
+    }
+
+    fn placed(source: &str) -> Vec<(String, Option<String>)> {
+        bake_model(source)
+            .unwrap_or_else(|e| panic!("bakes: {e}"))
+            .instances
+            .into_iter()
+            .map(|i| (i.part, i.inline))
+            .collect()
+    }
+
+    fn brick(part: &str) -> (String, Option<String>) {
+        (part.to_string(), None)
+    }
+
+    fn inline_part(name: &str) -> (String, Option<String>) {
+        (name.to_string(), Some(name.to_string()))
+    }
+
+    const WING: &str = "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n\
+                        1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3003.dat\n";
+    const DECAL: &str = "4 16 -10 0 -10 10 0 -10 10 0 10 -10 0 10\n";
+
+    #[test]
+    fn a_section_whose_org_line_names_model_after_another_word_is_walked_as_a_model() {
+        for declared in [
+            "Official Model",
+            "Model0 !LDRAW_ORG Model",
+            "Unofficial_Model",
+            "MODEL",
+        ] {
+            let source = format!(
+                "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\
+                 1 4 0 0 0 1 0 0 0 1 0 0 0 1 wing.ldr\n\
+                 0 FILE wing.ldr\n0 !LDRAW_ORG {declared}\n{WING}"
+            );
+            assert_eq!(
+                placed(&source),
+                vec![brick("3001.dat"), brick("3003.dat")],
+                "{declared}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_section_declared_as_a_part_stays_one_inline_part_whatever_follows_its_type() {
+        for declared in [
+            "Unofficial_Part",
+            "Unofficial_Part Flexible_Section",
+            "Unofficial_Shortcut",
+            "Part UPDATE 2020-01",
+        ] {
+            let source = format!(
+                "0 FILE main.ldr\n0 !LDRAW_ORG Model\n\
+                 1 4 0 0 0 1 0 0 0 1 0 0 0 1 wing.ldr\n\
+                 0 FILE wing.ldr\n0 !LDRAW_ORG {declared}\n{WING}"
+            );
+            assert_eq!(placed(&source), vec![inline_part("wing.ldr")], "{declared}");
+        }
+    }
+
+    #[test]
+    fn a_file_whose_own_model_is_named_dat_has_its_dat_sections_walked_as_models() {
+        let source = format!(
+            "0 FILE complete.dat\n\
+             1 16 0 0 0 1 0 0 0 1 0 0 0 1 wing.dat\n\
+             1 16 80 0 0 1 0 0 0 1 0 0 0 1 wing.dat\n\
+             1 16 0 0 80 1 0 0 0 1 0 0 0 1 decal.dat\n\
+             0 FILE wing.dat\n{WING}0 FILE decal.dat\n{DECAL}"
+        );
+        assert_eq!(
+            placed(&source),
+            vec![
+                brick("3001.dat"),
+                brick("3003.dat"),
+                brick("3001.dat"),
+                brick("3003.dat"),
+                inline_part("decal.dat"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dat_section_stays_one_inline_part_under_a_model_named_ldr_or_a_part_named_dat() {
+        for main in [
+            "0 FILE complete.ldr\n",
+            "0 FILE complete.dat\n0 !LDRAW_ORG Unofficial_Part\n",
+            &format!("0 FILE complete.dat\n{DECAL}"),
+        ] {
+            let source =
+                format!("{main}1 16 0 0 0 1 0 0 0 1 0 0 0 1 wing.dat\n0 FILE wing.dat\n{WING}");
+            assert_eq!(placed(&source), vec![inline_part("wing.dat")], "{main}");
+        }
     }
 
     #[test]
@@ -2128,7 +2458,6 @@ mod tests {
         kept_authored: BTreeSet::new(),
         carried: Vec::new(),
         recorded: None,
-        flexible_donors: None,
     };
 
     fn part_line(x: &str, rotation: &str) -> String {
@@ -2300,6 +2629,46 @@ mod tests {
         let baked = bake_model_with(source, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
         let across: Vec<f64> = baked.instances.iter().map(|i| i.matrix.m[3]).collect();
         assert_eq!(across, [90.0, 90.0, 90.00052]);
+        let turns: Vec<[f64; 9]> = baked
+            .instances
+            .iter()
+            .map(|instance| ROTATION_ENTRIES.map(|entry| instance.matrix.m[entry]))
+            .collect();
+        assert_eq!(
+            turns,
+            [
+                [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                [0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+                [1.0, 0.0, -0.0006, 0.0, 1.0, 0.0, 0.0006, 0.0, 1.0],
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_with_a_coordinate_kept_as_authored_keeps_its_printed_turn_too() {
+        let source = "1 15 90 -24 50 1.000005 0 0 0 1 0 0 0 1.000005 3024.dat\n";
+        let options = BakeOptions {
+            kept_authored: BTreeSet::from([AuthoredCoordinate {
+                kind: AuthoredLineKind::Instance,
+                line: 0,
+                axis: 0,
+            }]),
+            ..OMR
+        };
+        let kept = bake_model_with(source, options).unwrap_or_else(|e| panic!("bakes: {e}"));
+        let levelled = bake_model_with(source, OMR).unwrap_or_else(|e| panic!("bakes: {e}"));
+        assert_eq!(kept.instances[0].matrix.m[0], 1.000005);
+        assert_eq!(levelled.instances[0].matrix.m[0], 1.0);
+        assert_eq!(
+            levelled
+                .authored_identification
+                .map(|authored| authored.levelled),
+            Some(vec![AuthoredCoordinate {
+                kind: AuthoredLineKind::Instance,
+                line: 0,
+                axis: 0,
+            }])
+        );
     }
 
     #[test]
@@ -2749,6 +3118,57 @@ mod tests {
     }
 
     #[test]
+    fn submodels_that_multiply_past_the_placement_limit_are_refused_before_they_are_expanded() {
+        let levels = MAX_SUBMODEL_DEPTH;
+        let source: String = (0..=levels)
+            .map(|level| {
+                let child = format!("level{}.ldr", level + 1);
+                let children: &[&str] = if level < levels {
+                    &[&child, &child]
+                } else {
+                    &[]
+                };
+                placing(&format!("level{level}.ldr"), children)
+            })
+            .collect();
+        assert!(source.len() < 8192);
+        let refused = bake_model(&source)
+            .map(|baked| baked.instances.len())
+            .map_err(|e| e.to_string());
+        assert_eq!(
+            refused,
+            Err(format!(
+                "the file places more than {MAX_PLACEMENTS} parts and submodels once its submodels are expanded"
+            ))
+        );
+    }
+
+    #[test]
+    fn submodels_that_multiply_loose_faces_past_the_triangle_limit_are_refused() {
+        let source = |copies: usize| {
+            let mut source = String::from("0 FILE main.ldr\n");
+            for _ in 0..copies {
+                source.push_str(&format!("1 16 0 0 0 {PLACED} scenery.ldr\n"));
+            }
+            source.push_str("0 FILE scenery.ldr\n0 !LDRAW_ORG Model\n");
+            source.push_str(&"4 4 0 0 0 20 0 0 20 0 20 0 0 20\n".repeat(100));
+            source
+        };
+        assert_eq!(
+            bake_model(&source(3)).map(|baked| baked.loose_faces.len()),
+            Ok(300)
+        );
+        assert_eq!(
+            bake_model(&source(MAX_TRIANGLES / 200 + 1))
+                .map(|baked| baked.loose_faces.len())
+                .map_err(|e| e.to_string()),
+            Err(format!(
+                "the file draws more than {MAX_TRIANGLES} loose triangles once its submodels are expanded"
+            ))
+        );
+    }
+
+    #[test]
     fn the_part_use_walk_refuses_submodels_that_place_each_other_naming_the_loop_as_the_bake_does()
     {
         let source = files_placing_each_other();
@@ -2794,12 +3214,14 @@ mod tests {
 
     #[test]
     fn headerless_ldr_submodels_and_unofficial_models_are_walked_as_models() {
-        let source = "0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 draft.ldr\n0 FILE sub.ldr\n1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE draft.ldr\n0 !LDRAW_ORG Unofficial_Model\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n";
-        let baked = bake_model(source).unwrap_or_else(|e| panic!("bakes: {e}"));
-        let parts: Vec<&str> = baked.instances.iter().map(|i| i.part.as_str()).collect();
-        assert_eq!(parts, vec!["3001.dat", "3003.dat"]);
-        assert!(baked.inline_parts.is_empty());
-        assert!(baked.loose_geometry.is_empty());
+        for header in ["", "0 !LDRAW_ORG\n"] {
+            let source = format!("0 FILE main.ldr\n0 !LDRAW_ORG Model\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 sub.ldr\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 draft.ldr\n0 FILE sub.ldr\n{header}1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat\n0 FILE draft.ldr\n0 !LDRAW_ORG Unofficial_Model\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 3003.dat\n");
+            let baked = bake_model(&source).unwrap_or_else(|e| panic!("bakes: {e}"));
+            let parts: Vec<&str> = baked.instances.iter().map(|i| i.part.as_str()).collect();
+            assert_eq!(parts, vec!["3001.dat", "3003.dat"]);
+            assert!(baked.inline_parts.is_empty());
+            assert!(baked.loose_geometry.is_empty());
+        }
     }
 
     fn recorded_row(row: &AuthoredRow) -> RecordedRow {

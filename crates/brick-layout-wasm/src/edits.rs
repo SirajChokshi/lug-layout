@@ -74,6 +74,7 @@ impl State {
             support,
             edits,
             out,
+            shapes,
             #[cfg(feature = "track")]
             network,
             ..
@@ -141,6 +142,7 @@ impl State {
             rests,
             bodies,
             joints,
+            shapes: shapes.all(),
         };
         out.clear();
         out.push(generation);

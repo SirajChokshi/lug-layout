@@ -3,6 +3,9 @@ import {
   type CameraSnapshot,
   type IEditor,
   type IEditorCamera,
+  type IPlanTrackHeights,
+  type ITrainPlay,
+  type PlanLevelView,
   type ScrollChoice,
   type ShowcaseCommandId,
 } from "@brr/client";
@@ -11,8 +14,9 @@ import { useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } f
 import { Icon } from "./icons/icon.tsx";
 import { shortcutText } from "./keys.tsx";
 import { Menu, type MenuItem } from "./menu.tsx";
+import { SoundToggle } from "./sound-toggle.tsx";
 
-function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
+export function useCameraSnapshot(camera: IEditorCamera): CameraSnapshot {
   return useSyncExternalStore(
     (listener) => camera.subscribe(listener),
     () => camera.snapshot(),
@@ -25,6 +29,7 @@ const SCROLL_CHOICES: ReadonlyArray<{ readonly choice: ScrollChoice; readonly la
   { choice: "pan", label: "Scroll: Pan" },
 ];
 
+const RIDING_TITLE = "The Chase and Cab cameras keep the view on the train";
 const ORBIT_KEY_PX = 52;
 
 const ORBIT_KEYS: Readonly<Record<string, readonly [number, number]>> = {
@@ -37,10 +42,12 @@ const ORBIT_KEYS: Readonly<Record<string, readonly [number, number]>> = {
 function OrbitHandle({
   camera,
   disabled,
+  title,
   compact,
 }: {
   readonly camera: IEditorCamera;
   readonly disabled: boolean;
+  readonly title: string;
   readonly compact: boolean;
 }) {
   const last = useRef<{ readonly x: number; readonly y: number } | null>(null);
@@ -73,7 +80,7 @@ function OrbitHandle({
       data-action="orbit"
       disabled={disabled}
       aria-label="Orbit the view: drag this, or use the arrow keys"
-      title="Drag to orbit. On the table: right-drag, or Alt and scroll."
+      title={title}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -95,9 +102,71 @@ function zoomItem(
   return { action, label: title, shortcut: shortcutText(action), onSelect, ...options };
 }
 
+function LevelFilterMenu({
+  heights,
+  compact,
+}: {
+  readonly heights: IPlanTrackHeights;
+  readonly compact: boolean;
+}) {
+  const view = useSyncExternalStore(
+    (listener) => heights.subscribe(listener),
+    () => heights.levels(),
+  );
+  if (view === null) return null;
+  const chosen = chosenRow(view);
+  return (
+    <Menu
+      label="Levels"
+      trigger={{
+        title: "Work on one level: the other levels dim and can't be picked",
+        active: chosen !== null,
+        content: (
+          <>
+            <Icon name="table" />
+            <span>
+              {chosen === null
+                ? compact
+                  ? "Levels"
+                  : "All levels"
+                : compact
+                  ? chosen.plates === 0
+                    ? "Table"
+                    : `${chosen.plates} ${chosen.plates === 1 ? "plate" : "plates"}`
+                  : chosen.text}
+            </span>
+            <Icon name="chevron" />
+          </>
+        ),
+      }}
+      items={() => [
+        {
+          action: "level-all",
+          label: "All levels",
+          checked: view.chosen === null,
+          onSelect: () => heights.choose(null),
+        },
+        ...view.rows.toReversed().map((row, index) => ({
+          action: `level-${row.plates}`,
+          label: row.text,
+          checked: view.chosen === row.plates,
+          separatorBefore: index === 0,
+          onSelect: () => heights.choose(row.plates),
+        })),
+      ]}
+    />
+  );
+}
+
+function chosenRow(view: PlanLevelView): PlanLevelView["rows"][number] | null {
+  return view.rows.find((row) => row.plates === view.chosen) ?? null;
+}
+
 interface ViewControlsProps {
   readonly editor: IEditor;
   readonly camera: IEditorCamera;
+  readonly trackHeights: IPlanTrackHeights;
+  readonly play: ITrainPlay;
   readonly snapshot: ShellSnapshot;
   readonly compact: boolean;
   readonly showcaseOn: boolean;
@@ -107,6 +176,8 @@ interface ViewControlsProps {
 export function ViewControls({
   editor,
   camera,
+  trackHeights,
+  play,
   snapshot,
   compact,
   showcaseOn,
@@ -115,6 +186,14 @@ export function ViewControls({
   const view = useCameraSnapshot(camera);
   const selection = snapshot.selection;
   const plan = view.mode === "plan";
+  const riding = useSyncExternalStore(
+    (listener) => play.subscribe(listener),
+    () => {
+      const { status, camera: playCamera } = play.snapshot();
+      return status === "running" && (playCamera === "chase" || playCamera === "cab");
+    },
+  );
+  const held = riding && !plan;
   return (
     <div className="view-controls" role="toolbar" aria-label="View" data-view={view.mode}>
       <div className="view-segment" role="group" aria-label="Projection">
@@ -139,11 +218,18 @@ export function ViewControls({
           {compact ? "2D" : "2D plan"}
         </button>
       </div>
-      <OrbitHandle camera={camera} disabled={plan} compact={compact} />
+      <OrbitHandle
+        camera={camera}
+        disabled={plan || held}
+        title={held ? RIDING_TITLE : "Drag to orbit. On the table: right-drag, or Alt and scroll."}
+        compact={compact}
+      />
+      {plan && <LevelFilterMenu heights={trackHeights} compact={compact} />}
       <button
         type="button"
         data-action="fit-all"
-        title={`Fit all (${shortcutText("fit-all")})`}
+        disabled={held}
+        title={held ? RIDING_TITLE : `Fit all (${shortcutText("fit-all")})`}
         onClick={() => camera.fitAll()}
       >
         <Icon name="fit" />
@@ -160,6 +246,7 @@ export function ViewControls({
         <Icon name="shadows" />
         <span className={compact ? "visually-hidden" : undefined}>Shadows</span>
       </button>
+      <SoundToggle editor={editor} play={play} compact={compact} />
       <button
         type="button"
         data-action="toggle-showcase"
@@ -184,9 +271,9 @@ export function ViewControls({
           ),
         }}
         items={() => [
-          zoomItem("zoom-in", () => camera.zoomStep(1)),
-          zoomItem("zoom-out", () => camera.zoomStep(-1)),
-          zoomItem("fit-all", () => camera.fitAll(), { separatorBefore: true }),
+          zoomItem("zoom-in", () => camera.zoomStep(1), { disabled: held }),
+          zoomItem("zoom-out", () => camera.zoomStep(-1), { disabled: held }),
+          zoomItem("fit-all", () => camera.fitAll(), { separatorBefore: true, disabled: held }),
           zoomItem(
             "focus",
             () => {

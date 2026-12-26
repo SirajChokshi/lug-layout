@@ -114,6 +114,46 @@ function wantedLots(xml: string): ReadonlyArray<string> {
   );
 }
 
+it("writes the spreadsheet when it is asked for, not each time the parts are counted", async () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const loader = container.get(PART_BUNDLE_LOADER);
+  vi.spyOn(loader, "loadCrosswalk").mockResolvedValue(STICKER_SHOP);
+  vi.spyOn(loader, "loadManifest").mockResolvedValue({ disclaimer: "" } as Awaited<
+    ReturnType<typeof loader.loadManifest>
+  >);
+  const reason = vi.fn<() => string>(() => "drawn in the file");
+  const hose = {
+    source: "my-pump.ldr",
+    item: "hose",
+    ldrawColor: null,
+    quantity: 1,
+    why: "drawnInFile" as const,
+    get reason() {
+      return reason();
+    },
+  };
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(
+    {
+      bomInput: () => ({ ...threeVansAndTwoShops(), uncounted: [hose] }),
+      bomRevision: () => "1",
+      bomWorld: () => 0,
+      itemParts: async () => null,
+      placedPartsRevision: () => 0,
+      placedParts: () => {
+        throw new Error("this test counts no placed parts");
+      },
+      exportName: () => "",
+    },
+    { kind: "world" },
+  );
+  const writtenByCounting = reason.mock.calls.length;
+  const { plainCsv } = bom.files;
+
+  expect(writtenByCounting).toBe(0);
+  expect(plainCsv).toContain("not counted (my-pump.ldr): drawn in the file");
+});
+
 it("asks each shop for a sticker sheet per copy of the model that uses it, not per sticker or per loose stickered part, and own vs buy asks only for the sheets not owned", async () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -125,7 +165,17 @@ it("asks each shop for a sticker sheet per copy of the model that uses it, not p
   vi.spyOn(loader, "loadRealSetInputs").mockResolvedValue(null);
   const service = container.get(BOM_SERVICE);
   const bom = await service.billOfMaterials(
-    { bomInput: threeVansAndTwoShops, bomRevision: () => "1", bomWorld: () => 0 },
+    {
+      bomInput: threeVansAndTwoShops,
+      bomRevision: () => "1",
+      bomWorld: () => 0,
+      itemParts: async () => null,
+      placedPartsRevision: () => 0,
+      placedParts: () => {
+        throw new Error("this test counts no placed parts");
+      },
+      exportName: () => "",
+    },
     { kind: "world" },
   );
   const owningTwo = await service.ownVsBuy(bom, owning(2));

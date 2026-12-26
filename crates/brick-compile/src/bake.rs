@@ -18,12 +18,16 @@ use crate::vehicle::{
 use brick_connect::ShapeError;
 use brick_extract::technic::TechnicPrimitives;
 use brick_ldraw::flatten::StudReference;
+use brick_ldraw::ldraw::normalize_reference;
 use brick_ldraw::library::{Library, Lod};
 use brick_ldraw::model::{FileColour, ModelInstance};
 use brick_math::affine::{Affine, Vec3};
+use brick_math::identify::sixteenths;
+use brick_math::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 use brick_solid::cover::{
     inscribed_radius, model_cover_resting_on, AxisSpan, CellLattice, CellsTooLarge, CoverInstance,
     CoverModel, CoverShard, ModelCover, ModelTooLarge, Opacity, PartSolid, ProbeCache, StudField,
+    MAX_COLUMN_PLATES,
 };
 use brick_solid::lattice::{
     origin_frame, seat_offset, standing_offset_off_whole_ldu, AxisPose, LatticeError,
@@ -33,6 +37,7 @@ use brick_solid::mesh::Mesh;
 use brick_solid::seat::{seat_by, Seating};
 use brick_solid::stud_fit::StudShape;
 use brick_solid::stud_fit::{ReceptorSeats, StudFit};
+use brick_solid::top_surface::TopSurface;
 use brick_solid::voxel::{voxelize, VoxelError, VoxelGrid, VoxelPart};
 
 pub const BAKE_FAILED: Code = Code::new(CORE, "bake-failed");
@@ -57,6 +62,9 @@ pub enum BakeError {
         cells: CellsTooLarge,
         x: Box<PartSpan>,
         z: Box<PartSpan>,
+    },
+    CoverPlates {
+        y: Box<PartSpan>,
     },
     Record {
         part: String,
@@ -163,6 +171,10 @@ impl std::fmt::Display for BakeError {
                 f,
                 "the drawn parts span {x} along x and {z} along z, and {cells}"
             ),
+            BakeError::CoverPlates { y } => write!(
+                f,
+                "the drawn parts span {y} in height, and a stud cover is at most {MAX_COLUMN_PLATES} plates tall"
+            ),
             BakeError::Record { part, error } => write!(f, "{part}: {error}"),
             BakeError::Recorded { part } => {
                 write!(
@@ -262,6 +274,12 @@ pub struct ModelBaker<'a, L: Library> {
     table_depth: f64,
 }
 
+pub struct KeptPart<'a> {
+    pub mesh: &'a Mesh,
+    pub studs: &'a [StudReference],
+    pub top_surface: Option<Option<&'a TopSurface>>,
+}
+
 pub struct KeptParts {
     options: CompileOptions,
     stud_meshes: StudMeshes,
@@ -280,6 +298,27 @@ pub struct KeptParts {
 impl KeptParts {
     pub fn part_count(&self) -> usize {
         self.sources.len()
+    }
+
+    pub fn built(&self, reference: &str) -> Option<KeptPart<'_>> {
+        let slot = *self
+            .index
+            .get(reference)
+            .or_else(|| self.index.get(&normalize_reference(reference)))?;
+        let source = self.sources.get(slot)?;
+        Some(KeptPart {
+            mesh: source.mesh(),
+            studs: source.studs(),
+            top_surface: match source {
+                PartSource::Compiled(part) => Some(part.top_surface.as_ref()),
+                PartSource::Recorded(_) => None,
+            },
+        })
+    }
+
+    pub fn measures(&self, stud_primitives: &[String], unofficial_allowlist: &[String]) -> bool {
+        self.options.stud_primitives == stud_primitives
+            && self.options.unofficial_allowlist == unofficial_allowlist
     }
 
     pub fn serves(
@@ -643,10 +682,56 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     pub fn cover(
         &mut self,
         drawn: &[ModelInstance],
+        shapes: &[&LatticeShape],
         lattice: Option<&ModelLattice>,
         shard: CoverShard,
     ) -> Result<ModelCover, BakeError> {
-        self.cover_resting_on(drawn, lattice, None, shard)
+        self.cover_resting_on(drawn, shapes, lattice, None, shard)
+    }
+
+    fn underside_receptors(
+        &self,
+        drawn: &[ModelInstance],
+        shapes: &[&LatticeShape],
+    ) -> ReceptorSeats {
+        let seating: Vec<Vec<AxisPose>> = shapes
+            .iter()
+            .map(|shape| self.stud_fit.seated(&shape.receptors))
+            .collect();
+        let instances: Vec<LatticeInstance> = drawn
+            .iter()
+            .zip(shapes)
+            .zip(&seating)
+            .map(|((instance, shape), receptors)| LatticeInstance {
+                matrix: &instance.matrix,
+                studs: &shape.studs,
+                receptors,
+                bounds_min: shape.bounds[0],
+                bounds_max: shape.bounds[1],
+            })
+            .collect();
+        ReceptorSeats::of(&instances)
+    }
+
+    fn own_seating(
+        &mut self,
+        drawn: &[ModelInstance],
+        frame: &ModelLattice,
+    ) -> Option<(f64, bool)> {
+        let shapes = drawn
+            .iter()
+            .map(|instance| self.lattice_shape(&instance.part))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        let refs: Vec<&LatticeShape> = shapes.iter().collect();
+        let seated = self.seated(drawn, &refs).ok()?;
+        seated
+            .seating
+            .lattice
+            .ok()
+            .filter(|lattice| !lattice.framed)
+            .filter(|lattice| on_frame_plates(lattice.phase_layer_y, frame.phase_layer_y))
+            .map(|lattice| (lattice.phase_layer_y, lattice.seats_at_underside))
     }
 
     pub fn underside(&mut self, drawn: &[ModelInstance]) -> Result<f64, BakeError> {
@@ -661,11 +746,16 @@ impl<'a, L: Library> ModelBaker<'a, L> {
     pub fn cover_resting_on(
         &mut self,
         drawn: &[ModelInstance],
+        shapes: &[&LatticeShape],
         lattice: Option<&ModelLattice>,
         underside: Option<f64>,
         shard: CoverShard,
     ) -> Result<ModelCover, BakeError> {
+        let own = lattice
+            .filter(|lattice| lattice.framed)
+            .and_then(|frame| self.own_seating(drawn, frame));
         let slots = self.slots(drawn)?;
+        let receptors = lattice.map(|_| self.underside_receptors(drawn, shapes));
         let instances: Vec<CoverInstance> = drawn
             .iter()
             .zip(&slots)
@@ -681,25 +771,32 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             solids: &self.solids,
             opacity: &self.opacity,
             stud: self.stud_shape,
+            receptors: receptors.as_ref(),
         };
         model_cover_resting_on(
             &model,
             lattice.map(|lattice| CellLattice {
                 phase: lattice.phase,
-                layer_y: lattice.phase_layer_y,
+                layer_y: own.map_or(lattice.phase_layer_y, |own| own.0),
                 framed: lattice.framed,
                 base_studs: lattice.base_studs,
-                seats_at_underside: lattice.seats_at_underside,
+                seats_at_underside: own.map_or(lattice.seats_at_underside, |own| own.1),
+                own_floor: own.is_some(),
             }),
             underside,
             shard,
             self.table_depth,
             &mut self.probes,
         )
-        .map_err(|ModelTooLarge { cells, x, z }| BakeError::Cover {
-            cells,
-            x: PartSpan::of(drawn, x),
-            z: PartSpan::of(drawn, z),
+        .map_err(|refused| match refused {
+            ModelTooLarge::Cells { cells, x, z } => BakeError::Cover {
+                cells,
+                x: PartSpan::of(drawn, x),
+                z: PartSpan::of(drawn, z),
+            },
+            ModelTooLarge::Plates { y } => BakeError::CoverPlates {
+                y: PartSpan::of(drawn, y),
+            },
         })
     }
 
@@ -827,6 +924,15 @@ pub fn translated(drawn: &[ModelInstance], offset: [f64; 2]) -> Vec<ModelInstanc
             moved
         })
         .collect()
+}
+
+const PLATE_SIXTEENTHS: i64 = (PLATE_LDU * SIXTEENTHS_PER_LDU) as i64;
+
+fn on_frame_plates(own_layer_y: f64, frame_layer_y: f64) -> bool {
+    match (sixteenths(own_layer_y), sixteenths(frame_layer_y)) {
+        (Some(own), Some(frame)) => (own - frame).rem_euclid(PLATE_SIXTEENTHS) == 0,
+        _ => false,
+    }
 }
 
 #[derive(Debug)]

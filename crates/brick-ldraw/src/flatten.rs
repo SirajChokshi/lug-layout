@@ -13,6 +13,8 @@ use brick_math::exact::{Decimal, ExactAffine, ExactVec3};
 
 pub const INHERIT_COLOR: u32 = 16;
 const MAX_DEPTH: usize = 64;
+pub const MAX_TRIANGLES: usize = 2_000_000;
+pub const MAX_LINES: usize = 4_000_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Triangle {
@@ -60,18 +62,27 @@ pub struct PieceSpan {
 #[derive(Clone, Debug)]
 pub struct ExactTriangle {
     frame: Rc<ExactAffine>,
-    points: [[Decimal; 3]; 3],
+    file: Rc<LdrawFile>,
+    line: u32,
+    corners: [u8; 3],
 }
 
 impl ExactTriangle {
     pub fn points(&self) -> [ExactVec3; 3] {
-        std::array::from_fn(|k| self.frame.apply(&self.points[k]))
+        self.local_points().map(|point| self.frame.apply(point))
+    }
+
+    fn local_points(&self) -> [&[Decimal; 3]; 3] {
+        let ExactNumbers::Points(points) = &self.file.exact[self.line as usize] else {
+            unreachable!("an exact triangle names a line that printed its points");
+        };
+        self.corners.map(|corner| &points[usize::from(corner)])
     }
 }
 
 impl PartialEq for ExactTriangle {
     fn eq(&self, other: &Self) -> bool {
-        self.points == other.points && Rc::ptr_eq(&self.frame, &other.frame)
+        self.local_points() == other.local_points() && Rc::ptr_eq(&self.frame, &other.frame)
     }
 }
 
@@ -102,6 +113,7 @@ impl Flattened {
 pub enum FlattenError {
     Unresolved { reference: String, from: String },
     TooDeep { path: String },
+    TooManyShapes { path: String },
 }
 
 pub struct Flattener<'a, L: Library> {
@@ -117,6 +129,19 @@ pub struct Flattener<'a, L: Library> {
     first_unresolved: Option<FlattenError>,
     root: String,
     malformed: Vec<MalformedGeometry>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Expansion {
+    triangles: usize,
+    lines: usize,
+}
+
+impl Expansion {
+    fn add(&mut self, other: Expansion) {
+        self.triangles = self.triangles.saturating_add(other.triangles);
+        self.lines = self.lines.saturating_add(other.lines);
+    }
 }
 
 struct Frame {
@@ -200,7 +225,7 @@ impl<'a, L: Library> Flattener<'a, L> {
             return Some(Rc::clone(file));
         }
         let file = if self.exact {
-            Rc::new(ldraw::parse_exact(self.library.source(path)?))
+            self.library.parsed_exact(path)?
         } else {
             self.library.parsed(path)?
         };
@@ -258,11 +283,71 @@ impl<'a, L: Library> Flattener<'a, L> {
                 reference: path.to_string(),
                 from: String::new(),
             })?;
-        let walked = self.walk(path, &file, &frame, &mut out);
+        let walked = self
+            .expansion(path, &file, 0, &mut HashMap::new(), &mut out)
+            .and_then(|expanded| {
+                if expanded.triangles > MAX_TRIANGLES || expanded.lines > MAX_LINES {
+                    return Err(FlattenError::TooManyShapes {
+                        path: path.to_string(),
+                    });
+                }
+                self.walk(path, &file, &frame, &mut out)
+            });
         match (self.first_unresolved.take(), walked) {
             (Some(error), _) | (None, Err(error)) => Err(error),
             (None, Ok(())) => Ok(out),
         }
+    }
+
+    fn expansion(
+        &mut self,
+        path: &str,
+        file: &LdrawFile,
+        depth: usize,
+        counted: &mut HashMap<String, Option<Expansion>>,
+        out: &mut Flattened,
+    ) -> Result<Expansion, FlattenError> {
+        if let Some(Some(known)) = counted.get(path) {
+            return Ok(*known);
+        }
+        if depth > MAX_DEPTH || counted.insert(path.to_string(), None).is_some() {
+            return Err(FlattenError::TooDeep {
+                path: path.to_string(),
+            });
+        }
+        let mut total = Expansion::default();
+        for line in &file.lines {
+            total.add(Expansion {
+                triangles: triangles_drawn(line),
+                lines: 1,
+            });
+            let Line::Subfile { reference, .. } = line else {
+                continue;
+            };
+            if self.is_stud(reference) {
+                continue;
+            }
+            if let Some((child_path, child)) = self.child(reference, path, out) {
+                total.add(self.expansion(&child_path, &child, depth + 1, counted, out)?);
+            }
+        }
+        counted.insert(path.to_string(), Some(total));
+        Ok(total)
+    }
+
+    fn child(
+        &mut self,
+        reference: &str,
+        from: &str,
+        out: &mut Flattened,
+    ) -> Option<(String, Rc<LdrawFile>)> {
+        let found = self
+            .resolve(reference)
+            .and_then(|path| self.load(&path, out).map(|file| (path, file)));
+        if found.is_none() {
+            self.unresolved(reference, from);
+        }
+        found
     }
 
     fn unresolved(&mut self, reference: &str, from: &str) {
@@ -295,7 +380,7 @@ impl<'a, L: Library> Flattener<'a, L> {
     fn walk(
         &mut self,
         path: &str,
-        file: &LdrawFile,
+        file: &Rc<LdrawFile>,
         frame: &Frame,
         out: &mut Flattened,
     ) -> Result<(), FlattenError> {
@@ -352,12 +437,7 @@ impl<'a, L: Library> Flattener<'a, L> {
                         }
                         continue;
                     }
-                    let Some(child_path) = self.resolve(reference) else {
-                        self.unresolved(reference, path);
-                        continue;
-                    };
-                    let Some(child) = self.load(&child_path, out) else {
-                        self.unresolved(reference, path);
+                    let Some((child_path, child)) = self.child(reference, path, out) else {
                         continue;
                     };
                     if let Some(shape) = self.unit_shape(&child_path, &child) {
@@ -414,8 +494,12 @@ impl<'a, L: Library> Flattener<'a, L> {
                     let placed = points.map(|point| frame.matrix.apply(point));
                     self.check_line(path, points.as_flattened(), placed.as_flattened());
                     let culling = frame.culling && certified;
-                    let local = exact_points(exact, [0, 1, 2]);
-                    emit(out, frame, *color, culling, winding, *points, local);
+                    let exact = ExactLine {
+                        file,
+                        index,
+                        corners: [0, 1, 2],
+                    };
+                    emit(out, frame, *color, culling, winding, *points, exact);
                 }
                 Line::Quad { color, points } => {
                     let placed = points.map(|point| frame.matrix.apply(point));
@@ -428,7 +512,11 @@ impl<'a, L: Library> Flattener<'a, L> {
                         culling,
                         winding,
                         [points[0], points[1], points[2]],
-                        exact_points(exact, [0, 1, 2]),
+                        ExactLine {
+                            file,
+                            index,
+                            corners: [0, 1, 2],
+                        },
                     );
                     emit(
                         out,
@@ -437,12 +525,24 @@ impl<'a, L: Library> Flattener<'a, L> {
                         culling,
                         winding,
                         [points[0], points[2], points[3]],
-                        exact_points(exact, [0, 2, 3]),
+                        ExactLine {
+                            file,
+                            index,
+                            corners: [0, 2, 3],
+                        },
                     );
                 }
             }
         }
         Ok(())
+    }
+}
+
+fn triangles_drawn(line: &Line) -> usize {
+    match line {
+        Line::Triangle { .. } => 1,
+        Line::Quad { .. } => 2,
+        _ => 0,
     }
 }
 
@@ -454,12 +554,28 @@ fn resolve_color(color: u32, inherited: u32) -> u32 {
     }
 }
 
-fn exact_points(exact: &ExactNumbers, corners: [usize; 3]) -> Option<[[Decimal; 3]; 3]> {
-    let ExactNumbers::Points(points) = exact else {
-        return None;
-    };
-    let [a, b, c] = corners.map(|k| points.get(k).cloned());
-    Some([a?, b?, c?])
+struct ExactLine<'f> {
+    file: &'f Rc<LdrawFile>,
+    index: usize,
+    corners: [u8; 3],
+}
+
+impl ExactLine<'_> {
+    fn triangle(self, frame: &Rc<ExactAffine>, clockwise: bool) -> Option<ExactTriangle> {
+        let ExactNumbers::Points(points) = self.file.exact.get(self.index)? else {
+            return None;
+        };
+        let [a, b, c] = self.corners;
+        if usize::from(a.max(b).max(c)) >= points.len() {
+            return None;
+        }
+        Some(ExactTriangle {
+            frame: Rc::clone(frame),
+            file: Rc::clone(self.file),
+            line: u32::try_from(self.index).ok()?,
+            corners: if clockwise { [a, c, b] } else { [a, b, c] },
+        })
+    }
 }
 
 fn emit(
@@ -469,7 +585,7 @@ fn emit(
     culling: bool,
     winding: Winding,
     points: [Vec3; 3],
-    local: Option<[[Decimal; 3]; 3]>,
+    exact: ExactLine,
 ) {
     let transformed = [
         frame.matrix.apply(points[0]),
@@ -490,14 +606,60 @@ fn emit(
     match &frame.exact {
         Exactness::Off => {}
         Exactness::Unavailable => out.exact.push(None),
-        Exactness::Matrix(matrix) => out.exact.push(local.map(|local| ExactTriangle {
-            frame: Rc::clone(matrix),
-            points: if clockwise {
-                let [a, b, c] = local;
-                [a, c, b]
-            } else {
-                local
-            },
-        })),
+        Exactness::Matrix(matrix) => out.exact.push(exact.triangle(matrix, clockwise)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Files;
+
+    impl Library for Files {
+        fn source(&self, path: &str) -> Option<&str> {
+            match path {
+                "parts/root.dat" => Some(
+                    "0 Root\n1 16 10 0 0 1 0 0 0 1 0 0 0 1 child.dat\n1 16 100 0 0 -1 0 0 0 1 0 0 0 1 child.dat\n",
+                ),
+                "parts/child.dat" => Some(
+                    "0 Child\n3 16 1 0 0 2 0 0 3 0 1\n4 16 4 0 0 5 0 0 6 0 1 7 0 1\n",
+                ),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn exact_triangles_and_quads_keep_their_coordinates_after_the_flattener_is_dropped() {
+        let flattened = Flattener::new(&Files, Lod::Standard, &[])
+            .exact_geometry()
+            .flatten("parts/root.dat")
+            .unwrap();
+        let xs: Vec<Vec<String>> = flattened
+            .exact
+            .iter()
+            .map(|triangle| {
+                triangle
+                    .as_ref()
+                    .unwrap()
+                    .points()
+                    .iter()
+                    .map(|point| point[0].canonical())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(
+            xs,
+            [
+                ["11", "12", "13"],
+                ["14", "15", "16"],
+                ["14", "16", "17"],
+                ["99", "97", "98"],
+                ["96", "94", "95"],
+                ["96", "93", "94"],
+            ]
+        );
+        assert!(std::mem::size_of::<Option<ExactTriangle>>() <= 32);
     }
 }

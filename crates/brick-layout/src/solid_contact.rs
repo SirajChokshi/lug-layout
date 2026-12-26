@@ -1,3 +1,11 @@
+mod ray_grid;
+mod surface_tree;
+
+use std::cell::OnceCell;
+
+use ray_grid::RayGrid;
+use surface_tree::SurfaceTree;
+
 pub const MATRIX_FLOATS: usize = 12;
 pub const BOX_FLOATS: usize = 6;
 pub const TRIANGLE_FLOATS: usize = 9;
@@ -21,6 +29,23 @@ const INSIDE: i32 = 1;
 const OUTSIDE: i32 = 0;
 const ON_SURFACE: i32 = -1;
 const DEGENERATE: i32 = -2;
+const EVERYWHERE: Bounds = [
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+];
+const NOWHERE: Bounds = [
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+    f64::NEG_INFINITY,
+];
+const BOX_SLACK_LDU: f64 = 1e-3;
 const UNPROBED: f64 = f64::INFINITY;
 const VERDICT_SLOTS: usize = 1024;
 const RELATIVE_FLOATS: usize = 2 * MATRIX_FLOATS;
@@ -31,6 +56,63 @@ pub type Bounds = [f64; BOX_FLOATS];
 pub type Triangle = [f64; TRIANGLE_FLOATS];
 type Point = [f64; AXES];
 type RayTerms = [f64; RAY_TERM_FLOATS];
+
+#[derive(Debug, Clone, Copy)]
+pub struct Engagement {
+    pub at: [f64; AXES],
+    pub axis: [f64; AXES],
+    pub radius: f64,
+    pub reach: f64,
+    pub held_male: bool,
+}
+
+impl Engagement {
+    fn polar(&self, p: Point) -> (f64, f64) {
+        let length = (self.axis[0] * self.axis[0]
+            + self.axis[1] * self.axis[1]
+            + self.axis[2] * self.axis[2])
+            .sqrt();
+        let d = [p[0] - self.at[0], p[1] - self.at[1], p[2] - self.at[2]];
+        let along = (d[0] * self.axis[0] + d[1] * self.axis[1] + d[2] * self.axis[2]) / length;
+        let across = [0, 1, 2].map(|k| d[k] - along * self.axis[k] / length);
+        let radius = (across[0] * across[0] + across[1] * across[1] + across[2] * across[2]).sqrt();
+        (along, radius)
+    }
+
+    fn collar(mut self, female: &PartSolid, mf: &Matrix, male: &PartSolid, mm: &Matrix) -> Self {
+        let pin = self.radius;
+        let mut radii = Vec::new();
+        for (solid, m) in [(female, mf), (male, mm)] {
+            for triangle in &solid.triangles[..solid.body_triangles] {
+                for v in 0..AXES {
+                    let (along, radius) = self.polar(transform_point(
+                        m,
+                        triangle[v * AXES],
+                        triangle[v * AXES + 1],
+                        triangle[v * AXES + 2],
+                    ));
+                    if along.abs() <= self.reach + pin {
+                        radii.push(radius);
+                    }
+                }
+            }
+        }
+        radii.sort_by(f64::total_cmp);
+        let mut outer = pin;
+        for radius in radii {
+            if radius <= outer {
+                continue;
+            }
+            if radius - outer > pin {
+                break;
+            }
+            outer = radius;
+        }
+        self.radius = outer;
+        self.reach += pin;
+        self
+    }
+}
 
 pub struct StudSolid {
     pub bounds: Bounds,
@@ -53,6 +135,30 @@ struct Primitive {
 struct Loaded {
     solid: PartSolid,
     first_ray: Vec<RayTerms>,
+    ray_grid: RayGrid,
+    triangle_boxes: Vec<Bounds>,
+    stud_bounds: Bounds,
+    surface: OnceCell<SurfaceTree>,
+}
+
+impl Loaded {
+    fn new(solid: PartSolid, primitives: &[Primitive], first: Point) -> Self {
+        let body = &solid.triangles[..solid.body_triangles];
+        let first_ray: Vec<RayTerms> = body.iter().map(|t| ray_terms(t, &first)).collect();
+        Self {
+            ray_grid: RayGrid::new(body, &first_ray, first),
+            triangle_boxes: solid.triangles.iter().map(triangle_bounds).collect(),
+            stud_bounds: grown(&stud_bounds(&solid, primitives), BOX_SLACK_LDU),
+            surface: OnceCell::new(),
+            first_ray,
+            solid,
+        }
+    }
+
+    fn surface(&self) -> &SurfaceTree {
+        self.surface
+            .get_or_init(|| SurfaceTree::new(&self.solid.triangles, self.solid.body_triangles))
+    }
 }
 
 struct Shared<'a> {
@@ -87,6 +193,7 @@ pub struct SolidTable {
     probes: Vec<Vec<f64>>,
     scratch: Scratch,
     verdicts: Vec<Verdict>,
+    waived: std::collections::HashMap<Vec<u64>, bool>,
 }
 
 impl SolidTable {
@@ -110,6 +217,7 @@ impl SolidTable {
             probes: Vec::new(),
             scratch: Scratch::default(),
             verdicts: vec![EMPTY_VERDICT; VERDICT_SLOTS],
+            waived: std::collections::HashMap::new(),
         }
     }
 
@@ -124,14 +232,162 @@ impl SolidTable {
         }
         if self.parts[part].is_some() {
             self.verdicts.fill(EMPTY_VERDICT);
+            self.waived.clear();
         }
         self.probes[part] = vec![UNPROBED; solid.triangles.len() * AXES];
         let first = first_ray(&self.rays);
-        let first_ray = solid.triangles[..solid.body_triangles]
+        self.parts[part] = Some(Loaded::new(solid, &self.primitives, first));
+    }
+
+    pub fn bounds_meet(&self, a: usize, ma: &Matrix, b: usize, mb: &Matrix) -> bool {
+        let (Some(Some(loaded_a)), Some(Some(loaded_b))) = (self.parts.get(a), self.parts.get(b))
+        else {
+            return true;
+        };
+        let Some(inverse_a) = invert_affine(ma) else {
+            return true;
+        };
+        let b_to_a = compose_affine(&inverse_a, mb);
+        let other = posed_box_bounds(&b_to_a, &loaded_b.solid.bounds);
+        let own = loaded_a.solid.bounds;
+        (0..AXES).all(|k| own[k] < other[k + AXES] && other[k] < own[k + AXES])
+    }
+
+    pub fn cross_waiving(
+        &mut self,
+        a: usize,
+        ma: &Matrix,
+        b: usize,
+        mb: &Matrix,
+        waiver: Option<&Engagement>,
+    ) -> Option<bool> {
+        let cache_key = waiver_key(a, ma, b, mb, waiver);
+        if let Some(known) = self.waived.get(&cache_key) {
+            return Some(*known);
+        }
+        let crosses = self.cross_waiving_now(a, ma, b, mb, waiver);
+        if let Some(known) = crosses {
+            if self.waived.len() >= WAIVED_CACHE {
+                self.waived.clear();
+            }
+            self.waived.insert(cache_key, known);
+        }
+        crosses
+    }
+
+    fn cross_waiving_now(
+        &mut self,
+        a: usize,
+        ma: &Matrix,
+        b: usize,
+        mb: &Matrix,
+        waiver: Option<&Engagement>,
+    ) -> Option<bool> {
+        let (Some(Some(loaded_a)), Some(Some(loaded_b))) = (self.parts.get(a), self.parts.get(b))
+        else {
+            return None;
+        };
+        let waiver = waiver.copied().map(|w| {
+            if w.held_male {
+                w.collar(&loaded_b.solid, mb, &loaded_a.solid, ma)
+            } else {
+                w.collar(&loaded_a.solid, ma, &loaded_b.solid, mb)
+            }
+        });
+        let outside = |solid: &PartSolid| PartSolid {
+            bounds: solid.bounds,
+            triangles: solid.triangles[..solid.body_triangles].to_vec(),
+            body_triangles: 0,
+            stud_frames: solid.stud_frames.clone(),
+            stud_primitive: solid.stud_primitive.clone(),
+        };
+        let mut kept_a = outside(&loaded_a.solid);
+        let mut kept_b = outside(&loaded_b.solid);
+        kept_a.body_triangles = kept_a.triangles.len();
+        kept_b.body_triangles = kept_b.triangles.len();
+        let slot_a = self.parts.len();
+        self.load(slot_a, kept_a);
+        self.load(slot_a + 1, kept_b);
+        let crosses = self.surfaces_cross(slot_a, ma, slot_a + 1, mb, waiver.as_ref());
+        self.parts.truncate(slot_a);
+        self.probes.truncate(slot_a);
+        self.verdicts.fill(EMPTY_VERDICT);
+        crosses
+    }
+
+    fn surfaces_cross(
+        &self,
+        a: usize,
+        ma: &Matrix,
+        b: usize,
+        mb: &Matrix,
+        waiver: Option<&Engagement>,
+    ) -> Option<bool> {
+        let (Some(Some(loaded_a)), Some(Some(loaded_b))) = (self.parts.get(a), self.parts.get(b))
+        else {
+            return None;
+        };
+        let inverse_a = invert_affine(ma)?;
+        let b_to_a = compose_affine(&inverse_a, mb);
+        let b_box_in_a = posed_box_bounds(&b_to_a, &loaded_b.solid.bounds);
+        let moved: Vec<Triangle> = loaded_b
+            .solid
+            .triangles
             .iter()
-            .map(|t| ray_terms(t, &first))
+            .filter_map(|triangle| {
+                let mut placed = [0.0; TRIANGLE_FLOATS];
+                for v in 0..AXES {
+                    let corner = transform_point(
+                        &b_to_a,
+                        triangle[v * AXES],
+                        triangle[v * AXES + 1],
+                        triangle[v * AXES + 2],
+                    );
+                    placed[v * AXES..v * AXES + AXES].copy_from_slice(&corner);
+                }
+                triangle_meets_box(&placed, &loaded_a.solid.bounds).then_some(placed)
+            })
             .collect();
-        self.parts[part] = Some(Loaded { solid, first_ray });
+        let span = |t: &Triangle, k: usize| {
+            (
+                js_min(js_min(t[k], t[AXES + k]), t[2 * AXES + k]),
+                js_max(js_max(t[k], t[AXES + k]), t[2 * AXES + k]),
+            )
+        };
+        let mut order: Vec<(f64, f64, usize)> = moved
+            .iter()
+            .enumerate()
+            .map(|(index, q)| {
+                let (lo, hi) = span(q, 0);
+                (lo, hi, index)
+            })
+            .collect();
+        order.sort_by(|l, r| l.0.total_cmp(&r.0));
+        let widest = order.iter().map(|o| o.1 - o.0).fold(0.0, f64::max);
+        for p in &loaded_a.solid.triangles {
+            if !triangle_meets_box(p, &b_box_in_a) {
+                continue;
+            }
+            let (p_lo, p_hi) = span(p, 0);
+            let start = order.partition_point(|o| o.0 < p_lo - widest);
+            for &(_, _, index) in order[start..].iter().take_while(|o| o.0 <= p_hi) {
+                let q = &moved[index];
+                if triangle_bounds_meet(p, q) && triangles_cross(p, q) {
+                    if let Some(w) = waiver {
+                        let inside = crossing_points(p, q).into_iter().all(|local| {
+                            let world = transform_point(ma, local[0], local[1], local[2]);
+                            let (along, radius) = w.polar(world);
+                            along.abs() <= w.reach && radius <= w.radius
+                        });
+                        if inside {
+                            continue;
+                        }
+                    }
+                    return Some(true);
+                }
+            }
+        }
+        Some(false)
     }
 
     pub fn cross(&mut self, a: usize, ma: &Matrix, b: usize, mb: &Matrix) -> Option<bool> {
@@ -164,6 +420,18 @@ impl SolidTable {
         Some(crosses)
     }
 
+    pub fn gap(&self, a: usize, ma: &Matrix, b: usize, mb: &Matrix, reach: f64) -> f64 {
+        let (Some(Some(loaded_a)), Some(Some(loaded_b))) = (self.parts.get(a), self.parts.get(b))
+        else {
+            return 0.0;
+        };
+        let Some(inverse_a) = invert_affine(ma) else {
+            return 0.0;
+        };
+        let b_to_a = compose_affine(&inverse_a, mb);
+        loaded_a.surface().gap(loaded_b.surface(), &b_to_a, reach)
+    }
+
     fn cross_relative(&mut self, a: usize, b: usize, b_to_a: &Matrix, a_to_b: &Matrix) -> bool {
         let Self {
             rays,
@@ -185,14 +453,18 @@ impl SolidTable {
             moved_from,
         } = scratch;
         kept.clear();
-        for (t, triangle) in solid_a.triangles.iter().enumerate() {
-            if triangle_meets_box(triangle, &b_box_in_a) {
+        for (t, bounds) in loaded_a.triangle_boxes.iter().enumerate() {
+            if bounds_meet(bounds, &b_box_in_a) {
                 kept.push(t);
             }
         }
+        let a_box_in_b = grown(&posed_box_bounds(a_to_b, &solid_a.bounds), BOX_SLACK_LDU);
         moved.clear();
         moved_from.clear();
         for (t, triangle) in solid_b.triangles.iter().enumerate() {
+            if !bounds_meet(&loaded_b.triangle_boxes[t], &a_box_in_b) {
+                continue;
+            }
             let mut placed = [0.0; TRIANGLE_FLOATS];
             for v in 0..AXES {
                 let corner = transform_point(
@@ -233,6 +505,76 @@ impl SolidTable {
         }
         false
     }
+}
+
+fn segment_hits(from: Point, to: Point, t: &Triangle) -> Option<Point> {
+    let a = [t[0], t[1], t[2]];
+    let e1 = [t[3] - t[0], t[4] - t[1], t[5] - t[2]];
+    let e2 = [t[6] - t[0], t[7] - t[1], t[8] - t[2]];
+    let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+    let cross = |x: Point, y: Point| {
+        [
+            x[1] * y[2] - x[2] * y[1],
+            x[2] * y[0] - x[0] * y[2],
+            x[0] * y[1] - x[1] * y[0],
+        ]
+    };
+    let dot = |x: Point, y: Point| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    let h = cross(d, e2);
+    let det = dot(e1, h);
+    if det == 0.0 {
+        return None;
+    }
+    let s = [from[0] - a[0], from[1] - a[1], from[2] - a[2]];
+    let u = dot(s, h) / det;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = dot(d, q) / det;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let along = dot(e2, q) / det;
+    (0.0..=1.0)
+        .contains(&along)
+        .then(|| [0, 1, 2].map(|k| from[k] + d[k] * along))
+}
+
+fn crossing_points(p: &Triangle, q: &Triangle) -> Vec<Point> {
+    let corner = |t: &Triangle, v: usize| [t[v * AXES], t[v * AXES + 1], t[v * AXES + 2]];
+    let mut points = Vec::new();
+    for v in 0..AXES {
+        let n = (v + 1) % AXES;
+        points.extend(segment_hits(corner(p, v), corner(p, n), q));
+        points.extend(segment_hits(corner(q, v), corner(q, n), p));
+    }
+    if points.is_empty() {
+        points.push(centroid(p));
+    }
+    points
+}
+
+const WAIVED_CACHE: usize = 4096;
+
+fn waiver_key(
+    a: usize,
+    ma: &Matrix,
+    b: usize,
+    mb: &Matrix,
+    waiver: Option<&Engagement>,
+) -> Vec<u64> {
+    let mut key = Vec::with_capacity(2 + 2 * MATRIX_FLOATS + 9);
+    key.push(a as u64);
+    key.push(b as u64);
+    key.extend(ma.iter().chain(mb.iter()).map(|v| v.to_bits()));
+    if let Some(w) = waiver {
+        key.extend(w.at.iter().chain(w.axis.iter()).map(|v| v.to_bits()));
+        key.push(w.radius.to_bits());
+        key.push(w.reach.to_bits());
+        key.push(u64::from(w.held_male));
+    }
+    key
 }
 
 fn first_ray(rays: &[f64; PROBE_RAY_FLOATS]) -> Point {
@@ -493,13 +835,13 @@ fn crossings(terms: impl Iterator<Item = RayTerms>, p: Point, d: &Point) -> i32 
 
 fn parity(
     triangles: &[Triangle],
-    first_ray: &[RayTerms],
+    mut first_ray: impl Iterator<Item = RayTerms>,
     p: Point,
     rays: &[f64; PROBE_RAY_FLOATS],
 ) -> i32 {
     for (index, ray) in rays.as_chunks::<AXES>().0.iter().enumerate() {
         let crossed = if index == 0 {
-            crossings(first_ray.iter().copied(), p, ray)
+            crossings(first_ray.by_ref(), p, ray)
         } else {
             crossings(triangles.iter().map(|t| ray_terms(t, ray)), p, ray)
         };
@@ -524,9 +866,17 @@ fn place_in(shared: &Shared, loaded: &Loaded, p: Point) -> i32 {
         return OUTSIDE;
     }
     let body = &solid.triangles[..solid.body_triangles];
-    let mut place = parity(body, &loaded.first_ray, p, shared.rays);
+    let met = loaded.ray_grid.met_from(&p).iter();
+    let first_ray = met.map(|&t| loaded.first_ray[t as usize]);
+    let mut place = parity(body, first_ray, p, shared.rays);
     if place == INSIDE {
-        return INSIDE;
+        if loaded.surface().surrounds(p) {
+            return INSIDE;
+        }
+        place = OUTSIDE;
+    }
+    if !within(&loaded.stud_bounds, p) {
+        return place;
     }
     for (frame, &primitive) in solid.stud_frames.iter().zip(&solid.stud_primitive) {
         let Some(primitive) = shared.primitives.get(primitive as usize) else {
@@ -538,7 +888,7 @@ fn place_in(shared: &Shared, loaded: &Loaded, p: Point) -> i32 {
         }
         let in_stud = parity(
             &primitive.solid.triangles,
-            &primitive.first_ray,
+            primitive.first_ray.iter().copied(),
             stud_point,
             shared.rays,
         );
@@ -672,6 +1022,50 @@ fn crosses_from_face(
     };
     let point = transform_point(to_other, near[0], near[1], near[2]);
     place_in(shared, other, point) == INSIDE
+}
+
+fn stud_bounds(solid: &PartSolid, primitives: &[Primitive]) -> Bounds {
+    let mut all = NOWHERE;
+    for (frame, &primitive) in solid.stud_frames.iter().zip(&solid.stud_primitive) {
+        let Some(primitive) = primitives.get(primitive as usize) else {
+            continue;
+        };
+        let Some(standing) = invert_affine(frame) else {
+            return EVERYWHERE;
+        };
+        all = around(&all, &posed_box_bounds(&standing, &primitive.solid.bounds));
+    }
+    all
+}
+
+fn triangle_bounds(triangle: &Triangle) -> Bounds {
+    let mut out = [0.0; BOX_FLOATS];
+    for axis in 0..AXES {
+        let a = triangle[axis];
+        let b = triangle[AXES + axis];
+        let c = triangle[2 * AXES + axis];
+        out[axis] = js_min(js_min(a, b), c);
+        out[MAX + axis] = js_max(js_max(a, b), c);
+    }
+    out
+}
+
+fn around(a: &Bounds, b: &Bounds) -> Bounds {
+    let mut out = *a;
+    for axis in 0..AXES {
+        out[axis] = js_min(a[axis], b[axis]);
+        out[MAX + axis] = js_max(a[MAX + axis], b[MAX + axis]);
+    }
+    out
+}
+
+fn grown(bounds: &Bounds, by: f64) -> Bounds {
+    let [x0, y0, z0, x1, y1, z1] = *bounds;
+    [x0 - by, y0 - by, z0 - by, x1 + by, y1 + by, z1 + by]
+}
+
+fn bounds_meet(a: &Bounds, b: &Bounds) -> bool {
+    (0..AXES).all(|axis| !(a[MAX + axis] < b[axis] || a[axis] > b[MAX + axis]))
 }
 
 fn triangle_meets_box(triangle: &Triangle, bounds: &Bounds) -> bool {

@@ -1,8 +1,16 @@
-import type { IStarterWorlds, WelcomeView } from "@brr/client";
+import {
+  CONFIRMATIONS,
+  mainThreadModules,
+  type IConfirmations,
+  type IStarterWorlds,
+  type WelcomeView,
+} from "@brr/client";
 import { cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
+import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import { ConfirmationsContext } from "./confirm-dialog.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
 
 const view: WelcomeView = {
@@ -23,6 +31,12 @@ const view: WelcomeView = {
   blockedByUnsaved: null,
 };
 
+function confirmations(): IConfirmations {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  return container.get(CONFIRMATIONS);
+}
+
 function shownStarters(): IStarterWorlds {
   const starters: IStarterWorlds = {
     view: () => view,
@@ -33,7 +47,13 @@ function shownStarters(): IStarterWorlds {
     open: vi.fn<IStarterWorlds["open"]>(),
     discardUnsavedAndOpen: vi.fn<IStarterWorlds["discardUnsavedAndOpen"]>(),
   };
-  render(createElement(WelcomeCard, { starters, view, onImport: () => undefined }));
+  render(
+    createElement(
+      ConfirmationsContext.Provider,
+      { value: confirmations() },
+      createElement(WelcomeCard, { starters, view, onImport: () => undefined }),
+    ),
+  );
   return starters;
 }
 

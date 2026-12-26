@@ -13,7 +13,7 @@
         "printed": ["-20.25"],
         "residual": [{"denominator":"4","numerator":"1"}]
       },
-      "ruleVersion": 7
+      "ruleVersion": 8
     },
     "blobs": {
       "instanceColor": [52,52],
@@ -146,6 +146,7 @@
       },
       {"author":"","ldrawOrg":null,"license":null,"name":"","title":"Corpus submodel"}
     ],
+    "shape": "59eb09d30d187f8b899d954e8a8a2830",
     "status": "read",
     "submodelNames": ["corpus-sub.ldr"]
   },

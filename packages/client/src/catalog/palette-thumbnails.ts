@@ -14,47 +14,26 @@ export interface PaletteThumbnailsView {
 export interface IPaletteThumbnails {
   subscribe(listener: () => void): () => void;
   snapshot(): PaletteThumbnailsView;
-  request(itemId: string): void;
+  request(itemId: string, first?: boolean): () => void;
 }
 
 const IDLE_WAIT_LIMIT_MS = 1_000;
-const POINTER_QUIET_MS = 1_000;
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-function after(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function idle(): Promise<void> {
-  if (typeof requestIdleCallback !== "function") return after(0);
+  if (typeof requestIdleCallback !== "function") return Promise.resolve();
   return new Promise((resolve) =>
     requestIdleCallback(() => resolve(), { timeout: IDLE_WAIT_LIMIT_MS }),
   );
 }
 
-class PointerQuiet {
-  private lastActiveMs = Number.NEGATIVE_INFINITY;
-  private readonly noteActive = (): void => {
-    this.lastActiveMs = performance.now();
-  };
-
-  constructor() {
-    if (typeof addEventListener !== "function") return;
-    addEventListener("pointermove", this.noteActive, { passive: true });
-    addEventListener("pointerdown", this.noteActive, { passive: true });
-  }
-
-  async settled(): Promise<void> {
-    for (let wait = this.remainingMs(); wait > 0; wait = this.remainingMs()) await after(wait);
-    await idle();
-  }
-
-  private remainingMs(): number {
-    return this.lastActiveMs + POINTER_QUIET_MS - performance.now();
-  }
+interface Preview {
+  readonly itemId: string;
+  readonly retry: boolean;
+  readonly source: ItemThumbnail;
 }
 
 @injectable()
@@ -63,9 +42,10 @@ export class PaletteThumbnails implements IPaletteThumbnails {
   private view: PaletteThumbnailsView = { urls: new Map(), failed: new Set() };
   private readonly asked = new Set<string>();
   private readonly retried = new Set<string>();
-  private readonly queue: Array<{ readonly itemId: string; readonly source: ItemThumbnail }> = [];
+  private readonly showing = new Map<string, number>();
+  private readonly first = new Map<string, number>();
+  private readonly queue: Preview[] = [];
   private draining = false;
-  private readonly quiet = new PointerQuiet();
 
   constructor(
     @inject(PLACEABLE_CATALOG)
@@ -83,7 +63,30 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     return this.view;
   }
 
-  request(itemId: string): void {
+  request(itemId: string, first = false): () => void {
+    this.showing.set(itemId, (this.showing.get(itemId) ?? 0) + 1);
+    if (first) this.first.set(itemId, (this.first.get(itemId) ?? 0) + 1);
+    this.ask(itemId);
+    let shown = true;
+    return () => {
+      if (!shown) return;
+      shown = false;
+      this.hide(itemId);
+      if (first) {
+        const left = (this.first.get(itemId) ?? 0) - 1;
+        if (left > 0) this.first.set(itemId, left);
+        else this.first.delete(itemId);
+      }
+    };
+  }
+
+  private hide(itemId: string): void {
+    const left = (this.showing.get(itemId) ?? 0) - 1;
+    if (left > 0) this.showing.set(itemId, left);
+    else this.showing.delete(itemId);
+  }
+
+  private ask(itemId: string): void {
     const retry = this.asked.has(itemId);
     if (retry) {
       if (!this.view.failed.has(itemId) || this.retried.has(itemId)) return;
@@ -97,7 +100,7 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     try {
       const source = await this.source(itemId, retry);
       if (!source) return;
-      this.queue.push({ itemId, source });
+      this.queue.push({ itemId, retry, source });
       void this.drain();
     } catch (error) {
       this.notDrawn(itemId, error);
@@ -115,8 +118,17 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     if (this.draining) return;
     this.draining = true;
     try {
-      for (let next = this.queue.shift(); next !== undefined; next = this.queue.shift()) {
-        await this.quiet.settled();
+      while (this.queue.length > 0) {
+        const waiting =
+          this.queue.find((preview) => this.first.has(preview.itemId)) ?? this.queue[0];
+        if (waiting !== undefined && this.showing.has(waiting.itemId)) await idle();
+        const at = this.queue.findIndex((preview) => this.first.has(preview.itemId));
+        const next = this.queue.splice(Math.max(0, at), 1)[0];
+        if (next === undefined) break;
+        if (!this.showing.has(next.itemId)) {
+          this.unask(next);
+          continue;
+        }
         const url = await this.drawn(next.itemId, next.source);
         if (url === null) continue;
         const failed = new Set(this.view.failed);
@@ -129,11 +141,17 @@ export class PaletteThumbnails implements IPaletteThumbnails {
     }
   }
 
+  private unask({ itemId, retry }: Preview): void {
+    if (retry) this.retried.delete(itemId);
+    else this.asked.delete(itemId);
+  }
+
   private async drawn(itemId: string, source: ItemThumbnail): Promise<string | null> {
     try {
       return await this.renderer.renderThumbnail(source);
     } catch (error) {
       this.notDrawn(itemId, error);
+      if (error instanceof ImportCancelled) this.request(itemId);
       return null;
     }
   }

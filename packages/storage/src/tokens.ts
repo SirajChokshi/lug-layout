@@ -1,11 +1,13 @@
 import type { ServiceIdentifier } from "inversify";
 import type { IAssetCache } from "./asset-cache.ts";
+import type { IClubLibraryRepository } from "./club-library-repository.ts";
 import type { IImportCompactor } from "./import-compaction.ts";
 import type { IOwnedPartsRepository } from "./owned-parts-repository.ts";
 import type { IPersistenceRequests } from "./persistence-requests.ts";
 import type { PersistentStorage } from "./persistent-storage.ts";
 import type { IStoredData } from "./stored-data.ts";
 import type { StorageEstimator } from "./storage-estimate.ts";
+import type { IWorldDeletions } from "./world-deletions.ts";
 import type { IWorldLocks } from "./world-locks.ts";
 import type { IWorldRepository } from "./world-repository.ts";
 import type { IWorldSaves } from "./world-saves.ts";
@@ -22,8 +24,14 @@ export const WORLD_REPOSITORY: ServiceIdentifier<IWorldRepository> = Symbol.for(
 );
 export const WORLD_LOCKS: ServiceIdentifier<IWorldLocks> = Symbol.for("brr.storage.WorldLocks");
 export const WORLD_SAVES: ServiceIdentifier<IWorldSaves> = Symbol.for("brr.storage.WorldSaves");
+export const WORLD_DELETIONS: ServiceIdentifier<IWorldDeletions> = Symbol.for(
+  "brr.storage.WorldDeletions",
+);
 export const OWNED_PARTS_REPOSITORY: ServiceIdentifier<IOwnedPartsRepository> = Symbol.for(
   "brr.storage.OwnedPartsRepository",
+);
+export const CLUB_LIBRARY_REPOSITORY: ServiceIdentifier<IClubLibraryRepository> = Symbol.for(
+  "brr.storage.ClubLibraryRepository",
 );
 export const ASSET_CACHE_BUDGET: ServiceIdentifier<number> = Symbol.for(
   "brr.storage.AssetCacheBudget",

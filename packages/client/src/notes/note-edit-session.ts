@@ -8,7 +8,6 @@ import {
   SCENE_BACKEND,
   type ISceneBackend,
 } from "@brr/render";
-import { issueText } from "@brr/schema/decode";
 import type {
   LayerRecordV2,
   LegendNoteV2,
@@ -23,6 +22,7 @@ import type { LabelView } from "../edit/size-labels.ts";
 import type { ILayerService } from "../layers/layer-service.ts";
 import { ANNOTATION_SERVICE, LAYER_SERVICE, PLACEABLE_CATALOG } from "../tokens.ts";
 import type { IAnnotationService } from "./annotation-service.ts";
+import { bottomLayerFirst } from "./note-order.ts";
 import { NoteSketch, SELECTED_RGB, rgbOf } from "./note-sketch.ts";
 import type {
   NoteDraftKind,
@@ -41,6 +41,7 @@ import {
   type LegendEntry,
 } from "./legend-frame.ts";
 import { LegendTool } from "./legend-tool.ts";
+import { noteRefusal } from "./note-refusal.ts";
 import { RulerTool } from "./ruler-tool.ts";
 import {
   textCorners,
@@ -65,6 +66,7 @@ export const DEFAULT_NOTE_STYLE: NoteStyle = {
 
 const NO_NOTES_LAYER = "No notes layer";
 const NO_OPEN_NOTES_LAYER = "Notes layers hidden or locked";
+const NOT_DELETED = "That note can't be deleted";
 const ATTACHED_MARK_HALF_LDU = STUD_LDU / 4;
 const QUARTER_TURNS = 4;
 
@@ -127,6 +129,7 @@ export interface INoteEditSession {
   turnSelected(direction: 1 | -1): void;
   updateSelected(body: NoteBody): void;
   setLayer(id: number): void;
+  resetWorld(): void;
   setStyle(patch: Partial<NoteStyle>): void;
   labels(): ReadonlyArray<LabelView>;
   texts(): ReadonlyArray<NoteTextView>;
@@ -164,6 +167,9 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   private textViews: ReadonlyArray<NoteTextView> = [];
   private legendViews: ReadonlyArray<NoteLegendView> = [];
   private textedVersion = -1;
+  private ordered: ReadonlyArray<NoteEntry> = [];
+  private orderedNotes: ReadonlyArray<NoteEntry> = [];
+  private orderedLayers: ReadonlyArray<LayerRecordV2> = [];
   private readonly cover = new Float64Array(4 * PROJECTION_FLOATS);
   private readonly clipped = new Float64Array(PROJECTION_FLOATS);
   private readonly corners = new Float64Array(8);
@@ -247,8 +253,7 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
     this.act((tool) => {
       const id = this.selectedId;
       if (tool.takeBack() || id === null) return;
-      const issues = this.annotations.remove(id);
-      if (issues.length > 0) this.refuse(issueText(issues));
+      if (this.annotations.remove(id).length > 0) this.refuse(NOT_DELETED);
       else this.choose(null);
     }, null);
   }
@@ -272,7 +277,18 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   }
 
   setLayer(id: number): void {
+    const entry = this.selectedEntry();
+    if (entry) {
+      const { index: _index, ...body } = entry.note;
+      this.updateSelected({ ...body, layer: id });
+      return;
+    }
     this.chosenLayer = id;
+    this.publish();
+  }
+
+  resetWorld(): void {
+    this.chosenLayer = null;
     this.publish();
   }
 
@@ -454,7 +470,14 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   }
 
   entries(): ReadonlyArray<NoteEntry> {
-    return this.annotations.notes();
+    const notes = this.annotations.notes();
+    const { layers } = this.layers.table();
+    if (notes !== this.orderedNotes || layers !== this.orderedLayers) {
+      this.orderedNotes = notes;
+      this.orderedLayers = layers;
+      this.ordered = bottomLayerFirst(notes, (entry) => entry.note.layer, { layers });
+    }
+    return this.ordered;
   }
 
   editable(entry: NoteEntry): boolean {
@@ -475,13 +498,13 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   add(body: NoteBody): string | null {
     const added = this.annotations.add(body);
     if (added.ok) return added.value;
-    this.refuse(issueText(added.issues));
+    this.refuse(noteRefusal(body, added.issues));
     return null;
   }
 
   update(id: string, body: NoteBody): boolean {
     const issues = this.annotations.update(id, body);
-    if (issues.length > 0) this.refuse(issueText(issues));
+    if (issues.length > 0) this.refuse(noteRefusal(body, issues));
     return issues.length === 0;
   }
 
@@ -530,8 +553,11 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
   }
 
   private notesOrLayersChanged(): void {
+    if (this.chosenLayer !== null && this.layers.table().layer(this.chosenLayer)?.kind !== "notes")
+      this.chosenLayer = null;
     const entry = this.selectedEntry();
     if (!entry || !this.editable(entry)) this.choose(null);
+    this.refusal = null;
     this.publish();
   }
 
@@ -547,12 +573,13 @@ export class NoteEditSession implements INoteEditSession, NoteToolHost {
     const tool = this.active();
     if (this.tool === null || !tool) return null;
     const layer = this.targetLayer();
+    const selected = this.selectedView();
     return {
       tool: this.tool,
-      layer,
+      layer: selected?.note.layer ?? layer,
       layers: this.noteLayers(),
       style: this.style,
-      selected: this.selectedView(),
+      selected,
       draft: tool.draft(),
       detail: tool.detail(),
       refusal: this.refusal ?? (layer === null ? this.layerRefusal() : null),

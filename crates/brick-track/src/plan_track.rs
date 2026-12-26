@@ -8,7 +8,7 @@ use brick_geom::cover::{
 use brick_math::units::STUD_LDU;
 use brick_math::zeta16::{
     compose_pose16, normalize_heading, unit, wide, wide_add, wide_conjugate, wide_multiply,
-    wide_plane, wide_scale, wide_subtract, Pose16, WideZeta16,
+    wide_plane, wide_rotate, wide_scale, wide_subtract, Pose16, WideZeta16,
 };
 use brick_rolling::real::Real;
 use num_bigint::{BigInt, Sign};
@@ -88,6 +88,7 @@ pub struct Reach {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlanRegion {
     pub room: Rect,
+    pub walls: Vec<Rect>,
     pub tables: Vec<Rect>,
     pub obstacles: Vec<Rect>,
     pub seams: Vec<Edge>,
@@ -458,7 +459,7 @@ fn interior_point(outline: &Outline) -> Option<[i64; 2]> {
             })
         })
         .collect();
-    crossings.sort_by(|a, b| b.0.total_cmp(&a.0));
+    brick_math::sort_by(&mut crossings, |a, b| b.0.total_cmp(&a.0));
     let mut winding = 0;
     let mut widest: Option<(f64, f64)> = None;
     for pair in crossings.windows(2) {
@@ -846,16 +847,24 @@ impl<'a> Posed<'a> {
     }
 
     fn off_tables(&self, region: &Prepared) -> bool {
-        if uncovered_areas(&self.bound, &region.exact().grown).is_empty() {
+        let grown = &region.exact().grown;
+        if uncovered_areas(&self.bound, grown).is_empty() {
             return false;
         }
         let clip = self.untabbed(&region.region.tables);
-        if !has_area(&clip) {
-            return false;
-        }
-        uncovered_areas(&clip, &region.exact().grown)
+        has_area(&clip) && self.leaves(&clip, grown)
+    }
+
+    fn leaves(&self, clip: &ExactRect, covers: &[ExactRect]) -> bool {
+        uncovered_areas(clip, covers)
             .iter()
             .any(|piece| self.meets(piece))
+    }
+
+    fn meets_any(&self, rects: &[Rect]) -> bool {
+        rects
+            .iter()
+            .any(|&rect| self.meets(&exact_rect(self.lattice, rect)))
     }
 
     fn entirely_off(&self, region: &Prepared) -> bool {
@@ -1117,6 +1126,50 @@ struct ExactRegion {
     lattice: Lattice,
     tables: Vec<ExactRect>,
     grown: Vec<ExactRect>,
+    walls: Vec<ExactRect>,
+}
+
+struct FloatCover {
+    grown: Option<Vec<Rect>>,
+    cover: RefCell<Cover>,
+}
+
+impl FloatCover {
+    fn new(rects: &[Rect], by: f64) -> FloatCover {
+        let grown: Option<Vec<Rect>> = rects.iter().map(|&rect| grown_float(rect, by)).collect();
+        FloatCover {
+            cover: RefCell::new(Cover::new(
+                grown
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|&rect| cover_rect(rect))
+                    .collect(),
+            )),
+            grown,
+        }
+    }
+
+    fn holds(&self, hull: &Hull) -> bool {
+        hull.x.is_bounded()
+            && hull.z.is_bounded()
+            && self.grown.as_ref().is_some_and(|grown| {
+                grown.iter().any(|rect| {
+                    rect.min_x <= hull.x.lo()
+                        && hull.x.hi() <= rect.max_x
+                        && rect.min_z <= hull.z.lo()
+                        && hull.z.hi() <= rect.max_z
+                }) || self.cover.borrow_mut().uncovered(
+                    CoverRect {
+                        min_x: hull.x.lo(),
+                        min_z: hull.z.lo(),
+                        max_x: hull.x.hi(),
+                        max_z: hull.z.hi(),
+                    },
+                    0.0,
+                ) == 0
+            })
+    }
 }
 
 struct Prepared<'a> {
@@ -1125,8 +1178,8 @@ struct Prepared<'a> {
     exact: OnceCell<ExactRegion>,
     exact_reach: OnceCell<ExactReach>,
     reach_floats: OnceCell<ReachFloats>,
-    float_grown: Option<Vec<Rect>>,
-    grown_cover: RefCell<Cover>,
+    on_tables: FloatCover,
+    within_walls: FloatCover,
     reach: Option<ReachArea>,
     measurable: bool,
 }
@@ -1152,11 +1205,6 @@ fn grown_float(rect: Rect, by: f64) -> Option<Rect> {
 
 impl<'a> Prepared<'a> {
     fn new(region: &'a PlanRegion, pieces: &'a [LaidPiece]) -> Prepared<'a> {
-        let float_grown: Option<Vec<Rect>> = region
-            .tables
-            .iter()
-            .map(|&table| grown_float(table, region.overhang_ldu))
-            .collect();
         let reach = region.reach.as_ref().map(|reach| {
             let strips = reach
                 .free
@@ -1244,15 +1292,8 @@ impl<'a> Prepared<'a> {
             exact: OnceCell::new(),
             exact_reach: OnceCell::new(),
             reach_floats: OnceCell::new(),
-            grown_cover: RefCell::new(Cover::new(
-                float_grown
-                    .as_deref()
-                    .unwrap_or(&[])
-                    .iter()
-                    .map(|&table| cover_rect(table))
-                    .collect(),
-            )),
-            float_grown,
+            on_tables: FloatCover::new(&region.tables, region.overhang_ldu),
+            within_walls: FloatCover::new(&region.walls, 0.0),
             reach,
             measurable: !region.tables.is_empty() && region.tables.iter().all(Rect::finite),
         }
@@ -1277,81 +1318,18 @@ impl<'a> Prepared<'a> {
                     max_z: &table.max_z + &by,
                 })
                 .collect();
+            let walls = region
+                .walls
+                .iter()
+                .map(|&wall| exact_rect(&lattice, wall))
+                .collect();
             ExactRegion {
                 lattice,
                 tables,
                 grown,
+                walls,
             }
         })
-    }
-
-    fn clear_on_tables(&self, hull: &Hull) -> bool {
-        self.float_grown.as_ref().is_some_and(|grown| {
-            grown.iter().any(|table| {
-                table.min_x <= hull.x.lo()
-                    && hull.x.hi() <= table.max_x
-                    && table.min_z <= hull.z.lo()
-                    && hull.z.hi() <= table.max_z
-            }) || self.grown_cover.borrow_mut().uncovered(
-                CoverRect {
-                    min_x: hull.x.lo(),
-                    min_z: hull.z.lo(),
-                    max_x: hull.x.hi(),
-                    max_z: hull.z.hi(),
-                },
-                0.0,
-            ) == 0
-        })
-    }
-
-    fn fast_meets_table(&self, outline: &Outline, piece: &LaidPiece, hull: &Hull) -> Option<bool> {
-        let tables = &self.region.tables;
-        let apart = tables.iter().all(|table| {
-            !table.spans_area()
-                || hull.x.hi() < table.min_x
-                || table.max_x < hull.x.lo()
-                || hull.z.hi() < table.min_z
-                || table.max_z < hull.z.lo()
-        });
-        if apart {
-            return Some(false);
-        }
-        if outline.edges.is_empty() {
-            return None;
-        }
-        let inside = tables.iter().any(|table| {
-            table.spans_area()
-                && table.min_x <= hull.x.lo()
-                && hull.x.hi() <= table.max_x
-                && table.min_z <= hull.z.lo()
-                && hull.z.hi() <= table.max_z
-        });
-        if inside {
-            return Some(true);
-        }
-        let (ox, oz, size) = studs_float(&piece.pose.position);
-        let turn = float_turn(piece.pose.heading);
-        let unit = outline.units_per_ldu as f64;
-        let on_table = |index: usize| {
-            let [px, pz] = outline.points[index];
-            let lx = px as f64 / unit;
-            let lz = pz as f64 / unit;
-            let x = ox + lx * turn.c - lz * turn.s;
-            let z = oz + lx * turn.s + lz * turn.c;
-            let slack = HULL_SLACK * (1.0 + size + lx.abs() + lz.abs());
-            tables.iter().any(|table| {
-                table.spans_area()
-                    && table.min_x + slack <= x
-                    && x <= table.max_x - slack
-                    && table.min_z + slack <= z
-                    && z <= table.max_z - slack
-            })
-        };
-        outline
-            .edges
-            .iter()
-            .any(|edge| on_table(edge.from) || on_table(edge.to))
-            .then_some(true)
     }
 
     fn in_reach(&self, bounds: &Rect) -> bool {
@@ -1665,7 +1643,10 @@ fn hull(outline: &Outline, local: &Rect, pose: &Pose16) -> Hull {
 fn region_values(region: &PlanRegion, pieces: &[LaidPiece]) -> Vec<f64> {
     let mut values = Vec::new();
     values.extend(region.room.values());
-    for rect in region.tables.iter().chain(&region.obstacles) {
+    for rect in [&region.tables, &region.obstacles, &region.walls]
+        .into_iter()
+        .flatten()
+    {
         values.extend(rect.values());
     }
     for seam in &region.seams {
@@ -1888,32 +1869,97 @@ fn vertex_across(outline: &Outline, piece: &LaidPiece, index: usize, along: Axis
     (value, slack)
 }
 
+fn fast_meets(rects: &[Rect], outline: &Outline, piece: &LaidPiece, hull: &Hull) -> Option<bool> {
+    let apart = rects.iter().all(|rect| {
+        !rect.spans_area()
+            || hull.x.hi() < rect.min_x
+            || rect.max_x < hull.x.lo()
+            || hull.z.hi() < rect.min_z
+            || rect.max_z < hull.z.lo()
+    });
+    if apart {
+        return Some(false);
+    }
+    if outline.edges.is_empty() {
+        return None;
+    }
+    let inside = rects.iter().any(|rect| {
+        rect.spans_area()
+            && rect.min_x <= hull.x.lo()
+            && hull.x.hi() <= rect.max_x
+            && rect.min_z <= hull.z.lo()
+            && hull.z.hi() <= rect.max_z
+    });
+    if inside {
+        return Some(true);
+    }
+    let (ox, oz, size) = studs_float(&piece.pose.position);
+    let turn = float_turn(piece.pose.heading);
+    let unit = outline.units_per_ldu as f64;
+    let on_rect = |index: usize| {
+        let [px, pz] = outline.points[index];
+        let lx = px as f64 / unit;
+        let lz = pz as f64 / unit;
+        let x = ox + lx * turn.c - lz * turn.s;
+        let z = oz + lx * turn.s + lz * turn.c;
+        let slack = HULL_SLACK * (1.0 + size + lx.abs() + lz.abs());
+        rects.iter().any(|rect| {
+            rect.spans_area()
+                && rect.min_x + slack <= x
+                && x <= rect.max_x - slack
+                && rect.min_z + slack <= z
+                && z <= rect.max_z - slack
+        })
+    };
+    outline
+        .edges
+        .iter()
+        .any(|edge| on_rect(edge.from) || on_rect(edge.to))
+        .then_some(true)
+}
+
 fn findings(prepared: &Prepared, outline: &Outline, piece: &LaidPiece, locals: &mut Locals) -> u32 {
     let region = prepared.region;
     if !region.room.overlaps(&piece.bounds) {
         return 0;
     }
-    let mut found = 0;
-    if !region.room.contains(&piece.bounds) {
-        found |= CROSSES_PLAN_EDGE;
-    }
-    if region.obstacles.iter().any(|o| o.overlaps(&piece.bounds)) {
-        found |= OVER_OBSTACLE;
-    }
-    if !prepared.measurable || !piece.bounds.finite() {
-        return found | OVER_OBSTACLE;
-    }
+    let measured = prepared.measurable && piece.bounds.finite();
+    let mut found = if measured { 0 } else { OVER_OBSTACLE };
     if !outline.coherent() || outline.points.is_empty() {
         return found;
     }
     let local = locals.bound(piece.outline, outline, piece.pose.heading);
     let surveyed = hull(outline, &local, &piece.pose);
+    let built = OnceCell::new();
+    let mut posed = || {
+        built.get_or_init(|| {
+            locals.posed(
+                piece.outline,
+                outline,
+                &piece.pose,
+                &prepared.exact().lattice,
+            )
+        })
+    };
+    if !region.walls.is_empty() && !prepared.within_walls.holds(&surveyed) {
+        let posed = posed();
+        if posed.leaves(&posed.bound, &prepared.exact().walls) {
+            found |= CROSSES_PLAN_EDGE;
+        }
+    }
+    if fast_meets(&region.obstacles, outline, piece, &surveyed)
+        .unwrap_or_else(|| posed().meets_any(&region.obstacles))
+    {
+        found |= OVER_OBSTACLE;
+    }
+    if !measured {
+        return found;
+    }
     let seam_fast = fast_seams(prepared, outline, piece, &surveyed);
-    let on_tables =
-        surveyed.x.is_bounded() && surveyed.z.is_bounded() && prepared.clear_on_tables(&surveyed);
+    let on_tables = prepared.on_tables.holds(&surveyed);
     let seam_free = seam_fast.is_some();
     let meets_fast = if on_tables {
-        prepared.fast_meets_table(outline, piece, &surveyed)
+        fast_meets(&region.tables, outline, piece, &surveyed)
     } else {
         None
     };
@@ -1924,12 +1970,7 @@ fn findings(prepared: &Prepared, outline: &Outline, piece: &LaidPiece, locals: &
         found |= CROSSES_SEAM;
     }
     if !(on_tables && seam_free && meets_fast.is_some()) {
-        let posed = locals.posed(
-            piece.outline,
-            outline,
-            &piece.pose,
-            &prepared.exact().lattice,
-        );
+        let posed = posed();
         if on_tables && meets_fast.is_none() && !posed.entirely_off(prepared) {
             found |= MEETS_TABLE;
         }
@@ -1969,6 +2010,202 @@ fn findings(prepared: &Prepared, outline: &Outline, piece: &LaidPiece, locals: &
         found |= OUT_OF_REACH;
     }
     found
+}
+
+#[derive(Clone, Debug)]
+pub struct Exact {
+    num: Field,
+    den: BigInt,
+}
+
+fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
+    let (mut a, mut b) = (magnitude(a), magnitude(b));
+    while b.sign() != Sign::NoSign {
+        let r = &a % &b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+impl Exact {
+    pub fn whole(value: BigInt) -> Exact {
+        Exact {
+            num: wide_plane(value, BigInt::from(0)),
+            den: BigInt::from(1),
+        }
+    }
+
+    fn field(num: Field, den: BigInt) -> Exact {
+        let mut common = magnitude(&den);
+        for c in &num {
+            common = gcd(&common, c);
+        }
+        let (num, den) = if common.sign() != Sign::NoSign && common != BigInt::from(1) {
+            (std::array::from_fn(|k| &num[k] / &common), &den / &common)
+        } else {
+            (num, den)
+        };
+        if den.sign() == Sign::Minus {
+            Exact {
+                num: std::array::from_fn(|k| -&num[k]),
+                den: -den,
+            }
+        } else {
+            Exact { num, den }
+        }
+    }
+
+    pub fn add(&self, other: &Exact) -> Exact {
+        Exact::field(
+            wide_add(
+                &wide_scale(&self.num, &other.den),
+                &wide_scale(&other.num, &self.den),
+            ),
+            &self.den * &other.den,
+        )
+    }
+
+    pub fn sub(&self, other: &Exact) -> Exact {
+        Exact::field(
+            wide_subtract(
+                &wide_scale(&self.num, &other.den),
+                &wide_scale(&other.num, &self.den),
+            ),
+            &self.den * &other.den,
+        )
+    }
+
+    pub fn mul(&self, other: &Exact) -> Exact {
+        Exact::field(wide_multiply(&self.num, &other.num), &self.den * &other.den)
+    }
+
+    pub fn div(&self, other: &Exact) -> Exact {
+        let conjugate = wide_conjugate(&other.num);
+        let norm = wide_multiply(&other.num, &conjugate);
+        Exact::field(
+            wide_scale(&wide_multiply(&self.num, &conjugate), &other.den),
+            &self.den * &norm[0],
+        )
+    }
+
+    pub fn neg(&self) -> Exact {
+        Exact {
+            num: std::array::from_fn(|k| -&self.num[k]),
+            den: self.den.clone(),
+        }
+    }
+
+    pub fn half(&self) -> Exact {
+        Exact::field(self.num.clone(), &self.den * 2)
+    }
+
+    pub fn quarter_turn(&self) -> Exact {
+        Exact {
+            num: wide_rotate(&self.num, QUARTER_TURN),
+            den: self.den.clone(),
+        }
+    }
+
+    pub fn real(&self) -> Exact {
+        let conjugate = wide_conjugate(&self.num);
+        Exact::field(wide_add(&self.num, &conjugate), &self.den * 2)
+    }
+
+    pub fn imaginary(&self) -> Exact {
+        let conjugate = wide_conjugate(&self.num);
+        let difference = wide_subtract(&self.num, &conjugate);
+        Exact::field(wide_rotate(&difference, -QUARTER_TURN), &self.den * 2)
+    }
+
+    pub fn plane(x: &Exact, z: &Exact) -> Exact {
+        x.add(&z.quarter_turn())
+    }
+
+    pub fn compare(&self, other: &Exact) -> Ordering {
+        real_sign(&self.sub(other).num)
+    }
+
+    pub fn sign(&self) -> Ordering {
+        real_sign(&self.num)
+    }
+
+    pub fn is_zero(&self) -> bool {
+        self.num.iter().all(|c| c.sign() == Sign::NoSign)
+    }
+
+    pub fn same(&self, other: &Exact) -> bool {
+        self.sub(other).is_zero()
+    }
+
+    pub fn to_f64(&self) -> f64 {
+        let w = weights();
+        let c: [f64; 8] = std::array::from_fn(|k| approximate(&self.num[k]));
+        let real = c[0]
+            + (c[1] - c[7]) * w.cos_eighth
+            + (c[2] - c[6]) * w.half_root_two
+            + (c[3] - c[5]) * w.cos_three_eighths;
+        real / approximate(&self.den)
+    }
+}
+
+pub type ExactPoint = Exact;
+
+pub type ExactSegment = [ExactPoint; 2];
+
+pub struct ExactFrame {
+    lattice: Lattice,
+    units: BigInt,
+}
+
+impl ExactFrame {
+    pub fn of(regions: &[PlanRegion], outlines: &[Outline], pieces: &[LaidPiece]) -> ExactFrame {
+        let mut values = Vec::new();
+        for region in regions {
+            values.extend(region_values(region, pieces));
+        }
+        let lattice = Lattice::of(values);
+        let mut units = BigInt::from(1);
+        for outline in outlines {
+            let own = BigInt::from(outline.units_per_ldu.max(1));
+            units = &units / gcd(&units, &own) * &own;
+        }
+        ExactFrame { lattice, units }
+    }
+
+    fn scale(&self) -> BigInt {
+        self.lattice.one() * &self.units
+    }
+
+    pub fn length(&self, ldu: f64) -> Exact {
+        Exact::whole(self.lattice.int(ldu) * &self.units)
+    }
+
+    pub fn ldu(&self, value: &Exact) -> f64 {
+        value.to_f64() / approximate(&self.scale())
+    }
+
+    pub fn segments(&self, outline: &Outline, pose: &Pose16, out: &mut Vec<ExactSegment>) {
+        let heading = normalize_heading(pose.heading);
+        let per_ldu = BigInt::from(outline.units_per_ldu.max(1));
+        let own = &self.units / &per_ldu;
+        let one = self.lattice.one();
+        let origin = wide_scale(
+            &wide(&pose.position),
+            &(BigInt::from(STUD_LDU) * &self.scale()),
+        );
+        let along = wide(&unit(heading));
+        let across = wide(&unit(heading + QUARTER_TURN));
+        let world = |index: usize| {
+            let [px, pz] = outline.points[index];
+            let x = wide_scale(&along, &(BigInt::from(px) * &own * &one));
+            let z = wide_scale(&across, &(BigInt::from(pz) * &own * &one));
+            Exact::field(wide_add(&origin, &wide_add(&x, &z)), BigInt::from(1))
+        };
+        for edge in &outline.edges {
+            out.push([world(edge.from), world(edge.to)]);
+        }
+    }
 }
 
 pub fn laid_piece_findings(region: &PlanRegion, outline: &Outline, piece: &LaidPiece) -> u32 {
@@ -2032,6 +2269,39 @@ pub fn laid_seams(
     Some(out)
 }
 
+fn ends_turn(ends: &[Pose16]) -> bool {
+    let [from, to] = ends else {
+        return false;
+    };
+    let opposed = normalize_heading(to.heading - from.heading) == HALF_ORDER;
+    let along = wide_rotate(
+        &wide_subtract(&wide(&to.position), &wide(&from.position)),
+        -from.heading,
+    );
+    let [_, c1, c2, c3, c4, c5, c6, c7] = along;
+    let zero = BigInt::from(0);
+    let on_axis = c4 == zero && c3 + c5 == zero && c2 + c6 == zero && c1 + c7 == zero;
+    !(opposed && on_axis)
+}
+
+pub fn curve_outline_crosses_seam(
+    regions: &[PlanRegion],
+    outlines: &[Outline],
+    pieces: &[LaidPiece],
+) -> Option<bool> {
+    let found = laid_seams(regions, outlines, pieces)?;
+    if found.len() != pieces.len() {
+        return None;
+    }
+    for (piece, flags) in pieces.iter().zip(found) {
+        let outline = outlines.get(piece.outline)?;
+        if flags & SEAM_CROSSED != 0 && ends_turn(&outline.ends) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 pub fn laid_outline_reach(
     regions: &[PlanRegion],
     outlines: &[Outline],
@@ -2059,6 +2329,15 @@ pub fn laid_outline_reach(
 pub const LIES_ON_TABLE: u32 = 1;
 pub const MEETS_OBSTACLE: u32 = 2;
 
+fn clear_of(region: &PlanRegion, bounds: &Rect) -> bool {
+    bounds.finite()
+        && !region.tables.iter().any(|table| table.overlaps(bounds))
+        && !region
+            .obstacles
+            .iter()
+            .any(|obstacle| obstacle.overlaps(bounds))
+}
+
 pub fn laid_place(
     regions: &[PlanRegion],
     outlines: &[Outline],
@@ -2074,7 +2353,7 @@ pub fn laid_place(
             let outline = outlines.get(piece.outline)?;
             let readable = outline.coherent() && !outline.points.is_empty();
             Some(prepared.iter().fold(0, |all, region| {
-                if !readable {
+                if !readable || clear_of(region.region, &piece.bounds) {
                     return all;
                 }
                 let posed = Posed::new(outline, &piece.pose, &region.exact().lattice);
@@ -2089,12 +2368,7 @@ pub fn laid_place(
                 {
                     found |= LIES_ON_TABLE;
                 }
-                if region
-                    .region
-                    .obstacles
-                    .iter()
-                    .any(|obstacle| posed.meets(&exact_rect(&exact.lattice, *obstacle)))
-                {
+                if posed.meets_any(&region.region.obstacles) {
                     found |= MEETS_OBSTACLE;
                 }
                 all | found
@@ -2159,6 +2433,7 @@ mod tests {
     fn two_tables(overhang_ldu: f64) -> PlanRegion {
         PlanRegion {
             room: rect(0.0, 0.0, 4000.0, 4000.0),
+            walls: vec![rect(0.0, 0.0, 4000.0, 4000.0)],
             tables: vec![
                 rect(1000.0, 1000.0, 2000.0, 3000.0),
                 rect(2000.0, 1000.0, 3000.0, 3000.0),
@@ -2189,6 +2464,34 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_whose_end_poses_turn_is_a_curve_across_a_seam() {
+        let straight_ends = straight(320, 60, 0);
+        let mut turned_ends = straight_ends.clone();
+        turned_ends.ends[1] = Pose16::new([0, 0, 0, 0, 40, -40, 0, 0], 1);
+        let mut offset_ends = straight_ends.clone();
+        offset_ends.ends[1] = Pose16::new([16, 0, 0, 0, 2, 0, 0, 0], 0);
+        let mut switched = turned_ends.clone();
+        switched
+            .ends
+            .push(Pose16::new([16, 0, 0, 0, 0, 0, 0, 0], 0));
+        let region = two_tables(0.0);
+        let across = at(92, 100, 0);
+        let clear = at(60, 100, 0);
+        let ask = |outline: &Outline, piece: LaidPiece| {
+            curve_outline_crosses_seam(
+                std::slice::from_ref(&region),
+                std::slice::from_ref(outline),
+                std::slice::from_ref(&piece),
+            )
+        };
+        assert_eq!(ask(&turned_ends, across), Some(true));
+        assert_eq!(ask(&offset_ends, across), Some(true));
+        assert_eq!(ask(&straight_ends, across), Some(false));
+        assert_eq!(ask(&switched, across), Some(false));
+        assert_eq!(ask(&turned_ends, clear), Some(false));
+    }
+
+    #[test]
     fn a_straight_moved_across_a_seam_or_off_the_tables_reads_as_the_plan_rows_do() {
         let outline = straight(320, 60, 0);
         let region = two_tables(0.0);
@@ -2214,6 +2517,61 @@ mod tests {
         assert_eq!(findings(at(60, 20, 0)), OFF_TABLES);
         assert_eq!(findings(at(60, 125, 0)), OVER_OBSTACLE | MEETS_TABLE);
         assert_eq!(findings(at(60, 0, 0)), OFF_TABLES | CROSSES_PLAN_EDGE);
+    }
+
+    #[test]
+    fn a_turned_piece_is_over_an_obstacle_only_where_its_outline_enters_it_not_its_box() {
+        let outline = straight(320, 60, 0);
+        let beside = LaidPiece {
+            bounds: rect(1156.0, 1956.0, 1470.0, 2270.0),
+            ..at(60, 100, 2)
+        };
+        let over = |obstacle: Rect| {
+            let region = PlanRegion {
+                obstacles: vec![obstacle],
+                ..two_tables(0.0)
+            };
+            laid_piece_findings(&region, &outline, &beside) & OVER_OBSTACLE != 0
+        };
+        assert!(!over(rect(1400.0, 1980.0, 1480.0, 2040.0)));
+        assert!(over(rect(1300.0, 2080.0, 1380.0, 2140.0)));
+    }
+
+    #[test]
+    fn a_piece_crosses_the_plan_edge_only_where_it_or_its_tongue_leaves_the_rooms_drawn_for_it() {
+        let outline = straight(320, 60, 8);
+        let crosses = |walls: Vec<Rect>, studs_x: i64, studs_z: i64| {
+            let ldu = |studs: i64| (studs * i64::from(STUD_LDU)) as f64;
+            let region = PlanRegion {
+                room: rect(1000.0, 1000.0, 3000.0, 3000.0),
+                walls,
+                ..two_tables(0.0)
+            };
+            let piece = LaidPiece {
+                bounds: rect(
+                    ldu(studs_x) - 8.0,
+                    ldu(studs_z) - 60.0,
+                    ldu(studs_x) + 328.0,
+                    ldu(studs_z) + 60.0,
+                ),
+                ..at(studs_x, studs_z, 0)
+            };
+            laid_piece_findings(&region, &outline, &piece) & CROSSES_PLAN_EDGE != 0
+        };
+        let corner_missing = || {
+            vec![
+                rect(1000.0, 1000.0, 3000.0, 2000.0),
+                rect(1000.0, 2000.0, 2000.0, 3000.0),
+            ]
+        };
+        assert!(!crosses(Vec::new(), 134, 80));
+        assert!(!crosses(Vec::new(), 142, 80));
+        assert!(!crosses(corner_missing(), 133, 80));
+        assert!(crosses(corner_missing(), 134, 80));
+        assert!(crosses(corner_missing(), 142, 80));
+        assert!(!crosses(corner_missing(), 60, 100));
+        assert!(!crosses(corner_missing(), 83, 120));
+        assert!(crosses(corner_missing(), 110, 120));
     }
 
     #[test]
@@ -2270,7 +2628,10 @@ mod tests {
     #[test]
     fn pieces_on_every_heading_and_off_the_lattice_are_placed_where_their_outline_lies() {
         let outline = straight(320, 60, 0);
-        let region = two_tables(0.0);
+        let region = PlanRegion {
+            obstacles: Vec::new(),
+            ..two_tables(0.0)
+        };
         for heading in 0..16 {
             for origin in [
                 [70, 0, 0, 0, 100, 0, 0, 0],
@@ -2491,6 +2852,7 @@ mod tests {
             midline: meeting.then(|| (tables[0], limit)),
             region: PlanRegion {
                 room: rect(0.0, 0.0, 8000.0, 8000.0),
+                walls: Vec::new(),
                 tables,
                 obstacles: Vec::new(),
                 seams: Vec::new(),
@@ -2637,6 +2999,7 @@ mod tests {
         };
         PlanRegion {
             room: rect(-1000.0, -1000.0, 5000.0, 5000.0),
+            walls: Vec::new(),
             tables: vec![rect(0.0, 0.0, 4000.0, 4000.0)],
             obstacles: Vec::new(),
             seams: Vec::new(),

@@ -149,7 +149,7 @@ fn eroded(points: &[Point], shrink: impl Fn(usize) -> bool, by: f64) -> Vec<Poin
 
 fn hull(points: &[Point]) -> Vec<Point> {
     let mut sorted = points.to_vec();
-    sorted.sort_by(|a, b| a.partial_cmp(b).expect("finite points"));
+    brick_math::sort_by(&mut sorted, |a, b| a.partial_cmp(b).expect("finite points"));
     sorted.dedup();
     if sorted.len() < 3 {
         return sorted;
@@ -352,6 +352,10 @@ impl Profile {
 
     pub fn radius(&self) -> f64 {
         self.radius
+    }
+
+    pub fn outline(&self) -> &[Point] {
+        &self.outline
     }
 
     pub fn sides(&self, quarter: f64, within: f64) -> Vec<[f64; 2]> {

@@ -29,7 +29,7 @@
           {"denominator":"200","numerator":"-37"}
         ]
       },
-      "ruleVersion": 7
+      "ruleVersion": 8
     },
     "blobs": {
       "instanceColor": [8,8],
@@ -57,6 +57,7 @@
       },
       {"author":"","ldrawOrg":null,"license":null,"name":"","title":"Corpus recorded submodel"}
     ],
+    "shape": "f3cc94704ffa367de4583a367d289caa",
     "status": "read",
     "submodelNames": ["corpus-recorded-sub.ldr"]
   },

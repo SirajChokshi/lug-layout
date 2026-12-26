@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use brick_ldraw::ldraw::{parse, LdrawFile};
+use brick_ldraw::ldraw::{parse, parse_exact, LdrawFile};
 use brick_ldraw::Library;
 
 #[derive(Default)]
@@ -14,6 +14,7 @@ pub struct TrackingLibrary {
     absent: HashSet<String>,
     requested: RefCell<BTreeSet<String>>,
     parsed: RefCell<HashMap<String, Rc<LdrawFile>>>,
+    parsed_exact: RefCell<HashMap<String, Rc<LdrawFile>>>,
 }
 
 impl TrackingLibrary {
@@ -31,6 +32,22 @@ impl TrackingLibrary {
         }
         self.files.extend(files);
         self.absent.extend(absent);
+    }
+
+    fn parsed_once(
+        &self,
+        files: &RefCell<HashMap<String, Rc<LdrawFile>>>,
+        path: &str,
+        read: fn(&str) -> LdrawFile,
+    ) -> Option<Rc<LdrawFile>> {
+        if let Some(file) = files.borrow().get(path) {
+            return Some(Rc::clone(file));
+        }
+        let file = Rc::new(read(self.source(path)?));
+        files
+            .borrow_mut()
+            .insert(path.to_string(), Rc::clone(&file));
+        Some(file)
     }
 
     pub fn key(&self) -> &str {
@@ -95,8 +112,14 @@ impl TrackingLibrary {
             if let Some(text) = rebuilt.get(&brick_ldraw::ldraw::normalize_reference(&name)) {
                 self.files.insert(path.clone(), text.clone());
                 self.parsed.borrow_mut().remove(&path);
+                self.parsed_exact.borrow_mut().remove(&path);
             }
         }
+    }
+
+    #[cfg(feature = "plugins")]
+    pub fn holds(&self, path: &str) -> bool {
+        self.files.contains_key(path)
     }
 
     pub fn take_requested(&self) -> Vec<String> {
@@ -158,14 +181,11 @@ impl Library for TrackingLibrary {
     }
 
     fn parsed(&self, path: &str) -> Option<Rc<LdrawFile>> {
-        if let Some(file) = self.parsed.borrow().get(path) {
-            return Some(Rc::clone(file));
-        }
-        let file = Rc::new(parse(self.source(path)?));
-        self.parsed
-            .borrow_mut()
-            .insert(path.to_string(), Rc::clone(&file));
-        Some(file)
+        self.parsed_once(&self.parsed, path, parse)
+    }
+
+    fn parsed_exact(&self, path: &str) -> Option<Rc<LdrawFile>> {
+        self.parsed_once(&self.parsed_exact, path, parse_exact)
     }
 }
 
@@ -193,6 +213,10 @@ mod tests {
             ],
             [],
         );
+        let as_stored = [library.parsed(path_key), library.parsed_exact(path_key)];
+        assert!(as_stored
+            .iter()
+            .all(|file| file.as_ref().unwrap().lines.is_empty()));
         library.rebuild_paths(&brick_ldraw::ldcad_path::FlexibleDonors::default());
         let rebuilt = library.source(path_key).unwrap();
         let pieces: Vec<&str> = rebuilt
@@ -203,6 +227,14 @@ mod tests {
         assert!(pieces
             .iter()
             .all(|line| line.ends_with(r"brr-custom\382536394968\my-ribbon.dat")));
+        assert_eq!(
+            library.parsed(path_key).unwrap().lines,
+            parse(rebuilt).lines
+        );
+        assert_eq!(
+            library.parsed_exact(path_key).unwrap().lines,
+            parse_exact(rebuilt).lines
+        );
         assert_eq!(library.source(unrelated_key), Some(unrelated));
     }
 }
