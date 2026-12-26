@@ -98,6 +98,7 @@ export const LAYOUT_ASK = {
   boxSeat: 42,
   builtStudsUp: 43,
   trackSnapOver: 44,
+  roadCrossing: 45,
 } as const;
 
 export type WorkerEditCheck = EditCheckOp | "riders";

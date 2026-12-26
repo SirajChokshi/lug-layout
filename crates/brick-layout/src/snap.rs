@@ -8,6 +8,7 @@ use crate::connector::Connector;
 use crate::exact_pose::{Pose, COEFFICIENTS, HEADINGS};
 use crate::ids::PlacementId;
 use crate::mating::{Mates, PoseLattice};
+use crate::pose::LatticePose;
 use crate::units::{CHUNK_LDU, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
 
 pub const CANDIDATES: usize = 16;
@@ -343,6 +344,58 @@ impl ConnectorWorld {
         } else if was > 0 && now == 0 {
             self.free_by_cell.entry(at).or_default().push(row);
         }
+    }
+
+    pub(crate) fn lattice_joins(
+        &self,
+        mates: &Mates,
+        held: &[Connector],
+        cursor: [i32; 2],
+        reach: i64,
+    ) -> Vec<(LatticePose, u32)> {
+        let mut poses: Vec<LatticePose> = Vec::new();
+        for rows in self.free_by_cell.values() {
+            for &row in rows {
+                let slot = row as usize;
+                let Some(placed) = self.connector[slot] else {
+                    continue;
+                };
+                let [x, z] = self.plan[slot];
+                let per_ldu = f64::from(SIXTEENTHS_PER_LDU);
+                if (x / per_ldu - f64::from(cursor[0])).abs() > reach as f64
+                    || (z / per_ldu - f64::from(cursor[1])).abs() > reach as f64
+                {
+                    continue;
+                }
+                for connector in held {
+                    if placed.group != connector.group {
+                        continue;
+                    }
+                    let turns = mates.turns(connector.kind, placed.kind);
+                    for turn in 0..HEADINGS {
+                        if !turns.contains(turn) {
+                            continue;
+                        }
+                        if let Some(pose) = placed
+                            .frame
+                            .carrying(connector.frame, i64::from(turn))
+                            .lattice()
+                        {
+                            if !poses.contains(&pose) {
+                                poses.push(pose);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        poses
+            .into_iter()
+            .filter_map(|pose| {
+                let joins = self.joins(mates, &Pose::from(pose), held);
+                (joins > 0).then_some((pose, joins))
+            })
+            .collect()
     }
 
     pub(crate) fn joins(&self, mates: &Mates, pose: &Pose, held: &[Connector]) -> u32 {

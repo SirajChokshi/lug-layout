@@ -15847,6 +15847,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (!shown || !shown.settled) return null;
     const cursorX = nearestStud(this.hitX);
     const cursorZ = nearestStud(this.hitZ);
+    const crossing = this.crossingSnap(placeable, surface, shown, cursorX, cursorZ);
+    if (crossing !== null) return crossing;
     const snaps = this.snapsNear(surface, cursorX, cursorZ, turns);
     const s = this.acceptedRoadSnap(placeable, shown, snaps);
     if (s === NO_ROAD_SNAP) return null;
@@ -15883,6 +15885,80 @@ export class Editor implements IEditor, IEditedWorld {
       view,
     };
     return view;
+  }
+
+  private crossingSnap(
+    placeable: Placeable,
+    surface: RoadSurface,
+    shown: PlacementHover,
+    cursorX: number,
+    cursorZ: number,
+  ): RoadSnapView | null {
+    const drawing = this.trackWorld.drawing();
+    const carried = this.trackWorld.modelTrack(placeable);
+    if (!drawing || !carried || carried.openEnds.length === 0) return null;
+    if (shown.replacesTrack !== undefined || this.activeTrain !== null) return null;
+    if (this.connectorSnap.synced(drawing, this.carriedConnectorsOf(carried)) === null) return null;
+    const candidates = this.placedRoads.crossing(placeable, {
+      x: cursorX,
+      z: cursorZ,
+      yPlates: this.restingYPlatesAt(cursorX, cursorZ),
+      rot: this.ghostRot,
+    });
+    const connected = this.connectedOf(placeable);
+    const keptTracks = shown.accepted ? shown.trackJoins : 0;
+    for (const candidate of candidates) {
+      const pose: LatticePose = {
+        x: candidate.x,
+        z: candidate.z,
+        yPlates: candidate.yPlates,
+        rot: candidate.rot,
+      };
+      if (candidate.trackJoins < keptTracks) continue;
+      if (
+        candidate.trackJoins === 0 &&
+        candidate.rot !== this.ghostRot &&
+        this.pendingTurns === HELD_TURN
+      ) {
+        continue;
+      }
+      if (!sameLatticePose(shown.pose, pose) || !shown.accepted) {
+        if (
+          !this.search.accepts(connected, pose, RESTS_ON_TABLE_Y_PLATES, this.tileChoice.overlap)
+        ) {
+          continue;
+        }
+        const shapesWait = this.heldShapesWait;
+        const refused = this.heldPoseRefusal(placeable, pose) !== null;
+        this.heldShapesWait = shapesWait;
+        if (refused) continue;
+        this.hoverX = pose.x;
+        this.hoverZ = pose.z;
+        this.placeRot = pose.rot;
+        this.aimRoadSnap(placeable, pose);
+      }
+      const view: RoadSnapView = {
+        state: "snapped",
+        metCells: candidate.roadCells,
+        joinedCells: candidate.roadCells,
+        joinedRoadCells: candidate.roadCells,
+        mismatchedCells: 0,
+        overlappingCells: 0,
+        partners: this.roadPartnersAt(surface, pose),
+      };
+      this.keptRoadSnap = {
+        item: placeable.id,
+        cursorX,
+        cursorZ,
+        ghostRot: this.ghostRot,
+        revision: this.search.revision(),
+        placedRoads: this.placedRoads,
+        pose,
+        view,
+      };
+      return view;
+    }
+    return null;
   }
 
   private acceptedRoadSnap(placeable: Placeable, shown: PlacementHover, snaps: RoadSnaps): number {

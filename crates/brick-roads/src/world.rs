@@ -432,6 +432,21 @@ impl RoadWorld {
         Ok(&self.scratch.snaps)
     }
 
+    pub fn crossing_snaps(
+        &mut self,
+        view: u32,
+        query: &crate::crossing::CrossingQuery<'_>,
+        joins: &dyn Fn(brick_layout::LatticePose) -> u32,
+    ) -> Result<Vec<crate::crossing::CrossingSnap>, WorldError> {
+        self.with_view(view, |roads, _, _, _, _| {
+            Ok(crate::crossing::crossing_snaps(
+                &roads.placements,
+                query,
+                joins,
+            ))
+        })
+    }
+
     pub fn resting_y_plates(&self, x: i32, z: i32, table_plates: i32) -> i32 {
         self.tops.resting_y_plates(x, z, table_plates)
     }
