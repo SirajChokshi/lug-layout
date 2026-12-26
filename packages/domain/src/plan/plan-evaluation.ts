@@ -1,8 +1,7 @@
-import { outlineLiesOn } from "../kernel-track-plan.ts";
+import { rowsOnTables } from "../kernel-track-plan.ts";
 import { addRunIssues, runScene, type CarriedRuns } from "./carried-runs.ts";
 import { NO_COVERAGE_KERNEL, type CoverageKernel } from "../kernel-cover.ts";
-import { rectsOverlap, type LduRect, type PlanRegion } from "./plan-region.ts";
-import { RECT_FLOATS } from "./plan-shape.ts";
+import { type LduRect, type PlanRegion } from "./plan-region.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import { RUN_ALONE } from "./run-scopes.ts";
 import {
@@ -453,6 +452,15 @@ function sameBlock(a: TrainBlock | null, b: TrainBlock | null): boolean {
   return a.train === b.train && a.piece === b.piece && a.proved === b.proved;
 }
 
+function boxRect(box: Float64Array, offset: number): LduRect {
+  return {
+    minX: box[offset + BOX_MIN_X] ?? Number.NaN,
+    minZ: box[offset + BOX_MIN_Z] ?? Number.NaN,
+    maxX: box[offset + BOX_MAX_X] ?? Number.NaN,
+    maxZ: box[offset + BOX_MAX_Z] ?? Number.NaN,
+  };
+}
+
 function placementOf(
   rows: PlanRows,
   row: number,
@@ -461,7 +469,6 @@ function placementOf(
   connections: ConnectionCheck | null,
   describe: ElementsDescriber | null,
 ): PlanPlacement {
-  const at = row * BOX_STRIDE;
   const key = rows.keyOf(row);
   const carried = rows.carried[row] ?? null;
   const ref = rows.refOf(row);
@@ -486,12 +493,7 @@ function placementOf(
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
     realElements: describe === null ? null : describe(ref),
-    box: {
-      minX: rows.box[at + BOX_MIN_X] ?? Number.NaN,
-      minZ: rows.box[at + BOX_MIN_Z] ?? Number.NaN,
-      maxX: rows.box[at + BOX_MAX_X] ?? Number.NaN,
-      maxZ: rows.box[at + BOX_MAX_Z] ?? Number.NaN,
-    },
+    box: boxRect(rows.box, row * BOX_STRIDE),
   };
 }
 
@@ -533,20 +535,6 @@ function isolatedLoop(ctx: PlanRegionContext, track: TrackIssueRows, issue: numb
 function sameMatches(a: Uint8Array, b: Uint8Array, count: number): boolean {
   for (let m = 0; m < count; m++) if (a[m] !== b[m]) return false;
   return true;
-}
-
-const liesOnTable = new Float64Array(RECT_FLOATS);
-
-function trackLiesOn(
-  engine: PlanRegionContext["coverage"],
-  outline: TrackOutline,
-  surface: LduRect,
-): boolean {
-  liesOnTable[0] = surface.minX;
-  liesOnTable[1] = surface.minZ;
-  liesOnTable[2] = surface.maxX;
-  liesOnTable[3] = surface.maxZ;
-  return outlineLiesOn(engine, outline, liesOnTable);
 }
 
 export class PlanEvaluation {
@@ -648,34 +636,19 @@ export class PlanEvaluation {
     return this.state(region).ctx;
   }
 
-  tablesUnder(region: number, row: number): ReadonlyArray<string> {
-    const { rows } = this;
-    const laid = rows.outline[row] ?? null;
-    const tracks = laid === null ? (rows.carried[row]?.outlines ?? []) : [laid];
-    const footing = this.footingOf(row);
-    return this.context(region)
-      .tables.filter(
-        ({ surface }) =>
-          footing.some((rect) => rectsOverlap(rect, surface)) ||
-          tracks.some((track) => trackLiesOn(this.context(region).coverage, track, surface)),
-      )
-      .map((table) => table.id);
-  }
-
-  private footingOf(row: number): ReadonlyArray<LduRect> {
-    const { rows } = this;
-    const footing = rows.shapeOf(row)?.footing ?? new Float64Array(0);
-    const x = rows.labelA[row] ?? Number.NaN;
-    const z = rows.labelB[row] ?? Number.NaN;
-    return Array.from({ length: footing.length / RECT_FLOATS }, (_, i): LduRect => {
-      const at = i * RECT_FLOATS;
-      return {
-        minX: x + (footing[at] ?? Number.NaN),
-        minZ: z + (footing[at + 1] ?? Number.NaN),
-        maxX: x + (footing[at + 2] ?? Number.NaN),
-        maxZ: z + (footing[at + 3] ?? Number.NaN),
-      };
-    });
+  tablesOfRows(
+    region: number,
+    asked: ReadonlyArray<number>,
+    carrying: boolean,
+  ): ReadonlyArray<ReadonlyArray<string>> {
+    const ctx = this.context(region);
+    return rowsOnTables(ctx.coverage, this.rows, asked, ctx.seams.slackLdu, carrying).map(
+      (tables) =>
+        tables.flatMap((index) => {
+          const table = ctx.tables[index];
+          return table ? [table.id] : [];
+        }),
+    );
   }
 
   unchecked(): boolean {
@@ -767,6 +740,13 @@ export class PlanEvaluation {
       if (point !== undefined && pointInRoom(room, point.x, point.z)) count++;
     }
     return count;
+  }
+
+  unloadedOn(region: number, tableId: string): boolean {
+    const table = this.context(region).tables.find(({ id }) => id === tableId);
+    return (
+      table !== undefined && this.unloaded.some(({ x, z }) => pointInRoom(table.surface, x, z))
+    );
   }
 
   leftOutCount(region: number): number {

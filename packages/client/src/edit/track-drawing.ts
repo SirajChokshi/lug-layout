@@ -132,6 +132,7 @@ import {
   type PlanRegionContext,
   type TrackChange,
   type TrackEnd,
+  type TrackEndPoint,
   type TrackFrame,
   type TrackMove,
   type TrackPieceAt,
@@ -158,6 +159,7 @@ import {
   type NetworkAmongKernel,
   type NetworkEndRef,
   type KernelPlanOutline,
+  movedTrackMarks,
   PLAN_ASK_FINDINGS,
   PLAN_ASK_ONE_TABLE,
   PLAN_ROOM_DEEP,
@@ -3418,6 +3420,53 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
       yPlates: end.yPlates,
       frame: WORLD_TRACK_FRAME,
     }));
+  }
+
+  endPointsMoved(
+    marks: ReadonlyArray<TrackEndPoint>,
+    moving: ReadonlySet<number>,
+    dx: number,
+    dz: number,
+  ): ReadonlyArray<TrackEndPoint | null> {
+    if (marks.length === 0) return [];
+    const pieces = Array.from({ length: this.combined.count }, (_, placement) => {
+      const entry = this.placements.at(placement);
+      const spec = this.combined.pieces[entry.piece];
+      return {
+        pose: entry.pose,
+        connectors: spec?.connectors ?? [],
+        frameX: entry.frame.xLdu,
+        frameZ: entry.frame.zLdu,
+        moving: moving.has(placement),
+      };
+    });
+    return movedTrackMarks(this.engine(), marks, dx, dz, pieces);
+  }
+
+  writeCarryLayers(words: number[], connectorOwner: (key: string) => number | undefined): void {
+    const buffer = new DataView(new ArrayBuffer(8));
+    const float = (value: number): void => {
+      buffer.setFloat64(0, value, true);
+      words.push(buffer.getUint32(0, true), buffer.getUint32(4, true));
+    };
+    words.push(this.layout.count);
+    for (let p = 0; p < this.layout.count; p++) {
+      const entry = this.placements.at(p);
+      const owner = connectorOwner(laidPieceKey(entry));
+      words.push(owner === undefined ? 0 : 1, owner ?? 0);
+      float(this.spanBottom[p] ?? Number.NaN);
+      float(this.spanSurface[p] ?? Number.NaN);
+      float(this.spanTop[p] ?? Number.NaN);
+      float(Math.min(entry.yPlates, entry.yPlates + entry.rise) * PLATE_LDU);
+      const outline = this.framed[p];
+      const body = this.framedSurfaces[p]?.body;
+      const rings = body && body.length > 0 ? body : outline ? [outline] : [];
+      words.push(rings.length);
+      for (const ring of rings) {
+        words.push(ring.length / 2);
+        for (const value of ring) float(value);
+      }
+    }
   }
 
   laidStudSetKey(placement: number): string {
