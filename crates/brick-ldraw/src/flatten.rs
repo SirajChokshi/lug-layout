@@ -62,18 +62,27 @@ pub struct PieceSpan {
 #[derive(Clone, Debug)]
 pub struct ExactTriangle {
     frame: Rc<ExactAffine>,
-    points: [[Decimal; 3]; 3],
+    file: Rc<LdrawFile>,
+    line: u32,
+    corners: [u8; 3],
 }
 
 impl ExactTriangle {
     pub fn points(&self) -> [ExactVec3; 3] {
-        std::array::from_fn(|k| self.frame.apply(&self.points[k]))
+        self.local_points().map(|point| self.frame.apply(point))
+    }
+
+    fn local_points(&self) -> [&[Decimal; 3]; 3] {
+        let ExactNumbers::Points(points) = &self.file.exact[self.line as usize] else {
+            unreachable!("an exact triangle names a line that printed its points");
+        };
+        self.corners.map(|corner| &points[usize::from(corner)])
     }
 }
 
 impl PartialEq for ExactTriangle {
     fn eq(&self, other: &Self) -> bool {
-        self.points == other.points && Rc::ptr_eq(&self.frame, &other.frame)
+        self.local_points() == other.local_points() && Rc::ptr_eq(&self.frame, &other.frame)
     }
 }
 
@@ -371,7 +380,7 @@ impl<'a, L: Library> Flattener<'a, L> {
     fn walk(
         &mut self,
         path: &str,
-        file: &LdrawFile,
+        file: &Rc<LdrawFile>,
         frame: &Frame,
         out: &mut Flattened,
     ) -> Result<(), FlattenError> {
@@ -485,8 +494,12 @@ impl<'a, L: Library> Flattener<'a, L> {
                     let placed = points.map(|point| frame.matrix.apply(point));
                     self.check_line(path, points.as_flattened(), placed.as_flattened());
                     let culling = frame.culling && certified;
-                    let local = exact_points(exact, [0, 1, 2]);
-                    emit(out, frame, *color, culling, winding, *points, local);
+                    let exact = ExactLine {
+                        file,
+                        index,
+                        corners: [0, 1, 2],
+                    };
+                    emit(out, frame, *color, culling, winding, *points, exact);
                 }
                 Line::Quad { color, points } => {
                     let placed = points.map(|point| frame.matrix.apply(point));
@@ -499,7 +512,11 @@ impl<'a, L: Library> Flattener<'a, L> {
                         culling,
                         winding,
                         [points[0], points[1], points[2]],
-                        exact_points(exact, [0, 1, 2]),
+                        ExactLine {
+                            file,
+                            index,
+                            corners: [0, 1, 2],
+                        },
                     );
                     emit(
                         out,
@@ -508,7 +525,11 @@ impl<'a, L: Library> Flattener<'a, L> {
                         culling,
                         winding,
                         [points[0], points[2], points[3]],
-                        exact_points(exact, [0, 2, 3]),
+                        ExactLine {
+                            file,
+                            index,
+                            corners: [0, 2, 3],
+                        },
                     );
                 }
             }
@@ -533,12 +554,28 @@ fn resolve_color(color: u32, inherited: u32) -> u32 {
     }
 }
 
-fn exact_points(exact: &ExactNumbers, corners: [usize; 3]) -> Option<[[Decimal; 3]; 3]> {
-    let ExactNumbers::Points(points) = exact else {
-        return None;
-    };
-    let [a, b, c] = corners.map(|k| points.get(k).cloned());
-    Some([a?, b?, c?])
+struct ExactLine<'f> {
+    file: &'f Rc<LdrawFile>,
+    index: usize,
+    corners: [u8; 3],
+}
+
+impl ExactLine<'_> {
+    fn triangle(self, frame: &Rc<ExactAffine>, clockwise: bool) -> Option<ExactTriangle> {
+        let ExactNumbers::Points(points) = self.file.exact.get(self.index)? else {
+            return None;
+        };
+        let [a, b, c] = self.corners;
+        if usize::from(a.max(b).max(c)) >= points.len() {
+            return None;
+        }
+        Some(ExactTriangle {
+            frame: Rc::clone(frame),
+            file: Rc::clone(self.file),
+            line: u32::try_from(self.index).ok()?,
+            corners: if clockwise { [a, c, b] } else { [a, b, c] },
+        })
+    }
 }
 
 fn emit(
@@ -548,7 +585,7 @@ fn emit(
     culling: bool,
     winding: Winding,
     points: [Vec3; 3],
-    local: Option<[[Decimal; 3]; 3]>,
+    exact: ExactLine,
 ) {
     let transformed = [
         frame.matrix.apply(points[0]),
@@ -569,14 +606,6 @@ fn emit(
     match &frame.exact {
         Exactness::Off => {}
         Exactness::Unavailable => out.exact.push(None),
-        Exactness::Matrix(matrix) => out.exact.push(local.map(|local| ExactTriangle {
-            frame: Rc::clone(matrix),
-            points: if clockwise {
-                let [a, b, c] = local;
-                [a, c, b]
-            } else {
-                local
-            },
-        })),
+        Exactness::Matrix(matrix) => out.exact.push(exact.triangle(matrix, clockwise)),
     }
 }
