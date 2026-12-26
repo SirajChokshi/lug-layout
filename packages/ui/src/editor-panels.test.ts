@@ -91,7 +91,6 @@ function editableSnapshot(editor: IEditor): EditorSnapshot {
       redoTitle: null,
       undoDepth: 1,
       redoDepth: 1,
-      began: "new",
     },
     catalog: [
       {

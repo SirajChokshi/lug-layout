@@ -19,7 +19,6 @@ import {
   type ReportedOutcome,
 } from "../outcomes/outcome-channel.ts";
 import type { OutcomeAction } from "../outcomes/outcome-text.ts";
-import { emptyUndoReason } from "../outcomes/history-reasons.ts";
 
 type NudgeId = "nudge-left" | "nudge-right" | "nudge-forward" | "nudge-back";
 
@@ -1572,7 +1571,7 @@ export function commandBlocker(
       return snapshot.selection !== null ? null : nothingToDo(REASON.nothingSelected);
     case "undo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
-      return snapshot.history.undo !== null ? null : nothingToDo(emptyUndoReason(snapshot.history));
+      return snapshot.history.undo !== null ? null : nothingToDo(REASON.nothingToUndo);
     case "redo":
       if (snapshot.readOnly) return refused(readOnlyReason(snapshot));
       return snapshot.history.redo !== null ? null : nothingToDo(REASON.nothingToRedo);
