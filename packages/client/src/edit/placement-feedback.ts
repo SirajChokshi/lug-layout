@@ -112,6 +112,11 @@ type HeldGroupGesture = Extract<
   { readonly kind: "move" | "paste" | "train" }
 >;
 
+export interface PickCue {
+  readonly name: string;
+  readonly failed: boolean;
+}
+
 export interface QueuedPlacementView {
   readonly x: number;
   readonly z: number;
@@ -145,6 +150,7 @@ export interface PlacementView extends PlacementModeView {
   readonly gesture: PlacementGestureView | null;
   readonly fillDraft: FillView | null;
   readonly pendingItem: string | null;
+  readonly pickCue?: PickCue | null;
   readonly queuedPlacement: QueuedPlacementView | null;
   readonly catalog: ReadonlyArray<LabelledItem>;
   readonly snap?: RoadMeetingInput | null;
@@ -920,7 +926,28 @@ function hoverTone(view: PlacementView, hover: PlacementHoverInput): PlacementTo
   return ridesRails(hover) ? railTone(hover) : heldTone(view, hover);
 }
 
+export function pickFailureText({ name }: PickCue): string {
+  return `${name} can't be loaded`;
+}
+
+function pickFeedback(view: PlacementView, cue: PickCue): PlacementFeedback {
+  if (cue.failed) {
+    return {
+      tone: "refused",
+      mode: chosenMode(view),
+      lines: [line("refusal", pickFailureText(cue))],
+    };
+  }
+  return {
+    tone: "waiting",
+    mode: chosenMode(view),
+    lines: [line("loading", `Loading ${cue.name}…`)],
+  };
+}
+
 function feedbackOf(view: PlacementView): PlacementFeedback | null {
+  const cue = view.pickCue ?? null;
+  if (cue !== null) return pickFeedback(view, cue);
   const group = heldGroup(view);
   if (group) return groupFeedback(view, group);
   if (view.mode === PLACE_MODE && view.pendingItem !== null) {
