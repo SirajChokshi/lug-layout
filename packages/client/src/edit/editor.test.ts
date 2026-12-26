@@ -15432,6 +15432,51 @@ it("moves a selected train, a builder's own wagons coupled behind included, by d
   expect(sameStanding(redone, moved.poses)).toBe(true);
 }, 120_000);
 
+it("keeps trains in the order they were placed when the first one, a builder's own wagons, is moved, and when the move is undone or the wagons are deleted and undo puts them back: the train list, the train Play drives first and the exported world file are as they were", async () => {
+  const { editor, backend, container, wagons } = await startTrainEditor(
+    [LOCOMOTIVE],
+    MOVE_OVAL_HALF_STRAIGHT_LDU,
+    new InThreadSim(),
+  );
+  const place = placer(editor, backend);
+  await place(wagons, 0, 0);
+  await place(LOCOMOTIVE, 0, MOVE_OVAL_FAR_STRAIGHT_Z);
+  editor.chooseItem(null);
+  const play = container.get(TRAIN_PLAY);
+  const seen = async () => {
+    await play.start();
+    const { trains, driven } = play.snapshot();
+    play.stop();
+    const { bytes } = await editor.exportWorld();
+    return {
+      listed: trainLabels(editor),
+      driven: trains[driven]?.label,
+      file: createHash("sha256").update(bytes).digest("hex"),
+    };
+  };
+  const placed = await seen();
+  const drag = dragTrain(editor, backend, { x: 0, z: 0 }, { x: -400, z: 0 }, "drop");
+  const moved = await seen();
+  editor.undo(0);
+  const moveUndone = await seen();
+  selectAt(editor, backend, 0, 0);
+  editor.deleteSelection(0);
+  const left = trainLabels(editor);
+  editor.undo(0);
+  const deleteUndone = await seen();
+
+  expect(placed).toMatchObject({
+    listed: [MY_WAGONS_LABEL, LOCOMOTIVE_NAME],
+    driven: MY_WAGONS_LABEL,
+  });
+  expect(drag).toMatchObject({ drag: "move", refusal: null });
+  expect(moved).toMatchObject({ listed: placed.listed, driven: placed.driven });
+  expect(moved.file).not.toBe(placed.file);
+  expect(moveUndone).toEqual(placed);
+  expect(left).toEqual([LOCOMOTIVE_NAME]);
+  expect(deleteUndone).toEqual(placed);
+}, 240_000);
+
 const MY_WAGONS_LABEL = "my-container-and-tank-wagons.ldr";
 
 it("takes a builder's own train into a box selection with the oval it stands on, and nudges, turns and deletes them together, each one undo step that undo reverses", async () => {
