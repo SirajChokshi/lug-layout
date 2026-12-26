@@ -11734,6 +11734,65 @@ describe("adding a member's file to this world", () => {
     });
   }, 120_000);
 
+  it("holds the rest of a member's world whose shed this app can't place any more and names the shed it left behind, and refuses a world placing nothing else, naming it too", async () => {
+    const member = await storingEditor(new IDBFactory());
+    const placeMember = placer(member.editor, member.backend);
+    const shed = await importUserFile(
+      member.editor,
+      "my-shed.mpd",
+      userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+    );
+    await placeMember(shed, 640, 0);
+    const shedOnly = (await member.editor.exportWorld()).bytes;
+    const cottage = await importUserFile(
+      member.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    await placeMember(cottage, 0, 0);
+    const withCottage = (await member.editor.exportWorld()).bytes;
+    const { editor, backend, container } = await heldEditor(
+      new IDBFactory(),
+      Promise.resolve(),
+      () => false,
+      (fileName) => fileName === "my-shed.mpd",
+    );
+    const outcomes = container.get(OUTCOMES);
+    const add = async (bytes: Uint8Array) => ({
+      added: await editor.addToWorld({ name: "World-1.brr.zip", bytes }),
+      held: editor.snapshot().gesture?.kind ?? null,
+      said: saidLast(outcomes),
+      note: editor.snapshot().fileNote,
+    });
+
+    const nothingElse = await add(shedOnly);
+    const theRest = await add(withCottage);
+    clickGround(editor, backend, 0, 1280);
+
+    const leftBehind =
+      "World 1 is held without 1 placement this app can't load (my-shed.mpd in Black).";
+    expect({ nothingElse, theRest, placed: posesOf(editor) }).toEqual({
+      nothingElse: {
+        added: false,
+        held: null,
+        said: {
+          status: "refused",
+          headline: "Add to this world",
+          detail:
+            "adding to this world failed: World 1: holds no parts or track this app can load (my-shed.mpd in Black)",
+        },
+        note: null,
+      },
+      theRest: {
+        added: true,
+        held: "paste",
+        said: { status: "applied", headline: 'Holding "World 1"', detail: leftBehind },
+        note: leftBehind,
+      },
+      placed: [`${cottage} 0,1280 y0`],
+    });
+  }, 120_000);
+
   it("refuses a member's world made with their own cottage placed when it arrives cut short or with an entry that isn't JSON, added to this world or as a kit, saying what's wrong and to copy it again, and adds nothing", async () => {
     const { editor, backend, container } = await startTrainImportingEditor();
     const cottage = await importUserFile(
