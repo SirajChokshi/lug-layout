@@ -325,6 +325,7 @@ import {
   TRAIN_PLAY,
   WORLD_SESSION,
 } from "../tokens.ts";
+import { CONTRIBUTOR_COLORS } from "../contributors/contributor-roster.ts";
 import { TWO_CHUNKS_SQUARE, type GroundView, type ITableGround } from "../ground/table-ground.ts";
 import { LAYOUT_FOCUS, type KeyFocus } from "../input/key-focus.ts";
 import type {
@@ -18043,6 +18044,7 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
   private readonly worlds = new Map<string, MemoryWorld>();
   private readonly deleted = new Set<string>();
   private readonly imports = new Map<string, LibraryImport>();
+  private readonly packed = new WeakMap<Uint8Array, WorldArchive>();
   private nextId = 1;
 
   constructor(private readonly archives: IWorldRepository | null = null) {
@@ -18222,16 +18224,20 @@ class MemoryRepository extends MemoryKits implements IWorldRepository {
     return [];
   }
 
-  packArchive(): Uint8Array {
-    return new Uint8Array();
+  packArchive(archive: WorldArchive): Uint8Array {
+    const bytes = new Uint8Array();
+    this.packed.set(bytes, archive);
+    return bytes;
   }
 
-  async readArchive(): Promise<Decoded<WorldArchive>> {
+  async readArchive(bytes: Uint8Array): Promise<Decoded<WorldArchive>> {
+    const archive = this.packed.get(bytes);
+    if (archive) return { ok: true, value: archive };
     return { ok: false, issues: [{ path: "archive", message: "is not read in this test" }] };
   }
 
   async readWorldFiles(): Promise<Decoded<WorldArchive>> {
-    return this.readArchive();
+    return this.readArchive(new Uint8Array());
   }
 
   packPlanArchive(archive: PlanArchive): Uint8Array {
@@ -57143,6 +57149,137 @@ async function savedPlanSaid(
 }
 
 describe("names and owners", () => {
+  it("credits a user's own models that arrive from another world, by adding that world, placing a club kit file or pasting a copy, to builders of the same name or new ones with a colour nobody here has, adds nobody until the drop, and still saves and exports after undo and redo", async () => {
+    const { editor, backend, container } = await storingEditor(new IDBFactory());
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    const repository = container.get(WORLD_REPOSITORY);
+    const cottage = await importUserFile(
+      editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const place = placer(editor, backend);
+    for (const x of [0, 400, 800]) await place(cottage, x, 0);
+    for (const name of ["Bob", "Zoe"]) expect(roster.add(name).ok).toBe(true);
+    selectAt(editor, backend, 0, 0);
+    editor.labelSelection({ owner: 0 }, 0);
+    selectAt(editor, backend, 400, 0);
+    toggleAt(editor, backend, [800, 0]);
+    editor.groupSelection(0);
+    editor.labelSelection({ owner: 1 }, 0);
+    const member = await editor.exportWorld();
+    editor.selectAll();
+    editor.copySelection();
+
+    const arrivals = {
+      world: () => editor.addToWorld({ name: member.fileName, bytes: member.bytes }),
+      kit: async () => {
+        await editor.addKitFiles(oneKitFile(member.bytes));
+        return editor.placeKit(editor.snapshot().kits[0]?.id ?? "");
+      },
+      paste: async () => {
+        editor.pasteClipboard();
+        return true;
+      },
+    };
+    const exportedBuilders = async () => {
+      const read = await repository.readArchive((await editor.exportWorld()).bytes);
+      if (!read.ok) throw new Error(issueText(read.issues));
+      const { manifest, shards } = read.value;
+      const names = new Map(manifest.contributors?.map(({ id, name }) => [id, name]));
+      return shards
+        .flatMap((shard) => shard.placements)
+        .toSorted((a, b) => a.x - b.x)
+        .map(({ owner }) => (owner === undefined ? null : names.get(owner)));
+    };
+    const seen: Record<string, unknown> = {};
+    for (const [way, arrive] of Object.entries(arrivals)) {
+      expect(await editor.newWorld(way)).toBe(true);
+      expect(roster.add("Zoe").ok).toBe(true);
+      expect(await arrive()).toBe(true);
+      const held = roster.contributors().map(({ name }) => name);
+      editor.rotate(0);
+      editor.rotate(0);
+      clickGround(editor, backend, 0, 0);
+      const dropped = await exportedBuilders();
+      editor.undo(0);
+      const undone = await exportedBuilders();
+      editor.redo(0);
+      const redone = await exportedBuilders();
+      const world = editor.snapshot().world;
+      expect(await editor.openWorld(world?.id ?? "")).toBe(true);
+      seen[way] = {
+        held,
+        dropped,
+        undone,
+        redone,
+        roster: roster.contributors(),
+        reopened: await exportedBuilders(),
+      };
+    }
+
+    const byBuilder = ["Zoe", "Zoe", "Bob"];
+    const each = {
+      held: ["Zoe"],
+      dropped: byBuilder,
+      undone: [],
+      redone: byBuilder,
+      roster: [
+        { id: 0, name: "Zoe", color: CONTRIBUTOR_COLORS[0] },
+        { id: 1, name: "Bob", color: CONTRIBUTOR_COLORS[1] },
+      ],
+      reopened: byBuilder,
+    };
+    expect(seen).toEqual({ world: each, kit: each, paste: each });
+  }, 240_000);
+
+  it("credits track that arrives from another world, as a member's file or a pasted copy, to its builder with a colour free here", async () => {
+    const { editor, backend, container } = await storingEditor(new IDBFactory());
+    const roster = container.get(CONTRIBUTOR_ROSTER);
+    expect(roster.add("Bob").ok).toBe(true);
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-24 * STUD, 40 * STUD], [24 * STUD, 40 * STUD]);
+    editor.chooseItem(null);
+    editor.selectAll();
+    editor.labelSelection({ owner: 0 }, 0);
+    const member = await editor.exportWorld();
+    editor.selectAll();
+    editor.copySelection();
+
+    const owners = () => [
+      ...new Set(
+        editor
+          .dump()
+          .laidTrack.map((piece) =>
+            piece.owner === undefined ? null : roster.contributor(piece.owner)?.name,
+          ),
+      ),
+    ];
+    const seen: Record<string, unknown> = {};
+    for (const way of ["world", "paste"]) {
+      expect(await editor.newWorld(`track ${way}`)).toBe(true);
+      expect(roster.add("Alice").ok).toBe(true);
+      if (way === "world") {
+        if (!(await editor.addToWorld({ name: member.fileName, bytes: member.bytes }))) {
+          throw new Error("the member's track wasn't held");
+        }
+      } else {
+        editor.pasteClipboard();
+      }
+      clickGround(editor, backend, ...AWAY_FROM_THE_SHOW);
+      await editor.exportWorld();
+      seen[way] = { owners: owners(), roster: roster.contributors() };
+    }
+    const expected = {
+      owners: ["Bob"],
+      roster: [
+        { id: 0, name: "Alice", color: CONTRIBUTOR_COLORS[0] },
+        { id: 1, name: "Bob", color: CONTRIBUTOR_COLORS[1] },
+      ],
+    };
+    expect(seen).toEqual({ world: expected, paste: expected });
+  }, 240_000);
+
   it("splits a user's imported models into one parts list per builder, by each model's own owner or else its group's, leaves the rest unowned, and writes each builder's own BrickLink wanted list and member sheet", async () => {
     const { editor, backend, container } = await startImportingEditor();
     const roster = container.get(CONTRIBUTOR_ROSTER);
@@ -57960,14 +58097,20 @@ describe("names and owners", () => {
       skipped: [0, 0],
       kitOwners: [lin.value, sourceGrace.value, "none"].toSorted(),
       placedKit: {
-        models: [`${BASEPLATE} none`, `${cottage} none`].toSorted(),
+        models: [`${BASEPLATE} none`, `${cottage} 2`].toSorted(),
         track: [grace.value],
       },
       sharedNameKit: {
-        models: [`${BASEPLATE} none`, `${cottage} none`].toSorted(),
-        track: ["none"],
+        models: [`${BASEPLATE} none`, `${cottage} 2`].toSorted(),
+        track: [grace.value],
       },
     });
+    expect(roster.contributors().map(({ id, name }) => [id, name])).toEqual([
+      [ada.value, "Ada"],
+      [grace.value, "Grace"],
+      [2, "Lin"],
+      [otherGrace.value, "Grace"],
+    ]);
   }, 240_000);
 
   it("keeps each builder's inventory with the world and counts a builder's own imported model's parts into it", async () => {
