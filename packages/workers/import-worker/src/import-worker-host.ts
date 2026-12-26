@@ -1,7 +1,9 @@
 import {
   LayoutModuleTables,
   blueBrickParts,
+  correctedPinnedOmr,
   framedLayoutParts,
+  withoutByteOrderMark,
   layoutParts,
   transferablesOf,
   type BlueBrickLayoutRequest,
@@ -13,9 +15,11 @@ import {
   type ImportWorkerRequest,
   type ImportProgressListener,
   type ImportWorkerResponse,
+  type AssemblePartFilesRequest,
   type LayoutPartsRequest,
   type ModelTableRequest,
   type ModelTableResponse,
+  type OpenRecordsRequest,
   type PrefetchRecordsRequest,
   type RollingDiagnosticsRequest,
   type StudioSourceRequest,
@@ -82,6 +86,7 @@ export class ImportWorkerHost {
     | ImportWorkerRequest
     | RollingDiagnosticsRequest
     | LayoutPartsRequest
+    | AssemblePartFilesRequest
     | WriteLayoutRequest
     | StudioSourceRequest
     | BlueBrickLayoutRequest
@@ -91,6 +96,7 @@ export class ImportWorkerHost {
     | UseLayoutModuleRequest
     | ModelTableRequest
     | FlushBakesRequest
+    | OpenRecordsRequest
     | PrefetchRecordsRequest
     | BakeHelperHandoff
   >;
@@ -165,12 +171,22 @@ export class ImportWorkerHost {
         case "layoutParts":
           this.compilers
             .load()
-            .then(({ compiler }) =>
+            .then(async ({ compiler }) =>
               message.frames === undefined
                 ? {
                     parts: framedLayoutParts(
                       compiler,
-                      layoutParts(compiler, message.fileName, message.text),
+                      layoutParts(
+                        compiler,
+                        message.fileName,
+                        (
+                          await correctedPinnedOmr(
+                            message.text,
+                            message.omrErrata ?? null,
+                            message.sourceSha256,
+                          )
+                        )?.text ?? withoutByteOrderMark(message.text),
+                      ),
                     ),
                   }
                 : { parts: [], frames: compiler.layoutFrames(message.frames) },
@@ -186,6 +202,15 @@ export class ImportWorkerHost {
             .then(({ compiler }) => compiler.writeLayout(message.layout))
             .then(
               (text) => this.endpoint.reply(id, { kind: "writeLayout", text }),
+              (error: unknown) => this.endpoint.reply(id, failureOf(error)),
+            );
+          return;
+        case "assemblePartFiles":
+          this.compilers
+            .load()
+            .then(({ compiler }) => compiler.assemblePartFiles(message.files))
+            .then(
+              (files) => this.endpoint.reply(id, { kind: "assemblePartFiles", files }),
               (error: unknown) => this.endpoint.reply(id, failureOf(error)),
             );
           return;
@@ -230,6 +255,9 @@ export class ImportWorkerHost {
           return;
         case "serveBakes":
           serveBakes(message.port, () => this.compilers.load(), this.bakeWrites);
+          return;
+        case "openRecords":
+          this.service.openRecords(message).catch(() => undefined);
           return;
         case "prefetchRecords":
           this.service.prefetchRecords(message).catch(() => undefined);

@@ -12,8 +12,11 @@ pub mod library;
 pub mod lsynth;
 pub mod malformed;
 pub mod model;
+pub mod part_files;
 pub mod pieces;
 pub mod round;
 pub mod shape;
+mod swaps;
+pub mod weld;
 
 pub use library::{Library, Lod};

@@ -146,6 +146,7 @@
   --text-caption: 10px;
   --text-small: 11px;
   --text-body: 12px;
+  --text-touch-field: 16px;
   --text-heading: 13px;
   --text-display: 15px;
   --text-readout: 28px;
@@ -185,6 +186,8 @@
   --layout-narrow-max-width: 700px;
   --layout-narrow-max-height: 500px;
   --layout-narrow-search-basis: 112px;
+  --dialog-width-narrow: 400px;
+  --dialog-inset: var(--space-8);
   --dialog-wide-max-width: 1100px;
   --dialog-chrome-height: 260px;
   --layer-hud: 5;

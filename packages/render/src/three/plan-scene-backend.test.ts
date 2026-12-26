@@ -24,6 +24,7 @@ import {
 import { GROUND_CENTRELINE_SRGB, trackLevelTone, trackRampFootTone } from "../plan-track-levels.ts";
 import type { ChunkInstances, PartPalette, WorldBox } from "../scene-backend.ts";
 import {
+  GHOST_PART_PLAIN,
   STUD_OF_UNOWNED_PART,
   VIEW_FLOATS,
   VIEW_PLAN_HALF_HEIGHT,
@@ -997,6 +998,27 @@ describe("the plan scene", () => {
     });
   });
 
+  it("draws a held laid part in the colour its instance has, as the plan draws it once laid", () => {
+    const backend = backendWithPalette();
+    backend.plan.setPartLines(0, laidTrackLines());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), Float32Array.of(0, 0, 20, 0));
+    const inBlue = { ...chunkWithStuds(0, []), colorIndex: Uint16Array.of(BLUE_PALETTE_INDEX) };
+    backend.plan.holdGlyphs(inBlue, {
+      parts: Uint8Array.of(GHOST_PART_PLAIN),
+      studs: null,
+    });
+    backend.plan.placeHeld(0, 0, 0, 0);
+    backend.plan.prepare(planScale(1, 1));
+
+    const held = renderablesUnder(backend.plan["held"].group).find(
+      (draw): draw is Mesh => draw instanceof Mesh && draw.geometry.hasAttribute("ghostRect"),
+    );
+    const [texelX = 0, texelY = 0] = held ? instanceVec4(held, "ghostRect", 0) : [];
+    const page = backend.plan["atlas"].pages[0];
+    const at = (texelY * (page?.texture.image.width ?? 0) + texelX) * 4;
+    expect(Array.from(page?.data.slice(at, at + 4) ?? [])).toEqual(premultiplied(BLUE_SRGB, 1));
+  });
+
   it("draws the faded track of a level below the chosen one under the chosen level, and the faded track of a level above it over the chosen level", () => {
     const backend = new ThreeSceneBackend();
     backend.setPalette(palette());
@@ -1028,7 +1050,7 @@ describe("the plan scene", () => {
   it("hides the studs of a laid part no model owns until that part's mesh arrives", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
-    backend.expectMesh(0, "detailed");
+    backend.expectMesh(0);
     const chunk = chunkWithStuds(0, UPRIGHT);
     backend.setChunk(7, {
       ...chunk,
@@ -1048,17 +1070,56 @@ describe("the plan scene", () => {
       return bases;
     };
     const waiting = studBases();
-    backend.settleMissingMesh(0, "detailed");
+    backend.settleMissingMesh(0);
     const settled = studBases();
     expect({ waiting, settled }).toEqual({ waiting: [0], settled: [1] });
   });
 
-  it("hides a laid part's studs again when its area moves to a tier whose far mesh is still loading", () => {
+  it("shows a model's studs in every area they reach once its only part arrives, whichever area loads first", () => {
+    const backend = backendWithPalette();
+    backend["renderer"] = {} as unknown as WebGPURenderer;
+    backend.expectMesh(0);
+    const owner = 5;
+    const partArea = 2;
+    const studOwners = Uint32Array.of(owner);
+    const withPart = {
+      ...chunkWithStuds(0, UPRIGHT),
+      owners: Uint32Array.of(owner),
+      studOwners,
+    };
+    const studsOnly = {
+      ...withPart,
+      count: 0,
+      partIndex: new Uint16Array(0),
+      colorIndex: new Uint16Array(0),
+      matrices: new Float32Array(0),
+      owners: new Uint32Array(0),
+    };
+    const areas = [0, 1, partArea, 3];
+    for (const key of areas) backend.setChunk(key, key === partArea ? withPart : studsOnly);
+    const studsShown = () =>
+      areas.map((key) => {
+        const row = backend["chunks"].get(key)?.meshes.find((mesh) => mesh instanceof StudMesh);
+        if (!(row instanceof StudMesh)) return null;
+        const index = (row.studBasisAndColorIndex.array[0] ?? 0) & 0xffff;
+        return backend["studBases"].columns
+          .subarray(index * 12, index * 12 + 12)
+          .some((v) => v !== 0);
+      });
+    const waiting = studsShown();
+    backend.settleMissingMesh(0);
+    const settled = studsShown();
+    expect({ waiting, settled }).toEqual({
+      waiting: [false, false, false, false],
+      settled: [true, true, true, true],
+    });
+  });
+
+  it("keeps a laid part's studs when its area moves to a tier whose far mesh isn't in, since its detailed mesh is drawn there", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
     backend.setFarStuds([studPrimitive()]);
     backend.forceTier("near");
-    backend.expectMesh(0, "far");
     backend.setChunk(7, {
       ...chunkWithStuds(0, UPRIGHT),
       studOwners: Uint32Array.of((STUD_OF_UNOWNED_PART | 0) >>> 0),
@@ -1076,13 +1137,13 @@ describe("the plan scene", () => {
     const far = studShown();
     backend.forceTier("near");
     const back = studShown();
-    expect({ near, far, back }).toEqual({ near: true, far: false, back: true });
+    expect({ near, far, back }).toEqual({ near: true, far: true, back: true });
   });
 
   it("forgets an emptied stand-in batch, so a later mesh arrival no longer reaches it", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
-    backend.expectMesh(0, "detailed");
+    backend.expectMesh(0);
     backend.plan.setSprite(0, blueSprite());
     backend.plan.setPlacements(0, { ...placements(0, 0, 0), owner: Uint32Array.of(1) });
     backend.setChunk(0, { ...chunkWithStuds(0, []), owners: Uint32Array.of(1) });
@@ -1095,7 +1156,7 @@ describe("the plan scene", () => {
     plan.deletePlacements(0);
     backend.deleteChunk(0);
     plan.prepareStandIns();
-    backend.settleMissingMesh(0, "detailed");
+    backend.settleMissingMesh(0);
     const after = {
       owners: plan["ownerStandIns"].size,
       parts: plan["partStandIns"].has(0),
@@ -1110,7 +1171,7 @@ describe("the plan scene", () => {
   it("stands in a laid part's glyph until that part's mesh arrives", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
-    backend.expectMesh(0, "detailed");
+    backend.expectMesh(0);
     backend.plan.setPartLines(0, laidTrackLines());
     backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
     backend.setChunk(chunkKey(2, -3), chunkWithStuds(0, []));
@@ -1140,7 +1201,7 @@ describe("the plan scene", () => {
   it("keeps a waiting laid part's stand-in when an import brings a new colour", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
-    backend.expectMesh(0, "detailed");
+    backend.expectMesh(0);
     backend.plan.setPartLines(0, laidTrackLines());
     backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
     backend.setChunk(chunkKey(0, 0), chunkWithStuds(0, []));
@@ -1163,8 +1224,8 @@ describe("the plan scene", () => {
     backend["renderer"] = {} as unknown as WebGPURenderer;
     const wagon = { ...trackPart(), id: "wagon" };
     backend.addParts([wagon]);
-    backend.expectMesh(0, "detailed");
-    backend.expectMesh(2, "detailed");
+    backend.expectMesh(0);
+    backend.expectMesh(2);
     backend.plan.setSprite(0, blueSprite());
     backend.plan.setPlacements(0, {
       ...placements(0, 0, 0),
@@ -1214,7 +1275,7 @@ describe("the plan scene", () => {
     };
     const record = backend["chunks"].get(0);
     if (record) record.needsRebuild = true;
-    backend.settleMissingMesh(2, "detailed");
+    backend.settleMissingMesh(2);
     const stillWaiting = backend.plan.prepareStandIns();
     backend.plan.prepareStandIns();
 

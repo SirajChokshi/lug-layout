@@ -446,6 +446,19 @@ impl ExactRational {
         } else {
             (numerator, denominator)
         };
+        if let (Ok(top), Ok(bottom)) = (
+            u64::try_from(numerator.magnitude()),
+            u64::try_from(denominator.magnitude()),
+        ) {
+            let (mut common, mut rest) = (top, bottom);
+            while rest != 0 {
+                (common, rest) = (rest, common % rest);
+            }
+            return Some(ExactRational {
+                numerator: BigInt::from_biguint(numerator.sign(), (top / common).into()),
+                denominator: BigInt::from(bottom / common),
+            });
+        }
         let common = greatest_common_divisor(&numerator, &denominator);
         Some(ExactRational {
             numerator: numerator / &common,
@@ -518,6 +531,14 @@ impl ExactRational {
         ExactRational {
             numerator: -&self.numerator,
             denominator: self.denominator.clone(),
+        }
+    }
+
+    pub fn abs(&self) -> ExactRational {
+        if self.sign() == Ordering::Less {
+            self.neg()
+        } else {
+            self.clone()
         }
     }
 

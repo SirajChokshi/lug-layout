@@ -1,5 +1,6 @@
-import type { ConnectionSolver, SnapMating, SnapShapes, TrackEndFinder } from "@brr/domain";
-import type { RpcPort } from "@brr/rpc";
+import type { ClosureKernel, RoadWorld, SnapMating, SnapShapes } from "@brr/domain";
+import type { ConnectorSource } from "./layout/layout-connector-kernel.ts";
+import type { EnvelopeKernel } from "./layout/layout-envelope-kernel.ts";
 import type { ServiceIdentifier } from "inversify";
 import type { IEditorCamera } from "./camera/editor-camera.ts";
 import type { IScaleBar } from "./camera/scale-bar.ts";
@@ -29,13 +30,12 @@ import type { IHotbar, IHotbarStore } from "./commands/hotbar.ts";
 import type { IInputController } from "./input/input-controller.ts";
 import type { IConnectorSnap } from "./connect/connector-snap.ts";
 import type { IConnectorTables } from "./connect/connector-tables.ts";
-import type { IPlacementSearch } from "./connect/placement-search.ts";
-import type { RestFaces } from "./connect/rest-faces.ts";
-import type { BodyIndex } from "./connect/body-index.ts";
+import type { IPlacementSearch } from "./layout/layout-placement-search.ts";
 import type { ILayoutMove } from "./move/layout-move.ts";
 import type { ICredits } from "./credits/credits-service.ts";
 import type { IEditor } from "./edit/editor.ts";
 import type { INotices } from "./edit/notices.ts";
+import type { IConfirmations } from "./outcomes/confirmations.ts";
 import type { IOutcomes } from "./outcomes/outcome-channel.ts";
 import type { IEditorFrameLoop } from "./edit/editor-frame-loop.ts";
 import type { IToolTips, IToolTipStore } from "./commands/tool-tips.ts";
@@ -54,10 +54,10 @@ import type { IPanelLayout, IPanelLayoutStore } from "./panels/panel-layout.ts";
 import type { IAnnotationService } from "./notes/annotation-service.ts";
 import type { ILayerService } from "./layers/layer-service.ts";
 import type { EngineModuleSources, IEngineModules } from "./engine/engine-modules.ts";
-import type { ILayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
-import type { ILayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
+import type { ILayoutModuleInstaller } from "./layout/layout-module-installer.ts";
+import type { ILayoutDrive, LayoutLink, LayoutWorkerFactory } from "./layout/layout-link.ts";
+import type { ILaidTrack, ITrackEndQueries } from "./layout/layout-track-network.ts";
 import type { IModelTables } from "./layout/model-tables.ts";
-import type { ITrackNetwork } from "./layout/track-network.ts";
 import type { INoteEditSession } from "./notes/note-edit-session.ts";
 import type { IPlanService } from "./plan/plan-service.ts";
 import type { IPlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -71,9 +71,10 @@ import type { ISvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
 import type { ISheetTiler } from "./sheets/tile-grid.ts";
 import type { IBomService } from "./bom/bom-service.ts";
 import type { IOwnedParts } from "./bom/owned-parts-service.ts";
+import type { IClubLibrary } from "./catalog/club-library.ts";
 import type { IRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import type { IRunningGear } from "./running-gear/running-gear-editor.ts";
-import type { ISimClient } from "./sim/sim-client.ts";
+import type { ISimClient, SimWorkerFactory } from "./sim/sim-client.ts";
 import type { ITrainPlay } from "./play/train-play.ts";
 import type { ISwitchRoutes } from "./trains/switch-routes.ts";
 import type { IRailYard } from "./trains/rail-yard.ts";
@@ -183,15 +184,24 @@ export const ENGINE_MODULE_FETCH: ServiceIdentifier<(url: string) => Promise<Res
 export const ENGINE_MODULES: ServiceIdentifier<IEngineModules> = Symbol.for(
   "brr.client.EngineModules",
 );
-export const LAYOUT_KERNEL_LOADER: ServiceIdentifier<ILayoutKernelLoader> = Symbol.for(
-  "brr.client.LayoutKernelLoader",
+export const LAYOUT_WORKER: ServiceIdentifier<LayoutWorkerFactory> =
+  Symbol.for("brr.client.LayoutWorker");
+export const LAYOUT_DRIVE: ServiceIdentifier<ILayoutDrive> = Symbol.for("brr.client.LayoutDrive");
+export const LAYOUT_LINK: ServiceIdentifier<LayoutLink> = Symbol.for("brr.client.LayoutLink");
+export const LAYOUT_MODULE: ServiceIdentifier<ILayoutModuleInstaller> =
+  Symbol.for("brr.client.LayoutModule");
+export const LAID_TRACK: ServiceIdentifier<ILaidTrack> = Symbol.for("brr.client.LaidTrack");
+export const LAYOUT_CLOSURES: ServiceIdentifier<ClosureKernel> = Symbol.for(
+  "brr.client.LayoutClosures",
 );
-export const LAYOUT_KERNEL_INSTALLER: ServiceIdentifier<ILayoutKernelInstaller> = Symbol.for(
-  "brr.client.LayoutKernelInstaller",
+export const LAYOUT_ENVELOPES: ServiceIdentifier<EnvelopeKernel> = Symbol.for(
+  "brr.client.LayoutEnvelopes",
+);
+export const LAYOUT_ROADS: ServiceIdentifier<RoadWorld> = Symbol.for("brr.client.LayoutRoads");
+export const LAYOUT_CONNECTORS: ServiceIdentifier<ConnectorSource> = Symbol.for(
+  "brr.client.LayoutConnectors",
 );
 export const MODEL_TABLES: ServiceIdentifier<IModelTables> = Symbol.for("brr.client.ModelTables");
-export const TRACK_NETWORK: ServiceIdentifier<ITrackNetwork> =
-  Symbol.for("brr.client.TrackNetwork");
 export const CONNECTOR_SNAP: ServiceIdentifier<IConnectorSnap> = Symbol.for(
   "brr.client.ConnectorSnap",
 );
@@ -208,7 +218,9 @@ export const MODEL_IMPORTER: ServiceIdentifier<IModelImporter> = Symbol.for(
   "brr.client.ModelImporter",
 );
 export const SIM_CLIENT: ServiceIdentifier<ISimClient> = Symbol.for("brr.client.SimClient");
-export const SIM_WORKER_PORT: ServiceIdentifier<RpcPort> = Symbol.for("brr.client.SimWorkerPort");
+export const SIM_WORKER_FACTORY: ServiceIdentifier<SimWorkerFactory> = Symbol.for(
+  "brr.client.SimWorkerFactory",
+);
 export const PLAN_SERVICE: ServiceIdentifier<IPlanService> = Symbol.for("brr.client.PlanService");
 export const ANNOTATION_SERVICE: ServiceIdentifier<IAnnotationService> = Symbol.for(
   "brr.client.AnnotationService",
@@ -257,6 +269,7 @@ export const TRADEMARK_DISCLAIMER: ServiceIdentifier<string> = Symbol.for(
   "brr.client.TrademarkDisclaimer",
 );
 export const BOM_SERVICE: ServiceIdentifier<IBomService> = Symbol.for("brr.client.BomService");
+export const CLUB_LIBRARY: ServiceIdentifier<IClubLibrary> = Symbol.for("brr.client.ClubLibrary");
 export const OWNED_PARTS: ServiceIdentifier<IOwnedParts> = Symbol.for("brr.client.OwnedParts");
 export const TRAIN_PLAY: ServiceIdentifier<ITrainPlay> = Symbol.for("brr.client.TrainPlay");
 export const RAIL_YARD: ServiceIdentifier<IRailYard> = Symbol.for("brr.client.RailYard");
@@ -285,6 +298,9 @@ export const INPUT_CONTROLLER: ServiceIdentifier<IInputController> = Symbol.for(
 );
 export const NOTICES: ServiceIdentifier<INotices> = Symbol.for("brr.client.Notices");
 export const OUTCOMES: ServiceIdentifier<IOutcomes> = Symbol.for("brr.client.Outcomes");
+export const CONFIRMATIONS: ServiceIdentifier<IConfirmations> = Symbol.for(
+  "brr.client.Confirmations",
+);
 export const PALETTE_THUMBNAILS: ServiceIdentifier<IPaletteThumbnails> = Symbol.for(
   "brr.client.PaletteThumbnails",
 );
@@ -310,13 +326,8 @@ export const CONNECTOR_TABLES: ServiceIdentifier<IConnectorTables> = Symbol.for(
   "brr.client.ConnectorTables",
 );
 export const SNAP_MATING: ServiceIdentifier<SnapMating> = Symbol.for("brr.client.SnapMating");
-export const BODY_INDEX: ServiceIdentifier<BodyIndex> = Symbol.for("brr.client.BodyIndex");
-export const REST_FACES: ServiceIdentifier<RestFaces> = Symbol.for("brr.client.RestFaces");
-export const TRACK_END_FINDER: ServiceIdentifier<TrackEndFinder> = Symbol.for(
+export const TRACK_END_FINDER: ServiceIdentifier<ITrackEndQueries> = Symbol.for(
   "brr.client.TrackEndFinder",
-);
-export const CONNECTION_SOLVER: ServiceIdentifier<ConnectionSolver> = Symbol.for(
-  "brr.client.ConnectionSolver",
 );
 export const HOLE_PINS: ServiceIdentifier<IHolePins> = Symbol.for("brr.client.HolePins");
 export const PLACEMENT_SEARCH: ServiceIdentifier<IPlacementSearch> = Symbol.for(
@@ -324,6 +335,9 @@ export const PLACEMENT_SEARCH: ServiceIdentifier<IPlacementSearch> = Symbol.for(
 );
 export const STARTER_FILE_URLS: ServiceIdentifier<ReadonlyMap<string, string>> = Symbol.for(
   "brr.client.StarterFileUrls",
+);
+export const STARTER_FILE_FETCH: ServiceIdentifier<(url: string) => Promise<Response>> = Symbol.for(
+  "brr.client.StarterFileFetch",
 );
 export const STARTER_FILES: ServiceIdentifier<IStarterFiles> =
   Symbol.for("brr.client.StarterFiles");

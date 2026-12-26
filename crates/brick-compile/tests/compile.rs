@@ -10,8 +10,9 @@ use brick_compile::inline::compare_inline_part;
 use brick_compile::{compile_part, CompileError, CompileOptions};
 use brick_extract::technic::{Line, Pin, TechnicPart};
 use brick_extract::TechnicPrimitives;
-use brick_ldraw::flatten::{FlattenError, INHERIT_COLOR};
+use brick_ldraw::flatten::{FlattenError, INHERIT_COLOR, MAX_LINES, MAX_TRIANGLES};
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
+use brick_ldraw::model::mpd_sections;
 use brick_ldraw::{Library, Lod};
 use brick_math::trig::{atan2, planar_length};
 use brick_math::units::SIXTEENTHS_PER_LDU;
@@ -135,6 +136,40 @@ fn a_part_the_library_lacks_is_named_alone_and_a_missing_sub_file_with_the_file_
     );
 }
 
+fn doubling_part(levels: usize, leaf: &str) -> MemoryLibrary {
+    let file = |body: &str| format!("0 Part\n{CA}\n{body}");
+    let mut files: Vec<(String, String)> = (0..levels)
+        .map(|level| {
+            let next = format!("1 16 0 0 0 1 0 0 0 1 0 0 0 1 level{}.dat\n", level + 1);
+            (format!("parts/level{level}.dat"), file(&next.repeat(2)))
+        })
+        .collect();
+    files.push((format!("parts/level{levels}.dat"), file(leaf)));
+    MemoryLibrary(files.into_iter().collect())
+}
+
+#[test]
+fn a_part_whose_sub_files_multiply_past_what_a_part_may_draw_is_refused_before_it_is_expanded() {
+    let quads = "4 16 0 0 0 20 0 0 20 0 20 0 0 20\n".repeat(16);
+    let compiled = |levels: usize, leaf: &str| {
+        compile_part(
+            &doubling_part(levels, leaf),
+            "level0.dat",
+            &CompileOptions::default(),
+        )
+        .map(|part| part.flattened_files.len())
+        .map_err(|error| error.to_string())
+    };
+    let refused = Err(format!(
+        "parts/level0.dat draws more than {MAX_TRIANGLES} triangles or {MAX_LINES} lines once its sub-files are expanded"
+    ));
+
+    assert_eq!(compiled(4, &quads), Ok(5));
+    assert_eq!(compiled(21, ""), refused);
+    assert_eq!(compiled(16, &quads), refused);
+    assert_eq!(compiled(60, &quads), refused);
+}
+
 #[test]
 fn bfc_keeps_the_front_face_under_mirroring_and_flips_it_on_invertnext() {
     let header = format!("0 Part\n{CA}\n0 BFC CERTIFY CCW\n");
@@ -148,6 +183,71 @@ fn bfc_keeps_the_front_face_under_mirroring_and_flips_it_on_invertnext() {
     assert_eq!(first_triangle_normal_y(&mirrored), reference);
     assert_eq!(first_triangle_normal_y(&inverted), -reference);
     assert_eq!(first_triangle_normal_y(&both), -reference);
+}
+
+fn faces_up_and_down_by_colour(part: &str) -> Vec<(u32, usize, usize)> {
+    let library = memory(&[("parts/part.dat", part)]);
+    let mesh = compile_part(&library, "part.dat", &CompileOptions::default())
+        .expect("compiles")
+        .mesh;
+    mesh.groups
+        .iter()
+        .map(|group| {
+            let up = |corners: &&[u32; 3]| mesh.normals[corners[0] as usize * 3 + 1] > 0.0;
+            let faces = group.indices.as_chunks::<3>().0;
+            let facing_up = faces.iter().filter(up).count();
+            (group.color, facing_up, faces.len() - facing_up)
+        })
+        .collect()
+}
+
+#[test]
+fn a_face_after_noclip_is_drawn_from_both_sides_and_one_after_clip_from_its_front_only() {
+    let face = |color: u32, y: u32| format!("3 {color} 0 {y} 0 0 {y} 1 1 {y} 0\n");
+    let part = [
+        format!("0 Part\n{CA}\n0 BFC CERTIFY CCW\n"),
+        face(1, 0),
+        "0 BFC NOCLIP\n".to_string(),
+        face(2, 1),
+        "0 BFC CLIP\n".to_string(),
+        face(4, 2),
+    ]
+    .concat();
+    let [before, unclipped, after] = faces_up_and_down_by_colour(&part)[..] else {
+        panic!("one group per colour");
+    };
+    assert_eq!(unclipped, (2, 1, 1));
+    assert_eq!((before.0, before.1 + before.2), (1, 1));
+    assert_eq!((after.0, after.1, after.2), (4, before.1, before.2));
+}
+
+#[test]
+fn a_lower_level_keeps_a_standard_primitive_where_the_low_one_would_open_the_part() {
+    let wall = format!(
+        "0 Wall\n{CA}\n4 16 0 0 0 10 0 10 10 10 10 0 10 0\n4 16 10 0 10 20 0 0 20 10 0 10 10 10\n"
+    );
+    let low_wall = format!("0 Wall\n{CA}\n4 16 0 0 0 20 0 0 20 10 0 0 10 0\n");
+    let free = format!("0 Part\n{CA}\n1 16 0 0 0 1 0 0 0 1 0 0 0 1 wall.dat\n");
+    let floored = format!("{free}3 16 0 0 0 10 0 10 10 0 -10\n3 16 10 0 10 20 0 0 10 0 -10\n");
+    let library = memory(&[
+        ("parts/free.dat", &free),
+        ("parts/floored.dat", &floored),
+        ("p/wall.dat", &wall),
+        ("p/8/wall.dat", &low_wall),
+    ]);
+    let faces = |part: &str, lod: Lod| {
+        let options = CompileOptions {
+            lod,
+            ..CompileOptions::default()
+        };
+        let compiled = compile_part(&library, part, &options).expect("compiles");
+        compiled.mesh.triangle_count()
+    };
+    assert!(faces("free.dat", Lod::Low) < faces("free.dat", Lod::Standard));
+    assert_eq!(
+        faces("floored.dat", Lod::Low),
+        faces("floored.dat", Lod::Standard)
+    );
 }
 
 fn table_studs() -> Vec<String> {
@@ -566,17 +666,29 @@ fn an_inline_copy_or_its_official_part_with_malformed_geometry_is_refused() {
         ),
     ]);
 
-    assert!(compare_inline_part(&library, &well_formed, "copy.dat", "plate.dat").is_ok());
+    assert!(compare_inline_part(
+        &library,
+        &mpd_sections(&well_formed),
+        "copy.dat",
+        "plate.dat"
+    )
+    .is_ok());
     assert_eq!(
-        compare_inline_part(&library, &unparsed, "copy.dat", "plate.dat").err(),
+        compare_inline_part(&library, &mpd_sections(&unparsed), "copy.dat", "plate.dat").err(),
         Some(found("copy.dat", Malformation::Unparsed))
     );
     assert_eq!(
-        compare_inline_part(&library, &sliver, "copy.dat", "plate.dat").err(),
+        compare_inline_part(&library, &mpd_sections(&sliver), "copy.dat", "plate.dat").err(),
         Some(found("copy.dat", Malformation::Unresolvable))
     );
     assert_eq!(
-        compare_inline_part(&library, &well_formed, "copy.dat", "hostile-plate.dat").err(),
+        compare_inline_part(
+            &library,
+            &mpd_sections(&well_formed),
+            "copy.dat",
+            "hostile-plate.dat"
+        )
+        .err(),
         Some(found("parts/hostile-plate.dat", Malformation::Unparsed))
     );
 }

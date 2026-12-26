@@ -17,7 +17,7 @@ import {
 import { TRACK_PIECE_PREFIX, trackToolId } from "./track-edit-session.ts";
 import type { TrackDrawing } from "./track-drawing.ts";
 import type { ITrackWorld } from "./track-world.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const STRAIGHT = "ldraw:74746";
 const EAST_HEADING = 0;
@@ -75,7 +75,7 @@ async function placedSiding(plateBeside: boolean, model?: ModelFile): Promise<Pl
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

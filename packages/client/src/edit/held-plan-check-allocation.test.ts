@@ -1,4 +1,4 @@
-import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
 import { allocationWindows, measureSteady, type HeapAllocation } from "@brr/config/allocation";
 import type { PlanRegionContext } from "@brr/domain";
@@ -18,9 +18,9 @@ import type { HeldPlanHint } from "./held-plan-hint.ts";
 import type { Placeable } from "./placeable.ts";
 import { NO_INSTANCES } from "./placed-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
-const planTestKernel = await layoutKernelForTests();
+const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 
 const WINDOW_MOVES = 10_000;
 const WARM_WINDOWS = 20;
@@ -119,7 +119,7 @@ async function started(): Promise<Started> {
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
@@ -301,7 +301,10 @@ const LAYOUTS: ReadonlyArray<Layout> = [
     model: "my-siding.ldr",
     tables: ABUTTING_TABLES,
     maxReachMm: NO_REACH_LIMIT_MM,
-    hints: overhangs(130, 130),
+    hints: [
+      [{ kind: "overhang", mm: 130 }, { kind: "seam" }],
+      [{ kind: "overhang", mm: 130 }, { kind: "seam" }],
+    ],
   },
   {
     layout: "two tables 7 mm apart",

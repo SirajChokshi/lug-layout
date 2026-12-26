@@ -85,10 +85,6 @@ pub fn js_hypot(values: &[f64]) -> f64 {
     sum.sqrt() * max
 }
 
-fn hypot2(a: f64, b: f64) -> f64 {
-    js_hypot(&[a, b])
-}
-
 type PlanKey = (u64, u64);
 
 fn plan_key(x: f64, z: f64) -> PlanKey {
@@ -101,7 +97,7 @@ fn vertical_face(vertices: &[[f64; 3]]) -> Option<Face> {
     let mut farthest = 0.0;
     for a in vertices {
         for b in vertices {
-            let distance = hypot2(b[0] - a[0], b[2] - a[2]);
+            let distance = js_hypot(&[b[0] - a[0], b[2] - a[2]]);
             if distance > farthest {
                 farthest = distance;
                 ends = Some((Point { x: a[0], z: a[2] }, Point { x: b[0], z: b[2] }));
@@ -247,7 +243,7 @@ fn part_geometry<L: Library>(library: &L, part: &str) -> Result<PartGeometry, St
                     x: next[0],
                     z: next[2],
                 };
-                if hypot2(b.x - a.x, b.z - a.z) < LONG_EDGE_LDU {
+                if js_hypot(&[b.x - a.x, b.z - a.z]) < LONG_EDGE_LDU {
                     continue;
                 }
                 let (ka, kb) = (plan_key(a.x, a.z), plan_key(b.x, b.z));
@@ -270,7 +266,7 @@ fn part_geometry<L: Library>(library: &L, part: &str) -> Result<PartGeometry, St
     let bisectors = edge_order
         .iter()
         .map(|(a, b)| {
-            let length = hypot2(b.x - a.x, b.z - a.z);
+            let length = js_hypot(&[b.x - a.x, b.z - a.z]);
             let dx = (b.x - a.x) / length;
             let dz = (b.z - a.z) / length;
             [dx, dz, (dx * (a.x + b.x)) / 2.0 + (dz * (a.z + b.z)) / 2.0]
@@ -286,7 +282,7 @@ fn part_geometry<L: Library>(library: &L, part: &str) -> Result<PartGeometry, St
 
 fn median(values: &[f64]) -> f64 {
     let mut sorted = values.to_vec();
-    sorted.sort_by(|a, b| {
+    brick_math::sort_by(&mut sorted, |a, b| {
         (a - b)
             .partial_cmp(&0.0)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -391,12 +387,12 @@ fn clean_rings(geometry: &PartGeometry, centre: Point) -> Rings {
         .xs
         .iter()
         .zip(&geometry.zs)
-        .map(|(x, z)| hypot2(x - centre.x, z - centre.z))
+        .map(|(x, z)| js_hypot(&[x - centre.x, z - centre.z]))
         .collect();
     let angle = relative_angles(geometry, centre);
     let span = max_of(&angle) - min_of(&angle);
     let mut order: Vec<usize> = (0..radius.len()).collect();
-    order.sort_by(|&a, &b| {
+    brick_math::sort_by(&mut order, |&a, &b| {
         (radius[a] - radius[b])
             .partial_cmp(&0.0)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -470,7 +466,7 @@ fn mirrored_radius(radii: &[f64]) -> (f64, usize) {
             midpoints.push((a + b) / 2.0);
         }
     }
-    midpoints.sort_by(|a, b| {
+    brick_math::sort_by(&mut midpoints, |a, b| {
         (a - b)
             .partial_cmp(&0.0)
             .unwrap_or(std::cmp::Ordering::Equal)
@@ -508,8 +504,8 @@ fn radial_faces(faces: &[Face], centre: Point, axis: f64) -> Vec<RadialFace> {
         .filter_map(|face| {
             let mid_x = (face.from.x + face.to.x) / 2.0 - centre.x;
             let mid_z = (face.from.z + face.to.z) / 2.0 - centre.z;
-            let distance = hypot2(mid_x, mid_z);
-            let length = hypot2(face.to.x - face.from.x, face.to.z - face.from.z);
+            let distance = js_hypot(&[mid_x, mid_z]);
+            let length = js_hypot(&[face.to.x - face.from.x, face.to.z - face.from.z]);
             let mut tx = (face.to.x - face.from.x) / length;
             let mut tz = (face.to.z - face.from.z) / length;
             if tx * mid_x + tz * mid_z < 0.0 {

@@ -13,6 +13,7 @@ import {
   type IEditor,
   type IHotbar,
   type IOutcomes,
+  type IPaletteThumbnails,
   type IToolTips,
   type PlaySnapshot,
   type ShellMode,
@@ -35,6 +36,7 @@ import { pendingSearch, useLateCue, useSteadySpeech } from "./late-cue.ts";
 import { NumberedCaption } from "./numbered-caption.tsx";
 import { OutcomeLine } from "./outcome-line.tsx";
 import { VersionLegend } from "./version-legend.tsx";
+import { PriorityThumbnail, ThumbnailsContext } from "./thumbnail.tsx";
 import { useKeptHotbar } from "./use-hotbar.ts";
 import { useCameraSnapshot } from "./view-controls.tsx";
 
@@ -49,6 +51,7 @@ interface ToolStatusProps {
 }
 
 interface HotbarDockProps {
+  readonly thumbnails: IPaletteThumbnails | null;
   readonly editor: Pick<IEditor, "compareWithVersion" | "comparison">;
   readonly snapshot: ShellSnapshot;
   readonly hotbar: IHotbar;
@@ -179,7 +182,10 @@ function SlotButton({ slot, keyLabel, pressed, disabled, onPick }: SlotButtonPro
       onClick={onPick}
     >
       {slot.sketch === null ? (
-        <span className="hotbar-shape" style={shapeStyle(slot)} />
+        <PriorityThumbnail
+          item={{ id: slot.pick, thumbnail: slot.thumbnail }}
+          fallback={<span className="hotbar-shape" style={shapeStyle(slot)} />}
+        />
       ) : (
         <img className="hotbar-sketch" src={slot.sketch} alt="" />
       )}
@@ -270,7 +276,7 @@ function UnreachableBundle({
   );
 }
 
-function MissingLayoutEngine({ error }: { readonly error: string | null }) {
+function FailedStart({ error }: { readonly error: string | null }) {
   return (
     <div className="tool-start-failure">
       <button type="button" data-action="reload" onClick={() => window.location.reload()}>
@@ -326,20 +332,22 @@ export function ToolStatus({
   return (
     <>
       <div className="tool-hud" data-tone={view.tone}>
-        <div
-          className="tool-status"
-          role="status"
-          aria-live={view.speech === null ? "polite" : "off"}
-        >
-          <span className="tool-title" title={title}>
-            {view.title}
+        <div className="tool-status">
+          <span
+            className="tool-title"
+            role="status"
+            aria-live={view.speech === null ? "polite" : "off"}
+            title={title}
+          >
+            <span className="tool-name">{view.title}</span>
             {detail !== null && <span className="tool-detail">{detail}</span>}
+            {view.spot !== undefined && <span className="visually-hidden"> {view.spot}</span>}
           </span>
           {snapshot.status === "error" && snapshot.startNotice === "unreachable" && (
             <UnreachableBundle error={snapshot.error} onTryAgain={onTryAgain} />
           )}
-          {snapshot.status === "error" && snapshot.startNotice === "engine" && (
-            <MissingLayoutEngine error={snapshot.error} />
+          {snapshot.status === "error" && snapshot.startNotice !== "unreachable" && (
+            <FailedStart error={snapshot.error} />
           )}
         </div>
         {tip !== null && (
@@ -401,6 +409,7 @@ export function ToolTip({
 }
 
 export function HotbarDock({
+  thumbnails,
   editor,
   snapshot,
   hotbar,
@@ -420,7 +429,9 @@ export function HotbarDock({
         {shellMode === "play" ? (
           driving
         ) : (
-          <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+          <ThumbnailsContext value={thumbnails}>
+            <HotbarSlots snapshot={snapshot} hotbar={hotbar} slots={slots} />
+          </ThumbnailsContext>
         )}
       </div>
     </section>

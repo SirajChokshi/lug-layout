@@ -9,14 +9,20 @@ use brick_layout::exact_pose::COEFFICIENTS;
 use brick_layout::solid_contact::{
     Bounds, Matrix, Triangle, BOX_FLOATS, MATRIX_FLOATS, PROBE_RAY_FLOATS, TRIANGLE_FLOATS,
 };
+#[cfg(feature = "track")]
+use brick_layout::{units::SIXTEENTHS_PER_LDU, OverQuery};
 use brick_layout::{
     Candidate, Connector, ConnectorKind, Held, HoldError, LatticeId, LatticePose, Layout,
     LayoutPlugins, PartKey, PartSolid, PlaceError, PlacedFace, PlacementId, PluginLoadError, Pose,
     Probes, Proposals, QuarterTurn, RecordFace, Region, ScreenReach, SnapQuery, SolidTable,
     StudSolid, World, WorldError, CANDIDATES,
 };
+#[cfg(feature = "track")]
+use brick_math::zeta16::to_studs;
+#[cfg(feature = "track")]
+use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 74;
+pub const PROTOCOL: u32 = 87;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -51,6 +57,7 @@ const UNMET_WORDS: usize = 4;
 pub struct State {
     pub(crate) layout: Option<Layout>,
     pub(crate) words: Vec<u32>,
+    pub(crate) staged_words: usize,
     pub(crate) floats: Vec<f64>,
     text: Vec<u8>,
     pub(crate) out: Vec<u32>,
@@ -198,11 +205,23 @@ fn write_candidate(candidate: &Candidate, out: &mut [i32]) -> Option<()> {
     Some(())
 }
 
+fn write_candidates(found: &[Candidate], out: &mut [i32]) -> i32 {
+    let mut written = 0;
+    for candidate in found {
+        let at = written * CANDIDATE_WORDS;
+        if write_candidate(candidate, &mut out[at..at + CANDIDATE_WORDS]).is_some() {
+            written += 1;
+        }
+    }
+    written as i32
+}
+
 impl State {
     pub fn new(layout: Option<Layout>) -> Self {
         Self {
             layout,
             words: Vec::new(),
+            staged_words: 0,
             floats: Vec::new(),
             text: Vec::new(),
             out: Vec::new(),
@@ -478,6 +497,13 @@ impl State {
         }
     }
 
+    pub fn built_studs_up(&self, part: PartKey) -> i32 {
+        match self.world.built_studs_up(part) {
+            Ok(studs_up) => i32::from(studs_up),
+            Err(error) => Self::world_refusal(error),
+        }
+    }
+
     pub fn tip_held(&mut self, part: PartKey, onto: u32, near: Region) -> i32 {
         match self
             .world
@@ -560,6 +586,7 @@ impl State {
     }
 
     pub fn words(&mut self, length: usize) -> usize {
+        self.staged_words = length;
         if self.words.len() < length {
             self.words.resize(length, 0);
         }
@@ -577,6 +604,30 @@ impl State {
         let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
         self.floats = answer;
         count
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn curve_outline_crosses_seam(&mut self, _words: usize, _floats: usize) -> i32 {
+        NO_SUCH_PLUGIN
+    }
+
+    #[cfg(feature = "track")]
+    pub fn track_stroke_lines(&mut self, length: usize) -> i32 {
+        let Some(answer) = self
+            .floats
+            .get(..length)
+            .and_then(|input| self.tracks.stroke_lines.find(input))
+        else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
+    #[cfg(not(feature = "track"))]
+    pub fn track_stroke_lines(&mut self, _length: usize) -> i32 {
+        NO_SUCH_PLUGIN
     }
 
     #[cfg(not(feature = "track"))]
@@ -763,15 +814,41 @@ impl State {
                 .map(|(placement, target)| (PlacementId(placement), target)),
             screen,
         };
-        let mut written = 0;
-        for candidate in layout.snap(&query) {
-            let at = written * CANDIDATE_WORDS;
-            if write_candidate(candidate, &mut self.candidates[at..at + CANDIDATE_WORDS]).is_some()
-            {
-                written += 1;
-            }
-        }
-        written as i32
+        write_candidates(layout.snap(&query), &mut self.candidates)
+    }
+
+    #[cfg(feature = "track")]
+    pub fn track_snap_over(&mut self, aim: &OverAim, outlines: usize, floats: usize) -> i32 {
+        let Some(layout) = &mut self.layout else {
+            return REGISTRY_BROKEN;
+        };
+        let body = self
+            .floats
+            .get(..floats)
+            .zip(self.words.get(..outlines))
+            .and_then(|(points, lengths)| Body::new(points, lengths));
+        let Some(body) = body else {
+            return crate::track::BAD_TRACK_STAGING;
+        };
+        let sixteenths = f64::from(SIXTEENTHS_PER_LDU);
+        let reach = layout
+            .held()
+            .iter()
+            .map(|connector| {
+                let at = to_studs(&connector.frame.position());
+                body.radius_around(at.x / sixteenths, at.z / sixteenths)
+            })
+            .fold(0.0, f64::max);
+        let mut position = [0; COEFFICIENTS];
+        position[0] = i64::from(aim.x);
+        position[COEFFICIENTS / 2] = i64::from(aim.z);
+        let query = OverQuery {
+            cursor: Pose::new(position, i64::from(aim.heading), i64::from(aim.height)),
+            anchor: usize::try_from(aim.anchor).ok(),
+            reach: reach * sixteenths,
+        };
+        let found = layout.snap_over(&query, |[x, z]| body.covers(x / sixteenths, z / sixteenths));
+        write_candidates(found, &mut self.candidates)
     }
 
     pub fn snap_joins(&self, x: i32, z: i32, height: i32, heading: i32) -> i32 {
@@ -814,6 +891,15 @@ impl State {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg(feature = "track")]
+pub struct OverAim {
+    pub x: i32,
+    pub z: i32,
+    pub height: i32,
+    pub heading: i32,
+    pub anchor: i32,
+}
+
 pub struct Aim {
     pub x: i32,
     pub z: i32,
@@ -2408,6 +2494,10 @@ pub(crate) mod tests {
             frame: 0,
             y_plates: 0,
             words,
+            x: 0,
+            z: 0,
+            rot: 0,
+            owned: false,
         }
     }
 

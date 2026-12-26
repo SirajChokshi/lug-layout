@@ -22,9 +22,16 @@ import { studsAt } from "./stud-text.ts";
 
 export type NoticeTone = "progress" | "note" | "warn" | "error";
 
-const CAUTIONS: ReadonlySet<string> = new Set([REASON.copyCleared, REASON.realSetUnread]);
+const CAUTIONS: ReadonlySet<string> = new Set([
+  REASON.copyCleared,
+  REASON.realSetUnread,
+  REASON.nothingSnaps,
+  REASON.connectorsUnreadHere,
+  REASON.vehicleWontRun,
+]);
 const FAILURES: ReadonlySet<string> = new Set([
   REASON.failed,
+  REASON.connectorsUnread,
   REASON.libraryUnanswered,
   REASON.libraryUnserved,
   REASON.libraryBusy,
@@ -48,6 +55,7 @@ type NoticeSource =
   | "world-open"
   | "outcome"
   | "catalog"
+  | "part-meshes"
   | "frame"
   | "smart-track";
 
@@ -71,6 +79,12 @@ function sameNameText({ numbered }: ModelImportView): string {
   return numbered === undefined ? "" : `; the library already has a different ${numbered.name}`;
 }
 
+function vehicleIssueText({ report }: ModelImportView): string {
+  const issue = report?.vehicleIssue ?? null;
+  if (issue === null) return "";
+  return report?.vehicleRuns ? `. On the rails, ${issue}` : `. It won't run on the rails: ${issue}`;
+}
+
 function realSetUnreadText({ realSetUnread }: ModelImportView): string {
   if (realSetUnread === undefined) return "";
   const { set, reason } = realSetUnread;
@@ -84,11 +98,11 @@ function statusText(view: ModelImportView): string {
         ? `Importing ${view.file}…`
         : `Importing ${view.file}… ${view.progress.resolved} of ${view.progress.total} files`;
     case "checking":
-      return `${addedText(view)}, checking studs${realSetUnreadText(view)}`;
+      return `${addedText(view)}, checking studs${realSetUnreadText(view)}${vehicleIssueText(view)}`;
     case "placeable":
-      return `${addedText(view)}${sameNameText(view)}${realSetUnreadText(view)}`;
+      return `${addedText(view)}${sameNameText(view)}${realSetUnreadText(view)}${vehicleIssueText(view)}`;
     case "check-failed":
-      return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}`;
+      return `${addedText(view)}, ${view.reason ?? "stud check failed"}${sameNameText(view)}${realSetUnreadText(view)}${vehicleIssueText(view)}`;
     case "refused":
       return BLUEBRICK_MAP_FILE.test(view.file)
         ? `Can't open ${view.file}: ${view.reason ?? reasonText(OFF_GRID)}`
@@ -221,6 +235,7 @@ function replacedText(
 export function modelImportWarns(view: ModelImportView): boolean {
   if ((view.replaced?.kept.length ?? 0) > 0) return true;
   if (view.realSetUnread !== undefined) return true;
+  if ((view.report?.vehicleIssue ?? null) !== null) return true;
   if (view.replaced === undefined && view.outcome !== undefined && settled(view)) {
     const { tone } = view.outcome.text;
     return tone === "partial" || tone === "refused";
@@ -275,6 +290,8 @@ export class NoticeService implements INotices {
   private readOnly = false;
   private openingFile: WorldFileOpeningView | null = null;
   private catalogError: string | null = null;
+  private meshFailed = false;
+  private toldFileError = false;
   private frameRefusal: string | null = null;
   private toldOutcome = 0;
   private shownOutcome = 0;
@@ -283,12 +300,18 @@ export class NoticeService implements INotices {
   private smartTrack: boolean | null = null;
 
   private readonly cancelImport: NoticeAction;
+  private readonly partsUndrawn: Omit<Notice, "id">;
 
   constructor(
     @inject(EDITOR) private readonly editor: IEditor,
     @inject(OUTCOMES) private readonly outcomes: IOutcomes,
   ) {
     this.cancelImport = { label: "Cancel", run: () => editor.cancelImport() };
+    this.partsUndrawn = {
+      tone: "warn",
+      text: "Some parts aren't fully drawn because they didn't download. Check your connection and try again.",
+      action: { label: TRY_AGAIN, run: () => editor.retryMeshes() },
+    };
     editor.subscribe(() => this.notice(editor.snapshot()));
     outcomes.subscribe(() => this.outcomeReported());
   }
@@ -324,6 +347,7 @@ export class NoticeService implements INotices {
     }
     this.errorBeforeImport = tone === "error" && this.importUnreported();
     this.shownOutcome = latest.serial;
+    this.toldFileError = tone === "error" && this.editor.snapshot().fileError !== null;
     this.outcomeOffer = outcomeOffer(this.editor.snapshot(), latest.serial);
     this.show("outcome", { tone, text: spokenText(latest.text), ...this.offeredAction() });
     this.changed();
@@ -366,7 +390,7 @@ export class NoticeService implements INotices {
   }
 
   private notice(snapshot: EditorSnapshot): void {
-    const { modelImport, openingFile, catalogError, frameRefusal, track } = snapshot;
+    const { modelImport, openingFile, catalogError, meshes, frameRefusal, track } = snapshot;
     const before = this.shown;
     const smartTrack = track?.smart ?? this.smartTrack;
     if (this.smartTrack !== null && smartTrack !== null && smartTrack !== this.smartTrack) {
@@ -378,11 +402,15 @@ export class NoticeService implements INotices {
         this.errorBeforeImport = false;
         this.show("outcome", null);
       }
+      const sameFile = openingFile !== null && openingFile.file === this.openingFile?.file;
       this.openingFile = openingFile;
-      this.show(
-        "world-open",
-        openingFile === null ? null : { tone: "progress", text: openingText(openingFile) },
-      );
+      if (sameFile) this.retext("world-open", openingText(openingFile));
+      else {
+        this.show(
+          "world-open",
+          openingFile === null ? null : { tone: "progress", text: openingText(openingFile) },
+        );
+      }
     }
     if (modelImport !== this.modelImport) {
       const shownBefore = this.modelImport;
@@ -411,9 +439,17 @@ export class NoticeService implements INotices {
         );
       }
     }
+    if (this.toldFileError && snapshot.fileError === null) {
+      this.toldFileError = false;
+      this.show("outcome", null);
+    }
     if (catalogError !== this.catalogError) {
       this.catalogError = catalogError;
       this.show("catalog", catalogError === null ? null : { tone: "error", text: catalogError });
+    }
+    if (meshes.requestedMeshFailed !== this.meshFailed) {
+      this.meshFailed = meshes.requestedMeshFailed;
+      this.show("part-meshes", this.meshFailed ? this.partsUndrawn : null);
     }
     if (frameRefusal !== this.frameRefusal) {
       this.frameRefusal = frameRefusal;
@@ -429,6 +465,12 @@ export class NoticeService implements INotices {
     this.moduleUpdate = update;
     this.readOnly = readOnly;
     const { editor } = this;
+    if (
+      update?.replaced?.kept.length === 0 &&
+      this.shownOutcome === editor.snapshot().modelImport?.outcome?.serial
+    ) {
+      this.show("outcome", null);
+    }
     this.show(
       "module-update",
       moduleUpdateShown(update) && !readOnly

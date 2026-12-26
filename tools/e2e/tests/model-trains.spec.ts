@@ -19,7 +19,7 @@ const LOOP_TRAINS = [
   "1 16 320 0 1200 1 0 0 0 1 0 0 0 1 my-log-train.ldr",
 ];
 const SECOND_CAR_FROM = -320;
-const MAGNET_CLOSE_LDU = 10;
+const MAGNET_CLOSE_LDU = 100;
 const PLACED_AT = { x: 0, z: 0 };
 const UNTOUCHED_AT = { x: 0, z: 4000 };
 const ZOOMED_OUT = 900;

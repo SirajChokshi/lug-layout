@@ -3,7 +3,7 @@ import { NO_STUD, NO_TOP, type RoadSurface } from "@brr/domain";
 import { SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { TOP_SURFACE_STEPS_PER_LDU, type PartTopSurface, type Vec3 } from "@brr/schema/bundle";
 import { describe, expect, it } from "vitest";
-import { roadSurfaceOf, type SurfaceGrid } from "./kernel-roads.ts";
+import { roadSurfaceOf, type SurfaceGrid } from "./road-index.ts";
 import { testRoads } from "./layout-module.test-support.ts";
 
 const PLATE = 8;
@@ -39,7 +39,7 @@ function part(id: string, spec: PartSpec, role: "ground" | "road" = "ground"): P
     producedColor: undefined,
     producedColors: undefined,
     studPrimitiveIndex: new Uint8Array(studs.length),
-    studColors: new Uint16Array(studs.length),
+    studColors: new Uint32Array(studs.length),
     studMatrices,
     technic: null,
     rolling: null,

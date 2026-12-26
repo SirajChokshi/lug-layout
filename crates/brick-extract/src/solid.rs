@@ -583,7 +583,7 @@ fn in_window<'a, V>(
             && (window[1][0]..=window[1][1]).contains(&key.1)
     };
     let mut keys: Vec<(i64, i64)> = cells.keys().copied().filter(inside).collect();
-    keys.sort_unstable();
+    brick_math::sort(&mut keys);
     keys.into_iter().all(|key| visit(&cells[&key]))
 }
 
@@ -1369,7 +1369,7 @@ impl Solid {
             out.push(index);
             true
         });
-        out.sort_unstable();
+        brick_math::sort(&mut out);
         out.dedup();
         out
     }
@@ -1402,7 +1402,7 @@ impl Solid {
             out.push(index);
             true
         });
-        out.sort_unstable();
+        brick_math::sort(&mut out);
         out.dedup();
         out
     }
@@ -1433,7 +1433,7 @@ impl Solid {
                 true
             },
         );
-        indices.sort_unstable();
+        brick_math::sort(&mut indices);
         indices.dedup();
         if indices.is_empty() {
             return Rc::clone(&self.no_line);
@@ -1635,7 +1635,7 @@ impl Solid {
                 .copied()
                 .filter(near),
         );
-        out.sort_unstable();
+        brick_math::sort(&mut out);
         out.dedup();
         out
     }
@@ -1675,7 +1675,7 @@ impl Solid {
         if let Some(depth) = floor {
             pieces.extend(self.floor_pieces(probe, probe.radius, depth));
         }
-        pieces.sort_unstable();
+        brick_math::sort(&mut pieces);
         pieces.dedup();
         pieces
     }
@@ -1906,7 +1906,7 @@ impl Solid {
                 true
             },
         );
-        meeting.sort_unstable();
+        brick_math::sort(&mut meeting);
         let mut polygons = Vec::new();
         for index in meeting {
             let facet = &self.facets[index];
@@ -2155,7 +2155,7 @@ impl Solid {
             .filter(|&index| !self.owned_by(index as usize, &coaxial))
             .map(|index| (self.plan_gap(probe, &self.facets[index as usize]), index))
             .collect();
-        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+        brick_math::sort_by(&mut candidates, |a, b| a.0.total_cmp(&b.0));
         for (gap, index) in candidates {
             if gap > best.min(reach) + IDENTIFY_LDU {
                 break;
@@ -2465,7 +2465,7 @@ impl Solid {
             .iter()
             .map(|(key, group)| (nearness(*key, home_group), group))
             .collect();
-        groups.sort_unstable_by_key(|(order, _)| *order);
+        brick_math::sort_by_key(&mut groups, |(order, _)| *order);
         let mut seen = vec![false; slab.polygons.len()];
         let mut cells: Vec<(Nearness, PlanBounds)> = Vec::new();
         let (mut checked, mut next_check) = (0, 1);
@@ -2478,7 +2478,7 @@ impl Solid {
                         .iter()
                         .map(|&(key, bounds)| (nearness(key, home), bounds)),
                 );
-                cells.sort_unstable_by_key(|(order, _)| *order);
+                brick_math::sort_by_key(&mut cells, |(order, _)| *order);
                 for &((_, key), bounds) in &cells {
                     if coverage.covers_box(exact_center, bounds) {
                         continue;
@@ -2756,7 +2756,7 @@ impl Solid {
             .iter()
             .map(|(key, group)| (nearness(*key, home_group), group))
             .collect();
-        groups.sort_unstable_by_key(|(order, _)| *order);
+        brick_math::sort_by_key(&mut groups, |(order, _)| *order);
         let oversized = slab.oversized.iter().map(|&index| (index as usize, None));
         let listed = groups.into_iter().flat_map(move |(_, group)| {
             let mut cells: Vec<(Nearness, (i64, i64), PlanBounds)> = group
@@ -2764,7 +2764,7 @@ impl Solid {
                 .iter()
                 .map(|&(key, bounds)| (nearness(key, home), key, bounds))
                 .collect();
-            cells.sort_unstable_by_key(|(order, _, _)| *order);
+            brick_math::sort_by_key(&mut cells, |(order, _, _)| *order);
             cells.into_iter().flat_map(move |(_, key, bounds)| {
                 slab.cells[&key]
                     .iter()
@@ -2866,7 +2866,7 @@ impl Solid {
                 .copied()
                 .filter(|&(x, y)| near_row([x, y]))
                 .collect();
-            keys.sort_unstable_by_key(|&(x, y)| ([x, y][along] * sign, [x, y][across]));
+            brick_math::sort_by_key(&mut keys, |&(x, y)| ([x, y][along] * sign, [x, y][across]));
             return keys
                 .into_iter()
                 .any(|key| slab.cells[&key].iter().any(|&index| stops(index)));
@@ -2948,7 +2948,7 @@ impl Solid {
             }
         }
         let mut live: Vec<(i64, i64)> = live.into_iter().collect();
-        live.sort_unstable();
+        brick_math::sort(&mut live);
         live.into_iter().map(point).collect()
     }
 
@@ -2998,7 +2998,7 @@ impl Solid {
             };
         }
         let mut planes: Vec<Plane> = found.into_values().collect();
-        planes.sort_by(|p, q| {
+        brick_math::sort_by(&mut planes, |p, q| {
             (p.axis, p.outward as i8, p.at)
                 .partial_cmp(&(q.axis, q.outward as i8, q.at))
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -3031,6 +3031,7 @@ mod tests {
             color: 16,
             points: [[1.0, -1.0, FAR], [1.0, 1.0, FAR], [-1.0, 0.0, NEAR]],
             double_sided: true,
+            unclipped: false,
         };
         let solid = Solid::unpieced(&[steep], Vec::new());
         let probe = Probe {
@@ -3054,6 +3055,7 @@ mod tests {
                 [x, 5.0, z + 1.0],
             ],
             double_sided: true,
+            unclipped: false,
         };
         let solid = Solid::unpieced(
             &[
@@ -3092,6 +3094,7 @@ mod tests {
                 [x, 5.0, z + half],
             ],
             double_sided: true,
+            unclipped: false,
         }
     }
 
@@ -3219,11 +3222,13 @@ mod tests {
                 color: 16,
                 points: [low(a), low(b), high(b)],
                 double_sided: true,
+                unclipped: false,
             },
             Triangle {
                 color: 16,
                 points: [low(a), high(b), high(a)],
                 double_sided: true,
+                unclipped: false,
             },
         ]
     }
@@ -3286,6 +3291,7 @@ mod tests {
                 [310.0, 10.0, 300.0],
             ],
             double_sided: true,
+            unclipped: false,
         };
         let walls: Vec<Triangle> = [
             ring_of(128, &[16]),
@@ -3336,6 +3342,7 @@ mod tests {
             color: 16,
             points: points.map(|p| [p[0], y, p[1]]),
             double_sided: true,
+            unclipped: false,
         }
     }
 

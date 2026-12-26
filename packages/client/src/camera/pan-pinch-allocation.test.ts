@@ -40,6 +40,10 @@ const TRACKPAD_PINCH_IN = wheelAt(-TRACKPAD_PINCH_DELTA_PX, true);
 const TRACKPAD_PINCH_OUT = wheelAt(TRACKPAD_PINCH_DELTA_PX, true);
 const WHEEL_NOTCH_IN = wheelAt(-WHEEL_NOTCH_PX, false);
 const WHEEL_NOTCH_OUT = wheelAt(WHEEL_NOTCH_PX, false);
+const SHIFT_SCROLL_OUT: WheelInput = { ...WHEEL_NOTCH_OUT, shiftKey: true };
+const SHIFT_SCROLL_BACK: WheelInput = { ...WHEEL_NOTCH_IN, shiftKey: true };
+const ROOF = Float64Array.of(35.5, 240.5, -20.25);
+const ABOVE_THE_EYE = Float64Array.of(35.5, 100_000.5, -20.25);
 const OPEN_ENDS: ReadonlyArray<TrackEndMarker> = [
   { xLdu: 160, yLdu: 16, zLdu: 0, headingRadians: 0, kind: "open", widthLdu: TRACK_WIDTH_LDU },
   { xLdu: -160, yLdu: 16, zLdu: 0, headingRadians: Math.PI, kind: "open", widthLdu: null },
@@ -52,6 +56,7 @@ function wheelAt(deltaY: number, ctrlKey: boolean): WheelInput {
     deltaMode: 0,
     ctrlKey,
     altKey: false,
+    shiftKey: false,
     eventTimeMs: WHEEL_EVENT_TIME_MS,
     ndcX: PINCH_AT_NDC_X,
     ndcY: PINCH_AT_NDC_Y,
@@ -72,7 +77,7 @@ const BRICK: PartAsset = {
     groups: [{ ldrawColor: INHERIT_COLOR, indices: Uint32Array.of(0, 1, 2) }],
   },
   studPrimitiveIndex: new Uint8Array(0),
-  studColors: new Uint16Array(0),
+  studColors: new Uint32Array(0),
   studMatrices: new Float32Array(0),
   technic: null,
   rolling: null,
@@ -150,8 +155,22 @@ function cameraOverPlacedChunks() {
   camera.zoomBy(ZOOMED_OUT);
   const pans = (calls: number): void => {
     for (let call = 0; call < calls; call += 2) {
-      camera.pan(0, 0, PAN_TO_NDC, 0);
-      camera.pan(0, 0, PAN_BACK_NDC, 0);
+      camera.pan(0, 0, PAN_TO_NDC, 0, null);
+      camera.pan(0, 0, PAN_BACK_NDC, 0, null);
+    }
+  };
+  const pansGrabbing =
+    (surface: Float64Array) =>
+    (calls: number): void => {
+      for (let call = 0; call < calls; call += 2) {
+        camera.pan(0, 0, PAN_TO_NDC, 0, surface);
+        camera.pan(0, 0, PAN_BACK_NDC, 0, surface);
+      }
+    };
+  const shiftScrolls = (calls: number): void => {
+    for (let call = 0; call < calls; call += 2) {
+      camera.wheel(SHIFT_SCROLL_OUT, null);
+      camera.wheel(SHIFT_SCROLL_BACK, null);
     }
   };
   const pinches = (calls: number): void => {
@@ -184,7 +203,16 @@ function cameraOverPlacedChunks() {
       camera.frame(nowMs);
     }
   };
-  return { pans, pinches, trackpadPinches, wheelNotches, showPlan, tierChanges };
+  return {
+    pans,
+    pansGrabbing,
+    shiftScrolls,
+    pinches,
+    trackpadPinches,
+    wheelNotches,
+    showPlan,
+    tierChanges,
+  };
 }
 
 function windowsOf(gesture: (calls: number) => void): ReadonlyArray<HeapAllocation> {
@@ -215,6 +243,19 @@ it("pans and pinches the editor camera over placed chunks and open track ends, o
     pan: ALLOCATES_NOTHING,
     pinch: ALLOCATES_NOTHING,
     planPan: ALLOCATES_NOTHING,
+  });
+}, 120_000);
+
+it("drags a roof, drags a wall reaching above the eye, and pans on Shift and scroll, allocating nothing in either generation once warm, in every measured window, with inlining off", () => {
+  const { pansGrabbing, shiftScrolls } = cameraOverPlacedChunks();
+  const roof = windowsOf(pansGrabbing(ROOF));
+  const wall = windowsOf(pansGrabbing(ABOVE_THE_EYE));
+  const shiftScroll = windowsOf(shiftScrolls);
+
+  expect({ roof, wall, shiftScroll }).toEqual({
+    roof: ALLOCATES_NOTHING,
+    wall: ALLOCATES_NOTHING,
+    shiftScroll: ALLOCATES_NOTHING,
   });
 }, 120_000);
 

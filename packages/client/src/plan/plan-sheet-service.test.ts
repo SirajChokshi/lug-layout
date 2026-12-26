@@ -2,24 +2,37 @@ import {
   emptyFacts,
   FACT_NEVER_PRODUCED,
   FACT_UNVERIFIABLE_ELEMENTS,
+  LABEL_AT,
   NO_MEETINGS,
   OutlineEdges,
   PlanDelta,
+  TRACK_OPEN_END,
   TrackOutline,
+  type LduRect,
   type MmRect,
   type OutlineRing,
   type TrainClearanceGap,
 } from "@brr/domain";
 import { lduFromMm, pose16, STUD_LDU, zeta16 } from "@brr/math";
+import type { RpcPort } from "@brr/rpc";
 import { OUTLINE_UNITS_PER_LDU } from "@brr/schema/bundle";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import type { BillOfMaterials } from "../bom/bom-service.ts";
 import { mainThreadModules } from "../client.module.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
+import { bindTestLayoutLoader, loopbackLayout } from "../layout/layout-module.test-support.ts";
 import { EACH_TABLE_AREA, ROOM_AREA, type SheetArea } from "../sheets/sheet-areas.ts";
+import type { SheetContent } from "../sheets/sheet-document.ts";
 import { MAIN_PLAN_LAYERS } from "../sheets/sheet-sets.ts";
-import { BOM_SERVICE, PLAN_SERVICE, PLAN_SHEET_SERVICE } from "../tokens.ts";
+import {
+  BOM_SERVICE,
+  LAYOUT_DRIVE,
+  LAYOUT_LINK,
+  LAYOUT_WORKER,
+  PLAN_SERVICE,
+  PLAN_SHEET_SERVICE,
+} from "../tokens.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
 import type { IPlanSheetSource } from "./plan-sheet-service.ts";
 import type { SheetNote } from "./plan-sheet.ts";
@@ -36,7 +49,12 @@ function countedNothing(planId: string): Partial<BillOfMaterials> {
 
 const useTestEngine = await preloadedLayoutEngine();
 
-function hall(widthMm: number, depthMm: number) {
+interface HeldWorker {
+  holding: boolean;
+  readonly queued: Array<() => void>;
+}
+
+function hall(widthMm: number, depthMm: number, worker?: HeldWorker) {
   const container = new Container();
   container.load(
     ...mainThreadModules({
@@ -45,7 +63,27 @@ function hall(widthMm: number, depthMm: number) {
       startSimWorker: () => new MessageChannel().port1,
     }),
   );
-  useTestEngine(container);
+  if (worker) {
+    bindTestLayoutLoader(container);
+    const loopback = loopbackLayout();
+    container.rebind(LAYOUT_WORKER).toConstantValue((): RpcPort => {
+      const port = loopback.start();
+      return {
+        postMessage: (message, transfer) => port.postMessage(message, transfer),
+        addEventListener: (type, listener) =>
+          port.addEventListener(type, (event) => {
+            const held = { data: structuredClone(event.data) };
+            worker.queued.push(() => listener(held));
+            if (!worker.holding)
+              setImmediate(() => {
+                if (!worker.holding) for (const deliver of worker.queued.splice(0)) deliver();
+              });
+          }),
+        onFailure: () => undefined,
+      };
+    });
+    container.rebind(LAYOUT_DRIVE).toConstantValue(loopback.drive);
+  } else useTestEngine(container);
   const plans = container.get(PLAN_SERVICE);
   const planId = plans.createPlan({
     name: "Hall",
@@ -63,7 +101,12 @@ function hall(widthMm: number, depthMm: number) {
       throw new Error("a sheet keeps no library budget");
     },
   });
-  return { plans, planId, sheets: container.get(PLAN_SHEET_SERVICE) };
+  return {
+    plans,
+    planId,
+    sheets: container.get(PLAN_SHEET_SERVICE),
+    layout: container.get(LAYOUT_LINK),
+  };
 }
 
 type Hall = ReturnType<typeof hall>;
@@ -81,6 +124,7 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
       throw new Error("a sheet counts no placed parts");
     },
     worldName: () => "Show",
+    exportName: () => "Show",
     planSheetNotes: () => notes,
     planSheetShapes: () => ({
       partsOf: () => 1,
@@ -98,9 +142,10 @@ async function printed(
   { sheets, planId }: Hall,
   area: SheetArea,
   notes: ReadonlyArray<SheetNote> = [],
+  content: SheetContent = "placements",
 ): Promise<string> {
   const outcome = await sheets.download(sourceWith(notes), planId, {
-    selection: { name: "Main plan", content: "placements", area, layers: MAIN_PLAN_LAYERS },
+    selection: { name: "Main plan", content, area, layers: MAIN_PLAN_LAYERS },
     layout: { kind: "fit", paper: "a3", orientation: "auto" },
     format: "svg",
   });
@@ -259,6 +304,57 @@ it("lists a user's model standing across two tables on both tables' setup sheets
   ]);
 });
 
+function placeAcrossTwoTables({ plans, planId }: Hall): void {
+  const table = { z: 1000, width: 1600, depth: 800 };
+  plans.addTable(planId, { name: "Table 1", rect: { ...table, x: 1000 }, heightMm: 730 });
+  plans.addTable(planId, { name: "Table 2", rect: { ...table, x: 2600 }, heightMm: 730 });
+  const delta = new PlanDelta();
+  writeFullRebuild(
+    delta,
+    [
+      standingAcross(1, "my-bridge.ldr", 0, [-400, 380], [-400, 380]),
+      standingAcross(4, "my-spur.ldr", 600, [-400, 0], [-400, 169], -160),
+    ],
+    null,
+  );
+  plans.apply(delta);
+}
+
+it("prints every model and carried track across a table seam when the layout worker answers after the download starts", async () => {
+  const worker: HeldWorker = { holding: false, queued: [] };
+  const delayed = hall(10_000, 8000, worker);
+  await delayed.layout.start();
+  worker.holding = true;
+  placeAcrossTwoTables(delayed);
+
+  const downloading = printed(delayed, ROOM_AREA);
+  const state = { finished: false };
+  void downloading.finally(() => {
+    state.finished = true;
+  });
+  for (let round = 0; round < 20; round++) await new Promise((resolve) => setImmediate(resolve));
+  const finishedWhileHeld = state.finished;
+  worker.holding = false;
+  for (let round = 0; round < 200 && !state.finished; round++) {
+    for (const deliver of worker.queued.splice(0)) deliver();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const actual = textsIn(await downloading);
+  const text = actual.join(" ").replaceAll(/\s+/gu, " ");
+
+  expect({
+    finishedWhileHeld,
+    model: text.includes("my-bridge.ldr stands across the seam"),
+    track: text.includes("Track carried by 2 · my-spur.ldr stands across the seam"),
+    actual,
+  }).toEqual({
+    finishedWhileHeld: false,
+    model: true,
+    track: true,
+    actual: textsIn(await printed(delayed, ROOM_AREA)),
+  });
+});
+
 function textsIn(svg: string): string[] {
   return [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/gu)].map((match) => match[1] ?? "");
 }
@@ -286,6 +382,76 @@ function standingAt(
     meetings: NO_MEETINGS,
   };
 }
+
+function printedMatches(svg: string, pattern: RegExp): RegExpMatchArray | null {
+  return textsIn(svg).join(" ").replaceAll(/\s+/gu, " ").match(pattern);
+}
+
+function movedOnBothAxes(rect: LduRect, byLdu: number): LduRect {
+  return {
+    minX: rect.minX + byLdu,
+    minZ: rect.minZ + byLdu,
+    maxX: rect.maxX + byLdu,
+    maxZ: rect.maxZ + byLdu,
+  };
+}
+
+it("prints a table's and a track end's distances from the left and back walls, and the room's size, by the walls it draws: an L of two rooms away from the plan's corner prints them unchanged once a table dropped past its walls is put back", async () => {
+  const venue = hall(10_000, 8000);
+  const { plans, planId } = venue;
+  const rooms: ReadonlyArray<readonly [string, MmRect]> = [
+    ["Annex", { x: 5000, z: 3500, width: 3000, depth: 3000 }],
+    ["Main hall", { x: 1000, z: 500, width: 7000, depth: 3000 }],
+  ];
+  for (const [name, rect] of rooms) plans.addVenueItem(planId, "rooms", { name, rect });
+  const tableId = plans.addTable(planId, {
+    name: "Table 1",
+    rect: { x: 1400, z: 1300, width: 2400, depth: 1200 },
+    heightMm: 730,
+  });
+  const delta = new PlanDelta();
+  writeFullRebuild(delta, [], null);
+  const track = delta.writeTrackIssues();
+  const openEnd = track.add(TRACK_OPEN_END, "", "");
+  track.x[openEnd] = lduFromMm(2000);
+  track.z[openEnd] = lduFromMm(1700);
+  const owner = track.addOwner(openEnd, LABEL_AT, "my-siding.ldr", 0);
+  track.setOwnerBox(owner, Float64Array.of(4000, 0, 4090, 5000, 56, 4410), 0);
+  plans.apply(delta);
+  const byTheWalls = async () => {
+    const mainPlan = await printed(venue, ROOM_AREA);
+    const tablePlan = await printed(venue, ROOM_AREA, [], "tables");
+    const tableSheet = await printed(venue, EACH_TABLE_AREA);
+    return {
+      room: printedMatches(mainPlan, /Room [^·]+ · [\d.]+ × [\d.]+ cm/gu),
+      trackEnd: printedMatches(
+        mainPlan,
+        /[\d.]+ cm from the left wall, [\d.]+ cm from the back wall/gu,
+      ),
+      schedule: printedMatches(tablePlan, /[\d.]+, [\d.]+ cm/gu),
+      titleAndLabel: printedMatches(
+        tableSheet,
+        /from the left wall [^,]+, from the back wall [^c]+ cm/gu,
+      ),
+    };
+  };
+
+  const before = await byTheWalls();
+  const [table] = plans.regionView(planId).tables;
+  if (!table) throw new Error("the plan has no table");
+  plans.placeTable(planId, tableId, movedOnBothAxes(table.surface, -lduFromMm(2560)));
+  plans.placeTable(planId, tableId, table.surface);
+  const putBack = await byTheWalls();
+
+  const fromWalls = "from the left wall 50 studs · 40 cm, from the back wall 100 studs · 80 cm";
+  const byTheDrawnWalls = {
+    room: ["Room 875 × 750 studs · 700 × 600 cm"],
+    trackEnd: ["100 cm from the left wall, 120 cm from the back wall"],
+    schedule: ["40, 80 cm"],
+    titleAndLabel: [fromWalls, fromWalls],
+  };
+  expect({ before, putBack }).toEqual({ before: byTheDrawnWalls, putBack: byTheDrawnWalls });
+});
 
 function printedWithRailVehicles(railVehicles: number): string[] {
   const { plans, planId, sheets } = hall(4000, 3000);

@@ -1,4 +1,5 @@
 import {
+  CONFIRMATIONS,
   EDITOR,
   mainThreadModules,
   type EditorSnapshot,
@@ -9,6 +10,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { Container } from "inversify";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ConfirmationsContext } from "./confirm-dialog.tsx";
 import { WorldTitle } from "./world-title.tsx";
 
 const A_MINUTE_MS = 60_000;
@@ -56,7 +58,13 @@ it.each<[string, PictureStatus, boolean]>([
     savePicture: async () => null,
   };
 
-  render(createElement(WorldTitle, { editor, snapshot, showcase, narrow: false }));
+  render(
+    createElement(
+      ConfirmationsContext.Provider,
+      { value: container.get(CONFIRMATIONS) },
+      createElement(WorldTitle, { editor, snapshot, showcase, narrow: false }),
+    ),
+  );
   const atFirst = screen.queryByRole("status") !== null;
   act(() => vi.advanceTimersByTime(A_MINUTE_MS));
 

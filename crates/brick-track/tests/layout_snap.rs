@@ -4,8 +4,8 @@ use std::path::Path;
 use brick_layout::exact_pose::{COEFFICIENTS, HEADINGS};
 use brick_layout::units::STUD_SIXTEENTHS;
 use brick_layout::{
-    Connector, LatticePose, Layout, LayoutPlugin, LayoutPlugins, PlacementId, Pose, QuarterTurn,
-    SnapQuery,
+    Connector, LatticePose, Layout, LayoutPlugin, LayoutPlugins, OverQuery, PlacementId, Pose,
+    QuarterTurn, SnapQuery,
 };
 use brick_plugin::Registry;
 use brick_track::TrackLayout;
@@ -258,4 +258,47 @@ fn a_model_held_on_the_stud_lattice_meets_a_straight_s_end_only_at_a_quarter_tur
         ..held_at(0, 0, QuarterTurn::R0)
     });
     assert!(beside_the_curve.is_empty());
+}
+
+#[test]
+fn a_cursor_anywhere_over_a_held_curves_body_in_a_gap_finds_the_pose_that_joins_both_ends() {
+    let catalog = catalog();
+    let straight = ends_of(&catalog, STRAIGHT);
+    let curve = ends_of(&catalog, CURVE);
+    let mut layout = track_layout();
+    let before = attach(straight[1], curve[0]);
+    let after = attach(straight[0], curve[1]);
+    for (placement, pose) in [before, after].into_iter().enumerate() {
+        let laid = connectors(&layout, pose, &straight);
+        layout.place(PlacementId(placement as u32), &laid).unwrap();
+    }
+    let held = connectors(&layout, Pose::IDENTITY, &curve);
+    layout
+        .hold(layout.lattice("track").unwrap(), &held)
+        .unwrap();
+    let outline: Vec<f64> = [(-8.0, -4.0), (8.0, -4.0), (8.0, 6.0), (-8.0, 6.0)]
+        .iter()
+        .flat_map(|&(x, z)| [x * STUD as f64, z * STUD as f64])
+        .collect();
+    let lengths = [outline.len() as u32];
+    let body = brick_track::Body::new(&outline, &lengths).unwrap();
+    for anchor in [0, 1] {
+        for heading in [0, 4, 8, 12] {
+            let query = OverQuery {
+                cursor: Pose::new(studs_off(Pose::IDENTITY, 1, 1).position(), heading, 0),
+                anchor: Some(anchor),
+                reach: 40.0 * STUD as f64,
+            };
+            let top = layout.snap_over(&query, |[x, z]| body.covers(x, z))[0];
+            assert_eq!((top.pose, top.joins), (Pose::IDENTITY, 2));
+        }
+    }
+    let away = OverQuery {
+        cursor: studs_off(Pose::IDENTITY, 0, 30),
+        anchor: Some(0),
+        reach: 40.0 * STUD as f64,
+    };
+    assert!(layout
+        .snap_over(&away, |[x, z]| body.covers(x, z))
+        .is_empty());
 }

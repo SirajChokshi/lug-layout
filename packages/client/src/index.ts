@@ -28,7 +28,8 @@ export type { ILayoutMove, LayoutMoveState } from "./move/layout-move.ts";
 export { mainThreadModules, type MainThreadConfig } from "./client.module.ts";
 export type { DisplayStyle } from "./ground/table-ground.ts";
 export type { EngineModuleSource, EngineModuleSources } from "./engine/engine-modules.ts";
-export type { LayoutModuleStatus } from "./layout/layout-kernel-installer.ts";
+export type { LayoutModuleStatus } from "./layout/layout-module-installer.ts";
+export type { ILayoutDrive } from "./layout/layout-link.ts";
 export type { ModelCredit } from "./scene/viewer-scene.ts";
 export type { ICredits } from "./credits/credits-service.ts";
 export {
@@ -57,6 +58,12 @@ export type {
 } from "./catalog/placeable-catalog.ts";
 export { YOUR_MODELS, type LibraryShelf } from "./catalog/library-shelves.ts";
 export type {
+  ClubFolderFile,
+  ClubItem,
+  ClubLibraryView,
+  IClubLibrary,
+} from "./catalog/club-library.ts";
+export type {
   EditorStats,
   FrameLoopView,
   FrameMeasurement,
@@ -67,6 +74,7 @@ export type {
   EditAction,
   EditorCredits,
   EditorDump,
+  BuilderHoldings,
   EditorMode,
   EditorOptions,
   EditorSnapshot,
@@ -93,6 +101,7 @@ export type {
   RoadJoinView,
   RoadPlacementDump,
   RefusedClick,
+  ItemUse,
   ModuleUpdateView,
   ReplacedCopiesView,
   RoadSnapState,
@@ -113,6 +122,7 @@ export type {
   VehicleEnd,
   VehicleSelectionView,
 } from "./edit/editor.ts";
+export { LISTED_ROAD_ISSUES } from "./edit/editor.ts";
 export {
   ANY_SELECTION,
   type BoxRule,
@@ -145,6 +155,7 @@ export { replaceChoices } from "./edit/replace-choices.ts";
 export { fillGridText, OWN_SIZE_FILL_STUDS, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,
+  unusedVersionName,
   type ExportedWorld,
   type ModelFileInput,
   type SaveState,
@@ -193,6 +204,7 @@ export type { ISimClient } from "./sim/sim-client.ts";
 export type { RpcPort } from "@brr/rpc";
 export { CHUNK_LDU, MM_PER_STUD, STUD_LDU, ZETA16_ORDER, lduFromMm, mmFromLdu } from "@brr/math";
 export type { IUnderlayService, UnderlayPatch, UnderlayView } from "./underlay/underlay-service.ts";
+export { errorText } from "./edit/error-text.ts";
 export { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 export {
   NO_ROW,
@@ -204,6 +216,8 @@ export {
   placementKeyText,
   studPointText,
   roomOriginCentredOn,
+  mmRectFromWorld,
+  wallBounds,
   tableName,
   tableNeeds,
 } from "@brr/domain";
@@ -224,6 +238,7 @@ export {
   type PlanRenames,
   type PlanRowSegment,
   type TableInput,
+  type TablePatch,
   type TableTypeInput,
   type VenueInput,
 } from "./plan/plan-service.ts";
@@ -270,8 +285,13 @@ export type {
 } from "./contributors/builder-colours.ts";
 export {
   CONTRIBUTOR_COLORS,
+  EVENT_BUDGET,
+  eventBudget,
+  inventoryViews,
   type ContributorPatch,
   type IContributorRoster,
+  type InventoryFile,
+  type InventoryView,
 } from "./contributors/contributor-roster.ts";
 export {
   LAYER_KIND_LABELS,
@@ -397,6 +417,7 @@ export {
   NOTE_EDIT_SESSION,
   RUNNING_GEAR,
   BOM_SERVICE,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   CATALOG_SEARCH,
   CREDITS,
@@ -425,11 +446,13 @@ export {
   INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   SCALE_BAR,
   BUILDER_COLOURS,
   PLAN_TRACK_HEIGHTS,
   SHOWCASE,
   STARTER_WORLDS,
+  LAYOUT_LINK,
 } from "./tokens.ts";
 export { playing } from "./play/train-play.ts";
 export { PLAY_CAMERA_MODES, type PlayCameraMode } from "./play/play-camera.ts";
@@ -442,17 +465,18 @@ export type {
   ShowcaseSnapshot,
 } from "./showcase/showcase.ts";
 export { showcaseDrag, type ShowcaseDrag } from "./showcase/showcase-drag.ts";
-export type {
-  ITrainPlay,
-  PlayMissing,
-  PlayAutopilot,
-  PlaySnapshot,
-  PlayStationView,
-  PlayStatus,
-  PlaySwitchView,
-  PlayTrainView,
-  PlayRouteView,
-  PlayRouteLines,
+export {
+  trainName,
+  type ITrainPlay,
+  type PlayMissing,
+  type PlayAutopilot,
+  type PlaySnapshot,
+  type PlayStationView,
+  type PlayStatus,
+  type PlaySwitchView,
+  type PlayTrainView,
+  type PlayRouteView,
+  type PlayRouteLines,
 } from "./play/train-play.ts";
 export type {
   IStarterWorlds,
@@ -595,6 +619,7 @@ export {
   type OutcomeSurface,
   type ReportedOutcome,
 } from "./outcomes/outcome-channel.ts";
+export type { ConfirmRequest, IConfirmations } from "./outcomes/confirmations.ts";
 export {
   actionLabel,
   outcomeText,
@@ -619,6 +644,7 @@ export { TRACK_REASON, type TrackReasonCode } from "./edit/track-reasons.ts";
 export {
   canvasKey,
   heldModelJoin,
+  roadsMeet,
   type CanvasCue,
   type CanvasKeyEntry,
   type CanvasKeyGroup,
@@ -627,6 +653,8 @@ export { noFitText } from "./edit/track-drag.ts";
 export type { TallestTrain } from "./trains/tallest-train.ts";
 export {
   TOO_STEEP,
+  noExactJoinText,
+  refusedLayerText,
   libraryPieceEndText,
   lowClearanceText,
   selectionFilterText,
@@ -641,6 +669,7 @@ export {
 } from "./commands/tool-hints.ts";
 export type {
   CommandResult,
+  GroupResult,
   ItemResult,
   PaletteResult,
   PlacedResult,
@@ -734,6 +763,7 @@ export type {
   IPaletteSearch,
   PaletteColors,
   PaletteRow,
+  PalettePartShelf,
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,
@@ -771,11 +801,18 @@ export type {
   ToBuyFolds,
   UnloadedLine,
 } from "./bom/bom-service.ts";
+export { leftOutKey } from "./bom/bom-service.ts";
 export { UNCOUNTED_WHY_TEXT, colourLabel, partLabel } from "./bom/part-labels.ts";
 export { broughtTableCount } from "./bom/brought-tables.ts";
 export { memberSheetsHtml, type MemberSheet } from "./bom/member-sheet.ts";
-export { SHOPPING_SECTION_LABEL } from "./bom/shopping-list.ts";
-export type { ShoppingGroup, ShoppingList, ShoppingSection } from "./bom/shopping-list.ts";
+export { SHOPPING_SECTION_LABEL, TRACK_KIND_LABEL } from "./bom/shopping-list.ts";
+export type {
+  ShoppingGroup,
+  ShoppingList,
+  ShoppingSection,
+  TrackKindCount,
+  TrackNeeded,
+} from "./bom/shopping-list.ts";
 export type { IOwnedParts, OwnedPartsView, TextFile } from "./bom/owned-parts-service.ts";
 export type {
   BomLine,

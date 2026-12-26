@@ -188,3 +188,38 @@ it("draws while the pointer keeps moving", async () => {
     timeout: 500,
   });
 });
+
+it("draws a hotbar slot's picture before library rows still waiting, also when the library asked for it first, and leaves the rest in their order", async () => {
+  const waiting: Array<() => void> = [];
+  vi.stubGlobal("requestIdleCallback", (draw: () => void) => {
+    waiting.push(draw);
+    return waiting.length;
+  });
+  const [depot = ""] = SHOWN_AFTER_EACH_REMOUNT;
+  const { thumbnails, renderer } = paletteOf([WALL, GATE, SHED, depot], () => null);
+  thumbnails.request(WALL);
+  thumbnails.request(GATE);
+  thumbnails.request(SHED);
+  await settled();
+  waiting.shift()?.();
+  await settled();
+  const whileWaiting = [...thumbnails.snapshot().urls.keys()];
+
+  thumbnails.request(SHED, true);
+  thumbnails.request(depot, true);
+  await settled();
+  while (waiting.length > 0) {
+    waiting.shift()?.();
+    await settled();
+  }
+
+  expect({
+    whileWaiting,
+    drawn: [...thumbnails.snapshot().urls.keys()],
+    drawings: renderer.drawings,
+  }).toEqual({
+    whileWaiting: [WALL],
+    drawn: [WALL, SHED, depot, GATE],
+    drawings: 4,
+  });
+});

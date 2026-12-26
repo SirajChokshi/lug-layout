@@ -1,6 +1,8 @@
 import {
   SMART_TRACK_DOES,
   TOO_STEEP,
+  noExactJoinText,
+  refusedLayerText,
   colorDisplayName,
   commandSpec,
   heightText,
@@ -30,6 +32,7 @@ import { CrossingSummary } from "./crossing-summary.tsx";
 import { Icon } from "./icons/icon.tsx";
 import { InspectorSection } from "./inspector-section.tsx";
 import { shortcutText } from "./keys.tsx";
+import { radioTabIndex, stepRadio } from "./radio-keys.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 const LISTED_GAPS = 8;
@@ -73,7 +76,9 @@ function closureText(drag: TrackDragView): string {
     case "exact":
       return "joins the open end exactly";
     case "impossible":
-      return "no exact join exists with any run of these track pieces: release lays nothing";
+      return drag.fitMiss.length === 0
+        ? "no exact join exists with any run of these track pieces: release lays nothing"
+        : `${noExactJoinText(drag.fitMiss)}; release lays nothing`;
     case "blocked":
       if (drag.noFit !== null) return `${noFitText(drag.noFit)}: release lays nothing`;
       if (drag.withheld) return `${joinBlockText(drag.blocked)}: ${releaseOf(drag)}`;
@@ -193,7 +198,9 @@ function commitText(track: TrackView): string {
     case "laid":
       return laidText(track);
     case "refused-impossible":
-      return "refused: no exact join exists";
+      return track.lastFitMiss.length === 0
+        ? "refused: no exact join exists"
+        : `refused: ${noExactJoinText(track.lastFitMiss)}`;
     case "refused-blocked":
       return track.lastBlock
         ? `refused: every exact join ${reasonText(track.lastBlock)}`
@@ -205,7 +212,7 @@ function commitText(track: TrackView): string {
     case "refused-changed":
       return "refused: the layout changed while the run's piers were being built";
     case "refused-layer":
-      return "refused: the active layer is locked or hidden";
+      return `refused: ${refusedLayerText(track.lastBlock)}`;
     case "refused-piers":
       return "refused: the run's piers can't be built";
     case "switch-straight":
@@ -438,8 +445,9 @@ function TrackBrushRow({
         role="radiogroup"
         aria-label="Draw with"
         aria-describedby={undrawable.length > 0 ? noteId : undefined}
+        onKeyDown={stepRadio}
       >
-        {drawable.map((choice) => (
+        {drawable.map((choice, index) => (
           <button
             key={choice.brush}
             type="button"
@@ -447,6 +455,7 @@ function TrackBrushRow({
             className="track-brush"
             data-brush={choice.brush}
             aria-checked={choice.active}
+            tabIndex={radioTabIndex(choice.active, active?.tool == null, index)}
             disabled={snapshot.readOnly}
             title={brushTitle(choice)}
             onClick={() => editor.chooseTrackBrush(choice.brush)}

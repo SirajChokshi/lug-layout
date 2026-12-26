@@ -1,17 +1,17 @@
-import { MateReport, type LatticePose, type ModelConnectors, type OverlapHit } from "@brr/domain";
-import { CORE_REMEDY, SIXTEENTHS_OF_A_TURN, type Reason, type Remedy } from "@brr/schema/outcome";
-import { PLATE_LDU } from "@brr/math";
-import type { FrozenTechnic } from "../connect/frozen-technic.ts";
-import type { PartBoxes } from "../connect/part-boxes.ts";
-import type { FrozenVolumes } from "../connect/placeable-volumes.ts";
-import type { StudSolids } from "../connect/stud-solids.ts";
+import type { IPlacementSearch } from "../layout/layout-placement-search.ts";
 import {
-  SETTLED_AT_ONCE,
   placementChoice,
-  type IPlacementSearch,
+  type LatticePose,
+  MateReport,
+  type ModelConnectors,
+  type OverlapHit,
+  type PlacementBody,
   type PlacementChoice,
   type PlacementWindow,
-} from "../connect/placement-search.ts";
+  SETTLED_AT_ONCE,
+} from "@brr/domain";
+import { CORE_REMEDY, SIXTEENTHS_OF_A_TURN, type Reason, type Remedy } from "@brr/schema/outcome";
+import { PLATE_LDU } from "@brr/math";
 import { CursorPick, RESTS_ON_TABLE_Y_PLATES } from "../edit/cursor-pick.ts";
 import type { Placeable } from "../edit/placeable.ts";
 import {
@@ -29,15 +29,10 @@ import {
   type TrackMixed,
 } from "../edit/placement-hover.ts";
 import { hitReason, type Unsupported } from "../edit/placement-hover-view.ts";
+import { isLayoutPending } from "../layout/layout-link.ts";
 import { searchWindow, type GestureInput } from "./gesture-input.ts";
 
-export interface Connected {
-  readonly model: ModelConnectors;
-  readonly volumes: FrozenVolumes;
-  readonly boxes: PartBoxes;
-  readonly technic: FrozenTechnic;
-  readonly studs: StudSolids;
-}
+export type Connected = PlacementBody;
 
 export interface HeldItem {
   readonly kind: "item";
@@ -63,6 +58,7 @@ export interface LiftOffer {
   readonly withheld: Reason | null;
   readonly refills: number;
   readonly waits: boolean;
+  readonly clear: boolean;
 }
 
 export interface GroupVerdict<Group> {
@@ -100,7 +96,7 @@ export interface PlacementHost<Group> {
   ): ReadonlyArray<HoverMateCount>;
   slantedJoints(held: Connected, pose: LatticePose): number;
   bridgeCounts(connected: Connected, pose: LatticePose): ReadonlyArray<HoverBridgeCount>;
-  refusalHit(overlap: OverlapHit): HoverRefusalHit | null;
+  refusalHit(overlap: OverlapHit, held: Placeable): HoverRefusalHit | null;
   liftable(overlap: OverlapHit): boolean;
   heldPoseRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
   unseatableRefusal(placeable: Placeable, pose: LatticePose): Reason | null;
@@ -140,12 +136,13 @@ export interface PlacementHost<Group> {
   carryGroup(subject: MovedGroup | null): void;
   groupBridges(subject: MovedGroup, group: Group): ReadonlyArray<HoverBridgeCount>;
   withoutLaid<T>(pieces: ReadonlySet<number>, during: () => T): T;
+  liftBase(placeable: Placeable): number;
   neighbourhood(): AssistNeighbourhood;
   showGhost(pose: LatticePose): void;
 }
 
-export type QueryPhase = "idle" | "held" | "held-due" | "turn-next" | "turn";
-export type QuerySlice = "pointer" | "frame" | "between" | "commit";
+export type QueryPhase = "idle" | "aiming" | "held" | "held-due" | "turn-next" | "turn";
+export type QuerySlice = "pointer" | "frame" | "between" | "commit" | "click";
 export type QueryFrameOutcome = "quiet" | "published" | "restart";
 type HeldStage = "provisional" | "held" | "final";
 type TurnMates = Pick<PlacementHover, "turnMates" | "turnJoints" | "turnRot">;
@@ -247,6 +244,7 @@ function sliceDeadlineMs(slice: QuerySlice, startedMs: number): number {
     case "frame":
       return frameSliceDeadlineMs(startedMs);
     case "commit":
+    case "click":
       return Number.POSITIVE_INFINITY;
     default: {
       const unhandled: never = slice;
@@ -274,6 +272,9 @@ function atCursor(cursor: CursorPick, pose: LatticePose): boolean {
 
 export class PlacementQuery<Group> {
   private phase: QueryPhase = "idle";
+  private publishedInSlice = false;
+  private provisionalDue = false;
+  private provisionalAtMs = 0;
   private ticket = SETTLED_AT_ONCE;
   private subject: PlacementSubject | null = null;
   private readonly window = new CursorPick();
@@ -292,6 +293,7 @@ export class PlacementQuery<Group> {
   private revision = -1;
   private shown: PlacementHover | null = null;
   private shownGroup: Group | null = null;
+  private groupFinal = false;
   private shownReason: Reason | null = null;
   private shownShapesWait = false;
   private shownYPlates = RESTS_ON_TABLE_Y_PLATES;
@@ -326,6 +328,18 @@ export class PlacementQuery<Group> {
     return !this.idle();
   }
 
+  get awaitsPublish(): boolean {
+    return this.phase === "aiming" || this.phase === "held" || this.phase === "held-due";
+  }
+
+  get groupSettled(): boolean {
+    return this.shownGroup !== null && this.groupFinal;
+  }
+
+  get awaitsFirstPublish(): boolean {
+    return this.provisionalDue && this.awaitsPublish && this.shown !== null;
+  }
+
   get snapTurn(): number | null {
     const shown = this.shown;
     return shown !== null && shown.turnSettled && shown.turnBlocksSnap ? this.snapRot : null;
@@ -354,38 +368,99 @@ export class PlacementQuery<Group> {
       return;
     }
     this.drop();
+    this.groupFinal = false;
+    if (this.search.deferred()) {
+      this.forgotten = true;
+      this.shownReason = null;
+    }
     this.pick.copy(window);
     this.subject = subject;
-    this.phase = "held";
-    this.ticket = this.begin(subject, this.choice);
+    this.phase = "aiming";
     this.cell.keep(subject, window, this.search);
     this.revision = this.search.revision();
     this.sliceSinceFrame = true;
-    if (!this.continue(startedMs, "pointer")) this.publish(subject, "provisional");
+    this.provisionalDue = true;
+    this.provisionalAtMs = startedMs + SLICE_MS;
+    this.resume(startedMs, "pointer");
   }
 
   frame(startMs: number): QueryFrameOutcome {
     const sliced = this.sliceSinceFrame;
     this.sliceSinceFrame = false;
     if (sliced || this.idle()) return "quiet";
-    if (this.continue(startMs, "frame")) return "published";
+    if (this.resume(startMs, "frame")) return "published";
     return this.idle() ? "restart" : "quiet";
   }
 
   between(startMs: number): QueryFrameOutcome {
     if (this.idle()) return "quiet";
-    if (this.continue(startMs, "between")) return "published";
+    if (this.resume(startMs, "between")) return "published";
     return this.idle() ? "restart" : "quiet";
   }
 
   commit(): void {
-    this.continue(performance.now(), "commit");
+    const { subject } = this;
+    const seeking = this.phase === "aiming" || this.phase === "held" || this.phase === "held-due";
+    const now = performance.now();
+    if (this.resume(now, "commit")) return;
+    if (!seeking || subject === null || !this.idle()) return;
+    this.subject = subject;
+    this.phase = "aiming";
+    this.cell.keep(subject, this.pick, this.search);
+    this.revision = this.search.revision();
+    this.resume(now, "commit");
+  }
+
+  private resume(startedMs: number, slice: QuerySlice): boolean {
+    const subject = this.subject;
+    if (!subject) return false;
+    this.publishedInSlice = false;
+    try {
+      if (this.phase === "aiming") {
+        const ticket = this.begin(subject, this.choice);
+        this.ticket = ticket;
+        this.phase = "held";
+      }
+      const published = this.continue(startedMs, slice);
+      if (published || !this.provisionalDue || this.phase !== "held") return published;
+      if (this.ticket !== SETTLED_AT_ONCE && this.search.deferred()) return false;
+      if (!this.provisionalShows(slice)) return false;
+      this.publish(subject, "provisional");
+      this.provisionalDue = false;
+      return false;
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+      return this.publishedInSlice;
+    }
+  }
+
+  private provisionalShows(slice: QuerySlice): boolean {
+    if (slice === "frame" || slice === "commit") return true;
+    return performance.now() >= this.provisionalAtMs;
+  }
+
+  commitWithTurns(): void {
+    this.resume(performance.now(), "click");
   }
 
   cancel(): void {
     this.drop();
     this.shown = null;
     this.shownGroup = null;
+    this.groupFinal = false;
+    this.shownReason = null;
+  }
+
+  get unanswered(): boolean {
+    return this.forgotten || (this.searching && this.shown === null);
+  }
+
+  private forgotten = false;
+
+  forget(): void {
+    this.forgotten = true;
+    this.drop();
+    this.cell.forget();
     this.shownReason = null;
   }
 
@@ -394,6 +469,7 @@ export class PlacementQuery<Group> {
     this.cell.forget();
     this.shown = null;
     this.shownGroup = null;
+    this.groupFinal = false;
   }
 
   private idle(): boolean {
@@ -414,9 +490,20 @@ export class PlacementQuery<Group> {
   }
 
   private begin(subject: PlacementSubject, out: ReturnType<typeof placementChoice>): number {
-    return this.withoutWithheld(subject, () =>
-      this.search.begin(subject.connected, this.pick, RESTS_ON_TABLE_Y_PLATES, null, out),
+    const item = subject.kind === "item";
+    this.search.planHover(
+      subject.connected,
+      item ? this.host.liftBase(subject.placeable) : 0,
+      item,
+      item,
     );
+    try {
+      return this.withoutWithheld(subject, () =>
+        this.search.begin(subject.connected, this.pick, RESTS_ON_TABLE_Y_PLATES, null, out),
+      );
+    } finally {
+      this.search.planHover(null, 0, false, false);
+    }
   }
 
   private continue(startedMs: number, slice: QuerySlice): boolean {
@@ -436,13 +523,14 @@ export class PlacementQuery<Group> {
     }
     if (this.phase === "held-due") {
       if (this.search.revision() !== this.revision) {
+        if (this.shown !== null && this.shown.settled) this.forgotten = false;
         this.drop();
         this.cell.forget();
         return false;
       }
       if (subject.kind === "group") {
-        this.drop();
         this.publish(subject, "final");
+        this.drop();
         return true;
       }
       if (this.choice.accepted && this.choice.votes > 0) {
@@ -460,10 +548,11 @@ export class PlacementQuery<Group> {
     if (slice === "commit") return published;
     if (this.phase === "turn-next") {
       if (performance.now() >= deadline) return published;
-      this.phase = "turn";
       this.pick.turns = EVERY_TURN;
       this.pick.firstTurn = NEXT_TURN;
-      this.ticket = this.begin(subject, this.turnChoice);
+      const ticket = this.begin(subject, this.turnChoice);
+      this.ticket = ticket;
+      this.phase = "turn";
     }
     if (!this.advance(subject, deadline)) return published;
     this.settleTurn();
@@ -476,17 +565,17 @@ export class PlacementQuery<Group> {
     const turned = this.turnChoice;
     this.snapRot = turned.rot;
     const held = this.shown;
-    this.drop();
-    if (!held || !connected || !subject) return;
+    if (!held || !connected || !subject) {
+      this.drop();
+      return;
+    }
     const turnFits = subject.kind === "item" && this.turnFits(subject.placeable, held);
     const turnBlocksSnap = turnFits && turned.votes > 0;
+    const mates = turnBlocksSnap ? this.turnMates(connected) : NO_TURN_MATES;
+    this.drop();
     if (turnFits && !turnBlocksSnap && !held.accepted) this.offerTurn();
-    this.shown = {
-      ...held,
-      turnBlocksSnap,
-      ...(turnBlocksSnap ? this.turnMates(connected) : NO_TURN_MATES),
-      turnSettled: true,
-    };
+    this.shown = { ...held, turnBlocksSnap, ...mates, turnSettled: true };
+    this.forgotten = false;
   }
 
   private turnFits(placeable: Placeable, held: PlacementHover): boolean {
@@ -522,6 +611,7 @@ export class PlacementQuery<Group> {
         return true;
       case "stale":
         this.ticket = SETTLED_AT_ONCE;
+        if (this.phase === "turn" && this.shown !== null) this.forgotten = false;
         this.drop();
         this.cell.forget();
         return false;
@@ -537,6 +627,7 @@ export class PlacementQuery<Group> {
     this.ticket = SETTLED_AT_ONCE;
     this.phase = "idle";
     this.subject = null;
+    this.provisionalDue = false;
   }
 
   private turnMates(connected: Connected): TurnMates {
@@ -557,15 +648,16 @@ export class PlacementQuery<Group> {
     switch (subject.kind) {
       case "item":
         this.publishItem(subject, stage);
-        return;
+        break;
       case "group":
         this.publishGroup(subject, stage);
-        return;
+        break;
       default: {
         const unhandled: never = subject;
         throw new Error(`unhandled placement subject ${String(unhandled)}`);
       }
     }
+    this.publishedInSlice = true;
   }
 
   private publishItem(subject: HeldItem, stage: HeldStage): void {
@@ -596,8 +688,9 @@ export class PlacementQuery<Group> {
         : null;
     const lifts = offer?.lifts ?? NO_LIFTS;
     const lifting = lifts.length > 0;
-    const hit = choice.accepted || lifting ? null : this.host.refusalHit(choice.overlap);
-    const shownPose = offer && lifting ? offer.pose : chosen;
+    const fits = lifting || offer?.clear === true;
+    const hit = choice.accepted || fits ? null : this.host.refusalHit(choice.overlap, placeable);
+    const shownPose = offer && fits ? offer.pose : chosen;
     const offered = {
       x: shownPose.x,
       z: shownPose.z,
@@ -613,14 +706,14 @@ export class PlacementQuery<Group> {
     kept.connectorJoints = this.mates.jointCount - offeredTrack.trackJoins;
     kept.trackJoins = choice.accepted && offeredBlocked === null ? offeredTrack.trackJoins : 0;
     const joining =
-      lifting ||
+      fits ||
       stage === "provisional" ||
       mode !== "assist" ||
       kept.trackJoins >= offeredTrack.trackEnds
         ? null
         : this.host.trackJoinPose(placeable, connected, this.pick, offered.yPlates, kept);
     const inserted =
-      joining || lifting || stage === "provisional"
+      joining || fits || stage === "provisional"
         ? null
         : this.host.modelInsertion(placeable, connected, this.pick, offered.yPlates);
     const pose = joining ?? inserted?.pose ?? offered;
@@ -638,12 +731,12 @@ export class PlacementQuery<Group> {
     const levelled =
       joining || inserted
         ? null
-        : hit === null || lifting
+        : hit === null || fits
           ? this.host.levelRefusal(placeable, pose)
           : null;
     const blocked = joining ? null : inserted ? inserted.refusal : (offeredBlocked ?? levelled);
     const seam = this.host.seam(connected, pose, null);
-    const shapesWait = (joining === null && offeredWaits) || (lifting && offer?.waits === true);
+    const shapesWait = (joining === null && offeredWaits) || (fits && offer?.waits === true);
     this.shownShapesWait = shapesWait;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = null;
@@ -652,8 +745,8 @@ export class PlacementQuery<Group> {
       accepted:
         joining !== null ||
         (inserted !== null && inserted.refusal === null) ||
-        (inserted === null && (lifting || choice.accepted) && blocked === null),
-      hit: joining || inserted || lifting || blocked !== null ? null : hit,
+        (inserted === null && (fits || choice.accepted) && blocked === null),
+      hit: joining || inserted || fits || blocked !== null ? null : hit,
       mates,
       joints,
       bridges: this.host.bridgeCounts(connected, pose),
@@ -677,13 +770,14 @@ export class PlacementQuery<Group> {
       ...(track.trackJoins > 0 ? this.host.mixedRails(placeable, pose) : null),
     };
     this.shown = shown;
+    this.forgotten = false;
     const unseated =
-      joining || lifting || inserted || choice.accepted || joints > 0
+      joining || fits || inserted || choice.accepted || joints > 0
         ? null
         : (this.host.unseatableRefusal(placeable, pose) ??
           this.host.unseatableRefusal(placeable, this.pick));
     this.shownReason =
-      joining || (lifting && blocked === null)
+      joining || (fits && blocked === null)
         ? null
         : inserted
           ? inserted.refusal
@@ -719,6 +813,8 @@ export class PlacementQuery<Group> {
     this.shownShapesWait = verdict.waits;
     this.shownYPlates = pose.yPlates;
     this.shownGroup = verdict.group;
+    this.groupFinal = stage !== "provisional";
+    this.forgotten = false;
     this.shown = {
       pose,
       accepted: verdict.refusal === null,

@@ -11,6 +11,7 @@ import { useEffect } from "react";
 import { carriesFiles } from "./model-files.ts";
 import { carriesPaletteItem } from "./palette-drag.ts";
 import { LAYOUT_ID } from "./skip-links.tsx";
+import { tabStops } from "./tab-stops.ts";
 
 const INPUT_ROLES: Readonly<Record<string, ControlRole>> = {
   checkbox: "toggle",
@@ -40,7 +41,7 @@ const ARIA_ROLES: Readonly<Record<string, ControlRole>> = {
 
 const DIALOG = '[role="dialog"], [role="alertdialog"], dialog';
 
-function isTyping(target: EventTarget | null): boolean {
+export function isTyping(target: EventTarget | null): boolean {
   if (target instanceof HTMLInputElement) return INPUT_ROLES[target.type] === undefined;
   if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
   return target instanceof HTMLElement && target.isContentEditable;
@@ -48,7 +49,12 @@ function isTyping(target: EventTarget | null): boolean {
 
 function controlRole(element: Element): ControlRole | null {
   const aria = element.getAttribute("role");
-  if (aria !== null) return ARIA_ROLES[aria] ?? null;
+  if (aria !== null) {
+    const role = ARIA_ROLES[aria] ?? null;
+    if (!(element instanceof HTMLButtonElement)) return role;
+    if (role === "radio") return "radio-button";
+    return role === "toggle" ? "button" : role;
+  }
   if (element instanceof HTMLInputElement) return INPUT_ROLES[element.type] ?? null;
   if (element instanceof HTMLButtonElement || element.tagName === "SUMMARY") return "button";
   if (element instanceof HTMLAnchorElement && element.hasAttribute("href")) return "link";
@@ -131,6 +137,15 @@ class FocusOrigins {
   }
 }
 
+function pressFocus(event: KeyboardEvent, origins: FocusOrigins): KeyFocus {
+  const { target } = event;
+  const origin = origins.of(target);
+  if (target instanceof HTMLSelectElement && (event.ctrlKey || event.metaKey)) {
+    return { kind: "control", role: "button", origin, inDialog: target.closest(DIALOG) !== null };
+  }
+  return keyFocus(target, origin);
+}
+
 function keyPress(event: KeyboardEvent, origins: FocusOrigins): KeyPress {
   return {
     key: event.key,
@@ -141,7 +156,7 @@ function keyPress(event: KeyboardEvent, origins: FocusOrigins): KeyPress {
     repeat: event.repeat,
     composing: event.isComposing,
     timeStampMs: event.timeStamp,
-    focus: keyFocus(event.target, origins.of(event.target)),
+    focus: pressFocus(event, origins),
   };
 }
 
@@ -455,6 +470,21 @@ class EditHandoff {
   }
 }
 
+export function keepFocusNear(pressed: HTMLElement, within: string): void {
+  if (focusedByPointer(pressed)) return;
+  const homes: HTMLElement[] = [];
+  for (let home = pressed.parentElement; home !== null; home = home.parentElement) {
+    if (!home.classList.contains("inspector-section-body")) homes.push(home);
+    if (home.matches(within)) break;
+  }
+  setTimeout(() => {
+    if (document.activeElement !== document.body) return;
+    const stop = homes.flatMap((home) => (home.isConnected ? tabStops(home) : []))[0];
+    if (stop === undefined) focusLayout();
+    else stop.focus();
+  }, 0);
+}
+
 function returnToLayoutAfter(field: EventTarget | null): void {
   setTimeout(() => {
     if (document.activeElement === field) focusLayout();
@@ -485,9 +515,91 @@ function payLayoutFocus(): void {
   focused();
 }
 
+let cancelFieldRestore: (() => void) | null = null;
+
+function commitFocusedField(): void {
+  cancelFieldRestore?.();
+  const field = document.activeElement;
+  if (
+    (!(field instanceof HTMLInputElement) && !(field instanceof HTMLTextAreaElement)) ||
+    !isTyping(field)
+  )
+    return;
+  let start = field.selectionStart;
+  let end = field.selectionEnd;
+  let direction = field.selectionDirection;
+  const path: Array<{ readonly parent: Element; readonly index: number }> = [];
+  for (let node: Element = field; node.parentElement !== null; node = node.parentElement) {
+    path.push({
+      parent: node.parentElement,
+      index: Array.from(node.parentElement.children).indexOf(node),
+    });
+  }
+  const restore = (target: HTMLInputElement | HTMLTextAreaElement): void => {
+    target.focus({ preventScroll: true });
+    if (start !== null && end !== null) {
+      target.setSelectionRange(start, end, direction ?? "none");
+    }
+  };
+  field.blur();
+  if (field.isConnected && document.activeElement === document.body) restore(field);
+  const stop = (): void => {
+    observer.disconnect();
+    document.removeEventListener("focusin", moved, true);
+    document.removeEventListener("pointerdown", stop, true);
+    document.removeEventListener("select", rememberSelection, true);
+    field.removeEventListener("keyup", rememberSelection);
+    if (cancelFieldRestore === stop) cancelFieldRestore = null;
+  };
+  const rememberSelection = (): void => {
+    if (field.isConnected && document.activeElement === field) {
+      start = field.selectionStart;
+      end = field.selectionEnd;
+      direction = field.selectionDirection;
+    }
+  };
+  const moved = (event: FocusEvent): void => {
+    if (event.target !== field) stop();
+  };
+  const restoreReplacement = (): void => {
+    if (field.isConnected) return;
+    if (document.activeElement !== document.body) {
+      stop();
+      return;
+    }
+    const surviving = path.findIndex(({ parent }) => parent.isConnected);
+    if (surviving < 0) return;
+    let replacement: Element | undefined = path[surviving]?.parent;
+    for (let i = surviving; i >= 0; i--) {
+      const index = path[i]?.index;
+      replacement = index === undefined ? undefined : replacement?.children[index];
+    }
+    if (
+      (replacement instanceof HTMLInputElement || replacement instanceof HTMLTextAreaElement) &&
+      replacement.tagName === field.tagName &&
+      replacement.className === field.className &&
+      isTyping(replacement)
+    ) {
+      stop();
+      restore(replacement);
+    } else if (replacement instanceof HTMLButtonElement) {
+      stop();
+      replacement.focus({ preventScroll: true });
+    }
+  };
+  const observer = new MutationObserver(restoreReplacement);
+  observer.observe(document.body, { childList: true, subtree: true });
+  document.addEventListener("focusin", moved, true);
+  document.addEventListener("pointerdown", stop, true);
+  document.addEventListener("select", rememberSelection, true);
+  field.addEventListener("keyup", rememberSelection);
+  cancelFieldRestore = stop;
+  restoreReplacement();
+}
+
 export function useEditorInput(input: IInputController, shell: InputShell): void {
   useEffect(() => {
-    input.setShell(shell);
+    input.setShell({ ...shell, commitFocusedField });
     return () => input.setShell(null);
   }, [input, shell]);
   useEffect(() => {

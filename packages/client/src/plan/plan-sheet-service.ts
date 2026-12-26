@@ -6,6 +6,7 @@ import {
   regionOriginZ,
   rectsOverlap,
   studPointText,
+  wallBounds,
   type LduRect,
   type OutlineRing,
   type PlanIssue,
@@ -80,6 +81,7 @@ export interface IPlanSheetSource extends IBomSource {
   planSheetShapes(): PlanSheetShapes;
   planSheetNotes(): ReadonlyArray<SheetNote>;
   worldName(): string;
+  exportName(): string;
 }
 
 export type SheetDownload =
@@ -167,7 +169,7 @@ function onSheetNames(
 
 function sheetProblems(
   issues: ReadonlyArray<PlanIssue>,
-  numberOf: ReadonlyMap<string, number>,
+  placementOf: ReadonlyMap<string, SheetPlacement>,
   sheetNameOf: ReadonlyMap<string, SheetName>,
   room: LduRect,
 ): ReadonlyArray<SheetProblem> {
@@ -176,9 +178,7 @@ function sheetProblems(
     .map((issue) => ({
       severity: issue.severity,
       message: onSheetNames(issue, sheetNameOf, room),
-      numbers: [
-        ...new Set(issue.placements.flatMap((key) => numberOf.get(placementKeyText(key)) ?? [])),
-      ],
+      placements: issue.placements.flatMap((key) => placementOf.get(placementKeyText(key)) ?? []),
     }));
 }
 
@@ -186,7 +186,7 @@ function shortfallProblems(shortfalls: ReadonlyArray<string>): ReadonlyArray<She
   return shortfalls.map((shortfall) => ({
     severity: "warning",
     message: `Tables owned: ${shortfall}`,
-    numbers: [],
+    placements: [],
   }));
 }
 
@@ -284,7 +284,7 @@ export class PlanSheetService implements IPlanSheetService {
     const refused = request.format === "pdf" ? pdfPageProblems(document.pages, null) : [];
     if (refused.length > 0) return { ok: false, refused };
     await this.nextTask();
-    const base = sheetFileBase(source.worldName(), sheet.name, request.selection.name, layout);
+    const base = sheetFileBase(source.exportName(), sheet.name, request.selection.name, layout);
     return { ok: true, file: await this.writer(request.format).write(document, base) };
   }
 
@@ -322,7 +322,7 @@ export class PlanSheetService implements IPlanSheetService {
     };
     const file = await this.writer(format).write(
       document,
-      sheetSetFileBase(source.worldName(), sheet.name),
+      sheetSetFileBase(source.exportName(), sheet.name),
     );
     return { ok: true, file };
   }
@@ -350,7 +350,7 @@ export class PlanSheetService implements IPlanSheetService {
     const partsList = this.checked(planId)
       ? await this.boms.billOfMaterials(source, { kind: "plan", planId })
       : null;
-    return this.sheetOf(source, planId, partsList);
+    return this.plans.settle(() => this.sheetOf(source, planId, partsList));
   }
 
   private sheetOf(
@@ -362,6 +362,7 @@ export class PlanSheetService implements IPlanSheetService {
     const region = plans.plans().find((plan) => plan.id === planId);
     if (!region) throw new Error(`no plan ${planId}`);
     const view = plans.regionView(planId);
+    const walls = wallBounds(region);
     const shapes = source.planSheetShapes();
     const issues = this.issuesToPrint(planId);
     const unchecked = issues.find((issue) => issue.rule === "unchecked")?.message ?? null;
@@ -392,21 +393,21 @@ export class PlanSheetService implements IPlanSheetService {
         };
       }),
     );
-    const numberOf = new Map<string, number>();
+    const placementOf = new Map<string, SheetPlacement>();
     const sheetNameOf = new Map<string, SheetName>();
+    const underRows = plans.tablesUnder(planId, listed);
     listed.forEach((row, i) => {
       const segment = rows.segmentOf(row);
       const id = rows.sourceOf(row);
       const number = numbers[i] ?? i + 1;
       const name = nameOf(shapes, rows, row);
-      numberOf.set(placementKeyText(rows.keyOf(row)), number);
       sheetNameOf.set(placementKeyText(rows.keyOf(row)), {
         label: rows.labelOf(row),
         onSheet: `${number} · ${name}`,
       });
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
-      const tablesUnder = plans.tablesUnder(planId, row);
-      placements.push({
+      const tablesUnder = underRows[i] ?? [];
+      const placement: SheetPlacement = {
         number,
         name,
         label: rows.labelOf(row),
@@ -417,7 +418,9 @@ export class PlanSheetService implements IPlanSheetService {
         colours,
         issue: marked.get(placementKeyText(rows.keyOf(row))) ?? null,
         ...(tablesUnder.length > 1 ? { acrossTables: tablesUnder } : {}),
-      });
+      };
+      placements.push(placement);
+      placementOf.set(placementKeyText(rows.keyOf(row)), placement);
       if (segment === "model" && colours.length === 0) roadway.push(...shapes.roadwayOf(id));
     });
     const shortfalls = shortTableTypes(region, plans.tableTypes()).map(tableShortText);
@@ -426,7 +429,7 @@ export class PlanSheetService implements IPlanSheetService {
       event: sheetEvent(this.events.event()),
       originX: regionOriginX(region),
       originZ: regionOriginZ(region),
-      room: view.room,
+      room: walls,
       rooms: region.footprint.rooms.map(({ rect }) => mmRectInWorld(region, rect)),
       tables: view.tables.map((table) => this.sheetTable(region, table)),
       obstacles: region.footprint.obstacles.map(({ name, rect, kind }) => ({
@@ -445,7 +448,7 @@ export class PlanSheetService implements IPlanSheetService {
       notes: source.planSheetNotes(),
       partsList: partsList === null ? null : sheetPartsList(planId, partsList),
       verdict: this.verdictOf(planId, unchecked, plans.issues(planId).length - issues.length, [
-        ...sheetProblems(issues, numberOf, sheetNameOf, view.room),
+        ...sheetProblems(issues, placementOf, sheetNameOf, walls),
         ...shortfallProblems(shortfalls),
       ]),
       tableShortfalls: shortfalls,

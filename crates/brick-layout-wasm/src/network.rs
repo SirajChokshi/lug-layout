@@ -220,6 +220,10 @@ pub struct Insert {
     pub frame: u32,
     pub y_plates: i32,
     pub words: usize,
+    pub x: i32,
+    pub z: i32,
+    pub rot: u32,
+    pub owned: bool,
 }
 
 impl State {
@@ -231,10 +235,24 @@ impl State {
     }
 
     pub fn network_insert(&mut self, insert: Insert) -> i32 {
-        let Some((owner, piece, ends)) = self.words.get(..insert.words).and_then(piece_ends_of)
+        let Some((mut owner, piece, ends)) = self.words.get(..insert.words).and_then(piece_ends_of)
         else {
             return BAD_NETWORK_STAGING;
         };
+        if insert.owned {
+            let Some(turn) = brick_layout::QuarterTurn::from_index(insert.rot as u8) else {
+                return BAD_NETWORK_STAGING;
+            };
+            let Some(frame) = lug_engine::track::network::lattice_frame(LatticePose::new(
+                insert.x,
+                insert.z,
+                insert.y_plates,
+                turn,
+            )) else {
+                return BAD_NETWORK_STAGING;
+            };
+            owner = frame;
+        }
         let network = &mut self.network;
         network.piece_ends.clear();
         network.piece_ends.extend(
@@ -551,6 +569,39 @@ pub extern "C" fn brr_layout_network_insert(
             frame,
             y_plates,
             words,
+            x: 0,
+            z: 0,
+            rot: 0,
+            owned: false,
+        })
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_network_insert_owned(
+    owner: u32,
+    piece: u32,
+    instance: u32,
+    frame: u32,
+    y_plates: i32,
+    words: usize,
+    x: i32,
+    z: i32,
+    rot: u32,
+) -> i32 {
+    STATE.with_borrow_mut(|state| {
+        state.network_insert(Insert {
+            owner,
+            piece,
+            instance,
+            frame,
+            y_plates,
+            x,
+            z,
+            rot,
+            owned: true,
+            words,
         })
     })
 }
@@ -742,6 +793,10 @@ mod tests {
             frame: 0,
             y_plates: 0,
             words,
+            x: 0,
+            z: 0,
+            rot: 0,
+            owned: false,
         })
     }
 

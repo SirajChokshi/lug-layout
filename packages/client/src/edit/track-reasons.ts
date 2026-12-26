@@ -1,5 +1,5 @@
 import type { Reason } from "@brr/schema/outcome";
-import type { REASON } from "../outcomes/outcome-codes.ts";
+import type { LayerReasonCode, REASON } from "../outcomes/outcome-codes.ts";
 
 export const TRACK_REASON = {
   crossesPiece: "brick-track:crosses-piece",
@@ -25,6 +25,25 @@ export const TRACK_REASON = {
   fitLeft: "brick-track:fit-left",
   fitNearer: "brick-track:fit-nearer",
   fitFurther: "brick-track:fit-further",
+  strokeAhead: "brick-track:stroke-ahead",
+  strokeBehind: "brick-track:stroke-behind",
+  strokeLeft: "brick-track:stroke-left",
+  strokeRight: "brick-track:stroke-right",
+  strokeApart: "brick-track:stroke-apart",
+  strokeHigher: "brick-track:stroke-higher",
+  strokeLower: "brick-track:stroke-lower",
+  strokeTurned: "brick-track:stroke-turned",
+  strokeQuarter: "brick-track:stroke-quarter",
+  strokeReach: "brick-track:stroke-reach",
+  strokeStart: "brick-track:stroke-start",
+  moduleAhead: "brick-track:module-ahead",
+  moduleBehind: "brick-track:module-behind",
+  moduleLeft: "brick-track:module-left",
+  moduleRight: "brick-track:module-right",
+  moduleHigher: "brick-track:module-higher",
+  moduleLower: "brick-track:module-lower",
+  moduleTurned: "brick-track:module-turned",
+  moduleUnreachable: "brick-track:module-unreachable",
 } as const;
 
 export type TrackReasonCode = (typeof TRACK_REASON)[keyof typeof TRACK_REASON];
@@ -34,5 +53,5 @@ export const TRACK_REMEDY = {
 } as const;
 
 export type TrackBlock = Reason & {
-  readonly code: TrackReasonCode | typeof REASON.trackLocked;
+  readonly code: TrackReasonCode | typeof REASON.trackLocked | LayerReasonCode;
 };

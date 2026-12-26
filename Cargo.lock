@@ -52,6 +52,7 @@ dependencies = [
  "brick-layout-wasm",
  "brick-ldraw",
  "brick-math",
+ "brick-pins",
  "brick-solid",
  "lug-engine",
  "schemars",

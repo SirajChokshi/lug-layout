@@ -59,10 +59,6 @@ pub fn greater(a: &ExactRational, b: &ExactRational) -> ExactRational {
     }
 }
 
-fn integer(value: i64) -> ExactRational {
-    ExactRational::integer(value)
-}
-
 pub fn plan_sub(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
     PlanPoint {
         x: a.x.sub(&b.x),
@@ -175,7 +171,7 @@ fn crossing_interval(
 
 pub fn merged_intervals(intervals: &[Interval]) -> Vec<Interval> {
     let mut sorted: Vec<&Interval> = intervals.iter().collect();
-    sorted.sort_by(|a, b| a.from.compare(&b.from));
+    brick_math::sort_by(&mut sorted, |a, b| a.from.compare(&b.from));
     let mut merged: Vec<Interval> = Vec::new();
     for interval in sorted {
         match merged.last_mut() {
@@ -208,10 +204,10 @@ pub fn scan_line_along(
     face_extremes: &[PlanPoint; 2],
 ) -> ScanLine {
     let normal = PlanPoint {
-        x: integer(0).sub(&direction.z),
+        x: direction.z.neg(),
         z: direction.x.clone(),
     };
-    let inward = integer(SCAN_INWARD_LDU);
+    let inward = ExactRational::integer(SCAN_INWARD_LDU);
     let centre = PlanPoint {
         x: start.x.add(&direction.x.mul(&inward)),
         z: start.z.add(&direction.z.mul(&inward)),
@@ -283,7 +279,7 @@ pub fn level_scans_from_top(flat: &[&FlatPolygon], line: &ScanLine) -> Vec<Level
         .filter_map(|polygon| scan_intervals(&polygon.outline, line).map(|i| (*polygon, i)))
         .collect();
     let mut levels: Vec<&Exact> = crossed.iter().map(|(polygon, _)| &polygon.y).collect();
-    levels.sort_by(|a, b| a.compare(b));
+    brick_math::sort_by(&mut levels, |a, b| a.compare(b));
     levels.dedup_by(|a, b| a.compare(b) == Ordering::Equal);
     levels
         .into_iter()
@@ -467,7 +463,7 @@ pub fn rail_section(heads: &RailHeads, line: &ScanLine) -> Option<RailSection> {
         .flat_map(|level| level.intervals)
         .collect();
     let [near, far] = outermost_pair(&merged_intervals(&intervals))?;
-    let two = integer(2);
+    let two = ExactRational::integer(2);
     let middle = |interval: &Interval| {
         interval
             .from

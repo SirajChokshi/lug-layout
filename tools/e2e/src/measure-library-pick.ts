@@ -275,11 +275,13 @@ async function pick(
   round: number,
   first: boolean,
 ): Promise<PickResult> {
-  const requested = page.locator(`.palette-ranked [data-library-item="${part}@${requestedColor}"]`);
-  const swatch =
-    (await requested.count()) > 0
-      ? requested
-      : page.locator(`.palette-ranked [data-library-item^="${part}@"]`).first();
+  const row = page.locator(`.palette-ranked [data-library-part="${part}"]`);
+  const well = row.locator(".part-color .color-choice-button");
+  if ((await well.count()) > 0) await well.click();
+  const offered = row.locator("[data-library-item]");
+  await offered.first().waitFor();
+  const requested = row.locator(`[data-library-item="${part}@${requestedColor}"]`);
+  const swatch = (await requested.count()) > 0 ? requested : offered.first();
   const color = Number(((await swatch.getAttribute("data-library-item")) ?? "").split("@")[1]);
   await swatch.scrollIntoViewIfNeeded();
   const canvas = await page.locator(".editor canvas").first().boundingBox();

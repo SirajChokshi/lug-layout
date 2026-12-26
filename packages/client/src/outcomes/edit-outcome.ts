@@ -8,6 +8,7 @@ import {
   type GroupAction,
   type LayerAction,
   type PlacementHandle,
+  type PlacementRef,
   type TaggedPose,
   type TrackPieceAt,
 } from "@brr/domain";
@@ -17,9 +18,12 @@ import type { OutcomeAction } from "./outcome-text.ts";
 
 export interface EditSubjectNames {
   placement(refId: number): string;
+  isLoosePart(refId: number): boolean;
   train(pose: ConsistPose): string;
   trainId(handle: ConsistHandle): string;
 }
+
+export type JoiningPins = Pick<WeakSet<PlacementRef>, "has">;
 
 export function placementSubjectId(handle: PlacementHandle): string {
   return `${handle.chunkKey}:${handle.slot}:${handle.generation}`;
@@ -27,6 +31,15 @@ export function placementSubjectId(handle: PlacementHandle): string {
 
 export function placementSubject(handle: PlacementHandle, name: string): Subject {
   return { kind: SUBJECT.placement, id: placementSubjectId(handle), name };
+}
+
+function placedSubject(
+  handle: PlacementHandle,
+  pose: TaggedPose,
+  names: EditSubjectNames,
+): Subject {
+  const subject = placementSubject(handle, placementName(pose, names));
+  return names.isLoosePart(pose.refId) ? { ...subject, kind: SUBJECT.loosePart } : subject;
 }
 
 function pieceSubject({ index }: TrackPieceAt): Subject {
@@ -43,10 +56,35 @@ function keptPlacementChange(kind: EditKind, subject: Subject): Change {
     : { kind: "moved", subject };
 }
 
-function placementChanges(edit: AppliedEdit, names: EditSubjectNames, out: Change[]): void {
+function pinsAdded(
+  edit: AppliedEdit,
+  names: EditSubjectNames,
+  joiningPins: JoiningPins,
+): ReadonlyArray<Subject> {
+  if (edit.step === "undo") return [];
+  return edit.changes.flatMap(({ placement, from, to, added }) =>
+    joiningPins.has(placement) && !from && to && added
+      ? [placementSubject(added, placementName(to, names))]
+      : [],
+  );
+}
+
+function groupsOneModelWithItsPins(edit: AppliedEdit, pins: number): boolean {
+  const [group = null] = edit.groups?.groups ?? [];
+  if (pins === 0 || group === null) return false;
+  return edit.changes.filter(({ to }) => to?.group === group).length === pins + 1;
+}
+
+function placementChanges(
+  edit: AppliedEdit,
+  names: EditSubjectNames,
+  pins: ReadonlySet<string>,
+  out: Change[],
+): void {
   for (const { from, to, added, removed } of edit.changes) {
-    const before = from && removed ? placementSubject(removed, placementName(from, names)) : null;
-    const after = to && added ? placementSubject(added, placementName(to, names)) : null;
+    if (!from && added && pins.has(placementSubjectId(added))) continue;
+    const before = from && removed ? placedSubject(removed, from, names) : null;
+    const after = to && added ? placedSubject(added, to, names) : null;
     if (before && after) {
       out.push(
         from?.refId === to?.refId
@@ -124,7 +162,7 @@ const GROUP_CHANGES: Readonly<
   label: { code: CHANGE.labelled, named: "after" },
 };
 
-function documentChanges(edit: AppliedEdit, out: Change[]): void {
+function documentChanges(edit: AppliedEdit, pins: number, out: Change[]): void {
   if (edit.plan) out.push({ kind: "extension", code: CHANGE.planEdited, subjects: [] });
   if (edit.notes) out.push({ kind: "extension", code: CHANGE.notesEdited, subjects: [] });
   if (edit.event) out.push({ kind: "extension", code: CHANGE.eventEdited, subjects: [] });
@@ -140,7 +178,7 @@ function documentChanges(edit: AppliedEdit, out: Change[]): void {
     };
     out.push({ kind: "extension", code: CHANGE.layerEdited, subjects: [layer] });
   }
-  if (edit.groups) {
+  if (edit.groups && !groupsOneModelWithItsPins(edit, pins)) {
     const { code, named } = GROUP_CHANGES[edit.groups.action];
     const groups = edit.groups[named];
     out.push({
@@ -154,17 +192,30 @@ function documentChanges(edit: AppliedEdit, out: Change[]): void {
   }
 }
 
-export function layoutChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
+export function layoutChanges(
+  edit: AppliedEdit,
+  names: EditSubjectNames,
+  joiningPins: JoiningPins,
+): Change[] {
   const changes: Change[] = [];
-  placementChanges(edit, names, changes);
+  const pins = pinsAdded(edit, names, joiningPins);
+  placementChanges(edit, names, new Set(pins.map(({ id }) => id)), changes);
   trainChanges(edit, names, changes);
   trackChanges(edit, changes);
   return changes;
 }
 
-export function editChanges(edit: AppliedEdit, names: EditSubjectNames): Change[] {
-  const changes = layoutChanges(edit, names);
-  documentChanges(edit, changes);
+export function editChanges(
+  edit: AppliedEdit,
+  names: EditSubjectNames,
+  joiningPins: JoiningPins,
+): Change[] {
+  const changes = layoutChanges(edit, names, joiningPins);
+  const pins = pinsAdded(edit, names, joiningPins);
+  documentChanges(edit, pins.length, changes);
+  if (pins.length > 0) {
+    changes.push({ kind: "extension", code: CHANGE.pinned, subjects: [...pins] });
+  }
   return changes;
 }
 
@@ -223,6 +274,12 @@ export function editAction(summary: EditSummary): OutcomeAction {
       return {
         name: "Throw",
         done: "Threw",
+        object: counted(summary.switches.length, "switch", "switches"),
+      };
+    case "swap-switch":
+      return {
+        name: "Swap the hand of",
+        done: "Swapped the hand of",
         object: counted(summary.switches.length, "switch", "switches"),
       };
     case "plan":

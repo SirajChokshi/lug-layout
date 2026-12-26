@@ -50,6 +50,7 @@ import {
   CONNECTOR_TABLES,
   EDITOR,
   HOTBAR,
+  LAYER_SERVICE,
   LIBRARY_FILTER_STORE,
   LIBRARY_PART_INDEX_SOURCE,
   LIBRARY_PART_PLACER,
@@ -87,14 +88,13 @@ import type {
   RollingDiagnosticsRows,
   StudioSource,
 } from "@brr/import";
-import type { BundleLod } from "@brr/schema/bundle";
+import type { AssembledFileText, ChosenFileText, BundleLod } from "@brr/schema/bundle";
 import {
   declareOutsideParts,
-  declarePinnedSetParts,
   InThreadModelImporter,
   pinnedMirror,
 } from "../import/in-thread-importer.test-support.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig } from "../layout/layout-module.test-support.ts";
 
 const TRACK_ITEM_ID = trackToolId("ldraw:74746");
 
@@ -378,7 +378,7 @@ async function startEditor(configure: (container: Container) => void = () => {})
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(fetcher);
@@ -507,6 +507,10 @@ class UnreachableWorkerImporter implements IModelImporter {
     throw new Error(WORKER_UNREACHABLE);
   }
 
+  async assemblePartFiles(): Promise<ReadonlyArray<AssembledFileText>> {
+    throw new Error(WORKER_UNREACHABLE);
+  }
+
   async layoutParts(): Promise<ReadonlyArray<LayoutPart>> {
     throw new Error(WORKER_UNREACHABLE);
   }
@@ -539,9 +543,19 @@ class CountingImporter implements IModelImporter {
 
   constructor(private readonly importer: IModelImporter) {}
 
-  importText(name: string, text: string, lod?: BundleLod): Promise<ImportResult> {
+  importText(
+    name: string,
+    text: string,
+    ...rest: [
+      lod?: BundleLod,
+      onPlaced?: Parameters<IModelImporter["importText"]>[3],
+      onProgress?: Parameters<IModelImporter["importText"]>[4],
+      onBundleParts?: Parameters<IModelImporter["importText"]>[5],
+      sourceSha256?: string,
+    ]
+  ): Promise<ImportResult> {
     this.files.push({ name, text });
-    return this.importer.importText(name, text, lod);
+    return this.importer.importText(name, text, ...rest);
   }
 
   importStudio(name: string, bytes: Uint8Array): Promise<ImportResult> {
@@ -561,8 +575,18 @@ class CountingImporter implements IModelImporter {
     return this.importer.rollingDiagnostics([]);
   }
 
-  layoutParts(name: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.importer.layoutParts(name, text);
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.importer.assemblePartFiles(files);
+  }
+
+  layoutParts(
+    name: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    return this.importer.layoutParts(name, text, sourceSha256);
   }
 
   layoutFrames(pieces: Parameters<IModelImporter["layoutFrames"]>[0]) {
@@ -2106,7 +2130,7 @@ describe("parts library", () => {
     });
   }, 120_000);
 
-  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once", async () => {
+  it("builds the parts index while the editor is idle once its catalog is listed, so the first search in the library and in Find lists parts at once, a misspelt one included", async () => {
     const { container } = await startEditor();
     const idle = idleOnCue();
     const library = container.get(PALETTE_SEARCH);
@@ -2116,6 +2140,9 @@ describe("parts library", () => {
       await vi.waitUntil(() => idle.waiting() > 0 || index.built() !== null, PARTS_INDEX_WAIT);
       idle.give();
     }
+
+    library.setQuery("windsceren");
+    expect(libraryIds(library)).not.toEqual([]);
 
     library.setQuery("3470");
     find.search("3470");
@@ -2218,7 +2245,7 @@ describe("parts library", () => {
       slots: hotbar.snapshot().slots.map(({ item, pick }) => [item, pick]),
     }).toEqual({
       again: held,
-      label: "3001 Brick 2 x 4, Red",
+      label: "3001 Brick 2 × 4, Red",
       listed: false,
       slots: [
         [`ldraw:${BRICK_2_X_4}@${RED}`, held],
@@ -2294,7 +2321,6 @@ async function pinnedSetFile(
   );
   const model = palette.models.find((entry) => `omr:${entry.name}` === set);
   if (!model) throw new Error(`the palette pins no ${set}`);
-  declarePinnedSetParts(model.name);
   return { source: model.source, bytes: await readFile(new URL(model.file, PINNED_OMR)) };
 }
 
@@ -2365,7 +2391,7 @@ describe("assemblies from a set", () => {
     });
   }, 120_000);
 
-  it("refuses a set's assembly whose file breaks off mid-download, says why and frees the list, and picks it once the file arrives whole", async () => {
+  it("says a set's assembly couldn't load, as a failure that passes, when its file breaks off mid-download, frees the list, and picks it once the file arrives whole", async () => {
     const { container } = await startEditor((loading) => {
       loading
         .rebind(MODEL_IMPORTER)
@@ -2399,7 +2425,14 @@ describe("assemblies from a set", () => {
 
     expect({ brokenOff, refused, placed, after: placer.view() }).toEqual({
       brokenOff: false,
-      refused: { pending: null, refused: { item: minifig.item, reason: "connection reset" } },
+      refused: {
+        pending: null,
+        refused: {
+          item: minifig.item,
+          reason: "its LDraw file couldn't be downloaded: connection reset",
+          transient: true,
+        },
+      },
       placed: true,
       after: { pending: null, refused: null },
     });
@@ -2487,6 +2520,8 @@ function foundKeys(search: ICommandPaletteSearch, query: string): ReadonlyArray<
           return `assembly:${result.assembly.title}`;
         case "placed":
           return `placed:${result.label}`;
+        case "group":
+          return `group:${result.name}, ${result.pieces} pieces`;
         case "command":
           return `command:${result.spec.id}`;
         default: {
@@ -2524,6 +2559,96 @@ describe("one search for the library and Find", () => {
       noModel: { library: "set:10219-1", find: "set:10219-1" },
       assembly: "assembly:2150 - station with platform",
     });
+  }, 120_000);
+
+  it("corrects a misspelt search, and lists what comes closest when no row has every word, the same in the library and in Find, where a command's name is searched as typed", async () => {
+    const { container } = await startEditor();
+    const library = container.get(PALETTE_SEARCH);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const searched = async (query: string) => {
+      library.setQuery(query);
+      find.search(query);
+      await vi.waitFor(() => {
+        expect(library.snapshot().library?.status).toBe("ready");
+        expect(library.snapshot().omrSets?.status).toBe("ready");
+        expect(foundKeys(find, query)).not.toEqual([]);
+      }, FINISHED);
+      const { ranked, closest, counts } = library.snapshot();
+      const found = find.snapshot().find(query, () => true);
+      return {
+        library: { matching: ranked[0]?.key, closest: closest[0]?.key, count: counts.get("all") },
+        find: { first: foundKeys(find, query)[0], closest: found[0]?.closest === true },
+      };
+    };
+
+    const misspelt = await searched("emerlad nigth");
+    const spelt = await searched("emerald night");
+    const tooMuch = await searched("emerald night steam engine by lego");
+    await searched("redo");
+
+    expect(foundKeys(find, "redo")).toEqual(["command:redo"]);
+    expect(spelt.library.matching).toBe("set:10194-1");
+    expect(misspelt.library.matching).toBe("set:10194-1");
+    expect(misspelt.find).toEqual({ first: "set:10194-1", closest: false });
+    expect(tooMuch).toEqual({
+      library: { matching: undefined, closest: "set:10194-1", count: 0 },
+      find: { first: "set:10194-1", closest: true },
+    });
+  }, 120_000);
+
+  it("corrects a misspelt part in Find from the parts list alone when the set list can't be read, asking for the set list no more than once a search", async () => {
+    let asked = 0;
+    const { container } = await startEditor((bound) => {
+      bound.rebind(ASSET_FETCHER).toConstantValue(
+        new RefusingFetcher((path) => {
+          if (!path.includes("/omr-sets.")) return false;
+          asked++;
+          return true;
+        }),
+      );
+    });
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const sets = container.get(COMMAND_OMR_SET_SEARCH);
+    let published = 0;
+    sets.subscribe(() => published++);
+    find.search("windsceren");
+    await vi.waitFor(() => {
+      expect(foundParts(find, "windsceren")).not.toEqual([]);
+      expect(sets.view().status).toBe("unavailable");
+    }, FINISHED);
+    const settled = { asked, published };
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setTimeout(resolve, 5));
+
+    expect({ asked, published }).toEqual(settled);
+    expect(asked).toBeLessThanOrEqual(2);
+  }, 120_000);
+
+  it("lists on a tab only the closest matches that tab holds, of the chosen theme on Sets, and none on Favourites", async () => {
+    const { container } = await startEditor();
+    const search = container.get(PALETTE_SEARCH);
+    search.setQuery("emerald night brick");
+    await vi.waitFor(() => {
+      expect(search.snapshot().library?.status).toBe("ready");
+      expect(search.snapshot().omrSets?.status).toBe("ready");
+    }, FINISHED);
+    const closestOn = (tab: PaletteTab) => {
+      search.setTab(tab);
+      return new Set(search.snapshot().closest.map((row) => row.kind));
+    };
+
+    expect({
+      all: closestOn("all").has("set"),
+      sets: [...closestOn("sets")],
+      parts: closestOn("parts").has("set"),
+      favorites: closestOn("favorites").size,
+    }).toEqual({ all: true, sets: ["set"], parts: false, favorites: 0 });
+
+    search.setTab("sets");
+    search.setQuery("chief knight");
+    search.setSetFilter({ modelledOnly: false, theme: ["Castle"] });
+    const { ranked, closest } = search.snapshot();
+    expect(ranked).toEqual([]);
+    expect([...new Set(closest.map((row) => themeOf(row)?.[0]))]).toEqual(["Castle"]);
   }, 120_000);
 
   it("loads the parts and the sets as Find opens, before anything is typed, and never lists a set with no model first for a word that isn't its number", async () => {
@@ -2603,25 +2728,114 @@ describe("one search for the library and Find", () => {
         .rebind(MODEL_IMPORTER)
         .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
     });
-    const bytes = await myWagons();
-    expect(await editor.importModelFile({ name: MY_WAGONS_FILE, bytes })).toBe(true);
-    const wagons = editor.snapshot().modelImport?.item ?? "";
-    await chosen(editor, wagons);
+    const bytes = await readFile(
+      new URL("../../../import/test-data/my-goods-shed.ldr", import.meta.url),
+    );
+    expect(await editor.importModelFile({ name: "my-goods-shed.ldr", bytes })).toBe(true);
+    const model = editor.snapshot().modelImport?.item ?? "";
+    await chosen(editor, model);
     const drag = container.get(PALETTE_DRAG);
     backend.aim(0, 0);
-    drag.start(wagons);
+    drag.start(model);
     drag.drop(0, 0, 0);
     drag.end();
-    await vi.waitFor(() => expect(placedItems(editor)).toEqual([wagons]));
+    await vi.waitFor(() => expect(placedItems(editor)).toEqual([model]));
     editor.chooseItem(null);
-    const [copy] = editor.placedCopies(new Set([wagons]));
-    if (copy === undefined) throw new Error("the wagons weren't placed");
+    const [copy] = editor.placedCopies(new Set([model]));
+    if (copy === undefined) throw new Error("the model wasn't placed");
     editor.selectPlacements([copy.key]);
     editor.labelSelection({ name: "Harbour freight" }, 0);
 
     expect(foundKeys(container.get(COMMAND_PALETTE_SEARCH), "harbour")).toEqual([
       expect.stringMatching(/^placed:Harbour freight at stud /u),
     ]);
+  }, 120_000);
+
+  it("finds a group of a user's own model and a baseplate by the name given to the group, selects all of it, and lists it under no earlier name, nor once it is ungrouped or on a hidden layer", async () => {
+    const { container, editor, backend } = await startEditor((loading) => {
+      loading
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(new InThreadModelImporter(loading.get(PART_BUNDLE_LOADER)));
+    });
+    const bytes = await readFile(
+      new URL("../../../import/test-data/my-goods-shed.ldr", import.meta.url),
+    );
+    expect(await editor.importModelFile({ name: "my-goods-shed.ldr", bytes })).toBe(true);
+    const model = editor.snapshot().modelImport?.item ?? "";
+    const drag = container.get(PALETTE_DRAG);
+    const drop = async (item: string, x: number): Promise<void> => {
+      await chosen(editor, item);
+      backend.aim(x, 0);
+      drag.start(item);
+      drag.drop(0, 0, 0);
+      drag.end();
+      await vi.waitFor(() => expect(placedItems(editor)).toContain(item));
+    };
+    await drop(model, 0);
+    await drop(GREEN_BASEPLATE, 2560);
+    editor.chooseItem(null);
+    const find = container.get(COMMAND_PALETTE_SEARCH);
+    const layers = container.get(LAYER_SERVICE);
+    const groups = (query: string): ReadonlyArray<string> =>
+      foundKeys(find, query).filter((key) => key.startsWith("group:"));
+    const yard = "group:Anna's yard, 2 pieces";
+
+    editor.selectAll();
+    editor.groupSelection(0);
+    const asMade = groups("group");
+    editor.labelSelection({ name: "Anna's yard" }, 0);
+    const named = groups("anna");
+    editor.labelSelection({ name: "Station module" }, 0);
+    const renamed = { old: groups("yard"), now: groups("station mod") };
+    editor.undo(0);
+    const renameUndone = { old: groups("yard"), now: groups("station mod") };
+    editor.selectAll();
+    editor.ungroupSelection(0);
+    const ungrouped = groups("yard");
+    editor.undo(0);
+    const regrouped = groups("yard");
+    editor.selectPlacements([]);
+    const row = find
+      .snapshot()
+      .find("yard", () => true)
+      .find((result) => result.kind === "group");
+    if (row?.kind !== "group") throw new Error("the group isn't listed");
+    editor.selectPlacements([row.key]);
+    const chosenGroup = {
+      groups: editor.snapshot().selection?.groups,
+      members: editor.snapshot().selection?.members.length,
+    };
+    layers.setVisible(layers.activeLayer(), false);
+    const hidden = groups("yard");
+    layers.setVisible(layers.activeLayer(), true);
+    editor.selectAll();
+    editor.deleteSelection(0);
+    const deleted = groups("yard");
+    editor.undo(0);
+
+    expect({
+      asMade,
+      named,
+      renamed,
+      renameUndone,
+      ungrouped,
+      regrouped,
+      chosenGroup,
+      hidden,
+      deleted,
+      restored: groups("yard"),
+    }).toEqual({
+      asMade: [],
+      named: [yard],
+      renamed: { old: [], now: ["group:Station module, 2 pieces"] },
+      renameUndone: { old: [yard], now: [] },
+      ungrouped: [],
+      regrouped: [yard],
+      chosenGroup: { groups: ["Anna's yard"], members: 2 },
+      hidden: [],
+      deleted: [],
+      restored: [yard],
+    });
   }, 120_000);
 });
 

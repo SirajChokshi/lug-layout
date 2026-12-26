@@ -1,0 +1,23 @@
+{
+  "name": "@brr/layout-worker",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./entry": "./src/entry.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@brr/domain": "workspace:*",
+    "@brr/rpc": "workspace:*"
+  },
+  "devDependencies": {
+    "@brr/config": "workspace:*",
+    "@brr/test-fixtures": "workspace:*",
+    "@types/node": "22.20.5",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  }
+}

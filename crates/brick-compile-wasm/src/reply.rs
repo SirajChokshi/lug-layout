@@ -15,6 +15,7 @@ use brick_ldraw::flatten::FlattenError;
 use brick_ldraw::ldraw::Header;
 use brick_ldraw::malformed::{Malformation, MalformedGeometry};
 use brick_ldraw::model::{AuthoredColumns, FileColour, RationalText};
+use brick_ldraw::part_files::AssembledFile;
 use brick_math::affine::Vec3;
 use brick_outcome::Reason;
 use brick_solid::cover::{CellsCause, ModelCover};
@@ -184,6 +185,18 @@ impl From<&brick_compile::unseatable::Unseatable> for Unseatable {
 }
 
 #[derive(Serialize)]
+pub struct AssembledFileReply {
+    from: usize,
+    text: Option<String>,
+}
+
+impl From<AssembledFile> for AssembledFileReply {
+    fn from(AssembledFile { from, text }: AssembledFile) -> Self {
+        AssembledFileReply { from, text }
+    }
+}
+
+#[derive(Serialize)]
 #[serde(tag = "status", rename_all_fields = "camelCase")]
 pub enum Reply {
     #[serde(rename = "read")]
@@ -221,6 +234,8 @@ pub enum Reply {
         message: String,
         reason: Reason,
     },
+    #[serde(rename = "assembled")]
+    PartFilesAssembled { files: Vec<AssembledFileReply> },
     #[serde(rename = "read")]
     BlueBrickRead { map: BlueBrickMap },
     #[serde(rename = "rejected")]
@@ -452,7 +467,9 @@ impl From<&CompileError> for Failure {
                 from: Some(from.clone()),
                 ..failure("unresolved")
             },
-            CompileError::Flatten(FlattenError::TooDeep { .. }) => failure("tooDeep"),
+            CompileError::Flatten(
+                FlattenError::TooDeep { .. } | FlattenError::TooManyShapes { .. },
+            ) => failure("tooDeep"),
             CompileError::NoStudRing => failure("noStudRing"),
             CompileError::TooLarge { path, cells, .. } => Failure {
                 path: Some(path.clone()),
@@ -704,7 +721,7 @@ impl From<StudioError> for Reply {
                 StudioError::Empty => "empty",
                 StudioError::Incomplete => "incomplete",
                 StudioError::LdrawText => "ldrawText",
-                StudioError::NotZip(_) => "notZip",
+                StudioError::NotZip(_) | StudioError::TooLong => "notZip",
                 StudioError::Encrypted => "encrypted",
                 StudioError::NoModel { .. } => "noModel",
             },

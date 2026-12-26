@@ -1,4 +1,4 @@
-import type { StudPrimitiveAsset } from "@brr/catalog";
+import { INHERIT_COLOR, type StudPrimitiveAsset } from "@brr/catalog";
 import { CHUNK_LDU, STUD_LDU, chunkKey, chunkOf } from "@brr/math";
 import { CUE_FITS_SRGB } from "../design-tokens.ts";
 import { setQuarterTurns } from "./quarter-turn.ts";
@@ -282,6 +282,11 @@ function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
     pose.y.sub(s.mul(local.x)).add(c.mul(local.y)),
   );
   return material;
+}
+
+function paintedSprite(sprite: PlanSprite): PlanSprite {
+  const colors = new Uint32Array(sprite.glyph.colors.length).fill(INHERIT_COLOR);
+  return { ...sprite, glyph: { ...sprite.glyph, colors } };
 }
 
 function partGlyphMaterial(page: AtlasPage, dimmed = false): MeshBasicNodeMaterial {
@@ -709,6 +714,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly partSlots: Array<AtlasSlot | null | undefined> = [];
   private readonly partSprites: Array<PlanSprite | undefined> = [];
   private readonly laidSlots: Array<Map<number, AtlasSlot | null> | undefined> = [];
+  private readonly paintedLaidSlots: Array<Map<number, AtlasSlot | null> | undefined> = [];
+  private paintColors: ReadonlySet<number> = new Set();
   private readonly partOutlines: Array<Float32Array | undefined> = [];
   private readonly unpackedParts: Array<readonly [number, PlanSprite, Float32Array]> = [];
   private readonly held = new HeldGlyph();
@@ -956,6 +963,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.unpackedParts.push([part, sprite, NO_OUTLINE]);
     this.partSprites[part] = sprite;
     this.laidSlots[part] = undefined;
+    this.paintedLaidSlots[part] = undefined;
     for (const batch of this.batches.values()) this.markDirty(batch);
   }
 
@@ -1018,6 +1026,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.unpackedParts.push([partIndex, sprite, outline]);
     this.partSprites[partIndex] = sprite;
     this.laidSlots[partIndex] = undefined;
+    this.paintedLaidSlots[partIndex] = undefined;
     if (this.partLines[partIndex]) for (const batch of this.batches.values()) this.markDirty(batch);
     if (this.heldGlyphs?.parts) this.heldStale = true;
     this.source.changed();
@@ -1158,13 +1167,16 @@ export class PlanSceneBackend implements IPlanSceneBackend {
 
   private addPartMembers(model: ChunkInstances, parts: Uint8Array): void {
     const { matrices } = model;
+    const colors = this.heldGlyphs?.partColors ?? model.colorIndex;
     const affines = this.memberAffines;
     for (let i = 0; i < model.count; i++) {
       const mark = parts[i] ?? GHOST_PART_HIDDEN;
       if (mark === GHOST_PART_HIDDEN) continue;
       const part = model.partIndex[i] ?? 0;
       const held = !this.levelGlyphs.has(part);
-      const slot = held ? this.partSlots[part] : null;
+      const plain =
+        held && mark === GHOST_PART_PLAIN ? this.laidGlyphSlot(part, colors[i] ?? 0) : null;
+      const slot = held ? (plain ?? this.partSlots[part]) : null;
       const outline = held ? this.partOutlines[part] : undefined;
       if (!slot || !outline) {
         this.membersComplete = false;
@@ -1661,6 +1673,11 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     }
   }
 
+  setPaintColors(colorIndices: ReadonlyArray<number>): void {
+    this.paintColors = new Set(colorIndices);
+    for (const batch of this.batches.values()) this.markDirty(batch);
+  }
+
   private laidStandInSlot(page: InstancePage, n: number): AtlasSlot | null {
     return this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0);
   }
@@ -1668,10 +1685,13 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private laidGlyphSlot(part: number, color: number): AtlasSlot | null {
     const sprite = this.partSprites[part];
     if (!sprite || (!this.partLines[part] && !this.band.active)) return null;
-    const slots = (this.laidSlots[part] ??= new Map());
+    const paints = this.paintColors.has(color);
+    const cache = paints ? this.paintedLaidSlots : this.laidSlots;
+    const slots = (cache[part] ??= new Map());
     let slot = slots.get(color);
     if (slot === undefined) {
-      slot = this.atlas.add(sprite, this.source.ldrawColor, this.source.paletteColor(color));
+      const painted = paints ? paintedSprite(sprite) : sprite;
+      slot = this.atlas.add(painted, this.source.ldrawColor, this.source.paletteColor(color));
       slots.set(color, slot);
     }
     return slot;

@@ -10,6 +10,7 @@ import {
 import { REASON, SUBJECT, type ReasonCode } from "./outcome-codes.ts";
 import type { OutcomeAction } from "./outcome-text.ts";
 import type { RealSetUnread } from "../catalog/placeable-catalog.ts";
+import type { ChosenFileKind } from "../edit/chosen-files.ts";
 
 export interface ImportSkips {
   readonly skipped: ReadonlyArray<Change>;
@@ -127,7 +128,25 @@ export function importSkips(
       count: occurrences,
     });
   }
-  return list.finish();
+  const unsnappable = report.parts.filter(
+    (part) => part.kind === "custom" && part.instances > 0 && part.connectors?.total === 0,
+  );
+  const skips = list.finish();
+  return unsnappable.length === 0
+    ? skips
+    : withReason(skips, { code: REASON.nothingSnaps, subjects: unsnappable.map(partSubject) });
+}
+
+export function unreadConnectorParts(
+  report: Pick<ImportReport, "refusedConnectorRecords"> | null,
+): ReadonlyArray<Subject> {
+  return (report?.refusedConnectorRecords ?? [])
+    .filter(({ unread }) => unread === true)
+    .map(({ partId }) => ({
+      kind: SUBJECT.part,
+      id: partId,
+      name: partId.slice(partId.lastIndexOf("/") + 1),
+    }));
 }
 
 export function withReason(skips: ImportSkips, reason: Reason): ImportSkips {
@@ -143,8 +162,17 @@ export type ImportedFileResult =
       readonly recognisedAs?: string;
       readonly skips: ImportSkips;
       readonly realSetUnread?: RealSetUnread;
+      readonly vehicleIssue?: string;
+      readonly vehicleRuns?: boolean;
     }
-  | { readonly kind: "already"; readonly file: string; readonly item: string }
+  | {
+      readonly kind: "already";
+      readonly file: string;
+      readonly item: string;
+      readonly unread: ReadonlyArray<Subject>;
+      readonly vehicleIssue?: string;
+      readonly vehicleRuns?: boolean;
+    }
   | {
       readonly kind: "refused";
       readonly file: string;
@@ -154,7 +182,17 @@ export type ImportedFileResult =
       readonly skips: ImportSkips;
     }
   | { readonly kind: "cancelled"; readonly file: string }
-  | { readonly kind: "not-a-model"; readonly file: string; readonly world: boolean };
+  | {
+      readonly kind: "not-a-model";
+      readonly file: string;
+      readonly holds: Exclude<ChosenFileKind, "model">;
+    };
+
+const NOT_A_MODEL_REASON: Readonly<Record<Exclude<ChosenFileKind, "model">, ReasonCode>> = {
+  plan: REASON.planFile,
+  world: REASON.worldFile,
+  other: REASON.notAModelFile,
+};
 
 function plural(count: number, one: string, many: string): string {
   return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
@@ -247,9 +285,30 @@ export function importOutcome(
         if (result.realSetUnread !== undefined) {
           outcome.because(realSetUnreadReason(result.realSetUnread, scoped));
         }
+        if (result.vehicleIssue !== undefined) {
+          outcome.because({
+            code: REASON.vehicleWontRun,
+            subjects: [file],
+            detail: result.vehicleRuns
+              ? `it runs, but ${result.vehicleIssue}`
+              : result.vehicleIssue,
+          });
+        }
         break;
       case "already":
         outcome.because({ code: REASON.alreadyImported, subjects: [file] });
+        if (result.unread.length > 0) {
+          outcome.because({ code: REASON.connectorsUnreadHere, subjects: [...result.unread] });
+        }
+        if (result.vehicleIssue !== undefined) {
+          outcome.because({
+            code: REASON.vehicleWontRun,
+            subjects: [file],
+            detail: result.vehicleRuns
+              ? `it runs, but ${result.vehicleIssue}`
+              : result.vehicleIssue,
+          });
+        }
         break;
       case "refused":
         outcome.skipFile(
@@ -265,7 +324,7 @@ export function importOutcome(
         break;
       case "not-a-model":
         outcome.skipFile(file, {
-          code: result.world ? REASON.worldFile : REASON.notAModelFile,
+          code: NOT_A_MODEL_REASON[result.holds],
           subjects: scoped,
         });
         break;

@@ -82,7 +82,12 @@ fn baked_cells(source: &str) -> ModelCells {
         .lattice(&model.instances, &drawn)
         .expect("one lattice phase");
     baker
-        .cover(&model.instances, lattice.as_ref(), CoverShard::WHOLE)
+        .cover(
+            &model.instances,
+            &drawn,
+            lattice.as_ref(),
+            CoverShard::WHOLE,
+        )
         .expect("the cover fits")
         .cells
         .expect("a lattice gives cells")
@@ -129,7 +134,7 @@ fn framed_cells(source: &str) -> Framed {
         .as_ref()
         .expect("an origin frame gives a lattice");
     let cells = baker
-        .cover(&framed.instances, Some(lattice), CoverShard::WHOLE)
+        .cover(&framed.instances, &drawn, Some(lattice), CoverShard::WHOLE)
         .expect("the cover fits")
         .cells
         .expect("a lattice gives cells");

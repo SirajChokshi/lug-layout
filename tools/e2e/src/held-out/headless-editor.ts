@@ -1,9 +1,9 @@
-import { inProcessPlanWorker } from "@brr/client/run-frame-judge";
 import { engineModuleBytes } from "@brr/test-fixtures/engine-module-bytes";
 import { ASSET_FETCHER, type IAssetFetcher, type PartAsset } from "@brr/catalog";
 import {
   EDITOR,
   IMPORT_WORKER_POOL,
+  LAYOUT_LINK,
   mainThreadModules,
   PLAN_SERVICE,
   type IEditor,
@@ -30,6 +30,7 @@ import {
   type IBakeHelper,
   type ImportResult,
   type LayoutPart,
+  type AssemblePartFilesRequest,
   type LayoutFramePiece,
   type LayoutFrames,
   type LayoutPartsRequest,
@@ -50,6 +51,7 @@ import {
   type PartPalette,
   type RebaseEvent,
 } from "@brr/render";
+import type { AssembledFileText } from "@brr/schema/bundle";
 import type { Decoded } from "@brr/schema/decode";
 import type { PlanArchive } from "@brr/schema/plan";
 import {
@@ -84,6 +86,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Bundle } from "./bundle.ts";
 import { CANVAS_HEIGHT, CANVAS_WIDTH, VIEW_HALF_WIDTH_LDU } from "./headless-camera.ts";
+import { startLayoutWorkerThread } from "./layout-worker-thread.ts";
 import { SliceClock } from "./slice-clock.ts";
 
 const RAY_HEIGHT_LDU = 10_000;
@@ -505,6 +508,12 @@ class InProcessImportPool implements IImportWorkerPool {
     return {};
   }
 
+  async assemblePartFiles({
+    files,
+  }: Omit<AssemblePartFilesRequest, "kind">): Promise<ReadonlyArray<AssembledFileText>> {
+    return new BrickCompiler(this.bundle.compiler).assemblePartFiles(files);
+  }
+
   async layoutParts({
     fileName,
     text,
@@ -561,6 +570,7 @@ class InProcessImportPool implements IImportWorkerPool {
     return Promise.resolve(null);
   }
 
+  openRecords(): void {}
   async prefetchRecords(): Promise<void> {}
 }
 
@@ -568,6 +578,7 @@ export interface HeadlessEditor {
   readonly editor: IEditor;
   readonly backend: AimedBackend;
   readonly frame: () => Promise<void>;
+  readonly answered: () => Promise<void>;
   readonly clock: SliceClock;
   readonly plans: IPlanService;
 }
@@ -611,7 +622,7 @@ export async function startHeadlessEditor(
       bundleBaseUrl: UNFETCHED_BUNDLE_URL,
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      startPlanWorker: inProcessPlanWorker,
+      startLayoutWorker: startLayoutWorkerThread,
       engine: { layout: { bytes: await engineModuleBytes("layout") }, compiler: null, sim: null },
     }),
   );
@@ -631,5 +642,12 @@ export async function startHeadlessEditor(
   if (layout.state !== "loaded") {
     throw new Error(`the headless editor didn't load the layout module: ${JSON.stringify(layout)}`);
   }
-  return { editor, backend, frame: runScheduledFrames, clock, plans: container.get(PLAN_SERVICE) };
+  const link = container.get(LAYOUT_LINK);
+  const frame = async (): Promise<void> => {
+    await link.idle();
+    await runScheduledFrames();
+    await link.idle();
+  };
+  const answered = (): Promise<void> => link.idle();
+  return { editor, backend, frame, answered, clock, plans: container.get(PLAN_SERVICE) };
 }

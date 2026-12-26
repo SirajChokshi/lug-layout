@@ -53,8 +53,22 @@ it.each<[Reason, string]>([
   [reason(CORE_REASON.collides, [{ kind: "core:placement", id: "9" }]), "Overlaps something"],
   [reason(CORE_REASON.noSupport), "Nothing here to rest on"],
   [
+    reason(CORE_REASON.noSupport, [], { detail: "2 of 112 have nothing to rest on" }),
+    "2 of 112 have nothing to rest on",
+  ],
+  [
+    reason(CORE_REASON.collides, [garage], {
+      remedies: [{ code: CORE_REMEDY.clear, subjects: [] }],
+    }),
+    "Overlaps 10264-1 Corner Garage · move or delete it first",
+  ],
+  [
     reason(REASON.replaceStrands, [curve]),
-    "Can't replace the plates under it: Train Track 9V Curved would be left without support",
+    "Can't replace the plates under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
+  ],
+  [
+    reason(REASON.replaceStrands, [curve, garage]),
+    "Can't replace 10264-1 Corner Garage under it: it holds up the Train Track 9V Curved laid there. To place this, move that track off it first",
   ],
   [
     reason(CORE_REASON.shapesPending, [train]),
@@ -162,6 +176,7 @@ it.each<[Reason, string]>([
     }),
     "it's an encrypted file from an older Studio · open it in a current Studio, save it again, and import the new file",
   ],
+  [reason(STUDIO_REASON.tooLarge), "the Studio file is too big to read once it's unpacked"],
   [
     reason(STUDIO_REASON.damaged, [], { remedies: copyAgain }),
     "the Studio file is damaged · download or copy it again",
@@ -171,6 +186,17 @@ it.each<[Reason, string]>([
       remedies: [{ code: STUDIO_REMEDY.resave, subjects: [] }],
     }),
     "the Studio file has no model in it · open it in a current Studio, save it again, and import the new file",
+  ],
+  [
+    reason(REASON.partUnofficial, [partSubject("u9001.dat", "u9001.dat")]),
+    "u9001.dat is an unofficial LDraw part that isn't on the allowlist",
+  ],
+  [
+    reason(REASON.partUnofficial, [
+      partSubject("u9001.dat", "u9001.dat"),
+      partSubject("u9002.dat", "u9002.dat"),
+    ]),
+    "u9001.dat and u9002.dat are unofficial LDraw parts that aren't on the allowlist",
   ],
   [reason(CORE_REASON.nothingDrawn), "nothing in it could be drawn"],
   [
@@ -188,6 +214,10 @@ it.each<[Reason, string]>([
     "the file is incomplete: it was cut short · download or copy it again",
   ],
   [reason(WORLD_FILE_REASON.notSaved), "it isn't a file Brick Railroad saved"],
+  [
+    reason(WORLD_FILE_REASON.newer),
+    "it was saved by a newer version of Brick Railroad; reload the page to get that version",
+  ],
   [
     reason(WORLD_FILE_REASON.damaged, [], {
       detail: "shards/-1_-1.json: fails its CRC-32 or size check",
@@ -262,7 +292,7 @@ it.each<[Reason, string]>([
   ],
   [
     reason(REASON.notAModelFile, [file("shopping-list.txt")]),
-    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd) or Studio (.io) files",
+    "shopping-list.txt isn't a model file: import LDraw (.ldr, .mpd, .dat) or Studio (.io) files",
   ],
 ])(
   "names the file a reason is about once, when one outcome reports several files, for %j",

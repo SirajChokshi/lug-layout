@@ -11,6 +11,7 @@ import {
   raisedTrackScope,
   scopeOf,
   trackScope,
+  waitingChecks,
   type CoverageScope,
   type IssueTally,
   type PlanVerdict,
@@ -114,6 +115,15 @@ function notMeasuredYet(contents: PlanContents): Gap {
     : { count: contents.unmeasured, why: "not measured yet" };
 }
 
+function supportGap(contents: PlanContents): Gap {
+  const unknown = contents.holdUnknownModels;
+  if (contents.unmeasured > 0 || unknown === 0) return notMeasuredYet(contents);
+  return {
+    count: unknown,
+    why: "with no studs, holes or clips found, so nothing says what holds them",
+  };
+}
+
 function noTrainMeasured(contents: PlanContents): Gap {
   return contents.clearanceMeasured
     ? NO_GAP
@@ -146,7 +156,7 @@ const CHECKED_RULES = {
     label: "Supported",
     failing: "Unsupported",
     scope: placementScope,
-    gap: notMeasuredYet,
+    gap: supportGap,
   },
   clearance: {
     label: "Headroom under raised track",
@@ -335,7 +345,99 @@ export function notMadeText(row: NotMadeRow): string {
 }
 
 export function planCoverage(plans: IPlanService, planId: string): PlanCoverage {
+  return coverageFrom(plans, planId, plans.issues(planId), planVerdict(plans, planId));
+}
+
+function coverageCheckKey(issue: PlanIssue): string | null {
+  let obstacle = false;
+  if (issue.rule === "fit") {
+    const overhang =
+      issue.overhangMm !== 0 ||
+      issue.overhangShownMm !== 0 ||
+      issue.nearestTableMm !== 0 ||
+      issue.entirelyOffTables ||
+      issue.offTableMm2 !== 0;
+    if (!overhang) {
+      if (!issue.message.includes(' stands over obstacle "')) return null;
+      obstacle = true;
+    }
+  } else if (issue.rule === "footprint") {
+    if (
+      (issue.item?.list !== "tables" && issue.item?.list !== "aisles") ||
+      !issue.message.endsWith('" is not inside the room.')
+    ) {
+      return null;
+    }
+  } else if (
+    issue.rule !== "crossesRegion" &&
+    issue.rule !== "reach" &&
+    issue.rule !== "trackOffTable" &&
+    issue.rule !== "trackSeam"
+  ) {
+    return null;
+  }
+  return JSON.stringify([
+    issue.rule,
+    issue.item?.list,
+    issue.item?.id,
+    issue.placements.map((key) => [key.chunkKey, key.slot]),
+    obstacle ? issue.message : null,
+  ]);
+}
+
+export function pendingPlanCoverage(
+  plans: IPlanService,
+  planId: string,
+  current: PlanCoverage,
+  previous: PlanCoverage,
+  exists: (issue: PlanIssue) => boolean,
+): PlanCoverage {
   const issues = plans.issues(planId);
+  const checked = new Set(issues.map(coverageCheckKey));
+  const retained = previous.rules
+    .flatMap((row) => row.issues)
+    .filter((issue) => {
+      const key = coverageCheckKey(issue);
+      return key !== null && !checked.has(key) && exists(issue);
+    });
+  if (retained.length === 0) return current;
+  const added = issueTally(retained);
+  const verdict = current.verdict;
+  const tally = (before: IssueTally): IssueTally => ({
+    errors: before.errors + added.errors,
+    warnings: before.warnings + added.warnings,
+  });
+  let next: PlanVerdict;
+  switch (verdict.kind) {
+    case "unchecked":
+      return current;
+    case "buildable":
+      next = {
+        kind: "toFix",
+        tally: tally(verdict.tally),
+        unmeasured: plans.unmeasuredCount(planId),
+        notMade: waitingChecks(plans.contents(planId)),
+      };
+      break;
+    case "toFix":
+    case "waiting":
+      next = { ...verdict, tally: tally(verdict.tally) };
+      break;
+    default: {
+      const unhandled: never = verdict;
+      throw new Error(`unhandled verdict ${String(unhandled)}`);
+    }
+  }
+
+  return coverageFrom(plans, planId, [...issues, ...retained], next);
+}
+
+function coverageFrom(
+  plans: IPlanService,
+  planId: string,
+  issues: ReadonlyArray<PlanIssue>,
+  verdict: PlanVerdict,
+): PlanCoverage {
   const contents = plans.contents(planId);
   const byRule = Map.groupBy(issues, (issue) => issue.rule);
   const rules = SHOWN_RULE_IDS.map((rule): PlanRuleRow => {
@@ -350,7 +452,7 @@ export function planCoverage(plans: IPlanService, planId: string): PlanCoverage 
     };
   });
   return {
-    verdict: planVerdict(plans, planId),
+    verdict,
     unchecked: byRule.get("unchecked") ?? NO_ISSUES,
     rules: rules.toSorted((a, b) => rankOf(a) - rankOf(b)),
     notMade: notMadeRows(contents),

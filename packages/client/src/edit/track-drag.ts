@@ -95,6 +95,7 @@ const NO_PART_FITS = "no part fits there exactly";
 const STRAIGHT_TRACK_ONLY = "switches and crossings fit only on straight track";
 const NOT_CROSSOVER_SPACING = "the lines aren't a crossover's spacing apart";
 const ALONG_TRACK = "the stroke follows the track laid there";
+const TOO_CLOSE = "the stroke runs too close to the track laid there";
 
 function sideMissText({ hand, block }: SideMiss): string {
   if (hand === null) return "no switch toward the stroke fits here";
@@ -113,6 +114,8 @@ export function noFitText(noFit: NoFit): string {
       return NOT_CROSSOVER_SPACING;
     case "along":
       return ALONG_TRACK;
+    case "too-close":
+      return TOO_CLOSE;
     default: {
       const unhandled: never = noFit;
       throw new Error(`unhandled no-fit reason ${String(unhandled)}`);
@@ -215,6 +218,7 @@ export interface DragRoute {
   readonly fitMiss: ReadonlyArray<Reason>;
   readonly fitGhost: SmartFit | null;
   readonly frame: TrackFrame;
+  readonly reachable: ReadonlyArray<TrackMove>;
 }
 
 const QUARTER_TURN_RADIANS = Math.PI / 2;
@@ -226,6 +230,15 @@ const ROUNDING_BAND_OUTER_SQ = (STROKE_SPACING_LDU + FRAME_ROUNDING_MARGIN_LDU) 
 const NO_RUN_FRAME: TrackFrame = { id: 0, xLdu: 0, zLdu: 0 };
 const NO_MOVES: ReadonlyArray<TrackMove> = [];
 const LOOP_BACK_PIECES = 4;
+
+interface MovedStroke {
+  readonly xLdu: number;
+  readonly zLdu: number;
+  readonly stroke: StrokePath;
+  points: number;
+  lastX: number;
+  lastZ: number;
+}
 
 export type SupportedPiece = (
   frame: MoveFrame,
@@ -485,6 +498,7 @@ export class TrackDrag {
   private seatsPending: boolean;
   private start: Pose16 | null;
   private moves: ReadonlyArray<TrackMove> = NO_MOVES;
+  private reachable: ReadonlyArray<TrackMove> = NO_MOVES;
   private blockedMove: TrackMove | null = null;
   private blocker = NO_OBSTACLE;
   private closure: ClosureState = null;
@@ -512,6 +526,8 @@ export class TrackDrag {
   private smartRoute: SmartRoute | null = null;
   private routeSmart: SmartRoute | null = null;
   private smartSkip: SmartSkip | null = null;
+  private moved: MovedStroke | null = null;
+  private framedMoved: MovedStroke | null = null;
   private skipBlocker = NO_OBSTACLE;
   private skipField: DragField | null = null;
   private skipFound: SmartSkip | null = null;
@@ -522,6 +538,7 @@ export class TrackDrag {
   private anchorX: number;
   private anchorZ: number;
   private framedStroke: StrokePath | null = null;
+  private framedMovedFrame: TrackFrame = NO_RUN_FRAME;
   private framedStrokeId = 0;
   private framedStrokeX = 0;
   private framedStrokeZ = 0;
@@ -575,6 +592,43 @@ export class TrackDrag {
 
   get currentField(): DragField {
     return this.field;
+  }
+
+  private readonly strokeMovedBy = (xLdu: number, zLdu: number): StrokePath => {
+    if (xLdu === 0 && zLdu === 0) return this.stroke;
+    this.moved = this.movedStroke(this.moved, xLdu, zLdu);
+    return this.moved.stroke;
+  };
+
+  private readonly framedStrokeMovedBy = (xLdu: number, zLdu: number): StrokePath => {
+    const frame = this.framedMovedFrame;
+    if (xLdu === 0 && zLdu === 0) return this.strokeIn(frame);
+    this.framedMoved = this.movedStroke(this.framedMoved, xLdu - frame.xLdu, zLdu - frame.zLdu);
+    return this.framedMoved.stroke;
+  };
+
+  private movedStroke(known: MovedStroke | null, xLdu: number, zLdu: number): MovedStroke {
+    let moved = known;
+    const folded = moved ? moved.points - 1 : -1;
+    const replaced =
+      moved !== null &&
+      folded >= 0 &&
+      ((this.hits[folded * 2] ?? 0) !== moved.lastX ||
+        (this.hits[folded * 2 + 1] ?? 0) !== moved.lastZ);
+    if (!moved || moved.xLdu !== xLdu || moved.zLdu !== zLdu || replaced) {
+      const stroke = new StrokePath(
+        this.press.hitX + xLdu,
+        this.press.hitZ + zLdu,
+        STROKE_SPACING_LDU,
+      );
+      moved = { xLdu, zLdu, stroke, points: 0, lastX: 0, lastZ: 0 };
+    }
+    for (; moved.points < this.hitCount; moved.points++) {
+      moved.lastX = this.hits[moved.points * 2] ?? 0;
+      moved.lastZ = this.hits[moved.points * 2 + 1] ?? 0;
+      moved.stroke.extend(moved.lastX + xLdu, moved.lastZ + zLdu);
+    }
+    return moved;
   }
 
   extend(hitX: number, hitZ: number): void {
@@ -648,6 +702,10 @@ export class TrackDrag {
       if (goal.closesRun && this.closure !== "exact") this.keepFollowed(followed);
     }
     this.smartSkip = this.skipAt(smart ? smart.blocker : followed.blocker);
+    this.reachable =
+      this.closure !== "impossible" || this.goal === null
+        ? NO_MOVES
+        : (smart?.reachable ?? this.unjoined(followed).moves);
     const end = this.runEnd(this.runStart, this.moves);
     const miss = this.missSpan;
     miss[0] = end.endXStuds - hitX / STUD_LDU;
@@ -673,16 +731,27 @@ export class TrackDrag {
     if (!this.smart || this.seatsPending) return null;
     const frame = this.smart.frameAt(this.field, followed);
     if (frame.id !== 0) {
+      this.framedMovedFrame = frame;
       return this.smart.planIn(
         frame,
-        { pose: start, fixed: this.fromEnd !== null, owner: this.site.startOwner },
+        {
+          pose: start,
+          fixed: this.fromEnd !== null,
+          owner: this.site.startOwner,
+          strokeMovedBy: this.framedStrokeMovedBy,
+        },
         this.strokeIn(frame),
         this.field,
         followed,
       );
     }
     return this.smart.plan(
-      { pose: start, fixed: this.fromEnd !== null, owner: this.site.startOwner },
+      {
+        pose: start,
+        fixed: this.fromEnd !== null,
+        owner: this.site.startOwner,
+        strokeMovedBy: this.strokeMovedBy,
+      },
       this.stroke,
       this.field,
       followed,
@@ -873,6 +942,7 @@ export class TrackDrag {
       last !== null &&
       last.start === start &&
       last.moves === this.moves &&
+      last.reachable === this.reachable &&
       last.blockedMove === this.blockedMove &&
       last.closure === this.closure &&
       last.goal === this.goal &&
@@ -899,6 +969,7 @@ export class TrackDrag {
       fitMiss: smart?.fitMiss ?? NO_FIT_MISS,
       fitGhost: smart?.fitGhost ?? null,
       frame: smart?.frame ?? NO_RUN_FRAME,
+      reachable: this.reachable,
     };
     this.lastRoute = route;
     this.routeBlocker = this.blocker;
