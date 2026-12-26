@@ -30,6 +30,7 @@ export function fileColorCodes(
       color.drawnAs,
       colors.defineColor({
         name: color.name,
+        code: color.code,
         srgb: srgbOf(color.value),
         alpha: color.alpha,
         edgeSrgb: color.edge === null ? UNCOLOURED_EDGE_SRGB : srgbOf(color.edge),

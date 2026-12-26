@@ -122,7 +122,8 @@ export class ShoppingListBuilder {
   ) {
     this.thumbnails = new Map(items.map((item) => [item.id, item.thumbnail]));
     this.officialSets = new Set(items.flatMap((item) => (item.officialSet ? [item.id] : [])));
-    this.colorName = colorNamer(bundleColors);
+    const ldconfigName = colorNamer(bundleColors);
+    this.colorName = (code) => colors.fileColorName(code) ?? ldconfigName(code);
   }
 
   addPlaced(placeable: Pick<Placeable, "id" | "label" | "parts">, quantity: number): void {

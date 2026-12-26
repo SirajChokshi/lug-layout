@@ -3533,7 +3533,7 @@ it("draws the finish, glow, grain and fabric a user's own file's colour lines gi
   ]);
 }, 120_000);
 
-it("shops for a user's loose brick in a translucent colour its file defines on a code LDConfig gives another colour under its code in LDraw's hex form, never in decimal or as LDConfig's colour", async () => {
+it("shops for a user's loose brick in a translucent colour its file defines on a code LDConfig gives another colour under the name and code its file gives it, never under a code of the session's or as LDConfig's colour", async () => {
   const { editor, backend, container } = await startImportingEditor();
   const brick = await importUserFile(
     editor,
@@ -3548,7 +3548,7 @@ it("shops for a user's loose brick in a translucent colour its file defines on a
   const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
 
   expect(shoppingLines(bom.shopping?.asParts)).toEqual([
-    ["parts", [[expect.stringMatching(/^3001 Brick 2 x 4, LDraw colour 0x[0-9A-F]+$/u), 1, 1]]],
+    ["parts", [[`3001 Brick 2 x 4, My_Trans (${LDCONFIG_TRANS_RED})`, 1, 1]]],
   ]);
 }, 120_000);
 
@@ -3770,6 +3770,59 @@ it("checks real elements of a user's own models placed in a plan: a brick in a c
   expect(ownPart).toEqual({
     issues: [],
     blocking: 0,
+  });
+}, 120_000);
+
+it("names a colour a user's own file defines by the name and code the file gives it wherever its bricks are read, in the import's real-elements check, the plan's check and the parts list, a pearl one on a code LDConfig lacks as a translucent one on a code LDConfig gives another colour, and never by a code of the session's", async () => {
+  const { editor, backend, container } = await startImportingEditor();
+  const plans = container.get(PLAN_SERVICE);
+  const planId = plans.createPlan({
+    name: "Hall",
+    roomWidthMm: 2000,
+    roomDepthMm: 2000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addTable(planId, {
+    name: "Bench",
+    rect: { x: 0, z: 0, width: 2000, depth: 2000 },
+    heightMm: 750,
+  });
+  const wall = await importUserFile(
+    editor,
+    "my-pearl-wall.ldr",
+    usersBricks("my-pearl-wall.ldr", [
+      `0 !COLOUR My_Pearl CODE ${LDCONFIG_LACKS} VALUE #D9C9A3 EDGE #333333 PEARLESCENT`,
+      `0 !COLOUR My_Tint CODE ${LDCONFIG_TRANS_RED} VALUE #9BC7E8 EDGE #333333 ALPHA 128`,
+      `1 ${LDCONFIG_LACKS} 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+      `1 ${LDCONFIG_TRANS_RED} 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat`,
+    ]),
+  );
+  await vi.waitFor(() => expect(editor.snapshot().modelImport?.realElements).toBeDefined());
+  const importCheck = editor.snapshot().modelImport?.realElements;
+  await placer(editor, backend)(wall, 400, 400);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  editor.chooseItem(null);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+
+  const pearl = `My_Pearl (${LDCONFIG_LACKS})`;
+  const tint = `My_Tint (${LDCONFIG_TRANS_RED})`;
+  expect({
+    importCheck:
+      importCheck?.kind === "checked"
+        ? Object.values(importCheck.colorNames).toSorted()
+        : importCheck,
+    planCheck: plans
+      .issues(planId)
+      .filter((issue) => issue.rule === "realElementsUnverifiable")
+      .map((issue) => issue.message),
+    partsList: bom.rebrickable.unmapped.map((line) => bom.names.color(line.ldrawColor)).toSorted(),
+  }).toEqual({
+    importCheck: [pearl, tint],
+    planCheck: [
+      `my-pearl-wall.ldr at stud 20, 20 has 2 part and colour pairs that can't be checked against real elements: 3001 in ${pearl} ×1 (no single Rebrickable colour); 3001 in ${tint} ×1 (no single Rebrickable colour).`,
+    ],
+    partsList: [pearl, tint],
   });
 }, 120_000);
 
