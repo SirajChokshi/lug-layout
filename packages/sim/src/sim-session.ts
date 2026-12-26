@@ -60,6 +60,7 @@ interface SimRailway {
 
 export interface SimScenario {
   readonly track: SimTrack;
+  readonly switchStates?: Uint8Array;
   readonly capacity: SimCapacity;
   readonly trains: ReadonlyArray<SimTrainLoad>;
   readonly railway?: SimRailway;

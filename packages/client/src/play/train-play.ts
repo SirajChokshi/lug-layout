@@ -613,18 +613,13 @@ export class TrainPlay implements ITrainPlay {
       graph: simTopology(rails.graph),
       routeSegments: routeSegments(rails.graph, rails.play.layout, rails.play.pieces),
       routeLifts: routeLifts(rails.graph, rails.play.layout, rails.railLift),
+      switchStates: rails.switchStates,
       capacity: { trains: loads.length, vehicles: vehicleCount },
       trains: loads,
       autopilotSeed: null,
       openEnds: this.state.derailAtOpenEnds ? "derail" : "brake",
       ...(obstacles ? { obstacles: obstacles.obstacles } : {}),
     });
-    for (let s = 0; s < rails.switchStates.length; s++) {
-      const state = rails.switchStates[s] ?? STRAIGHT;
-      if (state !== STRAIGHT) {
-        await this.sim.command({ kind: "switch", switchIndex: s, state });
-      }
-    }
     if (session !== this.session) return false;
     this.rails = rails;
     this.startHeads = placed.map((train) => train.head.edge);
