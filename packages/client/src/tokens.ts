@@ -72,6 +72,7 @@ import type { ISvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
 import type { ISheetTiler } from "./sheets/tile-grid.ts";
 import type { IBomService } from "./bom/bom-service.ts";
 import type { IOwnedParts } from "./bom/owned-parts-service.ts";
+import type { IClubLibrary } from "./catalog/club-library.ts";
 import type { IRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import type { IRunningGear } from "./running-gear/running-gear-editor.ts";
 import type { ISimClient } from "./sim/sim-client.ts";
@@ -258,6 +259,7 @@ export const TRADEMARK_DISCLAIMER: ServiceIdentifier<string> = Symbol.for(
   "brr.client.TrademarkDisclaimer",
 );
 export const BOM_SERVICE: ServiceIdentifier<IBomService> = Symbol.for("brr.client.BomService");
+export const CLUB_LIBRARY: ServiceIdentifier<IClubLibrary> = Symbol.for("brr.client.ClubLibrary");
 export const OWNED_PARTS: ServiceIdentifier<IOwnedParts> = Symbol.for("brr.client.OwnedParts");
 export const TRAIN_PLAY: ServiceIdentifier<ITrainPlay> = Symbol.for("brr.client.TrainPlay");
 export const RAIL_YARD: ServiceIdentifier<IRailYard> = Symbol.for("brr.client.RailYard");
