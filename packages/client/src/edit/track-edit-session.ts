@@ -361,6 +361,7 @@ export interface ITrackEditSession {
     hitZ: number,
   ): TrackEditView | null;
   repaint(trackMode: boolean, hovering: boolean, hitX: number, hitZ: number): TrackEditView | null;
+  refreshDragPreview(trackMode: boolean): TrackEditView | null;
   beginDrag(
     hitX: number,
     hitZ: number,
@@ -1598,6 +1599,12 @@ export class TrackEditSession implements ITrackEditSession {
     extension.focusOn(readOnly ? null : hovered);
     this.aimTables(track);
     return this.paint(track);
+  }
+
+  refreshDragPreview(trackMode: boolean): TrackEditView | null {
+    const track = this.trackWorld.drawing();
+    if (!track || !trackMode || !track.isDragging()) return null;
+    return this.dragShown(track);
   }
 
   repaint(trackMode: boolean, hovering: boolean, hitX: number, hitZ: number): TrackEditView | null {
