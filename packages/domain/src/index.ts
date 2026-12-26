@@ -112,6 +112,7 @@ export {
   relabellingChange,
   ungroupingChange,
   type CopiedGroups,
+  type AdoptedGroups,
   type GroupAction,
   type GroupMembers,
   type GroupRetag,

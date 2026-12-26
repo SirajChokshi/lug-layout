@@ -204,6 +204,7 @@ import {
 } from "@brr/storage";
 import { readZip, writeStoredZip } from "@brr/storage/zip";
 import { eventDraft } from "../event/event-details.ts";
+import type { ChosenFile } from "./chosen-files.ts";
 import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
 import {
   MAIN_PLAN_LAYERS,
@@ -2834,6 +2835,10 @@ it("credits every imported file a world archive or plan file carries, with the l
   });
 }, 480_000);
 
+function oneKitFile(bytes: Uint8Array): ReadonlyArray<ChosenFile> {
+  return [{ name: "kit.brr.zip", read: () => Promise.resolve(bytes) }];
+}
+
 it("names the trains a kit or a plan file leaves behind where they stand, in its note and in the save's result, and the trains a world file holds when it's refused as a kit", async () => {
   const { editor, backend, container, catalog } = await startEditor(
     [LOCOMOTIVE.slice(4)],
@@ -2877,7 +2882,7 @@ it("names the trains a kit or a plan file leaves behind where they stand, in its
   await editor.exportPlan(yard);
   const planNote = editor.snapshot().fileNote;
   const planSaid = saidLast(outcomes)?.detail;
-  const added = await editor.addKitFile((await editor.exportWorld()).bytes);
+  const added = await editor.addKitFiles(oneKitFile((await editor.exportWorld()).bytes));
   const refusalSaid = saidLast(outcomes)?.detail;
 
   expect(editor.snapshot().trains).toHaveLength(2);
@@ -2951,7 +2956,7 @@ it("names a train of a builder's own wagons by its file's name when a world file
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
   );
 
-  const added = await editor.addKitFile(world);
+  const added = await editor.addKitFiles(oneKitFile(world));
 
   expect({ added, refusal: editor.snapshot().fileError }).toEqual({
     added: false,
@@ -2968,7 +2973,7 @@ it("names the trains a world file holds when it's refused as a kit, though the l
     bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory()),
   );
 
-  const added = await editor.addKitFile(world);
+  const added = await editor.addKitFiles(oneKitFile(world));
 
   expect({ added, refusal: editor.snapshot().fileError }).toEqual({
     added: false,
@@ -10164,7 +10169,7 @@ describe("kits", () => {
     if (!kit) throw new Error("the kit wasn't listed");
     const kitFile = await editor.exportKit(kit.id);
     const member = await storingEditor(new IDBFactory());
-    if (!kitFile || !(await member.editor.addKitFile(kitFile.bytes))) {
+    if (!kitFile || !(await member.editor.addKitFiles(oneKitFile(kitFile.bytes)))) {
       throw new Error(`the kit file wasn't added: ${member.editor.snapshot().fileError}`);
     }
     const [clubKit] = member.editor.snapshot().kits;
@@ -10317,7 +10322,10 @@ function trackEndsOf(editor: IEditor) {
     .toSorted((a, b) => a.x - b.x || a.z - b.z);
 }
 
-async function startTrainImportingEditor(outsideParts: ReadonlyArray<OutsidePart> = []) {
+async function startTrainImportingEditor(
+  outsideParts: ReadonlyArray<OutsidePart> = [],
+  rebind: (bound: Container) => void = () => undefined,
+) {
   const started = await startEditor(
     [LOCOMOTIVE.slice(4)],
     new BundleDirectoryFetcher(),
@@ -10325,6 +10333,7 @@ async function startTrainImportingEditor(outsideParts: ReadonlyArray<OutsidePart
     (bound) => {
       importsInThread(bound, outsideParts);
       bound.rebind(INDEXED_DB).toConstantValue(new IDBFactory());
+      rebind(bound);
     },
   );
   await loadCatalogItem(started.catalog, LOCOMOTIVE);
@@ -10361,7 +10370,7 @@ describe("adding a member's file to this world", () => {
     const memberTrack = member.editor.dump().laidTrack.length;
     if (!memberEast) throw new Error("the member's run has no east end");
 
-    const show = await startTrainImportingEditor();
+    const show = await startTrainImportingEditor([{ part: MY_WAGONS_ROOF, file: MY_WAGONS_FILE }]);
     show.editor.chooseItem(TRACK_ITEM_ID);
     dragTrack(show.editor, show.backend, [-MEMBER_RUN_HALF_LDU, 0], [MEMBER_RUN_HALF_LDU, 0]);
     show.editor.chooseItem(null);
@@ -10444,7 +10453,7 @@ describe("adding a member's file to this world", () => {
     });
   }, 240_000);
 
-  it("holds the rest of a member's world whose part this app's catalog lacks, my own cottage with its own part included, places it at the cursor, and names the part it left behind, as opening the world does", async () => {
+  it("holds the rest of a member's world whose part this app's catalog lacks, my own cottage with its own part included, places it at the cursor, and names the part it left behind and the pieces two of its layouts had already left out, as opening the world does", async () => {
     const { editor, backend, container } = await startTrainImportingEditor();
     const repository = container.get(WORLD_REPOSITORY);
     const cottage = await importUserFile(
@@ -10465,16 +10474,26 @@ describe("adding a member's file to this world", () => {
         placement.x === 640 ? { ...placement, ref: "ldraw:3811m" } : placement,
       ),
     }));
+    const { manifest } = archive.value;
+    const leftOut = [
+      { layout: "my-station.mpd", name: "shed.ldr" },
+      { layout: "my-yard.mpd", name: "lamp.ldr" },
+      { layout: "my-station.mpd", name: "shed.ldr" },
+    ].map((piece) => ({ ...piece, reason: UNBUILT_YARD_EMPTY, x: 0, z: 0 }));
     const start = posesOf(editor);
 
     const added = await editor.addToWorld({
       name: exported.fileName,
-      bytes: repository.packArchive({ ...archive.value, shards }),
+      bytes: repository.packArchive({
+        ...archive.value,
+        manifest: { ...manifest, leftOut },
+        shards,
+      }),
     });
     const held = editor.snapshot().gesture?.kind;
     const said = saidLast(container.get(OUTCOMES));
     clickGround(editor, backend, 640, 6400);
-    const leftBehind = `${archive.value.manifest.name} is held without 1 placement this app can't load (3811m in Green).`;
+    const leftBehind = `${manifest.name} is held without 1 placement this app can't load (3811m in Green), 2 pieces already left out of my-station.mpd (shed.ldr ×2) and 1 piece already left out of my-yard.mpd (lamp.ldr).`;
 
     expect({
       added,
@@ -10488,12 +10507,143 @@ describe("adding a member's file to this world", () => {
       held: "paste",
       said: {
         status: "applied",
-        headline: `Holding "${archive.value.manifest.name}"`,
+        headline: `Holding "${manifest.name}"`,
         detail: leftBehind,
       },
       fileError: null,
       note: leftBehind,
       placed: [`${cottage} 1420,6400 y0`, `${BASEPLATE} 140,6400 y0`],
+    });
+  }, 120_000);
+
+  it("brings the model file of a member's train into Your models and this world, so the train can be set on the rails again, and leaves out a train file this app can't load, without saying to set that train", async () => {
+    const tankers = "my-tankers.ldr";
+    const outside = [MY_WAGONS_FILE, tankers].map((file) => ({ part: MY_WAGONS_ROOF, file }));
+    const member = await startTrainImportingEditor(outside);
+    const bytes = await readFile(MY_WAGONS);
+    const wagons = await importUserFile(member.editor, MY_WAGONS_FILE, bytes);
+    const refused = await importUserFile(
+      member.editor,
+      tankers,
+      Buffer.concat([bytes, Buffer.from("0 // Tankers\r\n")]),
+    );
+    const placeMember = placer(member.editor, member.backend);
+    member.editor.chooseItem(TRACK_ITEM_ID);
+    for (const z of [0, 1600]) {
+      dragTrack(member.editor, member.backend, [-MEMBER_RUN_HALF_LDU, z], [MEMBER_RUN_HALF_LDU, z]);
+    }
+    await placeMember(wagons, 0, 0);
+    await placeMember(refused, 0, 1600);
+    member.editor.chooseItem(null);
+    const memberTrains = member.editor.snapshot().trains.map((train) => train.label);
+    const worldFile = await member.editor.exportWorld();
+    const show = await startTrainImportingEditor(outside, (bound) => {
+      const importer = bound.get(MODEL_IMPORTER);
+      bound.rebind(MODEL_IMPORTER).toConstantValue(
+        new HeldImporter(
+          importer,
+          Promise.resolve(),
+          () => false,
+          (fileName) => fileName === tankers,
+        ),
+      );
+    });
+    const repository = show.container.get(WORLD_REPOSITORY);
+
+    const added = await show.editor.addToWorld({
+      name: worldFile.fileName,
+      bytes: worldFile.bytes,
+    });
+    const note = show.editor.snapshot().fileNote;
+    const held = show.editor.snapshot().gesture?.kind ?? null;
+    clickGround(show.editor, show.backend, 0, 0);
+    const listed = show.editor.snapshot().catalog.map((item) => item.id);
+    const stored = await Promise.all(
+      [wagons, refused].map(
+        async (item) => (await repository.importedFile(item.slice("import:".length)))?.name,
+      ),
+    );
+    const exported = await repository.readArchive((await show.editor.exportWorld()).bytes);
+    if (!exported.ok) throw new Error(issueText(exported.issues));
+    await placer(show.editor, show.backend)(wagons, 0, -800);
+
+    expect({
+      memberTrains,
+      added,
+      note,
+      held,
+      listed: [listed.includes(wagons), listed.includes(refused)],
+      stored,
+      carried: exported.value.imports.map((file) => file.name),
+      trains: show.editor.snapshot().trains.map((train) => train.label),
+    }).toEqual({
+      memberTrains: [MY_WAGONS_FILE, tankers],
+      added: true,
+      note: `World 1 is held without its 2 trains ${MY_WAGONS_FILE} and ${tankers}. Set ${MY_WAGONS_FILE} on the rails again once it's placed.`,
+      held: "paste",
+      listed: [true, false],
+      stored: [MY_WAGONS_FILE, undefined],
+      carried: [MY_WAGONS_FILE],
+      trains: [MY_WAGONS_FILE],
+    });
+  }, 240_000);
+
+  it("holds the rest of a member's world whose shed this app can't place any more and names the shed it left behind, and refuses a world placing nothing else, naming it too", async () => {
+    const member = await storingEditor(new IDBFactory());
+    const placeMember = placer(member.editor, member.backend);
+    const shed = await importUserFile(
+      member.editor,
+      "my-shed.mpd",
+      userFileWithOwnPart("my-shed.mpd", CC_BY_4),
+    );
+    await placeMember(shed, 640, 0);
+    const shedOnly = (await member.editor.exportWorld()).bytes;
+    const cottage = await importUserFile(
+      member.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    await placeMember(cottage, 0, 0);
+    const withCottage = (await member.editor.exportWorld()).bytes;
+    const { editor, backend, container } = await heldEditor(
+      new IDBFactory(),
+      Promise.resolve(),
+      () => false,
+      (fileName) => fileName === "my-shed.mpd",
+    );
+    const outcomes = container.get(OUTCOMES);
+    const add = async (bytes: Uint8Array) => ({
+      added: await editor.addToWorld({ name: "World-1.brr.zip", bytes }),
+      held: editor.snapshot().gesture?.kind ?? null,
+      said: saidLast(outcomes),
+      note: editor.snapshot().fileNote,
+    });
+
+    const nothingElse = await add(shedOnly);
+    const theRest = await add(withCottage);
+    clickGround(editor, backend, 0, 1280);
+
+    const leftBehind =
+      "World 1 is held without 1 placement this app can't load (my-shed.mpd in Black).";
+    expect({ nothingElse, theRest, placed: posesOf(editor) }).toEqual({
+      nothingElse: {
+        added: false,
+        held: null,
+        said: {
+          status: "refused",
+          headline: "Add to this world",
+          detail:
+            "adding to this world failed: World 1: holds no parts or track this app can load (my-shed.mpd in Black)",
+        },
+        note: null,
+      },
+      theRest: {
+        added: true,
+        held: "paste",
+        said: { status: "applied", headline: 'Holding "World 1"', detail: leftBehind },
+        note: leftBehind,
+      },
+      placed: [`${cottage} 0,1280 y0`],
     });
   }, 120_000);
 
@@ -10517,7 +10667,7 @@ describe("adding a member's file to this world", () => {
 
     const cutShort = await editor.addToWorld({ name: exported.fileName, bytes: halfDownloaded });
     const cutShortSaid = saidLast(outcomes);
-    const notJson = await editor.addKitFile(manifestNotJson);
+    const notJson = await editor.addKitFiles(oneKitFile(manifestNotJson));
     const notJsonSaid = saidLast(outcomes);
 
     expect({
@@ -10673,6 +10823,185 @@ describe("adding a member's file to this world", () => {
       afterBaseplateClick: [`${cottage} ${4 * STUD},0 in none`],
     });
   }, 120_000);
+
+  it("keeps a member's own groups inside the group their world arrives as, each with its name, its nesting and its models and track under an id free here, leaves behind a group the member emptied, leaves the member's groups whole when the arrived world is ungrouped, and keeps them through undo, redo and the saved file", async () => {
+    const member = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    member.editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(
+      member.editor,
+      member.backend,
+      [-MEMBER_RUN_HALF_LDU, -1280],
+      [MEMBER_RUN_HALF_LDU, -1280],
+    );
+    const memberPlace = placer(member.editor, member.backend);
+    for (const x of [0, 200, 400, 800, 1200, 1600, 1800]) await memberPlace(cottage, x, 0);
+    const groupAs = (name: string) => {
+      member.editor.groupSelection(0);
+      member.editor.labelSelection({ name }, 0);
+    };
+    selectAt(member.editor, member.backend, 0, 0);
+    toggleAt(member.editor, member.backend, [200, 0]);
+    groupAs("Corner");
+    toggleAt(member.editor, member.backend, [400, 0]);
+    groupAs("Street");
+    boxSelect(
+      member.editor,
+      member.backend,
+      [-MEMBER_RUN_HALF_LDU - 200, -1500],
+      [MEMBER_RUN_HALF_LDU + 200, -1100],
+    );
+    toggleAt(member.editor, member.backend, [800, 0]);
+    groupAs("Depot");
+    selectAt(member.editor, member.backend, 1600, 0);
+    toggleAt(member.editor, member.backend, [1800, 0]);
+    groupAs("Emptied");
+    member.editor.deleteSelection(0);
+    const memberGroups = member.editor.dump().groups;
+    const memberTrack = member.editor.dump().laidTrack.length;
+    const worldFile = await member.editor.exportWorld();
+
+    const show = await startTrainImportingEditor();
+    const showPlace = placer(show.editor, show.backend);
+    await showPlace(BASEPLATE, 0, 0);
+    await showPlace(BASEPLATE, 640, 0);
+    selectAt(show.editor, show.backend, 0, 0);
+    toggleAt(show.editor, show.backend, [640, 0]);
+    show.editor.groupSelection(0);
+    show.editor.chooseItem(null);
+    const depth = show.editor.snapshot().history.undoDepth;
+    const cottages = () => {
+      const { refs, placements } = show.editor.dump();
+      return placements.refId
+        .flatMap((ref, i) =>
+          refs[ref] === cottage
+            ? [{ x: placements.x[i] ?? 0, z: placements.z[i] ?? 0, group: placements.group[i] }]
+            : [],
+        )
+        .toSorted((a, b) => a.x - b.x);
+    };
+    const tags = () => ({
+      groups: show.editor.dump().groups,
+      cottages: cottages().map(({ group }) => group ?? null),
+      track: [...new Set(laidGroups(show.editor))],
+    });
+    expect(await show.editor.addToWorld({ name: worldFile.fileName, bytes: worldFile.bytes })).toBe(
+      true,
+    );
+    clickGround(show.editor, show.backend, ...AWAY_FROM_THE_SHOW);
+    const placed = {
+      ...tags(),
+      laid: show.editor.dump().laidTrack.length,
+      steps: show.editor.snapshot().history.undoDepth - depth,
+      selected: groupedSelection(show.editor).groups,
+    };
+    const saved = await show.editor.exportWorld();
+    const archive = await show.container.get(WORLD_REPOSITORY).readArchive(saved.bytes);
+    show.editor.ungroupSelection(0);
+    const ungrouped = tags();
+    const [first] = cottages();
+    if (!first) throw new Error("no cottage arrived");
+    selectAt(show.editor, show.backend, first.x, first.z);
+    const street = groupedSelection(show.editor);
+    show.editor.undo(0);
+    show.editor.undo(0);
+    const undone = tags();
+    show.editor.redo(0);
+    const redone = tags();
+
+    const showGroup = { id: 0, name: "Group 1" };
+    const arrived = [
+      { id: 1, name: "World 1" },
+      { id: 2, name: "Corner", parent: 3 },
+      { id: 3, name: "Street", parent: 1 },
+      { id: 4, name: "Depot", parent: 1 },
+    ];
+    expect(memberGroups).toEqual([
+      { id: 0, name: "Corner", parent: 1 },
+      { id: 1, name: "Street" },
+      { id: 2, name: "Depot" },
+      { id: 3, name: "Emptied" },
+    ]);
+    expect(placed).toEqual({
+      groups: [showGroup, ...arrived],
+      cottages: [2, 2, 3, 4, 1],
+      track: [4],
+      laid: memberTrack,
+      steps: 1,
+      selected: ["World 1"],
+    });
+    expect(archive.ok && archive.value.manifest.groups).toEqual(placed.groups);
+    expect(ungrouped).toEqual({
+      groups: [
+        showGroup,
+        { id: 2, name: "Corner", parent: 3 },
+        { id: 3, name: "Street" },
+        { id: 4, name: "Depot" },
+      ],
+      cottages: [2, 2, 3, 4, null],
+      track: [4],
+    });
+    expect(street).toEqual({
+      selected: [cottage, cottage, cottage],
+      groups: ["Street"],
+      loose: 0,
+      refusal: null,
+    });
+    expect(undone).toEqual({ groups: [showGroup], cottages: [], track: [] });
+    expect(redone).toEqual({ groups: placed.groups, cottages: placed.cottages, track: [4] });
+  }, 240_000);
+
+  it("keeps a member's own group inside the group their world arrives as, and a copy of the arrived world pastes with copies of both groups around its models", async () => {
+    const member = await startTrainImportingEditor();
+    const cottage = await importUserFile(
+      member.editor,
+      COTTAGE_FILE,
+      userFileWithOwnPart(COTTAGE_FILE, CC_BY_4),
+    );
+    const memberPlace = placer(member.editor, member.backend);
+    await memberPlace(cottage, 0, 0);
+    await memberPlace(cottage, 200, 0);
+    selectAt(member.editor, member.backend, 0, 0);
+    toggleAt(member.editor, member.backend, [200, 0]);
+    member.editor.groupSelection(0);
+    member.editor.labelSelection({ name: "Corner" }, 0);
+    const worldFile = await member.editor.exportWorld();
+
+    const show = await startTrainImportingEditor();
+    await placer(show.editor, show.backend)(BASEPLATE, 0, 0);
+    const tags = () => {
+      const { refs, placements, groups } = show.editor.dump();
+      const cottages = placements.refId.flatMap((ref, i) =>
+        refs[ref] === cottage ? [placements.group[i] ?? null] : [],
+      );
+      return { groups, cottages: cottages.toSorted((a, b) => (a ?? -1) - (b ?? -1)) };
+    };
+    expect(await show.editor.addToWorld({ name: worldFile.fileName, bytes: worldFile.bytes })).toBe(
+      true,
+    );
+    clickGround(show.editor, show.backend, ...AWAY_FROM_THE_SHOW);
+    const arrived = tags();
+    show.editor.copySelection();
+    show.editor.pasteClipboard();
+    clickGround(show.editor, show.backend, AWAY_FROM_THE_SHOW[0] + 3200, AWAY_FROM_THE_SHOW[1]);
+    const pasted = tags();
+
+    expect(arrived).toEqual({
+      groups: [
+        { id: 0, name: "World 1" },
+        { id: 1, name: "Corner", parent: 0 },
+      ],
+      cottages: [1, 1],
+    });
+    expect(pasted).toEqual({
+      groups: [...arrived.groups, { id: 2, name: "Corner", parent: 3 }, { id: 3, name: "World 1" }],
+      cottages: [1, 1, 2, 2],
+    });
+  }, 240_000);
 });
 
 function standingUpdate(editor: IEditor) {
@@ -12573,7 +12902,7 @@ function startServedEditor(storage: IDBFactory, locks?: IWorldLocks) {
   });
 }
 
-it("reports the pieces a user's layout leaves out in its import report, as a gap in the parts list and as plan issues where they would stand, and names them again when the world reopens", async () => {
+it("reports the pieces a user's layout leaves out in its import report, as a gap in the parts list and as plan issues where they would stand, and names them again when the world reopens or is added to another", async () => {
   const storage = new IDBFactory();
   const locks = new SharedWorldLocks();
   const saving = await startServedEditor(storage, locks);
@@ -12604,6 +12933,14 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
   const reopened = await startServedEditor(storage, locks);
   const opened = shownNotice(reopened.editor);
   const openedReport = reopened.editor.snapshot().modelImport?.leftOut;
+  const file = await saving.editor.exportWorld();
+  const show = await startServedEditor(new IDBFactory());
+  await show.editor.addToWorld({ name: file.fileName, bytes: file.bytes });
+  const added = {
+    fileError: show.editor.snapshot().fileError,
+    note: show.editor.snapshot().fileNote,
+    said: saidLast(show.container.get(OUTCOMES))?.detail,
+  };
   const gaps = await leftOutGaps(saving);
   const [savedPlan] = saving.container.get(PLAN_SERVICE).plans();
   const reopenedGaps = await leftOutGaps(reopened, savedPlan?.id);
@@ -12623,6 +12960,8 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
 
   const sign = unbuiltYardPiece("sign.ldr", UNBUILT_YARD_EMPTY);
   const lamp = unbuiltYardPiece("lamp.ldr", UNBUILT_YARD_EMPTY);
+  const heldWithout =
+    "World 1 is held without 2 pieces already left out of my-unbuilt-yard.mpd (lamp.ldr, sign.ldr).";
   const expectedGaps = {
     plan: [
       unbuiltYardPlanRow("lamp.ldr", UNBUILT_YARD_EMPTY),
@@ -12640,6 +12979,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     placements,
     opened,
     openedReport,
+    added,
     apart: records.map(({ x, z }) => [x - (records[1]?.x ?? 0), z - (records[1]?.z ?? 0)]),
     gaps,
     reopenedGaps,
@@ -12649,6 +12989,7 @@ it("reports the pieces a user's layout leaves out in its import report, as a gap
     placements: 1,
     opened: `"World 1" opened as a world: Left out: sign.ldr from my-unbuilt-yard.mpd: ${UNBUILT_YARD_EMPTY}; lamp.ldr from my-unbuilt-yard.mpd: ${UNBUILT_YARD_EMPTY}.`,
     openedReport: [sign, lamp],
+    added: { fileError: null, note: heldWithout, said: heldWithout },
     apart: [
       [-40.5, -500],
       [0, 0],
