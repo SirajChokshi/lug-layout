@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 81;
+export const LAYOUT_PROTOCOL = 82;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -63,6 +63,11 @@ export interface BoundsGrowth {
 export const SUPPORT_HELD = 0;
 export const SUPPORT_NOT_HELD = 1;
 export const SUPPORT_HELD_BY_UNHELD = 2;
+export interface SupportRidersQuery {
+  readonly moving: ReadonlyArray<number>;
+  readonly staying: ReadonlyArray<number>;
+  readonly loose: ReadonlyArray<number>;
+}
 export const CONNECTOR_WORDS = 12;
 export const CANDIDATE_WORDS = 15;
 export const MAX_CANDIDATES = 16;
@@ -5725,6 +5730,23 @@ export class LayoutKernel {
     else this.viewMemory();
     if (status < UNDECIDED_COVER && status !== UNKNOWN_COVER_SET) throw this.failure(status);
     return status;
+  }
+
+  supportRiders(rests: number, query: SupportRidersQuery): number[] {
+    const { moving, staying, loose } = query;
+    const words = [...moving, ...staying, ...loose];
+    const at = this.reserveWords(words.length);
+    for (let w = 0; w < words.length; w++) this.wordView[at + w] = words[w] ?? 0;
+    const count = this.exports.brr_layout_support_riders(
+      rests,
+      moving.length,
+      staying.length,
+      loose.length,
+    );
+    if (count < 0) throw this.failure(count);
+    const out = this.exports.brr_layout_out() >>> WORD_SHIFT;
+    const nodes = this.memoryWords();
+    return Array.from({ length: count }, (_, r) => (nodes[out + r] ?? 0) | 0);
   }
 
   networkJoins(): number {
