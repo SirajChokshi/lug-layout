@@ -54072,6 +54072,54 @@ describe("imported models kept with the world", () => {
       },
     });
   }, 240_000);
+
+  it("credits an imported model the world keeps without placing it in the exported world's CREDITS.txt, with its author, licence and own part, the same as the model it places, and leaves it out of the LDraw export's credits, whose file doesn't hold it", async () => {
+    const { editor, backend, container } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
+      },
+    );
+    const corner = await importUserFile(
+      editor,
+      "my-corner.mpd",
+      userFileWithOwnPart("my-corner.mpd", CC_BY_4),
+    );
+    const straight = await importUserFile(
+      editor,
+      "my-straight.mpd",
+      userFileWithOwnPart("my-straight.mpd", CC_BY_4),
+    );
+    await placer(editor, backend)(straight, 0, 0);
+    const exported = await container
+      .get(WORLD_REPOSITORY)
+      .readArchive((await editor.exportWorld()).bytes);
+
+    const creditOf = (file: string, item: string) => [
+      `  ${file} (sha256 ${importedSha256(item)})`,
+      "    Authors: lug-layout test",
+      `    License: ${CC_BY_4}`,
+      "    Custom parts, compiled from this file and drawn only on the device that opens it:",
+      `      my-brick.dat: My brick, the user's own part, by lug-layout test [James Jessiman], ${CC_BY_4}`,
+    ];
+    expect(
+      exported.ok && {
+        files: exported.value.imports.map((file) => file.name).toSorted(),
+        credited: credited(exported.value.credits).imported,
+      },
+    ).toEqual({
+      files: ["my-corner.mpd", "my-straight.mpd"],
+      credited: [...creditOf("my-corner.mpd", corner), ...creditOf("my-straight.mpd", straight)],
+    });
+
+    const asLdraw = new TextDecoder().decode((await editor.exportLdraw()).bytes);
+    expect(asLdraw).toContain(importedSha256(straight));
+    expect(asLdraw).not.toContain(importedSha256(corner));
+  }, 240_000);
 });
 
 const NOTES_ROW = "Zone, label or ruler";
