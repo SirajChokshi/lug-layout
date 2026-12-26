@@ -149,6 +149,7 @@ import {
   type RunHeights,
   KernelClearClosure,
   type LayoutKernel,
+  type KernelJoinTarget,
   type KernelPlanOutline,
   PLAN_ASK_FINDINGS,
   PLAN_ASK_ONE_TABLE,
@@ -3169,6 +3170,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   endPoses(): ReadonlyArray<Pose16> {
     return this.ends;
+  }
+
+  joinTargets(
+    ends: ReadonlyArray<Pose16>,
+    from: number | null,
+  ): ReadonlyArray<ReadonlyArray<KernelJoinTarget>> {
+    return this.kernel().trackJoinTargets(ends, this.kit.left.delta, from);
   }
 
   endHeight(end: number): number {
