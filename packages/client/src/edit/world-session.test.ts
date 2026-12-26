@@ -5472,6 +5472,29 @@ function placementXs(shards: ReadonlyArray<WorldShardV2>): ReadonlyArray<number>
 }
 
 describe("kits", () => {
+  it("lists the kits another tab saved and drops the ones it removed once the builder is back on this tab", async () => {
+    const origin = new IDBFactory();
+    const here = await sessionOnIndexedDb({ origin });
+    const elsewhere = await sessionOnIndexedDb({ origin });
+    elsewhere.edited.place(0);
+    const kitNames = () => here.session.view().kits.map(({ name }) => name);
+
+    await elsewhere.session.saveKit("Yard corner", "personal");
+    await here.session.keepStoredWorld();
+    const afterSave = kitNames();
+    const [kit] = here.session.view().kits;
+    if (!kit) throw new Error("the other tab's kit isn't listed");
+    const held = await here.session.placeKit(kit.id);
+    await elsewhere.session.removeKit(kit.id);
+    await here.session.keepStoredWorld();
+
+    expect({ afterSave, held, afterRemove: kitNames() }).toEqual({
+      afterSave: ["Yard corner"],
+      held: true,
+      afterRemove: [],
+    });
+  });
+
   it("saves the selected parts as a world archive in the personal or club library, places a kit from its stored archive, takes a kit file into the club library and drops a removed kit", async () => {
     const { session, repository, edited } = await sessionOnIndexedDb();
     edited.place(0);
