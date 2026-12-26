@@ -147,6 +147,27 @@ impl Centreline {
         self.starts.get(index).copied().unwrap_or(0.0)
     }
 
+    pub fn project(&self, x: f64, z: f64) -> Option<(usize, f64, f64)> {
+        let last = self.pieces.len().checked_sub(1)?;
+        let mut best: Option<(usize, f64, f64, f64)> = None;
+        for (index, piece) in self.pieces.iter().enumerate() {
+            let (along, across) = piece.project(x, z);
+            let before = if index == 0 { f64::NEG_INFINITY } else { 0.0 };
+            let after = if index == last {
+                f64::INFINITY
+            } else {
+                piece.length()
+            };
+            if along < before || along > after {
+                continue;
+            }
+            if best.is_none_or(|(_, _, _, known)| across.abs() < known) {
+                best = Some((index, self.starts[index] + along, across, across.abs()));
+            }
+        }
+        best.map(|(index, along, across, _)| (index, along, across))
+    }
+
     pub fn near(
         &self,
         x: f64,

@@ -11,6 +11,7 @@ const TILES_PER_ELEMENT: u32 = 4;
 const REACH_MARGIN_LDU: f64 = 40.0;
 const REACH_FACTOR: f64 = 2.0;
 const JOIN_OVERLAP_BINS: f64 = 2.0;
+const OUTLINE_SEGMENT_FLOATS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Witness {
@@ -230,25 +231,28 @@ impl Envelope {
         found
     }
 
-    fn fill_tiles(&mut self, pair: usize) {
-        let Pair { run, section, .. } = self.pairs[pair];
-        let run = &self.runs[run as usize];
-        let sweep = Sweep::new(&run.window, &self.sections[section as usize]);
-        let steps = (run.window.rear_end as u32).max(1) * TILES_PER_ELEMENT;
-        let end = run.window.rear_end;
-        let cuts: Vec<f64> = (0..=steps)
-            .map(|k| end * f64::from(k) / f64::from(steps))
-            .collect();
-        let tiles = cuts
-            .windows(2)
-            .zip(sweep.bounds_along(&cuts))
-            .map(|(cut, bounds)| Tile {
-                a: cut[0],
-                b: cut[1],
-                bounds,
-            })
-            .collect();
-        self.pairs[pair].tiles = Some(tiles);
+    fn tiles(&mut self, pair: usize) -> &[Tile] {
+        if self.pairs[pair].tiles.is_none() {
+            let Pair { run, section, .. } = self.pairs[pair];
+            let run = &self.runs[run as usize];
+            let sweep = Sweep::new(&run.window, &self.sections[section as usize]);
+            let steps = (run.window.rear_end as u32).max(1) * TILES_PER_ELEMENT;
+            let end = run.window.rear_end;
+            let cuts: Vec<f64> = (0..=steps)
+                .map(|k| end * f64::from(k) / f64::from(steps))
+                .collect();
+            let tiles = cuts
+                .windows(2)
+                .zip(sweep.bounds_along(&cuts))
+                .map(|(cut, bounds)| Tile {
+                    a: cut[0],
+                    b: cut[1],
+                    bounds,
+                })
+                .collect();
+            self.pairs[pair].tiles = Some(tiles);
+        }
+        self.pairs[pair].tiles.as_deref().unwrap_or(&[])
     }
 
     fn prepare_next(&mut self) {
@@ -302,13 +306,14 @@ impl Envelope {
         }
         let candidates = check
             .candidates
-            .get_or_insert_with(|| self.candidates(&bounds));
+            .get_or_insert_with(|| self.candidates(&bounds))
+            .clone();
         while let Some(&pair) = candidates.get(check.at) {
             if self.pairs[pair as usize].tiles.is_none() {
                 if units == 0 {
                     return Progress::Pending;
                 }
-                self.fill_tiles(pair as usize);
+                self.tiles(pair as usize);
                 units -= 1;
             }
             let Pair { run, section, .. } = self.pairs[pair as usize];
@@ -373,7 +378,7 @@ impl Envelope {
     pub fn edges(&self, step_ldu: f64, bin_ldu: f64, out: &mut Vec<f64>) {
         let mut outline = Outline::new(step_ldu, bin_ldu);
         self.advance_outline(&mut outline, usize::MAX);
-        self.outline_segments(&outline, out);
+        self.outline_segments(&outline, out, &mut Vec::new());
     }
 
     pub fn advance_outline(&self, outline: &mut Outline, pairs: usize) -> bool {
@@ -386,10 +391,15 @@ impl Envelope {
         outline.next >= self.pairs.len()
     }
 
-    pub fn outline_segments(&self, outline: &Outline, out: &mut Vec<f64>) {
+    pub fn outline_segments(&self, outline: &Outline, out: &mut Vec<f64>, routes: &mut Vec<u32>) {
         for (route, side) in &outline.sides {
             if let Some(line) = self.routes.get(route) {
+                let before = out.len();
                 side.segments(line, out);
+                routes.resize(
+                    routes.len() + (out.len() - before) / OUTLINE_SEGMENT_FLOATS,
+                    *route,
+                );
             }
         }
     }

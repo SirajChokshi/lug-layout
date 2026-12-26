@@ -249,6 +249,10 @@ impl RestFaces {
         }
     }
 
+    pub fn loaded(&self, part: PartKey) -> bool {
+        self.shapes.get(&part).is_some_and(|shape| !shape.released)
+    }
+
     pub fn insert(
         &mut self,
         placement: PlacementId,
@@ -909,6 +913,7 @@ mod tests {
             .insert(PlacementId(2), TILE, pose(200, 0, 0, QuarterTurn::R0))
             .unwrap();
         assert_eq!(faces.unload(TILE), Ok(true));
+        assert!(!faces.loaded(TILE));
         assert_eq!(
             faces.insert(PlacementId(3), TILE, at),
             Err(RestError::UnknownPart(TILE))

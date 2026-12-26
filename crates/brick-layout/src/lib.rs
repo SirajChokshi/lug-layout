@@ -1,5 +1,6 @@
 pub mod axis;
 pub mod bodies;
+pub mod bounds;
 pub mod bridge;
 pub mod changes;
 pub mod check;
@@ -12,6 +13,9 @@ pub mod layout;
 pub mod mate_zones;
 pub mod mating;
 mod model_cache;
+pub mod model_connectors;
+pub mod model_studs;
+pub mod model_volumes;
 pub mod orientation;
 pub mod placed;
 pub mod plugin;
@@ -19,6 +23,9 @@ pub mod pose;
 pub mod probes;
 pub mod rest;
 pub mod shapes;
+pub mod slanted;
+pub mod slanted_exact;
+pub mod slanted_solids;
 pub mod snap;
 pub mod solid_contact;
 pub mod solver;
@@ -28,11 +35,13 @@ pub mod stud_lattice;
 pub mod stud_plane;
 pub mod stud_rest;
 pub mod support;
+pub mod surface_contact;
 pub mod technic_fit;
 pub mod tiling;
 pub mod tip;
 pub mod turn;
 pub mod units;
+pub mod unseatable;
 pub mod volume;
 pub mod walk;
 pub mod world;
@@ -40,7 +49,7 @@ pub mod world;
 pub use axis::Axis;
 pub use bridge::{
     group_member, is_carried, is_grouped, Bridge, CarriedView, Collide, Completion, HeldView,
-    PartFrame, Proposals, UnmetJoin, Verdict, WorldView, GROUP_FRAME, GROUP_HELD,
+    PartFrame, Proposals, Support, UnmetJoin, Verdict, WorldView, GROUP_FRAME, GROUP_HELD,
 };
 pub use connector::{Connector, ConnectorKind, Turns};
 pub use exact_pose::Pose;
@@ -55,7 +64,7 @@ pub use pose::LatticePose;
 pub use probes::Probes;
 pub use rest::{Block, FlatTop, Rest, RestError, RestFaces};
 pub use shapes::{ShapeId, ShapeSet};
-pub use snap::{Candidate, PlaceError, SnapQuery, CANDIDATES};
+pub use snap::{Candidate, PlaceError, ScreenReach, SnapQuery, CANDIDATES};
 pub use solid_contact::{PartSolid, SolidTable, StudSolid};
 pub use tip::Tip;
 pub use turn::QuarterTurn;

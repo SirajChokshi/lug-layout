@@ -461,6 +461,12 @@ mod tests {
         }
     }
 
+    fn square(side: i32) -> Vec<(i32, i32)> {
+        (0..side)
+            .flat_map(|x| (0..side).map(move |z| (x, z)))
+            .collect()
+    }
+
     fn verdict(held: &CellVolumes, placed: &CellVolumes, offset: (i64, i64)) -> LiftVerdict {
         let mut cover = LiftCover::default();
         cover.cover_with(held, &shape_of(held), 0, 0, 0);
@@ -471,8 +477,8 @@ mod tests {
     #[test]
     fn covers_a_plate_whose_cells_all_lie_under_the_held_models_lowest_cells_and_exposes_one_it_only_partly_covers(
     ) {
-        let held = cells(&rect(4, 4), 0, 24);
-        let plate = cells(&rect(2, 2), 0, 8);
+        let held = cells(&square(4), 0, 24);
+        let plate = cells(&square(2), 0, 8);
         assert_eq!(verdict(&held, &plate, (0, 0)), LiftVerdict::Covered);
         assert_eq!(verdict(&held, &plate, (-2, -2)), LiftVerdict::Covered);
         assert_eq!(verdict(&held, &plate, (1, 0)), LiftVerdict::Exposed);
@@ -482,15 +488,15 @@ mod tests {
 
     #[test]
     fn reads_only_the_held_models_lowest_cells_so_a_plate_under_its_raised_wing_is_exposed() {
-        let mut wing = rect(4, 4);
+        let mut wing = square(4);
         wing.retain(|&(x, _)| x < 2);
         let mut held = cells(&wing, 0, 24);
-        let raised: Vec<(i32, i32)> = rect(4, 4).into_iter().filter(|&(x, _)| x >= 2).collect();
+        let raised: Vec<(i32, i32)> = square(4).into_iter().filter(|&(x, _)| x >= 2).collect();
         held.cell_x.extend(raised.iter().map(|&(x, _)| x));
         held.cell_z.extend(raised.iter().map(|&(_, z)| z));
         held.bottom_ldu.extend(std::iter::repeat_n(8, raised.len()));
         held.top_ldu.extend(std::iter::repeat_n(24, raised.len()));
-        let plate = cells(&rect(2, 2), 0, 8);
+        let plate = cells(&square(2), 0, 8);
         assert_eq!(verdict(&held, &plate, (0, 0)), LiftVerdict::Covered);
         assert_eq!(verdict(&held, &plate, (1, 0)), LiftVerdict::Exposed);
         assert_eq!(verdict(&held, &plate, (2, 0)), LiftVerdict::Apart);
@@ -498,11 +504,11 @@ mod tests {
 
     #[test]
     fn judges_an_ell_shaped_footprint_by_its_own_cells_not_its_bounds() {
-        let held = cells(&rect(2, 2), 0, 24);
+        let held = cells(&square(2), 0, 24);
         let ell = cells(&[(0, 0), (1, 0), (0, 1)], 0, 8);
         assert_eq!(verdict(&held, &ell, (0, 0)), LiftVerdict::Covered);
         let corner = cells(&[(1, 1)], 0, 8);
-        let mut notch = cells(&rect(3, 3), 0, 24);
+        let mut notch = cells(&square(3), 0, 24);
         notch.top_ldu[4] = 0;
         assert_eq!(verdict(&notch, &corner, (0, 0)), LiftVerdict::Apart);
     }
@@ -524,11 +530,11 @@ mod tests {
         let mut world = RoadWorld::new();
         let plate = |at: &[(i32, i32)]| cells(at, 0, 8);
         world.cells(HELD, cells(held, 0, 48)).unwrap();
-        world.cells(TABLE_PLATE, plate(&rect(32, 32))).unwrap();
-        world.cells(QUARTER_PLATE, plate(&rect(16, 16))).unwrap();
+        world.cells(TABLE_PLATE, plate(&square(32))).unwrap();
+        world.cells(QUARTER_PLATE, plate(&square(16))).unwrap();
         world.cells(HALF_PLATE, plate(&rect(16, 32))).unwrap();
         world
-            .cells(THICK_QUARTER, cells(&rect(16, 16), 0, 24))
+            .cells(THICK_QUARTER, cells(&square(16), 0, 24))
             .unwrap();
         world
     }
@@ -566,7 +572,7 @@ mod tests {
     #[test]
     fn lays_three_quarter_plates_around_a_quarter_sized_model_in_a_corner_of_the_plate_it_replaces()
     {
-        let mut world = world(&rect(16, 16));
+        let mut world = world(&square(16));
         let plates = [TABLE_PLATE, THICK_QUARTER, QUARTER_PLATE];
         let laid = refill(
             &mut world,
@@ -589,7 +595,7 @@ mod tests {
 
     #[test]
     fn finds_the_nearest_step_that_leaves_a_refillable_hole_when_a_centred_model_leaves_a_ring() {
-        let mut world = world(&rect(16, 16));
+        let mut world = world(&square(16));
         let lifted = [at(TABLE_PLATE, 0, 0)];
         let plates = [QUARTER_PLATE];
         let centred = at(HELD, 8 * STUD, 8 * STUD);
@@ -605,7 +611,7 @@ mod tests {
 
     #[test]
     fn refills_each_half_a_module_across_two_plates_leaves_with_one_half_plate_each() {
-        let mut world = world(&rect(32, 32));
+        let mut world = world(&square(32));
         let lifted = [at(TABLE_PLATE, 0, 0), at(TABLE_PLATE, 32 * STUD, 0)];
         let plates = [TABLE_PLATE, HALF_PLATE, QUARTER_PLATE];
         let laid = refill(
@@ -627,8 +633,8 @@ mod tests {
     #[test]
     fn refills_nothing_under_a_lifted_model_that_is_not_one_flat_rectangle_or_a_step_the_model_leaves_a_plate_at(
     ) {
-        let mut world = world(&rect(16, 16));
-        let mut notched = cells(&rect(32, 32), 0, 8);
+        let mut world = world(&square(16));
+        let mut notched = cells(&square(32), 0, 8);
         notched.top_ldu[0] = 16;
         world.cells(9, notched).unwrap();
         let plates = [QUARTER_PLATE];

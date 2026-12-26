@@ -299,6 +299,7 @@ impl CellGrid {
                     }
                 };
                 self.at.insert(key, index);
+                self.last.set(((NO_BLOCK, NO_BLOCK), 0));
                 index
             }
         };
@@ -325,7 +326,10 @@ impl CellGrid {
 
     pub fn clear(&mut self) {
         for (_, index) in self.at.drain() {
-            self.blocks[index as usize].clear();
+            let block = &mut self.blocks[index as usize];
+            if block.claimed > 0 {
+                block.clear();
+            }
             self.free.push(index);
         }
         self.last.set(((NO_BLOCK, NO_BLOCK), 0));
@@ -374,6 +378,9 @@ impl CellGrid {
                 let Some(block) = self.block(block_x, block_z) else {
                     continue;
                 };
+                if block.claimed == 0 {
+                    continue;
+                }
                 let from_x = offset_x.max(block_x << BLOCK_SHIFT);
                 let to_x = max_x.min((block_x << BLOCK_SHIFT) | BLOCK_MASK);
                 let from_z = offset_z.max(block_z << BLOCK_SHIFT);

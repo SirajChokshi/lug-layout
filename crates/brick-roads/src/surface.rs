@@ -173,36 +173,46 @@ impl RoadSurface {
         let mut runs = Vec::new();
         for outward in [-1i64, 1] {
             let beyond = i64::from(outward > 0);
-            for across_x in [true, false] {
-                let (lines, cells, line_origin, along_origin) = if across_x {
-                    (self.columns, self.rows, self.min_x, self.min_z)
-                } else {
-                    (self.rows, self.columns, self.min_z, self.min_x)
-                };
-                for line in 0..lines {
-                    let mut start = None;
-                    for along in 0..=cells {
-                        let open = if across_x {
-                            self.open_face(line, along, outward, 0)
-                        } else {
-                            self.open_face(along, line, 0, outward)
-                        };
-                        if open && start.is_none() {
-                            start = Some(along);
-                        }
-                        let Some(first) = start else { continue };
-                        if open {
-                            continue;
-                        }
-                        runs.push(OpenRun {
-                            across_x,
-                            outward,
-                            line: line_origin + (line as i64 + beyond) * STUD,
-                            from: along_origin + first as i64 * STUD,
-                            to: along_origin + along as i64 * STUD,
-                        });
-                        start = None;
+            for column in 0..self.columns {
+                let mut start = None;
+                for row in 0..=self.rows {
+                    let open = self.open_face(column, row, outward, 0);
+                    if open && start.is_none() {
+                        start = Some(row);
                     }
+                    let Some(first) = start else { continue };
+                    if open {
+                        continue;
+                    }
+                    runs.push(OpenRun {
+                        across_x: true,
+                        outward,
+                        line: self.min_x + (column as i64 + beyond) * STUD,
+                        from: self.min_z + first as i64 * STUD,
+                        to: self.min_z + row as i64 * STUD,
+                    });
+                    start = None;
+                }
+            }
+            for row in 0..self.rows {
+                let mut start = None;
+                for column in 0..=self.columns {
+                    let open = self.open_face(column, row, 0, outward);
+                    if open && start.is_none() {
+                        start = Some(column);
+                    }
+                    let Some(first) = start else { continue };
+                    if open {
+                        continue;
+                    }
+                    runs.push(OpenRun {
+                        across_x: false,
+                        outward,
+                        line: self.min_z + (row as i64 + beyond) * STUD,
+                        from: self.min_x + first as i64 * STUD,
+                        to: self.min_x + column as i64 * STUD,
+                    });
+                    start = None;
                 }
             }
         }

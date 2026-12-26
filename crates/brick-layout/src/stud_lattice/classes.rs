@@ -12,9 +12,14 @@ pub struct MateClassTable {
     pair_range_start: Vec<u32>,
     range_low: Vec<i32>,
     range_high: Vec<i32>,
+    ball: Vec<bool>,
 }
 
 impl MateClassTable {
+    pub fn ball(&self, class: u32) -> bool {
+        self.ball.get(class as usize).copied().unwrap_or(false)
+    }
+
     pub fn classes(&self) -> u32 {
         self.pair_start.len().saturating_sub(1) as u32
     }
@@ -62,15 +67,11 @@ impl MateClassTable {
         ranges.start + self.range_high[ranges.clone()].partition_point(|&reach| reach < offset)
     }
 
-    pub fn pair_engages(&self, own: u32, partner: u32, offset: i32) -> bool {
-        self.pairs_of(own)
-            .find(|&pair| self.partner(pair) == partner)
-            .is_some_and(|pair| self.engages(pair, offset))
-    }
-
     pub fn engages(&self, pair: usize, offset: i32) -> bool {
-        let r = self.first_range_reaching(pair, offset);
-        r < self.ranges_of(pair).end && self.range_low[r] <= offset
+        let ranges = self.pair_range_start[pair] as usize..self.pair_range_start[pair + 1] as usize;
+        let high = &self.range_high[ranges.clone()];
+        let r = ranges.start + high.partition_point(|&reach| reach < offset);
+        r < ranges.end && self.range_low[r] <= offset
     }
 }
 
@@ -92,6 +93,7 @@ pub struct MateClasses {
     ids: FxHashMap<(u32, Gender), u32>,
     partners: Vec<Vec<Engaged>>,
     ranges: Vec<[i32; 2]>,
+    ball: Vec<bool>,
     reach: i32,
 }
 
@@ -112,6 +114,7 @@ impl MateClasses {
         let class = *self.ids.entry((shape, gender)).or_insert(next);
         if class == next {
             self.members.push((shape, gender));
+            self.ball.push(shapes[shape as usize].ball());
         }
         Ok(class)
     }
@@ -158,7 +161,7 @@ impl MateClasses {
             _ => return,
         };
         let shape = |at: u32| &shapes[at as usize];
-        let offsets = Mate::new(shape(male), shape(female)).offsets();
+        let offsets = Mate::new(shape(male), shape(female)).offsets_at_any_roll();
         self.ranges.extend_from_slice(offsets.ranges());
     }
 
@@ -183,6 +186,7 @@ impl MateClasses {
             }
         }
         table.pair_start.push(table.pair_class.len() as u32);
+        table.ball = self.ball.clone();
         self.reach = reach;
         table
     }

@@ -15,6 +15,7 @@ use super::{
 use brick_connect::{joined_pieces, same_connector, Connector, Source, Status};
 
 const MAX_DEPTH: usize = 64;
+const INLINE_SNAP: &str = "0 !LDCAD ";
 const PART_FOLDER: &str = "parts/";
 const VERIFIED_PATCH: &str = "verified";
 const IDENTITY_ROTATION: [f64; 9] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -36,15 +37,6 @@ struct Gathered {
     issues: Vec<Issue>,
     children: Vec<String>,
     curated: bool,
-    too_deep: Option<String>,
-}
-
-impl Gathered {
-    fn reached_through(&mut self, inner: &Gathered) {
-        if self.too_deep.is_none() {
-            self.too_deep.clone_from(&inner.too_deep);
-        }
-    }
 }
 
 pub fn patch_path(part: &str) -> String {
@@ -108,18 +100,19 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         self
     }
 
+    pub fn is_path_part(&self, path: &str) -> bool {
+        self.library.source(path).is_some_and(|text| {
+            text.lines()
+                .any(|line| line.trim() == brick_ldraw::model::PATH_PART_META)
+        })
+    }
+
     pub fn snaps(&mut self, path: &str) -> Extraction {
         let gathered = self.gather(path, 0);
         let pieces = self.numbering.map(path);
         let mut issues = Vec::new();
         let mut seen = HashSet::new();
         self.closure_issues(path, &mut seen, &mut issues);
-        issues.extend(
-            gathered
-                .too_deep
-                .iter()
-                .map(|file| Issue::TooDeep { file: file.clone() }),
-        );
         let mut malformed = Vec::new();
         let mut placeable: Vec<Traced> = Vec::with_capacity(gathered.connectors.len());
         for traced in &gathered.connectors {
@@ -237,6 +230,9 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             let shadow = self.shadow;
             let patch = self.patches.as_ref().map(|patches| patches.files);
             let texts = [
+                self.library
+                    .source(path)
+                    .filter(|source| source.contains("!LDCAD")),
                 shadow.source(path),
                 patch.and_then(|files| files.source(path)),
             ];
@@ -265,7 +261,9 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
         }
         let mut out = Gathered::default();
         if depth > MAX_DEPTH {
-            out.too_deep = Some(path.to_string());
+            out.issues.push(Issue::TooDeep {
+                file: path.to_string(),
+            });
             return Rc::new(out);
         }
         if let Some(source) = self.library.source(path) {
@@ -291,7 +289,6 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     continue;
                 };
                 let inherited = self.gather(&child, depth + 1);
-                out.reached_through(&inherited);
                 out.curated |= inherited.curated && child.starts_with(PART_FOLDER);
                 out.connectors.extend(
                     inherited
@@ -312,6 +309,26 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
             source: Source::Shadow,
             status: Status::Verified,
         };
+        if let Some(text) = self.library.source(path) {
+            if text.contains(INLINE_SNAP) {
+                let inline = Tier {
+                    source: Source::Shadow,
+                    status: Status::Unverified,
+                };
+                self.read_tier(path, text, inline, depth, &mut out);
+            }
+        }
+        if let Some(own) = self
+            .library
+            .source(path)
+            .filter(|source| source.contains("!LDCAD"))
+        {
+            let authored = Tier {
+                source: Source::Shadow,
+                status: Status::Unverified,
+            };
+            self.read_tier(path, own, authored, depth, &mut out);
+        }
         if let Some(text) = self.shadow.source(path) {
             self.read_tier(path, text, upstream, depth, &mut out);
         }
@@ -399,7 +416,6 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                 continue;
             }
             out.issues.extend(read.issues.iter().cloned());
-            out.reached_through(&read);
             for connector in chosen {
                 if !out
                     .connectors
@@ -467,7 +483,6 @@ impl<'a, L: Library + ?Sized, S: Library + ?Sized> ShadowSnaps<'a, L, S> {
                     }
                 }
                 let included = self.gather(&target, depth + 1);
-                out.reached_through(&included);
                 let offsets = grid.map_or_else(|| vec![[0.0; 3]], |grid| grid.offsets());
                 for offset in offsets {
                     let at = placement.then(&shifted(offset));

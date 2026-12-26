@@ -21,7 +21,7 @@ fn any_volume_pose() -> VolumePose {
 }
 
 fn any_cell_box() -> [i32; 4] {
-    std::array::from_fn(|_| within(STUD_SIXTEENTHS))
+    std::array::from_fn(|_| within(CELL_SIXTEENTHS))
 }
 
 #[kani::proof]

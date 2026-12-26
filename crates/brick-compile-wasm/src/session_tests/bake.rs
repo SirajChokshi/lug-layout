@@ -368,27 +368,3 @@ fn kept_parts_resume_only_under_the_library_they_were_baked_with() {
         resumed.range(&resumed.header["blobs"]["visibleBits"])
     );
 }
-
-#[test]
-fn kept_parts_resume_only_under_the_records_they_were_baked_from() {
-    let mut compiler = Compiler::new("pinned");
-    let records = compiled_records(&mut compiler);
-    let sent = |key: &'static str| Records {
-        key,
-        files: vec![(BRICK, &records[0]), (SLOPE, &records[1])],
-        references: vec![BRICK, SLOPE],
-    };
-    let placement = bake(&json!({
-        "shard": { "from": 0, "to": 0, "of": 1, "visibilityOnly": false },
-        "keepParts": true,
-    }));
-    let cover = bake(&json!({ "shard": { "from": 0, "to": 1, "of": 1, "visibilityOnly": true } }));
-
-    let resumed_under = ["first records", "second records"].map(|key| {
-        baked(&compiler.served(&placement, &model(no_faces()), Some(&sent("first records"))));
-        let reply = compiler.served(&cover, &model(Vec::new()), Some(&sent(key)));
-        baked(&reply).count("resumedParts")
-    });
-
-    assert_eq!(resumed_under, [DISTINCT_PARTS, 0]);
-}

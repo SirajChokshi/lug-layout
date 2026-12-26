@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use crate::fit::RoadFit;
+use crate::meeting::{RoadMeeting, Surroundings};
 use crate::network::RoadNetwork;
 use crate::surface::{cos_of, sin_of, PoseError, RoadSurface, HALF_STUD, STUD};
 
@@ -140,12 +142,37 @@ impl RoadIndex {
 }
 
 pub(crate) trait FitSource {
-    fn serving(&mut self, candidate: &RoadPlacement) -> Result<&mut RoadNetwork, PoseError>;
+    fn fit(&mut self, candidate: &RoadPlacement) -> Result<RoadFit, PoseError>;
+    fn clean_fit(&mut self, candidate: &RoadPlacement) -> Result<Option<RoadFit>, PoseError>;
+    fn clean_contact(&mut self, candidate: &RoadPlacement) -> Result<Option<RoadFit>, PoseError>;
+    fn describe(
+        &mut self,
+        candidate: &RoadPlacement,
+        surroundings: Option<&dyn Surroundings>,
+        into: &mut RoadMeeting,
+    ) -> Result<(), PoseError>;
 }
 
 impl FitSource for RoadNetwork {
-    fn serving(&mut self, _: &RoadPlacement) -> Result<&mut RoadNetwork, PoseError> {
-        Ok(self)
+    fn fit(&mut self, candidate: &RoadPlacement) -> Result<RoadFit, PoseError> {
+        RoadNetwork::fit(self, candidate)
+    }
+
+    fn clean_fit(&mut self, candidate: &RoadPlacement) -> Result<Option<RoadFit>, PoseError> {
+        RoadNetwork::clean_fit(self, candidate)
+    }
+
+    fn clean_contact(&mut self, candidate: &RoadPlacement) -> Result<Option<RoadFit>, PoseError> {
+        RoadNetwork::clean_contact(self, candidate)
+    }
+
+    fn describe(
+        &mut self,
+        candidate: &RoadPlacement,
+        surroundings: Option<&dyn Surroundings>,
+        into: &mut RoadMeeting,
+    ) -> Result<(), PoseError> {
+        RoadNetwork::describe(self, candidate, surroundings, into)
     }
 }
 
@@ -276,8 +303,31 @@ pub(crate) struct Nearby<'a> {
 }
 
 impl FitSource for Nearby<'_> {
-    fn serving(&mut self, candidate: &RoadPlacement) -> Result<&mut RoadNetwork, PoseError> {
-        self.network.serving(self.roads, candidate)
+    fn fit(&mut self, candidate: &RoadPlacement) -> Result<RoadFit, PoseError> {
+        self.network.serving(self.roads, candidate)?.fit(candidate)
+    }
+
+    fn clean_fit(&mut self, candidate: &RoadPlacement) -> Result<Option<RoadFit>, PoseError> {
+        self.network
+            .serving(self.roads, candidate)?
+            .clean_fit(candidate)
+    }
+
+    fn clean_contact(&mut self, candidate: &RoadPlacement) -> Result<Option<RoadFit>, PoseError> {
+        self.network
+            .serving(self.roads, candidate)?
+            .clean_contact(candidate)
+    }
+
+    fn describe(
+        &mut self,
+        candidate: &RoadPlacement,
+        surroundings: Option<&dyn Surroundings>,
+        into: &mut RoadMeeting,
+    ) -> Result<(), PoseError> {
+        self.network
+            .serving(self.roads, candidate)?
+            .describe(candidate, surroundings, into)
     }
 }
 

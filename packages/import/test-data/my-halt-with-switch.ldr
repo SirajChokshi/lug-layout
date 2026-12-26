@@ -1,0 +1,14 @@
+0 My halt with switch
+0 Name: my-halt-with-switch.ldr
+0 Author: Brick Railroad tests, a user's own 9V halt line holding a switch and a crossing, placed by hand
+0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt
+
+1 72 160 0 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 72 480 0 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 72 960 0 0 1 0 0 0 1 0 0 0 1 75541-f1.dat
+1 72 1440 0 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 72 1760 0 0 1 0 0 0 1 0 0 0 1 74746.dat
+1 72 160 0 640 1 0 0 0 1 0 0 0 1 74746.dat
+1 72 480 0 640 1 0 0 0 1 0 0 0 1 74746.dat
+1 72 800 0 640 1 0 0 0 1 0 0 0 1 32087.dat
+1 72 1120 0 640 1 0 0 0 1 0 0 0 1 74746.dat

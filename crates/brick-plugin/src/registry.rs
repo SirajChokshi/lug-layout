@@ -127,6 +127,18 @@ impl<T: ?Sized> Sealed<T> {
         self.entries.iter().map(|(_, entry)| entry.as_ref())
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> + '_ {
+        self.entries.iter_mut().map(|(_, entry)| entry.as_mut())
+    }
+
+    pub fn get(&self, id: PluginId) -> Option<&T> {
+        self.named(id.as_str())
+    }
+
+    pub fn get_mut(&mut self, id: PluginId) -> Option<&mut T> {
+        self.named_mut(id.as_str())
+    }
+
     pub fn named(&self, id: &str) -> Option<&T> {
         let at = self.position(id)?;
         Some(self.entries[at].1.as_ref())

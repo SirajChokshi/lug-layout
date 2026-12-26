@@ -1,19 +1,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use brick_layout::bodies::HeldBody;
-use brick_layout::mate_zones::{Engagement, MateRow};
-use brick_layout::volume::OverlapHit;
 use serde_json::Value;
 
 use crate::state::tests::bytes_allocated_by;
 use crate::state::{part_key, State};
-use crate::volumes::{moving_of, push_hit, volume_pose, Held, LoadVolumes};
+use crate::volumes::{volume_pose, Held, LoadVolumes};
 
-const HINTS: usize = 8;
-const ROW_WORDS: usize = 6;
-const ROW_FLOATS: usize = 5;
-const NOT_ENGAGED: u32 = u32::MAX;
+const HIT_WORDS: usize = 9;
 const WARM_REPEATS: usize = 3;
 const MIN_ZONED_CHECKS: usize = 800;
 const MIN_EXCUSED_OVERLAPS: usize = 500;
@@ -85,81 +79,7 @@ fn key(args: &[i32], at: usize) -> u64 {
     part_key(args[at] as u32, args[at + 1] as u32).0
 }
 
-fn hit_of(words: &[u32]) -> OverlapHit {
-    OverlapHit {
-        owner: words[0] as i32,
-        instance: words[1] as i32,
-        bottom_sixteenths: words[2] as i32,
-        top_sixteenths: words[3] as i32,
-        cell_x: words[4] as i32,
-        cell_z: words[5] as i32,
-        candidate_instance: words[6] as i32,
-        candidate_bottom_sixteenths: words[7] as i32,
-        candidate_top_sixteenths: words[8] as i32,
-    }
-}
-
-fn rows_of(call: &Call) -> Vec<MateRow> {
-    let rows = call.words.as_chunks::<ROW_WORDS>().0;
-    let engaged = call.floats.as_chunks::<ROW_FLOATS>().0;
-    rows.iter()
-        .zip(engaged)
-        .map(|(row, &[u, v, from, to, radius])| MateRow {
-            partner: row[0] as i32,
-            instance: row[1] as i32,
-            partner_instance: row[2] as i32,
-            joint: row[3],
-            male: row[4] == 0,
-            engaged: (row[5] != NOT_ENGAGED).then_some(Engagement {
-                along: row[5] as usize,
-                u,
-                v,
-                from,
-                to,
-                radius,
-            }),
-        })
-        .collect()
-}
-
-fn scan(state: &mut State, call: &Call) -> (i32, OverlapHit) {
-    let a = &call.args;
-    let bodies = state.volumes.world_mut(a[0] as u32).expect("a world");
-    let Held { key, pose } = held(&a[1..]).expect("a held pose");
-    let body = HeldBody { body: key, pose };
-    let mut hit = OverlapHit::default();
-    let status = match call.name.as_str() {
-        "first_overlap" => {
-            let hints: [i32; HINTS] = std::array::from_fn(|k| call.words[k] as i32);
-            bodies
-                .first_hinted_overlap(key, pose, moving_of(a[7]), &hints)
-                .map(i32::from)
-        }
-        "overlap_at" => {
-            let (cell, held_cell) = ([a[7], a[8]], a[9] as usize);
-            bodies
-                .first_overlap_at(key, pose, cell, held_cell, moving_of(a[10]), &mut hit)
-                .map(i32::from)
-        }
-        "zones" => bodies
-            .collect_zones(body, &rows_of(call), a[8] as usize)
-            .map(|zones| zones as i32),
-        "blocking" => bodies.blocking_cell(body, moving_of(a[7]), &mut hit),
-        "name_blocker" => {
-            hit = hit_of(&call.words);
-            bodies
-                .name_blocker(body, a[7] as usize, a[8] != 0, moving_of(a[9]), &mut hit)
-                .map(|()| 0)
-        }
-        "pushes_in" => bodies
-            .pushes_in(body, moving_of(a[7]), &mut hit)
-            .map(i32::from),
-        other => panic!("the recorded cases call {other}, which the replay doesn't know"),
-    };
-    (status.expect("the scan answers"), hit)
-}
-
-fn replay(state: &mut State, call: &Call) -> (i32, OverlapHit) {
+fn replay(state: &mut State, call: &Call) -> i32 {
     if !call.words.is_empty() {
         state.words(call.words.len());
         state.words[..call.words.len()].copy_from_slice(&call.words);
@@ -170,7 +90,7 @@ fn replay(state: &mut State, call: &Call) -> (i32, OverlapHit) {
     }
     let a = &call.args;
     let world = a.first().copied().unwrap_or_default() as u32;
-    let status = match call.name.as_str() {
+    match call.name.as_str() {
         "new" => state.volumes_new(),
         "drop" => {
             state.volumes_drop(world);
@@ -196,24 +116,28 @@ fn replay(state: &mut State, call: &Call) -> (i32, OverlapHit) {
         "remove" => state.volumes_remove(world, a[1]),
         "clear" => state.volumes_clear(world),
         "withhold" => state.volumes_withhold(world, a[1] as usize),
-        _ => return scan(state, call),
+        "first_overlap" => state.volumes_first_overlap(world, held(&a[1..]), a[7], a[8] as usize),
+        "overlap_at" => state.volumes_overlap_at(world, held(&a[1..]), [a[7], a[8]], a[9], a[10]),
+        "zones" => state.volumes_zones(world, held(&a[1..]), a[7] as usize, a[8] as u32),
+        "blocking" => state.volumes_blocking(world, held(&a[1..]), a[7]),
+        "name_blocker" => state.volumes_name_blocker(world, held(&a[1..]), a[7], a[8] != 0, a[9]),
+        "pushes_in" => state.volumes_pushes_in(world, held(&a[1..]), a[7]),
+        other => panic!("the recorded cases call {other}, which the replay doesn't know"),
+    }
+}
+
+fn answer(state: &State, call: &Call, status: i32, expect: &[i64]) -> Vec<i64> {
+    let hit = || {
+        state.out[..HIT_WORDS]
+            .iter()
+            .map(|&word| i64::from(word as i32))
     };
-    (status, OverlapHit::default())
-}
-
-fn recorded(call: &Call, expect: &[i64]) -> Vec<i64> {
-    if call.name == "first_overlap" {
-        return vec![i64::from(expect[0] >= 0)];
+    let mut answer = vec![i64::from(status)];
+    let found = expect.len() > 1;
+    if found && call.name != "zones" {
+        answer.extend(hit());
     }
-    expect.to_vec()
-}
-
-fn answer(status: i32, hit: &OverlapHit, with_hit: bool) -> Vec<i64> {
-    let mut words = vec![status as u32];
-    if with_hit {
-        push_hit(&mut words, hit);
-    }
-    words.iter().map(|&word| i64::from(word as i32)).collect()
+    answer
 }
 
 #[test]
@@ -225,7 +149,7 @@ fn the_module_s_excuse_checked_scans_answer_as_the_typescript_excuses_did_over_r
     let mut answered: BTreeMap<&str, usize> = BTreeMap::new();
     let mut tally = |what: &'static str| *answered.entry(what).or_default() += 1;
     for (index, call) in calls.iter().enumerate() {
-        let (status, hit) = replay(&mut state, call);
+        let status = replay(&mut state, call);
         let Some(expect) = &call.expect else {
             assert!(
                 status >= 0,
@@ -234,11 +158,10 @@ fn the_module_s_excuse_checked_scans_answer_as_the_typescript_excuses_did_over_r
             );
             continue;
         };
-        let expected = recorded(call, expect);
-        let got = answer(status, &hit, expected.len() > 1);
-        if got != expected {
+        let got = answer(&state, call, status, expect);
+        if &got != expect {
             differences.push(format!(
-                "call {index} {} {:?}: {got:?} instead of {expected:?}",
+                "call {index} {} {:?}: {got:?} instead of {expect:?}",
                 call.name, call.args
             ));
         }

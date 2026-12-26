@@ -89,6 +89,10 @@ impl<T: Counted> ModelCache<T> {
     pub(crate) fn pin(&mut self, parts: &[PartKey]) {
         self.pinned = parts.iter().copied().collect();
     }
+
+    pub(crate) fn forget(&mut self, part: PartKey) {
+        self.take(part);
+    }
 }
 
 #[cfg(test)]

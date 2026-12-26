@@ -93,7 +93,7 @@ fn seals_into_the_same_id_order_whatever_order_the_plugins_were_added_in() {
         let tags: Vec<u32> = sealed.iter().map(Extension::tag).collect();
         assert_eq!(tags, [1, 3, 4, 2, 0]);
         for (index, descriptor) in all.iter().enumerate() {
-            let found = sealed.named(descriptor.id.as_str()).expect("registered");
+            let found = sealed.get(descriptor.id).expect("registered");
             assert_eq!(found.tag(), index as u32);
             assert_eq!(found.descriptor(), *descriptor);
         }
@@ -112,7 +112,7 @@ fn refuses_a_second_plugin_with_an_id_already_registered_and_keeps_the_first() {
     );
     let sealed = registry.seal().expect("no requirements");
     assert_eq!(sealed.len(), 1);
-    assert_eq!(sealed.named(STUDS.as_str()).map(Extension::tag), Some(10));
+    assert_eq!(sealed.get(STUDS).map(Extension::tag), Some(10));
     assert_eq!(
         sealed.descriptors().next().map(|d| d.format),
         Some(1),

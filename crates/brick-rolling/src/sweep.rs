@@ -200,9 +200,17 @@ fn frame(front: Point, rear: Point, spacing: f64, mid: [f64; 2]) -> Frame {
     }
 }
 
-fn ends(values: &[Real; 4]) -> (Real, Real) {
-    let (mut low, mut high) = (values[0], values[0]);
-    for value in &values[1..] {
+fn ends(values: &[Real]) -> (Real, Real) {
+    let mut low = Real::between(f64::INFINITY, f64::INFINITY);
+    let mut high = Real::between(f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut first = true;
+    for value in values {
+        if first {
+            low = *value;
+            high = *value;
+            first = false;
+            continue;
+        }
         low = Real::between(low.lo().min(value.lo()), low.hi().min(value.hi()));
         high = Real::between(high.lo().max(value.lo()), high.hi().max(value.hi()));
     }

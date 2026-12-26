@@ -3,7 +3,6 @@ use std::collections::BTreeSet;
 use brick_ldraw::ldraw::Line;
 use brick_ldraw::library::{resolve_reference, Library, Lod};
 use brick_math::affine::{Affine, Vec3};
-use brick_math::zeta16::js_round;
 
 const UNITS_PER_LDU: f64 = 1_000_000.0;
 const LDRAW_Y: usize = 1;
@@ -20,8 +19,17 @@ pub struct StudSurface {
     pub polygons: Vec<Vec<Vec3>>,
 }
 
+fn rounded_half_up(value: f64) -> f64 {
+    let floor = value.floor();
+    if value - floor >= 0.5 {
+        floor + 1.0
+    } else {
+        floor
+    }
+}
+
 fn height_units(y_up_ldu: f64) -> f64 {
-    js_round(y_up_ldu * UNITS_PER_LDU) + 0.0
+    rounded_half_up(y_up_ldu * UNITS_PER_LDU)
 }
 
 fn upward_stud_base(world: &Affine) -> Option<f64> {

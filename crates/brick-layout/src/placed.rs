@@ -154,24 +154,22 @@ impl PlacedConnectors {
 }
 
 #[cfg(test)]
-pub(crate) struct Seeded(pub(crate) u64);
-
-#[cfg(test)]
-impl Seeded {
-    pub(crate) fn next(&mut self, below: u32) -> i32 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        ((self.0 >> 33) % u64::from(below)) as i32
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::turn::QuarterTurn;
     use crate::units::STUD_LDU;
+
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn next(&mut self, below: u32) -> i32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 33) % u64::from(below)) as i32
+        }
+    }
 
     fn faces(random: &mut Seeded, count: i32) -> Vec<Face> {
         (0..count)

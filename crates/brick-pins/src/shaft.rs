@@ -25,8 +25,20 @@ pub struct Shaft {
     pub extent: i32,
 }
 
+pub fn dimension(axis: Axis) -> usize {
+    usize::from(axis.code() >> 1)
+}
+
+pub fn sign(axis: Axis) -> i32 {
+    if axis.code() & 1 == 0 {
+        1
+    } else {
+        -1
+    }
+}
+
 pub fn across(axis: Axis, at: [i32; 3]) -> [i32; 2] {
-    let d = axis.dimension();
+    let d = dimension(axis);
     [at[(d + 1) % 3], at[(d + 2) % 3]]
 }
 
@@ -36,17 +48,17 @@ pub fn reach(snaps: &Snaps, snap: Snap) -> i32 {
 
 pub fn shaft(faces: &[PinFace], snaps: &Snaps) -> Option<Shaft> {
     let first = faces.first()?;
-    let d = first.axis.dimension();
+    let d = dimension(first.axis);
     let line = across(first.axis, first.origin);
     let mut low = i32::MAX;
     let mut high = i32::MIN;
     for face in faces {
-        if face.axis.dimension() != d || across(face.axis, face.origin) != line {
+        if dimension(face.axis) != d || across(face.axis, face.origin) != line {
             return None;
         }
         let at = face.origin[d];
         let outward = if face.gender == Gender::Male { 1 } else { -1 };
-        let end = at + reach(snaps, face.snap) * face.axis.sign() * outward;
+        let end = at + reach(snaps, face.snap) * sign(face.axis) * outward;
         low = low.min(at.min(end));
         high = high.max(at.max(end));
     }
@@ -60,7 +72,7 @@ pub fn shaft(faces: &[PinFace], snaps: &Snaps) -> Option<Shaft> {
                 pairs.push(ShaftPair {
                     into: a,
                     across: b,
-                    lambda: (second.origin[d] - first.origin[d]) * first.axis.sign(),
+                    lambda: (second.origin[d] - first.origin[d]) * sign(first.axis),
                 });
             }
         }

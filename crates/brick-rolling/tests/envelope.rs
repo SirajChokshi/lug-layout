@@ -133,23 +133,15 @@ fn a_deck_resting_on_the_car_roof_is_clear_and_one_lower_is_too_low() {
     assert!(conflicts(check(&window, &section, low)));
 }
 
-fn along_bisector(centre_x: f64, radius: f64) -> [f64; 2] {
-    let centre = [centre_x, R40];
+fn along_bisector(radius: f64) -> [f64; 2] {
+    let centre = [1000.0, R40];
     let half = core::f64::consts::FRAC_1_SQRT_2;
     [centre[0] + radius * half, centre[1] - radius * half]
 }
 
-fn post_along(centre_x: f64, radius: f64) -> WorldBox {
-    let [x, z] = along_bisector(centre_x, radius);
-    plan_box(x - 2.0, x + 2.0, z - 2.0, z + 2.0, 0.0, 100.0)
-}
-
 fn post_at(radius: f64) -> WorldBox {
-    post_along(1000.0, radius)
-}
-
-fn post_in_oval() -> WorldBox {
-    post_along(1600.0, 720.0)
+    let [x, z] = along_bisector(radius);
+    plan_box(x - 2.0, x + 2.0, z - 2.0, z + 2.0, 0.0, 100.0)
 }
 
 #[test]
@@ -295,7 +287,17 @@ fn an_envelope_over_a_loop_names_the_curve_where_a_post_inside_it_is_hit() {
             starts: vec![0],
         }],
     );
-    let post = post_in_oval();
+    let centre = [1600.0, R40];
+    let half = core::f64::consts::FRAC_1_SQRT_2;
+    let at = [centre[0] + 720.0 * half, centre[1] - 720.0 * half];
+    let post = plan_box(
+        at[0] - 2.0,
+        at[0] + 2.0,
+        at[1] - 2.0,
+        at[1] + 2.0,
+        0.0,
+        100.0,
+    );
     let Verdict::Conflict(witness) = envelope.check(&[post], BUDGET) else {
         panic!("expected the post inside the curve to be in the envelope");
     };
@@ -314,7 +316,17 @@ fn a_check_advanced_a_unit_at_a_time_reaches_the_verdict_of_one_run_to_the_end()
             starts: vec![0],
         }]
     };
-    let post = post_in_oval();
+    let centre = [1600.0, R40];
+    let half = core::f64::consts::FRAC_1_SQRT_2;
+    let at = [centre[0] + 720.0 * half, centre[1] - 720.0 * half];
+    let post = plan_box(
+        at[0] - 2.0,
+        at[0] + 2.0,
+        at[1] - 2.0,
+        at[1] + 2.0,
+        0.0,
+        100.0,
+    );
     let infield = plan_box(200.0, 1400.0, 300.0, 1300.0, 0.0, 100.0);
     for obstacles in [vec![post], vec![infield], vec![infield, post]] {
         let whole = Envelope::new(&track, trains()).check(&obstacles, BUDGET);
@@ -342,24 +354,21 @@ fn an_envelope_with_no_trains_is_empty_and_clear() {
 }
 
 #[test]
-fn track_between_two_pieces_that_cannot_be_read_is_still_swept() {
-    let middle = Element::line(Point::exact(0.0, 0.0), Point::exact(2000.0, 0.0));
-    let edge = |elements: Vec<Element>, owner: u32| GuideEdge {
-        elements,
+fn a_train_reaches_only_the_track_joined_to_where_it_stands() {
+    let mut track = oval();
+    let detached = Element::line(Point::exact(0.0, 5000.0), Point::exact(2000.0, 5000.0));
+    track.edges.push(GuideEdge {
+        elements: vec![detached],
         rail: RailBand::level(0.0),
-        owner,
-    };
-    let track = Loop {
-        edges: vec![
-            edge(vec![middle], 0),
-            edge(vec![reversed(&middle)], 0),
-            edge(Vec::new(), 1),
-            edge(Vec::new(), 1),
-            edge(Vec::new(), 2),
-            edge(Vec::new(), 2),
-        ],
-        next: vec![vec![2], vec![5], Vec::new(), vec![1], vec![0], Vec::new()],
-    };
+        owner: 99,
+    });
+    track.edges.push(GuideEdge {
+        elements: vec![reversed(&detached)],
+        rail: RailBand::level(0.0),
+        owner: 99,
+    });
+    track.next.push(Vec::new());
+    track.next.push(Vec::new());
     let mut envelope = Envelope::new(
         &track,
         vec![Train {
@@ -367,11 +376,8 @@ fn track_between_two_pieces_that_cannot_be_read_is_still_swept() {
             starts: vec![0],
         }],
     );
-    let on_the_rails = plan_box(900.0, 1100.0, -10.0, 10.0, 0.0, 100.0);
-    assert!(matches!(
-        envelope.check(&[on_the_rails], BUDGET),
-        Verdict::Conflict(_)
-    ));
+    let on_detached = plan_box(900.0, 1100.0, 4990.0, 5010.0, 0.0, 100.0);
+    assert_eq!(envelope.check(&[on_detached], BUDGET), Verdict::Clear);
 }
 
 #[test]
@@ -400,7 +406,17 @@ fn a_model_only_one_train_reaches_names_that_train_even_when_both_trains_share_t
     };
     let mut envelope = Envelope::new(&track, vec![on_oval, on_detached]);
     let beside_detached = plan_box(900.0, 1100.0, 4990.0, 5010.0, 0.0, 100.0);
-    let inside_curve = post_in_oval();
+    let centre = [1600.0, R40];
+    let half = core::f64::consts::FRAC_1_SQRT_2;
+    let at = [centre[0] + 720.0 * half, centre[1] - 720.0 * half];
+    let inside_curve = plan_box(
+        at[0] - 2.0,
+        at[0] + 2.0,
+        at[1] - 2.0,
+        at[1] + 2.0,
+        0.0,
+        100.0,
+    );
 
     let Verdict::Conflict(detached_witness) = envelope.check(&[beside_detached], BUDGET) else {
         panic!("expected the box on the detached straight to be in the envelope");

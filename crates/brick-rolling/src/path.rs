@@ -335,6 +335,10 @@ impl Path {
             |s| Excess::Value(excess(self.point(s), from_point, chord)),
         )
     }
+
+    pub fn arc_length(&self) -> f64 {
+        self.elements.iter().map(element_length).sum()
+    }
 }
 
 pub fn element_length(element: &Element) -> f64 {
@@ -416,7 +420,6 @@ mod tests {
     fn element_lengths_follow_the_geometry() {
         let path = straight_then_curve();
         let quarter = core::f64::consts::FRAC_PI_2 * R40;
-        let length: f64 = path.elements.iter().map(element_length).sum();
-        assert!((length - (STRAIGHT + quarter)).abs() < 1e-9);
+        assert!((path.arc_length() - (STRAIGHT + quarter)).abs() < 1e-9);
     }
 }

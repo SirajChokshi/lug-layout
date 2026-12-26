@@ -1,5 +1,4 @@
-use crate::mate_zones::posed_box;
-use crate::units::PLATE_LDU;
+use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU};
 use crate::volume::VolumePose;
 
 pub const NO_TECHNIC_ITEM: i32 = -1;
@@ -128,9 +127,28 @@ impl Turn {
             .unwrap_or(axis)
     }
 
+    fn source_of(&self, row: usize) -> usize {
+        (0..AXES)
+            .find(|&axis| self.linear[row][axis] != 0)
+            .unwrap_or(row)
+    }
+
     fn apply(&self, row: usize, point: [i32; AXES]) -> i32 {
         let r = self.linear[row];
         r[0] * point[0] + r[1] * point[1] + r[2] * point[2] + self.offset[row]
+    }
+
+    pub fn turn_box(&self, from: [i32; BOX_INTS]) -> [i32; BOX_INTS] {
+        let mut out = [0; BOX_INTS];
+        for row in 0..AXES {
+            let axis = self.source_of(row);
+            let sign = self.linear[row][axis];
+            let (lo, hi) = (from[axis], from[AXES + axis]);
+            let shift = self.offset[row] * SIXTEENTHS_PER_LDU;
+            out[row] = if sign > 0 { lo } else { -hi } + shift;
+            out[AXES + row] = if sign > 0 { hi } else { -lo } + shift;
+        }
+        out
     }
 
     fn turn_feature(&self, feature: Feature) -> PosedFeature {
@@ -178,7 +196,6 @@ struct PosedFeature {
 pub struct PosedItem<'a> {
     set: &'a TechnicSet,
     item: usize,
-    pose: VolumePose,
     turn: Turn,
 }
 
@@ -187,7 +204,6 @@ impl<'a> PosedItem<'a> {
         Self {
             set,
             item,
-            pose,
             turn: Turn::of(pose),
         }
     }
@@ -197,7 +213,7 @@ impl<'a> PosedItem<'a> {
     }
 
     fn posed_box(&self) -> [i32; BOX_INTS] {
-        posed_box(self.set.boxes[self.item], self.pose)
+        self.turn.turn_box(self.set.boxes[self.item])
     }
 
     fn features(&self) -> std::ops::Range<usize> {
@@ -294,7 +310,6 @@ pub fn items_overlap(a: &PosedItem<'_>, b: &PosedItem<'_>, waivers: &[Waiver]) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::units::SIXTEENTHS_PER_LDU;
 
     const BORE: i32 = 96;
     const STUD: i32 = 20 * SIXTEENTHS_PER_LDU;

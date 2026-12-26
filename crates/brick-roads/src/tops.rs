@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use brick_math::identify::IDENTIFY_ACCEPTED_LDU;
 use brick_math::units::{CHUNK_LDU, PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
-use brick_math::zeta16::js_round;
 use rustc_hash::FxHashMap;
 
+use crate::meeting::Surroundings;
 use crate::surface::{cos_of, sin_of};
 
 const TOP_GRID_LDU: f64 = STUD_LDU as f64;
@@ -179,9 +179,18 @@ pub(crate) struct PlacedTops {
     chunks: FxHashMap<(i64, i64), Vec<i32>>,
 }
 
+fn round_half_up(value: f64) -> f64 {
+    let floor = value.floor();
+    if value - floor >= 0.5 {
+        floor + 1.0
+    } else {
+        floor
+    }
+}
+
 fn top_in_sixteenths(top_ldu: f64) -> f64 {
     let sixteenths = top_ldu * SIXTEENTHS;
-    let whole = js_round(sixteenths);
+    let whole = round_half_up(sixteenths);
     if (sixteenths - whole).abs() <= IDENTIFIED_SIXTEENTHS {
         whole
     } else {
@@ -257,14 +266,10 @@ impl PlacedTops {
         }
         table_plates.max((top / f64::from(PLATE_LDU)).floor() as i32)
     }
+}
 
-    pub fn beside_at(
-        &self,
-        cell_x: i32,
-        cell_z: i32,
-        from_x: i32,
-        from_z: i32,
-    ) -> Option<(i32, f64)> {
+impl Surroundings for PlacedTops {
+    fn beside_at(&self, cell_x: i32, cell_z: i32, from_x: i32, from_z: i32) -> Option<(i32, f64)> {
         let x = f64::from(cell_x) * f64::from(STUD_LDU) + HALF_STUD;
         let z = f64::from(cell_z) * f64::from(STUD_LDU) + HALF_STUD;
         let from_centre_x = f64::from(from_x) * f64::from(STUD_LDU) + HALF_STUD;
@@ -298,6 +303,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::{top_in_sixteenths, PlacedPose, PlacedTops, TopBox, TopsBody};
+    use crate::meeting::Surroundings;
     use crate::surface::{cos_of, sin_of};
 
     struct Random(u64);

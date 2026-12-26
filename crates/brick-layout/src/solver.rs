@@ -1,6 +1,8 @@
 use std::cmp::Reverse;
 
-use brick_connect::SnapShape;
+use brick_connect::{
+    box_mirrors, box_roll, lattice_rotation, turned_box_roll_through, Mate, SnapShape, BOX,
+};
 
 use crate::stud_rest::{StudSurface, StudWorld};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -11,8 +13,8 @@ use crate::ids::{PartKey, PlacementId};
 use crate::pose::LatticePose;
 use crate::probes::Probes;
 use crate::sparse::{
-    MateRow, PartnerFilter, SeamPair, SparseConnector, SparseError, SparseFinder, SparsePose,
-    SparseWindow, WalkProgress,
+    BoxSeat, MateRow, PartnerFilter, SeamPair, SparseConnector, SparseError, SparseFinder,
+    SparsePose, SparseWindow, WalkProgress, NO_ROLL, REFUSED_ROLL,
 };
 use crate::stud_lattice::{
     MateClasses, StudConnectors, StudFacts, StudLatticeError, StudLatticeFinder, StudMate,
@@ -22,6 +24,7 @@ use crate::turn::QuarterTurn;
 use crate::units::{PLATE_LDU, STUD_LDU};
 
 pub const FREE_AXIS: u8 = u8::MAX;
+pub const NO_INSTANCE: i32 = -1;
 const SOURCE_KINDS: u8 = 4;
 const STATUS_KINDS: u8 = 2;
 const PROVENANCES: u8 = SOURCE_KINDS * STATUS_KINDS;
@@ -77,19 +80,25 @@ pub struct StudTops {
 }
 
 impl StudTops {
-    fn of(connectors: &[SolverConnector], instance_start: &[u32]) -> Self {
+    fn of(connectors: &[SolverConnector], rolls: &[Option<u8>], instance_start: &[u32]) -> Self {
         let mut tops = Self::default();
         for range in instance_start.windows(2) {
             tops.start.push(tops.origins.len() as u32);
             let (from, to) = (range[0] as usize, range[1] as usize);
-            let Some(instance) = connectors.get(from..to.max(from)) else {
+            let (Some(instance), Some(rolled)) = (
+                connectors.get(from..to.max(from)),
+                rolls.get(from..to.max(from)),
+            ) else {
                 continue;
             };
             tops.origins.extend(
                 instance
                     .iter()
-                    .filter(|c| c.gender == Gender::Male && c.axis == Axis::PosY.code())
-                    .map(|c| c.origin),
+                    .zip(rolled)
+                    .filter(|(c, roll)| {
+                        roll.is_none() && c.gender == Gender::Male && c.axis == Axis::PosY.code()
+                    })
+                    .map(|(c, _)| c.origin),
             );
         }
         tops.start.push(tops.origins.len() as u32);
@@ -105,6 +114,63 @@ impl StudTops {
             _ => &[],
         }
     }
+}
+
+const ROTATION_FLOATS: usize = 9;
+
+fn posed_roll(roll: u8, mirrors: bool, rotations: &[f64], instance: i32) -> Option<u8> {
+    let Ok(instance) = usize::try_from(instance) else {
+        return None;
+    };
+    let Some(m) = rotations.get(instance * ROTATION_FLOATS..(instance + 1) * ROTATION_FLOATS)
+    else {
+        return rotations.is_empty().then_some(roll);
+    };
+    let rotation = lattice_rotation(m.try_into().ok()?)?;
+    turned_box_roll_through(roll, rotation, mirrors)
+}
+
+fn unoccupied_box_rolls(
+    connectors: &[SolverConnector],
+    mut rolls: Vec<Option<u8>>,
+    shapes: &[SnapShape],
+) -> Vec<Option<u8>> {
+    let boxes: Vec<usize> = (0..connectors.len())
+        .filter(|&i| rolls[i].is_some_and(|roll| roll != REFUSED_ROLL))
+        .collect();
+    let mut taken = vec![false; connectors.len()];
+    for &a in &boxes {
+        let male = &connectors[a];
+        if male.gender != Gender::Male || taken[a] {
+            continue;
+        }
+        let group = shapes[usize::from(male.shape)].group();
+        let partner = boxes.iter().copied().find(|&b| {
+            let female = &connectors[b];
+            !taken[b]
+                && female.gender == Gender::Female
+                && female.origin == male.origin
+                && female.axis == male.axis ^ 1
+                && rolls[b] == rolls[a]
+                && shapes[usize::from(female.shape)].group() == group
+                && Mate::new(
+                    &shapes[usize::from(male.shape)],
+                    &shapes[usize::from(female.shape)],
+                )
+                .offsets()
+                .contains(0)
+        });
+        if let Some(b) = partner {
+            taken[a] = true;
+            taken[b] = true;
+        }
+    }
+    for (roll, taken) in rolls.iter_mut().zip(taken) {
+        if taken {
+            *roll = Some(REFUSED_ROLL);
+        }
+    }
+    rolls
 }
 
 fn facts_of(connectors: &[SolverConnector]) -> Vec<ConnectorFact> {
@@ -348,7 +414,7 @@ fn sparse_window(window: &SnapWindow) -> SparseWindow {
     }
 }
 
-pub(crate) fn walked_pose([x, z, y_plates, rot]: [i32; 4]) -> LatticePose {
+fn walked_pose([x, z, y_plates, rot]: [i32; 4]) -> LatticePose {
     let turn =
         QuarterTurn::from_index(rot.rem_euclid(QUARTER_TURNS) as u8).unwrap_or(QuarterTurn::R0);
     LatticePose::new(x, z, y_plates, turn)
@@ -510,6 +576,10 @@ impl ConnectionSolver {
         self.revision
     }
 
+    pub fn candidates(&self) -> &Candidates {
+        &self.candidates
+    }
+
     pub fn reach(&self) -> i32 {
         self.mates.reach()
     }
@@ -519,6 +589,18 @@ impl ConnectionSolver {
         part: PartKey,
         connectors: &[SolverConnector],
         instance_start: &[u32],
+        transient: bool,
+        shapes: &[SnapShape],
+    ) -> Result<(), SolverError> {
+        self.load_rotated(part, connectors, instance_start, &[], transient, shapes)
+    }
+
+    pub fn load_rotated(
+        &mut self,
+        part: PartKey,
+        connectors: &[SolverConnector],
+        instance_start: &[u32],
+        rotations: &[f64],
         transient: bool,
         shapes: &[SnapShape],
     ) -> Result<(), SolverError> {
@@ -535,12 +617,32 @@ impl ConnectionSolver {
                 }
             }
         }
+        let rolls: Vec<Option<u8>> = connectors
+            .iter()
+            .map(|c| {
+                let shape = &shapes[usize::from(c.shape)];
+                shape
+                    .sections()
+                    .any(|section| section.code == BOX)
+                    .then(|| {
+                        box_roll(shape.sections()).map_or(REFUSED_ROLL, |roll| {
+                            posed_roll(roll, box_mirrors(shape.sections()), rotations, c.instance)
+                                .map_or(REFUSED_ROLL, |r| r + 1)
+                        })
+                    })
+            })
+            .collect();
+        let rolls = unoccupied_box_rolls(connectors, rolls, shapes);
         for family in &mut self.families {
             match family {
                 Family::Studs(studs) => {
                     let mut posed = StudConnectors::with_capacity(connectors.len());
-                    for connector in connectors {
+                    for (connector, roll) in connectors.iter().zip(&rolls) {
+                        let ball = shapes
+                            .get(usize::from(connector.shape))
+                            .is_some_and(brick_connect::SnapShape::ball);
                         let axis = match connector.axis {
+                            _ if ball => None,
                             FREE_AXIS => None,
                             code => Some(
                                 Axis::from_code(code)
@@ -549,7 +651,7 @@ impl ConnectionSolver {
                         };
                         posed.push(
                             connector.origin,
-                            axis,
+                            axis.filter(|_| roll.is_none()),
                             provenance(connector.source, connector.status),
                         );
                     }
@@ -567,9 +669,11 @@ impl ConnectionSolver {
                     connectors
                         .iter()
                         .zip(&classes)
-                        .map(|(c, &class)| SparseConnector {
+                        .zip(&rolls)
+                        .map(|((c, &class), &roll)| SparseConnector {
                             origin: c.origin,
                             axis: c.axis,
+                            roll: roll.unwrap_or(NO_ROLL),
                             class,
                             source: c.source,
                             status: c.status,
@@ -585,7 +689,7 @@ impl ConnectionSolver {
         self.facts.insert(part, facts_of(connectors));
         self.boxes.load(part, connectors);
         self.stud_tops
-            .insert(part, StudTops::of(connectors, instance_start));
+            .insert(part, StudTops::of(connectors, &rolls, instance_start));
         self.surfaces
             .insert(part, StudSurface::of(connectors, shapes));
         Ok(())
@@ -616,13 +720,8 @@ impl ConnectionSolver {
     pub fn insert(&mut self, placed: Placed) -> Result<(), SolverError> {
         self.restore()?;
         self.revision = self.revision.wrapping_add(1);
-        for index in 0..self.families.len() {
-            if let Err(refused) = self.families[index].place(placed, true) {
-                for family in &mut self.families[..index] {
-                    family.place(placed, false)?;
-                }
-                return Err(refused);
-            }
+        for family in &mut self.families {
+            family.place(placed, true)?;
         }
         self.placed.insert(placed.owner, (placed.part, placed.pose));
         self.boxes.insert(placed);
@@ -822,6 +921,25 @@ impl ConnectionSolver {
             }
         }
         Ok(())
+    }
+
+    pub fn box_seat(
+        &mut self,
+        part: PartKey,
+        rot: u8,
+        ray: [f64; 6],
+        reach: f64,
+        skip_owner: Option<i32>,
+    ) -> Result<Option<BoxSeat>, SolverError> {
+        self.restore()?;
+        for family in &mut self.families {
+            if let Family::Sparse(sparse) = family {
+                return sparse
+                    .box_seat(part, rot, ray, reach, skip_owner)
+                    .map_err(SolverError::from);
+            }
+        }
+        Ok(None)
     }
 
     pub fn propose(

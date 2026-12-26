@@ -1,7 +1,7 @@
 use brick_layout::{Block, FlatTop, PartKey, PlacementId, Rest, RestError, RestFaces};
 
 use crate::lattice::{At, BAD_POSE, BAD_STAGING};
-use crate::state::{slot, State, POSE_OUT_OF_REACH};
+use crate::state::{State, POSE_OUT_OF_REACH};
 
 pub const UNKNOWN_RESTS: i32 = -70;
 pub const REST_UNKNOWN_PART: i32 = -71;
@@ -87,7 +87,18 @@ fn staged(words: &[u32], tops: usize, blocks: usize) -> Option<(Vec<FlatTop>, Ve
 
 impl State {
     pub fn rest_new(&mut self) -> i32 {
-        slot(&mut self.rests.indexes, RestFaces::default())
+        let indexes = &mut self.rests.indexes;
+        let index = Some(RestFaces::default());
+        match indexes.iter().position(Option::is_none) {
+            Some(free) => {
+                indexes[free] = index;
+                free as i32
+            }
+            None => {
+                indexes.push(index);
+                (indexes.len() - 1) as i32
+            }
+        }
     }
 
     pub fn rest_drop(&mut self, handle: u32) {

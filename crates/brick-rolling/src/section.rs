@@ -19,6 +19,13 @@ impl LocalBox {
             max: [0, 1, 2].map(|axis| self.max[axis].max(other.max[axis])),
         }
     }
+
+    pub fn overlaps_plan(&self, other: &LocalBox) -> bool {
+        self.min[0] < other.max[0]
+            && other.min[0] < self.max[0]
+            && self.min[2] < other.max[2]
+            && other.min[2] < self.max[2]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

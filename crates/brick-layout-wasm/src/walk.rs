@@ -2,9 +2,8 @@ use brick_layout::check::{CheckWorlds, Checked, HeldPins, PluginMate};
 use brick_layout::walk::{Advanced, Aim, Budget, Pauses, Step, WalkError, WalkWindow, Walker};
 use brick_layout::{LatticePose, Layout, PlacementId, Region};
 
-use crate::check::{footing_code, moving_of, refusal, HAS_PINS, MATE_WORDS};
-use crate::state::{lattice_pose, part_key, slot, State};
-use crate::volumes::push_hit;
+use crate::check::{footing_code, moving_of, refusal};
+use crate::state::{lattice_pose, part_key, State};
 
 pub const UNKNOWN_SEARCH: i32 = -170;
 pub const UNKNOWN_SEARCH_SOLVER: i32 = -171;
@@ -17,8 +16,10 @@ pub const SEARCH_MEMO_FULL: i32 = -177;
 pub const SEARCH_ANSWER_WORDS: i32 = 21;
 
 const AIM_WORDS: usize = 37;
+const MATE_WORDS: usize = 3;
 const POSE_WORDS: usize = 4;
 const AT_WORDS: usize = 6;
+const HAS_PINS: u32 = 1;
 const SETTLED: u32 = 0;
 const RUNNING: u32 = 1;
 const WHOLE_WALK: u32 = u32::MAX;
@@ -69,7 +70,7 @@ fn walk_refusal(out: &mut Vec<u32>, error: WalkError) -> i32 {
     }
 }
 
-pub(crate) fn mates_of(words: &[u32]) -> impl Iterator<Item = PluginMate> + '_ {
+fn mates_of(words: &[u32]) -> impl Iterator<Item = PluginMate> + '_ {
     words
         .as_chunks::<MATE_WORDS>()
         .0
@@ -102,6 +103,7 @@ fn answer(
         out.resize(SEARCH_ANSWER_WORDS as usize, 0);
         return;
     };
+    let hit = checked.hit;
     out.extend([
         1,
         pose.x as u32,
@@ -114,7 +116,20 @@ fn answer(
         u32::from(checked.accepted),
         u32::from(checked.blocked),
     ]);
-    push_hit(out, &checked.hit);
+    out.extend(
+        [
+            hit.owner,
+            hit.instance,
+            hit.bottom_sixteenths,
+            hit.top_sixteenths,
+            hit.cell_x,
+            hit.cell_z,
+            hit.candidate_instance,
+            hit.candidate_bottom_sixteenths,
+            hit.candidate_top_sixteenths,
+        ]
+        .map(|value| value as u32),
+    );
 }
 
 fn advanced_answer(out: &mut Vec<u32>, advanced: &Advanced) {
@@ -175,13 +190,19 @@ fn stage(
 
 impl State {
     pub fn search_new(&mut self) -> i32 {
+        let walkers = &mut self.walkers.walkers;
         let walking = Box::new(Walking {
             walker: Walker::default(),
             solver: 0,
             bodies: 0,
             rests: 0,
         });
-        slot(&mut self.walkers.walkers, walking)
+        if let Some(free) = walkers.iter().position(Option::is_none) {
+            walkers[free] = Some(walking);
+            return free as i32;
+        }
+        walkers.push(Some(walking));
+        walkers.len() as i32 - 1
     }
 
     pub fn search_drop(&mut self, handle: u32) {

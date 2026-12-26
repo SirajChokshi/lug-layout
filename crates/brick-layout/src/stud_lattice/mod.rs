@@ -223,7 +223,7 @@ impl StudLatticeFinder {
     }
 
     fn forget_phases(&mut self, part: PartKey) {
-        self.phases.get_mut().take(part);
+        self.phases.get_mut().forget(part);
         let scratch = self.transient_phases.get_mut();
         if scratch.as_ref().is_some_and(|(held, _)| *held == part) {
             *scratch = None;
@@ -403,8 +403,11 @@ impl StudLatticeFinder {
             let phase_x = stud_phase(reached.x);
             let phase_z = stud_phase(reached.z);
             let mut lists = finder.lists.borrow_mut();
-            for step in QuarterTurn::ALL.into_iter().take(usize::from(turns)) {
-                let turn = window.turn.then(step);
+            for step in 0..turns.min(4) {
+                let Some(turn) = QuarterTurn::from_index(step) else {
+                    continue;
+                };
+                let turn = window.turn.then(turn);
                 let Some(phase) = phases.phase_at(turn, phase_x, phase_z) else {
                     continue;
                 };
@@ -559,41 +562,29 @@ impl StudLatticeFinder {
         owner: i32,
         adding: bool,
     ) -> Result<(), StudLatticeError> {
-        for (index, stamp) in stamps.iter().enumerate() {
-            if let Err(refused) = self.apply_one(stamp, owner, adding) {
-                if adding {
-                    self.apply(&stamps[..index], owner, false)?;
+        for stamp in stamps {
+            let plane = match self.level_at(stamp.bucket, stamp.y) {
+                Some(plane) => plane,
+                None if adding => self.add_level(stamp.bucket, stamp.y),
+                None => {
+                    return Err(StudLatticeError::NoLevel {
+                        cell_x: stamp.cell_x,
+                        cell_z: stamp.cell_z,
+                    })
                 }
-                return Err(refused);
+            };
+            let plane = &mut self.planes[plane as usize];
+            if adding {
+                plane
+                    .add(stamp.cell_x, stamp.cell_z, owner)
+                    .map_err(StudLatticeError::Plane)?;
+            } else {
+                plane
+                    .remove(stamp.cell_x, stamp.cell_z, owner)
+                    .map_err(StudLatticeError::Plane)?;
             }
+            self.use_provenance(stamp.provenance, adding);
         }
-        Ok(())
-    }
-
-    fn apply_one(
-        &mut self,
-        stamp: &Stamp,
-        owner: i32,
-        adding: bool,
-    ) -> Result<(), StudLatticeError> {
-        let plane = match self.level_at(stamp.bucket, stamp.y) {
-            Some(plane) => plane,
-            None if adding => self.add_level(stamp.bucket, stamp.y),
-            None => {
-                return Err(StudLatticeError::NoLevel {
-                    cell_x: stamp.cell_x,
-                    cell_z: stamp.cell_z,
-                })
-            }
-        };
-        let plane = &mut self.planes[plane as usize];
-        if adding {
-            plane.add(stamp.cell_x, stamp.cell_z, owner)
-        } else {
-            plane.remove(stamp.cell_x, stamp.cell_z, owner)
-        }
-        .map_err(StudLatticeError::Plane)?;
-        self.use_provenance(stamp.provenance, adding);
         Ok(())
     }
 
@@ -670,7 +661,6 @@ fn locate(phases: &StudPhases, turn: QuarterTurn, reached: Reached) -> Option<Lo
 mod tests {
     use super::*;
     use crate::axis::Axis;
-    use crate::placed::Seeded;
     use crate::units::STUD_SIXTEENTHS;
 
     use crate::face::Gender;
@@ -681,6 +671,18 @@ mod tests {
     const STUD_LENGTH_LDU: f64 = 4.0;
     const PLATE_PART: PartKey = PartKey(1);
     const HELD: PartKey = PartKey(2);
+
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn next(&mut self, below: u32) -> i32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 33) % u64::from(below)) as i32
+        }
+    }
 
     fn classes() -> MateClassTable {
         round_table(&[
@@ -805,19 +807,19 @@ mod tests {
                 .unwrap();
         };
         let mut filler = StudConnectors::with_capacity(1);
-        filler.push([half, 0, half], Some(Axis::NegY), 0);
+        filler.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
         let mut refused = StudConnectors::with_capacity(2);
-        refused.push(
+        refused.push([half + STUD_SIXTEENTHS, 0, half], Some(Axis::NegY), 0);
+        refused.push([half, PLATE_SIXTEENTHS, half], Some(Axis::PosY), 0);
+        let mut held = StudConnectors::with_capacity(1);
+        held.push(
             [half + STUD_SIXTEENTHS, PLATE_SIXTEENTHS, half],
             Some(Axis::PosY),
             0,
         );
-        refused.push([half, 0, half], Some(Axis::NegY), 0);
-        let mut held = StudConnectors::with_capacity(1);
-        held.push([half + STUD_SIXTEENTHS, 0, half], Some(Axis::NegY), 0);
-        load(&mut finder, PLATE_PART, &filler, &[SOCKET]);
-        load(&mut finder, PartKey(3), &refused, &[STUD, SOCKET]);
-        load(&mut finder, HELD, &held, &[SOCKET]);
+        load(&mut finder, PLATE_PART, &filler, &[STUD]);
+        load(&mut finder, PartKey(3), &refused, &[SOCKET, STUD]);
+        load(&mut finder, HELD, &held, &[STUD]);
         let at = LatticePose::new(0, 0, 0, QuarterTurn::R0);
         for owner in 0..255 {
             finder.insert(PlacementId(owner), PLATE_PART, at).unwrap();
@@ -827,7 +829,7 @@ mod tests {
         finder
             .mates(
                 HELD,
-                LatticePose::new(0, 0, 1, QuarterTurn::R0),
+                LatticePose::new(0, 0, -1, QuarterTurn::R0),
                 &mut mates,
                 &mut Probes::default(),
             )

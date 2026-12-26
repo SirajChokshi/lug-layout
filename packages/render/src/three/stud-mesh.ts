@@ -57,6 +57,16 @@ export class StudMesh extends Mesh<InstancedBufferGeometry, Material> {
     return this.studBasisAndColorIndex.count;
   }
 
+  bind(translations: InstancedBufferAttribute, basisAndColorIndex: InstancedBufferAttribute): void {
+    const count = this.near.instanceCount;
+    this.studTranslations = translations;
+    this.studBasisAndColorIndex = basisAndColorIndex;
+    bindStudInstances(this.near, translations, basisAndColorIndex, count);
+    if (this.shell) bindStudInstances(this.shell, translations, basisAndColorIndex, count);
+    if (this.geometry !== this.near && this.geometry !== this.shell)
+      bindStudInstances(this.geometry, translations, basisAndColorIndex, count);
+  }
+
   setInstanceCount(count: number): void {
     this.near.instanceCount = count;
     if (this.shell) this.shell.instanceCount = count;

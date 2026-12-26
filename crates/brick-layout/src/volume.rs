@@ -2,14 +2,16 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU, STUD_SIXTEENTHS};
+use crate::surface_contact::{box_meets_part, parts_cross, Frame, Surfaces};
+use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 
 const CHUNK_STUDS: i32 = 32;
 const BUCKET_CELLS: i32 = 4;
 const BUCKETS_PER_SIDE: i32 = CHUNK_STUDS / BUCKET_CELLS;
 const BUCKETS: usize = (BUCKETS_PER_SIDE * BUCKETS_PER_SIDE) as usize;
 const NONE: i32 = -1;
-const HALF_CELL_SIXTEENTHS: i32 = STUD_SIXTEENTHS / 2;
+const CELL_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
+const HALF_CELL_SIXTEENTHS: i32 = CELL_SIXTEENTHS / 2;
 const HALF_STUD_LDU: i32 = STUD_LDU / 2;
 const TURNS: u8 = 4;
 pub const NO_PARTS: i32 = -1;
@@ -32,6 +34,8 @@ pub struct CellParts {
     pub instance: Vec<i32>,
     pub cell_box: Vec<[i32; 4]>,
     pub height_box: Vec<[i32; 2]>,
+    pub surfaces: Rc<Surfaces>,
+    pub owners: Rc<[i32]>,
 }
 
 impl CellParts {
@@ -49,6 +53,16 @@ impl CellParts {
         } else {
             Err(VolumeError::BadParts)
         }
+    }
+
+    fn owner_of(&self, instance: i32) -> i32 {
+        if self.owners.is_empty() {
+            return instance;
+        }
+        usize::try_from(instance)
+            .ok()
+            .and_then(|i| self.owners.get(i).copied())
+            .unwrap_or(NO_PART_INSTANCE)
     }
 
     pub(crate) fn range(&self, at: i32) -> std::ops::Range<usize> {
@@ -99,6 +113,24 @@ pub struct PosedCells {
     pub parts: Rc<CellParts>,
     pub turn: u8,
     pub sixteenths_up: i32,
+    pub frame: Frame,
+}
+
+fn surface_frame(local: &LocalVolumes, pose: VolumePose) -> Frame {
+    let rot = if pose.rot < TURNS { pose.rot } else { 0 };
+    let (lc, ls) = (
+        f64::from(turn_cos(local.turn % TURNS)),
+        f64::from(turn_sin(local.turn % TURNS)),
+    );
+    let (pc, ps) = (f64::from(turn_cos(rot)), f64::from(turn_sin(rot)));
+    Frame {
+        cos: pc * lc - ps * ls,
+        sin: pc * ls + ps * lc,
+        x: f64::from(pose.x),
+        y: f64::from(pose.y_plates * PLATE_LDU)
+            + f64::from(local.sixteenths_up) / f64::from(SIXTEENTHS_PER_LDU),
+        z: f64::from(pose.z),
+    }
 }
 
 pub(crate) fn turn_cos(rot: u8) -> i32 {
@@ -164,6 +196,7 @@ impl PosedCells {
         self.parts = Rc::clone(&local.parts);
         self.turn = (local.turn + rot) % TURNS;
         self.sixteenths_up = local.sixteenths_up + y_ldu * SIXTEENTHS_PER_LDU;
+        self.frame = surface_frame(local, pose);
     }
 
     pub fn slab_under(&mut self, cell_x: i32, cell_z: i32, bottom_ldu: i32) {
@@ -175,14 +208,17 @@ impl PosedCells {
         self.parts = Rc::new(CellParts {
             start: vec![0, 1],
             instance: vec![NO_PART_INSTANCE],
-            cell_box: vec![[0, 0, STUD_SIXTEENTHS, STUD_SIXTEENTHS]],
+            cell_box: vec![[0, 0, CELL_SIXTEENTHS, CELL_SIXTEENTHS]],
             height_box: vec![[
                 (bottom_ldu - 1) * SIXTEENTHS_PER_LDU,
                 bottom_ldu * SIXTEENTHS_PER_LDU,
             ]],
+            surfaces: Rc::default(),
+            owners: Rc::from([]),
         });
         self.turn = 0;
         self.sixteenths_up = 0;
+        self.frame = Frame::default();
     }
 
     fn bounds(&self) -> (i32, i32, i32, i32) {
@@ -219,6 +255,7 @@ pub struct FootprintGrid {
     parts: Rc<CellParts>,
     turn: u8,
     sixteenths_up: i32,
+    frame: Frame,
 }
 
 impl FootprintGrid {
@@ -261,6 +298,12 @@ impl FootprintGrid {
             parts: Rc::clone(&world.parts),
             turn: world.turn,
             sixteenths_up: world.sixteenths_up - y_ldu * SIXTEENTHS_PER_LDU,
+            frame: Frame {
+                x: world.frame.x - f64::from(cell_x0 * STUD_LDU),
+                y: world.frame.y - f64::from(y_ldu),
+                z: world.frame.z - f64::from(cell_z0 * STUD_LDU),
+                ..world.frame
+            },
         })
     }
 }
@@ -350,6 +393,7 @@ pub enum Ignore<'a> {
     Exempt(&'a mut Exemptions),
     Bystanders(&'a Exemptions),
     Owner(i32),
+    Owners(&'a [i32]),
 }
 
 impl Ignore<'_> {
@@ -360,6 +404,7 @@ impl Ignore<'_> {
             }
             Ignore::Bystanders(exemptions) => exemptions.bystands(owner),
             Ignore::Owner(skipped) => owner == *skipped,
+            Ignore::Owners(skipped) => skipped.contains(&owner),
         }
     }
 }
@@ -484,6 +529,7 @@ fn part_pairs(
     grid: &FootprintGrid,
     k: usize,
     placed_up: i32,
+    row_cell: (i32, i32),
     mut visit: impl FnMut(PartPair) -> bool,
 ) -> bool {
     let held_parts = &held.parts;
@@ -506,6 +552,85 @@ fn part_pairs(
             }
             let held_instance = held_parts.instance[h];
             let placed_instance = placed_parts.instance[p];
+            let placed_frame = Frame {
+                x: grid.frame.x + f64::from(row_cell.0 * STUD_LDU),
+                y: grid.frame.y
+                    + f64::from(placed_up - grid.sixteenths_up) / f64::from(SIXTEENTHS_PER_LDU),
+                z: grid.frame.z + f64::from(row_cell.1 * STUD_LDU),
+                ..grid.frame
+            };
+            let scale = f64::from(SIXTEENTHS_PER_LDU);
+            let cell = [
+                f64::from(held.cell_x[held_cell] * STUD_LDU),
+                f64::from(held.cell_z[held_cell] * STUD_LDU),
+            ];
+            let world_box = |plan: [i32; 4], low: i32, high: i32| -> ([f64; 3], [f64; 3]) {
+                (
+                    [
+                        cell[0] + f64::from(plan[0]) / scale,
+                        f64::from(low) / scale,
+                        cell[1] + f64::from(plan[1]) / scale,
+                    ],
+                    [
+                        cell[0] + f64::from(plan[2]) / scale,
+                        f64::from(high) / scale,
+                        cell[1] + f64::from(plan[3]) / scale,
+                    ],
+                )
+            };
+            let crosses = if !held_parts.owners.is_empty() {
+                let (low, high) = world_box(held_box, held_bottom, held_top);
+                box_meets_part(
+                    low,
+                    high,
+                    &placed_parts.surfaces,
+                    &placed_frame,
+                    placed_parts.owner_of(placed_instance),
+                )
+            } else if !placed_parts.owners.is_empty() {
+                let (low, high) = world_box(placed_box, placed_bottom, placed_top);
+                box_meets_part(
+                    low,
+                    high,
+                    &held_parts.surfaces,
+                    &held.frame,
+                    held_parts.owner_of(held_instance),
+                )
+            } else {
+                let held_owner = held_parts.owner_of(held_instance);
+                let placed_owner = placed_parts.owner_of(placed_instance);
+                match (
+                    held_parts.surfaces.has(held_owner),
+                    placed_parts.surfaces.has(placed_owner),
+                ) {
+                    (true, true) => parts_cross(
+                        &held_parts.surfaces,
+                        &held.frame,
+                        held_owner,
+                        &placed_parts.surfaces,
+                        &placed_frame,
+                        placed_owner,
+                    ),
+                    (true, false) => {
+                        let (low, high) = world_box(placed_box, placed_bottom, placed_top);
+                        box_meets_part(low, high, &held_parts.surfaces, &held.frame, held_owner)
+                    }
+                    (false, true) => {
+                        let (low, high) = world_box(held_box, held_bottom, held_top);
+                        box_meets_part(
+                            low,
+                            high,
+                            &placed_parts.surfaces,
+                            &placed_frame,
+                            placed_owner,
+                        )
+                    }
+                    (false, false) => None,
+                }
+            };
+            if crosses == Some(false) {
+                continue;
+            }
             let pair = PartPair {
                 owner: 0,
                 held_instance,
@@ -735,10 +860,18 @@ impl VolumeIndex {
                 continue;
             };
             let mut found = None;
-            part_pairs(held, held_cell, grid, k, placed_up, |pair| {
-                found = Some(pair.hit);
-                true
-            });
+            part_pairs(
+                held,
+                held_cell,
+                grid,
+                k,
+                placed_up,
+                (self.rows[row].cell_x0, self.rows[row].cell_z0),
+                |pair| {
+                    found = Some(pair.hit);
+                    true
+                },
+            );
             let Some(hit) = found else {
                 continue;
             };
@@ -777,14 +910,22 @@ impl VolumeIndex {
                 continue;
             };
             let mut found = None;
-            part_pairs(held, held_cell, grid, k, placed_up, |mut pair| {
-                pair.owner = owner;
-                if excused(&pair) {
-                    return false;
-                }
-                found = Some(pair.hit);
-                true
-            });
+            part_pairs(
+                held,
+                held_cell,
+                grid,
+                k,
+                placed_up,
+                (self.rows[row].cell_x0, self.rows[row].cell_z0),
+                |mut pair| {
+                    pair.owner = owner;
+                    if excused(&pair) {
+                        return false;
+                    }
+                    found = Some(pair.hit);
+                    true
+                },
+            );
             if let Some(hit) = found {
                 *out = OverlapHit {
                     owner,
@@ -812,10 +953,18 @@ impl VolumeIndex {
                 continue;
             };
             let mut found = None;
-            part_pairs(held, held_cell, grid, k, placed_up, |pair| {
-                found = Some(pair.hit);
-                true
-            });
+            part_pairs(
+                held,
+                held_cell,
+                grid,
+                k,
+                placed_up,
+                (self.rows[row].cell_x0, self.rows[row].cell_z0),
+                |pair| {
+                    found = Some(pair.hit);
+                    true
+                },
+            );
             if let Some(hit) = found {
                 visit(self.rows[row].owner, &hit);
             }
@@ -885,6 +1034,39 @@ impl VolumeIndex {
             }
         }
         NO_OVERLAP
+    }
+
+    pub fn pairs_at(
+        &self,
+        cell_x: i32,
+        cell_z: i32,
+        held: &PosedCells,
+        held_cell: usize,
+        mut visit: impl FnMut(PartPair) -> bool,
+    ) {
+        for row in self.rows_at(cell_x, cell_z) {
+            let Some((grid, k, placed_up)) = self.row_meets(row, cell_x, cell_z, held, held_cell)
+            else {
+                continue;
+            };
+            let owner = self.rows[row].owner;
+            let stop = part_pairs(
+                held,
+                held_cell,
+                grid,
+                k,
+                placed_up,
+                (self.rows[row].cell_x0, self.rows[row].cell_z0),
+                |mut pair| {
+                    pair.owner = owner;
+                    pair.hit.owner = owner;
+                    visit(pair)
+                },
+            );
+            if stop {
+                return;
+            }
+        }
     }
 
     pub fn footprints_meeting(
@@ -967,10 +1149,18 @@ impl VolumeIndex {
                 continue;
             };
             visit(PartVisit::Row(self.rows[row].owner));
-            part_pairs(held, held_cell, grid, k, placed_up, |pair| {
-                visit(PartVisit::Pair(pair.held_instance, pair.placed_instance));
-                false
-            });
+            part_pairs(
+                held,
+                held_cell,
+                grid,
+                k,
+                placed_up,
+                (self.rows[row].cell_x0, self.rows[row].cell_z0),
+                |pair| {
+                    visit(PartVisit::Pair(pair.held_instance, pair.placed_instance));
+                    false
+                },
+            );
         }
     }
 
@@ -1091,6 +1281,28 @@ impl VolumeWorld {
             self.grids.clear();
         }
     }
+
+    pub fn posed(&mut self, key: u64, pose: VolumePose) -> Result<&PosedCells, VolumeError> {
+        let local = self
+            .volumes
+            .get(&key)
+            .ok_or(VolumeError::UnknownVolumes(key))?;
+        self.scratch.place(local, pose);
+        Ok(&self.scratch)
+    }
+
+    pub fn split(&mut self) -> (&VolumeIndex, &mut PosedCells) {
+        (&self.index, &mut self.scratch)
+    }
+
+    pub fn place_scratch(&mut self, key: u64, pose: VolumePose) -> Result<(), VolumeError> {
+        let local = self
+            .volumes
+            .get(&key)
+            .ok_or(VolumeError::UnknownVolumes(key))?;
+        self.scratch.place(local, pose);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1111,8 +1323,10 @@ mod tests {
             parts: Rc::new(CellParts {
                 start: (0..=entries as u32).collect(),
                 instance: vec![0; entries],
-                cell_box: vec![[0, 0, STUD_SIXTEENTHS, STUD_SIXTEENTHS]; entries],
+                cell_box: vec![[0, 0, CELL_SIXTEENTHS, CELL_SIXTEENTHS]; entries],
                 height_box: vec![[0, 24 * SIXTEENTHS_PER_LDU]; entries],
+                surfaces: Rc::default(),
+                owners: Rc::from([]),
             }),
             turn: 0,
             sixteenths_up: 0,
@@ -1247,6 +1461,8 @@ mod tests {
                 instance: vec![instance],
                 cell_box: vec![cell_box],
                 height_box: vec![[0, 24 * SIXTEENTHS_PER_LDU]],
+                surfaces: Rc::default(),
+                owners: Rc::from([]),
             }),
             turn: 0,
             sixteenths_up: 0,
@@ -1258,14 +1474,14 @@ mod tests {
         world
             .load(
                 LEFT_HALF,
-                one_cell([0, 0, HALF_CELL_SIXTEENTHS, STUD_SIXTEENTHS], 4),
+                one_cell([0, 0, HALF_CELL_SIXTEENTHS, CELL_SIXTEENTHS], 4),
             )
             .unwrap();
         world
             .load(
                 RIGHT_HALF,
                 one_cell(
-                    [HALF_CELL_SIXTEENTHS, 0, STUD_SIXTEENTHS, STUD_SIXTEENTHS],
+                    [HALF_CELL_SIXTEENTHS, 0, CELL_SIXTEENTHS, CELL_SIXTEENTHS],
                     5,
                 ),
             )
@@ -1301,6 +1517,12 @@ mod tests {
             by_owner(&visits),
             vec![(7, vec![]), (8, vec![PartVisit::Pair(5, 5)])]
         );
+        let mut pairs = Vec::new();
+        world.index.pairs_at(0, 0, &held, 0, |pair| {
+            pairs.push(PartVisit::Pair(pair.held_instance, pair.placed_instance));
+            false
+        });
+        assert_eq!(pairs, vec![PartVisit::Pair(5, 5)]);
         let mut elsewhere = Vec::new();
         world
             .index

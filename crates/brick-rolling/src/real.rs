@@ -205,6 +205,16 @@ impl Real {
         }
     }
 
+    pub fn widened_ulps(value: f64, ulps: u32) -> Real {
+        let mut lo = value;
+        let mut hi = value;
+        for _ in 0..ulps {
+            lo = lo.next_down();
+            hi = hi.next_up();
+        }
+        Real::between(lo, hi)
+    }
+
     pub fn lo(self) -> f64 {
         self.lo
     }
@@ -330,6 +340,14 @@ impl Real {
 
     pub fn certainly_negative(self) -> bool {
         self.hi < 0.0
+    }
+
+    pub fn certainly_below(self, other: Real) -> bool {
+        self.hi < other.lo
+    }
+
+    pub fn certainly_at_most(self, other: Real) -> bool {
+        self.hi <= other.lo
     }
 }
 

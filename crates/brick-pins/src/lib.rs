@@ -20,7 +20,7 @@ use seats::{centred_seat, deepest, seats, Centred, Seat};
 use shaft::{shaft, PinFace, Shaft, ShaftPair};
 use shapes::{Snap, Snaps};
 
-use shaft::{across, reach};
+use shaft::{across, dimension, reach};
 
 pub const PINS: PluginId = PluginId::new("pins");
 pub const FORMAT: u32 = 1;
@@ -67,6 +67,7 @@ struct Scratch {
 #[derive(Default)]
 pub struct Pins {
     snaps: Snaps,
+    loaded: BTreeSet<PartKey>,
     part_holes: FxHashMap<PartKey, PartHoles>,
     males_of: FxHashMap<PartKey, Vec<PinFace>>,
     world_shapes: RefCell<WorldShapes>,
@@ -106,7 +107,7 @@ fn turned_to(from: Axis, to: Axis) -> Orientation {
 }
 
 fn along_line(axis: Axis, origin: [i32; 3], reach: i32) -> Region {
-    let d = axis.dimension();
+    let d = dimension(axis);
     let mut min = origin;
     let mut max = origin;
     min[d] = origin[d].saturating_sub(reach);
@@ -411,6 +412,7 @@ impl LayoutPlugin for Pins {
             });
         }
         self.unload(part);
+        self.loaded.insert(part);
         let males: Vec<PinFace> = faces
             .iter()
             .filter(|face| face.gender == Gender::Male)
@@ -432,7 +434,7 @@ impl LayoutPlugin for Pins {
                         .iter()
                         .filter(|male| {
                             male.gender == Gender::Male
-                                && male.axis.dimension() == face.axis.dimension()
+                                && dimension(male.axis) == dimension(face.axis)
                                 && across(male.axis, male.origin) == across(face.axis, face.origin)
                         })
                         .copied()
@@ -469,6 +471,7 @@ impl LayoutPlugin for Pins {
     }
 
     fn unload(&mut self, part: PartKey) {
+        self.loaded.remove(&part);
         self.part_holes.remove(&part);
         self.males_of.remove(&part);
         self.candidates.remove(&part);

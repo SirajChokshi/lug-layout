@@ -59,6 +59,22 @@ impl Orientation {
 
     pub const ALL: [Orientation; 24] = build_all();
 
+    pub const fn from_axes(x: Axis, y: Axis) -> Option<Orientation> {
+        if perpendicular(x, y) {
+            Some(Orientation { x, y })
+        } else {
+            None
+        }
+    }
+
+    pub const fn from_index(index: u8) -> Option<Orientation> {
+        if (index as usize) < Self::ALL.len() {
+            Some(Self::ALL[index as usize])
+        } else {
+            None
+        }
+    }
+
     pub const fn index(self) -> u8 {
         let x = self.x.code();
         let y = self.y.code();
@@ -162,10 +178,16 @@ mod tests {
         for (n, orientation) in Orientation::ALL.into_iter().enumerate() {
             assert_eq!(det(orientation), 1);
             assert_eq!(usize::from(orientation.index()), n);
+            assert_eq!(
+                Orientation::from_index(orientation.index()),
+                Some(orientation)
+            );
             for other in &Orientation::ALL[..n] {
                 assert_ne!(*other, orientation);
             }
         }
+        assert_eq!(Orientation::from_index(24), None);
+        assert_eq!(Orientation::from_axes(Axis::PosX, Axis::NegX), None);
         assert_eq!(Orientation::ALL[0], Orientation::IDENTITY);
     }
 
@@ -253,6 +275,10 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            Orientation::taking(Axis::PosY, Axis::PosY).len(),
+            upright.len()
+        );
         for orientation in Orientation::ALL {
             assert_eq!(
                 orientation.quarter_turn().is_some(),

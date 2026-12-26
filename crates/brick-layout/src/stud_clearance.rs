@@ -6,11 +6,12 @@ use crate::axis::Axis;
 use crate::mate_zones::posed_box;
 use crate::stud_lattice::MateClassTable;
 use crate::turn::QuarterTurn;
-use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_SIXTEENTHS};
+use crate::units::{PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU};
 use crate::volume::{CellParts, LocalVolumes, VolumePose};
 
 pub const SOLID_INTS: usize = 6;
 const AXES: usize = 3;
+const CELL_SIXTEENTHS: i32 = STUD_LDU * SIXTEENTHS_PER_LDU;
 const TURNS: u8 = 4;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -89,18 +90,18 @@ impl ReachCells {
         let [x0, bottom, z0, x1, top, z1] = *solid;
         let lo = bottom.div_euclid(SIXTEENTHS_PER_LDU);
         let hi = ceil_div(top, SIXTEENTHS_PER_LDU);
-        for z in z0.div_euclid(STUD_SIXTEENTHS)..ceil_div(z1, STUD_SIXTEENTHS) {
-            for x in x0.div_euclid(STUD_SIXTEENTHS)..ceil_div(x1, STUD_SIXTEENTHS) {
+        for z in z0.div_euclid(CELL_SIXTEENTHS)..ceil_div(z1, CELL_SIXTEENTHS) {
+            for x in x0.div_euclid(CELL_SIXTEENTHS)..ceil_div(x1, CELL_SIXTEENTHS) {
                 let entry = self.entry(x, z, lo, hi);
                 self.bottom[entry] = self.bottom[entry].min(lo);
                 self.top[entry] = self.top[entry].max(hi);
                 self.members[entry].push(Member {
                     stud,
                     cell_box: [
-                        (x0 - x * STUD_SIXTEENTHS).max(0),
-                        (z0 - z * STUD_SIXTEENTHS).max(0),
-                        (x1 - x * STUD_SIXTEENTHS).min(STUD_SIXTEENTHS),
-                        (z1 - z * STUD_SIXTEENTHS).min(STUD_SIXTEENTHS),
+                        (x0 - x * CELL_SIXTEENTHS).max(0),
+                        (z0 - z * CELL_SIXTEENTHS).max(0),
+                        (x1 - x * CELL_SIXTEENTHS).min(CELL_SIXTEENTHS),
+                        (z1 - z * CELL_SIXTEENTHS).min(CELL_SIXTEENTHS),
                     ],
                     height_box: [bottom, top],
                 });
@@ -172,6 +173,18 @@ pub struct BodyConnectors {
     lines: Vec<(LineKey, u32)>,
 }
 
+fn dimension(axis: Axis) -> usize {
+    usize::from(axis.code() >> 1)
+}
+
+fn sign(axis: Axis) -> i32 {
+    if axis.code() & 1 == 0 {
+        1
+    } else {
+        -1
+    }
+}
+
 fn across_u(dimension: usize) -> usize {
     (dimension + 1) % AXES
 }
@@ -191,7 +204,7 @@ impl BodyConnectors {
             .enumerate()
             .filter_map(|(k, connector)| {
                 let axis = connector.axis?;
-                let d = axis.dimension();
+                let d = dimension(axis);
                 Some((
                     LineKey {
                         dimension: d as u8,
@@ -250,7 +263,7 @@ pub fn solid_meets(
     let Some(axis) = axis else {
         return (0..AXES).all(|k| overlaps_along(solid, region, k));
     };
-    let along = axis.dimension();
+    let along = dimension(axis);
     if !overlaps_along(solid, region, along) {
         return false;
     }
@@ -300,15 +313,18 @@ fn engages_at(
         return false;
     }
     let (male, female, offset) = if own.male {
-        (own.class, other.class, (other_along - along) * axis.sign())
+        (own.class, other.class, (other_along - along) * sign(axis))
     } else {
         (
             other.class,
             own.class,
-            (along - other_along) * axis.opposite().sign(),
+            (along - other_along) * sign(axis.opposite()),
         )
     };
-    classes.pair_engages(male, female, offset)
+    classes
+        .pairs_of(male)
+        .find(|&pair| classes.partner(pair) == female)
+        .is_some_and(|pair| classes.engages(pair, offset))
 }
 
 fn engages_on_line(
@@ -325,7 +341,7 @@ fn engages_on_line(
         };
         let axis = axis.turned(own_turn).turned(other_turn.inverse());
         let turned = origin_in(connector.origin, own.pose, other.pose);
-        let d = axis.dimension();
+        let d = dimension(axis);
         let along = turned[d];
         other
             .connectors

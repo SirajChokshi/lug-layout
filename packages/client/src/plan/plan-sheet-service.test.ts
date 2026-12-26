@@ -58,6 +58,9 @@ function hall(widthMm: number, depthMm: number) {
     ownVsBuy: async () => {
       throw new Error("a sheet compares no parts list");
     },
+    libraryBudget: () => {
+      throw new Error("a sheet keeps no library budget");
+    },
   });
   return { plans, planId, sheets: container.get(PLAN_SHEET_SERVICE) };
 }
@@ -71,6 +74,11 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
     },
     bomRevision: () => "0",
     bomWorld: () => 0,
+    itemParts: async () => null,
+    placedPartsRevision: () => 0,
+    placedParts: () => {
+      throw new Error("a sheet counts no placed parts");
+    },
     worldName: () => "Show",
     planSheetNotes: () => notes,
     planSheetShapes: () => ({

@@ -30,6 +30,14 @@ impl StudConnectors {
         self.origins.is_empty()
     }
 
+    pub fn origin(&self, connector: usize) -> [i32; 3] {
+        self.origins[connector]
+    }
+
+    pub fn axis(&self, connector: usize) -> Option<Axis> {
+        self.axes[connector]
+    }
+
     pub fn provenance(&self, connector: usize) -> u8 {
         self.provenances[connector]
     }

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use brick_plugin::{is_kebab, PluginId};
+use brick_plugin::PluginId;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub const CORE: PluginId = PluginId::new("core");
@@ -70,7 +70,19 @@ impl Code {
     }
 
     pub const fn is_name(name: &str) -> bool {
-        is_kebab(name, MAX_NAME_BYTES)
+        let bytes = name.as_bytes();
+        if bytes.is_empty() || bytes.len() > MAX_NAME_BYTES || !bytes[0].is_ascii_lowercase() {
+            return false;
+        }
+        let mut at = 1;
+        while at < bytes.len() {
+            let byte = bytes[at];
+            if !(byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-') {
+                return false;
+            }
+            at += 1;
+        }
+        true
     }
 
     pub fn namespace(&self) -> &str {

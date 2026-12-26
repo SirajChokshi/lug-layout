@@ -1,5 +1,8 @@
 use crate::turn::QuarterTurn;
 
+pub const DIRECTIONLESS_MALE: u8 = 6;
+pub const DIRECTIONLESS_FEMALE: u8 = 7;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Axis {
     PosX,
@@ -22,8 +25,8 @@ impl Axis {
 
     pub const fn from_code(code: u8) -> Option<Self> {
         match code {
-            0 => Some(Self::PosX),
-            1 => Some(Self::NegX),
+            0 | DIRECTIONLESS_MALE => Some(Self::PosX),
+            1 | DIRECTIONLESS_FEMALE => Some(Self::NegX),
             2 => Some(Self::PosY),
             3 => Some(Self::NegY),
             4 => Some(Self::PosZ),
@@ -59,18 +62,6 @@ impl Axis {
         }
     }
 
-    pub const fn dimension(self) -> usize {
-        (self.code() >> 1) as usize
-    }
-
-    pub const fn sign(self) -> i32 {
-        if self.code() & 1 == 0 {
-            1
-        } else {
-            -1
-        }
-    }
-
     pub const fn opposite(self) -> Axis {
         match self {
             Self::PosX => Self::NegX,
@@ -93,7 +84,10 @@ impl Axis {
     pub fn turned(self, turn: QuarterTurn) -> Axis {
         let (x, y, z) = self.unit();
         let (tx, tz) = turn.rotate(x, z);
-        Self::from_unit((tx, y, tz)).unwrap_or(self)
+        match Self::from_unit((tx, y, tz)) {
+            Some(axis) => axis,
+            None => self,
+        }
     }
 }
 
@@ -107,7 +101,9 @@ mod tests {
             assert_eq!(Axis::from_code(axis.code()), Some(axis));
             assert_eq!(Axis::from_unit(axis.unit()), Some(axis));
         }
-        assert_eq!(Axis::from_code(6), None);
+        assert_eq!(Axis::from_code(DIRECTIONLESS_MALE), Some(Axis::PosX));
+        assert_eq!(Axis::from_code(DIRECTIONLESS_FEMALE), Some(Axis::NegX));
+        assert_eq!(Axis::from_code(8), None);
         assert_eq!(Axis::from_unit((1, 1, 0)), None);
     }
 

@@ -73,13 +73,6 @@ fn joins(found: &[Completion]) -> BTreeSet<[(u32, u32); 2]> {
         .collect()
 }
 
-fn origins(found: &[Completion]) -> BTreeSet<[i32; 3]> {
-    found
-        .iter()
-        .map(|c| c.origin().expect("a seated pin"))
-        .collect()
-}
-
 fn assert_upright_and_seated(scene: &Scene, found: &[Completion], held: Held) {
     for completion in found {
         assert_eq!(completion.pose.turn, QuarterTurn::R0);
@@ -557,7 +550,16 @@ fn a_moved_group_offers_pins_for_every_member_it_carries_and_none_inside_the_gro
         assert!(sides.contains(&PLACED), "{completion:?}");
         assert!(sides.contains(&group_member(0).0), "{completion:?}");
     }
-    assert_eq!(origins(&out.completions), origins(&alone));
+    let shifted: BTreeSet<[i32; 3]> = alone
+        .iter()
+        .map(|c| c.origin().expect("a seated pin"))
+        .collect();
+    let found: BTreeSet<[i32; 3]> = out
+        .completions
+        .iter()
+        .map(|c| c.origin().expect("a seated pin"))
+        .collect();
+    assert_eq!(found, shifted);
 }
 
 #[test]
@@ -580,5 +582,11 @@ fn a_group_staged_at_a_quarter_turn_carries_its_members_to_the_held_frame() {
         pose: upright(0, 0, 0),
     });
     assert_eq!(count, 3);
+    let origins = |found: &[Completion]| -> BTreeSet<[i32; 3]> {
+        found
+            .iter()
+            .map(|c| c.origin().expect("a seated pin"))
+            .collect()
+    };
     assert_eq!(origins(&turned.completions), origins(&straight.completions));
 }

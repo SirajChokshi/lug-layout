@@ -1,11 +1,15 @@
+use brick_connect::Gender;
 use lug_engine::rolling::{
-    Bogie, Check, Envelope, Guide, Guideway, LocalBox, Outline, Progress, RailBand, Real, Rigid,
-    Section, Train, Verdict, WorldBox,
+    riding_trains, AuthoredVehicle, BandStep, Bogie, Check, Contact, Coupler, CouplerFace,
+    EdgeRail, Envelope, ExactRational, Guide, Guideway, LocalBox, Matrix, ModelFrame, Outline,
+    Progress, RailBand, RailBandSpan, Real, Rigid, RollingRow, Section, Train, Verdict,
+    WheelProfile, WheelSource, WorldBox,
 };
 use lug_engine::track::laid::ZETA_COEFFICIENTS;
 use lug_engine::track::{LaidTrack, Route, Segment, TrackPose};
 
-use crate::state::{slot, State};
+use crate::faces::{Shapes, FACE_WORDS};
+use crate::state::State;
 use crate::STATE;
 
 pub const ENVELOPE_CLEAR: i32 = 0;
@@ -37,6 +41,20 @@ pub struct Envelopes {
     outlines: Vec<Option<Outline>>,
     checks: Vec<Option<Check>>,
     pub(crate) out_floats: Vec<f64>,
+    out_routes: Vec<u32>,
+}
+
+fn slot<T>(slots: &mut Vec<Option<T>>, value: T) -> i32 {
+    match slots.iter().position(Option::is_none) {
+        Some(free) => {
+            slots[free] = Some(value);
+            free as i32
+        }
+        None => {
+            slots.push(Some(value));
+            (slots.len() - 1) as i32
+        }
+    }
 }
 
 struct Reader<'a, T> {
@@ -222,6 +240,326 @@ fn train_of(words: &mut Reader<'_, u32>, floats: &mut Reader<'_, f64>) -> Staged
     }
 }
 
+const RIDING_HEADER_WORDS: usize = 7;
+const RIDING_FLOATS: usize = 9;
+const EDGE_RAIL_FLOATS: usize = 5;
+const PROFILE_FLOATS: usize = 4;
+const MODEL_FLOATS: usize = 6;
+const MATRIX_FLOATS: usize = 12;
+
+struct RidingStaged {
+    rails: Vec<u32>,
+    edges: Vec<EdgeRail>,
+    chosen: Vec<u32>,
+    models: Vec<ModelFrame>,
+    vehicles: Vec<AuthoredVehicle>,
+    bands: Vec<Option<RailBandSpan>>,
+}
+
+const ROOT_MARK: &str = "r:";
+
+fn unsigned_whole(digits: &str) -> bool {
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+}
+
+fn canonical_integer(text: &str) -> bool {
+    text != "-0" && unsigned_whole(text.strip_prefix('-').unwrap_or(text))
+}
+
+fn canonical_decimal(text: &str) -> bool {
+    match text.split_once('.') {
+        None => canonical_integer(text),
+        Some((whole, fraction)) => {
+            unsigned_whole(whole.strip_prefix('-').unwrap_or(whole))
+                && !fraction.is_empty()
+                && fraction.bytes().all(|byte| byte.is_ascii_digit())
+                && !fraction.ends_with('0')
+        }
+    }
+}
+
+fn exact_token(token: &str) -> Option<ExactRational> {
+    if let Some((numerator, denominator)) = token.split_once('/') {
+        let positive = canonical_integer(denominator) && !denominator.starts_with(['-', '0']);
+        if !canonical_integer(numerator) || !positive {
+            return None;
+        }
+        let value = ExactRational::parse(numerator, denominator)?;
+        let reduced = value.numerator().to_string() == numerator
+            && value.denominator().to_string() == denominator;
+        return reduced.then_some(value);
+    }
+    if !canonical_decimal(token) {
+        return None;
+    }
+    let (sign, unsigned) = token
+        .strip_prefix('-')
+        .map_or(("", token), |rest| ("-", rest));
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let denominator = format!("1{}", "0".repeat(fraction.len()));
+    ExactRational::parse(&format!("{sign}{whole}{fraction}"), &denominator)
+}
+
+fn step_token(token: &str) -> Option<BandStep> {
+    match token.strip_prefix(ROOT_MARK) {
+        Some(square) => {
+            let square = exact_token(square)?;
+            (square.sign() != std::cmp::Ordering::Less).then(|| BandStep::root(square))
+        }
+        None => exact_token(token).map(BandStep::exact),
+    }
+}
+
+fn whole_token<T: std::str::FromStr>(token: &str) -> Option<T> {
+    canonical_integer(token)
+        .then(|| token.parse::<T>().ok())
+        .flatten()
+}
+
+fn row_of<'a>(tokens: &mut impl Iterator<Item = &'a str>) -> Option<RollingRow> {
+    let axis = whole_token::<u32>(tokens.next()?)?;
+    let at = [
+        f64::from(whole_token::<i32>(tokens.next()?)?),
+        f64::from(whole_token::<i32>(tokens.next()?)?),
+    ];
+    let from = exact_token(tokens.next()?)?;
+    let to = exact_token(tokens.next()?)?;
+    let radii = [step_token(tokens.next()?)?, step_token(tokens.next()?)?];
+    Some(RollingRow {
+        axis,
+        at,
+        from,
+        to,
+        radii,
+    })
+}
+
+fn wheels_of(
+    vehicles: &mut [AuthoredVehicle],
+    words: &mut Reader<'_, u32>,
+    floats: &mut Reader<'_, f64>,
+    text: &str,
+) -> Option<Vec<Option<RailBandSpan>>> {
+    let mut tokens = text.split_ascii_whitespace();
+    let rails = *words.take(1)?.first()? as usize;
+    let mut bands = Vec::with_capacity(rails.min(words.items.len()));
+    for _ in 0..rails {
+        let known = *words.take(1)?.first()? == 1;
+        bands.push(if known {
+            let inner = exact_token(tokens.next()?)?;
+            let outer = exact_token(tokens.next()?)?;
+            Some(RailBandSpan { inner, outer })
+        } else {
+            None
+        });
+    }
+    for vehicle in vehicles.iter_mut() {
+        let sources = *words.take(1)?.first()? as usize;
+        for _ in 0..sources {
+            let present = *words.take(1)?.first()? == 1;
+            if !present {
+                vehicle.wheel_sources.push(None);
+                continue;
+            }
+            let rows = *words.take(1)?.first()? as usize;
+            let profiles = *words.take(1)?.first()? as usize;
+            let instance: Matrix = floats.take(MATRIX_FLOATS)?.try_into().ok()?;
+            let staged_profiles = floats.take(profiles.checked_mul(PROFILE_FLOATS)?)?;
+            if instance
+                .iter()
+                .chain(staged_profiles)
+                .any(|value| !value.is_finite())
+            {
+                return None;
+            }
+            let rows = (0..rows)
+                .map(|_| row_of(&mut tokens))
+                .collect::<Option<Vec<RollingRow>>>()?;
+            vehicle.wheel_sources.push(Some(WheelSource {
+                instance,
+                rows,
+                profiles: staged_profiles
+                    .as_chunks::<PROFILE_FLOATS>()
+                    .0
+                    .iter()
+                    .map(|p| WheelProfile {
+                        axis: p[0] as u32,
+                        at: [p[1], p[2]],
+                        centre_halves: p[3],
+                    })
+                    .collect(),
+            }));
+        }
+    }
+    tokens.next().is_none().then_some(bands)
+}
+
+fn triple(values: &[f64]) -> [f64; 3] {
+    [values[0], values[1], values[2]]
+}
+
+fn coupler_of(
+    shapes: &Shapes,
+    count: usize,
+    words: &mut Reader<'_, u32>,
+    floats: &mut Reader<'_, f64>,
+) -> Option<Coupler> {
+    let staged = words.take(count.checked_mul(FACE_WORDS)?)?;
+    let faces = shapes
+        .faces(staged, count)
+        .ok()?
+        .into_iter()
+        .map(|face| {
+            let (x, y, z) = face.axis.unit();
+            CouplerFace {
+                gender: match face.gender {
+                    brick_layout::Gender::Male => Gender::Male,
+                    brick_layout::Gender::Female => Gender::Female,
+                },
+                axis: [f64::from(x), f64::from(y), f64::from(z)],
+                origin: face.origin,
+                shape: face.shape,
+            }
+        })
+        .collect();
+    let instance: Matrix = floats.take(MATRIX_FLOATS)?.try_into().ok()?;
+    instance
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(Coupler { instance, faces })
+}
+
+fn riding_of(
+    edges: usize,
+    vehicles: usize,
+    shapes: &Shapes,
+    words: &[u32],
+    floats: &[f64],
+    text: &str,
+) -> Option<RidingStaged> {
+    let mut words = Reader::new(words);
+    let mut floats = Reader::new(floats);
+    let rails = words.take(edges)?.to_vec();
+    let chosen = words.take(edges)?.to_vec();
+    let identified = words.take(edges)?.to_vec();
+    let staged_edges = floats
+        .take(edges.checked_mul(EDGE_RAIL_FLOATS)?)?
+        .as_chunks::<EDGE_RAIL_FLOATS>()
+        .0
+        .iter()
+        .zip(identified)
+        .map(|(values, identified)| EdgeRail {
+            identified: identified == 1,
+            ldraw_top: values[0],
+            underside: values[1],
+            start_plates: values[2],
+            end_plates: values[3],
+            rise: values[4],
+        })
+        .collect::<Vec<_>>();
+    if staged_edges.iter().any(|edge| {
+        ![
+            edge.ldraw_top,
+            edge.underside,
+            edge.start_plates,
+            edge.end_plates,
+            edge.rise,
+        ]
+        .iter()
+        .all(|value| value.is_finite())
+    }) {
+        return None;
+    }
+    let model_count = *words.take(1)?.first()? as usize;
+    let mut models = Vec::with_capacity(model_count.min(words.items.len()));
+    for _ in 0..model_count {
+        let rot = *words.take(1)?.first()?;
+        let frame = floats.take(MODEL_FLOATS)?;
+        if rot > 3 || frame.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        models.push(ModelFrame {
+            x: frame[0],
+            z: frame[1],
+            y_plates: frame[2],
+            rot,
+            shift: [frame[3], frame[4], frame[5]],
+        });
+    }
+    let mut authored = Vec::with_capacity(vehicles.min(words.items.len()));
+    for _ in 0..vehicles {
+        let header = words.take(RIDING_HEADER_WORDS)?;
+        let model = header[0] as usize;
+        let (axles, contacts) = (header[1] as usize, header[2] as usize);
+        let (front_faces, rear_faces) = (header[3] as usize, header[4] as usize);
+        let has_front_joint = header[5] == 1;
+        let has_rear_joint = header[6] == 1;
+        if model >= models.len() {
+            return None;
+        }
+        let contact_rails = words.take(contacts)?.to_vec();
+        let head = floats.take(RIDING_FLOATS)?.to_vec();
+        let axle_points = floats
+            .take(axles.checked_mul(3)?)?
+            .as_chunks::<3>()
+            .0
+            .to_vec();
+        let tops = floats.take(contacts)?.to_vec();
+        let spreads = floats.take(contacts)?.to_vec();
+        let joint_points = floats.take(6)?.to_vec();
+        let front_joint = has_front_joint.then(|| triple(&joint_points[0..3]));
+        let rear_joint = has_rear_joint.then(|| triple(&joint_points[3..6]));
+        if head
+            .iter()
+            .chain(axle_points.iter().flatten())
+            .chain(tops.iter())
+            .chain(spreads.iter())
+            .chain(joint_points.iter())
+            .any(|value| !value.is_finite())
+        {
+            return None;
+        }
+        let front_coupler = coupler_of(shapes, front_faces, &mut words, &mut floats)?;
+        let rear_coupler = coupler_of(shapes, rear_faces, &mut words, &mut floats)?;
+        authored.push(AuthoredVehicle {
+            model,
+            origin: [head[0], head[1]],
+            yaw: head[2],
+            front: triple(&head[3..6]),
+            rear: triple(&head[6..9]),
+            axles: axle_points,
+            front_coupler,
+            rear_coupler,
+            contacts: contact_rails
+                .into_iter()
+                .zip(tops)
+                .zip(spreads)
+                .map(|((rail, top), spread)| Contact {
+                    rail,
+                    top,
+                    spread,
+                    axles: Vec::new(),
+                })
+                .collect(),
+            front_joint,
+            rear_joint,
+            wheels: Vec::new(),
+            wheel_sources: Vec::new(),
+        });
+    }
+    let bands = wheels_of(&mut authored, &mut words, &mut floats, text)?;
+    Some(RidingStaged {
+        rails,
+        edges: staged_edges,
+        chosen,
+        models,
+        vehicles: authored,
+        bands,
+    })
+}
+
 impl State {
     pub fn guideway_new(&mut self, routes: usize, successors: usize) -> i32 {
         let mut words = Reader::new(&self.words);
@@ -393,6 +731,7 @@ impl State {
             envelopes,
             outlines,
             out_floats,
+            out_routes,
             ..
         } = &mut self.envelopes;
         let Some(envelope) = envelopes.get(handle as usize).and_then(Option::as_ref) else {
@@ -415,13 +754,74 @@ impl State {
             return WORK_PENDING;
         }
         out_floats.clear();
-        envelope.outline_segments(outline, out_floats);
+        out_routes.clear();
+        envelope.outline_segments(outline, out_floats, out_routes);
         *entry = None;
         (out_floats.len() / SEGMENT_OUT_FLOATS) as i32
     }
 
+    pub fn guideway_riding(&mut self, handle: u32, vehicles: usize, text: usize) -> i32 {
+        let Some(track) = self
+            .envelopes
+            .guideways
+            .get(handle as usize)
+            .and_then(Option::as_ref)
+        else {
+            return UNKNOWN_GUIDEWAY;
+        };
+        let Some(staged) = self.staged_text(text).and_then(|text| {
+            riding_of(
+                track.edges().len(),
+                vehicles,
+                &self.shapes,
+                &self.words,
+                &self.floats,
+                text,
+            )
+        }) else {
+            return BAD_ENVELOPE_STAGING;
+        };
+        let report = riding_trains(
+            track,
+            &staged.rails,
+            &staged.edges,
+            &staged.chosen,
+            &staged.models,
+            &staged.vehicles,
+            &staged.bands,
+        );
+        let trains = report.trains;
+        let out = &mut self.out;
+        let out_floats = &mut self.envelopes.out_floats;
+        out.clear();
+        out_floats.clear();
+        for train in &trains {
+            out.extend_from_slice(&[
+                train.head.edge as u32,
+                train.links.len() as u32,
+                train.legs.len() as u32,
+            ]);
+            for link in &train.links {
+                out.extend_from_slice(&[link.vehicle as u32, u32::from(link.reversed)]);
+            }
+            for leg in &train.legs {
+                out.extend_from_slice(leg);
+            }
+            out_floats.push(train.head.offset);
+        }
+        out.push(report.off_rails.len() as u32);
+        out.extend(report.off_rails.iter().map(|&vehicle| vehicle as u32));
+        out.push(report.unidentified.len() as u32);
+        out.extend(report.unidentified.iter().map(|&vehicle| vehicle as u32));
+        i32::try_from(trains.len()).unwrap_or(BAD_ENVELOPE_STAGING)
+    }
+
     pub fn out_floats(&mut self) -> usize {
         self.envelopes.out_floats.as_mut_ptr() as usize
+    }
+
+    pub fn out_routes(&mut self) -> usize {
+        self.envelopes.out_routes.as_mut_ptr() as usize
     }
 }
 
@@ -435,6 +835,12 @@ pub extern "C" fn brr_layout_guideway_new(routes: usize, successors: usize) -> i
 #[no_mangle]
 pub extern "C" fn brr_layout_guideway_refused(handle: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.guideway_refused(handle))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_layout_guideway_riding(handle: u32, vehicles: usize, text: usize) -> i32 {
+    STATE.with_borrow_mut(|state| state.guideway_riding(handle, vehicles, text))
 }
 
 #[allow(unsafe_code)]
@@ -480,6 +886,12 @@ pub extern "C" fn brr_layout_envelope_outline(handle: u32, step: f64, pairs: u32
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_envelope_outline_routes() -> usize {
+    STATE.with_borrow_mut(|state| state.out_routes())
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_envelope_drop(handle: u32) {
     STATE.with_borrow_mut(|state| state.envelope_drop(handle));
 }
@@ -488,4 +900,36 @@ pub extern "C" fn brr_layout_envelope_drop(handle: u32) {
 #[no_mangle]
 pub extern "C" fn brr_layout_out_floats() -> usize {
     STATE.with_borrow_mut(State::out_floats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_tokens_read_whole_rational_decimal_and_root_values_without_rounding() {
+        let rational = |n: i64, d: i64| ExactRational::ratio(n, d).expect("a positive denominator");
+        assert_eq!(exact_token("-12"), Some(rational(-12, 1)));
+        assert_eq!(exact_token("7/3"), Some(rational(7, 3)));
+        assert_eq!(exact_token("3.125"), Some(rational(25, 8)));
+        assert_eq!(exact_token("-0.1"), Some(rational(-1, 10)));
+        assert_eq!(step_token("r:2"), Some(BandStep::root(rational(2, 1))));
+        assert_eq!(step_token("r:9/4"), Some(BandStep::exact(rational(3, 2))));
+        assert_eq!(step_token("r:-2"), None);
+        assert_eq!(exact_token("1e3"), None);
+        assert_eq!(exact_token("."), None);
+        assert_eq!(exact_token("1."), None);
+        assert_eq!(exact_token("1/-2"), None);
+        assert_eq!(exact_token("007"), None);
+        assert_eq!(exact_token("-0"), None);
+        assert_eq!(exact_token("2/4"), None);
+        assert_eq!(exact_token("1.50"), None);
+        assert_eq!(exact_token("0"), Some(rational(0, 1)));
+        assert_eq!(exact_token("0.5"), Some(rational(1, 2)));
+        assert_eq!(exact_token("-0.5"), Some(rational(-1, 2)));
+        assert_eq!(whole_token::<i32>("+5"), None);
+        assert_eq!(whole_token::<i32>("05"), None);
+        assert_eq!(whole_token::<u32>("-1"), None);
+        assert_eq!(whole_token::<i32>("-5"), Some(-5));
+    }
 }

@@ -20,9 +20,11 @@ pub use cells::{
 };
 pub use fit::RoadFit;
 pub use lift::{LiftCover, LiftVerdict, RefillTile};
-pub use meeting::{RoadMeeting, NAMED_PARTNERS, UNNAMED_PARTNER};
-pub use network::{CellStatus, RoadReport, Segment, Side};
-pub use snap::RoadSnap;
+pub use meeting::{RoadMeeting, Surroundings, NAMED_PARTNERS, UNNAMED_PARTNER};
+pub use network::{CellStatus, RoadNetwork, RoadReport, Segment, Side};
+pub use placed::{CellExtent, RoadPlacement};
+pub use snap::{RoadSnap, ANY_TURN};
+pub use street::StreetSide;
 pub use surface::{closes_road_edge, PoseError, RoadSurface, SurfaceCells, NO_STUD, NO_TOP};
 pub use tops::{CellVolumes, PlacedPose, TopBox, TopsBody};
 pub use world::{Footprint, Heights, Pose, RoadWorld, WorldError, LIVE_VIEW};

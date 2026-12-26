@@ -36,6 +36,7 @@ pub struct Member {
     pub connector: u32,
     pub cell_x: i32,
     pub cell_z: i32,
+    pub provenance: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub struct StudPhases {
     turn_phases: [u32; 5],
     phase_key: Vec<i32>,
     phase_groups: Vec<u32>,
+    phase_members: Vec<u32>,
     groups: Vec<Group>,
     members: Vec<Member>,
     raster: Vec<u64>,
@@ -59,13 +61,16 @@ struct Entry {
     cell_x: i32,
     cell_z: i32,
     connector: u32,
+    provenance: u8,
 }
 
 impl StudPhases {
     pub fn build(connectors: &StudConnectors, classes: &[u32]) -> Self {
         let mut entries = Vec::new();
         for turn in QuarterTurn::ALL {
-            for (i, ((origin, axis, _), &class)) in connectors.iter().zip(classes).enumerate() {
+            for (i, ((origin, axis, provenance), &class)) in
+                connectors.iter().zip(classes).enumerate()
+            {
                 let Some(axis) = axis else {
                     continue;
                 };
@@ -84,6 +89,7 @@ impl StudPhases {
                     cell_x: centred_cell(tx),
                     cell_z: centred_cell(tz),
                     connector: i as u32,
+                    provenance,
                 });
             }
         }
@@ -94,6 +100,7 @@ impl StudPhases {
             turn_phases: [0; 5],
             phase_key: Vec::new(),
             phase_groups: Vec::new(),
+            phase_members: Vec::new(),
             groups: Vec::new(),
             members: Vec::with_capacity(entries.len()),
             raster: Vec::new(),
@@ -109,6 +116,7 @@ impl StudPhases {
             if new_phase {
                 phases.phase_key.push(entry.key);
                 phases.phase_groups.push(phases.groups.len() as u32);
+                phases.phase_members.push(k as u32);
                 let phase_count = phases.phase_key.len() as u32;
                 for t in usize::from(entry.turn) + 1..phases.turn_phases.len() {
                     phases.turn_phases[t] = phase_count;
@@ -141,9 +149,11 @@ impl StudPhases {
                 connector: entry.connector,
                 cell_x: entry.cell_x,
                 cell_z: entry.cell_z,
+                provenance: entry.provenance,
             });
         }
         phases.phase_groups.push(phases.groups.len() as u32);
+        phases.phase_members.push(phases.members.len() as u32);
         phases.rasterize(&bounds);
         phases
     }
