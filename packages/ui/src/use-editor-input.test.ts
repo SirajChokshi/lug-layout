@@ -186,6 +186,16 @@ describe("editor keys and focused controls", () => {
     expect(press(summary, " ")).toBe(false);
   });
 
+  it("keeps Ctrl+S from the browser's own save dialog in a text field and on the layout, even while the editor can't save", () => {
+    render(createElement(Layout, null, CONTROLS));
+    const field = byRole("textbox", "X studs");
+    field.focus();
+    expect({
+      field: press(field, "s", { ctrlKey: true }),
+      layout: press(document.body, "s", { ctrlKey: true }),
+    }).toEqual({ field: true, layout: true });
+  });
+
   it("opens a dialog once for a held ? or Ctrl+K, however many times the key repeats", () => {
     const opened: ShellCommandId[] = [];
     render(createElement(Layout, { onShellCommand: (id) => opened.push(id) }));

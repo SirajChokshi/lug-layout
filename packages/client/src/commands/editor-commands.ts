@@ -700,6 +700,8 @@ export const COMMANDS: ReadonlyArray<CommandSpec> = [
     group: "Edit",
     keys: [{ key: "s", mod: true }],
     keywords: "store keep autosave",
+    whileTyping: true,
+    claimsKey: true,
   },
   {
     id: "redo",

@@ -104,6 +104,7 @@ export interface InputShell {
   devCommands(): boolean;
   closeOverlay(): void;
   focusLayout(focused?: () => void): void;
+  commitFocusedField?(): void;
 }
 
 export type RunnableCommandId = Exclude<CommandId, "pick-slot">;
@@ -418,7 +419,7 @@ export class InputController implements IInputController {
   }
 
   private claims(focus: KeyFocus, key: string, spec: CommandSpec): boolean {
-    if (spec.claimsKey === true) return focus.kind !== "text";
+    if (spec.claimsKey === true) return focus.kind !== "text" || spec.whileTyping === true;
     return focus.kind === "control" && controlOwnsKey(focus.role, key);
   }
 
@@ -471,6 +472,7 @@ export class InputController implements IInputController {
   }
 
   private runMatch(match: CommandMatch, eventTimeMs: number): void {
+    if (match.id === "save") this.shell?.commitFocusedField?.();
     if (match.id === "pick-slot") {
       this.keyboardPick = this.hotbar.snapshot().slots[match.slot] !== undefined;
       this.hotbar.pick(match.slot);
