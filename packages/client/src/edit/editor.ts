@@ -3844,6 +3844,22 @@ function refusedAt(
   };
 }
 
+const IN_THE_WAY: ReadonlySet<string> = new Set([
+  CORE_REASON.collides,
+  TRACK_REASON.crossesPiece,
+  TRACK_REASON.runsInto,
+  TRACK_REASON.onStudlessTop,
+  ROAD_REASON.overlap,
+  RAIL_REASON.cutsTrain,
+]);
+
+function planRefusal(planName: string, { cause, reason }: RefusedClick): PlanOpening {
+  if (cause?.code === CORE_REASON.noSupport || cause?.code === REASON.belowTable) {
+    return { kind: "refused", issues: [{ path: planName, message: reason }] };
+  }
+  return { kind: cause !== null && IN_THE_WAY.has(cause.code) ? "overlaps" : "blocked", reason };
+}
+
 function shapesWaitText(subject: string, other: string): string {
   return `Waiting for part shapes to check ${subject} against ${other}…`;
 }
@@ -23708,7 +23724,7 @@ export class Editor implements IEditor, IEditedWorld {
     const refusal = this.groupRefusal(this.pasteEdit(models, pieces), targets);
     if (refusal) {
       if (this.holdsExactly(modelPoses, worldTrack(shards))) return { kind: "present" };
-      return { kind: "refused", issues: [{ path: plan.name, message: refusal.reason }] };
+      return planRefusal(plan.name, refusal);
     }
     const change = this.plans.addition(plan);
     const requests = modelPoses.map((to) => ({ placement: null, to: this.asNewPlacement(to) }));

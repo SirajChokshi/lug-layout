@@ -245,6 +245,7 @@ const PHRASES: Readonly<Record<PhrasedCode, Phrase>> = {
     `a plan file holds the plan's models, track, print sheets and event, so ${detail ?? "it leaves the rest out"}; export the world (.brr.zip) to keep everything`,
   [REASON.planFileMissingPieces]: ({ detail }) =>
     `the plan file records missing pieces: ${detail ?? "pieces that couldn't be placed"}`,
+  [REASON.planFileOverlaps]: ({ detail }) => detail ?? "it overlaps what's in this world",
   [REASON.kitLeavesOut]: ({ detail }) =>
     `a kit carries parts and track only, so ${detail ?? "it leaves the rest out"}`,
   [REASON.kitNumbered]: ({ detail }) => detail ?? "there's already a different kit of that name",
@@ -548,6 +549,9 @@ const REMEDIES: Readonly<Record<string, (remedy: Remedy) => string>> = {
     "mark it isolated if it has an insulated section or auto-reverser",
   [REMEDY.reopenPlan]: () => "open it again",
   [REMEDY.exportAnotherPlan]: () => "export another plan",
+  [REMEDY.openInNewWorld]: () => "open the file in a new world",
+  [REMEDY.addToThisWorld]: () =>
+    "use File > Add a world or plan file to this world to place it elsewhere",
   [REMEDY.unlockLayer]: () => "click its lock in Layers to unlock it",
   [TRACK_REMEDY.moveTrainOff]: () => "move it off to unlock this track",
 };
