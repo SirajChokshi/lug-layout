@@ -6,6 +6,7 @@ import sys
 import time
 import urllib.parse
 
+NEWEST = "Check that main has not moved on"
 TURN = "Choose main CI run"
 RUN_STEP = "Run full CI for this main commit"
 CONTINUE = "Deploy and continue main CI"
@@ -89,9 +90,18 @@ def succeeded(job, name):
     )
 
 
+def left_to_a_later_run(job):
+    return succeeded(job, DEFER_STEP) or (job is not None and job.get("conclusion") == "cancelled")
+
+
 def state(run, jobs=None):
     jobs = jobs_of(run) if jobs is None else jobs
+    newest = job_named(jobs, NEWEST)
     turn = job_named(jobs, TURN)
+    if left_to_a_later_run(newest) or left_to_a_later_run(turn):
+        return "deferred"
+    if turn is None and newest is not None:
+        return "failed" if run.get("status") == "completed" else "undecided"
     if turn is None:
         if not jobs and run.get("status") != "completed" and coordinated_commit(run["head_sha"]):
             return "undecided"
@@ -99,8 +109,6 @@ def state(run, jobs=None):
     if turn.get("conclusion") == "skipped":
         return "legacy"
     gated = job_named(jobs, GATED)
-    if succeeded(turn, DEFER_STEP):
-        return "deferred"
     if succeeded(turn, RUN_STEP) or (gated is not None and gated.get("conclusion") != "skipped"):
         return "released" if succeeded(job_named(jobs, CONTINUE), RELEASE_STEP) else "full"
     if gated is not None and turn.get("conclusion") == "success":
@@ -130,28 +138,47 @@ def running_full(current):
     )
 
 
-def admit():
+def main_tip():
+    return api("git/ref/heads/main")["object"]["sha"]
+
+
+def is_newest():
+    commit = os.environ["GITHUB_SHA"]
+    tip = main_tip()
+    if tip != commit:
+        print(f"Main has moved on from {commit} to {tip}, which has a CI run of its own.")
+    return tip == commit
+
+
+def no_full_run():
     current = int(os.environ["GITHUB_RUN_ID"])
-    for attempt in range(1, READ_ATTEMPTS + 1):
-        try:
-            run = running_full(current)
-            if run is None:
-                time.sleep(RECHECK_SECONDS)
-                run = running_full(current)
-            break
-        except (subprocess.CalledProcessError, KeyError, ValueError) as error:
-            if attempt == READ_ATTEMPTS:
-                print(f"::warning::Could not read other main CI runs; running full CI: {error}")
-                return True
-            time.sleep(SETTLE_SECONDS)
+    run = running_full(current)
+    if run is None:
+        time.sleep(RECHECK_SECONDS)
+        run = running_full(current)
     if run is not None:
         print(f"Main CI run {run['id']} is still running; the latest main commit will be tested after it finishes.")
-        return False
+    return run is None
+
+
+def admit():
+    return is_newest() and no_full_run()
+
+
+def decide(question):
+    for attempt in range(1, READ_ATTEMPTS + 1):
+        try:
+            return question()
+        except (subprocess.CalledProcessError, KeyError, ValueError) as error:
+            if attempt == READ_ATTEMPTS:
+                print(f"::warning::Could not read main or its other CI runs; running full CI: {error}")
+            else:
+                time.sleep(SETTLE_SECONDS)
     return True
 
 
 def follow():
-    tip = api("git/ref/heads/main")["object"]["sha"]
+    tip = main_tip()
     for run in active_runs():
         if os.environ.get("GITHUB_JOB") == "main-continue" and str(run["id"]) == os.environ.get("GITHUB_RUN_ID"):
             continue
@@ -174,12 +201,13 @@ def deploy():
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in {"admit", "follow", "deploy"}:
-        raise SystemExit("usage: main-ci.py admit|follow|deploy")
+    questions = {"newest": is_newest, "admit": admit}
+    if len(sys.argv) != 2 or sys.argv[1] not in {*questions, "follow", "deploy"}:
+        raise SystemExit("usage: main-ci.py newest|admit|follow|deploy")
     if sys.argv[1] == "deploy":
         deploy()
-    elif sys.argv[1] == "admit":
-        run = admit()
+    elif sys.argv[1] in questions:
+        run = decide(questions[sys.argv[1]])
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as file:
             file.write(f"run={'true' if run else 'false'}\n")
     else:

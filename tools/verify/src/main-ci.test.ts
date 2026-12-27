@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const script = join(repoRoot, ".github", "main-ci.py");
 
+const NEWEST = "Check that main has not moved on";
 const TURN = "Choose main CI run";
 const RUN_STEP = "Run full CI for this main commit";
 const DEFER_STEP = "Defer this main commit to the next CI run";
@@ -113,6 +114,12 @@ const decided = (step: string): Job => ({
   conclusion: "success",
   steps: [{ name: step, conclusion: "success" }],
 });
+const cancelled = (step?: string): Job => ({
+  name: TURN,
+  status: "completed",
+  conclusion: "cancelled",
+  steps: step === undefined ? [] : [{ name: step, conclusion: "success" }],
+});
 const undecided = (status: string): Job => ({ name: TURN, status, conclusion: null, steps: [] });
 const unrecorded: Job = { ...undecided("completed"), conclusion: "success" };
 const bundle = (conclusion: string | null): Job => ({
@@ -147,7 +154,7 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const schedule = (command: "admit" | "follow", world: World): World => {
+const schedule = (command: "newest" | "admit" | "follow", world: World): World => {
   const state = join(root, "github.json");
   writeFileSync(state, JSON.stringify(world));
   execFileSync("python3", ["-c", driver, script, command], {
@@ -157,6 +164,7 @@ const schedule = (command: "admit" | "follow", world: World): World => {
       FAKE_GITHUB: state,
       GITHUB_REPOSITORY: "example/repository",
       GITHUB_RUN_ID: String(newer.id),
+      GITHUB_SHA: newer.head_sha,
       GITHUB_JOB: command === "admit" ? "main-turn" : "follow-up",
       GITHUB_OUTPUT: join(root, "output"),
     },
@@ -165,10 +173,24 @@ const schedule = (command: "admit" | "follow", world: World): World => {
   return JSON.parse(readFileSync(state, "utf8")) as World;
 };
 
-const admission = (runs: readonly Run[], failures = 0): string => {
-  schedule("admit", { tip: newer.head_sha, runs, failures });
+const answer = (command: "newest" | "admit", world: World): string => {
+  schedule(command, world);
   return readFileSync(join(root, "output"), "utf8").trim();
 };
+const admission = (runs: readonly Run[], failures = 0): string =>
+  answer("admit", { tip: newer.head_sha, runs, failures });
+
+describe("main CI before admission", () => {
+  it("lets only main's newest commit wait for its turn", () => {
+    expect(answer("newest", { tip: newer.head_sha, runs: [newer] })).toBe("run=true");
+    writeFileSync(join(root, "output"), "");
+    expect(answer("newest", { tip: "commit-3", runs: [newer] })).toBe("run=false");
+  });
+
+  it("lets a commit wait for its turn when main can't be read", () => {
+    expect(answer("newest", { tip: "commit-3", runs: [newer], failures: 3 })).toBe("run=true");
+  });
+});
 
 describe("main CI admission", () => {
   it("defers to an admitted run that the status-filtered run lists leave out", () => {
@@ -211,6 +233,10 @@ describe("main CI admission", () => {
     expect(admission([older({ jobs: [[undecided("in_progress")]] }), newer])).toBe("run=false");
   });
 
+  it("defers a commit that main has moved on from while it waited for its turn", () => {
+    expect(answer("admit", { tip: "commit-3", runs: [newer] })).toBe("run=false");
+  });
+
   it("reads the other runs again after a failed read", () => {
     expect(admission([older(), newer], 1)).toBe("run=false");
   });
@@ -238,6 +264,23 @@ describe("main CI follow-up", () => {
       runs: [older({ status: "completed" }), deferred],
     });
     expect(world.dispatched).toEqual([{ ref: "main", inputs: { follow_up: true } }]);
+  });
+
+  it.each<readonly [string, readonly Job[]]>([
+    ["before its turn", [{ ...cancelled(DEFER_STEP), name: NEWEST }, cancelled()]],
+    ["before its turn, shown without its steps", [{ ...cancelled(), name: NEWEST }]],
+    ["at its turn", [{ ...unrecorded, name: NEWEST }, cancelled(DEFER_STEP), bundle("cancelled")]],
+    ["at its turn, shown without its steps", [cancelled(), bundle("cancelled")]],
+  ])("starts CI for the latest main commit whose run cancelled itself %s", (_, jobs) => {
+    const itself: Run = { ...newer, status: "completed", jobs: [jobs] };
+    const world = schedule("follow", { tip: newer.head_sha, runs: [itself] });
+    expect(world.dispatched).toEqual([{ ref: "main", inputs: { follow_up: true } }]);
+  });
+
+  it("leaves the latest commit to its own run that has yet to wait for its turn", () => {
+    const starting: Run = { ...newer, jobs: [[{ ...undecided("in_progress"), name: NEWEST }]] };
+    const world = schedule("follow", { tip: newer.head_sha, runs: [starting] });
+    expect(world.dispatched).toBeUndefined();
   });
 
   it("leaves the latest commit to an admitted run that the status-filtered run lists leave out", () => {
