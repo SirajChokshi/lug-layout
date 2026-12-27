@@ -657,7 +657,7 @@ export interface IWorldFiles {
   saveVersion(name: string): Promise<boolean>;
   compareWithVersion(version: number | null): Promise<boolean>;
   openVersion(version: number): Promise<boolean>;
-  removeVersion(version: number): Promise<boolean>;
+  removeVersion(world: string, version: number): Promise<boolean>;
   exportWorld(): Promise<ReportedWorldExport>;
   ldrawExported(outcome: LdrawExportOutcome): void;
   importWorld(bytes: Uint8Array, fileName?: string): Promise<boolean>;
@@ -4485,7 +4485,7 @@ export class WorldSession implements IWorldSession {
     });
   }
 
-  removeVersion(version: number): Promise<boolean> {
+  removeVersion(world: string, version: number): Promise<boolean> {
     return this.fileAction(
       "deleting the version",
       async () => {
@@ -4493,6 +4493,7 @@ export class WorldSession implements IWorldSession {
         if (id === null || this.state.storageError !== null) {
           throw new Error("storage is unavailable");
         }
+        if (id !== world) throw new Error("another world opened meanwhile, so it was kept");
         if (worldReadOnly(this.state)) throw new Error("this world is read-only here");
         await this.repository.removeVersion(id, version);
         if (this.comparedVersion === version) {
