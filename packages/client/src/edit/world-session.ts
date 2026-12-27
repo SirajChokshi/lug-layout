@@ -123,7 +123,7 @@ import type {
   PartFileCredit,
   ImportedModelCredit,
 } from "../credits/credits-view.ts";
-import type { IBomService } from "../bom/bom-service.ts";
+import type { BomInput, IBomService } from "../bom/bom-service.ts";
 import { partDisplayTitle } from "../bom/part-labels.ts";
 import { eventDraft, type IEventDetails } from "../event/event-details.ts";
 import { builderOf } from "../bom/builders.ts";
@@ -533,6 +533,7 @@ export interface PlanContents extends KitContents {
   readonly missing: PlanMissingPieces | null;
   readonly labelsLeft: MemberLabels;
   readonly trainImports: ReadonlyArray<ModelImportCredit>;
+  readonly parts: BomInput;
 }
 
 export interface StoredPlan {
@@ -620,7 +621,7 @@ export interface IEditedWorld extends IPlanSheetSource {
   prepareImportedModel(file: ImportedFile): void;
   prefetchImportedModels(files: ReadonlyArray<ImportedFile>): void;
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
-  planContents(planId: string): Decoded<PlanContents>;
+  planContents(planId: string): Promise<Decoded<PlanContents>>;
   addPlan(plan: StoredPlan): Promise<PlanOpening>;
   kitSelectionContents(): Promise<Decoded<KitContents>>;
   cancelKitReads?(): void;
@@ -4974,9 +4975,12 @@ export class WorldSession implements IWorldSession {
     );
   }
 
-  private async planOutputs(planId: string): Promise<PlanOutputs> {
+  private async planOutputs(planId: string, parts: BomInput): Promise<PlanOutputs> {
     const edited = this.editedWorld();
-    const partsList = await this.boms.billOfMaterials(edited, { kind: "plan", planId });
+    const partsList = await this.boms.billOfMaterials(
+      { bomInput: () => parts },
+      { kind: "plan", planId },
+    );
     const { files } = partsList;
     return {
       [PLAN_SHEET_FILE]: await this.planService.settle(() =>
@@ -4989,10 +4993,10 @@ export class WorldSession implements IWorldSession {
   }
 
   private async packPlan(planId: string): Promise<PackedPlan> {
-    const read = this.editedWorld().planContents(planId);
+    const read = await this.editedWorld().planContents(planId);
     if (!read.ok) throw new Error(issueText(read.issues));
     const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
-      Promise.all([this.loadCredits(), this.planOutputs(planId)]),
+      Promise.all([this.loadCredits(), this.planOutputs(planId, read.value.parts)]),
     );
     const { region, placements, track, placed, imported, trainImports } = read.value;
     const { trainsLeft, missing, labelsLeft } = read.value;

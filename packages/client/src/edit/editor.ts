@@ -3596,6 +3596,7 @@ const KIT_REFUSED = "Can't place the kit here.";
 const HOLDS_NOTHING = "holds no parts or track";
 const KIT_SELECTION_REFUSED = "holds no parts or track to save as a kit";
 const KIT_WORLD_CHANGED = "another world was opened, so the kit wasn't saved";
+const PLAN_WORLD_CHANGED = "another world was opened, so the plan wasn't saved";
 const KIT_UNHELD =
   "isn't joined to the kit's other models and stands on neither the table nor the kit's own track, so placing the kit couldn't check what holds it up. Take in what it rests on, or save it as a kit of its own";
 type RegroupAction = Exclude<GroupingAction, "label">;
@@ -27592,7 +27593,13 @@ export class Editor implements IEditor, IEditedWorld {
     this.camera.setDistance(distanceLdu);
   }
 
-  planContents(planId: string): Decoded<PlanContents> {
+  planContents(planId: string): Promise<Decoded<PlanContents>> {
+    return this.readOnceAnswered("plan", PLAN_WORLD_CHANGED, () =>
+      this.answeredPlanContents(planId),
+    );
+  }
+
+  private answeredPlanContents(planId: string): Decoded<PlanContents> {
     const region = this.plans.plans().find((plan) => plan.id === planId);
     if (!region) return { ok: false, issues: [{ path: "plan", message: "is no longer open" }] };
     const unchecked = this.plans.issues(planId).find((issue) => issue.rule === "unchecked");
@@ -27619,6 +27626,7 @@ export class Editor implements IEditor, IEditedWorld {
         trainsLeft: this.trainsInPlan(planId).map(({ pose }) => this.trainLabelOf(pose)),
         missing: this.missingFrom(planId),
         labelsLeft: this.labelsAmong(models, pieces),
+        parts: this.bomInput({ kind: "plan", planId }),
       },
     };
   }
@@ -27746,35 +27754,25 @@ export class Editor implements IEditor, IEditedWorld {
     return issues.length > 0 ? { ok: false, issues } : { ok: true, value: imported };
   }
 
-  async kitSelectionContents(): Promise<Decoded<KitContents>> {
+  kitSelectionContents(): Promise<Decoded<KitContents>> {
+    return this.readOnceAnswered("selection", KIT_WORLD_CHANGED, () => this.selectionContents());
+  }
+
+  private async readOnceAnswered<T>(
+    path: string,
+    worldChanged: string,
+    read: () => Decoded<T>,
+  ): Promise<Decoded<T>> {
     const world = this.worldsLoaded;
-    let result: Decoded<KitContents> | undefined;
+    const refused = (message: string): Decoded<T> => ({ ok: false, issues: [{ path, message }] });
+    let result: Decoded<T> | undefined;
     const dropped = await this.whenLayoutAnswers(() => {
-      if (this.worldsLoaded !== world) {
-        result = {
-          ok: false,
-          issues: [{ path: "selection", message: KIT_WORLD_CHANGED }],
-        };
-        return;
-      }
-      result = this.selectionContents();
+      result = this.worldsLoaded === world ? read() : refused(worldChanged);
     }, true);
-    if (dropped !== null) {
-      return {
-        ok: false,
-        issues: [
-          {
-            path: "selection",
-            message: this.worldsLoaded !== world ? KIT_WORLD_CHANGED : dropped,
-          },
-        ],
-      };
-    }
-    if (this.worldsLoaded !== world) {
-      return { ok: false, issues: [{ path: "selection", message: KIT_WORLD_CHANGED }] };
-    }
+    if (this.worldsLoaded !== world) return refused(worldChanged);
+    if (dropped !== null) return refused(dropped);
     if (result === undefined) {
-      throw new Error("The layout engine hasn't answered. Save the kit again.");
+      throw new Error("The layout engine hasn't answered. Save it again.");
     }
     return result;
   }

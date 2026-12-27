@@ -20225,13 +20225,14 @@ async function answeredWithin(posted: { count: number }, done: () => boolean): P
   return done();
 }
 
-async function editorAnsweredByMessage(atOnce = false) {
+async function editorAnsweredByMessage(atOnce = false, sets: ReadonlyArray<string> = []) {
   const posted = { count: 0 };
   const worker = loopbackLayout(
     layoutKernelOf,
     atOnce ? undefined : () => messageChannelPorts(posted),
   );
-  const started = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+  const userSets = sets.filter((set) => set === USER_BRICK);
+  const started = await startEditor(sets, new BundleDirectoryFetcher(), userSets, (bound) => {
     bound
       .rebind(MODEL_IMPORTER)
       .toConstantValue(new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER)));
@@ -20294,11 +20295,12 @@ async function workerAnswers({ editor, frame }: AnsweringEditor): Promise<boolea
 
 async function seenAnsweringAtOnceAndLater<T>(
   use: (started: AnsweringEditor) => Promise<T>,
+  sets: ReadonlyArray<string> = [],
 ): Promise<{ readonly atOnce: T; readonly later: T }> {
-  const atOnce = await editorAnsweredByMessage(true);
+  const atOnce = await editorAnsweredByMessage(true, sets);
   const seenAtOnce = await use(atOnce);
   disposeStarted(atOnce.editor);
-  return { atOnce: seenAtOnce, later: await use(await editorAnsweredByMessage()) };
+  return { atOnce: seenAtOnce, later: await use(await editorAnsweredByMessage(false, sets)) };
 }
 
 it("does what each track key says once, whether the layout worker answers at once or later: the next choice is one choice on, flip turns a held siding over, raising names the pieces that need piers, and down to table lays the way down, also when that is the choice shown", async () => {
@@ -20427,6 +20429,75 @@ it("keeps a stroke whose Escape comes before the layout worker's answer, and let
 
   expect(later).toEqual(atOnce);
   expect(atOnce).toEqual({ mode: "track", laid: 4, continuing: false, undo: "lay-track" });
+}, 120_000);
+
+async function planOfStackedModels(started: AnsweringEditor): Promise<string> {
+  const { editor, backend, container, catalog } = started;
+  const plans = container.get(PLAN_SERVICE);
+  const { planId } = plans.drawTable({ minX: -640, minZ: -640, maxX: 640, maxZ: 640 });
+  editor.setPlacementMode("assist");
+  await loadCatalogItem(catalog, HELD_BRICK);
+  for (const [item, x] of [
+    [BASEPLATE, 0],
+    [HELD_BRICK, 100],
+    [HELD_BRICK, 100],
+  ] as const) {
+    await chosen(editor, item);
+    backend.aim(x, x);
+    editor.pointerMove(0, 0);
+    await workerAnswers(started);
+    editor.click(0, 0, 0);
+    await workerAnswers(started);
+  }
+  editor.chooseItem(null);
+  await vi.waitFor(() => expect(plans.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  await workerAnswers(started);
+  return planId;
+}
+
+it("saves a plan of stacked models on the first press though the layout worker answers later", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(
+    async (started) => {
+      const { editor } = started;
+      const saving = editor.exportPlan(await planOfStackedModels(started));
+      await workerAnswers(started);
+      const saved = await saving;
+      return {
+        heights: placedRefs(editor).map(({ yPlates }) => yPlates),
+        saved: saved?.fileName,
+        error: editor.snapshot().fileError,
+      };
+    },
+    [USER_BRICK],
+  );
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    heights: [0, 0, 3],
+    saved: "World-1.plan-1.brrplan.zip",
+    error: null,
+  });
+}, 120_000);
+
+it("counts a saved plan's parts from the models the file holds though an Undo waits behind the save", async () => {
+  const started = await editorAnsweredByMessage(false, [USER_BRICK]);
+  const { editor, container } = started;
+  const planId = await planOfStackedModels(started);
+  const parts = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "plan", planId });
+  const saving = editor.exportPlan(planId);
+  for (let turn = 0; turn < FRAMES_TO_ANSWER && !editor.layoutWaiting(); turn++) {
+    await started.frame();
+  }
+  editor.undo(0);
+  await workerAnswers(started);
+  const saved = await saving;
+  const archive = saved && (await container.get(WORLD_REPOSITORY).readPlanArchive(saved.bytes));
+
+  expect(posesOf(editor)).toHaveLength(2);
+  expect(archive?.ok && archive.value.shards.flatMap(({ placements }) => placements)).toHaveLength(
+    3,
+  );
+  expect(archive?.ok && archive.value.outputs["parts.csv"]).toBe(parts.files.plainCsv);
 }, 120_000);
 
 it("selects the model shift-clicked while a Delete still waits for the layout worker, though the view has moved on before the Delete is done", async () => {
