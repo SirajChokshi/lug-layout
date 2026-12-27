@@ -882,18 +882,19 @@ fn a_clipping_statement_in_a_cylinder_applies_its_winding_or_keeps_the_current_o
     for (statements, inward) in cases {
         let mut files = fixture_library().0;
         let cylinder = files
-            .get_mut("p/4-4cyli.dat")
-            .expect("the library has the cylinder");
+            .get("p/4-4cyli.dat")
+            .expect("the library has the cylinder")
+            .clone();
         let at = cylinder
             .lines()
             .position(|line| line.starts_with("4 "))
             .expect("the cylinder draws faces");
         let mut lines: Vec<String> = cylinder.lines().map(str::to_string).collect();
         lines.splice(at..at, statements.iter().map(|s| s.to_string()));
-        *cylinder = lines.join("\n") + "\n";
+        files.insert("p/8-8cyli.dat".to_string(), lines.join("\n") + "\n");
         files.insert(
             "parts/fork.dat".to_string(),
-            ends_only() + "1 16 0 0 -16 6 0 0 0 0 -6 0 32 0 4-4cyli.dat\n",
+            ends_only() + "1 16 0 0 -16 6 0 0 0 0 -6 0 32 0 8-8cyli.dat\n",
         );
         let library = MemoryLibrary(files);
         let shadow = restored_library("ldcad-shadow-bundle");
