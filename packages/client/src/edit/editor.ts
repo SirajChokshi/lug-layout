@@ -4407,6 +4407,101 @@ class PublishedClearance {
   readonly blocks = new BlockList();
 }
 
+class HeldTrainWarning {
+  count = 0;
+  readonly placeables: Array<Placeable | null> = [];
+  readonly models: Array<PlacedModel | null> = [];
+  poses = new Float64Array(4);
+  boxes = new Float64Array(SOLID_BOX_FLOATS);
+  revision = -1;
+  names = -1;
+  running = false;
+  done = true;
+  hint: HeldPlanHint | null = null;
+  private hoverBase: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
+  private hoverCombined: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
+  private hoverHint: HeldPlanHint | null = null;
+  private groupBase: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
+  private groupCombined: ReadonlyArray<HeldPlanHint> = NO_HELD_PLAN_HINTS;
+  private groupHint: HeldPlanHint | null = null;
+
+  matches(
+    index: number,
+    placeable: Placeable,
+    model: PlacedModel | null,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+  ): boolean {
+    const at = index * 4;
+    return (
+      index < this.count &&
+      this.placeables[index] === placeable &&
+      this.models[index] === model &&
+      this.poses[at] === x &&
+      this.poses[at + 1] === z &&
+      this.poses[at + 2] === yPlates &&
+      this.poses[at + 3] === rot
+    );
+  }
+
+  set(
+    index: number,
+    placeable: Placeable,
+    model: PlacedModel | null,
+    x: number,
+    z: number,
+    yPlates: number,
+    rot: number,
+  ): void {
+    const at = index * 4;
+    if (this.poses.length < at + 4) {
+      const grown = new Float64Array((at + 4) * 2);
+      grown.set(this.poses);
+      this.poses = grown;
+    }
+    this.placeables[index] = placeable;
+    this.models[index] = model;
+    this.poses[at] = x;
+    this.poses[at + 1] = z;
+    this.poses[at + 2] = yPlates;
+    this.poses[at + 3] = rot;
+  }
+
+  finish(count: number): void {
+    this.count = count;
+    this.placeables.length = count;
+    this.models.length = count;
+  }
+
+  combine(
+    plan: ReadonlyArray<HeldPlanHint>,
+    hint: HeldPlanHint | null,
+    group: boolean,
+  ): ReadonlyArray<HeldPlanHint> {
+    if (hint === null) return plan;
+    if (group) {
+      if (this.groupBase !== plan || this.groupHint !== hint) {
+        this.groupBase = plan;
+        this.groupHint = hint;
+        this.groupCombined = [hint, ...plan];
+      }
+      return this.groupCombined;
+    }
+    if (this.hoverBase !== plan || this.hoverHint !== hint) {
+      this.hoverBase = plan;
+      this.hoverHint = hint;
+      this.hoverCombined = [hint, ...plan];
+    }
+    return this.hoverCombined;
+  }
+}
+
+function withoutTrainWarning(plan: ReadonlyArray<HeldPlanHint>): ReadonlyArray<HeldPlanHint> {
+  return plan[0]?.kind === "train" ? plan.slice(1) : plan;
+}
+
 const CLEARANCE_RECORD_SLOTS = 64;
 
 const NO_TRAIN_NAMES: ReadonlyArray<string> = [];
@@ -5516,6 +5611,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly freeClearanceRecords: number[] = [];
   private freeClearanceCount = 0;
   private readonly clearancePose = new PosedPlaceable();
+  private readonly heldTrain = new HeldTrainWarning();
   private readonly clearanceQueue: Array<PlacedModel | null> = [];
   private clearanceQueued = 0;
   private clearanceNext = 0;
@@ -5796,6 +5892,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (
         this.clearanceDirty ||
         this.clearanceBusy() ||
+        !this.heldTrain.done ||
         this.clearance.revision() !== this.verdictRevision ||
         this.clearance.namesRevision() !== this.verdictNames ||
         this.shownEnvelope !== this.clearance.revision()
@@ -7834,13 +7931,12 @@ export class Editor implements IEditor, IEditedWorld {
     z: number,
     yPlates: number,
     rot: number,
+    model: PlacedModel | null = this.clearanceModel,
   ): number {
     const posed = this.clearancePose;
     posed.place(placeable, x, z, yPlates * PLATE_LDU, rot, this.catalog.partSolids());
     const carried = this.trackWorld.carriedParts(placeable);
-    const riding = this.clearanceModel
-      ? this.railYard.ridingInstances().get(this.clearanceModel)
-      : undefined;
+    const riding = model ? this.railYard.ridingInstances().get(model) : undefined;
     if (carried.size === 0) {
       this.obstacleBoxes = posed.boxes;
       return posed.count;
@@ -7905,6 +8001,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.publishTrainClearance();
     }
     const deadlineMs = startMs + CLEARANCE_FRAME_BUDGET_MS;
+    if (this.heldTrainFrame(deadlineMs)) return;
     let settled = false;
     for (;;) {
       let model = this.clearanceModel;
@@ -7935,6 +8032,186 @@ export class Editor implements IEditor, IEditedWorld {
       if (performance.now() >= deadlineMs) break;
     }
     if (settled) this.publishTrainClearance();
+  }
+
+  private heldTrainPose(write: boolean): boolean {
+    const held = this.heldTrain;
+    let index = 0;
+    let same = true;
+    const gesture = this.gesture;
+    if (!this.playView && this.clearance.peek()?.kind === "ready") {
+      if (gesture !== null) {
+        if (
+          (gesture.kind === "move" || gesture.kind === "paste") &&
+          this.state.mode === "select" &&
+          gesture.placement !== null &&
+          gesture.placement.refusal === null
+        ) {
+          const poses = gesture.placement.modelPoses;
+          for (let member = 0; member < gesture.models.length; member++) {
+            const model = gesture.models[member];
+            const pose = poses[member];
+            if (model === undefined || pose === undefined || !isRot90(pose.rot)) continue;
+            if (write)
+              held.set(index, model.placeable, model.model, pose.x, pose.z, pose.yPlates, pose.rot);
+            else if (
+              !held.matches(
+                index,
+                model.placeable,
+                model.model,
+                pose.x,
+                pose.z,
+                pose.yPlates,
+                pose.rot,
+              )
+            )
+              same = false;
+            index++;
+          }
+        }
+      } else if (
+        this.state.mode === "place" &&
+        this.active !== null &&
+        this.hovering &&
+        this.queried === null &&
+        !this.state.ghostSettled &&
+        !this.fillTool?.previewing &&
+        (this.trainAim === null || this.trainAim.kind === "off")
+      ) {
+        const placement = this.query.placement;
+        const pose = placement?.pose;
+        if (
+          placement !== null &&
+          placement !== undefined &&
+          pose !== undefined &&
+          isRot90(pose.rot)
+        ) {
+          if (write) held.set(index, this.active, null, pose.x, pose.z, pose.yPlates, pose.rot);
+          else if (!held.matches(index, this.active, null, pose.x, pose.z, pose.yPlates, pose.rot))
+            same = false;
+          index++;
+        }
+      }
+    }
+    if (write) {
+      held.finish(index);
+      return true;
+    }
+    return same && index === held.count;
+  }
+
+  private heldTrainPlan(
+    plan: ReadonlyArray<HeldPlanHint>,
+    group: boolean,
+  ): ReadonlyArray<HeldPlanHint> {
+    const held = this.heldTrain;
+    if (held.hint === null) return plan;
+    const current =
+      held.revision === this.clearance.revision() &&
+      held.names === this.clearance.namesRevision() &&
+      this.heldTrainPose(false);
+    return held.combine(plan, current ? held.hint : null, group);
+  }
+
+  private showHeldTrainWarning(): void {
+    if (this.state.mode === "place" && this.state.hover !== null) {
+      this.update({ hover: this.hoverView() });
+    }
+    const gesture = this.state.gesture;
+    if (
+      gesture !== null &&
+      (gesture.kind === "move" || gesture.kind === "paste") &&
+      gesture.refusal === null
+    ) {
+      const plan = this.heldTrainPlan(withoutTrainWarning(gesture.plan), true);
+      if (plan !== gesture.plan) {
+        const before = gesture.plan[0];
+        const after = plan[0];
+        if (before !== after) this.update({ gesture: { ...gesture, plan } });
+      }
+    }
+  }
+
+  private heldTrainFrame(deadlineMs: number): boolean {
+    const held = this.heldTrain;
+    const revision = this.clearance.revision();
+    const names = this.clearance.namesRevision();
+    const changed =
+      held.revision !== revision || held.names !== names || !this.heldTrainPose(false);
+    if (changed) {
+      const warned = held.hint !== null;
+      held.revision = revision;
+      held.names = names;
+      held.hint = null;
+      held.running = false;
+      this.heldTrainPose(true);
+      held.done = held.count === 0;
+      if (warned) this.showHeldTrainWarning();
+    }
+    if (held.done) return false;
+    if (held.running && !this.clearance.checkInProgress()) held.running = false;
+    if (!held.running && this.clearanceModel !== null) {
+      this.clearanceModel = null;
+      this.clearanceDirty = false;
+      this.queueTrainClearance();
+    }
+    let verdict: TrainClearance | null;
+    if (held.running) {
+      verdict = this.clearance.continueCheck(deadlineMs);
+    } else {
+      let total = 0;
+      for (let i = 0; i < held.count; i++) total += held.placeables[i]?.partTransforms.count ?? 0;
+      if (held.boxes.length < total * SOLID_BOX_FLOATS) {
+        held.boxes = new Float64Array(total * SOLID_BOX_FLOATS * 2);
+      }
+      let at = 0;
+      for (let i = 0; i < held.count; i++) {
+        const placeable = held.placeables[i];
+        if (!placeable) continue;
+        const p = i * 4;
+        const count = this.writeObstacleBoxes(
+          placeable,
+          held.poses[p] ?? 0,
+          held.poses[p + 1] ?? 0,
+          held.poses[p + 2] ?? 0,
+          held.poses[p + 3] ?? 0,
+          held.models[i] ?? null,
+        );
+        for (let k = 0; k < count * SOLID_BOX_FLOATS; k++) {
+          held.boxes[at++] = this.obstacleBoxes[k] ?? 0;
+        }
+      }
+      verdict = this.clearance.startCheck(held.boxes, at / SOLID_BOX_FLOATS, deadlineMs);
+      held.running = verdict === null;
+    }
+    if (verdict === null) {
+      if (this.clearance.checkInProgress()) return true;
+      held.running = false;
+      return false;
+    }
+    held.running = false;
+    held.done = true;
+    switch (verdict.kind) {
+      case "clear":
+        held.hint = null;
+        break;
+      case "blocks":
+        held.hint = { kind: "train", train: verdict.train, proved: true };
+        break;
+      case "unsure":
+        held.hint = {
+          kind: "train",
+          train: verdict.trains.join(", ") || "a train",
+          proved: false,
+        };
+        break;
+      default: {
+        const unhandled: never = verdict;
+        throw new Error(`unhandled train clearance ${String(unhandled)}`);
+      }
+    }
+    if (held.hint !== null) this.showHeldTrainWarning();
+    return false;
   }
 
   private recordOf(model: PlacedModel): ClearanceRecord | undefined {
@@ -12510,13 +12787,16 @@ export class Editor implements IEditor, IEditedWorld {
     const placeable = this.active;
     if (placeable === null || this.state.mode !== "place") return NO_HELD_PLAN_HINTS;
     const pose = this.query.placement?.pose ?? this.cursorPose();
-    return this.heldPlan.hintsFor(
-      placeable,
-      pose.x,
-      pose.z,
-      yPlates,
-      pose.rot,
-      this.plans.tableRegions(),
+    return this.heldTrainPlan(
+      this.heldPlan.hintsFor(
+        placeable,
+        pose.x,
+        pose.z,
+        yPlates,
+        pose.rot,
+        this.plans.tableRegions(),
+      ),
+      false,
     );
   }
 
@@ -21021,7 +21301,10 @@ export class Editor implements IEditor, IEditedWorld {
     moved.poses = placement.piecePoses;
     const count = Math.min(held.pieces.length, placement.piecePoses.length);
     const laid = track === null ? 0 : track.movedPlanFindings(count, moved, regions);
-    return this.heldGroupPlan.hintsForGroup(held.models, placement.modelPoses, regions, laid);
+    return this.heldTrainPlan(
+      this.heldGroupPlan.hintsForGroup(held.models, placement.modelPoses, regions, laid),
+      true,
+    );
   }
 
   private leftJoins(held: GroupEdit, placement: GroupPlacement): ReadonlyArray<LeftJoinView> {
