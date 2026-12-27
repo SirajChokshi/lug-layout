@@ -240,7 +240,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_roads_resting: take("brr_layout_roads_resting", 4),
     brr_layout_roads_lift: take("brr_layout_roads_lift", 8),
     brr_layout_roads_refill: take("brr_layout_roads_refill", 9),
-    brr_layout_tiling_fill: take("brr_layout_tiling_fill", 5),
+    brr_layout_tiling_fill: take("brr_layout_tiling_fill", 6),
     brr_layout_check: take("brr_layout_check", 2),
     brr_layout_curve_outline_crosses_seam: take("brr_layout_curve_outline_crosses_seam", 2),
     brr_layout_search_new: take("brr_layout_search_new", 0),

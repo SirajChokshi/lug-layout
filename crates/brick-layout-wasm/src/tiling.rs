@@ -32,7 +32,7 @@ fn boxes(words: &[u32]) -> Vec<BoxLdu> {
 }
 
 impl State {
-    fn tiling_fill(&mut self, counts: Counts, limit: usize) -> i32 {
+    fn tiling_fill(&mut self, counts: Counts, limit: usize, float_count: usize) -> i32 {
         let Counts {
             regions,
             blocked,
@@ -60,7 +60,17 @@ impl State {
             depth: words[1] as usize,
         };
         let region_boxes = boxes(&words[HELD_WORDS..HELD_WORDS + r]);
-        let blocked_boxes = boxes(&words[HELD_WORDS + r..HELD_WORDS + r + b]);
+        let mut blocked_boxes = boxes(&words[HELD_WORDS + r..HELD_WORDS + r + b]);
+        if float_count > 0 {
+            let Some(parts) = self
+                .floats
+                .get(..float_count)
+                .and_then(brick_layout::tiling::footing)
+            else {
+                return BAD_STAGING;
+            };
+            blocked_boxes.extend(parts);
+        }
         let sizes: Vec<TilingPlate> = words[HELD_WORDS + r + b..HELD_WORDS + r + b + p]
             .as_chunks::<PLATE_WORDS>()
             .0
@@ -176,6 +186,7 @@ pub extern "C" fn brr_layout_tiling_fill(
     plates: u32,
     excluded: u32,
     limit: u32,
+    float_count: u32,
 ) -> i32 {
     STATE.with_borrow_mut(|state| {
         state.tiling_fill(
@@ -186,6 +197,7 @@ pub extern "C" fn brr_layout_tiling_fill(
                 excluded: excluded as usize,
             },
             limit as usize,
+            float_count as usize,
         )
     })
 }
