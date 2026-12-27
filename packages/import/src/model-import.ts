@@ -1343,7 +1343,8 @@ export class ModelImportEngine {
     library: ImportLibrary,
     needed: ReadonlySet<string>,
     spent: TimeSpent,
-  ): Promise<void> {
+    optional: ReadonlySet<string> = new Set(),
+  ): Promise<ReadonlyArray<string>> {
     const unknown = [...needed].filter(
       (path) => !library.files.has(path) && !library.absent.has(path),
     );
@@ -1353,7 +1354,9 @@ export class ModelImportEngine {
     const shadowPaths = unknown.filter(isShadowLibraryPath);
     const ldrawPaths = unknown.filter((path) => !isShadowLibraryPath(path));
     const probes = await Promise.all([
-      spent.during("ldrawFetchMs", () => this.mirror.probe(ldrawPaths, FETCH_CONCURRENCY)),
+      spent.during("ldrawFetchMs", () =>
+        this.mirror.probe(ldrawPaths, FETCH_CONCURRENCY, optional),
+      ),
       shadowPaths.length === 0
         ? NOTHING_PROBED
         : spent.during("shadowFetchMs", () =>
@@ -1364,6 +1367,7 @@ export class ModelImportEngine {
       for (const [path, text] of probe.found) library.files.set(path, text);
       for (const path of probe.absent) library.absent.add(path);
     }
+    return probes.flatMap((probe) => probe.failed ?? []);
   }
 
   private async settleNestedPaths(library: ImportLibrary): Promise<void> {
@@ -1636,11 +1640,20 @@ export class ModelImportEngine {
     }));
     let helpersFailed = 0;
     const faces = await drawn.faces;
+    const deferred = new Set<string>();
     for (let rounds = 1; rounds <= MAX_COMPILE_ROUNDS; rounds++) {
       const needs = this.compiler.bakeNeeds({ ...inputs, faces }, library, records);
       if (needs.status === "need") {
-        await this.fetchNeeded(library, new Set(needs.paths), spent);
-        continue;
+        const optional = new Set(needs.optional);
+        const paths = new Set(
+          needs.paths.filter((path) => !deferred.has(path) || !optional.has(path)),
+        );
+        if (paths.size > 0 || needs.paths.length === 0) {
+          for (const path of await this.fetchNeeded(library, paths, spent, optional)) {
+            deferred.add(path);
+          }
+          continue;
+        }
       }
       await this.settleNestedPaths(library);
       const placementRequest: PlacementBakeRequest = {

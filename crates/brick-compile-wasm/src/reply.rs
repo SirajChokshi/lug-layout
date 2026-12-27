@@ -236,7 +236,11 @@ pub enum Reply {
         weld_epsilon_ldu: f64,
     },
     #[serde(rename = "need")]
-    Need { paths: Vec<String> },
+    Need {
+        paths: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        optional: Vec<String>,
+    },
     #[serde(rename = "complete")]
     Complete,
     #[serde(rename = "written")]

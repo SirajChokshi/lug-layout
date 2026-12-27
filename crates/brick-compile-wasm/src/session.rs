@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use brick_compile::bake::{
@@ -256,7 +256,10 @@ impl Session {
                 let result = crate::facts::measure(query, &self.library, baked, kept);
                 let paths = self.library.take_requested();
                 if !paths.is_empty() {
-                    return Ok(Reply::Need { paths });
+                    return Ok(Reply::Need {
+                        paths,
+                        optional: Vec::new(),
+                    });
                 }
                 result.map(|result| Reply::TrackGeometry { result })
             }
@@ -264,7 +267,10 @@ impl Session {
                 reach_track_geometry(query, &self.library);
                 let paths = self.library.take_requested();
                 if !paths.is_empty() {
-                    return Ok(Reply::Need { paths });
+                    return Ok(Reply::Need {
+                        paths,
+                        optional: Vec::new(),
+                    });
                 }
                 #[cfg(feature = "plugins")]
                 let mut asked = lug_engine::track::joint_replies::without_models(
@@ -337,7 +343,10 @@ impl Session {
                 });
                 let paths = self.library.take_requested();
                 if !paths.is_empty() {
-                    return Ok(Reply::Need { paths });
+                    return Ok(Reply::Need {
+                        paths,
+                        optional: Vec::new(),
+                    });
                 }
                 result.map(|result| Reply::TrackGeometry { result })
             }
@@ -429,11 +438,11 @@ impl Session {
                         .as_ref()
                         .map(|inputs| (inputs, faces.of_instances())),
                 };
-                let paths = missing_bake_files(&self.library, &drawn, &closure)?;
+                let (paths, optional) = missing_bake_files(&self.library, &drawn, &closure)?;
                 Ok(if paths.is_empty() {
                     Reply::Complete
                 } else {
-                    Reply::Need { paths }
+                    Reply::Need { paths, optional }
                 })
             }
             Operation::Bake {
@@ -985,7 +994,7 @@ fn missing_bake_files(
     library: &TrackingLibrary,
     drawn: &[ModelInstance],
     closure: &BakeClosure,
-) -> Result<Vec<String>, String> {
+) -> Result<(Vec<String>, Vec<String>), String> {
     scan_closures(
         library,
         Lod::Standard,
@@ -1013,6 +1022,7 @@ fn missing_bake_files(
             rails: &vehicles.rails()?,
             stud_primitives: closure.stud_primitives,
         };
+        let mut required: BTreeSet<String> = library.take_requested().into_iter().collect();
         if let Ok(members) = measured_members(
             library,
             &instances,
@@ -1028,8 +1038,15 @@ fn missing_bake_files(
                     .map(|&member| instances[member].part.as_str()),
             );
         }
+        let optional: Vec<String> = library
+            .take_requested()
+            .into_iter()
+            .filter(|path| !required.contains(path))
+            .collect();
+        required.extend(optional.iter().cloned());
+        return Ok((required.into_iter().collect(), optional));
     }
-    Ok(library.take_requested())
+    Ok((library.take_requested(), Vec::new()))
 }
 
 fn bake(
@@ -1046,17 +1063,29 @@ fn bake(
         records,
         vehicles: None,
     };
-    let requested = match missing_bake_files(library, drawn, &closure) {
+    let requested = match missing_bake_files(library, drawn, &closure).map(|(paths, _)| paths) {
         Ok(requested) => requested,
         Err(message) => return (Reply::BakeFailed { message }, None),
     };
     if !requested.is_empty() {
-        return (Reply::Need { paths: requested }, None);
+        return (
+            Reply::Need {
+                paths: requested,
+                optional: Vec::new(),
+            },
+            None,
+        );
     }
     let baked = bake_drawn(library, records, drawn, inputs, decoded, kept, body);
     let requested = library.take_requested();
     if !requested.is_empty() {
-        return (Reply::Need { paths: requested }, None);
+        return (
+            Reply::Need {
+                paths: requested,
+                optional: Vec::new(),
+            },
+            None,
+        );
     }
     match baked {
         Ok((reply, parts)) => (reply, Some(parts)),

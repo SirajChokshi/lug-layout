@@ -352,6 +352,8 @@
     "bake request: object",
     "bakeNeeds complete reply.status: string",
     "bakeNeeds complete reply: object",
+    "bakeNeeds need reply.optional: array",
+    "bakeNeeds need reply.optional[]: string",
     "bakeNeeds need reply.paths: array",
     "bakeNeeds need reply.paths[]: string",
     "bakeNeeds need reply.status: string",

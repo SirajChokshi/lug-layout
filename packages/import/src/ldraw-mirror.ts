@@ -41,6 +41,7 @@ function referenceOf(path: string): string {
 export interface Probe {
   readonly found: ReadonlyMap<string, string>;
   readonly absent: ReadonlyArray<string>;
+  readonly failed?: ReadonlyArray<string>;
 }
 
 export class LdrawMirror {
@@ -103,7 +104,9 @@ export class LdrawMirror {
       const failure = new Error(`GET ${url} failed with ${response.status}`);
       throw new PartLibraryUnserved(path, failure, response.status);
     }
-    const text = await response.text();
+    const text = await response.text().catch((error: unknown) => {
+      throw new PartLibraryUnanswered(path, error);
+    });
     await this.cache.put(cacheKey, new TextEncoder().encode(text));
     return this.read(text);
   }
@@ -134,7 +137,11 @@ export class LdrawMirror {
     return paths.filter((path) => !listed.files.has(path));
   }
 
-  async probe(paths: ReadonlyArray<string>, concurrency: number): Promise<Probe> {
+  async probe(
+    paths: ReadonlyArray<string>,
+    concurrency: number,
+    optional: ReadonlySet<string> = new Set(),
+  ): Promise<Probe> {
     const progress = this.files;
     const groups = new Map<string, string[]>();
     for (const path of paths) {
@@ -144,13 +151,27 @@ export class LdrawMirror {
     progress.asked(groups.size);
     const found = new Map<string, string>();
     const absent: string[] = [];
+    const failed: string[] = [];
     const queue = [...groups.values()].map((group) =>
       group.toSorted((a, b) => searchRank(a) - searchRank(b)),
     );
     const worker = async (): Promise<void> => {
       for (let group = queue.shift(); group; group = queue.shift()) {
-        for (const path of group) {
-          const text = await this.fetched(path);
+        for (const [index, path] of group.entries()) {
+          let text: string | undefined;
+          try {
+            text = await this.fetched(path);
+          } catch (error) {
+            const remaining = group.slice(index);
+            if (
+              (error instanceof PartLibraryUnanswered || error instanceof PartLibraryUnserved) &&
+              remaining.every((candidate) => optional.has(candidate))
+            ) {
+              failed.push(...remaining);
+              break;
+            }
+            throw error;
+          }
           if (text === undefined) {
             absent.push(path);
             continue;
@@ -162,7 +183,7 @@ export class LdrawMirror {
       }
     };
     await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
-    return { found, absent };
+    return failed.length === 0 ? { found, absent } : { found, absent, failed };
   }
 
   stats(): MirrorStats {

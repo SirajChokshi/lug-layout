@@ -2902,7 +2902,10 @@ export type CompilerBaked = v.InferOutput<typeof CompilerBaked>;
 
 export const CompilerBakeNeeds = v.variant("status", [
   v.strictObject({ status: v.literal("complete") }),
-  CompilerNeed,
+  v.strictObject({
+    ...CompilerNeed.entries,
+    optional: v.exactOptional(v.array(v.string())),
+  }),
 ]);
 export type CompilerBakeNeeds = v.InferOutput<typeof CompilerBakeNeeds>;
 

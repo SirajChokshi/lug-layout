@@ -1486,6 +1486,57 @@ fn bake(corpus: &mut Corpus, inputs: &Inputs, shelved: &BTreeMap<String, Vec<u8>
     assert_eq!(complete.status(), "complete", "{}", complete.header);
     corpus.record("bake-needs-complete", &compiler, &complete);
 
+    let wagon = A_WAGON_ON_ONE_BOGIE;
+    let wagon_parts: BTreeSet<&str> = wagon
+        .lines()
+        .filter(|line| line.starts_with("1 "))
+        .filter_map(|line| line.split_whitespace().last())
+        .collect();
+    let compiled = inputs.compiler().served(
+        &json!({
+            "op": "compile",
+            "lod": "standard",
+            "studPrimitives": stud_primitives(),
+            "unofficialAllowlist": [],
+            "connectors": inputs.connectors(&[]),
+            "parts": wagon_parts,
+            "inlineChecks": [],
+            "records": true,
+        }),
+        &[(wire::segment::SOURCE, Vec::new())],
+        None,
+    );
+    let wagon_records: BTreeMap<String, Vec<u8>> = compiled.header["parts"]
+        .as_array()
+        .expect("compiled wagon parts")
+        .iter()
+        .map(|outcome| {
+            (
+                outcome["reference"]
+                    .as_str()
+                    .expect("a reference")
+                    .to_string(),
+                compiled.range(&outcome["record"]).to_vec(),
+            )
+        })
+        .collect();
+    let wagon_offered = records(&wagon_records);
+    let wagon_segments = with_faces(wagon, &ModelFaces::of(inputs, wagon));
+    let mut wagon_compiler = inputs.compiler();
+    let mut wagon_needs = wagon_compiler.call(&needs, &wagon_segments, Some(&wagon_offered));
+    for _ in 0..super::harness::MAX_ROUNDS {
+        if wagon_needs.header.get("optional").is_some() || !wagon_compiler.supply(&wagon_needs) {
+            break;
+        }
+        wagon_needs = wagon_compiler.call(&needs, &wagon_segments, Some(&wagon_offered));
+    }
+    assert!(
+        wagon_needs.header.get("optional").is_some(),
+        "{}",
+        wagon_needs.header
+    );
+    corpus.record("bake-needs-optional", &wagon_compiler, &wagon_needs);
+
     let mut baking = bake_request(inputs, false);
     baking["keepParts"] = json!(true);
     baking["omrAuthoringIdentification"] = json!(true);
