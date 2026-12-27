@@ -334,6 +334,7 @@ import {
   VIEW_PREFERENCES_STORE,
   WORLD_SESSION,
 } from "../tokens.ts";
+import { trainLabel } from "../trains/rail-yard.ts";
 import { CONTRIBUTOR_COLORS } from "../contributors/contributor-roster.ts";
 import { TWO_CHUNKS_SQUARE, type GroundView, type ITableGround } from "../ground/table-ground.ts";
 import { LAYOUT_FOCUS, type KeyFocus } from "../input/key-focus.ts";
@@ -7976,6 +7977,51 @@ describe("a reopened world whose own models are still importing", () => {
     },
     240_000,
   );
+
+  it("keeps trains in the order they were placed, and undo, when the first one, a builder's own wagons, is still importing as the world opens", async () => {
+    const factory = new IDBFactory();
+    const open = (imports: Promise<void> | null) =>
+      startEditor(
+        [LOCOMOTIVE.slice(4)],
+        new BundleDirectoryFetcher(),
+        [],
+        (bound) => {
+          const loader = bound.get(PART_BUNDLE_LOADER);
+          const importer = new InThreadModelImporter(loader);
+          bound
+            .rebind(MODEL_IMPORTER)
+            .toConstantValue(imports === null ? importer : new HeldImporter(importer, imports));
+          bound.rebind(INDEXED_DB).toConstantValue(factory);
+          bound.get(NOTICES);
+        },
+        imports === null,
+      );
+    const { editor, backend, catalog } = await open(null);
+    drawOval(editor, backend, TRACK_ITEM_ID, MOVE_OVAL_HALF_STRAIGHT_LDU);
+    await loadCatalogItem(catalog, LOCOMOTIVE);
+    const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+    const place = placer(editor, backend);
+    await place(wagons, 0, 0);
+    await place(LOCOMOTIVE, 0, MOVE_OVAL_FAR_STRAIGHT_Z);
+    await editor.saveWorld();
+    const placed = trainLabels(editor);
+    const { undoDepth } = editor.snapshot().history;
+    const imports = Promise.withResolvers<void>();
+    const { editor: reopened, container } = await open(imports.promise);
+    const whileImporting = trainLabels(reopened);
+    imports.resolve();
+    await modelsIn(reopened);
+    await vi.waitFor(() => expect(trainLabels(reopened)).toHaveLength(2), { timeout: 60_000 });
+
+    expect(placed).toEqual([MY_WAGONS_LABEL, LOCOMOTIVE_NAME]);
+    expect(whileImporting).toEqual([LOCOMOTIVE_NAME]);
+    expect(trainLabels(reopened)).toEqual(placed);
+    const driven = container.get(RAIL_YARD).trains();
+    expect(driven.map(({ members }) => trainLabel(members))).toEqual(placed);
+    await vi.waitFor(() => expect(reopened.snapshot().history.undoDepth).toBe(undoDepth), {
+      timeout: 10_000,
+    });
+  }, 240_000);
 
   it("opens a world with a ruler on one of its own models still importing, shows the ruler at once, and keeps it once the model is in", async () => {
     const factory = new IDBFactory();

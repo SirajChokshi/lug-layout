@@ -5392,6 +5392,7 @@ export class Editor implements IEditor, IEditedWorld {
   private reportedStranded = new Set<number>();
   private unresolvedTrack: ReadonlyArray<TrackRecordV2> = [];
   private unresolvedConsists: ReadonlyArray<ConsistRecordV1> = [];
+  private readonly storedTrainOrder = new WeakMap<ConsistRecordV1 | ConsistPose, number>();
   private olderNumbers = false;
   private convertedPlacements: ReadonlyArray<{ readonly x: number; readonly z: number }> = [];
   private convertedTrainTexts: ReadonlyArray<string> = [];
@@ -29025,15 +29026,20 @@ export class Editor implements IEditor, IEditedWorld {
   ): RestoredConsists {
     const poses: ConsistPose[] = [];
     const unresolvedConsists: ConsistRecordV1[] = [];
-    for (const record of consists) {
+    for (const [index, record] of consists.entries()) {
+      const place = this.storedTrainOrder.get(record) ?? index;
+      const leaveOut = (): void => {
+        const current = this.currentConsist(record);
+        this.storedTrainOrder.set(current, place);
+        const listedId = this.unloadedIds.get(record);
+        if (listedId !== undefined) this.unloadedIds.set(current, listedId);
+        unresolvedConsists.push(current);
+      };
       const vehicles = [record, ...(record.coupled ?? [])];
       const known = vehicles.every(({ ref, color }) => resolve(ref, color));
       const piece = this.pieceRef(record.track, resolve);
       if (!known || !piece) {
-        const current = this.currentConsist(record);
-        const listedId = this.unloadedIds.get(record);
-        if (listedId !== undefined) this.unloadedIds.set(current, listedId);
-        unresolvedConsists.push(current);
+        leaveOut();
         continue;
       }
       const target = this.trainVehicle(record);
@@ -29042,7 +29048,7 @@ export class Editor implements IEditor, IEditedWorld {
         return resolved ? [{ ...resolved, reversed: vehicle.reversed }] : [];
       });
       if (!target || coupled.length + 1 < vehicles.length) {
-        unresolvedConsists.push(this.currentConsist(record));
+        leaveOut();
         continue;
       }
       const pose: ConsistPose = {
@@ -29058,8 +29064,9 @@ export class Editor implements IEditor, IEditedWorld {
         },
         coupled,
       };
+      this.storedTrainOrder.set(pose, place);
       if (consistPoseProblem(pose) === null) poses.push(pose);
-      else unresolvedConsists.push(this.currentConsist(record));
+      else leaveOut();
     }
     return { poses, unresolved: unresolvedConsists };
   }
@@ -29085,8 +29092,15 @@ export class Editor implements IEditor, IEditedWorld {
     const restored = new Set<PlacementHandle>();
     for (const consist of consists) {
       const split = this.splitRefused(consist);
+      const place = this.storedTrainOrder.get(consist) ?? Infinity;
+      const standing = this.consists.consists();
+      const later = standing.findIndex(
+        ({ pose }) => (this.storedTrainOrder.get(pose) ?? Infinity) > place,
+      );
+      let at = later < 0 ? standing.length : later;
       for (const pose of split.poses) {
-        const handle = this.consists.add(pose);
+        this.storedTrainOrder.set(pose, place);
+        const handle = this.consists.add(pose, at++);
         this.consistRefs.set(handle, this.history.adoptConsist(handle));
         this.parkConsist(handle);
       }
@@ -29125,6 +29139,7 @@ export class Editor implements IEditor, IEditedWorld {
           this.convertedTrainTexts = [...this.convertedTrainTexts, text];
       }
     }
+    this.railYard.arrange(this.consists.consists());
     const convertedText =
       this.convertedTrainTexts.length === 0 ? null : this.convertedTrainTexts.join(". ");
     if (restored.size > 0 || convertedText !== (this.state.convertedTrains?.text ?? null)) {
