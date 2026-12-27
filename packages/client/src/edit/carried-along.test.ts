@@ -154,6 +154,7 @@ async function builder(outsidePart?: string) {
   const layers = container.get(LAYER_SERVICE);
   return {
     editor,
+    backend,
     imported,
     place,
     select,
@@ -166,6 +167,7 @@ async function builder(outsidePart?: string) {
     refusal,
     said,
     layers,
+    importer: container.get(MODEL_IMPORTER),
     search: container.get(PLACEMENT_SEARCH),
   };
 }
@@ -358,6 +360,48 @@ it(
     expect(editor.snapshot().trains).toMatchObject([{ onRails: true }]);
     editor.undo(0);
     expect(track()).toEqual(laid);
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "keeps a Ctrl- or Cmd-drag moving only the baseplate when another model's stud check lands during it",
+  async () => {
+    const { editor, backend, importer, place, select, built, standing } = await stackOnABaseplate();
+    const checks = Promise.withResolvers<void>();
+    const importText = importer.importText.bind(importer);
+    vi.spyOn(importer, "importText").mockImplementation(async (name, text, lod, onPlaced) => {
+      const result = await importText(name, text, lod);
+      if (!result.bake) throw new Error(`${name} has nothing to place`);
+      const { bake, report, studio: _studio, ...shape } = result;
+      onPlaced?.({
+        ...shape,
+        bake,
+        sections: report.sections,
+        fileInstanceCount: report.instanceCount,
+        refusedConnectorRecords: report.refusedConnectorRecords,
+      });
+      await checks.promise;
+      return result;
+    });
+    const bytes = ownModel(BRIDGE, BRIDGE_LINES);
+    const importing = editor.importModelFile({ name: BRIDGE, bytes });
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(1));
+    await place(editor.snapshot().modelImport?.item ?? "", [PLATE_SPAN, 0]);
+    select(PLATE_CORNER);
+    backend.aim(...PLATE_CORNER);
+    editor.selectDragStart(0, 0, true);
+    backend.aim(...CLEAR_OF_IT);
+    editor.selectDragMove(0, 0);
+    const checking = toolHints(editor.snapshot()).title;
+    checks.resolve();
+    await importing;
+    await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0));
+    const checked = toolHints(editor.snapshot()).title;
+    editor.selectDragEnd(0, 0, 0);
+
+    expect({ checking, checked }).toEqual({ checking: "Moving 1 part", checked: "Moving 1 part" });
+    expect(standing().filter((model) => !built.includes(model))).toHaveLength(2);
   },
   TIMEOUT_MS,
 );

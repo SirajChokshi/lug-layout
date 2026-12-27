@@ -15,6 +15,7 @@ const TIMEOUT_MS = 120_000;
 const STRAIGHTS = "track:ldraw:74746";
 const SECOND_LINE_LDU = 2000;
 const FAR_FROM_ROADS_LDU = 6000;
+const LOCOMOTIVE = "omr:10205-1";
 const disposals: Array<() => void> = [];
 
 afterEach(() => {
@@ -338,6 +339,106 @@ it.each<{
 
     expect(still.undo).toBe(2);
     expect(await put(true)).toEqual(still);
+  },
+  TIMEOUT_MS,
+);
+
+async function afterTrain(
+  atOnce: boolean,
+  act: (started: Started, settled: () => Promise<void>) => Promise<void>,
+) {
+  const started = atOnce ? await startAimedEditor() : await editorAnsweredByMessage();
+  const { editor, backend } = started;
+  if (atOnce) disposals.push(() => editor.dispose());
+  const settled = () => answered(editor);
+  await layStraights(started);
+  await placeAt(editor, backend, LOCOMOTIVE, -300, 0);
+  await settled();
+  await layStraights(started, 1200);
+  await chosen(editor, null);
+  await act(started, settled);
+  await settled();
+  const { selection, trains, history, selectionOpensJoins } = editor.snapshot();
+  return {
+    selected: selection?.members.map(({ kind }) => kind) ?? [],
+    box: selection?.box,
+    onRails: trains.map(({ onRails }) => onRails),
+    rows: [...new Set(editor.dump().laidTrack.map(({ position }) => Number(position[4])))],
+    undo: history.undoDepth,
+    opensJoins: selectionOpensJoins,
+  };
+}
+
+const TRACK = "track";
+
+it.each([
+  {
+    acted: "two moves of everything",
+    act: async ({ editor }: Started, settled: () => Promise<void>) => {
+      editor.selectAll();
+      editor.moveSelectionBy(0, 600, 0);
+      await settled();
+      editor.moveSelectionBy(0, 600, 0);
+    },
+    ends: {
+      selected: ["train", ...Array<string>(8).fill(TRACK)],
+      onRails: [true],
+      rows: [60, 120],
+    },
+  },
+  {
+    acted: "a move away from a piece that stays",
+    act: async ({ editor, backend }: Started) => {
+      editor.selectAll();
+      backend.aim(-800, 1200);
+      editor.toggleSelected(0, 0);
+      editor.moveSelectionBy(0, 600, 0);
+    },
+    ends: { onRails: [true], rows: [30, 60, 90], opensJoins: 1 },
+  },
+  {
+    acted: "two undos in a row",
+    act: async ({ editor }: Started, settled: () => Promise<void>) => {
+      editor.selectAll();
+      editor.moveSelectionBy(0, 600, 0);
+      await settled();
+      editor.undo(0);
+      editor.undo(0);
+    },
+    ends: { selected: ["train", ...Array<string>(4).fill(TRACK)], onRails: [true], rows: [0] },
+  },
+  {
+    acted: "an undo and Delete with only the train selected",
+    act: async ({ editor, backend }: Started) => {
+      backend.aim(-300, 0);
+      editor.click(0, 0, 0);
+      editor.undo(0);
+      editor.deleteSelection(0);
+    },
+    ends: { selected: [], onRails: [], rows: [0] },
+  },
+  {
+    acted: "an undo and a Ctrl-drag",
+    act: async ({ editor, backend }: Started, settled: () => Promise<void>) => {
+      editor.selectAll();
+      editor.moveSelectionBy(0, 600, 0);
+      await settled();
+      editor.undo(0);
+      backend.aim(-800, 0);
+      editor.selectDragStart(0, 0, true);
+      backend.aim(-800, 400);
+      editor.selectDragMove(0, 0);
+      editor.selectDragEnd(0, 0, 0);
+    },
+    ends: { onRails: [true], rows: [20, 80] },
+  },
+])(
+  "keeps a selected train with the track it stands on through $acted, whether the engine answers at once or later",
+  async ({ act, ends }) => {
+    const atOnce = await afterTrain(true, act);
+
+    expect(atOnce).toMatchObject(ends);
+    expect(await afterTrain(false, act)).toEqual(atOnce);
   },
   TIMEOUT_MS,
 );
