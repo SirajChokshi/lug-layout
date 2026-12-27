@@ -1,5 +1,8 @@
 import { preloadedLayoutEngine } from "@brr/client/layout-engine-testing";
 import {
+  BOM_SERVICE,
+  BUILDER_COLOURS,
+  CONTRIBUTOR_ROSTER,
   EDITOR,
   EDITOR_CAMERA,
   INPUT_CONTROLLER,
@@ -19,6 +22,7 @@ import { userEvent } from "@testing-library/user-event";
 import { Container } from "inversify";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import { BuildersPanel } from "./builders.tsx";
 import { EditorCanvas } from "./editor-canvas.tsx";
 import { EditorHud } from "./editor-hud.tsx";
 import { Menu } from "./menu.tsx";
@@ -47,6 +51,9 @@ function services() {
   );
   useTestEngine(container);
   return {
+    bom: container.get(BOM_SERVICE),
+    colours: container.get(BUILDER_COLOURS),
+    roster: container.get(CONTRIBUTOR_ROSTER),
     editor: container.get(EDITOR),
     camera: container.get(EDITOR_CAMERA),
     input: container.get(INPUT_CONTROLLER),
@@ -401,6 +408,22 @@ describe("editor keys and focused controls", () => {
       escape: await focusAfter(field, "{Escape}"),
       inDialog: await focusAfter(find, "4{Enter}"),
     }).toEqual({ enter: canvas(), escape: canvas(), inDialog: find });
+  });
+
+  it("adds two builders typed one after the other, each with Enter", async () => {
+    const user = userEvent.setup();
+    const made = services();
+    const { roster, colours, editor, bom } = made;
+    const shown = { roster, colours, editor, bom, readOnly: false };
+    render(createElement(Layout, { made }, createElement(BuildersPanel, shown)));
+    await user.click(screen.getByText("Builders"));
+    await user.click(await screen.findByRole("textbox", { name: "New builder's name" }));
+    for (const typed of ["Ada{Enter}", "Ben{Enter}"]) {
+      await user.keyboard(typed);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    expect(roster.contributors().map((builder) => builder.name)).toEqual(["Ada", "Ben"]);
   });
 });
 
