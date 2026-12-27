@@ -599,6 +599,17 @@ fn a_part_overlapping_the_track_it_joins_fits_there_only_while_they_join() {
     }
 }
 
+#[test]
+fn a_search_still_answers_after_asking_about_more_places_than_it_can_remember() {
+    let mut scene = standing(brick(1), &[(brick(1), along_x(0, 0))]);
+    let mut walker = Walker::default();
+    let mut near = |x, cells| joint_near(&mut scene, &mut walker, along_x(x * STUD_LDU, 3), cells);
+    for away in 1..=16 {
+        assert_eq!(near(away * 100, 30), None);
+    }
+    assert_eq!(near(1, 1), Some(along_x(0, 3)));
+}
+
 fn beam() -> Part {
     let mut part = brick(1);
     part.side_holes(HALF, HALF);
