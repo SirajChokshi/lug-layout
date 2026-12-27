@@ -107,6 +107,7 @@ function planLanes(outputFile: string): void {
 }
 
 async function runLane(lane: string | undefined): Promise<void> {
+  refuseDirty("before the lane");
   const steps = stepsFor(mergeCommit()).filter((step) => step.lane === lane);
   refuseUnless(steps.length > 0, `this change needs no ${lane} steps, so the lane shouldn't run`);
   const head = git("rev-parse", "HEAD");
