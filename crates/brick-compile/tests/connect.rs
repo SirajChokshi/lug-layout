@@ -2411,6 +2411,56 @@ fn a_plate_whose_studs_and_tubes_are_drawn_as_polygons_gets_the_faces_their_prim
     }
 }
 
+fn eared_annulus(inner: &[[f64; 2]], outer: &[[f64; 2]], y: f64) -> String {
+    inner
+        .windows(3)
+        .zip(outer.windows(3))
+        .step_by(2)
+        .flat_map(|(a, b)| {
+            [
+                [b[0], b[2], b[1]],
+                [a[0], a[1], b[0]],
+                [a[1], b[2], b[0]],
+                [a[1], a[2], b[2]],
+            ]
+        })
+        .map(|[p, q, r]| {
+            format!(
+                "3 16 {:.4} {y} {:.4} {:.4} {y} {:.4} {:.4} {y} {:.4}\n",
+                p[0], p[1], q[0], q[1], r[0], r[1]
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_meshed_plate_takes_studs_between_its_tubes_however_the_tube_rims_are_cut_into_triangles() {
+    for sides in [16, 24, 48] {
+        let mut in_ears = faceted_plate(4, 2, sides);
+        for x in [-20.0, 0.0, 20.0] {
+            let (bore, skin) = (rim(x, 0.0, 6.0, sides), rim(x, 0.0, 8.0, sides));
+            let strips = faceted_annulus(&bore, &skin, 8.0);
+            assert!(in_ears.contains(&strips));
+            in_ears = in_ears.replace(&strips, &eared_annulus(&bore, &skin, 8.0));
+        }
+        let library = with_parts(
+            pinned("ldraw"),
+            &[
+                ("parts/primitives.dat", custom_plate(4, 2, &[])),
+                ("parts/eared.dat", in_ears),
+            ],
+        );
+        let shadow = pinned("ldcad-shadow");
+        let mut extractor = pinned_extractor(&library, &shadow);
+        let expected = face_keys(&extractor.extract("parts/primitives.dat").connectors);
+        assert_eq!(
+            face_keys(&extractor.extract("parts/eared.dat").connectors),
+            expected,
+            "{sides} sides"
+        );
+    }
+}
+
 fn post_beside_a_faceted_stud(post: &str) -> String {
     format!(
         "0 Custom Posts\n0 BFC CERTIFY CCW\n1 16 0 4 0 20 0 0 0 4 0 0 0 10 box.dat\n{}{post}",
