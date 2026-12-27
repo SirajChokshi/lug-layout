@@ -16,6 +16,7 @@ import {
   CrosswalkFile,
   decodeCatalogPack,
   ElementExistenceFile,
+  PinnedOmrErrataFile,
   LibraryPartsFile,
   OmrSetsFile,
   RealSetInputsFile,
@@ -275,6 +276,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   private readonly crosswalkMaps = new Map<BundleLod, Promise<CatalogCrosswalk>>();
   private readonly omrSetFiles = new Map<BundleLod, Promise<OmrSetsFile | null>>();
   private readonly realSetInputFiles = new Map<BundleLod, Promise<RealSetInputsFile | null>>();
+  private readonly omrErrataFiles = new Map<BundleLod, Promise<PinnedOmrErrataFile | null>>();
   private readonly elementExistenceFiles = new Map<
     BundleLod,
     Promise<ElementExistenceFile | null>
@@ -596,7 +598,10 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
   async importContext(lod: BundleLod): Promise<ImportContext> {
     const manifest = await this.loadManifest(lod);
     if (!manifest.compiler) throw new Error(`bundle ${manifest.bundleVersion} ships no compiler`);
-    const sectionVocabulary = await this.pinnedSectionVocabulary(lod);
+    const [sectionVocabulary, omrErrata] = await Promise.all([
+      this.pinnedSectionVocabulary(lod),
+      this.loadOmrErrata(lod),
+    ]);
     const flexibleDonors = await this.flexibleDonorsFile(lod);
     return {
       bundleVersion: manifest.bundleVersion,
@@ -619,6 +624,7 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       libraryConnectors: manifest.compiler.libraryConnectors ?? null,
       shadowLibrary: manifest.compiler.shadowLibrary ?? null,
       libraryFiles: bundleRelative(lod, manifest.compiler.libraryFiles),
+      omrErrata,
     };
   }
 
@@ -750,6 +756,14 @@ export class HttpPartBundleLoader implements IPartBundleLoader {
       const { elementExistence } = await this.loadIndex(lod);
       if (elementExistence === undefined) return null;
       return this.hashedJson(ElementExistenceFile, lod, elementExistence);
+    });
+  }
+
+  private loadOmrErrata(lod: BundleLod): Promise<PinnedOmrErrataFile | null> {
+    return this.cached(this.omrErrataFiles, lod, async () => {
+      const { omrErrata } = await this.loadIndex(lod);
+      if (omrErrata === undefined) return null;
+      return this.hashedJson(PinnedOmrErrataFile, lod, omrErrata);
     });
   }
 

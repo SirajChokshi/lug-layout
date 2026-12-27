@@ -65,6 +65,7 @@ import {
   type BundleIndex,
   type BundleLod,
   type BundleModelEntry,
+  type ModelErratum,
   type RealSetMatch,
   type NotDrawnSection,
   type OmrSetsFile,
@@ -156,6 +157,7 @@ import { RequestOrder } from "./request-order.ts";
 import {
   correctedCopyText,
   framedCopyText,
+  pinnedOmrText,
   type FramedPinnedFile,
   type RecordedCorrections,
 } from "./recorded-corrections.ts";
@@ -378,6 +380,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   addImported(file: LibraryImport, onProgress?: ImportProgressWatcher): Promise<ImportOutcome>;
   importedTrack(placeable: Placeable): ImportedTrack | null;
   pierCourses(): LearnedPierCourses;
+  pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>>;
   layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>>;
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
@@ -390,6 +393,9 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   frameSource(file: ImportedFile, copyOf: string | null): Promise<FrameSource>;
   rollingDiagnostics(itemId: string): Promise<RollingDiagnosticsView | null>;
   playModel(placeable: Placeable): PlayModel | null;
+  standingModel(placeable: Placeable): PlayModel | null;
+  savedTrainModel(placeable: Placeable): PlayModel | null;
+  savedTrainIssue(placeable: Placeable): string | null;
   vehicleIssue(placeable: Placeable): string | null;
   placeableSize(placeable: Placeable): ItemSize;
   rollingStock(): Promise<ReadonlyArray<PlayModel>>;
@@ -872,6 +878,9 @@ const NO_REAL_SET_INPUTS: RealSetLoad = { kind: "loaded", inputs: null };
 
 type ImportedParts = Pick<ImportResult, "partIds" | "compiled" | "fileColors" | "shape"> & {
   readonly fileInstanceCount: number;
+  readonly vehicleIssue?: string | null;
+  readonly savedVehicles?: ReadonlyArray<PartVehicle>;
+  readonly savedVehicleIssue?: string | null;
 };
 
 type PlacedSource = Pick<
@@ -1174,6 +1183,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
   private readonly importedTracks = new WeakMap<Placeable, ImportedTrack>();
   private learnedPierCourses: LearnedPierCourses = NO_LEARNED_PIERS;
   private readonly playModels = new Map<string, PlayModel>();
+  private readonly standingModels = new Map<string, PlayModel>();
+  private readonly savedTrainModels = new Map<
+    string,
+    { readonly model: PlayModel; readonly issue: string | null }
+  >();
   private readonly vehicleIssues = new Map<string, string>();
   private readonly sizes = new WeakMap<Placeable, ItemSize>();
   private readonly bakes = new Map<string, BakedStructure>();
@@ -1614,7 +1628,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     if (model.lsynth !== undefined && model.lsynth.length > 0) {
       this.lsynthById.set(placeable.id, bundleLsynth(model, record.parts));
     }
-    if (model.vehicles.length > 0) {
+    if (model.vehicles.length > 0 || model.vehicleIssue !== undefined) {
       const identity = {
         name: entry.name,
         label: modelLabel(entry),
@@ -1626,10 +1640,9 @@ export class PlaceableCatalog implements IPlaceableCatalog {
             ? { catalogWarning: "catalog model with parts not drawn" }
             : {}),
       };
-      this.playModels.set(
-        placeable.id,
-        playModel(identity, model, { parts }, palette, colors, this.studBoxes),
-      );
+      const rolling = playModel(identity, model, { parts }, palette, colors, this.studBoxes);
+      if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
+      else this.standingModels.set(placeable.id, rolling);
     }
     this.installMerged(palette, before);
     this.modelNames.set(placeable, entry.name);
@@ -1734,7 +1747,15 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       );
     }
     const text = ldrawFileText(file.bytes);
-    return this.importer.importText(file.name, text, this.lod, onPlaced, onProgress, onBundleParts);
+    return this.importer.importText(
+      file.name,
+      text,
+      this.lod,
+      onPlaced,
+      onProgress,
+      onBundleParts,
+      file.sha256,
+    );
   }
 
   private recordedCorrections(copyOf: string, sha256: string): Promise<RecordedCorrections> {
@@ -1807,12 +1828,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     return sameBytes(wrapped, copy.bytes) ? framed : null;
   }
 
+  async pinnedOmrErrata(): Promise<Readonly<Record<string, ReadonlyArray<ModelErratum>>>> {
+    return (await this.loader.importContext(this.lod)).omrErrata?.files ?? {};
+  }
+
   async layoutParts(name: string, bytes: Uint8Array): Promise<ReadonlyArray<LayoutPart>> {
     if (STUDIO_FILE.test(name)) {
       await this.importer.studioSource(name, bytes.slice(), this.lod);
       throw new ReasonError(STUDIO_LAYOUT, STUDIO_LAYOUT_MESSAGE);
     }
-    return this.importer.layoutParts(name, ldrawFileText(bytes));
+    return this.importer.layoutParts(name, ldrawFileText(bytes), await contentSha256(bytes));
   }
 
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
@@ -1846,7 +1871,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       return { text, customFiles: [] };
     }
     if (!STUDIO_FILE.test(file.name)) {
-      return { text: ldrawFileText(file.bytes), customFiles: [] };
+      const text = ldrawFileText(file.bytes);
+      return {
+        text: pinnedOmrText(file, text, (await this.loader.importContext(this.lod)).omrErrata),
+        customFiles: [],
+      };
     }
     const studio = await this.importer.studioSource(file.name, file.bytes.slice(), this.lod);
     return { text: studio.ldraw, customFiles: studio.customFiles };
@@ -2032,7 +2061,16 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const added = await this.addPlaceable(
       file,
       placedModel(first),
-      first,
+      {
+        ...first,
+        vehicleIssue: first.bake.vehicleIssue,
+        ...(first.bake.savedVehicles === undefined
+          ? {}
+          : {
+              savedVehicles: first.bake.savedVehicles,
+              savedVehicleIssue: first.bake.savedVehicleIssue ?? null,
+            }),
+      },
       await adoption.until(sets),
       adoption,
     );
@@ -2089,7 +2127,17 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     }
     const placed = { ...result, sections: result.report.sections, bake };
     const model: PartModel = withGlyph({ ...placedModel(placed), studCover: bake.studCover }, bake);
-    const parts = { ...result, fileInstanceCount: result.report.instanceCount };
+    const parts = {
+      ...result,
+      fileInstanceCount: result.report.instanceCount,
+      vehicleIssue: bake.vehicleIssue,
+      ...(bake.savedVehicles === undefined
+        ? {}
+        : {
+            savedVehicles: bake.savedVehicles,
+            savedVehicleIssue: bake.savedVehicleIssue ?? null,
+          }),
+    };
     const added = await this.addPlaceable(file, model, parts, sets, adoption);
     this.noteVehicleIssue(added.placeable, bake);
     this.importedTracks.set(added.placeable, result.track);
@@ -2175,17 +2223,28 @@ export class PlaceableCatalog implements IPlaceableCatalog {
     const listed = numbered === null ? listing.label : numberedText(numbered);
     const id = importRef(file.sha256);
     const placeable = this.importedPlaceable(id, listed, remapped, credit);
-    if (model.vehicles.length > 0) {
-      const identity = {
-        name: file.name,
-        label: listed,
-        sha256: file.sha256,
-        catalog: naming.knownSha256 === file.sha256 && officialSetNumber !== null,
-      };
-      this.playModels.set(
-        placeable.id,
-        playModel(identity, model, set, palette, this.colors(), this.studBoxes),
-      );
+    const identity = {
+      name: file.name,
+      label: listed,
+      sha256: file.sha256,
+      catalog: naming.knownSha256 === file.sha256 && officialSetNumber !== null,
+    };
+    const rolling = playModel(identity, model, set, palette, this.colors(), this.studBoxes);
+    if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
+    else if (parts.vehicleIssue != null || model.vehicleIssue !== undefined)
+      this.standingModels.set(placeable.id, rolling);
+    if (parts.savedVehicles !== undefined) {
+      this.savedTrainModels.set(placeable.id, {
+        model: playModel(
+          identity,
+          { ...model, vehicles: parts.savedVehicles },
+          set,
+          palette,
+          this.colors(),
+          this.studBoxes,
+        ),
+        issue: parts.savedVehicleIssue ?? null,
+      });
     }
     this.installMerged(palette, before);
     this.bakes.set(placeable.id, remapped);
@@ -2457,6 +2516,19 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   playModel(placeable: Placeable): PlayModel | null {
     return this.playModels.get(placeable.id) ?? null;
+  }
+
+  standingModel(placeable: Placeable): PlayModel | null {
+    return this.standingModels.get(placeable.id) ?? null;
+  }
+
+  savedTrainModel(placeable: Placeable): PlayModel | null {
+    return this.savedTrainModels.get(placeable.id)?.model ?? this.playModel(placeable);
+  }
+
+  savedTrainIssue(placeable: Placeable): string | null {
+    const saved = this.savedTrainModels.get(placeable.id);
+    return saved === undefined ? this.vehicleIssue(placeable) : saved.issue;
   }
 
   placeableSize(placeable: Placeable): ItemSize {
@@ -2854,19 +2926,34 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       ),
       model,
     );
-    if (model.vehicles.length > 0) {
-      const catalogWarning = this.playModels.get(whole.id)?.catalogWarning;
-      const identity = {
-        name: source.name,
-        label,
-        sha256,
-        catalog: this.playModels.get(whole.id)?.catalog === true,
-        ...(catalogWarning !== undefined ? { catalogWarning } : {}),
-      };
-      this.playModels.set(
-        placeable.id,
-        playModel(identity, model, set, palette, this.colors(), this.studBoxes),
-      );
+    const wholeModel =
+      this.playModels.get(whole.id) ??
+      this.standingModels.get(whole.id) ??
+      this.savedTrainModels.get(whole.id)?.model;
+    const catalogWarning = wholeModel?.catalogWarning;
+    const identity = {
+      name: source.name,
+      label,
+      sha256,
+      catalog: wholeModel?.catalog === true,
+      ...(catalogWarning !== undefined ? { catalogWarning } : {}),
+    };
+    const rolling = playModel(identity, model, set, palette, this.colors(), this.studBoxes);
+    if (model.vehicles.length > 0) this.playModels.set(placeable.id, rolling);
+    else if (bake.vehicleIssue != null || model.vehicleIssue !== undefined)
+      this.standingModels.set(placeable.id, rolling);
+    if (bake.savedVehicles !== undefined) {
+      this.savedTrainModels.set(placeable.id, {
+        model: playModel(
+          identity,
+          { ...model, vehicles: bake.savedVehicles },
+          set,
+          palette,
+          this.colors(),
+          this.studBoxes,
+        ),
+        issue: bake.savedVehicleIssue ?? null,
+      });
     }
     this.noteVehicleIssue(placeable, bake);
     this.installMerged(palette, before);

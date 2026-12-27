@@ -123,11 +123,16 @@ export const ConsistPieceV1 = v.variant("on", [LaidPieceV1, CarriedPieceV1], (is
 );
 export type ConsistPieceV1 = v.InferOutput<typeof ConsistPieceV1>;
 
+const StrictConnections = v.exactOptional(
+  v.literal(true, "is written only for a train placed with the strict connection checks"),
+);
+
 export const CoupledVehicleV1 = v.strictObject(
   {
     ref: PlacementRecordV1.entries.ref,
     color: Count,
     reversed: v.boolean(),
+    strictConnections: StrictConnections,
   },
   strictMessage,
 );
@@ -141,6 +146,7 @@ export const ConsistRecordV1 = v.strictObject(
     leadReversed: v.exactOptional(
       v.literal(true, "is written only when the lead vehicle faces backward"),
     ),
+    strictConnections: StrictConnections,
     track: ConsistPieceV1,
     route: Count,
     reversed: v.boolean(),

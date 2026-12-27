@@ -143,8 +143,16 @@ export type ImportedFileResult =
       readonly recognisedAs?: string;
       readonly skips: ImportSkips;
       readonly realSetUnread?: RealSetUnread;
+      readonly vehicleIssue?: string;
+      readonly vehicleRuns?: boolean;
     }
-  | { readonly kind: "already"; readonly file: string; readonly item: string }
+  | {
+      readonly kind: "already";
+      readonly file: string;
+      readonly item: string;
+      readonly vehicleIssue?: string;
+      readonly vehicleRuns?: boolean;
+    }
   | {
       readonly kind: "refused";
       readonly file: string;
@@ -247,9 +255,27 @@ export function importOutcome(
         if (result.realSetUnread !== undefined) {
           outcome.because(realSetUnreadReason(result.realSetUnread, scoped));
         }
+        if (result.vehicleIssue !== undefined) {
+          outcome.because({
+            code: REASON.vehicleWontRun,
+            subjects: [file],
+            detail: result.vehicleRuns
+              ? `it runs, but ${result.vehicleIssue}`
+              : result.vehicleIssue,
+          });
+        }
         break;
       case "already":
         outcome.because({ code: REASON.alreadyImported, subjects: [file] });
+        if (result.vehicleIssue !== undefined) {
+          outcome.because({
+            code: REASON.vehicleWontRun,
+            subjects: [file],
+            detail: result.vehicleRuns
+              ? `it runs, but ${result.vehicleIssue}`
+              : result.vehicleIssue,
+          });
+        }
         break;
       case "refused":
         outcome.skipFile(

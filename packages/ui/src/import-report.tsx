@@ -523,10 +523,25 @@ export function ImportReportDetails({
         {report.mainColorParts.length > 0 && <MainColorParts parts={report.mainColorParts} />}
         {restTie && <RestTieRow tie={restTie} />}
         {offLattice.length > 0 && <OffLatticeParts parts={offLattice} />}
+        {(report.omrErrata?.length ?? 0) > 0 && (
+          <div data-kind="omrErrata">
+            <dt>Modified from OMR</dt>
+            <dd>
+              {[...new Set((report.omrErrata ?? []).map((erratum) => erratum.summary))].map(
+                (summary) => (
+                  <div key={summary}>{summary}</div>
+                ),
+              )}
+            </dd>
+          </div>
+        )}
         {report.vehicleIssue !== null && (
           <div data-kind="vehicleIssue">
             <dt>Train</dt>
-            <dd>Won&apos;t run on the rails: {report.vehicleIssue}.</dd>
+            <dd>
+              {report.vehicleRuns ? "Runs on the rails, but " : "Won't run on the rails: "}
+              {report.vehicleIssue}.
+            </dd>
           </div>
         )}
         {report.refusedConnectorRecords.length > 0 && (

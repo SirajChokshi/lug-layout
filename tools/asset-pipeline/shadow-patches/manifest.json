@@ -1491,6 +1491,41 @@
     },
     {
       "added": "2026-12-22",
+      "feature": "openSlots",
+      "measured": {
+        "slots": [
+          {
+            "floor": {
+              "y": 30.0
+            },
+            "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 4] [slide=true] [pos=36 34 0] [ori=0 -1 0 1 0 0 0 0 1]",
+            "walls": {
+              "z": [
+                -3.0,
+                3.0
+              ]
+            }
+          },
+          {
+            "floor": {
+              "y": 30.0
+            },
+            "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.5 4] [slide=true] [pos=-36 34 0] [ori=0 1 0 -1 0 0 0 0 1]",
+            "walls": {
+              "z": [
+                -3.0,
+                3.0
+              ]
+            }
+          }
+        ],
+        "title": "Train Wheel Bogie Single Axle without Wheelset"
+      },
+      "part": "2878",
+      "status": "unverified"
+    },
+    {
+      "added": "2026-12-22",
       "feature": "measuredSpheres",
       "measured": {
         "reported": [],
@@ -1577,6 +1612,88 @@
         "title": "Technic Steering Wheel Bearing with Planetary Gear Reduction Driving Shaft"
       },
       "part": "u9477",
+      "status": "unverified"
+    },
+    {
+      "added": "2026-12-22",
+      "feature": "cornerPockets",
+      "measured": {
+        "pockets": [
+          {
+            "clearance": 6.0,
+            "closedEnd": true,
+            "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=10 8 10]"
+          },
+          {
+            "clearance": 6.0,
+            "closedEnd": true,
+            "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=-10 8 10]"
+          },
+          {
+            "clearance": 6.0,
+            "closedEnd": true,
+            "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=10 8 -10]"
+          },
+          {
+            "clearance": 6.0,
+            "closedEnd": true,
+            "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=one] [secs=R 6 4] [pos=-10 8 -10]"
+          },
+          {
+            "bore": {
+              "y": [
+                24.0,
+                32.0
+              ]
+            },
+            "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 6 8] [center=true] [slide=true] [pos=0 28 -30]"
+          }
+        ],
+        "title": "Train Buffer Beam with Plough"
+      },
+      "part": "45708",
+      "status": "unverified"
+    },
+    {
+      "added": "2026-12-23",
+      "feature": "axleBands",
+      "measured": {
+        "bands": [
+          {
+            "length": "84",
+            "radius": "2.5",
+            "snap": "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.5 84] [center=true] [slide=true] [pos=0 0 0] [ori=0 1 0 -1 0 0 0 0 1]"
+          },
+          {
+            "length": "10",
+            "radius": "2.375",
+            "snap": "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.375 10] [center=true] [slide=true] [pos=-47 0 0] [ori=0 1 0 -1 0 0 0 0 1]"
+          },
+          {
+            "length": "10",
+            "radius": "2.375",
+            "snap": "0 !LDCAD SNAP_CYL [gender=M] [caps=none] [secs=R 2.375 10] [center=true] [slide=true] [pos=47 0 0] [ori=0 1 0 -1 0 0 0 0 1]"
+          }
+        ],
+        "title": "~Axle Steel  5 x 112 LDU with Conical Ends"
+      },
+      "part": "70720",
+      "status": "unverified"
+    },
+    {
+      "added": "2026-12-23",
+      "feature": "axleBands",
+      "measured": {
+        "bands": [
+          {
+            "length": "10",
+            "radius": "2.375",
+            "snap": "0 !LDCAD SNAP_CYL [gender=F] [caps=none] [secs=R 2.375 10] [slide=true] [pos=0 0 8] [ori=1 0 0 0 0 1 0 -1 0]"
+          }
+        ],
+        "title": "~Train Wheel with Open Centre for Wheel Bogie"
+      },
+      "part": "2879",
       "status": "unverified"
     }
   ],
