@@ -151,7 +151,14 @@ import { LIFTED_SRGB } from "./held-glyph.ts";
 import { LookPipeline } from "./look-pipeline.ts";
 import { PlanSceneBackend } from "./plan-scene-backend.ts";
 import type { PlanPartMesh } from "./plan-level-parts.ts";
-import { PLAN_LDU_PER_PX, PLAN_SCALE_FLOATS, PLAN_STUD_PITCH_PX } from "./plan-scale.ts";
+import {
+  PLAN_CENTRE_X,
+  PLAN_CENTRE_Z,
+  PLAN_LDU_PER_PX,
+  PLAN_REACH,
+  PLAN_SCALE_FLOATS,
+  PLAN_STUD_PITCH_PX,
+} from "./plan-scale.ts";
 import {
   GHOST_HIT_RENDER_ORDER,
   GHOST_OUTLINE_RENDER_ORDER,
@@ -5105,7 +5112,11 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     const view = this.view;
     const scale = this.planScale;
     scale[PLAN_STUD_PITCH_PX] = view[VIEW_PLAN_STUD_PITCH] ?? 0;
-    scale[PLAN_LDU_PER_PX] = (2 * (view[VIEW_PLAN_HALF_HEIGHT] ?? 0)) / this.viewHeightPx;
+    const halfHeight = view[VIEW_PLAN_HALF_HEIGHT] ?? 0;
+    scale[PLAN_LDU_PER_PX] = (2 * halfHeight) / this.viewHeightPx;
+    scale[PLAN_CENTRE_X] = view[VIEW_AT_X] ?? 0;
+    scale[PLAN_CENTRE_Z] = view[VIEW_AT_Z] ?? 0;
+    scale[PLAN_REACH] = halfHeight * Math.sqrt(1 + this.aspect * this.aspect);
   }
 
   private measurePlanStudPitch(): void {
