@@ -80,3 +80,24 @@ it("sends no editing hand-over notice once the sender closes, and opens no chann
   liveTab.close();
   expect(heard).toEqual(["edit-ready from live-tab"]);
 });
+
+it("tells and hears nothing, without failing, in a browser that blocks the site's data and refuses the channel", () => {
+  vi.stubGlobal("BroadcastChannel", function RefusedChannel() {
+    throw new DOMException("The operation is insecure.", "SecurityError");
+  });
+  const deletions = new BroadcastWorldDeletions();
+  const saves = new BroadcastWorldSaves();
+  const heard: string[] = [];
+
+  const stops = [
+    deletions.listen((id) => heard.push(id)),
+    saves.listen("world-1", () => heard.push("saved")),
+    saves.hear("world-1", (notice) => heard.push(notice)),
+  ];
+  deletions.announce("world-1");
+  saves.announce("world-1");
+  saves.tell("world-1", "edit-wanted", "tab-1");
+  for (const stop of stops) stop();
+
+  expect(heard).toEqual([]);
+});

@@ -1,4 +1,5 @@
 import { injectable } from "inversify";
+import { openBroadcastChannel } from "./broadcast-channel.ts";
 
 export type WorldNotice = "edit-wanted" | "edit-granted" | "edit-ready" | "edit-returned";
 
@@ -33,8 +34,7 @@ const NO_TRANSFER: ReadonlyArray<Transferable> = [];
 const NOT_LISTENING = (): void => undefined;
 
 function openChannel(name: string): WorldSavedChannel | null {
-  if (typeof globalThis.BroadcastChannel !== "function") return null;
-  return new BroadcastChannel(name);
+  return openBroadcastChannel(name);
 }
 
 function noticeOf(data: unknown): WorldMessage | null {

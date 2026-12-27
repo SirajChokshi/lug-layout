@@ -1,4 +1,5 @@
 import { injectable } from "inversify";
+import { openBroadcastChannel } from "./broadcast-channel.ts";
 
 export interface IWorldDeletions {
   announce(id: string): void;
@@ -18,8 +19,7 @@ const NO_TRANSFER: ReadonlyArray<Transferable> = [];
 const NOT_LISTENING = (): void => undefined;
 
 function openChannel(): WorldDeletedChannel | null {
-  if (typeof globalThis.BroadcastChannel !== "function") return null;
-  return new BroadcastChannel(WORLD_DELETED_CHANNEL);
+  return openBroadcastChannel(WORLD_DELETED_CHANNEL);
 }
 
 @injectable()

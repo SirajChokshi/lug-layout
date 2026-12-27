@@ -1370,6 +1370,26 @@ it.each([
   120_000,
 );
 
+it("starts in a browser that blocks the site's data, saying the world can't be stored", async () => {
+  const refused = new DOMException("The operation is insecure.", "SecurityError");
+  vi.stubGlobal("BroadcastChannel", function RefusedChannel() {
+    throw refused;
+  });
+  const { editor } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const blocked = new IDBFactory();
+    blocked.open = () => {
+      throw refused;
+    };
+    bound.rebind(INDEXED_DB).toConstantValue(blocked);
+  });
+  const { status, storageError } = editor.snapshot();
+
+  expect({ status, storageError }).toEqual({
+    status: "ready",
+    storageError: "The operation is insecure",
+  });
+}, 120_000);
+
 it("stops on a layout module its url doesn't serve, naming the answer, and says to reload", async () => {
   const layoutUrl = "/assets/brick-layout-gone.wasm";
   const NOT_FOUND = 404;
