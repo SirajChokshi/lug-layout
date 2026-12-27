@@ -13854,13 +13854,20 @@ export class Editor implements IEditor, IEditedWorld {
     if (members.length === 0) return null;
     this.forgetPick();
     this.holdItem(null);
-    this.select(members);
+    const chosen: SelectionMember[] =
+      members.length > 1
+        ? members.map((member) =>
+            member.kind === "vehicle" ? { kind: "train", train: member.train } : member,
+          )
+        : members;
+    this.select(chosen);
     this.reportLeftOut(
       members.filter((member) => this.onShownLockedLayer(member)).length,
       members,
       members.filter((member) => this.onHiddenLayer(member)).length,
     );
-    const boxes = boxesOf(members, this.views);
+    const selected = this.selection.members;
+    const boxes = boxesOf(selected.length > 0 ? selected : members, this.views);
     return boxes.length === 0 ? null : unionBox(boxes);
   }
 
