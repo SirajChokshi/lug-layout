@@ -1,9 +1,5 @@
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
-import {
-  BARE_TABLE,
-  NO_OVERRIDES,
-  type IPlacementSearch,
-} from "../layout/layout-placement-search.ts";
+import { NO_OVERRIDES, type IPlacementSearch } from "../layout/layout-placement-search.ts";
 import {
   decodePlanGlyph,
   type BundleColor,
@@ -191,7 +187,7 @@ import {
   roadwayCells,
   type SnapMating,
   type SnapShapes,
-  type TableCellCovered,
+  type TableCover,
   type TableNeeds,
   type TaggedPose,
   type TrackChange,
@@ -5540,6 +5536,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly heldFacing = new HeldStreetFacing();
   private readonly heldTurns = new Map<string, number>();
   private turnDirection: TurnDirection = 1;
+  private heldTurnsMade = 0;
   private hoverX = 0;
   private hoverZ = 0;
   private railRefusal: string | null = null;
@@ -6053,11 +6050,7 @@ export class Editor implements IEditor, IEditedWorld {
   private readonly carriedLaid = new WeakMap<ReadonlyArray<PieceMember>, CarriedLaid>();
   private readonly ownTrackHolds = new WeakMap<ReadonlyArray<PieceMember>, OwnTrackHold>();
   private carriedPieces: ReadonlySet<number> = NO_CARRIED_PIECES;
-  private coveredTrack: TrackDrawing | null = null;
-  private coveredOwn: ReadonlySet<number> = NO_CARRIED_PIECES;
-  private readonly coveredByTrack: TableCellCovered = (cellX, cellZ) =>
-    this.coveredTrack?.coversTableCell(cellX, cellZ, RESTS_ON_TABLE_Y_PLATES, this.coveredOwn) ??
-    false;
+  private readonly coveredTable: TableCover = { clearance: -1, tracks: 0, skipped: [] };
   private readonly planTrack: PlanTrackFacts = {
     overlapOf: (model, mated) => this.trackOverlapOf(model, mated),
     tableCovered: (model) => this.tableCoveredUnder(model),
@@ -13500,6 +13493,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.writeActionCursor(input);
     this.writeActionTools(input);
     const installed = this.saveActionInput();
+    const turnsMade = this.heldTurnsMade;
     this.replayingInput = input;
     this.liveActionInput = previousLive ?? live;
     try {
@@ -13513,7 +13507,8 @@ export class Editor implements IEditor, IEditedWorld {
         for (const field of ACTION_CURSOR_FIELDS) copyActionField(merged, live, field);
         for (const field of ACTION_CURSOR_ARRAYS) merged[field].set(live[field]);
       }
-      if (this.sameActionTools(result, installed)) {
+      const turned = this.heldTurnsMade !== turnsMade;
+      if (!turned && this.sameActionTools(result, installed)) {
         merged.active = live.active;
         merged.activeRefId = live.activeRefId;
         merged.activeTrain = live.activeTrain;
@@ -13526,9 +13521,11 @@ export class Editor implements IEditor, IEditedWorld {
         merged.pendingTurnsAtX = live.pendingTurnsAtX;
         merged.pendingTurnsAtZ = live.pendingTurnsAtZ;
         merged.snapTurnTaken = live.snapTurnTaken;
-        merged.keptRoadSnap = live.keptRoadSnap;
+        if (result.keptRoadSnap === installed.keptRoadSnap) {
+          merged.keptRoadSnap = live.keptRoadSnap;
+        }
         this.rememberTurn(live);
-      } else if (this.onlyCopySwapped(installed, result)) {
+      } else if (!turned && this.onlyCopySwapped(installed, result)) {
         this.keepTurnMadeMeanwhile(merged, live);
       }
       if (result.keyboardCursor === installed.keyboardCursor)
@@ -13545,7 +13542,7 @@ export class Editor implements IEditor, IEditedWorld {
         merged.selectionPivot = live.selectionPivot;
       }
       if (result.copied === installed.copied) merged.copied = live.copied;
-      if (previous === null) this.forwardActionChanges(input, installed, result);
+      if (previous === null) this.forwardActionChanges(input, installed, result, turned);
       this.writeActionCursor(merged);
       this.writeActionTools(merged);
       if (
@@ -13620,14 +13617,19 @@ export class Editor implements IEditor, IEditedWorld {
     return saved;
   }
 
-  private forwardActionChanges(input: ActionInput, before: ActionInput, after: ActionInput): void {
+  private forwardActionChanges(
+    input: ActionInput,
+    before: ActionInput,
+    after: ActionInput,
+    turned: boolean,
+  ): void {
     if (
       this.queuedEdits.length === 0 &&
       this.afterQueuedClick.length === 0 &&
       this.selectPress === null
     )
       return;
-    const swapped = this.onlyCopySwapped(before, after);
+    const swapped = !turned && this.onlyCopySwapped(before, after);
     const tool =
       !swapped &&
       (before.active !== after.active ||
@@ -13637,14 +13639,15 @@ export class Editor implements IEditor, IEditedWorld {
         before.activeItem !== after.activeItem ||
         before.pendingItem !== after.pendingItem);
     const turn =
-      !swapped &&
-      (before.ghostRot !== after.ghostRot ||
-        before.placeRot !== after.placeRot ||
-        before.pendingTurns !== after.pendingTurns ||
-        before.pendingTurnsAtX !== after.pendingTurnsAtX ||
-        before.pendingTurnsAtZ !== after.pendingTurnsAtZ ||
-        before.snapTurnTaken !== after.snapTurnTaken ||
-        before.keptRoadSnap !== after.keptRoadSnap);
+      turned ||
+      (!swapped &&
+        (before.ghostRot !== after.ghostRot ||
+          before.placeRot !== after.placeRot ||
+          before.pendingTurns !== after.pendingTurns ||
+          before.pendingTurnsAtX !== after.pendingTurnsAtX ||
+          before.pendingTurnsAtZ !== after.pendingTurnsAtZ ||
+          before.snapTurnTaken !== after.snapTurnTaken ||
+          before.keptRoadSnap !== after.keptRoadSnap));
     const selection =
       before.selectionPivot !== after.selectionPivot ||
       !sameSelection(before.selection, after.selection);
@@ -14287,6 +14290,10 @@ export class Editor implements IEditor, IEditedWorld {
         }
         if (this.standsBackUpWhereItsTipMisfits()) {
           this.update({ hover: this.hoverView() });
+          return;
+        }
+        if (this.queuedEdits.length > 0) {
+          this.deferredHover = true;
           return;
         }
         const snap = this.roadFallback(this.pendingTurns) ?? this.roadReadout();
@@ -16944,10 +16951,17 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private aimAtKeptSnap(active: Placeable, { pose }: KeptRoadSnap): void {
+    const shown = this.query.placement;
+    if (!this.query.unpublished && shown && sameLatticePose(shown.pose, pose)) return;
+    this.aimRoadSnap(active, pose);
+  }
+
   private clickHeld(active: Placeable, eventTimeMs: number): void {
     const kept = this.keptSnapHolds();
     if (kept) {
       this.keepRoadSnap(kept);
+      this.aimAtKeptSnap(active, kept);
     } else {
       this.keptRoadSnap = null;
       this.placeRot = this.ghostRot;
@@ -18988,14 +19002,16 @@ export class Editor implements IEditor, IEditedWorld {
     return carrier === null ? null : { kind: "carried", carrier };
   }
 
-  private tableCoveredUnder(model: PlacedModel): TableCellCovered {
+  private tableCoveredUnder(model: PlacedModel): TableCover | null {
     const drawing = this.trackWorld.drawing();
     if (!drawing || drawing.pieceCount + this.trackWorld.carriedModels().length === 0) {
-      return BARE_TABLE;
+      return null;
     }
-    this.coveredTrack = drawing;
-    this.coveredOwn = this.carriedBy(drawing, model, NO_MATED);
-    return this.coveredByTrack;
+    return drawing.tableCover(
+      RESTS_ON_TABLE_Y_PLATES,
+      this.carriedBy(drawing, model, NO_MATED),
+      this.coveredTable,
+    );
   }
 
   private carriedBy(
@@ -23746,6 +23762,16 @@ export class Editor implements IEditor, IEditedWorld {
     };
   }
 
+  private settleRoadTurn(): void {
+    if (!this.active?.road || !this.hovering || this.pendingTurns === HELD_TURN) return;
+    this.placeRot = this.ghostRot;
+    this.placeGhost();
+    if (this.ghostPending) throw LAYOUT_PENDING;
+    this.query.commit();
+    if (this.query.awaitsPublish) throw LAYOUT_PENDING;
+    this.roadFallback(this.pendingTurns);
+  }
+
   rotate(eventTimeMs: number, direction: TurnDirection = 1): void {
     this.settleEdit(() => {
       if (this.state.mode === "table") {
@@ -23757,14 +23783,17 @@ export class Editor implements IEditor, IEditedWorld {
         return;
       }
       if (this.tracks.holding()) {
+        this.heldPieceView();
         this.tracks.turnHeld(direction);
         this.showHeldPiece();
         return;
       }
       if (this.active) {
-        this.turnDirection = direction;
         const fill = this.fillTool;
         const drafting = fill?.drafting === true && !fill.cancelled;
+        if (!drafting) this.settleRoadTurn();
+        this.turnDirection = direction;
+        this.heldTurnsMade++;
         const turnedFrom = drafting ? this.ghostRot : this.placeRot;
         const snapTurn =
           drafting || direction !== 1 || !this.snapTurnOnR() ? null : this.query.snapTurn;

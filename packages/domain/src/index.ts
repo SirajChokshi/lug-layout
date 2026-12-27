@@ -725,6 +725,7 @@ export {
   ENVELOPE_BOX_FLOATS,
   ENVELOPE_SEGMENT_FLOATS,
   LAYOUT_PROTOCOL,
+  type TableCover,
   TILING_TILE_WORDS,
   type TilingCover,
   type TilingInput,

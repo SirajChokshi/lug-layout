@@ -193,6 +193,7 @@ import {
   type TrackDragEngine,
   type KernelDescent,
   type KernelDescentPlan,
+  type TableCover,
 } from "@brr/domain";
 import { isLayoutPending, type LayoutTrackEngine } from "../layout/layout-link.ts";
 import type { Reason, Subject } from "@brr/schema/outcome";
@@ -2429,7 +2430,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private studCells = new Uint32Array(0);
   private readonly chunkSquareScratch = new Float64Array(OUTLINE_BOX_FLOATS);
   private readonly rectOutline = new Float64Array(RECT_OUTLINE_FLOATS);
-  private readonly tableCell = new Float64Array(OBSTACLE_RECT_FLOATS);
   private readonly modelBlock: ModelBlock = { field: null, id: NO_OBSTACLE, studs: false };
   private gapList: ReadonlyArray<EndGap> = [];
   private readonly refusedColor: number;
@@ -5774,24 +5774,13 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     return block.field?.placementOf(block.id) ?? NO_OBSTACLE;
   }
 
-  coversTableCell(
-    cellX: number,
-    cellZ: number,
-    tablePlates: number,
-    moving: ReadonlySet<number>,
-  ): boolean {
+  tableCover(tablePlates: number, moving: ReadonlySet<number>, out: TableCover): TableCover | null {
     const field = this.bands.solid(tablePlates, tablePlates);
-    const rect = this.rectOutline;
-    const box = this.collisionBox;
-    const cell = this.tableCell;
-    cell[0] = cellX * STUD_LDU;
-    cell[1] = cellZ * STUD_LDU;
-    cell[2] = (cellX + 1) * STUD_LDU;
-    cell[3] = (cellZ + 1) * STUD_LDU;
-    writeRectOutline(rect, cell, 0);
-    outlineBox(rect, box, 0);
-    const skipped = this.skippedIds(field, moving, NO_OWNERS);
-    return field.isTrack(field.clearance.blockerExcept(rect, box, 0, 0, NO_JOINS, skipped));
+    if (field.clearance.count === 0) return null;
+    out.clearance = field.clearance.engineHandle();
+    out.tracks = field.tracks;
+    out.skipped = this.skippedIds(field, moving, NO_OWNERS);
+    return out;
   }
 
   private firstModelBlock(
