@@ -41471,7 +41471,7 @@ const MY_UNFIT_RUN = [
 ];
 
 it("drops a passing siding held beside a run laid off a user's own track file into that run, its bypass on the side the cursor is on, and leaves a switch held there out of it", async () => {
-  const { editor, backend } = await startImportingEditor();
+  const { editor, backend, frame } = await startImportingEditor();
   const file = await importUserFile(
     editor,
     "my-9v-run.ldr",
@@ -41488,11 +41488,12 @@ it("drops a passing siding held beside a run laid off a user's own track file in
   trackDrawer(editor, backend)([runStart, 0], [runEnd, 0]);
   const beside: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, BESIDE_THE_RUN_LDU];
   const otherSide: PlanPoint = [runStart - SIDING_BESIDE_FILE_LDU, -BESIDE_THE_RUN_LDU];
-  const held = (item: string, at: PlanPoint) => {
+  const held = async (item: string, at: PlanPoint) => {
     const before = editor.dump().laidTrack;
     const openBefore = editor.dump().trackEnds;
     editor.chooseItem(item);
     heldDetail(editor, backend, at);
+    await settledHover(editor, frame);
     const detail = shownHint(editor.snapshot()).detail;
     const heldPose = backend.ghost;
     const modelsBefore = editor.dump().placements.x.length;
@@ -41524,37 +41525,37 @@ it("drops a passing siding held beside a run laid off a user's own track file in
     };
   };
   const siding = blueprintId("passing-siding", TRACK_SYSTEM);
-  const onNearSide = held(siding, beside);
-  const onFarSide = held(siding, otherSide);
-  const switchBeside = held(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`, beside);
-  const importedNear = held(ownSiding, beside);
-  const importedFar = held(ownSiding, otherSide);
+  const onNearSide = await held(siding, beside);
+  const onFarSide = await held(siding, otherSide);
+  const switchBeside = await held(`${TRACK_PIECE_PREFIX}${RIGHT_SWITCH}`, beside);
+  const importedNear = await held(ownSiding, beside);
+  const importedFar = await held(ownSiding, otherSide);
   const platformSiding = await importUserFile(
     editor,
     "my-siding-with-platform.ldr",
     userRoadFile("my-siding-with-platform.ldr", MY_SIDING_WITH_PLATFORM),
   );
-  const withPlatform = held(platformSiding, beside);
+  const withPlatform = await held(platformSiding, beside);
   const plasticRun = await importUserFile(
     editor,
     "my-plastic-run.ldr",
     userRoadFile("my-plastic-run.ldr", MY_OTHER_SYSTEM_RUN),
   );
-  const otherSystem = held(plasticRun, beside);
-  const otherSystemOnLine = held(plasticRun, [beside[0], 0]);
+  const otherSystem = await held(plasticRun, beside);
+  const otherSystemOnLine = await held(plasticRun, [beside[0], 0]);
   const bentRun = await importUserFile(
     editor,
     "my-bent-run.ldr",
     userRoadFile("my-bent-run.ldr", MY_UNFIT_RUN),
   );
-  const noFit = held(bentRun, beside);
-  const noFitOnLine = held(bentRun, [beside[0], 0]);
+  const noFit = await held(bentRun, beside);
+  const noFitOnLine = await held(bentRun, [beside[0], 0]);
   const crossover = await importUserFile(
     editor,
     "my-other-switches-siding.ldr",
     userRoadFile("my-other-switches-siding.ldr", MY_OTHER_SWITCHES_SIDING),
   );
-  const otherSwitches = held(crossover, beside);
+  const otherSwitches = await held(crossover, beside);
 
   expect(onNearSide.detail).toBe("replaces 8 straights");
   expect(onFarSide.detail).toBe("replaces 8 straights");
@@ -50029,7 +50030,9 @@ it("seats a held brick on the studs of a user's own floor that ends at the chose
     "my-tall-brick.ldr",
     brickStackFile("my-tall-brick.ldr", 3),
   );
+  editor.setPlacementMode("precise");
   await place(tallBrick, 12 * STUD, -12 * STUD);
+  editor.setPlacementMode("assist");
   heights.choose(MIDDLE_PLATES);
   await chosen(editor, brick);
   const onPillar = await seatAt(12 * STUD, -12 * STUD);
