@@ -3,6 +3,7 @@ import { NO_BLOCK, type BlockMap } from "./block-map.ts";
 
 export interface AutopilotTrains {
   readonly trains: number;
+  active?(train: number): boolean;
   readonly trainSpeed: Float64Array;
   readonly trainBodyLength: Float64Array;
   solveBody(train: number): void;
@@ -15,7 +16,7 @@ const XORSHIFT_C = 5;
 
 export class Autopilot {
   private readonly state = new Uint32Array(1);
-  private readonly idleTicks: Int32Array;
+  private idleTicks: Int32Array;
   private readonly freeStops: Int32Array;
 
   constructor(
@@ -32,7 +33,13 @@ export class Autopilot {
   }
 
   update(trains: AutopilotTrains): void {
+    if (this.idleTicks.length < trains.trains) {
+      const grown = new Int32Array(trains.trains);
+      grown.set(this.idleTicks);
+      this.idleTicks = grown;
+    }
     for (let train = 0; train < trains.trains; train++) {
+      if (trains.active?.(train) === false) continue;
       const state = this.keeper.routeState(train);
       const stopped = trains.trainSpeed[train] === 0;
       if (state === "routed" || !stopped) {

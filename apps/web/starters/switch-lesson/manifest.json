@@ -1,0 +1,47 @@
+{
+  "bundleVersion": "2d8b169b4a80c061",
+  "consists": [
+    {
+      "color": 0,
+      "coupled": [{ "color": 0, "ref": "omr:10014-1", "reversed": false }],
+      "offsetLdu": 233,
+      "ref": "omr:10133-1",
+      "reversed": false,
+      "route": 0,
+      "track": {
+        "on": "track",
+        "pose": {
+          "heading": 0,
+          "height": 0,
+          "position": ["53760", "0", "0", "0", "7680", "0", "0", "0"]
+        },
+        "ref": "ldraw:74746"
+      }
+    }
+  ],
+  "credits": "CREDITS.txt",
+  "disclaimer": "LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this site.",
+  "format": "brr.world",
+  "layers": [
+    { "id": 0, "kind": "parts", "locked": false, "name": "Parts", "opacity": 100, "visible": true },
+    { "id": 1, "kind": "notes", "locked": false, "name": "Notes", "opacity": 100, "visible": true }
+  ],
+  "name": "Learn to use switches",
+  "noteShards": [{ "notes": 1, "superChunk": [0, 0] }],
+  "notes": 1,
+  "placements": 37,
+  "schemaVersion": 3,
+  "shards": [
+    { "placements": 33, "superChunk": [0, 0], "track": 43 },
+    { "placements": 4, "superChunk": [1, 0], "track": 2 }
+  ],
+  "track": 45,
+  "view": {
+    "distance": 8396.37776036206,
+    "pitch": 0.85,
+    "targetX": 3323.178054069406,
+    "targetY": 95.16095120900843,
+    "targetZ": 1817.2411355111722,
+    "yaw": 1.5708
+  }
+}

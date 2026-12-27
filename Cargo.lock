@@ -48,6 +48,7 @@ dependencies = [
  "brick-compile",
  "brick-connect",
  "brick-extract",
+ "brick-geom",
  "brick-layout",
  "brick-layout-wasm",
  "brick-ldraw",
@@ -193,8 +194,18 @@ dependencies = [
  "brick-connect",
  "brick-layout",
  "brick-math",
+ "brick-plugin",
  "brick-solid",
  "libm",
+]
+
+[[package]]
+name = "brick-signals"
+version = "0.1.0"
+dependencies = [
+ "brick-math",
+ "brick-plugin",
+ "brick-rolling",
 ]
 
 [[package]]
@@ -306,6 +317,7 @@ dependencies = [
  "brick-plugin",
  "brick-roads",
  "brick-rolling",
+ "brick-signals",
  "brick-solid",
  "brick-track",
 ]

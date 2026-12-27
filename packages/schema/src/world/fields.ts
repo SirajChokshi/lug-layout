@@ -339,7 +339,41 @@ function writeCanonical(value: unknown, path: string, out: string[]): void {
   }
 }
 
+const WRITE_CANONICAL_DIRECTLY = new Error();
+
+function sortedCanonical(value: unknown): unknown {
+  if (typeof value === "string" || typeof value === "boolean" || value === null) return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw WRITE_CANONICAL_DIRECTLY;
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    for (let index = 0; index < value.length; index++) {
+      const item: unknown = value[index];
+      if (item === undefined) throw WRITE_CANONICAL_DIRECTLY;
+      items.push(sortedCanonical(item));
+    }
+    return items;
+  }
+  if (typeof value === "object" && isPlainObject(value)) {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value).toSorted()) {
+      const first = key.charCodeAt(0);
+      if ((first >= 48 && first <= 57) || key === "__proto__") throw WRITE_CANONICAL_DIRECTLY;
+      sorted[key] = sortedCanonical(value[key]);
+    }
+    return sorted;
+  }
+  throw WRITE_CANONICAL_DIRECTLY;
+}
+
 export function canonicalJson(value: unknown): string {
+  try {
+    return `${JSON.stringify(sortedCanonical(value))}\n`;
+  } catch (error) {
+    if (error !== WRITE_CANONICAL_DIRECTLY) throw error;
+  }
   const out: string[] = [];
   writeCanonical(value, "$", out);
   out.push("\n");

@@ -6,7 +6,6 @@ import {
   toolHints,
   TOOL_TIP_TEXTS,
   toolTipId,
-  type EditorMode,
   type EditorSnapshot,
   type IEditorCamera,
   type HotbarSlotView,
@@ -289,11 +288,11 @@ function MissingLayoutEngine({ error }: { readonly error: string | null }) {
 
 function useToolTip(
   toolTips: IToolTips,
-  mode: EditorMode,
+  snapshot: Pick<EditorSnapshot, "mode" | "armedTable">,
   shellMode: ShellMode,
   ready: boolean,
 ): string | null {
-  const tool = toolTipId(mode, shellMode);
+  const tool = toolTipId(snapshot, shellMode);
   const shown = useSyncExternalStore(
     (listener) => toolTips.subscribe(listener),
     () => toolTips.shown(),
@@ -321,7 +320,7 @@ export function ToolStatus({
   const title = detail === null ? view.title : `${view.title} · ${detail}`;
   const tip = useToolTip(
     toolTips,
-    snapshot.mode,
+    snapshot,
     shellMode,
     snapshot.status === "ready" && !welcomeOpen,
   );
@@ -399,7 +398,7 @@ export function ToolTip({
 }: Pick<ToolStatusProps, "snapshot" | "shellMode" | "toolTips" | "welcomeOpen">) {
   const tip = useToolTip(
     toolTips,
-    snapshot.mode,
+    snapshot,
     shellMode,
     snapshot.status === "ready" && !welcomeOpen,
   );

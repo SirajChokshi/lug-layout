@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { decode, type Decoded } from "../decode/index.ts";
 import { canonicalJson, Count, SafeInteger, STATIONS_FORMAT, strictMessage } from "./fields.ts";
-import { ConsistPieceV1 } from "./v1.ts";
+import { ConsistPieceV1, PlacementRecordV1 } from "./v1.ts";
 
 export const STATIONS_SCHEMA_VERSION = 1;
 export const STATION_DIRECTIONS = ["forward", "backward"] as const;
@@ -35,6 +35,21 @@ export const StationRouteV1 = v.strictObject(
 );
 export type StationRouteV1 = v.InferOutput<typeof StationRouteV1>;
 
+export const SignalRecordV1 = v.strictObject(
+  {
+    ...PlacementRecordV1.entries,
+    offGrid: v.exactOptional(
+      v.pipe(
+        v.tuple([v.pipe(v.number(), v.finite()), v.pipe(v.number(), v.finite())]),
+        v.readonly(),
+      ),
+    ),
+    state: v.picklist(["stop", "go"]),
+  },
+  strictMessage,
+);
+export type SignalRecordV1 = v.InferOutput<typeof SignalRecordV1>;
+
 export const StationsFileV1 = v.pipe(
   v.strictObject(
     {
@@ -43,6 +58,7 @@ export const StationsFileV1 = v.pipe(
       nextId: v.exactOptional(Count),
       stations: v.array(StationRecordV1),
       routes: v.exactOptional(v.array(StationRouteV1)),
+      signals: v.exactOptional(v.array(SignalRecordV1)),
     },
     strictMessage,
   ),
@@ -127,13 +143,15 @@ export function stationsFile(
   stations: ReadonlyArray<StationRecordV1>,
   routes: ReadonlyArray<StationRouteV1>,
   nextId: number,
+  signals: ReadonlyArray<SignalRecordV1> = [],
 ): StationsFileV1 | null {
-  if (stations.length === 0 && nextId === 0) return null;
+  if (stations.length === 0 && nextId === 0 && signals.length === 0) return null;
   return {
     format: STATIONS_FORMAT,
     schemaVersion: STATIONS_SCHEMA_VERSION,
     nextId,
     stations: [...stations],
     ...(routes.length > 0 ? { routes: [...routes] } : {}),
+    ...(signals.length > 0 ? { signals: [...signals] } : {}),
   };
 }

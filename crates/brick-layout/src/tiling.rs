@@ -632,12 +632,18 @@ pub fn align_to_neighbours(
     };
     let tile_x = x_span(tile);
     let tile_z = z_span(tile);
+    let level = fill_level(tile, ghost_level, neighbours);
     let unaligned = AlignedStart {
         corner_x: start.corner_x,
         corner_z: start.corner_z,
-        neighbour: None,
+        neighbour: if level < ghost_level {
+            neighbours.iter().position(|neighbour| {
+                neighbour.level == level && !empty(neighbour.rect) && overlaps(tile, neighbour.rect)
+            })
+        } else {
+            None
+        },
     };
-    let level = fill_level(tile, ghost_level, neighbours);
     if neighbours.iter().any(|neighbour| {
         neighbour.level == level && !empty(neighbour.rect) && holds_centre_of(neighbour.rect, tile)
     }) {

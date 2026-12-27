@@ -297,6 +297,28 @@ export const TOO_STEEP = "too steep";
 
 const NO_EXACT_JOIN = "no exact join";
 
+const MODULE_SHIFTS: ReadonlySet<string> = new Set([
+  TRACK_REASON.moduleAhead,
+  TRACK_REASON.moduleBehind,
+  TRACK_REASON.moduleLeft,
+  TRACK_REASON.moduleRight,
+  TRACK_REASON.moduleHigher,
+  TRACK_REASON.moduleLower,
+  TRACK_REASON.moduleTurned,
+]);
+
+export function noExactJoinText(miss: ReadonlyArray<Reason>): string {
+  if (miss.length === 0) return NO_EXACT_JOIN;
+  const said: string[] = [];
+  const shifts: string[] = [];
+  for (const reason of miss) {
+    if (MODULE_SHIFTS.has(reason.code)) shifts.push(reasonText(reason));
+    else said.push(reasonText(reason));
+  }
+  if (shifts.length > 0) said.push(`move the module ${shifts.join(" and ")} to join there`);
+  return `${NO_EXACT_JOIN}: ${said.join("; ")}`;
+}
+
 const SEARCH_TIMED_OUT = "search timed out";
 
 function pieces(count: number): string {
@@ -516,7 +538,7 @@ function dragView(drag: TrackDragView, fit: TableFitCounts): Omit<HintView, "hin
         fit,
       );
     case "impossible":
-      return { tone: "warn", title: refused, detail: NO_EXACT_JOIN };
+      return { tone: "warn", title: refused, detail: noExactJoinText(fitMiss) };
     case "blocked":
       if (drag.withheld) return withheldDragView(drag, drag.withheld, title, refused, fit);
       return {
@@ -579,7 +601,7 @@ function releaseView(track: TrackView): Omit<HintView, "hints"> | null {
   const block = track.lastBlock;
   switch (track.lastCommit) {
     case "refused-impossible":
-      return { tone: "warn", title: "Nothing laid", detail: NO_EXACT_JOIN };
+      return { tone: "warn", title: "Nothing laid", detail: noExactJoinText(track.lastFitMiss) };
     case "refused-blocked":
       return {
         tone: "warn",
@@ -853,10 +875,14 @@ function fillingView(fill: FillView, name: string): Omit<HintView, "hints"> {
       : []),
     ...(fill.refused > 0 ? [`${fill.refused} skipped`] : []),
   ];
+  const detail = skipped.length > 0 ? [`${placing} to place`, ...skipped].join(", ") : null;
   return {
     tone: placing > 0 || fill.refused === 0 ? "place" : "warn",
     title: `Filling ${fill.wanted} × ${name}`,
-    detail: skipped.length > 0 ? [`${placing} to place`, ...skipped].join(", ") : null,
+    detail:
+      fill.supportRefusal === undefined
+        ? detail
+        : [reasonText(fill.supportRefusal), detail].filter((part) => part !== null).join(" · "),
   };
 }
 
@@ -1292,10 +1318,23 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
               : [key("cancel", "cancel stroke")],
         };
       }
+      const cancelHint = commandEnabled("cancel", snapshot)
+        ? key(
+            "cancel",
+            snapshot.keyboardCursor !== null && snapshot.selection === null
+              ? "hide the cursor"
+              : "cancel",
+          )
+        : null;
       const holding = track ? heldPieceView(track, snapshot.keyboardCursor !== null) : null;
-      if (holding) return holding;
       const released = track ? releaseView(track) : null;
-      if (track?.extend) return extendView(track.extend, released, track, track.smart);
+      const active =
+        holding ?? (track?.extend ? extendView(track.extend, released, track, track.smart) : null);
+      if (active) {
+        return cancelHint
+          ? { ...active, hints: [...active.hints.slice(0, -1), cancelHint] }
+          : active;
+      }
       const closable = (track?.loops.closures.length ?? 0) > 0;
       const endsOpen = (track?.openEnds ?? 0) > 0;
       const hints = [
@@ -1304,7 +1343,7 @@ function view(snapshot: EditorSnapshot, shellMode: ShellMode, viewMode: ViewMode
         ...(closable ? [key("close-track-loop", "close gap")] : []),
         ...(track ? [smartHint(track.smart)] : []),
         key("undo", "undo"),
-        key("draw-track", "done"),
+        cancelHint ?? key("select-tool", "done"),
       ];
       if (released) return { ...released, hints };
       return {

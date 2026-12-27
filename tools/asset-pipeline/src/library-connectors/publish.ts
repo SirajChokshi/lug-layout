@@ -12,6 +12,7 @@ import {
   type PointerAdapter,
   type Publication,
 } from "../publication/pinned-publication.ts";
+import { libraryVerification } from "../publication/library-verification.ts";
 import { referencedNames } from "../publication/referenced-names.ts";
 
 const PACKAGES: ReadonlyArray<ConnectorPackage> = ["connectivity", "connectors"];
@@ -51,6 +52,7 @@ export const libraryConnectorsPublication: Publication<LibraryConnectorsPin> = {
   indexFile: LIBRARY_CONNECTORS_INDEX_FILE,
   leafNoun: "records",
   rebuildCommand: "library-connectors --check",
+  verification: libraryVerification,
   pinnedIndex: (pin) => pin.index,
   list: listed,
   contentType: () => "application/json",

@@ -72,6 +72,21 @@ export function withStuds(
   return { ...base, studs };
 }
 
+export function recoloredStuds(
+  studs: StudInstances,
+  part: PartShapeAsset | undefined,
+  colorIndex: number,
+): StudInstances {
+  const colors = studs.colorIndex.slice();
+  for (let i = 0; i < colors.length; i++) {
+    if ((part?.studColors[i] ?? INHERIT_COLOR) === INHERIT_COLOR) colors[i] = colorIndex;
+  }
+  const recolored = { ...studs, colorIndex: colors };
+  const owners = STUD_PARTS.get(studs);
+  if (owners !== undefined) STUD_PARTS.set(recolored, owners);
+  return recolored;
+}
+
 const STUD_PARTS = new WeakMap<StudInstances, Uint16Array>();
 
 export function studPartsOf(studs: StudInstances): Uint16Array | undefined {

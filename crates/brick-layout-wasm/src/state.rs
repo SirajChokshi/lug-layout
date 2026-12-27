@@ -587,6 +587,18 @@ impl State {
         NO_SUCH_PLUGIN
     }
 
+    pub fn fit_surfaces(&mut self, length: usize) -> i32 {
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        let Some(answer) = brick_layout::rect_fit::fit_surfaces(input) else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
+    }
+
     pub fn floats(&mut self, length: usize) -> usize {
         if self.floats.len() < length {
             self.floats.resize(length, 0.0);

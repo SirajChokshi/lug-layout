@@ -416,6 +416,10 @@ class BaseplateWorld implements IEditedWorld {
   worldName(): string {
     throw new Error("this test names no plan sheet");
   }
+
+  exportName(): string {
+    throw new Error("this test names no plan sheet");
+  }
 }
 
 const MY_WAGONS_TRAIN = "my-container-and-tank-wagons.ldr";
@@ -1201,7 +1205,7 @@ describe("unsaved edits after a failed save", () => {
     const holding = await sessionOnIndexedDb({ origin, storage: watchingNothing });
     await deleting.session.deleteWorld(id);
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     const placementsBefore = holding.edited.placements;
 
     const discarded = await holding.session.discardUnsavedEdits();
@@ -1323,7 +1327,7 @@ describe("unsaved edits after a failed save", () => {
       afterRetry,
       toldOtherTabs: told.mock.calls.map(([world]) => world),
       listed: (await reloaded.repository.list()).some((world) => world.id === id),
-    }).toEqual({ deleted: false, afterRetry: "failed", toldOtherTabs: [], listed: false });
+    }).toEqual({ deleted: false, afterRetry: "deleted", toldOtherTabs: [], listed: false });
   });
 });
 
@@ -2171,7 +2175,7 @@ describe("print sheet sets", () => {
       sheetSets: (await reloaded.repository.sheetSets(id)) ?? null,
     }).toEqual({
       deleted: false,
-      afterRetry: "failed",
+      afterRetry: "deleted",
       toldOtherTabs: [],
       listed: false,
       sheetSets: null,
@@ -2455,7 +2459,7 @@ describe("a world the user deleted", () => {
       openedTheSameWorld: true,
       deleted: true,
       told: DELETED_WORLD_TOLD,
-      afterRetry: { save: "failed", fileError: DELETED_WORLD_TOLD },
+      afterRetry: { save: "deleted", fileError: DELETED_WORLD_TOLD },
       listed: false,
     });
   });
@@ -2503,7 +2507,7 @@ describe("a world the user deleted", () => {
 
     const deleted = await deleting.session.deleteWorld(id);
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     await deleting.session.keepStoredWorld();
     const { manifest } = await deleting.repository.checkStored(id, []);
 
@@ -2567,7 +2571,7 @@ describe("a world the user deleted", () => {
 
       const deleted = await deleting.session.deleteWorld(id);
       holding.session.placementsEdited(holding.edited.place(1));
-      await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+      await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
       const afterEdit = {
         told: holding.session.view().fileError,
         unsavedEdits: holding.session.view().unsavedEdits,
@@ -2722,7 +2726,7 @@ describe("a world the user deleted", () => {
       .map((world) => world.id)
       .includes(id);
     holding.session.placementsEdited(holding.edited.place(2));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     await holding.session.keepStoredWorld();
     const afterTheHoldingTabsReload = (
       await (await sessionOnIndexedDb({ origin })).repository.list()
@@ -2904,7 +2908,7 @@ describe("a world the user deleted", () => {
     const next = deleting.session.view().world?.id;
     await sessionOnIndexedDb({ origin });
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     const toldOnSave = holding.session.view().fileError;
     await holding.session.keepStoredWorld();
     const reloaded = await sessionOnIndexedDb({ origin });
@@ -3000,8 +3004,8 @@ describe("a world the user deleted", () => {
     const deletingTabAtDelete = deleting.session.view();
     deleting.session.placementsEdited(deleting.edited.place(1));
     holding.session.placementsEdited(holding.edited.place(1));
-    await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("failed"));
-    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("failed"));
+    await vi.waitFor(() => expect(deleting.session.view().world?.save).toBe("deleted"));
+    await vi.waitFor(() => expect(holding.session.view().world?.save).toBe("deleted"));
     const fresh = await sessionOnIndexedDb({ origin });
 
     expect({
@@ -6157,6 +6161,38 @@ describe("two tabs taking turns editing one world", () => {
       second: true,
       shown: 3,
     });
+  }, 30_000);
+
+  it("keeps editing in the tab that took it over when that tab's own request arrives late", async () => {
+    vi.stubGlobal("navigator", { locks: new OriginLocks() });
+    const origin = new IDBFactory();
+    const first = await sessionOnIndexedDb({ origin });
+    first.session.placementsEdited(first.edited.place(0));
+    await expectWhenNotified(first.session, () =>
+      expect(first.session.view().unsavedEdits).toBe(false),
+    );
+    const second = await sessionOnIndexedDb({ origin });
+    const id = second.session.view().world?.id ?? "";
+    const notices = first.container.get(WORLD_SAVES);
+    const asked: string[] = [];
+    const stop = notices.hear(id, (notice, tab) => {
+      if (notice === "edit-wanted") asked.push(tab);
+    });
+    const taken = await second.session.takeEditing();
+    const [tab = ""] = asked;
+    const before = asked.length;
+
+    notices.tell(id, "edit-wanted", tab);
+    await vi.waitFor(() => expect(asked.length).toBeGreaterThan(before));
+    const saved = await second.session.saveWorld();
+    stop();
+
+    expect({
+      taken,
+      saved,
+      first: first.session.view().readOnly,
+      second: second.session.view().readOnly,
+    }).toEqual({ taken: true, saved: true, first: true, second: false });
   }, 30_000);
 
   it("leaves editing where it is, and says so, when the editing tab can't save its edits", async () => {

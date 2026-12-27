@@ -1,7 +1,9 @@
 import {
+  commandActive,
   commandEnabled,
   commandSpec,
   type CommandId,
+  type EditorSnapshot,
   type HistoryView,
   type IEditor,
   type IInputController,
@@ -13,9 +15,20 @@ import { Menu } from "./menu.tsx";
 
 const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["new-world", "open-world", "world-versions", "show-starters"],
-  ["import-model", "import-layout", "import-bluebrick", "add-to-world", "import-world"],
-  ["export-world", "export-ldraw", "print-sheets", "save-picture", "save-picture-2x"],
+  [
+    "import-model",
+    "import-layout",
+    "import-bluebrick",
+    "add-to-world",
+    "import-world",
+    "open-plan",
+  ],
+  ["export-world", "save-plan", "export-ldraw", "print-sheets", "save-picture", "save-picture-2x"],
 ];
+
+function offered(id: RunnableCommandId, snapshot: EditorSnapshot): boolean {
+  return id !== "save-plan" || snapshot.activePlan !== null;
+}
 
 const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["undo", "redo"],
@@ -23,6 +36,8 @@ const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["select-all", "group", "ungroup"],
   ["clear-rulers"],
 ];
+
+const VIEW_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [["toggle-joins"]];
 
 const HELP_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["open-palette", "show-shortcuts"],
@@ -63,14 +78,17 @@ function CommandMenu({
       items={() => {
         const snapshot = editor.snapshot();
         return groups.flatMap((ids, group) =>
-          ids.map((id, index) => ({
-            action: id,
-            label: commandLabel(id, snapshot.history),
-            shortcut: shortcutText(id),
-            separatorBefore: group > 0 && index === 0,
-            disabled: !commandEnabled(id, snapshot, play),
-            onSelect: () => input.run(id, performance.now()),
-          })),
+          ids
+            .filter((id) => offered(id, snapshot))
+            .map((id, index) => ({
+              action: id,
+              label: commandLabel(id, snapshot.history),
+              shortcut: shortcutText(id),
+              separatorBefore: group > 0 && index === 0,
+              disabled: !commandEnabled(id, snapshot, play),
+              ...(id === "toggle-joins" ? { toggle: commandActive(id, snapshot) } : {}),
+              onSelect: () => input.run(id, performance.now()),
+            })),
         );
       }}
     />
@@ -89,6 +107,10 @@ export function FileMenu(props: MenuProps) {
 
 export function EditMenu(props: MenuProps) {
   return <CommandMenu label="Edit" groups={EDIT_MENU} {...props} />;
+}
+
+export function ViewMenu(props: MenuProps) {
+  return <CommandMenu label="View" groups={VIEW_MENU} {...props} />;
 }
 
 export function HelpMenu(props: MenuProps) {

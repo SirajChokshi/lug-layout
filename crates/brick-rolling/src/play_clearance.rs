@@ -205,6 +205,45 @@ impl PlayClearance {
         }
     }
 
+    pub fn regroup(&mut self, order: &[(usize, bool)]) {
+        let o = &mut self.obstacles;
+        let mut starts = Vec::with_capacity(order.len() + 1);
+        let mut local = Vec::with_capacity(o.vehicle_local.len());
+        let mut solid = Vec::with_capacity(o.vehicle_solid.len());
+        let mut rigid = Vec::with_capacity(o.vehicle_rigid.len());
+        let mut lift = Vec::with_capacity(o.vehicle_lift.len());
+        for &(v, turned) in order {
+            starts.push(solid.len());
+            let from = o.vehicle_part_start.get(v).copied().unwrap_or(0);
+            let to = o.vehicle_part_start.get(v + 1).copied().unwrap_or(from);
+            for e in from..to {
+                let mut matrix = o.vehicle_local[e];
+                let mut body = o.vehicle_rigid[e];
+                if turned {
+                    for k in (0..4).chain(8..12) {
+                        matrix[k] = -matrix[k];
+                    }
+                    body = match body {
+                        1 => 2,
+                        2 => 1,
+                        other => other,
+                    };
+                }
+                local.push(matrix);
+                solid.push(o.vehicle_solid[e]);
+                rigid.push(body);
+                lift.push(o.vehicle_lift[e]);
+            }
+        }
+        starts.push(solid.len());
+        o.vehicle_part_start = starts;
+        o.vehicle_local = local;
+        o.vehicle_solid = solid;
+        o.vehicle_rigid = rigid;
+        o.vehicle_lift = lift;
+        self.contact = None;
+    }
+
     fn pose_parts(&mut self, poses: &[f64], first: usize, vehicles: usize) -> (usize, usize) {
         let o = &self.obstacles;
         let from = o.vehicle_part_start.get(first).copied().unwrap_or(0);
@@ -225,8 +264,19 @@ impl PlayClearance {
             let base = v * VEHICLE_POSE_FLOATS;
             let start = o.vehicle_part_start.get(v).copied().unwrap_or(0);
             let last = o.vehicle_part_start.get(v + 1).copied().unwrap_or(0);
+            let mut frames: [Option<(f64, Matrix)>; 3] = [None; 3];
             for e in start..last {
-                let frame = rigid_frame(poses, base, o.vehicle_rigid[e].min(2), o.vehicle_lift[e]);
+                let rigid = o.vehicle_rigid[e].min(2);
+                let lift = o.vehicle_lift[e];
+                let cached = &mut frames[rigid];
+                let frame = match cached {
+                    Some((cached_lift, frame)) if cached_lift.to_bits() == lift.to_bits() => *frame,
+                    _ => {
+                        let frame = rigid_frame(poses, base, rigid, lift);
+                        *cached = Some((lift, frame));
+                        frame
+                    }
+                };
                 let m = compose_affine(&frame, &o.vehicle_local[e]);
                 let b = posed_bounds(&m, &o.solid_boxes[o.vehicle_solid[e]]);
                 self.matrices[e] = m;

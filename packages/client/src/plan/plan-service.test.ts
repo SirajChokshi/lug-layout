@@ -7,8 +7,9 @@ import {
   type WorldBox,
 } from "@brr/render";
 import { lduFromMm } from "@brr/math";
+import type { RealSetMatch } from "@brr/schema/bundle";
 import { Container } from "inversify";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   emptyFacts,
   FACT_FLAGS,
@@ -25,8 +26,14 @@ import {
   type RealElements,
 } from "@brr/domain";
 import { mainThreadModules } from "../client.module.ts";
+import { serveRunFramesInTests } from "../edit/run-frame-judge.test-support.ts";
 import { preloadedLayoutEngine } from "../layout/layout-engine.test-support.ts";
-import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
+import {
+  writeFullRebuild,
+  writeModelUpdates,
+  writeViewUpdate,
+  type PlanModelSource,
+} from "./plan-producer.ts";
 import { PLAN_SERVICE } from "../tokens.ts";
 import { notMadeReach, planCoverage } from "./plan-coverage.ts";
 import { buildableAsPlanned } from "./plan-verdict.ts";
@@ -219,7 +226,7 @@ it("counts raised track by the pieces the drawing reports raised, whatever the c
     viaductReported: {
       kind: "notChecked",
       notChecked: { count: 3, text: "3 raised track pieces" },
-      why: "until a train is measured",
+      why: "until the catalog's trains and the space under raised track are measured",
     },
     measured: { kind: "ok", checked: { count: 3, text: "3 raised track pieces" } },
   });
@@ -261,6 +268,75 @@ function onATable(
       .map((row) => row.id),
   };
 }
+
+it("updates every plan's Real set list when a model without issues is added, moved and deleted", () => {
+  const { plans } = planService();
+  const planIds = [4000, 4000].map((width, i) => {
+    const planId = plans.createPlan({
+      name: `Room ${i + 1}`,
+      roomWidthMm: 4000,
+      roomDepthMm: 3000,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+    plans.addTable(planId, {
+      name: "Table",
+      rect: { x: 0, z: 0, width, depth: 1000 },
+      heightMm: 750,
+    });
+    return planId;
+  });
+  const match: RealSetMatch = {
+    set: "custom",
+    inventory: null,
+    verdict: "exact",
+    matched: 1,
+    missing: [],
+    surplus: [],
+    unmapped: [],
+  };
+  plans.realSetsWith((ref) => (ref === "my-module.ldr" ? match : null));
+  const delta = new PlanDelta();
+  const initial = myModule(1, 0);
+  const moved = myModule(1, 2 * MODULE_LDU);
+  const observed: Record<string, unknown> = {};
+  const read = (stage: string) => {
+    observed[stage] = planIds.map((planId) => ({
+      sets: plans.realSets(planId),
+      issues: plans.issues(planId),
+    }));
+  };
+
+  read("before adding");
+  writeViewUpdate(delta, { added: [initial], removed: [] });
+  plans.apply(delta);
+  read("added");
+
+  delta.reset();
+  writeModelUpdates(delta, [moved], 1);
+  plans.apply(delta);
+  read("moved");
+
+  writeViewUpdate(delta, { added: [], removed: [moved] });
+  plans.apply(delta);
+  read("deleted");
+
+  const empty = { sets: [], issues: [] };
+  const atStart = {
+    sets: [{ key: { chunkKey: 1, slot: 1 }, label: "my-module.ldr at stud 0, 0", realSet: match }],
+    issues: [],
+  };
+  const afterMove = {
+    sets: [{ key: { chunkKey: 1, slot: 1 }, label: "my-module.ldr at stud 64, 0", realSet: match }],
+    issues: [],
+  };
+  expect(observed).toEqual({
+    "before adding": [empty, empty],
+    added: [atStart, atStart],
+    moved: [afterMove, afterMove],
+    deleted: [empty, empty],
+  });
+});
 
 const NO_TRACK: ReadonlySet<number> = new Set();
 
@@ -859,6 +935,29 @@ function tableRectAt(x: number) {
   return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
 }
 
+it("a plan file added to a world keeps its name unless a plan there has it, and then takes a numbered copy of it", () => {
+  const { plans } = planService();
+  const hall = {
+    name: "Club hall",
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 750,
+    footprint: { roomWidthMm: 1000, roomDepthMm: 1000, tables: [], obstacles: [] },
+  };
+
+  for (const record of [hall, hall, hall, { ...hall, name: "Station yard" }]) {
+    plans.restore(plans.addition(record).after);
+  }
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual([
+    "Club hall",
+    "Club hall (2)",
+    "Club hall (3)",
+    "Station yard",
+  ]);
+});
+
 it("a plan file reopened after a table was removed numbers each table by the number in its name, and so does a table drawn next", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
@@ -1054,5 +1153,41 @@ it("reads a plan as buildable as planned when an official set's own file is draw
       counted: 1,
       buildable: false,
     },
+  });
+});
+
+it("fits a drawn table to a user's module through the plan worker and discards an answer made before the module moved", async () => {
+  serveRunFramesInTests();
+  const { plans } = planService();
+  const { planId, tableId } = plans.drawTable({ minX: 0, minZ: 0, maxX: 1920, maxZ: 1280 });
+  const place = (minX: number): void => {
+    const delta = new PlanDelta();
+    writeFullRebuild(delta, [myModule(1, minX)], null);
+    plans.apply(delta);
+  };
+  place(0);
+  expect(plans.fittedTable(planId, tableId)).toBeNull();
+  place(640);
+  plans.fitTable(planId, tableId);
+  expect(plans.regionView(planId).tables[0]?.surface).toEqual({
+    minX: 0,
+    minZ: 0,
+    maxX: 1920,
+    maxZ: 1280,
+  });
+  await vi.waitFor(() =>
+    expect(plans.fittedTable(planId, tableId)).toEqual({
+      minX: 640,
+      minZ: 0,
+      maxX: 1280,
+      maxZ: 640,
+    }),
+  );
+  plans.fitTable(planId, tableId);
+  expect(plans.regionView(planId).tables[0]?.surface).toEqual({
+    minX: 640,
+    minZ: 0,
+    maxX: 1280,
+    maxZ: 640,
   });
 });
