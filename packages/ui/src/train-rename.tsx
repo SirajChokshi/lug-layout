@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
-import { focusedByPointer } from "./use-editor-input.ts";
+import { focusedByPointer, focusLayout } from "./use-editor-input.ts";
 
 const TRAIN_NAME_MAX_LENGTH = 40;
 
@@ -39,16 +39,20 @@ export function TrainRename({ train, name, named, disabled, onRename }: TrainRen
       </button>
     );
   }
+  const close = () => {
+    setDraft(null);
+    if (!returnFocus) focusLayout();
+  };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     onRename(open.text, event.timeStamp);
-    setDraft(null);
+    close();
   };
   const keys = (event: KeyboardEvent<HTMLFormElement>) => {
     event.stopPropagation();
     if (event.key === "Escape") {
       event.preventDefault();
-      setDraft(null);
+      close();
     }
   };
   return (
@@ -63,7 +67,7 @@ export function TrainRename({ train, name, named, disabled, onRename }: TrainRen
         onChange={(event) => setDraft({ train, text: event.currentTarget.value })}
       />
       <button type="submit">Save</button>
-      <button type="button" onClick={() => setDraft(null)}>
+      <button type="button" onClick={close}>
         Cancel
       </button>
     </form>
