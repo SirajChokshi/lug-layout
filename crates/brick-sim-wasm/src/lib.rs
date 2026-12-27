@@ -8,7 +8,7 @@ use lug_engine::rolling::gear::GEOMETRY_FIELDS;
 use lug_engine::rolling::motion::{HeldEdge, MotionError, Railway, Track, AXLES_PER_VEHICLE};
 use lug_engine::rolling::play_clearance::{Obstacles, PlayClearance};
 
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 8;
 const LIFT_FLOATS: usize = 5;
 const REFUSED: i32 = -1;
 const PATH_SHORT: i32 = -2;
@@ -27,6 +27,10 @@ const VIEW_POSES: u32 = 10;
 const VIEW_BOGIES_OFF: u32 = 11;
 const VIEW_SEPARATION: u32 = 12;
 const VIEW_VEHICLE_EDGES: u32 = 13;
+const VIEW_VEHICLE_ORDER: u32 = 14;
+const VIEW_COUPLING: u32 = 15;
+const VIEW_TRAIL: u32 = 16;
+const VIEW_TRAIN_LIMITS: u32 = 17;
 
 struct Cursor<'a> {
     ints: &'a [i32],
@@ -82,6 +86,8 @@ struct Host {
     floats: Vec<f64>,
     railway: Option<Railway>,
     held: Vec<HeldEdge>,
+    coupling: [i32; 3],
+    trail: Vec<i32>,
 }
 
 impl Host {
@@ -126,7 +132,11 @@ impl Host {
             edge_lift: c.floats(edges * LIFT_FLOATS),
             switches,
         };
-        self.railway = Some(Railway::new(track, trains, vehicles, derail));
+        let mut railway = Railway::new(track, trains, vehicles, derail);
+        railway.set_motion_plugins(
+            lug_engine::motion_plugins().expect("the motion plugins match the engine profile"),
+        );
+        self.railway = Some(railway);
     }
 
     fn place(&mut self, placements: usize) {
@@ -282,6 +292,10 @@ impl Host {
             VIEW_BOGIES_OFF => r.bogies_off.as_mut_ptr() as usize,
             VIEW_SEPARATION => r.separation.as_mut_ptr() as usize,
             VIEW_VEHICLE_EDGES => r.vehicle_edges.as_mut_ptr() as usize,
+            VIEW_VEHICLE_ORDER => r.vehicle_order.as_mut_ptr() as usize,
+            VIEW_COUPLING => self.coupling.as_mut_ptr() as usize,
+            VIEW_TRAIL => self.trail.as_mut_ptr() as usize,
+            VIEW_TRAIN_LIMITS => r.train_limits.as_mut_ptr() as usize,
             _ => 0,
         }
     }
@@ -476,4 +490,76 @@ pub extern "C" fn brr_sim_hash() -> u32 {
 #[no_mangle]
 pub extern "C" fn brr_sim_open_ends(derail: u32) {
     with(|h| h.railway().open_ends_derail = derail == 1);
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_couplers(vehicles: usize) {
+    with(|h| {
+        let ends = h.ints[..vehicles * 2].as_chunks::<2>().0.to_vec();
+        h.railway().set_couplers(ends);
+    });
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_coupling(train: usize) -> i32 {
+    with(|h| match h.railway().coupling(train) {
+        Some((other, ahead, turned)) => {
+            h.coupling = [other as i32, i32::from(ahead), i32::from(turned)];
+            other as i32
+        }
+        None => {
+            h.coupling = [REFUSED, 0, 0];
+            REFUSED
+        }
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_couple(train: usize, other: usize) -> u32 {
+    with(|h| u32::from(h.railway().couple(train, other)))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_uncouple(train: usize, cut: usize, keep_rear: u32) -> i32 {
+    with(|h| {
+        h.railway()
+            .uncouple(train, cut, keep_rear != 0)
+            .map_or(REFUSED, |added| added as i32)
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_trail(train: usize) -> usize {
+    with(|h| {
+        h.trail = h.railway().trail_edges(train);
+        h.trail.len()
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_trackside(count: usize) -> u32 {
+    with(|h| {
+        let models = h
+            .cursor()
+            .chunks::<{ lug_engine::rolling::motion_plugin::MODEL_FLOATS }>(count);
+        u32::from(h.railway().set_trackside_models(&models))
+    })
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_trackside_locations() -> usize {
+    with(|h| h.railway().trackside_locations().as_ptr() as usize)
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn brr_sim_trackside_count() -> usize {
+    with(|h| h.railway().trackside_locations().len())
 }

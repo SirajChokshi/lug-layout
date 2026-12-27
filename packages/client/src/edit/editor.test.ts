@@ -4184,6 +4184,132 @@ describe("notes", () => {
     expect(afterDelete.stationsNotice).toContain("Station 1's track piece is gone");
   }, 240_000);
 
+  it("updates station stops of trains split in Play and restores each train's stops when it is uncoupled again", async () => {
+    const sim = new InThreadSim();
+    const { editor, backend, container, frame } = await startEditor(
+      [],
+      new BundleDirectoryFetcher(),
+      [],
+      (bound) => {
+        bound
+          .rebind(MODEL_IMPORTER)
+          .toConstantValue(
+            new InThreadModelImporter(
+              bound.get(PART_BUNDLE_LOADER),
+              servedConnectors(bound.get(PART_BUNDLE_LOADER)),
+            ),
+          );
+        bound.rebind(SIM_CLIENT).toConstantValue(sim);
+      },
+    );
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [-120 * STUD, 0], [120 * STUD, 0]);
+    editor.chooseItem(null);
+    const wagons = await importUserFile(
+      editor,
+      "my-container-and-tank-wagons.ldr",
+      await myWagons(),
+    );
+    const flatbed = await importUserFile(
+      editor,
+      "my-flatbed-wagon.ldr",
+      await readFile(new URL("../../../import/test-data/my-flatbed-wagon.ldr", import.meta.url)),
+    );
+    await settledPlacer(editor, backend)(wagons, 0, 0);
+    await settledPlacer(editor, backend)(flatbed, 1300, 0);
+    editor.chooseItem(null);
+    const yard = container.get(RAIL_YARD);
+    const play = container.get(TRAIN_PLAY);
+    const stops = new Map<number, ReadonlyArray<number> | null>();
+    const command = sim.command.bind(sim);
+    vi.spyOn(sim, "command").mockImplementation((next) => {
+      if (next.kind === "trainStops") stops.set(next.train, next.stops);
+      return command(next);
+    });
+
+    await play.start();
+    await vi.waitFor(() => expect(play.snapshot().status).toBe("running"));
+    const rails = yard.rails();
+    if (!rails) throw new Error("no rails");
+    const refs = {
+      refOf: () => "",
+      refIdOf: () => null,
+      movedRef: (ref: string) => ref,
+    };
+    const starts = yard.trains().map((train) => {
+      const station = rails.stationAnchor(train.head.edge, 0, refs);
+      if (!station) throw new Error("train has no starting track");
+      return station;
+    });
+    expect(starts).toHaveLength(2);
+    const [first, second] = starts;
+    if (!first || !second) throw new Error("two trains are needed");
+    const stations = [
+      { ...first, id: 0, stopSide: "both" as const, dwellTicks: 60 },
+      { ...second, id: 1, stopSide: "both" as const, dwellTicks: 60 },
+    ];
+    const routes = [
+      { train: first.piece, stops: [0] },
+      { train: second.piece, stops: [1] },
+    ];
+    const settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await frame();
+    };
+    const active = () =>
+      play
+        .snapshot()
+        .trains.filter((train) => train.active !== false)
+        .map((train) => train.index);
+
+    play.chooseDriven(0);
+    play.uncouple(1);
+    await vi.waitFor(() => expect(active()).toHaveLength(3));
+    expect(editor.setStations(stations, routes)).toBe(true);
+    await settle();
+    expect([stops.get(0), stops.get(1), stops.get(2)]).toEqual([[0], [1], [0]]);
+
+    play.chooseDriven(0);
+    await settle();
+    play.couple();
+    await vi.waitFor(() => expect(active()).toHaveLength(2));
+
+    play.chooseDriven(0);
+    play.drive(TRAIN_SPEED_LDU_PER_S);
+    for (let tick = 0; tick < 1200; tick += 10) {
+      sim.advance(10);
+      await settle();
+      play.chooseDriven(0);
+      const driven = play.snapshot().trains.find((train) => train.index === 0);
+      if (driven?.coupleWith != null) break;
+    }
+    play.drive(0);
+    sim.advance(120);
+    await settle();
+    play.chooseDriven(0);
+    play.couple();
+    await vi.waitFor(() => expect(active()).toHaveLength(1));
+
+    play.uncouple(1);
+    await vi.waitFor(() => expect(active()).toHaveLength(2));
+    await settle();
+    const detached = active().find((index) => index !== 0);
+    if (detached === undefined) throw new Error("no detached train");
+    expect(
+      editor.setStations(
+        stations.slice(0, 2).map((station) => ({ ...station, dwellTicks: 120 })),
+        routes,
+      ),
+    ).toBe(true);
+    await settle();
+    expect({
+      driven: stops.get(0),
+      detached: stops.get(detached),
+      detachedVehicles: play.snapshot().trains[detached]?.vehicles,
+    }).toEqual({ driven: [0], detached: [1], detachedVehicles: 1 });
+    play.stop();
+  }, 240_000);
+
   it("opens a world whose stations file is of a newer version read-only, says so in one message naming that file, and leaves the file untouched", async () => {
     const { editor, backend, container } = await storingEditor(new IDBFactory());
     drawOval(editor, backend);

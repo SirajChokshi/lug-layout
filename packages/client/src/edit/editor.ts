@@ -57,6 +57,8 @@ import {
   ConsistLayout,
   consistPoseProblem,
   type AppliedEdit,
+  type PoseChange,
+  type StationsChange,
   type KernelModelAt,
   type AppliedGroupChange,
   type HistoryBinding,
@@ -168,6 +170,7 @@ import {
 } from "@brr/domain";
 import { FootprintColumns, KernelChanges } from "@brr/domain";
 import { layoutEngineMissing } from "../layout/layout-engine-missing.ts";
+import { followSignalEdits } from "../play/play-signals.ts";
 import {
   NO_RINGS,
   TRACK_OUTLINE_UNITS,
@@ -284,6 +287,7 @@ import {
   type KitLibrary,
   type LayerRecordV2,
   type LeftOutPieceV2,
+  type SignalRecordV1,
   type StationRecordV1,
   type StationRouteV1,
   type PlacementRecordV2,
@@ -1567,6 +1571,8 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   snapshot(): EditorSnapshot;
   stations(): ReadonlyArray<StationRecordV1>;
   stationRoutes(): ReadonlyArray<StationRouteV1>;
+  signals(): ReadonlyArray<SignalRecordV1>;
+  setSignals(signals: ReadonlyArray<SignalRecordV1>): boolean;
   nextStationId(): number;
   setStations(
     stations: ReadonlyArray<StationRecordV1>,
@@ -3512,6 +3518,7 @@ interface HeldLeftOut {
 const NO_LEFT_OUT: ReadonlyArray<LeftOutPieceV2> = [];
 const NO_STATIONS: ReadonlyArray<StationRecordV1> = [];
 const NO_STATION_ROUTES: ReadonlyArray<StationRouteV1> = [];
+const NO_SIGNALS: ReadonlyArray<SignalRecordV1> = [];
 const NO_INNER_GROUPS: ReadonlyArray<GroupRecordV2> = [];
 const FILE_FRAME: readonly [number, number, number] = [0, 0, 0];
 
@@ -4793,6 +4800,7 @@ export class Editor implements IEditor, IEditedWorld {
   private stationList: ReadonlyArray<StationRecordV1> = NO_STATIONS;
   private stationRouteList: ReadonlyArray<StationRouteV1> = NO_STATION_ROUTES;
   private stationNextId = 0;
+  private signalList: ReadonlyArray<SignalRecordV1> = NO_SIGNALS;
   private reportedStranded = new Set<number>();
   private unresolvedTrack: ReadonlyArray<TrackRecordV2> = [];
   private unresolvedConsists: ReadonlyArray<ConsistRecordV1> = [];
@@ -5735,6 +5743,7 @@ export class Editor implements IEditor, IEditedWorld {
     );
     this.heldSides = new HeldSides(mating);
     this.history = new EditHistory(this.world, this.consists, annotations, this.layerLocks);
+    this.history.followSignals((changes) => this.signalsAfter(changes));
     this.placed = new PlacedChunks(backend, plan, this.carriedTrack, null, modelTables.prebuilt);
     this.levels.modelLevelsFrom(() => this.raisedModelLevels());
     this.levels.onChosen(() => this.levelChosen());
@@ -15946,6 +15955,40 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
+  signals(): ReadonlyArray<SignalRecordV1> {
+    return this.signalList;
+  }
+
+  private signalsAfter(changes: ReadonlyArray<PoseChange>): StationsChange | null {
+    if (this.signalList.length === 0) return null;
+    const next = followSignalEdits(this.signalList, changes, this.catalog.refs());
+    if (next === this.signalList) return null;
+    return {
+      before: this.stationList,
+      after: this.stationList,
+      routesBefore: this.stationRouteList,
+      routesAfter: this.stationRouteList,
+      signalsBefore: this.signalList,
+      signalsAfter: next.length === 0 ? NO_SIGNALS : next,
+    };
+  }
+
+  setSignals(signals: ReadonlyArray<SignalRecordV1>): boolean {
+    if (this.state.readOnly) return false;
+    this.show(
+      this.history.editStations({
+        before: this.stationList,
+        after: this.stationList,
+        routesBefore: this.stationRouteList,
+        routesAfter: this.stationRouteList,
+        signalsBefore: this.signalList,
+        signalsAfter: signals.length === 0 ? NO_SIGNALS : [...signals],
+      }),
+      performance.now(),
+    );
+    return true;
+  }
+
   private eventEdited(change: EventChange): void {
     if (this.state.readOnly) return;
     this.show(this.history.editEvent(change), performance.now());
@@ -16124,6 +16167,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (edit.stations) {
       this.stationList = edit.stations.after;
       this.stationRouteList = edit.stations.routesAfter;
+      if (edit.stations.signalsAfter !== undefined) this.signalList = edit.stations.signalsAfter;
     }
     const trackChanged = edit.track.lift.length + edit.track.lay.length > 0;
     const documentOnly =
@@ -23600,6 +23644,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.events.event(),
       this.stationList,
       this.stationRouteList,
+      ...(this.signalList.length > 0 ? [this.signalList] : []),
     ];
     let rest: string;
     try {
@@ -23626,6 +23671,7 @@ export class Editor implements IEditor, IEditedWorld {
       stations: this.stationList,
       stationRoutes: this.stationRouteList,
       stationNextId: this.stationNextId,
+      signals: this.signalList,
     };
   }
 
@@ -24124,6 +24170,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.setLeftOut(stored.document.leftOut ?? NO_LEFT_OUT);
     this.stationList = stored.stations.length === 0 ? NO_STATIONS : stored.stations;
     this.stationNextId = stored.stationNextId;
+    this.signalList = stored.signals && stored.signals.length > 0 ? stored.signals : NO_SIGNALS;
     this.stationRouteList =
       stored.stationRoutes.length === 0 ? NO_STATION_ROUTES : stored.stationRoutes;
     this.groupTable = stored.groups;
@@ -24578,6 +24625,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.world = world;
     this.consists = new ConsistLayout();
     this.history = new EditHistory(world, this.consists, this.annotations, this.layerLocks);
+    this.history.followSignals((changes) => this.signalsAfter(changes));
     this.stepTitles = new Map();
     this.placed.addAll(
       handles.flatMap((handle) => {
