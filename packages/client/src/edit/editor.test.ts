@@ -27874,7 +27874,8 @@ it.each([
     stand: async ({ place }: ModuleTable) => {
       await place(HELD_BRICK, 480, 320);
     },
-    refusal: "Can't replace the plates under it: brick-2x4 would be left without support",
+    refusal:
+      "Can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up brick-2x4. To place this, move that model off it first",
   },
   {
     what: "a 9V straight the module wouldn't seat once the plate is lifted stands on one of them",
@@ -27883,7 +27884,7 @@ it.each([
       dragTrack(editor, backend, [320, 480], [640, 480]);
     },
     refusal:
-      "Can't replace the plates under it: Train Track 9V Straight would be left without support",
+      "Can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   },
   {
     what: "a brick stands on one of them where the module's own bricks would go",
@@ -27973,7 +27974,7 @@ it("my own capped brick held over the end of my own track-container module's tra
 }, 120_000);
 
 const MODULE_STRANDS_THE_BRICK =
-  "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace the plates under it: brick-2x4 would be left without support";
+  "my-module: overlaps 3811 Baseplate 32 × 32, Green at stud -16, -16 · can't replace 3811 Baseplate 32 × 32, Green at stud 16, 16 under it: it holds up brick-2x4. To place this, move that model off it first";
 
 it("my own module dragged onto the plates while a brick stands only on one of them, outside the module's footprint, is refused naming the brick the lift would strand, as placing it there is", async () => {
   const { editor, backend, frame, module, place } = await myModuleOverFourPlates();
@@ -28464,6 +28465,82 @@ it("says how far my own track module misses a laid end, a stud short, a plate be
       "Precise · 0° · Crosses the Train Track 9V Curved laid there · track joins at 0 of 2 ends · the end of the Train Track 9V Curved there is turned 22.5° to it, and a model turns only a quarter turn at a time",
   });
 }, 240_000);
+
+const MY_GAP_SET = moduleFile("my-gap-set.ldr", [
+  "1 16 -320 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 0 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 16 320 -8 0 1 0 0 0 1 0 0 0 1 74746.dat",
+  "1 2 -320 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 2 320 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+]);
+const GAP_SET_ROW_Z = 320;
+const GAP_SET_AWAY_Z = 1600;
+const GAP_SET_MIDDLE = 1440;
+
+it.each([
+  {
+    what: "refused",
+    laid: [
+      [0, 960],
+      [1920, 2560],
+    ],
+    refusal: expect.stringContaining(
+      "can't replace 3811 Baseplate 32 × 32, Green at stud 112, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
+    ),
+    hint: expect.stringContaining(
+      "can't replace 3811 Baseplate 32 × 32, Green at stud 112, 16 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first · track joins at 2 of 2 ends",
+    ),
+  },
+  {
+    what: "accepted",
+    laid: [],
+    refusal: null,
+    hint: expect.stringContaining("track joins at 0 of 2 ends"),
+  },
+])(
+  "dragging my own placed track set over a gap in laid track where the lift is $what says how many of its track ends join",
+  async ({ laid, refusal, hint: shown }) => {
+    const { editor, backend, frame } = await startMilsEditor();
+    const set = await importUserFile(editor, "my-gap-set.ldr", MY_GAP_SET);
+    const place = placer(editor, backend);
+    for (const z of [GAP_SET_ROW_Z, GAP_SET_AWAY_Z]) {
+      for (const x of [320, 960, 1600, 2240]) await place(BASEPLATE, x, z);
+    }
+    editor.chooseItem(TRACK_ITEM_ID);
+    for (const [from, to] of laid) {
+      dragTrack(editor, backend, [from ?? 0, GAP_SET_ROW_Z], [to ?? 0, GAP_SET_ROW_Z]);
+    }
+    editor.chooseItem(null);
+    await place(set, GAP_SET_MIDDLE, GAP_SET_AWAY_Z);
+    await queueSettled(editor);
+    editor.setPlacementMode("precise");
+    selectAt(editor, backend, GAP_SET_MIDDLE, GAP_SET_AWAY_Z);
+    backend.aim(GAP_SET_MIDDLE, GAP_SET_AWAY_Z);
+    editor.selectDragStart(0, 0, false);
+    backend.aim(GAP_SET_MIDDLE, GAP_SET_ROW_Z);
+    editor.pointerMove(0, 0);
+    editor.selectDragMove(0, 0);
+    const gesture = await settledGesture(editor, frame);
+    const placement = gesture?.kind === "move" ? gesture.placement : null;
+    const hint = shownHint(editor.snapshot()).detail;
+    editor.selectDragMove(0, 0);
+    const again = await settledGesture(editor, frame);
+    editor.selectDragEnd(0, 0, 0);
+
+    expect({
+      refusal: gesture?.kind === "move" ? gesture.refusal : undefined,
+      counts: placement && { trackEnds: placement.trackEnds, trackJoins: placement.trackJoins },
+      hint,
+      reused: again?.kind === "move" && again.placement === placement,
+    }).toEqual({
+      refusal,
+      counts: { trackEnds: 2, trackJoins: laid.length === 0 ? 0 : 2 },
+      hint: shown,
+      reused: true,
+    });
+  },
+  120_000,
+);
 
 it("my own track module chained from a laid 9V end on a row of table plates, a second copy after the first, each takes only the plate its own baseplate replaces, though the first one's end tongue reaches into the second's plate", async () => {
   const { editor, backend, frame } = await startMilsEditor();
@@ -36904,7 +36981,7 @@ it.each([
       await place(brick, 320, 160);
       return brick;
     },
-    reason: "my-seam-brick would be left without support",
+    reason: "it holds up my-seam-brick. To place this, move that model off it first",
   },
   {
     rider: "a builder's own track-set file",
@@ -36920,7 +36997,7 @@ it.each([
       await place(set, 320, 0);
       return set;
     },
-    reason: "my-track-set would be left without support",
+    reason: "it holds up my-track-set. To place this, move that model off it first",
   },
   {
     rider: "laid 9V track",
@@ -36929,7 +37006,8 @@ it.each([
       dragTrack(editor, backend, [320, -160], [320, 480]);
       return "track";
     },
-    reason: "Train Track 9V Straight would be left without support",
+    reason:
+      "it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   },
 ])(
   "a drag fill of a builder's own road plates with $rider straddling the seam between its first two tiles places three tiles and refuses the one whose lift strands it",
@@ -36952,6 +37030,281 @@ it.each([
       placed: 3,
       refused: 1,
       reason: expect.stringContaining(reason),
+    });
+  },
+  240_000,
+);
+
+it("a drag fill of my own road plates keeps supported track, names the plate supporting stranded track, and uses the general message when several plates support it", async () => {
+  const { editor, backend } = await startImportingEditor();
+  const place = placer(editor, backend);
+  const ground = await importUserFile(
+    editor,
+    "my-ground.ldr",
+    userRoadFile("my-ground.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat"]),
+  );
+  const road = await importUserFile(
+    editor,
+    "my-road.ldr",
+    userRoadFile("my-road.ldr", ["1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat"]),
+  );
+  for (const x of [160, 480, 800, 1120]) {
+    for (const z of [160, 480]) await place(ground, x, z);
+  }
+
+  const fill = async (x: number, z: number) => {
+    const depth = editor.snapshot().history.undoDepth;
+    editor.chooseItem(TRACK_ITEM_ID);
+    dragTrack(editor, backend, [x, z], [x + 320, z]);
+    const before = posesOf(editor);
+    await chosen(editor, road);
+    dragFill(editor, backend, [320, 320], [960, 320]);
+    const last = editor.snapshot().lastFill;
+    const after = posesOf(editor);
+    const result = {
+      placed: last?.placed,
+      refused: last?.refused,
+      reason: last?.reason,
+      keptGround: before
+        .filter((pose) => pose.startsWith(`${ground} `) && after.includes(pose))
+        .map((pose) => pose.slice(ground.length + 1)),
+      unsupported: editor.snapshot().track?.unsupported,
+    };
+    while (editor.snapshot().history.undoDepth > depth) editor.undo(0);
+    return result;
+  };
+
+  const supported = await fill(480, 160);
+  const stranded = await fill(480, 240);
+  selectAt(editor, backend, 800, 160);
+  editor.deleteSelection(0);
+  const shared = await fill(640, 240);
+
+  expect({ supported, stranded, shared }).toEqual({
+    supported: { placed: 2, refused: 0, reason: null, keptGround: [], unsupported: 0 },
+    stranded: {
+      placed: 1,
+      refused: 1,
+      reason:
+        "my-road: can't replace my-ground at stud 40, 8 under it: it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
+      keptGround: ["1120,160 y0", "1120,480 y0", "800,160 y0", "800,480 y0"],
+      unsupported: 0,
+    },
+    shared: {
+      placed: 1,
+      refused: 1,
+      reason:
+        "my-road: can't replace the plates under it: they hold up the Train Track 9V Straight laid there. To place this, move that track off them first",
+      keptGround: ["1120,160 y0", "1120,480 y0", "800,480 y0"],
+      unsupported: 0,
+    },
+  });
+}, 240_000);
+
+it.each([
+  {
+    rider: "laid track",
+    stand: ({ editor, backend }: FillRiderTable) => {
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [480, 240], [800, 240]);
+      return Promise.resolve();
+    },
+  },
+  {
+    rider: "a builder's own model",
+    stand: async ({ editor, backend }: FillRiderTable) => {
+      const brick = await importUserFile(
+        editor,
+        "my-tower.ldr",
+        userRoadFile("my-tower.ldr", ["1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3020.dat"]),
+      );
+      await placer(editor, backend)(brick, 640, 320);
+    },
+  },
+])(
+  "a drag fill of imported plates that would remove the support of $rider names and outlines the supporting plate until the builder moves on or cancels",
+  async ({ stand }) => {
+    const { editor, backend, container } = await startImportingEditor();
+    const input = container.get(INPUT_CONTROLLER);
+    const place = placer(editor, backend);
+    const ground = await importUserFile(
+      editor,
+      "my-ground.ldr",
+      userRoadFile("my-ground.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat"]),
+    );
+    const road = await importUserFile(
+      editor,
+      "my-road.ldr",
+      userRoadFile("my-road.ldr", ["1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat"]),
+    );
+    for (const x of [160, 480, 800, 1120]) {
+      for (const z of [160, 480]) await place(ground, x, z);
+    }
+    await stand({ editor, backend, place });
+    await chosen(editor, road);
+    const outlines = () =>
+      (backend.verdict?.blockers ?? []).map(({ minX, minZ, maxX, maxZ }) => [
+        minX,
+        minZ,
+        maxX,
+        maxZ,
+      ]);
+    const begin = () => {
+      backend.aim(320, 320);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      backend.aim(960, 320);
+      editor.pointerMove(0, 0);
+      editor.dragMove(0, 0);
+    };
+
+    begin();
+    const preview = { detail: toolHints(editor.snapshot()).detail, outlines: outlines() };
+    editor.dragEnd(0, 0, 0);
+    const released = {
+      reason: editor.snapshot().lastFill?.reason,
+      outlines: outlines(),
+    };
+    const kept = posesOf(editor)
+      .filter((pose) => pose.startsWith(`${ground} `))
+      .map((pose) => pose.slice(ground.length + 1));
+    editor.pointerMove(0, 0);
+    const stationary = outlines();
+    backend.aim(640, -320);
+    editor.pointerMove(0, 0);
+    const moved = outlines();
+    editor.undo(0);
+
+    const dismissals: ReadonlyArray<readonly [string, () => void]> = [
+      ["leave", () => editor.pointerLeave()],
+      ["cancel", () => editor.cancelGesture()],
+      ["select", () => editor.chooseItem(null)],
+      ["track", () => editor.chooseItem(TRACK_ITEM_ID)],
+      ["measure", () => editor.setMeasuring(true)],
+      [
+        "new drag",
+        () => {
+          editor.dragStart(0, 0);
+        },
+      ],
+      ["undo", () => editor.undo(0)],
+    ];
+    const dismissed: Record<string, unknown> = {};
+    for (const [name, dismiss] of dismissals) {
+      editor.setMeasuring(false);
+      await chosen(editor, road);
+      const depth = editor.snapshot().history.undoDepth;
+      begin();
+      editor.dragEnd(0, 0, 0);
+      const shown = outlines();
+      dismiss();
+      const cleared = outlines();
+      if (name !== "new drag") {
+        editor.setMeasuring(false);
+        await chosen(editor, road);
+        editor.dragStart(0, 0);
+      }
+      backend.aim(640, -320);
+      editor.pointerMove(0, 0);
+      editor.dragMove(0, 0);
+      editor.dragCancel();
+      editor.dragEnd(0, 0, 0);
+      dismissed[name] = { shown, cleared, afterCanceledDrag: outlines() };
+      while (editor.snapshot().history.undoDepth > depth) editor.undo(0);
+    }
+
+    editor.setMeasuring(false);
+    await chosen(editor, road);
+    begin();
+    editor.cancelGesture();
+    const canceledPreview = outlines();
+    editor.dragEnd(0, 0, 0);
+
+    const touchDrag = (from: readonly [number, number], to: readonly [number, number]): void => {
+      backend.aim(...from);
+      input.pointerDown(fingerOnTable(0));
+      input.pointerMove(fingerOnTable(10));
+      backend.aim(...to);
+      input.pointerMove(fingerOnTable(40));
+    };
+    const touchEnd = (cancelled = false): void => {
+      input.pointerUp(fingerOnTable(40), cancelled);
+      input.pointerLeave(true);
+    };
+    const touchActions: ReadonlyArray<readonly [string, () => void]> = [
+      [
+        "next touch drag",
+        () => {
+          touchDrag([320, -320], [640, -320]);
+        },
+      ],
+      ["escape", () => pressKey(input, "Escape")],
+      ["track", () => pressKey(input, "t")],
+      [
+        "mouse leave",
+        () => {
+          input.pointerLeave(false);
+        },
+      ],
+    ];
+    const touched: Record<string, unknown> = {};
+    for (const [name, action] of touchActions) {
+      await chosen(editor, road);
+      const depth = editor.snapshot().history.undoDepth;
+      touchDrag([320, 320], [960, 320]);
+      const dragging = outlines();
+      touchEnd();
+      const afterTouch = {
+        reason: editor.snapshot().lastFill?.reason,
+        outlines: outlines(),
+      };
+      action();
+      const cleared = outlines();
+      if (name === "next touch drag") touchEnd(true);
+      touched[name] = { dragging, afterTouch, cleared, final: outlines() };
+      while (editor.snapshot().history.undoDepth > depth) editor.undo(0);
+    }
+
+    const outlined = [[640, 0, 960, 320]];
+    expect({
+      preview,
+      released,
+      kept,
+      stationary,
+      moved,
+      dismissed,
+      canceledPreview,
+      touched,
+    }).toEqual({
+      touched: Object.fromEntries(
+        touchActions.map(([name]) => [
+          name,
+          {
+            dragging: outlined,
+            afterTouch: {
+              reason: expect.stringContaining("can't replace my-ground at stud 40, 8"),
+              outlines: outlined,
+            },
+            cleared: [],
+            final: [],
+          },
+        ]),
+      ),
+      preview: {
+        detail: expect.stringContaining("can't replace my-ground at stud 40, 8"),
+        outlines: outlined,
+      },
+      released: {
+        reason: expect.stringContaining("can't replace my-ground at stud 40, 8"),
+        outlines: outlined,
+      },
+      kept: ["1120,160 y0", "1120,480 y0", "800,160 y0", "800,480 y0"],
+      stationary: outlined,
+      moved: [],
+      dismissed: Object.fromEntries(
+        dismissals.map(([name]) => [name, { shown: outlined, cleared: [], afterCanceledDrag: [] }]),
+      ),
+      canceledPreview: [],
     });
   },
   240_000,
@@ -37007,7 +37360,9 @@ it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier ti
     near: 1,
     placed: 1,
     refused: 1,
-    reason: expect.stringContaining("my-seam-brick would be left without support"),
+    reason: expect.stringContaining(
+      "it holds up my-seam-brick. To place this, move that model off it first",
+    ),
   });
 }, 240_000);
 
@@ -58234,7 +58589,8 @@ it("my own capped 1x2 brick held turned beside my own pinned brick on a MILS mod
     nothingHangs: { lifts: ["my-pinned-brick.ldr"], refusal: null },
     brickHangs: {
       lifts: [],
-      refusal: "Can't replace the plates under it: my-technic-brick would be left without support",
+      refusal:
+        "Can't replace my-pinned-brick at stud 32, 16 under it: it holds up my-technic-brick. To place this, move that model off it first",
     },
   });
 }, 180_000);
