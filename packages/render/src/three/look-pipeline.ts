@@ -241,8 +241,11 @@ export class LookPipeline {
     let seam: Node<"float"> = float(0);
     let crease: Node<"float"> = float(0);
     let glint: Node<"float"> = float(0);
+    const onSurfaceC = (position: Node<"vec3">): Node<"bool"> =>
+      abs(dot(nC, position.sub(pC))).lessThan(zC.mul(SAME_SURFACE_PLANE_GAP_RATIO));
     for (const neighbour of NEIGHBOURS) {
-      const uvN = uvC.add(vec2(neighbour.x, neighbour.y).mul(this.texel));
+      const step = vec2(neighbour.x, neighbour.y).mul(this.texel);
+      const uvN = uvC.add(step);
       const tap = tapAt(uvN);
       const zN = tap.viewDepth;
       const idN = gbuffer.id.sample(uvN).xy;
@@ -253,9 +256,12 @@ export class LookPipeline {
       const planeGap = dot(nC, pN.sub(pC));
       const offPlane = abs(planeGap).greaterThan(zC.mul(SILHOUETTE_PLANE_GAP_RATIO));
       const neighbourBehind = zN.greaterThan(zC).and(offPlane);
-      const sameSurface = abs(planeGap).lessThan(zC.mul(SAME_SURFACE_PLANE_GAP_RATIO));
+      const sameSurface = onSurfaceC(pN);
       const detail = min(detailC, tap.detail(facingC));
-      silhouette = max(silhouette, flag(neighbourBehind).mul(detail));
+      const uvBeyond = uvN.add(step);
+      const beyond = gbuffer.depth.sample(uvBeyond).r;
+      const pinhole = onSurfaceC(getViewPosition(uvBeyond, beyond, this.projectionInverse));
+      silhouette = max(silhouette, flag(neighbourBehind.and(pinhole.not())).mul(detail));
       if (!neighbour.oneSided) continue;
       const nN = tap.normal;
       seam = max(seam, flag(idDiffers.and(sameSurface)).mul(detail));
