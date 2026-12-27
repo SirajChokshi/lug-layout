@@ -8023,6 +8023,62 @@ describe("a reopened world whose own models are still importing", () => {
     });
   }, 240_000);
 
+  it.each([
+    { change: "saved with more track laid", turns: false },
+    { change: "saved with the other train turned round", turns: true },
+  ])(
+    "keeps a train that couldn't be loaded this time in its place among the trains when the world is $change",
+    async ({ turns }) => {
+      const factory = new IDBFactory();
+      const open = (imports: Promise<void> | null) =>
+        startEditor([LOCOMOTIVE.slice(4)], new BundleDirectoryFetcher(), [], (bound) => {
+          const importer = new InThreadModelImporter(bound.get(PART_BUNDLE_LOADER));
+          bound
+            .rebind(MODEL_IMPORTER)
+            .toConstantValue(imports === null ? importer : new HeldImporter(importer, imports));
+          bound.rebind(INDEXED_DB).toConstantValue(factory);
+          bound.get(NOTICES);
+        });
+      const { editor, backend, catalog } = await open(null);
+      drawOval(editor, backend, TRACK_ITEM_ID, MOVE_OVAL_HALF_STRAIGHT_LDU);
+      await loadCatalogItem(catalog, LOCOMOTIVE);
+      const wagons = await importUserFile(editor, MY_WAGONS_FILE, await myWagons());
+      const place = placer(editor, backend);
+      await place(wagons, 0, 0);
+      await place(LOCOMOTIVE, 0, MOVE_OVAL_FAR_STRAIGHT_Z);
+      await editor.saveWorld();
+      const placed = trainLabels(editor);
+      const broken = Promise.reject(new Error("the file can't be read"));
+      broken.catch(() => undefined);
+      const { editor: without, backend: view } = await open(broken);
+      await vi.waitFor(() => expect(without.snapshot().readOnly).toBe(false), { timeout: 60_000 });
+      const loaded = trainLabels(without);
+      const unloaded = without.snapshot().unloaded.length;
+      if (turns) {
+        without.chooseItem(null);
+        view.aim(0, MOVE_OVAL_FAR_STRAIGHT_Z);
+        without.click(0, 0, 0);
+        without.rotate(0);
+      } else {
+        await chosen(without, TRACK_ITEM_ID);
+        view.aim(-400, -MOVE_OVAL_FAR_STRAIGHT_Z);
+        without.dragStart(0, 0);
+        view.aim(400, -MOVE_OVAL_FAR_STRAIGHT_Z);
+        without.dragMove(0, 0);
+        without.dragEnd(0, 0, 0);
+      }
+      await without.saveWorld();
+      const { undoDepth } = without.snapshot().history;
+      const { editor: reopened } = await open(null);
+
+      expect(placed).toEqual([MY_WAGONS_LABEL, LOCOMOTIVE_NAME]);
+      expect({ loaded, unloaded }).toEqual({ loaded: [LOCOMOTIVE_NAME], unloaded: 1 });
+      expect(undoDepth).toBe(1);
+      expect(trainLabels(reopened)).toEqual(placed);
+    },
+    240_000,
+  );
+
   it("opens a world with a ruler on one of its own models still importing, shows the ruler at once, and keeps it once the model is in", async () => {
     const factory = new IDBFactory();
     const authoring = await storingEditor(factory);
