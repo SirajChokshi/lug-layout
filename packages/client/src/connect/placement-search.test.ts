@@ -1,4 +1,3 @@
-import { BARE_TABLE } from "../layout/layout-placement-search.ts";
 import {
   partBoxes,
   AXIS_NEG_X,
@@ -826,7 +825,7 @@ describe("KernelSearchWorld", () => {
       [BASEPLATE, BRICK, PLATE, wall, BORED].map((placement) => [
         f.search.overlapOf(placement),
         f.search.holdingMates(placement),
-        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
+        (f.search.standsOnTable(placement, TABLE_Y_PLATES, null) & 1) === 1,
       ]);
     const idle = measure();
     const paused: Array<ReturnType<typeof measure>> = [];
@@ -1067,8 +1066,8 @@ describe("KernelSearchWorld", () => {
       { x: 20 * STUD_LDU, z: 0, yPlates: 1, rot: 0 },
     );
     expect(
-      [BASEPLATE, BRICK, PLATE, straddling, loose, raised, sunk].map((placement) =>
-        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
+      [BASEPLATE, BRICK, PLATE, straddling, loose, raised, sunk].map(
+        (placement) => (f.search.standsOnTable(placement, TABLE_Y_PLATES, null) & 1) === 1,
       ),
     ).toEqual([true, false, false, true, true, false, true]);
   });
