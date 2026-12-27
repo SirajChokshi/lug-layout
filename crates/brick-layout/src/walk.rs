@@ -14,7 +14,7 @@ use crate::sparse::WalkProgress;
 use crate::turn::QuarterTurn;
 use crate::units::{PLATE_LDU, PLATE_SIXTEENTHS, SIXTEENTHS_PER_LDU, STUD_LDU, STUD_SIXTEENTHS};
 use crate::volume::{turned_cell_box, PartVisit, PosedCells, VolumePose, NO_PART_INSTANCE};
-use crate::world::{HeldPart, WorldError};
+use crate::world::{Group, HeldPart, WorldError};
 
 const TURNS: i32 = 4;
 const TURN_KEYS: u64 = 3 * TURNS as u64;
@@ -648,6 +648,7 @@ pub struct Walker {
     memo: PoseMemo,
     memo_key: Option<MemoKey>,
     memo_withheld: FxHashSet<i32>,
+    memo_group: Group,
     held_region: Region,
     turned_region: Region,
     proposing: Region,
@@ -674,6 +675,7 @@ impl Default for Walker {
             memo: PoseMemo::default(),
             memo_key: None,
             memo_withheld: FxHashSet::default(),
+            memo_group: Group::default(),
             held_region: Region::NONE,
             turned_region: Region::NONE,
             proposing: Region::NONE,
@@ -745,6 +747,7 @@ impl Walker {
                 moving: aim.moving,
             },
             worlds.bodies.withheld(),
+            worlds.world.group(),
             key_count,
         );
         self.flight = Some(Flight {
@@ -885,14 +888,23 @@ impl Walker {
         self.rest_levels[usize::from(pose.turn.index()) * window.levels() as usize + level]
     }
 
-    fn prepare_memo(&mut self, key: MemoKey, withheld: &FxHashSet<i32>, count: usize) {
-        let known = self.memo_key == Some(key) && self.memo_withheld == *withheld;
+    fn prepare_memo(
+        &mut self,
+        key: MemoKey,
+        withheld: &FxHashSet<i32>,
+        group: &Group,
+        count: usize,
+    ) {
+        let known = self.memo_key == Some(key)
+            && self.memo_withheld == *withheld
+            && self.memo_group == *group;
         if known && self.memo.room_for(count) {
             return;
         }
         self.memo.reset();
         self.memo_key = Some(key);
         self.memo_withheld.clone_from(withheld);
+        self.memo_group.clone_from(group);
         self.held_region = Region::NONE;
         self.turned_region = Region::NONE;
     }

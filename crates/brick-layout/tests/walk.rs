@@ -6,7 +6,7 @@ use std::rc::Rc;
 use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
 use brick_layout::bodies::{Body, BodyWorld};
 use brick_layout::check::{
-    CheckOp, CheckQuery, CheckWorlds, Checked, Checker, Footing, Support, NO_PLACEMENT,
+    CheckOp, CheckQuery, CheckWorlds, Checked, Checker, Footing, HeldPins, Support, NO_PLACEMENT,
 };
 use brick_layout::solver::{ConnectionSolver, FamilyKind, Placed, SolverConnector};
 use brick_layout::stud_clearance::StudSolids;
@@ -17,10 +17,11 @@ use brick_layout::units::{
 use brick_layout::volume::{CellParts, LocalVolumes, VolumePose};
 use brick_layout::walk::{Aim, Budget, Chosen, Step, WalkWindow, Walker};
 use brick_layout::{
-    Block, FlatTop, Gender, LatticePose, LayoutPlugins, PartKey, PlacementId, Probes, Proposals,
-    QuarterTurn, Rest, RestFaces, World,
+    group_member, Block, Bridge, FlatTop, Gender, LatticePose, LayoutPlugin, LayoutPlugins,
+    PartKey, PlacementId, PluginRefusal, Probes, Proposals, QuarterTurn, RecordFace, Region, Rest,
+    RestFaces, World, WorldView, GROUP_FRAME, GROUP_HELD,
 };
-use brick_plugin::Registry;
+use brick_plugin::{Described, Descriptor, PluginId, Registry};
 use random::Random;
 
 const SCENES: u64 = 6_000;
@@ -181,6 +182,7 @@ struct Scene {
     dragged: Vec<Placed>,
     next_owner: i32,
     revision: u32,
+    pins: Option<HeldPins>,
 }
 
 impl Scene {
@@ -200,6 +202,7 @@ impl Scene {
             dragged: Vec::new(),
             next_owner: 0,
             revision: 0,
+            pins: None,
         };
         scene.bodies.name_item(ITEM, &[]);
         scene
@@ -322,7 +325,7 @@ impl Scene {
             table_y_plates: TABLE,
             moving: None,
             revision: self.revision,
-            pins: None,
+            pins: self.pins,
         }
     }
 
@@ -805,6 +808,64 @@ fn a_lifted_brick_snaps_back_to_where_a_search_saw_it_standing() {
     assert_eq!(back, Some(along_x(0, 3)));
     scene.put_back();
     assert_eq!(joint_near(&mut scene, &mut walker, beside, 1), None);
+}
+
+struct JoinsGroups;
+
+impl Described for JoinsGroups {
+    fn descriptor(&self) -> Descriptor {
+        Descriptor::new(PluginId::new("joins-groups"), 1)
+    }
+}
+
+impl LayoutPlugin for JoinsGroups {
+    fn load(&mut self, _: PartKey, _: &[RecordFace]) -> Result<(), PluginRefusal> {
+        Ok(())
+    }
+
+    fn unload(&mut self, _: PartKey) {}
+
+    fn bridge(&self) -> Option<&dyn Bridge> {
+        Some(self)
+    }
+}
+
+impl Bridge for JoinsGroups {
+    fn propose(&self, _: &WorldView<'_>, _: Region, _: &mut Proposals, _: &mut Probes) {}
+
+    fn count(&self, world: &WorldView<'_>, _: Region, _: &mut Probes) -> Option<u32> {
+        let held = world.held?;
+        Some(u32::from(held.pose.x == 0 && !held.carried.is_empty()))
+    }
+}
+
+#[test]
+fn a_part_searched_alone_still_finds_the_joints_of_the_group_it_is_carried_with() {
+    let mut scene = standing(brick(1), &[]);
+    let mut registry = Registry::<dyn LayoutPlugin>::new();
+    registry.add(Box::new(JoinsGroups)).unwrap();
+    scene.plugins = LayoutPlugins::new(registry.seal().unwrap());
+    scene.world.load_part(scene.held, &[]).unwrap();
+    let mut walker = Walker::default();
+    let mut carried_by = |scene: &mut Scene, placement| {
+        scene.pins = Some(HeldPins {
+            placement,
+            part: scene.held,
+            near: Region {
+                min: [0; 3],
+                max: [0; 3],
+            },
+        });
+        joint_near(scene, &mut walker, along_x(STUD_LDU, 0), 1)
+    };
+    assert_eq!(carried_by(&mut scene, PlacementId(0)), None);
+    for carried in [GROUP_FRAME, group_member(0)] {
+        scene
+            .world
+            .place(carried, scene.held, along_x(0, 0))
+            .unwrap();
+    }
+    assert_eq!(carried_by(&mut scene, GROUP_HELD), Some(along_x(0, 0)));
 }
 
 #[test]
