@@ -1,9 +1,10 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::edit_checks::{EditError, EditWorlds};
+use crate::edit_checks::{EditChecks, EditError, EditWorlds};
 use crate::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 
 const AREA_EPSILON: f64 = 1e-6;
+const TABLE_TOP: i32 = 0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CarryItem {
@@ -128,6 +129,7 @@ fn layer_contacts(worlds: &EditWorlds<'_>, layer: &CarryLayer) -> (Vec<i32>, Vec
 }
 
 pub fn carried(
+    checks: &mut EditChecks,
     worlds: &mut EditWorlds<'_>,
     candidates: &[CarryItem],
     layers: &[CarryLayer],
@@ -171,61 +173,108 @@ pub fn carried(
         supported_layers.push(under);
     }
 
-    if !connector_layers.is_empty() {
-        for &candidate in candidates {
-            let CarryItem::Model(owner) = candidate else {
-                continue;
-            };
-            if !worlds.bodies.holds(owner) {
-                continue;
+    let mut mates: FxHashMap<CarryItem, Vec<(CarryItem, bool)>> = FxHashMap::default();
+    for &candidate in candidates {
+        let CarryItem::Model(owner) = candidate else {
+            continue;
+        };
+        let placed = worlds.solver.placed_at(owner);
+        let Some(at) = placed.filter(|_| worlds.bodies.holds(owner)) else {
+            continue;
+        };
+        let mut partners: Vec<(i32, bool)> = Vec::new();
+        worlds.solver.mating(at.part, at.pose, |partner, holding| {
+            partners.push((partner, holding));
+        })?;
+        let lain_on = checks.stud_top_holders(worlds, owner);
+        let under = holders.entry(candidate).or_default();
+        under.extend(
+            lain_on
+                .iter()
+                .filter(|&&holder| worlds.bodies.holds(holder))
+                .map(|&holder| CarryItem::Model(holder)),
+        );
+        for &(partner, holding) in &partners {
+            if worlds.bodies.holds(partner) {
+                let joined = (CarryItem::Model(partner), holding);
+                mates.entry(candidate).or_default().push(joined);
             }
-            let Some(at) = worlds.solver.placed_at(owner) else {
-                continue;
-            };
-            let mut partners = Vec::new();
-            worlds
-                .solver
-                .mating(at.part, at.pose, |partner, _| partners.push(partner))?;
-            for partner in partners {
-                if let Some(indices) = connector_layers.get(&partner) {
-                    for &index in indices {
-                        if !supported_layers[index].contains(&owner) {
-                            holders
-                                .entry(candidate)
-                                .or_default()
-                                .push(CarryItem::Layer(index));
-                        }
-                    }
-                }
-            }
+        }
+        for holder in partners.iter().map(|(partner, _)| partner).chain(lain_on) {
+            under.extend(
+                connector_layers
+                    .get(holder)
+                    .into_iter()
+                    .flatten()
+                    .filter(|&&index| !supported_layers[index].contains(&owner))
+                    .map(|&index| CarryItem::Layer(index)),
+            );
         }
     }
 
-    let mut dependents: FxHashMap<CarryItem, Vec<CarryItem>> = FxHashMap::default();
+    let grounded = |item: &CarryItem| match *item {
+        CarryItem::Model(owner) => {
+            let lowest = worlds.bodies.volumes.index.lowest_of(owner);
+            lowest.is_none_or(|bottom| bottom <= TABLE_TOP)
+        }
+        CarryItem::Layer(_) | CarryItem::Free => true,
+    };
+    let mut resting: FxHashMap<CarryItem, Vec<CarryItem>> = FxHashMap::default();
+    let mut held: FxHashMap<CarryItem, Vec<CarryItem>> = FxHashMap::default();
     let mut stays: FxHashSet<CarryItem> = FxHashSet::default();
-    let mut pending = Vec::new();
+    let mut left = Vec::new();
     for &candidate in candidates {
-        for &holder in holders.get(&candidate).into_iter().flatten() {
-            if holder == candidate {
-                continue;
+        let under = holders.get(&candidate).into_iter().flatten();
+        for &holder in under.filter(|&&holder| holder != candidate) {
+            resting.entry(holder).or_default().push(candidate);
+            held.entry(holder).or_default().push(candidate);
+            if !moving.contains(&holder) {
+                left.push(candidate);
             }
-            dependents.entry(holder).or_default().push(candidate);
-            if !moving.contains(&holder) && stays.insert(candidate) {
-                pending.push(candidate);
+        }
+        for &(partner, holding) in mates.get(&candidate).into_iter().flatten() {
+            if holding {
+                held.entry(partner).or_default().push(candidate);
             }
         }
     }
-    while let Some(held) = pending.pop() {
-        for &above in dependents.get(&held).into_iter().flatten() {
-            if stays.insert(above) {
-                pending.push(above);
-            }
+    loop {
+        spread(left, &resting, &mut stays);
+        let mut goes = stays.clone();
+        let from = candidates.iter().filter(|item| !stays.contains(item));
+        spread(from.copied().filter(grounded).collect(), &held, &mut goes);
+        left = candidates
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                let mut joined = mates.get(candidate).into_iter().flatten();
+                !goes.contains(candidate)
+                    && joined.any(|(partner, _)| {
+                        partner != candidate
+                            && (!moving.contains(partner) || stays.contains(partner))
+                    })
+            })
+            .collect();
+        if left.is_empty() {
+            break;
         }
     }
     Ok(candidates
         .iter()
         .map(|candidate| u32::from(!stays.contains(candidate)))
         .collect())
+}
+
+fn spread(
+    mut from: Vec<CarryItem>,
+    along: &FxHashMap<CarryItem, Vec<CarryItem>>,
+    reached: &mut FxHashSet<CarryItem>,
+) {
+    while let Some(item) = from.pop() {
+        if reached.insert(item) {
+            from.extend(along.get(&item).into_iter().flatten());
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]

@@ -12,17 +12,17 @@ use crate::random::Random;
 pub const FULL: i32 = STUD_SIXTEENTHS;
 pub const HALF: i32 = STUD_SIXTEENTHS / 2;
 const RISE: i32 = 4 * SIXTEENTHS_PER_LDU;
-const HOLE_HEIGHT: i32 = 6 * SIXTEENTHS_PER_LDU;
+pub const HOLE_HEIGHT: i32 = 6 * SIXTEENTHS_PER_LDU;
 
-const POS_X: u8 = 0;
-const NEG_X: u8 = 1;
+pub const POS_X: u8 = 0;
+pub const NEG_X: u8 = 1;
 pub const POS_Y: u8 = 2;
 pub const NEG_Y: u8 = 3;
 
 pub const STUD: u16 = 0;
 pub const TUBE: u16 = 1;
-const PIN: u16 = 2;
-const HOLE: u16 = 3;
+pub const PIN: u16 = 2;
+pub const HOLE: u16 = 3;
 const LOW_STUD: u16 = 4;
 const AXLE_STUD: u16 = 5;
 
