@@ -73,6 +73,8 @@ function ToolButton({
   command,
   hint,
   labelled = false,
+  off,
+  onClick,
   ...button
 }: {
   readonly icon: IconName;
@@ -80,6 +82,7 @@ function ToolButton({
   readonly command: CommandId;
   readonly hint?: string;
   readonly labelled?: boolean;
+  readonly off?: boolean;
 } & Omit<ComponentProps<"button">, "children" | "title" | "type">) {
   const keys = shortcutText(command);
   const tipId = useId();
@@ -92,6 +95,8 @@ function ToolButton({
       aria-label={label}
       aria-keyshortcuts={keys}
       aria-describedby={tipId}
+      aria-disabled={off}
+      onClick={off ? undefined : onClick}
       {...button}
     >
       <Icon name={icon} />
@@ -218,7 +223,7 @@ export function PlacementToolbar({
             icon="delete"
             label="Delete"
             command="delete"
-            disabled={!commandEnabled("delete", snapshot, play)}
+            off={!commandEnabled("delete", snapshot, play)}
             onClick={(event) => editor.deleteSelection(event.timeStamp)}
           />
           <ToolButton
@@ -226,7 +231,7 @@ export function PlacementToolbar({
             label={commandLabel("undo", history)}
             command="undo"
             data-action="undo"
-            disabled={!historyCommandEnabled("undo", snapshot, play, editor)}
+            off={!historyCommandEnabled("undo", snapshot, play, editor)}
             onClick={(event) => editor.undo(event.timeStamp)}
           />
           <ToolButton
@@ -234,7 +239,7 @@ export function PlacementToolbar({
             label={commandLabel("redo", history)}
             command="redo"
             data-action="redo"
-            disabled={!historyCommandEnabled("redo", snapshot, play, editor)}
+            off={!historyCommandEnabled("redo", snapshot, play, editor)}
             onClick={(event) => editor.redo(event.timeStamp)}
           />
           <span className="toolbar-divider" />
