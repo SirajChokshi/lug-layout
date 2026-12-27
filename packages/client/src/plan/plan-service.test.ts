@@ -859,6 +859,29 @@ function tableRectAt(x: number) {
   return { minX: x, minZ: 0, maxX: x + 640, maxZ: 320 };
 }
 
+it("a plan file added to a world keeps its name unless a plan there has it, and then takes a numbered copy of it", () => {
+  const { plans } = planService();
+  const hall = {
+    name: "Club hall",
+    originChunkX: 0,
+    originChunkZ: 0,
+    maxOverhangMm: 0,
+    maxReachMm: 750,
+    footprint: { roomWidthMm: 1000, roomDepthMm: 1000, tables: [], obstacles: [] },
+  };
+
+  for (const record of [hall, hall, hall, { ...hall, name: "Station yard" }]) {
+    plans.restore(plans.addition(record).after);
+  }
+
+  expect(plans.plans().map((plan) => plan.name)).toEqual([
+    "Club hall",
+    "Club hall (2)",
+    "Club hall (3)",
+    "Station yard",
+  ]);
+});
+
 it("a plan file reopened after a table was removed numbers each table by the number in its name, and so does a table drawn next", () => {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));

@@ -80,6 +80,7 @@ import { decode, type Decoded, type Issue } from "@brr/schema/decode";
 import {
   TABLE_TYPE_ID_MAX,
   TableTypeRecordV2,
+  WORLD_NAME_MAX_LENGTH,
   type PlanRecordV2,
   type AisleSide,
 } from "@brr/schema/world";
@@ -87,6 +88,7 @@ import { SCENE_BACKEND, type ISceneBackend, type PlanOverlay, type WorldBox } fr
 import { inject, injectable } from "inversify";
 import type { ILayoutKernelInstaller } from "../layout/layout-kernel-installer.ts";
 import { LAYOUT_KERNEL_INSTALLER } from "../tokens.ts";
+import { unusedName } from "../edit/numbered-name.ts";
 import { reasonLine } from "../outcomes/reason-text.ts";
 import {
   marksOf,
@@ -1250,7 +1252,11 @@ export class PlanService implements IPlanService {
     const region: PlanRegion = withPlanIds(
       {
         id,
-        name: plan.name,
+        name: unusedName(
+          plan.name,
+          new Set(this.regions.map((existing) => existing.name)),
+          WORLD_NAME_MAX_LENGTH,
+        ),
         originChunkX: plan.originChunkX,
         originChunkZ: plan.originChunkZ,
         footprint: {
