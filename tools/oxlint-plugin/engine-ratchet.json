@@ -73,7 +73,7 @@
     "packages/domain/src/plan/seam-meetings.ts": 118,
     "packages/domain/src/plan/track-outline.ts": 349,
     "packages/domain/src/road-fit.ts": 8,
-    "packages/domain/src/road-joins.ts": 109,
+    "packages/domain/src/road-joins.ts": 106,
     "packages/domain/src/road-meeting.ts": 14,
     "packages/domain/src/solid-contact.ts": 656,
     "packages/domain/src/technic-fit.ts": 230,

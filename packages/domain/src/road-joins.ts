@@ -13,6 +13,7 @@ export interface RoadSurface {
   readonly studSixteenths: Int32Array;
   readonly road: Uint8Array;
   readonly occupied: Uint8Array;
+  readonly patches?: Float64Array;
 }
 
 export interface RoadPlacement {
@@ -63,10 +64,6 @@ interface PlacedCell {
 
 const HALF_STUD = STUD_LDU / 2;
 
-function sixteenthsOf(yLdu: number): number {
-  return yLdu * SIXTEENTHS_PER_LDU;
-}
-
 export function placedCells(placement: RoadPlacement): ReadonlyArray<PlacedCell> {
   const { surface, rot } = placement;
   if (!isRot90(rot)) throw new Error(`rotation ${rot} is not a quarter turn 0-3`);
@@ -86,7 +83,7 @@ export function placedCells(placement: RoadPlacement): ReadonlyArray<PlacedCell>
         placement: placement.id,
         centreX,
         centreZ,
-        topSixteenths: top + sixteenthsOf(placement.yLdu),
+        topSixteenths: top + placement.yLdu * SIXTEENTHS_PER_LDU,
         road: surface.road[index] ?? 0,
       });
     }
