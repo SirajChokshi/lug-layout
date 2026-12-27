@@ -1746,7 +1746,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   pendingCompletion(scope: "interaction" | "camera" | "render"): string;
   publishFrameStats(): void;
   subscribeFrameStats(listener: () => void): () => void;
-  chooseItem(id: string | null): void;
+  chooseItem(id: string | null, toggles?: boolean): void;
   followKeyboardPicks(keyboardPicks: () => boolean): void;
   keyboardPickNow(): boolean;
   putDownTrack(): void;
@@ -12491,24 +12491,28 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
-  chooseItem(id: string | null): void {
+  chooseItem(id: string | null, toggles = false): void {
     this.forgetPick();
-    const run = (): void => this.chooseItemNow(id);
+    const run = (): void => this.chooseItemNow(id, false, toggles);
     if (id !== null) this.pendingPicks.add(run);
     this.settleEdit(run);
   }
 
-  private chooseItemNow(id: string | null, restoring = false): void {
+  private chooseItemNow(id: string | null, restoring = false, toggles = false): void {
     if (this.clickQueued()) {
       const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
       const next = (): void => {
         if (id === null && restoring) this.settleEdit(() => this.chooseItemNow(null, true));
         else if (id === null) this.chooseItem(null);
-        else this.chooseItemFrom(id, fromKeyboard);
+        else this.chooseItemFrom(id, fromKeyboard, toggles);
       };
       this.followingCutoffs.set(next, this.clickCutoff());
       if (id !== null) this.pendingPicks.add(next);
       this.afterQueuedClick.push(next);
+      return;
+    }
+    if (toggles && id !== null && id === this.state.activeItem) {
+      this.chooseItemNow(null);
       return;
     }
     this.update({ lastFill: null });
@@ -12533,7 +12537,7 @@ export class Editor implements IEditor, IEditedWorld {
     return this.keyboardPicks();
   }
 
-  private chooseItemFrom(id: string, fromKeyboard: boolean): void {
+  private chooseItemFrom(id: string, fromKeyboard: boolean, toggles = false): void {
     this.forgetPick();
     this.heldFromKeyboard = fromKeyboard;
     try {
@@ -12541,7 +12545,7 @@ export class Editor implements IEditor, IEditedWorld {
         const outer = this.heldFromKeyboard;
         this.heldFromKeyboard = fromKeyboard;
         try {
-          this.chooseItemNow(id);
+          this.chooseItemNow(id, false, toggles);
         } finally {
           this.heldFromKeyboard = outer;
         }
