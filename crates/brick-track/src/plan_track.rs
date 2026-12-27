@@ -163,6 +163,15 @@ fn clipped(a: &ExactRect, b: &ExactRect) -> ExactRect {
     }
 }
 
+fn scaled(rect: &ExactRect, by: &BigInt) -> ExactRect {
+    ExactRect {
+        min_x: &rect.min_x * by,
+        min_z: &rect.min_z * by,
+        max_x: &rect.max_x * by,
+        max_z: &rect.max_z * by,
+    }
+}
+
 fn larger(a: &BigInt, b: &BigInt) -> BigInt {
     if a >= b {
         a.clone()
@@ -599,12 +608,7 @@ impl<'a> Posed<'a> {
             return false;
         }
         let unit = BigInt::from(self.outline.units_per_ldu);
-        let rect = ExactRect {
-            min_x: &ldu_rect.min_x * &unit,
-            min_z: &ldu_rect.min_z * &unit,
-            max_x: &ldu_rect.max_x * &unit,
-            max_z: &ldu_rect.max_z * &unit,
-        };
+        let rect = scaled(ldu_rect, &unit);
         let edges = &self.outline.edges;
         for edge in edges {
             if self.edge_meets(edge.from, edge.to, &rect) {
@@ -664,6 +668,105 @@ impl<'a> Posed<'a> {
                 continue;
             }
             let side = self.orient(edge.from, edge.to, &probe.x, &probe.z);
+            if b_above && side == Ordering::Greater {
+                winding += i64::from(edge.weight);
+            } else if a_above && side == Ordering::Less {
+                winding -= i64::from(edge.weight);
+            }
+        }
+        winding != 0
+    }
+
+    fn passes(&self, clip: &ExactRect, disks: &Disks) -> bool {
+        if disks.x.is_empty() {
+            return self.meets(clip);
+        }
+        let unit = BigInt::from(self.outline.units_per_ldu);
+        let outline_clip = scaled(clip, &unit);
+        let sides = sides(clip);
+        let bisectors = disks.bisectors();
+        let holders = self.holders(disks, &unit);
+        self.outline.edges.iter().any(|edge| {
+            holders[edge.from] & holders[edge.to] == 0
+                && self.edge_meets(edge.from, edge.to, &outline_clip)
+                && self.edge_passes(edge.from, edge.to, &sides, &bisectors, disks)
+        }) || !peaks_hold(clip, disks, &mut |x, z, over| {
+            disks.covered(x, z, over) || !self.surrounds(x, z, over, clip)
+        })
+    }
+
+    fn holders(&self, disks: &Disks, unit: &BigInt) -> Vec<u64> {
+        let radius = approximate(&(&disks.r2 * unit * unit)).sqrt();
+        let centres: Vec<[f64; 2]> = disks
+            .x
+            .iter()
+            .zip(&disks.z)
+            .take(64)
+            .map(|(x, z)| [approximate(&(x * unit)), approximate(&(z * unit))])
+            .collect();
+        self.vertices
+            .iter()
+            .map(|vertex| {
+                centres.iter().enumerate().fold(0, |held, (k, &centre)| {
+                    let inside = beyond_in_floats(vertex, centre, radius) == Some(false);
+                    held | u64::from(inside) << k
+                })
+            })
+            .collect()
+    }
+
+    fn edge_passes(
+        &self,
+        from: usize,
+        to: usize,
+        sides: &[Line],
+        bisectors: &[Line],
+        disks: &Disks,
+    ) -> bool {
+        let over = wide_plane(BigInt::from(self.outline.units_per_ldu), BigInt::from(0));
+        let [a, b] = [from, to].map(|vertex| Spot {
+            at: self.vertices[vertex].exact.clone(),
+            over: over.clone(),
+        });
+        let crossings: Vec<Spot> = sides
+            .iter()
+            .chain(bisectors)
+            .filter_map(|line| line.crossing(&a, &b))
+            .collect();
+        [a, b].iter().chain(&crossings).any(|spot| {
+            sides
+                .iter()
+                .all(|side| real_sign(&side.past(spot)) != Ordering::Less)
+                && disks.miss(spot)
+        })
+    }
+
+    fn surrounds(&self, x: &BigInt, z: &BigInt, over: &BigInt, clip: &ExactRect) -> bool {
+        let unit = BigInt::from(self.outline.units_per_ldu);
+        let point = wide_plane(x * &unit, z * &unit);
+        let at_max_x = *x == &clip.max_x * over;
+        let at_max_z = *z == &clip.max_z * over;
+        let flipped = |side: Ordering, flip: bool| if flip { side.reverse() } else { side };
+        let offsets: Vec<Field> = self
+            .vertices
+            .iter()
+            .map(|vertex| wide_subtract(&wide_scale(&vertex.exact, over), &point))
+            .collect();
+        let above = |offset: &Field| match imaginary_sign(offset) {
+            Ordering::Equal => at_max_z,
+            side => side == Ordering::Greater,
+        };
+        let mut winding: i64 = 0;
+        for edge in &self.outline.edges {
+            let (a, b) = (&offsets[edge.from], &offsets[edge.to]);
+            let (a_above, b_above) = (above(a), above(b));
+            if a_above == b_above {
+                continue;
+            }
+            let along = wide_subtract(b, a);
+            let side = imaginary_sign(&wide_multiply(&wide_conjugate(a), b))
+                .then_with(|| flipped(real_sign(&along), at_max_z))
+                .then_with(|| flipped(imaginary_sign(&along), !at_max_x));
             if b_above && side == Ordering::Greater {
                 winding += i64::from(edge.weight);
             } else if a_above && side == Ordering::Less {
@@ -935,6 +1038,63 @@ fn normal_to(heading: i64, along: Axis) -> bool {
     heading == across || heading == across + HALF_ORDER
 }
 
+struct Spot {
+    at: Field,
+    over: Field,
+}
+
+struct Line {
+    inward: Field,
+    twice_at: BigInt,
+}
+
+impl Line {
+    fn new(x: BigInt, z: BigInt, twice_at: BigInt) -> Line {
+        Line {
+            inward: wide_plane(x, z),
+            twice_at,
+        }
+    }
+
+    fn past(&self, spot: &Spot) -> Field {
+        let along = wide_multiply(&wide_conjugate(&self.inward), &spot.at);
+        wide_subtract(
+            &wide_add(&along, &wide_conjugate(&along)),
+            &wide_scale(&spot.over, &self.twice_at),
+        )
+    }
+
+    fn crossing(&self, a: &Spot, b: &Spot) -> Option<Spot> {
+        let (past_a, past_b) = (self.past(a), self.past(b));
+        let (behind, past_behind, ahead, past_ahead) =
+            match real_sign(&past_a).cmp(&real_sign(&past_b)) {
+                Ordering::Equal => return None,
+                Ordering::Less => (a, past_a, b, past_b),
+                Ordering::Greater => (b, past_b, a, past_a),
+            };
+        let between = |of_behind: &Field, of_ahead: &Field| {
+            wide_subtract(
+                &wide_multiply(&past_ahead, of_behind),
+                &wide_multiply(&past_behind, of_ahead),
+            )
+        };
+        Some(Spot {
+            at: between(&behind.at, &ahead.at),
+            over: between(&behind.over, &ahead.over),
+        })
+    }
+}
+
+fn sides(rect: &ExactRect) -> [Line; 4] {
+    let whole = |value: i32| BigInt::from(value);
+    [
+        Line::new(whole(1), whole(0), 2 * &rect.min_x),
+        Line::new(whole(-1), whole(0), -2 * &rect.max_x),
+        Line::new(whole(0), whole(1), 2 * &rect.min_z),
+        Line::new(whole(0), whole(-1), -2 * &rect.max_z),
+    ]
+}
+
 struct Disks {
     x: Vec<BigInt>,
     z: Vec<BigInt>,
@@ -950,6 +1110,27 @@ impl Disks {
             &dx * &dx + &dz * &dz <= limit
         })
     }
+
+    fn miss(&self, spot: &Spot) -> bool {
+        let limit = wide_scale(&wide_multiply(&spot.over, &spot.over), &self.r2);
+        self.x.iter().zip(&self.z).all(|(x, z)| {
+            let centre = wide_multiply(&wide_plane(x.clone(), z.clone()), &spot.over);
+            let gap = wide_subtract(&spot.at, &centre);
+            let squared = wide_multiply(&wide_conjugate(&gap), &gap);
+            real_sign(&wide_subtract(&squared, &limit)) == Ordering::Greater
+        })
+    }
+
+    fn bisectors(&self) -> Vec<Line> {
+        let centres: Vec<(&BigInt, &BigInt)> = self.x.iter().zip(&self.z).collect();
+        let squared = |(x, z): (&BigInt, &BigInt)| x * x + z * z;
+        centres
+            .iter()
+            .enumerate()
+            .flat_map(|(k, &from)| centres[k + 1..].iter().map(move |&to| (from, to)))
+            .map(|(from, to)| Line::new(to.0 - from.0, to.1 - from.1, squared(to) - squared(from)))
+            .collect()
+    }
 }
 
 fn in_range(low: &BigInt, high: &BigInt, num: &BigInt, den: &BigInt) -> bool {
@@ -964,7 +1145,9 @@ fn oriented(num: BigInt, den: BigInt) -> (BigInt, BigInt) {
     }
 }
 
-fn bisectors_covered(rect: &ExactRect, disks: &Disks) -> bool {
+type Peak<'a> = &'a mut dyn FnMut(&BigInt, &BigInt, &BigInt) -> bool;
+
+fn bisectors_hold(rect: &ExactRect, disks: &Disks, holds: Peak<'_>) -> bool {
     let count = disks.x.len();
     let two = BigInt::from(2);
     for i in 0..count {
@@ -975,7 +1158,7 @@ fn bisectors_covered(rect: &ExactRect, disks: &Disks) -> bool {
                 for edge in [&rect.min_x, &rect.max_x] {
                     let (num, den) = oriented(&rhs - &two * edge * (xj - xi), &two * (zj - zi));
                     if in_range(&rect.min_z, &rect.max_z, &num, &den)
-                        && !disks.covered(&(edge * &den), &num, &den)
+                        && !holds(&(edge * &den), &num, &den)
                     {
                         return false;
                     }
@@ -985,7 +1168,7 @@ fn bisectors_covered(rect: &ExactRect, disks: &Disks) -> bool {
                 for edge in [&rect.min_z, &rect.max_z] {
                     let (num, den) = oriented(&rhs - &two * edge * (zj - zi), &two * (xj - xi));
                     if in_range(&rect.min_x, &rect.max_x, &num, &den)
-                        && !disks.covered(&num, &(edge * &den), &den)
+                        && !holds(&num, &(edge * &den), &den)
                     {
                         return false;
                     }
@@ -996,7 +1179,7 @@ fn bisectors_covered(rect: &ExactRect, disks: &Disks) -> bool {
     true
 }
 
-fn circumcentres_covered(rect: &ExactRect, disks: &Disks) -> bool {
+fn circumcentres_hold(rect: &ExactRect, disks: &Disks, holds: Peak<'_>) -> bool {
     let count = disks.x.len();
     let two = BigInt::from(2);
     for a in 0..count {
@@ -1021,7 +1204,7 @@ fn circumcentres_covered(rect: &ExactRect, disks: &Disks) -> bool {
                 };
                 let inside = in_range(&rect.min_x, &rect.max_x, &ux, &d)
                     && in_range(&rect.min_z, &rect.max_z, &uz, &d);
-                if inside && !disks.covered(&ux, &uz, &d) {
+                if inside && !holds(&ux, &uz, &d) {
                     return false;
                 }
             }
@@ -1030,13 +1213,31 @@ fn circumcentres_covered(rect: &ExactRect, disks: &Disks) -> bool {
     true
 }
 
+fn corners_hold(rect: &ExactRect, holds: Peak<'_>) -> bool {
+    let one = BigInt::from(1);
+    for x in [&rect.min_x, &rect.max_x] {
+        for z in [&rect.min_z, &rect.max_z] {
+            if !holds(x, z, &one) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn peaks_hold(rect: &ExactRect, disks: &Disks, holds: Peak<'_>) -> bool {
+    corners_hold(rect, holds)
+        && bisectors_hold(rect, disks, holds)
+        && circumcentres_hold(rect, disks, holds)
+}
+
 fn squared_gap(low: &BigInt, high: &BigInt, at: &BigInt) -> BigInt {
     let gap = larger(&(low - at), &(at - high));
     let gap = larger(&gap, &BigInt::from(0));
     &gap * &gap
 }
 
-fn disks_cover(rect: &ExactRect, centres: &[(BigInt, BigInt)], radius: &BigInt) -> bool {
+fn disks_near(rect: &ExactRect, centres: &[(BigInt, BigInt)], radius: &BigInt) -> Disks {
     let r2 = radius * radius;
     let mut disks = Disks {
         x: Vec::new(),
@@ -1052,18 +1253,11 @@ fn disks_cover(rect: &ExactRect, centres: &[(BigInt, BigInt)], radius: &BigInt) 
         disks.x.push(cx.clone());
         disks.z.push(cz.clone());
     }
-    if disks.x.is_empty() {
-        return false;
-    }
-    let one = BigInt::from(1);
-    for x in [&rect.min_x, &rect.max_x] {
-        for z in [&rect.min_z, &rect.max_z] {
-            if !disks.covered(x, z, &one) {
-                return false;
-            }
-        }
-    }
-    bisectors_covered(rect, &disks) && circumcentres_covered(rect, &disks)
+    disks
+}
+
+fn disks_cover(rect: &ExactRect, disks: &Disks) -> bool {
+    !disks.x.is_empty() && peaks_hold(rect, disks, &mut |x, z, over| disks.covered(x, z, over))
 }
 
 struct ReachArea {
@@ -1398,7 +1592,11 @@ impl<'a> Prepared<'a> {
                 exact.tables.iter().any(|table| {
                     overlaps(table, piece) && {
                         let clip = clipped(piece, table);
-                        has_area(&clip) && !disks_cover(&clip, &reach.centres, &reach.radius)
+                        has_area(&clip)
+                            && !disks_cover(
+                                &clip,
+                                &disks_near(&clip, &reach.centres, &reach.radius),
+                            )
                     }
                 })
             })
@@ -1467,28 +1665,10 @@ impl<'a> Prepared<'a> {
 
     fn beyond_disk(&self, point: &Placed, k: usize, unit: &BigInt, unit_f: f64) -> bool {
         let floats = self.reach_floats();
-        let [cx, cz] = floats.centres[k].map(|value| value * unit_f);
+        let centre = floats.centres[k].map(|value| value * unit_f);
         let radius = floats.radius * unit_f;
-        let gap = |value: f64, error: f64, goal: f64| {
-            (
-                (value - goal).abs(),
-                error + ROUNDING * goal.abs() * 4.0 + ROUNDING * (value.abs() + goal.abs()),
-            )
-        };
-        let (dx, ex) = gap(point.x, point.x_error, cx);
-        let (dz, ez) = gap(point.z, point.z_error, cz);
-        let radius_error = ROUNDING * radius.abs() * 4.0;
-        let low_x = (dx - ex).max(0.0);
-        let low_z = (dz - ez).max(0.0);
-        let near = (low_x * low_x + low_z * low_z) * (1.0 - ROUNDING);
-        let far = ((dx + ex) * (dx + ex) + (dz + ez) * (dz + ez)) * (1.0 + ROUNDING);
-        let low_radius = (radius - radius_error).max(0.0);
-        let high_radius = radius + radius_error;
-        if near > high_radius * high_radius * (1.0 + ROUNDING) {
-            return true;
-        }
-        if far <= low_radius * low_radius * (1.0 - ROUNDING) {
-            return false;
+        if let Some(beyond) = beyond_in_floats(point, centre, radius) {
+            return beyond;
         }
         let reach = self.exact_reach();
         let (centre_x, centre_z) = &reach.centres[k];
@@ -1518,13 +1698,40 @@ impl<'a> Prepared<'a> {
                 exact.tables.iter().any(|table| {
                     overlaps(table, piece) && {
                         let clip = clipped(piece, table);
-                        has_area(&clip)
-                            && !disks_cover(&clip, &reach.centres, &reach.radius)
-                            && built.get_or_init(&mut posed).meets(&clip)
+                        has_area(&clip) && {
+                            let disks = disks_near(&clip, &reach.centres, &reach.radius);
+                            !disks_cover(&clip, &disks)
+                                && built.get_or_init(&mut posed).passes(&clip, &disks)
+                        }
                     }
                 })
             })
     }
+}
+
+fn beyond_in_floats(point: &Placed, [cx, cz]: [f64; 2], radius: f64) -> Option<bool> {
+    let gap = |value: f64, error: f64, goal: f64| {
+        (
+            (value - goal).abs(),
+            error + ROUNDING * goal.abs() * 4.0 + ROUNDING * (value.abs() + goal.abs()),
+        )
+    };
+    let (dx, ex) = gap(point.x, point.x_error, cx);
+    let (dz, ez) = gap(point.z, point.z_error, cz);
+    let radius_error = ROUNDING * radius.abs() * 4.0;
+    let low_x = (dx - ex).max(0.0);
+    let low_z = (dz - ez).max(0.0);
+    let near = (low_x * low_x + low_z * low_z) * (1.0 - ROUNDING);
+    let far = ((dx + ex) * (dx + ex) + (dz + ez) * (dz + ez)) * (1.0 + ROUNDING);
+    let low_radius = (radius - radius_error).max(0.0);
+    let high_radius = radius + radius_error;
+    if near > high_radius * high_radius * (1.0 + ROUNDING) {
+        return Some(true);
+    }
+    if far <= low_radius * low_radius * (1.0 - ROUNDING) {
+        return Some(false);
+    }
+    None
 }
 
 struct ReachFloats {
@@ -2738,8 +2945,106 @@ mod tests {
         while 9 * &radius * &radius < nine_squared {
             radius += 1;
         }
-        assert!(disks_cover(&area, &centres, &radius));
-        assert!(!disks_cover(&area, &centres, &(&radius - 1)));
+        let covered = |radius: &BigInt| disks_cover(&area, &disks_near(&area, &centres, radius));
+        assert!(covered(&radius));
+        assert!(!covered(&(&radius - 1)));
+    }
+
+    fn table_past_an_aisle(table: Rect, limit_ldu: f64) -> PlanRegion {
+        PlanRegion {
+            room: rect(0.0, 0.0, 7400.0, 6400.0),
+            walls: vec![rect(0.0, 0.0, 7400.0, 6400.0)],
+            tables: vec![table],
+            obstacles: Vec::new(),
+            seams: Vec::new(),
+            overhang_ldu: 0.0,
+            reach: Some(Reach {
+                limit_ldu,
+                free: vec![Edge {
+                    along: Axis::Z,
+                    line: 1000.0,
+                    from: 0.0,
+                    to: 2560.0,
+                }],
+            }),
+        }
+    }
+
+    #[test]
+    fn a_straight_past_the_end_of_an_aisle_is_beyond_reach_only_when_a_corner_of_it_is() {
+        let outline = straight(320, 60, 0);
+        let limit = 1875.0;
+        let region = table_past_an_aisle(rect(1000.0, 0.0, 7400.0, 6400.0), limit);
+        let farthest = |[x, z]: [i64; 2]| {
+            let angle = -std::f64::consts::FRAC_PI_4;
+            let (cos, sin) = (libm::cos(angle), libm::sin(angle));
+            outline
+                .points
+                .iter()
+                .map(|&[along, across]| {
+                    let [along, across] = [along, across].map(|v| v as f64 / UNIT as f64);
+                    let dx = (x * 20) as f64 + along * cos - across * sin - 1000.0;
+                    let dz = (z * 20) as f64 + along * sin + across * cos - 2560.0;
+                    libm::sqrt(dx * dx + dz * dz)
+                })
+                .fold(0.0, f64::max)
+        };
+        for (studs, beyond) in [([102, 191], false), ([106, 199], false), ([107, 200], true)] {
+            assert_eq!(farthest(studs) > limit, beyond, "{studs:?}");
+            let findings = laid_piece_findings(&region, &outline, &at(studs[0], studs[1], 14));
+            assert_eq!(findings & OUT_OF_REACH != 0, beyond, "{studs:?}");
+        }
+    }
+
+    #[test]
+    fn a_straight_between_two_aisles_is_beyond_reach_when_only_the_middle_of_a_side_is() {
+        let outline = straight(320, 60, 0);
+        let between = [2000.0, 4000.0];
+        let ends = [0.0, 6000.0];
+        let farthest_corner = outline
+            .points
+            .iter()
+            .map(|&[along, across]| {
+                let angle = 3.0 * std::f64::consts::FRAC_PI_8;
+                let (cos, sin) = (libm::cos(angle), libm::sin(angle));
+                let [along, across] = [along, across].map(|v| v as f64 / UNIT as f64);
+                let x = 2540.0 + along * cos - across * sin - 1000.0;
+                let z = 2980.0 + along * sin + across * cos;
+                between
+                    .iter()
+                    .map(|end| libm::hypot(x, z - end))
+                    .fold(f64::INFINITY, f64::min)
+            })
+            .fold(0.0, f64::max);
+        for (limit, beyond) in [(1875.0, true), (1899.0, false)] {
+            assert!(farthest_corner < limit, "{farthest_corner}");
+            let mut region = table_past_an_aisle(rect(1000.0, 0.0, 7400.0, 6400.0), limit);
+            region.reach = Some(Reach {
+                limit_ldu: limit,
+                free: std::iter::zip(ends, between)
+                    .map(|(end, near)| Edge {
+                        along: Axis::Z,
+                        line: 1000.0,
+                        from: near.min(end),
+                        to: near.max(end),
+                    })
+                    .collect(),
+            });
+            let findings = laid_piece_findings(&region, &outline, &at(127, 149, 3));
+            assert_eq!(findings & OUT_OF_REACH != 0, beyond, "limit {limit}");
+        }
+    }
+
+    #[test]
+    fn a_straight_filling_a_table_corner_is_beyond_reach_when_only_that_corner_is() {
+        let outline = straight(320, 60, 0);
+        let mut piece = at(94, 198, 0);
+        piece.bounds = rect(1880.0, 3900.0, 2200.0, 4020.0);
+        for (limit, beyond) in [(1889.0, true), (1890.0, false)] {
+            let region = table_past_an_aisle(rect(1000.0, 0.0, 2200.0, 4020.0), limit);
+            let findings = laid_piece_findings(&region, &outline, &piece);
+            assert_eq!(findings & OUT_OF_REACH != 0, beyond, "limit {limit}");
+        }
     }
 
     struct Random(u64);
