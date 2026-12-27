@@ -1613,6 +1613,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   }
 
   private addLevelParts(batch: PlanBatch): void {
+    const alphas = this.source.colorAlphas();
     const meshes = this.levelParts.meshes(
       batch.parts.values(),
       batch.originX,
@@ -1620,6 +1621,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       (part) => this.source.partMesh(part),
       (page, n) => this.laidGlyphSlot(page.shape[n] ?? 0, page.colorIndex[n] ?? 0) === null,
       (page, n) => this.partPaint(page, n),
+      (page, n) => alphas[page.colorIndex[n] ?? 0] ?? OPAQUE_ALPHA,
       [SPRITE_RENDER_ORDER, LOWER_DIMMED_RENDER_ORDER, DIMMED_RENDER_ORDER],
     );
     for (const mesh of meshes) batch.group.add(mesh);

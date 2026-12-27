@@ -1157,6 +1157,34 @@ describe("the plan scene", () => {
     expect(chosen).toBeLessThan(upper);
   });
 
+  it("with a level chosen, draws a see-through part at its colour's opacity and after the solid ones, so what stands under it shows", () => {
+    const backend = new ThreeSceneBackend();
+    backend.setPalette({
+      ...palette(),
+      colors: plasticColors(
+        Uint8Array.of(0xc9, 0x1a, 0x09, 0x00, 0x55, 0xbf),
+        Uint8Array.of(255, CLEAR_ALPHA),
+      ),
+    });
+    backend.setChunk(7, {
+      ...chunkWithStuds(0, []),
+      count: 2,
+      partIndex: Uint16Array.of(CARRIAGE_PART, CARRIAGE_PART),
+      colorIndex: Uint16Array.of(BLUE_PALETTE_INDEX, RED_PALETTE_INDEX),
+      matrices: Float32Array.from([...raisedTo(0), ...raisedTo(0)]),
+    });
+    backend.plan.setLevelBand(0, 72);
+    backend.plan.prepare(planScale(1, 1));
+    const drawn = meshesOf(backend)
+      .filter((mesh) => mesh instanceof InstancedMesh)
+      .toSorted((a, b) => a.renderOrder - b.renderOrder);
+
+    expect(
+      drawn.map(({ material }) => (Array.isArray(material) ? null : material.opacity)),
+    ).toEqual([1, CLEAR_ALPHA / 255]);
+    expect(new Set(drawn.map((mesh) => mesh.renderOrder)).size).toBe(2);
+  });
+
   it("hides the studs of a laid part no model owns until that part's mesh arrives", () => {
     const backend = backendWithPalette();
     backend["renderer"] = {} as unknown as WebGPURenderer;
