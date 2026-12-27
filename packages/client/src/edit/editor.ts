@@ -10783,9 +10783,7 @@ export class Editor implements IEditor, IEditedWorld {
       saved.drag = drag;
       if (this.afterQueuedClick.length > 0) {
         this.afterQueuedClick.push(() => {
-          const current = this.saveActionInput();
-          for (const field of ACTION_CURSOR_FIELDS) copyActionField(current, saved, field);
-          for (const field of ACTION_CURSOR_ARRAYS) current[field].set(saved[field]);
+          const current = this.currentToolsAt(saved);
           current.drag = saved.drag;
           this.actionInputs.set(execute, current);
           if (this.queuedEdits.length > 0) this.queuedEdits.push(execute);
@@ -13103,6 +13101,13 @@ export class Editor implements IEditor, IEditedWorld {
     return saved;
   }
 
+  private currentToolsAt(cursor: ActionInput): ActionInput {
+    const current = this.saveActionInput();
+    for (const field of ACTION_CURSOR_FIELDS) copyActionField(current, cursor, field);
+    for (const field of ACTION_CURSOR_ARRAYS) current[field].set(cursor[field]);
+    return current;
+  }
+
   private writeActionCursor(input: ActionInput): void {
     this.pointerNdcX = input.pointerNdcX;
     this.pointerNdcY = input.pointerNdcY;
@@ -13197,7 +13202,7 @@ export class Editor implements IEditor, IEditedWorld {
       savedItem !== null &&
       currentItem !== null &&
       (input.pendingItem !== null || savedItem !== currentItem) &&
-      (savedItem === currentItem || this.continuesTippedModel(savedItem, currentItem))
+      this.tippedModelSource(savedItem) === this.tippedModelSource(currentItem)
     ) {
       input.active = this.active;
       input.activeRefId = this.activeRefId;
@@ -17510,8 +17515,9 @@ export class Editor implements IEditor, IEditedWorld {
           this.replayingInput = replaying;
         }
       };
-      this.actionInputs.set(run, input);
-      if (!this.editSettled(run)) this.queueAction(run, input);
+      const current = this.currentToolsAt(input);
+      this.actionInputs.set(run, current);
+      if (!this.editSettled(run)) this.queueAction(run, current);
     });
   }
 
