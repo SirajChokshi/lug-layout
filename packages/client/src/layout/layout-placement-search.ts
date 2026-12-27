@@ -78,6 +78,10 @@ export interface IPlacementSearch {
   step(ticket: number, budget: number): SearchStep;
   cancel(): void;
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void;
+  ahead(run: () => void): void;
+  aheadFull(): boolean;
+  evaluateAhead(model: ModelConnectors, pose: LatticePose): boolean;
+  checkAhead(body: PlacementBody, pose: LatticePose, tableYPlates: number): boolean;
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number>;
   restingOnInto(
     volumes: CellVolumes,
@@ -508,6 +512,24 @@ export class LayoutPlacementSearch implements IPlacementSearch {
   evaluate(model: ModelConnectors, pose: LatticePose, out: MateReport): void {
     this.posed(this.modelId(model), pose);
     this.link.ask(LAYOUT_ASK.evaluate).mates(out, this.link.mainShape);
+  }
+
+  ahead(run: () => void): void {
+    this.link.ahead(run);
+  }
+
+  aheadFull(): boolean {
+    return this.link.aheadFull;
+  }
+
+  evaluateAhead(model: ModelConnectors, pose: LatticePose): boolean {
+    this.posed(this.modelId(model), pose);
+    return this.link.askAhead(LAYOUT_ASK.evaluate);
+  }
+
+  checkAhead(body: PlacementBody, pose: LatticePose, tableYPlates: number): boolean {
+    this.posed(this.bodyId(body), pose).push(tableYPlates);
+    return this.link.askAhead(LAYOUT_ASK.check);
   }
 
   restingOn(volumes: CellVolumes, pose: LatticePose, moving: number | null): ReadonlyArray<number> {

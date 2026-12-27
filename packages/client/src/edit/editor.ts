@@ -26196,10 +26196,31 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private readonly evaluateLeftAhead = (): void => {
+    const held = this.leftHeld;
+    const targets = this.leftTargets;
+    if (held === null || targets === null) return;
+    for (let index = 0; index < held.models.length; index++) {
+      const member = held.models[index];
+      const target = targets[index];
+      if (!member?.model || !target) continue;
+      const standing = member.model.handle;
+      if (samePose(target, standing)) continue;
+      const { model } = this.connectedOf(member.placeable);
+      if (
+        !this.search.evaluateAhead(model, standing) ||
+        !this.search.evaluateAhead(model, target)
+      ) {
+        return;
+      }
+    }
+  };
+
   private readonly countLeftOfWithdrawn = (): void => {
     const held = this.leftHeld;
     const targets = this.leftTargets;
     if (held === null || targets === null) return;
+    if (held.models.length > 1) this.search.ahead(this.evaluateLeftAhead);
     for (let index = 0; index < held.models.length; index++) {
       const member = held.models[index];
       const target = targets[index];
@@ -27311,7 +27332,149 @@ export class Editor implements IEditor, IEditedWorld {
     return true;
   }
 
+  private aheadCheck: ModelCheck | null = null;
+  private aheadPoses: ReadonlyArray<PlacementPose> | null = null;
+  private aheadOrder: Int32Array | null = null;
+  private aheadReady = new Uint8Array(0);
+  private readonly aheadRoads: (RoadOverlap | null)[] = [];
+  private readonly aheadTracks: (TrackBlock | null)[] = [];
+  private aheadCount = 0;
+  private aheadStart = 0;
+
+  private readonly checkMembersAhead = (): void => {
+    const check = this.aheadCheck;
+    const poses = this.aheadPoses;
+    const order = this.aheadOrder;
+    if (check === null || poses === null || order === null) return;
+    const members = check.models;
+    for (let ranked = 0; ranked < poses.length; ranked++) {
+      const index = order[ranked] ?? 0;
+      const pose = poses[index];
+      const member = members[index];
+      if (!pose || !member) continue;
+      if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) return;
+      if (
+        !this.search.checkAhead(this.connectedOf(member.placeable), pose, RESTS_ON_TABLE_Y_PLATES)
+      ) {
+        return;
+      }
+    }
+  };
+
+  private readonly tracksAhead = (): void => {
+    const check = this.aheadCheck;
+    const poses = this.aheadPoses;
+    const order = this.aheadOrder;
+    if (check === null || poses === null || order === null) return;
+    let pending = false;
+    for (let ranked = this.aheadStart; ranked < poses.length; ranked++) {
+      this.aheadReady[ranked] = (this.aheadReady[ranked] ?? 0) & ~5;
+      const index = order[ranked] ?? 0;
+      const pose = poses[index];
+      const member = check.models[index];
+      if (!pose || !member) continue;
+      if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) return;
+      try {
+        this.heldShapesWait = false;
+        const track = this.trackPlacementReason(
+          member.placeable,
+          pose,
+          check.exempt,
+          check.trackSkip,
+        );
+        this.aheadTracks[ranked] = track;
+        this.aheadReady[ranked] =
+          (this.aheadReady[ranked] ?? 0) | 1 | (this.heldShapesWait ? 4 : 0);
+      } catch (error) {
+        if (!isLayoutPending(error)) throw error;
+        pending = true;
+      }
+    }
+    if (pending) throw LAYOUT_PENDING;
+  };
+
+  private readonly roadsAhead = (): void => {
+    const check = this.aheadCheck;
+    const poses = this.aheadPoses;
+    const order = this.aheadOrder;
+    if (check === null || poses === null || order === null) return;
+    for (let ranked = this.aheadStart; ranked < poses.length; ranked++) {
+      const index = order[ranked] ?? 0;
+      const pose = poses[index];
+      const member = check.models[index];
+      if (!pose || !member) continue;
+      if (!isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)) return;
+      if (this.state.snapRoads && member.placeable.road) {
+        try {
+          this.aheadRoads[ranked] = this.roadOverlap(member.placeable, check.placedRoads, pose);
+          this.aheadReady[ranked] = (this.aheadReady[ranked] ?? 0) | 2;
+        } catch (error) {
+          if (!isLayoutPending(error)) throw error;
+        }
+      }
+      if (this.search.aheadFull()) return;
+    }
+  };
+
+  private prefetchMembers(
+    run: () => void,
+    check: ModelCheck,
+    poses: ReadonlyArray<PlacementPose>,
+    order: Int32Array,
+  ): void {
+    this.aheadCheck = check;
+    this.aheadPoses = poses;
+    this.aheadOrder = order;
+    try {
+      this.search.ahead(run);
+    } finally {
+      this.aheadCheck = null;
+      this.aheadPoses = null;
+    }
+  }
+
+  private prefetchGroupTracks(
+    start: number,
+    check: ModelCheck,
+    poses: ReadonlyArray<PlacementPose>,
+    order: Int32Array,
+  ): void {
+    const shapesWaited = this.heldShapesWait;
+    this.aheadCheck = check;
+    this.aheadPoses = poses;
+    this.aheadOrder = order;
+    this.aheadStart = start;
+    try {
+      this.layoutLink.trackEngine().withBatchedBlockers(this.tracksAhead);
+    } catch (error) {
+      for (let k = start; k < poses.length; k++) {
+        this.aheadReady[k] = (this.aheadReady[k] ?? 0) & ~5;
+      }
+      throw error;
+    } finally {
+      this.heldShapesWait = shapesWaited;
+      this.aheadCheck = null;
+      this.aheadPoses = null;
+    }
+  }
+
   private modelRefusal(
+    check: ModelCheck,
+    poses: ReadonlyArray<PlacementPose>,
+    held: ReadonlySet<number> = NO_COMPONENTS,
+  ): RefusedClick | null {
+    if (poses.length <= 1) return this.modelRefusalNow(check, poses, held);
+    try {
+      return this.modelRefusalNow(check, poses, held);
+    } finally {
+      this.aheadReady.fill(0, 0, this.aheadCount);
+      this.aheadRoads.length = 0;
+      this.aheadTracks.length = 0;
+      this.aheadCount = 0;
+    }
+  }
+
+  private modelRefusalNow(
     check: ModelCheck,
     poses: ReadonlyArray<PlacementPose>,
     held: ReadonlySet<number> = NO_COMPONENTS,
@@ -27321,6 +27484,12 @@ export class Editor implements IEditor, IEditedWorld {
     components.begin(members.length);
     for (const component of held) components.support(component);
     const order = this.memberRanking.rank(poses, members);
+    if (poses.length > 1) {
+      if (this.aheadReady.length < poses.length) this.aheadReady = new Uint8Array(poses.length);
+      this.aheadCount = poses.length;
+      this.prefetchMembers(this.checkMembersAhead, check, poses, order);
+    }
+    let tracksChecked = false;
     for (let ranked = 0; ranked < poses.length; ranked++) {
       const index = order[ranked] ?? 0;
       const pose = poses[index];
@@ -27348,12 +27517,52 @@ export class Editor implements IEditor, IEditedWorld {
       if (choice.accepted) components.support(component);
       const low = components.lowestOf(component);
       components.offerLowest(component, index, yPlates, poses[low]?.yPlates ?? yPlates);
-      const track = this.trackPlacementReason(placeable, pose, exempt, skip);
+      let track: TrackBlock | null;
+      let road: RoadOverlap | null;
+      if (
+        poses.length > 1 &&
+        !tracksChecked &&
+        this.layoutLink.deferred &&
+        this.trackWorld.drawing() !== null
+      ) {
+        tracksChecked = true;
+        try {
+          this.prefetchGroupTracks(ranked, check, poses, order);
+        } catch (error) {
+          if (isLayoutPending(error)) {
+            this.aheadStart = ranked;
+            this.prefetchMembers(this.roadsAhead, check, poses, order);
+            throw error;
+          }
+        }
+      }
+      const ready =
+        poses.length > 1 && ranked < this.aheadCount ? (this.aheadReady[ranked] ?? 0) : 0;
+      if ((ready & 1) !== 0) {
+        track = this.aheadTracks[ranked] ?? null;
+        if ((ready & 4) !== 0) this.heldShapesWait = true;
+        if (track !== null) track = this.trackPlacementReason(placeable, pose, exempt, skip);
+      } else {
+        track = this.trackPlacementReason(placeable, pose, exempt, skip);
+      }
+      try {
+        road =
+          track !== null
+            ? null
+            : (ready & 2) !== 0
+              ? (this.aheadRoads[ranked] ?? null)
+              : this.roadOverlap(placeable, placedRoads, pose);
+      } catch (error) {
+        if (isLayoutPending(error) && ranked + 1 < poses.length) {
+          this.aheadStart = ranked + 1;
+          this.prefetchMembers(this.roadsAhead, check, poses, order);
+        }
+        throw error;
+      }
       if (track !== null) {
         const cause = this.unjudgedTrackReason(track) ?? track;
         return this.refusedFor(placeable.id, pose, cause, NO_ROAD_CELLS, placeable.label);
       }
-      const road = this.roadOverlap(placeable, placedRoads, pose);
       if (road) {
         return this.refusedFor(placeable.id, pose, road.reason, road.counts, placeable.label);
       }

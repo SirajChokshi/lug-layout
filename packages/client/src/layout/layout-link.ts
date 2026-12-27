@@ -2820,7 +2820,42 @@ export class LayoutLink {
     return this.requestWords;
   }
 
+  ahead(run: () => void): void {
+    if (!this.asynchronous || this.holding) return;
+    this.holding = true;
+    this.askingAhead = true;
+    try {
+      run();
+    } catch {
+      return;
+    } finally {
+      this.askingAhead = false;
+      this.release();
+    }
+  }
+
+  askAhead(op: LayoutAskOp): boolean {
+    const slot = this.askSlot(op);
+    if (slot === null) return false;
+    slot.used = ++this.uses;
+    return true;
+  }
+
+  get aheadFull(): boolean {
+    return this.owedReplies >= FLIGHTS / 2;
+  }
+
+  private askingAhead = false;
+
   ask(op: LayoutAskOp): LayoutCursor {
+    const slot = this.askSlot(op);
+    if (slot === null || !slot.answered) throw LAYOUT_PENDING;
+    if (slot.error !== null) throw slot.error;
+    slot.used = ++this.uses;
+    return slot.read(this.answerCursor);
+  }
+
+  private askSlot(op: LayoutAskOp): AnswerSlot | null {
     const endpoint = this.loaded();
     const words = this.requestWords;
     const generation = this.generationOf(op);
@@ -2837,6 +2872,7 @@ export class LayoutLink {
       const hash = hashOf(op, words.words, words.count);
       slot = this.find(op, generation, generationB, hash, words.words, words.count);
       if (slot === null) {
+        if (this.askingAhead && this.owedReplies >= FLIGHTS / 2) return null;
         this.flushFacts(endpoint);
         if (this.owedReplies === 0 && !this.passing) this.beginBatch();
         slot = this.claim(op, generation, generationB, hash, words.words, words.count);
@@ -2852,10 +2888,7 @@ export class LayoutLink {
       if (previous !== null) previous.following = slot;
     }
     this.lastAsked = slot;
-    if (!slot.answered) throw LAYOUT_PENDING;
-    if (slot.error !== null) throw slot.error;
-    slot.used = ++this.uses;
-    return slot.read(this.answerCursor);
+    return slot;
   }
 
   private find(

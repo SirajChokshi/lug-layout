@@ -1034,3 +1034,104 @@ it("reads each of 700 model builds without asking again when the world changes b
   expect(read()).toEqual(numbers);
   expect(asked).toEqual(numbers);
 });
+
+it("sends independent questions ahead in one batch and limits how many wait for the worker", async () => {
+  const posted = { count: 0 };
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts(posted));
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: worker.start,
+      layoutDrive: worker.drive,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const link = container.get(LAYOUT_LINK);
+  const laid = container.get(LAID_TRACK);
+  const ask = (studs: number) => laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, studs);
+  try {
+    ask(1);
+  } catch (error) {
+    if (!isLayoutPending(error)) throw error;
+  }
+  await link.idle();
+  expect(link.deferred).toBe(true);
+
+  const ahead = (studs: number): boolean => {
+    const words = link.request();
+    for (const pose of [AT_ORIGIN, TURNED_AWAY]) {
+      for (const value of pose.position) words.push(Number(value));
+      words.push(pose.heading);
+    }
+    words.push(studs);
+    return link.askAhead(LAYOUT_ASK.trackFitMiss);
+  };
+
+  const before = posted.count;
+  let queued = 0;
+  link.ahead(() => {
+    for (let studs = 2; studs <= 601; studs++) {
+      if (!ahead(studs)) break;
+      queued++;
+    }
+  });
+  expect(queued).toBe(512);
+  expect(posted.count - before).toBe(1);
+  await link.idle();
+
+  const kernel = await layoutKernelForTests();
+  const answered = posted.count;
+  for (let studs = 2; studs < 2 + queued; studs++) {
+    expect(ask(studs)).toEqual(kernel.trackFitMiss(AT_ORIGIN, TURNED_AWAY, studs));
+  }
+  expect(posted.count).toBe(answered);
+
+  for (const studs of [700, 701]) {
+    link.ahead(() => {
+      ahead(studs);
+    });
+    await link.idle();
+  }
+
+  const wordsFor = (studs: number): number[] => {
+    const words: number[] = [];
+    for (const pose of [AT_ORIGIN, TURNED_AWAY]) {
+      for (const value of pose.position) words.push(Number(value));
+      words.push(pose.heading);
+    }
+    words.push(studs);
+    return words;
+  };
+  const setOf = (studs: number): number => {
+    let hash = Math.imul(0x811c9dc5 ^ LAYOUT_ASK.trackFitMiss, 0x01000193);
+    for (const value of wordsFor(studs)) {
+      hash = Math.imul(hash ^ (value | 0), 0x01000193);
+      hash = Math.imul(hash ^ ((value * 65_536) | 0), 0x01000193);
+    }
+    return (hash & 0x3fffffff) % 2048;
+  };
+  const collisions: number[] = [];
+  for (let studs = 1000; collisions.length < 4; studs++) {
+    if (setOf(studs) === setOf(2)) collisions.push(studs);
+  }
+  link.ahead(() => {
+    expect(ahead(2)).toBe(true);
+    for (const studs of collisions) expect(ahead(studs)).toBe(true);
+  });
+  await link.idle();
+  const retained = posted.count;
+  expect(ask(2)).toEqual(kernel.trackFitMiss(AT_ORIGIN, TURNED_AWAY, 2));
+  expect(posted.count).toBe(retained);
+
+  link.ahead(() => {
+    for (let studs = 2 + queued; studs <= 601; studs++) expect(ahead(studs)).toBe(true);
+  });
+  expect(posted.count - retained).toBe(1);
+  await link.idle();
+  for (let studs = 2 + queued; studs <= 601; studs++) {
+    expect(ask(studs)).toEqual(kernel.trackFitMiss(AT_ORIGIN, TURNED_AWAY, studs));
+  }
+});
