@@ -10783,9 +10783,7 @@ export class Editor implements IEditor, IEditedWorld {
       saved.drag = drag;
       if (this.afterQueuedClick.length > 0) {
         this.afterQueuedClick.push(() => {
-          const current = this.saveActionInput();
-          for (const field of ACTION_CURSOR_FIELDS) copyActionField(current, saved, field);
-          for (const field of ACTION_CURSOR_ARRAYS) current[field].set(saved[field]);
+          const current = this.currentToolsAt(saved);
           current.drag = saved.drag;
           this.actionInputs.set(execute, current);
           if (this.queuedEdits.length > 0) this.queuedEdits.push(execute);
@@ -13101,6 +13099,13 @@ export class Editor implements IEditor, IEditedWorld {
     if (input) saved.copy(input);
     else this.readActionInput(saved);
     return saved;
+  }
+
+  private currentToolsAt(cursor: ActionInput): ActionInput {
+    const current = this.saveActionInput();
+    for (const field of ACTION_CURSOR_FIELDS) copyActionField(current, cursor, field);
+    for (const field of ACTION_CURSOR_ARRAYS) current[field].set(cursor[field]);
+    return current;
   }
 
   private writeActionCursor(input: ActionInput): void {
@@ -16321,7 +16326,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.replayClick(queued);
       this.settleQueuedClick();
     };
-    if (queued.input) this.actionInputs.set(run, queued.input);
+    if (queued.input) this.actionInputs.set(run, this.currentToolsAt(queued.input));
     this.settleEdit(run);
   }
 
@@ -17510,8 +17515,9 @@ export class Editor implements IEditor, IEditedWorld {
           this.replayingInput = replaying;
         }
       };
-      this.actionInputs.set(run, input);
-      if (!this.editSettled(run)) this.queueAction(run, input);
+      const current = this.currentToolsAt(input);
+      this.actionInputs.set(run, current);
+      if (!this.editSettled(run)) this.queueAction(run, current);
     });
   }
 
