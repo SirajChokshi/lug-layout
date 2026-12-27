@@ -25,6 +25,9 @@ export const SUBJECT = {
   studioLine: "lug:studio-line",
   modelLine: "lug:model-line",
   table: "lug:table",
+  room: "lug:room",
+  obstacle: "lug:obstacle",
+  aisle: "lug:aisle",
   plan: "lug:plan",
 } as const;
 

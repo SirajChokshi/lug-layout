@@ -123,21 +123,60 @@ function tableCountChange(change: PlanChange): PlanEditOutcome | null {
     );
     removed.push(...region.footprint.tables.filter((table) => !kept.has(table)));
   }
+  return countChange(added.map(tableSubject), removed.map(tableSubject));
+}
+
+function countChange(
+  added: ReadonlyArray<Subject>,
+  removed: ReadonlyArray<Subject>,
+): PlanEditOutcome | null {
   if (added.length > 0 && removed.length === 0) {
     return {
       action: { name: "Add", done: "Added" },
-      changes: added.map((table) => ({ kind: "added", subject: tableSubject(table) })),
+      changes: added.map((subject) => ({ kind: "added", subject })),
       reasons: [],
     };
   }
   if (removed.length > 0 && added.length === 0) {
     return {
       action: { name: "Remove", done: "Removed" },
-      changes: removed.map((table) => ({ kind: "removed", subject: tableSubject(table) })),
+      changes: removed.map((subject) => ({ kind: "removed", subject })),
       reasons: [],
     };
   }
   return null;
+}
+
+function venueSubjects({ footprint }: PlanRegion): Subject[] {
+  const { rooms, obstacles, aisles } = footprint;
+  return [
+    ...rooms.map(({ id, name }) => ({ kind: SUBJECT.room, id, name })),
+    ...obstacles.map(({ id, name }) => ({ kind: SUBJECT.obstacle, id, name })),
+    ...aisles.map(({ id, name }) => ({ kind: SUBJECT.aisle, id, name })),
+  ];
+}
+
+function notNamedIn(subjects: ReadonlyArray<Subject>, others: ReadonlyArray<Subject>): Subject[] {
+  const unmatched = [...others];
+  return subjects.filter(({ kind, name }) => {
+    const at = unmatched.findIndex((other) => other.kind === kind && other.name === name);
+    if (at >= 0) unmatched.splice(at, 1);
+    return at < 0;
+  });
+}
+
+function venueCountChange(change: PlanChange): PlanEditOutcome | null {
+  const added: Subject[] = [];
+  const removed: Subject[] = [];
+  for (const after of change.after.regions) {
+    const before = change.before.regions.find((region) => region.id === after.id);
+    if (!before) continue;
+    const was = venueSubjects(before);
+    const now = venueSubjects(after);
+    added.push(...notNamedIn(now, was));
+    removed.push(...notNamedIn(was, now));
+  }
+  return countChange(added, removed);
 }
 
 export function planEditOutcome(
@@ -145,7 +184,7 @@ export function planEditOutcome(
   boxes: ReadonlyArray<PlanBox>,
 ): PlanEditOutcome | null {
   const changed = changedTables(change);
-  if (changed.length === 0) return tableCountChange(change);
+  if (changed.length === 0) return tableCountChange(change) ?? venueCountChange(change);
   const surfacesAfter = surfacesOf(change.after.regions);
   const leftOff = boxes.filter(
     (box) =>
