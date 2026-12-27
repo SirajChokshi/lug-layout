@@ -85,7 +85,7 @@ import {
   type PoolWheelset,
   type TrackPartReport,
 } from "./import-track.ts";
-import type { RecordStats } from "./verified-files.ts";
+import { sha256Hex, type RecordStats } from "./verified-files.ts";
 import {
   importedPierCourses,
   libraryPartReference,
@@ -889,7 +889,6 @@ export class CompiledWheelsets {
 }
 
 export class ModelImportEngine {
-  private modelTrackSerial = 0;
   constructor(
     private readonly compiler: BrickCompiler,
     private readonly mirror: LdrawMirror,
@@ -1237,10 +1236,11 @@ export class ModelImportEngine {
     const inputs = job.track;
     if (inputs === null || model.instanceCount === 0) return [];
     if (!holdsLooseRail(inputs, custom, track, model)) return [];
-    this.modelTrackSerial += 1;
-    const name = `brr-model-track-${this.modelTrackSerial}`;
+    const instances = importedInstances(model, custom, seat);
+    const digest = await sha256Hex(new TextEncoder().encode(instances));
+    const name = `brr-model-track-${digest}`;
     const modelPath = `parts/${name}${PART_EXTENSION}`;
-    library.files.set(modelPath, importedInstances(model, custom, seat));
+    library.files.set(modelPath, instances);
     const query = {
       op: "import-pieces" as const,
       parts: [name],
