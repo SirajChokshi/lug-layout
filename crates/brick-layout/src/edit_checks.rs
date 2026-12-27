@@ -479,7 +479,7 @@ impl EditChecks {
         Ok(seen.holding)
     }
 
-    fn stud_top_holders(&mut self, worlds: &EditWorlds<'_>, owner: i32) {
+    pub(crate) fn stud_top_holders(&mut self, worlds: &EditWorlds<'_>, owner: i32) -> &[i32] {
         self.stud_holders.clear();
         if let (Some(volumes), Some((surface, pose))) = (
             worlds.bodies.local_volumes(owner),
@@ -492,6 +492,7 @@ impl EditChecks {
                 &mut self.stud_holders,
             );
         }
+        &self.stud_holders
     }
 
     pub fn support(
