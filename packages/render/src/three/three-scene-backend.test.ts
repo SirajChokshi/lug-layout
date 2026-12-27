@@ -3242,6 +3242,41 @@ it("draws a chunk's new tier into the shadow map on the first frame the view res
   });
 });
 
+it("waits for the view to rest before it draws a parked car's new level into the shadow map, but draws a running car's with the moving shadows at once", () => {
+  const shadowed = shadowedBackend([]);
+  const { backend } = shadowed;
+  backend.setFarStuds([]);
+  const vehicles: Map<number, { body: { tier: number } }> = backend["vehicles"];
+  const drawNext = vi.spyOn<StillShadowNode, "drawNext">(backend["sunShadow"], "drawNext");
+  const frame = () => {
+    drawNext.mockClear();
+    const redrawn = shadowMapRedrawn(shadowed);
+    const [stillAgain = false] = drawNext.mock.lastCall ?? [];
+    return redrawn ? { stillAgain } : null;
+  };
+  const frameFrom = (eyeHeight: number) => {
+    const before = vehicles.get(0)?.body.tier;
+    showView(backend, 320, eyeHeight, 321, 320, 0, 320);
+    const changedLevel = vehicles.get(0)?.body.tier !== before;
+    return { changedLevel, drawn: frame() };
+  };
+  backend.setVehicle(0, chunkOf(0));
+  backend.setVehiclePose(0, 320, 0, 320, 0);
+  frameFrom(NEAR_EYE_HEIGHT_LDU);
+  backend.setChunk(1, chunkOf(0));
+  frame();
+  backend.deleteChunk(1);
+  frame();
+
+  const parked = [frameFrom(MID_EYE_HEIGHT_LDU), frame()];
+  backend.setVehiclePose(0, 321, 0, 320, 0);
+  frame();
+  const running = [frameFrom(NEAR_EYE_HEIGHT_LDU), frame()];
+
+  expect(parked).toEqual([{ changedLevel: true, drawn: null }, { stillAgain: true }]);
+  expect(running).toEqual([{ changedLevel: true, drawn: { stillAgain: false } }, null]);
+});
+
 interface PlacedPart {
   readonly originX: number;
   readonly originZ: number;

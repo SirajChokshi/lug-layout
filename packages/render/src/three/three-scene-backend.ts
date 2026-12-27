@@ -3608,11 +3608,12 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
   }
 
   private applyVehicleTier(record: VehicleRecord): void {
-    const { body } = record;
+    const { body, group } = record;
     this.measureVehicleStudPitch(record);
     const tier = Math.min(this.tierOf(body), TIER_MID);
     const studs = this.studsShownAt(body);
-    const retiered = tier !== body.tier;
+    const left = body.tier;
+    const retiered = tier !== left;
     if (!retiered && studs === body.studsShown) return;
     this.changed = true;
     if (retiered && body.needsRebuild) {
@@ -3621,7 +3622,8 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     }
     body.applyTier(tier, studs);
     if (!retiered) return;
-    this.staleShadows();
+    if (group.moves) this.movingShadowsStale = true;
+    else this.staleTierShadows(left);
     this.mergeOnceRested(body);
     this.retryOutOfRoom(body.merging);
   }
