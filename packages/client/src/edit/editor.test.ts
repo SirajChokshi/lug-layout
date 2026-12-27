@@ -334,6 +334,7 @@ import {
   VIEW_PREFERENCES_STORE,
   WORLD_SESSION,
 } from "../tokens.ts";
+import { PosedPlaceable } from "../trains/part-clash.ts";
 import { trainLabel } from "../trains/rail-yard.ts";
 import { CONTRIBUTOR_COLORS } from "../contributors/contributor-roster.ts";
 import { TWO_CHUNKS_SQUARE, type GroundView, type ITableGround } from "../ground/table-ground.ts";
@@ -58168,6 +58169,75 @@ it("checks the loose parts of a builder's own train against models and other tra
   editor.rotate(0);
   expect(editor.snapshot().selectionRefusal).toContain("would run into");
   expect(yard.seatOf(joined)).toBe(beforeTurn);
+}, 180_000);
+
+it("works out where a moved group's parts stand for no model while no train stands, and beside a standing train only for the model whose box meets it, which is refused for cutting through the train", async () => {
+  const { editor, backend, frame, catalog } = await startImportingEditor(undefined, [
+    LOCOMOTIVE.slice(4),
+  ]);
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, 0], [64 * STUD, 0]);
+  dragTrack(editor, backend, [-64 * STUD, SECOND_RUN_Z], [64 * STUD, SECOND_RUN_Z]);
+  editor.chooseItem(null);
+  await loadCatalogItem(catalog, LOCOMOTIVE);
+  const low = await importUserFile(editor, "my-low-tunnel.ldr", tunnelFile("my-low-tunnel.ldr", 3));
+  const place = settledPlacer(editor, backend);
+  await heldAlongTrack(editor, backend, frame, low, 0, SECOND_RUN_Z);
+  editor.click(0, 0, 0);
+  const bricks = Array.from({ length: 6 }, (_, k): Ground => [
+    (k - 3) * 8 * STUD,
+    SECOND_RUN_Z + 24 * STUD,
+  ]);
+  const brick = await importUserFile(
+    editor,
+    "my-brick.ldr",
+    userRoadFile("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+  );
+  for (const [x, z] of bricks) await place(brick, x, z);
+  const takeGroup = () => {
+    editor.chooseItem(null);
+    for (const at of [[0, SECOND_RUN_Z] as const, ...bricks]) toggleAt(editor, backend, at);
+    backend.aim(0, SECOND_RUN_Z);
+    editor.pointerMove(0, 0);
+    return editor.selectDragStart(0, 0, false);
+  };
+  const posed = vi.spyOn(PosedPlaceable.prototype, "place");
+  const dragged = async (z: number) => {
+    posed.mockClear();
+    const gesture = await settledDragTo(editor, backend, frame, 0, z);
+    return {
+      models: gesture?.kind === "move" ? gesture.models : 0,
+      refusal: gesture?.kind === "move" ? gesture.refusal : null,
+      posed: [...new Set(posed.mock.calls.map(([placeable]) => placeable.label))],
+    };
+  };
+  const drop = () => {
+    editor.cancelGesture();
+    editor.selectDragEnd(0, 0, 0);
+  };
+
+  takeGroup();
+  const withoutTrain = await dragged(0);
+  drop();
+  await place(LOCOMOTIVE, 0, 0);
+  const trains = editor.snapshot().trains.length;
+  await heldAlongTrack(editor, backend, frame, low, 0);
+  takeGroup();
+  await dragged(SECOND_RUN_Z + STUD);
+  const awayFromTrain = await dragged(SECOND_RUN_Z);
+  const overTrain = await dragged(0);
+  drop();
+
+  expect({ withoutTrain, trains, awayFromTrain, overTrain }).toEqual({
+    withoutTrain: { models: 7, refusal: null, posed: [] },
+    trains: 1,
+    awayFromTrain: { models: 7, refusal: null, posed: [] },
+    overTrain: {
+      models: 7,
+      refusal: `my-low-tunnel: cuts through ${LOCOMOTIVE_NAME} standing there`,
+      posed: ["my-low-tunnel.ldr"],
+    },
+  });
 }, 180_000);
 
 const MIDDLE_PLATES = 6;
