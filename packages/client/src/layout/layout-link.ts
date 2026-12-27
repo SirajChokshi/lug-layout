@@ -228,7 +228,13 @@ function stagedHash(value: unknown, seed = 2166136261): number {
   if (ArrayBuffer.isView(value)) {
     const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
     hash = Math.imul(hash ^ bytes.length, 16777619);
-    for (let i = 0; i < bytes.length; i++) hash = Math.imul(hash ^ (bytes[i] ?? 0), 16777619);
+    let i = 0;
+    if (value.byteOffset % 4 === 0) {
+      const words = new Uint32Array(value.buffer, value.byteOffset, value.byteLength >>> 2);
+      for (let w = 0; w < words.length; w++) hash = Math.imul(hash ^ (words[w] ?? 0), 16777619);
+      i = words.length * 4;
+    }
+    for (; i < bytes.length; i++) hash = Math.imul(hash ^ (bytes[i] ?? 0), 16777619);
     return hash >>> 0;
   }
   if (value !== null && typeof value === "object") {
@@ -251,7 +257,15 @@ function sameStaged(a: unknown, b: unknown): boolean {
     if (a.constructor !== b.constructor || a.byteLength !== b.byteLength) return false;
     const x = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
     const y = new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
-    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+    let i = 0;
+    if (a.byteOffset % 4 === 0 && b.byteOffset % 4 === 0) {
+      const count = a.byteLength >>> 2;
+      const xw = new Uint32Array(a.buffer, a.byteOffset, count);
+      const yw = new Uint32Array(b.buffer, b.byteOffset, count);
+      for (let w = 0; w < count; w++) if (xw[w] !== yw[w]) return false;
+      i = count * 4;
+    }
+    for (; i < x.length; i++) if (x[i] !== y[i]) return false;
     return true;
   }
   const keys = Object.keys(a);
@@ -456,11 +470,22 @@ function connectorKey(model: KernelConnectorModel): string {
   ].join(";");
 }
 
+const KEY_CHUNK = 8192;
+
+function binaryKey(value: Uint32Array | Float64Array): string {
+  const pairs = new Uint16Array(value.buffer, value.byteOffset, value.byteLength / 2);
+  let text = `${value.byteLength}:`;
+  for (let i = 0; i < pairs.length; i += KEY_CHUNK) {
+    text += Reflect.apply(String.fromCharCode, null, pairs.subarray(i, i + KEY_CHUNK));
+  }
+  return text;
+}
+
 function stagedKey(staged: StagedModelTable): string {
   const jobs = (staged.jobs ?? [])
     .map(
       (job) =>
-        `${job.op},${job.a},${job.b},${job.c},${job.words.join(",")},${job.floats.join(",")}`,
+        `${job.op},${job.a},${job.b},${job.c},${binaryKey(job.words)},${binaryKey(job.floats)}`,
     )
     .join("|");
   return [
@@ -468,8 +493,8 @@ function stagedKey(staged: StagedModelTable): string {
     staged.faces,
     staged.instances,
     staged.submodels,
-    staged.words.join(","),
-    staged.floats.join(","),
+    binaryKey(staged.words),
+    binaryKey(staged.floats),
     jobs,
   ].join(";");
 }
@@ -3018,7 +3043,7 @@ export class LayoutLink {
   private readonly roadSurfaces = new Map<string, BuiltRoadSurface>();
 
   roadsParts(parts: RoadParts): BuiltRoadSurface {
-    const key = `${parts.minX},${parts.minZ},${parts.columns},${parts.rows}|${parts.floats.join(",")}|${parts.words.join(",")}`;
+    const key = `${parts.minX},${parts.minZ},${parts.columns},${parts.rows}|${binaryKey(parts.floats)}|${binaryKey(parts.words)}`;
     const known = this.roadSurfaces.get(key);
     if (known) return known;
     const words = this.request();
