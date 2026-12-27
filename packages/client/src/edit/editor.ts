@@ -22,7 +22,7 @@ import {
   type PartModelLattice,
 } from "@brr/catalog";
 import { RetryWait, retryDelayMs, watchSilence, type StartNotice } from "./bundle-reach.ts";
-import { NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
+import { meshesSettled, NO_MESHES, type MeshProgress } from "./mesh-progress.ts";
 import {
   pointInRoom,
   regionHolds,
@@ -1562,6 +1562,9 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   frameStats(): EditorStats | null;
   renderedFrames(): number;
   frameOwed(): boolean;
+  subscribeFrames(listener: (completed: boolean) => void): () => void;
+  pendingCompletion(scope: "interaction" | "camera" | "render"): string;
+  publishFrameStats(): void;
   subscribeFrameStats(listener: () => void): () => void;
   chooseItem(id: string | null): void;
   followKeyboardPicks(keyboardPicks: () => boolean): void;
@@ -5753,6 +5756,43 @@ export class Editor implements IEditor, IEditedWorld {
     return this.frames.frameOwed();
   }
 
+  subscribeFrames(listener: (completed: boolean) => void): () => void {
+    return this.frames.subscribeFrames(listener);
+  }
+
+  pendingCompletion(scope: "interaction" | "camera" | "render"): string {
+    const state = this.state;
+    if (state.status === "loading") return "editor loading";
+    if (state.opening !== null) return "world opening";
+    if (this.frames.resizePending()) return "canvas resizing";
+    if (!this.camera.glideSettled()) return "camera moving";
+    if (scope === "camera") return "";
+    if (this.clickQueued()) return "queued placement";
+    if (this.query.searching) return "placement query";
+    const rendering = this.frames.frameOwed();
+    if (rendering && !this.playView) return "rendering";
+    if (scope === "render") {
+      if (state.farTier === "loading") return "far tier loading";
+      if (!meshesSettled(state.meshes)) return "meshes loading";
+      if (state.studChecks > 0) return "stud checks";
+      if (
+        this.clearanceDirty ||
+        this.clearanceBusy() ||
+        this.clearance.revision() !== this.verdictRevision ||
+        this.clearance.namesRevision() !== this.verdictNames ||
+        this.shownEnvelope !== this.clearance.revision()
+      )
+        return "train clearance";
+      if (this.backend.deferredRenderPending?.()) return "deferred rendering";
+    }
+    if (rendering) return "playing";
+    return "";
+  }
+
+  publishFrameStats(): void {
+    this.frames.publishStats();
+  }
+
   subscribeFrameStats(listener: () => void): () => void {
     return this.frames.subscribeStats(listener);
   }
@@ -6050,6 +6090,13 @@ export class Editor implements IEditor, IEditedWorld {
       const layoutInstall = this.layoutKernel.install();
       const firstIndexLoad = this.loader.loadIndex(EDITOR_LOD);
       firstIndexLoad.catch(() => undefined);
+      const earlyStartFiles = firstIndexLoad
+        .then((index) => {
+          const files = this.catalog.readStartFiles(index);
+          files.catch(() => undefined);
+          return { index, files };
+        })
+        .catch(() => null);
       const backend = await this.backend.init({
         canvas,
         api: options.api,
@@ -6074,7 +6121,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu, this.moveTable);
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
-      const startFiles = await this.reachLibrary(() => this.catalog.readStartFiles(index));
+      const startFiles = await this.reachLibrary(async (attempt) => {
+        const early = attempt === 0 ? await earlyStartFiles : null;
+        return early !== null && early.index === index
+          ? early.files
+          : this.catalog.readStartFiles(index);
+      });
       const catalog = await this.catalog.start(index, startFiles);
       this.catalogItems = catalog.items;
       this.bundleColors = index.colors;
@@ -22531,23 +22583,28 @@ export class Editor implements IEditor, IEditedWorld {
       digests.push(digest);
     }
     digests.sort();
-    const rest = JSON.stringify(
-      [
-        digests,
-        this.trackRecords(),
-        this.consistRecords(),
-        this.annotations.records(),
-        this.plans.plans(),
-        this.plans.activePlanId(),
-        this.plans.tableTypes(),
-        this.layers.table().layers,
-        this.groupTable.groups,
-        this.events.event(),
-        this.stationList,
-        this.stationRouteList,
-      ],
-      (_key, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
-    );
+    const stampContents = [
+      digests,
+      this.trackRecords(),
+      this.consistRecords(),
+      this.annotations.records(),
+      this.plans.plans(),
+      this.plans.activePlanId(),
+      this.plans.tableTypes(),
+      this.layers.table().layers,
+      this.groupTable.groups,
+      this.events.event(),
+      this.stationList,
+      this.stationRouteList,
+    ];
+    let rest: string;
+    try {
+      rest = JSON.stringify(stampContents);
+    } catch {
+      rest = JSON.stringify(stampContents, (_key, value: unknown) =>
+        typeof value === "bigint" ? `${value}n` : value,
+      );
+    }
     return digestText(rest);
   }
 
@@ -23740,8 +23797,8 @@ export class Editor implements IEditor, IEditedWorld {
     return this.session.compareWithVersion(version);
   }
 
-  removeVersion(version: number): Promise<boolean> {
-    return this.session.removeVersion(version);
+  removeVersion(world: string, version: number): Promise<boolean> {
+    return this.session.removeVersion(world, version);
   }
 
   trackRoutes(): ReadonlyArray<TrackRouteView> {

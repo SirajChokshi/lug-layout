@@ -1,13 +1,7 @@
 import { CHUNK_LDU, lduFromMm } from "@brr/math";
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
-import {
-  EditorPage,
-  STUD,
-  chooseFromFileMenu,
-  startEmpty,
-  type PlanRegion,
-} from "./editor-page.ts";
+import { EditorPage, STUD, chooseFromFileMenu, type PlanRegion } from "./editor-page.ts";
 
 const BASEPLATE = "ldraw:3811@2";
 const ROAD_STRAIGHT = "ldraw:44336p04@72";
@@ -140,7 +134,7 @@ test("Check this layout plans what's laid, a user's own model over a baseplate e
   await worlds.getByLabel("New world").fill("Elsewhere");
   await worlds.getByRole("button", { name: "Create" }).click();
   await expect(page.locator(".world-title-name")).toHaveText("Elsewhere");
-  await startEmpty(page);
+  await expect(page.locator(".welcome")).toHaveCount(0);
   await expect(page.locator(".plan-glance")).toHaveText("No plan yet");
   expect(await editor.plans()).toEqual([]);
 
@@ -200,15 +194,21 @@ test("with no plan, the Checks row naming the selection is marked current and ke
         ).length,
       };
     }, COTTAGE_FILE);
+  const held = { focusedCurrent: "true", inChecks: true, namesCottage: true, current: 1 };
+  await expect.poll(heldBy).toEqual(held);
   const selected = await heldBy();
   const selection = await editor.root.getAttribute("data-selection");
   const nudged = [];
+  const cottagePosition = async () =>
+    (await editor.poses()).find((pose) => pose.item === cottage.item);
   for (let press = 0; press < 3; press += 1) {
+    const before = await cottagePosition();
     await editor.press("ArrowUp");
+    await expect.poll(cottagePosition).not.toEqual(before);
+    await expect.poll(heldBy).toEqual(held);
     nudged.push(await heldBy());
   }
   await page.screenshot({ path: test.info().outputPath("checks-row-current-after-nudges.png") });
-  const held = { focusedCurrent: "true", inChecks: true, namesCottage: true, current: 1 };
 
   expect({ selection, selected, nudged }).toEqual({
     selection: cottage.item,

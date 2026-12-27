@@ -191,27 +191,24 @@ test("a user's own car with a tile roof parks on a palette road plate with no re
 
 async function amberPixels(page: Page): Promise<number> {
   const png = await page.locator("canvas.scene").screenshot();
-  return page.evaluate(
-    async (bytes) => {
-      const bitmap = await createImageBitmap(
-        new Blob([new Uint8Array(bytes)], { type: "image/png" }),
-      );
-      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("no 2D canvas to read the scene back");
-      context.drawImage(bitmap, 0, 0);
-      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
-      let amber = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        const r = data[i] ?? 0;
-        const g = data[i + 1] ?? 0;
-        const b = data[i + 2] ?? 0;
-        if (r > 200 && g > 110 && g < 200 && b < 70) amber++;
-      }
-      return amber;
-    },
-    [...png],
-  );
+  return page.evaluate(async (bytes) => {
+    const bitmap = await createImageBitmap(
+      new Blob([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], { type: "image/png" }),
+    );
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("no 2D canvas to read the scene back");
+    context.drawImage(bitmap, 0, 0);
+    const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+    let amber = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i] ?? 0;
+      const g = data[i + 1] ?? 0;
+      const b = data[i + 2] ?? 0;
+      if (r > 200 && g > 110 && g < 200 && b < 70) amber++;
+    }
+    return amber;
+  }, png.toString("base64"));
 }
 
 test("open road edges are drawn while Show road joins is on in Build, around Market Street's tiles and a user's own street, and never in Play", async ({
@@ -364,7 +361,10 @@ test("in the 2D plan the table is the only grid, and a user's own road and white
   const floor = await patchAt(page, await at(floorStart), 24);
 
   const shedCentre = { x: (shedBox.minX + shedBox.maxX) / 2, z: (shedBox.minZ + shedBox.maxZ) / 2 };
-  for (let i = 0; i < SHED_ZOOM_STEPS; i++) await editor.zoomAt(shedCentre, -ZOOM_STEP);
+  const shedPoint = await editor.screenOf(shedCentre);
+  await page.mouse.move(shedPoint.sx, shedPoint.sy);
+  for (let i = 0; i < SHED_ZOOM_STEPS; i++) await page.mouse.wheel(0, -ZOOM_STEP);
+  await editor.restingView();
   await editor.waitForFarTierAndMeshesSettled();
   await page.locator("canvas.scene").focus();
   await editor.press("#");

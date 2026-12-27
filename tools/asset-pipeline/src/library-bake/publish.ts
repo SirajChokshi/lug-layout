@@ -9,6 +9,7 @@ import {
   type PointerAdapter,
   type Publication,
 } from "../publication/pinned-publication.ts";
+import { libraryVerification } from "../publication/library-verification.ts";
 import { referencedNames } from "../publication/referenced-names.ts";
 import { LIBRARY_BAKE_INDEX } from "./assemble.ts";
 
@@ -56,6 +57,7 @@ export const libraryBakePublication: Publication<LibraryBakePin> = {
   indexFile: LIBRARY_BAKE_INDEX,
   leafNoun: "files",
   rebuildCommand: "library-bake --check",
+  verification: libraryVerification,
   pinnedIndex: (pin) => pin.index,
   list: listed,
   contentType,

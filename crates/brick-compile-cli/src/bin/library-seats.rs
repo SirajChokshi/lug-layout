@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -29,6 +29,7 @@ struct Args {
     geometry: PathBuf,
     connectors: PathBuf,
     out: PathBuf,
+    selected: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -48,6 +49,11 @@ fn parse_args() -> Result<Args, String> {
         geometry: take("--geometry")?,
         connectors: take("--connectors")?,
         out: take("--out")?,
+        selected: argv
+            .iter()
+            .any(|a| a == "--parts")
+            .then(|| take("--parts"))
+            .transpose()?,
     })
 }
 
@@ -207,12 +213,34 @@ fn run(args: &Args) -> Result<usize, String> {
         .iter()
         .map(|reference| reference.trim_end_matches(PART_EXTENSION).to_lowercase())
         .collect();
-    let ids: Vec<&str> = all.iter().map(String::as_str).collect();
+    let selected: Option<HashSet<String>> = match &args.selected {
+        Some(path) => Some(
+            serde_json::from_value(read_json(path)?)
+                .map_err(|e| format!("{}: {e}", path.display()))?,
+        ),
+        None => None,
+    };
+    let ids: Vec<&str> = all
+        .iter()
+        .map(String::as_str)
+        .filter(|id| selected.as_ref().is_none_or(|set| set.contains(*id)))
+        .collect();
     let records = Records::open(&args.connectors)?;
     let threads = thread::available_parallelism().map_or(1, usize::from);
     let mut per: HashMap<usize, Vec<&str>> = HashMap::new();
     for (i, id) in ids.iter().enumerate() {
         per.entry(i % threads).or_default().push(id);
+    }
+    if ids.is_empty() && !all.is_empty() {
+        let library = DirectoryLibrary::new(&args.ldraw)?;
+        ModelBaker::new(
+            &library,
+            inputs.stud_primitives.clone(),
+            inputs.unofficial_allowlist.clone(),
+            inputs.colours.clone(),
+            inputs.table_depth,
+        )
+        .map_err(|e| e.to_string())?;
     }
     let (args, inputs, records) = (args, &inputs, &records);
     let mut refused: Vec<String> = thread::scope(|scope| {
