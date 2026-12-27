@@ -33249,7 +33249,7 @@ it("a group of my own models dragged by one without holes, beside a placed modul
   });
 }, 120_000);
 
-async function pastedBesideHoles(grouped: boolean) {
+async function pastedBesideHoles(grouped: boolean, whilePinsWait?: "put down" | "undo") {
   const { editor, backend, frame } = await startPinEditor();
   const module = await importUserFile(
     editor,
@@ -33281,7 +33281,23 @@ async function pastedBesideHoles(grouped: boolean) {
     },
     { timeout: 30_000 },
   );
-  editor.click(0, 0, 0);
+  if (whilePinsWait === undefined) {
+    editor.click(0, 0, 0);
+  } else {
+    const internal = editor as unknown as {
+      dropPins(...args: unknown[]): { waiting: boolean };
+      replayOrRehover(): void;
+    };
+    const dropPins = internal.dropPins.bind(editor);
+    const waiting = vi
+      .spyOn(internal, "dropPins")
+      .mockImplementation((...args) => ({ ...dropPins(...args), waiting: true }));
+    editor.click(0, 0, 0);
+    if (whilePinsWait === "put down") editor.chooseItem(null);
+    else editor.undo(0);
+    waiting.mockRestore();
+    internal.replayOrRehover();
+  }
   await expectWhenNotified(editor, () => expect(editor.snapshot().gesture).toBeNull());
   const { refs, placements } = editor.dump();
   const placed = placements.refId.map((ref, i) => ({
@@ -33299,6 +33315,7 @@ async function pastedBesideHoles(grouped: boolean) {
   const pastedGrip = pasted.find(({ item }) => item === grip);
   if (pastedGrip) selectAt(editor, backend, pastedGrip.x, pastedGrip.z);
   return {
+    placements: placed.length,
     pins: pins.length,
     pinGroups: [...new Set(pins.map(({ group }) => group))],
     pastedGroups: [...new Set(pasted.map(({ group }) => group))],
@@ -33316,6 +33333,7 @@ it("pastes a copy of my own grouped module and grip beside a placed module whose
 
   expect({ grouped, loose }).toEqual({
     grouped: {
+      placements: 5 + grouped.pins,
       pins: grouped.pins,
       pinGroups: [pastedGroup],
       pastedGroups: [expect.any(Number)],
@@ -33323,6 +33341,7 @@ it("pastes a copy of my own grouped module and grip beside a placed module whose
       selectedWithThePastedGrip: 2 + grouped.pins,
     },
     loose: {
+      placements: 5 + grouped.pins,
       pins: grouped.pins,
       pinGroups: [null],
       pastedGroups: [null],
@@ -33333,6 +33352,20 @@ it("pastes a copy of my own grouped module and grip beside a placed module whose
   expect(grouped.sourceGroup).not.toBe(pastedGroup);
   expect(grouped.pins).toBeGreaterThan(0);
 }, 240_000);
+
+it.each(["put down", "undo"] as const)(
+  "lands a paste of my own grouped module that waits for its pins before the later %s",
+  async (action) => {
+    const waited = await pastedBesideHoles(true);
+    const quick = await pastedBesideHoles(true, action);
+
+    expect(quick.placements).toBe(
+      action === "put down" ? waited.placements : PLACED_BEFORE_THE_PASTE.size,
+    );
+    expect(quick.pins).toBe(action === "put down" ? waited.pins : 0);
+  },
+  240_000,
+);
 
 async function pinnedInventoryLines(container: Container): Promise<(part: string) => number> {
   const library = await container.get(LIBRARY_PART_CATALOG).load();
@@ -34110,7 +34143,7 @@ async function afterQueuedClick(next: (editor: IEditor) => void) {
   };
 }
 
-it("finishes a click on my own module queued while the hole world loads before a part picked from the library or the other placement mode takes over, exactly as a click the builder waited on, and drops it when the builder switches tools or puts the module down", async () => {
+it("finishes a click on my own module queued while the hole world loads before a part picked from the library or the other placement mode takes over, exactly as a click the builder waited on, and finishes it before the builder switches tools or puts the module down", async () => {
   const waited = await afterQueuedClick(() => undefined);
   const picked = await afterQueuedClick((editor) => editor.chooseItem(BASEPLATE));
   const measuring = await afterQueuedClick((editor) => editor.setMeasuring(true));
@@ -34129,28 +34162,14 @@ it("finishes a click on my own module queued while the hole world loads before a
   expect({ waited, picked, measuring, otherMode, putDown }).toEqual({
     waited: finished({ activeItem: module, mode: "place", placementModeOverride: false }),
     picked: finished({ activeItem: BASEPLATE, mode: "place", placementModeOverride: false }),
-    measuring: {
-      module,
-      queued: true,
-      heldMeanwhile: null,
-      placed: [],
-      refusedClicks: 0,
-      after: { activeItem: null, mode: "measure", placementModeOverride: false },
-    },
+    measuring: finished({ activeItem: null, mode: "measure", placementModeOverride: false }),
     otherMode: finished({ activeItem: module, mode: "place", placementModeOverride: true }),
-    putDown: {
-      module,
-      queued: true,
-      heldMeanwhile: null,
-      placed: [],
-      refusedClicks: 0,
-      after: { activeItem: null, mode: "select", placementModeOverride: false },
-    },
+    putDown: finished({ activeItem: null, mode: "select", placementModeOverride: false }),
   });
 }, 240_000);
 
 it.each(["undo", "redo"] as const)(
-  "takes back only a click on my own module that waits for the hole world on %s, and leaves the baseplate placed before it for the next undo",
+  "runs %s after a click on my own module that waits for the hole world lands",
   async (step) => {
     const { editor, module, clickAt, holeWorldLoaded } =
       await holdingMyModuleWhileTheHoleWorldLoads();
@@ -34160,17 +34179,18 @@ it.each(["undo", "redo"] as const)(
     clickAt(660, 0);
     const queued = editor.snapshot().queuedPlacement?.item;
     editor[step](0);
-    const cancelled = { ...queuedOf(editor), placed: posesOf(editor) };
+    const waiting = { ...queuedOf(editor), placed: posesOf(editor) };
     await holeWorldLoaded();
     const loaded = posesOf(editor);
     editor.undo(0);
 
     const kept = [`${BASEPLATE} 0,1280 y0`];
-    expect({ queued, cancelled, loaded, undone: posesOf(editor) }).toEqual({
+    const both = [`${module} 660,0 y0`, ...kept];
+    expect({ queued, waiting, loaded, undone: posesOf(editor) }).toEqual({
       queued: module,
-      cancelled: { queuedPlacement: null, placed: kept },
-      loaded: kept,
-      undone: [],
+      waiting: { queuedPlacement: { item: module, x: 660, z: 0, rot: 0 }, placed: kept },
+      loaded: step === "undo" ? kept : both,
+      undone: step === "undo" ? [] : kept,
     });
   },
   120_000,
@@ -35010,8 +35030,9 @@ it("holds my arm at the turn I gave it with R after I clicked it onto my torso's
   }).toEqual({ waited: true, placed: 2, heldTurn: 1 });
 }, 120_000);
 
-it("putting my own module down while clicks on it wait for the hole world cancels every waiting click and puts the module down at once", async () => {
-  const { editor, clickAt, holeWorldLoaded } = await holdingMyModuleWhileTheHoleWorldLoads();
+it("putting my own module down while clicks on it wait for the hole world places those clicks in order before putting the module down", async () => {
+  const { editor, module, clickAt, holeWorldLoaded } =
+    await holdingMyModuleWhileTheHoleWorldLoads();
   clickAt(0, 0);
   clickAt(1280, 0);
   editor.chooseItem(null);
@@ -35022,8 +35043,8 @@ it("putting my own module down while clicks on it wait for the hole world cancel
   await holeWorldLoaded();
 
   expect({ meanwhile, placed: posesOf(editor), held: editor.snapshot().activeItem }).toEqual({
-    meanwhile: { held: null, queued: null },
-    placed: [],
+    meanwhile: { held: module, queued: { item: module, x: 0, z: 0, rot: 0 } },
+    placed: [`${module} 0,0 y0`, `${module} 1280,0 y0`],
     held: null,
   });
 }, 120_000);
@@ -45401,17 +45422,22 @@ describe("a paste or a move of a user's file onto laid track whose straight's sh
     }
   }, 240_000);
 
-  it("drops a paste waiting at its join for that shape, and the click made behind it, on Escape, while keeping the library pick made behind it", async () => {
+  it("lands a paste waiting at its join for that shape, then the library pick and click made behind it, before a later Escape", async () => {
     const { editor, file, gate, before, state } = await behindAWaitingPaste("pick");
     editor.cancelGesture();
     gate.open();
+    await vi.waitFor(() => expect(state().undoDepth).toBe(before.undoDepth + 2), {
+      timeout: SHAPE_ARRIVES_MS,
+    });
     await vi.waitFor(() => expect(meshesSettled(editor.snapshot().meshes)).toBe(true), {
       timeout: SHAPE_ARRIVES_MS,
     });
 
     expect({ ...state(), activeItem: editor.snapshot().activeItem }).toEqual({
-      ...before,
+      poses: [...before.poses, sidingAtJoin(file), `${file} 0 ${-FAR_Z} 0 0`].toSorted(),
+      joins: (before.joins ?? 0) + 2 * SIDING_OWN_JOINT + SIDING_RUN_JOINT,
       refusal: null,
+      undoDepth: before.undoDepth + 2,
       activeItem: file,
     });
   }, 120_000);

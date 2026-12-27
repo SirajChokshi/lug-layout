@@ -5793,7 +5793,6 @@ export class Editor implements IEditor, IEditedWorld {
   private queuedGroup: QueuedGroupCommit | null = null;
   private readonly afterQueuedClick: Array<() => void> = [];
   private trackPutDowns = 0;
-  private trackCancelledThrough = 0;
   private readonly pick = new CursorPick();
   private readonly surface = new Float64Array(3);
   private readonly aimedSurface = new Float64Array(3);
@@ -6873,6 +6872,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     if (this.refusedWhy() !== refusedBefore) this.update({ noteTool: this.shownNoteTool() });
     if (!this.state.readOnly) return;
+    if (!before.readOnly) this.cancelWaitingPlacements();
     if (this.active || this.tracks.holding() || this.gesture) {
       this.chooseItemNow(null);
     }
@@ -12448,14 +12448,12 @@ export class Editor implements IEditor, IEditedWorld {
 
   chooseItem(id: string | null): void {
     this.forgetPick();
-    if (id === null) this.cancelWaitingPlacements();
     const run = (): void => this.chooseItemNow(id);
     if (id !== null) this.pendingPicks.add(run);
     this.settleEdit(run);
   }
 
   private chooseItemNow(id: string | null, restoring = false): void {
-    if (id === null && !restoring) this.cancelWaitingPlacements();
     if (this.clickQueued()) {
       const fromKeyboard = this.heldFromKeyboard ?? this.keyboardPicks();
       const next = (): void => {
@@ -12512,8 +12510,6 @@ export class Editor implements IEditor, IEditedWorld {
 
   putDownTrack(): void {
     this.trackPutDowns += 1;
-    if (this.state.mode === "track") this.cancelWaitingPlacements();
-    else this.trackCancelledThrough = Math.max(this.trackCancelledThrough, this.clickCutoff());
     this.putDownTrackInOrder();
   }
 
@@ -12628,7 +12624,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.state.thirdPartyRefusal !== null) this.update({ thirdPartyRefusal: null });
     this.showFrameRefusal(null);
     this.queueClick(null);
-    this.cancelGestureNow();
+    this.cancelGestureNow(!this.state.readOnly && this.queuedGroup !== null);
     if (id !== null && this.appendTrackPiece(id)) return;
     const toolBefore = this.activeTrackTool();
     if (id !== null && this.tracks.pick(id)) {
@@ -17952,16 +17948,17 @@ export class Editor implements IEditor, IEditedWorld {
     const queued = this.queuedClick;
     const cancelQueued = queued !== null && queued.intent.serial <= cutoff;
     const group = this.queuedGroup?.kind === "place" ? this.queuedGroup : null;
-    if (waiting.size === 0 && !cancelQueued && group === null) return false;
+    const cancelPinDrop =
+      this.pinDrop !== null &&
+      (this.pinClickIntent !== null
+        ? this.pinClickIntent.serial <= cutoff
+        : this.pastePinDrops.has(this.pinDrop));
+    if (waiting.size === 0 && !cancelQueued && group === null && !cancelPinDrop) return false;
     for (const intent of waiting) intent.cancelled = true;
     const pointer = this.pointerGesture;
     if (pointer !== null && pointer.intent.serial <= cutoff) pointer.intent.cancelled = true;
-    if (
-      this.pinDrop !== null &&
-      this.pinClickIntent !== null &&
-      this.pinClickIntent.serial <= cutoff
-    ) {
-      this.pinClickIntent.cancelled = true;
+    if (cancelPinDrop) {
+      if (this.pinClickIntent !== null) this.pinClickIntent.cancelled = true;
       this.pinClickIntent = null;
       this.pinDrop = null;
     }
@@ -18001,41 +17998,10 @@ export class Editor implements IEditor, IEditedWorld {
       });
       return;
     }
-    if (command !== undefined) {
-      if (command === "history" && this.state.readOnly) {
-        this.runInOrder(run, leavesWorld);
-        return;
-      }
-      const unknown = command === "history" ? this.unknownWaitingClicks() : [];
-      const cancelled = this.cancelWaitingPlacements();
-      if (cancelled && command === "history") {
-        this.cancelPasteAfterHistory();
-        return;
-      }
-      if (unknown.length > 0) {
-        this.runInOrder(() => this.historyAfterClicks(unknown, run), leavesWorld);
-        return;
-      }
+    if (command !== undefined && command !== "history" && this.state.readOnly) {
+      this.cancelWaitingPlacements();
     }
     this.runInOrder(run, leavesWorld);
-  }
-
-  private historyAfterClicks(unknown: ReadonlyArray<ClickIntent>, run: () => void): void {
-    if (unknown.some((intent) => intent.placement)) {
-      this.cancelPasteAfterHistory();
-      return;
-    }
-    run();
-  }
-
-  private cancelPasteAfterHistory(): void {
-    if (this.gesture?.kind === "paste") this.cancelGesture();
-  }
-
-  private cancelPlacementsForHistory(): boolean {
-    if (this.state.readOnly || !this.cancelWaitingPlacements()) return false;
-    this.cancelPasteAfterHistory();
-    return true;
   }
 
   private clickedPick(item: string, eventTimeMs: number, waitsOnLayout = false): QueuedClick {
@@ -18072,7 +18038,11 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private clickQueued(): boolean {
-    return this.queuedClick !== null || this.queuedGroup !== null;
+    return (
+      this.queuedClick !== null ||
+      this.queuedGroup !== null ||
+      (this.pinDrop !== null && this.pastePinDrops.has(this.pinDrop))
+    );
   }
 
   private dropQueuedGroup(): void {
@@ -18911,7 +18881,6 @@ export class Editor implements IEditor, IEditedWorld {
 
   private clickTrack(eventTimeMs: number): void {
     const intent = this.clickIntent;
-    if (intent && intent.serial <= this.trackCancelledThrough) intent.cancelled = true;
     const place = (): void => {
       if (intent?.cancelled) return;
       this.showHeldPieceNow();
@@ -18966,8 +18935,21 @@ export class Editor implements IEditor, IEditedWorld {
     const intent = this.clickIntent;
     input.clickIntent = intent;
     this.pinClickIntent = intent;
-    return () => this.withActionInput(input, () => this.clickWith(hit, pick, eventTimeMs));
+    const replay = (): void => {
+      if (this.pinDrop === replay) this.pinDrop = null;
+      try {
+        this.withActionInput(input, () => this.clickWith(hit, pick, eventTimeMs));
+      } catch (error) {
+        if (this.pinDrop === null && this.gesture?.kind === "paste") this.pinDrop = replay;
+        throw error;
+      }
+      if (this.afterQueuedClick.length > 0) this.settleQueuedClick();
+    };
+    this.pastePinDrops.add(replay);
+    return replay;
   }
+
+  private readonly pastePinDrops = new WeakSet<() => void>();
 
   private clickWith(
     hit: () => boolean,
@@ -22112,7 +22094,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setMeasuring(on: boolean): void {
-    if (on && this.state.status === "ready") this.cancelWaitingPlacements();
     if (this.editing === 0 && this.queuedEdits.length > 0) {
       this.queueAction(() => this.setMeasuring(on));
       return;
@@ -22136,7 +22117,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setTableTool(on: boolean): void {
-    if (on && this.state.status === "ready" && !this.state.readOnly) this.cancelWaitingPlacements();
     if (this.editing === 0 && this.queuedEdits.length > 0) {
       this.queueAction(() => this.setTableTool(on));
       return;
@@ -22163,13 +22143,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   armTableType(typeId: number | null): void {
-    if (
-      typeId !== null &&
-      this.tables !== null &&
-      this.state.status === "ready" &&
-      !this.state.readOnly
-    )
-      this.cancelWaitingPlacements();
     if (this.editing === 0 && this.queuedEdits.length > 0) {
       this.queueAction(() => this.armTableType(typeId));
       return;
@@ -22189,8 +22162,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   armAisles(on: boolean): void {
-    if (on && this.tables !== null && this.state.status === "ready" && !this.state.readOnly)
-      this.cancelWaitingPlacements();
     if (this.editing === 0 && this.queuedEdits.length > 0) {
       this.queueAction(() => this.armAisles(on));
       return;
@@ -22243,7 +22214,6 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   setNoteTool(tool: NoteToolKind | null): void {
-    if (tool !== null && this.state.status === "ready") this.cancelWaitingPlacements();
     if (this.editing === 0 && this.queuedEdits.length > 0) {
       this.queueAction(() => this.setNoteTool(tool));
       return;
@@ -26939,7 +26909,7 @@ export class Editor implements IEditor, IEditedWorld {
   private cancelledQueuedDrag = false;
 
   cancelGesture(): void {
-    this.cancelWaitingPlacements();
+    if (this.state.readOnly) this.cancelWaitingPlacements();
     if (this.fillLoadWait !== null) {
       this.fillLoadWait.cancelled = true;
       this.resumeQueuedEdits();
@@ -26969,19 +26939,25 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(run);
   }
 
-  private cancelGestureNow(): void {
+  private cancelGestureNow(keepQueued = false): void {
+    if (!keepQueued && !this.state.readOnly && this.clickQueued()) {
+      this.afterQueuedClick.push(() => this.cancelGestureNow());
+      return;
+    }
     this.railDragging = false;
     if (this.state.mode === "table" && this.tables?.armedTable) this.armTableType(null);
     if (this.tables?.drawingAisles) this.armAisles(false);
     if (noteToolOf(this.state.mode) !== null) this.notes.cancel();
     if (this.gesture) this.endGesture();
     this.cancelFill();
-    if (this.clickQueued()) this.afterQueuedClick.length = 0;
-    this.queueClick(null);
-    if (this.queuedGroup !== null) {
-      this.queuedGroup = null;
-      this.releaseDeferredGroup();
-      this.update({ selectionRefusal: null });
+    if (!keepQueued) {
+      if (this.clickQueued()) this.afterQueuedClick.length = 0;
+      this.queueClick(null);
+      if (this.queuedGroup !== null) {
+        this.queuedGroup = null;
+        this.releaseDeferredGroup();
+        this.update({ selectionRefusal: null });
+      }
     }
     this.releaseKeyboard();
   }
@@ -29982,14 +29958,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   undo(eventTimeMs: number): void {
-    const unknown = this.state.readOnly ? [] : this.unknownWaitingClicks();
-    if (this.cancelPlacementsForHistory()) return;
-    if (unknown.length > 0) {
-      this.queueAction(() => this.historyAfterClicks(unknown, () => this.undo(eventTimeMs)));
-      return;
-    }
     if (this.editing === 0 && this.queuedEdits.length > 0) {
       this.queueAction(() => this.undo(eventTimeMs));
+      return;
+    }
+    if (!this.state.readOnly && this.clickQueued()) {
+      this.afterQueuedClick.push(() => this.undo(eventTimeMs));
       return;
     }
     if (this.cancelledUnfinished()) return;
@@ -30002,14 +29976,12 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   redo(eventTimeMs: number): void {
-    const unknown = this.state.readOnly ? [] : this.unknownWaitingClicks();
-    if (this.cancelPlacementsForHistory()) return;
-    if (unknown.length > 0) {
-      this.queueAction(() => this.historyAfterClicks(unknown, () => this.redo(eventTimeMs)));
-      return;
-    }
     if (this.editing === 0 && this.queuedEdits.length > 0) {
       this.queueAction(() => this.redo(eventTimeMs));
+      return;
+    }
+    if (!this.state.readOnly && this.clickQueued()) {
+      this.afterQueuedClick.push(() => this.redo(eventTimeMs));
       return;
     }
     if (this.cancelledUnfinished()) return;

@@ -135,69 +135,93 @@ const actions = [
   "redo",
 ] as const;
 
-it.each(actions)(
-  "cancels every waiting placement click on %s",
-  async (action) => {
-    const s = await prepared();
-    const history = s.editor.snapshot().history;
-    expect(history.redo).not.toBeNull();
-    s.hold();
-    s.editor.rotate(0);
-    s.click(0, 0);
-    s.click(320, 0);
-    expect(poses(s.editor)).toEqual([]);
-    switch (action) {
-      case "escape":
-        s.input.run("select-tool", 0);
-        break;
-      case "cancel":
-        s.input.run("cancel", 0);
-        break;
-      case "put down":
-        s.editor.chooseItem(null);
-        break;
-      case "measure":
-        s.input.run("measure", 0);
-        break;
-      case "tables":
-        s.editor.setTableTool(true);
-        break;
-      case "notes":
-        s.editor.setNoteTool("zone");
-        break;
-      case "undo":
-      case "redo":
-        s.input.run(action, 0);
-        break;
-      default: {
-        const exhaustive: never = action;
-        throw new Error(`unhandled ${String(exhaustive)}`);
-      }
+type Prepared = Awaited<ReturnType<typeof prepared>>;
+
+function act(s: Prepared, action: (typeof actions)[number]): void {
+  switch (action) {
+    case "escape":
+      s.input.run("select-tool", 0);
+      break;
+    case "cancel":
+    case "measure":
+    case "undo":
+    case "redo":
+      s.input.run(action, 0);
+      break;
+    case "put down":
+      s.editor.chooseItem(null);
+      break;
+    case "tables":
+      s.editor.setTableTool(true);
+      break;
+    case "notes":
+      s.editor.setNoteTool("zone");
+      break;
+    default: {
+      const exhaustive: never = action;
+      throw new Error(`unhandled ${String(exhaustive)}`);
     }
-    s.release();
-    await s.settled();
-    expect(poses(s.editor)).toEqual([]);
-    expect(s.editor.snapshot().history).toEqual(history);
-    s.editor.redo(0);
-    await s.settled();
-    expect(poses(s.editor)).toEqual([[-640, 0, 0]]);
+  }
+}
+
+function outcome(s: Prepared) {
+  const { mode, activeItem, history } = s.editor.snapshot();
+  return { poses: poses(s.editor), mode, holds: activeItem !== null, history };
+}
+
+async function clickedTwiceBefore(action: (typeof actions)[number], slow: boolean) {
+  const s = await prepared();
+  const answered = async (): Promise<void> => (slow ? undefined : s.settled());
+  if (slow) s.hold();
+  s.editor.rotate(0);
+  await answered();
+  s.click(0, 0);
+  await answered();
+  s.click(320, 0);
+  await answered();
+  const placedAtOnce = poses(s.editor).length;
+  act(s, action);
+  s.release();
+  await s.settled();
+  return { placedAtOnce, left: outcome(s) };
+}
+
+it.each(actions)(
+  "keeps the bricks clicked just before %s when the layout worker is slow, as when I wait for each",
+  async (action) => {
+    const waited = await clickedTwiceBefore(action, false);
+    const quick = await clickedTwiceBefore(action, true);
+
+    expect(quick).toEqual({ placedAtOnce: 0, left: waited.left });
+    expect(quick.left.poses).toEqual(
+      action === "undo"
+        ? [[0, 0, 1]]
+        : [
+            [0, 0, 1],
+            [320, 0, 1],
+          ],
+    );
   },
   120_000,
 );
 
-it.each(["escape", "undo", "redo"] as const)(
-  "places a click made after %s cancelled earlier clicks",
-  async (action) => {
+it.each([
+  { action: "escape", placed: [0, 320] },
+  { action: "undo", placed: [320] },
+  { action: "redo", placed: [0, 320] },
+] as const)(
+  "places a click made after $action, and the one before it, in the order I made them",
+  async ({ action, placed }) => {
     const s = await prepared();
     s.hold();
     s.editor.rotate(0);
     s.click(0, 0);
-    s.input.run(action === "escape" ? "select-tool" : action, 0);
+    act(s, action);
     if (action === "escape") s.editor.chooseItem(s.item);
     s.click(320, 0);
     s.release();
     await s.settled();
-    expect(poses(s.editor).map(([x]) => x)).toEqual([320]);
+    expect(poses(s.editor).map(([x]) => x)).toEqual(placed);
   },
   120_000,
 );
@@ -256,37 +280,46 @@ it.each([false, true])(
   120_000,
 );
 
+async function pastedBefore(
+  action: "cancel" | "select-tool" | "measure" | "undo" | "redo",
+  slow: boolean,
+) {
+  const s = await prepared();
+  const answered = async (): Promise<void> => (slow ? undefined : s.settled());
+  s.editor.redo(0);
+  await s.settled();
+  await placeAt(s.editor, s.backend, s.item, 640, 0);
+  await s.settled();
+  s.editor.chooseItem(null);
+  s.editor.selectAll();
+  s.editor.copySelection();
+  await s.settled();
+  s.editor.undo(0);
+  await s.settled();
+  s.editor.selectAll();
+  await s.settled();
+  const before = poses(s.editor).length;
+  if (slow) s.hold();
+  s.editor.moveSelectionBy(1, 0, 0);
+  await answered();
+  s.editor.pasteClipboard();
+  await answered();
+  s.click(320, 0);
+  await answered();
+  s.input.run(action, 0);
+  s.release();
+  await s.settled();
+  return { before, left: outcome(s) };
+}
+
 it.each(["cancel", "select-tool", "measure", "undo", "redo"] as const)(
-  "cancels a click made while a paste is still waiting on %s",
+  "keeps a paste clicked down just before %s when the layout worker is slow, as when I wait for each",
   async (action) => {
-    const s = await prepared();
-    s.editor.redo(0);
-    await s.settled();
-    await placeAt(s.editor, s.backend, s.item, 640, 0);
-    await s.settled();
-    s.editor.chooseItem(null);
-    s.editor.selectAll();
-    s.editor.copySelection();
-    await s.settled();
-    s.editor.undo(0);
-    await s.settled();
-    s.editor.selectAll();
-    await s.settled();
-    const initial = poses(s.editor);
-    s.hold();
-    s.editor.moveSelectionBy(1, 0, 0);
-    s.editor.pasteClipboard();
-    s.click(320, 0);
-    s.input.run(action, 0);
-    s.release();
-    await s.settled();
-    expect(poses(s.editor)).toEqual(initial.map(([x, z, rot]) => [(x ?? 0) + 1, z, rot]));
-    s.editor.chooseItem(null);
-    s.editor.cancelGesture();
-    await s.settled();
-    s.editor.undo(0);
-    await s.settled();
-    expect(poses(s.editor)).toEqual(initial);
+    const waited = await pastedBefore(action, false);
+    const quick = await pastedBefore(action, true);
+
+    expect(quick).toEqual(waited);
+    expect(quick.left.poses.length - quick.before).toBe(action === "undo" ? 0 : 2);
   },
   120_000,
 );
