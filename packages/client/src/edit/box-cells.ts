@@ -66,7 +66,15 @@ export class BoxCells {
     const toZ = Math.floor(maxZ / cell);
     if (!((toX - fromX + 1) * (toZ - fromZ + 1) <= this.count)) {
       for (let id = 0; id < this.count; id++) {
-        if (meets(boxes, id * BOX_FLOATS, minX, minZ, maxX, maxZ)) out.push(id);
+        const at = id * BOX_FLOATS;
+        if (
+          (boxes[at] ?? 0) <= maxX &&
+          minX <= (boxes[at + 2] ?? 0) &&
+          (boxes[at + 1] ?? 0) <= maxZ &&
+          minZ <= (boxes[at + 3] ?? 0)
+        ) {
+          out.push(id);
+        }
       }
       return;
     }
@@ -78,7 +86,16 @@ export class BoxCells {
         for (let k = starts[slot] ?? 0; k < end; k++) {
           const id = listed[k] ?? 0;
           const at = id * BOX_FLOATS;
-          if (!meets(boxes, at, minX, minZ, maxX, maxZ)) continue;
+          if (
+            !(
+              (boxes[at] ?? 0) <= maxX &&
+              minX <= (boxes[at + 2] ?? 0) &&
+              (boxes[at + 1] ?? 0) <= maxZ &&
+              minZ <= (boxes[at + 3] ?? 0)
+            )
+          ) {
+            continue;
+          }
           if (Math.max(fromX, Math.floor((boxes[at] ?? 0) / cell)) !== x) continue;
           if (Math.max(fromZ, Math.floor((boxes[at + 1] ?? 0) / cell)) !== z) continue;
           out.push(id);
@@ -136,20 +153,4 @@ export class IdMarks {
 
 function slotOf(x: number, z: number, mask: number): number {
   return (Math.imul(x, X_MIX) ^ Math.imul(z, Z_MIX)) & mask;
-}
-
-function meets(
-  boxes: Float64Array,
-  at: number,
-  minX: number,
-  minZ: number,
-  maxX: number,
-  maxZ: number,
-): boolean {
-  return (
-    (boxes[at] ?? 0) <= maxX &&
-    minX <= (boxes[at + 2] ?? 0) &&
-    (boxes[at + 1] ?? 0) <= maxZ &&
-    minZ <= (boxes[at + 3] ?? 0)
-  );
 }
