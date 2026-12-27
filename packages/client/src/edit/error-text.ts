@@ -24,6 +24,10 @@ export function connectionFailed(error: unknown): boolean {
   return error instanceof Error && BROWSER_NETWORK_ERROR.test(error.message);
 }
 
+export function unreadFileText(name: string): string {
+  return `${name} couldn't be read: check it's still on this device, then try again`;
+}
+
 export function errorText(error: unknown): string {
   if (storageIsFull(error)) return "this browser's storage for the site is full";
   if (error instanceof PartBundleUnreachable) return PART_LIBRARY_UNREACHED;
