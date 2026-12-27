@@ -27,6 +27,39 @@ test("a saved world reopens from this device, with its trains, after the browser
   const trains = await page.locator("section.play-panel").getAttribute("data-trains");
   expect(given.size).toBeGreaterThan(0);
 
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (urls) => {
+          const db = await new Promise<IDBDatabase>((resolve, reject) => {
+            const request = indexedDB.open("brr-assets");
+            request.addEventListener("success", () => resolve(request.result));
+            request.addEventListener("error", () => reject(request.error));
+          });
+          try {
+            const keys = await new Promise<Set<IDBValidKey>>((resolve, reject) => {
+              const request = db.transaction("bytes").objectStore("bytes").getAllKeys();
+              request.addEventListener("success", () => resolve(new Set(request.result)));
+              request.addEventListener("error", () => reject(request.error));
+            });
+            return urls.filter((href) => {
+              const url = new URL(href);
+              if (url.origin !== location.origin) return !keys.has(`ldraw-library/${href}`);
+              const library =
+                /^\/(?:bundle|library-bake|library-connectors|shadow-library)\//u.exec(
+                  url.pathname,
+                );
+              return library !== null && !keys.has(url.pathname.slice(library[0].length));
+            });
+          } finally {
+            db.close();
+          }
+        },
+        [...given],
+      ),
+    )
+    .toEqual([]);
+
   const devtools = await page.context().newCDPSession(page);
   await devtools.send("Network.clearBrowserCache");
   const askedAgain: string[] = [];
