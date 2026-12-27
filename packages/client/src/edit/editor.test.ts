@@ -21211,6 +21211,31 @@ async function settledHover(editor: IEditor, frame: () => Promise<void>) {
   return editor.snapshot().hover;
 }
 
+async function settledLayout(editor: IEditor, frame: () => Promise<void>): Promise<void> {
+  for (
+    let frames = 0;
+    editor.layoutWaiting() || previewUnsettled(editor) || editor.snapshot().pendingItem !== null;
+    frames++
+  ) {
+    if (frames >= SETTLE_FRAMES) {
+      throw new Error(`the layout is still unsettled after ${SETTLE_FRAMES} frames`);
+    }
+    await frame();
+  }
+}
+
+async function settledTurnTo(
+  editor: IEditor,
+  frame: () => Promise<void>,
+  turn: number,
+): Promise<void> {
+  await settledLayout(editor, frame);
+  for (let press = 0; press < QUARTER_TURN_STEPS && editor.snapshot().ghostRot !== turn; press++) {
+    editor.rotate(0, 1);
+    await settledLayout(editor, frame);
+  }
+}
+
 function placer(editor: IEditor, backend: AimedBackend) {
   const now = placerNow(editor, backend);
   return async (item: string, x: number, z: number) => {
@@ -22185,10 +22210,11 @@ async function heldRoadAt(
   await chosen(editor, item);
   backend.aim(-20_000, -20_000);
   editor.pointerMove(0, 0);
-  for (let turn = 0; turn < 4 && editor.snapshot().ghostRot !== rot; turn++) editor.rotate(0, 1);
+  await settledTurnTo(editor, frame, rot);
   backend.aim(x, z);
   editor.pointerMove(0, 0);
-  const pose = (await settledHover(editor, frame))?.placement?.pose;
+  await settledLayout(editor, frame);
+  const pose = editor.snapshot().hover?.placement?.pose;
   const feedback = placementFeedback(editor.snapshot());
   return {
     pose: pose ? [pose.x, pose.z, pose.rot] : null,
@@ -29604,7 +29630,7 @@ it("marks a held model's street side where its own ground-level walkway reaches 
   };
   const turnedTo = async (item: string, rot: number) => {
     await chosen(editor, item);
-    while (editor.snapshot().ghostRot !== rot) editor.rotate(0, 1);
+    await settledTurnTo(editor, frame, rot);
     await settledAt(editor, backend, frame, 4000, 4000);
     return editor.snapshot().hover?.streetFacing?.sides ?? [];
   };
