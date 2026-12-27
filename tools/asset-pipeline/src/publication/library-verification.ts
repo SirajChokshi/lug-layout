@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { BUCKET_RETRY, fetchWithRetry } from "../fetch-retry.ts";
 import { httpReader, publicObjectUrl, type ObjectReader } from "../library/ldraw-library.ts";
 import { publicBucketNetwork } from "./public-bucket-reads.ts";
@@ -5,6 +6,7 @@ import { publicBucketNetwork } from "./public-bucket-reads.ts";
 const RATE_LIMITED_ORIGIN = "https://pub-3223db7496e940cc821de2e207245b2f.r2.dev";
 const CUSTOM_DOMAIN = "https://brickrailroad-parts.chokshi.org/";
 const FALLBACK_CONCURRENCY = 16;
+const CUSTOM_RETRY_MS = 30_000;
 
 function limited(read: ObjectReader, concurrency: number): ObjectReader {
   let active = 0;
@@ -30,8 +32,9 @@ function libraryVerificationReader(baseUrl: string): ObjectReader {
     return limited(original, FALLBACK_CONCURRENCY);
   }
   const network = { ...publicBucketNetwork(), policy: { ...BUCKET_RETRY, attempts: 2 } };
+  const verificationId = randomUUID();
   const custom: ObjectReader = async (key) => {
-    const target = publicObjectUrl(CUSTOM_DOMAIN, key);
+    const target = `${publicObjectUrl(CUSTOM_DOMAIN, key)}?verify=${verificationId}`;
     const { status, bytes } = await fetchWithRetry(target, network);
     if (status === 404) return undefined;
     if (bytes === null) throw new Error(`GET ${target} failed with ${status}`);
@@ -39,18 +42,18 @@ function libraryVerificationReader(baseUrl: string): ObjectReader {
   };
   const fallback = limited(original, FALLBACK_CONCURRENCY);
   let first = true;
-  let customAvailable = true;
+  let customRetryAt = Number.NEGATIVE_INFINITY;
   return async (key) => {
     if (first) {
       first = false;
       return original(key);
     }
-    if (customAvailable) {
+    if (Date.now() >= customRetryAt) {
       try {
         const bytes = await custom(key);
         if (bytes !== undefined) return bytes;
       } catch {
-        customAvailable = false;
+        customRetryAt = Date.now() + CUSTOM_RETRY_MS;
       }
     }
     return fallback(key);
