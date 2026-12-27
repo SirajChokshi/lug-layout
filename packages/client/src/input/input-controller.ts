@@ -103,6 +103,7 @@ export type CanvasCursor = "pick" | "aim" | null;
 export type CanvasDrag = DragKind | "two-fingers" | TwoFingerGesture;
 
 export interface InputSnapshot {
+  readonly selectingSeveral: boolean;
   readonly cursor: CanvasCursor;
   readonly drag: CanvasDrag | null;
   readonly spaceHeld: boolean;
@@ -126,6 +127,7 @@ export type RunnableCommandId = Exclude<CommandId, "pick-slot">;
 export interface IInputController {
   subscribe(listener: () => void): () => void;
   snapshot(): InputSnapshot;
+  setSelectingSeveral(on: boolean): void;
   mode(): InputMode;
   setShell(shell: InputShell | null): void;
   followingOtherTab(): boolean;
@@ -226,6 +228,7 @@ function leavesField(focus: KeyFocus, key: string): boolean {
 export class InputController implements IInputController {
   private readonly listeners = new Set<() => void>();
   private state: InputSnapshot = {
+    selectingSeveral: false,
     cursor: null,
     drag: null,
     spaceHeld: false,
@@ -272,13 +275,39 @@ export class InputController implements IInputController {
     this.twoFingers = new TwoFingerTouch(view);
     editor.subscribe(() => this.showCursors());
     showcase.subscribe(() => this.showCursors());
+    play.subscribe(() => this.showCursors());
+    editor.onWorldClosed(() => this.publish({ selectingSeveral: false }));
+  }
+
+  setSelectingSeveral(on: boolean): void {
+    this.publish({ selectingSeveral: on });
+    this.showCursors();
+  }
+
+  private selectingSeveral(): boolean {
+    if (!this.state.selectingSeveral) return false;
+    const snapshot = this.editor.snapshot();
+    return (
+      snapshot.mode === "select" &&
+      snapshot.pendingItem === null &&
+      snapshot.gesture?.kind !== "paste" &&
+      this.play.snapshot().status === "idle" &&
+      !this.viewing()
+    );
   }
 
   private showCursors(): void {
     const cursor = this.cursorFor();
     const table = this.tableCursorFor();
-    if (cursor === this.state.cursor && table === this.state.tableCursor) return;
-    this.publish({ cursor, tableCursor: table });
+    const selectingSeveral = this.selectingSeveral();
+    if (
+      cursor === this.state.cursor &&
+      table === this.state.tableCursor &&
+      selectingSeveral === this.state.selectingSeveral
+    ) {
+      return;
+    }
+    this.publish({ cursor, tableCursor: table, selectingSeveral });
   }
 
   private cursorFor(): CanvasCursor {
@@ -312,6 +341,7 @@ export class InputController implements IInputController {
     const next = { ...this.state, ...patch };
     const { state } = this;
     if (
+      next.selectingSeveral === state.selectingSeveral &&
       next.cursor === state.cursor &&
       next.drag === state.drag &&
       next.spaceHeld === state.spaceHeld &&
@@ -919,7 +949,7 @@ export class InputController implements IInputController {
     const selectDrag = this.editor.selectDragStart(
       active.startNdcX,
       active.startNdcY,
-      pointer.ctrlKey || pointer.metaKey,
+      pointer.ctrlKey || pointer.metaKey || this.selectingSeveral(),
     );
     if (selectDrag) active.kind = selectDrag;
   }
@@ -1055,8 +1085,9 @@ export class InputController implements IInputController {
       return;
     }
     if (this.viewing()) return;
-    if (finished.kind === "extend") this.editor.toggleSelected(ndcX, ndcY);
-    else this.editor.click(ndcX, ndcY, timeStampMs);
+    if (finished.kind === "extend" || this.selectingSeveral()) {
+      this.editor.toggleSelected(ndcX, ndcY);
+    } else this.editor.click(ndcX, ndcY, timeStampMs);
   }
 
   private touchGestureCurrent(drag: Drag): boolean {
@@ -1102,7 +1133,7 @@ export class InputController implements IInputController {
   }
 
   doubleClick(pointer: PointerInput): void {
-    if (this.playing() || this.viewing()) return;
+    if (this.playing() || this.viewing() || this.selectingSeveral()) return;
     const { ndcX, ndcY, shiftKey } = pointer;
     const path = this.editor.selectTrackPath(ndcX, ndcY, shiftKey ? "network" : "run");
     if (!path && !shiftKey) this.editor.selectPiece(ndcX, ndcY);
