@@ -377,7 +377,11 @@ import { HeldPlanCheck } from "./held-plan-check.ts";
 import { runJudge } from "./run-frame-judge.ts";
 import { upperPartsInput, type UpperPartsModel } from "./upper-parts-input.ts";
 import { NO_HELD_PLAN_HINTS, type HeldPlanHint } from "./held-plan-hint.ts";
-import type { ISheetDownloadSource, PlanSheetShapes, SetupTrain } from "../plan/plan-sheet-service.ts";
+import type {
+  ISheetDownloadSource,
+  PlanSheetShapes,
+  SetupTrain,
+} from "../plan/plan-sheet-service.ts";
 import { inheritedColorOf, recoloredGlyph, type FileColored } from "../scene/file-colors.ts";
 import { dumpPlacements, type PlacementDump } from "../scene/placements.ts";
 import { EDITOR_LOD } from "../startup-shell.ts";
