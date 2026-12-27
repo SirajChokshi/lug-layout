@@ -103,6 +103,7 @@ export interface BodyFacts extends PlaceableColumns {
 }
 
 const NO_PLACEMENT = -1;
+const JOINED_ITEM_FLOATS = 8;
 const NO_PARTNER = -1;
 const NO_INSTANCE = -1;
 const NO_SHAPE = -1;
@@ -1439,6 +1440,44 @@ export class KernelSearchWorld {
       return;
     }
     this.matesOf(model, pose, out, SOLVER_NO_FAMILY);
+  }
+
+  joinedComponents(
+    items: Float64Array,
+    models: ReadonlyArray<WorldModel | null>,
+    poses: ReadonlyArray<LatticePose>,
+  ): number[] {
+    const count = models.length;
+    this.kernel.joinedBegin(items, count);
+    let status = this.kernel.joinedStep(0, null);
+    const evaluate = (without: boolean): number => {
+      const rows = this.kernel.rows(2);
+      const item = rows[0] ?? 0;
+      const model = models[item];
+      const pose = poses[item];
+      if (!model || !pose) throw new RangeError(`joined item ${item} wasn't given`);
+      const report = this.mates;
+      this.evaluate(model, pose, report);
+      const partners =
+        !without && model.trackEndCount === 0 ? report.partner.slice(0, report.count) : null;
+      return this.kernel.joinedStep(report.count, partners);
+    };
+    while (status === 1) {
+      const carrier = this.kernel.rows(2)[1] ?? -1;
+      if (carrier < 0) {
+        status = evaluate(false);
+        continue;
+      }
+      const placement = items[carrier * JOINED_ITEM_FLOATS + 1] ?? 0;
+      status = this.withdrawn(new Set([placement]), () => {
+        let next = evaluate(true);
+        while (next === 1 && (this.kernel.rows(2)[1] ?? -1) === carrier) {
+          next = evaluate(true);
+        }
+        return next;
+      });
+    }
+    return Array.from(this.kernel.rows(count).subarray(0, count));
   }
 
   check(

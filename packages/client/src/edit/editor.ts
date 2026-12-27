@@ -24688,44 +24688,27 @@ export class Editor implements IEditor, IEditedWorld {
     chosen: ReadonlyArray<PlacedModel>,
     withResting = false,
   ): ReadonlyArray<number> {
-    const parent = chosen.map((_, index) => index);
+    const parent = this.search.joinedComponents(
+      chosen.map((model) => ({
+        placement: this.searchIds.get(model.id),
+        connectors: () => this.connectedOf(model.placeable).model,
+        pose: latticePoseOf(model.handle),
+        box: model.box,
+      })),
+    );
+    if (!withResting) return parent;
     const root = (index: number): number => {
       let at = index;
       while (parent[at] !== at) at = parent[at] ?? at;
       return at;
     };
-    const carries = chosen.map((carrier) => this.searchIds.has(carrier.id));
-    const mates = chosen.map((model, i) =>
-      carries[i] &&
-      chosen.some((carrier, j) => j !== i && carries[j] && boxesTouch(model.box, carrier.box))
-        ? this.mateCountOf(model)
-        : 0,
-    );
-    chosen.forEach((carrier, j) => {
-      const id = this.searchIds.get(carrier.id);
-      if (id === undefined) return;
-      const touching = chosen.flatMap((model, i) =>
-        i !== j && (mates[i] ?? 0) > 0 && root(i) !== root(j) && boxesTouch(model.box, carrier.box)
-          ? [i]
-          : [],
-      );
-      if (touching.length === 0) return;
-      this.search.withdrawn(new Set([id]), () => {
-        for (const i of touching) {
-          const model = chosen[i];
-          if (model && this.mateCountOf(model) < (mates[i] ?? 0)) parent[root(i)] = root(j);
-        }
-      });
+    const indexOf = new Map(chosen.map((model, index) => [this.searchIds.get(model.id), index]));
+    chosen.forEach((model, i) => {
+      for (const under of this.restsOn(model)) {
+        const j = indexOf.get(under);
+        if (j !== undefined) parent[root(i)] = root(j);
+      }
     });
-    if (withResting) {
-      const indexOf = new Map(chosen.map((model, index) => [this.searchIds.get(model.id), index]));
-      chosen.forEach((model, i) => {
-        for (const under of this.restsOn(model)) {
-          const j = indexOf.get(under);
-          if (j !== undefined) parent[root(i)] = root(j);
-        }
-      });
-    }
     return parent.map((_, index) => root(index));
   }
 

@@ -115,6 +115,7 @@ import {
   type StagedModel,
 } from "./layout-protocol.ts";
 import { ABSENT, IdSets, LayoutCursor, LayoutWords } from "./layout-words.ts";
+import type { LatticePose } from "../connect/candidate-poses.ts";
 
 export type LayoutReplier = (reply: LayoutReply, transfer?: ArrayBuffer[]) => void;
 
@@ -1565,6 +1566,24 @@ export class LayoutSession {
       case LAYOUT_ASK.stranded:
         this.stranded();
         return;
+      case LAYOUT_ASK.joinedComponents: {
+        const count = cursor.next();
+        const items = new Float64Array(count * 8);
+        const models: Array<WorldModel | null> = [];
+        const poses: LatticePose[] = [];
+        for (let k = 0; k < count; k++) {
+          const placed = cursor.next();
+          const placement = cursor.next();
+          const model = cursor.next();
+          poses.push(cursor.pose({ x: 0, z: 0, yPlates: 0, rot: 0 }));
+          models.push(model < 0 ? null : this.model(model));
+          items[k * 8] = placed;
+          items[k * 8 + 1] = placement;
+          for (let f = 0; f < 6; f++) items[k * 8 + 2 + f] = cursor.next();
+        }
+        words.list(search.joinedComponents(items, models, poses));
+        return;
+      }
       case LAYOUT_ASK.holdingMates:
         this.partners.clear();
         words.push(search.holdingMates(cursor.next(), this.partners));

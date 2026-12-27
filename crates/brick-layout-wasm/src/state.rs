@@ -22,7 +22,7 @@ use brick_math::zeta16::to_studs;
 #[cfg(feature = "track")]
 use lug_engine::track::Body;
 
-pub const PROTOCOL: u32 = 87;
+pub const PROTOCOL: u32 = 88;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -87,6 +87,7 @@ pub struct State {
     tip_faces: Vec<PlacedFace>,
     pub(crate) checker: brick_layout::check::Checker,
     pub(crate) edits: crate::edits::Edits,
+    pub(crate) joined: brick_layout::joined::JoinedComponents,
     pub(crate) check_mates: Vec<brick_layout::check::PluginMate>,
     pub(crate) unseatable_staging: crate::check::UnseatableStaging,
     pub(crate) walkers: crate::walk::Walkers,
@@ -220,6 +221,7 @@ impl State {
     pub fn new(layout: Option<Layout>) -> Self {
         Self {
             layout,
+            joined: brick_layout::joined::JoinedComponents::default(),
             words: Vec::new(),
             staged_words: 0,
             floats: Vec::new(),

@@ -49,7 +49,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 87;
+export const LAYOUT_PROTOCOL = 88;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 const BOUNDS_GROW_FLOATS = 8;
@@ -6295,6 +6295,25 @@ export class LayoutKernel {
 
   edits(op: EditCheckOp, length: number): number {
     const status = this.exports.brr_layout_edits(EDIT_CHECK_OP[op], length);
+    if (status < 0) throw this.failure(status);
+    return status;
+  }
+
+  joinedBegin(items: Float64Array, count: number): void {
+    const at =
+      (this.exports.brr_layout_floats(items.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+    this.memoryFloats().set(items, at);
+    const status = this.exports.brr_layout_joined_begin(count);
+    if (status < 0) throw this.failure(status);
+  }
+
+  joinedStep(count: number, partners: Int32Array | null): number {
+    if (partners !== null) {
+      const at = this.reserveWords(count);
+      const words = this.memoryWords();
+      for (let k = 0; k < count; k++) words[at + k] = partners[k] ?? 0;
+    }
+    const status = this.exports.brr_layout_joined_step(count, partners === null ? -1 : count);
     if (status < 0) throw this.failure(status);
     return status;
   }

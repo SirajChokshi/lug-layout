@@ -42,6 +42,8 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
   return {
     memory,
     brr_layout_protocol: take("brr_layout_protocol", 0),
+    brr_layout_joined_begin: take("brr_layout_joined_begin", 1),
+    brr_layout_joined_step: take("brr_layout_joined_step", 2),
     brr_layout_words: take("brr_layout_words", 1),
     brr_layout_text: take("brr_layout_text", 1),
     brr_layout_floats: take("brr_layout_floats", 1),
