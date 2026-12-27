@@ -19185,7 +19185,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private selectablePiece(placement: number): boolean {
     const track = this.trackWorld.drawing();
-    if (!track) return false;
+    if (!track || placement >= track.pieceCount) return false;
     const table = this.layers.table();
     const layer = track.pieceLayer(placement);
     if (table.isHidden(layer) || table.isLocked(layer)) return false;

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { expect, it, vi } from "vitest";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
+import { trackToolId } from "./track-edit-session.ts";
 import {
   importUsersBricks,
   startAimedEditor,
@@ -263,6 +264,43 @@ it(
     } finally {
       spy.mockRestore();
     }
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "says that a track module would cross another module's own track when a click tries to stand it there",
+  async () => {
+    const { editor, backend } = await startFramedEditor();
+    const post = await importUsersBricks(editor, "my-post.ldr", [
+      "1 1 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+    ]);
+    const bridge = await importUsersBricks(editor, "my-bridge.ldr", [
+      "1 4 -80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 4 80 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 0 0 -24 0 1 0 0 0 1 0 0 0 1 74746.dat",
+    ]);
+    const siding = await importUsersBricks(editor, "my-siding.ldr", [
+      "1 0 0 0 0 1 0 0 0 1 0 0 0 1 74746.dat",
+      "1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3005.dat",
+    ]);
+    editor.chooseItem(trackToolId("ldraw:74746"));
+    backend.aim(POST_AWAY_X, 0);
+    editor.dragStart(0, 0);
+    backend.aim(POST_AWAY_X + 12 * STUD_LDU, 0);
+    editor.dragMove(0, 0);
+    editor.dragEnd(0, 0, 0);
+    editor.dropTrackEnd();
+    await placeAt(editor, backend, post, 0, 0);
+    await placeAt(editor, backend, bridge, -6 * STUD_LDU, 0);
+    await placeAt(editor, backend, siding, -14 * STUD_LDU, 2 * STUD_LDU);
+    const refused = {
+      tone: "refused",
+      headline: "Can't place",
+      detail: "crosses the Train Track 9V Straight laid there",
+    };
+    expect(await shown(() => editor["outcomes"].latest()?.text, refused)).toEqual(refused);
+    expect(editor["searchModels"].size).toBe(2);
   },
   TIMEOUT_MS,
 );
