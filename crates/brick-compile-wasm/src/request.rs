@@ -139,7 +139,9 @@ pub enum Operation {
     },
     ReadBlueBrick {},
     WriteLayout {},
-    LiftLayoutFrames {},
+    LayoutParts {
+        file_name: String,
+    },
     RelayBlueBrick {
         query: RelayQuery,
     },

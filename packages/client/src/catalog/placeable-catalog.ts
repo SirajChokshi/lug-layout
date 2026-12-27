@@ -1888,6 +1888,7 @@ export class PlaceableCatalog implements IPlaceableCatalog {
       {
         name: corrections.model,
         text: ldrawFileText(copy.bytes),
+        moved: [0, 0, 0],
         plain: null,
         plainOffLattice: false,
         framed: null,

@@ -2560,6 +2560,7 @@ const LayoutFrame = v.strictObject({
 export const LayoutFramePiece = v.strictObject({
   name: v.string(),
   text: v.string(),
+  moved: FrameOffset,
   plain: v.nullable(LayoutFrame),
   plainOffLattice: v.boolean(),
   framed: v.nullable(v.strictObject({ frame: LayoutFrame, offset: FrameOffset })),
@@ -2596,6 +2597,23 @@ export const CompilerLayoutFrames = v.strictObject({
   }),
 });
 export type CompilerLayoutFrames = v.InferOutput<typeof CompilerLayoutFrames>;
+
+export const CompilerLayoutParts = v.strictObject({
+  status: v.literal("split"),
+  texts: v.pipe(v.array(v.string()), v.readonly()),
+  parts: v.pipe(
+    v.array(
+      v.strictObject({
+        name: v.string(),
+        text: Count,
+        line: v.nullable(v.string()),
+        moved: FrameOffset,
+      }),
+    ),
+    v.readonly(),
+  ),
+});
+export type CompilerLayoutParts = v.InferOutput<typeof CompilerLayoutParts>;
 
 const LduVec3 = v.pipe(v.tuple([Finite, Finite, Finite]), v.readonly());
 
@@ -2635,7 +2653,7 @@ export const CompilerRequest = v.variant("op", [
   v.strictObject({ op: v.literal("assemblePartFiles"), files: v.array(ChosenFileText) }),
   v.strictObject({ op: v.literal("readBlueBrick") }),
   v.strictObject({ op: v.literal("writeLayout") }),
-  v.strictObject({ op: v.literal("liftLayoutFrames") }),
+  v.strictObject({ op: v.literal("layoutParts"), fileName: v.string() }),
   v.strictObject({ op: v.literal("relayBlueBrick"), query: BlueBrickRelayQuery }),
   v.strictObject({
     op: v.literal("layoutFrames"),

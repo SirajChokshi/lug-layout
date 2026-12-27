@@ -1,0 +1,15 @@
+{
+  "reply": {
+    "message": "submodels refer to each other in a loop: loop.ldr → loop.ldr",
+    "reason": {
+      "code": "core:submodel-loop",
+      "subjects": [{"id":"loop.ldr","kind":"core:section","name":"loop.ldr"}]
+    },
+    "status": "error"
+  },
+  "request": {
+    "library": {"absent":[],"files":[],"key":"compiler-wire-corpus"},
+    "request": {"fileName":"loop.ldr","op":"layoutParts"},
+    "segments": {"source":[0,54]}
+  }
+}

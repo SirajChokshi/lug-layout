@@ -275,7 +275,6 @@ import {
   type Subject,
 } from "@brr/schema/outcome";
 import type {
-  AuthoredPlacement,
   BlueBrickLayout,
   BlueBrickPartTarget,
   BlueBrickNotes,
@@ -3784,15 +3783,22 @@ interface OfferedItem {
   readonly credit: ModelCredit;
 }
 
-interface LayoutPiece {
+interface ReadLayoutItem {
   readonly item: string;
   readonly refId: number;
   readonly placeable: Placeable;
-  readonly placedAt: AuthoredPlacement | null;
 }
 
-interface FramedLayoutPiece extends LayoutPiece {
+interface LayoutPiece extends ReadLayoutItem {
+  readonly part: LayoutPart;
+}
+
+interface FramedLayoutItem extends ReadLayoutItem {
   readonly offset: ReadonlyArray<number>;
+}
+
+interface FramedLayoutPiece extends FramedLayoutItem {
+  readonly part: LayoutPart;
 }
 
 interface LayoutCandidate {
@@ -3803,11 +3809,14 @@ interface LayoutCandidate {
 
 const LAYOUT_FRAME_ROUNDS = 3;
 
-interface UnplacedPiece {
-  readonly part: LayoutPart;
+interface UnreadLayoutItem {
   readonly reason: string;
   readonly noLattice: boolean;
   readonly cause?: Reason;
+}
+
+interface UnplacedPiece extends UnreadLayoutItem {
+  readonly part: LayoutPart;
 }
 
 interface LeftOutMember extends LeftOutAt {
@@ -3832,9 +3841,9 @@ function unplacedMember(
   { part, reason, noLattice, cause }: UnplacedPiece,
   anchor: LayoutPiece | undefined,
 ): LeftOutMember {
-  const placement = anchor && { label: anchor.placeable.label, placedAt: anchor.placedAt };
+  const placement = anchor && { label: anchor.placeable.label, placedAt: anchor.part.placedAt };
   const unseated = noLattice ? unseatedReason(part.placedAt, placement ?? null) : null;
-  const anchorShift = anchor ? fileShift(anchor.placeable) : FILE_FRAME;
+  const anchorShift = anchor ? authoredShift(anchor) : FILE_FRAME;
   return {
     name: part.name,
     reason: unseated ?? reason,
@@ -3867,6 +3876,12 @@ function fileShift({ frameShift, seatOffset }: Placeable): readonly [number, num
   ];
 }
 
+function authoredShift({ placeable, part }: LayoutPiece): readonly [number, number, number] {
+  const [x, y, z] = fileShift(placeable);
+  const [movedX, movedY, movedZ] = part.moved;
+  return [x - movedX, y - movedY, z - movedZ];
+}
+
 function offLatticeText(label: string, x: number, z: number): string | null {
   const along = [
     ...(isStudLatticeLdu(x) ? [] : [`${Number(offStudLatticeLdu(x).toFixed(4))} LDU in x`]),
@@ -3894,13 +3909,13 @@ function typedMove(studs: number, heldLdu: number, wholeStudsOnly: boolean): num
 }
 
 function layoutLeftOutReason(piece: LayoutPiece, anchor: LayoutPiece): string {
-  const [anchorX, anchorY, anchorZ] = fileShift(anchor.placeable);
-  const [shiftX, shiftY, shiftZ] = fileShift(piece.placeable);
+  const [anchorX, anchorY, anchorZ] = authoredShift(anchor);
+  const [shiftX, shiftY, shiftZ] = authoredShift(piece);
   const anchorLabel = anchor.placeable.label;
   const plates = (anchorY - shiftY) / PLATE_LDU;
   return Math.abs(plates - Math.round(plates)) * PLATE_LDU > IDENTIFICATION_ACCEPTED_DEVIATION_LDU
-    ? heightApartReason(anchorY - shiftY, piece.placedAt, anchorLabel)
-    : seatApartReason(anchorX - shiftX, anchorZ - shiftZ, piece.placedAt, anchorLabel);
+    ? heightApartReason(anchorY - shiftY, piece.part.placedAt, anchorLabel)
+    : seatApartReason(anchorX - shiftX, anchorZ - shiftZ, piece.part.placedAt, anchorLabel);
 }
 
 function chosenPiece(candidate: LayoutCandidate, member: LayoutFrameMember): LayoutPiece | null {
@@ -3943,7 +3958,7 @@ function layoutMembers(
         leftOut.push({
           name: plain.placeable.label,
           reason: layoutLeftOutReason(plain, anchor),
-          ...authoredAt(plain.placedAt, fileShift(anchor.placeable)),
+          ...authoredAt(plain.part.placedAt, authoredShift(anchor)),
         });
       }
       continue;
@@ -3978,6 +3993,7 @@ function layoutFrameInput({ part, plain, framed }: LayoutCandidate): LayoutFrame
   return {
     name: part.name,
     text: part.text,
+    moved: part.moved,
     plain: "reason" in plain ? null : frameOf(plain.placeable),
     plainOffLattice: "reason" in plain && plain.noLattice,
     framed:
@@ -9935,8 +9951,11 @@ export class Editor implements IEditor, IEditedWorld {
       derivedOmrSource({ sha256, name: file.name, bytes: file.bytes }, errata),
     );
     const candidates: LayoutCandidate[] = [];
+    const items = new Map<string, ReadLayoutItem | UnreadLayoutItem>();
     for (const part of read.parts) {
-      candidates.push({ part, plain: await this.layoutPiece(part, omr), framed: null });
+      const item = items.get(part.text) ?? (await this.layoutItem(part, omr));
+      items.set(part.text, item);
+      candidates.push({ part, plain: { ...item, part }, framed: null });
       if (batch.cancelled) throw new ImportCancelled();
     }
     const frames = await this.layoutFrames(candidates, omr, batch).then(
@@ -10402,10 +10421,10 @@ export class Editor implements IEditor, IEditedWorld {
     return { refId, placeable: this.placeableAt(refId) };
   }
 
-  private async layoutPiece(
+  private async layoutItem(
     part: LayoutPart,
     omr: string | null,
-  ): Promise<LayoutPiece | UnplacedPiece> {
+  ): Promise<ReadLayoutItem | UnreadLayoutItem> {
     const written = new TextEncoder().encode(part.text);
     const bytes = omr === null ? written : withOmrSource(written, omr);
     const added = await this.session.addModelFile(
@@ -10415,7 +10434,6 @@ export class Editor implements IEditor, IEditedWorld {
     );
     if (added.kind === "refused") {
       return {
-        part,
         reason: added.reason,
         noLattice: added.noLattice === true,
         ...(added.cause === undefined ? {} : { cause: added.cause }),
@@ -10423,7 +10441,7 @@ export class Editor implements IEditor, IEditedWorld {
     }
     const refId = this.catalog.itemRefId(added.item);
     if (refId === null) throw new Error(`${added.item} isn't in the catalog`);
-    return { item: added.item, refId, placeable: this.placeableAt(refId), placedAt: part.placedAt };
+    return { item: added.item, refId, placeable: this.placeableAt(refId) };
   }
 
   private async layoutFrames(
@@ -10438,28 +10456,29 @@ export class Editor implements IEditor, IEditedWorld {
     for (let round = 0; round < LAYOUT_FRAME_ROUNDS; round++) {
       const wanted = wrappersWanted(decided);
       if (wanted.length === 0) break;
+      const wrappers = new Map<string, FramedLayoutItem | null>();
       for (const index of wanted) {
         const candidate = candidates[index];
         const member = decided.members[index];
         if (candidate && member?.kind === "frame") {
+          const { text, offset } = member;
           const own =
             candidate.framed?.item ??
             ("reason" in candidate.plain ? undefined : candidate.plain.item);
-          const shared = candidates.some(
-            (other) =>
-              other !== candidate &&
-              (other.framed?.item === own ||
-                (!("reason" in other.plain) && other.plain.item === own)),
-          );
-          const replaced = shared ? undefined : own;
-          if (batch.cancelled) throw new ImportCancelled();
-          candidate.framed = await this.framedLayoutPiece(
-            candidate.part,
-            member.text,
-            member.offset,
-            replaced,
-            omr,
-          );
+          let wrapper = wrappers.get(text);
+          if (wrapper === undefined) {
+            const shared = candidates.some(
+              (other, at) =>
+                !(decided.members[at]?.kind === "frame" && decided.members[at].text === text) &&
+                (other.framed?.item === own ||
+                  (!("reason" in other.plain) && other.plain.item === own)),
+            );
+            const replaced = shared ? undefined : own;
+            if (batch.cancelled) throw new ImportCancelled();
+            wrapper = await this.framedLayoutItem(candidate.part, text, offset, replaced, omr);
+            wrappers.set(text, wrapper);
+          }
+          candidate.framed = wrapper && { ...wrapper, part: candidate.part };
         }
       }
       if (batch.cancelled) throw new ImportCancelled();
@@ -10477,13 +10496,13 @@ export class Editor implements IEditor, IEditedWorld {
     return decided;
   }
 
-  private async framedLayoutPiece(
+  private async framedLayoutItem(
     part: LayoutPart,
     text: string,
     offset: ReadonlyArray<number>,
     standsInFor: string | undefined,
     omr: string | null,
-  ): Promise<FramedLayoutPiece | null> {
+  ): Promise<FramedLayoutItem | null> {
     const written = new TextEncoder().encode(text);
     const bytes = omr === null ? written : withOmrSource(written, omr);
     const added = await this.session.addModelFile(
@@ -10497,7 +10516,6 @@ export class Editor implements IEditor, IEditedWorld {
       item: added.item,
       refId,
       placeable: this.placeableAt(refId),
-      placedAt: part.placedAt,
       offset,
     };
   }

@@ -2884,7 +2884,8 @@ The files in `packages/test-fixtures/compiler-wire` are written by `pnpm wire-co
 | `packages/test-fixtures/compiler-wire/compile.json` |
 | `packages/test-fixtures/compiler-wire/host.json` |
 | `packages/test-fixtures/compiler-wire/layout-frames.json` |
-| `packages/test-fixtures/compiler-wire/lift-layout-frames.json` |
+| `packages/test-fixtures/compiler-wire/layout-parts-error.json` |
+| `packages/test-fixtures/compiler-wire/layout-parts.json` |
 | `packages/test-fixtures/compiler-wire/protocol.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-issues.json` |
 | `packages/test-fixtures/compiler-wire/read-bluebrick-rejected.json` |

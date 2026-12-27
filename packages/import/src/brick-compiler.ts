@@ -9,6 +9,7 @@ import {
   type RecordedIdentification,
   type CompilerCompile,
   type CompilerLayoutFrames,
+  type CompilerLayoutParts,
   type LayoutFramePiece,
   type BakeShard,
   COMPILER_PROTOCOL,
@@ -649,15 +650,12 @@ export class BrickCompiler {
       .text;
   }
 
-  liftLayoutFrames(text: string): string {
+  layoutParts(fileName: string, text: string): Omit<CompilerLayoutParts, "status"> {
     const { header } = this.call(
-      { op: "liftLayoutFrames" },
+      { op: "layoutParts", fileName },
       { [SEGMENT.source]: utf8.encode(text) },
     );
-    return decodedOrThrow(
-      decode(CompilerReplies.liftLayoutFrames, header),
-      "brick-compile liftLayoutFrames",
-    ).text;
+    return decodedOrThrow(decode(CompilerReplies.layoutParts, header), "brick-compile layoutParts");
   }
 
   readStudio(io: Uint8Array): StudioRead {
