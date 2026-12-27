@@ -151,7 +151,12 @@ export class EditorFrameLoop implements IEditorFrameLoop {
     @inject(SCENE_BACKEND)
     private readonly backend: Pick<
       ISceneBackend,
-      "resize" | "forceTier" | "needsFrame" | "renderFrame" | "waitForGpu"
+      | "resize"
+      | "forceTier"
+      | "needsFrame"
+      | "renderFrame"
+      | "waitForGpu"
+      | "needsFrameAfterMerging"
     >,
     @inject(EDITOR_CAMERA) private readonly camera: Pick<IEditorCamera, "frame" | "resize">,
     @inject(WORLD_SESSION) private readonly session: Pick<IWorldSession, "pollCamera">,
@@ -218,6 +223,10 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       nearestStudPitchPx: stats.nearestStudPitchPx,
     };
     this.statsListeners.forEach(callListener);
+  }
+
+  private needsFrame(): boolean {
+    return this.backend.needsFrameAfterMerging?.() ?? this.backend.needsFrame();
   }
 
   private awaitsGpu(): boolean {
@@ -312,7 +321,7 @@ export class EditorFrameLoop implements IEditorFrameLoop {
       this.runBeforeRender();
       const onPresented = this.onPresented;
       const awaitsGpu = this.awaitsGpu();
-      if (awaitsGpu || (this.backend.needsFrame() && !this.holdingRender(startMs))) {
+      if (awaitsGpu || (this.needsFrame() && !this.holdingRender(startMs))) {
         this.backend.renderFrame(this.frameStats);
         this.rendered++;
       }
