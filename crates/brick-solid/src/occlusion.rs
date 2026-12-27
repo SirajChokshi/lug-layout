@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Mutex;
 use std::thread;
 
 use brick_ldraw::flatten::Triangle;
@@ -123,10 +126,23 @@ enum Node {
     },
 }
 
+#[derive(Clone, Copy)]
+struct Direction {
+    direction: Vec3,
+    inverse: Vec3,
+}
+
 struct Ray {
     origin: Vec3,
     direction: Vec3,
     inverse: Vec3,
+}
+
+#[derive(Default)]
+struct Previous {
+    blocker: Option<usize>,
+    path: Vec<Bounds>,
+    escape: Option<usize>,
 }
 
 impl Node {
@@ -155,19 +171,30 @@ impl Node {
         }
     }
 
-    fn blocks(&self, ray: &Ray, mesh: &[Triangle], own: usize) -> bool {
-        match self {
-            Node::Leaf { bounds, triangles } => {
-                !bounds.ray_misses(ray.origin, ray.inverse)
-                    && triangles
-                        .iter()
-                        .any(|&t| t != own && ray_hits(ray.origin, ray.direction, &mesh[t].points))
-            }
-            Node::Branch { bounds, children } => {
-                !bounds.ray_misses(ray.origin, ray.inverse)
-                    && children.iter().any(|child| child.blocks(ray, mesh, own))
-            }
+    fn blocker(
+        &self,
+        ray: &Ray,
+        mesh: &[Triangle],
+        own: usize,
+        path: &mut Vec<Bounds>,
+    ) -> Option<usize> {
+        let (Node::Leaf { bounds, .. } | Node::Branch { bounds, .. }) = self;
+        if bounds.ray_misses(ray.origin, ray.inverse) {
+            return None;
         }
+        let found = match self {
+            Node::Leaf { triangles, .. } => triangles
+                .iter()
+                .copied()
+                .find(|&t| t != own && ray_hits(ray.origin, ray.direction, &mesh[t].points)),
+            Node::Branch { children, .. } => children[0]
+                .blocker(ray, mesh, own, path)
+                .or_else(|| children[1].blocker(ray, mesh, own, path)),
+        };
+        if found.is_some() {
+            path.push(*bounds);
+        }
+        found
     }
 }
 
@@ -193,7 +220,48 @@ fn ray_hits(origin: Vec3, direction: Vec3, points: &[Vec3; 3]) -> bool {
     dot(edge2, q) * inverse > HIT_EPSILON
 }
 
-fn triangle_visible(i: usize, triangles: &[Triangle], tree: &Node, directions: &[Vec3]) -> bool {
+fn escapes(
+    origin: Vec3,
+    direction: Direction,
+    i: usize,
+    triangles: &[Triangle],
+    tree: &Node,
+    previous: &mut Previous,
+) -> bool {
+    let ray = Ray {
+        origin,
+        direction: direction.direction,
+        inverse: direction.inverse,
+    };
+    if let Some(t) = previous.blocker {
+        if t != i
+            && ray_hits(origin, ray.direction, &triangles[t].points)
+            && previous
+                .path
+                .iter()
+                .all(|bounds| !bounds.ray_misses(ray.origin, ray.inverse))
+        {
+            return false;
+        }
+    }
+    previous.blocker = None;
+    previous.path.clear();
+    match tree.blocker(&ray, triangles, i, &mut previous.path) {
+        Some(t) => {
+            previous.blocker = Some(t);
+            false
+        }
+        None => true,
+    }
+}
+
+fn triangle_visible(
+    i: usize,
+    triangles: &[Triangle],
+    tree: &Node,
+    directions: &[Direction],
+    previous: &mut Previous,
+) -> bool {
     let [a, b, c] = triangles[i].points;
     let normal = cross(sub(b, a), sub(c, a));
     let length = dot(normal, normal).sqrt();
@@ -205,17 +273,24 @@ fn triangle_visible(i: usize, triangles: &[Triangle], tree: &Node, directions: &
     [unit, unit.map(|v| -v)].iter().any(|side| {
         samples.iter().any(|sample| {
             let origin = [0, 1, 2].map(|axis| sample[axis] + side[axis] * SIDE_OFFSET_LDU);
-            directions
-                .iter()
-                .filter(|d| dot(**d, *side) > 0.0)
-                .any(|d| {
-                    let ray = Ray {
-                        origin,
-                        direction: *d,
-                        inverse: d.map(|v| 1.0 / v),
-                    };
-                    !tree.blocks(&ray, triangles, i)
-                })
+            let hinted = previous
+                .escape
+                .filter(|&e| dot(directions[e].direction, *side) > 0.0);
+            if let Some(e) = hinted {
+                if escapes(origin, directions[e], i, triangles, tree, previous) {
+                    return true;
+                }
+            }
+            for (e, d) in directions.iter().enumerate() {
+                if Some(e) != hinted
+                    && dot(d.direction, *side) > 0.0
+                    && escapes(origin, *d, i, triangles, tree, previous)
+                {
+                    previous.escape = Some(e);
+                    return true;
+                }
+            }
+            false
         })
     })
 }
@@ -224,27 +299,54 @@ pub fn visible_from_above(triangles: &[Triangle]) -> Vec<bool> {
     if triangles.is_empty() {
         return Vec::new();
     }
-    let directions = upward_directions();
+    let directions: Vec<Direction> = upward_directions()
+        .into_iter()
+        .map(|direction| Direction {
+            direction,
+            inverse: direction.map(|v| 1.0 / v),
+        })
+        .collect();
     let bounds: Vec<Bounds> = triangles.iter().map(|t| Bounds::of(&t.points)).collect();
     let centroids: Vec<Vec3> = triangles
         .iter()
         .map(|t| [0, 1, 2].map(|axis| t.points.iter().map(|p| p[axis]).sum::<f64>() / 3.0))
         .collect();
     let tree = Node::build((0..triangles.len()).collect(), &bounds, &centroids);
-    let workers = thread::available_parallelism().map_or(1, |n| n.get());
-    if workers == 1 {
-        return (0..triangles.len())
-            .map(|i| triangle_visible(i, triangles, &tree, &directions))
-            .collect();
-    }
-    let chunk = triangles.len().div_ceil(workers);
+    let workers = thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(triangles.len());
     let mut visible = vec![false; triangles.len()];
+    let run = |start: usize, slice: &mut [bool], previous: &mut Previous| {
+        for (k, out) in slice.iter_mut().enumerate() {
+            *out = triangle_visible(start + k, triangles, &tree, &directions, previous);
+        }
+    };
+    if workers == 1 {
+        run(0, &mut visible, &mut Previous::default());
+        return visible;
+    }
+    let chunk = triangles.len().div_ceil(workers * 8).max(1);
+    let queue = Mutex::new(
+        visible
+            .chunks_mut(chunk)
+            .enumerate()
+            .map(|(w, slice)| (w * chunk, slice))
+            .collect::<Vec<_>>()
+            .into_iter(),
+    );
     thread::scope(|scope| {
-        for (w, slice) in visible.chunks_mut(chunk).enumerate() {
-            let (tree, directions) = (&tree, &directions);
-            scope.spawn(move || {
-                for (k, out) in slice.iter_mut().enumerate() {
-                    *out = triangle_visible(w * chunk + k, triangles, tree, directions);
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let mut previous = Previous::default();
+                loop {
+                    let next = queue
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .next();
+                    let Some((start, slice)) = next else {
+                        break;
+                    };
+                    run(start, slice, &mut previous);
                 }
             });
         }
@@ -252,8 +354,43 @@ pub fn visible_from_above(triangles: &[Triangle]) -> Vec<bool> {
     visible
 }
 
+pub trait VisibilityCache {
+    fn cached(&self, triangles: &[Triangle]) -> Option<Vec<bool>>;
+    fn store(&self, triangles: &[Triangle], visible: &[bool]);
+}
+
+thread_local! {
+    static VISIBILITY_CACHE: RefCell<Option<Rc<dyn VisibilityCache>>> = const { RefCell::new(None) };
+}
+
+pub fn with_visibility_cache<T>(cache: Rc<dyn VisibilityCache>, run: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Rc<dyn VisibilityCache>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            VISIBILITY_CACHE.with(|current| *current.borrow_mut() = previous);
+        }
+    }
+    let _restore = Restore(VISIBILITY_CACHE.with(|current| current.replace(Some(cache))));
+    run()
+}
+
 pub fn drop_hidden_from_above(triangles: &mut Vec<Triangle>) {
-    let visible = visible_from_above(triangles);
+    let cache = VISIBILITY_CACHE.with(|current| current.borrow().clone());
+    let visible = match cache {
+        Some(cache) => match cache
+            .cached(triangles)
+            .filter(|visible| visible.len() == triangles.len())
+        {
+            Some(visible) => visible,
+            None => {
+                let visible = visible_from_above(triangles);
+                cache.store(triangles, &visible);
+                visible
+            }
+        },
+        None => visible_from_above(triangles),
+    };
     let mut keep = visible.into_iter();
     triangles.retain(|_| keep.next().unwrap_or(true));
 }
