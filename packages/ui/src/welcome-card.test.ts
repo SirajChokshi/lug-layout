@@ -14,7 +14,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ConfirmHost, ConfirmationsContext } from "./confirm-dialog.tsx";
 import { WelcomeCard } from "./welcome-card.tsx";
 
-const view: WelcomeView = {
+const emptyView: WelcomeView = {
   open: true,
   shelf: "ready",
   starters: [
@@ -30,6 +30,7 @@ const view: WelcomeView = {
   opening: null,
   error: null,
   blockedByUnsaved: null,
+  tableEmpty: true,
 };
 
 const UNSTORED_WORLD: Partial<EditorSnapshot> = {
@@ -48,7 +49,10 @@ const UNSTORED_WORLD: Partial<EditorSnapshot> = {
   },
 };
 
-function shownStarters(shown: Partial<EditorSnapshot> = {}): IStarterWorlds {
+function shownStarters(
+  shown: Partial<EditorSnapshot> = {},
+  view: WelcomeView = emptyView,
+): IStarterWorlds {
   const container = new Container();
   container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
   const editor = container.get(EDITOR);
@@ -60,6 +64,7 @@ function shownStarters(shown: Partial<EditorSnapshot> = {}): IStarterWorlds {
     dismiss: vi.fn<IStarterWorlds["dismiss"]>(),
     prepare: vi.fn<IStarterWorlds["prepare"]>(),
     open: vi.fn<IStarterWorlds["open"]>(),
+    startEmpty: vi.fn<IStarterWorlds["startEmpty"]>(),
     discardUnsavedAndOpen: vi.fn<IStarterWorlds["discardUnsavedAndOpen"]>(),
   };
   render(
@@ -123,4 +128,16 @@ it.each([
 
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(starters.open).toHaveBeenCalledWith("harbour");
+});
+
+it("starts with an empty table over a world that isn't empty, and only closes the card on Close", async () => {
+  const starters = shownStarters({}, { ...emptyView, tableEmpty: false });
+
+  await userEvent.click(screen.getByRole("button", { name: "Start with an empty table" }));
+  expect(starters.startEmpty).toHaveBeenCalledTimes(1);
+  expect(starters.dismiss).not.toHaveBeenCalled();
+
+  await userEvent.click(screen.getByRole("button", { name: "Close Esc" }));
+  expect(starters.startEmpty).toHaveBeenCalledTimes(1);
+  expect(starters.dismiss).toHaveBeenCalledTimes(1);
 });

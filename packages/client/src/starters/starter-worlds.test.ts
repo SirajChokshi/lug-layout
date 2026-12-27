@@ -1053,6 +1053,64 @@ it("offers the starters on the fresh profile's empty world, not again after Star
   ]);
 }, 120_000);
 
+it("starts with an empty table over a world with an unsaved baseplate by making a new world, keeping the other in the list with its baseplate, stays put when that edit can't be saved, and only closes the card over a world that's empty already", async () => {
+  const { editor, backend, repository, starters } = await startEditor(starterFiles);
+  const startEmpty = async () => {
+    starters.show();
+    const { unsavedEdits } = editor.snapshot();
+    const { tableEmpty } = starters.view();
+    const started = await starters.startEmpty();
+    const { open, error } = starters.view();
+    return {
+      over: { tableEmpty, unsavedEdits },
+      started,
+      card: { open, error: error !== null },
+      world: editor.snapshot().world?.name,
+      placed: placed(editor).length,
+      stored: (await repository.list())
+        .map(({ name, placements }) => `${name}: ${placements}`)
+        .toSorted(),
+    };
+  };
+  await chosen(editor, GREEN_BASEPLATE);
+  backend.aim(0, 0);
+  editor.pointerMove(0, 0);
+  editor.click(0, 0, 0);
+
+  repository.failSaves = true;
+  const unsaveable = await startEmpty();
+  repository.failSaves = false;
+  const full = await startEmpty();
+  const empty = await startEmpty();
+
+  expect({ unsaveable, full, empty }).toEqual({
+    unsaveable: {
+      over: { tableEmpty: false, unsavedEdits: true },
+      started: false,
+      card: { open: true, error: true },
+      world: "World 1",
+      placed: 1,
+      stored: ["World 1: 0"],
+    },
+    full: {
+      over: { tableEmpty: false, unsavedEdits: true },
+      started: true,
+      card: { open: false, error: false },
+      world: "World 2",
+      placed: 0,
+      stored: ["World 1: 1", "World 2: 0"],
+    },
+    empty: {
+      over: { tableEmpty: true, unsavedEdits: false },
+      started: true,
+      card: { open: false, error: false },
+      world: "World 2",
+      placed: 0,
+      stored: ["World 1: 1", "World 2: 0"],
+    },
+  });
+}, 120_000);
+
 it("reads the starter list again when asked for after its first read failed", async () => {
   const unreachable = new Set([STARTER_SHELF_FILE]);
   const { starters } = await startEditor(starterFiles, unreachable);
