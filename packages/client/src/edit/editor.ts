@@ -1706,6 +1706,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   selectNext(step: 1 | -1): void;
   holdPointer(pressed: boolean): void;
   click(ndcX: number, ndcY: number, eventTimeMs: number): void;
+  savePointerView(): (run: () => void) => void;
   toggleSelected(ndcX: number, ndcY: number): void;
   selectTrackPath(ndcX: number, ndcY: number, scope: TrackPathScope): boolean;
   selectPiece(ndcX: number, ndcY: number): void;
@@ -17372,6 +17373,24 @@ export class Editor implements IEditor, IEditedWorld {
     } else if (!this.editSettled(this.clickNow)) {
       this.queueAction(() => this.clickAt(ndcX, ndcY, eventTimeMs), this.failedInput ?? undefined);
     }
+  }
+
+  savePointerView(): (run: () => void) => void {
+    const view = new PointerView();
+    if (this.replayView === null) view.capture(this.backend);
+    else view.copy(this.replayView);
+    const world = this.world;
+    return (run) => {
+      if (this.world !== world) return;
+      const input = this.saveActionInput();
+      if (input.view.sameAs(view)) {
+        run();
+        return;
+      }
+      input.view.copy(view);
+      input.keptAim = false;
+      this.withActionInput(input, run);
+    };
   }
 
   private readonly clickArgs = { ndcX: 0, ndcY: 0, eventTimeMs: 0 };
