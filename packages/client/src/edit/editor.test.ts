@@ -59178,6 +59178,43 @@ it("refuses to delete laid track a user's platform is seated on, as it refuses t
   });
 }, 240_000);
 
+it("saves an opened plan of a user's own beam standing on their own hut at the first press, when the layout worker answers over a message channel", async () => {
+  const author = await startHalt();
+  const drawn = author.container.get(PLAN_SERVICE);
+  const place = placer(author.editor, author.backend);
+  author.editor.setPlacementMode("precise");
+  await place(await importUserFile(author.editor, "my-hut.ldr", MY_HUT), 600, 160);
+  await place(await importUserFile(author.editor, "my-beam.ldr", MY_BEAM), 640, 160);
+  const { planId } = drawn.drawTable({ minX: 0, minZ: 0, maxX: 1280, maxZ: 1280 });
+  await vi.waitFor(() => expect(drawn.unmeasuredCount(planId)).toBe(0), { timeout: 60_000 });
+  const file = await author.editor.exportPlan(planId);
+  if (!file) throw new Error(`the plan wasn't saved: ${author.editor.snapshot().fileError}`);
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
+  const { editor, container } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    const importer = new InThreadModelImporter(loader, servedConnectors(loader));
+    bound.rebind(MODEL_IMPORTER).toConstantValue(importer);
+    bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
+    bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+  });
+  const plans = container.get(PLAN_SERVICE);
+  const opened = await editor.openPlan({ name: file.fileName, bytes: file.bytes });
+  const [plan] = plans.plans();
+  if (!plan) throw new Error("the plan file opened no plan");
+  await vi.waitFor(() => expect(plans.unmeasuredCount(plan.id)).toBe(0), { timeout: 60_000 });
+
+  const saved = await editor.exportPlan(plan.id);
+
+  expect({
+    opened,
+    heights: placedRefs(editor)
+      .map(({ yPlates }) => yPlates)
+      .toSorted((a, b) => a - b),
+    saved: saved !== null,
+    error: editor.snapshot().fileError,
+  }).toEqual({ opened: true, heights: [0, 6], saved: true, error: null });
+}, 120_000);
+
 it("moves laid track together with a user's platform seated on its studs, the platform still held by the moved studs, whether the platform is selected too or the track alone", async () => {
   const { editor, backend, frame, container } = await startEditor(
     [],

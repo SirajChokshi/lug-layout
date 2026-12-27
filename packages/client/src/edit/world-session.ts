@@ -4974,7 +4974,7 @@ export class WorldSession implements IWorldSession {
   }
 
   private async packPlan(planId: string): Promise<PackedPlan> {
-    const read = this.editedWorld().planContents(planId);
+    const read = await this.planService.settle(() => this.editedWorld().planContents(planId));
     if (!read.ok) throw new Error(issueText(read.issues));
     const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
       Promise.all([this.loadCredits(), this.planOutputs(planId)]),
