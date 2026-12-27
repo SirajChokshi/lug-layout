@@ -6,7 +6,8 @@ import {
   type ShadowLibraryPin,
 } from "@brr/schema/bundle";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { PATCH_ATTRIBUTION, shadowLibraryAttribution } from "../library-connectors/assemble.ts";
 import { contentAddressedName } from "../publish.ts";
@@ -37,21 +38,14 @@ async function libraryFiles(root: string): Promise<string[]> {
     .toSorted();
 }
 
-async function addressed(out: string, file: string, bytes: Uint8Array): Promise<string> {
-  const name = contentAddressedName(file, sha256(bytes));
-  await mkdir(dirname(join(out, name)), { recursive: true });
-  await writeFile(join(out, name), bytes);
-  return name;
-}
-
 async function addressedTree(
   root: string,
-  out: string,
   folder: string,
+  addressed: (file: string, bytes: Uint8Array) => string,
 ): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
   for (const path of await libraryFiles(root)) {
-    files[path] = await addressed(out, `${folder}/${path}`, await readFile(join(root, path)));
+    files[path] = addressed(`${folder}/${path}`, readFileSync(join(root, path)));
   }
   return files;
 }
@@ -62,26 +56,34 @@ export async function assembleShadowLibrary(
   const { shadowRoot, patchesRoot, out, archive } = inputs;
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
-  const manifest = await readFile(join(patchesRoot, PATCH_MANIFEST));
+  const directories = new Set<string>();
+  const addressed = (file: string, bytes: Uint8Array): string => {
+    const name = contentAddressedName(file, sha256(bytes));
+    const target = join(out, name);
+    const directory = dirname(target);
+    if (!directories.has(directory)) {
+      mkdirSync(directory, { recursive: true });
+      directories.add(directory);
+    }
+    writeFileSync(target, bytes);
+    return name;
+  };
+  const manifest = readFileSync(join(patchesRoot, PATCH_MANIFEST));
   const index: ShadowLibraryIndex = {
     format: SHADOW_LIBRARY_FORMAT,
     source: archive.source,
     license: CONNECTIVITY_LICENSE,
     attribution: [shadowLibraryAttribution(archive.source), PATCH_ATTRIBUTION],
-    shadow: await addressedTree(shadowRoot, out, "shadow"),
-    patches: await addressedTree(patchesRoot, out, "patches"),
-    patchManifest: { file: await addressed(out, `patches/${PATCH_MANIFEST}`, manifest) },
+    shadow: await addressedTree(shadowRoot, "shadow", addressed),
+    patches: await addressedTree(patchesRoot, "patches", addressed),
+    patchManifest: { file: addressed(`patches/${PATCH_MANIFEST}`, manifest) },
     licenseText: {
-      file: await addressed(
-        out,
-        `patches/${PATCH_LICENSE}`,
-        await readFile(join(patchesRoot, PATCH_LICENSE)),
-      ),
+      file: addressed(`patches/${PATCH_LICENSE}`, readFileSync(join(patchesRoot, PATCH_LICENSE))),
     },
   };
   const bytes = new TextEncoder().encode(`${JSON.stringify(index)}\n`);
-  await writeFile(join(out, SHADOW_LIBRARY_INDEX_FILE), bytes);
-  await addressed(out, SHADOW_LIBRARY_INDEX_FILE, bytes);
+  writeFileSync(join(out, SHADOW_LIBRARY_INDEX_FILE), bytes);
+  addressed(SHADOW_LIBRARY_INDEX_FILE, bytes);
   return {
     index: { file: SHADOW_LIBRARY_INDEX_FILE, sha256: sha256(bytes) },
     archive: { file: archive.file, sha256: archive.sha256 },

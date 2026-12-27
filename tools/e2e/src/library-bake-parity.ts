@@ -1,4 +1,4 @@
-import { BrickCompiler } from "@brr/import";
+import { BrickCompiler, type PartOutcome } from "@brr/import";
 import {
   decodePlanGlyph,
   LibraryBakeBucket,
@@ -11,7 +11,7 @@ import {
   type LibraryBakePart,
 } from "@brr/schema/bundle";
 import { decode, decodedOrThrow, issueText } from "@brr/schema/decode";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
@@ -55,7 +55,12 @@ function json(bytes: Uint8Array): unknown {
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+  return (
+    a.length === b.length &&
+    Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(
+      Buffer.from(b.buffer, b.byteOffset, b.byteLength),
+    )
+  );
 }
 
 async function libraryPaths(root: string): Promise<Map<string, string>> {
@@ -79,8 +84,11 @@ async function compareShard(job: ShardJob): Promise<ShardResult> {
   let identical = 0;
   let glyphs = 0;
   const mismatches: string[] = [];
-  for (let start = 0; start < job.expected.length; start += BATCH_PARTS) {
-    const batch = job.expected.slice(start, start + BATCH_PARTS);
+  for (
+    let batch: ReadonlyArray<Expected> | null = job.expected;
+    batch !== null;
+    batch = await nextBatch()
+  ) {
     const request = {
       lod: "standard" as const,
       studPrimitives: job.options.studPrimitives,
@@ -97,21 +105,35 @@ async function compareShard(job: ShardJob): Promise<ShardResult> {
       records: true,
       glyphs: { colors: job.colors },
     };
-    let output = compiler.compile(request, library);
+    const outcomes: Array<PartOutcome | undefined> = [];
+    let pending = batch.map((_, i) => i);
     for (;;) {
-      const requested = output.parts.flatMap((outcome) =>
-        outcome.status === "need" ? outcome.paths : [],
+      const output = compiler.compile(
+        pending.length === batch.length
+          ? request
+          : { ...request, parts: pending.map((i) => request.parts[i] ?? "") },
+        library,
       );
-      if (requested.length === 0) break;
+      const requested = new Set<string>();
+      const next: number[] = [];
+      for (const [j, i] of pending.entries()) {
+        const outcome = output.parts[j];
+        outcomes[i] = outcome;
+        if (outcome === undefined || outcome.status === "need") {
+          next.push(i);
+          if (outcome !== undefined) for (const path of outcome.paths) requested.add(path);
+        }
+      }
+      if (requested.size === 0) break;
       for (const path of requested) {
         const file = paths.get(path);
         if (file === undefined) library.absent.add(path);
-        else library.files.set(path, await readFile(file, "utf8"));
+        else if (!library.files.has(path)) library.files.set(path, await readFile(file, "utf8"));
       }
-      output = compiler.compile(request, library);
+      pending = next;
     }
     for (const [i, expected] of batch.entries()) {
-      const outcome = output.parts[i];
+      const outcome = outcomes[i];
       if (outcome === undefined) {
         mismatches.push(`${expected.id}: no outcome`);
         continue;
@@ -206,18 +228,94 @@ async function inferenceInputs(
   };
 }
 
-function runWorker(job: ShardJob): Promise<ShardResult> {
+function nextBatch(): Promise<ReadonlyArray<Expected> | null> {
+  return new Promise((resolve) => {
+    const port = parentPort;
+    if (port === null) {
+      resolve(null);
+      return;
+    }
+    port.once("message", (batch: ReadonlyArray<Expected> | null) => resolve(batch));
+    port.postMessage({ next: true }, []);
+  });
+}
+
+function runWorker(
+  job: ShardJob,
+  take: () => ReadonlyArray<Expected> | null,
+): Promise<ShardResult> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), {
       workerData: job,
       execArgv: process.execArgv,
     });
-    worker.once("message", (result: ShardResult) => resolve(result));
+    worker.on("message", (message: ShardResult | { readonly next: true }) => {
+      if ("next" in message) worker.postMessage(take(), []);
+      else resolve(message);
+    });
     worker.once("error", reject);
     worker.once("exit", (code) => {
       if (code !== 0) reject(new Error(`parity worker exited with ${code}`));
     });
   });
+}
+
+async function partWeights(
+  records: string,
+  parts: ReadonlyArray<Expected>,
+): Promise<ReadonlyMap<string, number>> {
+  const weights = new Map<string, number>();
+  const size = async (file: string): Promise<number> => {
+    try {
+      return (await stat(join(records, file))).size;
+    } catch {
+      return 0;
+    }
+  };
+  for (let start = 0; start < parts.length; start += 256) {
+    await Promise.all(
+      parts.slice(start, start + 256).map(async (entry) => {
+        if ("failed" in entry) {
+          weights.set(entry.id, 1);
+          return;
+        }
+        const [record, glb] = await Promise.all([size(entry.part.record), size(entry.part.glb)]);
+        weights.set(entry.id, record + glb + 20_000);
+      }),
+    );
+  }
+  return weights;
+}
+
+function heaviestFirst(
+  parts: ReadonlyArray<Expected>,
+  weights: ReadonlyMap<string, number>,
+): ReadonlyArray<Expected> {
+  return parts.toSorted((a, b) => (weights.get(b.id) ?? 0) - (weights.get(a.id) ?? 0));
+}
+
+function balanced(
+  parts: ReadonlyArray<Expected>,
+  count: number,
+  weights: ReadonlyMap<string, number>,
+): Expected[][] {
+  const shares = Array.from({ length: count }, (): { weight: number; parts: Expected[] } => ({
+    weight: 0,
+    parts: [],
+  }));
+  for (const part of heaviestFirst(parts, weights)) {
+    let lightest = shares[0];
+    for (const share of shares) {
+      if (lightest !== undefined && share.weight < lightest.weight) lightest = share;
+    }
+    if (lightest !== undefined) {
+      lightest.parts.push(part);
+      lightest.weight += weights.get(part.id) ?? 0;
+    }
+  }
+  return shares.map(({ parts: share }) =>
+    share.toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+  );
 }
 
 async function main(): Promise<void> {
@@ -239,7 +337,12 @@ async function main(): Promise<void> {
   const runShard = sweepShard(values.shard);
   const started = performance.now();
   const { options, expected: pinned } = await expectedParts(values.records);
-  const expected = dealtTo(runShard, pinned, (part) => part.id, "pinned parts");
+  const dealt = dealtTo(runShard, pinned, (part) => part.id, "pinned parts");
+  const weights = await partWeights(values.records, runShard === null ? dealt : pinned);
+  const expected =
+    runShard === null
+      ? dealt
+      : (balanced(pinned, runShard.count, weights)[runShard.index - 1] ?? []);
   const share =
     runShard === null
       ? ""
@@ -247,19 +350,30 @@ async function main(): Promise<void> {
   const { colors } = options;
   if (colors === undefined) throw new Error(`${INDEX_FILE} records no colours`);
   const inference = await inferenceInputs(values.vocabulary, values.inferred);
-  const shards = Array.from({ length: workers }, (): Expected[] => []);
-  for (const [i, part] of expected.entries()) shards[i % workers]?.push(part);
+  const batches = Array.from(
+    { length: Math.ceil(expected.length / BATCH_PARTS) },
+    (): Expected[] => [],
+  );
+  for (const [i, part] of heaviestFirst(expected, weights).entries()) {
+    batches[i % batches.length]?.push(part);
+  }
+  let next = 0;
+  const take = (): ReadonlyArray<Expected> | null => batches[next++] ?? null;
+  const initial = Array.from({ length: Math.min(workers, batches.length) }, () => take() ?? []);
   const results = await Promise.all(
-    shards.map((shard) =>
-      runWorker({
-        records: values.records,
-        wasm: values.wasm,
-        ldraw: values.ldraw,
-        options,
-        colors,
-        inference,
-        expected: shard,
-      }),
+    initial.map((shard) =>
+      runWorker(
+        {
+          records: values.records,
+          wasm: values.wasm,
+          ldraw: values.ldraw,
+          options,
+          colors,
+          inference,
+          expected: shard,
+        },
+        take,
+      ),
     ),
   );
   const identical = results.reduce((sum, result) => sum + result.identical, 0);

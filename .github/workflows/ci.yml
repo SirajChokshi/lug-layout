@@ -622,7 +622,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity
         name: Hash every input of the WASM parity steps
-        run: echo "key=wasm-parity-pass-compile-shard-${{ matrix.shard }}-of-6-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+        run: echo "key=wasm-parity-pass-compile-shard-${{ matrix.shard }}-of-6-v2-$(node tools/asset-pipeline/src/library-bake/parity-key.ts)" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity-pass
         name: Look for main's pass of the compile parity sweep on byte-identical inputs
@@ -645,8 +645,25 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+        id: compiler-build-key
+        name: Hash every input of the shipped WASM compiler build
+        run: echo "key=compile-parity-wasm-v1-$(node tools/asset-pipeline/src/library-bake/parity-key.ts --build)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+        id: compiler-build
+        name: Restore the shipped WASM compiler built by main from the same inputs
+        uses: actions/cache/restore@v4
+        with:
+          path: packages/engine-wasm/dist/brick-compile.wasm
+          key: ${{ steps.compiler-build-key.outputs.key }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') && steps.compiler-build.outputs.cache-hit != 'true' }}
         name: Build the shipped WASM compiler
         run: pnpm --filter @brr/engine-wasm build
+      - if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.compiler-build.outcome == 'success' && steps.compiler-build.outputs.cache-hit != 'true' }}
+        name: Save the shipped WASM compiler for later runs with the same build inputs
+        uses: actions/cache/save@v4
+        with:
+          path: packages/engine-wasm/dist/brick-compile.wasm
+          key: ${{ steps.compiler-build-key.outputs.key }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes with the pinned bake
         run: pnpm --filter @brr/e2e library-bake-parity --shard ${{ matrix.shard }}/6
