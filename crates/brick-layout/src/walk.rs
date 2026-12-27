@@ -1095,14 +1095,16 @@ impl Walker {
             if dense == 0 && !proposed && !rest_level {
                 continue;
             }
-            if self.memo.verdict[slot] == 0 {
+            let mut verdict = self.memo.verdict[slot];
+            if verdict == 0 || plugged > 0 {
                 let op = CheckOp::Walk {
                     exemptable: proposed,
                 };
                 let checked = self.check_at(worlds, checker, &flight.aim, pose, op)?;
-                self.memo.verdict[slot] = if checked.blocked { BLOCKED } else { FREE };
+                verdict = if checked.blocked { BLOCKED } else { FREE };
+                self.memo.verdict[slot] = if plugged > 0 { 0 } else { verdict };
             }
-            if self.memo.verdict[slot] == BLOCKED {
+            if verdict == BLOCKED {
                 continue;
             }
             let votes =

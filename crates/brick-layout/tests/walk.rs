@@ -6,7 +6,8 @@ use std::rc::Rc;
 use brick_connect::{FaceSection, SnapShape, CAP_FAR, CAP_ROOT, ROUND};
 use brick_layout::bodies::{Body, BodyWorld};
 use brick_layout::check::{
-    CheckOp, CheckQuery, CheckWorlds, Checked, Checker, Footing, HeldPins, Support, NO_PLACEMENT,
+    CheckOp, CheckQuery, CheckWorlds, Checked, Checker, Footing, HeldPins, PluginMate, Support,
+    NO_PLACEMENT,
 };
 use brick_layout::solver::{ConnectionSolver, FamilyKind, Placed, SolverConnector};
 use brick_layout::stud_clearance::StudSolids;
@@ -825,6 +826,29 @@ fn a_search_follows_track_joints_that_come_and_go() {
         }
         let near = joint_near(&mut scene, &mut walker, along_x(0, 0), 1);
         assert_eq!(near, joint);
+    }
+}
+
+#[test]
+fn a_part_overlapping_the_track_it_joins_fits_there_only_while_they_join() {
+    let seat = along_x(STUD_LDU, 3);
+    let mut scene = standing(
+        brick(2),
+        &[(brick(2), along_x(0, 3)), (brick(1), along_x(STUD_LDU, 0))],
+    );
+    let joint = PluginMate {
+        held_instance: 0,
+        owner: 0,
+        instance: 0,
+    };
+    let mut walker = Walker::default();
+    for joins in [false, true, false] {
+        walker.plugin.clear();
+        if joins {
+            walker.plugin.at(seat, 1, [joint]);
+        }
+        let near = joint_near(&mut scene, &mut walker, along_x(2 * STUD_LDU, 3), 1);
+        assert_eq!(near, joins.then_some(seat));
     }
 }
 
