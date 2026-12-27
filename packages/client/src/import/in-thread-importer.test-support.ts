@@ -802,8 +802,15 @@ export class InThreadModelImporter implements IModelImporter {
     return blueBrickParts(await this.compiler(), bytes, targets);
   }
 
+  private retainedCompiler: Promise<BrickCompiler> | null = null;
+
+  retainingCompiler(): InThreadModelImporter {
+    this.retainedCompiler ??= compiledCompiler().then((module) => new BrickCompiler(module));
+    return this;
+  }
+
   private async compiler(): Promise<BrickCompiler> {
-    return new BrickCompiler(await compiledCompiler());
+    return this.retainedCompiler ?? new BrickCompiler(await compiledCompiler());
   }
 }
 

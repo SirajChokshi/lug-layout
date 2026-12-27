@@ -16989,12 +16989,30 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
     "my-brick.ldr",
     userRoadFile("my-brick.ldr", ["1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
   );
+  const tee = await importUserFile(
+    editor,
+    "my-tee-yard.mpd",
+    new Uint8Array(
+      await readFile(new URL("../../../import/test-data/my-tee-yard.mpd", import.meta.url)),
+    ),
+  );
+  await place(tee, 0, 6_400);
+  const yard = await importUserFile(
+    editor,
+    "my-yard.ldr",
+    userRoadFile("my-yard.ldr", [
+      "1 72 0 0 0 1 0 0 0 1 0 0 0 1 74747.dat",
+      "1 72 800 0 0 1 0 0 0 1 0 0 0 1 75541-f1.dat",
+      "1 72 1600 0 0 1 0 0 0 1 0 0 0 1 32087.dat",
+    ]),
+  );
   await place(BASEPLATE, 0, 0);
   await place(ownBaseplate, 960, 320);
   await place(ROAD_STRAIGHT, 0, -1280);
   await place(set, 3_200, 0);
   await place(cottage, -1280, 1280);
   await place(brick, -1600, -1600);
+  await place(yard, -4_000, 3_200);
   editor.chooseItem(null);
   trackDrawer(editor, backend)([-480, -2560], [480, -2560]);
   editor.chooseItem(null);
@@ -17014,8 +17032,27 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
       ],
     ],
   ];
-  const models = ["models", [["my-cottage.ldr", 1, 11]]];
-  expect(editor.snapshot().placements).toBe(6);
+  const partsOf = (id: string) => editor.snapshot().catalog.find((item) => item.id === id)?.parts;
+  const models = [
+    "models",
+    [
+      ["my-cottage.ldr", 1, 11],
+      ["my-tee-yard.mpd", 1, partsOf(tee)],
+      ["my-yard.ldr", 1, partsOf(yard)],
+    ],
+  ];
+  expect(editor.snapshot().placements).toBe(8);
+  expect(bom.shopping?.trackNeeded).toEqual({
+    kinds: [
+      { kind: "straight", quantity: 7 },
+      { kind: "curve", quantity: 1 },
+      { kind: "switch", quantity: 1 },
+      { kind: "crossing", quantity: 1 },
+    ],
+    total: 10,
+    inModels: 7,
+    unknown: 1,
+  });
   expect(shoppingLines(bom.shopping?.asSets)).toEqual([
     ["track", [laidRun]],
     baseplates,
@@ -17040,6 +17077,71 @@ it("lists a layout for a shopper by what each placement is, from its parts and w
     asSets: shoppedParts(bom.shopping?.asSets),
     asParts: shoppedParts(bom.shopping?.asParts),
   }).toEqual({ asSets: bom.parts, asParts: bom.parts });
+}, 120_000);
+
+it("counts each pair of loose rails in an imported model as one track piece, beside complete track pieces", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)).retainingCompiler());
+    },
+  );
+  const place = placer(editor, backend);
+  const rails = await importUserFile(
+    editor,
+    declareOutsideParts("my-loose-rails.ldr", ["ldraw:3229b", "ldraw:3230b"]),
+    userRoadFile("my-loose-rails.ldr", [
+      "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 800 0 -50 1 0 0 0 1 0 0 0 1 3230b.dat",
+      "1 16 800 0 50 1 0 0 0 1 0 0 0 1 3229b.dat",
+      "1 16 1600 0 0 1 0 0 0 1 0 0 0 1 3228bc01.dat",
+      "1 16 2400 0 0 1 0 0 0 1 0 0 0 1 3229bc01.dat",
+      "1 16 3200 0 800 1 0 0 0 1 0 0 0 1 3228b.dat",
+    ]),
+  );
+  await place(rails, 0, 0);
+  await place(rails, 0, 4_000);
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  expect(bom.shopping?.trackNeeded).toEqual({
+    kinds: [
+      { kind: "straight", quantity: 4 },
+      { kind: "curve", quantity: 4 },
+      { kind: "switch", quantity: 0 },
+      { kind: "crossing", quantity: 0 },
+    ],
+    total: 8,
+    inModels: 8,
+    unknown: 0,
+  });
+  const mixed = await importUserFile(
+    editor,
+    "my-mixed-rails.ldr",
+    userRoadFile("my-mixed-rails.ldr", [
+      "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 800 0 0 1 0 0 0 1 0 0 0 1 3228bc01.dat",
+      "1 16 1600 0 0 1 0 0 0 1 0 0 0 1 3229bc01.dat",
+      "1 16 2400 0 800 1 0 0 0 1 0 0 0 1 3228b.dat",
+    ]),
+  );
+  await place(mixed, 0, 8_000);
+  const combined = await container.get(BOM_SERVICE).billOfMaterials(editor, { kind: "world" });
+  expect(combined.shopping?.trackNeeded).toEqual({
+    kinds: [
+      { kind: "straight", quantity: 6 },
+      { kind: "curve", quantity: 5 },
+      { kind: "switch", quantity: 0 },
+      { kind: "crossing", quantity: 0 },
+    ],
+    total: 11,
+    inModels: 11,
+    unknown: 0,
+  });
 }, 120_000);
 
 function paletteShape(sets: OmrSetsFile, sha256: string): string | null {
