@@ -138,6 +138,7 @@ import {
   type ConnectorTable,
   type EditKind,
   type EditSummary,
+  type EnvelopeParts,
   type EventChange,
   FrozenVolumes,
   GENDER_MALE,
@@ -6345,8 +6346,6 @@ export class Editor implements IEditor, IEditedWorld {
   private clearanceNext = 0;
   private clearanceModel: PlacedModel | null = null;
   private readonly clearanceJobPose = new ClearancePose();
-  private clearanceScratch = new Float64Array(SOLID_BOX_FLOATS);
-  private obstacleBoxes = this.clearanceScratch;
   private clearanceGeneration = 0;
   private clearanceDirty = true;
   private clearanceAwaitingEnvelope = false;
@@ -8896,36 +8895,27 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleOr("checked track view", this.publishCheckedTrack);
   };
 
-  private writeObstacleBoxes(
-    placeable: Placeable,
-    x: number,
-    z: number,
-    yPlates: number,
-    rot: number,
-  ): number {
+  private obstacleParts(model: PlacedModel, pose: LatticePose): EnvelopeParts {
+    const { placeable } = model;
+    const { x, z, yPlates, rot } = pose;
     const posed = this.clearancePose;
-    posed.place(placeable, x, z, yPlates * PLATE_LDU, rot, this.catalog.partSolids());
+    const solids = this.catalog.partSolids();
+    posed.place(placeable, x, z, yPlates * PLATE_LDU, rot, solids);
     const carried = this.trackWorld.carriedParts(placeable);
-    const riding = this.clearanceModel
-      ? this.railYard.ridingInstances().get(this.clearanceModel)
-      : undefined;
-    if (carried.size === 0) {
-      this.obstacleBoxes = posed.boxes;
-      return posed.count;
-    }
-    const needed = (posed.count - carried.size) * SOLID_BOX_FLOATS;
-    if (this.clearanceScratch.length < needed) this.clearanceScratch = new Float64Array(needed * 2);
-    const out = this.clearanceScratch;
-    this.obstacleBoxes = out;
-    const from = posed.boxes;
+    const riding = this.railYard.ridingInstances().get(model);
+    let count = 0;
+    for (let i = 0; i < posed.count; i++) if (!carried.has(i) && !riding?.has(i)) count++;
+    const instances = new Uint32Array(count);
+    const boxes = new Float64Array(count * SOLID_BOX_FLOATS);
     let at = 0;
     for (let i = 0; i < posed.count; i++) {
       if (carried.has(i) || riding?.has(i)) continue;
-      const box = i * SOLID_BOX_FLOATS;
-      for (let k = 0; k < SOLID_BOX_FLOATS; k++) out[at + k] = from[box + k] ?? 0;
-      at += SOLID_BOX_FLOATS;
+      const from = i * SOLID_BOX_FLOATS;
+      const to = at * SOLID_BOX_FLOATS;
+      for (let k = 0; k < SOLID_BOX_FLOATS; k++) boxes[to + k] = posed.boxes[from + k] ?? 0;
+      instances[at++] = i;
     }
-    return at / SOLID_BOX_FLOATS;
+    return { boxes, instances, pose: { x, z, yPlates, rot }, studReachLdu: solids.studReach() };
   }
 
   private trainClearanceGap(state: EnvelopeState): string | null {
@@ -8994,14 +8984,8 @@ export class Editor implements IEditor, IEditedWorld {
         this.clearanceModel = model;
         const pose = this.clearanceJobPose;
         pose.takeFrom(model.handle);
-        const count = this.writeObstacleBoxes(
-          model.placeable,
-          pose.x,
-          pose.z,
-          pose.yPlates,
-          pose.rot,
-        );
-        verdict = this.clearance.startCheck(this.obstacleBoxes, count);
+        const parts = this.obstacleParts(model, pose);
+        verdict = this.clearance.startCheck(this.connectedOf(model.placeable), parts);
       } else {
         verdict = this.clearance.continueCheck();
       }

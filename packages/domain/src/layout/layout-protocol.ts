@@ -15,6 +15,7 @@ import type {
   KernelClosureBegin,
   KernelClearance,
   KernelClosureStatus,
+  EnvelopeParts,
   KernelGuideway,
   KernelKit,
   KernelLadder,
@@ -667,8 +668,8 @@ export type EnvelopeCall =
       readonly op: "check";
       readonly handle: number;
       readonly job: number;
-      readonly boxes: Float64Array;
-      readonly count: number;
+      readonly body: number;
+      readonly parts: EnvelopeParts;
       readonly budget: number;
       readonly units: number;
     }

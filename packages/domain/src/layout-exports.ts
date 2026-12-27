@@ -112,7 +112,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_guideway_drop: take("brr_layout_guideway_drop", 1),
     brr_layout_envelope_new: take("brr_layout_envelope_new", 2),
     brr_layout_envelope_size: take("brr_layout_envelope_size", 1),
-    brr_layout_envelope_check: take("brr_layout_envelope_check", 4),
+    brr_layout_envelope_check: take("brr_layout_envelope_check", 11),
     brr_layout_envelope_resume: take("brr_layout_envelope_resume", 2),
     brr_layout_envelope_outline: take("brr_layout_envelope_outline", 3),
     brr_layout_envelope_outline_routes: take("brr_layout_envelope_outline_routes", 0),

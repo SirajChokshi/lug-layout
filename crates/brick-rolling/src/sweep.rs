@@ -95,7 +95,7 @@ enum Config {
 struct Near {
     world: usize,
     rigid: usize,
-    parts: Option<Vec<usize>>,
+    boxes: Option<Vec<usize>>,
 }
 
 struct Stretch {
@@ -686,7 +686,7 @@ impl<'a> Sweep<'a> {
                         (0..RIGIDS).map(move |rigid| Near {
                             world,
                             rigid,
-                            parts: None,
+                            boxes: None,
                         })
                     })
                     .collect(),
@@ -763,7 +763,7 @@ impl<'a> Sweep<'a> {
         for Near {
             world,
             rigid,
-            parts,
+            boxes: open,
         } in live
         {
             let Some(body) = &placed[rigid] else {
@@ -777,25 +777,28 @@ impl<'a> Sweep<'a> {
                 continue;
             }
             let mut kept = Vec::new();
-            for part in parts.unwrap_or_else(|| (0..body.rigid.boxes().len()).collect()) {
-                let local = &body.rigid.boxes()[part];
-                match box_contact(body, &seen, local, obstacle, rail, &lean) {
+            let mut open = open.unwrap_or_else(|| (0..body.rigid.parts().len()).collect());
+            while let Some(at) = open.pop() {
+                let contact = box_contact(body, &seen, body.rigid.local(at), obstacle, rail, &lean);
+                let columns = body.rigid.columns_of(at);
+                match contact {
                     Contact::Apart => {}
+                    _ if !columns.is_empty() => open.extend(columns),
                     Contact::Overlap if certain => return Examined::Conflict(a),
                     Contact::Harmless { reaches } => {
                         effort.unsure |= reaches && certain;
                         if !effort.unsure {
-                            kept.push(part);
+                            kept.push(at);
                         }
                     }
-                    Contact::Overlap | Contact::Unsure => kept.push(part),
+                    Contact::Overlap | Contact::Unsure => kept.push(at),
                 }
             }
             if !kept.is_empty() {
                 still.push(Near {
                     world,
                     rigid,
-                    parts: Some(kept),
+                    boxes: Some(kept),
                 });
             }
         }
