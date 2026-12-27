@@ -97,32 +97,37 @@ it(
   TIMEOUT_MS,
 );
 
+async function rampEditor() {
+  const frames: FrameRequestCallback[] = [];
+  const { editor, backend } = await editorAnsweredByMessage(frames);
+  const settled = () => answeredBetweenFrames(editor, frames);
+  const line = async (
+    from: readonly [number, number],
+    to: readonly [number, number],
+    plates = 0,
+  ) => {
+    await chosen(editor, STRAIGHTS);
+    editor.raiseTrack(plates);
+    backend.aim(...from);
+    editor.pointerMove(0, 0);
+    await settled();
+    editor.dragStart(0, 0);
+    backend.aim(...to);
+    editor.dragMove(0, 0);
+    await settled();
+    editor.dragEnd(0, 0, 0);
+    await settled();
+    editor.dropTrackEnd();
+    editor.raiseTrack(-plates);
+    editor.chooseItem(null);
+  };
+  return { editor, settled, line };
+}
+
 it(
   "still counts a ramp as held up once undo takes away a line laid elsewhere",
   async () => {
-    const frames: FrameRequestCallback[] = [];
-    const { editor, backend } = await editorAnsweredByMessage(frames);
-    const settled = () => answeredBetweenFrames(editor, frames);
-    const line = async (
-      from: readonly [number, number],
-      to: readonly [number, number],
-      plates = 0,
-    ) => {
-      await chosen(editor, STRAIGHTS);
-      editor.raiseTrack(plates);
-      backend.aim(...from);
-      editor.pointerMove(0, 0);
-      await settled();
-      editor.dragStart(0, 0);
-      backend.aim(...to);
-      editor.dragMove(0, 0);
-      await settled();
-      editor.dragEnd(0, 0, 0);
-      await settled();
-      editor.dropTrackEnd();
-      editor.raiseTrack(-plates);
-      editor.chooseItem(null);
-    };
+    const { editor, settled, line } = await rampEditor();
     const state = () => ({
       pieces: editor.dump().laidTrack.length,
       ramps: editor.dump().laidTrack.filter(({ rise }) => rise === 1).length,
@@ -155,28 +160,10 @@ it.each([
 ])(
   "finishes a waiting full layout check when track joints arrive and $when",
   async ({ blocked }) => {
-    const frames: FrameRequestCallback[] = [];
-    const { editor, backend } = await editorAnsweredByMessage(frames);
-    const settled = () => answeredBetweenFrames(editor, frames);
-    const line = async (from: number, to: number, plates: number) => {
-      await chosen(editor, STRAIGHTS);
-      editor.raiseTrack(plates);
-      backend.aim(from, 0);
-      editor.pointerMove(0, 0);
-      await settled();
-      editor.dragStart(0, 0);
-      backend.aim(to, 0);
-      editor.dragMove(0, 0);
-      await settled();
-      editor.dragEnd(0, 0, 0);
-      await settled();
-      editor.dropTrackEnd();
-      editor.raiseTrack(-plates);
-      editor.chooseItem(null);
-      await settled();
-    };
-    await line(-960, 320, 0);
-    await line(320, 1600, 1);
+    const { editor, settled, line } = await rampEditor();
+    await line([-960, 0], [320, 0]);
+    await line([320, 0], [1600, 0], 1);
+    await settled();
 
     const internal = editor as Editor;
     const evaluation = (
@@ -219,30 +206,12 @@ it.each([
 it(
   "updates track seats and ramp warnings when track joints arrive, also after waiting",
   async () => {
-    const frames: FrameRequestCallback[] = [];
-    const { editor, backend } = await editorAnsweredByMessage(frames);
-    const settled = () => answeredBetweenFrames(editor, frames);
-    for (const [from, to, plates] of [
-      [-960, 320, 0],
-      [320, 1600, 1],
-    ] as const) {
-      await chosen(editor, STRAIGHTS);
-      editor.raiseTrack(plates);
-      backend.aim(from, 0);
-      editor.pointerMove(0, 0);
-      await settled();
-      editor.dragStart(0, 0);
-      backend.aim(to, 0);
-      editor.dragMove(0, 0);
-      await settled();
-      editor.dragEnd(0, 0, 0);
-      await settled();
-      editor.dropTrackEnd();
-      editor.raiseTrack(-plates);
-      editor.chooseItem(null);
-      await settled();
-    }
+    const { editor, settled, line } = await rampEditor();
+    await line([-960, 0], [320, 0]);
+    await line([320, 0], [1600, 0], 1);
+    await settled();
     const internal = editor as Editor;
+    const clearance = vi.spyOn(internal["trackWorld"], "measureClearance");
     const seats = () => [...internal["bridgedPieces"].keys()].toSorted();
     const expected = seats();
     expect(expected.length).toBeGreaterThan(0);
@@ -266,8 +235,11 @@ it(
       internal["runDeferredWork"]();
       await settled();
       expect(seats()).toEqual(expected);
+      expect(internal["syncedSeatPieces"]).toBe(internal["trackWorld"].drawing()?.seatPieces());
       expect(editor.snapshot().track?.unsupported).toBe(0);
+      expect(clearance).not.toHaveBeenCalled();
     }
+    clearance.mockRestore();
   },
   TIMEOUT_MS,
 );
