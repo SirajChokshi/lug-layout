@@ -22448,6 +22448,80 @@ it("moves and drops a pasted copy by an arrow and Enter pressed while the turn, 
   });
 }, 120_000);
 
+it("aims and drops a paste from the keyboard alone, though the layout worker answers later: Ctrl+V, the arrows and R say where the copies are, which way they face and whether they fit, Enter keeps them held where they overlap and places them where they fit, and a paste made after the view left the cursor, by key or from the menu, starts in view", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, container, placeAt } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    const camera = container.get(EDITOR_CAMERA);
+    camera.setReducedMotion(true);
+    const misjudged: string[] = [];
+    const said = async (key: string, modifiers: Parameters<typeof pressKey>[3] = {}) => {
+      pressKey(input, key, LAYOUT_FOCUS, modifiers);
+      const early = toolHints(editor.snapshot()).speech?.verdict ?? null;
+      await workerAnswers(started);
+      const { speech } = toolHints(editor.snapshot());
+      if (early !== null && speech && early !== speech.verdict) misjudged.push(early);
+      return speech;
+    };
+    editor.setPlacementMode("assist");
+    await placeAt(BASEPLATE, 0, 0);
+    await placeAt(BASEPLATE, 32 * STUD, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    await said("a", { ctrlKey: true });
+    await said("c", { ctrlKey: true });
+    const pasted = await said("v", { ctrlKey: true });
+    const refused = await said("Enter");
+    const kept = layoutState(editor).poses;
+    for (let i = 0; i < 5; i++) await said("ArrowDown", { shiftKey: true });
+    const moved = await said("ArrowDown");
+    const turned = await said("r");
+    await said("Enter");
+    const { poses } = layoutState(editor);
+    const pastedOutOfView = async (paste: () => Promise<unknown>) => {
+      await said("Escape");
+      await said("Escape");
+      for (let i = 0; i < 40; i++) await said("ArrowRight", { shiftKey: true });
+      const left = editor.snapshot().keyboardCursor;
+      await said("]");
+      await said("c", { ctrlKey: true });
+      const leftInView = left && camera.showsGround(left.x, left.z);
+      await paste();
+      const cursor = editor.snapshot().keyboardCursor;
+      return { leftInView, inView: cursor && camera.showsGround(cursor.x, cursor.z) };
+    };
+    const byKey = await pastedOutOfView(() => said("v", { ctrlKey: true }));
+    const fromMenu = await pastedOutOfView(async () => {
+      input.run("paste", 0);
+      await said("Enter");
+    });
+    const after = layoutState(editor).poses;
+    return { pasted, refused, kept, moved, turned, misjudged, poses, byKey, fromMenu, after };
+  });
+
+  const turn = "Pasting 2 parts";
+  const overlaps = {
+    verdict:
+      "Cursor at 0, 8 studs. Magnetic, 0°. Refused: 3811 Baseplate 32 × 32, Green: overlaps 3811 Baseplate 32 × 32, Green at stud 0, 0",
+    turn,
+  };
+  const laid = [`${BASEPLATE} 0 0 0 0`, `${BASEPLATE} 640 0 0 0`];
+  const dropped = [...laid, `${BASEPLATE} 0 660 0 1`, `${BASEPLATE} 0 1300 0 1`].toSorted();
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    pasted: overlaps,
+    refused: overlaps,
+    kept: laid,
+    moved: { verdict: "Cursor at 0, 49 studs. Magnetic, 0°. Fits here", turn },
+    turned: { verdict: "Cursor at 0, 49 studs. Magnetic, 90°. Fits here", turn },
+    misjudged: [],
+    poses: dropped,
+    byKey: { leftInView: false, inView: true },
+    fromMenu: { leftInView: false, inView: true },
+    after: dropped,
+  });
+}, 120_000);
+
 it("places a piece where it was clicked though the pointer moved on before the layout worker answered, and lets go of it afterwards", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
     const { editor, backend } = started;

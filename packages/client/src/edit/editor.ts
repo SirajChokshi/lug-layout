@@ -1062,6 +1062,7 @@ export type GestureView =
       readonly kind: "move" | "paste";
       readonly dx: number;
       readonly dz: number;
+      readonly aim?: LatticeCell & { readonly rot: number };
       readonly refusal: string | null;
       readonly cause: Reason | null;
       readonly opensJoins: number;
@@ -26555,6 +26556,9 @@ export class Editor implements IEditor, IEditedWorld {
       ...(carried > 0 && { riders: carried }),
       trains: held.trains.length + held.copiedTrains.length,
       ...this.heldShift(held, placement, cursor),
+      ...(held.kind === "paste" &&
+        placement !== null &&
+        this.heldJudged() && { aim: { x: this.hoverX, z: this.hoverZ, rot: held.frame.rot } }),
       refusal: placement?.refusal?.reason ?? null,
       cause: placement?.refusal?.cause ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
@@ -26565,6 +26569,11 @@ export class Editor implements IEditor, IEditedWorld {
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
     };
+  }
+
+  private heldJudged(): boolean {
+    if (this.deferredWork.has("aim")) return false;
+    return this.queried === null || !this.query.unpublished;
   }
 
   private groupPlacementView(

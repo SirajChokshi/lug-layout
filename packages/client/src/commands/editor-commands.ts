@@ -2020,9 +2020,12 @@ export function runEditorAction(
     case "copy":
       editor.copySelection();
       return;
-    case "paste":
+    case "paste": {
+      const cursor = editor.snapshot().keyboardCursor;
+      if (cursor !== null && !camera.showsGround(cursor.x, cursor.z)) editor.releaseKeyboard();
       editor.pasteClipboard();
       return;
+    }
     case "group":
       editor.groupSelection(eventTimeMs);
       return;
