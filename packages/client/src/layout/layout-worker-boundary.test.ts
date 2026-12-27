@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { chosen } from "../edit/editor-choice.test-support.ts";
 import { declareOutsideParts } from "../import/in-thread-importer.test-support.ts";
-import type { IEditor } from "../edit/editor.ts";
+import type { Editor, IEditor } from "../edit/editor.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
 import { LAYOUT_LINK, LAYOUT_MODULE } from "../tokens.ts";
 import {
@@ -17,6 +17,7 @@ import {
 } from "./layout-worker-boundary.test-support.ts";
 
 const SILENCE_MS = 16_000;
+const NEVER_STARTS_MS = 61_000;
 const CHECKING = "Checking where it lands";
 const SET_WITH_TRACK = "omr:7936-1";
 const CHECKED_WITHIN_FRAMES = 20;
@@ -25,6 +26,14 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+async function picked(wires: Wire[], editor: Editor, item: string): Promise<void> {
+  const loading = { done: false };
+  void chosen(editor, item).then(() => {
+    loading.done = true;
+  });
+  while (!loading.done) await settle(wires);
+}
 
 function engineState(container: Container): string {
   return container.get(LAYOUT_MODULE).status.state;
@@ -83,8 +92,7 @@ it("restarts a failed layout worker on a world with trains without stopping the 
   }
   editor.dragEnd(0, 0, 0);
   await settle(wires);
-  editor.chooseItem("omr:10133-1");
-  await settle(wires);
+  await picked(wires, editor, "omr:10133-1");
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   await settle(wires);
@@ -212,15 +220,50 @@ it("leaves a busy worker alone while nothing is owed, and restarts one that stay
   }).toEqual({ idleWorkers: 1, silentWorkers: 2, terminated: 1, status: false });
 }, 120_000);
 
+it("restarts a layout worker that stays silent though the page keeps asking it", async () => {
+  const wires: Wire[] = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const { editor, backend } = await holdingYard(wires);
+  const first = wires[0];
+  if (!first) throw new Error("no layout worker started");
+  first.holdWorker = true;
+  for (let second = 0; second < SILENCE_MS / 1000; second++) {
+    backend.aim(400 + second * 20, 0);
+    editor.pointerMove(0, 0);
+    vi.advanceTimersByTime(1000);
+  }
+  vi.useRealTimers();
+
+  expect({ workers: wires.length, terminated: first.terminated }).toEqual({
+    workers: 2,
+    terminated: 1,
+  });
+}, 120_000);
+
+it("says the engine is gone when the layout worker that replaces another one never starts", async () => {
+  const wires: Wire[] = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const { editor } = await holdingYard(wires);
+  wires[0]?.fail("the layout worker stopped answering");
+  const second = wires[1];
+  if (!second) throw new Error("no layout worker took over");
+  second.holdWorker = true;
+  vi.advanceTimersByTime(NEVER_STARTS_MS);
+  vi.useRealTimers();
+  await settle(wires);
+
+  expect({
+    workers: wires.length,
+    terminated: second.terminated,
+    status: editor.snapshot().status,
+  }).toEqual({ workers: 2, terminated: 1, status: "error" });
+}, 120_000);
+
 it("finishes checking a set that has its own track, so a move and an undo after placing it go through", async () => {
   const wires: Wire[] = [];
   const { editor, backend } = await editorOn(wires);
   for (const wire of wires) wire.quiet = true;
-  const picked = { done: false };
-  void chosen(editor, SET_WITH_TRACK).then(() => {
-    picked.done = true;
-  });
-  while (!picked.done) await settle(wires);
+  await picked(wires, editor, SET_WITH_TRACK);
   backend.aim(0, 0);
   editor.pointerMove(0, 0);
   await settle(wires);
