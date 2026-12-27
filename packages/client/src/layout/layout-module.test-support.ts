@@ -145,12 +145,11 @@ export function loopbackLayout(
   return { start, drive, session: () => session };
 }
 
-export async function layoutConfig(): Promise<{
+export async function layoutConfig(loopback: LoopbackLayout = loopbackLayout()): Promise<{
   readonly engine: EngineModuleSources;
   readonly startLayoutWorker: () => RpcPort;
   readonly layoutDrive: ILayoutDrive;
 }> {
-  const loopback = loopbackLayout();
   return {
     engine: await layoutEngine(),
     startLayoutWorker: loopback.start,

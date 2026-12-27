@@ -6,7 +6,13 @@ import {
 } from "@brr/domain";
 import { STUD_LDU } from "@brr/math";
 import { afterEach, expect, it, vi } from "vitest";
-import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
+import {
+  layoutKernelForTests,
+  layoutKernelOf,
+  loopbackLayout,
+  messageChannelPorts,
+  testLayoutVolumes,
+} from "../layout/layout-module.test-support.ts";
 import { heldFile, poseAt, twoSignalBoxesOnATable } from "./held-group-plan.test-support.ts";
 import { planFootprint, posedBox } from "./placed-chunks.ts";
 import { PlanShapes } from "./plan-shapes.ts";
@@ -197,4 +203,33 @@ it("asks the layout engine about a held module's own track only where it crosses
     asked: HALF_MODULE_STUDS,
     kinds: ["trackOverhang"],
   });
+}, 120_000);
+
+it("never says a held module of three straights stands off the tables while the layout engine still checks the one across a table's edge", async () => {
+  const name = "my-long-module.ldr";
+  const outerStraights = [-320, 320]
+    .map((x) => `1 16 ${x} 0 0 1 0 0 0 1 0 0 0 1 74746.dat`)
+    .join("\n");
+  const { check, placeable, plans } = await heldFile(
+    name,
+    userTrackModule(name, outerStraights),
+    loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 })),
+  );
+  const { planId } = plans.drawTable({ minX: -1280, minZ: -640, maxX: 0, maxZ: 640 });
+  plans.updatePlan(planId, { roomWidthMm: 2048, roomDepthMm: 2048 });
+  await vi.waitFor(() => expect(plans.editsWaiting()).toBe(false));
+  await vi.waitFor(() => expect(plans.tableRegions()).toHaveLength(1));
+  const regions = plans.tableRegions();
+  const remote = regions[0] && coverageKernelOf(regions[0].coverage).remote;
+  if (remote === undefined) throw new Error("the plan asks no layout worker");
+  const spots = [];
+  for (let past = 0; past < HALF_MODULE_STUDS; past++) {
+    const x = (2 * HALF_MODULE_STUDS + past) * STUD_LDU;
+    const kinds = () => check.hintsFor(placeable, x, 0, 0, 0, regions).map(({ kind }) => kind);
+    const checking = kinds();
+    await vi.waitFor(() => expect(remote.unsettled).toBe(false));
+    spots.push({ checking, checked: kinds() });
+  }
+
+  expect(spots).toEqual(spots.map(() => ({ checking: [], checked: ["trackOverhang"] })));
 }, 120_000);

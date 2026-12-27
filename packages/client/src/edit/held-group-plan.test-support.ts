@@ -10,7 +10,7 @@ import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { HeldPlanCheck } from "./held-plan-check.ts";
 import type { CarriedTrackSource, PlanPose } from "./placed-chunks.ts";
-import { layoutConfig } from "../layout/layout-module.test-support.ts";
+import { layoutConfig, type LoopbackLayout } from "../layout/layout-module.test-support.ts";
 
 const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
 
@@ -30,7 +30,7 @@ export function poseAt(x: number, z: number): PlanPose {
   return { x, z, yPlates: 0, rot: 0 };
 }
 
-export async function heldFile(name: string, text: string) {
+export async function heldFile(name: string, text: string, layout?: LoopbackLayout) {
   vi.stubGlobal("requestAnimationFrame", () => 1);
   const container = new Container();
   container.load(
@@ -38,7 +38,7 @@ export async function heldFile(name: string, text: string) {
       bundleBaseUrl: "unused",
       disclaimer: "unused",
       startSimWorker: () => new MessageChannel().port1,
-      ...(await layoutConfig()),
+      ...(await layoutConfig(layout)),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
