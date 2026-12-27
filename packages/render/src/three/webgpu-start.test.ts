@@ -49,20 +49,22 @@ function installGpu(device: GPUDevice): void {
   });
 }
 
-function nextTask(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 it("a device whose submitted work never finishes and is then lost doesn't hang start-up: it gives up on WebGPU with the lost reason and destroys the device", async () => {
-  const fake = fakeDevice({ workDone: () => new Promise<undefined>(() => {}) });
+  const waitingForWork = Promise.withResolvers<void>();
+  const fake = fakeDevice({
+    workDone: () => {
+      waitingForWork.resolve();
+      return new Promise<undefined>(() => {});
+    },
+  });
   installGpu(fake.device);
 
   const started = startWebGpu();
-  await nextTask();
+  await Promise.race([waitingForWork.promise, started]);
   fake.lose({ reason: "unknown", message: INSTANCE_DROPPED });
 
   expect({ start: await started, destroyed: fake.destroy.mock.calls.length }).toEqual({

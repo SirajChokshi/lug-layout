@@ -4,6 +4,9 @@ import { expect, it } from "vitest";
 import type { PrunableStore } from "../r2.ts";
 import { adaptiveReader, listedStore } from "./transfer.ts";
 
+const INITIAL_CONCURRENT_READS = 16;
+const INITIAL_SUCCESSFUL_READS = 128;
+
 it("reuses a bucket listing for uploads while checking the index and stored encoding directly", async () => {
   const objects = new Map<string, Uint8Array>([["shadow-library/existing", new Uint8Array([1])]]);
   const calls: string[] = [];
@@ -66,6 +69,9 @@ it("fails when the bucket cannot be listed", async () => {
 
 it("reads every public file, retries throttled reads, and reports missing files", async () => {
   const requests = new Map<string, number>();
+  const held: Array<() => void> = [];
+  let finished = 0;
+  let expanded = false;
   let active = 0;
   let maximum = 0;
   const server = createServer((request, response) => {
@@ -76,6 +82,7 @@ it("reads every public file, retries throttled reads, and reports missing files"
     maximum = Math.max(maximum, active);
     response.on("finish", () => {
       active -= 1;
+      finished += 1;
     });
     if (path === "/missing") {
       response.writeHead(404).end();
@@ -83,8 +90,14 @@ it("reads every public file, retries throttled reads, and reports missing files"
       response.writeHead(429, { "Retry-After": "1" }).end();
     } else if (path === "/broken") {
       response.writeHead(403).end();
+    } else if (expanded || finished < INITIAL_SUCCESSFUL_READS) {
+      response.end(`content ${path}`);
     } else {
-      setTimeout(() => response.end(`content ${path}`), 2);
+      held.push(() => response.end(`content ${path}`));
+      if (active > INITIAL_CONCURRENT_READS) {
+        expanded = true;
+        for (const release of held.splice(0)) release();
+      }
     }
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
