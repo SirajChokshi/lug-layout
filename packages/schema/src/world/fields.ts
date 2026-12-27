@@ -158,7 +158,10 @@ export function decodeTrackPosition(position: ReadonlyArray<string>): Zeta16 {
 
 const COEFFICIENT_TEXT = /^(?:0|-?[1-9]\d*)$/u;
 
+const MAX_SAFE_DECIMAL_DIGITS = 15;
+
 function fitsInt64(text: string): boolean {
+  if (text.length <= MAX_SAFE_DECIMAL_DIGITS) return true;
   if (text.length > INT64_MIN_TEXT.length) return false;
   const value = BigInt(text);
   return value >= INT64_MIN && value <= INT64_MAX;
@@ -167,7 +170,10 @@ function fitsInt64(text: string): boolean {
 export function readablePosition(position: ReadonlyArray<string>): boolean {
   return (
     position.length === ZETA16_COEFFICIENT_COUNT &&
-    position.every((coefficient) => COEFFICIENT_TEXT.test(coefficient) && fitsInt64(coefficient))
+    position.every(
+      (coefficient) =>
+        coefficient === "0" || (COEFFICIENT_TEXT.test(coefficient) && fitsInt64(coefficient)),
+    )
   );
 }
 
