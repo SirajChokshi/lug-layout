@@ -132,6 +132,7 @@ import type {
   WorldSessionView,
 } from "./world-session.ts";
 import { unusedVersionName } from "./world-session.ts";
+import { memberEntries, type MemberPreviewSource } from "./member-preview.ts";
 import { silentPeers } from "../catalog/silent-peers.test-support.ts";
 import { ImportCancelled } from "../import/import-cancelled.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
@@ -324,6 +325,10 @@ class BaseplateWorld implements IEditedWorld {
     return [];
   }
 
+  creditsFor(): ReadonlyArray<ModelCredit> {
+    return [];
+  }
+
   importedCredits(): ReadonlyArray<WorldImportCredit> {
     return [];
   }
@@ -410,6 +415,23 @@ class BaseplateWorld implements IEditedWorld {
 
   async holdMemberFile(name: string, carried: CarriedShards): Promise<HeldMemberFile> {
     return { issues: await this.holdKit(name, carried), unloaded: null, unloadedTrack: null };
+  }
+
+  async previewMemberFile(
+    source: MemberPreviewSource,
+  ): ReturnType<IEditedWorld["previewMemberFile"]> {
+    return {
+      contributions: memberEntries(source.shards).map(({ id, kind, record }) => ({
+        id,
+        kind,
+        name: record.ref,
+        builder: record.owner ?? null,
+        group: null,
+        location: "",
+        unavailable: null,
+      })),
+      check: async () => ({ items: new Map(), refusal: null, builders: [] }),
+    };
   }
 
   trainLabels(consists: ReadonlyArray<ConsistRecordV1>): ReadonlyArray<string> {
@@ -862,7 +884,7 @@ describe("a save the browser refuses because the site's storage is full", () => 
         save: "saved",
         stored: 1,
         cleared: [1, 1],
-        offlineDeleted: ["brr-offline-data"],
+        offlineDeleted: ["brr-offline-data", "brr-offline-prepared"],
         fileError: null,
       });
     } finally {
@@ -5190,6 +5212,22 @@ function showArchive(
   });
 }
 
+function unownedNotesArchive(repository: IWorldRepository): Uint8Array {
+  const shards = worldShards([PLATE], []);
+  const notes = LABELS.map((shard) => ({
+    ...shard,
+    notes: shard.notes.map(({ owner: _owner, ...note }) => note),
+  }));
+  const { contributors: _contributors, ...header } = SHOW;
+  return repository.packArchive({
+    manifest: worldManifest(header, shards.map(shardEntry), notes.map(noteShardEntry)),
+    shards,
+    notes,
+    credits: "credits",
+    imports: [],
+  });
+}
+
 function emptyPlan(id: string, name: string) {
   return {
     id,
@@ -6155,7 +6193,7 @@ describe("kits", () => {
       credits: "credits",
       imports: [],
     });
-    const withNotes = await session.addKitFiles(oneKitFile(showArchive(repository, [PLATE])));
+    const withNotes = await session.addKitFiles(oneKitFile(unownedNotesArchive(repository)));
     const notesError = session.view().fileError;
     expect(await session.addKitFiles(oneKitFile(plain))).toBe(true);
     const added = session.view().kits;
@@ -6286,7 +6324,7 @@ describe("kits", () => {
     const bobs: ChosenFile = { name: "bob.brr.zip", read: async () => worldOf(2) };
     const withNotes: ChosenFile = {
       name: "cleo.brr.zip",
-      read: async () => showArchive(repository, [PLATE]),
+      read: async () => unownedNotesArchive(repository),
     };
     const moved: ChosenFile = {
       name: "dev.brr.zip",
@@ -6369,6 +6407,25 @@ describe("kits", () => {
       withoutClub: { listed: ["personal Yard"], places: true },
       withoutPersonal: { listed: ["club Yard"], places: true },
     });
+  });
+
+  it("keeps a builder's kit with notes in the club library and opens it as a world instead of placing it", async () => {
+    const { session, repository, edited } = await sessionOnIndexedDb();
+    const bytes = showArchive(repository, [PLATE]);
+    expect(await session.addKitFiles(oneKitFile(bytes))).toBe(true);
+    const kit = session.view().kits.find((entry) => entry.name === "Show");
+    if (!kit) throw new Error("the builder's kit wasn't added");
+    expect(kit.library).toBe("club");
+
+    expect(await session.placeKit(kit.id)).toBe(false);
+    expect(session.view().fileError).toContain("choose Open to edit it as a world");
+    expect(edited.heldKits).toEqual([]);
+
+    expect(await session.openKit(kit.id)).toBe(true);
+    const stored = await repository.read(session.view().world?.id ?? "");
+    if (!stored.ok) throw new Error("the builder's kit didn't open");
+    expect(stored.value.notes).toEqual(LABELS);
+    expect(stored.value.manifest.contributors).toEqual(SHOW.contributors);
   });
 
   it("clears a saved kit's note about the trains it left behind once the builder starts the next file action", async () => {
@@ -8395,5 +8452,64 @@ describe("saved versions", () => {
     expect(await session.removeVersion(other, 1)).toBe(true);
     expect(await repository.versions(other)).toEqual([]);
     expect((await repository.versions(id)).map(({ name }) => name)).toEqual(["Before the show"]);
+  });
+});
+
+describe("receiving a builder's returned work", () => {
+  it("exports no builder's contribution when the open world can't be shown again", async () => {
+    const { session, edited, depot } = await yardAndDepot();
+    edited.onceSwapped = breaksOff;
+    expect(await session.openWorld(depot)).toBe(false);
+
+    for (const format of ["world", "kit"] as const) {
+      expect(await session.exportBuilder(3, format)).toBeNull();
+      expect(session.view().fileError).toContain("reload the page to open it again");
+    }
+  });
+
+  it("keeps the previous world available to open when every saved version slot is used", async () => {
+    const { session, repository } = await sessionOnIndexedDb();
+    const header: WorldHeader = {
+      ...SHOW,
+      layers: [BASE_LAYER],
+      groups: [{ id: 1, name: "Ada's yard", owner: 3 }],
+    };
+    const pack = (placements: ReadonlyArray<PlacementRecordV2>): Uint8Array => {
+      const shards = worldShards(placements, []);
+      return repository.packArchive({
+        manifest: worldManifest(header, shards.map(shardEntry)),
+        shards,
+        notes: [],
+        credits: "",
+        imports: [],
+      });
+    };
+    const original = { ...PLATE, group: 1 };
+    const moved = { ...original, x: BASEPLATE_LDU * 2 };
+    expect(await session.importWorld(pack([original]))).toBe(true);
+    const id = session.view().world?.id ?? "";
+    for (let n = 1; n <= 20; n++) await repository.saveVersion(id, `Version ${n}`);
+    const before = await repository.read(id);
+    if (!before.ok) throw new Error("the original world wasn't stored");
+
+    expect(await session.returnBuilder(3, { name: "ada.brr.zip", bytes: pack([moved]) })).toBe(
+      true,
+    );
+
+    const after = await repository.read(id);
+    if (!after.ok) throw new Error("the returned world wasn't stored");
+    expect(after.value.shards.flatMap((shard) => shard.placements.map((p) => p.x))).toEqual([
+      moved.x,
+    ]);
+    const backup = session
+      .view()
+      .worlds.find((world) => world.name === "Show (before Ada returned work)");
+    if (!backup) throw new Error("the previous world wasn't saved");
+    expect(await repository.versions(id)).toHaveLength(20);
+    expect(await session.openWorld(backup.id)).toBe(true);
+    const restored = await repository.read(backup.id);
+    if (!restored.ok) throw new Error("the previous world didn't open");
+    expect(restored.value.shards).toEqual(before.value.shards);
+    expect(restored.value.manifest.groups).toEqual(before.value.manifest.groups);
   });
 });

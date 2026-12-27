@@ -8,6 +8,7 @@ import {
   type PlaySwitchView,
 } from "@brr/client";
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { subscribeAccessibilityDisplay } from "./accessibility-display.ts";
 import { passNavigationToCanvas } from "./canvas-navigation.ts";
 import {
   followSwitchHover,
@@ -482,7 +483,11 @@ export function SwitchLevers({ play }: { readonly play: ITrainPlay }) {
     };
     measure();
     document.fonts.addEventListener("loadingdone", measure);
-    return () => document.fonts.removeEventListener("loadingdone", measure);
+    const unsubscribe = subscribeAccessibilityDisplay(measure);
+    return () => {
+      document.fonts.removeEventListener("loadingdone", measure);
+      unsubscribe();
+    };
   }, [status, switches]);
   useEffect(() => {
     const layer = layerRef.current;

@@ -16,7 +16,7 @@ import { shortcutText } from "./keys.tsx";
 import { Menu } from "./menu.tsx";
 
 const FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
-  ["new-world", "open-world", "world-versions", "show-starters"],
+  ["new-world", "open-world", "world-versions", "prepare-offline", "show-starters"],
   [
     "import-model",
     "import-layout",
@@ -36,14 +36,14 @@ function offered(id: RunnableCommandId, snapshot: EditorSnapshot): boolean {
 const EDIT_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
   ["undo", "redo"],
   ["copy", "paste", "duplicate", "delete"],
-  ["select-all", "group", "ungroup"],
+  ["show-layout-objects", "select-all", "group", "ungroup"],
   ["clear-rulers"],
 ];
 
 const VIEW_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [["toggle-joins"]];
 
 const HELP_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
-  ["open-palette", "show-shortcuts"],
+  ["open-palette", "show-shortcuts", "show-accessibility"],
 ];
 
 function historyStep(step: string, done: string | null): string {
@@ -122,14 +122,19 @@ function CommandMenu({
   );
 }
 
+const NARROW_FILE_MENU: ReadonlyArray<ReadonlyArray<RunnableCommandId>> = [
+  ...FILE_MENU,
+  ["show-accessibility"],
+];
+
 interface MenuProps {
   readonly editor: Pick<IEditor, "snapshot" | "onQueuedEdits" | "queuedEditsWaiting">;
   readonly play: PlaySnapshot;
   readonly input: IInputController;
 }
 
-export function FileMenu(props: MenuProps) {
-  return <CommandMenu label="File" groups={FILE_MENU} {...props} />;
+export function FileMenu({ narrow = false, ...props }: MenuProps & { readonly narrow?: boolean }) {
+  return <CommandMenu label="File" groups={narrow ? NARROW_FILE_MENU : FILE_MENU} {...props} />;
 }
 
 export function EditMenu(props: MenuProps) {

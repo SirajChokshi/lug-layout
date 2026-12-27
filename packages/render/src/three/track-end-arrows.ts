@@ -460,6 +460,16 @@ export class TrackEndArrows {
     this.place(renderOriginX, renderOriginZ);
   }
 
+  setJoinableColor(srgb: number): void {
+    const color = this.kindColors.joinable.setHex(srgb);
+    for (let arrow = 0; arrow < this.arrowCount; arrow++) {
+      if (markerAt(this.markers, arrow).kind !== "joinable") continue;
+      for (let slot = HEAD_SLOT; slot <= POST_SLOT; slot++) {
+        writeSlotColor(this.records, (arrow * PARTS_PER_ARROW + slot) * ARROW_SLOT_FLOATS, color);
+      }
+    }
+  }
+
   place(renderOriginX: number, renderOriginZ: number): void {
     this.rimOrderedFor = null;
     for (let arrow = 0; arrow < this.arrowCount; arrow++) {

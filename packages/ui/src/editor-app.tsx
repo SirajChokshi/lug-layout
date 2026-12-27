@@ -19,6 +19,7 @@ import {
   type IBomService,
   type INoteEditSession,
   type IEditor,
+  type IOfflinePreparation,
   type IEditorCamera,
   type IEventDetails,
   type IUnderlayService,
@@ -82,6 +83,7 @@ import { KitLibrary } from "./kit-library.tsx";
 import { ClubLibrary } from "./club-library.tsx";
 import { DrawerToggles, type Drawer } from "./drawer-toggles.tsx";
 import { LayersPanel } from "./layers-panel.tsx";
+import { LayoutObjectsPanel } from "./layout-objects-panel.tsx";
 import { BuildersPanel } from "./builders.tsx";
 import { LibraryColumn } from "./library-column.tsx";
 import { DisplaySection } from "./display-section.tsx";
@@ -89,6 +91,7 @@ import { Minimap } from "./minimap.tsx";
 import { LibraryBudgetProvider } from "./library-budget.tsx";
 import { PalettePanel } from "./palette-panel.tsx";
 import { PlacementChip } from "./placement-chip.tsx";
+import { TouchPlacement } from "./touch-placement.tsx";
 import { PrintRequestContext, usePrintRequest } from "./print-request.ts";
 import { NotePanel } from "./note-panel.tsx";
 import { NoteTexts } from "./note-texts.tsx";
@@ -102,6 +105,7 @@ import { Toasts } from "./toasts.tsx";
 import { SignalMarks } from "./signal-marks.tsx";
 import { StationMarks, SwitchLevers } from "./switch-levers.tsx";
 import { SwitchRoutes } from "./switch-routes.tsx";
+import { TouchSelection } from "./touch-selection.tsx";
 import { TrainTags } from "./train-tags.tsx";
 import { TrackToolSection } from "./track-panel.tsx";
 import { usePlaySnapshot } from "./use-play.ts";
@@ -111,8 +115,9 @@ import { HotbarDock, ToolStatus, ToolTip } from "./tool-hud.tsx";
 import { useSafeArea } from "./safe-area.ts";
 import { useToastReach } from "./toast-reach.ts";
 import { useStatusbarReach } from "./use-statusbar-reach.ts";
-import { useEditorLayout } from "./use-compact-layout.ts";
+import { isNarrowLayout, useEditorLayout } from "./use-compact-layout.ts";
 import { useReducedMotion } from "./use-reduced-motion.ts";
+import { AccessibilityDialog } from "./accessibility-dialog.tsx";
 import { useDeferredPanels } from "./use-deferred-panels.ts";
 import {
   useEditorSnapshot,
@@ -201,6 +206,7 @@ interface EditorAppProps {
   readonly showState: boolean;
   readonly devReadouts: boolean;
   readonly deferredPanelsUrl: string | undefined;
+  readonly offlinePreparation?: IOfflinePreparation;
 }
 
 function setsAsArrays(_key: string, value: unknown): unknown {
@@ -561,6 +567,7 @@ function EditorShell({
   showState,
   devReadouts,
   deferredPanelsUrl,
+  offlinePreparation,
 }: EditorAppProps) {
   const snapshot = useShellSnapshot(editor);
   const refusedClicks = useRefusedClicks(editor);
@@ -589,7 +596,7 @@ function EditorShell({
   }, [editor]);
   useEffect(() => camera.setFitsPlan(mode === "plan"), [camera, mode]);
   const { picker, inputs: fileInputs } = useModelFilePicker(editor, clubLibrary);
-  const files = useFileCommands(editor, snapshot, starters, picker);
+  const files = useFileCommands(editor, snapshot, starters, picker, offlinePreparation);
   const { run: runFileCommand, dialogOpen: filesDialogOpen, closeDialog: closeFilesDialog } = files;
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const closeTopOverlay = useCallback(() => {
@@ -651,6 +658,8 @@ function EditorShell({
   }, [panels, narrow]);
   const [layersOpen, setLayersOpen] = useState(false);
   const [layersRevealed, setLayersRevealed] = useState(0);
+  const [objectsOpen, setObjectsOpen] = useState(false);
+  const [objectsRevealed, setObjectsRevealed] = useState(0);
   const runShellCommand = useCallback(
     (id: ShellCommandId) => {
       if (confirmations.pending() !== null) return;
@@ -659,6 +668,16 @@ function EditorShell({
         const block = commandBlocker(id, editor.snapshot(), play.snapshot());
         if (block !== null) reportBlockedCommand(outcomes, id, block);
         else runFileCommand(id);
+        return;
+      }
+      if (id === "show-layout-objects") {
+        setOverlay(null);
+        showcase.setOn(false);
+        if (mode === "play") chooseMode("build");
+        panels.setOpen("side", true);
+        if (isNarrowLayout()) setDrawer("side");
+        setObjectsOpen(true);
+        setObjectsRevealed((count) => count + 1);
         return;
       }
       if (id === "show-layers") {
@@ -784,6 +803,7 @@ function EditorShell({
       <SkipLinks
         libraryShown={libraryShown && !showcaseOn && (!narrow || shownDrawer === "library")}
         sidePanelShown={!showcaseOn && (!narrow || shownDrawer === "side")}
+        onShowObjects={() => runShellCommand("show-layout-objects")}
       />
       <EditorCanvas
         editor={editor}
@@ -830,6 +850,28 @@ function EditorShell({
           </>
         )}
       </LiveSnapshot>
+      <TouchPlacement editor={editor} input={input} hidden={showcaseOn || mode === "play"} />
+      <TouchSelection
+        editor={editor}
+        input={input}
+        play={playSnapshot}
+        narrow={narrow}
+        editing={mode !== "play" && !showcaseOn}
+        onEditorAction={runAction}
+        onShowSelection={() => {
+          panels.setOpen("side", true);
+          if (narrow) setDrawer("side");
+          requestAnimationFrame(() => {
+            const section = document.querySelector<HTMLDetailsElement>(
+              ".side-panel .selection-panel",
+            );
+            if (!section) return;
+            section.open = true;
+            section.scrollIntoView({ block: "start" });
+            section.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
+          });
+        }}
+      />
       <Toasts notices={notices} />
       <header className="chrome">
         <div className="menubar">
@@ -837,7 +879,7 @@ function EditorShell({
             <Icon name="track" size={20} />
             <span className={narrow ? "visually-hidden" : undefined}>Brick Railroad</span>
           </h1>
-          <FileMenu editor={editor} play={playSnapshot} input={input} />
+          <FileMenu editor={editor} play={playSnapshot} input={input} narrow={narrow} />
           {!narrow && (
             <>
               <EditMenu editor={editor} play={playSnapshot} input={input} />
@@ -926,6 +968,17 @@ function EditorShell({
             open={layersOpen}
             onOpenChange={setLayersOpen}
             revealed={layersRevealed}
+          />
+          <LayoutObjectsPanel
+            key={snapshot.world?.id ?? ""}
+            editor={editor}
+            camera={camera}
+            plans={plans}
+            layers={layers}
+            outcomes={outcomes}
+            open={objectsOpen}
+            onOpenChange={setObjectsOpen}
+            revealed={objectsRevealed}
           />
           <BuildersPanel
             roster={roster}
@@ -1121,6 +1174,7 @@ function EditorShell({
         />
       )}
       {overlay === "show-shortcuts" && <ShortcutSheet dev={devReadouts} onClose={closeOverlay} />}
+      {overlay === "show-accessibility" && <AccessibilityDialog onClose={closeOverlay} />}
       {overlay === "open-palette" && (
         <LiveSnapshot editor={editor}>
           {(live) => (

@@ -43330,6 +43330,55 @@ it("keeps a click made while an item loads through the pointer leaving that stud
   });
 }, 120_000);
 
+it("keeps a touch preview at its saved position when a delayed placement is refused after the camera moved", async () => {
+  const gate = heldConnectivity();
+  const { editor, backend, container } = await startEditor([], gate);
+  const layers = container.get(LAYER_SERVICE);
+
+  editor.chooseItem(BASEPLATE);
+  backend.aim(640, 640);
+  expect(editor.previewTouchPlacement(0, 0)).toBe(true);
+  expect(editor.confirmTouchPlacement(0)).toBe("waiting");
+
+  layers.setLocked(layers.activeLayer(), true);
+  backend.aim(2560, 1920);
+  gate.open();
+  await settledChoice(editor);
+  await vi.waitFor(() => expect(editor.touchPlacementPending()).toBe(false));
+
+  expect(editor.refusedClicks).toBe(1);
+  expect(posesOf(editor)).toEqual([]);
+  expect(editor.snapshot().hover).toMatchObject({ x: 640, z: 640 });
+
+  layers.setLocked(layers.activeLayer(), false);
+  expect(editor.confirmTouchPlacement(0)).toBe("placed");
+  expect(posesOf(editor)).toEqual([`${BASEPLATE} 640,640 y0`]);
+}, 120_000);
+
+it("ends the touch preview when a delayed placement succeeds", async () => {
+  const gate = heldConnectivity();
+  const { editor, backend, container } = await startEditor([], gate);
+  const input = container.get(INPUT_CONTROLLER);
+  const touch = { ...tablePointer(0), touch: true };
+
+  editor.chooseItem(BASEPLATE);
+  backend.aim(640, 640);
+  input.pointerDown(touch);
+  input.pointerUp(touch, false);
+  expect(input.snapshot().touchPlacement).toBe("preview");
+  input.confirmTouchPlacement(0);
+  expect(editor.touchPlacementPending()).toBe(true);
+
+  backend.aim(2560, 1920);
+  gate.open();
+  await settledChoice(editor);
+  await vi.waitFor(() => expect(editor.touchPlacementPending()).toBe(false));
+
+  expect(posesOf(editor)).toEqual([`${BASEPLATE} 640,640 y0`]);
+  expect(input.snapshot().touchPlacement).toBeNull();
+  expect(editor.snapshot().hover).toBeNull();
+}, 120_000);
+
 it("opens another world with nothing held when a placement click waits with a follow-up click queued behind it", async () => {
   const gate = heldConnectivity();
   const { editor, backend } = await startEditor([], gate, [], (bound) =>
@@ -43949,6 +43998,7 @@ it.each([
     editor.dragEnd(0, 0, 0);
 
     const touchDrag = (from: readonly [number, number], to: readonly [number, number]): void => {
+      input.toggleTouchFill();
       backend.aim(...from);
       input.pointerDown(fingerOnTable(0));
       input.pointerMove(fingerOnTable(10));
@@ -59774,15 +59824,20 @@ function pressAndDrag(
   input.pointerLeave();
 }
 
-it("a finger's drag along the rails with a builder's own wagons just picked up sets them where it lifts, as a mouse's drag does, and never starts an area fill", async () => {
+it("a finger's drag along the rails with a builder's own wagons previews them where it lifts and places them there on confirmation, as a mouse's drag does, and never starts an area fill", async () => {
   const { editor, backend, container, wagons } = await startTrainEditor([]);
   const input = container.get(INPUT_CONTROLLER);
   const fills: unknown[] = [];
+  const trainsBeforeTouchConfirmation: number[] = [];
   editor.subscribe(() => fills.push(editor.snapshot().fillDraft));
   const setBy = async (pointer: (clientX: number) => PointerInput) => {
     await chosen(editor, wagons);
     fills.length = 0;
     pressAndDrag(input, backend, [-500, 0], [-300, 0], pointer);
+    if (pointer(0).touch) {
+      trainsBeforeTouchConfirmation.push(editor.snapshot().trains.length);
+      input.confirmTouchPlacement(0);
+    }
     const set = {
       filling: fills.some((draft) => draft !== null),
       trains: editor.snapshot().trains.length,
@@ -59794,6 +59849,7 @@ it("a finger's drag along the rails with a builder's own wagons just picked up s
   const byMouse = await setBy(tablePointer);
   const byFinger = await setBy(fingerOnTable);
 
+  expect(trainsBeforeTouchConfirmation).toEqual([0]);
   expect(byMouse).toMatchObject({ filling: false, trains: 1 });
   expect(byFinger).toEqual(byMouse);
 }, 120_000);
@@ -59804,6 +59860,7 @@ it("a finger's fill with a road plate held, pressed a stud past the flush join b
   await placer(editor, backend)(RECESSED_ROAD_PLATE, 320, 320);
   await chosen(editor, RECESSED_ROAD_PLATE);
   const filledBy = (pointer: (clientX: number) => PointerInput) => {
+    if (pointer(0).touch) input.toggleTouchFill();
     pressAndDrag(input, backend, [660, 320], [1500, 320], pointer);
     const xs = placedXs(editor);
     editor.undo(0);
@@ -67928,8 +67985,22 @@ it("lays, fills, draws, places and picks nothing when the system cancels the poi
   const byTool = {
     track: await committedBy(() => editor.chooseItem(TRACK_ITEM_ID), [-400, 3200], [400, 3200]),
     train: await committedBy(() => chosen(editor, wagons), [-500, 0], [-300, 0], tablePointer),
-    baseplates: await committedBy(() => chosen(editor, BASEPLATE), [-6400, 0], [-5000, 0]),
-    roads: await committedBy(() => chosen(editor, ROAD_PLATE), [-6400, 3200], [-5000, 3200]),
+    baseplates: await committedBy(
+      async () => {
+        await chosen(editor, BASEPLATE);
+        input.toggleTouchFill();
+      },
+      [-6400, 0],
+      [-5000, 0],
+    ),
+    roads: await committedBy(
+      async () => {
+        await chosen(editor, ROAD_PLATE);
+        input.toggleTouchFill();
+      },
+      [-6400, 3200],
+      [-5000, 3200],
+    ),
     table: await committedBy(() => editor.setTableTool(true), [6410, 0], [7370, 960]),
     ruler: await committedBy(() => editor.setMeasuring(true), [0, 6400], [400, 6400]),
     zone: await committedBy(() => editor.setNoteTool("zone"), [6400, 3200], [6800, 3600]),

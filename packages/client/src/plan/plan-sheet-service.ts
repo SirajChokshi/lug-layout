@@ -33,7 +33,15 @@ import {
   type SheetPage,
   type SheetRequest,
 } from "../sheets/sheet-document.ts";
-import { WHOLE_PLAN_SELECTION } from "../sheets/sheet-sets.ts";
+import { WHOLE_PLAN_SELECTION, type ISheetSets } from "../sheets/sheet-sets.ts";
+import { plural } from "../sheets/sheet-blocks.ts";
+import { buildSetupChecklist } from "./setup-checklist.ts";
+import {
+  findSetupChecklist,
+  listSetupChecklists,
+  saveSetupChecklist,
+  setupChecklistId,
+} from "./setup-checklist-store.ts";
 import type { ISvgSheetWriter } from "../sheets/svg-sheet-writer.ts";
 import type { IContributorRoster } from "../contributors/contributor-roster.ts";
 import type { IEventDetails } from "../event/event-details.ts";
@@ -60,7 +68,12 @@ import type {
   SheetVerdict,
 } from "./plan-sheet.ts";
 import { placementNumbers } from "./placement-numbers.ts";
-import type { IPlanService, PlanPlacementsView, PlanRowSegment } from "./plan-service.ts";
+import {
+  followedPlanId,
+  type IPlanService,
+  type PlanPlacementsView,
+  type PlanRowSegment,
+} from "./plan-service.ts";
 import { notMadeRows, notMadeText } from "./plan-coverage.ts";
 import { buildableAsPlanned, planTally, waitingChecks } from "./plan-verdict.ts";
 
@@ -74,8 +87,15 @@ export interface PlanSheetShapes {
   readonly crossingRamps: ReadonlyArray<ReadonlyArray<OutlineRing>>;
 }
 
+export interface SetupTrain {
+  readonly name: string;
+  readonly vehicles: number;
+  readonly box: LduRect;
+}
+
 export interface IPlanSheetSource extends IBomSource {
   settlePlanChecks(): void;
+  setupTrains?(planId: string): ReadonlyArray<SetupTrain>;
   planSheetShapes(): PlanSheetShapes;
   planSheetNotes(): ReadonlyArray<SheetNote>;
   worldName(): string;
@@ -96,6 +116,12 @@ export type SheetDownload =
   | { readonly ok: false; readonly refused: ReadonlyArray<string> };
 
 export interface IPlanSheetService {
+  saveSetupChecklist(
+    source: IPlanSheetSource,
+    worldId: string,
+    planId: string,
+    sheetSets: Pick<ISheetSets, "sets">,
+  ): Promise<string>;
   printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string;
   download(
     source: ISheetDownloadSource,
@@ -316,6 +342,71 @@ export class PlanSheetService implements IPlanSheetService {
     });
   }
 
+  async saveSetupChecklist(
+    source: IPlanSheetSource,
+    worldId: string,
+    planId: string,
+    sheetSets: Pick<ISheetSets, "sets">,
+  ): Promise<string> {
+    const world = source.bomWorld();
+    let moved = false;
+    const unfollow = this.plans.onRenamed((renames) => {
+      if (followedPlanId(planId, renames) !== planId) moved = true;
+    });
+    const unchanged = (version = this.plans.version()): void => {
+      if (moved || source.bomWorld() !== world || this.plans.version() !== version) {
+        throw new Error("The plan changed while the checklist was being saved. Open it again.");
+      }
+    };
+    try {
+      const { sheet, unloaded, leftOut, trains, sets, version } = await this.plans.settle(() => {
+        unchanged();
+        source.settlePlanChecks();
+        return {
+          sheet: this.sheetOf(source, planId, null),
+          unloaded: this.plans.unloadedCount(planId),
+          leftOut: this.plans.leftOutCount(planId),
+          trains: source.setupTrains?.(planId) ?? [],
+          sets: sheetSets.sets(planId),
+          version: this.plans.version(),
+        };
+      });
+      const missing = [
+        ...(unloaded > 0
+          ? [
+              `${plural(unloaded, "placement", "placements")} hadn't loaded when this checklist was saved.`,
+            ]
+          : []),
+        ...(leftOut > 0
+          ? [
+              `${plural(leftOut, "placement", "placements")} ${leftOut === 1 ? "is" : "are"} left out of this plan.`,
+            ]
+          : []),
+      ];
+      const id = setupChecklistId(worldId, sheet.name);
+      const previous = findSetupChecklist(
+        await listSetupChecklists(),
+        worldId,
+        { id: planId, name: sheet.name },
+        this.plans.plans(),
+      );
+      const checklist = await buildSetupChecklist(
+        { id, worldId, planId },
+        source.worldName(),
+        sheet,
+        trains,
+        sets,
+        missing,
+        { composer: this.composer, svg: this.svg, nextTask: this.nextTask },
+      );
+      unchanged(version);
+      await saveSetupChecklist(checklist, previous?.id ?? id);
+      return id;
+    } finally {
+      unfollow();
+    }
+  }
+
   async download(
     source: ISheetDownloadSource,
     planId: string,
@@ -469,6 +560,16 @@ export class PlanSheetService implements IPlanSheetService {
       const colours = segment === "model" ? shapes.coloursOf(id) : [];
       const tablesUnder = underRows[i] ?? [];
       const placement: SheetPlacement = {
+        identity: JSON.stringify([
+          segment,
+          rows.refOf(row),
+          rows.minX(row),
+          rows.minY(row),
+          rows.minZ(row),
+          rows.maxX(row),
+          rows.maxY(row),
+          rows.maxZ(row),
+        ]),
         number,
         name,
         label: plans.locatedLabel(row, planId),

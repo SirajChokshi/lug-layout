@@ -18,6 +18,7 @@ import {
   LAYOUT_SIZE,
   mainThreadModules,
   CLUB_LIBRARY,
+  OFFLINE_PREPARATION,
   OWNED_PARTS,
   PALETTE,
   PANEL_LAYOUT,
@@ -34,18 +35,27 @@ import {
   PLAN_SHEET_SERVICE,
   SHEET_SETS,
 } from "@brr/client";
-import { AboutPage, ArrivalsPage, CreditsPage, EditorApp, MovedPage } from "@brr/ui";
+import {
+  AboutPage,
+  ArrivalsPage,
+  CreditsPage,
+  EditorApp,
+  MovedPage,
+  startAccessibilityDisplay,
+} from "@brr/ui";
 import { Container } from "inversify";
 import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { TRADEMARK_DISCLAIMER } from "./disclaimer.ts";
 import { scenePixelRatio } from "./scene-pixel-ratio.ts";
-import { keepEditorOffline } from "./offline.ts";
+import { keepEditorOffline, registerOfflineWorker } from "./offline.ts";
 import { readSitePage } from "./site-page.ts";
 import { readEditorParams } from "./editor-params.ts";
 
 const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("Missing #root element");
+
+startAccessibilityDisplay();
 
 const container = new Container();
 const bundleBaseUrl = new URL(import.meta.env.VITE_BUNDLE_BASE_URL ?? "bundle/", document.baseURI)
@@ -106,6 +116,7 @@ const starterFileUrls = new Map(
 container.load(
   ...mainThreadModules({
     bundleBaseUrl,
+    ...(import.meta.env.PROD ? { registerOfflineWorker } : {}),
     startSimWorker,
     startLayoutWorker,
     createImportWorker,
@@ -242,6 +253,7 @@ function root(): ReactNode {
       showState={params.showEditState}
       devReadouts={params.devReadouts}
       deferredPanelsUrl={deferredPanelsUrl}
+      offlinePreparation={container.get(OFFLINE_PREPARATION)}
     />
   );
 }

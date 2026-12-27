@@ -1,5 +1,5 @@
-import type { IEditor, IShowcase, WorldFileView } from "@brr/client";
-import { useId, useRef } from "react";
+import { assetCacheWrites, type IEditor, type IShowcase, type WorldFileView } from "@brr/client";
+import { useId, useRef, useSyncExternalStore } from "react";
 import { useConfirmations } from "./confirm-dialog.tsx";
 import { contentsText, exportWorldFile } from "./file-menu.tsx";
 import { Icon } from "./icons/icon.tsx";
@@ -102,6 +102,11 @@ export function WorldTitle({
   const confirmations = useConfirmations();
   const { picture } = useShowcaseSnapshot(showcase);
   const pictureStatus = useShownPictureStatus(picture);
+  const savingParts = useSyncExternalStore(
+    assetCacheWrites.subscribe,
+    assetCacheWrites.pending,
+    assetCacheWrites.pending,
+  );
   const { world, storageError, readOnly, opening, savedElsewhere } = snapshot;
   if (world === null) return null;
   const readOnlyFlag = readOnlyFlagOf(world.newerStations, savedElsewhere);
@@ -125,6 +130,16 @@ export function WorldTitle({
           title={contentsText(world)}
         >
           {saveGlance(world.save)}
+        </span>
+      )}
+      {savingParts && opening === null && world.save !== "deleted" && (
+        <span
+          className="world-offline-pending"
+          role="status"
+          data-offline-pending="1"
+          title="Downloaded parts are still being saved to this device. Stay online until this finishes to reopen all parts offline."
+        >
+          {narrow ? "Saving for offline…" : "Saving parts for offline use…"}
         </span>
       )}
       {world.save === "failed" && !savedElsewhere && (
