@@ -112,7 +112,19 @@ function planScale(studPitchPx: number, lduPerPx: number): Float64Array {
   return scale;
 }
 
-function glyph(colors: ReadonlyArray<number>, pixels: ReadonlyArray<[number, number]>): PlanGlyph {
+interface PixelExtras {
+  readonly blend?: number;
+  readonly share?: number;
+  readonly drop?: number;
+}
+
+type GlyphPixel = readonly [covered: number, index: number, extras?: PixelExtras];
+
+function glyph(
+  colors: ReadonlyArray<number>,
+  pixels: ReadonlyArray<GlyphPixel>,
+  topLdu = 0,
+): PlanGlyph {
   return {
     pixelsPerStud: 8,
     samplesPerPixelSide: 4,
@@ -120,9 +132,13 @@ function glyph(colors: ReadonlyArray<number>, pixels: ReadonlyArray<[number, num
     originZ: 0,
     width: pixels.length,
     depth: 1,
+    topLdu,
     colors: Uint32Array.from(colors),
     coverage: Uint8Array.from(pixels, ([covered]) => covered),
     colorIndex: Uint16Array.from(pixels, ([, index]) => index),
+    blendIndex: Uint16Array.from(pixels, ([, , extras]) => extras?.blend ?? 0),
+    blendShare: Uint8Array.from(pixels, ([, , extras]) => extras?.share ?? 0),
+    drops: Uint16Array.from(pixels, ([, , extras]) => extras?.drop ?? 0),
     loopStarts: new Uint32Array(1),
     vertices: new Uint16Array(0),
   };
@@ -326,12 +342,13 @@ function blueSprite(): PlanSprite {
     glyph: glyph([BLUE], [[SAMPLES, 0]]),
     inheritedColor: RED,
     shiftX: 0,
+    shiftY: 0,
     shiftZ: 0,
   };
 }
 
 function laidGlyphSprite(): PlanSprite {
-  return { ...blueSprite(), glyph: glyph([INHERIT_COLOR], [[SAMPLES, 0]]) };
+  return { ...blueSprite(), glyph: glyph([INHERIT_COLOR], [[SAMPLES, 0]], TRACK_TOP_LDU) };
 }
 
 function laidTrackLines(): PlanPartLines {
@@ -385,6 +402,7 @@ describe("the plan scene", () => {
       ),
       inheritedColor: RED,
       shiftX: 0,
+      shiftY: 0,
       shiftZ: 0,
     });
     backend.setPalette(palette());
@@ -430,6 +448,72 @@ describe("the plan scene", () => {
         { x: 0, fill: premultiplied(RED_SRGB, 1) },
         { x: 40, fill: premultiplied(BLUE_SRGB, 1) },
       ],
+    });
+  });
+
+  it("mixes a pixel's second colour in by the samples it shows", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, {
+      ...blueSprite(),
+      glyph: glyph([RED, BLUE], [[SAMPLES, 0, { blend: 1, share: SAMPLES / 4 }]]),
+    });
+    backend.plan.prepare(planScale(1, 1));
+    const page = backend.plan["atlas"].pages[0];
+    const slot = backend.plan["slots"][0];
+    if (!page || !slot) throw new Error("the glyph has no atlas slot");
+    const [red, blue] = [RED_SRGB, BLUE_SRGB].map((srgb) =>
+      new Color().setHex(srgb, SRGBColorSpace),
+    );
+    if (!red || !blue) throw new Error("two colours");
+    const mixed = red.lerp(blue, 1 / 4);
+    const at = (slot.texelY * 4096 + slot.texelX) * 4;
+    expect(Array.from(page.data.subarray(at, at + 4))).toEqual(
+      [mixed.r, mixed.g, mixed.b, 1].map((channel) => Math.round(channel * 255)),
+    );
+  });
+
+  it("draws a small model standing on a taller one's low ground after it, each pixel at its own height, and the bare pixels round them at the nearest one's", () => {
+    const backend = backendWithPalette();
+    const [towerTop, groundDrop, carTop, rest] = [200, 192, 24, 8];
+    backend.plan.setSprite(0, {
+      ...blueSprite(),
+      glyph: glyph(
+        [BLUE],
+        [
+          [SAMPLES, 0],
+          [0, 0],
+          [0, 0],
+          [0, 0],
+          [SAMPLES, 0, { drop: groundDrop }],
+        ],
+        towerTop,
+      ),
+    });
+    backend.plan.setSprite(1, {
+      ...blueSprite(),
+      shiftY: 4,
+      glyph: glyph([BLUE], [[SAMPLES, 0]], carTop - 4),
+    });
+    backend.plan.setPlacements(0, { ...placements(0, 0, 1), rest: Float32Array.of(rest) });
+    backend.plan.setPlacements(1, placements(CHUNK_LDU, 0, 0));
+    backend.plan.prepare(planScale(1, 1));
+
+    const [draw] = meshesOf(backend);
+    const page = backend.plan["atlas"].pages[0];
+    const slot = backend.plan["slots"][0];
+    if (!(draw instanceof Mesh) || !page || !slot) throw new Error("the sprites have no draw");
+    const dropAt = (column: number, row = 0) => {
+      const at = ((slot.texelY + row) * 4096 + slot.texelX + column) * 2;
+      return (page.dropData[at] ?? 0) * 256 + (page.dropData[at + 1] ?? 0);
+    };
+    expect({
+      tops: [0, 1].map((n) => instanceVec4(draw, "spritePose", n)[2]),
+      drops: [-1, 0, 1, 2, 3, 4, 5].map((column) => dropAt(column)),
+      below: [0, 4].map((column) => dropAt(column, 1)),
+    }).toEqual({
+      tops: [towerTop, rest + carTop],
+      drops: [0, 0, 0, 0, groundDrop, groundDrop, groundDrop],
+      below: [0, groundDrop],
     });
   });
 

@@ -84,6 +84,7 @@ import {
   type AtlasPage,
   type AtlasSlot,
   GlyphAtlas,
+  reliefDepth,
   rimmedGlyphColor,
   type LdrawColorOf,
 } from "./glyph-atlas.ts";
@@ -245,6 +246,7 @@ function atlasGlyphMaterial(
   page: AtlasPage,
   rect: Node<"vec4">,
   paint: (fill: Node<"vec3">) => Node<"vec3">,
+  upright: Node<"float"> | null,
   dimmed = false,
 ): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
@@ -264,13 +266,17 @@ function atlasGlyphMaterial(
     CUE_INK_SRGB,
   );
   material.opacityNode = dimmed ? sampled.a.mul(DIMMED_LEVEL_OPACITY) : sampled.a;
+  if (upright) material.depthNode = reliefDepth(page, texel, upright);
   return material;
 }
 
-function spriteMaterial(page: AtlasPage): MeshBasicNodeMaterial {
+function spriteMaterial(page: AtlasPage, relief: boolean): MeshBasicNodeMaterial {
   const tint = varying(attribute("spriteTint", "vec4"));
-  const material = atlasGlyphMaterial(page, attribute("spriteRect", "vec4"), (fill) =>
-    tintedNode(fill, tint),
+  const material = atlasGlyphMaterial(
+    page,
+    attribute("spriteRect", "vec4"),
+    (fill) => tintedNode(fill, tint),
+    relief ? float(1) : null,
   );
   const box = attribute("spriteBox", "vec4");
   const pose = attribute("spritePose", "vec4");
@@ -291,11 +297,21 @@ function paintedSprite(sprite: PlanSprite): PlanSprite {
   return { ...sprite, glyph: { ...sprite.glyph, colors } };
 }
 
-function partGlyphMaterial(page: AtlasPage, dimmed = false): MeshBasicNodeMaterial {
-  const material = atlasGlyphMaterial(page, attribute("partRect", "vec4"), (fill) => fill, dimmed);
+function partGlyphMaterial(
+  page: AtlasPage,
+  relief: boolean,
+  dimmed = false,
+): MeshBasicNodeMaterial {
+  const at = attribute("partAt", "vec4");
+  const material = atlasGlyphMaterial(
+    page,
+    attribute("partRect", "vec4"),
+    (fill) => fill,
+    relief ? varying(at.w) : null,
+    dimmed,
+  );
   const box = attribute("partBox", "vec4");
   const axes = attribute("partAxes", "vec4");
-  const at = attribute("partAt", "vec4");
   const local = mix(box.xy, box.zw, positionGeometry.xz);
   material.positionNode = vec3(
     axes.x.mul(local.x).add(axes.y.mul(local.y)).add(at.x),
@@ -626,6 +642,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
   private readonly partGlyphMaterials: MeshBasicNodeMaterial[] = [];
+  private readonly standInSpriteMaterials: MeshBasicNodeMaterial[] = [];
+  private readonly standInPartMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
   private readonly dimmedDots = dotMaterial(true);
   private readonly outlines = new LineBasicNodeMaterial({
@@ -1227,13 +1245,17 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private addPageMaterials(): void {
     for (let page = this.spriteMaterials.length; page < this.atlas.pages.length; page++) {
       const atlasPage = this.atlas.pages[page];
-      if (atlasPage) this.spriteMaterials.push(spriteMaterial(atlasPage));
+      if (atlasPage) {
+        this.spriteMaterials.push(spriteMaterial(atlasPage, true));
+        this.standInSpriteMaterials.push(spriteMaterial(atlasPage, false));
+      }
     }
     for (let page = this.partGlyphMaterials.length; page < this.atlas.pages.length; page++) {
       const atlasPage = this.atlas.pages[page];
       if (atlasPage) {
-        this.partGlyphMaterials.push(partGlyphMaterial(atlasPage));
-        this.dimmedPartGlyphMaterials.push(partGlyphMaterial(atlasPage, true));
+        this.partGlyphMaterials.push(partGlyphMaterial(atlasPage, true));
+        this.standInPartMaterials.push(partGlyphMaterial(atlasPage, false));
+        this.dimmedPartGlyphMaterials.push(partGlyphMaterial(atlasPage, true, true));
       }
     }
   }
@@ -1452,10 +1474,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     );
   }
 
-  private spriteY(instances: PlanInstances, i: number): number {
-    const top = instances.pose[i * PLAN_POSE_FLOATS + PLAN_POSE_Y] ?? 0;
-    if (!this.filling) return top;
+  private spriteY(instances: PlanInstances, i: number, slot: AtlasSlot): number {
     const rest = instances.rest[i] ?? 0;
+    if (!this.filling) return rest + slot.topLdu;
+    const top = instances.pose[i * PLAN_POSE_FLOATS + PLAN_POSE_Y] ?? 0;
     return (
       (top - rest <= STAND_IN_FLAT_LDU ? top : rest + STAND_IN_FLAT_LDU) + STAND_IN_CLEARANCE_LDU
     );
@@ -1474,6 +1496,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     const sourceOf = new Uint32Array(total);
     const instanceOf = new Uint32Array(total);
     const heights = new Float32Array(total);
+    const rests = new Float32Array(total);
     const perPage = new Uint32Array(this.spriteMaterials.length);
     let drawn = 0;
     for (let s = 0; s < sources.length; s++) {
@@ -1484,17 +1507,20 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         if (!slot) continue;
         sourceOf[drawn] = s;
         instanceOf[drawn] = i;
-        heights[drawn] = this.spriteY(instances, i);
+        heights[drawn] = this.spriteY(instances, i, slot);
+        rests[drawn] = this.filling ? 0 : (instances.rest[i] ?? 0);
         perPage[slot.page] = (perPage[slot.page] ?? 0) + 1;
         drawn++;
       }
     }
     const order = new Uint32Array(drawn);
     for (let n = 0; n < drawn; n++) order[n] = n;
-    order.sort((a, b) => (heights[a] ?? 0) - (heights[b] ?? 0) || a - b);
+    order.sort(
+      (a, b) => (rests[a] ?? 0) - (rests[b] ?? 0) || (heights[a] ?? 0) - (heights[b] ?? 0) || a - b,
+    );
     for (let page = 0; page < perPage.length; page++) {
       const count = perPage[page] ?? 0;
-      const material = this.spriteMaterials[page];
+      const material = (this.filling ? this.standInSpriteMaterials : this.spriteMaterials)[page];
       if (count === 0 || !material) continue;
       const box = new Float32Array(count * VEC4);
       const pose = new Float32Array(count * VEC4);
@@ -1511,7 +1537,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
         const p = i * PLAN_POSE_FLOATS;
         const x = instances.originX - batch.originX + (instances.pose[p + PLAN_POSE_X] ?? 0);
         const z = instances.originZ - batch.originZ + (instances.pose[p + PLAN_POSE_Z] ?? 0);
-        const y = this.spriteY(instances, i);
+        const y = this.spriteY(instances, i, slot);
         const rot = instances.pose[p + PLAN_POSE_ROT] ?? 0;
         const o = at * VEC4;
         box[o] = slot.minX;
@@ -1612,9 +1638,13 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     this.addPageMaterials();
     for (let atlasPage = 0; atlasPage < perPage.length; atlasPage++) {
       const count = perPage[atlasPage] ?? 0;
-      const material = dimmed
-        ? this.dimmedPartGlyphMaterials[atlasPage]
-        : this.partGlyphMaterials[atlasPage];
+      const material = (
+        this.filling
+          ? this.standInPartMaterials
+          : dimmed
+            ? this.dimmedPartGlyphMaterials
+            : this.partGlyphMaterials
+      )[atlasPage];
       if (count === 0 || !material) continue;
       const box = new Float32Array(count * VEC4);
       const axes = new Float32Array(count * VEC4);
@@ -1632,9 +1662,10 @@ export class PlanSceneBackend implements IPlanSceneBackend {
           const slot = this.laidStandInSlot(page, n);
           if (!slot || slot.page !== atlasPage) continue;
           const m = n * MATRIX4_FLOATS;
-          const top =
-            (this.partLines[part]?.topY ?? this.source.partMesh(part)?.maxY ?? 0) +
-            (this.filling ? STAND_IN_CLEARANCE_LDU : 0);
+          const top = this.filling
+            ? (this.partLines[part]?.topY ?? this.source.partMesh(part)?.maxY ?? 0) +
+              STAND_IN_CLEARANCE_LDU
+            : slot.topLdu;
           const xx = e[m] ?? 0;
           const xz = e[m + 2] ?? 0;
           const zx = e[m + 8] ?? 0;
@@ -1654,6 +1685,7 @@ export class PlanSceneBackend implements IPlanSceneBackend {
           at[o] = x;
           at[o + 1] = y;
           at[o + 2] = z;
+          at[o + 3] = e[m + 5] ?? 0;
           rect[o] = slot.texelX;
           rect[o + 1] = slot.texelY;
           rect[o + 2] = slot.width;

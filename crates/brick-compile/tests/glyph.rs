@@ -66,6 +66,18 @@ fn pixel(glyph: &Glyph, column: u32, row: u32) -> (u8, u32) {
     )
 }
 
+fn blend(glyph: &Glyph, column: u32, row: u32) -> (u8, u32) {
+    let at = (column + glyph.width * row) as usize;
+    (
+        glyph.blend_share[at],
+        glyph.colors[glyph.blend_index[at] as usize],
+    )
+}
+
+fn height(glyph: &Glyph, column: u32, row: u32) -> i32 {
+    glyph.top - i32::from(glyph.drops[(column + glyph.width * row) as usize])
+}
+
 fn covered_samples(glyph: &Glyph) -> u64 {
     glyph.coverage.iter().map(|&count| u64::from(count)).sum()
 }
@@ -149,15 +161,23 @@ fn canonical(mut loops: Vec<Vec<[u16; 2]>>) -> Vec<Vec<[u16; 2]>> {
 
 fn quarter_turned(glyph: &Glyph, shift_studs: [i32; 2]) -> Glyph {
     let (width, depth) = (glyph.depth, glyph.width);
-    let mut coverage = Vec::new();
-    let mut color_index = Vec::new();
-    for row in 0..depth {
-        for column in 0..width {
-            let at = (glyph.width - 1 - row) as usize + glyph.width as usize * column as usize;
-            coverage.push(glyph.coverage[at]);
-            color_index.push(glyph.color_index[at]);
-        }
-    }
+    let from: Vec<usize> = (0..depth)
+        .flat_map(|row| {
+            (0..width).map(move |column| {
+                (glyph.width - 1 - row) as usize + glyph.width as usize * column as usize
+            })
+        })
+        .collect();
+    let mut drop = 0;
+    let drops = from
+        .iter()
+        .map(|&at| {
+            if glyph.coverage[at] > 0 {
+                drop = glyph.drops[at];
+            }
+            drop
+        })
+        .collect();
     let wide = glyph.width as i64 * SAMPLES_PER_PIXEL_SIDE;
     let outline = glyph
         .outline
@@ -177,9 +197,13 @@ fn quarter_turned(glyph: &Glyph, shift_studs: [i32; 2]) -> Glyph {
         ],
         width,
         depth,
+        top: glyph.top,
         colors: glyph.colors.clone(),
-        coverage,
-        color_index,
+        coverage: from.iter().map(|&at| glyph.coverage[at]).collect(),
+        color_index: from.iter().map(|&at| glyph.color_index[at]).collect(),
+        blend_index: from.iter().map(|&at| glyph.blend_index[at]).collect(),
+        blend_share: from.iter().map(|&at| glyph.blend_share[at]).collect(),
+        drops,
         outline: canonical(outline),
     }
 }
@@ -467,19 +491,75 @@ fn where_two_coplanar_faces_of_a_users_part_overlap_the_one_that_comes_first_in_
 }
 
 #[test]
-fn a_pixel_whose_two_colours_cover_equally_many_samples_takes_the_one_that_comes_first_in_the_users_file(
+fn a_pixel_whose_two_colours_cover_equally_many_samples_takes_the_one_that_comes_first_in_the_users_file_and_blends_in_the_other(
 ) {
     let dark_left_half = "1 72 0.625 0 1.25 0.625 0 0 0 1 0 0 0 1.25 rect.dat";
     let light_right_half = "1 71 1.875 0 1.25 0.625 0 0 0 1 0 0 0 1.25 rect.dat";
-    for (lines, first) in [
-        ([dark_left_half, light_right_half], DARK_BLUISH_GREY),
-        ([light_right_half, dark_left_half], LIGHT_BLUISH_GREY),
+    for (lines, first, second) in [
+        (
+            [dark_left_half, light_right_half],
+            DARK_BLUISH_GREY,
+            LIGHT_BLUISH_GREY,
+        ),
+        (
+            [light_right_half, dark_left_half],
+            LIGHT_BLUISH_GREY,
+            DARK_BLUISH_GREY,
+        ),
     ] {
         let glyph = users_part_of_two_rects("my-split-pixel.dat", lines);
         assert_eq!((glyph.width, glyph.depth), (1, 1));
         assert_eq!(covered_samples(&glyph), 16);
         assert_eq!(pixel(&glyph, 0, 0), (FULL, first), "{first} first");
+        assert_eq!(blend(&glyph, 0, 0), (FULL / 2, second), "{first} first");
     }
+}
+
+#[test]
+fn a_third_colour_in_a_pixel_leaves_its_samples_to_the_two_that_show_most() {
+    let library = with_custom_part(
+        "my-stripes.dat",
+        "0 My stripes\n\
+         0 Name: my-stripes.dat\n\
+         0 Author: Brick Railroad tests\n\
+         1 72 0.625 0 1.25 0.625 0 0 0 1 0 0 0 1.25 rect.dat\n\
+         1 71 1.5625 0 1.25 0.3125 0 0 0 1 0 0 0 1.25 rect.dat\n\
+         1 14 2.1875 0 1.25 0.3125 0 0 0 1 0 0 0 1.25 rect.dat\n",
+    );
+    let glyph = Glyphs::new(library).part("my-stripes.dat");
+    assert_eq!(pixel(&glyph, 0, 0), (FULL, DARK_BLUISH_GREY));
+    assert_eq!(blend(&glyph, 0, 0), (5, LIGHT_BLUISH_GREY));
+    assert_eq!(glyph.colors, [LIGHT_BLUISH_GREY, DARK_BLUISH_GREY]);
+}
+
+#[test]
+fn each_pixel_knows_how_high_what_it_shows_stands() {
+    let glyph = Glyphs::new(fixture_library()).model(
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3020.dat\n\
+         1 14 -30 -8 10 1 0 0 0 1 0 0 0 1 3024.dat\n",
+    );
+    let (plate, stud) = (8, 4);
+    assert_eq!(glyph.top, plate + stud);
+    assert_eq!(height(&glyph, 0, 0), plate);
+    assert_eq!(height(&glyph, 4, 4), plate + stud);
+    assert_eq!(height(&glyph, 8, 0), 0);
+    assert_eq!(height(&glyph, 12, 4), stud);
+}
+
+#[test]
+fn a_pixel_nothing_covers_holds_the_height_of_the_one_before_it() {
+    let library = with_custom_part(
+        "my-steps.dat",
+        "0 My steps\n\
+         0 Name: my-steps.dat\n\
+         0 Author: Brick Railroad tests\n\
+         1 16 2.5 -40 2.5 2.5 0 0 0 1 0 0 0 2.5 rect.dat\n\
+         1 16 12.5 -10.5 2.5 2.5 0 0 0 1 0 0 0 2.5 rect.dat\n",
+    );
+    let glyph = Glyphs::new(library).part("my-steps.dat");
+    assert_eq!((glyph.width, glyph.depth, glyph.top), (6, 2, 40));
+    assert_eq!(glyph.drops[..6], [0, 0, 0, 0, 30, 30]);
+    assert_eq!(glyph.coverage[..6], [FULL, FULL, 0, 0, FULL, FULL]);
 }
 
 #[test]

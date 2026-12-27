@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use crate::outline::{trace, SampleMask};
@@ -11,7 +12,8 @@ use brick_math::affine::Affine;
 use brick_math::units::{SIXTEENTHS_PER_LDU, STUD_LDU};
 use brick_solid::mesh::Mesh;
 
-const STUD_SIXTEENTHS: i64 = STUD_LDU as i64 * SIXTEENTHS_PER_LDU as i64;
+const SIXTEENTHS: i64 = SIXTEENTHS_PER_LDU as i64;
+const STUD_SIXTEENTHS: i64 = STUD_LDU as i64 * SIXTEENTHS;
 const PIXEL_SIXTEENTHS: i64 = STUD_SIXTEENTHS / PIXELS_PER_STUD as i64;
 const SAMPLES: i64 = SAMPLES_PER_PIXEL_SIDE as i64;
 const SAMPLE_SIXTEENTHS: i64 = PIXEL_SIXTEENTHS / SAMPLES;
@@ -280,6 +282,29 @@ impl Top {
         self.color[at] = color;
         self.face[at] = face;
     }
+
+    fn seen(&self, at: usize, layer: Layer) -> Seen {
+        Seen {
+            layer,
+            color: self.color[at],
+            face: self.face[at],
+            height: whole_sixteenths(self.height[at], self.scale[at]),
+        }
+    }
+}
+
+struct Seen {
+    layer: Layer,
+    color: u32,
+    face: u32,
+    height: i64,
+}
+
+fn whole_sixteenths(height: i128, scale: i64) -> i64 {
+    match i64::try_from(height) {
+        Ok(height) => height.div_euclid(scale),
+        Err(_) => height.div_euclid(i128::from(scale)) as i64,
+    }
 }
 
 struct Tile {
@@ -352,16 +377,15 @@ impl Tile {
         }
     }
 
-    fn sample(&self, x: i64, z: i64, colours: &ColourTable) -> Option<(Layer, u32, u32)> {
+    fn sample(&self, x: i64, z: i64, colours: &ColourTable) -> Option<Seen> {
         let at = Tile::index(&self.rect, x, z);
         match (self.opaque.filled[at], self.clear.filled[at]) {
-            (true, true) if self.clear.above(at, &self.opaque) => Some((
-                Layer::Opaque,
-                clear_over_opaque(self.clear.color[at], self.opaque.color[at], colours),
-                self.clear.face[at],
-            )),
-            (true, _) => Some((Layer::Opaque, self.opaque.color[at], self.opaque.face[at])),
-            (false, true) => Some((Layer::Clear, self.clear.color[at], self.clear.face[at])),
+            (true, true) if self.clear.above(at, &self.opaque) => Some(Seen {
+                color: clear_over_opaque(self.clear.color[at], self.opaque.color[at], colours),
+                ..self.clear.seen(at, Layer::Opaque)
+            }),
+            (true, _) => Some(self.opaque.seen(at, Layer::Opaque)),
+            (false, true) => Some(self.clear.seen(at, Layer::Clear)),
             (false, false) => None,
         }
     }
@@ -377,32 +401,85 @@ fn clear_over_opaque(clear: u32, opaque: u32, colours: &ColourTable) -> u32 {
     }
 }
 
+struct Shade {
+    layer: Layer,
+    color: u32,
+    count: u32,
+    face: u32,
+    height: i64,
+}
+
+impl Shade {
+    fn shows_before(&self, other: &Shade) -> Ordering {
+        (self.layer as u8)
+            .cmp(&(other.layer as u8))
+            .then(other.count.cmp(&self.count))
+            .then(self.face.cmp(&other.face))
+    }
+}
+
 #[derive(Default)]
 struct Tally {
-    counts: Vec<(u32, u32, u32)>,
+    shades: Vec<Shade>,
 }
 
 impl Tally {
-    fn add(&mut self, color: u32, face: u32) {
-        match self.counts.iter_mut().find(|(held, ..)| *held == color) {
-            Some((_, count, first)) => (*count, *first) = (*count + 1, (*first).min(face)),
-            None => self.counts.push((color, 1, face)),
+    fn add(&mut self, seen: &Seen) {
+        match self
+            .shades
+            .iter_mut()
+            .find(|held| held.color == seen.color && held.layer == seen.layer)
+        {
+            Some(held) => {
+                held.count += 1;
+                held.face = held.face.min(seen.face);
+                held.height = held.height.max(seen.height);
+            }
+            None => self.shades.push(Shade {
+                layer: seen.layer,
+                color: seen.color,
+                count: 1,
+                face: seen.face,
+                height: seen.height,
+            }),
         }
     }
 
-    fn dominant(&self) -> Option<u32> {
-        self.counts
+    fn pixel(&self) -> Option<Pixel> {
+        let first = self.shades.iter().min_by(|a, b| a.shows_before(b))?;
+        let second = self
+            .shades
             .iter()
-            .max_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)))
-            .map(|&(color, ..)| color)
+            .filter(|shade| shade.color != first.color)
+            .min_by(|a, b| a.shows_before(b));
+        let covered: u32 = self.shades.iter().map(|shade| shade.count).sum();
+        let share = second.map_or(0, |second| {
+            let both = first.count + second.count;
+            (covered * second.count + both / 2) / both
+        });
+        Some(Pixel {
+            coverage: covered as u8,
+            color: first.color,
+            blend: second.map_or(first.color, |second| second.color),
+            share: share as u8,
+            height: first.height,
+        })
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Pixel {
+    coverage: u8,
+    color: u32,
+    blend: u32,
+    share: u8,
+    height: i64,
 }
 
 struct Pixels {
     width: i64,
     depth: i64,
-    coverage: Vec<u8>,
-    color: Vec<u32>,
+    pixels: Vec<Pixel>,
 }
 
 impl Pixels {
@@ -410,37 +487,26 @@ impl Pixels {
         Pixels {
             width,
             depth,
-            coverage: vec![0; (width * depth) as usize],
-            color: vec![0; (width * depth) as usize],
+            pixels: vec![Pixel::default(); (width * depth) as usize],
         }
     }
 
     fn resolve(&mut self, tile: &Tile, mask: &mut SampleMask, colours: &ColourTable) {
         let rect = &tile.rect;
-        let mut opaque = Tally::default();
-        let mut clear = Tally::default();
+        let mut tally = Tally::default();
         for pz in rect.z0 / SAMPLES..=rect.z1 / SAMPLES {
             for px in rect.x0 / SAMPLES..=rect.x1 / SAMPLES {
-                let mut covered = 0u8;
-                opaque.counts.clear();
-                clear.counts.clear();
+                tally.shades.clear();
                 for sz in pz * SAMPLES..(pz + 1) * SAMPLES {
                     for sx in px * SAMPLES..(px + 1) * SAMPLES {
-                        let Some((layer, color, face)) = tile.sample(sx, sz, colours) else {
-                            continue;
-                        };
-                        covered += 1;
-                        match layer {
-                            Layer::Opaque => opaque.add(color, face),
-                            Layer::Clear => clear.add(color, face),
+                        if let Some(seen) = tile.sample(sx, sz, colours) {
+                            tally.add(&seen);
+                            mask.set(sx as usize, sz as usize);
                         }
-                        mask.set(sx as usize, sz as usize);
                     }
                 }
-                if covered > 0 {
-                    let at = (px + self.width * pz) as usize;
-                    self.coverage[at] = covered;
-                    self.color[at] = opaque.dominant().or(clear.dominant()).unwrap_or_default();
+                if let Some(pixel) = tally.pixel() {
+                    self.pixels[(px + self.width * pz) as usize] = pixel;
                 }
             }
         }
@@ -450,7 +516,7 @@ impl Pixels {
         let mut bounds: Option<SampleRect> = None;
         for z in 0..self.depth {
             for x in 0..self.width {
-                if self.coverage[(x + self.width * z) as usize] == 0 {
+                if self.pixels[(x + self.width * z) as usize].coverage == 0 {
                     continue;
                 }
                 let held = bounds.get_or_insert(SampleRect {
@@ -527,20 +593,13 @@ fn cropped(
 ) -> Result<Glyph, GlyphError> {
     let width = crop.x1 - crop.x0 + 1;
     let depth = crop.z1 - crop.z0 + 1;
-    let mut coverage = Vec::with_capacity((width * depth) as usize);
-    let mut colors = Vec::with_capacity((width * depth) as usize);
-    for z in crop.z0..=crop.z1 {
-        for x in crop.x0..=crop.x1 {
-            let at = (x + pixels.width * z) as usize;
-            coverage.push(pixels.coverage[at]);
-            colors.push(pixels.color[at]);
-        }
-    }
-    let palette: Vec<u32> = coverage
-        .iter()
-        .zip(&colors)
-        .filter(|(&count, _)| count > 0)
-        .map(|(_, &color)| color)
+    let shown: Vec<Pixel> = (crop.z0..=crop.z1)
+        .flat_map(|z| (crop.x0..=crop.x1).map(move |x| (x + pixels.width * z) as usize))
+        .map(|at| pixels.pixels[at])
+        .collect();
+    let covered = || shown.iter().filter(|pixel| pixel.coverage > 0);
+    let palette: Vec<u32> = covered()
+        .flat_map(|pixel| [pixel.color, pixel.blend])
         .collect::<BTreeSet<u32>>()
         .into_iter()
         .collect();
@@ -549,15 +608,24 @@ fn cropped(
             colors: palette.len(),
         });
     }
-    let color_index = coverage
+    let index_of = |coverage: u8, color: u32| match (coverage, palette.binary_search(&color)) {
+        (0, _) | (_, Err(_)) => 0,
+        (_, Ok(index)) => index as u16,
+    };
+    let height_ldu = |height: i64| (extent.floor + height).div_euclid(SIXTEENTHS);
+    let top = covered()
+        .map(|pixel| height_ldu(pixel.height))
+        .max()
+        .unwrap_or_default();
+    let mut drop = 0;
+    let drops = shown
         .iter()
-        .zip(&colors)
-        .map(
-            |(&count, color)| match (count, palette.binary_search(color)) {
-                (0, _) | (_, Err(_)) => 0,
-                (_, Ok(index)) => index as u16,
-            },
-        )
+        .map(|pixel| {
+            if pixel.coverage > 0 {
+                drop = u16::try_from(top - height_ldu(pixel.height)).unwrap_or(u16::MAX);
+            }
+            drop
+        })
         .collect();
     let origin_x =
         i32::try_from(extent.origin_pixels[0] + crop.x0).map_err(|_| GlyphError::Unplaceable)?;
@@ -567,9 +635,22 @@ fn cropped(
         origin: [origin_x, origin_z],
         width: width as u32,
         depth: depth as u32,
+        top: i32::try_from(top).map_err(|_| GlyphError::Unplaceable)?,
+        coverage: shown.iter().map(|pixel| pixel.coverage).collect(),
+        color_index: shown
+            .iter()
+            .map(|pixel| index_of(pixel.coverage, pixel.color))
+            .collect(),
+        blend_index: shown
+            .iter()
+            .map(|pixel| match pixel.share {
+                0 => 0,
+                _ => index_of(pixel.coverage, pixel.blend),
+            })
+            .collect(),
+        blend_share: shown.iter().map(|pixel| pixel.share).collect(),
+        drops,
         colors: palette,
-        coverage,
-        color_index,
         outline: trace(
             mask,
             (crop.x0 * SAMPLES) as usize..((crop.x1 + 1) * SAMPLES) as usize,
