@@ -599,8 +599,8 @@ export class LayoutLink {
   private previousBatchStart = 0;
   private passing = false;
   private nextFlight = 0;
-  private readonly flightIds = new Int32Array(FLIGHTS).fill(NO_FLIGHT);
-  private readonly flightLanes = new Int32Array(FLIGHTS * 2);
+  private flightIds = new Int32Array(FLIGHTS).fill(NO_FLIGHT);
+  private flightLanes = new Int32Array(FLIGHTS * 2);
   private connectorEpoch = 0;
   private readonly overflow = new Map<number, AnswerSlot[]>();
   private readonly requestWords = new LayoutWords();
@@ -966,6 +966,9 @@ export class LayoutLink {
     this.coverage.forget();
     for (const waiting of this.runFrameWaits.values()) waiting.settle(null);
     this.runFrameWaits.clear();
+    this.forgetUnanswered(this.slots);
+    this.forgetUnanswered([this.aimSlot]);
+    this.overflow.forEach(this.forgetUnanswered);
     this.flightIds.fill(NO_FLIGHT);
     this.hoverPending = null;
     this.hoverAimCount = 0;
@@ -2228,10 +2231,36 @@ export class LayoutLink {
     return STATELESS_ASKS.has(op) || CONNECTOR_ASKS.has(op) ? NO_LANE : this.worldB;
   }
 
+  private readonly forgetUnanswered = (slots: ReadonlyArray<AnswerSlot>): void => {
+    for (const slot of slots) if (!slot.answered) slot.kept = false;
+  };
+
+  private flightAt(flight: number): number {
+    return flight % this.flightIds.length;
+  }
+
+  private growFlights(): void {
+    const { flightIds, flightLanes, flightHovers } = this;
+    const room = flightIds.length * 2;
+    this.flightIds = new Int32Array(room).fill(NO_FLIGHT);
+    this.flightLanes = new Int32Array(room * 2);
+    this.flightHovers = Array.from({ length: room });
+    for (let at = 0; at < flightIds.length; at++) {
+      const flight = flightIds[at] ?? NO_FLIGHT;
+      if (flight === NO_FLIGHT) continue;
+      const to = this.flightAt(flight);
+      this.flightIds[to] = flight;
+      this.flightLanes[to * 2] = flightLanes[at * 2] ?? STATELESS;
+      this.flightLanes[to * 2 + 1] = flightLanes[at * 2 + 1] ?? NO_LANE;
+      this.flightHovers[to] = flightHovers[at];
+    }
+  }
+
   private flight(generation: number, generationB: number): number {
     const flight = this.nextFlight;
     this.nextFlight = (flight + 1) & SMALL_INT_MASK;
-    const at = flight % FLIGHTS;
+    if (this.flightIds[this.flightAt(flight)] !== NO_FLIGHT) this.growFlights();
+    const at = this.flightAt(flight);
     this.flightIds[at] = flight;
     this.flightLanes[at * 2] = generation;
     this.flightLanes[at * 2 + 1] = generationB;
@@ -2239,7 +2268,7 @@ export class LayoutLink {
   }
 
   private landed(reply: Extract<LayoutReply, { kind: "answer" }>): void {
-    const at = reply.generation % FLIGHTS;
+    const at = this.flightAt(reply.generation);
     if (this.flightIds[at] !== reply.generation) return;
     this.flightIds[at] = NO_FLIGHT;
     const generation = this.flightLanes[at * 2] ?? STATELESS;
@@ -2257,7 +2286,7 @@ export class LayoutLink {
   }
 
   private landedHover(reply: Extract<LayoutReply, { kind: "hovered" }>, follow: number): void {
-    const at = reply.generation % FLIGHTS;
+    const at = this.flightAt(reply.generation);
     const followUp = follow === HOVER_FOLLOW.now;
     if (
       followUp ? this.lastHoverFlight !== reply.generation : this.flightIds[at] !== reply.generation
@@ -2327,7 +2356,7 @@ export class LayoutLink {
     }
   }
 
-  private readonly flightHovers: Array<Float64Array | undefined> = Array.from({
+  private flightHovers: Array<Float64Array | undefined> = Array.from({
     length: FLIGHTS,
   });
   private hoverArena = new Float64Array(BATCH_WORDS * 4);
@@ -2346,7 +2375,7 @@ export class LayoutLink {
   };
 
   private rememberHover(flight: number, words: Float64Array, from: number, count: number): void {
-    const at = flight % FLIGHTS;
+    const at = this.flightAt(flight);
     let request = this.flightHovers[at];
     if (request === undefined || request.length < count) {
       request = new Float64Array(Math.max(BATCH_WORDS, count * 2));
