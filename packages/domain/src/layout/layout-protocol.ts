@@ -800,6 +800,7 @@ export type EngineCall =
   | { readonly op: "recheckNeighbours"; readonly ticket: number; readonly owner: number }
   | {
       readonly op: "slantedHold";
+      readonly body: number;
       readonly raw: PackedSlanted;
       readonly slanted: boolean;
     }
