@@ -35,7 +35,12 @@ import { rawHasSlanted, rawSlanted } from "./kernel-slanted.ts";
 import { LayoutJournal } from "./layout-journal.ts";
 import { isLayoutPending } from "./layout-link.ts";
 import { layoutKernelOf, layoutModuleBytes } from "./layout-module.test-support.ts";
-import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
+import {
+  editorOn,
+  envelopeRequests,
+  settle,
+  type Wire,
+} from "./layout-worker-boundary.test-support.ts";
 
 const NO_RUNS: RunFrameInput = {
   frame: new Float64Array(8),
@@ -56,6 +61,12 @@ const ROAD_PLATE = "ldraw:44336p04@72";
 const TRAIN_SET = "omr:10133-1";
 const PUMP = "my-fuel-pump.ldr";
 const PUMP_FILE = new URL(`../../../import/test-data/${PUMP}`, import.meta.url);
+const ARCH_CELLS = 16;
+const ARCH_UNDERSIDE_LDU = 480;
+const ARCH_TOP_LDU = 488;
+const ARCH_BOX = Float64Array.of(1000, 0, -320, 1020, ARCH_TOP_LDU, 0);
+const OVER_THE_TRACK = { x: 1000, z: -160, yPlates: 0, rot: 0 };
+const NO_GUIDEWAY = -1;
 const TOLD: ReadonlySet<LayoutRequest["kind"]> = new Set([
   "facts",
   "pins",
@@ -432,6 +443,31 @@ function tiltedBody(shapes: SnapShapes, gender: number): BodyFacts {
   };
 }
 
+function archBody(shapes: SnapShapes): BodyFacts {
+  const facts = tiltedBody(shapes, GENDER_MALE);
+  const cells = Array.from({ length: ARCH_CELLS }, (_, cell) => cell);
+  const undersides = cells.map((cell) =>
+    cell === 0 || cell === ARCH_CELLS - 1 ? 0 : ARCH_UNDERSIDE_LDU,
+  );
+  return {
+    ...facts,
+    cells: {
+      cellX0: 0,
+      cellZ0: -ARCH_CELLS / 2,
+      width: 1,
+      depth: ARCH_CELLS,
+      columnBottom: Int32Array.from(undersides),
+      columnTop: new Int32Array(ARCH_CELLS).fill(ARCH_TOP_LDU),
+      parts: {
+        start: Int32Array.from([...cells, ARCH_CELLS]),
+        instance: new Uint32Array(ARCH_CELLS),
+        cellBox: Int16Array.from(cells.flatMap(() => [0, 0, 320, 320])),
+        heightBox: Int32Array.from(undersides.flatMap((ldu) => [ldu * 16, ARCH_TOP_LDU * 16])),
+      },
+    },
+  };
+}
+
 it("tells a new layout worker that a model held by a tilted joint alone is held", async () => {
   const { wires, container } = await rigged();
   const link = container.get(LAYOUT_LINK);
@@ -763,6 +799,56 @@ it("lets go of the models nothing uses any more, however often track is moved", 
     later: atFirst,
     made: true,
   });
+}, 120_000);
+
+it("finds that an arch clears the trains under it though the page lets go of the arch while the check runs", async () => {
+  const { wires, container, frames } = await rigged();
+  const [worker] = wires;
+  if (!worker) throw new Error("no layout worker started");
+  const link = container.get(LAYOUT_LINK);
+  const search = container.get(PLACEMENT_SEARCH);
+  const made = (name: string) => {
+    const facts = archBody(container.get(SNAP_SHAPES));
+    return answered(wires, () => search.body(name, facts));
+  };
+  const [guideway, envelope, recorded] = await envelopeRequests();
+  const check = recorded?.call;
+  if (!guideway || !envelope || check?.op !== "check") throw new Error("no recorded check");
+  link.envelopes(guideway.call);
+  link.envelopes(envelope.call);
+  worker.pauseBackground = true;
+  const checked = await (async () => {
+    const body = link.bodyId(await made("checked"));
+    link.envelopes({
+      ...check,
+      body,
+      parts: { ...check.parts, boxes: ARCH_BOX, pose: OVER_THE_TRACK },
+    });
+    return body;
+  })();
+  const letGo = (): boolean =>
+    worker.sent.some(
+      (request) => request.kind === "facts" && request.facts.forgotten.includes(checked),
+    );
+  for (let k = 0; k < 20 && !letGo(); k++) {
+    collectGarbage();
+    await frames(1);
+    link.bodyId(await made(`other-${k}`));
+    link.envelopes({ op: "dropGuideway", handle: NO_GUIDEWAY });
+    await settle(wires);
+  }
+  collectGarbage();
+  await frames(1);
+  const owed = worker.session?.busy;
+  while (worker.session?.busy) worker.session.drive(performance.now() + 1000);
+
+  expect({
+    letGo: letGo(),
+    owed,
+    verdicts: worker.received.flatMap((reply) =>
+      reply.kind === "clearance" ? [reply.verdict.kind] : [],
+    ),
+  }).toEqual({ letGo: true, owed: true, verdicts: ["clear"] });
 }, 120_000);
 
 it("lets go of the bodies nothing uses any more, once they stood in the world and were taken away", async () => {
