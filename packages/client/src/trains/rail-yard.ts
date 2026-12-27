@@ -129,6 +129,7 @@ const NO_TRAINS: ReadonlySet<ConsistHandle> = new Set();
 const RIGID_BODIES = 3;
 const RIGID_POSE_FLOATS = 3;
 const SOLID_ROTATION_COLUMNS = 3;
+const SOLID_ROW_Y = 4;
 const SOLID_ROW_Z = 8;
 const SOLID_TRANSLATION_X = 3;
 const SOLID_TRANSLATION_Y = 7;
@@ -260,6 +261,12 @@ export interface IRailYard {
     clash: PartClash,
     out: ClashOut,
   ): string | null;
+  rearrangedRemainderClash(seat: RailSeat, clash: PartClash, out: ClashOut): string | null;
+  remainderModelSkip(
+    model: PosedParts,
+    skip: ReadonlySet<number>,
+    loose: PosedParts,
+  ): ReadonlySet<number>;
   movedSeat(seat: RailSeat, move: SeatMove): RailSeat;
   keptSeat(seat: RailSeat, move: SeatMove | null): RailSeat;
   memberBox(handle: ConsistHandle, member: number): WorldBox | null;
@@ -428,6 +435,63 @@ function setPartRange(
   out.partIndex = index;
   out.matrices = parts.matrices.subarray(from * SOLID_MATRIX_FLOATS, to * SOLID_MATRIX_FLOATS);
   out.boxes = parts.boxes.subarray(from * SOLID_BOX_FLOATS, to * SOLID_BOX_FLOATS);
+}
+
+function memberPartEnd(seat: RailSeat, from: number, member: number, remainder: boolean): number {
+  if (remainder) {
+    let end = 0;
+    for (let r = 0; r < seat.remainders.length; r++) {
+      const rest = seat.remainders[r];
+      if (!rest) continue;
+      if ((seat.vehicleMembers[rest.vehicle] ?? 0) > member) break;
+      end += rest.body.instances.length;
+    }
+    return end;
+  }
+  let end = from;
+  while (
+    end < seat.solids.count &&
+    (seat.vehicleMembers[seat.solidVehicles[end] ?? 0] ?? 0) <= member
+  ) {
+    end++;
+  }
+  return end;
+}
+
+class SupportSkip extends Set<number> {
+  private model: PosedParts | null = null;
+  private existing: ReadonlySet<number> = NO_SKIP;
+  private bottom = 0;
+
+  constructor(private readonly catalog: IPlaceableCatalog) {
+    super();
+  }
+
+  of(model: PosedParts, existing: ReadonlySet<number>, loose: PosedParts): ReadonlySet<number> {
+    this.model = model;
+    this.existing = existing;
+    this.bottom = loose.bounds[1] ?? 0;
+    return this;
+  }
+
+  override has(index: number): boolean {
+    if (this.existing.has(index)) return true;
+    const model = this.model;
+    if (model === null) return false;
+    const part = this.catalog.parts()[model.partIndex[index] ?? 0];
+    if (!part) return false;
+    const row = index * SOLID_MATRIX_FLOATS + SOLID_ROW_Y;
+    const m = model.matrices;
+    let top = m[row + 3] ?? 0;
+    for (let k = 0; k < 3; k++) {
+      const coefficient = m[row + k] ?? 0;
+      top += Math.max(
+        coefficient * (part.boundsMin[k] ?? 0),
+        coefficient * (part.boundsMax[k] ?? 0),
+      );
+    }
+    return top <= this.bottom;
+  }
 }
 
 function copyParts(parts: PosedParts): PosedParts {
@@ -1484,7 +1548,13 @@ export class RailYard implements IRailYard {
       const seat = parked?.seat;
       if (!parked || !seat || except.has(parked.handle)) continue;
       const vehicles = this.recordClash(clash, seat.solids, parts, skip, out);
-      const remainders = this.recordClash(clash, seat.remainderSolids, parts, skip, out);
+      const remainders = this.recordClash(
+        clash,
+        seat.remainderSolids,
+        parts,
+        this.supportSkip.of(parts, skip, seat.remainderSolids),
+        out,
+      );
       if (vehicles || remainders) label = trainLabel(parked.members);
       if (CLASH_RANK[out.kind] === CLASH_RANK.clash) return label;
     }
@@ -1570,6 +1640,62 @@ export class RailYard implements IRailYard {
     this.recordClash(clash, firstRemainders, secondRemainders, NO_SKIP, out);
     this.recordClash(clash, secondRemainders, firstVehicles, NO_SKIP, out);
     return out.kind === "clear" ? null : trainLabel(holder.members);
+  }
+
+  rearrangedRemainderClash(seat: RailSeat, clash: PartClash, out: ClashOut): string | null {
+    out.kind = "clear";
+    out.part = NO_CLASH_PART;
+    if (seat.remainderSolids.count === 0) return null;
+    const [firstVehicles, secondVehicles, firstRemainders, secondRemainders] = this.coupledViews;
+    if (!firstVehicles || !secondVehicles || !firstRemainders || !secondRemainders) return null;
+    const members = seat.vehicleMembers;
+    const last = members[members.length - 1] ?? 0;
+    let label: string | null = null;
+    for (let first = 0; first <= last; first++) {
+      const firstVehicleStart = first === 0 ? 0 : memberPartEnd(seat, 0, first - 1, false);
+      const firstVehicleEnd = memberPartEnd(seat, firstVehicleStart, first, false);
+      const firstRestStart = first === 0 ? 0 : memberPartEnd(seat, 0, first - 1, true);
+      const firstRestEnd = memberPartEnd(seat, firstRestStart, first, true);
+      let secondVehicleStart = firstVehicleEnd;
+      let secondRestStart = firstRestEnd;
+      for (let second = first + 1; second <= last; second++) {
+        const secondVehicleEnd = memberPartEnd(seat, secondVehicleStart, second, false);
+        const secondRestEnd = memberPartEnd(seat, secondRestStart, second, true);
+        if (firstRestEnd > firstRestStart || secondRestEnd > secondRestStart) {
+          setPartRange(firstVehicles, seat.solids, firstVehicleStart, firstVehicleEnd);
+          setPartRange(secondVehicles, seat.solids, secondVehicleStart, secondVehicleEnd);
+          setPartRange(firstRemainders, seat.remainderSolids, firstRestStart, firstRestEnd);
+          setPartRange(secondRemainders, seat.remainderSolids, secondRestStart, secondRestEnd);
+          let changed = this.recordClash(clash, firstRemainders, secondVehicles, NO_SKIP, out);
+          changed =
+            this.recordClash(clash, firstRemainders, secondRemainders, NO_SKIP, out) || changed;
+          changed =
+            this.recordClash(clash, secondRemainders, firstVehicles, NO_SKIP, out) || changed;
+          if (changed) {
+            const vehicle = members.indexOf(second);
+            label = seat.consist.vehicleModels[vehicle]?.label ?? label;
+          }
+          if (CLASH_RANK[out.kind] === CLASH_RANK.clash) return label;
+        }
+        secondVehicleStart = secondVehicleEnd;
+        secondRestStart = secondRestEnd;
+      }
+    }
+    return label;
+  }
+
+  private supportSkipField: SupportSkip | null = null;
+
+  private get supportSkip(): SupportSkip {
+    return (this.supportSkipField ??= new SupportSkip(this.catalog));
+  }
+
+  remainderModelSkip(
+    model: PosedParts,
+    skip: ReadonlySet<number>,
+    loose: PosedParts,
+  ): ReadonlySet<number> {
+    return this.supportSkip.of(model, skip, loose);
   }
 
   private recordClash(

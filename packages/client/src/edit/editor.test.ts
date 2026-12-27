@@ -49600,10 +49600,12 @@ it("checks the loose parts of a builder's own train against models and other tra
   const trainsAfterRefusedPlacement = editor.snapshot().trains.length;
   const plainBesideModel = await hover(plain, 0, 0);
   await place(withLoose, -800, 0);
+  const initiallyPlaced = positions();
   const moveIntoModel = drag({ x: -800, z: 0 }, { x: 0, z: 0 });
   const afterRefusedModelMove = positions();
 
   await place(plain, 800, parallel);
+  const bothPlaced = positions();
   const looseIntoTrain = await hover(withLoose, 800, 0);
   const moveLooseIntoTrain = drag({ x: -800, z: 0 }, { x: 800, z: 0 });
   const trainIntoLoose = await hover(plain, -800, parallel);
@@ -49619,22 +49621,18 @@ it("checks the loose parts of a builder's own train against models and other tra
     trainsAfterRefusedPlacement,
     plainBesideModel,
     moveIntoModel,
-    afterRefusedModelMove,
     looseIntoTrain,
     moveLooseIntoTrain,
     trainIntoLoose,
     moveTrainIntoLoose,
     modelIntoLoose,
-    afterRefusedTrainMoves,
     clearMove,
-    afterClearMove,
   }).toEqual({
     looseIntoModel: "my-wagon-with-loose-bricks.ldr would run into my-crate.ldr",
     trainsAfterRefusedPlacement: 0,
     plainBesideModel: null,
     moveIntoModel:
       "Can't move it there. my-wagon-with-loose-bricks.ldr would run into my-crate.ldr",
-    afterRefusedModelMove: [[-1115, -60]],
     looseIntoTrain: "my-wagon-with-loose-bricks.ldr would run into my-plain-wagon.ldr",
     moveLooseIntoTrain:
       "Can't move it there. my-wagon-with-loose-bricks.ldr would run into my-plain-wagon.ldr",
@@ -49642,16 +49640,18 @@ it("checks the loose parts of a builder's own train against models and other tra
     moveTrainIntoLoose:
       "Can't move it there. my-plain-wagon.ldr would run into my-wagon-with-loose-bricks.ldr",
     modelIntoLoose: "Cuts through my-wagon-with-loose-bricks standing there",
-    afterRefusedTrainMoves: [
-      [-1115, -60],
-      [485, -380],
-    ],
     clearMove: null,
-    afterClearMove: [
-      [-915, -60],
-      [485, -380],
-    ],
   });
+  expect(initiallyPlaced).toHaveLength(1);
+  expect(bothPlaced).toHaveLength(2);
+  expect(bothPlaced[0]).toEqual(initiallyPlaced[0]);
+  expect(afterRefusedModelMove).toEqual(initiallyPlaced);
+  expect(afterRefusedTrainMoves).toEqual(bothPlaced);
+  expect(afterClearMove).toEqual([
+    [(initiallyPlaced[0]?.[0] ?? Number.NaN) + 200, initiallyPlaced[0]?.[1]],
+    bothPlaced[1],
+  ]);
+
   const blocking = await importUserFile(
     editor,
     "my-wagon-with-bricks-at-both-ends.ldr",
