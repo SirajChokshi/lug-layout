@@ -167,7 +167,7 @@ export class TrackBands {
     for (const bands of this.taller.values()) bands.changed();
   }
 
-  private supportChanged(): void {
+  supportChanged(): void {
     this.changes++;
     this.reachedBands.clear();
     this.detachedBands.clear();
