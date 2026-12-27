@@ -145,6 +145,7 @@ export class PlacedRoads {
         rows: cells.depth,
         start: cells.parts.start,
         heights: cells.parts.heightBox,
+        upSixteenths: cells.partsUpSixteenths ?? 0,
       },
       { x: cursor.x, z: cursor.z, yLdu: cursor.yPlates * PLATE_LDU, rot: cursor.rot },
     );

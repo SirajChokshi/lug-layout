@@ -348,6 +348,7 @@ export interface RoadHeldColumns {
   readonly rows: number;
   readonly start: ArrayLike<number>;
   readonly heights: ArrayLike<number>;
+  readonly upSixteenths: number;
 }
 
 export interface RoadPlacedBox {
@@ -6981,14 +6982,15 @@ export class LayoutKernel {
   ): number {
     let count = 0;
     if (columns !== null) {
-      count = 4 + columns.start.length + columns.heights.length;
+      count = 5 + columns.start.length + columns.heights.length;
       const at = this.reserveWords(count);
       const words = this.wordView;
       words[at] = columns.minX;
       words[at + 1] = columns.minZ;
       words[at + 2] = columns.columns;
       words[at + 3] = columns.rows;
-      let w = at + 4;
+      words[at + 4] = columns.upSixteenths;
+      let w = at + 5;
       for (let i = 0; i < columns.start.length; i++) words[w++] = columns.start[i] ?? 0;
       for (let i = 0; i < columns.heights.length; i++) words[w++] = columns.heights[i] ?? 0;
     }

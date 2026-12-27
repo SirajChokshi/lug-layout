@@ -21,6 +21,7 @@ import type {
   KernelPose,
   LayoutPluginInfo,
   RoadCellVolumes,
+  RoadHeldColumns,
   RoadPlacedBox,
 } from "../layout-kernel.ts";
 import type { RoadSurface } from "../road-joins.ts";
@@ -609,6 +610,11 @@ export type ClosureCall =
 
 export type RoadCall =
   | { readonly op: "surface"; readonly key: number; readonly surface: RoadSurface }
+  | {
+      readonly op: "crossingColumns";
+      readonly surface: number;
+      readonly columns: RoadHeldColumns;
+    }
   | { readonly op: "cells"; readonly key: number; readonly volumes: RoadCellVolumes }
   | {
       readonly op: "body";

@@ -67,7 +67,7 @@ import {
   type RoadMeetingRows,
   RoadSnaps,
 } from "../kernel-roads.ts";
-import type { RoadCellVolumes, RoadHeldColumns } from "../layout-kernel.ts";
+import type { RoadCellVolumes } from "../layout-kernel.ts";
 import { RefillTiles } from "../kernel-roads.ts";
 import type { RoadPlacement, RoadSurface } from "../road-joins.ts";
 import type { CarriedModel, KernelHoleWorld } from "./kernel-hole-world.ts";
@@ -1871,21 +1871,7 @@ export class LayoutSession {
           rot: cursor.next(),
         };
         cursor.next();
-        let columns = this.crossingColumns.get(surface);
-        if (cursor.next() === 1) {
-          const minX = cursor.next();
-          const minZ = cursor.next();
-          const width = cursor.next();
-          const depth = cursor.next();
-          const start = new Int32Array(cursor.next());
-          for (let i = 0; i < start.length; i++) start[i] = cursor.next();
-          const heights = new Int32Array(cursor.next());
-          for (let i = 0; i < heights.length; i++) heights[i] = cursor.next();
-          columns = { minX, minZ, columns: width, rows: depth, start, heights };
-          this.crossingColumns.set(surface, columns);
-        }
-        if (columns === undefined) throw new RangeError("the held model's cells weren't sent");
-        const snaps = this.roads().crossing(view, surface, columns, at);
+        const snaps = this.roads().crossing(view, surface, null, at);
         words.push(snaps.length);
         for (const snap of snaps) {
           words.push(snap.x);
@@ -2790,7 +2776,6 @@ export class LayoutSession {
 
   private roadWorld: KernelRoadWorld | null = null;
   private readonly roadSurfaces = new Map<number, RoadSurface>();
-  private readonly crossingColumns = new WeakMap<RoadSurface, RoadHeldColumns>();
   private readonly roadCells = new Map<number, RoadCellVolumes>();
   private readonly roadBodies = new Map<number, number>();
   private readonly roadViews = new Map<number, number>();
@@ -2858,6 +2843,9 @@ export class LayoutSession {
     switch (call.op) {
       case "surface":
         this.roadSurfaces.set(call.key, call.surface);
+        return;
+      case "crossingColumns":
+        world.registerCrossing(this.roadSurface(call.surface), call.columns);
         return;
       case "cells":
         this.roadCells.set(call.key, call.volumes);

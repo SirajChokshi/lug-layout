@@ -439,11 +439,7 @@ impl RoadWorld {
         joins: &dyn Fn(brick_layout::LatticePose) -> u32,
     ) -> Result<Vec<crate::crossing::CrossingSnap>, WorldError> {
         self.with_view(view, |roads, _, _, _, _| {
-            Ok(crate::crossing::crossing_snaps(
-                &roads.placements,
-                query,
-                joins,
-            ))
+            Ok(crate::crossing::crossing_snaps(roads, query, joins))
         })
     }
 
