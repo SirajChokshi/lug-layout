@@ -13948,6 +13948,7 @@ export class Editor implements IEditor, IEditedWorld {
     const placedView = (owner: number) => this.placedViewOf(owner);
     const seats: SeatModels = { placed: (owner) => this.placedConnectorsOf(owner) };
     return {
+      revision: () => this.worldRevision(),
       slantedJoints: (held, pose) => {
         const body = this.slantedBodies.get(held.studs.model);
         if (body === undefined || !this.slantedHeld(held)) return 0;
@@ -16611,7 +16612,7 @@ export class Editor implements IEditor, IEditedWorld {
   ): PinOffers {
     if (!placeable) return NO_PIN_OFFERS;
     if (this.holePins.startingFor(connected.technic)) return PINS_STARTING;
-    const worldRevision = this.search.revision() - this.pinGateBumps;
+    const worldRevision = this.worldRevision();
     const memo = this.pinOfferMemo;
     if (
       memo.placeable === placeable &&
@@ -16637,18 +16638,16 @@ export class Editor implements IEditor, IEditedWorld {
       return known;
     }
     const pairs = this.holePins.pairs(connected.model, pose);
-    const before = this.search.revision();
     const offers =
       pairs.length === 0
         ? NO_PIN_OFFERS
         : this.gatedPins(placeable, [{ placeable, pose }], pairs, null);
-    this.pinGateBumps += this.search.revision() - before;
     memo.placeable = placeable;
     memo.x = pose.x;
     memo.z = pose.z;
     memo.yPlates = pose.yPlates;
     memo.rot = pose.rot;
-    memo.revision = this.search.revision() - this.pinGateBumps;
+    memo.revision = worldRevision;
     memo.offers = offers;
     if (offers.pending.length > 0) {
       this.awaitPins(offers.pending);
@@ -16808,7 +16807,7 @@ export class Editor implements IEditor, IEditedWorld {
       ...placement.modelPoses.map(({ x, z, yPlates, rot }) => `${x},${z},${yPlates},${rot}`),
       ...(placement.lifts ?? []).map((model) => `lift ${model.id}`),
     ].join(" ");
-    const worldRevision = this.search.revision() - this.pinGateBumps;
+    const worldRevision = this.worldRevision();
     const known = this.groupPinMemo;
     if (
       known !== null &&
@@ -16833,7 +16832,6 @@ export class Editor implements IEditor, IEditedWorld {
         this.carryGroup(null);
       }
     });
-    const before = this.search.revision();
     const offers =
       pairs.length === 0
         ? NO_PIN_OFFERS
@@ -16848,7 +16846,6 @@ export class Editor implements IEditor, IEditedWorld {
               held,
             ),
           );
-    this.pinGateBumps += this.search.revision() - before;
     if (offers.pending.length === 0) {
       this.groupPinMemo = { models: held.models, poses, revision: worldRevision, offers };
     } else {
@@ -16872,6 +16869,10 @@ export class Editor implements IEditor, IEditedWorld {
     return this.pinProbeFirst;
   }
 
+  private worldRevision(): number {
+    return this.search.revision() - this.pinGateBumps;
+  }
+
   private gatedPins(
     placeable: Placeable,
     members: ReadonlyArray<PinHolder>,
@@ -16883,6 +16884,7 @@ export class Editor implements IEditor, IEditedWorld {
     const seated: PlacementPose[] = [];
     const pending: PinPlacement[] = [];
     const held = this.pinProbes(members.length);
+    const before = this.search.revision();
     members.forEach((member, index) =>
       this.search.add(held + index, this.connectedOf(member.placeable), member.pose, true),
     );
@@ -16919,6 +16921,7 @@ export class Editor implements IEditor, IEditedWorld {
       }
     } finally {
       members.forEach((_, index) => this.search.remove(held + index));
+      this.pinGateBumps += this.search.revision() - before;
     }
     const counts: HoverBridgeCount[] = [...byPin].map(([pin, { holes, partners }]) => ({
       pin,
