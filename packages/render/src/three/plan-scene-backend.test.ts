@@ -517,7 +517,7 @@ describe("the plan scene", () => {
     });
   });
 
-  it("draws every placement in an 8 × 8 chunk area with one sprite draw, and drops the area once it's empty", () => {
+  it("draws every placement in an 8 × 8 chunk area with one draw for solid pixels and one for see-through ones, and drops the area once it's empty", () => {
     const backend = backendWithPalette();
     backend.plan.setSprite(0, blueSprite());
     for (let chunk = 0; chunk < 8; chunk++) {
@@ -532,9 +532,30 @@ describe("the plan scene", () => {
     backend.plan.prepare(planScale(1, 1));
 
     expect({ drawn, afterDelete: meshesOf(backend).length }).toEqual({
-      drawn: [8, 1],
+      drawn: [8, 8, 1, 1],
       afterDelete: 0,
     });
+  });
+
+  it("draws the soft edges of every glyph after the solid pixels of all of them, so track laid on a baseplate shows no table at its edges", () => {
+    const backend = backendWithPalette();
+    backend.plan.setSprite(0, blueSprite());
+    backend.plan.setPartGlyph(0, laidGlyphSprite(), new Float32Array(0));
+    backend.plan.setPartLines(0, centredTrackLines());
+    backend.plan.setPlacements(0, placements(0, 0, 0));
+    backend.setChunk(5, chunkWithStuds(0, []));
+    backend.plan.prepare(planScale(1, 1));
+    const passes = new Map<unknown, number[]>();
+    for (const { geometry, renderOrder } of meshesOf(backend)) {
+      if (!geometry.hasAttribute("spriteRect") && !geometry.hasAttribute("partRect")) continue;
+      passes.set(geometry, [...(passes.get(geometry) ?? []), renderOrder]);
+    }
+    const [sprite = [], track = []] = [...passes.values()];
+
+    expect([sprite.length, track.length]).toEqual([2, 2]);
+    expect(Math.max(Math.min(...sprite), Math.min(...track))).toBeLessThan(
+      Math.min(Math.max(...sprite), Math.max(...track)),
+    );
   });
 
   it("draws each chunk's stud dots on their own, bounded by that chunk's studs", () => {
@@ -996,11 +1017,10 @@ describe("the plan scene", () => {
     });
     const washes = () => {
       backend.plan.prepare(planScale(1, 1));
-      const tints = meshesOf(backend).flatMap((mesh) => {
-        const tint = mesh.geometry.getAttribute("spriteTint");
-        return tint ? [Array.from(tint.array)] : [];
-      });
-      return tints.flat();
+      const tints = new Set(
+        meshesOf(backend).map((mesh) => mesh.geometry.getAttribute("spriteTint")),
+      );
+      return [...tints].flatMap((tint) => (tint ? Array.from(tint.array) : []));
     };
     const before = washes();
     backend.plan.setOwnerTints({ tintOf: (owner) => (owner === TINTED_OWNER ? RED_TINT : null) });

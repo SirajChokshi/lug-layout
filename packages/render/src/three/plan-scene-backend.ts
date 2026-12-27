@@ -164,6 +164,7 @@ const QUAD_INDEX = [0, 1, 2, 0, 2, 3];
 const VEC4 = 4;
 const LINE_VERTEX_FLOATS = 3;
 const ALPHA_FLOOR = 1 / 255;
+const SOLID_ALPHA = 0.995;
 const OUTLINE_MIN_PITCH_PX = 2;
 const DETAIL_MIN_PITCH_PX = 6;
 const NO_DETAIL = 0;
@@ -173,6 +174,7 @@ const DOT_RING_INNER = 0.7;
 const LEAST_MARKER_PX = 3;
 const DOT_RING_SHADE = 0.6;
 const SPRITE_RENDER_ORDER = 0;
+const SOFT_GLYPH_RENDER_ORDER = 0.5;
 const STAND_IN_FLAT_LDU = 8;
 const STAND_IN_CLEARANCE_LDU = 4;
 const DOT_RENDER_ORDER = 1;
@@ -242,22 +244,26 @@ function instancedQuad(
   return geometry;
 }
 
+type GlyphPass = "solid" | "soft" | "dimmed" | "flat";
+
 function atlasGlyphMaterial(
   page: AtlasPage,
   rect: Node<"vec4">,
   paint: (fill: Node<"vec3">) => Node<"vec3">,
-  upright: Node<"float"> | null,
-  dimmed = false,
+  upright: Node<"float">,
+  pass: GlyphPass,
 ): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     premultipliedAlpha: true,
-    depthWrite: !dimmed,
+    depthWrite: pass !== "dimmed",
     side: DoubleSide,
     alphaTest: ALPHA_FLOOR / 2,
   });
   const texel = varying(rect.xy.add(positionGeometry.xz.mul(rect.zw)).div(page.size));
   const sampled = glyphSample(page, texel, varying(rect));
+  if (pass === "solid") material.maskNode = sampled.a.greaterThanEqual(SOLID_ALPHA);
+  if (pass === "soft") material.maskNode = sampled.a.lessThan(SOLID_ALPHA);
   material.colorNode = rimmedGlyphColor(
     page,
     texel,
@@ -265,18 +271,19 @@ function atlasGlyphMaterial(
     sampled.a,
     CUE_INK_SRGB,
   );
-  material.opacityNode = dimmed ? sampled.a.mul(DIMMED_LEVEL_OPACITY) : sampled.a;
-  if (upright) material.depthNode = reliefDepth(page, texel, upright);
+  material.opacityNode = pass === "dimmed" ? sampled.a.mul(DIMMED_LEVEL_OPACITY) : sampled.a;
+  if (pass !== "flat") material.depthNode = reliefDepth(page, texel, upright);
   return material;
 }
 
-function spriteMaterial(page: AtlasPage, relief: boolean): MeshBasicNodeMaterial {
+function spriteMaterial(page: AtlasPage, pass: GlyphPass): MeshBasicNodeMaterial {
   const tint = varying(attribute("spriteTint", "vec4"));
   const material = atlasGlyphMaterial(
     page,
     attribute("spriteRect", "vec4"),
     (fill) => tintedNode(fill, tint),
-    relief ? float(1) : null,
+    float(1),
+    pass,
   );
   const box = attribute("spriteBox", "vec4");
   const pose = attribute("spritePose", "vec4");
@@ -297,18 +304,14 @@ function paintedSprite(sprite: PlanSprite): PlanSprite {
   return { ...sprite, glyph: { ...sprite.glyph, colors } };
 }
 
-function partGlyphMaterial(
-  page: AtlasPage,
-  relief: boolean,
-  dimmed = false,
-): MeshBasicNodeMaterial {
+function partGlyphMaterial(page: AtlasPage, pass: GlyphPass): MeshBasicNodeMaterial {
   const at = attribute("partAt", "vec4");
   const material = atlasGlyphMaterial(
     page,
     attribute("partRect", "vec4"),
     (fill) => fill,
-    relief ? varying(at.w) : null,
-    dimmed,
+    varying(at.w),
+    pass,
   );
   const box = attribute("partBox", "vec4");
   const axes = attribute("partAxes", "vec4");
@@ -641,7 +644,9 @@ export class PlanSceneBackend implements IPlanSceneBackend {
   private readonly slots: Array<AtlasSlot | null | undefined> = [];
   private readonly unpacked: Array<readonly [number, PlanSprite]> = [];
   private readonly spriteMaterials: MeshBasicNodeMaterial[] = [];
+  private readonly softSpriteMaterials: MeshBasicNodeMaterial[] = [];
   private readonly partGlyphMaterials: MeshBasicNodeMaterial[] = [];
+  private readonly softPartGlyphMaterials: MeshBasicNodeMaterial[] = [];
   private readonly standInSpriteMaterials: MeshBasicNodeMaterial[] = [];
   private readonly standInPartMaterials: MeshBasicNodeMaterial[] = [];
   private readonly dots = dotMaterial();
@@ -1246,16 +1251,18 @@ export class PlanSceneBackend implements IPlanSceneBackend {
     for (let page = this.spriteMaterials.length; page < this.atlas.pages.length; page++) {
       const atlasPage = this.atlas.pages[page];
       if (atlasPage) {
-        this.spriteMaterials.push(spriteMaterial(atlasPage, true));
-        this.standInSpriteMaterials.push(spriteMaterial(atlasPage, false));
+        this.spriteMaterials.push(spriteMaterial(atlasPage, "solid"));
+        this.softSpriteMaterials.push(spriteMaterial(atlasPage, "soft"));
+        this.standInSpriteMaterials.push(spriteMaterial(atlasPage, "flat"));
       }
     }
     for (let page = this.partGlyphMaterials.length; page < this.atlas.pages.length; page++) {
       const atlasPage = this.atlas.pages[page];
       if (atlasPage) {
-        this.partGlyphMaterials.push(partGlyphMaterial(atlasPage, true));
-        this.standInPartMaterials.push(partGlyphMaterial(atlasPage, false));
-        this.dimmedPartGlyphMaterials.push(partGlyphMaterial(atlasPage, true, true));
+        this.partGlyphMaterials.push(partGlyphMaterial(atlasPage, "solid"));
+        this.softPartGlyphMaterials.push(partGlyphMaterial(atlasPage, "soft"));
+        this.standInPartMaterials.push(partGlyphMaterial(atlasPage, "flat"));
+        this.dimmedPartGlyphMaterials.push(partGlyphMaterial(atlasPage, "dimmed"));
       }
     }
   }
@@ -1567,6 +1574,8 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       });
       bounds.sphereOf(geometry);
       const mesh = this.addMesh(batch, geometry, material, SPRITE_RENDER_ORDER);
+      const soft = this.softSpriteMaterials[page];
+      if (!this.filling && soft) this.addMesh(batch, geometry, soft, SOFT_GLYPH_RENDER_ORDER);
       if (this.filling) {
         const slotSource = new Uint32Array(count);
         const slotInstance = new Uint32Array(count);
@@ -1707,6 +1716,9 @@ export class PlanSceneBackend implements IPlanSceneBackend {
       });
       bounds.sphereOf(geometry);
       const mesh = this.addMesh(batch, geometry, material, dimmedOrder(paint, SPRITE_RENDER_ORDER));
+      const soft = this.softPartGlyphMaterials[atlasPage];
+      if (!this.filling && !dimmed && soft)
+        this.addMesh(batch, geometry, soft, SOFT_GLYPH_RENDER_ORDER);
       if (this.filling)
         batch.standInLayers.push(this.laidLayer(batch, mesh, atlasPage, box, count));
     }
