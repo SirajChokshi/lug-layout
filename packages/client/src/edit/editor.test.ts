@@ -49693,6 +49693,53 @@ it("checks the loose parts of a builder's own train against models and other tra
     couplingClear: null,
     vehiclesAfterCoupling: [1, 1, 2],
   });
+  const coupled = yard.trains()[2]?.handle;
+  if (!coupled) throw new Error("the coupled train is missing");
+  const sideMember = yard
+    .seatOf(coupled)
+    ?.consist.vehicleModels.findIndex((model) => model.label === "my-wagon-with-bricks-beside.ldr");
+  editor.chooseItem(null);
+  const sideBefore = yard.seatOf(coupled);
+  editor["select"]([{ kind: "vehicle", train: coupled, member: sideMember ?? 0 }]);
+  editor.rotate(0);
+  expect(editor.snapshot().selectionRefusal).toBeNull();
+  expect(yard.seatOf(yard.trains()[2]?.handle ?? coupled)).not.toBe(sideBefore);
+
+  const oneEnd = await importUserFile(
+    editor,
+    "my-wagon-with-bricks-at-one-end.ldr",
+    userRoadFile("my-wagon-with-bricks-at-one-end.ldr", [
+      ...wagon,
+      ...[1, 2, 3, 4, 5, 6].map((k) => `1 4 650 ${-BRICK_LDU * k} 0 1 0 0 0 1 0 0 0 1 3001.dat`),
+    ]),
+  );
+  const turningTrack = 64 * STUD;
+  editor.chooseItem(TRACK_ITEM_ID);
+  dragTrack(editor, backend, [-64 * STUD, turningTrack], [64 * STUD, turningTrack]);
+  editor.chooseItem(null);
+  await place(oneEnd, 0, turningTrack);
+  const standing = yard.trains()[3]?.handle;
+  const oneEndSeat = standing ? yard.seatOf(standing) : null;
+  if (!oneEndSeat) throw new Error("the train with loose bricks is missing");
+  const looseX =
+    ((oneEndSeat.remainderSolids.bounds[0] ?? 0) +
+      (oneEndSeat.remainderSolids.bounds[3] ?? 0)) /
+    2;
+  const vehicleX =
+    ((oneEndSeat.solids.bounds[0] ?? 0) + (oneEndSeat.solids.bounds[3] ?? 0)) / 2;
+  await place(plain, vehicleX + Math.sign(vehicleX - looseX) * 200, turningTrack);
+  const joined = yard.trains()[3]?.handle;
+  const beforeTurn = joined ? yard.seatOf(joined) : null;
+  expect(beforeTurn?.consist.vehicles.length).toBe(2);
+  if (!joined || !beforeTurn) throw new Error("the trains did not couple");
+  const looseMember = beforeTurn.consist.vehicleModels.findIndex(
+    (model) => model.label === "my-wagon-with-bricks-at-one-end.ldr",
+  );
+  editor.chooseItem(null);
+  editor["select"]([{ kind: "vehicle", train: joined, member: looseMember }]);
+  editor.rotate(0);
+  expect(editor.snapshot().selectionRefusal).toContain("would run into");
+  expect(yard.seatOf(joined)).toBe(beforeTurn);
 }, 180_000);
 
 const MIDDLE_PLATES = 6;
