@@ -24,13 +24,14 @@ import {
   STUD_LDU,
 } from "@brr/math";
 import type { Vec3 } from "@brr/schema/bundle";
+import { partTitle } from "../outcomes/builder-name.ts";
 import { INSTANCE_MATRIX_FLOATS, type StudInstances } from "@brr/render";
 import type { ChunkPartInstances } from "../scene/placements.ts";
 import { bakedVisible, withStuds } from "../scene/stud-stream.ts";
 import type { ColorTable, ModelCredit } from "../scene/viewer-scene.ts";
 import { LatticeSeats } from "./lattice-seats.ts";
 import { BOX_FLOATS, type LocalBox } from "./local-box.ts";
-import { roadSurfaceOf, type RoadSurfaces } from "../layout/kernel-roads.ts";
+import { roadSurfaceOf, type RoadSurfaces } from "../layout/road-index.ts";
 
 type PlaceableKind = "baseplate" | "road-plate" | "model";
 
@@ -798,10 +799,6 @@ export function partOfItem(
   const groups = PART_ITEM.exec(itemId)?.groups;
   if (groups?.["partId"] === undefined || groups["ldrawColor"] === undefined) return null;
   return { partId: groups["partId"], ldrawColor: Number(groups["ldrawColor"]) };
-}
-
-export function partTitle(partId: string, title: string): string {
-  return `${partId.replace("ldraw:", "")} ${title}`;
 }
 
 function lowestStudLayerY(part: PartShapeAsset): number | null {

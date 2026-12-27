@@ -5,6 +5,43 @@ export interface WordLookup {
   readonly whole: boolean;
 }
 
+function holds(words: ReadonlyArray<string>, { word, whole }: WordLookup): boolean {
+  return whole ? words.includes(word) : words.some((own) => own.startsWith(word));
+}
+
+function cover(covered: Uint32Array, rows: ReadonlyArray<number>, nth: number): void {
+  for (const row of rows) covered[row] = (covered[row] ?? 0) | (1 << nth);
+}
+
+export function termsHeld(
+  texts: ReadonlyArray<ReadonlyArray<string>>,
+  lookups: ReadonlyArray<WordLookup>,
+): number {
+  return lookups.reduce(
+    (held, lookup, nth) => (texts.some((text) => holds(text, lookup)) ? held | (1 << nth) : held),
+    0,
+  );
+}
+
+export function widest(terms: Iterable<number>): ReadonlyArray<number> {
+  const kept: number[] = [];
+  for (const held of [...new Set(terms)].toSorted((a, b) => b - a)) {
+    if (!kept.some((wider) => (wider & held) === held)) kept.push(held);
+  }
+  return kept;
+}
+
+export function tallied(...covered: ReadonlyArray<ArrayLike<number>>): ReadonlyMap<number, number> {
+  const rows = new Map<number, number>();
+  for (const held of covered) {
+    for (let at = 0; at < held.length; at++) {
+      const terms = held[at] ?? 0;
+      if (terms !== 0) rows.set(terms, (rows.get(terms) ?? 0) + 1);
+    }
+  }
+  return rows;
+}
+
 export class WordIndex {
   private readonly rowsOf = new Map<string, number[]>();
   private ordered: ReadonlyArray<string> | null = null;
@@ -54,6 +91,14 @@ export class WordIndex {
       }
     }
     return rows.toSorted((a, b) => a - b);
+  }
+
+  covered(lookups: ReadonlyArray<WordLookup>): Uint32Array {
+    const covered = new Uint32Array(this.rows);
+    lookups.forEach((lookup, nth) => {
+      for (const found of this.found(lookup)) cover(covered, found, nth);
+    });
+    return covered;
   }
 
   private *found({ word, whole }: WordLookup): Iterable<ReadonlyArray<number>> {

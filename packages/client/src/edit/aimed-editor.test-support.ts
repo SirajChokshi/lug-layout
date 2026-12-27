@@ -1,15 +1,15 @@
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import type { ConnectionSolver } from "@brr/domain";
+import type { KernelSearchWorld } from "@brr/domain";
 import { SCENE_BACKEND } from "@brr/render";
 import { Container } from "inversify";
 import { expect, vi } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { layoutEngine } from "../layout/layout-module.test-support.ts";
+import { layoutConfig, sessionOf } from "../layout/layout-module.test-support.ts";
 import {
   InThreadModelImporter,
   servedConnectors,
 } from "../import/in-thread-importer.test-support.ts";
-import { CONNECTION_SOLVER, EDITOR, MODEL_IMPORTER } from "../tokens.ts";
+import { EDITOR, MODEL_IMPORTER } from "../tokens.ts";
 import { AimedBackend, NO_LOOK } from "./aimed-backend.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -34,7 +34,7 @@ export async function startAimedEditor(
   container: Container;
   editor: IEditor;
   backend: AimedBackend;
-  solver: ConnectionSolver;
+  solver: KernelSearchWorld["solver"];
 }> {
   const backend = new AimedBackend();
   vi.stubGlobal("requestAnimationFrame", () => 1);
@@ -43,7 +43,7 @@ export async function startAimedEditor(
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      engine: await layoutEngine(),
+      ...(await layoutConfig()),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(builtBundleFetcher());
@@ -64,7 +64,7 @@ export async function startAimedEditor(
     container,
     editor,
     backend,
-    solver: container.get(CONNECTION_SOLVER),
+    solver: sessionOf(container).search.solver,
   };
 }
 

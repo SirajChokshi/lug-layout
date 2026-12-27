@@ -174,10 +174,12 @@ it("drops a passing siding of either hand into a straight run in place of the st
   expect(sideOf(right)).toBe(-sideOf(left));
 });
 
-function doubleTrack(apartStuds: bigint): TrackLayout {
+const RAISED_PLATES = 30;
+
+function doubleTrack(apartStuds: bigint, besidePlates = 0): TrackLayout {
   const layout = straightRun(RUN);
   const besideStart = pose16(zeta16([0n, 0n, 0n, 0n, apartStuds, 0n, 0n, 0n]), 0);
-  let last = layout.place(STRAIGHT, besideStart, 0);
+  let last = layout.place(STRAIGHT, besideStart, besidePlates);
   for (let i = 1; i < RUN; i++) {
     last = layout.attach(STRAIGHT, ENTRY, { placement: last, connector: EXIT });
   }
@@ -459,4 +461,15 @@ it("finds no 9V scissors crossover on a lattice double track: the switches' 22.5
   expect(new Set(lines.map((line) => JSON.stringify(line)))).toEqual(
     new Set([JSON.stringify({ parallel: true, onLattice: false })]),
   );
+});
+
+it("drops a crossover over the line it's held on and leaves a parallel line at another height alone", () => {
+  const crossover = arranged(crossoverBlueprint(kit, RIGHT), indexOf);
+  const layout = doubleTrack(linesApart(crossover), RAISED_PLATES);
+  const graph = TrackGraph.of(layout, kernel);
+  const found = insertionsOf(graph, layout, layout.count, RUN / 2, crossover);
+
+  expect(found.length).toBeGreaterThan(0);
+  expect(found.filter(reachesBesideLine)).toEqual([]);
+  expect(new Set(found.map((insertion) => insertion.joins))).toEqual(new Set([2]));
 });

@@ -4,7 +4,13 @@ import {
   type ImportContext,
   type IPartBundleLoader,
 } from "@brr/catalog";
-import type { BundleLod, RecordedIdentification } from "@brr/schema/bundle";
+import type {
+  AssembledFileText,
+  BundleLod,
+  ChosenFileText,
+  RecordedIdentification,
+} from "@brr/schema/bundle";
+import { contentSha256 } from "@brr/storage";
 import type {
   BlueBrickBundle,
   BlueBrickLayout,
@@ -22,6 +28,7 @@ import type {
   LayoutPart,
   ModelPiece,
   LibraryFilesSource,
+  PartReach,
   PlacementListener,
   RollingDiagnosticsRows,
   StudioSource,
@@ -52,6 +59,7 @@ export interface IModelImporter {
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
     onBundleParts?: BundlePartsListener,
+    sourceSha256?: string,
   ): Promise<ImportResult>;
   importStudio(
     fileName: string,
@@ -72,7 +80,14 @@ export interface IModelImporter {
     partIds: ReadonlyArray<string>,
     lod?: BundleLod,
   ): Promise<RollingDiagnosticsRows>;
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>>;
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>>;
+  layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>>;
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames>;
   studioSource(fileName: string, bytes: Uint8Array, lod?: BundleLod): Promise<StudioSource>;
   blueBrickLayout(bytes: Uint8Array): Promise<BlueBrickLayout>;
@@ -81,7 +96,7 @@ export interface IModelImporter {
     bytes: Uint8Array,
     targets: ReadonlyArray<BlueBrickPartTarget>,
   ): Promise<BlueBrickPartPlacements>;
-  warmCompiler(): Promise<void>;
+  warmCompiler(reach: PartReach): Promise<void>;
   compilerIdentity?(): Promise<string | null>;
   prefetchRecords(files: ReadonlyArray<ModelFile>, lod?: BundleLod): Promise<void>;
   cancelImports(): void;
@@ -136,8 +151,13 @@ export class WorkerModelImporter implements IModelImporter {
     onPlaced?: PlacementListener,
     onProgress?: ImportProgressListener,
     onBundleParts?: BundlePartsListener,
+    sourceSha256?: string,
   ): Promise<ImportResult> {
-    const job = { ...(await this.job(fileName, lod)), text };
+    const job = {
+      ...(await this.job(fileName, lod)),
+      text,
+      ...(sourceSha256 === undefined ? {} : { sourceSha256 }),
+    };
     return this.request(lod, { kind: "ldraw", job }, [], onPlaced, onProgress, onBundleParts);
   }
 
@@ -159,6 +179,7 @@ export class WorkerModelImporter implements IModelImporter {
     const job = {
       ...(await this.job(fileName, lod)),
       text: ldrawFileText(bytes),
+      sourceSha256: await contentSha256(bytes),
       piece,
       ...recordedJob(recorded),
     };
@@ -193,8 +214,24 @@ export class WorkerModelImporter implements IModelImporter {
     );
   }
 
-  layoutParts(fileName: string, text: string): Promise<ReadonlyArray<LayoutPart>> {
-    return this.workers.layoutParts({ fileName, text });
+  assemblePartFiles(
+    files: ReadonlyArray<ChosenFileText>,
+  ): Promise<ReadonlyArray<AssembledFileText>> {
+    return this.workers.assemblePartFiles({ files });
+  }
+
+  async layoutParts(
+    fileName: string,
+    text: string,
+    sourceSha256?: string,
+  ): Promise<ReadonlyArray<LayoutPart>> {
+    const context = await this.loader.importContext(BLUEBRICK_LOD);
+    return this.workers.layoutParts({
+      fileName,
+      text,
+      omrErrata: context.omrErrata,
+      ...(sourceSha256 === undefined ? {} : { sourceSha256 }),
+    });
   }
 
   layoutFrames(pieces: ReadonlyArray<LayoutFramePiece>): Promise<LayoutFrames> {
@@ -247,9 +284,9 @@ export class WorkerModelImporter implements IModelImporter {
     this.workers.cancelImports();
   }
 
-  async warmCompiler(): Promise<void> {
+  async warmCompiler(reach: PartReach): Promise<void> {
     this.workers.warmCompiler();
-    await this.prefetchRecords([]);
+    await this.prefetch([], "standard", reach);
   }
 
   async prefetchRecords(
@@ -257,11 +294,21 @@ export class WorkerModelImporter implements IModelImporter {
     lod: BundleLod = "standard",
   ): Promise<void> {
     const readable = files.filter(({ name }) => !STUDIO_FILE.test(name));
-    if (files.length > 0 && readable.length === 0) return;
+    if (readable.length === 0) return;
+    const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));
+    await this.prefetch(texts, lod, "packed");
+  }
+
+  private async prefetch(
+    texts: ReadonlyArray<string>,
+    lod: BundleLod,
+    reach: PartReach,
+  ): Promise<void> {
     const context = await this.loader.importContext(lod);
     const { fileName: _, ...job } = await this.job("", lod);
-    const texts = readable.map(({ bytes }) => new TextDecoder().decode(bytes));
-    await this.workers.prefetchRecords({ ...this.sources(context), job, texts });
+    const sources = this.sources(context);
+    this.workers.openRecords({ ...sources, job, reach });
+    await this.workers.prefetchRecords({ ...sources, job, texts });
   }
 
   compilerIdentity(): Promise<string | null> {
@@ -321,6 +368,7 @@ export class WorkerModelImporter implements IModelImporter {
       tableDepthLdu: context.tableDepthLdu,
       vehicles: context.vehicles,
       track: this.piers.track(context.track),
+      omrErrata: context.omrErrata,
     };
   }
 

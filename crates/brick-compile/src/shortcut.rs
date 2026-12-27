@@ -37,7 +37,7 @@ pub fn component_placements(source: &str, is_part: impl Fn(&str) -> bool) -> Vec
             Some(format!("{id} {}", placement_text(exact, &matrix.m)))
         })
         .collect();
-    placements.sort_unstable();
+    brick_math::sort(&mut placements);
     placements
 }
 

@@ -6,8 +6,10 @@ import {
   DELETED_WORLDS_DATABASE,
   IMPORT_DATABASE,
   KIT_DATABASE,
+  VERSIONS_DATABASE_PREFIX,
   WORLD_DATABASE_PREFIX,
   WORLD_INDEX_DATABASE,
+  versionsDatabaseName,
   worldDatabaseName,
 } from "./world-repository.ts";
 
@@ -89,6 +91,18 @@ function isKept(name: string): boolean {
 
 function isWorld(name: string): boolean {
   return name.startsWith(WORLD_DATABASE_PREFIX);
+}
+
+function isVersions(name: string): boolean {
+  return name.startsWith(VERSIONS_DATABASE_PREFIX);
+}
+
+function isPaged(name: string): boolean {
+  return PAGED_DATABASES.includes(name) || isVersions(name);
+}
+
+function databasesOf(worlds: ReadonlySet<string>): ReadonlySet<string> {
+  return new Set([...worlds].flatMap((id) => [worldDatabaseName(id), versionsDatabaseName(id)]));
 }
 
 function byteSize(value: unknown): number {
@@ -182,7 +196,7 @@ export class BrowserStoredData implements IStoredData {
 
   private async names(): Promise<string[]> {
     const databases = await this.factory.databases();
-    const deleted = new Set([...(await this.deletedHere())].map(worldDatabaseName));
+    const deleted = databasesOf(await this.deletedHere());
     return databases.flatMap(({ name }) =>
       name !== undefined && isKept(name) && !deleted.has(name) ? [name] : [],
     );
@@ -216,7 +230,7 @@ export class BrowserStoredData implements IStoredData {
 
   async page(database: string, after: StoredPosition | null): Promise<StoredPage> {
     if (!isKept(database)) throw new Error(`${database} isn't a database this app keeps`);
-    const limit = PAGED_DATABASES.includes(database) ? PAGE_BYTES : Number.POSITIVE_INFINITY;
+    const limit = isPaged(database) ? PAGE_BYTES : Number.POSITIVE_INFINITY;
     const page = await this.withStored(database, async (db): Promise<StoredPage> => {
       const names = Array.from(db.objectStoreNames);
       const from = after === null ? 0 : names.indexOf(after.store);
@@ -301,13 +315,18 @@ export class BrowserStoredData implements IStoredData {
     from: StoredDataSource,
     progress: (progress: BringProgress) => void,
   ): Promise<BroughtLayouts> {
-    const shapes = (await from.databases()).filter(({ name }) => isKept(name));
     const deletedHere = await this.deletedHere();
-    const deletedDatabases = new Set([...deletedHere].map(worldDatabaseName));
-    const worlds = shapes.filter(({ name }) => isWorld(name) && !deletedDatabases.has(name));
+    const deletedDatabases = databasesOf(deletedHere);
+    const shapes = (await from.databases()).filter(
+      ({ name }) => isKept(name) && !deletedDatabases.has(name),
+    );
+    const worlds = shapes.filter(({ name }) => isWorld(name));
+    const versions = shapes.filter(({ name }) => isVersions(name));
     const index = shapes.filter(({ name }) => name === WORLD_INDEX_DATABASE);
-    const shared = shapes.filter(({ name }) => !isWorld(name) && name !== WORLD_INDEX_DATABASE);
-    const total = shared.length + worlds.length;
+    const shared = shapes.filter(
+      ({ name }) => !isWorld(name) && !isVersions(name) && name !== WORLD_INDEX_DATABASE,
+    );
+    const total = shared.length + worlds.length + versions.length;
     let done = 0;
     let brought = 0;
     let alreadyHere = 0;
@@ -327,6 +346,16 @@ export class BrowserStoredData implements IStoredData {
     }
     for (const shape of index) await this.copyMissing(from, shape, deletedHere);
     this.addMissingSettings(await from.settings());
+    const failures: unknown[] = [];
+    for (const shape of versions) {
+      await this.copyMissing(from, shape, none).catch((error: unknown) => failures.push(error));
+      progress({ done: ++done, total });
+    }
+    if (failures.length > 0) {
+      const [first] = failures;
+      const reason = first instanceof Error ? first.message : String(first);
+      throw new Error(`every layout moved, but some of their saved versions didn't (${reason}).`);
+    }
     return { brought, alreadyHere };
   }
 }

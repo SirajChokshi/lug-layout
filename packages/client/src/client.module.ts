@@ -15,13 +15,7 @@ import {
 } from "@brr/catalog";
 import { retryingFetch } from "@brr/catalog/asset-retry";
 import { watchedFetch } from "@brr/catalog/link-progress";
-import {
-  ConnectionSolver,
-  SOLVER_FAMILIES,
-  SnapMating,
-  SnapShapes,
-  TrackEndFinder,
-} from "@brr/domain";
+import { SnapMating, SnapShapes } from "@brr/domain";
 import { renderModule, SCENE_BACKEND } from "@brr/render";
 import { openLinkProgressBroadcast, type RpcPort } from "@brr/rpc";
 import { storageModule } from "@brr/storage";
@@ -55,10 +49,8 @@ import { HotbarService, LocalStorageHotbarStore } from "./commands/hotbar.ts";
 import { InputController } from "./input/input-controller.ts";
 import { WindowLayoutMove } from "./move/layout-move.ts";
 import { NoticeService } from "./edit/notices.ts";
+import { Confirmations } from "./outcomes/confirmations.ts";
 import { OutcomeChannel } from "./outcomes/outcome-channel.ts";
-import { RestFaces } from "./connect/rest-faces.ts";
-import { BodyIndex } from "./connect/body-index.ts";
-import { PlacementSearch } from "./connect/placement-search.ts";
 import { ConnectorSnap } from "./connect/connector-snap.ts";
 import { ConnectorTables } from "./connect/connector-tables.ts";
 import { CreditsService } from "./credits/credits-service.ts";
@@ -87,11 +79,15 @@ import {
   NO_ENGINE_MODULES,
   type EngineModuleSources,
 } from "./engine/engine-modules.ts";
-import { layoutEngineMissing } from "./layout/layout-engine-missing.ts";
-import { LayoutKernelInstaller } from "./layout/layout-kernel-installer.ts";
-import { LayoutKernelLoader } from "./layout/layout-kernel-loader.ts";
-import { ModelTables, inThreadModelTables } from "./layout/model-tables.ts";
-import { TrackNetworkService } from "./layout/track-network.ts";
+import { LayoutClosureKernel } from "./layout/layout-closure-kernel.ts";
+import { LayoutConnectorKernel } from "./layout/layout-connector-kernel.ts";
+import { LayoutEnvelopeKernel } from "./layout/layout-envelope-kernel.ts";
+import { LayoutRoadWorld } from "./layout/layout-road-world.ts";
+import { DRIVEN_ELSEWHERE, LayoutLink, type ILayoutDrive } from "./layout/layout-link.ts";
+import { LayoutModuleInstaller } from "./layout/layout-module-installer.ts";
+import { LayoutPlacementSearch } from "./layout/layout-placement-search.ts";
+import { LayoutLaidTrack, LayoutTrackEnds } from "./layout/layout-track-network.ts";
+import { ModelTables } from "./layout/model-tables.ts";
 import { NoteEditSession } from "./notes/note-edit-session.ts";
 import { PlanService } from "./plan/plan-service.ts";
 import { PlanSheetService } from "./plan/plan-sheet-service.ts";
@@ -106,9 +102,10 @@ import { SvgSheetWriter } from "./sheets/svg-sheet-writer.ts";
 import { SheetTiler } from "./sheets/tile-grid.ts";
 import { BomService } from "./bom/bom-service.ts";
 import { OwnedPartsService } from "./bom/owned-parts-service.ts";
+import { ClubLibraryService } from "./catalog/club-library.ts";
 import { IndexedDbRunningGearOverrideStore } from "./running-gear/override-store.ts";
 import { RunningGearEditor } from "./running-gear/running-gear-editor.ts";
-import { SimWorkerProxy } from "./sim/sim-client.ts";
+import { SimWorkerProxy, type SimWorkerFactory } from "./sim/sim-client.ts";
 import { TrainPlay } from "./play/train-play.ts";
 import { SwitchRoutes } from "./trains/switch-routes.ts";
 import { RailYard } from "./trains/rail-yard.ts";
@@ -123,22 +120,28 @@ import {
   ANNOTATION_SERVICE,
   NOTE_EDIT_SESSION,
   BOM_SERVICE,
+  CLUB_LIBRARY,
   OWNED_PARTS,
   CATALOG_SEARCH,
   COMMAND_CATALOG_SEARCH,
   COMMAND_LIBRARY_PART_SEARCH,
   COMMAND_OMR_SET_SEARCH,
   COMMAND_PALETTE_SEARCH,
-  CONNECTION_SOLVER,
   HOLE_PINS,
   PLACEMENT_SEARCH,
   CONNECTOR_TABLES,
   SNAP_MATING,
   SNAP_SHAPES,
-  BODY_INDEX,
-  REST_FACES,
   TRACK_END_FINDER,
-  TRACK_NETWORK,
+  LAYOUT_LINK,
+  LAYOUT_MODULE,
+  LAYOUT_CLOSURES,
+  LAYOUT_ENVELOPES,
+  LAYOUT_ROADS,
+  LAYOUT_CONNECTORS,
+  LAYOUT_WORKER,
+  LAYOUT_DRIVE,
+  LAID_TRACK,
   CREDITS,
   LAYOUT_MOVE,
   EDITOR,
@@ -153,8 +156,6 @@ import {
   ENGINE_MODULE_SOURCES,
   ENGINE_MODULES,
   CONNECTOR_SNAP,
-  LAYOUT_KERNEL_INSTALLER,
-  LAYOUT_KERNEL_LOADER,
   MODEL_TABLES,
   LDRAW_LIBRARY_BASE_URL,
   LIBRARY_BAKE_BASE_URL,
@@ -177,6 +178,7 @@ import {
   INPUT_CONTROLLER,
   NOTICES,
   OUTCOMES,
+  CONFIRMATIONS,
   PALETTE_MEMORY,
   PALETTE_MEMORY_STORE,
   LIBRARY_FILTER_STORE,
@@ -194,7 +196,7 @@ import {
   RUNNING_GEAR,
   RUNNING_GEAR_OVERRIDES,
   SIM_CLIENT,
-  SIM_WORKER_PORT,
+  SIM_WORKER_FACTORY,
   TRAIN_PLAY,
   RAIL_YARD,
   SWITCH_ROUTES,
@@ -223,6 +225,7 @@ import {
   TRACK_EDIT_SESSION,
   TRACK_PATH_SELECTION,
   TRACK_WORLD,
+  STARTER_FILE_FETCH,
   STARTER_FILE_URLS,
   STARTER_FILES,
   STARTER_WORLDS,
@@ -282,6 +285,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(RUNNING_GEAR).to(RunningGearEditor).inSingletonScope();
   bind(BOM_SERVICE).to(BomService).inSingletonScope();
   bind(OWNED_PARTS).to(OwnedPartsService).inSingletonScope();
+  bind(CLUB_LIBRARY).to(ClubLibraryService).inSingletonScope();
   bind(TRAIN_PLAY).to(TrainPlay).inSingletonScope();
   bind(RAIL_YARD).to(RailYard).inSingletonScope();
   bind(SWITCH_ROUTES).to(SwitchRoutes).inSingletonScope();
@@ -296,9 +300,13 @@ const clientModule = new ContainerModule(({ bind }) => {
     )
     .inSingletonScope();
   bind(ENGINE_MODULES).to(EngineModules).inSingletonScope();
-  bind(LAYOUT_KERNEL_LOADER).to(LayoutKernelLoader).inSingletonScope();
-  bind(LAYOUT_KERNEL_INSTALLER).to(LayoutKernelInstaller).inSingletonScope();
-  bind(TRACK_NETWORK).to(TrackNetworkService).inSingletonScope();
+  bind(LAYOUT_LINK).to(LayoutLink).inSingletonScope();
+  bind(LAYOUT_MODULE).to(LayoutModuleInstaller).inSingletonScope();
+  bind(LAYOUT_CLOSURES).to(LayoutClosureKernel).inSingletonScope();
+  bind(LAYOUT_ENVELOPES).to(LayoutEnvelopeKernel).inSingletonScope();
+  bind(LAYOUT_ROADS).to(LayoutRoadWorld).inSingletonScope();
+  bind(LAYOUT_CONNECTORS).to(LayoutConnectorKernel).inSingletonScope();
+  bind(LAID_TRACK).to(LayoutLaidTrack).inSingletonScope();
   bind(CONNECTOR_SNAP).to(ConnectorSnap).inSingletonScope();
   bind(VEHICLE_IDS).to(VehicleIds).inSingletonScope();
   bind(SNAP_SHAPES)
@@ -307,27 +315,8 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SNAP_MATING)
     .toDynamicValue((context) => new SnapMating(context.get(SNAP_SHAPES)))
     .inSingletonScope();
-  bind(BODY_INDEX)
-    .toDynamicValue((context) => new BodyIndex(context.get(SNAP_MATING)))
-    .inSingletonScope();
-  bind(REST_FACES)
-    .toDynamicValue(() => new RestFaces())
-    .inSingletonScope();
-  bind(TRACK_END_FINDER)
-    .toDynamicValue((context) => new TrackEndFinder(context.get(TRACK_NETWORK)))
-    .inSingletonScope();
-  bind(CONNECTION_SOLVER)
-    .toDynamicValue(
-      (context) =>
-        new ConnectionSolver(
-          context.get(SNAP_MATING),
-          SOLVER_FAMILIES,
-          [context.get(TRACK_END_FINDER)],
-          layoutEngineMissing,
-        ),
-    )
-    .inSingletonScope();
-  bind(PLACEMENT_SEARCH).to(PlacementSearch).inSingletonScope();
+  bind(TRACK_END_FINDER).to(LayoutTrackEnds).inSingletonScope();
+  bind(PLACEMENT_SEARCH).to(LayoutPlacementSearch).inSingletonScope();
   bind(CONNECTOR_TABLES).to(ConnectorTables).inSingletonScope();
   bind(CATALOG_SEARCH).toDynamicValue(catalogSearch).inSingletonScope();
   bind(COMMAND_CATALOG_SEARCH).toDynamicValue(catalogSearch).inSingletonScope();
@@ -340,6 +329,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(INPUT_CONTROLLER).to(InputController).inSingletonScope();
   bind(NOTICES).to(NoticeService).inSingletonScope();
   bind(OUTCOMES).to(OutcomeChannel).inSingletonScope();
+  bind(CONFIRMATIONS).to(Confirmations).inSingletonScope();
   bind(PALETTE_THUMBNAILS).to(PaletteThumbnails).inSingletonScope();
   bind(THUMBNAIL_RENDERER).to(WorkerThumbnails).inSingletonScope();
   bind(LIBRARY_PART_INDEX_SOURCE).to(LibraryPartIndexSource).inSingletonScope();
@@ -363,6 +353,13 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(SMART_TRACK_STORE).to(LocalStorageSmartTrackStore).inSingletonScope();
   bind(TOOL_TIP_STORE).to(LocalStorageToolTipStore).inSingletonScope();
   bind(TOOL_TIPS).to(ToolTips).inSingletonScope();
+  bind(STARTER_FILE_FETCH)
+    .toDynamicValue((context) =>
+      retryingFetch(
+        watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+      ),
+    )
+    .inSingletonScope();
   bind(STARTER_FILES).to(FetchedStarterFiles).inSingletonScope();
   bind(STARTER_WORLDS).to(StarterWorlds).inSingletonScope();
   bind(SHOWCASE).to(Showcase).inSingletonScope();
@@ -378,8 +375,9 @@ export interface MainThreadConfig {
   readonly libraryConnectorsBaseUrl?: string;
   readonly shadowLibraryBaseUrl?: string;
   readonly catalogApiBaseUrl?: string;
-  readonly startSimWorker?: () => RpcPort;
-  readonly startPlanWorker?: () => RpcPort;
+  readonly startSimWorker?: SimWorkerFactory;
+  readonly startLayoutWorker?: () => RpcPort;
+  readonly layoutDrive?: ILayoutDrive;
   readonly starterFileUrls?: ReadonlyMap<string, string>;
   readonly engine?: EngineModuleSources;
   readonly disclaimer: string;
@@ -398,12 +396,9 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     bind(MODEL_TABLES)
       .toDynamicValue(
         (context) =>
-          new ModelTables(
-            context.get(SNAP_SHAPES),
-            config.createImportWorker
-              ? context.get(IMPORT_WORKER_POOL)
-              : inThreadModelTables(context.get(LAYOUT_KERNEL_LOADER)),
-          ),
+          new ModelTables(context.get(SNAP_SHAPES), {
+            modelTable: (staged) => context.get(LAYOUT_LINK).modelTableLater(staged),
+          }),
       )
       .inSingletonScope();
     bind(BUNDLE_MANIFEST_FILE).toConstantValue(
@@ -417,21 +412,23 @@ export function mainThreadModules(config: MainThreadConfig): ContainerModule[] {
     if (config.catalogApiBaseUrl !== undefined) {
       bind(CATALOG_API_BASE_URL).toConstantValue(config.catalogApiBaseUrl);
     }
-    const startPlan = config.startPlanWorker;
+    bind(LAYOUT_WORKER).toConstantValue(() => {
+      if (!config.startLayoutWorker)
+        throw new Error("this composition root starts no layout worker");
+      return config.startLayoutWorker();
+    });
+    bind(LAYOUT_DRIVE).toConstantValue(config.layoutDrive ?? DRIVEN_ELSEWHERE);
     bind(PLAN_SERVICE)
       .toDynamicValue((context) => {
-        const modules = context.get(ENGINE_MODULES);
-        if (startPlan)
-          runJudge.prepare(() => ({ port: startPlan(), layout: modules.module("layout") }));
-        return new PlanService(context.get(SCENE_BACKEND), context.get(LAYOUT_KERNEL_INSTALLER));
+        const layout = context.get(LAYOUT_LINK);
+        runJudge.prepare(layout);
+        return new PlanService(context.get(SCENE_BACKEND), layout);
       })
       .inSingletonScope();
-    bind(SIM_WORKER_PORT)
-      .toDynamicValue(() => {
-        if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");
-        return config.startSimWorker();
-      })
-      .inSingletonScope();
+    bind(SIM_WORKER_FACTORY).toConstantValue(() => {
+      if (!config.startSimWorker) throw new Error("this composition root starts no sim worker");
+      return config.startSimWorker();
+    });
     bind(LINK_PROGRESS_SHARE).toDynamicValue(openLinkProgressBroadcast).inSingletonScope();
     bind(TRADEMARK_DISCLAIMER).toConstantValue(config.disclaimer);
     bind(STARTER_FILE_URLS).toConstantValue(config.starterFileUrls ?? new Map());

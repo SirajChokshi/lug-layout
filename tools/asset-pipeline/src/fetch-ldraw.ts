@@ -10,6 +10,7 @@ import {
 } from "./ldraw/parse.ts";
 import { byCodePoints } from "./code-point-order.ts";
 import { fetchWithRetry, NETWORK, type RetryingFetch } from "./fetch-retry.ts";
+import { pinnedDownloader } from "./github-archive-fallback.ts";
 import { beingWritten, writeFileAtomically } from "./write-file-atomically.ts";
 import {
   auditClosure,
@@ -26,6 +27,7 @@ import type {
   CatalogSourceUse,
   OmrErrata,
   OmrErratum,
+  OmrLibraryPin,
   Palette,
   PaletteModel,
 } from "@brr/schema/bundle";
@@ -330,6 +332,13 @@ export async function restoreFiles(
   network: RetryingFetch = NETWORK,
 ): Promise<RestoreResult> {
   const pending = Object.entries(files);
+  const remaining = new Set(Object.keys(files));
+  const downloadPinned = pinnedDownloader(
+    source,
+    () => [...remaining],
+    network,
+    (path) => download(source, path, network),
+  );
   let present = 0;
   let downloaded = 0;
   const worker = async (): Promise<void> => {
@@ -338,17 +347,28 @@ export async function restoreFiles(
       const target = join(directory, path);
       if (await hasPinnedBytes(target, expected)) {
         present += 1;
+        remaining.delete(path);
         continue;
       }
-      const bytes = await download(source, path, network);
+      const bytes = await downloadPinned.read(path, expected);
       if (!bytes)
         throw new Error(`pinned file ${path} is missing from ${source.repo}@${source.commit}`);
       if (sha256(bytes) !== expected) throw new Error(`hash mismatch ${path} from ${source.repo}`);
       await writeFileAtomically(target, bytes);
+      remaining.delete(path);
       downloaded += 1;
     }
   };
-  await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
+  const workers = Array.from({ length: RESTORE_CONCURRENCY }, worker);
+  try {
+    await Promise.all(workers);
+  } catch (error) {
+    pending.length = 0;
+    throw error;
+  } finally {
+    await Promise.allSettled(workers);
+    await downloadPinned.close();
+  }
   const unpinned = (await listFiles(directory)).filter(
     (path) => !(path in files) && !beingWritten(basename(path)),
   );
@@ -409,10 +429,14 @@ export function modelPath(model: PaletteModel, roots: ModelRoots): string {
   }
 }
 
-export function omrFiles(models: ReadonlyArray<PaletteModel>): Record<string, string> {
-  return Object.fromEntries(
-    models.filter((model) => model.origin === "omr").map((m) => [m.file, m.sha256]),
-  );
+export function omrFiles(
+  models: ReadonlyArray<PaletteModel>,
+  errata: OmrErrata,
+): Record<string, string> {
+  return Object.fromEntries([
+    ...errata.errata.map((e) => [e.file, e.sha256]),
+    ...models.filter((model) => model.origin === "omr").map((m) => [m.file, m.sha256]),
+  ]);
 }
 
 export async function verifyModels(
@@ -447,26 +471,62 @@ function evidenceLines(erratum: OmrErratum): ReadonlyArray<{ line: number; text:
   }
 }
 
+interface PinnedOmrFile {
+  readonly file: string;
+  readonly sha256: string;
+  readonly path: string;
+  readonly pinner: string;
+}
+
+function pinnedOmrFile(
+  erratum: OmrErratum,
+  models: ReadonlyArray<PaletteModel>,
+  roots: ModelRoots,
+  library: OmrLibraryPin | null,
+): PinnedOmrFile | null {
+  const model = models.find((m) => m.name === erratum.model && m.origin === "omr");
+  if (model) {
+    return {
+      file: model.file,
+      sha256: model.sha256,
+      path: modelPath(model, roots),
+      pinner: "palette",
+    };
+  }
+  const libraryFile = `${erratum.model}.mpd`;
+  const listed = library?.files[libraryFile];
+  if (listed === undefined) return null;
+  return {
+    file: libraryFile,
+    sha256: listed.sha256,
+    path: join(roots.omr, libraryFile),
+    pinner: "OMR library",
+  };
+}
+
 export async function verifyOmrErrata(
   errata: OmrErrata,
   models: ReadonlyArray<PaletteModel>,
   roots: ModelRoots,
+  library: OmrLibraryPin | null = null,
 ): Promise<string[]> {
   const problems: string[] = [];
   for (const erratum of errata.errata) {
     const at = `${erratum.model} line ${erratum.line}`;
-    const model = models.find((m) => m.name === erratum.model && m.origin === "omr");
+    const model = pinnedOmrFile(erratum, models, roots, library);
     if (!model) {
-      problems.push(`erratum for ${at}: no OMR model ${erratum.model} in the palette`);
+      problems.push(
+        `erratum for ${at}: no OMR model ${erratum.model} in the palette or the OMR library`,
+      );
       continue;
     }
     if (model.file !== erratum.file || model.sha256 !== erratum.sha256) {
       problems.push(
-        `erratum for ${at} pins ${erratum.file} ${erratum.sha256}, but the palette pins ${model.file} ${model.sha256}; re-check it against the new file`,
+        `erratum for ${at} pins ${erratum.file} ${erratum.sha256}, but the ${model.pinner} pins ${model.file} ${model.sha256}; re-check it against the new file`,
       );
       continue;
     }
-    const bytes = await readFile(modelPath(model, roots)).catch(() => undefined);
+    const bytes = await readFile(model.path).catch(() => undefined);
     if (!bytes) {
       problems.push(`erratum for ${at}: ${model.file} is missing`);
       continue;
@@ -518,7 +578,7 @@ export async function renderModelAttribution(
     "",
     "### Modified from OMR",
     "",
-    "The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above. Each is pinned to the file's SHA-256. A geometry erratum is proved from the model's own geometry; a colour or part erratum, from the set's pinned Rebrickable inventory, which lists that colour or that related part where the file's pair was never produced. `verify-ldraw` and the bake fail if a pin or a line no longer matches, and `inventory-errata --check` fails if the inventories now give other errata.",
+    "The bake applies these line errata from `tools/asset-pipeline/omr-errata.json` to the OMR files above, and the import applies each to an imported file whose bytes are exactly the pinned file, including More sets files named here that the palette doesn't carry. Each is pinned to the file's SHA-256. A geometry erratum is proved from the model's own geometry; a colour or part erratum, from the set's pinned Rebrickable inventory, which lists that colour or that related part where the file's pair was never produced. `verify-ldraw` and the bake fail if a pin or a line no longer matches, and `inventory-errata --check` fails if the inventories now give other errata.",
     "",
     "| Model | Line | From | To | Evidence |",
     "|---|---|---|---|---|",

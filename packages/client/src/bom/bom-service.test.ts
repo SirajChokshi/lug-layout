@@ -4,7 +4,7 @@ import { mainThreadModules } from "../client.module.ts";
 import { PART_BUNDLE_LOADER, type IPartBundleLoader } from "@brr/catalog";
 import { BomCounter, type OwnedParts } from "@brr/domain";
 import { BOM_SERVICE } from "../tokens.ts";
-import type { BillOfMaterials, BomInput } from "./bom-service.ts";
+import { NO_PART_NAMES, type BillOfMaterials, type BomInput } from "./bom-service.ts";
 
 it("still compares exact part numbers when the list of assemblies and moulds can't load, says so, and asks for it again next time", async () => {
   const container = new Container();
@@ -26,6 +26,7 @@ it("still compares exact part numbers when the list of assemblies and moulds can
     ldraw: [{ part: "ldraw:my-part", ldrawColor: 4, quantity: 5 }],
     sheetCopies: { rebrickable: new Map(), bricklink: new Map() },
     rebrickable: { lines: [{ quantity: 5 }], unmapped: [], thirdParty: [] },
+    names: NO_PART_NAMES,
   } as unknown as BillOfMaterials;
   const owned = {
     name: "mine.csv",
@@ -94,7 +95,7 @@ function threeVansAndTwoShops(): BomInput {
     leftOut: [],
     shopping: null,
     tables: null,
-    names: new Map() as unknown as BomInput["names"],
+    names: NO_PART_NAMES,
   };
 }
 
@@ -112,6 +113,46 @@ function wantedLots(xml: string): ReadonlyArray<string> {
     ([, id, n]) => `${id} ×${n}`,
   );
 }
+
+it("writes the spreadsheet when it is asked for, not each time the parts are counted", async () => {
+  const container = new Container();
+  container.load(...mainThreadModules({ bundleBaseUrl: "unused", disclaimer: "unused" }));
+  const loader = container.get(PART_BUNDLE_LOADER);
+  vi.spyOn(loader, "loadCrosswalk").mockResolvedValue(STICKER_SHOP);
+  vi.spyOn(loader, "loadManifest").mockResolvedValue({ disclaimer: "" } as Awaited<
+    ReturnType<typeof loader.loadManifest>
+  >);
+  const reason = vi.fn<() => string>(() => "drawn in the file");
+  const hose = {
+    source: "my-pump.ldr",
+    item: "hose",
+    ldrawColor: null,
+    quantity: 1,
+    why: "drawnInFile" as const,
+    get reason() {
+      return reason();
+    },
+  };
+  const bom = await container.get(BOM_SERVICE).billOfMaterials(
+    {
+      bomInput: () => ({ ...threeVansAndTwoShops(), uncounted: [hose] }),
+      bomRevision: () => "1",
+      bomWorld: () => 0,
+      itemParts: async () => null,
+      placedPartsRevision: () => 0,
+      placedParts: () => {
+        throw new Error("this test counts no placed parts");
+      },
+      exportName: () => "",
+    },
+    { kind: "world" },
+  );
+  const writtenByCounting = reason.mock.calls.length;
+  const { plainCsv } = bom.files;
+
+  expect(writtenByCounting).toBe(0);
+  expect(plainCsv).toContain("not counted (my-pump.ldr): drawn in the file");
+});
 
 it("asks each shop for a sticker sheet per copy of the model that uses it, not per sticker or per loose stickered part, and own vs buy asks only for the sheets not owned", async () => {
   const container = new Container();
@@ -133,6 +174,7 @@ it("asks each shop for a sticker sheet per copy of the model that uses it, not p
       placedParts: () => {
         throw new Error("this test counts no placed parts");
       },
+      exportName: () => "",
     },
     { kind: "world" },
   );

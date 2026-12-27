@@ -1,7 +1,7 @@
 import { PLATE_LDU, STUD_LDU } from "@brr/math";
 import type { RoadEdgeSegment, RoadJoinReport, RoadPlacement, RoadSurface } from "@brr/domain";
 import type { PlacedModel } from "./placed-chunks.ts";
-import { PlacedRoads, type RoadWorldOf } from "../layout/kernel-roads.ts";
+import { PlacedRoads, type RoadWorldOf } from "../layout/road-index.ts";
 
 const CARRY_LDU = 64 * STUD_LDU;
 

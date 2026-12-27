@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use brick_ldraw::model::{
-    bake_model_with, AuthoredCoordinate, AuthoredIdentification, AuthoredLineKind, BakeOptions,
-    BakedModel, Carry, ModelError, ModelInstance,
+    AuthoredCoordinate, AuthoredIdentification, AuthoredLineKind, BakeOptions, BakedModel, Carry,
+    ModelError, ModelInstance, ModelSource,
 };
 use brick_math::affine::TRANSLATION_ENTRIES;
 use brick_math::identify::IDENTIFY_REPRESENTATION_GUARD_LDU;
@@ -58,7 +58,7 @@ impl KeptJoints {
 }
 
 pub fn keep_authored_joints(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     drawn: &[bool],
     faces: &[&[PartFace]],
@@ -74,13 +74,10 @@ pub fn keep_authored_joints(
         ..options.clone()
     };
     let mut kept = options.kept_authored.clone();
-    let authored = bake_model_with(
-        source,
-        BakeOptions {
-            omr_authoring_identification: false,
-            ..options.clone()
-        },
-    )?;
+    let authored = source.bake(BakeOptions {
+        omr_authoring_identification: false,
+        ..options.clone()
+    })?;
     if drawn.len() != authored.instances.len() {
         return Err(KeptJointsError::MaskForInstances {
             mask: drawn.len(),
@@ -111,56 +108,35 @@ pub fn keep_authored_joints(
         .map(|(&instance, part_faces)| faces_box(&authored.instances[instance], part_faces))
         .collect();
     let dust_only = dust_only_identification(source, options)?;
-    let references = [&authored, &dust_only];
+    let drawn = Drawn {
+        authored: &authored,
+        dust_only: &dust_only,
+        parts: &parts,
+        faces,
+        reach: &reach,
+    };
     loop {
-        let identified = bake_model_with(
-            source,
-            BakeOptions {
-                kept_authored: kept.clone(),
-                ..options.clone()
-            },
-        )?;
+        let identified = identified_keeping(source, options, kept.clone())?;
         let Some(provenance) = identified.authored_identification.as_ref() else {
             break;
         };
         let moved = moved_lines(provenance);
         let mut added = false;
-        for reference in references {
-            let shifted: Vec<bool> = parts
-                .iter()
-                .map(|&i| {
-                    translation(&reference.instances[i]) != translation(&identified.instances[i])
-                })
+        for reference in [&authored, &dust_only] {
+            let shifted: Vec<bool> = (0..parts.len())
+                .map(|a| drawn.moved(&identified, reference, a))
                 .collect();
             for a in (0..parts.len()).filter(|&a| shifted[a]) {
-                let Some(own) = reach[a] else {
-                    continue;
-                };
                 for b in 0..parts.len() {
-                    if b == a || (shifted[b] && b < a) {
-                        continue;
-                    }
-                    if !reach[b].is_some_and(|other| overlaps(&own, &other)) {
-                        continue;
-                    }
-                    let (i, j) = (parts[a], parts[b]);
-                    let held = parts_join(
-                        &reference.instances[i],
-                        faces[a],
-                        &reference.instances[j],
-                        faces[b],
-                    );
-                    if !held
-                        || parts_join(
-                            &identified.instances[i],
-                            faces[a],
-                            &identified.instances[j],
-                            faces[b],
-                        )
+                    if (shifted[b] && b < a)
+                        || !drawn.near(a, b)
+                        || !drawn.join(reference, a, b)
+                        || drawn.join(&identified, a, b)
                     {
                         continue;
                     }
-                    for coordinate in nearest_moves(&identified, &moved, [i, j], Print::Exact) {
+                    let pair = [parts[a], parts[b]];
+                    for coordinate in nearest_moves(&identified, &moved, pair, Print::Exact) {
                         added |= kept.insert(coordinate);
                     }
                 }
@@ -170,13 +146,6 @@ pub fn keep_authored_joints(
             break;
         }
     }
-    let drawn = Drawn {
-        authored: &authored,
-        dust_only: &dust_only,
-        parts: &parts,
-        faces,
-        reach: &reach,
-    };
     kept.extend(holds_that_keep_every_dust_only_joint(
         source, options, &kept, &drawn,
     )?);
@@ -205,21 +174,20 @@ impl Drawn<'_> {
     }
 
     fn join(&self, model: &BakedModel, a: usize, b: usize) -> bool {
-        parts_join(
-            &model.instances[self.parts[a]],
-            self.faces[a],
-            &model.instances[self.parts[b]],
-            self.faces[b],
-        )
-    }
-
-    fn joined_either_way(&self, model: &BakedModel, a: usize, b: usize) -> bool {
-        self.join(model, a, b) || self.join(model, b, a)
+        let seen_from = |from: usize, to: usize| {
+            parts_join(
+                &model.instances[self.parts[from]],
+                self.faces[from],
+                &model.instances[self.parts[to]],
+                self.faces[to],
+            )
+        };
+        seen_from(a, b) || seen_from(b, a)
     }
 
     fn moved(&self, model: &BakedModel, reference: &BakedModel, a: usize) -> bool {
         let instance = self.parts[a];
-        translation(&model.instances[instance]) != translation(&reference.instances[instance])
+        model.instances[instance].matrix != reference.instances[instance].matrix
     }
 
     fn offset(&self, model: &BakedModel, a: usize, b: usize) -> [f64; 3] {
@@ -234,7 +202,9 @@ impl Drawn<'_> {
             .enumerate()
             .filter_map(|(a, reach)| reach.map(|own| (a, own)))
             .collect();
-        boxed.sort_by(|(a, x), (b, y)| x[0][0].total_cmp(&y[0][0]).then(a.cmp(b)));
+        brick_math::sort_by(&mut boxed, |(a, x), (b, y)| {
+            x[0][0].total_cmp(&y[0][0]).then(a.cmp(b))
+        });
         let mut pairs = Vec::new();
         for (at, &(a, own)) in boxed.iter().enumerate() {
             for &(b, other) in boxed[at + 1..]
@@ -246,27 +216,24 @@ impl Drawn<'_> {
                 }
             }
         }
-        pairs.sort_unstable();
+        brick_math::sort(&mut pairs);
         pairs
     }
 }
 
 fn identified_keeping(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     kept: impl IntoIterator<Item = AuthoredCoordinate>,
 ) -> Result<BakedModel, KeptJointsError> {
-    Ok(bake_model_with(
-        source,
-        BakeOptions {
-            kept_authored: kept.into_iter().collect(),
-            ..options.clone()
-        },
-    )?)
+    Ok(source.bake(BakeOptions {
+        kept_authored: kept.into_iter().collect(),
+        ..options.clone()
+    })?)
 }
 
 fn holds_beside_unmoved_partners(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     kept: &BTreeSet<AuthoredCoordinate>,
     drawn: &Drawn,
@@ -311,7 +278,7 @@ fn holds_beside_unmoved_partners(
 }
 
 fn holds_that_keep_every_dust_only_joint(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     kept: &BTreeSet<AuthoredCoordinate>,
     drawn: &Drawn,
@@ -347,7 +314,7 @@ fn holds_that_keep_every_dust_only_joint(
 }
 
 fn carried_onto_authored_partners(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
     kept: &BTreeSet<AuthoredCoordinate>,
     drawn: &Drawn,
@@ -359,8 +326,8 @@ fn carried_onto_authored_partners(
         .copied()
         .filter(|&(a, b)| {
             drawn.offset(&identified, a, b) != drawn.offset(drawn.authored, a, b)
-                && drawn.joined_either_way(drawn.authored, a, b)
-                && !drawn.joined_either_way(&identified, a, b)
+                && drawn.join(drawn.authored, a, b)
+                && !drawn.join(&identified, a, b)
         })
         .collect();
     if broken.is_empty() {
@@ -368,7 +335,7 @@ fn carried_onto_authored_partners(
     }
     let mut partners = vec![Vec::new(); drawn.parts.len()];
     for &(a, b) in &pairs {
-        if drawn.joined_either_way(&identified, a, b) {
+        if drawn.join(&identified, a, b) {
             partners[a].push(b);
             partners[b].push(a);
         }
@@ -419,7 +386,9 @@ fn carried_groups(
         joints.entry(group[b]).or_default().push((b, a));
     }
     let mut roots: Vec<usize> = joints.keys().copied().collect();
-    roots.sort_by_key(|root| (std::cmp::Reverse(members[root].len()), *root));
+    brick_math::sort_by_key(&mut roots, |root| {
+        (std::cmp::Reverse(members[root].len()), *root)
+    });
     let mut shifts: BTreeMap<usize, [f64; 3]> = BTreeMap::new();
     let mut carried = Vec::new();
     for root in roots {
@@ -558,14 +527,20 @@ fn moved_lines(provenance: &AuthoredIdentification) -> MovedLines {
             .or_default()
             .push((coordinate, print));
     }
+    for &coordinate in &provenance.levelled {
+        moved
+            .entry((coordinate.kind, coordinate.line))
+            .or_default()
+            .push((coordinate, Print::Exact));
+    }
     moved
 }
 
 fn dust_only_identification(
-    source: &str,
+    source: &ModelSource,
     options: &BakeOptions,
 ) -> Result<BakedModel, KeptJointsError> {
-    let every_print = bake_model_with(source, options.clone())?;
+    let every_print = source.bake(options.clone())?;
     let mut kept = options.kept_authored.clone();
     if let Some(provenance) = every_print.authored_identification.as_ref() {
         kept.extend(
@@ -575,13 +550,10 @@ fn dust_only_identification(
                 .map(|(coordinate, _)| coordinate),
         );
     }
-    Ok(bake_model_with(
-        source,
-        BakeOptions {
-            kept_authored: kept,
-            ..options.clone()
-        },
-    )?)
+    Ok(source.bake(BakeOptions {
+        kept_authored: kept,
+        ..options.clone()
+    })?)
 }
 
 fn translation(instance: &ModelInstance) -> [f64; 3] {
@@ -611,7 +583,7 @@ fn world_box_rolls(instance: &ModelInstance, faces: &[PartFace]) -> Vec<PartFace
         .collect()
 }
 
-fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {
+pub(crate) fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 2]> {
     faces.iter().fold(None, |found, face| {
         let origin = instance.matrix.apply(
             face.origin
@@ -630,7 +602,7 @@ fn faces_box(instance: &ModelInstance, faces: &[PartFace]) -> Option<[[f64; 3]; 
     })
 }
 
-fn overlaps(a: &[[f64; 3]; 2], b: &[[f64; 3]; 2]) -> bool {
+pub(crate) fn overlaps(a: &[[f64; 3]; 2], b: &[[f64; 3]; 2]) -> bool {
     (0..3).all(|axis| a[0][axis] <= b[1][axis] && b[0][axis] <= a[1][axis])
 }
 

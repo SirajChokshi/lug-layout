@@ -1,4 +1,4 @@
-use brick_math::zeta16::{normalize_heading, rotate, subtract};
+use brick_math::zeta16::{normalize_heading, rotate, subtract, COEFFICIENTS};
 
 use crate::wide::WidePose;
 
@@ -60,6 +60,46 @@ impl Exchange<'_> {
                 matched.push(found);
             }
             self.raised(laid, placement, &matched)
+        })
+    }
+
+    pub fn mirrored(&self, laid: &LaidAt) -> Option<LaidAt> {
+        let old: Vec<WidePose> = self
+            .laid_ends
+            .iter()
+            .map(|end| laid.placement.then(end))
+            .collect();
+        let mut best: Option<(usize, WidePose)> = None;
+        for (local, end) in self.laid_ends.iter().zip(&old) {
+            let heading = normalize_heading(end.heading + local.heading);
+            let reflected: [i128; COEFFICIENTS] = std::array::from_fn(|power| {
+                if power == 0 {
+                    local.position[0]
+                } else {
+                    -local.position[COEFFICIENTS - power]
+                }
+            });
+            let placement = WidePose {
+                position: subtract(&end.position, &rotate(&reflected, heading)),
+                heading,
+            };
+            let placed: Vec<WidePose> = self
+                .fresh_ends
+                .iter()
+                .map(|other| placement.then(other))
+                .collect();
+            let kept = old
+                .iter()
+                .filter(|at| placed.iter().any(|other| same(other, at)))
+                .count();
+            if best.as_ref().is_none_or(|(most, _)| kept > *most) {
+                best = Some((kept, placement));
+            }
+        }
+        best.map(|(_, placement)| LaidAt {
+            placement,
+            y_plates: laid.y_plates,
+            rise: laid.rise,
         })
     }
 

@@ -913,6 +913,7 @@ function referenceCompleteClosure(
   goal: Pose16,
   meter: ReferenceMeter,
   searched: ReferenceSearched,
+  known: TrackRun | null,
 ): ClosureResult {
   const chords = referenceChordsOf(closureKit);
   const length = Number(closureKit.straightStuds);
@@ -931,10 +932,14 @@ function referenceCompleteClosure(
     if (referenceMod(value, length) !== 0) return { kind: "impossible" };
   }
   const problem = new ReferenceClosureChain(chain, parity, h0, h1);
-  const incumbent: ReferenceIncumbent = { pieces: Number.POSITIVE_INFINITY, curves: undefined };
+  const incumbent: ReferenceIncumbent = {
+    pieces: known?.pieces ?? Number.POSITIVE_INFINITY,
+    curves: undefined,
+  };
   for (const box of REFERENCE_BOX_SIZES) {
     searched.boxes++;
-    referenceSearchBox(problem, box, incumbent, meter, length, searched);
+    const improving = Math.min(box, incumbent.pieces - 1);
+    referenceSearchBox(problem, improving, incumbent, meter, length, searched);
     if (meter.exhausted || incumbent.pieces <= box) break;
   }
   const curves = incumbent.curves;
@@ -965,7 +970,14 @@ function referenceSolve(start: Pose16, goal: Pose16, budget: SearchBudget): Refe
   const withinTurns = closuresWithinTurns(kit, start, goal);
   const simple = fewestWithinTurns(withinTurns);
   const searched: ReferenceSearched = { boxes: 0, firstStepPairs: 0, firstRunCandidates: 0 };
-  const complete = referenceCompleteClosure(kit, start, goal, referenceMeter(budget), searched);
+  const complete = referenceCompleteClosure(
+    kit,
+    start,
+    goal,
+    referenceMeter(budget),
+    searched,
+    simple,
+  );
   const { boxes, firstStepPairs, firstRunCandidates } = searched;
   const work = { boxes, firstStepPairs, firstRunCandidates };
   if (!simple) return { result: complete, fromComplete: true, ...work };

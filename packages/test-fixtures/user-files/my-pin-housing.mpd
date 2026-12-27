@@ -1,0 +1,46 @@
+0 FILE my-pin-housing.mpd
+0 my-pin-housing.mpd, a user's own Technic housing part with a friction pin pushed into each of its side pin holes
+0 Name: my-pin-housing.mpd
+0 Author: lug-layout tests
+1 71 0 0 0 0 0 1 0 1 0 -1 0 0 my-pin-housing.dat
+1 71 0 10 0 1 0 0 0 1 0 0 0 1 3022.dat
+1 0 30 0 0 1 0 0 0 1 0 0 0 1 2780.dat
+1 0 -30 0 0 1 0 0 0 1 0 0 0 1 2780.dat
+0 NOFILE
+0 FILE my-pin-housing.dat
+0 my-pin-housing.dat, a user's own Technic housing with two blind side pin holes
+0 Name: my-pin-housing.dat
+0 Author: lug-layout tests
+0 !LDRAW_ORG Unofficial_Part
+0 BFC CERTIFY CCW
+4 16 -10 -10 -30 10 -10 -30 10 -8 -30 -10 -8 -30
+4 16 -10 8 -30 10 8 -30 10 10 -30 -10 10 -30
+4 16 -10 -8 -30 -8 -8 -30 -8 8 -30 -10 8 -30
+4 16 8 -8 -30 10 -8 -30 10 8 -30 8 8 -30
+4 16 -10 -10 30 -10 -8 30 10 -8 30 10 -10 30
+4 16 -10 8 30 -10 10 30 10 10 30 10 8 30
+4 16 -10 -8 30 -10 8 30 -8 8 30 -8 -8 30
+4 16 8 -8 30 8 8 30 10 8 30 10 -8 30
+1 16 0 0 -30 1 0 0 0 0 -8 0 1 0 4-4ndis.dat
+1 16 0 0 30 1 0 0 0 0 8 0 -1 0 4-4ndis.dat
+4 16 -10 -10 -30 -10 -10 30 10 -10 30 10 -10 -30
+4 16 -10 10 -30 10 10 -30 10 10 30 -10 10 30
+4 16 -10 -10 -30 -10 10 -30 -10 10 30 -10 -10 30
+4 16 10 -10 -30 10 -10 30 10 10 30 10 10 -30
+1 16 0 0 -30 1 0 0 0 0 -1 0 1 0 peghole.dat
+1 16 0 0 30 1 0 0 0 0 1 0 -1 0 peghole.dat
+0 BFC INVERTNEXT
+1 16 0 0 -28 6 0 0 0 0 -6 0 16 0 4-4cyli.dat
+0 BFC INVERTNEXT
+1 16 0 0 28 6 0 0 0 0 6 0 -16 0 4-4cyli.dat
+0 BFC INVERTNEXT
+1 16 0 0 -12 1.5 0 0 0 0 -1.5 0 1 0 4-4ring4.dat
+0 BFC INVERTNEXT
+1 16 0 0 12 1.5 0 0 0 0 1.5 0 1 0 4-4ring4.dat
+0 BFC INVERTNEXT
+1 16 0 0 -12 7.5 0 0 0 0 -7.5 0 3 0 4-4cyli.dat
+0 BFC INVERTNEXT
+1 16 0 0 12 7.5 0 0 0 0 7.5 0 -3 0 4-4cyli.dat
+1 16 0 0 -9 7.5 0 0 0 0 7.5 0 -1 0 4-4disc.dat
+1 16 0 0 9 7.5 0 0 0 0 -7.5 0 1 0 4-4disc.dat
+0 NOFILE

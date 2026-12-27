@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { EditorPage, type PlanRow } from "./editor-page.ts";
+import { EditorPage, TRACK_ITEM, type PlanRow } from "./editor-page.ts";
 
 const SEAM_LDU = 320;
 const TABLE_HALF_DEPTH_LDU = 640;
@@ -68,5 +68,39 @@ test("a plan lists drawn track whose body spans the seam between two abutting ta
   expect(outlineRows(undone)).toEqual([]);
   expect(outlineRows(redone)).toEqual([
     `trackSeam: Train Track 9V Straight #3 stands across the seam ${ACROSS_THE_SEAM}`,
+  ]);
+});
+
+test("a curve laid with the Draw track tool across the seam between two abutting tables, which no move of its run can clear, says to redraw the curve so a joint sits on the seam", async ({
+  page,
+}) => {
+  const editor = await EditorPage.open(page);
+  await editor.zoom(400);
+  await editor.drawTable(
+    { x: -4 * SEAM_LDU, z: -TABLE_HALF_DEPTH_LDU },
+    { x: SEAM_LDU, z: TABLE_HALF_DEPTH_LDU },
+  );
+  await editor.drawTable(
+    { x: 5 * SEAM_LDU, z: TABLE_HALF_DEPTH_LDU },
+    { x: SEAM_LDU, z: -TABLE_HALF_DEPTH_LDU },
+  );
+  await editor.choose(TRACK_ITEM);
+  await editor.strokeTrack(
+    Array.from({ length: 7 }, (_, i) => {
+      const a = ((90 + (22.5 * i) / 6) * Math.PI) / 180;
+      return {
+        x: Math.round((SEAM_LDU + 800 * Math.sin(a) - 800) / 20) * 20,
+        z: Math.round((-800 * Math.cos(a) - 200) / 20) * 20,
+      };
+    }),
+  );
+  await editor.escape();
+  const laid = await editor.laidTrack();
+  const rows = outlineRows(await editor.planRows());
+  await planShot(page, "laid-curve-across-the-seam");
+
+  expect(laid.map((piece) => piece.ref)).toEqual(["ldraw:74747"]);
+  expect(rows).toEqual([
+    `trackSeam: Train Track 9V Curved #1 stands across the seam between tables "Table 1" and "Table 2"; a seam must fall between placements. No move puts a joint on the seam: none of its ends faces straight across it. Redraw the curve so a joint sits on the seam. If these tables are one fixed top, mark them as one top under Tables.`,
   ]);
 });

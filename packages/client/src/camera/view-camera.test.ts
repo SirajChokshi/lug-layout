@@ -311,6 +311,115 @@ it("lands on the 3D angle when a scroll cuts short the turn out of the 2D plan",
   expect(Math.cos(landed.yaw - yaw)).toBeCloseTo(1, 9);
 });
 
+it("panning or zooming the 2D plan to another spot puts that spot on the ground at the centre of the 3D view, straight away, after a capture and resume, and in the view stored with the world", () => {
+  const moves: ReadonlyArray<(camera: ViewCamera) => void> = [
+    (camera) => camera.grabPan(0, 0, 0.4, -0.3),
+    (camera) => camera.scrollPan(240, 90),
+    (camera) => camera.zoomAt(0.5, 0.4, -0.7),
+  ];
+  for (const move of moves) {
+    const camera = settledCamera("orbit");
+    camera.zoomByRatioAbout(Float64Array.of(120, 960, -80), 3);
+    const raised = camera.savedView().targetY;
+    camera.setMode("plan");
+    camera.step(SETTLED_MS + 1);
+    camera.step(SETTLED_MS * 2);
+    move(camera);
+    const centred = ground(camera, 0, 0);
+    const stored = camera.storedView().targetY;
+    const captured = camera.capture();
+    const backIn3d = (startMs: number): readonly [number, number] => {
+      camera.setMode("orbit");
+      camera.step(startMs + 1);
+      camera.step(startMs + SETTLED_MS);
+      return ground(camera, 0, 0);
+    };
+    const direct = backIn3d(SETTLED_MS * 2);
+    camera.resume(captured);
+    camera.step(SETTLED_MS * 4 + 1);
+    camera.step(SETTLED_MS * 5);
+    const resumed = backIn3d(SETTLED_MS * 5);
+
+    expect(raised).toBeGreaterThan(0);
+    expect(stored).toBe(0);
+    for (const centre of [direct, resumed]) {
+      expect(centre[0]).toBeCloseTo(centred[0], 1);
+      expect(centre[1]).toBeCloseTo(centred[1], 1);
+    }
+  }
+});
+
+function surfaceUnder(
+  camera: ViewCamera,
+  ndcX: number,
+  ndcY: number,
+  height: number,
+): Float64Array {
+  const [x = 0, y = 0, z = 0, dirX = 0, dirY = 0, dirZ = 0] = ray(camera, ndcX, ndcY);
+  const t = (height - y) / dirY;
+  return Float64Array.of(x + dirX * t, height, z + dirZ * t);
+}
+
+describe("dragging what stands above the ground in 3D", () => {
+  const ROOF_LDU = 900;
+
+  it("carries the grabbed point of a roof with the cursor, move after move", () => {
+    const camera = settledCamera("orbit");
+    const roof = surfaceUnder(camera, -0.3, -0.2, ROOF_LDU);
+    const out = new Float64Array(2);
+    let from: readonly [number, number] = [-0.3, -0.2];
+    for (const to of [
+      [-0.1, -0.1],
+      [0.25, 0.1],
+      [0.3, -0.5],
+    ] as const) {
+      camera.grabPan(from[0], from[1], to[0], to[1], roof);
+      camera.ndcOf(roof[0] ?? 0, roof[1] ?? 0, roof[2] ?? 0, out);
+      expect(out[0]).toBeCloseTo(to[0], LDU_TOLERANCE_DIGITS);
+      expect(out[1]).toBeCloseTo(to[1], LDU_TOLERANCE_DIGITS);
+      from = to;
+    }
+  });
+
+  it.each([-120, -1, 1, 120, 600])(
+    "stays steady on a wall grabbed %d LDU above the eye: a few pixels of drag never move the view by more than a tenth of its distance, and dragging down always brings it forward",
+    (aboveEye) => {
+      const camera = settledCamera("orbit");
+      camera.orbit(0, -400);
+      const { distance, targetX, targetY, targetZ, yaw, pitch } = camera.savedView();
+      const eyeY = targetY + distance * Math.sin(pitch);
+      const wall = Float64Array.of(targetX, eyeY + aboveEye, targetZ);
+      const at = new Float64Array(2);
+      camera.ndcOf(targetX, eyeY + aboveEye, targetZ, at);
+      const stepNdc = 8 / HEIGHT_PX;
+      camera.grabPan(at[0] ?? 0, at[1] ?? 0, at[0] ?? 0, (at[1] ?? 0) - stepNdc, wall);
+      const after = camera.savedView();
+      const forward =
+        -(after.targetX - targetX) * Math.cos(yaw) - (after.targetZ - targetZ) * Math.sin(yaw);
+
+      expect(forward).toBeGreaterThan(0);
+      expect(forward).toBeLessThan(distance / 10);
+    },
+  );
+
+  it("doesn't speed up the longer a wall above the eye is dragged up", () => {
+    const camera = settledCamera("orbit");
+    camera.orbit(0, -400);
+    const { targetX, targetZ, distance } = camera.savedView();
+    const wall = Float64Array.of(targetX, distance, targetZ);
+    const steps: number[] = [];
+    for (let step = 0; step < 40; step++) {
+      const before = camera.savedView();
+      camera.grabPan(0, 0.6, 0, 0.61, wall);
+      const after = camera.savedView();
+      steps.push(Math.hypot(after.targetX - before.targetX, after.targetZ - before.targetZ));
+    }
+
+    expect(Math.max(...steps)).toBeLessThan(distance / 10);
+    expect(steps.at(-1)).toBeCloseTo(steps.at(-2) ?? Number.NaN, LDU_TOLERANCE_DIGITS);
+  });
+});
+
 describe.each<ViewMode>(["orbit", "plan"])("a view captured in the %s view", (mode) => {
   it("comes back exactly, the very same pose, after zooming, panning, orbiting more than a turn and a mode change, and the plan still leaves for the 3D angle it was entered from", () => {
     const camera = settledCamera("orbit");

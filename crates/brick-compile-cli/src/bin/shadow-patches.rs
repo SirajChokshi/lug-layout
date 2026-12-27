@@ -39,6 +39,9 @@ const MEASURED_GENDER: &str = "measuredGender";
 const MEASURED_POSITION: &str = "measuredPosition";
 const DRAWN_RECEPTORS: &str = "drawnReceptors";
 const MEASURED_SPHERES: &str = "measuredSpheres";
+const OPEN_SLOTS: &str = "openSlots";
+const CORNER_POCKETS: &str = "cornerPockets";
+const AXLE_BANDS: &str = "axleBands";
 const REFUSALS: &str = "refusals";
 const PART_FOLDER: &str = "parts";
 const PART_EXTENSION: &str = ".dat";
@@ -63,6 +66,9 @@ enum Feature {
     MeasuredGender { snap: usize },
     MeasuredPosition { snap: usize },
     DrawnReceptors,
+    OpenSlots,
+    CornerPockets,
+    AxleBands,
     MeasuredSpheres,
 }
 
@@ -213,6 +219,9 @@ fn entries(manifest: &Value) -> Result<Vec<Entry>, String> {
                 },
                 DRAWN_RECEPTORS => Feature::DrawnReceptors,
                 MEASURED_SPHERES => Feature::MeasuredSpheres,
+                OPEN_SLOTS => Feature::OpenSlots,
+                CORNER_POCKETS => Feature::CornerPockets,
+                AXLE_BANDS => Feature::AxleBands,
                 other => return Err(format!("unknown feature {other}")),
             };
             Ok(Entry {
@@ -806,6 +815,459 @@ fn caps_round_trip(
         ));
     }
     Ok(())
+}
+
+fn measure_axle_bands(
+    library: &LazyLibrary,
+    entry: &Entry,
+    text: &str,
+) -> Result<Vec<Value>, String> {
+    let path = patch_path(&entry.part);
+    let flattened = Flattener::new(library, Lod::Standard, &[])
+        .flatten(&path)
+        .map_err(|e| format!("{path}: {e:?}"))?;
+    let mut bands = Vec::new();
+    for line in text.lines().filter(|line| line.starts_with(SNAP_PREFIX)) {
+        let parsed = parse_metas(line)
+            .into_iter()
+            .next()
+            .ok_or(format!("{path}: {line} doesn't parse"))?
+            .map_err(|e| format!("{path}: {e:?}"))?;
+        let Meta::Snap(connector) = parsed.meta else {
+            return Err(format!("{path}: {line} isn't a snap"));
+        };
+        let Shape::Cylinder {
+            sections, center, ..
+        } = &connector.shape
+        else {
+            return Err(format!("{path}: {line} isn't a SNAP_CYL"));
+        };
+        let [section] = sections.as_slice() else {
+            return Err(format!("{path}: an axle band has one section"));
+        };
+        let radius = section.radius;
+        let m = &connector.placement.m;
+        let origin = [m[3], m[7], m[11]];
+        let local_y = [m[1], m[5], m[9]];
+        let along = (0..3)
+            .find(|&k| identifies(local_y[k].abs() - 1.0))
+            .ok_or(format!("{path}: {line}'s axis isn't axis-aligned"))?;
+        let inward = local_y[along];
+        let (from, to) = if *center {
+            (-section.length / 2.0, section.length / 2.0)
+        } else {
+            (0.0, section.length)
+        };
+        let walls: Vec<&Triangle> = flattened
+            .triangles
+            .iter()
+            .filter(|t| {
+                t.points.iter().all(|q| {
+                    let radial = (0..3)
+                        .filter(|&k| k != along)
+                        .map(|k| (q[k] - origin[k]).powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    let deep = (q[along] - origin[along]) * inward;
+                    identifies(radial - radius)
+                        && deep >= from - IDENTIFY_LDU
+                        && deep <= to + IDENTIFY_LDU
+                })
+            })
+            .collect();
+        let depths: Vec<f64> = walls
+            .iter()
+            .flat_map(|t| t.points.iter().map(|q| (q[along] - origin[along]) * inward))
+            .collect();
+        let covers = depths.iter().any(|&d| identifies(d - from))
+            && depths.iter().any(|&d| identifies(d - to));
+        if walls.is_empty() || !covers {
+            return Err(format!("{path}: {line} isn't a drawn axle band"));
+        }
+        bands.push(json!({
+            "snap": line,
+            "radius": number(radius),
+            "length": number(section.length),
+        }));
+    }
+    if bands.is_empty() {
+        return Err(format!("{path}: no axle bands"));
+    }
+    Ok(bands)
+}
+
+fn measure_open_slots(
+    library: &LazyLibrary,
+    entry: &Entry,
+    text: &str,
+) -> Result<Vec<Value>, String> {
+    let path = patch_path(&entry.part);
+    let flattened = Flattener::new(library, Lod::Standard, &[])
+        .flatten(&path)
+        .map_err(|e| format!("{path}: {e:?}"))?;
+    let mut slots = Vec::new();
+    for line in text.lines().filter(|line| line.starts_with(SNAP_PREFIX)) {
+        let parsed = parse_metas(line)
+            .into_iter()
+            .next()
+            .ok_or(format!("{path}: {line} doesn't parse"))?
+            .map_err(|e| format!("{path}: {e:?}"))?;
+        let Meta::Snap(connector) = parsed.meta else {
+            return Err(format!("{path}: {line} isn't a snap"));
+        };
+        let Shape::Cylinder {
+            gender: Gender::Female,
+            sections,
+            center: false,
+            ..
+        } = &connector.shape
+        else {
+            return Err(format!("{path}: an open slot is one female SNAP_CYL"));
+        };
+        let [section] = sections.as_slice() else {
+            return Err(format!("{path}: an open slot has one section"));
+        };
+        let radius = section.radius;
+        let m = &connector.placement.m;
+        let origin = [m[3], m[7], m[11]];
+        let local_y = [m[1], m[5], m[9]];
+        let along = (0..3)
+            .find(|&k| identifies(local_y[k].abs() - 1.0))
+            .ok_or(format!("{path}: {line}'s axis isn't axis-aligned"))?;
+        let inward = -local_y[along];
+        let depth = (0.0, section.length);
+        let cheek: Vec<&Triangle> = flattened
+            .triangles
+            .iter()
+            .filter(|t| {
+                let deep = |q: &Vec3| (q[along] - origin[along]) * inward;
+                t.points.iter().map(deep).fold(f64::INFINITY, f64::min) < depth.1 - IDENTIFY_LDU
+                    && t.points.iter().map(deep).fold(f64::NEG_INFINITY, f64::max)
+                        > depth.0 + IDENTIFY_LDU
+                    && (0..3).filter(|&k| k != along).all(|k| {
+                        t.points
+                            .iter()
+                            .any(|q| (q[k] - origin[k]).abs() <= 3.0 * radius)
+                    })
+            })
+            .collect();
+        let ends: Vec<f64> = cheek
+            .iter()
+            .flat_map(|t| t.points.iter().map(|q| (q[along] - origin[along]) * inward))
+            .collect();
+        let covers = ends.iter().any(|&d| identifies(d - depth.0))
+            && ends.iter().any(|&d| identifies(d - depth.1));
+        if !covers {
+            return Err(format!("{path}: {line} doesn't run the depth of its slot"));
+        }
+        let mut side = None;
+        let mut floor = None;
+        for across in (0..3).filter(|&k| k != along) {
+            if let Some(walls) = socket_walls(
+                &flattened.triangles,
+                origin,
+                along,
+                inward,
+                depth,
+                across,
+                radius + 0.5,
+            ) {
+                side = Some((across, walls));
+            } else {
+                floor = Some(across);
+            }
+        }
+        let (Some((side_axis, walls)), Some(open_axis)) = (side, floor) else {
+            return Err(format!(
+                "{path}: {line} has no slot of two facing walls open on one side"
+            ));
+        };
+        let width = walls[1] - walls[0];
+        if width < 2.0 * radius || !identifies((walls[0] + walls[1]) / 2.0) {
+            return Err(format!(
+                "{path}: {line}'s slot walls {} LDU apart don't hold it centred",
+                number(width)
+            ));
+        }
+        let low = origin[side_axis] + walls[0];
+        let high = origin[side_axis] + walls[1];
+        let floor_at = flattened
+            .triangles
+            .iter()
+            .filter(|t| {
+                let plane = t.points[0][open_axis];
+                let reach = (plane - origin[open_axis]).abs();
+                t.points.iter().all(|q| identifies(q[open_axis] - plane))
+                    && reach >= radius
+                    && reach <= 3.0 * radius
+                    && t.points
+                        .iter()
+                        .map(|q| q[side_axis])
+                        .fold(f64::INFINITY, f64::min)
+                        <= low + IDENTIFY_LDU
+                    && t.points
+                        .iter()
+                        .map(|q| q[side_axis])
+                        .fold(f64::NEG_INFINITY, f64::max)
+                        >= high - IDENTIFY_LDU
+                    && t.points
+                        .iter()
+                        .map(|q| (q[along] - origin[along]) * inward)
+                        .fold(f64::NEG_INFINITY, f64::max)
+                        > depth.0 + IDENTIFY_LDU
+                    && t.points
+                        .iter()
+                        .map(|q| (q[along] - origin[along]) * inward)
+                        .fold(f64::INFINITY, f64::min)
+                        < depth.1 - IDENTIFY_LDU
+            })
+            .map(|t| t.points[0][open_axis])
+            .min_by(|a, b| {
+                (a - origin[open_axis])
+                    .abs()
+                    .total_cmp(&(b - origin[open_axis]).abs())
+            })
+            .ok_or(format!("{path}: {line}'s slot has no floor"))?;
+        slots.push(json!({
+            "snap": line,
+            "walls": {
+                AXIS_NAMES[side_axis]: walls.map(|w| origin[side_axis] + w),
+            },
+            "floor": { AXIS_NAMES[open_axis]: floor_at },
+        }));
+    }
+    if slots.is_empty() {
+        return Err(format!("{path}: no open slots"));
+    }
+    Ok(slots)
+}
+
+fn pocket_slab(points: &[Vec3], along: usize, low: f64, high: f64) -> Vec<Vec3> {
+    let clip = |input: &[Vec3], bound: f64, keep_above: bool| {
+        let inside = |q: &Vec3| {
+            if keep_above {
+                q[along] >= bound
+            } else {
+                q[along] <= bound
+            }
+        };
+        let mut out = Vec::new();
+        for (k, a) in input.iter().enumerate() {
+            let b = &input[(k + 1) % input.len()];
+            if inside(a) {
+                out.push(*a);
+            }
+            if inside(a) != inside(b) {
+                let t = (bound - a[along]) / (b[along] - a[along]);
+                out.push([0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t));
+            }
+        }
+        out
+    };
+    clip(&clip(points, low, true), high, false)
+}
+
+fn segment_distance(a: [f64; 2], b: [f64; 2]) -> f64 {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let span = d[0] * d[0] + d[1] * d[1];
+    let t = if span > 0.0 {
+        (-(a[0] * d[0] + a[1] * d[1]) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    brick_math::trig::planar_length(a[0] + d[0] * t, a[1] + d[1] * t)
+}
+
+fn pocket_clearance(polygon: &[[f64; 2]]) -> f64 {
+    let n = polygon.len();
+    let mut crosses = false;
+    for k in 0..n {
+        let a = polygon[k];
+        let b = polygon[(k + 1) % n];
+        if (a[1] > 0.0) != (b[1] > 0.0) {
+            let x = a[0] + (b[0] - a[0]) * (-a[1]) / (b[1] - a[1]);
+            if x > 0.0 {
+                crosses = !crosses;
+            }
+        }
+    }
+    if crosses {
+        return 0.0;
+    }
+    (0..n)
+        .map(|k| segment_distance(polygon[k], polygon[(k + 1) % n]))
+        .fold(f64::INFINITY, f64::min)
+}
+
+fn through_bore(
+    triangles: &[Triangle],
+    line: &str,
+    origin: Vec3,
+    along: usize,
+    radius: f64,
+    length: f64,
+) -> Result<Value, String> {
+    let low = origin[along] - length / 2.0;
+    let high = origin[along] + length / 2.0;
+    let across: Vec<usize> = (0..3).filter(|&k| k != along).collect();
+    let radial = |q: &Vec3| {
+        brick_math::trig::planar_length(
+            q[across[0]] - origin[across[0]],
+            q[across[1]] - origin[across[1]],
+        )
+    };
+    let mut wall_low = f64::INFINITY;
+    let mut wall_high = f64::NEG_INFINITY;
+    let mut quarters = [false; 4];
+    for triangle in triangles {
+        let points = triangle.points;
+        let on_wall = points
+            .iter()
+            .all(|q| (radial(q) - radius).abs() <= IDENTIFY_LDU);
+        let inside = points
+            .iter()
+            .all(|q| q[along] >= low - IDENTIFY_LDU && q[along] <= high + IDENTIFY_LDU);
+        if !on_wall || !inside {
+            let slab = pocket_slab(&points, along, low + IDENTIFY_LDU, high - IDENTIFY_LDU);
+            if slab.iter().any(|q| {
+                radial(q)
+                    < radius
+                        - radius * (1.0 - brick_math::trig::cos(std::f64::consts::PI / 16.0))
+                        - IDENTIFY_LDU
+            }) {
+                return Err(format!("{line}'s bore is filled"));
+            }
+            continue;
+        }
+        for q in points {
+            wall_low = wall_low.min(q[along]);
+            wall_high = wall_high.max(q[along]);
+            quarters[usize::from(q[across[0]] < origin[across[0]])
+                + 2 * usize::from(q[across[1]] < origin[across[1]])] = true;
+        }
+    }
+    if !identifies(wall_low - low) || !identifies(wall_high - high) || quarters.contains(&false) {
+        return Err(format!("{line} isn't a round bore through its length"));
+    }
+    Ok(json!({
+        "snap": line,
+        "bore": {
+            AXIS_NAMES[along]: [wall_low, wall_high],
+        },
+    }))
+}
+
+fn measure_corner_pockets(
+    library: &LazyLibrary,
+    entry: &Entry,
+    text: &str,
+) -> Result<Vec<Value>, String> {
+    let path = patch_path(&entry.part);
+    let flattened = Flattener::new(library, Lod::Standard, &[])
+        .flatten(&path)
+        .map_err(|e| format!("{path}: {e:?}"))?;
+    let mut pockets = Vec::new();
+    for line in text.lines().filter(|line| line.starts_with(SNAP_PREFIX)) {
+        let parsed = parse_metas(line)
+            .into_iter()
+            .next()
+            .ok_or(format!("{path}: {line} doesn't parse"))?
+            .map_err(|e| format!("{path}: {e:?}"))?;
+        let Meta::Snap(connector) = parsed.meta else {
+            return Err(format!("{path}: {line} isn't a snap"));
+        };
+        let Shape::Cylinder {
+            gender: Gender::Female,
+            sections,
+            center,
+            ..
+        } = &connector.shape
+        else {
+            return Err(format!("{path}: a corner pocket is one female SNAP_CYL"));
+        };
+        let [section] = sections.as_slice() else {
+            return Err(format!("{path}: a corner pocket has one section"));
+        };
+        let radius = section.radius;
+        let m = &connector.placement.m;
+        let origin = [m[3], m[7], m[11]];
+        let local_y = [m[1], m[5], m[9]];
+        let along = (0..3)
+            .find(|&k| identifies(local_y[k].abs() - 1.0))
+            .ok_or(format!("{path}: {line}'s axis isn't axis-aligned"))?;
+        if *center {
+            pockets.push(
+                through_bore(
+                    &flattened.triangles,
+                    line,
+                    origin,
+                    along,
+                    radius,
+                    section.length,
+                )
+                .map_err(|e| format!("{path}: {e}"))?,
+            );
+            continue;
+        }
+        let inward = -local_y[along];
+        let far = origin[along] + inward * section.length;
+        let (low, high) = (origin[along].min(far), origin[along].max(far));
+        let across: Vec<usize> = (0..3).filter(|&k| k != along).collect();
+        let flat = |q: &Vec3| {
+            [
+                q[across[0]] - origin[across[0]],
+                q[across[1]] - origin[across[1]],
+            ]
+        };
+        let mut clearance = f64::INFINITY;
+        let mut sides = [false; 4];
+        let mut closed = false;
+        for triangle in &flattened.triangles {
+            let points = triangle.points;
+            let at_far = points.iter().all(|q| identifies(q[along] - far));
+            if at_far {
+                let polygon: Vec<[f64; 2]> = points.iter().map(flat).collect();
+                if pocket_clearance(&polygon) == 0.0 {
+                    closed = true;
+                }
+                continue;
+            }
+            let slab = pocket_slab(&points, along, low + IDENTIFY_LDU, high - IDENTIFY_LDU);
+            if slab.is_empty() {
+                continue;
+            }
+            let polygon: Vec<[f64; 2]> = slab.iter().map(flat).collect();
+            let distance = pocket_clearance(&polygon);
+            clearance = clearance.min(distance);
+            if distance <= radius + 2.0 {
+                let centre = polygon
+                    .iter()
+                    .fold([0.0, 0.0], |s, p| [s[0] + p[0], s[1] + p[1]])
+                    .map(|v| v / polygon.len() as f64);
+                let quadrant = usize::from(centre[0] < 0.0) + 2 * usize::from(centre[1] < 0.0);
+                sides[quadrant] = true;
+            }
+        }
+        let sag = radius * (1.0 - brick_math::trig::cos(std::f64::consts::PI / 16.0));
+        if clearance < radius - sag - IDENTIFY_LDU {
+            return Err(format!(
+                "{path}: {line}'s pocket clears only {} LDU",
+                number(clearance)
+            ));
+        }
+        if sides.iter().filter(|&&s| s).count() < 3 {
+            return Err(format!("{path}: {line} isn't enclosed as a pocket"));
+        }
+        pockets.push(json!({
+            "snap": line,
+            "clearance": number(clearance).parse::<f64>().unwrap_or(clearance),
+            "closedEnd": closed,
+        }));
+    }
+    if pockets.is_empty() {
+        return Err(format!("{path}: no corner pockets"));
+    }
+    Ok(pockets)
 }
 
 fn socket_walls(
@@ -2030,6 +2492,45 @@ fn run() -> Result<bool, String> {
                     Some(json!({ "source": shadow_source, "snaps": upstream })),
                 ));
                 position_checks.push((entry, upstream, *snap, patch));
+            }
+            Feature::OpenSlots => {
+                let text = fs::read_to_string(patches_root.join(patch_path(&entry.part)))
+                    .map_err(|e| format!("{}: {e}", entry.part))?;
+                let slots = measure_open_slots(&library, entry, &text)?;
+                texts.insert(patch_path(&entry.part), text);
+                measured_rows.push((
+                    json!({
+                        "title": title(&library, &patch_path(&entry.part))?,
+                        "slots": slots,
+                    }),
+                    None,
+                ));
+            }
+            Feature::AxleBands => {
+                let text = fs::read_to_string(patches_root.join(patch_path(&entry.part)))
+                    .map_err(|e| format!("{}: {e}", entry.part))?;
+                let bands = measure_axle_bands(&library, entry, &text)?;
+                texts.insert(patch_path(&entry.part), text);
+                measured_rows.push((
+                    json!({
+                        "title": title(&library, &patch_path(&entry.part))?,
+                        "bands": bands,
+                    }),
+                    None,
+                ));
+            }
+            Feature::CornerPockets => {
+                let text = fs::read_to_string(patches_root.join(patch_path(&entry.part)))
+                    .map_err(|e| format!("{}: {e}", entry.part))?;
+                let pockets = measure_corner_pockets(&library, entry, &text)?;
+                texts.insert(patch_path(&entry.part), text);
+                measured_rows.push((
+                    json!({
+                        "title": title(&library, &patch_path(&entry.part))?,
+                        "pockets": pockets,
+                    }),
+                    None,
+                ));
             }
             Feature::DrawnReceptors => {
                 let extractor = drawn.as_mut().ok_or(format!(

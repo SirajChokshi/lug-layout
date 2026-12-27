@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::lattice::ModelLattice;
 use crate::mesh::{ColorGroup, Mesh, WELD_EPSILON_LDU};
@@ -10,7 +10,7 @@ use brick_math::units::{PLATE_LDU, STUD_LDU};
 
 pub const CELL_LDU: [i64; 3] = [STUD_LDU as i64, PLATE_LDU as i64, STUD_LDU as i64];
 pub const CELL_MARGIN_LDU: f64 = 2.0 * WELD_EPSILON_LDU;
-pub const VOXEL_NOTE: &str = "model far meshes voxelize the standard-detail body triangles (studs excluded) of every drawn part onto 20 x 8 x 20 LDU cells on the model's stud lattice, colour each cell by its largest clipped area, and greedy-mesh the exposed cell faces into one primitive per colour";
+pub const VOXEL_NOTE: &str = "model far meshes voxelize the standard-detail body triangles (studs excluded) of every drawn part onto 20 x 8 x 20 LDU cells on the model's stud lattice, colour each cell by its largest clipped area, and greedy-mesh the cell faces that are exposed or sit behind a see-through cell into one primitive per colour";
 const STUD_CENTRE_TO_CELL_EDGE_LDU: i64 = STUD_LDU as i64 / 2;
 const EMPTY: u32 = u32::MAX;
 const AREA_TIE_LDU2: f64 = 1e-6;
@@ -46,6 +46,7 @@ pub struct VoxelGrid {
     pub dims: [usize; 3],
     pub cells: Vec<u32>,
     pub colors: Vec<u32>,
+    pub see_through: BTreeSet<u32>,
 }
 
 impl VoxelGrid {
@@ -131,11 +132,15 @@ fn accumulate_triangle(
     }
 }
 
+fn is_see_through(color: u32, translucent: &HashSet<u32>) -> bool {
+    translucent.contains(&color) || is_translucent_file_colour(color)
+}
+
 fn dominant_color(areas: &BTreeMap<u32, f64>, translucent: &HashSet<u32>) -> u32 {
     let pick = |opaque_only: bool| {
         let mut best: Option<(u32, f64)> = None;
         for (&color, &area) in areas {
-            if opaque_only && (translucent.contains(&color) || is_translucent_file_colour(color)) {
+            if opaque_only && is_see_through(color, translucent) {
                 continue;
             }
             if best.is_none_or(|(_, top)| area > top + AREA_TIE_LDU2) {
@@ -194,12 +199,17 @@ pub fn voxelize(
             (linear as u32, dominant_color(colors, translucent))
         })
         .collect();
-    cells.sort_unstable();
+    brick_math::sort(&mut cells);
     Ok(VoxelGrid {
         origin: [0, 1, 2].map(|axis| phase[axis] + min[axis] * CELL_LDU[axis]),
         dims,
         cells: cells.iter().map(|&(cell, _)| cell).collect(),
         colors: cells.iter().map(|&(_, color)| color).collect(),
+        see_through: cells
+            .iter()
+            .map(|&(_, color)| color)
+            .filter(|&color| is_see_through(color, translucent))
+            .collect(),
     })
 }
 
@@ -283,7 +293,10 @@ pub fn greedy_mesh(grid: &VoxelGrid) -> Mesh {
                             continue;
                         }
                         cell[axis] += step;
-                        if at(cell) == EMPTY {
+                        let beside = at(cell);
+                        let shows_through = grid.see_through.contains(&beside)
+                            && !grid.see_through.contains(&color);
+                        if beside == EMPTY || shows_through {
                             mask[a + dims[u] * b] = color;
                         }
                     }
@@ -404,5 +417,30 @@ mod tests {
         assert_eq!(grid.dims, [1, 3, 1]);
         assert_eq!(grid.colors, [4, 4, 4]);
         assert_eq!(greedy_mesh(&grid).triangle_count(), 12);
+    }
+
+    #[test]
+    fn a_face_behind_a_see_through_cell_is_drawn_and_the_see_through_cell_draws_none_toward_it() {
+        const RED: u32 = 4;
+        const CLEAR: u32 = 47;
+        let triangles = |see_through: &[u32]| {
+            let mesh = greedy_mesh(&VoxelGrid {
+                origin: [0, 0, 0],
+                dims: [2, 1, 1],
+                cells: vec![0, 1],
+                colors: vec![RED, CLEAR],
+                see_through: see_through.iter().copied().collect(),
+            });
+            [RED, CLEAR].map(|color| {
+                mesh.groups
+                    .iter()
+                    .filter(|group| group.color == color)
+                    .map(|group| group.indices.len() / 3)
+                    .sum::<usize>()
+            })
+        };
+        assert_eq!(triangles(&[]), [10, 10]);
+        assert_eq!(triangles(&[CLEAR]), [12, 10]);
+        assert_eq!(triangles(&[RED, CLEAR]), [10, 10]);
     }
 }

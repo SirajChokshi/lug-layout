@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exportFileName, exportFileStem } from "./export-file-name.ts";
+import { exportFileName, exportFileStem, exportOwnerName } from "./export-file-name.ts";
 
 const FILESYSTEM_FORBIDDEN = /[<>:"/\\|?*\p{Cc}]/u;
 
@@ -19,6 +19,18 @@ describe("export file names", () => {
     { world: "Cafe\u0301 Show", qualifiers: ["", "  "], stem: "Caf\u00e9-Show" },
   ])("names $world with $qualifiers as $stem", ({ world, qualifiers, stem }) => {
     expect(exportFileStem(world, ...qualifiers)).toBe(stem);
+  });
+
+  it.each([
+    { world: "World 1", title: "Spring Train Show", owner: "Spring Train Show" },
+    { world: "World 3", title: "  Club Night  ", owner: "Club Night" },
+    { world: "World 1 (2)", title: "Club Night", owner: "Club Night" },
+    { world: "World 1", title: undefined, owner: "World 1" },
+    { world: "World 1", title: " / ", owner: "World 1" },
+    { world: "Riverside layout", title: "Spring Train Show", owner: "Riverside layout" },
+    { world: "World 1 annex", title: "Spring Train Show", owner: "World 1 annex" },
+  ])("names exports of $world with event title $title after $owner", ({ world, title, owner }) => {
+    expect(exportOwnerName(world, title)).toBe(owner);
   });
 
   it("keeps every part within 64 bytes of UTF-8 at a character boundary, so a long world, plan and sheet name stay under the 255-byte file name limit", () => {

@@ -14,6 +14,7 @@ import { CompilerLoader } from "./compiler-loader.ts";
 import { HeldWrites } from "./held-writes.ts";
 import { ImportWorkerHost } from "./import-worker-host.ts";
 import { ImportWorkerService } from "./import-worker-service.ts";
+import { keptFetch, LIBRARY_KEY } from "./kept-library-fetch.ts";
 import {
   BAKE_HELPER_REGISTRY,
   BAKE_WRITES,
@@ -43,9 +44,13 @@ function importWorkerModule(port: RpcPort): ContainerModule {
       .inSingletonScope();
     bind(PART_LIBRARY_FETCH)
       .toDynamicValue((context) =>
-        retryingFetch(
-          watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
-          PART_LIBRARY_NETWORK_RETRIES,
+        keptFetch(
+          retryingFetch(
+            watchedFetch((url, signal) => fetch(url, { signal }), context.get(LINK_PROGRESS)),
+            PART_LIBRARY_NETWORK_RETRIES,
+          ),
+          context.get(ASSET_CACHE),
+          LIBRARY_KEY,
         ),
       )
       .inSingletonScope();

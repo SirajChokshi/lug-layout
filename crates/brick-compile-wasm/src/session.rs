@@ -24,19 +24,23 @@ use brick_extract::TechnicPrimitives;
 use brick_ldraw::authored::Rational;
 use brick_ldraw::colors::ColourTable;
 use brick_ldraw::flatten::Flattener;
-use brick_ldraw::library::Library;
+use brick_ldraw::ldcad_path::FlexibleDonors;
+use brick_ldraw::library::{resolve_reference, Library};
 use brick_ldraw::model::{
-    bake_model_with, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
-    RecordedIdentification, RecordedRow, UndrawnSections,
+    mpd_sections, submodel_index, AuthoredLineKind, BakeOptions, FileColour, ModelInstance,
+    ModelSource, RecordedIdentification, RecordedRow, UndrawnSections,
 };
+use brick_ldraw::part_files::{assemble_part_files, ChosenFile};
 use brick_ldraw::shape::{model_shape, source_shape};
 use brick_ldraw::Lod;
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::LatticeInstance;
 use brick_solid::mesh::WELD_EPSILON_LDU;
 #[cfg(feature = "studio")]
-use brick_studio::read_io;
+use brick_studio::{read_io, StudioArchive, StudioError};
 
+#[cfg(feature = "studio")]
+pub const MAX_STUDIO_HEADER_BYTES: usize = 0x1fff_ffe8;
 const BAKE_RECORD_LOD: &str = "bake records exist only at the standard LOD";
 const GLYPH_LOD: &str = "plan glyphs exist only at the standard LOD";
 #[cfg(not(feature = "studio"))]
@@ -47,15 +51,18 @@ const PIPELINE_ONLY_SOURCES: &str =
 static NO_RECORDS: std::sync::LazyLock<RecordShelf> = std::sync::LazyLock::new(RecordShelf::new);
 
 use crate::clock::Stopwatch;
-use crate::connectors::ConnectorInference;
+use crate::connectors::{ConnectorInference, InferenceFiles, PartInference};
 use crate::faces::DrawnFaces;
+#[cfg(feature = "studio")]
+use crate::frame::header_fits;
 use brick_ldraw::export::write_layout;
 
 use crate::frame::{respond, split, Body, Request};
 use crate::layout_file::layout_file;
 use crate::reply::{
-    AuthoredIdentification, BakePhases, Cover, Failure, FileColor, InlineOutcome, InlinePair,
-    Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply, SeatRefusal, Section, Unseatable,
+    AssembledFileReply, AuthoredIdentification, BakePhases, Cover, Failure, FileColor,
+    InlineOutcome, InlinePair, Lattice, LooseGeometry, LsynthGroup, PartOutcome, Reply,
+    SeatRefusal, Section, Unseatable,
 };
 use crate::request::{
     colour_table, FlexibleDonorsInput, FreeConnector, GlyphInputs, InlineCheck, KeptAuthored,
@@ -73,10 +80,35 @@ pub struct Session {
     records_offered: bool,
     decoded_since_bake: f64,
     kept: Option<KeptBake>,
+    model: LastModel,
+}
+
+struct ReadModel {
+    text: String,
+    flexible_donors: Option<FlexibleDonors>,
+    source: ModelSource,
+}
+
+#[derive(Default)]
+struct LastModel(Option<ReadModel>);
+
+impl LastModel {
+    fn read(&mut self, text: String, flexible_donors: Option<&FlexibleDonors>) -> &ReadModel {
+        let kept = self
+            .0
+            .take()
+            .filter(|kept| kept.text == text && kept.flexible_donors.as_ref() == flexible_donors);
+        self.0.insert(kept.unwrap_or_else(|| ReadModel {
+            source: ModelSource::read(&text, flexible_donors),
+            flexible_donors: flexible_donors.cloned(),
+            text,
+        }))
+    }
 }
 
 struct KeptBake {
     library: String,
+    records: String,
     offered: Vec<String>,
     parts: KeptParts,
 }
@@ -85,6 +117,7 @@ impl KeptBake {
     fn resumable(
         self,
         library: &str,
+        records: &str,
         offered: &[String],
         inputs: &BakeInputs,
     ) -> Option<KeptParts> {
@@ -94,7 +127,8 @@ impl KeptBake {
             &inputs.colours,
             inputs.table_depth,
         );
-        (self.library == library && self.offered == offered && serves).then_some(self.parts)
+        (self.library == library && self.records == records && self.offered == offered && serves)
+            .then_some(self.parts)
     }
 }
 
@@ -182,7 +216,10 @@ impl Session {
                     .map(recorded_rows)
                     .transpose()?;
                 read_model(
-                    &request.text(wire::segment::SOURCE)?,
+                    self.model.read(
+                        request.text(wire::segment::SOURCE)?,
+                        flexible_donors.as_ref(),
+                    ),
                     kept_authored
                         .as_ref()
                         .map(KeptAuthored::joints)
@@ -192,7 +229,6 @@ impl Session {
                             omr_authoring_identification: *omr_authoring_identification,
                             authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
                             recorded: recorded.as_ref(),
-                            flexible_donors: flexible_donors.as_ref(),
                             ..BakeOptions::default()
                         }),
                     body,
@@ -200,7 +236,7 @@ impl Session {
             }
             #[cfg(feature = "studio")]
             Operation::ReadStudio {} => Ok(match read_io(request.segment(wire::segment::IO)?) {
-                Ok(archive) => Reply::from(archive),
+                Ok(archive) => studio_read(archive, MAX_STUDIO_HEADER_BYTES),
                 Err(error) => Reply::from(error),
             }),
             #[cfg(not(feature = "studio"))]
@@ -213,6 +249,15 @@ impl Session {
             Operation::LiftLayoutFrames {} => {
                 brick_ldraw::export::lift_layout_frames(&request.text(wire::segment::SOURCE)?)
                     .map(|text| Reply::LayoutWritten { text })
+            }
+            Operation::AssemblePartFiles { files } => {
+                let files: Vec<ChosenFile> = files.iter().map(ChosenFile::from).collect();
+                Ok(Reply::PartFilesAssembled {
+                    files: assemble_part_files(&files)
+                        .into_iter()
+                        .map(AssembledFileReply::from)
+                        .collect(),
+                })
             }
             Operation::ReadBlueBrick {} => {
                 Ok(match read_bbm(request.segment(wire::segment::BBM)?) {
@@ -412,13 +457,14 @@ impl Session {
                 stud_primitives,
                 vehicles,
             } => {
+                let model = self.model.read(
+                    request.text(wire::segment::SOURCE)?,
+                    flexible_donors.as_ref(),
+                );
                 let drawn = drawn_instances(
-                    &request.text(wire::segment::SOURCE)?,
+                    model,
                     request.segment(wire::segment::DRAWN)?,
-                    BakeOptions {
-                        flexible_donors: flexible_donors.as_ref(),
-                        ..BakeOptions::default()
-                    },
+                    BakeOptions::default(),
                 )?
                 .instances;
                 let faces = DrawnFaces::read(&request, drawn.len())?;
@@ -452,7 +498,10 @@ impl Session {
                 seat_offset,
                 free_connectors,
             } => {
-                let source = request.text(wire::segment::SOURCE)?;
+                let model = self.model.read(
+                    request.text(wire::segment::SOURCE)?,
+                    flexible_donors.as_ref(),
+                );
                 let mask = request.segment(wire::segment::DRAWN)?;
                 let recorded = recorded_identification
                     .as_ref()
@@ -471,7 +520,6 @@ impl Session {
                     omr_authoring_identification: *omr_authoring_identification,
                     authored_pose_parts: authored_pose_parts.iter().cloned().collect(),
                     recorded: recorded.as_ref(),
-                    flexible_donors: flexible_donors.as_ref(),
                     ..BakeOptions::default()
                 };
                 let given = kept_authored
@@ -481,7 +529,7 @@ impl Session {
                     .unwrap_or_default();
                 let kept_joints = match (kept_authored, &faces, &recorded) {
                     (None, Some(faces), None) => keep_authored_joints(
-                        &source,
+                        &model.source,
                         &identification,
                         &mask.iter().map(|&drawn| drawn != 0).collect::<Vec<_>>(),
                         &faces.of_instances(),
@@ -494,7 +542,7 @@ impl Session {
                     framed_by_origin,
                     origin_frame,
                     file_colours,
-                } = drawn_instances(&source, mask, kept_joints.clone().options(&identification))?;
+                } = drawn_instances(model, mask, kept_joints.clone().options(&identification))?;
                 let piece = if request.has_segment(wire::segment::PIECE) {
                     Some(piece_mask(
                         request.segment(wire::segment::PIECE)?,
@@ -520,10 +568,9 @@ impl Session {
                 };
                 let decoded = std::mem::take(&mut self.decoded_since_bake);
                 let offered = self.offered_references();
-                let kept = self
-                    .kept
-                    .take()
-                    .and_then(|kept| kept.resumable(self.library.key(), &offered, &inputs));
+                let kept = self.kept.take().and_then(|kept| {
+                    kept.resumable(self.library.key(), &self.records_key, &offered, &inputs)
+                });
                 let (mut reply, parts) = bake(
                     &self.library,
                     self.offered(),
@@ -552,6 +599,7 @@ impl Session {
                 if *keep_parts {
                     self.kept = parts.map(|parts| KeptBake {
                         library: self.library.key().to_string(),
+                        records: self.records_key.clone(),
                         offered,
                         parts,
                     });
@@ -563,7 +611,7 @@ impl Session {
 
     fn offered_references(&self) -> Vec<String> {
         let mut references: Vec<String> = self.offered().keys().cloned().collect();
-        references.sort_unstable();
+        brick_math::sort(&mut references);
         references
     }
 
@@ -634,13 +682,13 @@ fn wire_index(index: i64) -> Result<i32, String> {
     i32::try_from(index).map_err(|_| format!("sub-model index {index} does not fit an Int32"))
 }
 
-fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Reply, String> {
+fn read_model(read: &ReadModel, options: BakeOptions, body: &mut Body) -> Result<Reply, String> {
     let pose_parts = options.authored_pose_parts.clone();
     let rebake = !options.omr_authoring_identification
         || !options.kept_authored.is_empty()
         || !options.carried.is_empty()
         || options.recorded.is_some();
-    let model = match bake_model_with(source, options) {
+    let model = match read.source.bake(options) {
         Ok(model) => model,
         Err(error) => {
             return Ok(Reply::Error {
@@ -650,7 +698,7 @@ fn read_model(source: &str, options: BakeOptions, body: &mut Body) -> Result<Rep
         }
     };
     let shape = if rebake {
-        source_shape(source, &pose_parts)
+        source_shape(&read.text, &pose_parts)
     } else {
         model_shape(&model)
     };
@@ -774,19 +822,46 @@ fn compile(
         records,
         glyphs,
     } = work;
+    let inference_files = InferenceFiles::of(library);
+    let mut inferring = None;
     let mut parts = Vec::with_capacity(references.len());
     for reference in references {
+        let wanted = inference.wants(reference);
+        if wanted {
+            inferring = inferring.or_else(|| inference.over(&inference_files).ok());
+            if let (Some(ready), Some(path)) = (
+                inferring.as_mut(),
+                resolve_reference(library, options.lod, reference),
+            ) {
+                PartInference::reach(ready, &path);
+            }
+            let mut missing = library.take_requested();
+            missing.extend(stud_needs.iter().cloned());
+            if !missing.is_empty() {
+                inferring = None;
+                parts.push(PartOutcome::Need {
+                    reference: reference.clone(),
+                    paths: missing,
+                });
+                continue;
+            }
+        }
         let result = compiled_part(library, reference, options, records);
         let mut requested = library.take_requested();
         requested.extend(stud_needs.iter().cloned());
         let connectors = match &result {
-            Ok((compiled, _)) if requested.is_empty() && inference.wants(reference) => {
+            Ok((compiled, _)) if requested.is_empty() && wanted => {
                 let header = &compiled.flattened_files[0].header;
                 let license = header.license.as_deref().unwrap_or_default();
-                let record = inference.record(library, reference, &compiled.path, license);
+                let mut ready = match inferring.take() {
+                    Some(ready) => ready,
+                    None => inference.over(&inference_files)?,
+                };
+                let record = ready.record(reference, &compiled.path, license);
                 requested = library.take_requested();
                 if requested.is_empty() {
-                    Some(record?)
+                    inferring = Some(ready);
+                    Some(record)
                 } else {
                     None
                 }
@@ -829,9 +904,14 @@ fn compile(
             },
         });
     }
+    let sections = if inline_checks.is_empty() {
+        HashMap::new()
+    } else {
+        mpd_sections(model)
+    };
     let mut inline = Vec::with_capacity(inline_checks.len());
     for check in inline_checks {
-        let result = compare_inline_part(library, model, &check.inline, &check.official);
+        let result = compare_inline_part(library, &sections, &check.inline, &check.official);
         let requested = library.take_requested();
         let pair = InlinePair {
             inline: check.inline.clone(),
@@ -899,6 +979,16 @@ fn recorded_rows(input: &RecordedIdentificationInput) -> Result<RecordedIdentifi
     )
 }
 
+#[cfg(feature = "studio")]
+pub fn studio_read(archive: StudioArchive, header_bytes: usize) -> Reply {
+    let reply = Reply::from(archive);
+    if header_fits(&reply, header_bytes) {
+        reply
+    } else {
+        Reply::from(StudioError::TooLong)
+    }
+}
+
 fn recorded_rational(input: &RationalInput) -> Result<Rational, String> {
     let parse = |text: &str| {
         text.parse::<i128>().map_err(|e| {
@@ -938,8 +1028,8 @@ struct Drawn {
     file_colours: Vec<FileColour>,
 }
 
-fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Drawn, String> {
-    let model = bake_model_with(source, options).map_err(|e| e.to_string())?;
+fn drawn_instances(read: &ReadModel, mask: &[u8], options: BakeOptions) -> Result<Drawn, String> {
+    let model = read.source.bake(options).map_err(|e| e.to_string())?;
     if mask.len() != model.instances.len() {
         return Err(format!(
             "bake got a drawn mask for {} instances, but the model has {}",
@@ -949,7 +1039,7 @@ fn drawn_instances(source: &str, mask: &[u8], options: BakeOptions) -> Result<Dr
     }
     Ok(Drawn {
         framed_by_origin: model.framed_by_origin,
-        origin_frame: brick_compile::layout_frames::origin_frame_record(source, &model),
+        origin_frame: brick_compile::layout_frames::origin_frame_record(&read.text, &model),
         file_colours: model.file_colours,
         instances: model
             .instances
@@ -1165,7 +1255,7 @@ fn bake_drawn(
     let Some(faces) = &inputs.faces else {
         let covering = Stopwatch::start();
         let cover = baker
-            .cover(geometry, None, inputs.shard)
+            .cover(geometry, &[], None, inputs.shard)
             .map_err(|e| e.to_string())?;
         phases.cover_ms = covering.elapsed_ms();
         put_cover(body, &cover)?;
@@ -1236,7 +1326,16 @@ fn bake_drawn(
     };
     let covering = Stopwatch::start();
     let cover = baker
-        .cover_resting_on(geometry, lattice.as_ref(), underside, inputs.shard)
+        .cover_resting_on(
+            geometry,
+            &geometry
+                .iter()
+                .map(|instance| &shapes[instance.part.as_str()].1)
+                .collect::<Vec<&LatticeShape>>(),
+            lattice.as_ref(),
+            underside,
+            inputs.shard,
+        )
         .map_err(|e| e.to_string())?;
     phases.cover_ms = covering.elapsed_ms();
     put_cover(body, &cover)?;
@@ -1258,10 +1357,12 @@ fn bake_drawn(
     ));
     let (vehicles, vehicle_issue) = match inputs.vehicles {
         None => (None, None),
-        Some(vehicles) => match baker.vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
-            Ok(detected) => (Some(vehicle_headers(body, &detected)?), None),
-            Err(error) => (None, Some(error.to_string())),
-        },
+        Some(vehicles) => {
+            match baker.reported_vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
+                Ok((detected, issue)) => (Some(vehicle_headers(body, &detected)?), issue),
+                Err(error) => (None, Some(error.to_string())),
+            }
+        }
     };
     phases.vehicles_ms = detecting.elapsed_ms();
     let reply = Reply::Baked {

@@ -141,7 +141,7 @@ impl Boundary {
             }
             loops.push(turns(self.edges[start].from, &directions));
         }
-        loops.sort_by_key(|vertices| {
+        brick_math::sort_by_key(&mut loops, |vertices| {
             let [x0, z0] = vertices[0];
             (z0, x0, vertices[1][0])
         });

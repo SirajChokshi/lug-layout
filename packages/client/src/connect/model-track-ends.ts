@@ -7,9 +7,8 @@ import {
   WORLD_TRACK_FRAME,
   WORLD_TRACK_RUN,
   ModelJobs,
-  type LayoutKernel,
-  type ModelEngine,
   type ModelTrackPiece,
+  type NetworkAmongKernel,
   type NetworkAmongEnd,
   type TrackEnd,
   type TrackFrame,
@@ -141,10 +140,10 @@ const REASONS: ReadonlyArray<UncertifiedReason> = [
 ];
 const poseBits = new BigInt64Array(1);
 const poseWords = new Int32Array(poseBits.buffer);
-const floatBits = new Float64Array(1);
-const floatWords = new Int32Array(floatBits.buffer);
+const floatBits = new Float64Array(poseBits.buffer);
+const floatWords = poseWords;
 
-function stageCatalog(kernel: ModelEngine, catalog: TrackCatalog): ReadonlyMap<string, number> {
+function stageCatalog(kernel: ModelJobs, catalog: TrackCatalog): ReadonlyMap<string, number> {
   const byPart = new Map<string, number>();
   catalog.pieces.forEach((piece, index) => {
     byPart.set(piece.part, byPart.has(piece.part) ? DUPLICATE_PIECE : index);
@@ -209,7 +208,7 @@ class TrackReader {
 
 export function openEndsAmong(
   ends: ReadonlyArray<TrackEnd>,
-  kernel: LayoutKernel,
+  kernel: NetworkAmongKernel,
 ): ReadonlyArray<TrackEnd> {
   const { partner } = kernel.networkAmong(
     ends.map((end) => ({ pose: end.pose, yPlates: end.yPlates, frame: end.frame.id })),
@@ -219,7 +218,7 @@ export function openEndsAmong(
 
 export function openTrackEnds(
   pieces: ReadonlyArray<ModelTrackPiece>,
-  kernel: LayoutKernel,
+  kernel: NetworkAmongKernel,
 ): ReadonlyArray<TrackEnd> {
   const among: NetworkAmongEnd[] = [];
   const held: ModelTrackPiece[] = [];
@@ -287,7 +286,7 @@ function trackSubs(instances: TrackInstances) {
 }
 
 export function modelTrackEnds(
-  kernel: LayoutKernel | ModelJobs,
+  kernel: ModelJobs | { modelTrack(jobs: ModelJobs["jobs"]): Uint32Array },
   instances: TrackInstances,
   parts: ReadonlyArray<PartShapeAsset>,
   catalog: TrackCatalog,
@@ -295,10 +294,11 @@ export function modelTrackEnds(
   prebuilt?: Uint32Array,
 ): ModelTrackEnds {
   const subs = trackSubs(instances);
+  const jobs = kernel instanceof ModelJobs ? kernel : new ModelJobs();
   if (!prebuilt) {
-    const byPart = stageCatalog(kernel, catalog);
+    const byPart = stageCatalog(jobs, catalog);
     const count = instances.count;
-    const { words, floats } = kernel.modelStage(
+    const { words, floats } = jobs.modelStage(
       2 + count * 3 + subs.length * 2,
       (count + subs.length) * 13,
     );
@@ -328,10 +328,10 @@ export function modelTrackEnds(
       }
       floats[subAt + subs.length * 12 + s] = part?.boundsMin[1] ?? 0;
     });
-    kernel.modelCall(MODEL_TRACK);
+    jobs.modelCall(MODEL_TRACK);
   }
   if (kernel instanceof ModelJobs) return NO_TRACK_ENDS;
-  const out = prebuilt ? Int32Array.from(prebuilt) : kernel.modelResult();
+  const out = Int32Array.from(prebuilt ?? kernel.modelTrack(jobs.jobs));
   const [pieceCount = 0, heldCount = 0, runCount = 0, openCount = 0, uncertifiedCount = 0] = out;
   const read = new TrackReader(out);
   const pieces: HeldTrackPiece[] = [];

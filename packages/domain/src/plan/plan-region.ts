@@ -159,6 +159,16 @@ export function floorRects(region: PlanRegion): LduRect[] {
     : rooms.map((room) => mmRectInWorld(region, room.rect));
 }
 
+export function wallBounds(region: PlanRegion): LduRect {
+  const floors = floorRects(region);
+  return {
+    minX: Math.min(...floors.map(({ minX }) => minX)),
+    minZ: Math.min(...floors.map(({ minZ }) => minZ)),
+    maxX: Math.max(...floors.map(({ maxX }) => maxX)),
+    maxZ: Math.max(...floors.map(({ maxZ }) => maxZ)),
+  };
+}
+
 export function isMarker(obstacle: Pick<PlanObstacle, "kind">): boolean {
   return obstacle.kind === "power";
 }

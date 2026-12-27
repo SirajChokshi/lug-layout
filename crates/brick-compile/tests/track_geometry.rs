@@ -1,7 +1,11 @@
 #[path = "support/wheel_profiles.rs"]
 mod wheel_profiles;
 
+#[path = "common/mod.rs"]
+mod common;
+
 use std::collections::HashMap;
+use std::f64::consts::PI;
 
 use brick_compile::end_faces::end_faces_of;
 use brick_compile::end_rails::{identify_end_rail, measured_rails, rational_from_f64, RailReason};
@@ -15,6 +19,7 @@ use brick_compile::track_piece::{no_path_message, scan_line_for};
 use brick_ldraw::exact_tree::{flat_polygons_of, PlanPoint, TreeLibrary};
 use brick_ldraw::library::Library;
 use brick_math::exact::ExactRational;
+use brick_math::trig::{atan2, cos, sin};
 use brick_solid::coaxial::RollingSurface;
 use serde_json::{json, Value};
 use wheel_profiles::{mirrored, TRAIN_WHEELSET};
@@ -642,6 +647,13 @@ fn a_user_made_straight_whose_header_has_only_a_name_line_is_titled_by_that_name
     );
 }
 
+fn my_straight_with_a_lever_at(z: &str) -> Vec<String> {
+    vec![
+        "1 16 0 0 0 1 0 0 0 1 0 0 0 1 my-straight.dat".to_string(),
+        format!("1 16 0 8 {z} 1 0 0 0 1 0 0 0 1 my-brick.dat"),
+    ]
+}
+
 #[test]
 fn a_user_made_straight_whose_ends_interlock_with_the_catalogs_takes_its_system() {
     let rows = imported_rows(&import_fixtures(), &["my-straight"]);
@@ -683,6 +695,352 @@ fn rails_too_close_for_any_railway_wheelset_of_the_pool_are_built_but_given_no_s
         .iter()
         .all(|end| end["riders"] == json!([])));
     assert_eq!(row.get("system"), None);
+}
+
+fn turned_half_way_round(element: &str) -> MemoryLibrary {
+    let mut files = common::fixture_library().0;
+    let drawn = files
+        .remove(&format!("parts/{element}.dat"))
+        .expect("a pinned element");
+    files.insert("parts/my-track.dat".to_string(), drawn);
+    files.extend(import_fixtures().files);
+    files.insert(
+        "parts/my-turned-track.dat".to_string(),
+        "0 My own track\n0 Name: my-turned-track.dat\n1 16 0 0 0 -1 0 0 0 1 0 0 0 -1 my-track.dat\n"
+            .to_string(),
+    );
+    MemoryLibrary { files }
+}
+
+#[test]
+fn a_users_own_switch_drawn_with_its_points_at_the_far_end_is_a_switch_entered_at_its_points() {
+    let rows = imported_rows(&turned_half_way_round("75542-f2"), &["my-turned-track"]);
+    let row = &rows[0];
+    assert_eq!(row.get("refusal"), None);
+    assert_eq!(row["piece"]["kind"], json!("switch"));
+    let headings: Vec<&Value> = row["piece"]["connectors"]
+        .as_array()
+        .expect("three ends")
+        .iter()
+        .map(|end| &end["heading"])
+        .collect();
+    assert_eq!(headings[..2], [&json!(8), &json!(0)]);
+}
+
+type DrawnEnd = (f64, f64, f64);
+
+struct DrawnPiece {
+    ends: Vec<DrawnEnd>,
+    routes: Vec<Vec<DrawnEnd>>,
+}
+
+fn turning(start: DrawnEnd, radius: f64, sweep: f64) -> Vec<DrawnEnd> {
+    let (x, z, heading) = start;
+    let side = sweep.signum();
+    (0..=60)
+        .map(|step| heading + sweep * f64::from(step) / 60.0)
+        .map(|at| {
+            (
+                x + side * radius * (sin(at) - sin(heading)),
+                z - side * radius * (cos(at) - cos(heading)),
+                at,
+            )
+        })
+        .collect()
+}
+
+fn beside((x, z, heading): DrawnEnd, along: f64, side: f64) -> (f64, f64) {
+    (
+        x + along * cos(heading) - side * sin(heading),
+        z + along * sin(heading) + side * cos(heading),
+    )
+}
+
+fn drawn(piece: &DrawnPiece) -> Vec<String> {
+    let rails = piece.routes.iter().flat_map(|route| {
+        route.windows(2).flat_map(|step| {
+            [(-53.0, -47.0), (47.0, 53.0)].map(|(low, high)| {
+                let corners = [
+                    beside(step[0], 0.0, low),
+                    beside(step[1], 0.0, low),
+                    beside(step[1], 0.0, high),
+                    beside(step[0], 0.0, high),
+                ];
+                let corners = corners.map(|(x, z)| format!("{x:.6} -16 {z:.6}"));
+                format!("4 16 {}", corners.join(" "))
+            })
+        })
+    });
+    let faces = piece.ends.iter().map(|&(x, z, heading)| {
+        let (sine, cosine) = (sin(heading), cos(heading));
+        format!(
+            "1 16 {x:.6} 0 {z:.6} {cosine:.9} 0 {:.9} 0 1 0 {sine:.9} 0 {cosine:.9} my-end.dat",
+            -sine
+        )
+    });
+    rails.chain(faces).collect()
+}
+
+fn crossover(length: f64, from: f64, to: f64) -> Vec<DrawnEnd> {
+    let across = to - from;
+    let radius = (length * length + across * across) / (4.0 * across.abs());
+    let sweep = across.signum() * 2.0 * atan2(across.abs(), length);
+    let mut route = turning((-length / 2.0, from, 0.0), radius, sweep);
+    let middle = *route.last().expect("the drawn arc has points");
+    route.extend(turning(middle, radius, -sweep));
+    route
+}
+
+fn away((x, z, heading): DrawnEnd) -> DrawnEnd {
+    (x, z, heading + PI)
+}
+
+fn drawn_track() -> MemoryLibrary {
+    let mut library = import_fixtures();
+    let end = lines(&[
+        "4 16 0 0 -80 0 0 80 0 8 80 0 8 -80",
+        "4 16 0 8 -80 0 8 80 40 8 80 40 8 -80",
+        "4 16 0 -16 -53 1 -16 -53 1 -16 -47 0 -16 -47",
+        "4 16 0 -16 47 1 -16 47 1 -16 53 0 -16 53",
+    ]);
+    library
+        .files
+        .extend(self::library(&[("my-end", end)]).files);
+    let straight = |z: f64| vec![(-320.0, z, 0.0), (320.0, z, 0.0)];
+    let bend = |sweep: f64| turning((-320.0, 0.0, 0.0), 800.0, sweep);
+    let last = |route: &Vec<DrawnEnd>| away(*route.last().expect("a route has points"));
+    let points = (-320.0, 0.0, 0.0);
+    let leg = |sweep: f64| {
+        let mut route = bend(sweep);
+        let end = *route.last().expect("the drawn arc has points");
+        let (x, z) = beside(end, 320.0, 0.0);
+        route.push((x, z, sweep));
+        route
+    };
+    let three_way = [leg(-PI / 8.0), straight(0.0), leg(PI / 8.0)];
+    let wide = bend(PI / 4.0);
+    let lean = PI / 8.0;
+    let radius = (960.0 * sin(lean) - 320.0 * cos(lean)) / (2.0 * (1.0 - cos(lean)));
+    let mut diagonal = turning((-480.0, -160.0, 0.0), radius, lean);
+    let far_half = turning((480.0, 160.0, PI), radius, lean);
+    diagonal.extend(far_half.into_iter().rev().map(away));
+    let pieces = [
+        (
+            "my-wide-curve",
+            DrawnPiece {
+                ends: vec![points, last(&wide)],
+                routes: vec![wide],
+            },
+        ),
+        (
+            "my-three-way",
+            DrawnPiece {
+                ends: three_way.iter().map(last).chain([points]).collect(),
+                routes: three_way.to_vec(),
+            },
+        ),
+        (
+            "my-double-crossover",
+            DrawnPiece {
+                ends: [-160.0, 160.0]
+                    .iter()
+                    .flat_map(|&z| [(-320.0, z, 0.0), (320.0, z, PI)])
+                    .collect(),
+                routes: vec![
+                    straight(-160.0),
+                    straight(160.0),
+                    crossover(640.0, -160.0, 160.0),
+                    crossover(640.0, 160.0, -160.0),
+                ],
+            },
+        ),
+        (
+            "my-parallel-pair",
+            DrawnPiece {
+                ends: [-160.0, 160.0]
+                    .iter()
+                    .flat_map(|&z| [(-320.0, z, 0.0), (320.0, z, PI)])
+                    .collect(),
+                routes: vec![straight(-160.0), straight(160.0)],
+            },
+        ),
+        (
+            "my-diagonal-crossover",
+            DrawnPiece {
+                ends: vec![(-480.0, -160.0, 0.0), (480.0, 160.0, PI)],
+                routes: vec![diagonal],
+            },
+        ),
+    ];
+    for (name, piece) in pieces {
+        library
+            .files
+            .extend(self::library(&[(name, drawn(&piece))]).files);
+    }
+    library
+}
+
+const TONGUE_STEPS: std::ops::Range<usize> = 25..33;
+const TONGUE_SWING: f64 = PI / 60.0;
+
+fn placed(file: &str, [x, z]: [f64; 2], turn: f64) -> String {
+    let (sine, cosine) = (sin(turn), cos(turn));
+    format!(
+        "1 16 {x:.9} 0 {z:.9} {cosine:.9} 0 {sine:.9} 0 1 0 {:.9} 0 {cosine:.9} {file}.dat",
+        -sine
+    )
+}
+
+fn my_points() -> MemoryLibrary {
+    let mut library = drawn_track();
+    let points = (-320.0, 0.0, 0.0);
+    let through = vec![points, (320.0, 0.0, 0.0)];
+    let mut branch = turning(points, 800.0, PI / 8.0);
+    let (x, z) = beside(
+        *branch.last().expect("the drawn arc has points"),
+        320.0,
+        0.0,
+    );
+    branch.push((x, z, PI / 8.0));
+    let ends = [&through, &branch].map(|route| away(*route.last().expect("a route has points")));
+    let through_lines = 2 * (through.len() - 1);
+    let on_tongue = |line: usize| {
+        line >= through_lines
+            && line.is_multiple_of(2)
+            && TONGUE_STEPS.contains(&((line - through_lines) / 2))
+    };
+    let (tongue, body): (Vec<_>, Vec<_>) = drawn(&DrawnPiece {
+        ends: [points].into_iter().chain(ends).collect(),
+        routes: vec![through, branch],
+    })
+    .into_iter()
+    .enumerate()
+    .partition(|(line, _)| on_tongue(*line));
+    let only_lines = |numbered: Vec<(usize, String)>| numbered.into_iter().map(|(_, line)| line);
+    let (pivot, _, _) = points;
+    let swung = [pivot * (1.0 - cos(TONGUE_SWING)), pivot * sin(TONGUE_SWING)];
+    let position = |tongue_at: [f64; 2], swing: f64| {
+        vec![
+            placed("my-points-body", [0.0, 0.0], 0.0),
+            placed("my-tongue", tongue_at, swing),
+        ]
+    };
+    library.files.extend(
+        self::library(&[
+            ("my-points-body", only_lines(body).collect()),
+            ("my-tongue", only_lines(tongue).collect()),
+            ("my-points-closed", position(swung, TONGUE_SWING)),
+            ("my-points-thrown", position([0.0, 0.0], 0.0)),
+            ("my-lever-near", my_straight_with_a_lever_at("120")),
+            ("my-lever-far", my_straight_with_a_lever_at("140")),
+        ])
+        .files,
+    );
+    library
+}
+
+#[test]
+fn a_file_reposes_another_only_when_both_place_the_same_files_in_one_order_and_one_in_another_pose()
+{
+    let mut library = my_points();
+    let mut lever_first = my_straight_with_a_lever_at("140");
+    lever_first.reverse();
+    library
+        .files
+        .extend(self::library(&[("my-lever-first", lever_first)]).files);
+    let mut trees = TreeLibrary::new(&library);
+    let mut tree = |part: &str| trees.placement_tree(part, true).expect("a fixture part");
+    let [near, far, first, closed, thrown] = [
+        "my-lever-near",
+        "my-lever-far",
+        "my-lever-first",
+        "my-points-closed",
+        "my-points-thrown",
+    ]
+    .map(&mut tree);
+    assert!(near.reposes(&far) && far.reposes(&near));
+    assert!(closed.reposes(&thrown) && thrown.reposes(&closed));
+    assert!(!near.reposes(&near));
+    assert!(!near.reposes(&first) && !first.reposes(&far));
+    assert!(!near.reposes(&closed) && !thrown.reposes(&far));
+}
+
+#[test]
+fn positions_of_a_users_own_points_set_the_route_their_tongue_lies_along_and_a_lever_clear_of_the_heads_sets_none(
+) {
+    let catalog = track_geometry(
+        &json!({
+            "op": "catalog",
+            "parts": ["rail-straight", "my-lever-near", "my-lever-far", "my-points-closed", "my-points-thrown"],
+        }),
+        &my_points(),
+        &no_vendor_sources,
+    )
+    .expect("the catalog builds");
+    let pieces = catalog["pieces"].as_array().expect("five pieces");
+    let routes: Vec<(u64, u64)> = pieces[3]["routes"]
+        .as_array()
+        .expect("the points' routes")
+        .iter()
+        .map(|route| {
+            (
+                route["from"].as_u64().unwrap_or(9),
+                route["to"].as_u64().unwrap_or(9),
+            )
+        })
+        .collect();
+    assert_eq!(routes, [(0, 1), (0, 2)]);
+    let forms: Vec<&Value> = pieces.iter().map(|piece| &piece["form"]).collect();
+    assert_eq!(
+        forms,
+        [
+            &Value::Null,
+            &Value::Null,
+            &Value::Null,
+            &json!({ "others": ["my-points-thrown"], "setRoute": 0 }),
+            &json!({ "others": ["my-points-closed"], "setRoute": 1 }),
+        ]
+    );
+}
+
+fn shape_of(row: &Value) -> (Value, usize, Vec<(u64, u64)>) {
+    let piece = &row["piece"];
+    let end = |route: &Value, key: &str| route[key].as_u64().expect("an end's index");
+    (
+        piece["kind"].clone(),
+        piece["connectors"].as_array().map_or(0, Vec::len),
+        piece["routes"].as_array().map_or_else(Vec::new, |routes| {
+            routes
+                .iter()
+                .map(|r| (end(r, "from"), end(r, "to")))
+                .collect()
+        }),
+    )
+}
+
+#[test]
+fn a_users_own_track_runs_wherever_its_rail_heads_do() {
+    let parts = [
+        "my-wide-curve",
+        "my-three-way",
+        "my-double-crossover",
+        "my-parallel-pair",
+        "my-diagonal-crossover",
+    ];
+    let rows = imported_rows(&drawn_track(), &parts);
+    let refusals: Vec<Option<&Value>> = rows.iter().map(|row| row.get("refusal")).collect();
+    assert_eq!(refusals, [None; 5]);
+    let shapes: Vec<_> = rows.iter().map(shape_of).collect();
+    assert_eq!(
+        shapes,
+        [
+            (json!("curve"), 2, vec![(0, 1)]),
+            (json!("switch"), 4, vec![(0, 1), (0, 2), (0, 3)]),
+            (json!("switch"), 4, vec![(0, 1), (0, 2), (1, 3), (2, 3)]),
+            (json!("crossing"), 4, vec![(0, 1), (2, 3)]),
+            (json!("straight"), 2, vec![(0, 1)]),
+        ]
+    );
 }
 
 #[test]

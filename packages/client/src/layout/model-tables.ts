@@ -1,4 +1,5 @@
 import {
+  MODEL_BOXES,
   ModelJobs,
   stageModelVolumes,
   stageStudSolids,
@@ -9,13 +10,11 @@ import {
   type ModelJob,
   type ModelJobResult,
   type KernelModelTable,
-  type LayoutKernel,
   type PartInstances,
   type SnapShapes,
   type StagedModelTable,
 } from "@brr/domain";
 import type { PartShapeAsset } from "@brr/catalog";
-import type { ILayoutKernelLoader } from "./layout-kernel-loader.ts";
 import type { ConnectedPlaceable, ConnectorRecordSource } from "../connect/connector-tables.ts";
 
 export interface IModelTables {
@@ -41,7 +40,7 @@ export interface ModelTableRunner {
   modelTable(staged: StagedModelTable): Promise<Uint32Array>;
 }
 
-const NO_LAYOUT_MODULE = "a model's connectors need the layout module, and this build ships none";
+const PART_BOX_INTS = 6;
 
 export class ModelTables implements IModelTables {
   readonly prebuilt = new PrebuiltModelTables();
@@ -88,11 +87,21 @@ export class ModelTables implements IModelTables {
     for (const provider of this.providers) {
       if (provider(jobs, placeable)) track = jobs.jobs.length - 1;
     }
+    const measured = placeable.partBoxes;
+    const boxCount = measured ? Math.floor(measured.length / PART_BOX_INTS) : 0;
+    let boxes = -1;
+    if (measured && boxCount > 0) {
+      const length = boxCount * PART_BOX_INTS;
+      const { floats } = jobs.modelStage(1, length);
+      for (let k = 0; k < length; k++) floats[k] = measured[k] ?? 0;
+      boxes = jobs.modelCall(MODEL_BOXES, boxCount);
+    }
     const { table, built } = await this.tables(tables, placeable.partTransforms, jobs.jobs);
     const prebuilt: PrebuiltTables = {
       ...(built[volumes] ? { volumes: built[volumes] } : {}),
       ...(built[studs] ? { studs: built[studs] } : {}),
       ...(built[track] ? { track: built[track] } : {}),
+      ...(built[boxes] ? { boxes: built[boxes] } : {}),
     };
     this.prebuilt.keep(placeable.id, prebuilt);
     return table;
@@ -120,14 +129,14 @@ export class ModelTables implements IModelTables {
   }
 }
 
-export function inThreadModelTables(loader: ILayoutKernelLoader): ModelTableRunner {
-  let separate: Promise<LayoutKernel | null> | null = null;
+export function inThreadModelTables(layout: {
+  start(): Promise<{ readonly state: string }>;
+  modelTableLater(staged: StagedModelTable): Promise<Uint32Array>;
+}): ModelTableRunner {
   return {
     async modelTable(staged) {
-      separate ??= loader.separate();
-      const kernel = await separate;
-      if (kernel === null) throw new Error(NO_LAYOUT_MODULE);
-      return kernel.modelTable(staged);
+      await layout.start();
+      return layout.modelTableLater(staged);
     },
   };
 }
@@ -136,6 +145,7 @@ export interface PrebuiltTables {
   readonly volumes?: ModelJobResult;
   readonly studs?: ModelJobResult;
   readonly track?: ModelJobResult;
+  readonly boxes?: ModelJobResult;
 }
 
 export interface PrebuiltSource {

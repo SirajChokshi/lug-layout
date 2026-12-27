@@ -100,16 +100,24 @@
       "name": "my-flatbed-wagon",
       "origin": "generated",
       "file": "../import/test-data/my-flatbed-wagon.ldr",
-      "sha256": "8feecbb0e9369c2df181ee8ad353b3b94549f0888ea7acff90c6e88653fa38e0",
+      "sha256": "a1ec184eee13a2b60e786aa4f3c8278574bee51ab028c68008fbb19adfd9a297",
       "source": "a user's own wagon file written for tests (packages/import/test-data): a flatbed on a 4093b train base with two 4092a bogies, 2878c01 wheel holders and a 2920 coupling with a 73092 magnet at each end, carrying a plate deck, a crate and two bricks, built from official parts and placed by hand",
       "retrieved": "2026-12-03"
+    },
+    {
+      "name": "my-overhanging-wagon",
+      "origin": "generated",
+      "file": "../import/test-data/my-overhanging-wagon.ldr",
+      "sha256": "aea0d08a0f1c68272b041ac10dec21ed0902458b35ebdba6400bd8a829834d67",
+      "source": "a user's own wagon file written for tests (packages/import/test-data): the custom flatbed wagon with a stack on each side whose top plates overhang the deck and an arch hung under each overhang, built from official parts and placed by hand",
+      "retrieved": "2026-12-22"
     },
     {
       "name": "my-articulated-turntable-train",
       "origin": "generated",
       "file": "../import/test-data/my-articulated-turntable-train.ldr",
-      "sha256": "7ff04bfd6a33130b0d60e11f38de66b35e7ca42ff982fd695e8d4b9ac5381319",
-      "source": "a user's own train file written for tests (packages/import/test-data): three 4093b train bases on 3680c01 turntables over 3032 plates hung with 2878c01 wheel holders, the two inner trucks each shared by two bases, with a 2920 coupling and a 73092 magnet at each end, built from official parts and placed by hand",
+      "sha256": "6bf49d492e63ad5bdb8b4028eac5d2455b75c1f3100e56969bdb597c631e9189",
+      "source": "a user's own train file written for tests (packages/import/test-data): three 4093b train bases on 3680c01 turntables over 3032 plates hung with 2878c01 wheel holders, the two inner trucks each shared by two bases, with a 2920 coupling and a 73092 magnet seated on a 4022 buffer beam and a 3034 plate on top of each outer end, built from official parts and placed by hand",
       "retrieved": "2026-12-07"
     },
     {

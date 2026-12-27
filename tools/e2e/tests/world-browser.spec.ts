@@ -78,7 +78,7 @@ test("the Worlds list shows each saved world's picture, what it holds and when i
   await expect(trainRow.locator('[data-world-picture="drawn"]')).toBeVisible({ timeout: 60_000 });
   expect(await drawnPixels(cottageRow.locator("img"))).toBeGreaterThan(0);
   expect(await drawnPixels(trainRow.locator("img"))).toBeGreaterThan(0);
-  await expect(cottageRow.locator("[data-world-contents]")).toHaveText("2 placements");
+  await expect(cottageRow.locator("[data-world-contents]")).toHaveText("2 pieces");
   await expect(trainRow.locator("[data-world-contents]")).toHaveText(/32 track pieces/);
   await expect(cottageRow.locator("time")).toHaveText(/^Saved /);
 

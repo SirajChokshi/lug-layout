@@ -226,7 +226,7 @@ test("a dropped or imported model gets the keyboard cursor only when that same i
   await expect(page.locator(".tool-hud")).not.toContainText("hide the cursor");
 });
 
-test("the Draw track tool hands focus to the canvas when it starts from the keyboard", async ({
+test("the Draw track tool hands focus to the canvas when it starts from the keyboard, and T pressed again keeps it on", async ({
   page,
 }) => {
   const editor = await EditorPage.open(page);
@@ -246,6 +246,11 @@ test("the Draw track tool hands focus to the canvas when it starts from the keyb
   await page.keyboard.press("t");
   await expect(draw).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#layout")).toBeFocused();
+
+  await editor.press("t");
+  await expect(editor.root).toHaveAttribute("data-mode", "track");
+  await expect(draw).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".tool-hud")).toContainText("Drawing track");
 });
 
 const OFFICIAL_SETS = ["omr:10190-1", "omr:7936-1", "omr:10014-1"];

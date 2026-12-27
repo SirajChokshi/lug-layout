@@ -1,11 +1,13 @@
 import type { Change, Outcome, Subject } from "@brr/schema/outcome";
 import { CHANGE, SUBJECT } from "./outcome-codes.ts";
 import { builderName } from "./builder-name.ts";
+import { countedNoun, placedNoun, type CountNoun } from "./count-nouns.ts";
 import { reasonText } from "./reason-text.ts";
 
 export interface OutcomeAction {
   readonly name: string;
   readonly done: string;
+  readonly refused?: string;
   readonly object?: string;
   readonly held?: string;
 }
@@ -18,8 +20,9 @@ export interface OutcomeText {
   readonly detail: string | null;
 }
 
-const NOUNS: Readonly<Record<string, readonly [string, string]>> = {
-  [SUBJECT.placement]: ["model", "models"],
+const NOUNS: Readonly<Record<string, CountNoun>> = {
+  [SUBJECT.placement]: placedNoun(1, 0),
+  [SUBJECT.loosePart]: placedNoun(1, 1),
   [SUBJECT.part]: ["part", "parts"],
   [SUBJECT.trackPiece]: ["track piece", "track pieces"],
   [SUBJECT.train]: ["train", "trains"],
@@ -46,10 +49,20 @@ const CHANGE_PHRASES: Readonly<Record<string, string>> = {
   [CHANGE.loopClosed]: "closed the loop",
 };
 
-const OTHER_NOUN: readonly [string, string] = ["item", "items"];
+const PIN_NOUN: CountNoun = ["pin", "pins"];
+const OTHER_NOUN: CountNoun = ["item", "items"];
 
-function counted(count: number, [one, many]: readonly [string, string]): string {
-  return `${count.toLocaleString("en")} ${count === 1 ? one : many}`;
+function countedKinds(byKind: ReadonlyMap<string, number>): string {
+  const models = byKind.get(SUBJECT.placement) ?? 0;
+  const looseParts = byKind.get(SUBJECT.loosePart) ?? 0;
+  const placed = models + looseParts;
+  const phrases = [...byKind].flatMap(([kind, count]) =>
+    kind === SUBJECT.placement || kind === SUBJECT.loosePart
+      ? []
+      : [countedNoun(count, NOUNS[kind] ?? OTHER_NOUN)],
+  );
+  if (placed > 0) phrases.unshift(countedNoun(placed, placedNoun(placed, looseParts)));
+  return listed(phrases);
 }
 
 function listed(phrases: ReadonlyArray<string>): string {
@@ -62,7 +75,7 @@ export function subjectsText(subjects: ReadonlyArray<Subject>): string {
   if (only?.name !== undefined) return only.name;
   const byKind = new Map<string, number>();
   for (const { kind } of subjects) byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
-  return listed([...byKind].map(([kind, count]) => counted(count, NOUNS[kind] ?? OTHER_NOUN)));
+  return countedKinds(byKind);
 }
 
 interface ChangedSubjects {
@@ -93,6 +106,7 @@ function changedSubjects(changes: ReadonlyArray<Change>): ChangedSubjects {
         add(removed, change.subject);
         break;
       case "extension":
+        if (change.code === CHANGE.pinned) break;
         for (const subject of change.subjects) add(primary, subject);
         break;
       case "joined":
@@ -115,7 +129,7 @@ function skippedText(changes: ReadonlyArray<Change>): string {
     const kind = change.subject?.kind ?? "";
     byKind.set(kind, (byKind.get(kind) ?? 0) + change.count);
   }
-  return `skipped ${listed([...byKind].map(([kind, count]) => counted(count, NOUNS[kind] ?? OTHER_NOUN)))}`;
+  return `skipped ${countedKinds(byKind)}`;
 }
 
 function objectText(action: OutcomeAction, changes: ReadonlyArray<Change>): string {
@@ -128,7 +142,10 @@ function consequences(changes: ReadonlyArray<Change>): string[] {
   const phrases: string[] = [];
   for (const change of changes) {
     if (change.kind !== "extension") continue;
-    const phrase = CHANGE_PHRASES[change.code];
+    const phrase =
+      change.code === CHANGE.pinned
+        ? `joined with ${countedNoun(change.subjects.length, PIN_NOUN)}`
+        : CHANGE_PHRASES[change.code];
     if (phrase !== undefined && !phrases.includes(phrase)) phrases.push(phrase);
   }
   return phrases;
@@ -167,7 +184,7 @@ export function outcomeText(action: OutcomeAction, outcome: Outcome): OutcomeTex
         detail,
       };
     case "refused":
-      return { tone: "refused", headline: action.name, detail };
+      return { tone: "refused", headline: action.refused ?? action.name, detail };
     case "no-change":
       return { tone: "unchanged", headline: action.name, detail };
     default: {

@@ -35,10 +35,23 @@ export interface TableSeams {
   readonly slackLdu: number;
 }
 
-let seamEngine: RectsCrossSeam | null = null;
+export type BoundsMeetSeam = (seams: Float64Array, bounds: Float64Array, offset: number) => boolean;
 
-export function useSeamEngine(engine: RectsCrossSeam): void {
+let seamEngine: RectsCrossSeam | null = null;
+let boundsEngine: BoundsMeetSeam | null = null;
+
+export function useSeamEngine(engine: RectsCrossSeam, bounds: BoundsMeetSeam): void {
   seamEngine = engine;
+  boundsEngine = bounds;
+}
+
+export function engineBoundsMeetSeam(
+  seams: Float64Array,
+  bounds: Float64Array,
+  offset: number,
+): boolean {
+  if (boundsEngine === null) throw new Error("the layout module is not loaded");
+  return boundsEngine(seams, bounds, offset);
 }
 
 export function rectsCrossSeam(
@@ -212,4 +225,18 @@ export function tableSeams(
     });
   });
   return { edges: Float64Array.from(edges), pairs, sides, slackLdu: slackLdu > 0 ? slackLdu : 0 };
+}
+
+const movedBack = new WeakMap<Float64Array, Float64Array>();
+
+export function seamsMovedBack(seams: Float64Array, x: number, z: number): Float64Array {
+  const moved = movedBack.get(seams) ?? Float64Array.from(seams);
+  movedBack.set(seams, moved);
+  for (let seam = 0; seam < seams.length; seam += SEAM_FLOATS) {
+    const alongX = seams[seam + EDGE_AXIS] === ALONG_X;
+    moved[seam + EDGE_LINE] = (seams[seam + EDGE_LINE] ?? Number.NaN) - (alongX ? z : x);
+    moved[seam + EDGE_FROM] = (seams[seam + EDGE_FROM] ?? Number.NaN) - (alongX ? x : z);
+    moved[seam + EDGE_TO] = (seams[seam + EDGE_TO] ?? Number.NaN) - (alongX ? x : z);
+  }
+  return moved;
 }

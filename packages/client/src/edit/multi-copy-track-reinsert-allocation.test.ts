@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { allocatingStacks } from "./allocating-stacks.test-support.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { Editor } from "./editor.ts";
+import { sessionOf } from "../layout/layout-module.test-support.ts";
 
 const STUD_LDU = 20;
 const STRAIGHT_LDU = 16 * STUD_LDU;
@@ -29,7 +30,7 @@ function mySpur(): ReadonlyArray<string> {
 it(
   "withdraws three dragged copies of a user's own track spur from the editor's placement search and settles them back, as the track world does whenever it syncs mid-drag, every copy reinserted and the track network answering as placed, building nothing in either generation per cycle once its windows read steady and hold, with inlining off",
   async () => {
-    const { editor, backend } = await startAimedEditor();
+    const { editor, backend, container } = await startAimedEditor();
     if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     expect(editor.snapshot().engine.layout.state).toBe("loaded");
     const spur = await importUsersBricks(editor, MY_SPUR, mySpur());
@@ -45,9 +46,8 @@ it(
     editor.selectDragMove(0, 0);
     const held = editor["gesture"];
     if (held?.kind !== "move") throw new Error("my three spurs aren't held");
-    const search = editor["search"];
-    const finder = editor["trackEnds"];
-    const network = editor["trackEnds"]["network"];
+    const search = sessionOf(container).search;
+    const { trackEnds: finder, network } = search;
     const withheld = editor["heldSearchIds"](held.exempt);
     const withdrawAndSettle = (): void => {
       search.withdrawn(withheld, nothing);
