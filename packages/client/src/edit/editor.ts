@@ -1046,6 +1046,7 @@ export type GestureView =
       readonly kind: "move" | "paste";
       readonly dx: number;
       readonly dz: number;
+      readonly aim?: LatticeCell & { readonly rot: number };
       readonly refusal: string | null;
       readonly cause: Reason | null;
       readonly opensJoins: number;
@@ -16154,7 +16155,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(() => {
       const cell = this.state.keyboardCursor;
       if (cell === null) return;
-      this.clickWith(
+      this.clickKeepingGesture(
         () => this.cellHit(cell.x, cell.z),
         () => this.pickBelow(cell.x, cell.z),
         eventTimeMs,
@@ -17123,14 +17124,22 @@ export class Editor implements IEditor, IEditedWorld {
   };
 
   private clickAt(ndcX: number, ndcY: number, eventTimeMs: number): void {
+    this.clickKeepingGesture(
+      () => this.groundHit(ndcX, ndcY),
+      () => this.pickAt(ndcX, ndcY, true),
+      eventTimeMs,
+    );
+  }
+
+  private clickKeepingGesture(
+    hit: () => boolean,
+    pick: () => SelectionMember | null,
+    eventTimeMs: number,
+  ): void {
     const gesture = this.gesture;
     const shown = this.shownEdits;
     try {
-      this.clickWith(
-        () => this.groundHit(ndcX, ndcY),
-        () => this.pickAt(ndcX, ndcY, true),
-        eventTimeMs,
-      );
+      this.clickWith(hit, pick, eventTimeMs);
     } catch (error) {
       this.keepGestureForRetry(error, gesture, shown);
       throw error;
@@ -25750,6 +25759,9 @@ export class Editor implements IEditor, IEditedWorld {
       ...(carried > 0 && { riders: carried }),
       trains: held.trains.length + held.copiedTrains.length,
       ...this.heldShift(held, placement, cursor),
+      ...(held.kind === "paste" &&
+        placement !== null &&
+        this.heldJudged() && { aim: { x: this.hoverX, z: this.hoverZ, rot: held.frame.rot } }),
       refusal: placement?.refusal?.reason ?? null,
       cause: placement?.refusal?.cause ?? null,
       opensJoins: placement === null ? 0 : this.opensJoins(held, placement),
@@ -25760,6 +25772,11 @@ export class Editor implements IEditor, IEditedWorld {
       leaves: placement === null ? NO_LEFT_JOINS : this.leftJoins(held, placement),
       plan: placement === null ? NO_HELD_PLAN_HINTS : this.groupPlanHints(held, placement),
     };
+  }
+
+  private heldJudged(): boolean {
+    if (this.deferredWork.has("aim")) return false;
+    return this.queried === null || !this.query.unpublished;
   }
 
   private groupPlacementView(

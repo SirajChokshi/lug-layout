@@ -283,6 +283,7 @@ const HELD_PART_KEYS: ReadonlySet<CommandId> = new Set<CommandId>([
   "rotate-back",
   "pick-slot",
   "draw-track",
+  "paste",
 ]);
 
 export function drivesHeldPart(id: CommandId): boolean {
@@ -1597,9 +1598,14 @@ export function holdsPart(snapshot: EditorSnapshot): boolean {
   return snapshot.mode === "place" || (snapshot.mode === "track" && snapshot.track?.held != null);
 }
 
+export function aimsAtCursor({ gesture, mode }: EditorSnapshot): boolean {
+  if (gesture !== null) return gesture.kind === "paste";
+  return mode === "place" || mode === "track";
+}
+
 function keyboardCursorApplies(snapshot: EditorSnapshot): boolean {
+  if (aimsAtCursor(snapshot)) return !snapshot.readOnly;
   if (snapshot.gesture !== null) return false;
-  if (snapshot.mode === "place" || snapshot.mode === "track") return !snapshot.readOnly;
   return snapshot.mode === "select" && snapshot.selection?.movable !== true;
 }
 
@@ -1609,17 +1615,19 @@ function keyboardCursorCommits(snapshot: EditorSnapshot): boolean {
 }
 
 function keyboardCursorBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.gesture !== null) return refused(REASON.dragging);
-  if (snapshot.mode === "place" || snapshot.mode === "track") {
+  if (aimsAtCursor(snapshot)) {
     return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
   }
+  if (snapshot.gesture !== null) return refused(REASON.dragging);
   return keyboardCursorApplies(snapshot) ? null : refused(REASON.notSelecting);
 }
 
 function cursorCommitBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   const blocked = keyboardCursorBlocker(snapshot);
   if (blocked !== null) return blocked;
-  if (snapshot.keyboardCursor === null) return nothingToDo(REASON.noHover);
+  if (snapshot.keyboardCursor === null) {
+    return snapshot.gesture === null ? nothingToDo(REASON.noHover) : null;
+  }
   return keyboardCursorCommits(snapshot) ? null : nothingToDo(REASON.noHeldTrack);
 }
 
@@ -2002,9 +2010,12 @@ export function runEditorAction(
     case "copy":
       editor.copySelection();
       return;
-    case "paste":
+    case "paste": {
+      const cursor = editor.snapshot().keyboardCursor;
+      if (cursor !== null && !camera.showsGround(cursor.x, cursor.z)) editor.releaseKeyboard();
       editor.pasteClipboard();
       return;
+    }
     case "group":
       editor.groupSelection(eventTimeMs);
       return;
@@ -2028,7 +2039,8 @@ export function runEditorAction(
       moveCursor(editor, camera, id);
       return;
     case "cursor-commit":
-      editor.commitKeyboard(eventTimeMs);
+      if (editor.snapshot().keyboardCursor === null) showKeyboardCursor(editor, camera);
+      else editor.commitKeyboard(eventTimeMs);
       return;
     case "select-next":
       editor.selectNext(1);

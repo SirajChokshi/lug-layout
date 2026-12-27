@@ -8,6 +8,7 @@ import {
 } from "../camera/two-finger-touch.ts";
 import type { PlacementKey } from "@brr/domain";
 import {
+  aimsAtCursor,
   closesOverlay,
   commandBlocker,
   commandEnabled,
@@ -423,15 +424,22 @@ export class InputController implements IInputController {
     if (!(match.id === "draw-track" && this.editor.snapshot().mode === "track")) {
       this.runMatch(match, press.timeStampMs);
     }
+    if (match.id === "paste") this.aimPaste();
     if (
       drivesHeldPart(match.id) &&
       focus.kind === "control" &&
       !focus.inDialog &&
-      (holdsPart(this.editor.snapshot()) || this.editor.snapshot().mode === "track")
+      aimsAtCursor(this.editor.snapshot())
     ) {
       return "editor-layout";
     }
     return "editor";
+  }
+
+  private aimPaste(): void {
+    const snapshot = this.editor.snapshot();
+    if (!aimsAtCursor(snapshot) || snapshot.hover !== null) return;
+    showKeyboardCursor(this.editor, this.camera);
   }
 
   private editorTakes(focus: KeyFocus, key: string): boolean {
