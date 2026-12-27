@@ -3,7 +3,9 @@ import {
   LAID_TRACK_OWNER,
   LAYOUT_ASK,
   LAYOUT_BATCH,
+  LAYOUT_EDIT,
   LAYOUT_PROTOCOL,
+  LayoutWords,
   type KernelZetaPose,
   type LayoutAskOp,
   type LayoutReply,
@@ -35,6 +37,7 @@ import type { ILaidTrack } from "./layout-track-network.ts";
 const AT_ORIGIN: KernelZetaPose = { position: [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n], heading: 0 };
 const TURNED_AWAY: KernelZetaPose = { position: [16n, 0n, 0n, 0n, 3n, 0n, 0n, 0n], heading: 9 };
 const STRAIGHT_STUDS = 1;
+const TALL_LDU = 640;
 const LONG_QUESTION_ENDS = 120;
 const LONG_ANSWER_WORDS = 1024;
 const RESTART_TRIES = 100;
@@ -47,6 +50,7 @@ const QUESTIONS_AT_ONCE = 5000;
 const JOBS_IN_TURN = 20;
 const TURNS_EACH = 6;
 const HOVERED_SPOT = 7;
+const HOVERED_AT = 2;
 const SPOTS_HOVERED = 200;
 const HOVER_SWEEPS = 20;
 const NO_DRIVE = { until: () => undefined };
@@ -687,6 +691,167 @@ it.each([
     });
   },
 );
+
+const orNever = <T>(answer: Promise<T>): Promise<T | "never"> =>
+  Promise.race([
+    answer,
+    new Promise<"never">((resolve) => setTimeout(() => resolve("never"), 2_000)),
+  ]);
+
+function editsIn(words: Float64Array, count: number): number[][] {
+  const edits: number[][] = [];
+  for (let at = 0; at < count;) {
+    const asking = words[at] === LAYOUT_BATCH.ask;
+    const head = asking ? 4 : 3;
+    const end = at + head + (words[at + head - 1] ?? 0);
+    if (!asking) edits.push([words[at + 1] ?? 0, ...words.slice(at + head, end)]);
+    at = end;
+  }
+  return edits;
+}
+
+function stoppedAtEveryWord(write: () => void): number {
+  const { push, copy } = LayoutWords.prototype;
+  let left = 0;
+  const step = () => {
+    left--;
+    if (left === 0) throw new RangeError("the call stack is full");
+  };
+  const spies = [
+    vi.spyOn(LayoutWords.prototype, "push").mockImplementation(function (this: LayoutWords, ...a) {
+      step();
+      push.apply(this, a);
+    }),
+    vi.spyOn(LayoutWords.prototype, "copy").mockImplementation(function (this: LayoutWords, ...a) {
+      step();
+      copy.apply(this, a);
+    }),
+  ];
+  try {
+    for (let stops = 0; ; stops++) {
+      left = stops + 1;
+      try {
+        write();
+      } catch (error) {
+        if (!isLayoutPending(error) && left > 0) throw error;
+      }
+      if (left > 0) return stops;
+    }
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+}
+
+async function linkSpiedOn() {
+  const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
+  const edits: number[][] = [];
+  let started = 0;
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      engine: await layoutEngine(),
+      startLayoutWorker: () => {
+        started++;
+        const port = worker.start();
+        return {
+          ...port,
+          postMessage: (message, transfer) => {
+            const { body } = message as { readonly body: LayoutRequest | LayoutWorkerStart };
+            if (body.kind === "batch") edits.push(...editsIn(body.words, body.count));
+            port.postMessage(message, transfer);
+          },
+        };
+      },
+      layoutDrive: worker.drive,
+    }),
+  );
+  await container.get(LAYOUT_MODULE).install();
+  const laid = container.get(LAID_TRACK);
+  const link = container.get(LAYOUT_LINK);
+  const fit = (studs: number) => laid.trackFitMiss(AT_ORIGIN, TURNED_AWAY, studs);
+  expect(() => fit(0)).toThrow(LAYOUT_PENDING);
+  await link.idle();
+  edits.length = 0;
+  return { link, fit, edits, starts: () => started };
+}
+
+it("asks a question again when writing it stopped halfway, wherever it stopped", async () => {
+  const { link, fit, starts } = await linkSpiedOn();
+  let asked = 0;
+  const stops = stoppedAtEveryWord(() => fit(++asked));
+  const answered = await orNever(
+    link.settle(() => Array.from({ length: asked }, (_, k) => fit(k + 1)).length),
+  );
+
+  expect({ stopped: stops > 4, answered, starts: starts() }).toEqual({
+    stopped: true,
+    answered: asked,
+    starts: 1,
+  });
+});
+
+it("tells the layout worker every change once and in order when writing stopped halfway, wherever it stopped", async () => {
+  const { link, fit, edits, starts } = await linkSpiedOn();
+  const told: number[] = [];
+  let owner = 0;
+  const stops = stoppedAtEveryWord(() => {
+    owner++;
+    const words = link.editWords();
+    words.push(owner);
+    words.push(TALL_LDU);
+    link.edit(LAYOUT_EDIT.ownerTop);
+    told.push(owner);
+  });
+  const answered = await orNever(link.settle(() => fit(1)));
+
+  expect({ stopped: stops > 4, edits, answered: answered !== "never", starts: starts() }).toEqual({
+    stopped: true,
+    edits: told.map((raised) => [LAYOUT_EDIT.ownerTop, raised, TALL_LDU]),
+    answered: true,
+    starts: 1,
+  });
+});
+
+it("sends a change whose writing stopped halfway even when nothing else is asked", async () => {
+  const { link, edits } = await linkSpiedOn();
+  const words = link.editWords();
+  words.push(1);
+  words.push(TALL_LDU);
+  const stopped = vi.spyOn(LayoutWords.prototype, "copy").mockImplementation(() => {
+    throw new RangeError("the call stack is full");
+  });
+  link.edit(LAYOUT_EDIT.ownerTop);
+  stopped.mockRestore();
+  link.flush();
+
+  expect(edits).toEqual([[LAYOUT_EDIT.ownerTop, 1, TALL_LDU]]);
+});
+
+it("asks a hover again when writing it stopped halfway, wherever it stopped", async () => {
+  const { link, pointAt } = await linkHovering((args) => [
+    1,
+    0,
+    HOVER_FOLLOW.none,
+    LAYOUT_ASK.accepts,
+    HOVERED_AT + 1,
+    0,
+    1,
+    args[HOVERED_AT] ?? 0,
+  ]);
+  pointAt(HOVERED_SPOT);
+  const stops = stoppedAtEveryWord(() =>
+    link.hover({ model: -1, volumes: -1, baseTop: 0, flags: 0, turnWalk: 0 }),
+  );
+  const waited = await orNever(link.idle());
+
+  expect({ stopped: stops > 4, waited, spot: link.ask(LAYOUT_ASK.accepts).next() }).toEqual({
+    stopped: true,
+    waited: undefined,
+    spot: HOVERED_SPOT,
+  });
+});
 
 it("wakes whoever waits for the layout worker to go idle once the pins it opened have arrived", async () => {
   const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
