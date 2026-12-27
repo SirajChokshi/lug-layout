@@ -762,6 +762,7 @@ fn embedded_original(model: &Model, text: &str) -> Result<Embedded, String> {
 fn classify(model: &Model, sections: Vec<Section>) -> Embedded {
     let own: HashSet<String> = sections
         .iter()
+        .filter(|section| !section.unnamed)
         .map(|section| normalize_file_name(&section.name))
         .collect();
     let outside = sections
@@ -782,6 +783,7 @@ fn custom_closure(source: &str, fallback: &str, roots: &[String]) -> Vec<Section
     let by_name: HashMap<String, usize> = sections
         .iter()
         .enumerate()
+        .filter(|(_, section)| !section.unnamed)
         .map(|(index, section)| (normalize_file_name(&section.name), index))
         .collect();
     let mut kept: Vec<usize> = Vec::new();
@@ -846,13 +848,13 @@ fn embedded_drawn(
     let mut sections = vec![Section {
         name,
         lines,
-        unnamed: false,
+        unnamed: true,
     }];
     sections.extend(carried);
     Ok(classify(model, sections))
 }
 
-fn renamed_line(line: &str, own: &str, renames: &HashMap<String, String>) -> String {
+fn renamed_line(line: &str, own: &str, claimed: &str, renames: &HashMap<String, String>) -> String {
     if let Some(reference) = line_reference(line) {
         return renames
             .get(&reference)
@@ -860,10 +862,8 @@ fn renamed_line(line: &str, own: &str, renames: &HashMap<String, String>) -> Str
             .unwrap_or_else(|| line.to_owned());
     }
     if let Some(named) = name_meta_value(line) {
-        if normalize_file_name(&named) == own {
-            if let Some(renamed) = renames.get(own) {
-                return format!("0 Name: {renamed}");
-            }
+        if own != claimed && normalize_file_name(&named) == normalize_file_name(own) {
+            return format!("0 Name: {claimed}");
         }
     }
     line.to_owned()
@@ -1217,6 +1217,9 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
             .collect::<Vec<_>>();
         let mut renames: HashMap<String, String> = HashMap::new();
         for (section, claimed) in model.sections.iter().zip(&claimed) {
+            if section.unnamed {
+                continue;
+            }
             let name = normalize_file_name(&section.name);
             if section.name == *claimed {
                 renames.remove(&name);
@@ -1229,13 +1232,12 @@ pub fn write_layout(layout: &LayoutFile, library: &[String]) -> Result<String, S
             claimed.first().cloned().unwrap_or_default(),
         );
         for (section, name) in model.sections.iter().zip(&claimed) {
-            let own = normalize_file_name(&section.name);
             model_lines.push(format!("0 FILE {name}"));
             model_lines.extend(
                 section
                     .lines
                     .iter()
-                    .map(|line| renamed_line(line, &own, &renames)),
+                    .map(|line| renamed_line(line, &section.name, name, &renames)),
             );
         }
     }
@@ -1431,6 +1433,18 @@ mod tests {
             ]);
             assert_reopens(vec![(original("shed.ldr", &shed), &shed)]);
         }
+    }
+
+    #[test]
+    fn a_file_named_like_a_part_it_places_does_not_place_itself() {
+        let shed =
+            format!("0 My shed\n0 Name: shed.ldr\n{BRICK}\n1 1 0 0 0 1 0 0 0 1 0 0 0 1 shed.ldr\n");
+        assert_reopens(vec![
+            (original("shed.ldr", &shed), &shed),
+            (cut_from("Shed.ldr", &shed), &shed),
+        ]);
+        let brick = format!("0 My brick\n{BRICK}\n");
+        assert_reopens(vec![(original("3001.dat", &brick), &brick)]);
     }
 
     #[test]
