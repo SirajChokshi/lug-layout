@@ -273,7 +273,6 @@ it.each(["cancel", "select-tool", "measure", "undo", "redo"] as const)(
     s.editor.selectAll();
     await s.settled();
     const initial = poses(s.editor);
-    const history = s.editor.snapshot().history;
     s.hold();
     s.editor.moveSelectionBy(1, 0, 0);
     s.editor.pasteClipboard();
@@ -282,7 +281,12 @@ it.each(["cancel", "select-tool", "measure", "undo", "redo"] as const)(
     s.release();
     await s.settled();
     expect(poses(s.editor)).toEqual(initial.map(([x, z, rot]) => [(x ?? 0) + 1, z, rot]));
-    expect(s.editor.snapshot().history.redo).toEqual(history.redo);
+    s.editor.chooseItem(null);
+    s.editor.cancelGesture();
+    await s.settled();
+    s.editor.undo(0);
+    await s.settled();
+    expect(poses(s.editor)).toEqual(initial);
   },
   120_000,
 );
