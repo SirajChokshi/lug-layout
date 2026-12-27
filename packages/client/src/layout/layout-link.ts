@@ -77,6 +77,7 @@ import {
   type BuiltRoadSurface,
   type RoadParts,
 } from "@brr/domain";
+import { LINK_SILENCE_LIMIT_MS } from "@brr/catalog/link-silence-limit";
 import { LAYOUT_RPC_PROTOCOL, RpcEndpoint, type LayoutWorkerStart, type RpcPort } from "@brr/rpc";
 import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
@@ -573,6 +574,9 @@ export type LayoutWorkerFactory = () => RpcPort;
 const NO_BUDGET = -1;
 const HOVER_PLAN_WORDS = 10;
 const SILENT_WORKER_MS = 15_000;
+const SCRIPT_TRIES = 4;
+export const LAYOUT_SCRIPT_UNLOADED = "the layout worker's script didn't load";
+export const LAYOUT_WORKER_SILENT = "the layout worker never answered";
 const BATCH_WORDS = 256;
 const MAX_SPARE_BATCHES = 32;
 const NO_HOVER = new Float64Array(0);
@@ -1149,24 +1153,19 @@ export class LayoutLink {
         return this.current;
       }
       this.module = module;
-      const reply = await new Promise<LayoutReply>((resolve) => {
-        this.settleStart = resolve;
-        this.open().post({ kind: "start", module });
-      });
-      if (reply.kind === "ready") {
-        this.useWorkerSeams();
-        this.kinds = reply.kinds;
-        this.lattices = reply.lattices;
-      }
+      const reply = await new Promise<LayoutReply>((resolve) => this.askToStart(module, resolve));
+      if (reply.kind !== "ready") return this.current;
+      this.scriptFailures = 0;
+      this.useWorkerSeams();
+      this.kinds = reply.kinds;
+      this.lattices = reply.lattices;
       this.current =
-        reply.kind === "ready"
-          ? reply.protocol === LAYOUT_PROTOCOL
-            ? { state: "loaded", protocol: reply.protocol, plugins: reply.plugins }
-            : {
-                state: "failed",
-                reason: `the layout worker speaks protocol ${reply.protocol}, not ${LAYOUT_PROTOCOL}`,
-              }
-          : { state: "failed", reason: reply.kind === "failed" ? reply.reason : reply.kind };
+        reply.protocol === LAYOUT_PROTOCOL
+          ? { state: "loaded", protocol: reply.protocol, plugins: reply.plugins }
+          : {
+              state: "failed",
+              reason: `the layout worker speaks protocol ${reply.protocol}, not ${LAYOUT_PROTOCOL}`,
+            };
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       this.current =
@@ -1175,6 +1174,35 @@ export class LayoutLink {
           : { state: "failed", reason };
     }
     return this.current;
+  }
+
+  private startTimer: ReturnType<typeof setTimeout> | null = null;
+  private scriptFailures = 0;
+
+  private askToStart(module: WebAssembly.Module, settle: (reply: LayoutReply) => void): void {
+    this.settleStart = settle;
+    this.open().post({ kind: "start", module });
+    if (!this.watched || this.settleStart === null) return;
+    this.startTimer = setTimeout(
+      () => this.workerFailed(LAYOUT_WORKER_SILENT),
+      LINK_SILENCE_LIMIT_MS,
+    );
+  }
+
+  private startSettled(): ((reply: LayoutReply) => void) | null {
+    if (this.startTimer !== null) clearTimeout(this.startTimer);
+    this.startTimer = null;
+    const settle = this.settleStart;
+    this.settleStart = null;
+    return settle;
+  }
+
+  private worthStartingAgain(reason: string): boolean {
+    if (reason === LAYOUT_WORKER_SILENT) return true;
+    if (reason !== LAYOUT_SCRIPT_UNLOADED) return false;
+    if (globalThis.navigator?.onLine === false) return true;
+    this.scriptFailures++;
+    return this.scriptFailures < SCRIPT_TRIES;
   }
 
   private port: RpcPort | null = null;
@@ -1248,14 +1276,13 @@ export class LayoutLink {
     this.endpoint = null;
     this.workerEpoch++;
     const failed: LayoutReply = { kind: "failed", reason };
-    const settle = this.settleStart;
-    this.settleStart = null;
+    const settle = this.startSettled();
     this.owedReplies = 0;
     this.backgroundJobs.clear();
     this.heldPosts.length = 0;
     this.holding = false;
     if (settle) {
-      this.current = { state: "failed", reason };
+      this.current = { state: this.worthStartingAgain(reason) ? "unreachable" : "failed", reason };
       this.batchWords.reset();
       this.abandonCoverage();
       this.rejectWaiters(reason);
@@ -1297,7 +1324,7 @@ export class LayoutLink {
   private restart(module: WebAssembly.Module, reason: string): void {
     this.recovering = true;
     this.current = { state: "loading" };
-    this.settleStart = (reply) => {
+    this.askToStart(module, (reply) => {
       this.recovering = false;
       if (reply.kind !== "ready") {
         const stopped = reply.kind === "failed" ? reply.reason : reason;
@@ -1369,8 +1396,7 @@ export class LayoutLink {
       this.flush();
       this.coverage.settle();
       this.arriveNow();
-    };
-    this.open().post({ kind: "start", module });
+    });
   }
 
   private forgetAnswers(): void {
@@ -1420,9 +1446,7 @@ export class LayoutLink {
       case "alive":
         return;
       case "ready": {
-        const settle = this.settleStart;
-        this.settleStart = null;
-        if (settle) settle(reply);
+        this.startSettled()?.(reply);
         return;
       }
       case "failed":

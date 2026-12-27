@@ -204,6 +204,10 @@ export interface ImportWorkerBundleParts {
   readonly partIds: ReadonlyArray<string>;
 }
 
+export interface ImportWorkerStarted {
+  readonly kind: "started";
+}
+
 export interface ImportWorkerProgress {
   readonly kind: "progress";
   readonly ticket: number;

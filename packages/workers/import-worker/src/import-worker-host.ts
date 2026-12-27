@@ -12,6 +12,7 @@ import {
   type ImportWorkerPlaced,
   type ImportWorkerBundleParts,
   type ImportWorkerProgress,
+  type ImportWorkerStarted,
   type ImportWorkerRequest,
   type ImportProgressListener,
   type ImportWorkerResponse,
@@ -81,6 +82,7 @@ export class ImportWorkerHost {
     | ImportWorkerResponse
     | ImportWorkerPlaced
     | ImportWorkerProgress
+    | ImportWorkerStarted
     | ImportWorkerBundleParts
     | ModelTableResponse,
     | ImportWorkerRequest
@@ -271,6 +273,7 @@ export class ImportWorkerHost {
         }
       }
     });
+    this.endpoint.post({ kind: "started" });
   }
 
   private replyModelTable(id: number, { staged }: ModelTableRequest): void {

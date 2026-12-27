@@ -4,6 +4,7 @@ import {
   BOM_SERVICE,
   CREDITS,
   LAYOUT_MOVE,
+  LAYOUT_SCRIPT_UNLOADED,
   EDITOR,
   EDITOR_CAMERA,
   EVENT_DETAILS,
@@ -72,7 +73,7 @@ const startLayoutWorker = (): Worker & { onFailure(listener: (reason: string) =>
   worker.onFailure = (listener) => {
     worker.addEventListener("error", (event) => {
       event.preventDefault();
-      listener(event.message || "the layout worker's script didn't load");
+      listener(event.message || LAYOUT_SCRIPT_UNLOADED);
     });
     worker.addEventListener("messageerror", () =>
       listener("the layout worker sent an unreadable message"),
