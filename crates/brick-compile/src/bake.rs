@@ -830,6 +830,16 @@ impl<'a, L: Library> ModelBaker<'a, L> {
         faces: &[&[PartFace]],
         rails: &[RailHeadBand],
     ) -> Result<(Vec<Vehicle>, Option<String>), VehiclesError> {
+        self.read_running(drawn, faces, rails, None)
+    }
+
+    pub fn read_running(
+        &mut self,
+        drawn: &[ModelInstance],
+        faces: &[&[PartFace]],
+        rails: &[RailHeadBand],
+        saved: Option<&mut Option<(Vec<Vehicle>, Option<String>)>>,
+    ) -> Result<(Vec<Vehicle>, Option<String>), VehiclesError> {
         let slots = self.slots(drawn)?;
         let mut stud_solids: HashMap<&str, PartSolid> = HashMap::new();
         for name in &self.options.stud_primitives {
@@ -865,14 +875,20 @@ impl<'a, L: Library> ModelBaker<'a, L> {
             stud_primitives: &self.options.stud_primitives,
         };
         let known = self.records.map(known_parts).unwrap_or_default();
-        Ok(detect_vehicles(
-            self.library,
-            drawn,
-            faces,
-            &placed,
-            gear,
-            known,
-        )?)
+        let retry = saved.as_ref().map(|_| known.clone());
+        let strict = detect_vehicles(self.library, drawn, faces, &placed, gear, known);
+        if let (Some(saved), Some(retry)) = (saved, retry) {
+            *saved = crate::vehicle::detect_saved_vehicles(
+                self.library,
+                drawn,
+                faces,
+                &placed,
+                gear,
+                retry,
+                &strict,
+            );
+        }
+        Ok(strict?)
     }
 
     pub fn glyph(

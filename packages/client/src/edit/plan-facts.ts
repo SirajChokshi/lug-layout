@@ -48,7 +48,7 @@ import {
   SUPPORT_NOT_HELD,
   type RoadJoinReport,
   sameMeetings,
-  type TableCellCovered,
+  type TableCover,
   TRACK_SEGMENT,
 } from "@brr/domain";
 import { IDENTIFICATION_ACCEPTED_DEVIATION_LDU, SIXTEENTHS_PER_LDU } from "@brr/math";
@@ -72,7 +72,7 @@ export type TrackOverlap =
 
 export interface PlanTrackFacts {
   overlapOf(model: PlacedModel, mated: ReadonlySet<PlacedModel>): TrackOverlap | null;
-  tableCovered(model: PlacedModel): TableCellCovered;
+  tableCovered(model: PlacedModel): TableCover | null;
 }
 
 function trackSegment(overlap: TrackOverlap): number {
@@ -187,6 +187,10 @@ export class PlanFacts {
   private readonly owed = new Set<PlacedModel>();
   private readonly uncheckedNeighbours = new Set<PlacedModel>();
   private readonly standing = new Map<number, boolean>();
+  private readonly lastStood = new WeakMap<PlacedModel, boolean>();
+  private readonly standingChanged: PlacedModel[] = [];
+  private standingA = 0;
+  private standingB = 0;
   private readonly region = new Float64Array(REGION_FLOATS);
   private readonly matedPairs = new Map<number, Map<number, boolean>>();
   private readonly pairedIds = new Map<number, number>();
@@ -246,6 +250,7 @@ export class PlanFacts {
   }
 
   noteWorld(models: ReadonlyArray<PlacedModel>): void {
+    this.standing.clear();
     this.onTrack.clear();
     this.overTrack.clear();
     this.dirty.clear();
@@ -257,6 +262,7 @@ export class PlanFacts {
     this.fresh.clear();
     this.rewritten.clear();
     this.uncheckedNeighbours.clear();
+    this.standingChanged.length = 0;
     this.unsupportedIds.clear();
     this.heldByUnheldIds.clear();
     this.supportNodes.clear();
@@ -285,6 +291,7 @@ export class PlanFacts {
   }
 
   noteRemoved(models: ReadonlyArray<PlacedModel>): void {
+    this.standing.clear();
     for (const model of models) {
       this.forgetSupport(model);
       this.onTrack.delete(model);
@@ -316,6 +323,7 @@ export class PlanFacts {
   }
 
   noteTrackLaid(box: WorldBox): void {
+    this.standing.clear();
     this.placed.touching(box, this.near);
     for (const other of this.near) {
       this.nearby.add(other);
@@ -324,6 +332,7 @@ export class PlanFacts {
   }
 
   noteTrackChanged(): void {
+    this.standing.clear();
     for (const model of this.onTrack) this.dirty.add(model);
     for (const model of this.overTrack) {
       this.dirty.add(model);
@@ -341,6 +350,8 @@ export class PlanFacts {
       this.forgetPairs(from);
       to.facts.set(from.facts);
       to.meetings = from.meetings;
+      const stood = this.lastStood.get(from);
+      if (stood !== undefined) this.lastStood.set(to, stood);
       if (this.onTrack.delete(from)) this.onTrack.add(to);
       if (this.overTrack.delete(from)) this.overTrack.add(to);
       this.dirty.add(to);
@@ -393,7 +404,7 @@ export class PlanFacts {
 
   flush(out: PlacedModel[]): number {
     out.length = 0;
-    this.standing.clear();
+    this.keepStanding();
     this.trackBridges.forget();
     for (const model of this.uncheckedNeighbours) {
       if (this.placed.contains(model)) this.recheckNeighboursOf(model);
@@ -432,7 +443,16 @@ export class PlanFacts {
     this.removedIds.clear();
     this.fresh.clear();
     this.rewritten.clear();
+    if (this.owed.size === 0) this.standing.clear();
     return out.length;
+  }
+
+  private keepStanding(): void {
+    const { generation, generationB } = this.layout;
+    if (generation === this.standingA && generationB === this.standingB) return;
+    this.standing.clear();
+    this.standingA = generation;
+    this.standingB = generationB;
   }
 
   get owes(): boolean {
@@ -645,6 +665,9 @@ export class PlanFacts {
     if (standing.coveredSeen) this.overTrack.add(model);
     else this.overTrack.delete(model);
     this.standing.set(id, stands);
+    const before = this.lastStood.get(model);
+    if (before !== stands) this.lastStood.set(model, stands);
+    if (before === !stands) this.standingChanged.push(model);
     return stands;
   }
 
@@ -686,6 +709,8 @@ export class PlanFacts {
       this.queuedHeld.push(model);
     }
     this.writeHeldAll();
+    for (const model of this.standingChanged) this.noteTouching(model.box);
+    this.standingChanged.length = 0;
   }
 
   private writeHeldAll(): void {

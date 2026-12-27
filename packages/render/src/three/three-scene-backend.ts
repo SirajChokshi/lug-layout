@@ -5550,6 +5550,14 @@ export class ThreeSceneBackend implements ISceneBackend, IShowcaseRenderer {
     );
   }
 
+  deferredRenderPending(): boolean {
+    return (
+      !this.eyeInOriginChunk() ||
+      this.vehicleMerging.nextAt !== NO_MERGE_WANTED ||
+      (!this.meshesWait() && this.chunkMerging.nextAt !== NO_MERGE_WANTED)
+    );
+  }
+
   async waitForGpu(): Promise<void> {
     const renderer = this.renderer;
     if (!renderer) return;

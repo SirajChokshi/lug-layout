@@ -1,0 +1,182 @@
+{
+  "reply": {
+    "blobs": {
+      "bogieInstances": [30516,24],
+      "columnBottom": [7060,1392],
+      "columnTop": [8452,1392],
+      "flat": [7060,0],
+      "footingCell": [9844,0],
+      "footingInstance": [9844,0],
+      "footprint": [7060,0],
+      "partAims": [30484,0],
+      "partBoxes": [14996,15456],
+      "partCell": [9844,2576],
+      "partInstance": [12420,2576],
+      "partSurfaceIndices": [30452,0],
+      "partSurfaceInstanceMatrix": [30484,0],
+      "partSurfaceInstanceMesh": [30452,32],
+      "partSurfaceMeshes": [30452,0],
+      "partSurfaceVertices": [30452,0],
+      "unenclosed": [7060,0],
+      "vehicleBody": [30512,4],
+      "visibleBits": [30484,28]
+    },
+    "cover": {
+      "cells": {"bottomY":-8.0,"fieldStuds":null,"origin":[-290.0,-60.0],"size":[116,6]},
+      "coveredStuds": 0,
+      "keptOpenBelow": 8,
+      "studs": 224
+    },
+    "glyph": [0,7060],
+    "instances": 8,
+    "lattice": {
+      "aabb": {"max":[2030.0,81.0,60.0],"min":[-280.0,-8.0,-60.0]},
+      "phase": [0,10],
+      "phaseLayerAgreeing": 20,
+      "phaseLayerStuds": 20,
+      "phaseLayerY": 39.0
+    },
+    "phases": {"compileMs":0.0,"coverMs":0.0,"decodeMs":0.0,"latticeMs":0.0,"vehiclesMs":0.0},
+    "recordedParts": 0,
+    "resumedParts": 0,
+    "savedVehicleIssue": "a car in it won't run on the rails: a body in it stands on 1 wheelset or bogie pivot, but a body needs two apart along it to stay on the rails",
+    "savedVehicles": [
+      {
+        "body": [0,1],
+        "bogies": [
+          {"axles":[[80.0,21.0,0.0],[200.0,21.0,0.0]],"instances":[0,3],"pivot":[140.0,71.0,0.0]},
+          {"axles":[[-200.0,21.0,0.0],[-80.0,21.0,0.0]],"instances":[3,3],"pivot":[-140.0,71.0,0.0]}
+        ],
+        "ends": [280.0,-280.0],
+        "fixedAxles": [],
+        "frontCoupler": null,
+        "guides": [
+          {"articulated":false,"at":[140.0,71.0,0.0],"bogie":0},
+          {"articulated":false,"at":[-140.0,71.0,0.0],"bogie":1}
+        ],
+        "origin": [0.0,0.0],
+        "railContacts": [
+          {
+            "railPart": "ldraw:74746",
+            "railTopY": 0.07901721973705023,
+            "spreadLdu": 1.0658141036401504e-14
+          },
+          {
+            "railPart": "ldraw:75541-f1",
+            "railTopY": 0.07901721973705023,
+            "spreadLdu": 1.0658141036401504e-14
+          },
+          {
+            "railPart": "ldraw:75541-f2",
+            "railTopY": 0.07901721973705023,
+            "spreadLdu": 1.0658141036401504e-14
+          },
+          {
+            "railPart": "ldraw:75542-f1",
+            "railTopY": 0.07901721973705023,
+            "spreadLdu": 1.0658141036401504e-14
+          },
+          {
+            "railPart": "ldraw:75542-f2",
+            "railTopY": 0.07901721973705023,
+            "spreadLdu": 1.0658141036401504e-14
+          },
+          {"railPart":"ldraw:53401","railTopY":0.035834311228100546,"spreadLdu":0.0},
+          {
+            "railPart": "ldraw:32087",
+            "railTopY": 0.022197603277881228,
+            "spreadLdu": 2.4868995751603507e-14
+          },
+          {"railPart":"ldraw:3228bc01","railTopY":0.13583683619621922,"spreadLdu":0.0},
+          {"railPart":"ldraw:3240bc01","railTopY":0.13583683619621922,"spreadLdu":0.0}
+        ],
+        "rearCoupler": null,
+        "wheelsets": [
+          {"centre":[80.0,21.0,0.0],"instance":2},
+          {"centre":[200.0,21.0,0.0],"instance":3},
+          {"centre":[-200.0,21.0,0.0],"instance":5},
+          {"centre":[-80.0,21.0,0.0],"instance":6}
+        ],
+        "yaw": 0.0
+      }
+    ],
+    "status": "baked",
+    "vehicleIssue": "a body in it stands on 1 wheelset or bogie pivot, but a body needs two apart along it to stay on the rails: 4092a.dat sits 10 LDU across and 0 LDU along its joint from 2878c01.dat, so the two don't join"
+  },
+  "request": {
+    "library": {
+      "absent": [
+        "8/1-4chrd.dat",
+        "8/4-4ndis.dat",
+        "p/8/8/1-4chrd.dat",
+        "p/8/8/1-4cyli.dat",
+        "p/8/8/1-4cylo.dat",
+        "p/8/8/1-4edge.dat",
+        "p/8/8/2-4cyli.dat",
+        "p/8/8/2-4cylo.dat",
+        "p/8/8/2-4edge.dat",
+        "p/8/8/3-4disc.dat",
+        "p/8/8/4-4cyli.dat",
+        "p/8/8/4-4cylo.dat",
+        "p/8/8/4-4disc.dat",
+        "p/8/8/4-4edge.dat",
+        "p/8/8/4-4ndis.dat",
+        "p/8/8/4-4ring2.dat",
+        "parts/8/1-4chrd.dat",
+        "parts/8/2-4cyli.dat",
+        "parts/8/2-4cylo.dat",
+        "parts/8/2-4edge.dat",
+        "parts/8/3-4disc.dat",
+        "parts/8/4-4cyli.dat",
+        "parts/8/4-4cylo.dat",
+        "parts/8/4-4disc.dat",
+        "parts/8/4-4edge.dat",
+        "parts/8/4-4ndis.dat",
+        "parts/8/4-4ring2.dat"
+      ],
+      "files": [
+        {"bytes":[17813,333],"path":"p/8/1-4chrd.dat"},
+        {"bytes":[18146,598],"path":"p/8/4-4ndis.dat"}
+      ],
+      "key": "compiler-wire-corpus"
+    },
+    "request": {
+      "colors": [{"alpha":128,"code":36,"rgb":"#C91A09"},{"alpha":128,"code":47,"rgb":"#FCFCFC"}],
+      "glyph": true,
+      "op": "bake",
+      "studPrimitives": ["stud.dat","stud2.dat","stud2a.dat","stud9.dat","stud10.dat","stud15.dat"],
+      "tableDepthLdu": 4.0,
+      "unofficialAllowlist": [],
+      "vehicles": {
+        "railHeads": [
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:74746","tightestCurveLdu":800},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f1","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75541-f2","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f1","tightestCurveLdu":null},
+          {"inner":"47.375","outer":"53.625","railPart":"ldraw:75542-f2","tightestCurveLdu":null},
+          {"inner":"46.9","outer":"53.1","railPart":"ldraw:53401","tightestCurveLdu":800},
+          {"inner":"46.75","outer":"53.75","railPart":"ldraw:32087","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3228bc01","tightestCurveLdu":null},
+          {"inner":"48","outer":"52","railPart":"ldraw:3240bc01","tightestCurveLdu":null}
+        ]
+      }
+    },
+    "segments": {
+      "drawn": [409,8],
+      "faceCaps": [6093,402],
+      "faceDirections": [5289,402],
+      "faceGenders": [5691,402],
+      "faceGroups": [6897,1207],
+      "faceParts": [417,32],
+      "facePieces": [17009,804],
+      "faceSectionCodes": [9716,429],
+      "faceSectionLengths": [13577,3432],
+      "faceSectionSizes": [10145,3432],
+      "faceSectionStarts": [8104,1612],
+      "faceSixteenths": [465,4824],
+      "faceSlides": [6495,402],
+      "faceStarts": [449,16],
+      "source": [0,409]
+    }
+  }
+}

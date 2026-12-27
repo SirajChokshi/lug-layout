@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use brick_compile::bake::{
     translated, BakeError, FarVoxels, LatticeShape, ModelBaker, VehiclesError,
@@ -21,6 +22,7 @@ use brick_compile_cli::rails::{rail_head_texts, rail_heads};
 use brick_compile_cli::shipped::{
     acknowledged_not_drawn, collect, read_errata, third_party_parts, FsLibrary, ThirdPartyInputs,
 };
+use brick_compile_cli::visibility_cache::FileVisibilityCache;
 use brick_compile_cli::{
     read_json, read_section_vocabulary, stem, strings, verified_patch_paths, LazyLibrary,
 };
@@ -42,6 +44,7 @@ use brick_ldraw::{Library, Lod};
 use brick_solid::cover::{CoverShard, ModelCover};
 use brick_solid::lattice::lattice_receptors;
 use brick_solid::lattice::{LatticeError, ModelLattice};
+use brick_solid::occlusion::with_visibility_cache;
 use brick_solid::part_facts::{Admission, FactsLedger, FactsPart};
 use brick_solid::voxel::{greedy_mesh, CELL_LDU, CELL_MARGIN_LDU, VOXEL_NOTE};
 use serde_json::{json, Value};
@@ -77,6 +80,8 @@ struct Args {
     track_catalog: Option<PathBuf>,
     part_roles: PathBuf,
     joining_parts: PathBuf,
+    library_files: Option<PathBuf>,
+    visibility_cache: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -113,6 +118,8 @@ fn parse_args() -> Result<Args, String> {
         track_catalog: values.get("--track-catalog").map(PathBuf::from),
         part_roles: take("--part-roles")?.into(),
         joining_parts: take("--joining-parts")?.into(),
+        library_files: values.get("--library-files").map(PathBuf::from),
+        visibility_cache: values.get("--visibility-cache").map(PathBuf::from),
     })
 }
 
@@ -1815,6 +1822,20 @@ fn run(args: &Args) -> Result<(), String> {
         fs::write(args.out.join(file), text).map_err(|e| format!("{file}: {e}"))?;
     }
 
+    if let Some(path) = &args.library_files {
+        let listing = read_json(path)?;
+        let texts = listing["texts"]
+            .as_object()
+            .ok_or_else(|| format!("{} has no library file texts", path.display()))?;
+        for (file, text) in texts {
+            let text = text
+                .as_str()
+                .ok_or_else(|| format!("{}: {file} is not text", path.display()))?;
+            credits
+                .entry(file.clone())
+                .or_insert_with(|| credit(file, &parse_ldraw(text).header));
+        }
+    }
     let ldconfig_header = parse_ldraw(&ldconfig).header;
     credits.insert(
         LDCONFIG.to_string(),
@@ -1847,7 +1868,18 @@ fn run(args: &Args) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
-    match parse_args().and_then(|args| run(&args)) {
+    let result = parse_args().and_then(|args| match &args.visibility_cache {
+        Some(directory) if args.lod == Lod::Far => {
+            let cache = Rc::new(FileVisibilityCache::new(directory.clone()));
+            let result = with_visibility_cache(cache.clone(), || run(&args));
+            if result.is_ok() {
+                cache.prune();
+            }
+            result
+        }
+        Some(_) | None => run(&args),
+    });
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("brick-compile: {message}");

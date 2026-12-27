@@ -1275,6 +1275,8 @@ fn bake_drawn(
             cover: Cover::from(&cover),
             vehicles: None,
             vehicle_issue: None,
+            saved_vehicles: None,
+            saved_vehicle_issue: None,
             glyph,
             glyph_issue,
             phases,
@@ -1356,12 +1358,43 @@ fn bake_drawn(
         geometry,
         inputs.piece.as_deref(),
     ));
-    let (vehicles, vehicle_issue) = match inputs.vehicles {
-        None => (None, None),
+    let mut saved = None;
+    let (vehicles, vehicle_issue, saved_vehicles, saved_vehicle_issue) = match inputs.vehicles {
+        None => (None, None, None, None),
         Some(vehicles) => {
-            match baker.reported_vehicles(geometry, &geometry_faces, &vehicles.rails()?) {
-                Ok((detected, issue)) => (Some(vehicle_headers(body, &detected)?), issue),
+            let strict = baker.read_running(
+                geometry,
+                &geometry_faces,
+                &vehicles.rails()?,
+                Some(&mut saved),
+            );
+            let (detected, issue) = match strict {
+                Ok((detected, issue)) => (Some(detected), issue),
                 Err(error) => (None, Some(error.to_string())),
+            };
+            match saved {
+                Some((saved, saved_issue)) => {
+                    let has_strict = detected.is_some();
+                    let strict_count = detected.as_ref().map_or(0, Vec::len);
+                    let mut all = detected.unwrap_or_default();
+                    all.extend(saved);
+                    let mut headers = vehicle_headers(body, &all)?;
+                    let saved_headers = headers.split_off(strict_count);
+                    (
+                        has_strict.then_some(headers),
+                        issue,
+                        Some(saved_headers),
+                        saved_issue,
+                    )
+                }
+                None => (
+                    detected
+                        .map(|detected| vehicle_headers(body, &detected))
+                        .transpose()?,
+                    issue,
+                    None,
+                    None,
+                ),
             }
         }
     };
@@ -1386,6 +1419,8 @@ fn bake_drawn(
         cover: Cover::from(&cover),
         vehicles,
         vehicle_issue,
+        saved_vehicles,
+        saved_vehicle_issue,
         glyph,
         glyph_issue,
         phases,

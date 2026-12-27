@@ -30,6 +30,7 @@ import {
   type KernelProposals,
   type KernelZetaPose,
   type LayoutKernel,
+  type TableCover,
   type KernelKit,
   type KernelSeamFrame,
   type KernelTableSeam,
@@ -853,8 +854,7 @@ export class LayoutSession {
   private readonly choice = placementChoice();
   private readonly overlap = placementChoice().overlap;
   private readonly asked: number[] = [];
-  private coverage: ArrayLike<number> = [];
-  private coverageAt = 0;
+  private readonly tableCover: TableCover = { clearance: -1, tracks: 0, skipped: [] };
   private walk: Walk = {
     id: STALE_WALK,
     ticket: SETTLED_AT_ONCE,
@@ -1468,6 +1468,10 @@ export class LayoutSession {
     if (collected) {
       this.collect(collected, op, args, count, error);
       return;
+    }
+    if (this.transferring) {
+      answered.args = args.slice(0, count);
+      answered.answer = this.words.words.slice(0, this.words.count);
     }
     this.reply(answered);
   }
@@ -2646,28 +2650,19 @@ export class LayoutSession {
     const cursor = this.cursor;
     const placement = cursor.next();
     const tableYPlates = cursor.next();
-    const answered = cursor.next();
-    const asked = this.asked;
-    asked.length = 0;
-    if (answered === ABSENT) {
-      this.search.standsOnTable(placement, tableYPlates, this.recordAsked);
-      this.words.push(ABSENT);
-      this.words.list(asked);
-      return;
+    const clearance = cursor.next();
+    let cover: TableCover | null = null;
+    if (clearance !== ABSENT) {
+      cover = this.tableCover;
+      cover.clearance = this.trackEngine().clearance(clearance);
+      cover.tracks = cursor.next();
+      cursor.next();
+      cover.skipped = cursor.list(this.asked);
     }
-    this.coverage = this.cursor.list(asked);
-    this.coverageAt = 0;
-    const stands = this.search.standsOnTable(placement, tableYPlates, this.coveredAsked);
-    this.words.push(stands ? 1 : 0);
-    this.words.push(this.coverageAt);
+    const answer = this.search.standsOnTable(placement, tableYPlates, cover);
+    this.words.push(answer & 1);
+    this.words.push((answer >> 1) & 1);
   }
-
-  private readonly recordAsked = (cellX: number, cellZ: number): boolean => {
-    this.asked.push(cellX, cellZ);
-    return true;
-  };
-
-  private readonly coveredAsked = (): boolean => this.coverage[this.coverageAt++] === 1;
 
   private zetaPose(cursor: LayoutCursor): KernelZetaPose {
     const position: bigint[] = [];
