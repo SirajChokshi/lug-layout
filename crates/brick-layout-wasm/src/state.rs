@@ -16,7 +16,7 @@ use brick_layout::{
     StudSolid, World, WorldError, CANDIDATES,
 };
 
-pub const PROTOCOL: u32 = 74;
+pub const PROTOCOL: u32 = 151;
 pub const LOADED: i32 = 0;
 pub const UNKNOWN_PLUGIN: i32 = -1;
 pub const FORMAT_MISMATCH: i32 = -2;
@@ -585,6 +585,18 @@ impl State {
             return REFUSED;
         }
         NO_SUCH_PLUGIN
+    }
+
+    pub fn fit_surfaces(&mut self, length: usize) -> i32 {
+        let Some(input) = self.floats.get(..length) else {
+            return REFUSED;
+        };
+        let Some(answer) = brick_layout::rect_fit::fit_surfaces(input) else {
+            return REFUSED;
+        };
+        let count = i32::try_from(answer.len()).unwrap_or(REFUSED);
+        self.floats = answer;
+        count
     }
 
     pub fn floats(&mut self, length: usize) -> usize {
