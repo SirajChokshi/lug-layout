@@ -37411,7 +37411,7 @@ it.each([
   240_000,
 );
 
-it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, loose on a roadway, without catalog ids and in a colour real elements can't be checked against, and counts only the plan's rows in its parts list", async () => {
+it("checks a user's model in a two-table plan on plan sync: across the seam, out of reach, standing on a roadway, without catalog ids and in a colour real elements can't be checked against, and counts only the plan's rows in its parts list", async () => {
   const userModel = "brick-2x4";
   const { editor, backend, catalog, container } = await startEditor(
     [],
@@ -37487,10 +37487,6 @@ it("checks a user's model in a two-table plan on plan sync: across the seam, out
       [
         "realElementsUnverifiable",
         "brick-2x4 at stud 113, 125 has 1 part and colour pair that can't be checked against real elements: 3001 in Main Colour ×1 (no single Rebrickable colour).",
-      ],
-      [
-        "unsupported",
-        "brick-2x4 at stud 48, 218 isn't held: none of its anti-studs sits on a stud, and it doesn't stand on the bare table.",
       ],
       [
         "realElementsUnverifiable",

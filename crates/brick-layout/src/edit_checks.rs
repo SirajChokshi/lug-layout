@@ -242,6 +242,7 @@ pub struct EditChecks {
     stud_rest: StudRest,
     stud_holders: Vec<i32>,
     slanted_holders: Vec<i32>,
+    stands_on: Vec<u32>,
     nodes: Vec<u32>,
     partners: Vec<i32>,
 }
@@ -519,6 +520,7 @@ impl EditChecks {
                 && !worlds.joints.has_ends(owner);
             let mut rooted = anchored || connectorless;
             self.nodes.clear();
+            self.stands_on.clear();
             if !rooted {
                 for &holder in &holders {
                     if !worlds.bodies.holds(holder as i32) {
@@ -544,6 +546,12 @@ impl EditChecks {
                         self.nodes.push(holder as u32);
                     }
                 }
+                for under in worlds.rests.stands_on(id_of(owner)) {
+                    if !worlds.bodies.holds(under.0 as i32) {
+                        rooted = true;
+                    }
+                    self.stands_on.push(under.0);
+                }
             }
             let anchor = if anchored {
                 Anchor::Standing
@@ -552,7 +560,7 @@ impl EditChecks {
             } else {
                 Anchor::None
             };
-            support.set(owner as u32, anchor, &self.nodes);
+            support.set_standing_on(owner as u32, anchor, &self.nodes, &self.stands_on);
         }
         self.holders = holders;
         Ok(())
