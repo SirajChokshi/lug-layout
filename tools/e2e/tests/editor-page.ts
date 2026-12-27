@@ -12,7 +12,13 @@ import { spawnSync } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { fitGroundMap, type GroundMap, type GroundSample } from "./ground-map.ts";
+import {
+  fitGroundMap,
+  sampleGround,
+  trackGroundPointerInput,
+  type GroundMap,
+  type GroundSample,
+} from "./ground-map.ts";
 import type { LibraryPart } from "./library-part.ts";
 import { ServedBake } from "./served-bake.ts";
 import { UsersOwnParts } from "./users-own-parts.ts";
@@ -519,6 +525,8 @@ export async function serveLdrawLibrary(context: BrowserContext): Promise<RawLib
   return { served: () => served };
 }
 
+const pointerTracking = new WeakSet<Page>();
+
 export class EditorPage {
   readonly root: Locator;
   private readonly canvas: Locator;
@@ -561,6 +569,10 @@ export class EditorPage {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const bake = await ServedBake.install(page.context());
+    if (!pointerTracking.has(page)) {
+      await page.addInitScript(trackGroundPointerInput);
+      pointerTracking.add(page);
+    }
     await page.goto(
       `/?api=${api}&state=1&dev=1&openingDistance=${WORKING_VIEW_DISTANCE_LDU}${query}`,
       { waitUntil: "domcontentloaded" },
@@ -722,12 +734,6 @@ export class EditorPage {
     return { x, z };
   }
 
-  private async sample(point: ScreenPoint): Promise<void> {
-    if (!(await this.onCanvas(point))) return;
-    const hover = await this.hoverAt(point);
-    if (hover) this.samples.push({ ...point, ...hover });
-  }
-
   private async readoutPlane(): Promise<string> {
     return this.root.evaluate((root) => {
       if (root.getAttribute("data-mode") !== "track") return "ground";
@@ -745,11 +751,14 @@ export class EditorPage {
     this.samples.length = 0;
     const centre = await this.canvasCentre();
     for (const step of SAMPLE_STEPS_PX) {
-      for (const gx of SAMPLE_GRID) {
-        for (const gy of SAMPLE_GRID) {
-          await this.sample({ sx: centre.sx + gx * step, sy: centre.sy + gy * step });
-        }
-      }
+      this.samples.push(
+        ...(await sampleGround(
+          this.page,
+          SAMPLE_GRID.flatMap((gx) =>
+            SAMPLE_GRID.map((gy) => ({ sx: centre.sx + gx * step, sy: centre.sy + gy * step })),
+          ),
+        )),
+      );
       if (samplesSpanRows(this.samples)) break;
     }
     if ((await this.viewAtRest()) !== view) {
@@ -791,11 +800,14 @@ export class EditorPage {
       }
       const hover = await this.hoverAt(point);
       if (hover?.x === target.x && hover.z === target.z) return point;
-      for (const dx of LOCAL_SAMPLES_PX) {
-        for (const dy of LOCAL_SAMPLES_PX) {
-          await this.sample({ sx: point.sx + dx, sy: point.sy + dy });
-        }
-      }
+      this.samples.push(
+        ...(await sampleGround(
+          this.page,
+          LOCAL_SAMPLES_PX.flatMap((dx) =>
+            LOCAL_SAMPLES_PX.map((dy) => ({ sx: point.sx + dx, sy: point.sy + dy })),
+          ),
+        )),
+      );
       this.map = fitGroundMap(this.samples);
     }
     throw new Error(`no screen point reads ${target.x}, ${target.z} LDU`);
