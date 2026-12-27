@@ -407,7 +407,7 @@ export interface ITrackEditSession {
   selectDescent(): boolean;
   dropExtension(): boolean;
   armNear(xLdu: number, zLdu: number): boolean;
-  scanLoops(deadlineMs: number): TrackEditView | null;
+  scanLoops(deadlineMs: number, publishProgress?: boolean): TrackEditView | null;
   previewLoop(key: string | null): TrackEditView | null;
   closeLoop(key: string | null): TrackLayRequest | null;
   placeHeld(latticeX: number, latticeZ: number): HeldPlacement;
@@ -1845,14 +1845,14 @@ export class TrackEditSession implements ITrackEditSession {
 
   private loopScanUnpublished = false;
 
-  scanLoops(deadlineMs: number): TrackEditView | null {
+  scanLoops(deadlineMs: number, publishProgress = true): TrackEditView | null {
     const track = this.trackWorld.drawing();
     if (!track) return null;
     if (track.closer.scanning && !track.isDragging() && !worldReadOnly(this.worldSession.view())) {
       this.trackWorld.ensureObstacles();
       if (track.closer.advance(deadlineMs)) this.loopScanUnpublished = true;
     }
-    if (!this.loopScanUnpublished) return null;
+    if (!this.loopScanUnpublished || (!publishProgress && track.closer.scanning)) return null;
     const view = this.paint(track) ?? this.view();
     this.loopScanUnpublished = false;
     return view;
