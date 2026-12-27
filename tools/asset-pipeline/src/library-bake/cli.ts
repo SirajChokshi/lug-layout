@@ -1,7 +1,8 @@
 import { CompilerColors, LIBRARY_BAKE_BUCKETS, LibraryBakePin } from "@brr/schema/bundle";
 import { decode, decodedOrThrow } from "@brr/schema/decode";
 import { spawn, spawnSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +33,8 @@ const catalogRoot = join(repoRoot, ".cache", "catalog");
 const ldrawLibraryRoot = join(repoRoot, ".cache", "ldraw-library");
 const buildPrefix = join(repoRoot, ".cache", "library-bake-build-");
 const outRoot = join(repoRoot, ".cache", "library-bake");
+const partCacheRoot = join(repoRoot, ".cache", "library-bake-parts");
+const partCache = join(partCacheRoot, "manifest");
 const palettePath = join(toolRoot, "palette.json");
 const primitivesPath = join(repoRoot, BUNDLE_DATA_FILES.primitiveConnectors);
 const binary = join(repoRoot, "target", "release", "library-bake");
@@ -83,27 +86,27 @@ async function precompute(check: boolean): Promise<void> {
   runCargo(["build", "--release", "--quiet", "-p", "brick-compile-cli", "--bin", "library-bake"]);
   const shards = availableParallelism();
   const started = performance.now();
-  const pin = await withRunDirectory(buildPrefix, async (build) => {
+  const { pin, manifest } = await withRunDirectory(buildPrefix, async (build) => {
     const ldconfigPath = join(build, LDCONFIG);
     await writeFile(ldconfigPath, ldconfig);
-    await Promise.all(
-      Array.from({ length: shards }, (_, shard) =>
-        runShard([
-          "--ldraw",
-          ldrawLibraryRoot,
-          "--palette",
-          palettePath,
-          "--primitives",
-          primitivesPath,
-          "--ldconfig",
-          ldconfigPath,
-          "--out",
-          build,
-          "--shard",
-          `${shard}/${shards}`,
-        ]),
-      ),
-    );
+    await runShard([
+      "--ldraw",
+      ldrawLibraryRoot,
+      "--palette",
+      palettePath,
+      "--primitives",
+      primitivesPath,
+      "--ldconfig",
+      ldconfigPath,
+      "--out",
+      build,
+      "--threads",
+      String(shards),
+      "--cache",
+      partCache,
+      "--previous",
+      outRoot,
+    ]);
     const palette = JSON.parse(await readFile(palettePath, "utf8")) as PaletteOptions;
     const primitives = await readPrimitiveTable(primitivesPath);
     const colorsPath = join(build, COLORS_FILE);
@@ -111,7 +114,7 @@ async function precompute(check: boolean): Promise<void> {
       decode(CompilerColors, JSON.parse(await readFile(colorsPath, "utf8"))),
       colorsPath,
     );
-    return assembleLibraryBake({
+    const assembled = await assembleLibraryBake({
       build,
       out: outRoot,
       source: pinnedArchive(lock).mirror,
@@ -123,6 +126,7 @@ async function precompute(check: boolean): Promise<void> {
       },
       packs: await readRecordPackGroups(repoRoot),
     });
+    return { pin: assembled, manifest: await readFile(join(build, "part-cache")) };
   });
   const seconds = Math.round((performance.now() - started) / 1000);
   const summary = `${pin.parts} parts in ${seconds} s on ${shards} shards: ${pin.records} records, ${pin.failed} failed, index ${pin.index.sha256}`;
@@ -132,6 +136,17 @@ async function precompute(check: boolean): Promise<void> {
     pin,
     check,
   );
+  if (outcome !== "differs") {
+    await mkdir(partCacheRoot, { recursive: true });
+    const temporary = join(partCacheRoot, `manifest.${process.pid}.tmp`);
+    await writeFile(temporary, manifest);
+    await rename(temporary, partCache);
+    const githubOutput = process.env.GITHUB_OUTPUT;
+    if (githubOutput !== undefined && githubOutput !== "") {
+      const digest = createHash("sha256").update(manifest).digest("hex");
+      await appendFile(githubOutput, `part-cache-key=library-bake-parts-v1-${digest}\n`);
+    }
+  }
   if (outcome === "written") {
     process.stdout.write(`wrote ${LIBRARY_BAKE_PIN}: ${summary}\n`);
   } else if (outcome === "differs") {

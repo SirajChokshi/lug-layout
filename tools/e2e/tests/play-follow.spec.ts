@@ -12,7 +12,6 @@ import {
 const READY_TIMEOUT_MS = 150_000;
 const ZOOM_IN_PRESSES = 4;
 const THROTTLE_PRESSES = 3;
-const SAMPLE_MS = 100;
 const LAP_RETURN_SHARE = 1 / 4;
 const STILL_FRAMES = 3;
 const MY_WAGONS = fileURLToPath(
@@ -86,7 +85,12 @@ async function recentredWithinALap(
     const away = Math.hypot(at.x - start.x, at.z - start.z);
     farthest = Math.max(farthest, away);
     if (away < farthest * LAP_RETURN_SHARE) return false;
-    await page.waitForTimeout(SAMPLE_MS);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          requestAnimationFrame(() => resolve());
+        }),
+    );
   }
 }
 
@@ -111,7 +115,6 @@ test("Fit all in Play zooms out to the distance that frames the layout, with Fol
   await expect(page.locator(".editor")).toHaveAttribute("data-status", "ready", {
     timeout: READY_TIMEOUT_MS,
   });
-  await serveLdrawLibrary(page.context());
   const welcome = page.locator(".welcome");
   await welcome.locator('[data-starter="train-loop"]').click();
   await expect(welcome).toHaveCount(0, { timeout: READY_TIMEOUT_MS });

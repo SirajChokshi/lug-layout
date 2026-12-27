@@ -179,6 +179,7 @@ export function layoutExportsFrom(instance: Readonly<Record<string, unknown>>) {
     brr_layout_volumes_withhold: take("brr_layout_volumes_withhold", 2),
     brr_layout_volumes_resting_on: take("brr_layout_volumes_resting_on", 8),
     brr_layout_volumes_standing_cell: take("brr_layout_volumes_standing_cell", 10),
+    brr_layout_volumes_standing: take("brr_layout_volumes_standing", 9),
     brr_layout_network_clear: take("brr_layout_network_clear", 0),
     brr_layout_network_insert: take("brr_layout_network_insert", 6),
     brr_layout_network_insert_owned: take("brr_layout_network_insert_owned", 9),

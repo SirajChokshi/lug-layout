@@ -35,9 +35,8 @@ jobs:
       verify-rust: ${{ steps.scope.outputs.verify-rust }}
       verify-pipeline: ${{ steps.scope.outputs.verify-pipeline }}
       e2e: ${{ steps.scope.outputs.e2e }}
-      library-connectors: ${{ steps.scope.outputs.library-connectors }}
-      library-bake: ${{ steps.scope.outputs.library-bake }}
       run: ${{ steps.head.outputs.run }}
+      e2e-test-seconds: ${{ steps.e2e-test-seconds.outputs.seconds }}
     steps:
       - id: head
         name: Skip this push run when its open pull request's run tests the same head
@@ -72,6 +71,17 @@ jobs:
       - if: ${{ steps.head.outputs.run == 'true' }}
         id: scope
         uses: ./.github/actions/run-scope
+      - if: ${{ steps.head.outputs.run == 'true' && steps.scope.outputs.e2e != 'false' }}
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/e2e-test-seconds.json
+          key: e2e-test-seconds-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: e2e-test-seconds-
+      - if: ${{ steps.head.outputs.run == 'true' && steps.scope.outputs.e2e != 'false' }}
+        id: e2e-test-seconds
+        continue-on-error: true
+        run: node tools/e2e/src/test-seconds-cache.ts select .cache/e2e-test-seconds.json
       - if: ${{ steps.head.outputs.run == 'true' && (steps.scope.outputs.verify == 'true' || steps.scope.outputs.e2e == 'true') }}
         id: bundle
         uses: ./.github/actions/part-bundle-build
@@ -81,6 +91,7 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/library-prebuild
@@ -94,6 +105,9 @@ jobs:
       fail-fast: false
       matrix:
         part: [rust, wasm, code, pipeline, tests]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -107,6 +121,8 @@ jobs:
         with:
           shared-key: verify
           save-if: "false"
+      - if: ${{ (matrix.part == 'rust' || matrix.part == 'wasm') && needs.bundle.outputs.verify-rust != 'false' }}
+        uses: ./.github/actions/rust-workspace-cache
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.2
@@ -117,21 +133,23 @@ jobs:
           key: ${{ needs.bundle.outputs.key }}
       - uses: ./.github/actions/ldraw-inputs
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm lint
+        uses: ./.github/actions/web-checks-cache
+      - if: ${{ matrix.part == 'code' }}
+        run: pnpm turbo run '//#lint'
       - if: ${{ matrix.part == 'code' }}
         name: TypeScript engine files and imports only shrink
         run: pnpm lint:engine --base HEAD^1
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm lint:boundaries
+        run: pnpm turbo run '//#lint:boundaries'
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm check:strip-only
+        run: pnpm turbo run '//#check:strip-only'
       - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         run: pnpm lint:rust
       - if: ${{ matrix.part == 'rust' && needs.bundle.outputs.verify-rust != 'false' }}
         name: The core crates and the importer's frozen app code only tighten
         run: pnpm lint:rust-ratchet --base HEAD^1
       - if: ${{ matrix.part == 'code' }}
-        run: pnpm format:check
+        run: pnpm turbo run '//#format:check'
       - if: ${{ matrix.part == 'code' }}
         run: pnpm check:infra
       - if: ${{ matrix.part == 'wasm' && needs.bundle.outputs.verify-rust != 'false' }}
@@ -171,6 +189,10 @@ jobs:
         run: pnpm turbo run shadow-library:check --filter=@brr/asset-pipeline
       - if: ${{ matrix.part == 'code' && needs.bundle.outputs.verify-code != 'false' }}
         run: pnpm turbo run typecheck build
+      - if: ${{ matrix.part == 'code' }}
+        uses: ./.github/actions/web-checks-cache
+        with:
+          mode: save
       - if: ${{ matrix.part == 'code' && (needs.bundle.outputs.verify-pipeline != 'false' || needs.bundle.outputs.verify-rust != 'false' || needs.bundle.outputs.verify-code != 'false') }}
         run: pnpm --filter @brr/asset-pipeline part-faces-parity
       - if: ${{ matrix.part == 'tests' && needs.bundle.outputs.verify-code != 'false' }}
@@ -189,6 +211,9 @@ jobs:
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -201,26 +226,34 @@ jobs:
         with:
           shared-key: verify
           cache-on-failure: true
-      - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      - id: workspace-cache
+        uses: ./.github/actions/rust-workspace-cache
+        with:
+          mode: restore-for-save
+      - if: ${{ (steps.cache.outputs.cache-hit != 'true' || steps.workspace-cache.outputs.cache-hit != 'true') }}
         uses: ./.github/actions/pnpm-install
-      - if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ (steps.cache.outputs.cache-hit != 'true' || steps.workspace-cache.outputs.cache-hit != 'true') }}
         uses: ./.github/actions/ldraw-inputs
-      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && (steps.cache.outputs.cache-hit != 'true' || steps.workspace-cache.outputs.cache-hit != 'true') }}
         run: pnpm wire-corpus:check
-      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && (steps.cache.outputs.cache-hit != 'true' || steps.workspace-cache.outputs.cache-hit != 'true') }}
         run: pnpm vehicle-schema:check
-      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && (steps.cache.outputs.cache-hit != 'true' || steps.workspace-cache.outputs.cache-hit != 'true') }}
         run: pnpm check:rust:lints
-      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && (steps.cache.outputs.cache-hit != 'true' || steps.workspace-cache.outputs.cache-hit != 'true') }}
         run: pnpm check:rust:compiler
-      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && (steps.cache.outputs.cache-hit != 'true' || steps.workspace-cache.outputs.cache-hit != 'true') }}
         run: pnpm check:rust:crates
-      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && (steps.cache.outputs.cache-hit != 'true' || steps.workspace-cache.outputs.cache-hit != 'true') }}
         run: pnpm test:wasm
       - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: cargo build --release -p brick-compile-cli --bin pins-parity --bin part-faces --bin library-connectors
-      - if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && (steps.cache.outputs.cache-hit != 'true' || steps.workspace-cache.outputs.cache-hit != 'true') }}
         run: pnpm --filter @brr/engine-wasm build
+      - if: ${{ success() && steps.workspace-cache.outputs.cache-hit != 'true' }}
+        uses: ./.github/actions/rust-workspace-cache
+        with:
+          mode: save
 
   client-tests:
     needs: [bundle, library-prebuild]
@@ -281,11 +314,13 @@ jobs:
       - run: pnpm --filter @brr/asset-pipeline shadow-library --check
       - uses: ./.github/actions/library-connector-records
       - uses: ./.github/actions/lavapipe
+      - uses: ./.github/actions/web-checks-cache
       - id: e2e
         name: Run this shard's tests, dealt to the shards one test at a time by their measured seconds in tools/e2e/test-seconds.json
         run: pnpm turbo run e2e
         env:
           E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          E2E_TEST_SECONDS: ${{ needs.bundle.outputs.e2e-test-seconds }}
       - uses: actions/upload-artifact@v4
         if: ${{ failure() && steps.e2e.outcome == 'failure' }}
         with:
@@ -369,9 +404,10 @@ jobs:
           retention-days: 90
 
   library-connectors:
-    needs: bundle
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-connectors != 'false' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -393,7 +429,7 @@ jobs:
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
         with:
-          decided: ${{ needs.bundle.outputs.library-connectors }}
+          scope: library-connectors
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -415,14 +451,40 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' && matrix.shadow-patches }}
         run: pnpm --filter @brr/asset-pipeline ldraw-library shadow-patches --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') }}
+        id: seats-records
         name: Restore the pinned records the seats and pins phases read, which the run computes and checks against the pin itself on a miss
         uses: actions/cache/restore@v4
         with:
           path: tools/asset-pipeline/dist/library-connectors
           key: library-connector-records-${{ hashFiles('tools/asset-pipeline/library-connectors.json') }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && contains(matrix.phases, 'seats') && !contains(matrix.phases, 'records') && steps.seats-records.outputs.cache-hit != 'true' }}
+        id: seats-records-artifact
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.seats-records.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/library-connector-records
+      - if: ${{ steps.seats-records-artifact.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          mkdir -p tools/asset-pipeline/dist
+          zstd -dc "$RUNNER_TEMP/library-connector-records/library-connectors.tar.zst" | tar -C tools/asset-pipeline/dist -xf -
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: connector-results
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-connectors-results
+          key: library-connectors-results-${{ matrix.part }}-${{ github.sha }}
+          restore-keys: library-connectors-results-${{ matrix.part }}-
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: connector-check
         name: Check this part's phases of library-connectors --check, which the parts together run once each
         run: pnpm --filter @brr/asset-pipeline library-connectors --check --only ${{ matrix.phases }}
+      - if: ${{ steps.connector-check.outputs.connector-cache-updated == 'true' && env.SAVE_CACHES == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/library-connectors-results
+          key: library-connectors-results-${{ matrix.part }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && contains(matrix.phases, 'records') }}
         id: records-cache
         uses: actions/cache/restore@v4
@@ -448,9 +510,10 @@ jobs:
         run: pnpm glyph-parity
 
   library-bake:
-    needs: bundle
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -459,7 +522,7 @@ jobs:
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
         with:
-          decided: ${{ needs.bundle.outputs.library-bake }}
+          scope: library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -493,6 +556,22 @@ jobs:
           key: library-bake-inputs-${{ hashFiles('tools/asset-pipeline/ldraw.lock.json') }}
           restore-keys: library-bake-inputs-
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: part-cache
+        name: Restore main's record of each baked part's inputs and verified outputs
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-bake-parts
+          key: library-bake-parts-v1-${{ github.sha }}
+          restore-keys: library-bake-parts-v1-
+      - if: ${{ steps.inputs.outputs.changed == 'true' && steps.part-cache.outputs.cache-matched-key != '' }}
+        name: Restore the previous library bake whose unchanged parts can be reused
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/library-bake
+          key: library-bake-pinned-${{ hashFiles('tools/asset-pipeline/library-bake.json') }}
+          restore-keys: library-bake-pinned-
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: bake
         name: Recompute every pinned part's bake record, standard GLB and plan glyph and check them against the pin
         run: pnpm --filter @brr/asset-pipeline library-bake --check
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' }}
@@ -508,6 +587,12 @@ jobs:
         with:
           path: .cache/library-bake
           key: ${{ steps.bake-cache.outputs.cache-primary-key }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.bake.outputs.part-cache-key != '' && steps.bake.outputs.part-cache-key != steps.part-cache.outputs.cache-matched-key }}
+        name: Save the checked parts' inputs and output hashes for later incremental bakes
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/library-bake-parts
+          key: ${{ steps.bake.outputs.part-cache-key }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && env.SAVE_CACHES == 'true' && steps.catalog-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
@@ -537,9 +622,12 @@ jobs:
           key: ${{ steps.wasm-parity.outputs.key }}
 
   compile-parity:
-    needs: [bundle, library-prebuild]
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
+    needs: library-prebuild
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -552,7 +640,7 @@ jobs:
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
         with:
-          decided: ${{ needs.bundle.outputs.library-bake }}
+          scope: library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -567,7 +655,7 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity
         name: Hash every input of the WASM parity steps
-        run: echo "key=wasm-parity-pass-compile-shard-${{ matrix.shard }}-of-6-v1-$(node tools/asset-pipeline/src/library-bake/parity-key-cli.ts)" >> "$GITHUB_OUTPUT"
+        run: echo "key=wasm-parity-pass-compile-shard-${{ matrix.shard }}-of-6-v2-$(node tools/asset-pipeline/src/library-bake/parity-key.ts)" >> "$GITHUB_OUTPUT"
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         id: wasm-parity-pass
         name: Look for main's pass of the compile parity sweep on byte-identical inputs
@@ -590,8 +678,25 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: ./.github/actions/library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+        id: compiler-build-key
+        name: Hash every input of the shipped WASM compiler build
+        run: echo "key=compile-parity-wasm-v1-$(node tools/asset-pipeline/src/library-bake/parity-key.ts --build)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
+        id: compiler-build
+        name: Restore the shipped WASM compiler built by main from the same inputs
+        uses: actions/cache/restore@v4
+        with:
+          path: packages/engine-wasm/dist/brick-compile.wasm
+          key: ${{ steps.compiler-build-key.outputs.key }}
+      - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') && steps.compiler-build.outputs.cache-hit != 'true' }}
         name: Build the shipped WASM compiler
         run: pnpm --filter @brr/engine-wasm build
+      - if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.compiler-build.outcome == 'success' && steps.compiler-build.outputs.cache-hit != 'true' }}
+        name: Save the shipped WASM compiler for later runs with the same build inputs
+        uses: actions/cache/save@v4
+        with:
+          path: packages/engine-wasm/dist/brick-compile.wasm
+          key: ${{ steps.compiler-build-key.outputs.key }}
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Compile every pinned part in the shipped WASM compiler and compare bytes with the pinned bake
         run: pnpm --filter @brr/e2e library-bake-parity --shard ${{ matrix.shard }}/6
@@ -611,9 +716,12 @@ jobs:
           key: ${{ steps.wasm-parity.outputs.key }}
 
   track-geometry-parity:
-    needs: [bundle, library-prebuild]
-    if: ${{ !cancelled() && needs.bundle.outputs.run != 'false' && needs.bundle.outputs.library-bake != 'false' }}
+    needs: library-prebuild
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -626,7 +734,7 @@ jobs:
       - id: inputs
         uses: ./.github/actions/pipeline-inputs
         with:
-          decided: ${{ needs.bundle.outputs.library-bake }}
+          scope: library-bake
       - if: ${{ steps.inputs.outputs.changed == 'true' }}
         uses: dtolnay/rust-toolchain@master
         with:
@@ -672,8 +780,19 @@ jobs:
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Build the native track geometry command
         run: cargo build --release -p brick-compile-cli --bin track-geometry
+      - if: ${{ steps.inputs.outputs.changed == 'true' }}
+        id: track-results
+        name: Restore verified track geometry results from main
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/track-geometry-parity
+          key: track-geometry-results-shard-${{ matrix.shard }}-of-6-v1-${{ steps.wasm-parity.outputs.key }}
+          restore-keys: track-geometry-results-shard-${{ matrix.shard }}-of-6-v1-
       - if: ${{ steps.inputs.outputs.changed == 'true' && ((github.event_name != 'pull_request' && env.BRANCH_PUSH != 'true') || steps.wasm-parity-pass.outputs.cache-hit != 'true') }}
         name: Find every library part's track ends natively, then compare each face-end part's ends, gate candidates and rail profile, every part's survey row and import reading, and the track catalog, with the shipped WASM compiler
+        env:
+          TRACK_GEOMETRY_PARITY_CACHE: ../../.cache/track-geometry-parity/results.json.gz
+          TRACK_GEOMETRY_PARITY_REUSE: ${{ (github.event_name == 'pull_request' || env.BRANCH_PUSH == 'true') && 'true' || 'false' }}
         run: pnpm --filter @brr/e2e track-geometry-parity --shard ${{ matrix.shard }}/6
       - if: ${{ github.ref == 'refs/heads/main' && steps.wasm-parity-pass.outputs.cache-hit != 'true' }}
         name: Record main's pass of the WASM parity steps for these inputs
@@ -689,6 +808,12 @@ jobs:
         with:
           path: .cache/wasm-parity-pass
           key: ${{ steps.wasm-parity.outputs.key }}
+      - if: ${{ github.ref == 'refs/heads/main' && steps.inputs.outputs.changed == 'true' && steps.track-results.outputs.cache-hit != 'true' }}
+        name: Save main's verified track geometry results
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/track-geometry-parity
+          key: track-geometry-results-shard-${{ matrix.shard }}-of-6-v1-${{ steps.wasm-parity.outputs.key }}
 
   production:
     name: Production serves main's app and the bundle it pins (not a merge gate)
@@ -753,7 +878,7 @@ jobs:
       - compile-parity
       - track-geometry-parity
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - env:
           BUNDLE: ${{ needs.bundle.result }}
@@ -771,3 +896,36 @@ jobs:
           case " $BUNDLE $LIBRARY_PREBUILD $VERIFY $CLIENT_TESTS $E2E $HELD_OUT $LIBRARY_CONNECTORS $LIBRARY_BAKE $COMPILE_PARITY $TRACK_GEOMETRY_PARITY " in
             *" failure "* | *" cancelled "*) exit 1 ;;
           esac
+      - if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.e2e.result == 'success' || needs.e2e.result == 'failure') }}
+        id: timings-checkout
+        continue-on-error: true
+        uses: actions/checkout@v4
+      - if: ${{ !cancelled() && steps.timings-checkout.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: ${{ !cancelled() && steps.timings-checkout.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-timings-*
+          path: ${{ runner.temp }}/e2e-timings
+      - if: ${{ !cancelled() && steps.timings-checkout.outcome == 'success' }}
+        id: timings
+        continue-on-error: true
+        env:
+          E2E_TEST_SECONDS: ${{ needs.bundle.outputs.e2e-test-seconds }}
+          E2E_RESULT: ${{ needs.e2e.result }}
+        run: |
+          node tools/e2e/src/test-seconds-cache.ts save "$RUNNER_TEMP/e2e-timings" .cache/e2e-test-seconds.json
+          if [ -f .cache/e2e-test-seconds.json ]; then
+            hash=$(printf '%s-%s' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" | sha256sum | cut -d ' ' -f 1)
+            echo "key=e2e-test-seconds-$hash" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ !cancelled() && steps.timings.outcome == 'success' && steps.timings.outputs.key != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/e2e-test-seconds.json
+          key: ${{ steps.timings.outputs.key }}

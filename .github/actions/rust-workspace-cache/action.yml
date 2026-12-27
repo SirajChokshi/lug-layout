@@ -1,0 +1,71 @@
+name: Rust workspace cache
+description: Restores or saves compiled workspace crates, reusing unchanged sources by content.
+inputs:
+  mode:
+    description: restore, restore-for-save, or save
+    default: restore
+  part:
+    description: native, wasm, or all
+    default: all
+outputs:
+  cache-hit:
+    description: Whether both workspace caches matched exactly.
+    value: ${{ steps.result.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: native
+      if: inputs.mode != 'save' && inputs.part != 'wasm'
+      uses: actions/cache/restore@v4
+      with:
+        path: target/debug
+        key: rust-workspace-native-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'tools/cargo-reproducible.sh', '.github/actions/rust-workspace-cache/**', '.github/actions/rust-tools/**') }}
+        restore-keys: rust-workspace-native-
+    - id: wasm
+      if: inputs.mode != 'save' && inputs.part != 'native'
+      uses: actions/cache/restore@v4
+      with:
+        path: |
+          target/wasm32-unknown-unknown
+          target/wasm32-wasip1
+          target/layout-no-default-features
+        key: rust-workspace-wasm-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'tools/cargo-reproducible.sh', '.github/actions/rust-workspace-cache/**', '.github/actions/rust-tools/**') }}
+        restore-keys: rust-workspace-wasm-
+    - id: result
+      if: inputs.mode != 'save'
+      shell: bash
+      env:
+        NATIVE: ${{ steps.native.outputs.cache-matched-key }}
+        WASM: ${{ steps.wasm.outputs.cache-matched-key }}
+        NATIVE_HIT: ${{ steps.native.outputs.cache-hit }}
+        WASM_HIT: ${{ steps.wasm.outputs.cache-hit }}
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        directories=()
+        [ -z "$NATIVE" ] || directories+=(target/debug)
+        [ -z "$WASM" ] || directories+=(target/wasm32-unknown-unknown target/wasm32-wasip1 target/layout-no-default-features)
+        node .github/actions/rust-workspace-cache/sources.mjs restore "${directories[@]}"
+        if [ "$NATIVE_HIT" = true ] && [ "$WASM_HIT" = true ]; then
+          echo "cache-hit=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "cache-hit=false" >> "$GITHUB_OUTPUT"
+        fi
+        if [ "$MODE" = restore-for-save ]; then
+          node .github/actions/rust-workspace-cache/sources.mjs save target/debug target/wasm32-unknown-unknown target/wasm32-wasip1 target/layout-no-default-features
+          echo "RUST_WORKSPACE_NATIVE_HIT=$NATIVE_HIT" >> "$GITHUB_ENV"
+          echo "RUST_WORKSPACE_WASM_HIT=$WASM_HIT" >> "$GITHUB_ENV"
+        fi
+    - if: inputs.mode == 'save' && env.RUST_WORKSPACE_NATIVE_HIT != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: target/debug
+        key: rust-workspace-native-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'tools/cargo-reproducible.sh', '.github/actions/rust-workspace-cache/**', '.github/actions/rust-tools/**') }}
+    - if: inputs.mode == 'save' && env.RUST_WORKSPACE_WASM_HIT != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          target/wasm32-unknown-unknown
+          target/wasm32-wasip1
+          target/layout-no-default-features
+        key: rust-workspace-wasm-${{ hashFiles('crates/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'clippy.toml', 'tools/cargo-reproducible.sh', '.github/actions/rust-workspace-cache/**', '.github/actions/rust-tools/**') }}

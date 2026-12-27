@@ -9,6 +9,7 @@ import { LAYOUT_DRIVE, LAYOUT_WORKER } from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
+import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
 const STRAIGHTS = "track:ldraw:74746";
@@ -19,9 +20,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function editorAnsweredByMessage() {
+async function editorAnsweredByMessage(frames: FrameRequestCallback[] = []) {
   const worker = loopbackLayout(layoutKernelOf, () => messageChannelPorts({ count: 0 }));
   const started = await startAimedEditor((bound: Container) => {
+    vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
     bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
     bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
   });
@@ -34,6 +36,19 @@ type Started = Awaited<ReturnType<typeof editorAnsweredByMessage>>;
 async function answered(editor: IEditor): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 50));
   await vi.waitFor(() => expect(editor.layoutWaiting()).toBe(false), { timeout: 30_000 });
+}
+
+async function answeredBetweenFrames(
+  editor: IEditor,
+  frames: FrameRequestCallback[],
+): Promise<void> {
+  const until = performance.now() + 20_000;
+  for (let quiet = 0; quiet < 12 && performance.now() < until; quiet++) {
+    for (const frame of frames.splice(0)) frame(performance.now());
+    await new Promise((resolve) => setTimeout(resolve, 4));
+    if (editor.layoutWaiting()) quiet = 0;
+  }
+  expect(editor.layoutWaiting()).toBe(false);
 }
 
 async function layStraights({ editor, backend }: Started): Promise<void> {
@@ -114,6 +129,150 @@ it.each<{
     await answered(editor);
 
     expect(editor.dump().laidTrack.length).toBe(laid);
+  },
+  TIMEOUT_MS,
+);
+
+it.each<{ readonly presses: string; readonly turns: readonly TurnDirection[] }>([
+  { presses: "R", turns: [1] },
+  { presses: "R twice", turns: [1, 1] },
+  { presses: "R and Shift+R", turns: [1, -1] },
+])(
+  "lays a road beside another the same way when $presses and the click come before the engine answers",
+  async ({ turns }) => {
+    const lay = async (waits: boolean) => {
+      const frames: FrameRequestCallback[] = [];
+      const { editor, backend } = await editorAnsweredByMessage(frames);
+      const settled = () => answeredBetweenFrames(editor, frames);
+      const road = await importUsersBricks(editor, "my-road.ldr", [
+        "1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat",
+      ]);
+      await placeAt(editor, backend, road, 0, 0);
+      await settled();
+      await chosen(editor, road);
+      backend.aim(40, 660);
+      editor.pointerMove(0, 0);
+      if (waits) await settled();
+      for (const direction of turns) {
+        editor.rotate(0, direction);
+        if (waits) await settled();
+      }
+      editor.click(0, 0, 0);
+      await settled();
+      return editor.dump().roadPlacements;
+    };
+    const waited = await lay(true);
+
+    expect(waited).toHaveLength(2);
+    expect(await lay(false)).toEqual(waited);
+  },
+  TIMEOUT_MS,
+);
+
+it.each([
+  { held: "curve", item: "track-piece:ldraw:53400" },
+  { held: "crossover", item: "track-blueprint:crossover:ldraw:74746@8" },
+])(
+  "turns a $held held at a track's end when R and the click come before the engine answers",
+  async ({ item }) => {
+    const lay = async (waits: boolean) => {
+      const started = await editorAnsweredByMessage();
+      const { editor, backend } = started;
+      await layStraights(started);
+      editor.chooseItem(null);
+      await chosen(editor, item);
+      backend.aim(-2000, 1500);
+      editor.pointerMove(0, 0);
+      await answered(editor);
+      backend.aim(500, 0);
+      editor.pointerMove(0, 0);
+      if (waits) await answered(editor);
+      editor.rotate(0);
+      if (waits) await answered(editor);
+      editor.click(0, 0, 0);
+      await answered(editor);
+      return editor.dump().laidTrack;
+    };
+    const waited = await lay(true);
+
+    expect(waited.length).toBeGreaterThan(4);
+    expect(await lay(false)).toEqual(waited);
+  },
+  TIMEOUT_MS,
+);
+
+it.each<{
+  readonly act: string;
+  readonly acted: (started: Started, settled: () => Promise<void>) => Promise<void>;
+}>([
+  {
+    act: "a copy pasted with a turn",
+    acted: async ({ editor, backend }, settled) => {
+      editor.click(0, 0, 0);
+      await settled();
+      editor.copySelection();
+      editor.pasteClipboard();
+      backend.aim(600, 300);
+      editor.pointerMove(0, 0);
+      editor.rotate(0);
+      editor.click(0, 0, 0);
+    },
+  },
+  {
+    act: "a brick dragged and turned",
+    acted: async ({ editor, backend }, settled) => {
+      editor.click(0, 0, 0);
+      await settled();
+      editor.selectDragStart(0, 0, false);
+      backend.aim(600, 300);
+      editor.pointerMove(0, 0);
+      editor.selectDragMove(0, 0);
+      editor.rotate(0);
+      editor.selectDragEnd(0, 0, 0);
+    },
+  },
+  {
+    act: "a track stroke",
+    acted: async ({ editor, backend }, settled) => {
+      await chosen(editor, STRAIGHTS);
+      backend.aim(-960, 800);
+      editor.pointerMove(0, 0);
+      await settled();
+      editor.dragStart(0, 0);
+      backend.aim(320, 800);
+      editor.pointerMove(0, 0);
+      editor.dragMove(0, 0);
+      editor.dragEnd(0, 0, 0);
+    },
+  },
+])(
+  "puts $act where the mouse let go of it when the view moves before the engine answers",
+  async ({ acted }) => {
+    const put = async (moves: boolean) => {
+      const frames: FrameRequestCallback[] = [];
+      const started = await editorAnsweredByMessage(frames);
+      const { editor, backend } = started;
+      const settled = () => answeredBetweenFrames(editor, frames);
+      const brick = await importUsersBricks(editor, "my-brick.ldr", [
+        "1 4 0 0 0 1 0 0 0 1 0 0 0 1 3001.dat",
+      ]);
+      await placeAt(editor, backend, brick, 0, 0);
+      await settled();
+      editor.chooseItem(null);
+      backend.aim(10, 5);
+      editor.pointerMove(0, 0);
+      await settled();
+      await acted(started, settled);
+      if (moves) backend.aim(1000, 300);
+      await settled();
+      const { laidTrack } = editor.dump();
+      const box = editor.placementsBox(editor.selectedPlacements());
+      return { laidTrack, box, undo: editor.snapshot().history.undoDepth };
+    };
+    const still = await put(false);
+
+    expect(still.undo).toBe(2);
+    expect(await put(true)).toEqual(still);
   },
   TIMEOUT_MS,
 );

@@ -1,4 +1,3 @@
-import { BARE_TABLE } from "../layout/layout-placement-search.ts";
 import {
   partBoxes,
   AXIS_NEG_X,
@@ -826,7 +825,7 @@ describe("KernelSearchWorld", () => {
       [BASEPLATE, BRICK, PLATE, wall, BORED].map((placement) => [
         f.search.overlapOf(placement),
         f.search.holdingMates(placement),
-        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
+        (f.search.standsOnTable(placement, TABLE_Y_PLATES, null) & 1) === 1,
       ]);
     const idle = measure();
     const paused: Array<ReturnType<typeof measure>> = [];
@@ -883,6 +882,19 @@ describe("KernelSearchWorld", () => {
     expect(restartedOnce.map(({ choice }) => fullVerdict(choice))).toEqual(whole);
     expect(extraSlices.filter((extra) => extra < 0)).toEqual([]);
     expect(extraSlices.reduce((sum, extra) => sum + extra, 0)).toBeGreaterThan(0);
+  });
+
+  it("leaves a lifted model's track end out of every search made while it's lifted, not only the first", () => {
+    const f = fixture();
+    const next = laidTrackAndNext(f);
+    const beside: LatticePose = { x: TRACK_STUDS * STUD_LDU, z: 0, yPlates: 0, rot: 0 };
+    const report = new MateReport();
+    const joins = () => {
+      f.search.evaluate(next.connectors, beside, report);
+      return report.count;
+    };
+    const joinsLifted = () => f.search.withdrawn(new Set([LAID]), joins);
+    expect([joinsLifted(), joinsLifted(), joins(), joinsLifted()]).toEqual([0, 0, 1, 0]);
   });
 
   it("takes a removed model's track end out with it when its connections were just weighed as if moved", () => {
@@ -1054,8 +1066,8 @@ describe("KernelSearchWorld", () => {
       { x: 20 * STUD_LDU, z: 0, yPlates: 1, rot: 0 },
     );
     expect(
-      [BASEPLATE, BRICK, PLATE, straddling, loose, raised, sunk].map((placement) =>
-        f.search.standsOnTable(placement, TABLE_Y_PLATES, BARE_TABLE),
+      [BASEPLATE, BRICK, PLATE, straddling, loose, raised, sunk].map(
+        (placement) => (f.search.standsOnTable(placement, TABLE_Y_PLATES, null) & 1) === 1,
       ),
     ).toEqual([true, false, false, true, true, false, true]);
   });
