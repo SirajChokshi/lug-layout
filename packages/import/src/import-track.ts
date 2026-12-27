@@ -21,6 +21,7 @@ export interface PlacedTrackPart {
 export interface PairedRails {
   readonly catalogPart: string;
   readonly matrix: Float64Array;
+  readonly rails?: readonly [number, number];
 }
 
 export interface ImportedTrack {
@@ -197,6 +198,10 @@ export function pairedRailsOf(
     const matrix = Float64Array.from(sub.matrix, Number);
     matrix[3] = (matrix[3] ?? 0) + seatX;
     matrix[11] = (matrix[11] ?? 0) + seatZ;
-    return { catalogPart: `${LDRAW_NAMESPACE}${sub.part}`, matrix };
+    return {
+      catalogPart: `${LDRAW_NAMESPACE}${sub.part}`,
+      matrix,
+      ...(sub.rails === undefined ? {} : { rails: sub.rails }),
+    };
   });
 }

@@ -20087,6 +20087,75 @@ it("counts each pair of loose rails in an imported model as one track piece, bes
   });
 }, 120_000);
 
+it("joins imported loose-rail pairs into track and keeps unpaired rails and other parts as obstacles", async () => {
+  const { editor, backend, container } = await startEditor(
+    [],
+    new BundleDirectoryFetcher(),
+    [],
+    (bound) => {
+      bound
+        .rebind(MODEL_IMPORTER)
+        .toConstantValue(wholeLibraryImporter(bound.get(PART_BUNDLE_LOADER)).retainingCompiler());
+    },
+  );
+  const place = placer(editor, backend);
+  const world = container.get(TRACK_WORLD);
+  const modelOf = (item: string) => {
+    const found = container
+      .get(PLACEABLE_CATALOG)
+      .placeables()
+      .find((placeable) => placeable?.id === item);
+    if (!found) throw new Error(`${item} left the catalog`);
+    return found;
+  };
+  const onlyRails = await importUserFile(
+    editor,
+    "my-only-loose-rails.ldr",
+    userRoadFile("my-only-loose-rails.ldr", [
+      "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 320 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 320 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+    ]),
+  );
+  await place(onlyRails, 0, 0);
+  const rails = modelOf(onlyRails);
+  expect(trackShape(world.modelTrack(rails))).toEqual({ pieces: 2, openEnds: 2 });
+  expect([...world.carriedParts(rails)].filter((i) => i < rails.partTransforms.count)).toEqual([
+    0, 1, 2, 3,
+  ]);
+  expect(
+    [...(world.carriedInstances(rails) ?? [])].filter((i) => i < rails.partTransforms.count),
+  ).toEqual([0, 1, 2, 3]);
+
+  const mixed = await importUserFile(
+    editor,
+    "my-loose-rails-with-obstacles.ldr",
+    userRoadFile("my-loose-rails-with-obstacles.ldr", [
+      "1 16 1600 0 800 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 4 1600 0 -800 1 0 0 0 1 0 0 0 1 3001.dat",
+      "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+    ]),
+  );
+  await place(mixed, 0, 4_000);
+  const mixedModel = modelOf(mixed);
+  expect(trackShape(world.modelTrack(mixedModel))).toEqual({ pieces: 1, openEnds: 2 });
+  expect(
+    [...world.carriedParts(mixedModel)].filter((i) => i < mixedModel.partTransforms.count),
+  ).toEqual([1, 3]);
+
+  const unpaired = await importUserFile(
+    editor,
+    "my-unpaired-rail.ldr",
+    userRoadFile("my-unpaired-rail.ldr", ["1 16 0 0 0 1 0 0 0 1 0 0 0 1 3228b.dat"]),
+  );
+  await place(unpaired, 0, 8_000);
+  const single = modelOf(unpaired);
+  expect(world.modelTrack(single)?.pieces ?? []).toEqual([]);
+  expect([...world.carriedParts(single)]).toEqual([]);
+}, 120_000);
+
 function paletteShape(sets: OmrSetsFile, sha256: string): string | null {
   return sets.palette.shape[sets.palette.sha256.indexOf(sha256)] ?? null;
 }

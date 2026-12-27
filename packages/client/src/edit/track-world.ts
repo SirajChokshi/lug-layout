@@ -1045,7 +1045,12 @@ export class TrackWorld implements ITrackWorld {
 
   private importedTrackOf(placeable: Placeable): ImportedTrackContent {
     const imported = this.catalog.importedTrack(placeable);
-    return imported && (imported.pieces.length > 0 || imported.placed.length > 0) ? imported : null;
+    return imported &&
+      (imported.pieces.length > 0 ||
+        imported.placed.length > 0 ||
+        (imported.paired?.length ?? 0) > 0)
+      ? imported
+      : null;
   }
 
   releaseStagedTracks(spent: (id: string) => boolean): void {
@@ -1097,8 +1102,16 @@ export class TrackWorld implements ITrackWorld {
     if (known) return known;
     const pieces = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
     const parts = new Set(pieces.map((piece) => piece.instance));
+    for (const rail of this.pairedRailInstances(placeable)) parts.add(rail);
     this.carriedPartSets.set(track, parts);
     return parts;
+  }
+
+  private pairedRailInstances(placeable: Placeable): ReadonlyArray<number> {
+    const paired = this.importedTrackOf(placeable)?.paired ?? [];
+    if (paired.length === 0) return [];
+    const parts = new Set(this.catalog.parts().map((part) => part.id));
+    return paired.flatMap((pair) => (parts.has(pair.catalogPart) ? [...(pair.rails ?? [])] : []));
   }
 
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null {
@@ -1111,6 +1124,7 @@ export class TrackWorld implements ITrackWorld {
     for (const piece of [...carried.pieces, ...carried.runs.flatMap((run) => run.pieces)]) {
       if (piece.catalogIndex < catalogSize) instances.add(piece.instance);
     }
+    for (const rail of this.pairedRailInstances(placeable)) instances.add(rail);
     if (instances.size === 0) return null;
     this.exactTrackParts.set(placeable.id, instances);
     return instances;

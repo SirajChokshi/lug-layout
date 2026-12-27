@@ -657,6 +657,7 @@ impl<L: Library> JointReader<'_, L> {
                 out.push(json!({
                     "part": carrier,
                     "matrix": y_up(&matrix).iter().map(|v| decimal(*v)).collect::<Vec<_>>(),
+                    "rails": [i, j],
                 }));
                 break;
             }
