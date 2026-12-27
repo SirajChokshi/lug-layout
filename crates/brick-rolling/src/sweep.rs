@@ -5,6 +5,8 @@ use crate::section::{Bogie, Guide, LocalBox, Rigid, Section};
 const MAX_DEPTH: u32 = 56;
 const SMALLEST_STEP: f64 = 1e-12;
 const STEER_RATIO: f64 = 0.75;
+const BLURRED_RATIO: f64 = 2.0;
+const RIGIDS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldBox {
@@ -89,36 +91,63 @@ enum Config {
     Unknown,
 }
 
+#[derive(Clone)]
+struct Near {
+    world: usize,
+    rigid: usize,
+    parts: Option<Vec<usize>>,
+}
+
 struct Stretch {
     a: f64,
     b: f64,
     start: Config,
     finish: Config,
-    live: Vec<usize>,
+    live: Vec<Near>,
     depth: u32,
+}
+
+impl Stretch {
+    fn blurred(&self) -> bool {
+        match (self.start, self.finish) {
+            (Config::Placed { front: from, .. }, Config::Placed { front: to, .. }) => {
+                let blur = (from.hi - from.lo).min(to.hi - to.lo);
+                to.hi - from.lo < BLURRED_RATIO * blur
+            }
+            (Config::Unknown, Config::Unknown) => true,
+            _ => false,
+        }
+    }
 }
 
 enum Examined {
     Clear,
     Unsure,
     Conflict(f64),
+    Blurred(Stretch),
     Split(Box<[Stretch; 2]>),
 }
 
-pub struct RangeCheck {
-    stack: Vec<Stretch>,
-    unsure: bool,
-    settled: Option<Outcome>,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Swept {
+    Pending,
+    Blurred,
+    Done,
+    Conflict { s: f64 },
 }
 
-impl RangeCheck {
-    fn settled(outcome: Outcome) -> RangeCheck {
-        RangeCheck {
-            stack: Vec::new(),
-            unsure: false,
-            settled: Some(outcome),
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Effort {
+    pub budget: u32,
+    pub units: usize,
+    pub unsure: bool,
+}
+
+#[derive(Default)]
+pub struct RangeCheck {
+    stack: Vec<Stretch>,
+    blurred: Vec<Stretch>,
+    resolving: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -137,6 +166,7 @@ struct Placed<'a> {
 enum Contact {
     Apart,
     Overlap,
+    Harmless { reaches: bool },
     Unsure,
 }
 
@@ -225,9 +255,41 @@ fn axis_overlap(low: Real, high: Real, from: f64, to: f64) -> bool {
     low.hi() < to && from < high.lo()
 }
 
-fn plan_contact(frame: &Frame, local: [f64; 4], world: &WorldBox) -> (bool, bool) {
+struct Seen {
+    x: (Real, Real),
+    z: (Real, Real),
+}
+
+fn seen_from(frame: &Frame, world: &WorldBox) -> Seen {
+    let Frame { centre, axis, mid } = *frame;
+    let mx = Real::exact(mid[0]);
+    let mz = Real::exact(mid[1]);
+    let mut x = [Real::ZERO; 4];
+    let mut z = [Real::ZERO; 4];
+    let [ox0, _, oz0] = world.min;
+    let [ox1, _, oz1] = world.max;
+    for (corner, (qx, qz)) in [(ox0, oz0), (ox1, oz0), (ox0, oz1), (ox1, oz1)]
+        .into_iter()
+        .enumerate()
+    {
+        let dx = Real::exact(qx).minus(centre.x);
+        let dz = Real::exact(qz).minus(centre.z);
+        x[corner] = dx.times(axis.x).plus(dz.times(axis.z)).plus(mx);
+        z[corner] = dz.times(axis.x).minus(dx.times(axis.z)).plus(mz);
+    }
+    Seen {
+        x: ends(&x),
+        z: ends(&z),
+    }
+}
+
+fn hollow([bx0, bx1, bz0, bz1]: [f64; 4]) -> bool {
+    bx0 >= bx1 || bz0 >= bz1
+}
+
+fn plan_contact(frame: &Frame, seen: &Seen, local: [f64; 4], world: &WorldBox) -> (bool, bool) {
     let [bx0, bx1, bz0, bz1] = local;
-    if bx0 >= bx1 || bz0 >= bz1 {
+    if hollow(local) {
         return (false, false);
     }
     let Frame { centre, axis, mid } = *frame;
@@ -244,24 +306,11 @@ fn plan_contact(frame: &Frame, local: [f64; 4], world: &WorldBox) -> (bool, bool
         world_x[corner] = centre.x.plus(ex.times(axis.x)).minus(ez.times(axis.z));
         world_z[corner] = centre.z.plus(ex.times(axis.z)).plus(ez.times(axis.x));
     }
-    let mut local_x = [Real::ZERO; 4];
-    let mut local_z = [Real::ZERO; 4];
-    let [ox0, _, oz0] = world.min;
-    let [ox1, _, oz1] = world.max;
-    for (corner, (qx, qz)) in [(ox0, oz0), (ox1, oz0), (ox0, oz1), (ox1, oz1)]
-        .into_iter()
-        .enumerate()
-    {
-        let dx = Real::exact(qx).minus(centre.x);
-        let dz = Real::exact(qz).minus(centre.z);
-        local_x[corner] = dx.times(axis.x).plus(dz.times(axis.z)).plus(mx);
-        local_z[corner] = dz.times(axis.x).minus(dx.times(axis.z)).plus(mz);
-    }
     let checks = [
-        (ends(&world_x), ox0, ox1),
-        (ends(&world_z), oz0, oz1),
-        (ends(&local_x), bx0, bx1),
-        (ends(&local_z), bz0, bz1),
+        (ends(&world_x), world.min[0], world.max[0]),
+        (ends(&world_z), world.min[2], world.max[2]),
+        (seen.x, bx0, bx1),
+        (seen.z, bz0, bz1),
     ];
     let apart = checks
         .iter()
@@ -297,6 +346,7 @@ fn lean(rigid: &Rigid, mid: [f64; 2], slope: f64) -> Lean {
 
 fn box_contact(
     placed: &Placed<'_>,
+    seen: &Seen,
     local: &LocalBox,
     world: &WorldBox,
     rail: &RailBand,
@@ -316,12 +366,12 @@ fn box_contact(
         local.min[2] - lean.plan,
         local.max[2] + lean.plan,
     ];
-    let (apart, overlap) = plan_contact(&placed.frame, grown, world);
+    let (apart, reaches) = plan_contact(&placed.frame, seen, grown, world);
     if apart {
         return Contact::Apart;
     }
-    let overlap = if lean.plan == 0.0 {
-        overlap
+    let (misses, overlap) = if lean.plan == 0.0 {
+        (hollow(grown), reaches)
     } else {
         let shrunk = [
             local.min[0] + lean.plan,
@@ -329,32 +379,15 @@ fn box_contact(
             local.min[2] + lean.plan,
             local.max[2] - lean.plan,
         ];
-        plan_contact(&placed.frame, shrunk, world).1
+        let (misses, overlap) = plan_contact(&placed.frame, seen, shrunk, world);
+        (misses || hollow(shrunk), overlap)
     };
     if overlap && rises {
         Contact::Overlap
+    } else if misses || !rises {
+        Contact::Harmless { reaches }
     } else {
         Contact::Unsure
-    }
-}
-
-fn rigid_contact(placed: &Placed<'_>, world: &WorldBox, rail: &RailBand) -> Contact {
-    let lean = lean(placed.rigid, placed.frame.mid, rail.slope);
-    if box_contact(placed, placed.rigid.outline(), world, rail, &lean) == Contact::Apart {
-        return Contact::Apart;
-    }
-    let mut unsure = false;
-    for local in placed.rigid.boxes() {
-        match box_contact(placed, local, world, rail, &lean) {
-            Contact::Overlap => return Contact::Overlap,
-            Contact::Unsure => unsure = true,
-            Contact::Apart => {}
-        }
-    }
-    if unsure {
-        Contact::Unsure
-    } else {
-        Contact::Apart
     }
 }
 
@@ -532,7 +565,7 @@ impl<'a> Sweep<'a> {
         b: f64,
         start: Config,
         finish: Config,
-    ) -> Option<[Option<Placed<'a>>; 3]> {
+    ) -> Option<[Option<Placed<'a>>; RIGIDS]> {
         let path = &self.window.path;
         let end = path.end();
         let section = self.section;
@@ -605,42 +638,42 @@ impl<'a> Sweep<'a> {
         ])
     }
 
-    fn contact(placed: &[Option<Placed<'_>>; 3], world: &WorldBox, rail: &RailBand) -> Contact {
-        let mut unsure = false;
-        for rigid in placed.iter().flatten() {
-            match rigid_contact(rigid, world, rail) {
-                Contact::Overlap => return Contact::Overlap,
-                Contact::Unsure => unsure = true,
-                Contact::Apart => {}
-            }
-        }
-        if unsure {
-            Contact::Unsure
-        } else {
-            Contact::Apart
-        }
-    }
-
     pub fn check(&self, boxes: &[WorldBox], budget: &mut u32) -> Outcome {
         self.check_range(0.0, self.window.rear_end, boxes, budget)
     }
 
     pub fn check_range(&self, a: f64, b: f64, boxes: &[WorldBox], budget: &mut u32) -> Outcome {
-        let mut range = self.begin_range(a, b, boxes);
-        let mut units = usize::MAX;
-        loop {
-            if let Some(outcome) = self.advance_range(&mut range, boxes, budget, &mut units) {
-                return outcome;
+        let mut effort = Effort {
+            budget: *budget,
+            units: usize::MAX,
+            unsure: false,
+        };
+        let mut range = self.begin_range(a, b, boxes, &mut effort);
+        let outcome = loop {
+            match self.advance_range(&mut range, boxes, &mut effort) {
+                Swept::Pending | Swept::Blurred => {}
+                Swept::Done if effort.unsure => break Outcome::Unsure,
+                Swept::Done => break Outcome::Clear,
+                Swept::Conflict { s } => break Outcome::Conflict { s },
             }
-        }
+        };
+        *budget = effort.budget;
+        outcome
     }
 
-    pub fn begin_range(&self, a: f64, b: f64, boxes: &[WorldBox]) -> RangeCheck {
+    pub fn begin_range(
+        &self,
+        a: f64,
+        b: f64,
+        boxes: &[WorldBox],
+        effort: &mut Effort,
+    ) -> RangeCheck {
         if boxes.is_empty() {
-            return RangeCheck::settled(Outcome::Clear);
+            return RangeCheck::default();
         }
         if !self.steerable() {
-            return RangeCheck::settled(Outcome::Unsure);
+            effort.unsure = true;
+            return RangeCheck::default();
         }
         RangeCheck {
             stack: vec![Stretch {
@@ -648,11 +681,18 @@ impl<'a> Sweep<'a> {
                 b,
                 start: self.configure(a),
                 finish: self.configure(b),
-                live: (0..boxes.len()).collect(),
+                live: (0..boxes.len())
+                    .flat_map(|world| {
+                        (0..RIGIDS).map(move |rigid| Near {
+                            world,
+                            rigid,
+                            parts: None,
+                        })
+                    })
+                    .collect(),
                 depth: 0,
             }],
-            unsure: false,
-            settled: None,
+            ..RangeCheck::default()
         }
     }
 
@@ -660,26 +700,19 @@ impl<'a> Sweep<'a> {
         &self,
         range: &mut RangeCheck,
         boxes: &[WorldBox],
-        budget: &mut u32,
-        units: &mut usize,
-    ) -> Option<Outcome> {
-        if let Some(outcome) = range.settled {
-            return Some(outcome);
-        }
+        effort: &mut Effort,
+    ) -> Swept {
         while let Some(stretch) = range.stack.pop() {
-            if *units == 0 {
+            if effort.units == 0 {
                 range.stack.push(stretch);
-                return None;
+                return Swept::Pending;
             }
-            *units -= 1;
-            match self.examine(stretch, boxes, budget) {
+            effort.units -= 1;
+            match self.examine(stretch, boxes, range.resolving, effort) {
                 Examined::Clear => {}
-                Examined::Unsure => range.unsure = true,
-                Examined::Conflict(s) => {
-                    range.stack.clear();
-                    range.settled = Some(Outcome::Conflict { s });
-                    return range.settled;
-                }
+                Examined::Unsure => effort.unsure = true,
+                Examined::Conflict(s) => return Swept::Conflict { s },
+                Examined::Blurred(stretch) => range.blurred.push(stretch),
                 Examined::Split(halves) => {
                     let [left, right] = *halves;
                     range.stack.push(right);
@@ -687,15 +720,21 @@ impl<'a> Sweep<'a> {
                 }
             }
         }
-        range.settled = Some(if range.unsure {
-            Outcome::Unsure
-        } else {
-            Outcome::Clear
-        });
-        range.settled
+        if range.blurred.is_empty() {
+            return Swept::Done;
+        }
+        range.stack = range.blurred.drain(..).rev().collect();
+        range.resolving = true;
+        Swept::Blurred
     }
 
-    fn examine(&self, stretch: Stretch, boxes: &[WorldBox], budget: &mut u32) -> Examined {
+    fn examine(
+        &self,
+        stretch: Stretch,
+        boxes: &[WorldBox],
+        resolving: bool,
+        effort: &mut Effort,
+    ) -> Examined {
         let Stretch {
             a,
             b,
@@ -704,10 +743,10 @@ impl<'a> Sweep<'a> {
             live,
             depth,
         } = stretch;
-        if *budget == 0 {
+        if effort.budget == 0 {
             return Examined::Unsure;
         }
-        *budget -= 1;
+        effort.budget -= 1;
         let splittable = depth < MAX_DEPTH && b - a > SMALLEST_STEP * b.abs().max(1.0);
         let Some(placed) = self.placed(a, b, start, finish) else {
             return Examined::Clear;
@@ -719,12 +758,45 @@ impl<'a> Sweep<'a> {
                 ..
             }
         );
+        let rail = &self.window.rail;
         let mut still = Vec::new();
-        for index in live {
-            match Self::contact(&placed, &boxes[index], &self.window.rail) {
-                Contact::Overlap if certain => return Examined::Conflict(a),
-                Contact::Overlap | Contact::Unsure => still.push(index),
-                Contact::Apart => {}
+        for Near {
+            world,
+            rigid,
+            parts,
+        } in live
+        {
+            let Some(body) = &placed[rigid] else {
+                continue;
+            };
+            let obstacle = &boxes[world];
+            let seen = seen_from(&body.frame, obstacle);
+            let lean = lean(body.rigid, body.frame.mid, rail.slope);
+            let outline = body.rigid.outline();
+            if box_contact(body, &seen, outline, obstacle, rail, &lean) == Contact::Apart {
+                continue;
+            }
+            let mut kept = Vec::new();
+            for part in parts.unwrap_or_else(|| (0..body.rigid.boxes().len()).collect()) {
+                let local = &body.rigid.boxes()[part];
+                match box_contact(body, &seen, local, obstacle, rail, &lean) {
+                    Contact::Apart => {}
+                    Contact::Overlap if certain => return Examined::Conflict(a),
+                    Contact::Harmless { reaches } => {
+                        effort.unsure |= reaches && certain;
+                        if !effort.unsure {
+                            kept.push(part);
+                        }
+                    }
+                    Contact::Overlap | Contact::Unsure => kept.push(part),
+                }
+            }
+            if !kept.is_empty() {
+                still.push(Near {
+                    world,
+                    rigid,
+                    parts: Some(kept),
+                });
             }
         }
         if still.is_empty() {
@@ -733,24 +805,32 @@ impl<'a> Sweep<'a> {
         if !splittable {
             return Examined::Unsure;
         }
+        let stretch = Stretch {
+            a,
+            b,
+            start,
+            finish,
+            live: still,
+            depth,
+        };
+        if !resolving && stretch.blurred() {
+            return Examined::Blurred(stretch);
+        }
         let middle = a + (b - a) / 2.0;
         let centre = self.configure(middle);
         Examined::Split(Box::new([
             Stretch {
-                a,
                 b: middle,
-                start,
                 finish: centre,
-                live: still.clone(),
+                live: stretch.live.clone(),
                 depth: depth + 1,
+                ..stretch
             },
             Stretch {
                 a: middle,
-                b,
                 start: centre,
-                finish,
-                live: still,
                 depth: depth + 1,
+                ..stretch
             },
         ]))
     }

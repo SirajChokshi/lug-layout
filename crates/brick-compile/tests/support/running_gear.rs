@@ -365,6 +365,20 @@ impl Pipeline {
         self.baker().vehicles(instances, &drawn, &self.rails)
     }
 
+    pub fn saved_vehicles(&self, text: &str) -> Option<(Vec<Vehicle>, Option<String>)> {
+        let instances = &bake_model(text).expect("the model reads").instances;
+        let faces = self.faces(instances);
+        let drawn: Vec<&[PartFace]> = faces.iter().map(Vec::as_slice).collect();
+        let mut saved = None;
+        let result = self
+            .baker()
+            .read_running(instances, &drawn, &self.rails, Some(&mut saved));
+        if let Err(VehiclesError::Surfaces(error)) = result {
+            panic!("the model's surfaces are read: {error:?}");
+        }
+        saved
+    }
+
     pub fn reported(&self, text: &str) -> (Vec<Vehicle>, Option<String>) {
         let instances = &self.identified_model(text).instances;
         let faces = self.faces(instances);

@@ -7,10 +7,12 @@ test.use({ viewport: STARTER_VIEWPORT });
 
 test("every starter opens without asking GitHub for a library file", async ({ page }) => {
   const asked: string[] = [];
-  await page.context().route(LDRAW_LIBRARY, (route) => {
-    asked.push(new URL(route.request().url()).pathname);
-    return route.abort("failed");
+  await walkEveryStarter(page, async (context) => {
+    await context.unroute(LDRAW_LIBRARY);
+    await context.route(LDRAW_LIBRARY, (route) => {
+      asked.push(new URL(route.request().url()).pathname);
+      return route.abort("failed");
+    });
   });
-  await walkEveryStarter(page);
   expect(asked).toEqual([]);
 });

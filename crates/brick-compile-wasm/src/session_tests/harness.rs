@@ -10,7 +10,7 @@ use crate::session::Session;
 use crate::wire;
 
 const HEADER_LENGTH_BYTES: usize = wire::frame::HEADER_LENGTH_BYTES;
-const MAX_ROUNDS: usize = 64;
+pub(super) const MAX_ROUNDS: usize = 64;
 const BODY_RANGE_KEYS: [&str; 3] = ["glb", "record", "glyph"];
 
 pub fn repository_file(relative: &str) -> PathBuf {

@@ -15,6 +15,7 @@ import type { PartConnectorSource } from "./model-import.ts";
 import { VerifiedFiles, type IByteCache, type RecordStats } from "./verified-files.ts";
 
 const SHORT_SHA256 = 12;
+const MODEL_FILE = /\.(ldr|mpd)$/iu;
 
 export interface LibraryConnectorOptions {
   readonly source: MirrorSource;
@@ -96,7 +97,9 @@ export class LibraryConnectorStore {
     }
     try {
       const packed = await this.packed(index, partId);
-      return packed ?? (await records.read(partId));
+      if (packed !== null) return packed;
+      if (MODEL_FILE.test(partId)) return { kind: "unlisted" };
+      return await records.read(partId);
     } catch (error) {
       if (this.opened === loading) this.opened = null;
       return refused(`its record in ${this.label} can't be read: ${messageOf(error)}`);

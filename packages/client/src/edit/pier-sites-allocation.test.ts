@@ -4,6 +4,7 @@ import { allocationWindows } from "@brr/config/allocation";
 import { WORLD_TRACK_FRAME, type PlacementHandle } from "@brr/domain";
 import { STUD_LDU, ZETA16_ORDER, pose16, zeta16 } from "@brr/math";
 import { expect, it, vi } from "vitest";
+import { expectWhenNotified } from "../notified.test-support.ts";
 import type { IPlaceableCatalog } from "../catalog/placeable-catalog.ts";
 import { RecordingBackend } from "../plan/plan-sync.test-support.ts";
 import { PLACEABLE_CATALOG, TRACK_WORLD } from "../tokens.ts";
@@ -93,7 +94,7 @@ async function importedPier(
 ) {
   const bytes = new TextEncoder().encode(text);
   expect(await editor.importModelFile({ name, bytes })).toBe(true);
-  await vi.waitFor(() => expect(editor.snapshot().studChecks).toBe(0), { timeout: 60_000 });
+  await expectWhenNotified(editor, () => expect(editor.snapshot().studChecks).toBe(0));
   const item = editor.snapshot().modelImport?.item;
   const pier = catalog.placeables().find((candidate) => candidate?.id === item);
   if (!pier) throw new Error(`${name} is not in the catalog`);

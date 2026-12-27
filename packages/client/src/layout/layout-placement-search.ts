@@ -238,12 +238,7 @@ export class LayoutPlacementSearch implements IPlacementSearch {
           instances.count,
         ),
     );
-    this.link.registerModel(model, {
-      tables: parts,
-      instances,
-      trackEnds,
-      trackPieces,
-    });
+    this.link.registerModel(model, instances.matrices);
     return model;
   }
 

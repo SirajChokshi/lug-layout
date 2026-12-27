@@ -81,6 +81,54 @@ function heldRowText(holder: PlayTrainView, targetLduPerS = 80): string {
   return text;
 }
 
+it("announces why a locked switch won't throw, each time it is tried, in a status that was in the console before the first try", () => {
+  const container = new Container();
+  container.load(
+    ...mainThreadModules({
+      bundleBaseUrl: "unused",
+      disclaimer: "unused",
+      startSimWorker: () => new MessageChannel().port1,
+    }),
+  );
+  const real = container.get(TRAIN_PLAY);
+  const consoleSaying = (notice: string | null, refusedThrows: number) => {
+    const snapshot: PlaySnapshot = {
+      ...real.snapshot(),
+      status: "running",
+      trains: [train(0, "my-log-train.ldr", false)],
+      notice,
+      refusedThrows,
+    };
+    const play: ITrainPlay = Object.create(real);
+    play.snapshot = () => snapshot;
+    return createElement(PlayConsole, { play });
+  };
+  const locked =
+    "Switch 1 is locked: my-log-train is on it. Drive my-log-train off this switch to unlock it.";
+  const { rerender } = render(consoleSaying(null, 0));
+  const status = screen.getByRole("status");
+  const additions = new MutationObserver(() => {});
+  additions.observe(status, { childList: true, subtree: true, characterData: true });
+  const heard = () =>
+    additions
+      .takeRecords()
+      .flatMap(({ addedNodes }) => [...addedNodes].map(({ textContent }) => textContent));
+
+  const atFirst = status.textContent;
+  rerender(consoleSaying(locked, 1));
+  const firstTry = heard();
+  rerender(consoleSaying(locked, 1));
+  const whileItStays = heard();
+  rerender(consoleSaying(locked, 2));
+
+  expect({ atFirst, firstTry, whileItStays, secondTry: heard() }).toEqual({
+    atFirst: "",
+    firstTry: [locked],
+    whileItStays: [],
+    secondTry: [locked],
+  });
+});
+
 it("says which train holds another by its own name when it has one, and by its number when it hasn't", () => {
   expect(heldRowText(train(1, "Ore Runner", true))).toBe("held by Ore Runner");
   expect(heldRowText(train(1, "my-container-and-tank-wagons.ldr", false))).toBe("held by train 2");
