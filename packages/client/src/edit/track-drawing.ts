@@ -9781,7 +9781,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.recomputeEnds();
   }
 
-  private graphOf(ends: ReadonlyArray<PieceEnds>): TrackGraph {
+  private answeredGraph(ends: ReadonlyArray<PieceEnds>): TrackGraph | null {
     try {
       const graph = this.settledGraphOf(ends);
       this.graphPending = false;
@@ -9790,12 +9790,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
       this.graphPending = true;
-      return TrackGraph.fromNetwork(this.combined, ends, {
-        network: keptJoints(this.settledJoints, ends),
-        member: (placement) => ({ owner: LAID_TRACK_OWNER, piece: placement }),
-        placementOf: (_owner, piece) => piece,
-      });
+      return null;
     }
+  }
+
+  private standInGraph(ends: ReadonlyArray<PieceEnds>): TrackGraph {
+    return TrackGraph.fromNetwork(this.combined, ends, {
+      network: keptJoints(this.settledJoints, ends),
+      member: (placement) => ({ owner: LAID_TRACK_OWNER, piece: placement }),
+      placementOf: (_owner, piece) => piece,
+    });
   }
 
   get graphSettling(): boolean {
@@ -9804,14 +9808,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
 
   settleGraph(): boolean {
     if (!this.graphPending) return false;
-    try {
-      this.settledGraphOf(this.placedEnds);
-    } catch (error) {
-      if (!isLayoutPending(error)) throw error;
-      return false;
-    }
-    this.recomputeEnds();
-    return !this.graphPending;
+    const graph = this.answeredGraph(this.placedEnds);
+    if (graph === null) return false;
+    this.bands.supportChanged();
+    this.joinEnds(graph, this.placedEnds);
+    return true;
   }
 
   private settledGraphOf(ends: ReadonlyArray<PieceEnds>): TrackGraph {
@@ -9903,7 +9904,11 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     const ends = Array.from({ length: this.combined.count }, (_, p) =>
       this.placementEnds.of(this.placements.at(p), this.combined.pieces),
     );
-    this.graph = this.graphOf(ends);
+    this.joinEnds(this.answeredGraph(ends) ?? this.standInGraph(ends), ends);
+  }
+
+  private joinEnds(graph: TrackGraph, ends: ReadonlyArray<PieceEnds>): void {
+    this.graph = graph;
     this.placedEnds = ends;
     this.endSlotStart = new Int32Array(ends.length + 1);
     for (let p = 0; p < ends.length; p++) {
@@ -9960,6 +9965,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.bomList = null;
     this.endStudFloats = null;
     this.openEndKeys = null;
+    this.runLabelCache = null;
     this.endsChanged();
   }
 
@@ -9991,7 +9997,6 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.framed = framed;
     this.pieceBands = [...bands.values()];
     this.labelCache = null;
-    this.runLabelCache = null;
     this.crossingCache = null;
     this.bands.changed();
     this.skipped.clear();

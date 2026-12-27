@@ -1,4 +1,4 @@
-import { LevelCrossings } from "@brr/domain";
+import { LevelCrossings, TrackGraph } from "@brr/domain";
 import type { ISceneBackend } from "@brr/render";
 import type { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import { LAYOUT_DRIVE, LAYOUT_LINK, LAYOUT_WORKER, TRACK_WORLD } from "../tokens
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
+import { TrackBands } from "./track-bands.ts";
 import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
@@ -589,3 +590,43 @@ it(
   },
   TIMEOUT_MS,
 );
+
+it("works the engine's joints into the track once when they arrive and keeps the track's collision outlines", async () => {
+  const started = await editorAnsweredByMessage();
+  const { editor, backend } = started;
+  const road = await importUsersBricks(editor, "my-road.ldr", [
+    "1 72 0 0 0 1 0 0 0 1 0 0 0 1 44336p04.dat",
+  ]);
+  await layStraights(started);
+  editor.setPlacementMode("precise");
+  await placeAt(editor, backend, road, -480, 0);
+  await answered(editor);
+  editor.chooseItem(null);
+  const joined = vi.spyOn(TrackGraph, "fromNetwork");
+  const regathered = vi.spyOn(TrackBands.prototype, "changed");
+  disposals.push(() => {
+    joined.mockRestore();
+    regathered.mockRestore();
+  });
+  const counted = async (act: () => void) => {
+    joined.mockClear();
+    regathered.mockClear();
+    act();
+    await answered(editor);
+    return {
+      pieces: editor.dump().laidTrack.length,
+      joined: joined.mock.calls.length,
+      regathered: regathered.mock.calls.length,
+    };
+  };
+  backend.aim(320, 0);
+  editor.click(0, 0, 0);
+  await answered(editor);
+  const deleted = await counted(() => editor.deleteSelection(0));
+  const undone = await counted(() => editor.undo(0));
+
+  expect({ deleted, undone }).toEqual({
+    deleted: { pieces: 3, joined: 2, regathered: 1 },
+    undone: { pieces: 4, joined: 2, regathered: 1 },
+  });
+}, 120_000);
