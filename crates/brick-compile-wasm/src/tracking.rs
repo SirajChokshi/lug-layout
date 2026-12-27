@@ -14,6 +14,7 @@ pub struct TrackingLibrary {
     absent: HashSet<String>,
     requested: RefCell<BTreeSet<String>>,
     parsed: RefCell<HashMap<String, Rc<LdrawFile>>>,
+    temporary: Vec<String>,
 }
 
 impl TrackingLibrary {
@@ -29,8 +30,20 @@ impl TrackingLibrary {
                 ..TrackingLibrary::default()
             };
         }
-        self.files.extend(files);
+        for (path, text) in files {
+            if path.starts_with("parts/brr-model-track-") && path.ends_with(".dat") {
+                self.temporary.push(path.clone());
+            }
+            self.files.insert(path, text);
+        }
         self.absent.extend(absent);
+    }
+
+    pub fn release_temporary(&mut self) {
+        for path in self.temporary.drain(..) {
+            self.files.remove(&path);
+            self.parsed.get_mut().remove(&path);
+        }
     }
 
     pub fn key(&self) -> &str {
