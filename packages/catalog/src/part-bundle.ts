@@ -307,6 +307,7 @@ export interface ImportContext {
   readonly sectionVocabulary: PinnedSectionVocabulary;
   readonly flexibleDonors: CompilerFlexibleDonors | null;
   readonly cavityProbe: string;
+  readonly axleProbe?: string;
   readonly partIds: ReadonlyArray<string>;
   readonly ldconfigCodes: ReadonlyArray<number>;
   readonly compilerColors: ReadonlyArray<CompilerColor>;

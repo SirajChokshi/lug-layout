@@ -155,7 +155,8 @@ fn run(args: &Args) -> Result<usize, String> {
             &library,
             read_section_vocabulary(&args.vocabulary)?,
             probe_part,
-        )?,
+        )?
+        .with_axle_config(&inferred)?,
     );
     for package in PACKAGES {
         fs::create_dir_all(args.out.join(package)).map_err(|e| e.to_string())?;

@@ -43,7 +43,7 @@ pub fn library_faces(
             copies: &copies,
         }),
         PrimitiveConnectors::new(&library, table),
-        InferredFeatures::new(&library, vocabulary, &probe)?,
+        InferredFeatures::new(&library, vocabulary, &probe)?.with_axle_config(&inferred)?,
     );
     Ok(paths
         .into_iter()

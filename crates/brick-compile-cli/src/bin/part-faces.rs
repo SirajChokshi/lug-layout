@@ -159,7 +159,8 @@ fn run(args: &Args) -> Result<usize, String> {
             &library,
             read_section_vocabulary(&args.vocabulary)?,
             probe_part,
-        )?,
+        )?
+        .with_axle_config(&inferred)?,
     );
     let mut parts: Vec<(String, &str)> = bundle_parts(&args.bundle)?
         .into_iter()

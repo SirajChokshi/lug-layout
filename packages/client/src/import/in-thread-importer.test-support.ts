@@ -777,6 +777,7 @@ export class InThreadModelImporter implements IModelImporter {
       sectionVocabulary: context.sectionVocabulary.vocabulary,
       flexibleDonors: context.flexibleDonors,
       cavityProbe: context.cavityProbe,
+      ...(context.axleProbe !== undefined ? { axleProbe: context.axleProbe } : {}),
       bundlePartIds: context.partIds,
       ldconfigCodes: context.ldconfigCodes,
       colors: context.compilerColors,

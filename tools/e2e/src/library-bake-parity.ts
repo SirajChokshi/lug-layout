@@ -26,9 +26,12 @@ const LIBRARY_KEY = "library-bake-parity";
 const BATCH_PARTS = 64;
 const MISMATCHES_SHOWN = 20;
 
-const InferredConnectors = v.object({ cavityProbe: v.string() });
+const InferredConnectors = v.object({ cavityProbe: v.string(), axleProbe: v.string() });
 
-type InferenceInputs = Pick<CompilerConnectorInputs, "sectionVocabulary" | "cavityProbe">;
+type InferenceInputs = Pick<
+  CompilerConnectorInputs,
+  "sectionVocabulary" | "cavityProbe" | "axleProbe"
+>;
 
 type Expected =
   | { readonly id: string; readonly part: LibraryBakePart }
@@ -225,6 +228,7 @@ async function inferenceInputs(
   return {
     sectionVocabulary: { sizes: vocabulary.sizes, lengths: vocabulary.lengths },
     cavityProbe: inferred.cavityProbe,
+    ...(inferred.axleProbe !== undefined ? { axleProbe: inferred.axleProbe } : {}),
   };
 }
 
