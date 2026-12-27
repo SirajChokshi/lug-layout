@@ -30286,6 +30286,18 @@ export class Editor implements IEditor, IEditedWorld {
         const pose = poses[index];
         const placeable = models[index]?.placeable;
         if (!pose || !placeable) continue;
+        k++;
+        const held = this.probedTrack(drawing, placeable, pose.x, pose.z, pose.rot, pose.yPlates);
+        if (held === null || !isRot90(pose.rot)) continue;
+        this.trackWorld.ensureObstacles();
+        drawing.reachHeldModel(held);
+      }
+      drawing.reachHeldModels();
+      for (let ranked = 0, k = 0; k < count; ranked++) {
+        const index = order[ranked] ?? 0;
+        const pose = poses[index];
+        const placeable = models[index]?.placeable;
+        if (!pose || !placeable) continue;
         const { x, z, rot, yPlates } = pose;
         const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
         if (held === null || !isRot90(rot)) words.push(-1);
