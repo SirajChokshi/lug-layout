@@ -387,6 +387,7 @@ import {
   TALLEST_TRAIN,
   TRACK_PIERS,
   HOLE_PINS,
+  SET_FILE_FETCH,
   SNAP_MATING,
   SNAP_SHAPES,
   TRACK_EDIT_SESSION,
@@ -6170,6 +6171,7 @@ export class Editor implements IEditor, IEditedWorld {
       IBuilderColours,
       "follow" | "wanted" | "show" | "subscribe"
     >,
+    @inject(SET_FILE_FETCH) private readonly fetchSetFile: (url: string) => Promise<Response>,
   ) {
     this.heldSeam = new HeldSeam(this.layoutLink);
     roster.subscribe(this.buildersChanged);
@@ -16208,7 +16210,7 @@ export class Editor implements IEditor, IEditedWorld {
     const source = this.catalog.modelSource(await this.catalog.merged(placeable));
     if (source === null) return `${placeable.label} has no file of its own to take pieces from`;
     if (this.catalog.itemRefId(importRef(source.sha256)) === null) {
-      const bytes = source.bytes ?? (await pinnedSourceBytes(source));
+      const bytes = source.bytes ?? (await pinnedSourceBytes(source, this.fetchSetFile));
       if ("reason" in bytes) return bytes;
       const file = { name: source.file, bytes };
       const added = await this.session.addModelFile(file, "quiet", undefined, refusal);

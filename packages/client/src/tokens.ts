@@ -157,6 +157,8 @@ export const OMR_SET_SEARCH: ServiceIdentifier<IOmrSetSearch> =
   Symbol.for("brr.client.OmrSetSearch");
 export const OMR_SET_PLACER: ServiceIdentifier<IOmrSetPlacer> =
   Symbol.for("brr.client.OmrSetPlacer");
+export const SET_FILE_FETCH: ServiceIdentifier<(url: string) => Promise<Response>> =
+  Symbol.for("brr.client.SetFileFetch");
 export const ASSEMBLY_PLACER: ServiceIdentifier<IAssemblyPlacer> = Symbol.for(
   "brr.client.AssemblyPlacer",
 );
