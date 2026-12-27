@@ -1,12 +1,19 @@
 import type { ISceneBackend } from "@brr/render";
 import type { Container } from "inversify";
 import { afterEach, expect, it, vi } from "vitest";
+import { LAYOUT_FOCUS } from "../input/key-focus.ts";
 import {
   layoutKernelOf,
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
+import {
+  INPUT_CONTROLLER,
+  LAYOUT_DRIVE,
+  LAYOUT_WORKER,
+  PLAN_SERVICE,
+  SIM_WORKER_FACTORY,
+} from "../tokens.ts";
 import { importUsersBricks, placeAt, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import type { IEditor } from "./editor.ts";
@@ -28,6 +35,7 @@ async function editorAnsweredByMessage(frames: FrameRequestCallback[] = []) {
     vi.stubGlobal("requestAnimationFrame", (frame: FrameRequestCallback) => frames.push(frame));
     bound.rebind(LAYOUT_WORKER).toConstantValue(worker.start);
     bound.rebind(LAYOUT_DRIVE).toConstantValue(worker.drive);
+    bound.rebind(SIM_WORKER_FACTORY).toConstantValue(() => new MessageChannel().port1);
   });
   disposals.push(() => started.editor.dispose());
   return started;
@@ -316,6 +324,68 @@ it("copies a train with the track it stands on when the copy comes right after r
     atOnce: { trains: [true, true], pieces: 8 },
   });
 }, 120_000);
+
+const deletesEverything = (editor: IEditor): void => {
+  editor.selectAll();
+  editor.deleteSelection(0);
+};
+const undoesTwice = (editor: IEditor): void => {
+  editor.undo(0);
+  editor.undo(0);
+};
+const redoesTwice = (editor: IEditor): void => {
+  editor.redo(0);
+  editor.redo(0);
+};
+
+it.each([
+  { step: "undo", lifts: deletesEverything, laysAgain: (editor: IEditor) => editor.undo(0) },
+  { step: "redo", lifts: undoesTwice, laysAgain: redoesTwice },
+])(
+  "deletes a train with the track it stands on when Select everything and Delete are pressed right after $step lays the track again",
+  async ({ lifts, laysAgain }) => {
+    const cleared = async (waits: boolean) => {
+      const frames: FrameRequestCallback[] = [];
+      const started = await editorAnsweredByMessage(frames);
+      const { editor, backend, container } = started;
+      const input = container.get(INPUT_CONTROLLER);
+      const press = (key: string, ctrlKey = false) =>
+        input.keyDown({
+          key,
+          ctrlKey,
+          metaKey: false,
+          shiftKey: false,
+          altKey: false,
+          repeat: false,
+          composing: false,
+          timeStampMs: 0,
+          focus: LAYOUT_FOCUS,
+        });
+      const settled = () => answeredBetweenFrames(editor, frames);
+      await layStraights(started);
+      editor.chooseItem(null);
+      await placeAt(editor, backend, WAGON, -320, 0);
+      await settled();
+      editor.chooseItem(null);
+      lifts(editor);
+      await settled();
+      laysAgain(editor);
+      if (waits) await settled();
+      press("a", true);
+      press("Delete");
+      await settled();
+      const { trains, track, selectionRefusal } = editor.snapshot();
+      return { trains: trains.length, pieces: track?.pieces, selectionRefusal };
+    };
+    const nothingLeft = { trains: 0, pieces: 0, selectionRefusal: null };
+
+    expect({ waited: await cleared(true), atOnce: await cleared(false) }).toEqual({
+      waited: nothingLeft,
+      atOnce: nothingLeft,
+    });
+  },
+  TIMEOUT_MS,
+);
 
 it.each([
   { held: "curve", item: "track-piece:ldraw:53400" },

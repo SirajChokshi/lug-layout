@@ -18062,26 +18062,29 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   selectAll(): void {
-    if (this.state.mode !== "select" || this.gesture) return;
-    const shown: SelectionMember[] = [];
-    const locked: SelectionMember[] = [];
-    const layers = this.layers.table();
-    const filter = this.state.selectionFilter;
-    const take = (member: SelectionMember): void => {
-      const layer = this.memberLayer(member) ?? BASE_LAYER_ID;
-      if (layers.isHidden(layer) || !filterTakes(filter, member.kind, layer)) return;
-      if (layers.isLocked(layer)) locked.push(member);
-      else shown.push(member);
-    };
-    for (const { handle } of this.railYard.trains()) {
-      if (!this.railYard.trainHidden(handle)) take({ kind: "train", train: handle });
-    }
-    for (const model of this.placed.models()) take({ kind: "model", model });
-    const placements = this.boxedPlacements;
-    this.trackWorld.drawing()?.placementsWithin(EVERY_BOX, placements);
-    for (const placement of placements) take({ kind: "track", placement });
-    this.select(shown);
-    this.reportLeftOut(locked, shown);
+    this.settleEdit(() => {
+      if (this.state.mode !== "select" || this.gesture) return;
+      const shown: SelectionMember[] = [];
+      const locked: SelectionMember[] = [];
+      const layers = this.layers.table();
+      const filter = this.state.selectionFilter;
+      const take = (member: SelectionMember): void => {
+        const layer = this.memberLayer(member) ?? BASE_LAYER_ID;
+        if (layers.isHidden(layer) || !filterTakes(filter, member.kind, layer)) return;
+        if (layers.isLocked(layer)) locked.push(member);
+        else shown.push(member);
+      };
+      for (const { handle } of this.railYard.trains()) {
+        if (!this.railYard.trainHidden(handle)) take({ kind: "train", train: handle });
+      }
+      for (const model of this.placed.models()) take({ kind: "model", model });
+      const placements = this.boxedPlacements;
+      this.trackWorld.drawing()?.placementsWithin(EVERY_BOX, placements);
+      for (const placement of placements) take({ kind: "track", placement });
+      this.select(shown);
+      this.reportLeftOut(locked, shown);
+      this.waitForTrainPlaces();
+    });
   }
 
   setSelectionFilter(requested: SelectionFilter): void {
