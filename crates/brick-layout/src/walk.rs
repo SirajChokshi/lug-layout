@@ -1098,7 +1098,7 @@ impl Walker {
             let mut verdict = self.memo.verdict[slot];
             if verdict == 0 || plugged > 0 {
                 let op = CheckOp::Walk {
-                    exemptable: proposed,
+                    exemptable: dense > 0 || proposed,
                 };
                 let checked = self.check_at(worlds, checker, &flight.aim, pose, op)?;
                 verdict = if checked.blocked { BLOCKED } else { FREE };

@@ -943,6 +943,32 @@ fn a_brick_standing_on_a_smooth_one_is_joined_there_by_the_pins_it_brings() {
 }
 
 #[test]
+fn an_upright_bar_a_stud_away_goes_into_the_hole_on_top_of_a_cone() {
+    let half = STUD_SIXTEENTHS / 2;
+    let opening = [half, 3 * PLATE_SIXTEENTHS, half];
+    let mut cone = brick(1);
+    cone.connectors = vec![connector(opening, POS_Y, HOLE)];
+    let bar = Part {
+        cells: vec![[0, 0]],
+        across: [
+            half - PEG_RADIUS,
+            half - PEG_RADIUS,
+            half + PEG_RADIUS,
+            half + PEG_RADIUS,
+        ],
+        bottom: opening[1] - 20 * SIXTEENTHS_PER_LDU,
+        top: opening[1],
+        flat: false,
+        connectors: vec![connector(opening, NEG_Y, PIN)],
+    };
+    let mut scene = standing(bar, &[(cone, along_x(0, 0))]);
+    for from in [0, STUD_LDU] {
+        let near = joint_near(&mut scene, &mut Walker::default(), along_x(from, 0), 1);
+        assert_eq!(near, Some(along_x(0, 0)));
+    }
+}
+
+#[test]
 fn as_many_joints_made_by_more_of_the_part_win() {
     let mut scene = standing(
         brick(2),
