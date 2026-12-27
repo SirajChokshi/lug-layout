@@ -36,7 +36,7 @@ import {
   PLAN_SHEET_SERVICE,
 } from "../tokens.ts";
 import { writeFullRebuild, type PlanModelSource } from "./plan-producer.ts";
-import type { IPlanSheetSource } from "./plan-sheet-service.ts";
+import type { ISheetDownloadSource } from "./plan-sheet-service.ts";
 import type { SheetNote } from "./plan-sheet.ts";
 
 function countedNothing(planId: string): Partial<BillOfMaterials> {
@@ -113,7 +113,7 @@ function hall(widthMm: number, depthMm: number, worker?: HeldWorker) {
 
 type Hall = ReturnType<typeof hall>;
 
-function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
+function sourceWith(notes: ReadonlyArray<SheetNote> = []): ISheetDownloadSource {
   return {
     bomInput: () => {
       throw new Error("a sheet counts no parts here");
@@ -129,6 +129,7 @@ function sourceWith(notes: ReadonlyArray<SheetNote> = []): IPlanSheetSource {
     exportName: () => "Show",
     planSheetNotes: () => notes,
     settlePlanChecks: () => undefined,
+    inOpenWorld: (read) => read(),
     planSheetShapes: () => ({
       partsOf: () => 1,
       roadwayOf: () => [],

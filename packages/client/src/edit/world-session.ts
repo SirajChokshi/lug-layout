@@ -710,6 +710,7 @@ export interface IWorldFiles {
 
 export interface IWorldSession extends IWorldFiles {
   ldrawExportHeader(recapture?: () => void): Promise<LdrawExportHeader>;
+  inOpenWorld<T>(read: () => Promise<T>): Promise<T>;
   view(): WorldSessionView;
   blank(name: string, mapModels: ReadonlySet<string>): Promise<boolean>;
   modelFileName(sha256: string): string | null;
@@ -5118,6 +5119,10 @@ export class WorldSession implements IWorldSession {
     this.retryOpening = null;
     this.update({ worldRetry: null });
     return (await retry()) === "done";
+  }
+
+  inOpenWorld<T>(read: () => Promise<T>): Promise<T> {
+    return this.inFileQueue(() => this.savingMeanwhile(read));
   }
 
   async exportPlan(planId: string): Promise<ExportedWorld | null> {

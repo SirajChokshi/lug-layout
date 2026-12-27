@@ -82,15 +82,28 @@ export interface IPlanSheetSource extends IBomSource {
   exportName(): string;
 }
 
+export interface ISheetDownloadSource extends IPlanSheetSource {
+  inOpenWorld<T>(read: () => Promise<T>): Promise<T>;
+}
+
+interface BuiltSheet {
+  readonly sheet: PlanSheet;
+  readonly owner: string;
+}
+
 export type SheetDownload =
   | { readonly ok: true; readonly file: SheetFile }
   | { readonly ok: false; readonly refused: ReadonlyArray<string> };
 
 export interface IPlanSheetService {
   printable(source: IPlanSheetSource, planId: string, partsList: BillOfMaterials): string;
-  download(source: IPlanSheetSource, planId: string, request: SheetRequest): Promise<SheetDownload>;
+  download(
+    source: ISheetDownloadSource,
+    planId: string,
+    request: SheetRequest,
+  ): Promise<SheetDownload>;
   downloadAll(
-    source: IPlanSheetSource,
+    source: ISheetDownloadSource,
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
@@ -304,11 +317,11 @@ export class PlanSheetService implements IPlanSheetService {
   }
 
   async download(
-    source: IPlanSheetSource,
+    source: ISheetDownloadSource,
     planId: string,
     request: SheetRequest,
   ): Promise<SheetDownload> {
-    const sheet = await this.builtSheet(source, planId);
+    const { sheet, owner } = await this.builtSheet(source, planId);
     await this.nextTask();
     const layout = this.composer.resolved(sheet, request.layout, request.selection);
     await this.nextTask();
@@ -316,17 +329,17 @@ export class PlanSheetService implements IPlanSheetService {
     const refused = request.format === "pdf" ? pdfPageProblems(document.pages, null) : [];
     if (refused.length > 0) return { ok: false, refused };
     await this.nextTask();
-    const base = sheetFileBase(source.exportName(), sheet.name, request.selection.name, layout);
+    const base = sheetFileBase(owner, sheet.name, request.selection.name, layout);
     return { ok: true, file: await this.writer(request.format).write(document, base) };
   }
 
   async downloadAll(
-    source: IPlanSheetSource,
+    source: ISheetDownloadSource,
     planId: string,
     requests: ReadonlyArray<SheetRequest>,
     format: SheetFormat,
   ): Promise<SheetDownload> {
-    const sheet = await this.builtSheet(source, planId);
+    const { sheet, owner } = await this.builtSheet(source, planId);
     const composed: { readonly request: SheetRequest; readonly pages: readonly SheetPage[] }[] = [];
     for (const request of requests) {
       await this.nextTask();
@@ -352,10 +365,7 @@ export class PlanSheetService implements IPlanSheetService {
         })),
       ),
     };
-    const file = await this.writer(format).write(
-      document,
-      sheetSetFileBase(source.exportName(), sheet.name),
-    );
+    const file = await this.writer(format).write(document, sheetSetFileBase(owner, sheet.name));
     return { ok: true, file };
   }
 
@@ -378,14 +388,29 @@ export class PlanSheetService implements IPlanSheetService {
     return !this.plans.issues(planId).some((issue) => issue.rule === "unchecked");
   }
 
-  private async builtSheet(source: IPlanSheetSource, planId: string): Promise<PlanSheet> {
-    const partsList = this.checked(planId)
-      ? await this.boms.billOfMaterials(source, { kind: "plan", planId })
-      : null;
-    return this.plans.settle(() => {
-      source.settlePlanChecks();
-      return this.sheetOf(source, planId, partsList);
+  private async builtSheet(source: ISheetDownloadSource, planId: string): Promise<BuiltSheet> {
+    let replaced = false;
+    const stop = this.plans.onRenamed((renames) => {
+      replaced ||= renames.opened;
     });
+    const sameWorld = (): void => {
+      if (replaced) throw new Error("another world was opened, so the sheet wasn't downloaded");
+    };
+    try {
+      return await source.inOpenWorld(async () => {
+        sameWorld();
+        const partsList = this.checked(planId)
+          ? await this.boms.billOfMaterials(source, { kind: "plan", planId })
+          : null;
+        return this.plans.settle(() => {
+          sameWorld();
+          source.settlePlanChecks();
+          return { sheet: this.sheetOf(source, planId, partsList), owner: source.exportName() };
+        });
+      });
+    } finally {
+      stop();
+    }
   }
 
   private sheetOf(
