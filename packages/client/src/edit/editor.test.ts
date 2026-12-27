@@ -8061,6 +8061,84 @@ describe("a reopened world whose own models are still importing", () => {
     expect(editor.snapshot().placements).toBe(0);
   }, 240_000);
 
+  it("keeps undo for a model placed, then another active plan chosen, while a model the world keeps but doesn't place is still importing", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    await importUserFile(
+      authoring.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    const plans = authoring.container.get(PLAN_SERVICE);
+    const hall = {
+      name: "Hall",
+      roomWidthMm: 4000,
+      roomDepthMm: 3000,
+      originChunkX: 0,
+      originChunkZ: 0,
+    };
+    const first = plans.createPlan(hall);
+    plans.createPlan({ ...hall, name: "Annex", originChunkX: 2 });
+    await authoring.editor.saveWorld();
+    const never = Promise.withResolvers<void>();
+    const { editor, backend, container } = await heldEditor(factory, never.promise);
+    await modelsIn(editor);
+    await placer(editor, backend)(BASEPLATE, 0, 0);
+    await editor.saveWorld();
+    const { undoDepth } = editor.snapshot().history;
+    container.get(PLAN_SERVICE).activatePlan(first);
+    await editor.saveWorld();
+
+    const reloaded = (await storingEditor(factory)).editor;
+    await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(undoDepth), {
+      timeout: 60_000,
+    });
+    reloaded.undo(0);
+
+    expect({ undoDepth, placements: reloaded.snapshot().placements }).toEqual({
+      undoDepth: 1,
+      placements: 0,
+    });
+  }, 240_000);
+
+  it("keeps undo for a model whose first save failed and whose next one runs while the stored undo is being read", async () => {
+    const factory = new IDBFactory();
+    const authoring = await storingEditor(factory);
+    await importUserFile(
+      authoring.editor,
+      "my-cottage.mpd",
+      userFileWithOwnPart("my-cottage.mpd", CC_BY_4),
+    );
+    await authoring.editor.saveWorld();
+    const imports = Promise.withResolvers<void>();
+    const { editor, backend, container } = await heldEditor(factory, imports.promise);
+    await modelsIn(editor);
+    const repository = container.get(WORLD_REPOSITORY);
+    const reading = Promise.withResolvers<void>();
+    const read = vi.spyOn(repository, "undoHistory").mockReturnValue(reading.promise);
+    vi.spyOn(repository, "save").mockRejectedValueOnce(new Error("the disk is busy"));
+    await placer(editor, backend)(BASEPLATE, 0, 0);
+    await vi.waitFor(() => expect(editor.snapshot().world?.save).toBe("failed"), {
+      timeout: 60_000,
+    });
+    imports.resolve();
+    await vi.waitFor(() => expect(read).toHaveBeenCalled(), { timeout: 60_000 });
+    await editor.saveWorld();
+    const saved = editor.snapshot().world?.save;
+    reading.resolve();
+
+    const reloaded = (await storingEditor(factory)).editor;
+    await vi.waitFor(() => expect(reloaded.snapshot().history.undoDepth).toBe(1), {
+      timeout: 60_000,
+    });
+    reloaded.undo(0);
+
+    expect({ saved, placements: reloaded.snapshot().placements }).toEqual({
+      saved: "saved",
+      placements: 0,
+    });
+  }, 240_000);
+
   it("refuses notes and track edits until every model is in, and leaves nothing unsaved", async () => {
     const factory = new IDBFactory();
     await authoredWorld(factory);
