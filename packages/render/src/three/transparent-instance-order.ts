@@ -1,6 +1,5 @@
 import {
   InstancedBufferAttribute,
-  Sphere,
   type BufferGeometry,
   type Camera,
   type InstancedMesh,
@@ -21,7 +20,6 @@ export class TransparentInstanceOrder {
   readonly colors: InstancedBufferAttribute | undefined;
   readonly colorIndices: InstancedBufferAttribute;
   private readonly projection = new ProjectedTransparentOrder();
-  private readonly partSphere = new Sphere();
   private readonly drawn: Uint8Array;
   private readonly slotItems: Int32Array;
   private readonly viewKey = new Float64Array(VIEW_KEY_FLOATS);
@@ -67,7 +65,6 @@ export class TransparentInstanceOrder {
     this.sourceFrom = from;
     this.orderedGeometry = null;
     this.orderedCount = -1;
-    this.cacheInvalid = true;
     this.viewKey.fill(Number.NaN);
     for (let item = 0; item < count; item++) this.copyInstance(item, item);
     this.slotItems.fill(NO_ITEM);
@@ -92,13 +89,12 @@ export class TransparentInstanceOrder {
     this.orderedCount = count;
     const sphere = geometry.boundingSphere;
     if (!sphere) throw new Error("a transparent part geometry has no bounding sphere");
-    this.partSphere.copy(sphere);
     if (this.cacheInvalid) {
       this.projection.cacheInstances(
         this.sourceMatrices,
         this.sourceFrom,
         mesh.matrixWorld,
-        this.partSphere,
+        sphere,
         count,
       );
       this.cacheInvalid = false;
