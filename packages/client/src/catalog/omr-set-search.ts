@@ -33,7 +33,6 @@ export interface IOmrSetSearch {
   subscribe(listener: () => void): () => void;
   search(query: LibraryQuery, inCatalog: ReadonlySet<string>, filter?: OmrSetFilter): void;
   open(): void;
-  loaded(): OmrSetIndex | null;
 }
 
 const OMR_SET_RESULT_LIMIT = 500;
@@ -97,10 +96,6 @@ export class OmrSetSearch implements IOmrSetSearch {
       this.set({ ...this.state, query: query.text, status: "loading", hits: [], total: 0 });
       void this.load();
     }
-  }
-
-  loaded(): OmrSetIndex | null {
-    return this.index?.searchable === true ? this.index : null;
   }
 
   open(): void {

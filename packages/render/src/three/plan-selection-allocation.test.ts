@@ -45,9 +45,9 @@ it("moves a box-select or move drag's plan selection without allocating in eithe
     selection.set(there);
   };
   const windows = { windowCalls: WINDOW_DRAG_STEPS, warmWindows: WARM_WINDOWS, windows: WINDOWS };
-  selection.show(true);
+  selection.group.visible = true;
   const shown = allocationWindows(dragStep, windows);
-  selection.show(false);
+  selection.group.visible = false;
   const versionsBefore = bufferVersions(selection);
   const hidden = allocationWindows(dragStep, windows);
   const versionsAfter = bufferVersions(selection);

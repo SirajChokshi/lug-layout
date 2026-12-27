@@ -11,10 +11,6 @@ export function isDirectColor(code: number): boolean {
   return Number.isInteger(code) && code >= DIRECT_COLOR_MIN && code <= DIRECT_COLOR_MAX;
 }
 
-export function directColorCode(srgb: number): number {
-  return DIRECT_COLOR_MIN + srgb;
-}
-
 export function directColorSrgb(code: number): number {
   return code & RGB_MASK;
 }

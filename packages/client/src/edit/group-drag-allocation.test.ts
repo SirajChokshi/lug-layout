@@ -1,13 +1,12 @@
 import { allocationWindows, type HeapAllocation } from "@brr/config/allocation";
 import {
   MateReport,
-  type KernelSearchWorld,
-  type WorldModel,
+  type ConnectionSolver,
+  type ModelConnectors,
   type PlacementPose,
 } from "@brr/domain";
 import { PLATE_LDU } from "@brr/math";
 import { expect, it } from "vitest";
-import { sessionModel } from "../layout/layout-module.test-support.ts";
 import { Editor } from "./editor.ts";
 import { translated } from "./group-transform.ts";
 import { posedBox } from "./placed-chunks.ts";
@@ -49,7 +48,7 @@ const POSE_SHAPE_TAGS = ["first", "second", "third", "fourth", "fifth"];
 const HALF_LDU = 0.5;
 
 async function holdingMyNineBases() {
-  const { editor, backend, solver, container } = await startAimedEditor();
+  const { editor, backend, solver } = await startAimedEditor();
   if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
   const holeWorldStarted = await editor["holePins"].start();
   for (let k = 0; k < BASES; k++) {
@@ -75,7 +74,7 @@ async function holdingMyNineBases() {
   }
   const grab = centreOf(BRICK_ON[1] ?? 0);
   backend.aim(grab.x, grab.z);
-  editor.selectDragStart(0, 0, true);
+  editor.selectDragStart(0, 0, false);
   backend.aim(grab.x + STUD_LDU, grab.z);
   editor.selectDragMove(0, 0);
   const held = editor["gesture"];
@@ -86,7 +85,6 @@ async function holdingMyNineBases() {
     editor,
     backend,
     solver,
-    container,
     held,
     frameModel: held.frameModel,
     grab,
@@ -110,8 +108,8 @@ function poseOfAnotherShape<P extends PlacementPose>(pose: P, tag: string): P {
 }
 
 function meetMorePoseShapesThanV8KeepsPolymorphic(
-  solver: KernelSearchWorld["solver"],
-  connectors: WorldModel,
+  solver: ConnectionSolver,
+  connectors: ModelConnectors,
   pose: PlacementPose,
 ): number {
   const report = new MateReport();
@@ -135,8 +133,7 @@ function targetsOf<P extends PlacementPose>(held: {
 it(
   "checks a held group of a user's nine display bases for collisions stud after stud, counts the joins it would leave and withdraws it for the proposal search, allocating nothing in either generation and collecting nothing once warm, even after the connection solver has met more pose shapes with double coordinates than V8 keeps polymorphic, with the hole world started from the layout module's pins plugin",
   async () => {
-    const { editor, solver, container, held, frameModel, holeWorldStarted } =
-      await holdingMyNineBases();
+    const { editor, solver, held, frameModel, holeWorldStarted } = await holdingMyNineBases();
     const search = editor["search"];
     const withheld = editor["heldSearchIds"](held.exempt);
     const frame = held.models[frameModel];
@@ -146,7 +143,7 @@ it(
     const frameMates = new MateReport();
     const shapedMates = meetMorePoseShapesThanV8KeepsPolymorphic(
       solver,
-      sessionModel(container, frameConnectors),
+      frameConnectors,
       frame.pose,
     );
     let step = 0;

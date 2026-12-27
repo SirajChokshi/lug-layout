@@ -78,7 +78,7 @@ fn axis_of(normal: &PlanPoint) -> Option<PartAxis> {
     None
 }
 
-pub(crate) fn midpoint(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
+fn midpoint(a: &PlanPoint, b: &PlanPoint) -> PlanPoint {
     let two = ExactRational::integer(2);
     PlanPoint {
         x: a.x.add(&b.x).div(&two).expect("two is not zero"),

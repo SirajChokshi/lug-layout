@@ -1,16 +1,23 @@
 import { allocationSession } from "@brr/config/allocation";
 import { ASSET_FETCHER, PART_BUNDLE_LOADER } from "@brr/catalog";
-import { KitOutlines, TrackClearance, type ClearClosureJob, type ClosureSite } from "@brr/domain";
+import {
+  KernelClearClosure,
+  KitOutlines,
+  TrackClearance,
+  type ClearClosureJob,
+  type ClosureSite,
+} from "@brr/domain";
 import { pose16, zeta16, type Pose16 } from "@brr/math";
 import { Container } from "inversify";
 import { expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
-import { workerTrackKernel } from "../layout/layout-module.test-support.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { builtBundleFetcher } from "./fixture-model.test-support.ts";
 import { TrackDrawing } from "./track-drawing.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
-const onKernel = await workerTrackKernel();
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 const STEP_WORK = 1;
 const WARMUP_ROUNDS = 2;
@@ -35,13 +42,7 @@ async function trackKitOutlines(): Promise<KitOutlines> {
   const bundle = await container
     .get(PART_BUNDLE_LOADER)
     .load("standard", (part) => part.role === "track");
-  const drawing = new TrackDrawing(
-    bundle,
-    bundle.parts,
-    new ColorTable(bundle),
-    onKernel[0],
-    onKernel[1],
-  );
+  const drawing = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   const parts = drawing.kitParts();
   return new KitOutlines(drawing.kit, (piece) => {
     const part = parts.find((kitPart) => kitPart.piece.id === piece.id);
@@ -52,7 +53,7 @@ async function trackKitOutlines(): Promise<KitOutlines> {
 
 it("steps a pending layout module closure search a frame at a time without allocating, with inlining off", async () => {
   const outlines = await trackKitOutlines();
-  const search = onKernel[1]();
+  const search = new KernelClearClosure(kernel);
   const site: ClosureSite = {
     clearance: new TrackClearance(),
     support: { studlessTops: new TrackClearance(), supported: () => true },

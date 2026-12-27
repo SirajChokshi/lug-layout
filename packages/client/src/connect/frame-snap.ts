@@ -1,14 +1,11 @@
 import {
-  acrossU,
-  acrossV,
+  GENDER_MALE,
   axisDimension,
   axisSign,
-  type ConnectorLines,
-  GENDER_MALE,
-  type LatticePose,
-  type ModelConnectors,
   oppositeAxis,
   rotatedAxis,
+  type LatticePose,
+  type ModelConnectors,
   type SnapMating,
 } from "@brr/domain";
 import {
@@ -21,8 +18,10 @@ import {
   rot90Sin,
   type Rot90,
 } from "@brr/math";
+import { acrossU, acrossV, type ConnectorLines } from "./connector-lines.ts";
 
 export const FRAME_OFFSET_INTS = 3;
+
 export interface LinedConnectors {
   readonly model: ModelConnectors;
   readonly lines: ConnectorLines;
@@ -122,6 +121,7 @@ export class FrameSnap {
   private readonly candidateSeat = new Int32Array(VECTOR_INTS);
   private readonly candidateOrigin = new Float64Array(VECTOR_INTS);
   private readonly local = new Float64Array(VECTOR_INTS);
+
   constructor(private readonly mating: SnapMating) {}
 
   nearest(

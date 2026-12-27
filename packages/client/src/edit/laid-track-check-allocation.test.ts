@@ -1,4 +1,3 @@
-import { trackKernelFor } from "../layout/layout-module.test-support.ts";
 import {
   ASSET_FETCHER,
   PART_BUNDLE_LOADER,
@@ -14,8 +13,10 @@ import { beforeAll, expect, it } from "vitest";
 import { mainThreadModules } from "../client.module.ts";
 import { ColorTable } from "../scene/viewer-scene.ts";
 import { TrackDrawing } from "./track-drawing.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 
-const onKernel = await trackKernelFor();
+const kernel = await layoutKernelForTests();
+const onKernel = () => kernel;
 
 v8.setFlagsFromString("--no-turbo-inlining");
 
@@ -75,7 +76,7 @@ function studPose(xStuds: number): Pose16 {
 }
 
 function smartDrawingOnLaidLine(): TrackDrawing {
-  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);
+  const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), onKernel);
   layout.setSmart(true);
   const straight = bundle.trackCatalog.pieces.findIndex((piece) => piece.id === STRAIGHT);
   if (straight < 0) throw new Error(`${STRAIGHT} is not in the track catalog`);

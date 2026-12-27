@@ -1,6 +1,7 @@
 import {
   issueTally,
   issueTallyText,
+  planCoverage,
   type IPlanService,
   type IssueTally,
   type PlanRuleId,
@@ -31,9 +32,9 @@ export function PlanCheckRows({
   readonly planId: string;
   readonly rules: ReadonlyArray<CheckedRule>;
 }) {
-  const flagged = plans
-    .displayedCoverage(planId)
-    .rules.filter((row) => row.issues.length > 0 && rules.includes(row.rule));
+  const flagged = planCoverage(plans, planId).rules.filter(
+    (row) => row.issues.length > 0 && rules.includes(row.rule),
+  );
   if (flagged.length === 0) return null;
   return (
     <ul className="plan-checks">

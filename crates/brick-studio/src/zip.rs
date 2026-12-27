@@ -1,6 +1,3 @@
-use std::cell::Cell;
-use std::collections::BTreeMap;
-
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
 
 const END_OF_CENTRAL_DIRECTORY: u32 = 0x0605_4b50;
@@ -14,9 +11,6 @@ const ENCRYPTED_FLAG: u16 = 1;
 const ZIP64_SENTINEL: u32 = u32::MAX;
 const METHOD_STORED: u16 = 0;
 const METHOD_DEFLATED: u16 = 8;
-const REPLACEMENT_BYTES: usize = char::REPLACEMENT_CHARACTER.len_utf8();
-const BYTES_PER_MEBIBYTE: usize = 1 << 20;
-pub const MAX_UNPACKED_BYTES: usize = 512 * BYTES_PER_MEBIBYTE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ZipError {
@@ -27,7 +21,6 @@ pub enum ZipError {
     Encrypted { name: String },
     Inflate { name: String },
     Missing { name: String },
-    TooLarge { name: String },
 }
 
 impl std::fmt::Display for ZipError {
@@ -42,11 +35,6 @@ impl std::fmt::Display for ZipError {
             ZipError::Encrypted { name } => write!(f, "{name} is encrypted"),
             ZipError::Inflate { name } => write!(f, "{name}: corrupt deflate stream"),
             ZipError::Missing { name } => write!(f, "{name} is not in the archive"),
-            ZipError::TooLarge { name } => write!(
-                f,
-                "{name}: the archive unpacks to more than {} MiB",
-                MAX_UNPACKED_BYTES / BYTES_PER_MEBIBYTE
-            ),
         }
     }
 }
@@ -61,20 +49,9 @@ pub struct ZipEntry {
     local_header_offset: usize,
 }
 
-impl ZipEntry {
-    pub fn unpacked_size(&self) -> usize {
-        match self.method {
-            METHOD_STORED => self.compressed_size,
-            _ => self.uncompressed_size,
-        }
-    }
-}
-
 pub struct ZipArchive<'a> {
     bytes: &'a [u8],
     entries: Vec<ZipEntry>,
-    entry_by_name: BTreeMap<String, usize>,
-    unpacked_left: Cell<usize>,
 }
 
 fn add(base: usize, delta: usize) -> Result<usize, ZipError> {
@@ -145,18 +122,7 @@ impl<'a> ZipArchive<'a> {
                 comment_length,
             )?;
         }
-        let mut entry_by_name = BTreeMap::new();
-        for (index, entry) in entries.iter().enumerate() {
-            entry_by_name
-                .entry(entry.name.to_ascii_lowercase())
-                .or_insert(index);
-        }
-        Ok(ZipArchive {
-            bytes,
-            entries,
-            entry_by_name,
-            unpacked_left: Cell::new(MAX_UNPACKED_BYTES),
-        })
+        Ok(ZipArchive { bytes, entries })
     }
 
     pub fn entries(&self) -> &[ZipEntry] {
@@ -164,8 +130,9 @@ impl<'a> ZipArchive<'a> {
     }
 
     pub fn entry(&self, name: &str) -> Option<&ZipEntry> {
-        let index = self.entry_by_name.get(&name.to_ascii_lowercase())?;
-        self.entries.get(*index)
+        self.entries
+            .iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(name))
     }
 
     pub fn read(&self, name: &str) -> Result<Vec<u8>, ZipError> {
@@ -188,7 +155,6 @@ impl<'a> ZipArchive<'a> {
             extra_length,
         )?;
         let data = span(self.bytes, start, entry.compressed_size)?;
-        self.charge(&entry.name, entry.unpacked_size())?;
         match entry.method {
             METHOD_STORED => Ok(data.to_vec()),
             METHOD_DEFLATED => {
@@ -203,31 +169,5 @@ impl<'a> ZipArchive<'a> {
                 method,
             }),
         }
-    }
-
-    pub fn read_text(&self, name: &str) -> Result<String, ZipError> {
-        String::from_utf8(self.read(name)?).or_else(|error| {
-            let bytes = error.as_bytes();
-            let growth = bytes
-                .utf8_chunks()
-                .map(|chunk| chunk.invalid().len())
-                .filter(|&invalid| invalid > 0)
-                .map(|invalid| REPLACEMENT_BYTES - invalid)
-                .sum();
-            self.charge(name, growth)?;
-            Ok(String::from_utf8_lossy(bytes).into_owned())
-        })
-    }
-
-    fn charge(&self, name: &str, bytes: usize) -> Result<(), ZipError> {
-        let left =
-            self.unpacked_left
-                .get()
-                .checked_sub(bytes)
-                .ok_or_else(|| ZipError::TooLarge {
-                    name: name.to_string(),
-                })?;
-        self.unpacked_left.set(left);
-        Ok(())
     }
 }

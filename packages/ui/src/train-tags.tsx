@@ -4,7 +4,6 @@ import {
   PROJECTED_NDC_Y,
   PROJECTION_FLOATS,
   STUD_LDU,
-  trainName,
   type ITrainPlay,
   type PlayRouteLines,
   type PlayTrainView,
@@ -65,6 +64,10 @@ function placeTags(
       ((1 - (points[o + PROJECTED_NDC_Y] ?? 0)) / 2) * height - TAG_RISE_PX,
     );
   }
+}
+
+export function trainName(train: PlayTrainView): string {
+  return train.named ? train.label : `${train.index + 1} · ${train.label}`;
 }
 
 function shortName(train: PlayTrainView): string {

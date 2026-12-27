@@ -1,4 +1,5 @@
-import { placementBefore, type LatticePose } from "@brr/domain";
+import type { LatticePose } from "@brr/domain";
+import { placementBefore } from "../connect/placement-order.ts";
 
 export interface RankedMember {
   readonly placeable: { readonly id: string };

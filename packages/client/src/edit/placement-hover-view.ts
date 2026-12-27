@@ -20,14 +20,13 @@ import { PLATE_LDU, SIXTEENTHS_PER_LDU, STUD_LDU } from "@brr/math";
 import { COMPILER_WIRE } from "@brr/schema/compiler-wire";
 import {
   CORE_REASON,
-  PART_SUBJECT,
   PLACEMENT_SUBJECT,
   reasonFor,
   type Place,
   type Reason,
   type Subject,
 } from "@brr/schema/outcome";
-import { REASON, SUBJECT } from "../outcomes/outcome-codes.ts";
+import { REASON } from "../outcomes/outcome-codes.ts";
 import type {
   ConnectorKindView,
   ConnectorSectionView,
@@ -641,7 +640,7 @@ export function hitReason(
   if (!hit) return unsupportedReason(unsupported, yPlates);
   return {
     code: CORE_REASON.collides,
-    subjects: overlapped(hit),
+    subjects: [overlappedModel(hit)],
     at: {
       x: (hit.cellX * STUD_LDU + HALF_STUD_LDU) * SIXTEENTHS_PER_LDU,
       y: Math.max(hit.placedBottomLdu, hit.heldBottomLdu) * SIXTEENTHS_PER_LDU,
@@ -659,14 +658,6 @@ function overlappedModel({ placed, hasCopies }: HoverRefusalHit): Subject {
   return hasCopies ? { ...model, at: placeOf(placed.pose) } : model;
 }
 
-function overlapped(hit: HoverRefusalHit): Subject[] {
-  const model = overlappedModel(hit);
-  const piece = hit.inTheWay;
-  if (piece === null) return [model];
-  const kind = piece.of === "placed" ? PART_SUBJECT : SUBJECT.held;
-  return [model, { kind, id: String(piece.instance), name: piece.label }];
-}
-
 function placeOf({ x, yPlates, z }: LatticePose): Place {
   return {
     x: x * SIXTEENTHS_PER_LDU,
@@ -675,8 +666,8 @@ function placeOf({ x, yPlates, z }: LatticePose): Place {
   };
 }
 
-export function liftStrandsReason(stranded: Subject, plate?: Subject): Reason {
-  return reasonFor(REASON.replaceStrands, plate ? [stranded, plate] : [stranded]);
+export function liftStrandsReason(stranded: Subject): Reason {
+  return reasonFor(REASON.replaceStrands, [stranded]);
 }
 
 function connectorsOfKind(

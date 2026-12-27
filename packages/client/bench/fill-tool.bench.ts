@@ -15,7 +15,7 @@ import { PerformanceObserver, performance } from "node:perf_hooks";
 import { mainThreadModules } from "../src/client.module.ts";
 import { EDITOR } from "../src/tokens.ts";
 import type { IEditor } from "../src/edit/editor.ts";
-import { layoutConfig } from "../src/layout/layout-module.test-support.ts";
+import { layoutEngine } from "../src/layout/layout-module.test-support.ts";
 import { settle, youngGenerationBytes } from "./heap-probe.test-support.ts";
 
 const bundleRoot = new URL("../../../../tools/asset-pipeline/dist/bundle/", import.meta.url);
@@ -153,7 +153,7 @@ async function startEditor(): Promise<{ editor: IEditor; backend: HeadlessBacken
     ...mainThreadModules({
       bundleBaseUrl: "unused",
       disclaimer: "unused",
-      ...(await layoutConfig()),
+      engine: await layoutEngine(),
     }),
   );
   container.rebind(ASSET_FETCHER).toConstantValue(new BundleDirectoryFetcher());

@@ -1,13 +1,6 @@
 export type FocusOrigin = "pointer" | "keyboard";
 
-export type ControlRole =
-  | "button"
-  | "link"
-  | "toggle"
-  | "radio"
-  | "radio-button"
-  | "slider"
-  | "tab";
+export type ControlRole = "button" | "link" | "toggle" | "radio" | "slider" | "tab";
 
 export type KeyFocus =
   | { readonly kind: "layout" }
@@ -42,8 +35,6 @@ export function controlOwnsKey(role: ControlRole, key: string): boolean {
       return key === SPACE;
     case "radio":
       return key === SPACE || ARROWS.has(key);
-    case "radio-button":
-      return key === SPACE || key === ENTER || ARROWS.has(key);
     case "slider":
       return RANGE_KEYS.has(key);
     case "tab":

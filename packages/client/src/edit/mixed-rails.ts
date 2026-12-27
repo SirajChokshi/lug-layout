@@ -1,6 +1,5 @@
-import { RAILS_BAND_ONLY, RAILS_MIXED, type KernelEndRail } from "@brr/domain";
+import { RAILS_BAND_ONLY, RAILS_MIXED, type KernelEndRail, type LayoutKernel } from "@brr/domain";
 import type { CompilerVehicles, RailRides, TrackPiece } from "@brr/schema/bundle";
-import type { LayoutTrackEngine } from "../layout/layout-link.ts";
 
 const NO_RAIL = -1;
 
@@ -40,7 +39,7 @@ export class MixedRails {
   ) {}
 
   static of(
-    engine: Pick<LayoutTrackEngine, "trackRailMeetings">,
+    kernel: LayoutKernel,
     pieces: ReadonlyArray<TrackPiece>,
     railHeads: CompilerVehicles["railHeads"],
     railRides: ReadonlyArray<RailRides>,
@@ -71,7 +70,7 @@ export class MixedRails {
         return at;
       }),
     );
-    return new MixedRails(engine.trackRailMeetings(rails), rails.length, byPiece);
+    return new MixedRails(kernel.trackRailMeetings(rails), rails.length, byPiece);
   }
 
   differs(firstPiece: number, firstEnd: number, secondPiece: number, secondEnd: number): boolean {

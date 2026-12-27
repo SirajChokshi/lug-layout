@@ -18,7 +18,6 @@ import {
   type CompilerFlexibleDonors,
   type CompilerVehicles,
   type ElementExistenceFile,
-  type PinnedOmrErrataFile,
   type LibraryBakeIndexRef,
   type LibraryConnectorsIndexRef,
   type LibraryFilesRef,
@@ -76,7 +75,7 @@ export interface PartShapeAsset {
   readonly producedColor: number | undefined;
   readonly producedColors: ProducedColors | undefined;
   readonly studPrimitiveIndex: Uint8Array;
-  readonly studColors: Uint32Array;
+  readonly studColors: Uint16Array;
   readonly studMatrices: Float32Array;
   readonly technic: PartTechnic | null;
   readonly rolling: PartRolling | null;
@@ -317,7 +316,6 @@ export interface ImportContext {
   readonly libraryConnectors: LibraryConnectorsIndexRef | null;
   readonly shadowLibrary: ShadowLibraryIndexRef | null;
   readonly libraryFiles: LibraryFilesRef | null;
-  readonly omrErrata: PinnedOmrErrataFile | null;
 }
 
 export interface CompiledPartGlb {

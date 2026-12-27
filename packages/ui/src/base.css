@@ -75,11 +75,11 @@ body {
   cursor: pointer;
 }
 
-:where(button:not(:disabled, [aria-disabled="true"]):hover) {
+:where(button:not(:disabled):hover) {
   background: var(--surface-hover);
 }
 
-:where(button:not(:disabled, [aria-disabled="true"]):active) {
+:where(button:not(:disabled):active) {
   background: var(--surface-pressed);
 }
 
@@ -89,7 +89,7 @@ body {
   color: var(--accent-ink);
 }
 
-:where(button:disabled, button[aria-disabled="true"]) {
+:where(button:disabled) {
   color: var(--text-disabled);
   cursor: default;
 }

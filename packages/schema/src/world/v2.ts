@@ -20,7 +20,6 @@ import {
 import {
   CREDITS_FILE,
   Count,
-  OffGrid,
   SHARD_FORMAT,
   SuperChunk,
   WORLD_FORMAT,
@@ -74,7 +73,12 @@ export const PlacementRecordV2 = v.strictObject(
     ...PlacementRecordV1.entries,
     ...RecordTags,
     name: v.exactOptional(Label),
-    offGrid: v.exactOptional(OffGrid),
+    offGrid: v.exactOptional(
+      v.pipe(
+        v.tuple([v.pipe(v.number(), v.finite()), v.pipe(v.number(), v.finite())]),
+        v.readonly(),
+      ),
+    ),
   },
   strictMessage,
 );

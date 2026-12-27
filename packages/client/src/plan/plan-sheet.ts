@@ -41,7 +41,7 @@ export interface SheetPartsList {
 export interface SheetProblem {
   readonly severity: IssueSeverity;
   readonly message: string;
-  readonly placements: ReadonlyArray<SheetPlacement>;
+  readonly numbers: ReadonlyArray<number>;
 }
 
 export interface SheetVerdict {

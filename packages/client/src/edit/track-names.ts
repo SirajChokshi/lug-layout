@@ -11,10 +11,9 @@ function sharedLeadingWords(titles: ReadonlyArray<string>): ReadonlyArray<string
 }
 
 function trackWordsName(words: ReadonlyArray<string>): string {
-  const named =
-    words.length > TRACK_TITLE_WORDS.length &&
-    TRACK_TITLE_WORDS.every((word, i) => words[i] === word);
-  const shown = named ? words.slice(TRACK_TITLE_WORDS.length) : words;
+  const shown = TRACK_TITLE_WORDS.every((word, i) => words[i] === word)
+    ? words.slice(TRACK_TITLE_WORDS.length)
+    : words;
   return shown.join(" ");
 }
 

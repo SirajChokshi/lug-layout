@@ -5,7 +5,6 @@ import type {
   IPaletteDrag,
 } from "@brr/client";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { PaletteDragSurface } from "./palette-drag-surface.tsx";
 import { pickDragProps } from "./palette-drag.ts";
 
 const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -58,7 +57,6 @@ export function AssemblyRow({
         onClick={() => void placer.place(assembly)}
         {...(readOnly ? {} : pickDragProps(drag, assembly.item, () => placer.place(assembly)))}
       >
-        <PaletteDragSurface draggable={!readOnly} />
         <span className="palette-result-title">{assembly.title}</span>
         <span className="palette-result-meta">
           <span className="palette-tag">Assembly</span>
@@ -68,7 +66,7 @@ export function AssemblyRow({
       </button>
       {refused && (
         <p className="palette-hint library-refused" data-assembly-refused={refused.item}>
-          {refused.transient ? "Couldn't load" : "Not placeable"}: {refused.reason}
+          Not placeable: {refused.reason}
         </p>
       )}
     </li>

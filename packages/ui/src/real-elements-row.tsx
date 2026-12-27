@@ -22,7 +22,10 @@ function pairs(count: number): string {
 }
 
 function colorText(code: number, names: CheckedView["colorNames"]): string {
-  return names[code] ?? `colour ${ldrawColorText(code)}`;
+  const name = names[code];
+  return name === undefined
+    ? `colour ${ldrawColorText(code)}`
+    : `${name.replaceAll("_", " ")} (${code})`;
 }
 
 function assemblyText({ expandedFrom }: Mapped | Unverifiable): string {

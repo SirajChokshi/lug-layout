@@ -9,8 +9,6 @@ const RESERVED_PATH_PREFIX = new RegExp(
 );
 const SUBFILE_LINE = "1";
 const SUBFILE_REFERENCE_TOKEN = 14;
-const SUBFILE_START = /^\s*1\s/u;
-const META_START = /^\s*0\s/u;
 const PARTS_DIRECTORY = /^parts\/(?=.)/u;
 const END_OF_FILE = /^\s*0\s+NOFILE(?:\s|$)/iu;
 const utf8 = new TextEncoder();
@@ -51,7 +49,7 @@ export function normalizeReference(reference: string): string {
 }
 
 function fileMetaName(line: string): string | null {
-  const tokens = META_START.test(line) ? lineTokens(line) : [];
+  const tokens = line.trim().split(/\s+/u);
   if (tokens[0] !== "0" || tokens[1]?.toUpperCase() !== "FILE") return null;
   const name = tokens.slice(2).join(" ");
   return name === "" ? null : normalizeReference(name);
@@ -97,11 +95,14 @@ function subfileReference(tokens: ReadonlyArray<string>): string | null {
 }
 
 export function lineReference(line: string): string | null {
-  return SUBFILE_START.test(line) ? subfileReference(lineTokens(line)) : null;
+  return subfileReference(lineTokens(line));
 }
 
 function subfileReferences(text: string): ReadonlyArray<string> {
-  return text.split(/\r?\n/u).flatMap((line) => lineReference(line) ?? []);
+  return text.split(/\r?\n/u).flatMap((line) => {
+    const reference = lineReference(line);
+    return reference === null ? [] : [reference];
+  });
 }
 
 export function renameReferences(text: string, renames: ReadonlyMap<string, string>): string {
@@ -114,10 +115,11 @@ export function renameReferences(text: string, renames: ReadonlyMap<string, stri
         const renamed = renames.get(fileName);
         return renamed === undefined ? line : `0 FILE ${renamed}`;
       }
-      const reference = lineReference(line);
+      const tokens = lineTokens(line);
+      const reference = subfileReference(tokens);
       const renamed = reference === null ? undefined : renames.get(reference);
       if (renamed === undefined) return line;
-      return [...lineTokens(line).slice(0, SUBFILE_REFERENCE_TOKEN), renamed].join(" ");
+      return [...tokens.slice(0, SUBFILE_REFERENCE_TOKEN), renamed].join(" ");
     })
     .join("\n");
 }

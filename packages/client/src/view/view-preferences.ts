@@ -1,16 +1,12 @@
 import { injectable } from "inversify";
 import type { DisplayStyle } from "../ground/table-ground.ts";
 
-export type ScrollGesture = "zoom" | "pan";
-export type ScrollChoice = "auto" | ScrollGesture;
-
 export interface ViewPreferences {
   readonly shadows: boolean | null;
   readonly display: DisplayStyle | null;
-  readonly scroll: ScrollChoice | null;
 }
 
-const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null, display: null, scroll: null };
+const NO_VIEW_PREFERENCES: ViewPreferences = { shadows: null, display: null };
 const MAX_SRGB = 0xffffff;
 
 function readDisplay(raw: unknown): DisplayStyle | null {
@@ -27,7 +23,7 @@ function readDisplay(raw: unknown): DisplayStyle | null {
 
 export interface IViewPreferencesStore {
   load(): ViewPreferences;
-  save(changed: Partial<ViewPreferences>): void;
+  save(preferences: ViewPreferences): void;
 }
 
 const STORAGE_KEY = "brr.view";
@@ -41,11 +37,9 @@ function readViewPreferences(raw: string | null): ViewPreferences {
     return NO_VIEW_PREFERENCES;
   }
   if (typeof parsed !== "object" || parsed === null) return NO_VIEW_PREFERENCES;
-  const scroll = "scroll" in parsed ? parsed.scroll : null;
   return {
     shadows: "shadows" in parsed && typeof parsed.shadows === "boolean" ? parsed.shadows : null,
     display: "display" in parsed ? readDisplay(parsed.display) : null,
-    scroll: scroll === "auto" || scroll === "zoom" || scroll === "pan" ? scroll : null,
   };
 }
 
@@ -63,8 +57,7 @@ export class LocalStorageViewPreferencesStore implements IViewPreferencesStore {
     return readViewPreferences(storedViewPreferences());
   }
 
-  save(changed: Partial<ViewPreferences>): void {
-    const preferences = { ...this.load(), ...changed };
+  save(preferences: ViewPreferences): void {
     try {
       globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(preferences));
     } catch {

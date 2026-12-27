@@ -1,5 +1,7 @@
+import { layoutKernelOf } from "../layout/layout-kernel-instance.ts";
 import {
   decodeRunVerdict,
+  type LayoutKernel,
   encodeRunInput,
   type CarriedRuns,
   type RunFrameInput,
@@ -8,8 +10,17 @@ import {
   type RunScene,
   type RunVerdict,
 } from "@brr/domain";
-export interface RunFrameLayout {
-  runFrameJudge(input: Float64Array): Promise<Float64Array | null>;
+import {
+  PLAN_PROTOCOL,
+  RpcEndpoint,
+  type PlanWorkerReply,
+  type PlanWorkerRequest,
+  type RpcPort,
+} from "@brr/rpc";
+
+export interface PlanWorkerLink {
+  readonly port: RpcPort;
+  readonly layout: Promise<WebAssembly.Module | null>;
 }
 
 interface Answer {
@@ -23,7 +34,9 @@ function moveKey(move: RunMove): string {
 }
 
 class RunFrameJudge {
-  private layout: RunFrameLayout | null = null;
+  private link: PlanWorkerLink | null = null;
+  private endpoint: RpcEndpoint<PlanWorkerRequest, PlanWorkerReply> | null = null;
+  private ready: Promise<boolean> | null = null;
   private readonly listeners = new Set<() => void>();
   private outstanding = 0;
   private answers = 0;
@@ -32,8 +45,10 @@ class RunFrameJudge {
     return this.answers;
   }
 
-  prepare(layout: RunFrameLayout): void {
-    this.layout = layout;
+  private starter: (() => PlanWorkerLink) | null = null;
+
+  prepare(starter: () => PlanWorkerLink): void {
+    this.starter = starter;
   }
 
   busy(): boolean {
@@ -97,6 +112,22 @@ class RunFrameJudge {
     for (const listener of this.listeners) listener();
   }
 
+  private open(): Promise<boolean> {
+    if (this.ready !== null) return this.ready;
+    if (this.link === null && this.starter !== null) this.link = this.starter();
+    const link = this.link;
+    if (link === null) return Promise.resolve(false);
+
+    const endpoint = new RpcEndpoint<PlanWorkerRequest, PlanWorkerReply>(link.port, PLAN_PROTOCOL);
+    this.endpoint = endpoint;
+    this.ready = link.layout.then((module) => {
+      if (module === null) return false;
+      endpoint.post({ kind: "layout", module });
+      return true;
+    });
+    return this.ready;
+  }
+
   private send(
     input: RunFrameInput,
     scene: RunScene,
@@ -105,9 +136,13 @@ class RunFrameJudge {
   ): void {
     this.outstanding++;
     const encoded = encodeRunInput(scene, moves, input);
-    const layout = this.layout;
-    void (layout === null ? Promise.resolve(null) : layout.runFrameJudge(encoded))
-      .then((output) => (output === null ? null : decodeRunVerdict(output)))
+    void this.open()
+      .then(async (open) => {
+        const endpoint = this.endpoint;
+        if (!open || endpoint === null) return null;
+        const reply = await endpoint.request({ kind: "judge", input: encoded }, [encoded.buffer]);
+        return reply.kind === "judged" ? decodeRunVerdict(reply.output) : null;
+      })
       .then(
         (verdict) => {
           this.outstanding--;
@@ -126,4 +161,36 @@ export const runJudge = new RunFrameJudge();
 export function attachRunJudge(runs: CarriedRuns | null): CarriedRuns | null {
   if (runs !== null && runs.lookup === null) runs.lookup = runJudge.lookup(runs.input);
   return runs;
+}
+export function servePlanRequests(
+  port: RpcPort,
+  kernelOf: (module: WebAssembly.Module) => Promise<LayoutKernel>,
+): void {
+  const endpoint = new RpcEndpoint<PlanWorkerReply, PlanWorkerRequest>(port, PLAN_PROTOCOL);
+  let kernel: Promise<LayoutKernel> | null = null;
+  endpoint.listen((message, id) => {
+    if (message.kind === "layout") {
+      kernel = kernelOf(message.module);
+      return;
+    }
+    (kernel ?? Promise.reject(new Error("the plan worker has no layout module")))
+      .then((loaded) => {
+        const output = loaded.runFrame(message.input);
+        endpoint.reply(id, { kind: "judged", output }, [output.buffer]);
+      })
+      .catch((error: unknown) =>
+        endpoint.reply(id, {
+          kind: "failed",
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+  });
+}
+
+export function inProcessPlanWorker(): RpcPort {
+  const channel = new MessageChannel();
+  servePlanRequests(channel.port1, async (module) => layoutKernelOf(module));
+  channel.port1.start();
+  channel.port2.start();
+  return channel.port2;
 }

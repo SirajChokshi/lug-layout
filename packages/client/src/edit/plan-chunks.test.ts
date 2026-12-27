@@ -1,4 +1,4 @@
-import { layoutKernelForTests, testLayoutVolumes } from "../layout/layout-module.test-support.ts";
+import { layoutKernelForTests } from "../layout/layout-module.test-support.ts";
 import { NO_TRACK_CHANGE, type AppliedEdit, type PlacementHandle } from "@brr/domain";
 import { CHUNK_LDU, PLATE_LDU, chunkKey, chunkOf } from "@brr/math";
 import { decodePlanGlyph } from "@brr/schema/bundle";
@@ -9,7 +9,7 @@ import type { Placeable } from "./placeable.ts";
 import { PlacedChunks } from "./placed-chunks.ts";
 import { RecordingPlanScene, onePixelGlyph } from "./plan-scene.test-support.ts";
 
-const planTestKernel = testLayoutVolumes(await layoutKernelForTests());
+const planTestKernel = await layoutKernelForTests();
 
 const MODEL = "brick-2x4";
 const AT_X = 330;

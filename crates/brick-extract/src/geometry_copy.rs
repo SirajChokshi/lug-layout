@@ -1,8 +1,6 @@
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use brick_ldraw::flatten::{Flattener, Triangle};
-use brick_ldraw::ldraw::LdrawFile;
 use brick_ldraw::library::{Library, Lod};
 use brick_math::affine::{Affine, Vec3};
 use brick_math::identify::sixteenths;
@@ -150,7 +148,7 @@ pub fn canonical_of(outline: &Outline) -> Option<Canonical> {
     for rotation in signed_permutations() {
         let at = frame(&rotation, triangles);
         let mut faces: Vec<Face> = triangles.iter().map(|t| face(t.points, &at)).collect();
-        brick_math::sort(&mut faces);
+        faces.sort_unstable();
         match &best {
             Some(kept) if *kept < faces => {}
             Some(kept) if *kept == faces => frames.push(at),
@@ -192,7 +190,7 @@ impl Outline {
             }
         }
         let mut extents = [0, 1, 2].map(|axis| coordinate(high[axis] - low[axis]));
-        brick_math::sort(&mut extents);
+        extents.sort_unstable();
         Some(Outline {
             shape: format!(
                 "{}:{}",
@@ -213,14 +211,6 @@ struct Borrowed<'a, L: ?Sized>(&'a L);
 impl<L: Library + ?Sized> Library for Borrowed<'_, L> {
     fn source(&self, path: &str) -> Option<&str> {
         self.0.source(path)
-    }
-
-    fn parsed(&self, path: &str) -> Option<Rc<LdrawFile>> {
-        self.0.parsed(path)
-    }
-
-    fn parsed_exact(&self, path: &str) -> Option<Rc<LdrawFile>> {
-        self.0.parsed_exact(path)
     }
 }
 

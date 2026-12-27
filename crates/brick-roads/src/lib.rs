@@ -9,7 +9,6 @@ mod snap;
 mod street;
 mod surface;
 mod tops;
-mod walkway;
 mod world;
 
 use brick_layout::{LayoutPlugin, PartKey, PluginRefusal, RecordFace};

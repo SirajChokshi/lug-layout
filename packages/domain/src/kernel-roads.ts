@@ -160,8 +160,8 @@ function roadsOf(kernel: LayoutKernel): KernelRoads {
   let roads = kernelRoads.get(kernel);
   if (roads === undefined) {
     roads = {
-      worldDrops: kernel.finalizer<number>((handle) => kernel.roadsDrop(handle)),
-      surfaceDrops: kernel.finalizer<number>((key) => kernel.roadsSurfaceUnload(key)),
+      worldDrops: new FinalizationRegistry((handle) => kernel.roadsDrop(handle)),
+      surfaceDrops: new FinalizationRegistry((key) => kernel.roadsSurfaceUnload(key)),
       surfaces: new WeakMap(),
       nextSurface: FIRST_KEY,
     };
@@ -170,75 +170,7 @@ function roadsOf(kernel: LayoutKernel): KernelRoads {
   return roads;
 }
 
-export interface RoadWorld {
-  newKey(): number;
-  body(key: number, boxes: ArrayLike<number>, count: number, road: boolean): void;
-  dropBody(key: number): void;
-  place(id: number, body: number, pose: KernelPose, box: RoadPlacedBox): void;
-  unplace(id: number): boolean;
-  unplaceAll(): void;
-  add(placement: RoadPlacement): void;
-  remove(id: number): void;
-  clear(): void;
-  touch(minCellX: number, minCellZ: number, maxCellX: number, maxCellZ: number): void;
-  report(): RoadJoinReport;
-  view(exempt: ArrayLike<number>, count: number, carryLdu: number): number;
-  dropView(view: number): void;
-  fit(view: number, candidate: RoadPlacement, into: RoadFitCounts): RoadFitCounts;
-  cleanFit(view: number, candidate: RoadPlacement, into: RoadFitCounts): RoadFitCounts | null;
-  cleanContact(view: number, candidate: RoadPlacement, into: RoadFitCounts): RoadFitCounts | null;
-  overlap(view: number, held: RoadPlacement, enough: number): number;
-  describe(
-    view: number,
-    candidate: RoadPlacement,
-    surroundings: boolean,
-    into: RoadMeetingRows,
-  ): RoadMeetingRows;
-  snaps(
-    view: number,
-    surface: RoadSurface,
-    turns: RoadTurns,
-    cursorX: number,
-    cursorZ: number,
-    height: RoadHeight,
-    into: RoadSnaps,
-  ): RoadSnaps;
-  streetSides(surface: RoadSurface): ReadonlyArray<StreetSide>;
-  resting(x: number, z: number, tablePlates: number): number;
-  lift(
-    held: RoadCellVolumes,
-    pose: KernelPose,
-    footprints: Uint32Array,
-    footprintCount: number,
-    steps: Int32Array,
-    stepCount: number,
-    out: Uint8Array,
-  ): void;
-  refill(
-    held: RoadCellVolumes,
-    pose: KernelPose,
-    lifted: Uint32Array,
-    liftedCount: number,
-    plates: ReadonlyArray<RoadCellVolumes>,
-    steps: Int32Array,
-    stepCount: number,
-    into: RefillTiles,
-  ): number;
-  footprint(
-    volumes: RoadCellVolumes,
-    x: number,
-    z: number,
-    rot: number,
-    out: Uint32Array,
-    at: number,
-  ): void;
-}
-
-export function liftVerdictOf(code: number): LiftVerdict {
-  return VERDICTS[code] ?? "apart";
-}
-
-export class KernelRoadWorld implements RoadWorld {
+export class KernelRoadWorld {
   readonly handle: number;
   private readonly roads: KernelRoads;
   private readonly cellKeys = new WeakMap<RoadCellVolumes, number>();
@@ -251,12 +183,12 @@ export class KernelRoadWorld implements RoadWorld {
     this.handle = handle;
     this.roads = roadsOf(kernel);
     this.roads.worldDrops.register(this, handle, this);
-    this.dropCells = kernel.finalizer<number>((key) => kernel.roadsCellsUnload(handle, key));
+    this.dropCells = new FinalizationRegistry((key) => kernel.roadsCellsUnload(handle, key));
   }
 
   dispose(): void {
     this.roads.worldDrops.unregister(this);
-    if (this.kernel.answers()) this.kernel.roadsDrop(this.handle);
+    this.kernel.roadsDrop(this.handle);
   }
 
   surfaceKey(surface: RoadSurface): number {
@@ -602,6 +534,6 @@ export class KernelRoadWorld implements RoadWorld {
   }
 
   static verdictOf(code: number): LiftVerdict {
-    return liftVerdictOf(code);
+    return VERDICTS[code] ?? "apart";
   }
 }

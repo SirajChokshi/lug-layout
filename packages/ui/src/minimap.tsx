@@ -14,7 +14,6 @@ import {
   type TrackRouteView,
 } from "@brr/client";
 import type { ShellSnapshot } from "./use-editor.ts";
-import { InspectorSection } from "./inspector-section.tsx";
 import { usePanelLayout } from "./use-panel-layout.ts";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
@@ -444,26 +443,27 @@ export function Minimap({ editor, camera, plans, panels, mode, snapshot }: Minim
   const placed = usePlacedCount(plans);
   const rollingStock = snapshot.trains.reduce((sum, train) => sum + train.models, 0);
   return (
-    <InspectorSection
-      title="Minimap"
+    <details
       className="minimap"
-      glance={<span className="minimap-legend">{placed + rollingStock} placed</span>}
+      aria-label="Minimap"
       open={open}
-      onClick={(event) => {
-        const target = event.target;
-        if (!(target instanceof Element)) return;
-        const summary = target.closest("summary");
-        if (summary !== event.currentTarget.firstElementChild) return;
-        event.preventDefault();
-        panels.setOpen("minimap", !open);
-      }}
-      onOpenChange={(opened) => {
+      onToggle={(event) => {
+        const opened = event.currentTarget.open;
         if (opened !== open) panels.setOpen("minimap", opened);
       }}
     >
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          panels.setOpen("minimap", !open);
+        }}
+      >
+        <h2>Minimap</h2>
+        <span className="minimap-legend">{placed + rollingStock} placed</span>
+      </summary>
       {open ? (
         <MinimapCanvas editor={editor} camera={camera} plans={plans} snapshot={snapshot} />
       ) : null}
-    </InspectorSection>
+    </details>
   );
 }

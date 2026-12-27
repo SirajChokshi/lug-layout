@@ -21,3 +21,4 @@ fi
 rustup install
 pnpm --filter "@brr/web^..." --if-present run build
 pnpm run build
+cp _headers dist/_headers

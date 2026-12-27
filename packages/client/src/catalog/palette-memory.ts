@@ -6,7 +6,7 @@ import {
   type PaletteMemoryV1,
 } from "@brr/schema/palette";
 import { inject, injectable } from "inversify";
-import type { IEditor, ItemSwap, LatencySample } from "../edit/editor.ts";
+import type { IEditor, LatencySample } from "../edit/editor.ts";
 import { EDITOR, PALETTE_MEMORY_STORE } from "../tokens.ts";
 import { catalogItemOf } from "./catalog-listing.ts";
 import type { CatalogItemView } from "./placeable-catalog.ts";
@@ -31,19 +31,6 @@ export function withFavoriteToggled(memory: PaletteMemory, entryKey: string): Pa
     ? memory.favorites.filter((key) => key !== entryKey)
     : [...memory.favorites, entryKey];
   return { ...memory, favorites };
-}
-
-export function withItemsSwapped(
-  memory: PaletteMemory,
-  from: ReadonlySet<string>,
-  to: string,
-): PaletteMemory {
-  const swapped = (ids: ReadonlyArray<string>): ReadonlyArray<string> =>
-    ids.some((id) => from.has(id)) ? [...new Set(ids.map((id) => (from.has(id) ? to : id)))] : ids;
-  const favorites = swapped(memory.favorites);
-  const recents = swapped(memory.recents);
-  if (favorites === memory.favorites && recents === memory.recents) return memory;
-  return { ...memory, favorites: [...favorites], recents: [...recents] };
 }
 
 const TRACK_ENTRY_PREFIXES = ["track:", "track-blueprint:"];
@@ -116,7 +103,6 @@ export class PaletteMemoryService implements IPaletteMemory {
   private memory: PaletteMemory;
   private legacyVersion: PaletteMemoryV1["version"] | null;
   private lastSeen: LatencySample | null = null;
-  private lastSwap: ItemSwap | null;
 
   constructor(
     @inject(EDITOR) editor: IEditor,
@@ -129,13 +115,11 @@ export class PaletteMemoryService implements IPaletteMemory {
         ? stored
         : { ...stored, version: PALETTE_MEMORY_VERSION };
     const opened = editor.snapshot();
-    this.lastSwap = opened.lastSwap;
     this.upgrade(opened.catalog, opened.trackTools.length > 0);
     editor.subscribe(() => {
       const snapshot = editor.snapshot();
       this.upgrade(snapshot.catalog, snapshot.trackTools.length > 0);
       this.notice(snapshot.lastLatency, snapshot.catalog);
-      this.followSwap(snapshot.lastSwap);
     });
   }
 
@@ -161,14 +145,6 @@ export class PaletteMemoryService implements IPaletteMemory {
     const offered = new Set(catalog.map((item) => item.id));
     this.legacyVersion = null;
     this.set(withoutStaleTrackEntries(this.memory, offered));
-  }
-
-  private followSwap(swap: ItemSwap | null): void {
-    if (swap === this.lastSwap) return;
-    this.lastSwap = swap;
-    if (swap === null) return;
-    const swapped = withItemsSwapped(this.memory, new Set(swap.from), swap.to);
-    if (swapped !== this.memory) this.set(swapped);
   }
 
   private notice(sample: LatencySample | null, catalog: ReadonlyArray<CatalogItemView>): void {
