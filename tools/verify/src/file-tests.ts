@@ -400,6 +400,15 @@ function runGroup(group: FileTestGroup, base: string, skip: string | undefined):
     }
   }
 
+  if (group === "ci" && selected.length > 0) {
+    const toolchain = spawnSync("rustc", ["-vV"], { cwd: REPO_ROOT, stdio: "inherit" });
+    if (toolchain.error !== undefined) throw toolchain.error;
+    if (toolchain.status !== 0) {
+      process.exitCode = toolchain.status ?? 1;
+      return;
+    }
+  }
+
   for (const { package: name, directory, tests, buildsTrackGeometry } of selected) {
     if (mine !== undefined && !mine.has(name)) continue;
     const cwd = join(REPO_ROOT, directory);
