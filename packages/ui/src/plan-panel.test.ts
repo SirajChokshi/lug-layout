@@ -585,6 +585,71 @@ it("says the room's floor has no free spot when Add table can't place a table in
   });
 });
 
+function pressPlace(type: string, clicks: number): string | null {
+  const row = within(screen.getByRole("group", { name: type }));
+  fireEvent.click(row.getByRole("button", { name: "Place" }), { detail: clicks });
+  return screen.queryByRole("alert")?.textContent ?? null;
+}
+
+it("adds the chosen table type at its own size beside the last table when Place is pressed from the keyboard, leaves a click to the table tool, and says what to do with no plan or no free floor", () => {
+  const container = clientContainer();
+  const plans = container.get(PLAN_SERVICE);
+  const trestles = { depthMm: 600, heightMm: 750, owned: 1, color: "#b58b5a" };
+  plans.addTableType({ ...trestles, name: "Trestle A", widthMm: 1200 });
+  plans.addTableType({ ...trestles, name: "Trestle B", widthMm: 1800 });
+  renderPanel(container);
+  const withNoPlan = pressPlace("Trestle B", 0);
+  let planId = "";
+  act(() => {
+    planId = plans.createPlan({
+      name: "Hall",
+      roomWidthMm: 4000,
+      roomDepthMm: 1000,
+      originChunkX: 0,
+      originChunkZ: 0,
+    });
+  });
+  const placed = [
+    pressPlace("Trestle A", 0),
+    pressPlace("Trestle B", 0),
+    pressPlace("Trestle B", 1),
+  ];
+  const tables = plans
+    .plans()[0]
+    ?.footprint.tables.map(({ typeId, rect }) => [typeId, rect.x, rect.width]);
+  act(() => {
+    plans.addVenueItem(planId, "rooms", {
+      name: "Room 1",
+      rect: { x: 0, z: 0, width: 4000, depth: 1000 },
+    });
+  });
+  const floorFull = pressPlace("Trestle B", 0);
+  const trestleB = within(screen.getByRole("group", { name: "Trestle B" }));
+  fireEvent.click(trestleB.getByRole("button", { name: "Edit…" }));
+  fireEvent.input(trestleB.getByLabelText("Width mm"), { target: { value: "900" } });
+  const whileResizing = screen.queryByRole("alert");
+  pressPlace("Trestle B", 0);
+  act(() => {
+    plans.addVenueItem(planId, "rooms", {
+      name: "Room 2",
+      rect: { x: 4000, z: 0, width: 4000, depth: 1000 },
+    });
+  });
+
+  expect({ withNoPlan, placed, tables, floorFull, whileResizing }).toEqual({
+    withNoPlan: "This world has no plan yet. Choose New plan here, then Place again.",
+    placed: [null, null, null],
+    tables: [
+      [0, 0, 1200],
+      [1, 1200, 1800],
+    ],
+    floorFull:
+      "No free spot on the room's floor for a table this size. Add a room, or draw tables on the plan (B).",
+    whileResizing: null,
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("puts each new obstacle on the first free floor from the back wall, clear of the tables, the aisles and the obstacles already there, and at the room's corner only when no floor is free", () => {
   const container = clientContainer();
   const plans = container.get(PLAN_SERVICE);
