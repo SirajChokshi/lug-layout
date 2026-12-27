@@ -41,9 +41,9 @@ it("shows each tool's tip on its first use only, and remembers it after a reload
 
 it("gives Play its own tip, apart from the tool it was opened from", () => {
   const tips = new ToolTips(new MemoryToolTipStore());
-  tips.enter(toolTipId("select", "play"));
+  tips.enter(toolTipId({ mode: "select", armedTable: null }, "play"));
   const play = tips.shown();
-  tips.enter(toolTipId("select", "build"));
+  tips.enter(toolTipId({ mode: "select", armedTable: null }, "build"));
 
   expect({ play, build: tips.shown() }).toEqual({ play: "play", build: "select" });
 });
