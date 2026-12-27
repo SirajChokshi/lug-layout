@@ -421,13 +421,13 @@ export {
   sameMeetings,
   type SeamTally,
 } from "./plan/seam-meetings.ts";
+export { NOTHING_BESIDE, flushSide } from "./plan/seam-move-text.ts";
 export {
   FACT_CONNECTIONS,
   FACT_NEVER_PRODUCED,
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_EXPLAINED_NEVER_PRODUCED,
   FACT_SET_DRAWN_NEVER_PRODUCED,
-  FACT_BESIDE,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,

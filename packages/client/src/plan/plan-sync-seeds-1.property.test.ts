@@ -116,7 +116,7 @@ it("rewrites only the run labels of two runs crossing a seam out of step, joinin
   });
 });
 
-it("counts a module joined to a run in the run's moves off a seam while it's there, so none pushes the module off its table, and matches today's full recompute at each step", () => {
+it("counts each module joined to a run on its own in the run's moves off a seam while it's there, so none pushes one off its table, says when what's beside one goes along unless it's on the run too, and matches today's full recompute at each step", () => {
   const pair = new Pair(8, lcg(8));
   const moves = moduleJoinedToARunAcrossASeam(pair).map((rows) =>
     rows.map((row) => /Move the whole run.*?\./.exec(row)?.[0]),
@@ -125,5 +125,16 @@ it("counts a module joined to a run in the run's moves off a seam while it's the
   const joined = 'Move the whole run 4 studs toward "Seam 1600".';
 
   expect(pair.mismatchList).toEqual([]);
-  expect(moves).toEqual([[alone], [joined], [alone], [joined], [alone]]);
+  const besideOne =
+    'Move the whole run 4 studs toward "Seam 1600", along with what\'s beside its modules there, or 12 toward "Seam 0".';
+  expect(moves).toEqual([
+    [alone],
+    [joined],
+    [alone],
+    [joined],
+    [joined],
+    [joined],
+    [besideOne],
+    [alone],
+  ]);
 });

@@ -2453,6 +2453,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private lastRoom: TrackRoom | null = null;
   private fitVerdicts = new Uint8Array(0);
   private selectedBody: ReadonlyArray<number> = NO_BODY;
+  private selectedModels: ReadonlyArray<number> = NO_BODY;
   private runScratch = new Int32Array(0);
   private bodyMarks = new Uint8Array(0);
   private readonly nearPieces = new Int32Array(BETWEEN_CANDIDATES);
@@ -10377,13 +10378,16 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     this.writeRuns(delta);
   }
 
-  selectBody(pieces: ReadonlyArray<number>): boolean {
+  selectBody(pieces: ReadonlyArray<number>, models: ReadonlyArray<number>): boolean {
     const laid = this.layout.count;
-    const body = this.spansRuns(this.rootRuns(laid), pieces, laid)
-      ? pieces.filter((piece) => piece < laid).toSorted((a, b) => a - b)
-      : NO_BODY;
-    if (sameNumbers(body, this.selectedBody)) return false;
+    const spans = this.spansRuns(this.rootRuns(laid), pieces, laid);
+    const body = spans ? pieces.filter((piece) => piece < laid).toSorted((a, b) => a - b) : NO_BODY;
+    const along = spans ? models.toSorted((a, b) => a - b) : NO_BODY;
+    if (sameNumbers(body, this.selectedBody) && sameNumbers(along, this.selectedModels)) {
+      return false;
+    }
     this.selectedBody = body;
+    this.selectedModels = along;
     return true;
   }
 
@@ -10405,6 +10409,8 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     if (!spans) return;
     const scopes = delta.trackRunScopes;
     for (const piece of this.selectedBody) if (piece < laid) scopes[piece] = RUN_SELECTED;
+    const body = runs[this.selectedBody[0] ?? 0] ?? 0;
+    for (const model of this.selectedModels) delta.trackRunModels.set(model, body);
   }
 
   private rootRuns(laid: number): Int32Array {

@@ -5,7 +5,6 @@ import { type LduRect, type PlanRegion } from "./plan-region.ts";
 import { WRITE_ADD, WRITE_UPDATE, type PlanDelta } from "./plan-delta.ts";
 import { RUN_ALONE, type MovingRun } from "./run-scopes.ts";
 import {
-  FACT_BESIDE,
   FACT_CUSTOM_PARTS,
   FACT_FLAGS,
   FACT_NEVER_PRODUCED,
@@ -39,7 +38,6 @@ import {
   placementIssueCount,
   placementIssues,
   regionContext,
-  standingFootprint,
   type ConnectionCheck,
   type PlanIssue,
   type PlanPlacement,
@@ -71,6 +69,7 @@ import {
   tallySeamMeetings,
   type SeamTally,
 } from "./seam-meetings.ts";
+import { NOTHING_BESIDE } from "./seam-move-text.ts";
 import { LAYOUT_RULES, SANDBOX_REGION, WORLD_ORIGIN_REGION } from "./sandbox-region.ts";
 import { NO_LOOP } from "./isolated-loops.ts";
 import { MARK_CONTINUES, MARK_DEAD_END, NO_MARK } from "./marked-ends.ts";
@@ -149,21 +148,11 @@ function unmeasuredRow(rows: PlanRows, row: number): number {
 
 const NO_RUN_MODELS: ReadonlyMap<number, number> = new Map();
 
-interface RunMembers {
-  readonly outlines: ReadonlyArray<TrackOutline>;
-  readonly footing: ReadonlyArray<number>;
-}
-
-function movingRun({ outlines, footing }: RunMembers): MovingRun {
-  return { outlines, footing: footing.length === 0 ? null : Float64Array.from(footing) };
-}
-
-function sameBody({ outlines, footing }: MovingRun, members: RunMembers): boolean {
+function sameTrackAlone(a: MovingRun, b: MovingRun): boolean {
   return (
-    outlines.length === members.outlines.length &&
-    (footing?.length ?? 0) === members.footing.length &&
-    outlines.every((outline, i) => outline === members.outlines[i]) &&
-    members.footing.every((at, i) => at === footing?.[i])
+    a.models.length + b.models.length === 0 &&
+    a.outlines.length === b.outlines.length &&
+    a.outlines.every((outline, i) => outline === b.outlines[i])
   );
 }
 
@@ -443,7 +432,6 @@ function factsOf(rows: PlanRows, row: number): PlacementFacts {
     setDrawnNeverProduced: facts[at + FACT_SET_DRAWN_NEVER_PRODUCED] ?? 0,
     explainedNeverProduced: facts[at + FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
     unverifiableElements: facts[at + FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
-    beside: facts[at + FACT_BESIDE] ?? 0,
   };
 }
 
@@ -511,6 +499,8 @@ function placementOf(
         : (dxLdu, dzLdu) => connections(key, dxLdu, dzLdu),
     anchor: { x: rows.labelA[row] ?? 0, z: rows.labelB[row] ?? 0 },
     facts: factsOf(rows, row),
+    source: rows.source[row] ?? NO_ROW,
+    beside: rows.beside[row] ?? NOTHING_BESIDE,
     realElements: describe === null ? null : describe(ref),
     box: boxRect(rows.box, row * BOX_STRIDE),
   };
@@ -833,7 +823,7 @@ export class PlanEvaluation {
   private soleRun(outline: TrackOutline): MovingRun {
     const known = this.soleRuns.get(outline);
     if (known) return known;
-    const run = { outlines: [outline], footing: null };
+    const run = { outlines: [outline], models: [] };
     this.soleRuns.set(outline, run);
     return run;
   }
@@ -846,24 +836,23 @@ export class PlanEvaluation {
 
   private fillRunBodies(known: Map<number, MovingRun>): void {
     const rows = this.rows;
-    const fresh = new Map<number, { outlines: TrackOutline[]; footing: number[] }>();
+    const fresh = new Map<number, { outlines: TrackOutline[]; models: PlanPlacement[] }>();
     for (let row = rows.first(); row !== NO_ROW; row = rows.after(row)) {
       const run = this.runOfRow(row);
       if (run === NO_RUN || known.has(run)) continue;
-      const members = fresh.get(run) ?? { outlines: [], footing: [] };
+      const members = fresh.get(run) ?? { outlines: [], models: [] };
       fresh.set(run, members);
       const outline = rows.outline[row] ?? null;
       if (outline !== null) members.outlines.push(outline);
       if (rows.segment[row] === TRACK_SEGMENT) continue;
       members.outlines.push(...(rows.carried[row]?.outlines ?? []));
-      const model = placementOf(rows, row, null, RUN_ALONE, null, null);
-      members.footing.push(...(standingFootprint(model) ?? []));
+      members.models.push(placementOf(rows, row, null, RUN_ALONE, null, null));
     }
     for (const [run, members] of fresh) {
       const first = members.outlines[0];
       if (first === undefined) continue;
       const before = this.runsByFirst.get(first);
-      const body = before && sameBody(before, members) ? before : movingRun(members);
+      const body = before && sameTrackAlone(before, members) ? before : members;
       known.set(run, body);
       this.runsByFirst.set(first, body);
     }
@@ -964,11 +953,7 @@ export class PlanEvaluation {
       if (now !== NO_RUN) changed[now] = 1;
       if (was !== NO_RUN) changed[was] = 1;
     }
-    const models = nextCount === 0 ? NO_RUN_MODELS : new Map(delta.trackRunModels);
-    for (const [model, run] of this.runModels) if (models.get(model) !== run) changed[run] = 1;
-    for (const [model, run] of models) if (this.runModels.get(model) !== run) changed[run] = 1;
-    this.runModels = models;
-    this.markRunsOfModels(delta, changed);
+    if (this.runModels.size + delta.trackRunModels.size > 0) this.replaceRunModels(delta, changed);
     for (let e = 0; e < delta.writeCount; e++) {
       const source = delta.writeSource[e] ?? 0;
       if (delta.writeSegment[e] === TRACK_SEGMENT && source < nextCount) {
@@ -991,6 +976,14 @@ export class PlanEvaluation {
     }
     this.trackRunCount = nextCount;
     this.staleRuns(changed, size);
+  }
+
+  private replaceRunModels(delta: PlanDelta, changed: Uint8Array): void {
+    const models = new Map(delta.trackRunModels);
+    for (const [model, run] of this.runModels) if (models.get(model) !== run) changed[run] = 1;
+    for (const [model, run] of models) if (this.runModels.get(model) !== run) changed[run] = 1;
+    this.runModels = models;
+    this.markRunsOfModels(delta, changed);
   }
 
   private noRunsChanged(size: number): Uint8Array {
@@ -1488,6 +1481,7 @@ export class PlanEvaluation {
     rows.outline[row] = delta.outline[entry] ?? null;
     rows.carried[row] = delta.carried[entry] ?? null;
     rows.meetings[row] = delta.meetings[entry] ?? NO_MEETINGS;
+    rows.beside[row] = delta.beside[entry] ?? NOTHING_BESIDE;
     copyFacts(delta.facts, entry * FACT_STRIDE, rows.facts, row * FACT_STRIDE);
   }
 

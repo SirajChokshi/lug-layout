@@ -12,6 +12,7 @@ import {
   LABEL_AT,
   LABEL_NAMED,
   MODEL_SEGMENT,
+  NOTHING_BESIDE,
   TRACK_SEGMENT,
   WRITE_ADD,
   WRITE_UPDATE,
@@ -38,6 +39,7 @@ export interface PlanModelSource {
   readonly carried: CarriedTrack | null;
   readonly facts: Int32Array;
   readonly meetings: Float64Array;
+  readonly beside?: Float64Array;
 }
 
 export interface PlanTrackSource {
@@ -95,6 +97,7 @@ function writeModelRow(delta: PlanDelta, kind: number, model: PlanModelSource): 
   delta.shape[entry] = model.shape;
   delta.carried[entry] = model.carried;
   delta.meetings[entry] = model.meetings;
+  delta.beside[entry] = model.beside ?? NOTHING_BESIDE;
   const facts = model.facts;
   const factsAt = entry * FACT_STRIDE;
   for (let k = 0; k < FACT_STRIDE; k++) delta.facts[factsAt + k] = facts[k] ?? 0;

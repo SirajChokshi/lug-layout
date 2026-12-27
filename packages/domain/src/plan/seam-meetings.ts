@@ -27,14 +27,6 @@ export interface SeamTally {
 
 const PIECE_FLOATS = 4;
 
-function sideBit(axis: number, towards: number): number {
-  return 1 << ((axis === ALONG_X ? 0 : 2) + (towards < 0 ? 0 : 1));
-}
-
-export function besideOn(sides: number, axis: number, towards: number): boolean {
-  return (sides & sideBit(axis, towards)) !== 0;
-}
-
 function sortedPieces(pieces: number[]): number[] {
   const count = pieces.length / PIECE_FLOATS;
   const order = Array.from({ length: count }, (_, k) => k * PIECE_FLOATS).toSorted(
@@ -54,9 +46,8 @@ export function meetingStretches(
   highX: number,
   highZ: number,
   out: number[],
-): number {
+): void {
   const pieces: number[] = [];
-  let sides = 0;
   for (let a = 0; a < low.length; a += RECT_FLOATS) {
     const aMinX = (low[a] ?? Number.NaN) + lowX;
     const aMinZ = (low[a + 1] ?? Number.NaN) + lowZ;
@@ -67,21 +58,19 @@ export function meetingStretches(
       const bMinZ = (high[b + 1] ?? Number.NaN) + highZ;
       const bMaxX = (high[b + 2] ?? Number.NaN) + highX;
       const bMaxZ = (high[b + 3] ?? Number.NaN) + highZ;
-      if (aMaxZ === bMinZ || aMinZ === bMaxZ) {
+      if (aMaxZ === bMinZ) {
         const from = Math.max(aMinX, bMinX);
         const to = Math.min(aMaxX, bMaxX);
-        if (from < to) sides |= sideBit(ALONG_X, aMaxZ === bMinZ ? 1 : -1);
-        if (from < to && aMaxZ === bMinZ) pieces.push(ALONG_X, aMaxZ, from, to);
+        if (from < to) pieces.push(ALONG_X, aMaxZ, from, to);
       }
-      if (aMaxX === bMinX || aMinX === bMaxX) {
+      if (aMaxX === bMinX) {
         const from = Math.max(aMinZ, bMinZ);
         const to = Math.min(aMaxZ, bMaxZ);
-        if (from < to) sides |= sideBit(ALONG_Z, aMaxX === bMinX ? 1 : -1);
-        if (from < to && aMaxX === bMinX) pieces.push(ALONG_Z, aMaxX, from, to);
+        if (from < to) pieces.push(ALONG_Z, aMaxX, from, to);
       }
     }
   }
-  if (pieces.length === 0) return sides;
+  if (pieces.length === 0) return;
   const sorted = sortedPieces(pieces);
   for (let p = 0; p < sorted.length; p += PIECE_FLOATS) {
     const axis = sorted[p] ?? ALONG_X;
@@ -99,7 +88,6 @@ export function meetingStretches(
     }
     out.push(axis, line, from, to, 0);
   }
-  return sides;
 }
 
 export function tallySeamMeetings(

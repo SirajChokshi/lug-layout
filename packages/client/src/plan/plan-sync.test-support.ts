@@ -5,7 +5,6 @@ import {
   checkPlan,
   emptyFacts,
   FACT_CUSTOM_PARTS,
-  FACT_BESIDE,
   FACT_FLAGS,
   FACT_OVERLAP_SEGMENT,
   FACT_OVERLAP_SOURCE,
@@ -18,6 +17,7 @@ import {
   FACT_UNVERIFIABLE_ELEMENTS,
   FACT_UNMAPPED_REBRICKABLE,
   FLAG_UNMEASURED,
+  flushSide,
   floorRects,
   isMarker,
   numberedByName,
@@ -32,6 +32,7 @@ import {
   mmRectFromWorld,
   mmRectInWorld,
   NO_MEETINGS,
+  NOTHING_BESIDE,
   NO_OVERLAP_PARTNER,
   NO_ROW,
   OutlineEdges,
@@ -308,6 +309,8 @@ interface DomainExtras {
   readonly facts: PlacementFacts | undefined;
   readonly track: PieceGeometry | null;
   readonly meetings: Float64Array;
+  readonly source?: number;
+  readonly beside?: Float64Array;
 }
 
 interface PieceGeometry {
@@ -327,7 +330,6 @@ function todaysFacts(facts: Int32Array, overlapWith: string | null): PlacementFa
     setDrawnNeverProduced: facts[FACT_SET_DRAWN_NEVER_PRODUCED] ?? 0,
     explainedNeverProduced: facts[FACT_EXPLAINED_NEVER_PRODUCED] ?? 0,
     unverifiableElements: facts[FACT_UNVERIFIABLE_ELEMENTS] ?? 0,
-    beside: facts[FACT_BESIDE] ?? 0,
   };
 }
 
@@ -374,6 +376,8 @@ function todaysToDomain(placement: PlacedForPlan, extras: DomainExtras | undefin
     ...(extras?.facts ? { facts: extras.facts } : {}),
     ...(extras?.track ? { outline: extras.track.outline, run: extras.track.run } : {}),
     meetings: extras?.meetings ?? NO_MEETINGS,
+    source: extras?.source ?? NOT_A_MODEL,
+    beside: extras?.beside ?? NOTHING_BESIDE,
   };
 }
 
@@ -384,6 +388,7 @@ interface TodaysModel {
   readonly shape: PlanShape | null;
   readonly facts: Int32Array;
   readonly meetings: Float64Array;
+  readonly beside?: Float64Array;
 }
 
 class TodaysPlanService {
@@ -726,6 +731,8 @@ class TodaysPlanService {
         facts: todaysFacts(model.facts, this.partnerLabel(placements, model.facts)),
         track: null,
         meetings: model.meetings,
+        source: model.id,
+        beside: model.beside ?? NOTHING_BESIDE,
       };
     });
   }
@@ -937,9 +944,20 @@ function straightAt(xStuds: number, zStuds: number): Pick<TestPiece, "outline" |
 }
 
 const NO_PIECE = -1;
+const NOT_A_MODEL = -1;
 
-function standsOn({ shape, handle }: TestModel): number[] {
-  return Array.from(shape?.footing ?? [], (at, k) => at + (k % 2 === 0 ? handle.x : handle.z));
+function standing({ id, shape, handle, beside, todays }: TestModel): PlanPlacement {
+  const { key, ref, label, box } = todays;
+  return {
+    key,
+    ref,
+    label,
+    box,
+    shape,
+    anchor: { x: handle.x, z: handle.z },
+    source: id,
+    beside: beside ?? NOTHING_BESIDE,
+  };
 }
 
 class TestTrack implements PlanTrackSource {
@@ -995,11 +1013,8 @@ class TestTrack implements PlanTrackSource {
     const models = this.models().toSorted((a, b) => a.order - b.order);
     const bodies = new Map<number, MovingRun>();
     for (const [run, outlines] of runs) {
-      const footing = models.filter(({ id }) => this.joined.get(id) === run).flatMap(standsOn);
-      bodies.set(run, {
-        outlines,
-        footing: footing.length === 0 ? null : Float64Array.from(footing),
-      });
+      const joined = models.filter(({ id }) => this.joined.get(id) === run);
+      bodies.set(run, { outlines, models: joined.map(standing) });
     }
     return this.pieces.map((piece, p) => {
       const run = bodies.get(this.runOf(p, piece));
@@ -1141,8 +1156,14 @@ export class Pair {
       carried: null,
       facts: this.randomFacts(),
       meetings: this.randomMeetings(),
+      beside: this.randomBeside(),
     };
     return { ...source, todays: todaysEntry(source) };
+  }
+
+  randomBeside(): Float64Array {
+    if (this.models.length === 0 || this.next() < 0.7) return NOTHING_BESIDE;
+    return Float64Array.of(this.pick(this.models).id, 1 + this.int(15));
   }
 
   randomMeetings(): Float64Array {
@@ -1173,7 +1194,6 @@ export class Pair {
     if (this.next() < 0.1) facts[FACT_UNMAPPED_REBRICKABLE] = 1 + this.int(5);
     if (this.next() < 0.1) facts[FACT_UNMAPPED_BRICKLINK] = 1 + this.int(5);
     if (this.next() < 0.1) facts[FACT_CUSTOM_PARTS] = 1 + this.int(5);
-    if (this.next() < 0.3) facts[FACT_BESIDE] = 1 + this.int(15);
     const partner = this.next();
     if (partner < 0.08 && this.models.length > 0) {
       facts[FACT_OVERLAP_SEGMENT] = MODEL_SEGMENT;
@@ -1289,6 +1309,7 @@ export class Pair {
       carried: model.carried,
       facts: model.facts.slice(),
       meetings: model.meetings,
+      beside: model.beside ?? NOTHING_BESIDE,
     };
     return { ...source, todays: todaysEntry(source) };
   }
@@ -1794,6 +1815,8 @@ const IN_STEP_STUDS = [800, 816, 832, 848];
 const OUT_OF_STEP_STUDS = IN_STEP_STUDS.map((x) => x + 4);
 const IN_STEP_ROW_STUDS = 30;
 const OUT_OF_STEP_ROW_STUDS = 70;
+const PAST_THE_SEAM_STUDS = 900;
+const SEAM_TABLE_BACK_LDU = 2000;
 
 type SeamRows = ReadonlyArray<string>;
 
@@ -1843,9 +1866,17 @@ export function moduleJoinedToARunAcrossASeam(pair: Pair): ReadonlyArray<SeamRow
   const first = pair.layStraights(OUT_OF_STEP_STUDS, OUT_OF_STEP_ROW_STUDS);
   const runs = pair.track.pieces.map((piece) => piece.run);
   const relabel = (): void => pair.relabel((p) => runs[p] ?? p);
-  const [minX, minZ] = [SEAM_ROOM_CHUNK_X * CHUNK, OUT_OF_STEP_ROW_STUDS * STUD_LDU - CHUNK / 2];
-  const box = { minX, minY: 0, minZ, maxX: minX + CHUNK, maxY: 8, maxZ: minZ + CHUNK };
-  const module = { ...pair.newModel(box), shape: MODULE_SHAPE, facts: emptyFacts() };
+  const [edgeX, rowZ] = [SEAM_ROOM_CHUNK_X * CHUNK, OUT_OF_STEP_ROW_STUDS * STUD_LDU - CHUNK / 2];
+  const moduleAt = (minX: number, minZ: number, ...beside: number[]): TestModel => {
+    const box = { minX, minY: 0, minZ, maxX: minX + CHUNK, maxY: 8, maxZ: minZ + CHUNK };
+    const facts = emptyFacts();
+    return { ...pair.newModel(box), shape: MODULE_SHAPE, facts, beside: Float64Array.from(beside) };
+  };
+  const module = moduleAt(edgeX, rowZ);
+  const others = [
+    moduleAt(PAST_THE_SEAM_STUDS * STUD_LDU, rowZ, module.id, flushSide(ALONG_Z, 1)),
+    moduleAt(edgeX + 2 * CHUNK, SEAM_TABLE_BACK_LDU - CHUNK / 2),
+  ];
   const seen: SeamRows[] = [];
   const look = (step: () => void): void => {
     step();
@@ -1857,6 +1888,11 @@ export function moduleJoinedToARunAcrossASeam(pair: Pair): ReadonlyArray<SeamRow
   look(relabel);
   look(() => pair.remove(pair.models.indexOf(module)));
   look(() => pair.place(module));
+  for (const other of others) pair.track.joins.set(other.id, first);
+  look(() => others.forEach((other) => pair.place(other)));
+  look(relabel);
+  pair.track.joins.set(module.id, NO_PIECE);
+  look(relabel);
   pair.track.joins.clear();
   look(relabel);
   return seen;
