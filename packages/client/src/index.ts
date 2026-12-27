@@ -152,6 +152,7 @@ export type {
 } from "./edit/track-world.ts";
 export { heldItem, type HeldItemView, type HeldTables } from "./edit/held-item.ts";
 export { replaceChoices } from "./edit/replace-choices.ts";
+export type { SelectionColours } from "./edit/selection-colours.ts";
 export { fillGridText, OWN_SIZE_FILL_STUDS, type FillView } from "./edit/fill-tool.ts";
 export {
   newWorldName,

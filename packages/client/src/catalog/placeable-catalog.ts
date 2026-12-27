@@ -444,6 +444,7 @@ export interface IPlaceableCatalog extends ICatalogAssets {
   piece(whole: Placeable, spec: PieceSpec): Promise<PieceOutcome>;
   wholeFile(ref: string, color: number): Promise<Placeable | string>;
   modelSource(placeable: Placeable): ModelSource | null;
+  importedFile(placeable: Placeable): ImportedFile | null;
   ldrawCatalog(): Promise<LdrawCatalog>;
   writeLayout(layout: LayoutFileInput): Promise<string>;
   ensurePieces(placed: Iterable<{ readonly ref: string; readonly color: number }>): Promise<void>;
@@ -2800,6 +2801,11 @@ export class PlaceableCatalog implements IPlaceableCatalog {
 
   modelSource(placeable: Placeable): ModelSource | null {
     return this.modelSources.get(placeable.id) ?? null;
+  }
+
+  importedFile(placeable: Placeable): ImportedFile | null {
+    const sha256 = importedSha256(placeable.id);
+    return sha256 === null ? null : (this.importSources.get(sha256) ?? null);
   }
 
   private partPaths: ReadonlyMap<string, string> = new Map();
