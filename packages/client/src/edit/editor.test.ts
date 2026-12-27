@@ -23688,6 +23688,41 @@ it("warns that a builder's own pin can't be copied to seat in their own post's h
 
 const MY_BRICK_ON_ITS_SIDE = "1 4 0 0 0 1 0 0 0 0 1 0 -1 0 3700.dat\n";
 
+const MY_LAMP_BRICK = "1 19 0 0 0 1 0 0 0 1 0 0 0 1 4070.dat\n";
+const MY_FLAG_HOLDER = "1 15 0 0 0 -1 0 0 0 1 0 0 0 -1 3900.dat\n";
+const LAMP_BRICK_HOLE = { x: 0, z: 40 };
+const MOVES_WHILE_COPIES_ARRIVE = 40;
+const BETWEEN_MOVES_MS = 25;
+
+it("keeps one copy of a builder's own flag holder in hand over the hole in their own lamp brick, which wants it 2 LDU off the holder's own footing", async () => {
+  const { editor, backend } = await startEditor([], new BundleDirectoryFetcher(), [], (bound) => {
+    const loader = bound.get(PART_BUNDLE_LOADER);
+    bound
+      .rebind(MODEL_IMPORTER)
+      .toConstantValue(new InThreadModelImporter(loader, servedConnectors(loader)));
+  });
+  const encoder = new TextEncoder();
+  const brick = await importUserFile(editor, "my-lamp-brick.ldr", encoder.encode(MY_LAMP_BRICK));
+  const holder = await importUserFile(editor, "my-flag-holder.ldr", encoder.encode(MY_FLAG_HOLDER));
+  await placer(editor, backend)(brick, 0, 0);
+  await chosen(editor, holder);
+  const overTheHole = () => {
+    backend.aim(LAMP_BRICK_HOLE.x, LAMP_BRICK_HOLE.z);
+    editor.pointerMove(0, 0);
+    return editor.snapshot().activeItem;
+  };
+  overTheHole();
+  await vi.waitFor(() => expect(overTheHole()).not.toBe(holder), { timeout: 20_000 });
+
+  const copies = new Set<string | null>();
+  for (let move = 0; move < MOVES_WHILE_COPIES_ARRIVE; move++) {
+    copies.add(overTheHole());
+    await new Promise((resolve) => setTimeout(resolve, BETWEEN_MOVES_MS));
+  }
+
+  expect(copies.size).toBe(1);
+}, 180_000);
+
 class OfflineImporter extends InThreadModelImporter {
   offline = false;
   readonly refused: Array<string> = [];

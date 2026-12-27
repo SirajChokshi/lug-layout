@@ -10598,20 +10598,29 @@ export class Editor implements IEditor, IEditedWorld {
     if (!seated) {
       frameOffset.set(this.restOffsetFor(placeable));
       if (isZeroOffset(frameOffset)) return null;
+      return this.holdVariantAt(placeable, frameOffset, seated);
     }
-    return this.holdVariantAt(placeable, frameOffset, seated);
+    this.measureFromFileOrigin(placeable);
+    if (isZeroOffset(this.sourceOffset)) {
+      this.normalSeatFound = false;
+      return null;
+    }
+    return this.holdVariantAt(placeable, this.sourceOffset, seated);
   }
 
-  private followConnectorSeat(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
-    if (!this.seatOnConnector(held, true)) return null;
-    this.normalSeatFound = true;
-    const { frameShift, seatOffset } = placeable;
+  private measureFromFileOrigin({ frameShift, seatOffset }: Placeable): void {
     for (let d = 0; d < FRAME_OFFSET_INTS; d++) {
       this.fileShiftSixteenths[d] = Math.round(
         ((frameShift[d] ?? 0) + (seatOffset[d] ?? 0)) * SIXTEENTHS_PER_LDU,
       );
     }
     addFrameOffsets(this.frameOffset, this.fileShiftSixteenths, this.sourceOffset);
+  }
+
+  private followConnectorSeat(placeable: Placeable, held: ModelConnectors): FrameRefusal | null {
+    if (!this.seatOnConnector(held, true)) return null;
+    this.normalSeatFound = true;
+    this.measureFromFileOrigin(placeable);
     if (isZeroOffset(this.sourceOffset)) return null;
     return this.holdVariantAt(placeable, this.sourceOffset, true);
   }
