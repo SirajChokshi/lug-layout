@@ -735,6 +735,7 @@ export type {
   IPaletteSearch,
   PaletteColors,
   PaletteRow,
+  PalettePartShelf,
   PaletteSearchSnapshot,
   PaletteSection,
   PaletteShelf,

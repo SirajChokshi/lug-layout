@@ -264,8 +264,19 @@ impl PlayClearance {
             let base = v * VEHICLE_POSE_FLOATS;
             let start = o.vehicle_part_start.get(v).copied().unwrap_or(0);
             let last = o.vehicle_part_start.get(v + 1).copied().unwrap_or(0);
+            let mut frames: [Option<(f64, Matrix)>; 3] = [None; 3];
             for e in start..last {
-                let frame = rigid_frame(poses, base, o.vehicle_rigid[e].min(2), o.vehicle_lift[e]);
+                let rigid = o.vehicle_rigid[e].min(2);
+                let lift = o.vehicle_lift[e];
+                let cached = &mut frames[rigid];
+                let frame = match cached {
+                    Some((cached_lift, frame)) if cached_lift.to_bits() == lift.to_bits() => *frame,
+                    _ => {
+                        let frame = rigid_frame(poses, base, rigid, lift);
+                        *cached = Some((lift, frame));
+                        frame
+                    }
+                };
                 let m = compose_affine(&frame, &o.vehicle_local[e]);
                 let b = posed_bounds(&m, &o.solid_boxes[o.vehicle_solid[e]]);
                 self.matrices[e] = m;
