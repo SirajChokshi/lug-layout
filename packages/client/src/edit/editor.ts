@@ -1143,6 +1143,7 @@ interface TableFillChoice {
 }
 
 export interface FillResult {
+  readonly supportRefusal?: Reason;
   readonly item: string;
   readonly placed: number;
   readonly refused: number;
@@ -3997,6 +3998,16 @@ interface SettledFill {
   readonly cause: Reason | null;
 }
 
+function supportingPlate(cause: Reason): Subject | undefined {
+  if (cause.code !== REASON.replaceStrands) return undefined;
+  const subjects = cause.subjects.filter((subject) => subject.kind !== SUBJECT.member);
+  return subjects[1];
+}
+
+function fillSupportRefusal(cause: Reason | null): { readonly supportRefusal?: Reason } {
+  return cause !== null && supportingPlate(cause) !== undefined ? { supportRefusal: cause } : {};
+}
+
 const NO_EXTRA: EditExtra = { changes: [], reasons: [] };
 
 function withLoopClosed(extra: EditExtra | null): EditExtra {
@@ -5032,6 +5043,7 @@ export class Editor implements IEditor, IEditedWorld {
     groupPlan: ReadonlyArray<HeldPlanHint>;
     groupPlacement: PlacementHover | null;
     filling: boolean;
+    fillSupport: Reason | null;
     settled: boolean;
     placementMode: PlacementMode | null;
     override: boolean;
@@ -5048,6 +5060,7 @@ export class Editor implements IEditor, IEditedWorld {
     groupPlan: NO_HELD_PLAN_HINTS,
     groupPlacement: null,
     filling: false,
+    fillSupport: null,
     settled: false,
     placementMode: null,
     override: false,
@@ -6043,6 +6056,8 @@ export class Editor implements IEditor, IEditedWorld {
     const groupPlacement =
       gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.placement : null;
     const filling = fillDraft !== null;
+    const fillSupport =
+      (fillDraft !== null ? fillDraft.supportRefusal : this.state.lastFill?.supportRefusal) ?? null;
     const trackBlock = track?.drag?.blocked ?? null;
     const shown = this.verdictShownFor;
     if (
@@ -6057,6 +6072,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.groupPlan === groupPlan &&
       shown.groupPlacement === groupPlacement &&
       shown.filling === filling &&
+      shown.fillSupport === fillSupport &&
       shown.settled === ghostSettled &&
       shown.placementMode === placementMode &&
       shown.override === placementModeOverride &&
@@ -6075,14 +6091,26 @@ export class Editor implements IEditor, IEditedWorld {
     shown.groupPlan = groupPlan;
     shown.groupPlacement = groupPlacement;
     shown.filling = filling;
+    shown.fillSupport = fillSupport;
     shown.settled = ghostSettled;
     shown.placementMode = placementMode;
     shown.override = placementModeOverride;
     shown.track = track;
-    const verdict =
+    const current =
       ghostVerdict(this.state, this.blockerBoxes(this.shownCause())) ??
       heldTrackVerdict(track) ??
       this.trackBlockVerdict(trackBlock);
+    let verdict = current;
+    const plate = fillSupport === null ? undefined : supportingPlate(fillSupport);
+    const support =
+      plate === undefined || fillSupport === null ? null : this.boxOf(plate, fillSupport);
+    if (support !== null) {
+      if (current === null) {
+        verdict = { tone: null, hit: null, blockers: [support], precise: false };
+      } else if (!current.blockers.includes(support)) {
+        verdict = { ...current, blockers: [...current.blockers, support] };
+      }
+    }
     if (sameVerdict(verdict, this.shownVerdict)) return;
     this.shownVerdict = verdict;
     this.backend.setGhostVerdict(verdict);
@@ -16483,9 +16511,11 @@ export class Editor implements IEditor, IEditedWorld {
     if (!placeable) return;
     this.backend.setGhost(null);
     this.fillReplaces = true;
-    this.settleFill(fill, placeable);
+    const { cause } = this.settleFill(fill, placeable);
     this.showGuides();
-    this.update({ fillDraft: fill.view() });
+    this.update({
+      fillDraft: { ...fill.view(), ...(fill.overLimit ? {} : fillSupportRefusal(cause)) },
+    });
   }
 
   private fillDragEnd(fill: FillTool, ndcX: number, ndcY: number, eventTimeMs: number): void {
@@ -16727,6 +16757,7 @@ export class Editor implements IEditor, IEditedWorld {
       refused: fill.refused,
       alreadyThere: fill.alreadyThere,
       reason: fill.laid === 0 ? `No whole ${placeable.label} fits there.` : refusal,
+      ...(fill.laid === 0 ? {} : fillSupportRefusal(cause)),
     };
     fill.cancel();
     const extra = fillSkips(result, cause);

@@ -853,10 +853,14 @@ function fillingView(fill: FillView, name: string): Omit<HintView, "hints"> {
       : []),
     ...(fill.refused > 0 ? [`${fill.refused} skipped`] : []),
   ];
+  const detail = skipped.length > 0 ? [`${placing} to place`, ...skipped].join(", ") : null;
   return {
     tone: placing > 0 || fill.refused === 0 ? "place" : "warn",
     title: `Filling ${fill.wanted} × ${name}`,
-    detail: skipped.length > 0 ? [`${placing} to place`, ...skipped].join(", ") : null,
+    detail:
+      fill.supportRefusal === undefined
+        ? detail
+        : [reasonText(fill.supportRefusal), detail].filter((part) => part !== null).join(" · "),
   };
 }
 

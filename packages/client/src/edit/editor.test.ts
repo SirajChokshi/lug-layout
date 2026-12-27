@@ -36447,6 +36447,93 @@ it("a drag fill of my own road plates keeps supported track, names the plate sup
   });
 }, 240_000);
 
+it.each([
+  {
+    rider: "laid track",
+    stand: ({ editor, backend }: FillRiderTable) => {
+      editor.chooseItem(TRACK_ITEM_ID);
+      dragTrack(editor, backend, [480, 240], [800, 240]);
+      return Promise.resolve();
+    },
+  },
+  {
+    rider: "a builder's own model",
+    stand: async ({ editor, backend }: FillRiderTable) => {
+      const brick = await importUserFile(
+        editor,
+        "my-tower.ldr",
+        userRoadFile("my-tower.ldr", ["1 4 0 0 0 0 0 1 0 1 0 -1 0 0 3020.dat"]),
+      );
+      await placer(editor, backend)(brick, 640, 320);
+    },
+  },
+])(
+  "a drag fill of imported plates that would remove the support of $rider names and outlines the supporting plate until the next edit",
+  async ({ stand }) => {
+    const { editor, backend } = await startImportingEditor();
+    const place = placer(editor, backend);
+    const ground = await importUserFile(
+      editor,
+      "my-ground.ldr",
+      userRoadFile("my-ground.ldr", ["1 2 0 0 0 1 0 0 0 1 0 0 0 1 3867.dat"]),
+    );
+    const road = await importUserFile(
+      editor,
+      "my-road.ldr",
+      userRoadFile("my-road.ldr", ["1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat"]),
+    );
+    for (const x of [160, 480, 800, 1120]) {
+      for (const z of [160, 480]) await place(ground, x, z);
+    }
+    await stand({ editor, backend, place });
+    await chosen(editor, road);
+    const outlines = () =>
+      (backend.verdict?.blockers ?? []).map(({ minX, minZ, maxX, maxZ }) => [
+        minX,
+        minZ,
+        maxX,
+        maxZ,
+      ]);
+    const begin = () => {
+      backend.aim(320, 320);
+      editor.pointerMove(0, 0);
+      editor.dragStart(0, 0);
+      backend.aim(960, 320);
+      editor.pointerMove(0, 0);
+      editor.dragMove(0, 0);
+    };
+
+    begin();
+    const preview = { detail: toolHints(editor.snapshot()).detail, outlines: outlines() };
+    editor.dragEnd(0, 0, 0);
+    backend.aim(640, -320);
+    editor.pointerMove(0, 0);
+    const released = {
+      reason: editor.snapshot().lastFill?.reason,
+      outlines: outlines(),
+    };
+    const kept = posesOf(editor)
+      .filter((pose) => pose.startsWith(`${ground} `))
+      .map((pose) => pose.slice(ground.length + 1));
+    editor.undo(0);
+    const undone = outlines();
+
+    expect({ preview, released, kept, undone }).toEqual({
+      preview: {
+        detail: expect.stringContaining("can't replace my-ground at stud 40, 8"),
+        outlines: [[640, 0, 960, 320]],
+      },
+      released: {
+        reason: expect.stringContaining("can't replace my-ground at stud 40, 8"),
+        outlines: [[640, 0, 960, 320]],
+      },
+      kept: ["1120,160 y0", "1120,480 y0", "800,160 y0", "800,480 y0"],
+      undone: [],
+    });
+  },
+  240_000,
+);
+
 it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier tile sits (+10240, −12160) away", async () => {
   const { editor, backend } = await startImportingEditor();
   const place = placer(editor, backend);
