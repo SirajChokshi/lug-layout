@@ -318,6 +318,21 @@ export class DragField {
     }
   }
 
+  hasOutlines(outlines: ReadonlyArray<Float64Array | null>): boolean {
+    const known = this.outlines;
+    if (known.length !== outlines.length) return false;
+    for (let p = 0; p < known.length; p++) {
+      const a = known[p] ?? null;
+      const b = outlines[p] ?? null;
+      if (a === b) continue;
+      if (a === null || b === null || a.length !== b.length) return false;
+      for (let k = 0; k < a.length; k++) {
+        if (!Object.is(a[k], b[k])) return false;
+      }
+    }
+    return true;
+  }
+
   inFrame(frame: TrackFrame): DragField {
     const known = this.framed.get(frame.id);
     if (known) return known;

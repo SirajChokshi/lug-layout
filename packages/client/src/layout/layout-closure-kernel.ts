@@ -85,6 +85,14 @@ export class LayoutClosureKernel implements ClosureKernel {
     return this.link.trackEngine();
   }
 
+  beginClearanceBatch(): boolean {
+    return this.track.beginClearanceBatch();
+  }
+
+  endClearanceBatch(): void {
+    this.track.endClearanceBatch();
+  }
+
   clearanceNew(): number {
     const handle = this.track.clearanceNew();
     this.clearanceChanges.set(handle, [this.newClearanceState(null)]);

@@ -41,6 +41,17 @@ export function bindSeamKit(owner: object, bind: (kit: number) => void): void {
   seamKits.set(owner, bind);
 }
 
+interface ClearanceBatching {
+  beginClearanceBatch(): boolean;
+  endClearanceBatch(): void;
+}
+
+function isClearanceBatching(
+  kernel: ClosureKernel | LayoutKernel,
+): kernel is (ClosureKernel | LayoutKernel) & ClearanceBatching {
+  return "beginClearanceBatch" in kernel && "endClearanceBatch" in kernel;
+}
+
 export class TrackDrag {
   private words = new Uint32Array(INITIAL_WORDS);
   private floats = new Float64Array(INITIAL_FLOATS);
@@ -69,6 +80,14 @@ export class TrackDrag {
     const handle = this.kernel.clearanceNew();
     this.clearancesReleased.register(owner, handle);
     return handle;
+  }
+
+  beginClearanceBatch(): boolean {
+    return isClearanceBatching(this.kernel) && this.kernel.beginClearanceBatch();
+  }
+
+  endClearanceBatch(): void {
+    if (isClearanceBatching(this.kernel)) this.kernel.endClearanceBatch();
   }
 
   clearanceTruncate(handle: number, count: number): void {
@@ -397,9 +416,15 @@ export class ClearanceMirror {
   handle(limit = this.outlines.length): number {
     const engine = this.current();
     const end = Math.min(limit, this.outlines.length);
-    for (; this.mirrored < end; this.mirrored++) {
-      const outline = this.outlines[this.mirrored];
-      if (outline) engine.clearanceAdd(this.bound, outline);
+    if (this.mirrored >= end) return this.bound;
+    const batched = engine.beginClearanceBatch();
+    try {
+      for (; this.mirrored < end; this.mirrored++) {
+        const outline = this.outlines[this.mirrored];
+        if (outline) engine.clearanceAdd(this.bound, outline);
+      }
+    } finally {
+      if (batched) engine.endClearanceBatch();
     }
     return this.bound;
   }

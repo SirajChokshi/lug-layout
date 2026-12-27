@@ -3358,6 +3358,40 @@ it("keeps a laying field when a source refresh or a layout change recomputes ide
   expect(undo()).toEqual({ committed: false, undone: true });
 });
 
+it("reuses solid track fields across repeated layout changes while their outlines stay equal and rebuilds them when a piece moves or the bands are cleared", async () => {
+  const bundle = await trackAndRoadBundle();
+  const range = trackLayout(bundle).verticalRange();
+  let inputs: BandInputs = {
+    models: [],
+    carried: new Set(),
+    standing: [],
+    pieces: [LAID_PIECE],
+    edit: (band) => band,
+  };
+  const { bands } = bandsReading(range, () => inputs);
+  const solid = bands.solid(0, 0);
+  const layer = bands.solidLayers(0, 0)[0]?.field;
+  expect(layer).toBe(solid);
+
+  bands.changed();
+  bands.solid(1, 1);
+  bands.changed();
+  inputs = { ...inputs, pieces: [{ ...LAID_PIECE, outline: [...LAID_PIECE.outline] }] };
+  expect(bands.solid(0, 0)).toBe(solid);
+  expect(bands.solidLayers(0, 0)[0]?.field).toBe(solid);
+
+  inputs = { ...inputs, pieces: [MOVED_PIECE] };
+  bands.changed();
+  const moved = bands.solid(0, 0);
+  expect(moved).not.toBe(solid);
+  expect(Array.from(moved.clearance.outlineAt(0))).toEqual(MOVED_PIECE_OUTLINE);
+  expect(Array.from(solid.clearance.outlineAt(0))).toEqual([...LAID_PIECE.outline]);
+  expect(bands.solidLayers(0, 0)[0]?.field).toBe(moved);
+
+  bands.clear();
+  expect(bands.solid(0, 0)).not.toBe(moved);
+});
+
 async function shortGap(): Promise<TrackDrawing> {
   const bundle = await trackAndRoadBundle();
   const layout = new TrackDrawing(bundle, bundle.parts, new ColorTable(bundle), ...onKernel);

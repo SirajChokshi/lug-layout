@@ -6026,6 +6026,26 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private studLayers(lowPlates: number, highPlates: number): ReadonlyArray<StudLayer> {
+    const band = this.studLayerBands.get(lowPlates, highPlates);
+    if (
+      band &&
+      band.support === this.support &&
+      band.pieces === this.pieces &&
+      band.surfaces === this.spanSurface
+    ) {
+      return band.layers;
+    }
+    if (!band) return this.updatedStudLayers(lowPlates, highPlates);
+    const engine = this.dragEngine();
+    const batched = engine.beginClearanceBatch();
+    try {
+      return this.updatedStudLayers(lowPlates, highPlates);
+    } finally {
+      if (batched) engine.endClearanceBatch();
+    }
+  }
+
+  private updatedStudLayers(lowPlates: number, highPlates: number): ReadonlyArray<StudLayer> {
     let band = this.studLayerBands.get(lowPlates, highPlates);
     if (band && band.support === this.support && band.pieces === this.pieces) {
       if (band.surfaces === this.spanSurface) return band.layers;

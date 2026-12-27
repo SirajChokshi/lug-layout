@@ -2472,6 +2472,7 @@ export class LayoutSession {
       choice.rot,
       flags,
     );
+    this.movedPoseChecks(generation, args, prefix, body, model, choice, table, flags);
   }
 
   private posedFollow(
@@ -2509,6 +2510,65 @@ export class LayoutSession {
       rest.push(rot);
       rest.push(NO_MOVING);
       this.ask(LAYOUT_ASK.restingOn, generation, rest.words, rest.count);
+    }
+  }
+
+  private movedPoseChecks(
+    generation: number,
+    args: Float64Array,
+    prefix: number,
+    body: number,
+    model: number,
+    choice: PlacementChoice,
+    table: number,
+    flags: number,
+  ): void {
+    if (args[0] !== 1 || model === ABSENT) return;
+    const moved = args[1] ?? NO_MOVING;
+    const check = this.prefixed(args, prefix);
+    check.push(body);
+    check.push(choice.x);
+    check.push(choice.z);
+    check.push(choice.yPlates);
+    check.push(choice.rot);
+    check.push(table);
+    this.speculativeHoverAsk(LAYOUT_ASK.check, generation, check);
+    const seam = this.prefixed(args, prefix);
+    seam.push(model);
+    seam.push(choice.x);
+    seam.push(choice.z);
+    seam.push(choice.yPlates);
+    seam.push(choice.rot);
+    seam.push(moved);
+    seam.push(this.model(model).trackEndCount > 0 ? 1 : 0);
+    this.speculativeHoverAsk(LAYOUT_ASK.seam, generation, seam);
+    if ((flags & HOVER_HOLES) !== 0) {
+      const aimCount = prefix + 13 + carriedWordCount(args, prefix + 13);
+      const carriedAt = prefix + 13;
+      if (aimCount > carriedAt + 1) {
+        const holes = this.prefixed(args, prefix);
+        holes.push(model);
+        holes.push(choice.x);
+        holes.push(choice.z);
+        holes.push(choice.yPlates);
+        holes.push(choice.rot);
+        holes.copy(args, carriedAt, aimCount - carriedAt);
+        this.speculativeHoverAsk(LAYOUT_ASK.holeProposals, generation, holes);
+      }
+    }
+  }
+
+  private speculativeHoverAsk(op: LayoutAskOp, generation: number, words: LayoutWords): void {
+    const collected = this.collected;
+    if (collected === null) return;
+    const start = collected.count;
+    const answers = this.hoverAnswers;
+    const error = this.hoverError;
+    this.ask(op, generation, words.words, words.count);
+    if (error === null && this.hoverError !== null) {
+      collected.count = start;
+      this.hoverAnswers = answers;
+      this.hoverError = null;
     }
   }
 

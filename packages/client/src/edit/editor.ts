@@ -26323,7 +26323,27 @@ export class Editor implements IEditor, IEditedWorld {
     this.flushQueuedFacts();
     const hanging: PlacedModel[] = [];
     for (;;) {
-      const carried = this.carriedAlong.with([...models, ...hanging], pieces);
+      const link = this.layoutLink;
+      const together =
+        models.length === 1 &&
+        pieces.length === 0 &&
+        hanging.length === 0 &&
+        link.deferred &&
+        !link.held;
+      if (together) link.hold();
+      let carried: ReturnType<typeof this.carriedAlong.with>;
+      try {
+        carried = this.carriedAlong.with([...models, ...hanging], pieces);
+      } catch (error) {
+        if (together && isLayoutPending(error)) {
+          try {
+            this.strandedBy(models, NO_SWAPPING, NO_LAID_SUPPORTS);
+          } catch {}
+        }
+        throw error;
+      } finally {
+        if (together) link.release(true);
+      }
       const riders = { ...carried, models: [...hanging, ...carried.models] };
       const laid = this.laidSupportsOf([...pieces, ...carried.pieces]);
       const stranding = this.strandedBy([...models, ...riders.models], NO_SWAPPING, laid);
@@ -27180,11 +27200,60 @@ export class Editor implements IEditor, IEditedWorld {
       this.newMembersRefusal(edit) ??
       edit.block ??
       this.unreadConnectors(edit.models) ??
-      this.modelRefusal(edit, placed.modelPoses, this.refusalHeld) ??
+      this.movedModelRefusal(edit, placed) ??
       this.pieceRefusal(edit, placed.piecePoses) ??
       this.ridingRefusal(edit, placed)
     );
   };
+
+  private movedModelRefusal(edit: GroupEdit, placed: GroupTargets): RefusedClick | null {
+    const link = this.layoutLink;
+    const pose = placed.modelPoses[0];
+    const member = edit.models[0];
+    if (
+      !link.deferred ||
+      link.held ||
+      edit.action !== "move" ||
+      edit.models.length !== 1 ||
+      placed.modelPoses.length !== 1 ||
+      !pose ||
+      !member ||
+      !isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot)
+    ) {
+      return this.modelRefusal(edit, placed.modelPoses, this.refusalHeld);
+    }
+    link.hold();
+    try {
+      return this.modelRefusal(edit, placed.modelPoses, this.refusalHeld);
+    } catch (error) {
+      if (isLayoutPending(error)) {
+        const shapesWaited = this.heldShapesWait;
+        const kind = this.trackShapes.kind;
+        const part = this.trackShapes.part;
+        try {
+          this.trackPlacementReason(member.placeable, pose, edit.exempt, edit.trackSkip);
+        } catch {}
+        try {
+          this.roadOverlap(member.placeable, edit.placedRoads, pose);
+        } catch {}
+        if (member.model && this.connectorTables.loaded(member.placeable)) {
+          try {
+            const { model } = this.connectedOf(member.placeable);
+            try {
+              this.search.evaluate(model, member.model.handle, this.memberMates);
+            } catch {}
+            this.search.evaluate(model, pose, this.memberMates);
+          } catch {}
+        }
+        this.heldShapesWait = shapesWaited;
+        this.trackShapes.kind = kind;
+        this.trackShapes.part = part;
+      }
+      throw error;
+    } finally {
+      link.release(true);
+    }
+  }
 
   private searchIdsOf(models: ReadonlySet<PlacedModel>): ReadonlySet<number> {
     return this.searchIdsInto(models, new Set<number>());

@@ -78,6 +78,16 @@ interface LayingSlots {
   previous: BuiltBand | null;
 }
 
+interface SolidSlot {
+  field: DragField;
+  version: number;
+}
+
+interface LayerSlot {
+  layers: ReadonlyArray<SolidLayer>;
+  version: number;
+}
+
 const DETACHED_BANDS = 32;
 const NO_BAND: SupportBand = { obstacles: NO_TRACK_OBSTACLES, pending: false };
 const NO_SHARED_OUTLINES: SharingOutlines = [];
@@ -122,6 +132,19 @@ function sameOutlines(a: SharingOutlines, b: SharingOutlines): boolean {
   return true;
 }
 
+function outlinesHash(outlines: SharingOutlines): number {
+  let hash = outlines.length | 0;
+  for (let p = 0; p < outlines.length; p++) {
+    const outline = outlines[p];
+    if (!outline) continue;
+    hash = Math.imul(hash ^ (p + 1), 0x01000193);
+    hash = Math.imul(hash ^ outline.length, 0x01000193);
+    hash = Math.imul(hash ^ ((outline[0] ?? 0) | 0), 0x01000193);
+    hash = Math.imul(hash ^ ((outline[1] ?? 0) | 0), 0x01000193);
+  }
+  return hash;
+}
+
 function builtFrom(built: BuiltBand, support: SupportBand, outlines: SharingOutlines): boolean {
   return sameSupportBand(built.support, support) && sameOutlines(built.outlines, outlines);
 }
@@ -131,8 +154,10 @@ export class TrackBands {
   private readonly layingBands = new BandTable<LayingSlots>();
   private readonly reachedBands = new BandTable<ReachedBand>();
   private readonly detachedBands = new Map<LayingBand, SupportBand>();
-  private readonly solidBands = new BandTable<DragField>();
-  private readonly layerBands = new BandTable<ReadonlyArray<SolidLayer>>();
+  private readonly solidBands = new BandTable<SolidSlot>();
+  private readonly layerBands = new BandTable<LayerSlot>();
+  private readonly solidFields = new Map<number, DragField>();
+  private solidVersion = 0;
   private readonly taller = new Map<number, TrackBands>();
   private changes = 0;
 
@@ -162,8 +187,8 @@ export class TrackBands {
 
   changed(): void {
     this.supportChanged();
-    this.solidBands.clear();
-    this.layerBands.clear();
+    this.solidVersion++;
+    this.solidFields.clear();
     for (const bands of this.taller.values()) bands.changed();
   }
 
@@ -176,6 +201,8 @@ export class TrackBands {
 
   clear(): void {
     this.changed();
+    this.solidBands.clear();
+    this.layerBands.clear();
     this.layingBands.clear();
     for (const bands of this.taller.values()) bands.clear();
   }
@@ -300,17 +327,37 @@ export class TrackBands {
 
   solid(lowPlates: number, highPlates: number): DragField {
     const known = this.solidBands.get(lowPlates, highPlates);
-    if (known) return known;
+    if (known && known.version === this.solidVersion) return known.field;
     const outlines = this.sharingHeight(lowPlates, highPlates);
-    const field = this.adopted(
-      new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
-    );
-    this.solidBands.set(lowPlates, highPlates, field);
+    const field = this.solidField(outlines, known?.field);
+    if (known) {
+      known.field = field;
+      known.version = this.solidVersion;
+    } else {
+      this.solidBands.set(lowPlates, highPlates, { field, version: this.solidVersion });
+    }
+    return field;
+  }
+
+  private solidField(
+    outlines: ReadonlyArray<Float64Array | null>,
+    previous?: DragField,
+  ): DragField {
+    const hash = outlinesHash(outlines);
+    const shared = this.solidFields.get(hash);
+    if (shared?.hasOutlines(outlines)) return shared;
+    const field = previous?.hasOutlines(outlines)
+      ? previous
+      : this.adopted(new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName));
+    this.solidFields.set(hash, field);
     return field;
   }
 
   solidLayers(lowPlates: number, highPlates: number): ReadonlyArray<SolidLayer> {
-    return this.layerBands.get(lowPlates, highPlates) ?? this.builtLayers(lowPlates, highPlates);
+    const known = this.layerBands.get(lowPlates, highPlates);
+    return known && known.version === this.solidVersion
+      ? known.layers
+      : this.builtLayers(lowPlates, highPlates);
   }
 
   private builtLayers(lowPlates: number, highPlates: number): ReadonlyArray<SolidLayer> {
@@ -347,18 +394,28 @@ export class TrackBands {
       const raised = this.pieces.raised(p);
       if (raised) add(surface, top, EXACT_RAISED, p, raised);
     }
-    const layers = [...groups.values()].map(
-      ({ bottomLdu, topLdu, exact, outlines }): SolidLayer => ({
-        field: this.adopted(
-          new DragField(outlines, NO_TRACK_OBSTACLES, UNSUPPORTED, this.pieceName),
-        ),
+    const known = this.layerBands.get(lowPlates, highPlates);
+    const previous = new Map<string, DragField>();
+    if (known) {
+      for (const layer of known.layers) {
+        previous.set(`${layer.exact}:${layer.bottomLdu}:${layer.topLdu}`, layer.field);
+      }
+    }
+    const layers = [...groups].map(
+      ([group, { bottomLdu, topLdu, exact, outlines }]): SolidLayer => ({
+        field: this.solidField(outlines, previous.get(group)),
         bottomLdu,
         topLdu,
         exact,
         placementOf: Int32Array.from(outlines.flatMap((outline, p) => (outline ? [p] : []))),
       }),
     );
-    this.layerBands.set(lowPlates, highPlates, layers);
+    if (known) {
+      known.layers = layers;
+      known.version = this.solidVersion;
+    } else {
+      this.layerBands.set(lowPlates, highPlates, { layers, version: this.solidVersion });
+    }
     return layers;
   }
 

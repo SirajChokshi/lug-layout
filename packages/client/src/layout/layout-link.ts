@@ -1264,7 +1264,7 @@ export class LayoutLink {
     this.holding = this.asynchronous;
   }
 
-  release(): void {
+  release(keepEditsWithoutQuestions = false): void {
     this.holding = false;
     if (this.recovering) return;
     const endpoint = this.endpoint;
@@ -1277,6 +1277,17 @@ export class LayoutLink {
         this.heldPosts.length = 0;
       }
       this.watchAlive();
+    }
+    if (keepEditsWithoutQuestions) {
+      const { words, count } = this.batchWords;
+      let asked = false;
+      for (let at = 0; at < count; at += 3 + (words[at + 2] ?? 0)) {
+        if (words[at] === LAYOUT_BATCH.ask) {
+          asked = true;
+          break;
+        }
+      }
+      if (!asked) return;
     }
     this.flush();
   }
@@ -3233,9 +3244,22 @@ export class LayoutTrackEngine {
     this.newScene();
   }
 
+  private clearanceBatches = 0;
+
+  beginClearanceBatch(): boolean {
+    if (!this.link.deferred) return false;
+    this.clearanceBatches++;
+    return true;
+  }
+
+  endClearanceBatch(): void {
+    this.clearanceBatches--;
+    if (this.clearanceBatches === 0 && !this.link.held) this.link.flush();
+  }
+
   private sendEdit(): void {
     this.link.edit(LAYOUT_EDIT.trackEngine);
-    this.link.flush();
+    if (this.clearanceBatches === 0) this.link.flush();
   }
 
   private scene = 0;
