@@ -36327,7 +36327,7 @@ it.each([
       await place(brick, 320, 160);
       return brick;
     },
-    reason: "my-seam-brick would be left without support",
+    reason: "it holds up my-seam-brick. To place this, move that model off it first",
   },
   {
     rider: "a builder's own track-set file",
@@ -36343,7 +36343,7 @@ it.each([
       await place(set, 320, 0);
       return set;
     },
-    reason: "my-track-set would be left without support",
+    reason: "it holds up my-track-set. To place this, move that model off it first",
   },
   {
     rider: "laid 9V track",
@@ -36352,7 +36352,8 @@ it.each([
       dragTrack(editor, backend, [320, -160], [320, 480]);
       return "track";
     },
-    reason: "Train Track 9V Straight would be left without support",
+    reason:
+      "it holds up the Train Track 9V Straight laid there. To place this, move that track off it first",
   },
 ])(
   "a drag fill of a builder's own road plates with $rider straddling the seam between its first two tiles places three tiles and refuses the one whose lift strands it",
@@ -36430,7 +36431,9 @@ it("a drag fill doesn't reuse another fill's verdict for a tile whose earlier ti
     near: 1,
     placed: 1,
     refused: 1,
-    reason: expect.stringContaining("my-seam-brick would be left without support"),
+    reason: expect.stringContaining(
+      "it holds up my-seam-brick. To place this, move that model off it first",
+    ),
   });
 }, 240_000);
 

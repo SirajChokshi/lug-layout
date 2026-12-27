@@ -4817,7 +4817,6 @@ export class Editor implements IEditor, IEditedWorld {
   private liftSteps = new Float64Array(0);
   private readonly liftTrack: number[] = [];
   private readonly liftPieces: number[] = [];
-  private readonly liftPiecePlates: PlacedModel[] = [];
   private keptGroupPlacement: {
     readonly source: PlacementHover;
     readonly view: PlacementHover;
@@ -11705,7 +11704,6 @@ export class Editor implements IEditor, IEditedWorld {
     const track = this.trackWorld.drawing();
     if (!track) return TRACK_KEPT;
     const found = this.liftPieces;
-    const holders = this.liftPiecePlates;
     let count = 0;
     for (let i = 0; i < lifted.size; i++) {
       const model = lifted.modelAt(i);
@@ -11715,10 +11713,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.liftPlanModel = null;
       for (let w = 0; w < within; w++) {
         const piece = this.liftTrack[w] ?? 0;
-        if (!foundBefore(found, count, piece)) {
-          holders[count] = model;
-          found[count++] = piece;
-        }
+        if (!foundBefore(found, count, piece)) found[count++] = piece;
       }
     }
     if (count === 0) return TRACK_KEPT;
@@ -11729,22 +11724,67 @@ export class Editor implements IEditor, IEditedWorld {
     const vacated = earlier ? this.vacatedNear(lifted, earlier) : [...lifted];
     const trackParts: TrackPartsOf<SupportModel> = (model) =>
       this.trackWorld.carriedParts(model.placeable);
-    const after = track.supportAfter(pieces, (range, reach) => {
-      const within = PlanReach.of(reach);
-      const models: SupportModel[] = staying.filter((model) => within.reaches(model.box));
-      if (within.reaches(held.box)) models.push(held);
-      for (let h = 0; h < alsoHeld.length; h++) {
-        const other = alsoHeld[h];
-        if (other && within.reaches(other.box)) models.push(other);
-      }
-      const reaching = new Uint8Array(models.length).fill(REACHES);
-      return {
-        obstacles: withVacated(obstaclesOver(models, range, trackParts, reaching), vacated, range),
-        pending: seatsPending(models, range),
-      };
-    });
+    const support = (
+      judged: ReadonlyArray<number>,
+      present: ReadonlyArray<SupportModel>,
+      removed: ReadonlyArray<SupportModel>,
+      replacement: boolean,
+      restored: SupportModel | null = null,
+    ): SupportAfter =>
+      track.supportAfter(judged, (range, reach) => {
+        const within = PlanReach.of(reach);
+        const models: SupportModel[] = present.filter((model) => within.reaches(model.box));
+        if (replacement) {
+          if (within.reaches(held.box)) models.push(held);
+          for (let h = 0; h < alsoHeld.length; h++) {
+            const other = alsoHeld[h];
+            if (other && within.reaches(other.box)) models.push(other);
+          }
+        }
+        if (restored && within.reaches(restored.box)) models.push(restored);
+        const reaching = new Uint8Array(models.length).fill(REACHES);
+        return {
+          obstacles: withVacated(
+            obstaclesOver(models, range, trackParts, reaching),
+            removed,
+            range,
+          ),
+          pending: seatsPending(models, range),
+        };
+      });
+    const after = support(pieces, staying, vacated, true);
     if (after.kind !== "lost") return after;
-    const plate = holders[pieces.indexOf(after.piece)];
+    const lost = [after.piece];
+    const candidates = [...lifted].filter((model) => {
+      this.liftPlanModel = model;
+      const within = track.placementsWithinInto(this.meetsLiftedInPlan, this.liftTrack);
+      this.liftPlanModel = null;
+      return this.liftTrack.slice(0, within).includes(after.piece);
+    });
+    let plate = lifted.size === 1 ? candidates[0] : undefined;
+    if (lifted.size > 1) {
+      plate = candidates.find((candidate) => {
+        const others = [...lifted].filter((model) => model !== candidate && !earlier?.has(model));
+        const alone = support(
+          lost,
+          [...staying, ...others],
+          [...vacated.filter((model) => !lifted.has(model) || earlier?.has(model)), candidate],
+          false,
+        );
+        return alone.kind === "lost" && alone.piece === after.piece;
+      });
+      plate ??= candidates.find(
+        (candidate) =>
+          !earlier?.has(candidate) &&
+          support(
+            lost,
+            staying,
+            vacated.filter((model) => model !== candidate),
+            true,
+            candidate,
+          ).kind === "kept",
+      );
+    }
     return plate ? { kind: "lost", piece: after.piece, plate } : after;
   }
 
