@@ -3344,6 +3344,12 @@ interface LiftedClick {
 const NO_REFILL_REQUESTS: ReadonlyArray<PlacementRequest> = [];
 const THINNEST_PLATES = 1;
 
+function sameMembers(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const member of a) if (!b.has(member)) return false;
+  return true;
+}
+
 function sameLifted(a: LiftedModels, b: LiftedModels): boolean {
   if (a.size !== b.size) return false;
   for (let i = 0; i < a.size; i++) if (!b.hasOwner(a.ownerAt(i))) return false;
@@ -5737,7 +5743,8 @@ export class Editor implements IEditor, IEditedWorld {
   private leftHeld: GroupEdit | null = null;
   private leftTargets: ReadonlyArray<PlacementPose> | null = null;
   private readonly liftWithdrawn = new Set<number>();
-  private readonly checkTrackSkip: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
+  private readonly liftSkipScratch: ScratchTrackSkip = { moving: new Set(), owners: new Set() };
+  private liftSkip = NO_TRACK_SKIP;
   private modelInsert: {
     readonly pose: LatticePose;
     readonly replaces: ReadonlyArray<number>;
@@ -18377,7 +18384,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (!drawing) return null;
     const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
     if (held === null) return null;
-    const skipped = skip ?? this.trackSkip(NO_PIECES, exempt, this.checkTrackSkip);
+    const skipped = skip ?? (exempt.size > 0 ? this.liftedTrackSkip(exempt) : NO_TRACK_SKIP);
     this.trackWorld.ensureObstacles();
     this.trackShapes.kind = "clear";
     this.trackShapes.part = NO_CLASH_PART;
@@ -18528,6 +18535,14 @@ export class Editor implements IEditor, IEditedWorld {
       if (model && exempt.has(model)) owners.add(index);
     }
     return into;
+  }
+
+  private liftedTrackSkip(lifted: ReadonlySet<PlacedModel>): TrackSkip {
+    const { moving, owners } = this.trackSkip(NO_PIECES, lifted, this.liftSkipScratch);
+    const kept = this.liftSkip;
+    if (sameMembers(kept.moving, moving) && sameMembers(kept.owners, owners)) return kept;
+    this.liftSkip = { moving: new Set(moving), owners: new Set(owners) };
+    return this.liftSkip;
   }
 
   private solidRectsAt(
