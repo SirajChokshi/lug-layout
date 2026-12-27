@@ -202,7 +202,9 @@ test("a pin made less than a quarter second before a reload is still there after
   await place(editor, GREEN_BASEPLATE, 0);
   await editor.escape();
   await editor.saved();
-  await page.waitForTimeout(300);
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("brr.hotbar")))
+    .toContain(GREEN_BASEPLATE);
   await page.clock.install();
   await page.clock.pauseAt(Date.now() + 1000);
   const greenSlot = page.locator(".hotbar li").first();
