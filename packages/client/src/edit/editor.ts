@@ -25914,6 +25914,14 @@ export class Editor implements IEditor, IEditedWorld {
     this.matedGroup = null;
   }
 
+  private prefetchLayout(count: number, ask: (index: number) => void): void {
+    try {
+      this.layoutLink.askEach(count, ask);
+    } catch (error) {
+      if (!isLayoutPending(error)) throw error;
+    }
+  }
+
   private searchMatedGroup(
     held: HeldGroup,
     dx: number,
@@ -25934,10 +25942,70 @@ export class Editor implements IEditor, IEditedWorld {
       const squared = ox * ox + oz * oz;
       if (squared > ringSquared) break;
       this.shiftModelsInto(held, targets, dx + ox, dz + oz);
-      const joints = this.matedJoints(held, joiners, targets.modelPoses);
+      let joints: number;
+      try {
+        joints = this.matedJoints(held, joiners, targets.modelPoses);
+      } catch (error) {
+        if (isLayoutPending(error)) {
+          const start = i;
+          let end = start;
+          while (
+            end < offsets.length &&
+            (offsets[end] ?? 0) ** 2 + (offsets[end + 1] ?? 0) ** 2 <= ringSquared
+          ) {
+            end += OFFSET_INTS;
+          }
+          this.search.withdrawn(this.heldSearchIds(held.exempt), () => {
+            this.prefetchLayout(((end - start) / OFFSET_INTS) * joiners.length, (question) => {
+              const at = start + Math.floor(question / joiners.length) * OFFSET_INTS;
+              const member = held.models[joiners[question % joiners.length] ?? -1];
+              if (!member) return;
+              this.search.evaluate(
+                this.connectedOf(member.placeable).model,
+                {
+                  x: member.pose.x + dx + (offsets[at] ?? 0) + 0,
+                  z: member.pose.z + dz + (offsets[at + 1] ?? 0) + 0,
+                  yPlates: member.pose.yPlates,
+                  rot: member.pose.rot,
+                },
+                this.snapMates,
+              );
+            });
+          });
+        }
+        throw error;
+      }
       if (joints < 0) continue;
       this.shiftPiecesInto(held, targets, dx + ox, dz + oz);
-      if (this.groupRefusal(held, targets) !== null) continue;
+      let refusal: RefusedClick | null;
+      try {
+        refusal = this.groupRefusal(held, targets);
+      } catch (error) {
+        if (isLayoutPending(error)) {
+          const order = this.memberRanking.rank(targets.modelPoses, held.models);
+          this.trackWorld.withoutLaid(held.trackSkip.moving, () =>
+            this.withLaidSupportsMoved(held, targets.piecePoses, (withdrawn) =>
+              this.search.withdrawn(withdrawn, () =>
+                this.prefetchLayout(held.models.length, (ranked) => {
+                  const index = order[ranked] ?? -1;
+                  const member = held.models[index];
+                  const pose = targets.modelPoses[index];
+                  if (!member || !pose || !isPlacementPose(pose.x, pose.z, pose.yPlates, pose.rot))
+                    return;
+                  this.search.check(
+                    this.connectedOf(member.placeable),
+                    pose,
+                    RESTS_ON_TABLE_Y_PLATES,
+                    this.groupChoice,
+                  );
+                }),
+              ),
+            ),
+          );
+        }
+        throw error;
+      }
+      if (refusal !== null) continue;
       ringSquared = squared;
       if (joints > bestJoints) {
         bestOx = ox;
@@ -26096,13 +26164,29 @@ export class Editor implements IEditor, IEditedWorld {
       if (!member || !target || !this.connectorTables.loaded(member.placeable))
         return NO_GROUP_LIFT;
       const connected = this.connectedOf(member.placeable);
-      const lift = this.liftUnder(
-        member.placeable,
-        connected,
-        target,
-        this.groupLiftUnder,
-        withheld,
-      );
+      let lift: LiftUnder;
+      try {
+        lift = this.liftUnder(member.placeable, connected, target, this.groupLiftUnder, withheld);
+      } catch (error) {
+        if (isLayoutPending(error)) {
+          const start = index;
+          this.search.withdrawn(withheld, () =>
+            this.prefetchLayout(held.models.length - start, (question) => {
+              const next = start + question;
+              const other = held.models[next];
+              const pose = targets.modelPoses[next];
+              if (!other || !pose || !this.connectorTables.loaded(other.placeable)) return;
+              this.search.accepts(
+                this.connectedOf(other.placeable),
+                pose,
+                RESTS_ON_TABLE_Y_PLATES,
+                this.groupChoice.overlap,
+              );
+            }),
+          );
+        }
+        throw error;
+      }
       if (lift.kind === "withheld" && lift.endsGroup) return lift;
       if (lift.kind === "withheld") this.groupLiftStopped ??= lift.reason;
       if (lift.kind !== "lifts") continue;
