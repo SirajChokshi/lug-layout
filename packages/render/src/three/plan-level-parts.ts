@@ -26,6 +26,7 @@ const AXIS = 3;
 function bodyMaterial(dimmed: boolean): MeshBasicNodeMaterial {
   const material = new MeshBasicNodeMaterial({
     side: DoubleSide,
+    forceSinglePass: true,
     transparent: true,
     depthWrite: !dimmed,
     opacity: dimmed ? DIMMED_LEVEL_OPACITY : 1,
@@ -36,6 +37,7 @@ function bodyMaterial(dimmed: boolean): MeshBasicNodeMaterial {
 function fixedMaterial(dimmed: boolean): MeshBasicNodeMaterial {
   return new MeshBasicNodeMaterial({
     side: DoubleSide,
+    forceSinglePass: true,
     vertexColors: true,
     transparent: true,
     depthWrite: !dimmed,
