@@ -224,6 +224,10 @@ export interface VehicleFootprint {
   readonly label: string;
 }
 
+export interface StandingFootprint extends VehicleFootprint {
+  readonly handle: ConsistHandle;
+}
+
 const FOOTPRINT_CORNERS = [0, 1, 3, 2] as const;
 const BODY = 0;
 const FRONT_BOGIE = 1;
@@ -303,7 +307,7 @@ export interface IRailYard {
   pick(ray: Float64Array, out: RailPick, holds?: ((bottomLdu: number) => boolean) | null): boolean;
   box(handle: ConsistHandle): WorldBox | null;
   shownBox(handle: ConsistHandle): WorldBox | null;
-  standingFootprints(): ReadonlyArray<VehicleFootprint>;
+  standingFootprints(): ReadonlyArray<StandingFootprint>;
   seatFootprints(seat: RailSeat, label: string): ReadonlyArray<VehicleFootprint>;
   footprintInto(seat: RailSeat, vehicle: number, out: FootprintOut): void;
   planOutlineInto(seat: RailSeat, vehicle: number, out: Float64Array, offset: number): void;
@@ -1458,9 +1462,11 @@ export class RailYard implements IRailYard {
     };
   }
 
-  standingFootprints(): ReadonlyArray<VehicleFootprint> {
-    return this.parked.flatMap(({ members, seat }) =>
-      seat ? this.seatFootprints(seat, trainLabel(members)) : [],
+  standingFootprints(): ReadonlyArray<StandingFootprint> {
+    return this.parked.flatMap(({ handle, members, seat }) =>
+      seat
+        ? this.seatFootprints(seat, trainLabel(members)).map((stood) => ({ ...stood, handle }))
+        : [],
     );
   }
 

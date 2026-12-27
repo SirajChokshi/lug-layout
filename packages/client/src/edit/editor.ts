@@ -991,6 +991,10 @@ interface JoinsBefore {
   readonly road: number;
 }
 
+function movesTrains({ consists }: AppliedEdit): boolean {
+  return consists.some(({ removed, added }) => removed !== null || added !== null);
+}
+
 function consistSeats(edit: AppliedEdit): boolean {
   let before = 0;
   let after = 0;
@@ -18688,7 +18692,8 @@ export class Editor implements IEditor, IEditedWorld {
     if (!drawing) return null;
     const held = this.probedTrack(drawing, placeable, x, z, rot, yPlates);
     if (held === null) return null;
-    const skipped = skip ?? this.trackSkip(NO_PIECES, exempt, this.checkTrackSkip);
+    const skipped =
+      skip ?? this.trackSkip(NO_PIECES, exempt, NO_RIDING_TRAINS, this.checkTrackSkip);
     this.trackWorld.ensureObstacles();
     const ask = this.trackAsk;
     ask.drawing = drawing;
@@ -18842,6 +18847,7 @@ export class Editor implements IEditor, IEditedWorld {
   private trackSkip(
     pieces: ReadonlyArray<PieceMember>,
     exempt: ReadonlySet<PlacedModel>,
+    riding: ReadonlySet<ConsistHandle> = NO_RIDING_TRAINS,
     into: ScratchTrackSkip = { moving: new Set<number>(), owners: new Set<number>() },
   ): TrackSkip {
     const track = this.trackWorld.drawing();
@@ -18859,6 +18865,10 @@ export class Editor implements IEditor, IEditedWorld {
       const model = models[index];
       if (model && exempt.has(model)) owners.add(index);
     }
+    if (riding.size === 0) return into;
+    this.railYard.standingFootprints().forEach(({ handle }, vehicle) => {
+      if (riding.has(handle)) owners.add(models.length + vehicle);
+    });
     return into;
   }
 
@@ -19813,7 +19823,7 @@ export class Editor implements IEditor, IEditedWorld {
         writeModelUpdates(delta, this.factUpdates, this.facts.flush(this.factUpdates));
       this.plans.apply(delta);
     }
-    if (view.removed.length > 0) this.trackWorld.invalidateObstacles();
+    if (view.removed.length > 0 || movesTrains(edit)) this.trackWorld.invalidateObstacles();
     else if (view.added.length > 0) this.trackWorld.modelsAdded(view.added);
     if (!documentOnly) {
       if (hasTrack && this.state.mode === "track") {
@@ -26405,6 +26415,7 @@ export class Editor implements IEditor, IEditedWorld {
     const exempt = new Set(models);
     const pieces = this.pieceMembers(indices);
     const riding = this.ridingTrains(trains, models, pieces, action);
+    const ridingHandles = new Set(riding.trains.map((train) => train.handle));
     return {
       action,
       models: this.modelMembers(models, action === "carry"),
@@ -26415,13 +26426,13 @@ export class Editor implements IEditor, IEditedWorld {
         (riders.strandsNone ? null : this.supportBlock(models, pieces, action)) ??
         riding.block ??
         (action === "delete" ? null : this.seatsBlock(pieces, exempt)),
-      trackSkip: this.trackSkip(pieces, exempt),
+      trackSkip: this.trackSkip(pieces, exempt, ridingHandles),
       riders,
       landing: null,
       copiedTrains: NO_COPIED_TRAINS,
       copiedGroups: null,
       trains: riding.trains,
-      riding: new Set(riding.trains.map((train) => train.handle)),
+      riding: ridingHandles,
     };
   }
 
