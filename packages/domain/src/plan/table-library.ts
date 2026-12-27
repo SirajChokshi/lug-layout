@@ -218,6 +218,19 @@ export function turnsLostBySquaring(
   return new Set(turned.map(({ id }) => id));
 }
 
+export function turnsFollowed(
+  turned: ReadonlySet<string>,
+  before: ReadonlyArray<PlanTable>,
+  after: ReadonlyArray<PlanTable>,
+): ReadonlySet<string> {
+  const followed = new Set(turned);
+  for (const { id } of before) followed.delete(id);
+  for (const [was, now] of survivingTables(before, after)) {
+    if (turned.has(was.id)) followed.add(now.id);
+  }
+  return followed;
+}
+
 function retypedTable(
   table: PlanTable,
   turnedBeforeSquare: TurnedTables,

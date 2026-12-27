@@ -1253,7 +1253,7 @@ export function commandActive(id: CommandId, snapshot: EditorSnapshot): boolean 
   if (id === "select-tool") return snapshot.mode === "select";
   if (id === "draw-track") return snapshot.mode === "track";
   if (id === "measure") return snapshot.mode === "measure";
-  if (id === "draw-tables") return snapshot.mode === "table";
+  if (id === "draw-tables") return snapshot.mode === "table" && !snapshot.drawingAisles;
   if (id === "zone-tool") return snapshot.mode === "zone";
   if (id === "label-tool") return snapshot.mode === "text";
   if (id === "ruler-tool") return snapshot.mode === "ruler";
@@ -2101,7 +2101,7 @@ export function runEditorAction(
       editor.setMeasuring(editor.snapshot().mode !== "measure");
       return;
     case "draw-tables":
-      editor.setTableTool(editor.snapshot().mode !== "table" || editor.snapshot().drawingAisles);
+      editor.setTableTool(!commandActive("draw-tables", editor.snapshot()));
       return;
     case "zone-tool":
       editor.setNoteTool(editor.snapshot().mode === "zone" ? null : "zone");

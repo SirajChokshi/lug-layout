@@ -815,7 +815,7 @@ button.world-flag {
 }
 
 .named-glance > .named-glance-name {
-  flex-shrink: 1000;
+  flex-shrink: 100000;
   min-width: 2em;
 }
 
@@ -1524,7 +1524,7 @@ button.world-flag {
   min-width: 5em;
 }
 
-.table-type-head.editing {
+.table-type-head.wrapping {
   flex-wrap: wrap;
 }
 

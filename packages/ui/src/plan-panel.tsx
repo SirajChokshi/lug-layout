@@ -58,6 +58,7 @@ import {
   type TableTop,
   type TableType,
   type TablePatch,
+  type WallGap,
   type TableTypeInput,
   type VenueInput,
   type VenueItems,
@@ -270,12 +271,14 @@ function TableFields({
   backWallMm,
   typed,
   onChange,
+  onWallGap,
 }: {
   readonly table: PlanTable;
   readonly leftWallMm: number;
   readonly backWallMm: number;
   readonly typed: boolean;
   readonly onChange: (patch: TablePatch) => void;
+  readonly onWallGap: (gapMm: WallGap) => void;
 }) {
   const { rect } = table;
   return (
@@ -298,13 +301,13 @@ function TableFields({
         label="From left wall"
         name={`${table.id}-x`}
         mm={rect.x - leftWallMm}
-        onCommit={(mm) => onChange({ rect: { x: leftWallMm + mm } })}
+        onCommit={(left) => onWallGap({ left })}
       />
       <StudCmFields
         label="From back wall"
         name={`${table.id}-z`}
         mm={rect.z - backWallMm}
-        onCommit={(mm) => onChange({ rect: { z: backWallMm + mm } })}
+        onCommit={(back) => onWallGap({ back })}
       />
       <fieldset className="plan-edits" disabled={typed}>
         <div className="stud-cm">
@@ -590,6 +593,9 @@ const TableRow = memo(function TableRow({
         backWallMm={backWallMm}
         typed={type !== undefined}
         onChange={(patch) => editor.editTables(() => plans.updateTable(planId, table.id, patch))}
+        onWallGap={(gapMm) =>
+          editor.editTables(() => plans.placeFromWalls(planId, table.id, gapMm))
+        }
       />
       <OwnerField
         roster={roster}
@@ -643,10 +649,12 @@ function TablesEditor({
   const [fullFootprint, setFullFootprint] = useState<PlanRegion["footprint"] | null>(null);
   const walls = mmRectFromWorld(plan, wallBounds(plan));
   const refused = fullFootprint === plan.footprint;
-  const addTable = () => {
-    const added = plans.addNextTable(plan.id);
-    setFullFootprint(added === null ? plan.footprint : null);
-  };
+  const addTable = () =>
+    editor.editTables(() => {
+      const added = plans.addNextTable(plan.id);
+      const now = plans.plans().find(({ id }) => id === plan.id);
+      setFullFootprint(added === null ? (now?.footprint ?? null) : null);
+    });
   return (
     <section className="plan-section">
       <h3>Tables</h3>
@@ -824,7 +832,9 @@ function TableTypeRow({
     >
       <div
         className={
-          editing ? "plan-item-head table-type-head editing" : "plan-item-head table-type-head"
+          editing || armed
+            ? "plan-item-head table-type-head wrapping"
+            : "plan-item-head table-type-head"
         }
       >
         {editing ? (
@@ -2164,7 +2174,7 @@ function ActivePlan({
           disabled={readOnly}
           onClick={(event) => {
             keepFocusNear(event.currentTarget, PLAN_PANEL);
-            plans.removePlan(plan.id);
+            editor.editTables(() => plans.removePlan(plan.id));
           }}
         >
           Delete plan

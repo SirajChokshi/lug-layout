@@ -25,12 +25,14 @@ import {
   reachBands,
   mmRectFromWorld,
   mmRectInWorld,
+  wallBounds,
   MODEL_SEGMENT,
   placementInside,
   regionAround,
   regionAroundEach,
   type BoundsGrower,
   retypedRegion,
+  turnsFollowed,
   turnsLostBySquaring,
   tableJoints,
   TRACK_SEGMENT,
@@ -183,6 +185,10 @@ export type VenueInput<L extends VenueList> = Omit<VenueItems[L], "id">;
 export type TablePatch = Omit<Partial<TableInput>, "rect"> & {
   readonly rect?: Readonly<Partial<MmRect>>;
 };
+export interface WallGap {
+  readonly left?: number;
+  readonly back?: number;
+}
 export type VenuePatch<L extends VenueList> = Omit<Partial<VenueInput<L>>, "rect"> & {
   readonly rect?: Readonly<Partial<MmRect>>;
 };
@@ -301,6 +307,7 @@ export interface IPlanService {
   addTable(planId: string, table: TableInput): string;
   addNextTable(planId: string): string | null;
   updateTable(planId: string, tableId: string, patch: TablePatch): void;
+  placeFromWalls(planId: string, tableId: string, gapMm: WallGap): void;
   setTableOwner(planId: string, tableId: string, owner: number | null): void;
   removeTable(planId: string, tableId: string): void;
   drawTable(rect: LduRect, typeId?: number): DrawnTable;
@@ -1277,12 +1284,19 @@ export class PlanService implements IPlanService {
           edited.footprint.tables,
           replaced.footprint.tables,
         );
+        this.followTurned(plan.footprint.tables, replaced.footprint.tables);
         this.regions = this.regions.map((p, i) => (i === index ? replaced : p));
         if (geometry || replaced !== edited) this.evaluation.replaceRegion(index, replaced);
         else this.evaluation.renameRegion(index, replaced);
       }
       this.afterChange(true);
     }, scope);
+  }
+
+  private followTurned(before: ReadonlyArray<PlanTable>, after: ReadonlyArray<PlanTable>): void {
+    for (const [typeId, turned] of this.turnedBeforeSquare) {
+      this.turnedBeforeSquare.set(typeId, turnsFollowed(turned, before, after));
+    }
   }
 
   private newRegion(plan: NewPlan): PlanRegion {
@@ -1569,6 +1583,7 @@ export class PlanService implements IPlanService {
     this.edit(() => {
       this.evaluation.resetChanges();
       this.evaluation.removeRegion(index);
+      this.followTurned(removed?.footprint.tables ?? [], []);
       const plans = this.regions
         .filter((p) => p.id !== planId)
         .map((region, i) => {
@@ -1579,6 +1594,7 @@ export class PlanService implements IPlanService {
               region.footprint.tables,
               kept.footprint.tables,
             );
+            this.followTurned(region.footprint.tables, kept.footprint.tables);
             return kept;
           }
           const shifted = withPlanIds(region, i);
@@ -1590,6 +1606,7 @@ export class PlanService implements IPlanService {
             })),
             shifted.footprint.tables,
           );
+          this.followTurned(region.footprint.tables, shifted.footprint.tables);
           this.shiftedFrom.set(shifted, region);
           renamed.set(region.id, shifted.id);
           this.evaluation.renameRegion(i, shifted);
@@ -1679,16 +1696,18 @@ export class PlanService implements IPlanService {
   }
 
   addNextTable(planId: string): string | null {
-    const plan = this.regionOf(planId);
-    if (!plan) return null;
-    const last = plan.footprint.tables.at(-1);
-    const type = last
-      ? this.types.find((t) => t.id === last.typeId)
-      : (this.types.find((t) => t.owned > 0) ?? this.types[0]);
-    const rect = nextTableRect(plan, type && { width: type.widthMm, depth: type.depthMm });
-    if (!rect) return null;
-    this.editRegion(planId, (region) => withDrawnTable(region, rect, type, this.grow).region, true);
-    return this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? null;
+    let full = false;
+    const withNextTable = (plan: PlanRegion): PlanRegion => {
+      const last = plan.footprint.tables.at(-1);
+      const type = last
+        ? this.types.find((t) => t.id === last.typeId)
+        : (this.types.find((t) => t.owned > 0) ?? this.types[0]);
+      const rect = nextTableRect(plan, type && { width: type.widthMm, depth: type.depthMm });
+      full = rect === null;
+      return rect ? withDrawnTable(plan, rect, type, this.grow).region : plan;
+    };
+    this.editRegion(planId, withNextTable, true);
+    return full ? null : (this.regionOf(planId)?.footprint.tables.at(-1)?.id ?? null);
   }
 
   private regionOf(planId: string): PlanRegion | undefined {
@@ -1700,6 +1719,21 @@ export class PlanService implements IPlanService {
       planId,
       (plan) => withResizedTable(plan, tableId, patch, this.types, this.grow),
       !onlyName(patch),
+    );
+  }
+
+  placeFromWalls(planId: string, tableId: string, gapMm: WallGap): void {
+    this.editRegion(
+      planId,
+      (plan) => {
+        const walls = mmRectFromWorld(plan, wallBounds(plan));
+        const rect = {
+          ...(gapMm.left === undefined ? {} : { x: walls.x + gapMm.left }),
+          ...(gapMm.back === undefined ? {} : { z: walls.z + gapMm.back }),
+        };
+        return withResizedTable(plan, tableId, { rect }, this.types, this.grow);
+      },
+      true,
     );
   }
 
@@ -2014,7 +2048,7 @@ export class PlanService implements IPlanService {
     }
     const track = evaluation.trackIssues;
     for (let issue = 0; issue < track.count; issue++) {
-      if (!evaluation.trackIssueInRegions(issue)) continue;
+      if (!evaluation.trackIssueListed(issue)) continue;
       const last = track.ownerStart[issue + 1] ?? 0;
       for (let owner = track.ownerStart[issue] ?? 0; owner < last; owner++) {
         if (!layers.layerShown(track.ownerLayer[owner] ?? 0)) continue;

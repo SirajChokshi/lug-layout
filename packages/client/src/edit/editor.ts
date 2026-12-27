@@ -6983,7 +6983,12 @@ export class Editor implements IEditor, IEditedWorld {
       this.canvas = canvas;
       this.guideY = -index.tablePlane.depthBelowTopLdu;
       this.measure = new MeasureTool(this.guideY);
-      this.tables = new TableTool(this.plans, -index.tablePlane.depthBelowTopLdu, this.moveTable);
+      this.tables = new TableTool(
+        this.plans,
+        -index.tablePlane.depthBelowTopLdu,
+        this.moveTable,
+        () => this.showGuides(),
+      );
       this.fillTool = new FillTool(-index.tablePlane.depthBelowTopLdu);
       this.notes.start(NOTE_PLANE_Y_LDU);
       const startFiles = await this.reachLibrary(() => this.catalog.readStartFiles(index));

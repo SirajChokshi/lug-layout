@@ -383,6 +383,52 @@ it("shows a dropped table where it was dropped until the drop lands, takes a pre
   });
 });
 
+it("draws a table back where it stands once its drop is refused, and forgets a drop whose plan is deleted before it lands, so undo brings the table back where it stood", () => {
+  const { plans } = planTool([table(0, 0)]);
+  const planId = plans.activePlanId() ?? "";
+  const drops: Array<() => void> = [];
+  const redrawn: unknown[] = [];
+  const tool = new TableTool(
+    plans,
+    0,
+    (_planId, _tableId, _to, settled) => drops.push(settled),
+    () => redrawn.push(seen()),
+  );
+  const seen = () => ({
+    numbers: tool.labels().flatMap(({ id, x, z }) => (id.endsWith("-number") ? [[x, z]] : [])),
+    outlined: tool.guides().filter(({ kind }) => kind === "draft").length,
+  });
+  const drag = () => {
+    tool.hoverAt(WIDE / 2, DEEP / 2, CLEAR);
+    tool.begin(WIDE / 2, DEEP / 2, CLEAR);
+    tool.move(WIDE / 2, 2.5 * DEEP);
+    tool.end();
+    return seen();
+  };
+  tool.planChanged();
+  const waiting = drag();
+  drops.shift()?.();
+  drag();
+  const before = {
+    regions: plans.plans(),
+    activePlanId: planId,
+    tableTypes: plans.tableTypes(),
+  };
+  plans.removePlan(planId);
+  tool.planChanged();
+  const deleted = seen();
+  plans.restore(before);
+  tool.planChanged();
+
+  const standing = { numbers: [[WIDE / 2, DEEP / 2]], outlined: 0 };
+  expect({ waiting, redrawn, deleted, undone: seen() }).toEqual({
+    waiting: { numbers: [[WIDE / 2, 2.5 * DEEP]], outlined: 4 },
+    redrawn: [standing],
+    deleted: { numbers: [], outlined: 0 },
+    undone: standing,
+  });
+});
+
 it("never lets a resize deepen an overlap a whole-table move left: the edges growing into the overlapped table hold and name it, and an edge growing away from it still moves", () => {
   const { surfaces, drag: dragged } = planTool([table(0, 0), table(WIDE, DEEP)]);
   const overlap = () => {

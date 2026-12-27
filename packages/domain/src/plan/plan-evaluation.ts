@@ -866,7 +866,11 @@ export class PlanEvaluation {
     return this.state(region).loopMatched[loop] === 1;
   }
 
-  trackIssueInRegions(issue: number): boolean {
+  trackIssueListed(issue: number): boolean {
+    return this.regions.some(({ trackInside }) => trackInside[issue] === TRACK_LISTED);
+  }
+
+  private trackIssueInRegions(issue: number): boolean {
     return (this.trackRegionsIn[issue] ?? 0) > 0;
   }
 

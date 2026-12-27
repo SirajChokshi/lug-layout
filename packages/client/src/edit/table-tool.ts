@@ -881,6 +881,7 @@ export class TableTool {
       plans.placeTable(planId, tableId, to);
       settled();
     },
+    private readonly redraw: () => void = NOTHING_DROPPED,
   ) {}
 
   get dragging(): boolean {
@@ -945,6 +946,7 @@ export class TableTool {
   }
 
   planChanged(): boolean {
+    this.forgetGone();
     const shown = this.stamp;
     const armed = this.armed;
     if (armed && !this.plans.tableTypes().some((type) => type.id === armed.typeId)) this.arm(null);
@@ -958,6 +960,14 @@ export class TableTool {
     if (planId !== this.planId || !this.follow()) this.cancel();
     this.planId = planId;
     return true;
+  }
+
+  private forgetGone(): void {
+    if (this.dropped.size === 0) return;
+    const standing = new Set(
+      this.plans.plans().flatMap(({ footprint }) => footprint.tables.map(({ id }) => id)),
+    );
+    for (const id of this.dropped.keys()) if (!standing.has(id)) this.dropped.delete(id);
   }
 
   forgetDropped(): void {
@@ -1122,7 +1132,9 @@ export class TableTool {
   private dropping(id: string, rect: LduRect): () => void {
     this.dropped.set(id, rect);
     return () => {
-      if (this.dropped.get(id) === rect) this.dropped.delete(id);
+      if (this.dropped.get(id) !== rect) return;
+      this.dropped.delete(id);
+      this.redraw();
     };
   }
 

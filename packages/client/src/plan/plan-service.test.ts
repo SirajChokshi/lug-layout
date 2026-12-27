@@ -899,6 +899,28 @@ it("adds a table in the one gap it exactly fits though the gap is off the 64 mm 
   });
 });
 
+it("takes the outline off my MILS module's end once the end is marked in the only plan that listed it, and draws it again when the mark goes", () => {
+  const { plans, backend } = planService();
+  const planId = plans.createPlan({
+    name: "Club room",
+    roomWidthMm: 4000,
+    roomDepthMm: 3000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.apply(rebuiltWithTrackRow([], myModuleOpenEnd(MY_MODULE_END)));
+  const outlined = (["continues", null, "dead-end"] as const).map((mark) => {
+    plans.markEnd(planId, MY_MODULE_END, mark);
+    return [mark, backend.issueBoxes.length];
+  });
+
+  expect(outlined).toEqual([
+    ["continues", 0],
+    [null, 1],
+    ["dead-end", 0],
+  ]);
+});
+
 it("names the plan, not its tables, when a plan with tables is deleted between two others or an empty one is made", () => {
   const { plans } = planService();
   const changes: PlanChange[] = [];
@@ -1079,6 +1101,42 @@ it("keeps a turned table turned when its type's width and depth are swapped one 
   expect(swapped).toEqual([
     [turned, straight, turned],
     [turned, straight, turned],
+  ]);
+});
+
+it("gives a new table that takes a turned one's number the type's own way round, and a renamed turned table its turn, when the type was square in between", () => {
+  const { plans } = planService();
+  const trestle = plans.addTableType({
+    name: "Trestle",
+    widthMm: 750,
+    depthMm: 1800,
+    heightMm: 740,
+    owned: 3,
+    color: "#b58b5a",
+  });
+  if (!trestle.ok) throw new Error("the trestle type was refused");
+  const place = (leftMm: number) =>
+    plans.drawTable(
+      {
+        minX: lduFromMm(leftMm),
+        minZ: 0,
+        maxX: lduFromMm(leftMm + 1800),
+        maxZ: lduFromMm(750),
+      },
+      trestle.value,
+    );
+  const { planId, tableId } = place(0);
+  const kept = place(4000).tableId;
+  plans.updateTableType(trestle.value, { widthMm: 1800 });
+  plans.removeTable(planId, tableId);
+  plans.updateTable(planId, kept, { name: "Table 9" });
+  plans.addNextTable(planId);
+  plans.updateTableType(trestle.value, { depthMm: 750 });
+  const tables = plans.plans()[0]?.footprint.tables ?? [];
+
+  expect(tables.map(({ name, rect }) => [name, rect.width, rect.depth])).toEqual([
+    ["Table 9", 750, 1800],
+    ["Table 1", 1800, 750],
   ]);
 });
 
@@ -1371,6 +1429,49 @@ function plansWithWaitingEdits() {
   };
   return { plans, later, answer };
 }
+
+it("adds a table in the spot a waiting drop leaves free and measures a typed wall distance from the wall that drop leaves, when both are asked for while it waits", () => {
+  const { plans, later, answer } = plansWithWaitingEdits();
+  const planId = plans.createPlan({
+    name: "Church hall",
+    roomWidthMm: 8000,
+    roomDepthMm: 4000,
+    originChunkX: 0,
+    originChunkZ: 0,
+  });
+  plans.addVenueItem(planId, "rooms", {
+    name: "Room 1",
+    rect: { x: 0, z: 0, width: 8000, depth: 4000 },
+  });
+  const size = { width: 1024, depth: 512 };
+  const [typed, dropped] = [0, 1024].map((x) =>
+    plans.addTable(planId, {
+      name: x === 0 ? "Table 1" : "Table 2",
+      rect: { x, z: 0, ...size },
+      heightMm: 750,
+    }),
+  );
+  if (typed === undefined || dropped === undefined) throw new Error("no tables");
+  later(() => undefined);
+  plans.placeTable(planId, dropped, {
+    minX: lduFromMm(4096),
+    minZ: lduFromMm(-1024),
+    maxX: lduFromMm(5120),
+    maxZ: lduFromMm(-512),
+  });
+  plans.addNextTable(planId);
+  plans.placeFromWalls(planId, typed, { back: 320 });
+  answer();
+  const footprint = plans.plans()[0]?.footprint;
+  const wallZ = footprint?.rooms[0]?.rect.z ?? Number.NaN;
+
+  expect(wallZ).toBeGreaterThan(0);
+  expect(footprint?.tables.map(({ rect }) => [rect.x, rect.z - wallZ])).toEqual([
+    [0, 320],
+    [4096, -1024],
+    [1024, 0],
+  ]);
+});
 
 it("applies none of a closed world's waiting plan edits to the world opened after it", () => {
   for (const opening of ["open", "reload"] as const) {
