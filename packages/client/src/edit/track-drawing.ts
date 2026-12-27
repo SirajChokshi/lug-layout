@@ -1313,10 +1313,33 @@ export interface TrackQueries extends NetworkAmongKernel {
 }
 
 const NOT_IN_COMBINED = -1;
-const UNJOINED_NETWORK: Pick<TrackNetworkIndex, "partner" | "pointHolders"> = {
-  partner: () => null,
-  pointHolders: () => [],
-};
+
+interface SettledJoints {
+  readonly graph: TrackGraph;
+  readonly ends: ReadonlyArray<PieceEnds>;
+}
+
+function keptJoints(
+  settled: SettledJoints | null,
+  ends: ReadonlyArray<PieceEnds>,
+): Pick<TrackNetworkIndex, "partner" | "pointHolders"> {
+  const before = new Map(settled?.ends.map((piece, placement) => [piece, placement]));
+  const now = new Map(ends.map((piece, placement) => [piece, placement]));
+  return {
+    partner: (owner, placement, connector) => {
+      const piece = ends[placement];
+      const stood = piece && before.get(piece);
+      if (!settled || stood === undefined) return null;
+      const { endStart, endPartner, endPlacement, endConnector } = settled.graph;
+      const across = endPartner[(endStart[stood] ?? 0) + connector] ?? NO_END;
+      if (across === NO_END) return null;
+      const partner = settled.ends[endPlacement[across] ?? 0];
+      const stands = partner && now.get(partner);
+      return stands === undefined ? null : { owner, piece: stands, end: endConnector[across] ?? 0 };
+    },
+    pointHolders: () => [],
+  };
+}
 
 type CarriedRange = readonly [number, number];
 
@@ -2669,6 +2692,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   private smartFitsBands = -1;
   private smartFitsTables = -1;
   private graphPending = false;
+  private settledJoints: SettledJoints | null = null;
   private readonly outlinesOfFrame = new WeakMap<MoveFrame, KitOutlines>();
 
   private readonly engine = (): TrackEngine => this.kernel.trackEngine();
@@ -9756,16 +9780,15 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
     try {
       const graph = this.settledGraphOf(ends);
       this.graphPending = false;
+      this.settledJoints = { graph, ends };
       return graph;
     } catch (error) {
       if (!isLayoutPending(error)) throw error;
       this.graphPending = true;
-      const laid = this.layout.count;
       return TrackGraph.fromNetwork(this.combined, ends, {
-        network: UNJOINED_NETWORK,
+        network: keptJoints(this.settledJoints, ends),
         member: (placement) => ({ owner: LAID_TRACK_OWNER, piece: placement }),
-        placementOf: (owner, piece) =>
-          owner === LAID_TRACK_OWNER && piece < laid ? piece : NOT_IN_COMBINED,
+        placementOf: (_owner, piece) => piece,
       });
     }
   }

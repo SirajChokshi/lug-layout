@@ -12,6 +12,11 @@ export function contentOf(layout: TrackLayout, placement: number): TrackPlacemen
   };
 }
 
+function contentKey({ piece, pose, yPlates, rise, frame }: TrackPlacement): string {
+  const { id, xLdu, zLdu } = frame;
+  return `${piece}/${pose.heading}/${pose.position.join(",")}/${yPlates}/${rise}/${id}/${xLdu}/${zLdu}`;
+}
+
 export class TrackPlacements {
   private readonly entries: TrackPlacement[] = [];
   private laidCount = 0;
@@ -43,7 +48,14 @@ export class TrackPlacements {
   }
 
   heldFrom(combined: TrackLayout): void {
-    this.entries.length = this.laidCount;
-    for (let p = this.laidCount; p < combined.count; p++) this.entries.push(contentOf(combined, p));
+    const before = new Map(
+      this.entries.splice(this.laidCount).map((entry) => [contentKey(entry), entry]),
+    );
+    for (let p = this.laidCount; p < combined.count; p++) {
+      const entry = contentOf(combined, p);
+      const key = contentKey(entry);
+      this.entries.push(before.get(key) ?? entry);
+      before.delete(key);
+    }
   }
 }
