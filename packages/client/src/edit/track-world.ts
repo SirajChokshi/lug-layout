@@ -455,7 +455,7 @@ export class TrackWorld implements ITrackWorld {
   private derivedCatalog: TrackCatalog | null = null;
   private readonly carriedPartSets = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
   private readonly heldTurns = new WeakMap<ModelTrackEnds, HeldTrackTurns>();
-  private readonly exactTrackParts = new Map<string, ReadonlySet<number>>();
+  private readonly exactTrackParts = new WeakMap<ModelTrackEnds, ReadonlySet<number>>();
   private readonly runInputs = new WeakMap<
     ModelTrackEnds,
     Map<string, ReturnType<typeof carriedRunInput>>
@@ -1102,31 +1102,38 @@ export class TrackWorld implements ITrackWorld {
     if (known) return known;
     const pieces = [...track.pieces, ...track.runs.flatMap((run) => run.pieces)];
     const parts = new Set(pieces.map((piece) => piece.instance));
-    for (const rail of this.pairedRailInstances(placeable)) parts.add(rail);
+    for (const rail of this.pairedRailInstances(placeable, parts)) parts.add(rail);
     this.carriedPartSets.set(track, parts);
     return parts;
   }
 
-  private pairedRailInstances(placeable: Placeable): ReadonlyArray<number> {
+  private pairedRailInstances(
+    placeable: Placeable,
+    carriers: ReadonlySet<number>,
+  ): ReadonlyArray<number> {
     const paired = this.importedTrackOf(placeable)?.paired ?? [];
     if (paired.length === 0) return [];
     const parts = new Set(this.catalog.parts().map((part) => part.id));
-    return paired.flatMap((pair) => (parts.has(pair.catalogPart) ? [...(pair.rails ?? [])] : []));
+    return paired
+      .filter((pair) => parts.has(pair.catalogPart))
+      .flatMap((pair, k) =>
+        carriers.has(placeable.partTransforms.count + k) ? [...(pair.rails ?? [])] : [],
+      );
   }
 
   carriedInstances(placeable: Placeable): ReadonlySet<number> | null {
     const carried = this.modelTrack(placeable);
     if (!this.track || !carried || carried.pieces.length + carried.runs.length === 0) return null;
-    const known = this.exactTrackParts.get(placeable.id);
+    const known = this.exactTrackParts.get(carried);
     if (known) return known;
     const catalogSize = this.trackCatalog?.pieces.length ?? 0;
     const instances = new Set<number>();
     for (const piece of [...carried.pieces, ...carried.runs.flatMap((run) => run.pieces)]) {
       if (piece.catalogIndex < catalogSize) instances.add(piece.instance);
     }
-    for (const rail of this.pairedRailInstances(placeable)) instances.add(rail);
+    for (const rail of this.pairedRailInstances(placeable, instances)) instances.add(rail);
     if (instances.size === 0) return null;
-    this.exactTrackParts.set(placeable.id, instances);
+    this.exactTrackParts.set(carried, instances);
     return instances;
   }
 

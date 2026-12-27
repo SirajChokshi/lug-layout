@@ -20136,10 +20136,21 @@ it("joins imported loose-rail pairs into track and keeps unpaired rails and othe
       "1 16 0 0 -50 1 0 0 0 1 0 0 0 1 3228b.dat",
       "1 4 1600 0 -800 1 0 0 0 1 0 0 0 1 3001.dat",
       "1 16 0 0 50 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 800 4 800 1 0 0 0 1 0 0 0 1 3228b.dat",
+      "1 16 800 4 900 1 0 0 0 1 0 0 0 1 3228b.dat",
     ]),
   );
   await place(mixed, 0, 4_000);
   const mixedModel = modelOf(mixed);
+  expect(
+    container
+      .get(PLACEABLE_CATALOG)
+      .importedTrack(mixedModel)
+      ?.paired?.map((pair) => pair.rails),
+  ).toEqual([
+    [1, 3],
+    [4, 5],
+  ]);
   expect(trackShape(world.modelTrack(mixedModel))).toEqual({ pieces: 1, openEnds: 2 });
   expect(
     [...world.carriedParts(mixedModel)].filter((i) => i < mixedModel.partTransforms.count),
