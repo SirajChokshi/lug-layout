@@ -15,7 +15,7 @@ const SCENES: u64 = 1_300;
 const UP: usize = 1;
 const STUD: Block = [-6, 0, -6, 6, 4, 6];
 const TUBE: Block = [-4, 0, -4, 4, 6, 4];
-const GRAZE_LDU: f64 = 1e-6;
+const NOISE: f64 = 1e-13;
 const TURNS: [Rows; 4] = [
     [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
     [[0, 0, 1], [0, 1, 0], [-1, 0, 0]],
@@ -643,20 +643,20 @@ fn two_solids_cross_where_any_block_of_one_reaches_into_any_block_of_the_other()
             let leaning = (at.over, bt.over) != (1, 1);
             let sloped = [a, b].iter().all(|&k| !shapes[k].wedges.is_empty());
             count("leaning", leaning);
-            if deep.abs() < GRAZE_LDU && (leaning || sloped) {
-                count("grazing", true);
-                continue;
-            }
+            count("touching aslant", deep == 0.0 && (leaning || sloped));
             count("crossing", deep > 0.0);
             count("within", deep > 0.0 && b == shapes.len() - 1);
             let torn = random.below(4) == 0;
             let c = if torn { a + shapes.len() } else { a };
-            if torn && deep > -GRAZE_LDU {
+            if torn && deep >= 0.0 {
                 continue;
             }
             count("torn", torn);
-            for by in [[0; 3], [60, -16, 1000]] {
-                let [m, n] = [at, bt].map(|pose| pose.moved(by).matrix());
+            for (by, noise) in [([0; 3], 0.0), ([60, -16, 1000], NOISE)] {
+                let [m, n] = [at, bt].map(|pose| {
+                    let exact = pose.moved(by).matrix();
+                    exact.map(|v| v + noise * (random.below(3) as f64 - 1.0))
+                });
                 let told = format!(
                     "scene {seed}: {:?} {at:?} and {:?} {bt:?}",
                     shapes[a], shapes[b]
