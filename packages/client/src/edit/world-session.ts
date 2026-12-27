@@ -5139,7 +5139,10 @@ export class WorldSession implements IWorldSession {
         "saving the plan",
         async () => {
           if (followed === null) throw planClosed(planId, name);
-          const packed = await this.packPlan(followed);
+          const packed = await this.packPlan(() => {
+            if (followed === null) throw planClosed(planId, name);
+            return followed;
+          });
           exported = packed.exported;
           this.update({
             fileError: null,
@@ -5221,8 +5224,12 @@ export class WorldSession implements IWorldSession {
     };
   }
 
-  private async packPlan(planId: string): Promise<PackedPlan> {
-    const read = this.editedWorld().planContents(planId);
+  private async packPlan(currentPlanId: () => string): Promise<PackedPlan> {
+    const edited = this.editedWorld();
+    const { planId, read } = await this.planService.settle(() => {
+      const id = currentPlanId();
+      return { planId: id, read: edited.planContents(id) };
+    });
     if (!read.ok) throw new Error(issueText(read.issues));
     const [loadedCredits, outputs] = await this.savingMeanwhile(() =>
       Promise.all([this.loadCredits(), this.planOutputs(planId)]),
