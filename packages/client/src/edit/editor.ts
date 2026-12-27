@@ -1788,6 +1788,7 @@ export interface IEditor extends IBomSource, IPlanSheetSource, IWorldFiles {
   cancelGesture(): void;
   inOrder(run: () => void, leavesWorld?: boolean, command?: PlacementCommand): void;
   queuedEditsWaiting?(): boolean;
+  updateTrackPreview(): void;
   moveSelectionBy(dx: number, dz: number, eventTimeMs: number): void;
   moveSelectionTo(xStuds: number, zStuds: number, eventTimeMs: number): void;
   moveSelectionToLayer(layer: number, eventTimeMs: number): void;
@@ -12340,6 +12341,10 @@ export class Editor implements IEditor, IEditedWorld {
     });
   }
 
+  updateTrackPreview(): void {
+    if (this.state.mode === "track" && !this.state.readOnly) this.catchUpTrackPreview();
+  }
+
   private catchUpTrackPreview(): boolean {
     if (
       this.replayingInput === null &&
@@ -12499,6 +12504,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.settleEdit(() => {
       if (this.state.mode !== "track" || this.state.readOnly || this.tracks.holding()) return;
       if (this.tracks.dragging() || this.tracks.piering()) return;
+      this.catchUpTrackPreview();
       const lay = this.tracks.closeLoop(key);
       if (!lay) return;
       this.commitLay(lay, eventTimeMs, this.state.activeItem);

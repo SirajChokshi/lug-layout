@@ -1817,6 +1817,46 @@ export function commandEnabled(
   return commandBlocker(id, snapshot, play, showcase) === null;
 }
 
+const TRACK_PREVIEW_COMMANDS: ReadonlySet<CommandId> = new Set<CommandId>([
+  "extend-left",
+  "extend-straight",
+  "extend-right",
+  "extend-preview",
+  "next-connector",
+  "next-track-choice",
+  "previous-track-choice",
+  "close-track-loop",
+  "raise-track",
+  "raise-track-brick",
+  "lower-track",
+  "lower-track-brick",
+  "down-to-table",
+  "rotate",
+  "rotate-back",
+  "flip-switch",
+  "toggle-smart-track",
+  "cursor-commit",
+]);
+
+export function trackCommandCanWait(
+  id: CommandId,
+  snapshot: EditorSnapshot,
+  play: PlaySnapshot,
+  showcase: boolean,
+  waiting: boolean,
+): boolean {
+  return (
+    waiting &&
+    TRACK_PREVIEW_COMMANDS.has(id) &&
+    snapshot.mode === "track" &&
+    snapshot.track !== null &&
+    !snapshot.readOnly &&
+    snapshot.status === "ready" &&
+    !showcase &&
+    !inPlay(play.status)
+  );
+}
+
 const QUIET_WHEN_BLOCKED: ReadonlySet<CommandId> = new Set<CommandId>([
   "cancel",
   "leave-showcase",
