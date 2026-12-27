@@ -21479,6 +21479,55 @@ it("turns a pasted table and its track once for each press of R, though the layo
   });
 }, 120_000);
 
+it("turns, copies, pastes, moves and drops a pair of the user's bricks from the keyboard alone, though the layout worker answers later: R, Ctrl+C and Ctrl+V pressed at once show the turned copy at a cursor in the view, the arrows walk it, and Enter drops both there", async () => {
+  const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
+    const { editor, container, placeAt } = started;
+    const input = container.get(INPUT_CONTROLLER);
+    const brick = await importUserFile(
+      editor,
+      "my-brick.ldr",
+      usersBricks("my-brick.ldr", ["1 4 0 -24 0 1 0 0 0 1 0 0 0 1 3001.dat"]),
+    );
+    await placeAt(brick, -30 * STUD, 0);
+    await placeAt(brick, -20 * STUD, 0);
+    editor.chooseItem(null);
+    editor.pointerLeave();
+    editor.selectAll();
+    await workerAnswers(started);
+    pressKey(input, "R");
+    pressKey(input, "c", LAYOUT_FOCUS, { ctrlKey: true });
+    pressKey(input, "v", LAYOUT_FOCUS, { ctrlKey: true });
+    const pasted = await workerAnswers(started);
+    const shown = editor.snapshot().keyboardCursor;
+    pressKey(input, "ArrowRight");
+    pressKey(input, "ArrowDown", LAYOUT_FOCUS, { shiftKey: true });
+    await workerAnswers(started);
+    pressKey(input, "Enter");
+    const dropped = await workerAnswers(started);
+    const held = editor.snapshot().gesture;
+    return { brick, pasted, shown, dropped, poses: posesOf(editor), held };
+  });
+  const { brick, shown } = atOnce;
+  if (shown === null) throw new Error("the paste showed no cursor");
+  const x = shown.x + STUD;
+  const z = shown.z + 8 * STUD;
+
+  expect(later).toEqual(atOnce);
+  expect(atOnce).toEqual({
+    brick,
+    pasted: true,
+    shown,
+    dropped: true,
+    poses: [
+      `${brick} ${-25 * STUD},${-5 * STUD} y0`,
+      `${brick} ${-25 * STUD},${5 * STUD} y0`,
+      `${brick} ${x},${z - 5 * STUD} y0`,
+      `${brick} ${x},${z + 5 * STUD} y0`,
+    ],
+    held: null,
+  });
+}, 120_000);
+
 it("places a piece where it was clicked though the pointer moved on before the layout worker answered, and lets go of it afterwards", async () => {
   const { atOnce, later } = await seenAnsweringAtOnceAndLater(async (started) => {
     const { editor, backend } = started;

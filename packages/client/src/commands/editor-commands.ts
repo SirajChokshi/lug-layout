@@ -1597,9 +1597,18 @@ export function holdsPart(snapshot: EditorSnapshot): boolean {
   return snapshot.mode === "place" || (snapshot.mode === "track" && snapshot.track?.held != null);
 }
 
+export function holdsPaste(snapshot: EditorSnapshot): boolean {
+  return snapshot.gesture?.kind === "paste";
+}
+
+function buildsAtCursor(snapshot: EditorSnapshot): boolean {
+  if (snapshot.gesture !== null) return holdsPaste(snapshot);
+  return snapshot.mode === "place" || snapshot.mode === "track";
+}
+
 function keyboardCursorApplies(snapshot: EditorSnapshot): boolean {
+  if (buildsAtCursor(snapshot)) return !snapshot.readOnly;
   if (snapshot.gesture !== null) return false;
-  if (snapshot.mode === "place" || snapshot.mode === "track") return !snapshot.readOnly;
   return snapshot.mode === "select" && snapshot.selection?.movable !== true;
 }
 
@@ -1609,17 +1618,17 @@ function keyboardCursorCommits(snapshot: EditorSnapshot): boolean {
 }
 
 function keyboardCursorBlocker(snapshot: EditorSnapshot): CommandBlock | null {
-  if (snapshot.gesture !== null) return refused(REASON.dragging);
-  if (snapshot.mode === "place" || snapshot.mode === "track") {
+  if (buildsAtCursor(snapshot)) {
     return snapshot.readOnly ? refused(readOnlyReason(snapshot)) : null;
   }
+  if (snapshot.gesture !== null) return refused(REASON.dragging);
   return keyboardCursorApplies(snapshot) ? null : refused(REASON.notSelecting);
 }
 
 function cursorCommitBlocker(snapshot: EditorSnapshot): CommandBlock | null {
   const blocked = keyboardCursorBlocker(snapshot);
   if (blocked !== null) return blocked;
-  if (snapshot.keyboardCursor === null) return nothingToDo(REASON.noHover);
+  if (snapshot.keyboardCursor === null && !holdsPaste(snapshot)) return nothingToDo(REASON.noHover);
   return keyboardCursorCommits(snapshot) ? null : nothingToDo(REASON.noHeldTrack);
 }
 
@@ -1880,6 +1889,12 @@ export function showKeyboardCursor(editor: IEditor, camera: IEditorCamera): void
   if (editor.snapshot().keyboardCursor === null) moveCursor(editor, camera, "cursor-forward");
 }
 
+function commitAtCursor(editor: IEditor, camera: IEditorCamera, eventTimeMs: number): void {
+  const { hover, keyboardCursor } = editor.snapshot();
+  showKeyboardCursor(editor, camera);
+  if (hover !== null || keyboardCursor !== null) editor.commitKeyboard(eventTimeMs);
+}
+
 function followSelection(editor: IEditor, camera: IEditorCamera): void {
   const box = editor.snapshot().selection?.box;
   if (box) follow(camera, (box.minX + box.maxX) / 2, (box.minZ + box.maxZ) / 2);
@@ -2028,7 +2043,7 @@ export function runEditorAction(
       moveCursor(editor, camera, id);
       return;
     case "cursor-commit":
-      editor.commitKeyboard(eventTimeMs);
+      commitAtCursor(editor, camera, eventTimeMs);
       return;
     case "select-next":
       editor.selectNext(1);
