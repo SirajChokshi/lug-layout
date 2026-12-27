@@ -520,12 +520,49 @@ fn void(
         if bore[i] {
             continue;
         }
-        for bin in bins_of(triangle, line.axis, from, to) {
+        let bins = bins_of(triangle, line.axis, from, to);
+        if bins.is_empty() {
+            continue;
+        }
+        let [a, b] = others(line.axis);
+        let mut lower = [0.0; 2];
+        let mut scale = 1.0f64;
+        let mut finite = true;
+        for (j, axis) in [a, b].into_iter().enumerate() {
+            let (lo, hi) = axial_range(triangle, axis);
+            let at = f64::from(line.at[j]);
+            lower[j] = if at < lo {
+                lo - at
+            } else if at > hi {
+                at - hi
+            } else {
+                0.0
+            };
+            scale = scale.max(lo.abs()).max(hi.abs()).max(at.abs());
+            finite &= lo.is_finite() && hi.is_finite();
+        }
+        let bound = if finite && slack[i].is_finite() {
+            planar_length(lower[0], lower[1]) - slack[i] - scale * 1e-9
+        } else {
+            f64::NEG_INFINITY
+        };
+        let mut upper = f64::NEG_INFINITY;
+        for bin in bins.clone() {
+            upper = upper.max(free[(bin - from) as usize]);
+        }
+        if bound > upper {
+            continue;
+        }
+        for bin in bins {
+            let index = (bin - from) as usize;
+            if bound > free[index] {
+                continue;
+            }
             let Some(piece) = slab(triangle, line.axis, bin) else {
                 continue;
             };
             let near = polygon_distance(&piece, line) - slack[i];
-            let slot = &mut free[(bin - from) as usize];
+            let slot = &mut free[index];
             *slot = slot.min(near);
         }
     }
