@@ -229,6 +229,7 @@ import {
   STARTER_FILES,
   STARTER_WORLDS,
   SHOWCASE,
+  PAGE_VISIBILITY,
   WORLD_PICTURES,
   WORLD_SESSION,
 } from "./tokens.ts";
@@ -248,6 +249,7 @@ const clientModule = new ContainerModule(({ bind }) => {
   bind(EDITOR).to(Editor).inSingletonScope();
   bind(WORLD_SESSION).to(WorldSession).inSingletonScope();
   bind(WORLD_PICTURES).to(WorldPictures).inSingletonScope();
+  bind(PAGE_VISIBILITY).toDynamicValue(() => (typeof document === "undefined" ? null : document));
   bind(PLACEABLE_CATALOG).to(PlaceableCatalog).inSingletonScope();
   bind(EDITOR_FRAME_LOOP).to(EditorFrameLoop).inSingletonScope();
   bind(TRACK_WORLD).to(TrackWorld).inSingletonScope();
