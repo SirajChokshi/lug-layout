@@ -2147,8 +2147,32 @@ async function importedApproachModel(model: (typeof IMPORTED_APPROACH_MODELS)[nu
       .map(sideOf);
     return { ...result, ends };
   };
-  return { layout, draw };
+  const alongOf = (end: TrackEndView) =>
+    ux * (end.xLdu / STUD_LDU - cx) + uz * (end.zLdu / STUD_LDU - cz);
+  return { layout, draw, alongOf };
 }
+
+it(
+  "short diagonal strokes toward the middle of an imported custom model stay near the drawn stroke on either side",
+  async () => {
+    for (const model of IMPORTED_APPROACH_MODELS) {
+      for (const side of [-1, 1]) {
+        const { layout, draw, alongOf } = await importedApproachModel(model);
+        const before = new Set(layout.openEnds().map((end) => `${end.xLdu},${end.zLdu}`));
+        const result = draw([-8, side * 30], [10, side * 12]);
+        const added = layout.openEnds().filter((end) => !before.has(`${end.xLdu},${end.zLdu}`));
+        expect(result.laid.length).toBeGreaterThan(0);
+        expect(result.laid.filter(isCrossing)).toEqual([]);
+        expect(added.length).toBeGreaterThan(0);
+        for (const end of added) {
+          expect(alongOf(end)).toBeGreaterThanOrEqual(-8 - CROSSED_STRAIGHT_STUDS);
+          expect(alongOf(end)).toBeLessThanOrEqual(10 + CROSSED_STRAIGHT_STUDS);
+        }
+      }
+    }
+  },
+  TIMEOUT_MS,
+);
 
 it(
   "short diagonal strokes toward an imported custom model, straight or turned, lay their approach on the side they were drawn from, from either side and in either direction",

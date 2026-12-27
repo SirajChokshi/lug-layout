@@ -113,7 +113,7 @@ export interface SmartParts {
   shortCrossingApproach(
     stroke: StrokePath,
     crossing: readonly [number, number, number, number, number, number, number, number, number],
-  ): PlanPoint | null;
+  ): PlanPoint | "out-of-reach" | null;
   beside(placement: number): boolean;
   frameOf(placement: number): TrackFrame;
   planningIn(frame: TrackFrame): void;
@@ -1091,6 +1091,7 @@ export class SmartRun {
       const chosen = movedBy ? this.carriedEnds(kind, fit, stroke, window) : met;
       const shift =
         kind === "cross" && !from.fixed ? this.shortCrossingApproach(fit, chosen, drawn) : null;
+      if (shift === "out-of-reach") continue;
       const ends: CarriedEnds = shift
         ? { ...chosen, entryArc: stroke.length, exitArc: stroke.length }
         : chosen;
@@ -1287,7 +1288,7 @@ export class SmartRun {
     fit: SmartFit,
     ends: CarriedEnds,
     stroke: StrokePath,
-  ): PlanPoint | null {
+  ): PlanPoint | "out-of-reach" | null {
     const from = poseLdu(this.connectorPose(fit, fit.matched[0]));
     const to = poseLdu(this.connectorPose(fit, fit.matched[1]));
     const entry = poseLdu(ends.entryPose);

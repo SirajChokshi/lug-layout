@@ -573,9 +573,16 @@ impl State {
             return BAD_TRACK_STAGING;
         }
         let shift = stroke.short_crossing_approach(crossing);
+        let status = if stroke.short_crossing_out_of_reach(crossing) {
+            2.0
+        } else if shift.is_some() {
+            1.0
+        } else {
+            0.0
+        };
         self.out.clear();
         let [x, z] = shift.unwrap_or([0.0, 0.0]);
-        for value in [if shift.is_some() { 1.0 } else { 0.0 }, x, z] {
+        for value in [status, x, z] {
             push_float(&mut self.out, value);
         }
         0

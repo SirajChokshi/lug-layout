@@ -43,8 +43,51 @@ struct Projection {
 }
 
 pub const CROSSING_APPROACH_FLOATS: usize = 9;
+const SHORT_CROSSING_REACH: f64 = 2.0;
 
 impl StrokePath {
+    pub fn short_crossing_out_of_reach(&self, crossing: &[f64]) -> bool {
+        let Ok([lx, lz, mx, mz, ex, ez, xx, xz, _]) =
+            <[f64; CROSSING_APPROACH_FLOATS]>::try_from(crossing)
+        else {
+            return false;
+        };
+        let line_length = plane_hypot(mx - lx, mz - lz);
+        if self.length() <= 0.0 || line_length <= 0.0 {
+            return false;
+        }
+        let ux = (mx - lx) / line_length;
+        let uz = (mz - lz) / line_length;
+        let side = |x: f64, z: f64| ux * (z - lz) - uz * (x - lx);
+        let along = |x: f64, z: f64| ux * (x - lx) + uz * (z - lz);
+        let [sx, sz] = self.origin();
+        let [end_x, end_z] = self.point_at(self.length());
+        let start_side = side(sx, sz);
+        let end_side = side(end_x, end_z);
+        if end_side.abs() >= start_side.abs()
+            || !self
+                .points
+                .iter()
+                .all(|&[x, z, _]| side(x, z) * start_side > 0.0)
+        {
+            return false;
+        }
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        let mut include = |value: f64| {
+            low = low.min(value);
+            high = high.max(value);
+        };
+        for &[x, z, _] in &self.points {
+            include(along(x, z));
+        }
+        let reach = start_side / (start_side - end_side);
+        include(along(sx + (end_x - sx) * reach, sz + (end_z - sz) * reach));
+        let crossing_at = along((ex + xx) / 2.0, (ez + xz) / 2.0);
+        let distance = (low - crossing_at).max(crossing_at - high).max(0.0);
+        distance > SHORT_CROSSING_REACH * line_length
+    }
+
     pub fn short_crossing_approach(&self, crossing: &[f64]) -> Option<[f64; 2]> {
         let [lx, lz, mx, mz, ex, ez, xx, xz, exit_arc] =
             <[f64; CROSSING_APPROACH_FLOATS]>::try_from(crossing).ok()?;
