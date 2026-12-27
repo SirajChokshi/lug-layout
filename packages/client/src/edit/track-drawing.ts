@@ -9881,7 +9881,7 @@ export class TrackDrawing implements ExtensionSite, LoopCloserSite, SnapWorld {
   }
 
   private forgetCrossingPieces(): void {
-    if (this.crossingPieceList === null) return;
+    if (this.crossingPieceList === null && this.crossingOutlines.size === 0) return;
     this.previousCrossingOutlines = this.crossingOutlines;
     this.crossingOutlines = new Map();
     this.crossingPieceList = null;
