@@ -637,6 +637,12 @@ pub extern "C" fn brr_layout_rest_remove(handle: u32, placement: u32) -> i32 {
 
 #[allow(unsafe_code)]
 #[no_mangle]
+pub extern "C" fn brr_layout_rest_withhold(handle: u32, placements: u32) -> i32 {
+    STATE.with_borrow_mut(|state| state.rest_withhold(handle, placements as usize))
+}
+
+#[allow(unsafe_code)]
+#[no_mangle]
 pub extern "C" fn brr_layout_rest_clear(handle: u32) -> i32 {
     STATE.with_borrow_mut(|state| state.rest_clear(handle))
 }

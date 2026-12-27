@@ -1757,10 +1757,7 @@ export class KernelSearchWorld {
     this.holes.withhold(placements);
     this.withheld = placements;
     this.kernel.volumesWithhold(this.bodies, owners, owned);
-    for (let k = 0; k < count; k++) {
-      const entry = entries[k];
-      if (entry?.[1].body) this.kernel.restRemove(this.rests, entry[0]);
-    }
+    this.kernel.restWithhold(this.rests, owners, owned);
     try {
       this.kernel.solverWithdraw(this.solverHandle, entries, count, this.withdrawKeys);
       for (let k = 0; k < count; k++) {
@@ -1780,18 +1777,9 @@ export class KernelSearchWorld {
         }
       }
     } finally {
-      for (let k = 0; k < count; k++) {
-        const entry = entries[k];
-        if (entry?.[1].body)
-          this.kernel.restInsert(
-            this.rests,
-            entry[0],
-            this.restKey(entry[1].body.staged),
-            entry[1].pose,
-          );
-      }
       this.withheld = NO_PLACEMENTS;
       this.kernel.volumesWithhold(this.bodies, this.noOwners, 0);
+      this.kernel.restWithhold(this.rests, this.noOwners, 0);
       this.holes.release();
     }
   }
