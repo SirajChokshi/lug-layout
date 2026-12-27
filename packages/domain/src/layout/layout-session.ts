@@ -22,6 +22,9 @@ import {
   CLEAR_QUERY_BLOCKER,
   type ClosureAhead,
   type ClosureAheadAnswer,
+  COVER_LOAD_SEAMS,
+  COVER_SEAM_MOVES,
+  COVER_SEAMS,
   UNKNOWN_COVER_SET,
   CLEAR_QUERY_WORDS,
   type KernelClearance,
@@ -3128,14 +3131,19 @@ export class LayoutSession {
   }
 
   private readonly coverSets = new Map<number, Float64Array>();
+  private readonly loadedCovers = new Set<number>();
 
-  private loadCover(id: number, edges: Float64Array): void {
+  private loadCover(id: number, op: number): void {
+    const edges = this.coverSets.get(id);
+    if (edges === undefined)
+      throw new Error("the layout engine lost the tables it was asked to cover with");
     const kernel = this.kernel;
     const at = kernel.coverStage(edges.length);
     const floats = kernel.coverFloats();
     for (let i = 0; i < edges.length; i++) floats[at + i] = edges[i] ?? Number.NaN;
-    kernel.cover(COVER_LOAD, id, edges.length / 4, 0, true);
-    this.coverSets.set(id, edges);
+    const load = op === COVER_SEAMS || op === COVER_SEAM_MOVES ? COVER_LOAD_SEAMS : COVER_LOAD;
+    kernel.cover(load, id, edges.length / 4, 0, true);
+    this.loadedCovers.add(id);
   }
 
   private planCoverage(
@@ -3145,7 +3153,9 @@ export class LayoutSession {
     for (let s = 0; s < call.setIds.length; s++) {
       const from = call.setStarts[s] ?? 0;
       const to = call.setStarts[s + 1] ?? from;
-      this.loadCover(call.setIds[s] ?? 0, call.setEdges.slice(from, to));
+      const id = call.setIds[s] ?? 0;
+      this.coverSets.set(id, call.setEdges.slice(from, to));
+      this.loadedCovers.delete(id);
     }
     const covers = call.covers;
     const status: number[] = [];
@@ -3160,15 +3170,13 @@ export class LayoutSession {
       const length = covers[at + 4] ?? 0;
       const subjects = at + COVER_HEADER;
       at = subjects + length;
+      if (!this.loadedCovers.has(id)) this.loadCover(id, op);
       let staged = kernel.coverStage(Math.max(length, COVER_ROOM_FLOATS));
       let floats = kernel.coverFloats();
       for (let i = 0; i < length; i++) floats[staged + i] = covers[subjects + i] ?? Number.NaN;
       let answer = kernel.cover(op, id, count, by, false);
       if (answer === UNKNOWN_COVER_SET) {
-        const edges = this.coverSets.get(id);
-        if (edges === undefined)
-          throw new Error("the layout engine lost the tables it was asked to cover with");
-        this.loadCover(id, edges);
+        this.loadCover(id, op);
         staged = kernel.coverStage(Math.max(length, COVER_ROOM_FLOATS));
         floats = kernel.coverFloats();
         for (let i = 0; i < length; i++) floats[staged + i] = covers[subjects + i] ?? Number.NaN;
@@ -3179,11 +3187,10 @@ export class LayoutSession {
       if (op === COVER_PIECES && answer > 0) kernel.coverStage(0);
       const from = kernel.coverAt();
       const view = kernel.coverFloats();
-      const span = Math.max(
-        length,
-        COVER_ROOM_FLOATS,
-        op === COVER_PIECES && answer > 0 ? answer * 4 : 0,
-      );
+      const span =
+        op === COVER_SEAMS
+          ? answer
+          : Math.max(length, COVER_ROOM_FLOATS, op === COVER_PIECES && answer > 0 ? answer * 4 : 0);
       for (let i = 0; i < span; i++) out.push(view[from + i] ?? Number.NaN);
       status.push(answer);
       outStarts.push(out.length);
