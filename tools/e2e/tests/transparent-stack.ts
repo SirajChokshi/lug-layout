@@ -14,8 +14,7 @@ const ZOOM_STEPS = 24;
 const SAMPLE_RADIUS_PX = 2;
 const LEAST_TINT_SHARE = 1 / 3;
 const PROBE_EDGE_PX = 64;
-const PROBE_FRAMES = 30;
-const PROBE_SETTLE_MS = 500;
+const PROBE_CAPTURE_MS = 1_000;
 const BYTES_PER_ROW_ALIGNMENT = 256;
 
 interface Rgb {
@@ -126,7 +125,7 @@ export function expectSunkStudTinted({ wall, stud }: StackColours): void {
 
 export async function probeWebGpuCanvasCapture(page: Page): Promise<CanvasProbe> {
   const texture = await page.evaluate(
-    async ({ edge, frames, settleMs, rowAlignment }) => {
+    async ({ edge, rowAlignment }) => {
       const gpu = navigator.gpu;
       const adapter = await gpu.requestAdapter();
       if (!adapter) throw new Error("this page has no WebGPU adapter to probe with");
@@ -169,32 +168,51 @@ export async function probeWebGpuCanvasCapture(page: Page): Promise<CanvasProbe>
       await readback.mapAsync(GPUMapMode.READ);
       const texel = Array.from(new Uint8Array(readback.getMappedRange(), 0, 4));
       readback.unmap();
-      await new Promise<void>((resolve) => {
-        let drawn = 0;
-        const draw = (): void => {
-          const next = device.createCommandEncoder();
-          clearRed(next, context.getCurrentTexture().createView());
-          device.queue.submit([next.finish()]);
-          if (++drawn < frames) requestAnimationFrame(draw);
-          else resolve();
-        };
+      let drawing = true;
+      const draw = (): void => {
+        if (!drawing) return;
+        const next = device.createCommandEncoder();
+        clearRed(next, context.getCurrentTexture().createView());
+        device.queue.submit([next.finish()]);
         requestAnimationFrame(draw);
+      };
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => {
+          draw();
+          resolve();
+        }),
+      );
+      canvas.addEventListener("stop-probe", () => {
+        drawing = false;
       });
-      await new Promise((resolve) => setTimeout(resolve, settleMs));
+      await device.queue.onSubmittedWorkDone();
       return texel;
     },
     {
       edge: PROBE_EDGE_PX,
-      frames: PROBE_FRAMES,
-      settleMs: PROBE_SETTLE_MS,
       rowAlignment: BYTES_PER_ROW_ALIGNMENT,
     },
   );
   const centre = PROBE_EDGE_PX / 2;
-  const colour = await medianColour(
-    page,
-    await page.screenshot({ clip: { x: centre - 2, y: centre - 2, width: 5, height: 5 } }),
-  );
-  await page.evaluate(() => document.getElementById("webgpu-capture-probe")?.remove());
-  return { texture, capture: [colour.r, colour.g, colour.b] };
+  try {
+    const deadline = performance.now() + PROBE_CAPTURE_MS;
+    for (;;) {
+      const colour = await medianColour(
+        page,
+        await page.screenshot({ clip: { x: centre - 2, y: centre - 2, width: 5, height: 5 } }),
+      );
+      const capture = [colour.r, colour.g, colour.b];
+      if (
+        capture.every((channel, i) => channel === OPAQUE_RED_PIXEL[i]) ||
+        performance.now() >= deadline
+      )
+        return { texture, capture };
+    }
+  } finally {
+    await page.evaluate(() => {
+      const canvas = document.getElementById("webgpu-capture-probe");
+      canvas?.dispatchEvent(new Event("stop-probe"));
+      canvas?.remove();
+    });
+  }
 }
