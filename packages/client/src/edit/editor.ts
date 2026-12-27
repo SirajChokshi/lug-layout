@@ -682,7 +682,7 @@ import {
   PlaceableElementCounts,
   type ElementCounts,
 } from "../plan/real-elements-text.ts";
-import { catalogPartTitle, partName, partTitles } from "../bom/part-labels.ts";
+import { catalogPartTitle, ownPartFile, partName, partTitles } from "../bom/part-labels.ts";
 import {
   OBSTACLE_RECT_FLOATS,
   REACHES,
@@ -871,6 +871,7 @@ import {
   frameOffsetSixteenths,
   frameSourceTag,
   moduleUpdatedBy,
+  type OwnPartFile,
   sameAsFile,
   sameBuildAs,
   sameEarlierModule,
@@ -1914,6 +1915,7 @@ function withLaterCopies(
   models: ReadonlyArray<PlacedModel>,
   catalog: ReadonlyArray<CatalogItemView>,
   fresh: Placeable | null,
+  fileOf: OwnPartFile,
 ): ModuleUpdateView {
   const known = (id: string) =>
     id === standing.item || standing.earlier.includes(id) || standing.declined.includes(id);
@@ -1952,7 +1954,7 @@ function withLaterCopies(
       declined.push(id);
       continue;
     }
-    if (sameAsFile(credit, fresh.credit) || sameBuildAs(placeable, fresh)) later.push(id);
+    if (sameAsFile(credit, fresh.credit) || sameBuildAs(placeable, fresh, fileOf)) later.push(id);
     else declined.push(id);
   }
   if (later.length === 0 && declined.length === 0) return standing;
@@ -7466,6 +7468,9 @@ export class Editor implements IEditor, IEditedWorld {
     }
   }
 
+  private readonly ownPartFile: OwnPartFile = (partIndex) =>
+    ownPartFile(this.catalog.parts()[partIndex]?.id ?? "");
+
   private moduleUpdatedBy(fresh: Placeable): ModuleUpdate | null {
     if (fresh.credit === null || !wholeImport(fresh.id)) return null;
     const earlier = this.placed
@@ -7473,7 +7478,12 @@ export class Editor implements IEditor, IEditedWorld {
       .map(({ placeable }) => placeable)
       .filter((placeable) => wholeImport(placeable.id));
     const order = this.state.catalog;
-    return moduleUpdatedBy(fresh, earlier, (id) => order.findIndex((entry) => entry.id === id));
+    return moduleUpdatedBy(
+      fresh,
+      earlier,
+      (id) => order.findIndex((entry) => entry.id === id),
+      this.ownPartFile,
+    );
   }
 
   private olderCopies(earlier: ReadonlyArray<string>): ReadonlyArray<PlacedModel> {
@@ -7526,7 +7536,9 @@ export class Editor implements IEditor, IEditedWorld {
     const freshRef = standing === null ? null : this.catalog.itemRefId(standing.item);
     const fresh = freshRef === null ? null : (this.catalog.placeables()[freshRef] ?? null);
     this.shownModuleUpdate = moduleUpdateNow(
-      standing === null ? null : withLaterCopies(standing, this.placed.models(), catalog, fresh),
+      standing === null
+        ? null
+        : withLaterCopies(standing, this.placed.models(), catalog, fresh, this.ownPartFile),
       this.shownPlacedModels,
     );
   }

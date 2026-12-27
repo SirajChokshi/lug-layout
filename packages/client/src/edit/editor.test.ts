@@ -14111,6 +14111,58 @@ describe("a member's own module in the library", () => {
   }, 240_000);
 });
 
+async function fenceEditor() {
+  const { editor, backend, container } = await startModuleEditor();
+  const notices = container.get(NOTICES);
+  const updates = () =>
+    notices.notices().filter((notice) => notice.action?.name === "update-placed-copies");
+  const put = placer(editor, backend);
+  return {
+    editor,
+    offers: () => updates().map((notice) => `${notice.text} [${notice.action?.label}]`),
+    accept: () => updates()[0]?.action?.run(0),
+    placeAt: async (item: string, x: number) => {
+      await put(item, x, 0);
+      editor.chooseItem(null);
+    },
+    fence: (
+      name: string,
+      panelHeight: number,
+      {
+        title = name,
+        panels = [-60, -20, 20, 60],
+        also = [],
+      }: {
+        readonly title?: string;
+        readonly panels?: ReadonlyArray<number>;
+        readonly also?: ReadonlyArray<string>;
+      } = {},
+    ) =>
+      importUserFile(
+        editor,
+        name,
+        userPartFile(
+          name,
+          [
+            BRICK_SOUTH,
+            ...panels.map((x) => `1 16 ${x} -24 60 1 0 0 0 1 0 0 0 1 my-panel.dat`),
+            ...also,
+          ],
+          [
+            {
+              name: "my-panel.dat",
+              lines: [
+                `1 16 0 0 0 20 0 0 0 ${panelHeight} 0 0 0 20 box5.dat`,
+                "1 16 0 0 0 1 0 0 0 1 0 0 0 1 stud.dat",
+              ],
+            },
+          ],
+          title,
+        ),
+      ),
+  };
+}
+
 describe("replacing a module after the first attempt", () => {
   it("keeps the replace offer in the toast for the copies a replace left as they were, says where each stands in studs and which copy it would overlap, and replaces the rest once they're moved clear", async () => {
     const { editor, backend, container } = await startModuleEditor();
@@ -14517,6 +14569,57 @@ describe("replacing a module after the first attempt", () => {
         .map((notice) => notice.text),
     ).toEqual(["quay.ldr is built like harbour-wall.ldr on the layout."]);
   }, 120_000);
+
+  describe("whose own part was revised", () => {
+    it("offers to update the placed copies of a renamed file, and not of another file with an own part of that name", async () => {
+      const { editor, offers, accept, placeAt, fence } = await fenceEditor();
+      await placeAt(await fence("fence-v1.mpd", 24), 0);
+      await fence("harbour-wall.mpd", 16);
+      const afterOther = offers();
+      const second = await fence("fence-v2.mpd", 8);
+      const afterRevised = offers();
+      accept();
+
+      expect({
+        afterOther,
+        afterRevised,
+        placed: Object.fromEntries(editor.placedModels),
+      }).toEqual({
+        afterOther: [],
+        afterRevised: [
+          "fence-v2.mpd is a renamed new version of fence-v1.mpd. [Update 1 placed copy]",
+        ],
+        placed: { [second]: 1 },
+      });
+    }, 120_000);
+
+    it("offers the placed file that keeps the most parts when two share the new file's title", async () => {
+      const { offers, placeAt, fence } = await fenceEditor();
+      const title = "Garden fence";
+      await placeAt(await fence("long-fence.mpd", 24, { title }), 0);
+      const gate = { title, panels: [-60, -20], also: [BRICK_NORTH] };
+      await placeAt(await fence("fence-gate.mpd", 24, gate), 320);
+      await fence("printed-fence.mpd", 8, { title });
+
+      expect(offers()).toEqual([
+        "printed-fence.mpd has the same title as long-fence.mpd by lug-layout test on the layout. [Update 1 placed copy]",
+      ]);
+    }, 120_000);
+
+    it("leaves an older version out of an offer made for its build alone", async () => {
+      const { offers, placeAt, fence } = await fenceEditor();
+      const first = await fence("fence-v1.mpd", 24);
+      await placeAt(await fence("fence-v2.mpd", 8), 0);
+      await fence("harbour-wall.mpd", 8, { also: [BRICK_NORTH] });
+      const forTheSecond = offers();
+      await placeAt(first, 320);
+
+      expect({ forTheSecond, withTheFirst: offers() }).toEqual({
+        forTheSecond: [expect.stringMatching(/ fence-v2\.mpd.*\[Update 1 placed copy\]$/u)],
+        withTheFirst: [expect.stringMatching(/ fence-v2\.mpd.*\[Update 1 placed copy\]$/u)],
+      });
+    }, 120_000);
+  });
 
   it("shows no update notice in a read-only world another tab holds", async () => {
     const locks = new HeldElsewhereLocks();
@@ -59790,11 +59893,12 @@ function userPartFile(
   name: string,
   placements: ReadonlyArray<string>,
   parts: ReadonlyArray<{ readonly name: string; readonly lines: ReadonlyArray<string> }>,
+  title = `${name}, a user's own model`,
 ): Uint8Array {
   return new TextEncoder().encode(
     [
       `0 FILE ${name}`,
-      `0 ${name}, a user's own model`,
+      `0 ${title}`,
       `0 Name: ${name}`,
       "0 Author: lug-layout test",
       `0 !LICENSE ${CC_BY_4}`,
