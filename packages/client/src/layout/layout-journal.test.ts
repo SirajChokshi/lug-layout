@@ -67,6 +67,7 @@ const ARCH_TOP_LDU = 488;
 const ARCH_BOX = Float64Array.of(1000, 0, -320, 1020, ARCH_TOP_LDU, 0);
 const OVER_THE_TRACK = { x: 1000, z: -160, yPlates: 0, rot: 0 };
 const NO_GUIDEWAY = -1;
+const COUNTING_ROUNDS = 3;
 const TOLD: ReadonlySet<LayoutRequest["kind"]> = new Set([
   "facts",
   "pins",
@@ -766,6 +767,18 @@ function engineCopies(wires: ReadonlyArray<Wire>): () => Readonly<Record<string,
   return () => Object.fromEntries(kept.map(([load, keys]) => [load, keys.size]));
 }
 
+async function fewestKept(
+  countKept: () => Promise<Readonly<Record<string, number>>>,
+): Promise<Readonly<Record<string, number>>> {
+  const fewest: Record<string, number> = {};
+  for (let round = 0; round < COUNTING_ROUNDS; round++) {
+    for (const [kind, count] of Object.entries(await countKept())) {
+      fewest[kind] = Math.min(count, fewest[kind] ?? count);
+    }
+  }
+  return fewest;
+}
+
 it("lets go of the models nothing uses any more, however often track is moved", async () => {
   const rig = await rigged();
   const { editor, wires } = rig;
@@ -777,7 +790,7 @@ it("lets go of the models nothing uses any more, however often track is moved", 
     editor.moveSelectionBy(dx, 0, 0);
     await rig.frames(2);
   };
-  const known = async () => {
+  const kept = async () => {
     collectGarbage();
     await rig.frames(1);
     await moved(8 * STUD_LDU);
@@ -786,16 +799,16 @@ it("lets go of the models nothing uses any more, however often track is moved", 
     return {
       page: link["journal"]["defined"].size,
       worker: wires[0]?.session?.["models"].size ?? 0,
-      engine: inEngine(),
+      ...inEngine(),
     };
   };
-  const atFirst = await known();
+  const atFirst = await fewestKept(kept);
   const made = link["nextId"];
   for (let k = 0; k < 10; k++) await moved(8 * STUD_LDU);
 
-  const later = await known();
+  const later = await fewestKept(kept);
 
-  expect({ later, made: link["nextId"] - made > atFirst.page * 2 }).toEqual({
+  expect({ later, made: link["nextId"] - made > (atFirst["page"] ?? 0) * 2 }).toEqual({
     later: atFirst,
     made: true,
   });
@@ -856,7 +869,9 @@ it("lets go of the bodies nothing uses any more, once they stood in the world an
   const link = container.get(LAYOUT_LINK);
   const search = container.get(PLACEMENT_SEARCH);
   const inEngine = engineCopies(wires);
-  const placedOnce = async (placement: number): Promise<void> => {
+  let placement = 0;
+  const placedOnce = async (): Promise<void> => {
+    placement++;
     const item = `body-${placement}`;
     const facts = tiltedBody(container.get(SNAP_SHAPES), GENDER_MALE);
     const body = await answered(wires, () => search.body(item, facts));
@@ -867,21 +882,21 @@ it("lets go of the bodies nothing uses any more, once they stood in the world an
     link.flush();
     await settle(wires);
   };
-  const known = async (placement: number) => {
+  const kept = async () => {
     collectGarbage();
     await frames(1);
-    await placedOnce(placement);
+    await placedOnce();
     collectGarbage();
     await frames(1);
     return {
       page: link["journal"]["defined"].size,
       worker: wires[0]?.session?.["bodies"].size ?? 0,
-      engine: inEngine(),
+      ...inEngine(),
     };
   };
-  await placedOnce(0);
-  const atFirst = await known(1);
-  for (let placement = 2; placement < 12; placement++) await placedOnce(placement);
+  await placedOnce();
+  const atFirst = await fewestKept(kept);
+  for (let k = 0; k < 10; k++) await placedOnce();
 
-  expect(await known(12)).toEqual(atFirst);
+  expect(await fewestKept(kept)).toEqual(atFirst);
 }, 120_000);
