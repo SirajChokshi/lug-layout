@@ -1,4 +1,3 @@
-#[path = "library-bake/cache.rs"]
 mod cache;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
