@@ -9853,8 +9853,8 @@ export class Editor implements IEditor, IEditedWorld {
     void this.session.prepareModelFile(file);
   }
 
-  prefetchImportedModels(files: ReadonlyArray<ImportedFile>): void {
-    this.catalog.prefetchImports(files);
+  prefetchImportedModels(files: ReadonlyArray<ImportedFile>): () => void {
+    return this.catalog.prefetchImports(files);
   }
 
   async connectorsUnreadIn(models: Iterable<string>): Promise<ReadonlyArray<Subject>> {
