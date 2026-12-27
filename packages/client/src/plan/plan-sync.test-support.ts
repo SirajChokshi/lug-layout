@@ -391,9 +391,7 @@ function todaysLocated(
           }
         }
       }
-      if (found >= 0) return area(found);
-      const first = ordered[0];
-      return first === undefined || first === i ? null : area(first);
+      return found >= 0 ? area(found) : null;
     });
     return { ...placement, label: locatedLabel(model.placeable.label, where) };
   });

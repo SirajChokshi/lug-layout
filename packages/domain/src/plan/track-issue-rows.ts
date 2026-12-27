@@ -381,24 +381,20 @@ export function trackIssue(
   }
   const x = rows.x[issue] ?? 0;
   const z = rows.z[issue] ?? 0;
+  const bottom = first < last ? (rows.ownerBox[first * BOX_STRIDE + 1] ?? Number.NaN) : Number.NaN;
   const at = pointOnly
-    ? locationText(x, z, [region], (px, pz) => {
-        const module = planRows?.moduleAt(px, pz) ?? null;
-        if (
-          module !== null &&
-          px >= module.minX &&
-          px <= module.maxX &&
-          pz >= module.minZ &&
-          pz <= module.maxZ
-        ) {
-          return module;
-        }
-        if (first < last) {
-          const own = ownerArea(rows, first);
-          if (px >= own.minX && px <= own.maxX && pz >= own.minZ && pz <= own.maxZ) return own;
-        }
-        return module;
-      })
+    ? locationText(
+        x,
+        z,
+        [region],
+        (px, pz) =>
+          planRows?.moduleAt(
+            px,
+            pz,
+            NO_ROW,
+            Number.isFinite(bottom) ? bottom : Number.NEGATIVE_INFINITY,
+          ) ?? null,
+      )
     : "";
   const fit = {
     overhangMm: 0,

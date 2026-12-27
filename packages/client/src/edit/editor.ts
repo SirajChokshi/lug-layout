@@ -6702,7 +6702,7 @@ export class Editor implements IEditor, IEditedWorld {
             x: atX,
             z: atZ,
             reason,
-            location: this.location(atX, atZ),
+            location: this.location(atX, atZ, modelSubject(copy)),
           });
         const counterpart = this.framedLike(copy.placeable, offered);
         if (counterpart.kind === "refused") {
@@ -7005,7 +7005,7 @@ export class Editor implements IEditor, IEditedWorld {
       x: copy.handle.x,
       z: copy.handle.z,
       reason,
-      location: this.location(copy.handle.x, copy.handle.z),
+      location: this.location(copy.handle.x, copy.handle.z, modelSubject(copy)),
     });
   }
 

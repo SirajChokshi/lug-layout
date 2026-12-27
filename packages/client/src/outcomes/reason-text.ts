@@ -564,8 +564,13 @@ function memberLedText(reason: Reason, lead: Subject, context: ReasonContext): s
   return text;
 }
 
-export function reasonText(original: Reason, context: ReasonContext = {}): string {
-  const reason = locatedReason(original, context.location);
+export function reasonText(original: Reason, options: ReasonContext = {}): string {
+  const reason = locatedReason(original, options.location);
+  const context =
+    options.showPlace &&
+    original.subjects.some((subject) => subject.at !== undefined && subject.name !== undefined)
+      ? { ...options, showPlace: false }
+      : options;
   const lead = reason.subjects.find(isLead);
   if (lead === undefined) return phrased(reason, context);
   if (lead.kind === SUBJECT.member) return memberLedText(reason, lead, context);
@@ -608,9 +613,18 @@ function textOf(reason: Reason, context: ReasonContext): string {
   const at = reason.at;
   const where =
     context.showPlace && context.location !== undefined && at !== undefined
-      ? context.location(at.x / SIXTEENTHS_PER_LDU, at.z / SIXTEENTHS_PER_LDU)
+      ? context.location(
+          at.x / SIXTEENTHS_PER_LDU,
+          at.z / SIXTEENTHS_PER_LDU,
+          reason.subjects.find((subject) => subject.kind === SUBJECT.placement),
+        )
       : null;
-  const placed = where === null || text.includes(where) ? text : `${text} (${where})`;
+  const placed =
+    where === null || text.includes(where)
+      ? text
+      : text.endsWith(".")
+        ? `${text.slice(0, -1)} (${where}).`
+        : `${text} (${where})`;
   return remedies.length === 0 ? placed : `${placed}${REMEDY_LEAD}${listedRemedies(remedies)}`;
 }
 

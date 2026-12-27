@@ -93,11 +93,16 @@ export function locationText(
       );
     }
   }
-  if (module !== null) return areaText(module, x, z, "on", "outside");
-  if (studs(x) === "0 studs" && studs(z) === "0 studs") {
-    return "at the layout's starting point";
-  }
-  return `${studs(x)} ${x < 0 ? "left" : "right"} and ${studs(z)} ${z < 0 ? "back" : "forward"} from the layout's starting point`;
+  const horizontal = studs(x) === "0 studs" ? null : `${studs(x)} ${x < 0 ? "left" : "right"}`;
+  const vertical = studs(z) === "0 studs" ? null : `${studs(z)} ${z < 0 ? "back" : "forward"}`;
+  if (horizontal === null && vertical === null) return "at the layout's starting point";
+  const offset =
+    horizontal === null
+      ? vertical
+      : vertical === null
+        ? horizontal
+        : `${horizontal} and ${vertical}`;
+  return `${offset} from the layout's starting point`;
 }
 
 export function locatedLabel(name: string, location: string): string {

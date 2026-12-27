@@ -34,7 +34,6 @@ interface ModuleIndex {
   readonly large: number[];
   readonly order: Map<number, number>;
   readonly keys: Map<string, number>;
-  readonly first: number;
 }
 const INITIAL_ROWS = 64;
 const INITIAL_SLOTS = 128;
@@ -310,10 +309,8 @@ export class PlanRows {
     const large: number[] = [];
     const order = new Map<number, number>();
     const keys = new Map<string, number>();
-    let first = NO_ROW;
     for (let row = this.first(); row !== NO_ROW; row = this.after(row)) {
       if (this.segment[row] !== MODEL_SEGMENT) break;
-      if (first === NO_ROW) first = row;
       order.set(row, order.size);
       keys.set(`${this.chunkKey[row] ?? 0}:${this.slot[row] ?? 0}`, row);
       if (this.boxState[row] === BOX_PLAN_UNREADABLE) continue;
@@ -336,7 +333,7 @@ export class PlanRows {
         }
       }
     }
-    this.moduleIndex = { cells, large, order, keys, first };
+    this.moduleIndex = { cells, large, order, keys };
     return this.moduleIndex;
   }
 
@@ -377,8 +374,7 @@ export class PlanRows {
         }
       }
     }
-    if (found !== NO_ROW) return this.areaOf(found);
-    return index.first === NO_ROW || index.first === self ? null : this.areaOf(index.first);
+    return found === NO_ROW ? null : this.areaOf(found);
   }
 
   locatedLabelOf(row: number, regions: ReadonlyArray<PlanRegion>): string {

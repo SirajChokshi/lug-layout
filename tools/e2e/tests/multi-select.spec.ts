@@ -318,7 +318,7 @@ test("a refusal says which copy of a model it hit by where that copy stands", as
   await editor.press("r");
   await expect(page.locator(".tool-hud")).toContainText(GROUP_TURN_REFUSED);
   await expect(page.locator(".tool-hud")).toContainText(
-    `overlaps ${COTTAGE_BUILDER_NAME} (outside ${COTTAGE_NAME}, 8 studs from the left and 8 studs past the front edge)`,
+    `overlaps ${COTTAGE_BUILDER_NAME} (16 studs forward from the layout's starting point)`,
   );
 });
 
