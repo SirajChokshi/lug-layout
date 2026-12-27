@@ -46,6 +46,8 @@ import {
   type NoteRecordV2,
   type NoteShardV2,
   isNewerStations,
+  stationsFile,
+  type StationRecordV1,
   type StoredStations,
   type PlacementRecordV2,
   type SavedViewV1,
@@ -6923,6 +6925,18 @@ async function shedArchive(repository: IWorldRepository, kept: ReadonlyArray<str
   return { shed, bytes };
 }
 
+function stationMarkedOn({ index: _index, ...piece }: TrackRecordV2, id: number): StationRecordV1 {
+  return {
+    id,
+    piece: { on: "track", ...piece },
+    route: 0,
+    direction: "forward",
+    offsetSixteenths: 0,
+    stopSide: "both",
+    dwellTicks: 60,
+  };
+}
+
 class OfferYard extends ModelYard {
   override async addImportedModel(file?: LibraryImport): Promise<ModelFileOutcome> {
     return { kind: "added", item: importRef(file?.sha256 ?? "") };
@@ -7238,6 +7252,46 @@ describe("worlds and models left unreachable", () => {
       kit: [false, `adding the kit failed: ${refusal}`],
     });
     expect(await repository.importedFile(shed.sha256)).toBeUndefined();
+  });
+
+  it.each<[string, StoredStations | null, string | null]>([
+    [
+      "names the two stations it leaves behind",
+      stationsFile(
+        [0, 1].map((id) => stationMarkedOn(laidAt(0, 640), id)),
+        [],
+        2,
+      ),
+      "Show is held without its 2 stations.",
+    ],
+    [
+      "names stations a newer version of the app saved, without a count",
+      { keptStations: '{"format":"brr.stations","schemaVersion":2}', schemaVersion: 2 },
+      "Show is held without its stations.",
+    ],
+    ["says nothing of stations its builder marked and removed", stationsFile([], [], 2), null],
+  ])("holds a member's shed and track, and %s", async (_said, stations, note) => {
+    const { session, repository } = await sessionOnIndexedDb({ edited: new ModelYard() });
+    const { shed } = await shedArchive(repository);
+    const shards = worldShards([{ ...PLATE, ref: importRef(shed.sha256) }], [laidAt(0, 640)]);
+    const { layers: _layers, contributors: _contributors, event: _event, ...header } = SHOW;
+    const bytes = repository.packArchive({
+      manifest: worldManifest({ ...header, ...DEFAULT_WORLD_DOCUMENT }, shards.map(shardEntry)),
+      shards,
+      notes: [],
+      ...(stations ? { stations } : {}),
+      credits: "credits",
+      imports: [shed],
+    });
+
+    const added = await session.addToWorld({ name: "adas-yard.brr.zip", bytes });
+
+    const { fileError, fileNote } = session.view();
+    expect({ added, fileError, fileNote }).toEqual({
+      added: true,
+      fileError: null,
+      fileNote: note,
+    });
   });
 
   it("compares the open world with a named version placing a model this app can't place any more", async () => {
