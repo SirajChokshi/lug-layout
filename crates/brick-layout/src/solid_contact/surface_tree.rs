@@ -4,14 +4,15 @@ use brick_math::trig::atan2;
 use brick_math::vec3::{cross, dot, norm, sub};
 
 use super::{
-    around, centroid, js_max, js_min, posed_box_bounds, triangle_bounds, Bounds, Matrix, Point,
-    Triangle, AXES, MAX, NOWHERE,
+    around, centroid, js_max, js_min, nearest_hit, posed_box_bounds, triangle_bounds, Bounds,
+    Matrix, Point, Triangle, AXES, MAX, NOWHERE,
 };
 
 const LEAF_TRIANGLES: usize = 4;
 const FAR_IN_RADII: f64 = 2.0;
 
 struct Facet {
+    index: usize,
     bounds: Bounds,
     triangle: Triangle,
     area: Option<Point>,
@@ -35,6 +36,7 @@ pub(super) struct SurfaceTree {
 impl SurfaceTree {
     pub(super) fn new(triangles: &[Triangle], body_triangles: usize) -> Self {
         let facet = |(t, triangle): (usize, &Triangle)| Facet {
+            index: t,
             bounds: triangle_bounds(triangle),
             triangle: *triangle,
             area: (t < body_triangles).then(|| area_of(triangle)),
@@ -130,6 +132,30 @@ impl SurfaceTree {
         nearest
     }
 
+    pub(super) fn nearest_along(
+        &self,
+        skip: usize,
+        p: Point,
+        d: Point,
+        slack: f64,
+        mut nearest: f64,
+    ) -> f64 {
+        let mut at = 0;
+        while let Some(patch) = self.patches.get(at) {
+            if passes_by(&patch.bounds, slack, p, d, nearest) {
+                at = patch.after;
+                continue;
+            }
+            at += 1;
+            if patch.after == at {
+                let own = self.facets[patch.from..patch.to].iter();
+                let own = own.map(|facet| (facet.index, &facet.triangle));
+                nearest = nearest_hit(own, skip, nearest, p, d);
+            }
+        }
+        nearest
+    }
+
     pub(super) fn surrounds(&self, p: Point) -> bool {
         let mut near = Turn::NONE;
         let mut far = 0.0;
@@ -188,6 +214,17 @@ impl Turn {
     fn half_angle(&self) -> f64 {
         self.turns * 2.0 * PI + atan2(self.heading[1], self.heading[0])
     }
+}
+
+fn passes_by(bounds: &Bounds, slack: f64, p: Point, d: Point, farthest: f64) -> bool {
+    let (mut near, mut far) = (0.0, farthest);
+    for axis in 0..AXES {
+        let a = (bounds[axis] - slack - p[axis]) / d[axis];
+        let b = (bounds[MAX + axis] + slack - p[axis]) / d[axis];
+        near = js_max(near, js_min(a, b));
+        far = js_min(far, js_max(a, b));
+    }
+    near > far
 }
 
 fn area_of(triangle: &Triangle) -> Point {
