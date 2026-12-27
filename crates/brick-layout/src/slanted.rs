@@ -390,6 +390,15 @@ pub fn slanted_seat(
     best.map(|(_, seat)| seat)
 }
 
+fn lattice_seat(value: f64, step: f64) -> f64 {
+    let nearest = lattice_part(value, step);
+    if (value - nearest).abs() <= JOIN_EPSILON_LDU {
+        nearest
+    } else {
+        (value / step).floor() * step
+    }
+}
+
 fn seat_candidate(
     oriented: &SlantedConnector,
     target: &SlantedConnector,
@@ -399,14 +408,12 @@ fn seat_candidate(
     let offset = pair(oriented, target, shapes)?;
     let seat = seat_transform(oriented, target, offset);
     let turn = composed(&seat.turn, held_turn);
-    let x = seat.shift[0].floor();
-    let z = seat.shift[2].floor();
-    let plates = (seat.shift[1] / f64::from(PLATE_LDU)).floor();
-    let residual = [
-        seat.shift[0] - x,
-        seat.shift[1] - plates * f64::from(PLATE_LDU),
-        seat.shift[2] - z,
+    let at = [
+        lattice_seat(seat.shift[0], 1.0),
+        lattice_seat(seat.shift[1], f64::from(PLATE_LDU)),
+        lattice_seat(seat.shift[2], 1.0),
     ];
+    let residual = sub(seat.shift, at);
     let direct =
         lattice_turn(&turn).filter(|_| residual.iter().all(|v| v.abs() <= JOIN_EPSILON_LDU));
     let candidate = SlantedSeat {
@@ -419,9 +426,9 @@ fn seat_candidate(
             },
         },
         pose: SeatPose {
-            x: x as i32,
-            z: z as i32,
-            y_plates: plates as i32,
+            x: at[0] as i32,
+            z: at[2] as i32,
+            y_plates: at[1] as i32 / PLATE_LDU,
             rot: direct.unwrap_or(0),
         },
         held_instance: oriented.instance,
@@ -1186,6 +1193,34 @@ mod tests {
             slanted_seat(&[copy], 0, &[socket()], &ray, 10.0, &shapes()).expect("a seat again");
         assert!(!again.wrapped, "{again:?}");
         assert_eq!(again.pose, first.pose);
+    }
+
+    #[test]
+    fn half_of_a_tilted_drawing_seats_where_it_was_drawn_without_another_copy() {
+        let shapes = [
+            shape(CAP_ROOT, &[(6.0, 4.0)]),
+            shape(CAP_FAR, &[(6.0, 4.0)]),
+        ];
+        let mut draws = Draws(5);
+        for _ in 0..200 {
+            let mut matrix = [0.8, 0.6, 0.0, 0.0, -0.6, 0.8, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+            for shift in [3, 7, 11] {
+                matrix[shift] = (draws.below(400_000) as f64 - 200_000.0) / 1000.0;
+            }
+            let stud = model_connector(&matrix, [0.0; AXES], [0.0, 1.0, 0.0], 0, MALE, 0);
+            let tube = model_connector(&matrix, [0.0; AXES], [0.0, -1.0, 0.0], 1, FEMALE, 0);
+            let pose = SeatPose {
+                x: draws.below(200) as i32 * 20 - 2000,
+                z: draws.below(200) as i32 * 20 - 2000,
+                y_plates: draws.below(60) as i32,
+                rot: 0,
+            };
+            let placed = posed(&stud, pose);
+            let [x, y, z] = placed.origin;
+            let ray = [x, y + 100.0, z, 0.0, -1.0, 0.0];
+            let seat = slanted_seat(&[tube], 0, &[placed], &ray, 10.0, &shapes).expect("a seat");
+            assert_eq!((seat.wrapped, seat.pose), (false, pose), "{matrix:?}");
+        }
     }
 
     #[test]
