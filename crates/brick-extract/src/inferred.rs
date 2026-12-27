@@ -573,34 +573,22 @@ fn interior_of(
     measured_interior(&mesh.triangles, &mesh.spans, &mouth_of(hole), axle_outline)
 }
 
-fn measured_end(
-    mesh: &Flattened,
-    hole: &SplitHole,
-    axle_outline: &[[f64; 2]],
-) -> Result<Connector, InteriorMiss> {
-    let interior = interior_of(mesh, hole, axle_outline)?;
+fn measured_end(hole: &SplitHole, interior: Interior) -> Connector {
     let caps = match interior.end {
         InteriorEnd::Blind => Caps::One,
         InteriorEnd::Open | InteriorEnd::Through => Caps::None,
     };
-    Ok(hole.measured(
+    hole.measured(
         interior.sections.into_iter().map(bore_section).collect(),
         caps,
-    ))
+    )
 }
 
-fn measured_through(
-    mesh: &Flattened,
-    ends: &[SplitHole; 2],
-    axle_outline: &[[f64; 2]],
-) -> Option<Connector> {
-    let [a, b] = ends;
-    let front = interior_of(mesh, a, axle_outline)
-        .ok()
-        .filter(|i| i.end == InteriorEnd::Through)?;
-    interior_of(mesh, b, axle_outline)
-        .ok()
-        .filter(|i| i.end == InteriorEnd::Through)?;
+fn measured_through(ends: &[SplitHole; 2], interiors: [&Interior; 2]) -> Option<Connector> {
+    if interiors.iter().any(|i| i.end != InteriorEnd::Through) {
+        return None;
+    }
+    let ([a, b], [front, _]) = (ends, interiors);
     let mut sections: Vec<Section> = front.sections.iter().copied().map(bore_section).collect();
     if let Some(first) = sections.first_mut() {
         first.length -= a.counterbore.length;
@@ -912,18 +900,22 @@ impl<'a, L: Library + ?Sized> InferredFeatures<'a, L> {
                     .flatten()
             });
             let mesh = prepared.mesh.as_ref();
-            if let (Some(mesh), [None, None]) = (mesh, read) {
-                if let Some(through) = measured_through(mesh, &pair.ends, &self.axle_outline) {
+            let interiors = [0, 1].map(|k| {
+                read[k].is_none().then(|| {
+                    mesh.map_or(Err(InteriorMiss::Refused), |mesh| {
+                        interior_of(mesh, &pair.ends[k], &self.axle_outline)
+                    })
+                })
+            });
+            if let [Some(Ok(front)), Some(Ok(back))] = &interiors {
+                if let Some(through) = measured_through(&pair.ends, [front, back]) {
                     self.identified(through, &mut inference);
                     continue;
                 }
             }
-            let measured: [Option<Result<Connector, InteriorMiss>>; 2] = [0, 1].map(|k| {
-                read[k].is_none().then(|| {
-                    mesh.map_or(Err(InteriorMiss::Refused), |mesh| {
-                        measured_end(mesh, &pair.ends[k], &self.axle_outline)
-                    })
-                })
+            let measured = [0, 1].map(|k| {
+                let interior = interiors[k].clone()?;
+                Some(interior.map(|interior| measured_end(&pair.ends[k], interior)))
             });
             let pair_refused = !pair.split
                 && measured
