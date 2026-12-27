@@ -11546,7 +11546,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private trackClick(eventTimeMs: number): void {
     if (this.trackWorld.drawing() === null) return;
-    if (!this.catchUpTrackPreview()) this.repaintTrackPreview();
+    if (!this.catchUpTrackPreview()) this.repaintTrackPreviewNow();
     if (this.tracks.onExtension(this.hitX, this.hitZ)) {
       this.extendTrack(null, eventTimeMs);
       return;

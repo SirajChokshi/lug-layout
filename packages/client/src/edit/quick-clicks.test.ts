@@ -396,6 +396,24 @@ it.each(CASES.map((each) => [each.name, each] as const))(
 );
 
 it(
+  "lays the next piece of track when I rest on its preview and click it slowly",
+  async () => {
+    const builder = await builderWith(TRACK);
+    builder.act(pick(3));
+    await builder.dragSlowly({ kind: "drag", x: 0, z: 640, toX: 200, toZ: 640, turned: false });
+    builder.act(pointAt(640, 640));
+    await builder.settled();
+    await builder.dragSlowly({ kind: "drag", x: 640, z: 640, toX: 640, toZ: 640, turned: false });
+
+    expect(builder.layout()).toEqual([
+      "ldraw:74746 at 0,0,0,0,32,0,0,0 up 0 heading 0",
+      "ldraw:74746 at 16,0,0,0,32,0,0,0 up 0 heading 0",
+    ]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
   "puts a pin back into the angled hole it was just undone from",
   async () => {
     const builder = await builderWith(PINS);
