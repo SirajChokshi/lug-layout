@@ -1053,6 +1053,7 @@ export type GestureView =
       readonly placement: PlacementHover | null;
       readonly heldByOwnTrack?: boolean;
       readonly waiting?: string;
+      readonly unaimed?: true;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan: ReadonlyArray<HeldPlanHint>;
     } & SelectionTally)
@@ -5879,6 +5880,7 @@ export class Editor implements IEditor, IEditedWorld {
     grouped: boolean;
     groupRefusal: string | null;
     groupWaiting: string | null;
+    groupUnaimed: boolean;
     groupPlan: ReadonlyArray<HeldPlanHint>;
     groupPlacement: PlacementHover | null;
     filling: boolean;
@@ -5897,6 +5899,7 @@ export class Editor implements IEditor, IEditedWorld {
     grouped: false,
     groupRefusal: null,
     groupWaiting: null,
+    groupUnaimed: false,
     groupPlan: NO_HELD_PLAN_HINTS,
     groupPlacement: null,
     filling: false,
@@ -7061,6 +7064,8 @@ export class Editor implements IEditor, IEditedWorld {
     const groupRefusal = gesture !== null && gesture.kind !== "box" ? gesture.refusal : null;
     const groupWaiting =
       gesture?.kind === "move" || gesture?.kind === "paste" ? (gesture.waiting ?? null) : null;
+    const groupUnaimed =
+      (gesture?.kind === "move" || gesture?.kind === "paste") && gesture.unaimed === true;
     const groupPlan =
       gesture?.kind === "move" || gesture?.kind === "paste" ? gesture.plan : NO_HELD_PLAN_HINTS;
     const groupPlacement =
@@ -7080,6 +7085,7 @@ export class Editor implements IEditor, IEditedWorld {
       shown.grouped === grouped &&
       shown.groupRefusal === groupRefusal &&
       shown.groupWaiting === groupWaiting &&
+      shown.groupUnaimed === groupUnaimed &&
       shown.groupPlan === groupPlan &&
       shown.groupPlacement === groupPlacement &&
       shown.filling === filling &&
@@ -7100,6 +7106,7 @@ export class Editor implements IEditor, IEditedWorld {
     shown.grouped = grouped;
     shown.groupRefusal = groupRefusal;
     shown.groupWaiting = groupWaiting;
+    shown.groupUnaimed = groupUnaimed;
     shown.groupPlan = groupPlan;
     shown.groupPlacement = groupPlacement;
     shown.filling = filling;
@@ -26841,6 +26848,7 @@ export class Editor implements IEditor, IEditedWorld {
       mixedRails: placement === null ? null : this.groupMixedRails(held, placement),
       placement: shown && this.groupPlacementView(shown, trackEnds, trackJoins),
       ...(heldByOwnTrack && { heldByOwnTrack }),
+      ...(placement === null && { unaimed: true }),
       ...(placement?.waits === true &&
         placement.refusal === null &&
         shown === null && { waiting: HOVER_SEARCHING }),

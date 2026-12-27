@@ -103,6 +103,7 @@ type PlacementGestureView =
       readonly placement: PlacementHover | null;
       readonly heldByOwnTrack?: boolean;
       readonly waiting?: string;
+      readonly unaimed?: true;
       readonly leaves: ReadonlyArray<LeftJoinView>;
       readonly plan?: ReadonlyArray<HeldPlanHint>;
       readonly mixedRails?: RailMismatch | null;
@@ -191,6 +192,10 @@ function heldGroup(view: PlacementView): HeldGroupGesture | null {
 
 function chosenMode(view: PlacementView): PlacementMode {
   return effectivePlacementMode(view.placementMode, view.placementModeOverride);
+}
+
+function unaimedGroup(group: HeldGroupGesture): boolean {
+  return group.kind !== "train" && group.unaimed === true && group.waiting === undefined;
 }
 
 function groupPlacement(group: HeldGroupGesture): PlacementHover | null {
@@ -980,7 +985,7 @@ function feedbackOf(view: PlacementView): PlacementFeedback | null {
   const cue = view.pickCue ?? null;
   if (cue !== null) return pickFeedback(view, cue);
   const group = heldGroup(view);
-  if (group) return groupFeedback(view, group);
+  if (group) return unaimedGroup(group) ? null : groupFeedback(view, group);
   if (view.mode === PLACE_MODE && view.pendingItem !== null) {
     return loadingFeedback(view, view.pendingItem);
   }
@@ -1098,7 +1103,7 @@ export function ghostVerdict(
     if (
       placed === "pending" ||
       placed === "waiting" ||
-      (group.kind !== "train" && group.waiting !== undefined)
+      (group.kind !== "train" && (group.waiting !== undefined || group.unaimed === true))
     ) {
       return { tone: null, hit: null, blockers: NO_BLOCKERS, precise };
     }
