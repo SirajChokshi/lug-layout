@@ -89,16 +89,16 @@ class KernelClosureJob implements ClearClosureJob {
     return budget <= 0 ? null : this.search(this.handle, budget);
   }
 
-  private search(handle: number, work: number): ClearClosureResult | null {
+  private search(handle: number, left: number): ClearClosureResult | null {
     const { kernel, query } = this.owner;
-    let left = work;
     for (;;) {
       const call = left < MAX_CLOSURE_WORK ? left : MAX_CLOSURE_WORK;
       const status = kernel.closureAdvance(handle, call, query);
       switch (status) {
         case "support":
         case "clearing":
-          kernel.closureAnswer(handle, this.answered(status === "clearing"), this.owner.skips);
+          kernel.closureAskAhead?.(handle, this.answered);
+          kernel.closureAnswer(handle, this.answered(status, query), this.owner.skips);
           left -= call - (query[SUPPORT_QUERY_WORK_LEFT] ?? 0);
           if (left <= 0) return null;
           break;
@@ -124,15 +124,15 @@ class KernelClosureJob implements ClearClosureJob {
     }
   }
 
-  private answered(clearingAsked: boolean): boolean {
-    const { query, skips } = this.owner;
-    const frame = this.site.outlines.frames[query[SUPPORT_QUERY_FRAME] ?? 0];
+  private readonly answered = (status: "support" | "clearing", query: Int32Array): boolean => {
+    const { support, outlines } = this.site;
+    const frame = outlines.frames[query[SUPPORT_QUERY_FRAME] ?? 0];
     if (!frame) throw new RangeError(`asked frame ${query[SUPPORT_QUERY_FRAME]}`);
-    skips.clear();
-    if (!clearingAsked) return this.site.support.supported(frame, closureEndOf(this.start, query));
+    this.owner.skips.clear();
+    if (status === "support") return support.supported(frame, closureEndOf(this.start, query));
     const [blocker = -1, x = 0, z = 0, heading = 0] = closureClearingOf(query, CLEARING);
-    return this.site.support.clears?.(blocker, frame, x, z, heading, skips) ?? false;
-  }
+    return support.clears?.(blocker, frame, x, z, heading, this.owner.skips) ?? false;
+  };
 
   drop(): void {
     if (!this.dropped && this.handle !== null) this.owner.kernel.closureDrop(this.handle);

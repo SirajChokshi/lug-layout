@@ -13,6 +13,7 @@ import type { TurnDirection } from "./turn.ts";
 
 const TIMEOUT_MS = 120_000;
 const STRAIGHTS = "track:ldraw:74746";
+const MOST_LOOP_ANSWERS = 20;
 const CROSSING = "ldraw:32087";
 const disposals: Array<() => void> = [];
 
@@ -363,6 +364,56 @@ it(
       both: both.length,
       crossings: both.filter((ref) => ref === CROSSING).length,
     }).toEqual({ first: 6, both: 12, crossings: 1 });
+  },
+  TIMEOUT_MS,
+);
+
+it(
+  "offers to close a gap beside a road within a few engine answers",
+  async () => {
+    const frames: FrameRequestCallback[] = [];
+    const { editor, backend } = await editorAnsweredByMessage(frames);
+    const settled = () => answeredBetweenFrames(editor, frames);
+    const road = await importUsersBricks(editor, "my-road.ldr", [
+      "1 72 0 0 0 0 0 1 0 1 0 -1 0 0 44336p04.dat",
+    ]);
+    await placeAt(editor, backend, road, 160, 0);
+    await settled();
+    await chosen(editor, STRAIGHTS);
+    const lines = [
+      { from: -960, to: -320, z: 0 },
+      { from: 960, to: 640, z: 320 },
+    ];
+    for (const { from, to, z } of lines) {
+      await settled();
+      backend.aim(from, z);
+      editor.pointerMove(0, 0);
+      await settled();
+      editor.dragStart(0, 0);
+      backend.aim(to, z);
+      editor.dragMove(0, 0);
+      await settled();
+      editor.dragEnd(0, 0, 0);
+    }
+    const offered = () => {
+      const loops = editor.snapshot().track?.loops;
+      return loops && loops.checked === loops.pairs ? loops.closures.length : null;
+    };
+    let answers = 0;
+    while (offered() === null && answers < 1000) {
+      for (const frame of frames.splice(0)) frame(performance.now());
+      for (let k = 0; k < 1000 && editor.layoutWaiting(); k++) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      answers++;
+    }
+
+    expect({ offered: offered(), answers: answers <= MOST_LOOP_ANSWERS ? "few" : answers }).toEqual(
+      {
+        offered: 1,
+        answers: "few",
+      },
+    );
   },
   TIMEOUT_MS,
 );
