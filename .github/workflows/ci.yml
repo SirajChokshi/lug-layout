@@ -994,7 +994,23 @@ jobs:
   main-continue:
     name: Deploy and continue main CI
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.follow_up && !(needs.main-turn.result == 'success' && needs.main-turn.outputs.run == 'false') }}
-    needs: [main-turn, bundle, library-prebuild, verify, rust-cache, client-tests, e2e, held-out, library-connectors, library-bake, compile-parity, track-geometry-parity, production, check]
+    needs:
+      [
+        main-turn,
+        bundle,
+        library-prebuild,
+        verify,
+        rust-cache,
+        client-tests,
+        e2e,
+        held-out,
+        library-connectors,
+        library-bake,
+        compile-parity,
+        track-geometry-parity,
+        production,
+        check,
+      ]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
