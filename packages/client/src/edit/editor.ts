@@ -18379,6 +18379,25 @@ export class Editor implements IEditor, IEditedWorld {
     if (held === null) return null;
     const skipped = skip ?? this.trackSkip(NO_PIECES, exempt, this.checkTrackSkip);
     this.trackWorld.ensureObstacles();
+    const ask = this.trackAsk;
+    ask.drawing = drawing;
+    ask.held = held;
+    ask.skipped = skipped;
+    ask.shapesWaited = this.heldShapesWait;
+    return this.layoutLink.trackEngine().withBatchedBlockers(this.askedTrackBlock);
+  }
+
+  private readonly trackAsk: {
+    drawing: TrackDrawing | null;
+    held: Readonly<HeldTrackPose> | null;
+    skipped: TrackSkip | null;
+    shapesWaited: boolean;
+  } = { drawing: null, held: null, skipped: null, shapesWaited: false };
+
+  private readonly askedTrackBlock = (): TrackBlock | null => {
+    const { drawing, held, skipped, shapesWaited } = this.trackAsk;
+    if (!drawing || !held || !skipped) return null;
+    this.heldShapesWait = shapesWaited;
     this.trackShapes.kind = "clear";
     this.trackShapes.part = NO_CLASH_PART;
     return drawing.modelBlocker(
@@ -18390,7 +18409,7 @@ export class Editor implements IEditor, IEditedWorld {
       this.probeTakesStud,
       this.probeMeetsTrack,
     );
-  }
+  };
 
   private probedTrack(
     drawing: TrackDrawing,
