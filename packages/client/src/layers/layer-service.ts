@@ -20,6 +20,7 @@ export interface ILayerService extends LayerLocks {
   activeLayer(): number;
   setActiveLayer(id: number): ReadonlyArray<Issue>;
   activeLayerReason(): LayerReason | null;
+  reasonOn(id: number): LayerReason | null;
   create(name: string, kind: LayerKind): Decoded<number>;
   rename(id: number, name: string): ReadonlyArray<Issue>;
   move(id: number, position: number): ReadonlyArray<Issue>;
@@ -89,23 +90,23 @@ export class LayerService implements ILayerService {
   }
 
   activeLayerReason(): LayerReason | null {
-    const layer = this.current.layer(this.active);
-    if (!layer) throw new Error(`the active layer ${this.active} isn't in the layer table`);
+    return this.reasonOn(this.active);
+  }
+
+  reasonOn(id: number): LayerReason | null {
+    const layer = this.current.layer(id);
+    if (!layer) throw new Error(`the layer ${id} isn't in the layer table`);
     const code = layer.locked ? REASON.layerLocked : layer.visible ? null : REASON.layerHidden;
     if (code === null) return null;
     const known = this.layerReason;
-    if (
-      known?.code === code &&
-      known.subjects[0]?.name === layer.name &&
-      this.reasonLayer === this.active
-    ) {
+    if (known?.code === code && known.subjects[0]?.name === layer.name && this.reasonLayer === id) {
       return known;
     }
-    this.reasonLayer = this.active;
+    this.reasonLayer = id;
     const remedy = code === REASON.layerLocked ? REMEDY.unlockLayer : REMEDY.showLayer;
     this.layerReason = {
       code,
-      subjects: [layerSubject(this.active, layer.name)],
+      subjects: [layerSubject(id, layer.name)],
       remedies: [{ code: remedy, subjects: [] }],
     };
     return this.layerReason;

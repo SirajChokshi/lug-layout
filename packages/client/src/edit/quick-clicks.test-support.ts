@@ -6,8 +6,9 @@ import {
   loopbackLayout,
   messageChannelPorts,
 } from "../layout/layout-module.test-support.ts";
+import type { ILayerService } from "../layers/layer-service.ts";
 import type { IPlanService } from "../plan/plan-service.ts";
-import { LAYOUT_DRIVE, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
+import { LAYER_SERVICE, LAYOUT_DRIVE, LAYOUT_WORKER, PLAN_SERVICE } from "../tokens.ts";
 import { importUsersBricks, startAimedEditor } from "./aimed-editor.test-support.ts";
 import { chosen } from "./editor-choice.test-support.ts";
 import { Editor } from "./editor.ts";
@@ -78,6 +79,7 @@ export class Builder {
   private holding = false;
   private started: Editor | null = null;
   private planService: IPlanService | null = null;
+  private layerService: ILayerService | null = null;
 
   static async start(parts: Parts): Promise<Builder> {
     const builder = new Builder(parts);
@@ -95,6 +97,11 @@ export class Builder {
   get plan(): IPlanService {
     if (this.planService === null) throw new Error("the editor hasn't started");
     return this.planService;
+  }
+
+  get layers(): ILayerService {
+    if (this.layerService === null) throw new Error("the editor hasn't started");
+    return this.layerService;
   }
 
   private async open(): Promise<void> {
@@ -122,6 +129,7 @@ export class Builder {
     if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
     this.started = editor;
     this.planService = container.get(PLAN_SERVICE);
+    this.layerService = container.get(LAYER_SERVICE);
     if (this.parts.table) this.plan.drawTable(this.parts.table);
     const { view } = this;
     Object.assign(backend, {
@@ -396,6 +404,13 @@ export class Builder {
           `${ref} at ${position.join(",")} up ${yPlates} heading ${heading}`,
       ),
     ].toSorted();
+  }
+
+  layersInUse(): string[] {
+    const { placements } = this.editor.dump();
+    return placements.layer.map(
+      (layer, k) => `${placements.x[k]} on ${this.layers.table().layer(layer)?.name}`,
+    );
   }
 
   private held(): { readonly item: string; readonly turn: number } | null {

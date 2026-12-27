@@ -349,6 +349,35 @@ it.each([
   TEST_TIMEOUT_MS,
 );
 
+it.each([
+  ["bricks", PLAIN],
+  ["my suitcases", OWN],
+])(
+  "puts %s on the layer each click was made on, though I pick other layers before they're placed",
+  async (_name, parts) => {
+    const builder = await builderWith(parts);
+    const { layers } = builder;
+    const base = layers.activeLayer();
+    const upper = layers.create("Upper", "parts");
+    const locked = layers.create("Locked", "parts");
+    if (!upper.ok || !locked.ok) throw new Error("the layers weren't made");
+    layers.setLocked(locked.value, true);
+    layers.setActiveLayer(base);
+    builder.act(pick(0));
+    await builder.settled();
+    builder.hold();
+    builder.act(clickAt(0));
+    layers.setActiveLayer(upper.value);
+    builder.act(clickAt(320));
+    layers.setActiveLayer(locked.value);
+    builder.act(clickAt(640));
+    await builder.give();
+
+    expect(builder.layersInUse().toSorted()).toEqual(["0 on Parts", "320 on Upper"]);
+  },
+  TEST_TIMEOUT_MS,
+);
+
 it(
   "leaves no gap in a row like the axle in a hole of the world I reopened",
   async () => {
