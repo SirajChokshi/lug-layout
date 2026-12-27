@@ -3150,10 +3150,12 @@ export class LayoutLink {
       for (let k = 0; k < answerCount; k++) stored[answerAt + k] = words[cursor + 1 + k] ?? 0;
       cursor += 1 + answerCount;
       this.hoverArenaCount = answerAt + answerCount;
+      const errors = reply.errors;
+      const error = errors !== null && a < errors.length ? errors[a] : null;
       const lane = CONNECTOR_ASKS.has(op) ? this.connectorEpoch : generation;
       const laneB = STATELESS_ASKS.has(op) || CONNECTOR_ASKS.has(op) ? NO_LANE : generationB;
       if (op === LAYOUT_ASK.aim) {
-        this.keepHoverAim(lane, laneB, argsAt, argCount, answerAt, answerCount, reply.error);
+        this.keepHoverAim(lane, laneB, argsAt, argCount, answerAt, answerCount, error);
         continue;
       }
       const current = lane === this.generationOf(op) && laneB === this.generationBOf(op);
@@ -3163,7 +3165,7 @@ export class LayoutLink {
       const slot =
         this.find(op, lane, laneB, hash, args, argCount) ??
         this.claim(op, lane, laneB, hash, args, argCount);
-      this.keep(slot, this.hoverArgsView(answerAt, answerCount), answerCount, reply.error);
+      this.keep(slot, this.hoverArgsView(answerAt, answerCount), answerCount, error);
     }
     const lifted = words[HOVER_REPLY.lifted] ?? 0;
     if (!followUp) {

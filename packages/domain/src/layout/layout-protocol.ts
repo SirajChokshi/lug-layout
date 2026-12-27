@@ -799,7 +799,7 @@ export interface Hovered {
   readonly count: number;
   readonly firstShape: number;
   readonly shapes: ShapeDefinitions | null;
-  readonly error: unknown;
+  readonly errors: ReadonlyArray<unknown> | null;
 }
 
 export type EngineCall =

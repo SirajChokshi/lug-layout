@@ -861,7 +861,7 @@ export class LayoutSession {
   private hoverBase: Float64Array = new Float64Array(0);
   private hoverAnswers = 0;
   private lastAnswerAt = 0;
-  private hoverError: unknown = null;
+  private hoverErrors: unknown[] | null = null;
   private readonly hoverArgs = new LayoutWords();
   private readonly hoverChoice = placementChoice();
   private readonly hoverTurn = placementChoice();
@@ -1536,11 +1536,18 @@ export class LayoutSession {
     this.lastAnswerAt = collected.count;
     collected.copy(this.words.words, 0, this.words.count);
     this.lastAnswerCount = this.words.count;
+    this.lastAnswerError = error;
+    if (error !== null) {
+      const errors = this.hoverErrors ?? [];
+      while (errors.length < this.hoverAnswers) errors.push(null);
+      errors[this.hoverAnswers] = error;
+      this.hoverErrors = errors;
+    }
     this.hoverAnswers++;
-    if (error !== null && this.hoverError === null) this.hoverError = error;
   }
 
   private lastAnswerCount = 0;
+  private lastAnswerError: unknown = null;
 
   private withdrawLaid(pieces: ReadonlySet<number>): number {
     if (pieces.size === 0) return 0;
@@ -2148,7 +2155,7 @@ export class LayoutSession {
     const collected = this.hoverReply.reset();
     collected.copy(HOVER_HEADER, 0, HOVER_REPLY.header);
     this.hoverAnswers = 0;
-    this.hoverError = null;
+    this.hoverErrors = null;
     if (this.hoverBase.length < args.length) this.hoverBase = new Float64Array(args.length);
     this.hoverBase.set(args);
     const announced = this.announced;
@@ -2325,6 +2332,7 @@ export class LayoutSession {
     this.hoverReply.reset();
     this.hoverReply.copy(HOVER_HEADER, 0, HOVER_REPLY.header);
     this.hoverAnswers = 0;
+    this.hoverErrors = null;
     this.liftedOwners.length = 0;
     this.collected = this.hoverReply;
     try {
@@ -2405,8 +2413,8 @@ export class LayoutSession {
     hovered.count = reply.count;
     hovered.firstShape = firstShape;
     hovered.shapes = shapes;
-    hovered.error = this.hoverError;
-    this.hoverError = null;
+    hovered.errors = this.hoverErrors;
+    this.hoverErrors = null;
     const transfer = this.replyTransfer;
     transfer[0] = words.buffer;
     this.reply(hovered, this.transferring ? transfer : NO_TRANSFER);
@@ -2419,7 +2427,7 @@ export class LayoutSession {
     count: number;
     firstShape: number;
     shapes: ShapeDefinitions | null;
-    error: unknown;
+    errors: unknown[] | null;
   } = {
     kind: "hovered",
     generation: 0,
@@ -2427,7 +2435,7 @@ export class LayoutSession {
     count: 0,
     firstShape: 0,
     shapes: null,
-    error: null,
+    errors: null,
   };
 
   private readonly recycled: { readonly kind: "recycle"; words: Float64Array } = {
@@ -2565,6 +2573,7 @@ export class LayoutSession {
       this.drive(this.now() + HEARTBEAT_MS);
     }
     if (!collected) return;
+    const aimError = this.lastAnswerError;
     const settledNow = collected.words[this.lastAnswerAt] === 1;
     if (!(key === args && settledNow)) {
       const walked = settledNow ? this.lastCollected() : this.walkWords.words;
@@ -2574,10 +2583,10 @@ export class LayoutSession {
       for (let k = 1; k < walkedCount; k++) words.push(walked[k] ?? 0);
       collected.count = start;
       this.hoverAnswers--;
-      this.collect(collected, LAYOUT_ASK.aim, key, count, null);
+      this.collect(collected, LAYOUT_ASK.aim, key, count, aimError);
     }
     const answer = this.lastCollected();
-    if (!this.crashed && this.hoverError === null && answer[0] === 1) {
+    if (!this.crashed && aimError === null && answer[0] === 1) {
       this.rememberHover(cacheKey, answer, this.lastAnswerCount);
     }
     this.cursor.over(answer);
