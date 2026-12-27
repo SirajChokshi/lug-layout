@@ -64,6 +64,7 @@ import {
   type LayoutReply,
   type LayoutRequest,
   type ModelConnectors,
+  type LatticePose,
   type PackedSlanted,
   type ModelDefinition,
   type NetworkMember,
@@ -2516,6 +2517,54 @@ export class LayoutLink {
       if (k < out.length) out[k] = word;
     }
     return seated;
+  }
+
+  raySeats(
+    held: ModelConnectors,
+    rot: number,
+    targets: ReadonlyArray<ModelConnectors | undefined>,
+    poses: ReadonlyArray<LatticePose | undefined>,
+    count: number,
+    ray: Float64Array,
+    frontDepth: Float64Array,
+    reach: number,
+    tableYPlates: number,
+    skippedShapes: ArrayLike<number> | null,
+    out: { values: Float64Array },
+  ): number {
+    const words = this.request();
+    words.push(this.modelId(held));
+    words.push(rot);
+    words.copy(ray, 0, 6);
+    words.copy(frontDepth, 0, 1);
+    words.push(reach);
+    words.push(tableYPlates);
+    if (skippedShapes === null) {
+      words.push(-1);
+    } else {
+      let skipped = 0;
+      for (let k = 0; k < skippedShapes.length; k++) if (skippedShapes[k] === 1) skipped++;
+      words.push(skipped);
+      for (let k = 0; k < skippedShapes.length; k++) {
+        if (skippedShapes[k] === 1) words.push(k);
+      }
+    }
+    words.push(count);
+    for (let k = 0; k < count; k++) {
+      const target = targets[k];
+      const pose = poses[k];
+      if (!target || !pose) throw new RangeError("a connector seat target is missing");
+      words.push(this.modelId(target));
+      words.push(pose.x);
+      words.push(pose.z);
+      words.push(pose.yPlates);
+      words.push(pose.rot);
+    }
+    const answer = this.ask(LAYOUT_ASK.raySeats);
+    const length = answer.next();
+    if (out.values.length < length) out.values = new Float64Array(length);
+    for (let k = 0; k < length; k++) out.values[k] = answer.next();
+    return length;
   }
 
   unseatableWarm(held: KernelConnectorModel): void {

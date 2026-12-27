@@ -75,6 +75,10 @@ struct ArticulationInput {
 }
 
 impl Models {
+    pub(crate) fn ray_mating(&self) -> (&[brick_connect::SnapShape], &[bool]) {
+        (&self.mate_shapes, &self.unmodelled)
+    }
+
     pub(crate) fn remember_table(
         &mut self,
         table: brick_layout::model_connectors::ModelTable,

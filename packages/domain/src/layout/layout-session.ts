@@ -83,6 +83,7 @@ import {
   KernelShapesTable,
   SETTLED_AT_ONCE,
   type BodyFacts,
+  modelFaces,
   modelMatrices,
   placementChoice,
   type WorldBody,
@@ -933,6 +934,7 @@ export class LayoutSession {
   private readonly seatAnswer = new Int32Array(NETWORK_SEAT_WORDS);
   private readonly boxSeatRay = new Float64Array(6);
   private readonly boxSeatAnswer = new Int32Array(BOX_SEAT_ANSWER_WORDS);
+  private readonly raySeatHeader = new Float64Array(12);
   private readonly mainShapeView = new KernelShapesTable();
   private readonly clearances = new Map<number, number>();
   private readonly kits = new Map<number, number>();
@@ -2035,6 +2037,42 @@ export class LayoutSession {
         const answer = this.boxSeatAnswer;
         const seated = this.search.boxSeat(this.model(model), rot, ray, reach, answer);
         words.push(seated ? 1 : 0);
+        words.push(answer.length);
+        for (let k = 0; k < answer.length; k++) words.push(answer[k] ?? 0);
+        return;
+      }
+      case LAYOUT_ASK.raySeats: {
+        const start = cursor.at;
+        cursor.copyInto(this.raySeatHeader, 12);
+        const skipCount = Math.max(0, this.raySeatHeader[11] ?? 0);
+        for (let k = 0; k < skipCount; k++) cursor.next();
+        const targetCount = cursor.next();
+        const length = 13 + skipCount + targetCount * 5;
+        const staged = new Float64Array(length);
+        cursor.at = start;
+        cursor.copyInto(staged, length);
+        const identity = this.workerShapeOf.every((worker, main) => worker === main);
+        const answer = this.kernel.raySeats(
+          staged,
+          (id) => {
+            const model = modelFaces(this.model(id));
+            const data = new Float64Array(2 + model.count * 6);
+            data[0] = id;
+            data[1] = model.count;
+            for (let k = 0; k < model.count; k++) {
+              const at = 2 + k * 6;
+              const shape = model.shape[k] ?? 0;
+              data[at] = model.origin[k * 3] ?? 0;
+              data[at + 1] = model.origin[k * 3 + 1] ?? 0;
+              data[at + 2] = model.origin[k * 3 + 2] ?? 0;
+              data[at + 3] = identity ? shape : this.workerShapeOf.indexOf(shape);
+              data[at + 4] = model.gender[k] ?? 0;
+              data[at + 5] = model.axis[k] ?? -1;
+            }
+            return data;
+          },
+          this.mainShapes(),
+        );
         words.push(answer.length);
         for (let k = 0; k < answer.length; k++) words.push(answer[k] ?? 0);
         return;

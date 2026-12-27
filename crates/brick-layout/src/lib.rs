@@ -24,6 +24,7 @@ pub mod placed;
 pub mod plugin;
 pub mod pose;
 pub mod probes;
+pub mod ray_seats;
 pub mod rect_fit;
 pub mod rest;
 pub mod shapes;

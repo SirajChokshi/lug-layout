@@ -603,7 +603,7 @@ function columnsOf(model: WorldModel): WorldModel {
     : model;
 }
 
-function facesOf(faces: FaceColumns): FaceColumns {
+export function modelFaces(faces: FaceColumns): FaceColumns {
   const packed = packedModels.get(faces);
   return packed ? unpackColumns(packed.columns, packed.model.staged) : faces;
 }
@@ -971,7 +971,7 @@ export class KernelSearchWorld {
     const shared = sharedShapes.get(kernel) ?? new KernelShapesTable();
     sharedShapes.set(kernel, shared);
     this.shapes = shared;
-    this.holes = new KernelHoleWorld(kernel, facesOf);
+    this.holes = new KernelHoleWorld(kernel, modelFaces);
     this.holes.mirror(this.shapes);
     this.network = new KernelWorldNetwork(kernel);
     this.solverHandle = kernel.solverNew(SOLVER_FAMILIES);

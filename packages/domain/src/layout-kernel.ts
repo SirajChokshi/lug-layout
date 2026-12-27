@@ -54,7 +54,7 @@ export function boxSeatOf<M>(
   );
 }
 
-export const LAYOUT_PROTOCOL = 100;
+export const LAYOUT_PROTOCOL = 150;
 const UNDECIDED_COVER = -1;
 export const UNKNOWN_COVER_SET = -186;
 export const COVER_LOAD_SEAMS = 10;
@@ -5981,6 +5981,38 @@ export class LayoutKernel {
   private slantedJointCount = 0;
   private readonly slantedSettleOut = new Float64Array(SLANTED_SETTLE_FLOATS);
   private readonly slantedSeatOut = new Float64Array(SLANTED_SEAT_FLOATS);
+
+  raySeats(
+    staged: Float64Array,
+    load: (id: number) => Float64Array,
+    shapes: KernelShapes,
+  ): Float64Array {
+    this.mateShapes(shapes);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const at =
+        (this.exports.brr_layout_floats(staged.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+      this.memoryFloats().set(staged, at);
+      const status = this.exports.brr_layout_ray_seats(0);
+      if (status >= 0) {
+        const length = status * 11;
+        return length === 0 ? new Float64Array(0) : this.slantedFloats(length).slice(0, length);
+      }
+      if (status > -1000 || attempt === 2) {
+        if (status <= -1000) break;
+        this.volumes(status);
+        break;
+      }
+      const missing = this.slantedFloats(-1000 - status).slice(0, -1000 - status);
+      for (const id of missing) {
+        const model = load(id);
+        const start =
+          (this.exports.brr_layout_floats(model.length) >>> 0) / Float64Array.BYTES_PER_ELEMENT;
+        this.memoryFloats().set(model, start);
+        this.volumes(this.exports.brr_layout_ray_seats(1));
+      }
+    }
+    throw new RangeError("the layout module refused a connector seat query");
+  }
 
   slantedSettle(staged: Float64Array): Float64Array {
     this.slantedFloats(staged.length).set(staged);
