@@ -35,32 +35,7 @@ const EDGES = ZETA16_ORDER;
 const BOX_SIZES: ReadonlyArray<number> = [8, 16, 32, 64, 128, 256];
 const PAIR_FILL_PIECES = 4;
 
-interface Arc {
-  readonly edges: Uint8Array;
-  readonly vertices: Uint8Array;
-}
-
-function arcs(): ReadonlyArray<Arc> {
-  const list: Arc[] = [];
-  const add = (start: number, length: number): void => {
-    const edges = new Uint8Array(EDGES);
-    const vertices = new Uint8Array(EDGES);
-    for (let i = 0; i < length; i++) {
-      edges[(start + i) % EDGES] = 1;
-      vertices[(start + i) % EDGES] = 1;
-      vertices[(start + i + 1) % EDGES] = 1;
-    }
-    list.push({ edges, vertices });
-  };
-  for (let start = 0; start < EDGES; start++) {
-    for (let length = 1; length < EDGES; length++) add(start, length);
-  }
-  add(0, EDGES);
-  return list;
-}
-
-const ARCS = arcs();
-const ARC_COUNT = ARCS.length;
+const ARC_COUNT = EDGES * (EDGES - 1) + 1;
 const ARC_EDGE_MASKS = new Uint16Array(ARC_COUNT);
 const ARC_VERTEX_MASKS = new Uint16Array(ARC_COUNT);
 const ARC_PAIR_FILL_MASKS = new Uint8Array(ARC_COUNT);
@@ -68,21 +43,19 @@ const PAIR_FILL_BITS = (1 << BASIS) - 1;
 const NO_FILL = -1;
 const NO_PATTERN = -1;
 
-ARCS.forEach((arc, a) => {
+for (let a = 0; a < ARC_COUNT; a++) {
+  const start = a === ARC_COUNT - 1 ? 0 : Math.floor(a / (EDGES - 1));
+  const length = a === ARC_COUNT - 1 ? EDGES : (a % (EDGES - 1)) + 1;
   let edgeMask = 0;
   let vertexMask = 0;
-  for (let h = 0; h < EDGES; h++) {
-    if (arc.edges[h]) edgeMask |= 1 << h;
-    if (arc.vertices[h]) vertexMask |= 1 << h;
-  }
-  let pairFillMask = 0;
-  for (let j = 0; j < BASIS; j++) {
-    if (arc.edges[j] && arc.edges[j + BASIS]) pairFillMask |= 1 << j;
+  for (let i = 0; i < length; i++) {
+    edgeMask |= 1 << ((start + i) % EDGES);
+    vertexMask |= (1 << ((start + i) % EDGES)) | (1 << ((start + i + 1) % EDGES));
   }
   ARC_EDGE_MASKS[a] = edgeMask;
   ARC_VERTEX_MASKS[a] = vertexMask;
-  ARC_PAIR_FILL_MASKS[a] = pairFillMask;
-});
+  ARC_PAIR_FILL_MASKS[a] = edgeMask & (edgeMask >>> BASIS) & PAIR_FILL_BITS;
+}
 
 const MAX_DOMAIN = (BOX_SIZES.at(-1) ?? 0) + 1;
 const crossingStraights = new Int32Array(EDGES);
@@ -535,6 +508,21 @@ function algebraicClosure(
   return { result, fewestPieces, withinTurns };
 }
 
+const KEPT_CLOSURES = 512;
+const keptClosures = new WeakMap<DrawingKit, Map<string, Algebraic>>();
+
+function keptClosure(kit: DrawingKit, start: Pose16, goal: Pose16, budget: SearchBudget) {
+  let kept = keptClosures.get(kit);
+  if (!kept) keptClosures.set(kit, (kept = new Map()));
+  const key = `${start.heading}:${start.position.join()}>${goal.heading}:${goal.position.join()}/${budget.tablePairs}/${budget.curveCandidates}`;
+  const known = kept.get(key);
+  if (known) return known;
+  const solved = algebraicClosure(kit, start, goal, budget);
+  if (kept.size >= KEPT_CLOSURES) kept.clear();
+  kept.set(key, solved);
+  return solved;
+}
+
 export function solveClosure(
   kit: DrawingKit,
   start: Pose16,
@@ -581,7 +569,7 @@ export function beginClosure(
   site: ClosureSite,
   clear: ResumableClearClosure,
 ): ClosureJob {
-  const { result, fewestPieces, withinTurns } = algebraicClosure(kit, start, goal, budget);
+  const { result, fewestPieces, withinTurns } = keptClosure(kit, start, goal, budget);
   if (result.kind === "impossible") return answered(result);
   return clear.begin(kit, start, goal, site, {
     run: result.kind === "exact" ? result.run : null,

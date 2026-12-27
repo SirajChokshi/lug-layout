@@ -56,6 +56,7 @@ import {
   type KernelRiding,
   type KernelPose,
   type RoadCall,
+  type SharedOutline,
   type CellVolumes,
   type LayoutAskOp,
   type LayoutEditOp,
@@ -82,6 +83,7 @@ import { inject, injectable } from "inversify";
 import { EngineModuleUnreachable, type IEngineModules } from "../engine/engine-modules.ts";
 import { ENGINE_MODULES, LAYOUT_DRIVE, LAYOUT_WORKER, SNAP_SHAPES } from "../tokens.ts";
 import { LayoutCoverage } from "./layout-coverage.ts";
+import { SentOutlines, sameOutline } from "./sent-outlines.ts";
 
 function journaled(request: LayoutRequest): boolean {
   switch (request.kind) {
@@ -580,6 +582,7 @@ const NO_BUDGET = -1;
 const HOVER_PLAN_WORDS = 10;
 const SILENT_WORKER_MS = 15_000;
 const BATCH_WORDS = 256;
+const MOST_QUEUED_WORDS = 16_384;
 const MAX_SPARE_BATCHES = 32;
 const NO_HOVER = new Float64Array(0);
 const NO_TRANSFERS: Transferable[] = [];
@@ -629,6 +632,10 @@ const STATELESS_ASKS: ReadonlySet<number> = new Set([
   LAYOUT_ASK.networkAmong,
   LAYOUT_ASK.trackFitMiss,
   LAYOUT_ASK.solidsCross,
+]);
+const UNJOURNALED_EDITS: ReadonlySet<number> = new Set([
+  LAYOUT_EDIT.cancelWalk,
+  LAYOUT_EDIT.trackEngine,
 ]);
 const CONNECTOR_ASKS: ReadonlySet<number> = new Set([
   LAYOUT_ASK.snap,
@@ -1302,6 +1309,9 @@ export class LayoutLink {
 
   private restart(module: WebAssembly.Module, reason: string): void {
     this.recovering = true;
+    if (this.editsQueued) this.rememberBatch(this.batchWords.words, this.batchWords.count);
+    this.editsQueued = false;
+    this.batchWords.reset();
     this.current = { state: "loading" };
     this.settleStart = (reply) => {
       this.recovering = false;
@@ -1480,6 +1490,7 @@ export class LayoutLink {
         return;
       case "closureStep":
         this.owedReplies--;
+        this.closureStepped = true;
         this.closureListener?.(reply);
         this.arrive();
         return;
@@ -1490,6 +1501,15 @@ export class LayoutLink {
         this.arrive();
         return;
       case "clearance":
+        if (reply.more) {
+          this.envelopeListener?.(reply);
+          return;
+        }
+        this.owedEnvelopes.delete(reply.job);
+        if (!this.backgroundJobs.delete(reply.job)) this.owedReplies--;
+        this.envelopeListener?.(reply);
+        this.arrive();
+        return;
       case "outline":
       case "passing":
         this.owedEnvelopes.delete(reply.job);
@@ -1668,6 +1688,12 @@ export class LayoutLink {
     }
   }
 
+  flushFull(): void {
+    if (this.batchWords.count < MOST_QUEUED_WORDS) return;
+    if (this.recovering) this.holdBatch();
+    else this.flush();
+  }
+
   private sendBatch(endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>): void {
     if (this.heldPosts.length > 0) {
       const held = this.heldPosts.splice(0);
@@ -1718,9 +1744,7 @@ export class LayoutLink {
       const asking = words[at] === LAYOUT_BATCH.ask ? 1 : 0;
       const head = 3 + asking;
       const length = (head + (words[at + head - 1] ?? 0)) | 0;
-      const edit = words[at + 1];
-      const lasts = edit !== LAYOUT_EDIT.cancelWalk && edit !== LAYOUT_EDIT.trackEngine;
-      if (asking === 0 && lasts) {
+      if (asking === 0 && !UNJOURNALED_EDITS.has(words[at + 1] ?? 0)) {
         for (let k = 0; k < length; k++) kept[to++] = words[at + k] ?? 0;
       }
       at += length;
@@ -1846,12 +1870,18 @@ export class LayoutLink {
         }
         return;
       case "envelopes":
-        if (
-          request.call.op === "check" ||
-          request.call.op === "outline" ||
-          request.call.op === "passing"
-        ) {
-          this.owedEnvelopes.set(request.call.job, structuredClone(request));
+        const envelope = request.call;
+        if (envelope.op === "check" || envelope.op === "outline" || envelope.op === "passing") {
+          this.owedEnvelopes.set(envelope.job, structuredClone(request));
+        } else if (envelope.op === "dropGuideway" || envelope.op === "dropEnvelope") {
+          const made = envelope.op === "dropGuideway" ? "guideway" : "envelope";
+          const at = this.journal.findIndex(
+            (kept) =>
+              kept.kind === "envelopes" &&
+              kept.call.op === made &&
+              kept.call.handle === envelope.handle,
+          );
+          if (at >= 0) this.journal.splice(at, 1);
         } else {
           this.journal.push(structuredClone(request));
         }
@@ -2226,6 +2256,7 @@ export class LayoutLink {
     endpoint: RpcEndpoint<LayoutRequest | LayoutWorkerStart, LayoutReply>,
     request: LayoutRequest,
   ): void {
+    if (this.holding && this.editsQueued) this.flush();
     if (
       !this.recovering &&
       !this.holding &&
@@ -2263,6 +2294,14 @@ export class LayoutLink {
   }
 
   private readonly heldPosts: LayoutRequest[] = [];
+
+  private closureStepped = false;
+
+  takeClosureStepped(): boolean {
+    const stepped = this.closureStepped;
+    this.closureStepped = false;
+    return stepped;
+  }
 
   onClosureStep(listener: (step: ClosureStepped) => void): void {
     this.closureListener = listener;
@@ -2313,6 +2352,10 @@ export class LayoutLink {
   private editorEdit(call: EngineCall): void {
     this.editorEpoch++;
     this.engine(call);
+  }
+
+  get editorVersion(): number {
+    return this.editorEpoch;
   }
 
   private editorKey(key: string): string {
@@ -3754,20 +3797,13 @@ interface ClearanceTransition {
   readonly after: number;
 }
 
-function sameOutline(a: Float64Array, b: Float64Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let k = 0; k < a.length; k++) {
-    if (!Object.is(a[k], b[k])) return false;
-  }
-  return true;
-}
-
 export class LayoutTrackEngine {
   private nextId = 1;
   private revision = 0;
   private epoch = -1;
   private readonly kits = new Map<number, Arg<"trackKitNew", 0>>();
-  private readonly clearances = new Map<number, Float64Array[]>();
+  private readonly outlines = new SentOutlines();
+  private askedBelow = 0;
   private readonly seamKits = new Map<number, Arg<"trackSeamKitNew", 1>>();
   private seams: Arg<"trackSeamsSet", 0> | null = null;
   private outerLoop: Arg<"trackOuterLoop", 0> | null = null;
@@ -3805,7 +3841,10 @@ export class LayoutTrackEngine {
     if (this.epoch === this.link.restarts) return;
     const fresh = this.epoch === -1;
     this.epoch = this.link.restarts;
-    if (fresh) return;
+    if (!fresh) this.sendAll();
+  }
+
+  private sendAll(): void {
     this.send(TRACK_ENGINE.reset);
     this.sent();
     for (const [id, kit] of this.kits) {
@@ -3814,15 +3853,13 @@ export class LayoutTrackEngine {
       writeValue(words, kit);
       this.sent();
     }
-    for (const [id, outlines] of this.clearances) {
+    const told = new Set<SharedOutline>();
+    for (const [id, { length }] of this.outlines.lists.all) {
       this.send(TRACK_ENGINE.clearanceNew).push(id);
       this.sent();
-      for (const outline of outlines) {
-        const words = this.send(TRACK_ENGINE.clearanceAdd);
-        words.push(id);
-        writeValue(words, outline);
-        this.sent();
-      }
+      this.sendOutlines(id, length, (words, index) => {
+        this.outlines.writeAgain(words, id, index, told);
+      });
     }
     for (const [id, frames] of this.seamKits) {
       const words = this.send(TRACK_ENGINE.seamKitNew);
@@ -3868,7 +3905,7 @@ export class LayoutTrackEngine {
 
   private sendEdit(): void {
     this.link.edit(LAYOUT_EDIT.trackEngine);
-    this.link.flush();
+    this.link.flushFull();
   }
 
   private scene = 0;
@@ -3912,15 +3949,34 @@ export class LayoutTrackEngine {
     this.setScene(this.scene);
   }
 
-  private sentClearanceAppend(id: number, outline: Float64Array): void {
-    this.sendEdit();
-    const outlines = this.clearances.get(id);
-    if (!outlines) {
-      this.forgetClearanceVersions();
-      this.newScene();
-      return;
+  private sendOutlines(
+    id: number,
+    count: number,
+    write: (words: LayoutWords, index: number) => void,
+  ): void {
+    for (let index = 0; index < count;) {
+      const words = this.send(TRACK_ENGINE.clearanceAdd);
+      words.push(id);
+      const countAt = words.count;
+      words.push(0);
+      const first = index;
+      while (index < count && words.count < MOST_QUEUED_WORDS) write(words, index++);
+      words.words[countAt] = index - first;
+      this.sendEdit();
     }
-    const index = outlines.length - 1;
+  }
+
+  private sentOutlines(id: number, added: number): void {
+    if (added > 0) this.clearanceChanged(id);
+    if (id >= this.askedBelow) return;
+    const outlines = this.outlines.lists.of(id);
+    for (let index = outlines.length - added; index < outlines.length; index++) {
+      const outline = outlines[index];
+      if (outline) this.followAppend(id, index, outline.points);
+    }
+  }
+
+  private followAppend(id: number, index: number, outline: Float64Array): void {
     let transitions = this.clearanceTransitions.get(this.scene);
     if (transitions) {
       for (let k = 0; k < transitions.length; k++) {
@@ -3976,12 +4032,21 @@ export class LayoutTrackEngine {
     return this.send(op);
   }
 
-  currentRevision(): number {
+  private readonly clearanceVersions = new Map<number, number>();
+  private lastClearanceVersion = 0;
+
+  clearanceVersion(id: number): number {
+    this.askedBelow = this.nextId;
     this.sync();
-    return this.revision;
+    return this.clearanceVersions.get(id) ?? 0;
+  }
+
+  private clearanceChanged(id: number): void {
+    this.clearanceVersions.set(id, ++this.lastClearanceVersion);
   }
 
   private begin(op: number): LayoutWords {
+    this.askedBelow = this.nextId;
     this.sync();
     const words = this.link.request();
     words.push(op);
@@ -4059,11 +4124,16 @@ export class LayoutTrackEngine {
   }
 
   clearanceCount(id: number): number {
-    return this.clearances.get(id)?.length ?? 0;
+    return this.outlines.lists.count(id);
   }
 
   clearanceAdd(id: number, outlines: ReadonlyArray<Float64Array>): number {
-    for (const outline of outlines) this.trackClearanceAppend(id, outline);
+    this.sync();
+    this.sendOutlines(id, outlines.length, (words, index) => {
+      const outline = outlines[index];
+      if (outline) this.outlines.write(words, id, outline);
+    });
+    this.sentOutlines(id, outlines.length);
     return this.clearanceCount(id);
   }
 
@@ -4089,37 +4159,34 @@ export class LayoutTrackEngine {
 
   clearanceNew(): number {
     const id = this.nextId++;
-    this.clearances.set(id, []);
     this.mutate(TRACK_ENGINE.clearanceNew).push(id);
-    this.sent();
+    this.sendEdit();
+    this.outlines.lists.open(id);
     return id;
   }
 
   clearanceDrop(id: number): void {
-    if (!this.clearances.delete(id)) return;
+    if (!this.outlines.lists.drop(id)) return;
+    this.clearanceVersions.delete(id);
     if (this.link.status.state === "failed") return;
     this.mutate(TRACK_ENGINE.clearanceDrop).push(id);
-    this.sent();
+    this.sendEdit();
   }
 
   clearanceTruncate(id: number, count: number): number {
-    const outlines = this.clearances.get(id);
-    const removed = outlines && count < outlines.length ? outlines.length - count : 0;
-    if (outlines && count < outlines.length) outlines.length = count;
+    const removed = this.clearanceCount(id) - count;
+    if (removed <= 0) return this.clearanceCount(id);
+    this.outlines.lists.truncate(id, count);
+    this.clearanceChanged(id);
     const words = this.mutate(TRACK_ENGINE.clearanceTruncate);
     words.push(id);
     words.push(count);
     this.sentClearanceTruncate(id, count, removed);
-    return outlines?.length ?? 0;
+    return count;
   }
 
   trackClearanceAppend(id: number, outline: Float64Array): void {
-    const copy = outline.slice();
-    this.clearances.get(id)?.push(copy);
-    const words = this.mutate(TRACK_ENGINE.clearanceAdd);
-    words.push(id);
-    writeValue(words, copy);
-    this.sentClearanceAppend(id, copy);
+    this.clearanceAdd(id, [outline]);
   }
 
   trackSeamKitNew(kit: number, frames: Arg<"trackSeamKitNew", 1>): number {
@@ -4464,6 +4531,7 @@ export class LayoutTrackEngine {
     floats: Float64Array,
     floatCount: number,
   ): number {
+    this.askedBelow = this.nextId;
     const kept =
       op === TRACK_DRAG_RAMP_KIT || op === TRACK_DRAG_RAMP_BAND || op === TRACK_DRAG_RAMP_DRAG;
     const call: RampCall = kept
@@ -4780,6 +4848,7 @@ export class LayoutTrackEngine {
     floatCount: number,
   ): number {
     if (this.blockerBatching) {
+      this.askedBelow = this.nextId;
       return this.batchedBlocker(
         clearance,
         joinedIn,
