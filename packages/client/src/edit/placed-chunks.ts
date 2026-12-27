@@ -1851,6 +1851,7 @@ export class PlacedChunks {
   }
 
   upperPartsHidden(): number {
+    if (this.viewHiddenEntries.size === 0) return 0;
     let count = 0;
     for (const entry of this.viewHiddenEntries) {
       if (this.live.has(entry) && entry.viewHidden) count++;

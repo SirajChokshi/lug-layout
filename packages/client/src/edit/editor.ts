@@ -6465,6 +6465,17 @@ export class Editor implements IEditor, IEditedWorld {
     return state.mode === "select" && state.gesture === null && !this.playView;
   }
 
+  private visibleHoverBoxes(
+    whole: ReadonlyArray<SelectionMember>,
+    boxes: ReadonlyArray<WorldBox>,
+  ): ReadonlyArray<WorldBox> {
+    if (boxes.length !== whole.length) return boxes;
+    return boxes.map((box, i) => {
+      const hovered = whole[i];
+      return hovered?.kind === "model" ? this.placed.visibleBox(hovered.model, box) : box;
+    });
+  }
+
   private showHoverPick(): void {
     const hit = this.hoverHit;
     if (!this.picksOnHover(this.state) || !this.pickOnRay(this.ray, hit)) hit.clear();
@@ -6477,12 +6488,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.hoveredMember = member;
     const hoverBoxes = boxesOf(whole, this.views);
     this.backend.setHoverBoxes(
-      this.placed.upperPartsHidden() === 0 || hoverBoxes.length !== whole.length
-        ? hoverBoxes
-        : hoverBoxes.map((box, i) => {
-            const hovered = whole[i];
-            return hovered?.kind === "model" ? this.placed.visibleBox(hovered.model, box) : box;
-          }),
+      this.placed.upperPartsHidden() === 0 ? hoverBoxes : this.visibleHoverBoxes(whole, hoverBoxes),
     );
     this.update({ hoverPick: member === null ? null : this.memberItem(member) });
   }
