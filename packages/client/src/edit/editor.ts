@@ -11853,7 +11853,7 @@ export class Editor implements IEditor, IEditedWorld {
               if (pending === id) this.continueHold(id);
               holding = false;
             }
-            if (queued !== null) this.replayWaiting(queued);
+            if (queued !== null) this.failLater(() => this.replayWaiting(queued));
             this.settleQueuedClick();
           });
         },
@@ -16342,7 +16342,7 @@ export class Editor implements IEditor, IEditedWorld {
 
   private replayQueued(queued: QueuedClick): void {
     const run = (): void => {
-      this.replayWaiting(queued);
+      this.failLater(() => this.replayWaiting(queued));
       this.settleQueuedClick();
     };
     if (queued.input) this.actionInputs.set(run, queued.input);
@@ -16356,7 +16356,17 @@ export class Editor implements IEditor, IEditedWorld {
       this.replayClick(queued);
     } catch (error) {
       queued.replaying = isLayoutPending(error);
+      if (!queued.replaying && this.queuedClick === queued) this.queueClick(null);
       throw error;
+    }
+  }
+
+  private failLater(run: () => void): void {
+    try {
+      run();
+    } catch (error) {
+      if (isLayoutPending(error)) throw error;
+      raiseLater(error);
     }
   }
 
@@ -26599,10 +26609,16 @@ export class Editor implements IEditor, IEditedWorld {
             ? NO_PIN_OFFERS
             : this.dropPins({ ...edit, frameModel: pinFrame }, placement);
       } catch (error) {
-        if (!isLayoutPending(error)) throw error;
-        this.queuePreviewRefresh(() => {
-          if (this.queuedGroup === queued) this.replayQueuedGroup();
-        });
+        if (isLayoutPending(error)) {
+          this.queuePreviewRefresh(() => {
+            if (this.queuedGroup === queued) this.replayQueuedGroup();
+          });
+          return;
+        }
+        raiseLater(error);
+        this.releaseDeferredGroup();
+        this.queuedGroup = null;
+        this.settleQueuedClick();
         return;
       }
       if (pins.waiting) {
@@ -26611,23 +26627,25 @@ export class Editor implements IEditor, IEditedWorld {
       }
       this.releaseDeferredGroup();
       this.queuedGroup = null;
-      if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
-        this.withSelectionPinned(() =>
-          this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
-        );
-      } else {
-        this.commitGroup(
-          kind,
-          edit,
-          placement,
-          eventTimeMs,
-          refused,
-          pivot,
-          kitName,
-          leftOut,
-          pinFrame,
-        );
-      }
+      this.failLater(() => {
+        if (queued.warnsOfJoins && (kind === "move" || kind === "rotate")) {
+          this.withSelectionPinned(() =>
+            this.commitSelectionEdit(kind, edit, placement, eventTimeMs, refused, pivot),
+          );
+        } else {
+          this.commitGroup(
+            kind,
+            edit,
+            placement,
+            eventTimeMs,
+            refused,
+            pivot,
+            kitName,
+            leftOut,
+            pinFrame,
+          );
+        }
+      });
     }
     this.settleQueuedClick();
   }
