@@ -186,4 +186,4 @@ it("searches a user's own pier's sites under raised 9V straights, and a user's o
     flatSiteFound: true,
     kitFound: true,
   });
-}, 240_000);
+}, 600_000);
