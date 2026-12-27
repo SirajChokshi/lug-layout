@@ -16582,7 +16582,30 @@ export class Editor implements IEditor, IEditedWorld {
   }
 
   private clickQueued(): boolean {
-    return this.queuedClick !== null || this.queuedGroup !== null || this.queuedFillEnd !== null;
+    return (
+      this.queuedClick !== null ||
+      this.queuedGroup !== null ||
+      this.queuedFillEnd !== null ||
+      this.dropAwaitsPins()
+    );
+  }
+
+  private dropAwaitsPins(): boolean {
+    return this.pinDrop !== null && this.pinDrop !== this.replayDeferredGroup;
+  }
+
+  private dropWhenPinsLoad(run: () => void): void {
+    const input = this.replayingInput ?? this.saveActionInput();
+    const replay = (): void => {
+      this.failLater(run);
+      this.settleQueuedClick();
+    };
+    this.pinDrop = () => {
+      this.pinDrop = null;
+      this.actionInputs.set(replay, input);
+      this.settleEdit(replay);
+    };
+    this.noteLayoutWaiting();
   }
 
   private setQueuedGroup(queued: QueuedGroupCommit | null): void {
@@ -17417,15 +17440,6 @@ export class Editor implements IEditor, IEditedWorld {
     if (active) this.clickHeld(active, eventTimeMs);
   };
 
-  private clickWhenPinsLoad(
-    hit: () => boolean,
-    pick: () => SelectionMember | null,
-    eventTimeMs: number,
-  ): () => void {
-    const input = this.replayingInput ?? this.saveActionInput();
-    return () => this.withActionInput(input, () => this.clickWith(hit, pick, eventTimeMs));
-  }
-
   private clickWith(
     hit: () => boolean,
     pick: () => SelectionMember | null,
@@ -17460,39 +17474,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.clickActive(active, eventTimeMs);
       return;
     }
-    const gesture = this.gesture;
-    if (gesture?.kind === "paste") {
-      if (this.state.readOnly || !hit()) return;
-      this.hovering = true;
-      const refused = gesture.kitName === null ? PASTE_REFUSED : KIT_REFUSED;
-      const aimed = this.aimHeld(gesture);
-      const placement = this.settledGroup(gesture, aimed) ?? aimed;
-      if (placement.refusal && !placement.waits) {
-        this.refuse(
-          placement.refusal,
-          `${refused} ${placement.refusal.reason}`,
-          groupAction("place", gesture.kitName),
-        );
-        return;
-      }
-      const pins = this.dropPins(gesture, placement);
-      if (pins.waiting) {
-        this.pinDrop = this.clickWhenPinsLoad(hit, pick, eventTimeMs);
-        return;
-      }
-      this.pinDrop = null;
-      this.endGesture();
-      this.commitGroup(
-        "place",
-        gesture,
-        placement,
-        eventTimeMs,
-        refused,
-        null,
-        gesture.kitName,
-        droppedLeftOut(gesture, placement),
-        gesture.frameModel,
-      );
+    if (this.gesture?.kind === "paste") {
+      this.clickPaste(hit, eventTimeMs);
       return;
     }
     const picked = pick();
@@ -17506,6 +17489,42 @@ export class Editor implements IEditor, IEditedWorld {
     this.selectionClickOwed = true;
     this.select(picked ? [this.clickedInAssembly(picked)] : []);
     this.selectionClickOwed = false;
+  }
+
+  private clickPaste(hit: () => boolean, eventTimeMs: number): void {
+    const gesture = this.gesture;
+    if (gesture?.kind !== "paste") return;
+    if (this.state.readOnly || !hit()) return;
+    this.hovering = true;
+    const refused = gesture.kitName === null ? PASTE_REFUSED : KIT_REFUSED;
+    const aimed = this.aimHeld(gesture);
+    const placement = this.settledGroup(gesture, aimed) ?? aimed;
+    if (placement.refusal && !placement.waits) {
+      this.refuse(
+        placement.refusal,
+        `${refused} ${placement.refusal.reason}`,
+        groupAction("place", gesture.kitName),
+      );
+      return;
+    }
+    const pins = this.dropPins(gesture, placement);
+    if (pins.waiting) {
+      this.dropWhenPinsLoad(() => this.clickPaste(hit, eventTimeMs));
+      return;
+    }
+    this.pinDrop = null;
+    this.endGesture();
+    this.commitGroup(
+      "place",
+      gesture,
+      placement,
+      eventTimeMs,
+      refused,
+      null,
+      gesture.kitName,
+      droppedLeftOut(gesture, placement),
+      gesture.frameModel,
+    );
   }
 
   private selectionClickOwed = false;
@@ -24945,16 +24964,7 @@ export class Editor implements IEditor, IEditedWorld {
     ) {
       this.keptAim = false;
     }
-    this.settleEdit(() => {
-      const gesture = this.gesture;
-      const shown = this.shownEdits;
-      try {
-        this.dropGesture(ndcX, ndcY, eventTimeMs);
-      } catch (error) {
-        this.keepGestureForRetry(error, gesture, shown);
-        throw error;
-      }
-    });
+    this.settleEdit(() => this.endDrag(ndcX, ndcY, eventTimeMs));
   }
 
   private dropGesture(ndcX: number, ndcY: number, eventTimeMs: number): void {
@@ -24978,7 +24988,7 @@ export class Editor implements IEditor, IEditedWorld {
     const pins =
       placement && !this.state.readOnly ? this.dropPins(gesture, placement) : NO_PIN_OFFERS;
     if (pins.waiting) {
-      this.pinDrop = this.dragEndWhenPinsLoad(ndcX, ndcY, eventTimeMs);
+      this.dropWhenPinsLoad(() => this.endDrag(ndcX, ndcY, eventTimeMs));
       return;
     }
     this.pinDrop = null;
@@ -25000,22 +25010,15 @@ export class Editor implements IEditor, IEditedWorld {
     );
   }
 
-  private dragEndWhenPinsLoad(ndcX: number, ndcY: number, eventTimeMs: number): () => void {
-    const input = this.replayingInput ?? this.saveActionInput();
-    return () => {
-      const run = (): void => {
-        const gesture = this.gesture;
-        const shown = this.shownEdits;
-        try {
-          this.dropGesture(ndcX, ndcY, eventTimeMs);
-        } catch (error) {
-          this.keepGestureForRetry(error, gesture, shown);
-          throw error;
-        }
-      };
-      this.actionInputs.set(run, input);
-      this.settleEdit(run);
-    };
+  private endDrag(ndcX: number, ndcY: number, eventTimeMs: number): void {
+    const gesture = this.gesture;
+    const shown = this.shownEdits;
+    try {
+      this.dropGesture(ndcX, ndcY, eventTimeMs);
+    } catch (error) {
+      this.keepGestureForRetry(error, gesture, shown);
+      throw error;
+    }
   }
 
   private cancelledQueuedDrag = false;
@@ -25055,13 +25058,13 @@ export class Editor implements IEditor, IEditedWorld {
       this.waitsBehindClick(() => this.cancelGestureNow());
       return;
     }
+    if (this.clickQueued()) this.afterQueuedClick.length = 0;
     this.railDragging = false;
     if (this.state.mode === "table" && this.tables?.armedTable) this.armTableType(null);
     if (this.tables?.drawingAisles) this.armAisles(false);
     if (noteToolOf(this.state.mode) !== null) this.notes.cancel();
     if (this.gesture) this.endGesture();
     this.cancelFill();
-    if (this.clickQueued()) this.afterQueuedClick.length = 0;
     this.queueClick(null);
     if (this.queuedGroup !== null) {
       this.setQueuedGroup(null);
@@ -25094,7 +25097,10 @@ export class Editor implements IEditor, IEditedWorld {
 
   private endGesture(): void {
     this.gestureEnds++;
-    this.pinDrop = null;
+    if (this.pinDrop !== null) {
+      this.pinDrop = null;
+      if (this.afterQueuedClick.length > 0) queueMicrotask(() => this.settleQueuedClick());
+    }
     const held = this.gesture?.kind !== "box";
     const cut = this.gesture?.kind === "box" && this.gesture.cut;
     this.gesture = null;

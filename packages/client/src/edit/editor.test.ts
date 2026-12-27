@@ -32446,6 +32446,88 @@ it("a group drop that waits for a laid track's shape replays with the pins its l
   });
 }, 120_000);
 
+it.each([
+  { how: "dragged", next: "pick" },
+  { how: "pasted", next: "pick" },
+  { how: "dragged", next: "delete" },
+  { how: "dragged", next: "turn" },
+] as const)(
+  "a $how group dropped while its pins load lands where it was dropped, and a $next pressed meanwhile comes after it",
+  async ({ how, next }) => {
+    const holder: { held: HeldConnectors | null } = { held: null };
+    const { editor, backend, frame } = await startPinEditor((loader) => {
+      holder.held = new HeldConnectors(loader, []);
+      return holder.held;
+    });
+    const connectors = holder.held;
+    if (!connectors) throw new Error("the editor didn't take the held connector loader");
+    if (!(editor instanceof Editor)) throw new Error("the editor token is bound to another class");
+    const { module, grip } = await groupBesideHoleModule(editor, backend);
+    connectors.hold();
+    const depth = editor.snapshot().history.undoDepth;
+    if (how === "pasted") editor.copySelection();
+    if (how === "pasted") editor.pasteClipboard();
+    backend.aim(2000, 600);
+    if (how === "dragged") editor.selectDragStart(0, 0, false);
+    backend.aim(660, how === "dragged" ? 600 : 160);
+    if (how === "dragged") editor.selectDragMove(0, 0);
+    else editor.pointerMove(0, 0);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect(shownHint(editor.snapshot()).detail).toContain(
+          `Finding pins to join ${PIN_HOLE_MODULE}`,
+        );
+      },
+      { timeout: 30_000 },
+    );
+    if (how === "dragged") editor.selectDragEnd(0, 0, 0);
+    else editor.click(0, 0, 0);
+    const press = {
+      pick: () => editor.chooseItem(BASEPLATE),
+      delete: () => editor.deleteSelection(0),
+      turn: () => editor.rotate(0),
+    };
+    press[next]();
+    await frame();
+    const waiting = posesOf(editor);
+    const saving = editor.clicksWaiting();
+    connectors.release();
+    const steps = depth + (next === "delete" ? 2 : 1);
+    await vi.waitFor(
+      async () => {
+        await frame();
+        expect(editor.clicksWaiting()).toBe(false);
+        expect(editor.snapshot().history.undoDepth).toBe(steps);
+      },
+      { timeout: 30_000 },
+    );
+    const landed = [`${module} 0,0 y0`, `${module} 640,0 y0`, `${grip} 640,600 y0`];
+    const away = [`${module} 2000,0 y0`, `${grip} 2000,600 y0`];
+    const left = {
+      pick: how === "pasted" ? [...landed, ...away] : landed,
+      delete: [`${module} 0,0 y0`],
+      turn: landed,
+    };
+    const poses = posesOf(editor);
+
+    expect({
+      waiting,
+      saving,
+      poses: poses.filter((line) => line.startsWith(module) || line.startsWith(grip)).toSorted(),
+      pins: pinsIn(poses, module, grip),
+      held: editor.snapshot().activeItem,
+    }).toEqual({
+      waiting: [`${module} 0,0 y0`, ...away].toSorted(),
+      saving: true,
+      poses: left[next].toSorted(),
+      pins: PIN_COLUMNS.length,
+      held: next === "pick" ? BASEPLATE : null,
+    });
+  },
+  120_000,
+);
+
 it.each(["lands", "fails"] as const)(
   "a moved group keeps finding pins while the bundle's connector reads are held (%s), and the drop adds the pins only when those reads load",
   async (outcome) => {
