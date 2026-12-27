@@ -57,6 +57,10 @@ function clickAt(x: number, z = 0): Step {
   return { kind: "click", x, z };
 }
 
+function pointAt(x: number, z = 0): Step {
+  return { kind: "point", x, z };
+}
+
 function dragAcross(x: number, toX: number, turned = false): Step {
   return { kind: "drag", x, z: 320, toX, toZ: 320, turned };
 }
@@ -906,6 +910,37 @@ it(
       layout: ["part 0 at 0,0 up 0 turned 0", "part 0 at 320,0 up 0 turned 0"],
       hover: [960, 0],
     });
+  },
+  TEST_TIMEOUT_MS,
+);
+
+it(
+  "pasting bricks at the nearest spot that fits and moving the pointer on at once leaves them where they land when I wait there",
+  async () => {
+    const left = [];
+    for (const waits of [true, false]) {
+      const builder = await builderWith(PLAIN);
+      const before = [pick(1), TURN, clickAt(0, 120), pick(0), clickAt(-20, 60)];
+      for (const step of [...before, pick(1), TURN, clickAt(0, -20), ESCAPE]) {
+        builder.act(step);
+        await builder.settled();
+      }
+      builder.editor.selectAll();
+      builder.act({ kind: "copy" });
+      builder.act(pointAt(1500, 1500));
+      builder.act({ kind: "paste" });
+      await builder.settled();
+      builder.hold();
+      builder.act(clickAt(0, 140));
+      if (waits) await builder.give();
+      builder.act(pointAt(220));
+      await builder.give();
+      left.push(builder.layout());
+    }
+
+    const [waited, quick] = left;
+    expect(waited).toHaveLength(6);
+    expect(quick).toEqual(waited);
   },
   TEST_TIMEOUT_MS,
 );

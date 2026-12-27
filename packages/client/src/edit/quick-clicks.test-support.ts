@@ -389,7 +389,8 @@ export class Builder {
       pendingItem !== null ||
       editor["frameVariants"]["building"].size > 0 ||
       editor["turnedFrames"]["building"].size > 0 ||
-      [...editor["tipItems"].values()].includes(null)
+      [...editor["tipItems"].values()].includes(null) ||
+      editor["pinDrop"] !== null
     );
   }
 

@@ -2,6 +2,7 @@ import { PART_BUNDLE_LOADER } from "@brr/catalog";
 import { worldShards } from "@brr/schema/world";
 import { afterEach, expect, it, vi } from "vitest";
 import { chosen } from "../edit/editor-choice.test-support.ts";
+import { HolePins } from "../edit/hole-pins.ts";
 import { trackToolId } from "../edit/track-edit-session.ts";
 import { WORLD_SESSION } from "../tokens.ts";
 import { editorOn, settle, type Wire } from "./layout-worker-boundary.test-support.ts";
@@ -19,6 +20,22 @@ const SIDING_FILE = [
   "1 4 350 -32 50 0 0 1 0 1 0 -1 0 0 3659.dat",
   "",
 ].join("\n");
+const HOLED = "my-module-with-holes.ldr";
+const HOLED_FILE = [
+  `0 ${HOLED}, a user's own module with empty Technic holes at an edge`,
+  `0 Name: ${HOLED}`,
+  "0 Author: lug-layout test",
+  "0 !LICENSE Licensed under CC BY 4.0 : see CAreadme.txt",
+  "1 2 0 0 0 1 0 0 0 1 0 0 0 1 3811.dat",
+  "1 0 310 -24 -240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "1 0 310 -24 240 0 0 1 0 1 0 -1 0 0 3701.dat",
+  "",
+].join("\n");
+const HOLED_Z = [0, 1280, 2560, 3840];
+const NDC_SPAN_LDU = 4000;
+const FIRST_SPOT = [-1920, -640] as const;
+const CLICKED_SPOT = [1280, 1920] as const;
+const AWAY_SPOT = [-2560, 640] as const;
 const STRAIGHT_LDU = 320;
 const FAR_LDU = 800;
 const AWAY_LDU = -1600;
@@ -32,6 +49,10 @@ type Waiting = Awaited<ReturnType<typeof sidingWaitingBesideTrack>>;
 interface Committing {
   commitGroup(): void;
   commitSelectionEdit(): void;
+}
+
+interface Measuring {
+  measurePool(): Promise<unknown>;
 }
 
 interface Opened {
@@ -233,3 +254,82 @@ it("drops a group whose put-down waits for the layout worker when the builder pr
 
   expect(seen).toEqual(expected);
 }, 240_000);
+
+async function holedKitClickedBeforeItsPins(
+  escape: "never" | "before the pins" | "after the pins",
+) {
+  const { gate, opened } = gated();
+  const pins = HolePins.prototype as unknown as Measuring;
+  const measure = pins.measurePool;
+  vi.spyOn(pins, "measurePool").mockImplementation(async function (this: Measuring) {
+    await opened;
+    return measure.call(this);
+  });
+  const wires: Wire[] = [];
+  const { editor, backend } = await editorOn(wires);
+  await finished(
+    wires,
+    editor.importModelFile({ name: HOLED, bytes: new TextEncoder().encode(HOLED_FILE) }),
+  );
+  const item = editor.snapshot().modelImport?.item;
+  if (!item) throw new Error("the module didn't import");
+  const placed = HOLED_Z.map((z) => ({ ref: item, color: 0, x: 0, z, yPlates: 0, rot: 0 }));
+  await finished(
+    wires,
+    editor.holdKit("My modules", { shards: worldShards(placed, []), builders: [] }),
+  );
+  backend.aim(0, 0);
+  const over = async ([x, z]: readonly [number, number]) => {
+    editor.pointerMove(x / NDC_SPAN_LDU, -z / NDC_SPAN_LDU);
+    await settle(wires);
+  };
+  await over(FIRST_SPOT);
+  await over(CLICKED_SPOT);
+  editor.click(CLICKED_SPOT[0] / NDC_SPAN_LDU, -CLICKED_SPOT[1] / NDC_SPAN_LDU, 0);
+  await over(AWAY_SPOT);
+  const { x: standingBefore } = editor.dump().placements;
+  if (escape === "before the pins") editor.cancelGesture();
+  const commit = vi.spyOn(editor as unknown as Committing, "commitGroup");
+  const asked = () => commit.mock.results.some(({ type }) => type === "throw");
+  gate.open();
+  for (let round = 0; !asked() && round < 500; round++) {
+    wires[0]?.deliverToWorker();
+    wires[0]?.deliverToMain(1);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  const waitedForWorker = asked();
+  if (escape === "after the pins") editor.cancelGesture();
+  await settle(wires);
+  const { history, gesture } = editor.snapshot();
+  const { x, z } = editor.dump().placements;
+  return {
+    standingBefore: standingBefore.length,
+    waitedForWorker,
+    landed: Array.from(x, (left, k) => `${left} ${z[k]}`),
+    steps: history.undoDepth,
+    gesture,
+  };
+}
+
+const KIT_LANDED = {
+  standingBefore: 0,
+  waitedForWorker: true,
+  landed: HOLED_Z.map((z) => `${CLICKED_SPOT[0]} ${z}`),
+  steps: 1,
+  gesture: null,
+};
+
+it.each([
+  { escape: "never", left: KIT_LANDED },
+  { escape: "after the pins", left: KIT_LANDED },
+  {
+    escape: "before the pins",
+    left: { ...KIT_LANDED, waitedForWorker: false, landed: [], steps: 0 },
+  },
+] as const)(
+  "puts a kit down once, where it was clicked, when the pins for its empty holes load after the click, unless the builder presses Escape while they load: Escape pressed $escape",
+  async ({ escape, left }) => {
+    expect(await holedKitClickedBeforeItsPins(escape)).toEqual(left);
+  },
+  240_000,
+);
