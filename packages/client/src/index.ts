@@ -125,6 +125,7 @@ export type {
 export { LISTED_ROAD_ISSUES } from "./edit/editor.ts";
 export {
   ANY_SELECTION,
+  SELECT_KINDS_LABEL,
   type BoxRule,
   type SelectKinds,
   type SelectShape,
