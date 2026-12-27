@@ -893,6 +893,64 @@ describe("A train running at a model's part", () => {
   });
 });
 
+function runOffAt(pastEndLdu: number, speed: number) {
+  const end = lineEnd();
+  const session = createSimSession({
+    ...lineEndingInCurve("derail"),
+    obstacles: blockAt(
+      end.x + pastEndLdu * Math.cos(end.heading),
+      end.z + pastEndLdu * Math.sin(end.heading),
+    ),
+  });
+  session.apply({ kind: "drive", train: 0, signedSpeedLduPerS: speed });
+  run(session.simulation, 15);
+  return session;
+}
+
+describe("A train that runs off an open end at a model", () => {
+  it("skids up to the model and no further, whatever its speed, and leaves it when rerailed and driven back", () => {
+    const sessions = [500, 600].map((speed) => runOffAt(400, speed));
+    const sims = sessions.map((session) => session.simulation);
+    const stopped = sims.map((sim) => [sim.derailed(0), sim.trainBlockedBy[0], sim.trainSpeed[0]]);
+    const [slow = 0, fast = 0] = sims.map((sim) => sim.overrunLdu(0));
+    for (const session of sessions) session.apply({ kind: "rerail", train: 0 });
+    const rerailed = sims.map((sim) => [sim.derailed(0), sim.trainBlockedBy[0]]);
+    const from = sims.map((sim) => distanceFrom(sim, lineEnd()));
+    for (const session of sessions) {
+      session.apply({ kind: "drive", train: 0, signedSpeedLduPerS: -500 });
+      run(session.simulation, 3);
+    }
+
+    expect(stopped).toEqual([
+      [true, 1, 0],
+      [true, 1, 0],
+    ]);
+    expect(slow).toBeGreaterThan(LEAD_CAR.frontBogieLdu);
+    expect(Math.abs(slow - fast)).toBeLessThan(0.5);
+    expect(rerailed).toEqual([
+      [false, NOT_BLOCKED],
+      [false, NOT_BLOCKED],
+    ]);
+    sims.forEach((sim, s) => {
+      expect(distanceFrom(sim, lineEnd())).toBeGreaterThan((from[s] ?? 0) + 500);
+    });
+  });
+
+  it("counts as derailed only when its leading axle left the rails before it met the model", () => {
+    const stops = Array.from({ length: 12 }, (_, k) => runOffAt(280 + 6 * k, 600).simulation).map(
+      (sim) => ({
+        derailed: sim.derailed(0),
+        ranOff: sim.overrunLdu(0) >= LEAD_CAR.frontBogieLdu,
+        blocked: sim.trainBlockedBy[0],
+      }),
+    );
+
+    expect(stops.map((stop) => stop.blocked)).toEqual(stops.map(() => 1));
+    expect(stops.map((stop) => stop.derailed)).toEqual(stops.map((stop) => stop.ranOff));
+    expect(new Set(stops.map((stop) => stop.derailed)).size).toBe(2);
+  });
+});
+
 function slabAt(angle: number, thickness: number): SimObstacles {
   const half = thickness / 2;
   const x = RADIUS * Math.sin(angle);

@@ -295,6 +295,7 @@ const MANUAL_ROUTE = -1;
 const ROUTE_LINE_SAMPLES = 5;
 const ACCELERATION_LDU_PER_S2 = 150;
 const BRAKING_LDU_PER_S2 = 300;
+const LONGEST_SKID_LDU = MAX_SPEED_LDU_PER_S ** 2 / (2 * BRAKING_LDU_PER_S2);
 const SWITCH_PICK_RADIUS_LDU = 4 * STUD_LDU;
 const STATUS_INTERVAL_MS = 100;
 const NOT_BLOCKED = 0;
@@ -614,6 +615,7 @@ export class TrainPlay implements ITrainPlay {
               ? catalogPartTitle(part, () => this.catalog.parts())
               : `palette part ${index}`;
           },
+          skidLdu: LONGEST_SKID_LDU,
         })
       : null;
     const layout = await this.engine.module("layout");
