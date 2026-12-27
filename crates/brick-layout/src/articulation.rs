@@ -6,6 +6,8 @@ use crate::model_connectors::{ModelTable, TableInstances, TableParts, TRANSFORM_
 
 const PER_LDU: f64 = 16.0;
 
+type Hinges = BTreeMap<(usize, i64, i64), (BTreeSet<usize>, [f64; 3])>;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Articulation {
     pub rotation: [i32; 9],
@@ -70,7 +72,7 @@ fn connector(
     Some(Connector {
         at,
         axis,
-        female: face.gender == gender::FEMALE as u8,
+        female: face.gender == gender::FEMALE,
         open: false,
     })
 }
@@ -145,7 +147,7 @@ pub fn articulation(
     if n < 2 {
         return None;
     }
-    let mut hinges: BTreeMap<(usize, i64, i64), (BTreeSet<usize>, [f64; 3])> = BTreeMap::new();
+    let mut hinges: Hinges = BTreeMap::new();
     for (index, mate) in table.mates.iter().enumerate() {
         if mate.male_instance == mate.female_instance {
             continue;
