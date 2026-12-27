@@ -8,7 +8,7 @@ use brick_geom::cover::{
 use brick_math::units::STUD_LDU;
 use brick_math::zeta16::{
     compose_pose16, normalize_heading, unit, wide, wide_add, wide_conjugate, wide_multiply,
-    wide_plane, wide_scale, wide_subtract, Pose16, WideZeta16,
+    wide_plane, wide_rotate, wide_scale, wide_subtract, Pose16, WideZeta16,
 };
 use brick_rolling::real::Real;
 use num_bigint::{BigInt, Sign};
@@ -2270,7 +2270,7 @@ pub fn laid_reach(regions: &[PlanRegion], pieces: &[LaidPiece]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use brick_math::zeta16::{wide_rotate, ZERO};
+    use brick_math::zeta16::ZERO;
 
     const UNIT: i64 = 1 << 10;
 

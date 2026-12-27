@@ -11435,6 +11435,7 @@ export class Editor implements IEditor, IEditedWorld {
       if (this.tracks.layOutcome() !== outcome) return;
       this.tracks.finishLay(lay, change);
       this.update(this.tracks.view());
+      this.repaintTrackPreview();
     });
   }
 
