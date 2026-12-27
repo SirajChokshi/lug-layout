@@ -34398,7 +34398,16 @@ it.each(["undo", "redo"] as const)(
     const both = [`${module} 660,0 y0`, ...kept];
     expect({ queued, waiting, loaded, undone: posesOf(editor) }).toEqual({
       queued: module,
-      waiting: { queuedPlacement: { item: module, x: 660, z: 0, rot: 0 }, placed: kept },
+      waiting: {
+        queuedPlacement: {
+          item: module,
+          x: 660,
+          z: 0,
+          rot: 0,
+          location: "33 studs right from the layout's starting point",
+        },
+        placed: kept,
+      },
       loaded: step === "undo" ? kept : both,
       undone: step === "undo" ? [] : kept,
     });
@@ -44762,7 +44771,7 @@ it("tells a builder holding a train over a world with no track to lay track firs
 
   expect({ hovered, clicked: saidLast(container.get(OUTCOMES))?.detail }).toEqual({
     hovered: "Not on the rails · lay track first",
-    clicked: "not on the rails · lay track first",
+    clicked: "not on the rails (at the layout's starting point) · lay track first",
   });
 }, 120_000);
 
@@ -47384,7 +47393,7 @@ it("swaps a selected laid switch for its other hand where it lies from Swap swit
     said: {
       status: "refused",
       headline: "Swap the switch's hand",
-      detail: `${LEFT_SWITCH_LABEL}: crosses the Train Track 9V Straight laid there`,
+      detail: `${LEFT_SWITCH_LABEL}: crosses the Train Track 9V Straight laid there (48 studs left and 8 studs back from the layout's starting point)`,
     },
   });
   expect({ both, two }).toEqual({
@@ -47398,7 +47407,7 @@ it("swaps a selected laid switch for its other hand where it lies from Swap swit
     said: {
       status: "refused",
       headline: "Swap the switch's hand",
-      detail: `${LOCOMOTIVE_NAME} stands on this track · move it off to unlock this track`,
+      detail: `${LOCOMOTIVE_NAME} stands on this track (48 studs left and 8 studs back from the layout's starting point) · move it off to unlock this track`,
     },
   });
 }, 120_000);
@@ -47513,7 +47522,7 @@ it("swaps a laid switch's hand from the press made while the other hand's shape 
   expect(saidRefused).toEqual({
     status: "refused",
     headline: "Swap the switch's hand",
-    detail: `${LEFT_SWITCH_LABEL}: runs into ${USERS_BRICK_NAME}`,
+    detail: `${LEFT_SWITCH_LABEL}: runs into ${USERS_BRICK_NAME} (at the layout's starting point)`,
   });
 }, 240_000);
 
@@ -52906,7 +52915,7 @@ describe("worlds the round-2 critic hand-edited", () => {
       listed: [
         [
           "track 0",
-          "track piece 2859c01x (on 3811 Baseplate 32 x 32, Green, 31 studs from the left and 20 studs from the back)",
+          "track piece 2859c01x (on 3811 Baseplate 32 × 32, Green, 31 studs from the left and 20 studs from the back)",
         ],
       ],
       marked: ["Not loaded: track piece 2859c01x"],
@@ -53162,11 +53171,11 @@ describe("worlds the round-2 critic hand-edited", () => {
         listed: [
           [
             "placement 0",
-            "99999 in Red (on 3811 Baseplate 32 x 32, Green, 18 studs from the left and 21 studs from the back)",
+            "99999 in Red (on 3811 Baseplate 32 × 32, Green, 18 studs from the left and 21 studs from the back)",
           ],
           [
             "placement 1",
-            "99999-1 in Red (on 3811 Baseplate 32 x 32, Green, 16 studs from the left and 16 studs from the back)",
+            "99999-1 in Red (on 3811 Baseplate 32 × 32, Green, 16 studs from the left and 16 studs from the back)",
           ],
           ["placement 2", "3811 in colour 9999 (at the layout's starting point)"],
           ["placement 3", "3811zz in Green (32 studs forward from the layout's starting point)"],
