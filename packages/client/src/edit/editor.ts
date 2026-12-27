@@ -5118,6 +5118,7 @@ class ActionInput {
   pendingTurns = HELD_TURN;
   pendingTurnsAtX = 0;
   pendingTurnsAtZ = 0;
+  pendingTurnsMoves = 0;
   snapTurnTaken = false;
   keptRoadSnap: KeptRoadSnap | null = null;
   assistLdu = 0;
@@ -5170,6 +5171,7 @@ class ActionInput {
     this.pendingTurns = input.pendingTurns;
     this.pendingTurnsAtX = input.pendingTurnsAtX;
     this.pendingTurnsAtZ = input.pendingTurnsAtZ;
+    this.pendingTurnsMoves = input.pendingTurnsMoves;
     this.snapTurnTaken = input.snapTurnTaken;
     this.keptRoadSnap = input.keptRoadSnap;
     this.assistLdu = input.assistLdu;
@@ -5972,6 +5974,7 @@ export class Editor implements IEditor, IEditedWorld {
   private pendingTurns = HELD_TURN;
   private pendingTurnsAtX = 0;
   private pendingTurnsAtZ = 0;
+  private pendingTurnsMoves = 0;
   private readonly snapMates = new MateReport();
   private shownMixedRails: ShownMixedRails | null = null;
   private shownGroupRails: ShownGroupRails | null = null;
@@ -13264,9 +13267,9 @@ export class Editor implements IEditor, IEditedWorld {
     if (this.holdsActionPreview()) this.forgetPendingTurnsAway();
   }
 
-  private forgetMovedTurn(target: ActionInput, source: ActionInput): void {
+  private forgetMovedTurn(target: ActionInput): void {
     if (
-      target.cursorMoves !== source.cursorMoves ||
+      target.cursorMoves !== target.pendingTurnsMoves ||
       nearestStud(target.hitX) !== target.pendingTurnsAtX ||
       nearestStud(target.hitZ) !== target.pendingTurnsAtZ
     ) {
@@ -13306,6 +13309,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.pendingTurns = this.pendingTurns;
     input.pendingTurnsAtX = this.pendingTurnsAtX;
     input.pendingTurnsAtZ = this.pendingTurnsAtZ;
+    input.pendingTurnsMoves = this.pendingTurnsMoves;
     input.snapTurnTaken = this.snapTurnTaken;
     input.keptRoadSnap = this.keptRoadSnap;
     input.assistLdu = this.assistLdu;
@@ -13359,6 +13363,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.pendingTurns = this.pendingTurns;
     input.pendingTurnsAtX = this.pendingTurnsAtX;
     input.pendingTurnsAtZ = this.pendingTurnsAtZ;
+    input.pendingTurnsMoves = this.pendingTurnsMoves;
     input.snapTurnTaken = this.snapTurnTaken;
     input.keptRoadSnap = this.keptRoadSnap;
     return input;
@@ -13397,6 +13402,7 @@ export class Editor implements IEditor, IEditedWorld {
     this.pendingTurns = input.pendingTurns;
     this.pendingTurnsAtX = input.pendingTurnsAtX;
     this.pendingTurnsAtZ = input.pendingTurnsAtZ;
+    this.pendingTurnsMoves = input.pendingTurnsMoves;
     this.snapTurnTaken = input.snapTurnTaken;
     this.keptRoadSnap = input.keptRoadSnap;
     this.assistLdu = input.assistLdu;
@@ -13519,6 +13525,7 @@ export class Editor implements IEditor, IEditedWorld {
         merged.pendingTurns = live.pendingTurns;
         merged.pendingTurnsAtX = live.pendingTurnsAtX;
         merged.pendingTurnsAtZ = live.pendingTurnsAtZ;
+        merged.pendingTurnsMoves = live.pendingTurnsMoves;
         merged.snapTurnTaken = live.snapTurnTaken;
         if (result.keptRoadSnap === installed.keptRoadSnap) {
           merged.keptRoadSnap = live.keptRoadSnap;
@@ -13546,7 +13553,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.settledRoadTurn = null;
         if (turned || live.cursorMoves !== input.cursorMoves) {
           merged.cursorMoves = live.cursorMoves;
-          this.forgetMovedTurn(merged, input);
+          this.forgetMovedTurn(merged);
         }
       }
       this.writeActionCursor(merged);
@@ -13586,6 +13593,7 @@ export class Editor implements IEditor, IEditedWorld {
     input.pendingTurns = live.pendingTurns;
     input.pendingTurnsAtX = live.pendingTurnsAtX;
     input.pendingTurnsAtZ = live.pendingTurnsAtZ;
+    input.pendingTurnsMoves = live.pendingTurnsMoves;
     input.snapTurnTaken = live.snapTurnTaken;
     input.keptRoadSnap = live.keptRoadSnap;
     this.rememberTurn(input);
@@ -13696,9 +13704,10 @@ export class Editor implements IEditor, IEditedWorld {
         later.pendingTurns = after.pendingTurns;
         later.pendingTurnsAtX = after.pendingTurnsAtX;
         later.pendingTurnsAtZ = after.pendingTurnsAtZ;
+        later.pendingTurnsMoves = after.pendingTurnsMoves;
         later.snapTurnTaken = after.snapTurnTaken;
         later.keptRoadSnap = after.keptRoadSnap;
-        this.forgetMovedTurn(later, input);
+        this.forgetMovedTurn(later);
       }
       if (selection) {
         later.selection = after.selection;
@@ -23866,6 +23875,7 @@ export class Editor implements IEditor, IEditedWorld {
         this.pendingTurns = this.snapTurnTaken ? HELD_TURN : ANY_TURN;
         this.pendingTurnsAtX = nearestStud(this.hitX);
         this.pendingTurnsAtZ = nearestStud(this.hitZ);
+        this.pendingTurnsMoves = this.replayingInput?.cursorMoves ?? this.cursorMoves;
         this.settleOr("turn", () => {
           const snap = this.settleGhostHere();
           this.update({ ghostRot: this.placeRot, snap, hover: this.hoverView() });
