@@ -935,6 +935,7 @@ export class TrackEditSession implements ITrackEditSession {
   private trackRampPlates = 0;
   private trackTallest: TallestTrain | null = null;
   private trackSmartSkip: SmartSkip | null = null;
+  private trackSwitches: TrackView["switches"] = [];
   private lastLow: TrackLowClearanceView | null = null;
   private placingPiers = false;
   private blockedSnap: PieceSnap | null = null;
@@ -2838,6 +2839,7 @@ export class TrackEditSession implements ITrackEditSession {
     const solve = track.solveStats();
     const lowClearance = this.trackWorld.lowClearanceCount();
     const preview = this.held ? null : track.previewSupport();
+    const switches = track.shownSwitchLevers();
     const last = this.lastTrack;
     if (
       last !== null &&
@@ -2873,7 +2875,8 @@ export class TrackEditSession implements ITrackEditSession {
       track.drawingPlates === this.trackDrawingPlates &&
       track.rampPlates === this.trackRampPlates &&
       track.tallestTrain === this.trackTallest &&
-      this.lastSmartSkip === this.trackSmartSkip
+      this.lastSmartSkip === this.trackSmartSkip &&
+      switches === this.trackSwitches
     ) {
       return last;
     }
@@ -2889,7 +2892,7 @@ export class TrackEditSession implements ITrackEditSession {
       joins: track.joinedPairs(),
       coincidentEndIssues: track.coincidentEndIssues(),
       gaps: track.gaps(),
-      switches: track.shownSwitchLevers(),
+      switches,
       held: this.heldView(track),
       drag,
       extend,
@@ -2960,6 +2963,7 @@ export class TrackEditSession implements ITrackEditSession {
     this.trackRampPlates = track.rampPlates;
     this.trackTallest = track.tallestTrain;
     this.trackSmartSkip = this.lastSmartSkip;
+    this.trackSwitches = switches;
     return view;
   }
 }
