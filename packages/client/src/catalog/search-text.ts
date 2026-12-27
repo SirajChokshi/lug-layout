@@ -108,7 +108,7 @@ const ALSO_CALLED: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
   ["loco", ["locomotive", "train"]],
   ..."locomotives wagon wagons waggon waggons caboose cabooses railcar railcars"
     .split(SPACE)
-    .map((word) => [word, ["train"]] as const),
+    .map((word): [string, string[]] => [word, ["train"]]),
 ]);
 
 export function withSpellings(words: ReadonlyArray<string>): ReadonlyArray<string> {
