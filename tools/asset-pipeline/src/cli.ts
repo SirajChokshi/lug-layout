@@ -9,8 +9,8 @@ import {
   TablePlane,
   TrackCatalog,
   type RailRides,
-  type PlanOutline,
-  type TrackStudSurface,
+  PlanOutline,
+  TrackStudSurface,
   type CatalogSourceUse,
   type CrosswalkFile,
   ElementExistence,
@@ -30,6 +30,14 @@ import { fileURLToPath } from "node:url";
 import * as v from "valibot";
 import { BUNDLE_DATA_DIRECTORIES, BUNDLE_DATA_FILES, FIXTURES_DIRECTORY } from "./bundle-data.ts";
 import { bundleInputKey, remoteManifestFile } from "./bundle-key.ts";
+import {
+  incrementalCacheRoot,
+  outlineCacheKey,
+  readCachedJson,
+  visibilityCacheDirectory,
+  writeCachedJson,
+} from "./bundle-incremental.ts";
+import { buildTrackGeometry } from "./track/native-track.ts";
 import {
   MILS_FIXTURES,
   renderCommittedFixtureAttribution,
@@ -1360,6 +1368,33 @@ function railwayWheelset(entry: string): { readonly part: string; readonly wheel
   return { part: entry.slice(0, at), wheelset };
 }
 
+const CachedOutlines = v.object({
+  plan: v.array(v.tuple([v.string(), PlanOutline])),
+  studSurfaces: v.array(v.tuple([v.string(), TrackStudSurface])),
+});
+
+async function cachedCatalogPlanOutlines(): Promise<CatalogOutlines> {
+  buildTrackGeometry();
+  const key = await outlineCacheKey(repoRoot, [ldrawRoot, thirdPartyRoot]);
+  const path = join(incrementalCacheRoot(repoRoot), "outlines.json");
+  const cached = v.safeParse(CachedOutlines, await readCachedJson(path, key));
+  if (cached.success) {
+    process.stdout.write(
+      `plan outlines: reused ${cached.output.plan.length} outlines and ${cached.output.studSurfaces.length} stud surfaces\n`,
+    );
+    return {
+      plan: new Map(cached.output.plan),
+      studSurfaces: new Map(cached.output.studSurfaces),
+    };
+  }
+  const outlines = await catalogPlanOutlines();
+  await writeCachedJson(path, key, {
+    plan: [...outlines.plan],
+    studSurfaces: [...outlines.studSurfaces],
+  });
+  return outlines;
+}
+
 async function catalogPlanOutlines(): Promise<CatalogOutlines> {
   const catalogPath = join(repoRoot, BUNDLE_DATA_FILES.trackCatalog);
   const crossingPath = join(repoRoot, BUNDLE_DATA_FILES.levelCrossing);
@@ -1461,6 +1496,7 @@ interface SharedBuild {
   readonly inputs: Omit<v.InferInput<typeof BundleIndex>["inputs"], "paletteSha256">;
   readonly crosswalk: CrosswalkFile;
   readonly coverCache: string;
+  readonly visibilityCache: string;
   readonly ldrawParts: ReadonlyMap<string, LdrawPartFacts>;
   readonly categories: LdrawCategories;
   readonly libraryParts: DerivedLibraryParts;
@@ -1522,6 +1558,8 @@ async function buildLod(
     lod,
     "--cover-cache",
     shared.coverCache,
+    "--visibility-cache",
+    shared.visibilityCache,
     "--third-party",
     thirdPartyTrackPath,
     "--third-party-root",
@@ -1721,9 +1759,11 @@ async function bundleCommand(): Promise<void> {
     lock.source,
   );
   process.stdout.write(`library files: ${libraryFiles.files.length} listed\n`);
-  const outlines = await catalogPlanOutlines();
+  const outlines = await cachedCatalogPlanOutlines();
+  const visibilityCache = await visibilityCacheDirectory(repoRoot);
   const shared = {
     inputs,
+    visibilityCache,
     crosswalk,
     ldrawParts,
     categories,
