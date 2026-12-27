@@ -5019,6 +5019,23 @@ function chunkStamp(world: World, chunk: ChunkView, refs: ReadonlyArray<string>)
   return [key, ...placements.toSorted()].join(";");
 }
 
+function changesTrack({ track }: AppliedEdit): boolean {
+  return track.lift.length + track.lay.length > 0;
+}
+
+function changesDocumentOnly(edit: AppliedEdit): boolean {
+  return (
+    (edit.plan !== null ||
+      edit.notes !== null ||
+      edit.event !== null ||
+      edit.stations !== undefined ||
+      edit.layers !== null ||
+      edit.groups !== null) &&
+    edit.changes.length === 0 &&
+    !changesTrack(edit)
+  );
+}
+
 class ActionInput {
   pointerNdcX = 0;
   pointerNdcY = 0;
@@ -19170,6 +19187,39 @@ export class Editor implements IEditor, IEditedWorld {
     extra: EditExtra | null = null,
   ): ViewUpdate {
     this.shownEdits++;
+    this.untoldEdit = edit;
+    try {
+      return this.redraw(edit, eventTimeMs, sample, used, extra);
+    } finally {
+      this.tellSession();
+    }
+  }
+
+  private untoldEdit: AppliedEdit | null = null;
+
+  private tellSession(): void {
+    const edit = this.untoldEdit;
+    if (edit === null) return;
+    this.untoldEdit = null;
+    const trackChanged = changesTrack(edit);
+    if (edit.changes.length > 0 || (!trackChanged && !changesDocumentOnly(edit))) {
+      this.session.placementsEdited(edit);
+    }
+    if (trackChanged) {
+      this.allowLaidThirdParty();
+      this.session.trackEdited(edit.track.lift);
+    }
+    if (edit.notes) this.session.notesEdited();
+    if (edit.event || edit.leftOut || edit.stations) this.session.documentEdited();
+  }
+
+  private redraw(
+    edit: AppliedEdit,
+    eventTimeMs: number,
+    sample: EditSample | null,
+    used: string | null,
+    extra: EditExtra | null,
+  ): ViewUpdate {
     this.dropQueuedGroup();
     this.handSwapAwaitingShapes = null;
     const joins = edit.step === "do" ? this.joinsBefore(edit) : null;
@@ -19200,16 +19250,8 @@ export class Editor implements IEditor, IEditedWorld {
       this.stationList = edit.stations.after;
       this.stationRouteList = edit.stations.routesAfter;
     }
-    const trackChanged = edit.track.lift.length + edit.track.lay.length > 0;
-    const documentOnly =
-      (edit.plan !== null ||
-        edit.notes !== null ||
-        edit.event !== null ||
-        edit.stations !== undefined ||
-        edit.layers !== null ||
-        edit.groups !== null) &&
-      edit.changes.length === 0 &&
-      !trackChanged;
+    const trackChanged = changesTrack(edit);
+    const documentOnly = changesDocumentOnly(edit);
     this.applyConsists(edit);
     const view = this.placed.apply(edit, (refId) => this.placeableAt(refId));
     for (const model of view.removed) this.unsearchable(model);
@@ -19236,11 +19278,7 @@ export class Editor implements IEditor, IEditedWorld {
     if (edit.layers) this.layers.restore(edit.layers.after);
     this.noteUse(edit, used);
     const worldChanged = edit.changes.length > 0 || (!trackChanged && !documentOnly);
-    if (worldChanged) this.session.placementsEdited(edit);
-    if (trackChanged) this.allowLaidThirdParty();
-    if (trackChanged) this.session.trackEdited(edit.track.lift);
-    if (edit.notes) this.session.notesEdited();
-    if (edit.event || edit.leftOut || edit.stations) this.session.documentEdited();
+    this.tellSession();
     if (sample) {
       this.timeEdit({
         ...sample,
